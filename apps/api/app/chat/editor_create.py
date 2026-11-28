@@ -750,7 +750,11 @@ class CreateVideoArgs(BaseModel):
     caption_preset: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
-        description="Optional caption text style preset override (e.g. 'bilingual_cinema', 'cinema_glass', 'vox_label').",
+        description=(
+            "Optional caption text style preset chosen intentionally via search_text_presets "
+            "(e.g. borderless cinema styles 'subtitle_netflix_clean', 'clean_broadcast', 'apple_minimal_light', "
+            "'apple_minimal_dark'; or pill/label backing styles 'cinema_glass', 'minimal_light', 'bilingual_cinema', 'vox_label')."
+        ),
     )
     pending_disposition: Literal["answer", "skip", "none"] = Field(
         default="none",
@@ -833,6 +837,8 @@ def _resolve_create_caption_style(
     )
     if caption_preset is not None:
         token = resolve_text_preset_token(caption_preset, style_tokens)
+        if is_bilingual and float(token.get("secondary_line_scale", 1.0)) >= 0.99:
+            token = {**token, "secondary_line_scale": 0.76, "secondary_line_opacity": 0.88}
         style = text_style_from_token(token, font_size=font_size, align="center", line_height=1.3)
     elif is_bilingual:
         token = resolve_text_preset_token("bilingual_cinema", style_tokens)
