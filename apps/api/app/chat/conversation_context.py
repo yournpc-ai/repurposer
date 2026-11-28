@@ -62,14 +62,35 @@ def context_items(context):
     return [item for item in context.get("items", []) if isinstance(item, dict)]
 
 
-def _method_visible(item, reference):
+async def lock_context(db, conversation_id, *, owner_id=None):
+    query = select(Conversation).where(Conversation.id == conversation_id)
+    if owner_id is not None:
+        query = query.where(Conversation.user_id == owner_id)
+    conversation = await db.scalar(query.with_for_update(key_share=True).execution_options(populate_existing=True))
+    if conversation is None:
+        raise PermissionError("conversation context is not accessible")
+    return conversation
+
+
+def working_context(conversation):
+    return {"user_decisions": [], "active_goal": {}, "latest_preview": None,
+            **((conversation.context or {}).get("working_context") or {})}
+
+
+def store_working_context(conversation, working):
+    conversation.context = {**(conversation.context or {}), "working_context": working}
+
+
+def _method_visible(item, reference, active_skills=()):
     # get_skill_shot is the historical name retained in stored receipts.
+    if item["tool"] == "load_skill" and item["arguments"].get("skill_id") in active_skills:
+        return True
     return item["tool"] not in {
         "load_skill", "read_skill_reference", "list_skill_shots", "get_skill_shot", "read_skill_demo", "get_skill_preview",
     } or (reference is not None and item.get("skill_reference") == reference)
 
 
-def select_items(items, *, current_turn, valid_turns, keys, skill_reference, budget):
+def select_items(items, *, current_turn, valid_turns, keys, skill_reference, budget, held_calls=(), active_skills=()):
     """Newest complete records win; every omitted item gets an exact reason."""
     chosen, omitted, seen = [], [], set()
     seen_candidates = set()
@@ -85,21 +106,22 @@ def select_items(items, *, current_turn, valid_turns, keys, skill_reference, bud
             reason = "superseded by a newer correction or terminal result for this candidate"
         elif candidate_id:
             seen_candidates.add(candidate_id)
-        if item["turn_id"] == str(current_turn):
+        if item["turn_id"] == str(current_turn) and item["call_id"] in held_calls:
             # The current ToolLoop owns these protocol pairs already.
             continue
         if item["turn_id"] not in valid_turns:
             reason = "turn deleted, cancelled or inaccessible"
         elif not item.get("persist", True) or item.get("lifetime") == "call":
             reason = "transient result"
-        elif not _method_visible(item, skill_reference):
+        elif not _method_visible(item, skill_reference, active_skills):
             reason = "different bound Skill/version"
         resource_keys = item.get("resource_keys") or []
         if not reason and item["ok"] and target_tool == "get_video_version":
             version_keys = {key for key in resource_keys if key.startswith("composition:")}
             if version_keys and not version_keys.issubset(keys):
                 reason = "saved version is no longer included in current project facts; read explicitly if needed"
-        covered = item.get("lifetime") == "project" and resource_keys and set(resource_keys).issubset(keys)
+        covered = (item["turn_id"] != str(current_turn) and item.get("lifetime") == "project"
+                   and resource_keys and set(resource_keys).issubset(keys))
         projected = dict(item)
         if covered and item.get("project_text"):
             projected["text"] = item["project_text"]
@@ -157,6 +179,7 @@ class ConversationContext:
         self.turn_id = turn_id
         self.skill_reference = skill.model_dump(mode="json") if skill is not None else None
         self._media_cache = {}
+        self.held_calls = set()
 
     async def _load(self):
         async with AsyncSessionLocal() as db:
@@ -169,7 +192,7 @@ class ConversationContext:
                 Message.turn_state.in_(["settled", "failed", "in_flight"])))).all()
             valid_turns = {str(row.id): row.content or "" for row in rows}
             budget = await get_config(db, "chat.context_budget_tokens")
-            return context_items(conversation.context), valid_turns, budget
+            return context_items(conversation.context), valid_turns, budget, working_context(conversation).get("active_skills", [])
 
     async def record(self, exchange: ToolExchange):
         observation = exchange.observation
@@ -224,17 +247,18 @@ class ConversationContext:
             if turn is None or turn.turn_state not in {"in_flight", "settled"} or (turn.intent or {}).get("stop_requested_at"):
                 from app.chat.service import TurnStopped
                 raise TurnStopped(str(self.turn_id))
-            conversation = await db.scalar(select(Conversation).where(
-                Conversation.id == self.conversation_id, Conversation.user_id == self.owner_id)
-                # JSON appends need writer exclusion, not a key-changing lock.
-                # Outer transcript INSERTs hold FK KEY SHARE on Conversation.
-                .with_for_update(key_share=True).execution_options(populate_existing=True))
-            if conversation is None:
-                raise PermissionError("conversation context is not accessible")
+            conversation = await lock_context(db, self.conversation_id, owner_id=self.owner_id)
+            if item["tool"] == "load_skill" and item["ok"]:
+                working = working_context(conversation)
+                working["active_skills"] = list(dict.fromkeys([
+                    *working.get("active_skills", []), exchange.arguments["skill_id"],
+                ]))
+                store_working_context(conversation, working)
             items = context_items(conversation.context)
             items = [prior for prior in items if prior["id"] != item["id"]]
             conversation.context = {**(conversation.context or {}), "schema_version": 1, "items": [*items, item]}
             await db.commit()
+        self.held_calls.add(exchange.call_id)
         logger.info("conversation_context_recorded", conversation_id=str(self.conversation_id),
                     turn_id=str(self.turn_id), item_id=item["id"], tool=exchange.tool_name, ok=observation.ok)
 
@@ -270,16 +294,11 @@ class ConversationContext:
         return tuple(images), notes
 
     async def restore(self, snapshot, assembled_messages):
-        if any(
-            resource.get("kind") == "composition" for _, resource in getattr(snapshot, "resources", ())
-        ):
-            return ConversationHistory()
-
-        items, valid_turns, budget = await self._load()
+        items, valid_turns, budget, skills = await self._load()
         used = text_cost(assembled_messages)
         selected, omitted = select_items(items, current_turn=self.turn_id, valid_turns=valid_turns,
             keys=snapshot.keys if snapshot else frozenset(), skill_reference=self.skill_reference,
-            budget=max(0, budget - used - 3000))
+            budget=max(0, budget - used - 3000), held_calls=self.held_calls, active_skills=skills)
         images, media_notes = await self._media(selected)
         # Reuse the single wire projection for actual media content parts.
         from app.agents.tool_loop import observation_wire_content
@@ -340,8 +359,8 @@ class ConversationContext:
         return ConversationHistory(tuple(messages), audit, tuple(restored_candidates))
 
     async def read(self, args):
-        items, valid_turns, _ = await self._load()
-        items = [item for item in items if _method_visible(item, self.skill_reference)]
+        items, valid_turns, _, skills = await self._load()
+        items = [item for item in items if _method_visible(item, self.skill_reference, skills)]
         if not args.item_ids:
             available = [item for item in reversed(items) if item["turn_id"] in valid_turns]
             page = available[args.cursor:args.cursor + 16]

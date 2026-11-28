@@ -1452,6 +1452,11 @@ const zh: Resources = {
      * （重试耗尽 / 回合失败）发射，repairDone 只在转向终态（护栏把回合
      * 形式引去别的工具）发射——说工作事实，永不说模型自我反思。 */
     activity: {
+      askUser: "正在向用户提问…",
+      askUserDone: "已向用户确认",
+      askUserOption: "已选择选项",
+      askUserFreeform: "自行填写",
+      askUserDefault: "已跳过，按推荐继续",
       draft: "正在整理方案…",
       edit: "正在修改…",
       run: "正在开工…",

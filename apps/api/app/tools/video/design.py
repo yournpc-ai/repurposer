@@ -313,6 +313,7 @@ def _constraint_text_values(text: str) -> dict[str, Any]:
             )
             break
     duration_patterns = (
+        r"^(?:改成|改为|缩短至|延长至)\s*(\d+(?:\.\d+)?)\s*秒",
         r"(?:制作|生成|剪辑|剪|做)(?:一[条个支部段])?\s*(\d+(?:\.\d+)?)\s*秒(?=[、，,的])",
         r"\bexactly\s+\d+\s+(?:scenes|shots)\s+and\s+(\d+(?:\.\d+)?)\s*(?:seconds|s)\b",
         r"\b(\d+(?:\.\d+)?)-second\s+(?:[a-z-]+\s+)*(?:storyboard|video|promo|film)\b",
@@ -341,6 +342,7 @@ def explicit_design_constraints(
     user_text: str = "",
     *,
     constraints=(),
+    statements=(),
     brief=None,
     draft: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -367,7 +369,8 @@ def explicit_design_constraints(
     for value in constraints or ():
         if isinstance(value, str):
             resolved.update(_constraint_text_values(value))
-    resolved.update(_constraint_text_values(user_text))
+    for words in statements or [user_text]:
+        resolved.update(_constraint_text_values(words))
     return resolved
 
 

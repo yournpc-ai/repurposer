@@ -91,6 +91,10 @@ def _write(event, fields):
         pass
 
 
+def record_mid_run_ask(phase, question_id):
+    _write("mid_run_ask", {"phase": phase, "question_id": str(question_id)})
+
+
 def record_prompt_assembly(*, iteration, agent, template_files, context_sources, project_resources, offered_tools):
     _write("prompt_assembly", locals())
 

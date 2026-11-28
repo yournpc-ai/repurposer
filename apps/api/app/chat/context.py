@@ -83,10 +83,10 @@ def conversation_messages(
         answer = row.answer or {}
         if not answer or str(row.id) in linked or answer.get("text") == "superseded":
             continue
-        fields = {item.get("slot"): item for item in items}
+        fields = {item.get("slot") or f"item_{idx}": item for idx, item in enumerate(items, 1)}
         replies = []
-        for pick in answer.get("answers") or []:
-            item = fields.get(pick.get("slot"), {})
+        for idx, pick in enumerate(answer.get("answers") or [], 1):
+            item = fields.get(pick.get("slot") or f"item_{idx}", {})
             value = pick.get("text") or next(
                 (opt["label"] for opt in item.get("options", []) if opt["id"] == pick.get("option_id")),
                 pick.get("option_id", ""),

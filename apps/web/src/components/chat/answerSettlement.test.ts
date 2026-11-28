@@ -129,18 +129,12 @@ describe("planEnvelopePacing", () => {
 })
 
 describe("spliceAnswerEnvelope", () => {
-  const answeredRow: Omit<OverlayMessage, "id"> = {
-    role: "assistant",
-    content: "",
-    at: "2026-09-28T09:59:59Z",
-    qa: { question: "Which language?", answer: "English", muted: false, questionId: "q1" },
-  }
   const base: OverlayMessage[] = [
     flowRow({ id: "u1", role: "user", content: "make clips" }),
     flowRow({
       id: "opt1",
       content: "",
-      qa: { question: "Which language?", answer: "English", muted: false },
+      activity: { activity_id: "q1", kind: "read", tool_name: "ask_user", status: "completed", key: "chat.activity.askUserDone" },
       at: "2026-09-28T09:59:00Z",
     }),
     flowRow({
@@ -151,11 +145,9 @@ describe("spliceAnswerEnvelope", () => {
     }),
   ]
 
-  it("happy path: QA row lands at the optimistic block's own index+key; the preview settles with envelope truth", () => {
+  it("keeps the confirmed tool row and settles the preview in place", () => {
     const out = spliceAnswerEnvelope(base, {
-      optimisticId: "opt1",
       previewId: "prev1",
-      answeredRow,
       followUp: followUp({
         content: "Here is the plan.",
         seq: 22,
@@ -163,8 +155,7 @@ describe("spliceAnswerEnvelope", () => {
     })
     expect(out.map((m) => m.id)).toEqual(["u1", "opt1", "prev1"])
     // Same index AND same key (the id survives) — zero remount.
-    expect(out[1].qa?.questionId).toBe("q1")
-    expect(out[1].at).toBe("2026-09-28T09:59:59Z")
+    expect(out[1]).toBe(base[1])
     // Content truth replacement + identity stamping + at re-anchor.
     expect(out[2]).toMatchObject({
       content: "Here is the plan.",
@@ -172,6 +163,15 @@ describe("spliceAnswerEnvelope", () => {
       at: "2026-09-28T10:00:00Z",
       streaming: false,
     })
+  })
+
+  it("takes the settled steps from followUp.intent when the envelope has no top-level steps", () => {
+    const steps = [{ title: "Choose a direction", status: "done" }, { title: "Edit the film", status: "done" }]
+    const rows = spliceAnswerEnvelope(base, {
+      previewId: "prev1",
+      followUp: followUp({ intent: { steps } }),
+    })
+    expect(rows.find(row => row.id === "prev1")?.steps).toEqual(steps)
   })
 
   it("carries follow-up storyboard blocks onto the same drained preview row", () => {
@@ -185,9 +185,7 @@ describe("spliceAnswerEnvelope", () => {
       row.id === "prev1" ? { ...row, birthKey: "birth-preview" } : row,
     )
     const out = spliceAnswerEnvelope(withBirthKey, {
-      optimisticId: "opt1",
       previewId: "prev1",
-      answeredRow,
       followUp: followUp({
         content: "Here is the current board.",
         blocks: [block],
@@ -220,9 +218,7 @@ describe("spliceAnswerEnvelope", () => {
         : row,
     )
     const out = spliceAnswerEnvelope(versioned, {
-      optimisticId: "opt1",
       previewId: "prev1",
-      answeredRow,
       followUp: followUp({ content: "Plain reply", blocks: [] }),
     })
     expect(out[2].blocks).toBeUndefined()
@@ -230,30 +226,24 @@ describe("spliceAnswerEnvelope", () => {
 
   it("flip reconciliation: the envelope's prose REPLACES a divergent typed text", () => {
     const out = spliceAnswerEnvelope(base, {
-      optimisticId: "opt1",
       previewId: "prev1",
-      answeredRow,
       followUp: followUp({ content: "Actually, let me redo that." }),
     })
     expect(out[2].content).toBe("Actually, let me redo that.")
     expect(out[2].streaming).toBe(false)
   })
 
-  it("no QA row (text question): the optimistic block leaves the flow", () => {
+  it("a freeform answer retains the same activity row without adding a chat bubble", () => {
     const out = spliceAnswerEnvelope(base, {
-      optimisticId: "opt1",
       previewId: "prev1",
-      answeredRow: null,
       followUp: followUp({ content: "Starting now." }),
     })
-    expect(out.map((m) => m.id)).toEqual(["u1", "prev1"])
+    expect(out.map((m) => m.id)).toEqual(["u1", "opt1", "prev1"])
   })
 
   it("no follow-up: identity stays, typed text untouched (nothing to stamp)", () => {
     const out = spliceAnswerEnvelope(base, {
-      optimisticId: "opt1",
       previewId: "prev1",
-      answeredRow,
       followUp: null,
     })
     expect(out[2]).toMatchObject({
@@ -265,9 +255,7 @@ describe("spliceAnswerEnvelope", () => {
 
   it("prose-less follow-up (code-composed question): identity stamped, typed text kept", () => {
     const out = spliceAnswerEnvelope(base, {
-      optimisticId: "opt1",
       previewId: "prev1",
-      answeredRow,
       followUp: followUp({
         content: "Which language?",
         question: {
@@ -294,9 +282,7 @@ describe("spliceAnswerEnvelope", () => {
       },
     })]
     const out = spliceAnswerEnvelope(base, {
-      optimisticId: "opt1",
       previewId: "prev1",
-      answeredRow,
       followUp: followUp({ content: "Three candidates are ready.", turn_id: "turn-answer" }),
       pendingCandidates: pending,
     })
@@ -312,9 +298,7 @@ describe("spliceAnswerEnvelope", () => {
 
   it("missing rows are tolerated (a zero-delta turn may never birth the preview bubble)", () => {
     const out = spliceAnswerEnvelope([flowRow({ id: "u1", role: "user" })], {
-      optimisticId: "opt1",
       previewId: "prev1",
-      answeredRow,
       followUp: followUp({ content: "Here is the plan." }),
     })
     expect(out.map((m) => m.id)).toEqual(["u1"])
@@ -325,7 +309,7 @@ describe("spliceAnswerEnvelope", () => {
 it("an upload in an answer continuation keeps its refs on the existing speech seat", () => {
   const rows: OverlayMessage[] = [{ id: "preview", role: "assistant", content: "Uploaded", birthKey: "birth" }]
   const result = spliceAnswerEnvelope(rows, {
-    optimisticId: "qa", previewId: "preview", answeredRow: null,
+    previewId: "preview",
     followUp: followUp({ content: "Uploaded", intent: { type: "answer", output_refs: ["video"] } }),
   })
   expect(result[0]).toMatchObject({ id: "preview", birthKey: "birth", outputRefs: ["video"], streaming: false })

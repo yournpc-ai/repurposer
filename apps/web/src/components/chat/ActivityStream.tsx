@@ -6,6 +6,7 @@ import { AlertCircle, CheckCircle2, ChevronRight, Circle, Film, MinusCircle, Pla
 
 import type {
   ActivityReceipt,
+  AskUserReceipt,
   ActivitySemanticDetail,
   WorkTrailEntry,
   ActivityRowFrame,
@@ -502,6 +503,37 @@ function SkillSavedEvidence({ receipt }: { receipt: SkillSavedReceipt }) {
   )
 }
 
+function AskUserEvidence({ receipt }: { receipt: AskUserReceipt }) {
+  const { t } = useTranslation()
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [pinned, setPinned] = useState(false)
+  const open = hovered || focused || pinned
+  return (
+    <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+      <button type="button" aria-expanded={open} onClick={() => {
+          if (pinned) { setHovered(false); setFocused(false) }
+          setPinned(!pinned)
+        }}
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        onKeyDown={event => { if (event.key === "Escape") { setFocused(false); setHovered(false); setPinned(false) } }}
+        className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground focus-visible:outline-ring">
+        {receipt.decisions.map(pick => pick.label).filter(Boolean).join(" · ") || t("chat.activityReceipt.details")}
+      </button>
+      {open && <div className="mt-2 space-y-2 rounded-md border border-subtle bg-card p-3 text-xs shadow-xs">
+        <p className="text-muted-foreground">{receipt.question}</p>
+        {receipt.decisions.map((pick, index) => <div key={index} className="space-y-1">
+          {pick.question !== receipt.question && <p className="text-muted-foreground">{pick.question}</p>}
+          <p className="font-medium text-foreground">{pick.label}{pick.value && String(pick.value) !== pick.label ? ` · ${pick.value}` : ""}</p>
+          <p className="text-[11px] text-muted-foreground">{t(pick.mode === "bail" ? "chat.activity.askUserDefault"
+            : pick.mode === "freeform" ? "chat.activity.askUserFreeform" : "chat.activity.askUserOption")}</p>
+          {pick.description && <p className="text-muted-foreground">{pick.description}</p>}
+        </div>)}
+      </div>}
+    </div>
+  )
+}
+
 function ActivityEvidence({ receipt }: { receipt: ActivityReceipt }) {
   switch (receipt.kind) {
     case "video_review":
@@ -526,7 +558,7 @@ function ActivityEvidence({ receipt }: { receipt: ActivityReceipt }) {
 const callStatuses: Readonly<Record<string, ToolCallStatus | undefined>> = {
   accepted: "accepted", queued: "queued", active: "running", running: "running",
   completed: "success", succeeded: "success", failed: "error", cancelled: "cancelled",
-  awaiting_authorization: "pending", declined: "denied", provider_unknown: "unknown",
+  awaiting_user: "running", awaiting_authorization: "pending", declined: "denied", provider_unknown: "unknown",
   not_executed: "notExecuted",
 }
 
@@ -587,6 +619,7 @@ function JobDetails({
 
 // Tool keys supply the verb even on thinner native frames with no copy key.
 export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
+  ask_user: "askUser",
   // Composition creation & Skills
   create_video: "createVideo",
   save_composition_as_skill: "saveSkill",
@@ -737,7 +770,7 @@ function trailStep(
         {cleanError && cleanError !== job?.error && <p className="text-xs text-muted-foreground">{cleanError}</p>}
         {hasJobMedia && job && <JobDetails job={job} outputs={outputs} onOpen={onOpen} />}
         {receipt && (
-          receipt.kind === "skill_saved"
+          receipt.kind === "ask_user" ? <AskUserEvidence receipt={receipt} /> : receipt.kind === "skill_saved"
             ? <SkillSavedEvidence receipt={receipt} />
             : <CollapsibleReceipt receipt={receipt} />
         )}

@@ -71,7 +71,7 @@ from app.models.schemas import (
     question_group_digest,
     resolve_recommended_id,
 )
-from app.models.tables import Asset, CompositionVersion, Message, Persona, Project, User
+from app.models.tables import Asset, Message, Persona, Project, User
 from app.pipeline.asset_processing import has_any_text_material
 from app.pipeline.assets import (
     asset_text_content,
@@ -141,6 +141,8 @@ class PlanTurn:
         # calls mint distinct ids).
         self._video_call_counter: int = 0
         # Turn state (filled by the assembly below and the executions):
+        from app.chat.conversation_context import working_context
+        self.working = working_context(conversation)
         self.text = ""
         self.stored: ProjectBrief | None = None
         self.pending_q: Message | None = None
@@ -545,11 +547,12 @@ class PlanTurn:
         # code settles the row (freeform, the user's stated value) and the
         # enriched brief drives the gates below.
         pending_q = self.pending_q
-        if pending_q is not None:
+        if pending_q is not None and not (pending_q.intent or {}).get("media_permission"):
+            from app.models.schemas import BRIEF_QUESTION_SLOTS
             p_slot = (pending_q.question or {}).get("slot")
             proposed_slot = (
                 getattr(brief, p_slot, None)
-                if p_slot and brief is not None
+                if p_slot in BRIEF_QUESTION_SLOTS and brief is not None
                 else None
             )
             if (
@@ -558,11 +561,15 @@ class PlanTurn:
                 and isinstance(proposed_slot.value, str)
                 and proposed_slot.value.strip()
             ):
-                pending_q.answer = AnswerPayload(
+                answer = AnswerPayload(
                     kind="freeform",
                     text=proposed_slot.value.strip(),
                     answered_at=datetime.now(UTC),
-                ).model_dump(mode="json")
+                )
+                from app.chat.service import settle_creative_reply
+                if not await settle_creative_reply(db, pending_q, answer):
+                    self.pending_q = None
+                    return merged_brief
                 await db.flush()
                 self.settled_pending = pending_q
                 self.pending_q = None
@@ -595,7 +602,7 @@ class PlanTurn:
                 )
             return ToolObservation("Steps updated.", ok=True, context_lifetime="call", persist=False)
         if name in EDITOR_NAMES:
-            return await execute_editor(self, name, params)
+            return await execute_editor(self, name, params, statements=self.guard_statements)
         if name == "read_conversation_context":
             return await self._conversation_context.read(params)
         if name in PERCEPTION_TOOLS:
@@ -772,11 +779,18 @@ class PlanTurn:
                             **(act_row.intent or {}),
                             "frame": {**frame, "status": "cancelled", "call_state": "cancelled"},
                         }
-        pending.answer = AnswerPayload(
+        answer = AnswerPayload(
             kind="freeform" if disposition == "answer" else "bail",
-            text=self.text if disposition == "answer" else None,
+            text=self.text,
             answered_at=datetime.now(UTC),
-        ).model_dump(mode="json")
+        )
+        if (pending.intent or {}).get("media_permission"):
+            pending.answer = answer.model_dump(mode="json")
+        else:
+            from app.chat.service import settle_creative_reply
+            if not await settle_creative_reply(self.db, pending, answer, cancelled=disposition == "skip"):
+                self.pending_q = None
+                return
         await self.db.flush()
         self.settled_pending = pending
         self.pending_q = None
@@ -871,28 +885,13 @@ class PlanTurn:
                 "当前已有一张待用户确认的问题卡。请直接用用户的语言自然回答用户刚发的消息，"
                 "并在结尾温和提醒原待确认事项，不要再发起第二个问题。"
             )
-        if params.slot is not None and params.slot in merged_brief.asked:
-            # The ask loop is bounded (每个槽位至多询问一次, each slot asks at most
-            # once): the router re-asked an already-asked slot — the turn is
-            # a plan turn; the 出书门槛 docks the draft-from-persona plan
-            # instead of looping the question.
-            return (
-                f"The question about {params.slot} was already asked. Use the available facts."
-            )
-        # ask 一等动作 (ADR-052 B2, 案 A 双实例): the pre-run router's ONE
-        # question docks through the same machinery the chat path's ask_user
-        # uses — with the plan-path handshake on the payload (slot → the
-        # answer backfills the brief user-stated; default_path → the dock's
-        # muted second line). The brief merge lands as a brief-only row: the
-        # stored plan's intent is preserved verbatim (an ask never clobbers
-        # the plan), and a fresh project's row carries intent=None (never
-        # startable).
+        from app.models.schemas import BRIEF_QUESTION_SLOTS
         if group_items:
             merged_brief.asked = list(dict.fromkeys([
-                *merged_brief.asked, *(item.slot for item in group_items)
+                *merged_brief.asked, *(item.slot for item in group_items if item.slot in BRIEF_QUESTION_SLOTS)
             ]))
             params = params.model_copy(update={"slot": None})
-        elif params.slot is not None:
+        elif params.slot in BRIEF_QUESTION_SLOTS:
             merged_brief.asked = [*merged_brief.asked, params.slot]
         if params.slot == "asset_role":
             # 资产角色消歧 (ADR-078 判词④): the question's options are
@@ -970,6 +969,18 @@ class PlanTurn:
             ),
             intent={"ask": ask.model_dump(mode="json")},
         )
+        from app.providers.llm.turn_trace import record_mid_run_ask
+        assistant_message.turn_id = self.turn_id
+        frame = {"activity_id": str(assistant_message.id), "kind": "read", "tool_name": "ask_user",
+                 "status": "active", "call_state": "awaiting_user", "key": "chat.activity.askUser",
+                 "at": datetime.now(UTC).isoformat()}
+        activity = await _create_message(self.db, self.conversation_id, "assistant", "", turn_id=self.turn_id,
+                                         intent={"type": "activity", "frame": frame, "run_id": self.run_id})
+        assistant_message.intent = {**assistant_message.intent, "ask_activity_id": str(activity.id),
+                                    "at_version": (self._video_base_ref or {}).get("composition_version_id")}
+        if self.on_row_append:
+            await self.on_row_append(activity)
+        record_mid_run_ask("suspend", assistant_message.id)
         self.outcome = (assistant_message, self.settled_pending)
         return None
 
@@ -991,6 +1002,7 @@ class PlanTurn:
             self.conversation_id,
             "assistant",
             prose,
+            intent={"review_pause": True} if params.awaiting_approval else None,
             blocks=None,
         )
         self.outcome = (assistant_message, self.settled_pending)
@@ -1026,10 +1038,13 @@ class PlanTurn:
             and message.question is None
         ):
             intent["turn_prose"] = True
-        final_steps = finalize_steps(self._latest_steps, completed=completed)
+        review_pause = bool(intent.get("review_pause"))
+        paused = bool(message.question) or (review_pause and any(step["status"] == "pending" for step in self._latest_steps or []))
+        final_steps = finalize_steps(self._latest_steps, completed=completed and not paused)
         if final_steps:
             intent["steps"] = final_steps
-            await self._persist_live_steps(final_steps)
+            if not paused:
+                await self._persist_live_steps(final_steps)
         eval_meta = dict(self._last_eval_meta)
         base_ref = getattr(self, "_video_base_ref", None) or {}
         pending_pres = self._video_presentation_pending or {}
@@ -1258,7 +1273,7 @@ async def run_plan_turn(
         on_phase=on_phase, on_activity=on_activity, on_candidates=on_candidates,
         on_row_append=on_row_append, turn_id=turn_id,
     )
-    turn.run_id = run_id
+    turn.run_id = run_id = run_id or (str(turn_id) if turn_id else None)
     from app.chat.context import conversation_messages
     from app.chat.prompts import assemble_video_round
     from app.chat.speech_language import conversation_speech_language
@@ -1287,22 +1302,41 @@ async def run_plan_turn(
             mention_target["version_id"] = authorized_media.intent["version_id"]
     turn._editor_output_pin = mention_target
     opening = await db.get(Message, turn_id) if turn_id is not None else None
-    if opening and (getattr(turn, "_editor_export", None) or {}).get("status") == "available":
-        # The resumed model receives the opening text again. Restore its actual
-        # edits from immutable versions before it decides what remains to do.
-        markers = {m["request"]: m["tool"] for m in (opening.intent or {}).get("editor_commits", [])}
-        if markers:
-            exported_version = await db.get(CompositionVersion, UUID(turn._editor_export["composition_version_id"]))
-            committed = (await db.execute(select(CompositionVersion.request_id, CompositionVersion.version).where(
-                CompositionVersion.composition_id == exported_version.composition_id,
-                CompositionVersion.version <= exported_version.version,
-                CompositionVersion.request_id.in_(markers),
-            ).order_by(CompositionVersion.version))).all()
-            if committed:
-                turn._editor_recent = {
-                    "composition_id": str(exported_version.composition_id), "version_id": str(exported_version.id),
-                    "clips": {}, "applied": [{"tool": markers[key], "version": number} for key, number in committed],
+    from app.chat.video_turn_seats import guard_statements
+    turn.guard_statements = guard_statements(request.message, turn.working["user_decisions"], opening.created_at if opening else None)
+    goal_request = turn.working["active_goal"].get("request")
+    if goal_request and goal_request != request.message:
+        turn.guard_statements.insert(0, goal_request)
+    if opening:
+        from app.chat.editor_recovery import _committed_edits
+        committed = await _committed_edits(db, opening)
+        if committed:
+            latest = committed[-1][1]
+            turn._editor_recent = {
+                "composition_id": str(latest.composition_id), "version_id": str(latest.id), "clips": {},
+                "applied": [{"tool": marker["tool"], "version": version.version} for marker, version in committed
+                            if version.composition_id == latest.composition_id],
+            }
+    if turn.working["latest_preview"]:
+        from app.chat.conversation_context import context_items
+
+        preview = turn.working["latest_preview"]
+        for item in reversed(context_items(conversation.context)):
+            if item["tool"] != "preview_range" or not item["ok"] or not item["media_refs"]:
+                continue
+            evidence = json.loads(item["text"])
+            windows = evidence.get("windows") or [evidence]
+            if (evidence.get("composition_version_id") == preview["composition_version_id"]
+                    and evidence.get("content_digest") == preview["content_digest"]
+                    and windows[-1].get("mp4_sha256") == preview["mp4_sha256"]):
+                turn._editor_last_preview = {
+                    **preview, "version_id": preview["composition_version_id"],
+                    "composition_id": evidence["composition_id"],
+                    "model_media": [ref["type"] for ref in item["media_refs"]],
                 }
+                break
+    answered_this_opening = any(m.turn_id == turn_id and m.question and m.answer
+                                and not (m.intent or {}).get("media_permission") for m in recent or ())
     confirmation = ((opening.intent or {}) if opening is not None else {}).get("video_confirmation")
     from app.chat.video_turn_seats import preceding_delivery
 
@@ -1338,7 +1372,7 @@ async def run_plan_turn(
                 await base_on_loop_event(event)
 
         on_loop_event = on_loop_event_with_retract
-        base_on_interim_prose = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
+        base_on_interim_prose = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id, resuming=answered_this_opening)
 
         async def on_interim_prose_after_flush(text: str) -> None:
             if deferred.armed:
@@ -1347,7 +1381,7 @@ async def run_plan_turn(
 
         interim_prose_hook = on_interim_prose_after_flush
     else:
-        interim_prose_hook = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
+        interim_prose_hook = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id, resuming=answered_this_opening)
     from app.chat.conversation_context import ConversationContext, conversation_context_tool
     from app.chat.turn_tools import video_rejection_stop
     from app.skills.resolution import list_available_skills
@@ -1369,12 +1403,6 @@ async def run_plan_turn(
     from app.pipeline.assets import urls_in_text
     turn.infer_kwargs["pending_question"] = None
 
-    # Carry the resolved request alongside the user's actual dock selection.
-    answered_this_opening = turn_id is not None and authorized_media is None and any(
-        m.turn_id == turn_id and m.question and m.answer and not (m.intent or {}).get("media_permission")
-        for m in recent or ()
-    )
-
     compact_summary = (getattr(conversation, "context", None) or {}).get("compact_summary")
 
     def assemble_round(**facts):
@@ -1391,6 +1419,8 @@ async def run_plan_turn(
         assembly = assemble_video_round({
             **facts,
             "group_answer_submitted": group_answer_submitted,
+            "working_context": turn.working,
+            "guard_statements": turn.guard_statements,
             "answered_this_opening": answered_this_opening,
             "speech_language": speech_language or getattr(conversation, "ui_language", None),
             "mode": "plan",

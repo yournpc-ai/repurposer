@@ -13,7 +13,7 @@
  * live-only double-paragraph bug class). */
 
 import type { OverlayMessage, QuestionMessage } from "./timeline/types"
-import { deliveryOutputRefs, messageReceiptFacts } from "./timeline/history"
+import { deliveryOutputRefs, messageReceiptFacts, parseStepsPlan } from "./timeline/history"
 import { releaseSettledCandidateRows } from "@/lib/chatStreamFrames"
 
 /** 信封散文真值: the follow-up row's prose truth, RAW (the DB's verbatim
@@ -59,48 +59,19 @@ export function planEnvelopePacing(opts: {
   return null
 }
 
-/** The terminal splice (Envelope wins — 原地落定, same discipline as
- * sendChat's finalizePreview): the optimistic QA block becomes the real
- * answered row AT ITS OWN INDEX (same key — never a remount) and the
- * streaming preview settles static under the SAME key with the envelope's
- * content stamped over the typed text. Both rows' absence is tolerated
- * (a zero-delta turn may never have birthed the preview bubble; a
- * task_book / text-question answer carries no QA archive row). */
+/** Apply the final speech to its existing preview row. The decision receipt already lives on the tool row. */
 export function spliceAnswerEnvelope(
   prev: OverlayMessage[],
   args: {
-    optimisticId: string
     previewId: string
-    answeredRow: Omit<OverlayMessage, "id"> | null
     followUp: QuestionMessage | null
     pendingCandidates?: readonly OverlayMessage[]
   },
 ): OverlayMessage[] {
-  const { optimisticId, previewId, answeredRow, followUp } = args
+  const { previewId, followUp } = args
   const prose = followUp ? answerEnvelopeProse(followUp) : ""
+  const followUpSteps = followUp ? parseStepsPlan(followUp.steps, followUp.intent) : undefined
   const spliced = prev.flatMap((m) => {
-    if (m.id === optimisticId)
-      // Keep the optimistic block's KEY — a fresh id unmounts the DOM node
-      // and replays the entrance animation (the 2026-09-08 post-typewriter
-      // QA flicker). "At its own index" means same index AND same key.
-      return answeredRow
-        ? [
-            {
-              ...answeredRow,
-              id: m.id,
-              // The option click's actual display edge belongs to the
-              // optimistic row; the envelope's question created_at is not a
-              // substitute for it (work-segment clock).
-              ...(m.clientVisibleAtMs != null ||
-              answeredRow.clientVisibleAtMs != null
-                ? {
-                    clientVisibleAtMs:
-                      m.clientVisibleAtMs ?? answeredRow.clientVisibleAtMs,
-                  }
-                : {}),
-            },
-          ]
-        : []
     if (m.id === previewId)
       return [
         {
@@ -114,6 +85,7 @@ export function spliceAnswerEnvelope(
           ...(followUp
             ? { ...messageReceiptFacts(followUp.intent), serverMessageId: followUp.id, blocks: followUp.blocks?.length ? followUp.blocks : undefined, outputRefs: deliveryOutputRefs(followUp.intent) }
             : {}),
+          ...(followUpSteps ? { steps: followUpSteps } : {}),
           ...(followUp?.seq != null ? { seq: followUp.seq } : {}),
           // Re-anchor on the server row's created_at — the preview's client
           // clock was only a stand-in (finalizePreview parity).

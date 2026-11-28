@@ -16,11 +16,11 @@ import { messageAssetsFromAttachments, type MessageAttachment } from "@/lib/chat
 import type { SkillReference } from "@/lib/skills"
 import type {
   ActivityReceipt,
+  AskUserReceipt,
   ActivityRowFrame,
   ActivitySemanticDetail,
   ActivitySemanticDetailKind,
   AudioCandidateReceipt,
-  BriefAnswerItem,
   CandidateMemberPayload,
   CandidateSurface,
   ComponentClipReceipt,
@@ -107,20 +107,6 @@ export function answeredQuestionText(
   // this resolver entirely (history replay the echo only), so no
   // "start" branch lives here anymore. QA blocks serve genuine Q&A only.
   return { text: answer.text || answer.option_id || "", muted: false }
-}
-
-export function groupAnswerDisplay(
-  question: QuestionMessage,
-  answers: BriefAnswerItem[],
-) {
-  const items = (question.question?.items ?? []).map((item) => {
-    const answer = answers.find((candidate) => candidate.slot === item.slot)
-    const selected = answer?.kind === "option"
-      ? item.options?.find((option) => option.id === answer.option_id)
-      : undefined
-    return { question: item.question, answer: selected?.label || answer?.text || "" }
-  })
-  return { items }
 }
 
 /** The explicit deterministic-option association persisted on the real user row. */
@@ -368,6 +354,14 @@ function parseAudioCandidates(value: unknown): AudioCandidateReceipt[] | undefin
 export function parseActivityReceipt(value: unknown): ActivityReceipt | undefined {
   const root = receiptRecord(value)
   if (!root) return undefined
+  if (root.kind === "ask_user" && typeof root.question === "string" && Array.isArray(root.decisions)) {
+    const decisions: AskUserReceipt["decisions"] = []
+    for (const pick of root.decisions) {
+      if (typeof pick?.question !== "string" || typeof pick.label !== "string" || typeof pick.mode !== "string") return
+      decisions.push({ question: pick.question, label: pick.label, description: pick.description ?? "", mode: pick.mode, value: pick.value })
+    }
+    return { kind: "ask_user", question: root.question, decisions }
+  }
   if (root.kind === "video_review") return parseVideoReviewReceipt(root)
   if (root.kind === "component") {
     const components = parseComponentClips(root.components)
@@ -778,6 +772,10 @@ export function candidatesLog(intent: unknown): CandidatesLogEvent[] | undefined
  * brought one (the content then differs from the bare question); null when
  * the row carries none (legacy rows, code-composed questions — their
  * content IS the bare question, and the pill's title already says it). */
+export function askActivityId(message?: QuestionMessage | null): string | undefined {
+  return (message?.intent as { ask_activity_id?: string } | null)?.ask_activity_id
+}
+
 export function questionEcho(m: QuestionMessage): string | null {
   const content = (m.content ?? "").trim()
   const bare = (m.question?.question ?? "").trim()
@@ -869,97 +867,31 @@ export function mapHistoryRows(
         assets: messageAssetsFromAttachments(m.attachments ?? []),
       })
     } else if (m.question) {
-      const hasOptions = (m.question.options?.length ?? 0) > 0 || (m.question.items?.length ?? 0) > 0
-      if (m.answer) {
-        if (hasOptions) {
-          // ask 三分解剖: the framing prose replays as its own flow
-          // message first (it sat above the dock live), then the QA
-          // block quotes the BARE question — a refresh reads like the
-          // live flow did.
-          const echo = questionEcho(m)
-          if (echo || m.blocks?.length || deliveryOutputRefs(m.intent).length > 0) {
-            pushRow({
-              id: `${m.id}-echo`,
-              role: "assistant",
-              questionEcho: true,
-              displayRole:
-                m.display_role === "question_framing" || m.display_role === "question_framing_stub"
-                  ? m.display_role
-                  : echo && echo.length >= 40
-                    ? "question_framing"
-                    : "question_framing_stub",
-              content: echo ?? "",
-              outputRefs: deliveryOutputRefs(m.intent),
-              blocks: m.blocks?.length ? m.blocks : undefined,
-              at: m.created_at,
-            })
-          }
-          const display = answeredQuestionText(
-            m.answer,
-            ctx.t,
-          )
-          pushRow({
-            id: m.id,
-            role: "assistant",
-            content: "",
-            at: m.created_at,
-            independentKind: "qa",
-            qa: {
-              question: bareQuestion(m),
-              answer: display.text,
-              muted: display.muted,
-              questionId: m.id,
-              answerKind: m.answer.kind,
-              ...(m.answer.answers?.length ? groupAnswerDisplay(m, m.answer.answers) : {}),
-            },
-          })
-        } else {
-          // 形态律 (ADR-053 R1): an options-empty question's answered
-          // form is the plain message pair — the question line stays a
-          // plain assistant message, no AnsweredQuestion block.
-          pushRow({
-            id: m.id,
-            role: "assistant",
-            content: m.content ?? "",
-            outputRefs: deliveryOutputRefs(m.intent),
-            blocks: m.blocks?.length ? m.blocks : undefined,
-            at: m.created_at,
-          })
-        }
-      } else if (m.question.kind === "question" && !hasOptions) {
-        // 形态律 (ADR-053 R1): a pending TEXT question never docks —
-        // it lives in the flow as a plain assistant message (only
-        // options questions raise the pill).
-        pushRow({
-          id: m.id,
-          role: "assistant",
-          content: m.content ?? "",
-          outputRefs: deliveryOutputRefs(m.intent),
-          blocks: m.blocks?.length ? m.blocks : undefined,
-          at: m.created_at,
-        })
-      } else if (m.question.kind === "question") {
-        // A pending OPTIONS question docks (the pill revives via the
-        // pending_question fetch) — its framing prose replays as a
-        // flow message so the refresh reads like the live flow did.
-        const echo = questionEcho(m)
-        if (echo || m.blocks?.length || deliveryOutputRefs(m.intent).length > 0) {
-          pushRow({
-            id: `${m.id}-echo`,
-            role: "assistant",
-            questionEcho: true,
-            displayRole:
-              m.display_role === "question_framing" || m.display_role === "question_framing_stub"
-                ? m.display_role
-                : echo && echo.length >= 40
-                  ? "question_framing"
-                  : "question_framing_stub",
-            content: echo ?? "",
-            outputRefs: deliveryOutputRefs(m.intent),
-            blocks: m.blocks?.length ? m.blocks : undefined,
-            at: m.created_at,
-          })
-        }
+      // New questions have a durable sibling activity. Older answers render in the same rail.
+      const outputRefs = deliveryOutputRefs(m.intent)
+      if (m.blocks?.length || outputRefs.length) {
+        pushRow({ id: `${m.id}-artifacts`, role: "assistant", content: "", at: m.created_at, blocks: m.blocks ?? undefined, outputRefs })
+      }
+      if (askActivityId(m)) continue
+      if (m.answer && !intentRecord?.native_call_id) {
+        const { question, answer } = m
+        const selected = question.options?.find(option => option.id === answer.option_id)
+        const decisions = question.items?.length ? question.items.map((item, index) => {
+          const pick = answer.answers?.find(value => value.slot === (item.slot || `item_${index + 1}`))
+          const id = pick?.option_id ?? (answer.kind === "bail" ? item.recommended_id : null)
+          const option = item.options?.find(candidate => candidate.id === id)
+          return { question: item.question, mode: pick?.kind ?? answer.kind, value: option?.value,
+            label: option?.label || pick?.text || item.default_path || "", description: option?.description ?? "" }
+        }) : [{ question: bareQuestion(m), mode: answer.kind, value: selected?.value,
+          label: answer.text ? answeredQuestionText(answer, ctx.t).text : selected?.label ?? answeredQuestionText(answer, ctx.t).text,
+          description: selected?.description ?? "" }]
+        pushRow({ id: m.id, role: "assistant", content: "", at: m.created_at, activity: {
+          activity_id: m.id, tool_name: "ask_user", kind: "read", status: "completed",
+          key: "chat.activity.askUserDone", at: m.created_at, call_state: "completed",
+          receipt: { kind: "ask_user", question: bareQuestion(m), decisions },
+        } })
+      } else if (m.content && !(m.question.options?.length || m.question.items?.length)) {
+        pushRow({ id: m.id, role: "assistant", content: m.content, at: m.created_at })
       }
     } else {
       // 永不渲染行 (ADR-108): the rejection forensics ledger and legacy

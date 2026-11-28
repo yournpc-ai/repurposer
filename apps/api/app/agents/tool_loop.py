@@ -1395,6 +1395,9 @@ class ToolLoopAgent:
                     )
                 )
             batched = len(result.tool_calls) > 1
+            terminals = {"ask_user", "answer"}
+            collaboration_batch = (batched and sum(c.name in terminals for c in result.tool_calls) == 1
+                                   and all(c.name in terminals | {"update_steps", "update_focus"} for c in result.tool_calls))
             response_prose = prose
             response_has_prose = bool(prose.strip())
             prose_handled = False
@@ -1413,7 +1416,7 @@ class ToolLoopAgent:
             if batched:
                 observation_tail.append(assistant_message)
 
-            group_id = (assembly.get("model_call_id") or wire_calls[0]["id"]) if batched and self.service_per_call else None
+            group_id = (assembly.get("model_call_id") or wire_calls[0]["id"]) if batched and self.service_per_call and not collaboration_batch else None
             if len({wire["id"] for wire in wire_calls}) != len(wire_calls):
                 raise ValueError("The provider returned ambiguous duplicate native call IDs.")
             members = {}
@@ -1561,7 +1564,7 @@ class ToolLoopAgent:
             group = by_name.get(result.tool_calls[0].name)
             finish_batch = group.finish_batch if group and all(call.name == group.name for call in result.tool_calls) else None
             batch_observations = []
-            if batched and unsafe and not self.service_per_call:
+            if batched and unsafe and not self.service_per_call and not collaboration_batch:
                 # Reject BEFORE any work: no first write, silent drops or forked starts.
                 feedback = "本批未执行。内容写入和终结操作必须单独提交，只有声明为可批量执行的读取或资源准备可以合并。"
                 calls.extend(call.name for call in result.tool_calls)
@@ -1617,9 +1620,14 @@ class ToolLoopAgent:
                 duration = int((time.monotonic() - start) * 1000)
                 return member, observed, duration
 
-            for call_index, call in enumerate(result.tool_calls):
+            execution_order = list(enumerate(result.tool_calls))
+            if collaboration_batch:
+                execution_order.sort(key=lambda pair: pair[1].name in terminals)
+            for call_index, call in execution_order:
                 call_id = call.id or f"call_{iteration}_{call_index}"
                 prose = response_prose if not prose_handled else ""
+                if collaboration_batch:
+                    prose = response_prose if call.name in terminals else ""
                 calls.append(call.name)
                 tool = by_name.get(call.name)
                 if group_id and tool and (tool.terminal or not tool.batchable):

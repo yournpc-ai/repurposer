@@ -85,7 +85,7 @@ async def test_update_steps_parallel_batch_sanitization_and_persistence(database
         ),
         ToolGeneration(
             content="素材已盘点完毕，可以开始制作。",
-            tool_calls=[],
+            tool_calls=[ToolCall(id="report", name="answer", arguments={})],
         ),
     ]
     _, frames = await scripted_chat(database, monkeypatch, owner, project_id, "先盘点素材再做三幕短片", generations)

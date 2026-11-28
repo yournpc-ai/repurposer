@@ -1962,7 +1962,20 @@ def _remember_labels(turn, facts, version_id, digest, number, composition_id=Non
         labels[item["object_id"]] = (window + " 秒的对象", "the object at " + window + " s")
 
 
-async def execute_editor(turn, name, args):
+async def _save_preview_fingerprint(db, turn):
+    from app.chat.conversation_context import lock_context, working_context, store_working_context
+    from app.chat.service import _lock_turn_for_transcript_write
+
+    await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
+    conversation = await lock_context(db, turn.conversation_id)
+    working = working_context(conversation)
+    preview = {key: turn._editor_last_preview[key] for key in ("composition_version_id", "content_digest", "mp4_sha256")}
+    working["latest_preview"] = turn.working["latest_preview"] = preview
+    store_working_context(conversation, working)
+    await db.commit()
+
+
+async def execute_editor(turn, name, args, *, statements=()):
     base = getattr(turn, "_video_base_ref", None)
     exported = getattr(turn, "_editor_export", None) or {}
     if name == "deliver_video" and exported.get("output_id") == str(args.output_id):
@@ -1996,7 +2009,7 @@ async def execute_editor(turn, name, args):
 
         if not turn.project:
             return ToolObservation("A project is required to design and save a voice.", ok=False)
-        if voice_generation_forbidden(getattr(turn, "text", "")):
+        if voice_generation_forbidden(turn.text, statements=statements):
             return ToolObservation(
                 "The user explicitly disallowed voice generation.",
                 ok=False,
@@ -2048,7 +2061,7 @@ async def execute_editor(turn, name, args):
             await turn.db.execute(select(func.pg_advisory_xact_lock(editor_lock_key(turn.turn_id))))
         async with AsyncSessionLocal() as db:
             try:
-                result = await create_video(db, turn, args)
+                result = await create_video(db, turn, args, statements=statements)
                 return ToolObservation(json.dumps(result), version_saved=True)
             except ValueError as exc:
                 return ToolObservation(str(exc), ok=False, user_error=str(exc))
@@ -2063,7 +2076,7 @@ async def execute_editor(turn, name, args):
         from app.chat.editor_media import generate_media
 
         try:
-            return await generate_media(turn, name, args, None, None)
+            return await generate_media(turn, name, args, None, None, statements=statements)
         except (ValueError, PermissionError) as exc:
             return ToolObservation(str(exc), ok=False)
     if not base or turn.project is None:
@@ -2332,7 +2345,7 @@ async def execute_editor(turn, name, args):
 
                 # Submission rechecks ownership and head in its own transaction.
                 await db.close()
-                return await generate_media(turn, name, args, composition, version)
+                return await generate_media(turn, name, args, composition, version, statements=statements)
             if name != "preview_range":
                 raise ValueError("Unknown editor operation.")
             from app.editing.service import storyboard_block, video_version_read
@@ -2413,6 +2426,7 @@ async def execute_editor(turn, name, args):
                     "model_media": [item.type for item in combined_media],
                     "audio_available_to_model": last_ev["audio_available_to_model"],
                 }
+                await _save_preview_fingerprint(db, turn)
                 turn._editor_preview_blocks = blocks
                 turn._video_presentation_pending = last_read
                 batch_payload = {
@@ -2509,6 +2523,7 @@ async def execute_editor(turn, name, args):
                 "model_media": evidence["model_media"],
                 "audio_available_to_model": evidence["audio_available_to_model"],
             }
+            await _save_preview_fingerprint(db, turn)
             block = storyboard_block(read)
             version_id_str = str(version.id)
             blocks = [

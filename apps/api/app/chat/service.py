@@ -20,6 +20,7 @@ from app.chat.suggestions import (
 from app.chat.turn_tools import strip_tool_echoes
 from app.metering import bind_conversation_turn, fold_conversation_usage
 from app.models.schemas import (
+    BRIEF_QUESTION_SLOTS,
     AnswerPayload,
     AnswerRequest,
     AssetStatus,
@@ -508,6 +509,8 @@ def _backfill_brief_slot(project: Project, slot: str, value: str) -> None:
     merge_brief (user-stated 恒胜 — never a 反向覆盖), never a direct write.
     Creates the brief-only row when none exists (defensive — the ask dock
     normally wrote one)."""
+    if slot not in BRIEF_QUESTION_SLOTS:
+        return
     stored = (
         ProjectBrief.model_validate(project.pending_brief)
         if isinstance(project.pending_brief, dict)
@@ -621,6 +624,8 @@ def _backfill_brief_group(project: Project, question: QuestionPayload, answers: 
     for answer in answers:
         update = Brief()
         item = by_slot[answer.slot]
+        if item.slot not in BRIEF_QUESTION_SLOTS:
+            continue
         value = _group_slot_value(item, answer)
         if item.slot == "production_direction" and answer.kind == "freeform":
             from app.chat.readiness import direction_with_known_details
@@ -1187,7 +1192,8 @@ async def _settle_open_questions(
         .all()
     )
     for message in open_questions:
-        message.answer = answer.model_dump(mode="json")
+        if not (message.intent or {}).get("media_permission"):
+            await settle_creative_reply(db, message, answer, cancelled=True)
 
 
 def _match_option(text: str, options: list[Option]) -> Option | None:
@@ -1258,15 +1264,84 @@ def _suggestion_ref_for(message: Message, data: AnswerRequest) -> SuggestionRef 
     )
 
 
+async def settle_creative_reply(db, message, answer, *, cancelled=False):
+    """A typed reply or pivot can race a click on the same dock."""
+    opening = await _lock_turn_for_transcript_write(db, message.turn_id) if message.turn_id else None
+    await db.refresh(message, with_for_update=True)
+    if message.answer:
+        return False
+    message.answer = answer.model_dump(mode="json")
+    if opening is not None:
+        opening.turn_state = "settled"
+    if not cancelled:
+        await record_creative_answer(db, message)
+    elif activity_id := (message.intent or {}).get("ask_activity_id"):
+        activity = await db.get(Message, UUID(activity_id))
+        activity.intent = {**activity.intent, "frame": {**activity.intent["frame"],
+            "status": "cancelled", "call_state": "cancelled", "cancelled_at": message.answer["answered_at"]}}
+    return True
+
+
+async def record_creative_answer(db, message):
+    from app.chat.conversation_context import lock_context, store_working_context, working_context
+    from app.chat.video_turn_seats import asks_for_export, draft_only_request
+
+    question = QuestionPayload.model_validate(message.question)
+    answer = message.answer
+    picks = {pick["slot"]: pick for pick in answer.get("answers", [])}
+    decisions = []
+    grouped = question.items and answer["kind"] in ("group", "bail")
+    for item in question.items if grouped else [question]:
+        pick = picks.get(item.slot, {}) if grouped else answer
+        mode = pick.get("kind", answer["kind"])
+        option_id = pick.get("option_id") or (item.recommended_id if mode == "bail" else None)
+        option = next((opt for opt in item.options if opt.id == option_id), None)
+        if not pick and mode != "bail":
+            continue
+        label = option.label if option else pick.get("text") or item.default_path or question.default_path
+        decisions.append({
+            "question_id": str(message.id), "topic_key": item.slot or "item_1", "question": item.question,
+            "mode": mode, "option_id": option_id, "label": label,
+            "value": option.value if option and option.value is not None else label,
+            "description": option.description if option else "", "decided_at": answer["answered_at"],
+            "at_version": (message.intent or {}).get("at_version"),
+        })
+    conversation = await lock_context(db, message.conversation_id)
+    working = working_context(conversation)
+    working["user_decisions"] = [*working["user_decisions"], *decisions]
+    goal = working["active_goal"]
+    for decision in decisions:
+        words = " ".join(dict.fromkeys(str(decision[key]) for key in ("label", "value", "description") if decision[key]))
+        if goal and (draft_only_request(words) or asks_for_export(words)):
+            goal = {**goal, "wants_delivery": asks_for_export(words)}
+    working["active_goal"] = goal
+    store_working_context(conversation, working)
+    activity_id = (message.intent or {}).get("ask_activity_id")
+    if activity_id:
+        activity = await db.get(Message, UUID(activity_id))
+        frame = activity.intent["frame"]
+        activity.intent = {**activity.intent, "frame": {**frame, "status": "completed", "call_state": "completed",
+            "key": "chat.activity.askUserDone", "settled_at": answer["answered_at"], "receipt": {"kind": "ask_user", "question": question.question,
+                "decisions": decisions}}}
+        return activity
+    return None
+
+
+def opening_state_after(message):
+    if message is not None and message.question and not message.answer and (message.intent or {}).get("ask_activity_id"):
+        return "in_flight"
+    return "settled"
+
+
 async def _continue_chat_answer(
     db: AsyncSession,
     user_id: UUID,
     conversation: Conversation,
     question: QuestionPayload,
     data: AnswerRequest,
-    option_label: str | None,
     *,
     answered_message: Message | None = None,
+    answered_activity: Message | None = None, on_row_update=None,
     suggestion_ref: SuggestionRef | None = None,
     on_delta=None,
     on_phase=None,
@@ -1282,56 +1357,26 @@ async def _continue_chat_answer(
     run_id: str | None = None,
 ) -> Message | None:
     """Persist the user decision before continuing the project editor on the same opening."""
+    recent = await list_conversation_messages(db, conversation.id)
     project = await db.get(Project, conversation.project_id)
-    say = (
-        (data.text if data.kind == "freeform" else None)
-        or option_label
-        or (" · ".join(answer.text or answer.option_id or "" for answer in data.answers) if data.kind == "group" else "")
-    )
-    recent = await list_conversation_messages(db, UUID(str(conversation.id)))
-    if project is not None:
-        if question.items and data.kind in ("group", "bail"):
-            _backfill_brief_group(project, question, answers=data.answers)
-        elif question.slot == "asset_role":
-            if data.kind == "bail":
-                await _settle_default_role_pins(db, project)
-            else:
-                await _settle_role_answer(db, project, data, say)
-        elif question.slot is not None and data.kind != "bail":
-            _backfill_brief_slot(project, question.slot, say)
-    # The user's decision survives model or transport failure.
-    await db.commit()
+    from app.providers.llm.turn_trace import record_mid_run_ask
+    record_mid_run_ask("resume", answered_message.id)
     if on_decision_committed is not None and answered_message is not None:
         await db.refresh(answered_message)
         result = on_decision_committed(answered_message, run_id)
         if result is not None:
             await result
+    if answered_activity is not None and on_row_update:
+        await on_row_update(answered_activity)
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
-    await db.refresh(project)
-    if turn_id is not None:
-        from sqlalchemy import func
-        from app.chat.editor_recovery import editor_lock_key
-        from app.models.database import AsyncSessionLocal
-
-        # Hold the recovery lease throughout this continuation. Native tools
-        # inspect the opening in their own short transactions.
-        await db.execute(select(func.pg_advisory_xact_lock(editor_lock_key(turn_id))))
-        async with AsyncSessionLocal() as state_db:
-            opening = await _lock_turn_for_transcript_write(state_db, turn_id)
-            opening.turn_state = "in_flight"
-            await state_db.commit()
     try:
-        reply = say or "(The user skipped this question.)"
-        opening = next((m for m in recent if m.id == turn_id and m.role == "user"), None)
+        reply = answered_message.answer["text"] or "(The user skipped this question.)"
+        opening = await db.get(Message, turn_id) if turn_id else None
         mentions = []
         attachments = []
-        if opening is not None and data.kind in ("option", "freeform", "group"):
-            # A dock selection resolves a detail of the persisted request. The option
-            # label alone can look like an instruction to generate an entirely new asset.
-            choice = next((o for o in question.options if data.kind == "option" and o.id == data.option_id), None)
-            detail = f"\nSelected option description: {choice.description}" if choice and choice.description else ""
-            reply = f"{opening.content}\n\nQuestion: {question.question}\nUser answer: {reply}{detail}"
+        if opening is not None:
+            reply = opening.content or reply
             mentions = opening.mentions or []
             attachments = opening.attachments or []
         follow_up, _ = await _plan_turn(
@@ -1346,7 +1391,7 @@ async def _continue_chat_answer(
         )
         if turn_id is not None:
             opening = await _lock_turn_for_final_commit(db, turn_id)
-            opening.turn_state = "settled"
+            opening.turn_state = opening_state_after(follow_up)
     except BaseException:
         await db.rollback()
         if turn_id is not None:
@@ -1355,28 +1400,10 @@ async def _continue_chat_answer(
     return follow_up
 
 
-async def answer_question(
-    db: AsyncSession,
-    user_id: UUID,
-    message_id: UUID,
-    data: AnswerRequest,
-    on_delta=None,
-    on_phase=None,
-    on_tool_call=None,
-    on_tool_ready=None,
-    on_interim_prose=None,
-    on_loop_event=None,
-    on_activity=None,
-    on_candidates=None,
-    on_row_append=None,
-    on_decision_committed=None,
-    turn_id: UUID | None = None,
-    run_id: str | None = None,
-) -> tuple[Message, Message | None]:
-    """Record one authorized answer and continue the original Chat opening."""
-    media_receipt = await db.get(Message, message_id)
-    if media_receipt is not None and (media_receipt.intent or {}).get("media_permission"):
-        await _lock_turn_for_transcript_write(db, media_receipt.turn_id)
+async def _claim_question_answer(db, user_id, message_id, data):
+    source = await db.get(Message, message_id)
+    if source is not None and source.turn_id:
+        await _lock_turn_for_transcript_write(db, source.turn_id)
 
     # Serialize decisions on this question. The second writer sees the committed answer.
     message = await db.get(
@@ -1387,7 +1414,6 @@ async def answer_question(
     # A dock answer creates no synthetic user row. Its continuation inherits
     # the answered question's persisted opening-turn association; an explicit
     # caller-owned turn (chat-reply Start) wins when supplied.
-    turn_id = turn_id or message.turn_id
     conversation = await db.get(Conversation, message.conversation_id)
     if conversation is None or UUID(str(conversation.user_id)) != user_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found")
@@ -1403,6 +1429,8 @@ async def answer_question(
             status.HTTP_409_CONFLICT, {"code": "question.already_answered"}
         )
     option_label: str | None = None
+    if data.kind == "freeform" and not question.allow_freeform:
+        raise HTTPException(422, "Select an option from this question.")
     if data.kind == "option":
         if not question.options:
             raise HTTPException(
@@ -1444,6 +1472,67 @@ async def answer_question(
         answered_at=datetime.now(UTC),
     ).model_dump(mode="json")
 
+    return message, conversation, question, data
+
+
+async def answer_question(
+    db: AsyncSession,
+    user_id: UUID,
+    message_id: UUID,
+    data: AnswerRequest,
+    on_delta=None,
+    on_phase=None,
+    on_tool_call=None,
+    on_tool_ready=None,
+    on_interim_prose=None,
+    on_loop_event=None,
+    on_activity=None,
+    on_candidates=None,
+    on_row_append=None,
+    on_row_update=None,
+    on_decision_committed=None,
+    turn_id: UUID | None = None,
+    run_id: str | None = None,
+) -> tuple[Message, Message | None]:
+    """Record one authorized answer and continue the original Chat opening."""
+    from sqlalchemy import func
+    from app.chat.editor_recovery import editor_lock_key
+    from app.models.database import AsyncSessionLocal
+
+    source = await db.scalar(select(Message).join(Conversation, Conversation.id == Message.conversation_id)
+                             .where(Message.id == message_id, Conversation.user_id == user_id))
+    if source is None:
+        raise HTTPException(404, "Message not found")
+    turn_id = turn_id or source.turn_id
+    if (source.intent or {}).get("media_permission"):
+        message, conversation, question, data = await _claim_question_answer(db, user_id, message_id, data)
+    else:
+        # This session owns the lease before the independent decision transaction
+        # makes the answer visible. Refresh cannot recover the opening between them.
+        if turn_id:
+            await db.execute(select(func.pg_advisory_xact_lock(editor_lock_key(turn_id))))
+        async with AsyncSessionLocal() as writer:
+            message, conversation, question, data = await _claim_question_answer(writer, user_id, message_id, data)
+            activity = await record_creative_answer(writer, message)
+            project = await writer.get(Project, conversation.project_id)
+            say = message.answer["text"] or ""
+            if project is not None:
+                if question.items and data.kind in ("group", "bail"):
+                    _backfill_brief_group(project, question, answers=data.answers)
+                elif question.slot == "asset_role":
+                    if data.kind == "bail":
+                        await _settle_default_role_pins(writer, project)
+                    else:
+                        await _settle_role_answer(writer, project, data, say)
+                elif question.slot is not None and data.kind != "bail":
+                    _backfill_brief_slot(project, question.slot, say)
+            if turn_id:
+                opening = await _lock_turn_for_transcript_write(writer, turn_id)
+                opening.turn_state = "in_flight"
+            await writer.commit()
+        message = await db.get(Message, message_id, populate_existing=True)
+        conversation = await db.get(Conversation, message.conversation_id, populate_existing=True)
+
     follow_up: Message | None = None
     # 会话层计量 (ADR-117 D3): the continuation branches below are the LLM
     # seats — each binds its own ledger (the elif chain is exclusive) and
@@ -1455,9 +1544,7 @@ async def answer_question(
     )
 
     if (message.intent or {}).get("media_permission"):
-        from sqlalchemy import func
         from app.chat.editor_media import answer_media_permission, wait_for_media_result, continue_media_turn
-        from app.chat.editor_recovery import editor_lock_key
 
         if data.kind not in ("option", "bail"):
             raise HTTPException(422, "Select Allow or Decline.")
@@ -1491,12 +1578,8 @@ async def answer_question(
                     on_loop_event=on_loop_event, on_activity=on_activity, on_candidates=on_candidates,
                     on_row_append=on_row_append,
                 )
-    elif question.kind == "question" and (
-        data.kind in ("option", "freeform", "group")
-        or (data.kind == "bail" and (question.slot is not None or question.items))
-    ):
-        # 续聊: the answer unblocks the conversation — the user's pick is
-        # their say for the next turn, with the answered question in context.
+    elif question.kind == "question":
+        run_id = (message.intent or {}).get("run_id") or run_id
         with bind_conversation_turn(
             conversation_id=conversation.id, turn_id=turn_id or message.id,
             project_id=conversation.project_id,
@@ -1508,8 +1591,8 @@ async def answer_question(
                     conversation,
                     question,
                     data,
-                    option_label,
                     answered_message=message,
+                    answered_activity=activity, on_row_update=on_row_update,
                     suggestion_ref=_suggestion_ref_for(message, data),
                     on_delta=on_delta,
                     on_phase=on_phase,
@@ -1685,38 +1768,6 @@ async def prepare_chat_turn(
         db, user_id, request.project_id, request.conversation_id
     )
     conversation_id = UUID(str(conversation.id))
-    project_row = await db.get(Project, request.project_id)
-    conv_ctx = dict(conversation.context or {"schema_version": 1, "items": []})
-    if (
-        project_row is not None
-        and request.message.strip()
-        and should_auto_upgrade_title(
-            project_row.title,
-            auto_title=conv_ctx.get("auto_project_title"),
-            user_edited=bool(project_row.title_user_edited),
-            is_project=True,
-        )
-    ):
-        derived_proj = derive_project_title(request.message, fallback=project_row.title or "Untitled")
-        project_row.title = derived_proj
-        conv_ctx["auto_project_title"] = derived_proj
-    if (
-        request.message.strip()
-        and should_auto_upgrade_title(
-            conversation.title,
-            auto_title=conv_ctx.get("auto_title"),
-            user_edited=bool(conversation.title_user_edited or conv_ctx.get("title_user_edited")),
-        )
-    ):
-        next_title = _auto_conversation_title(
-            request.message,
-            project_title=project_row.title if project_row is not None else None,
-        )
-        conversation.title = next_title
-        conv_ctx["auto_title"] = next_title
-        conv_ctx.setdefault("title_stage", "l0")
-    conversation.context = conv_ctx
-    conversation.updated_at = datetime.now(UTC)
     if request.first_message:
         # The sequence counter also survives a zero-visible Stop retraction.
         # Allocate the opener's sequence in this transaction so an admission
@@ -1730,15 +1781,6 @@ async def prepare_chat_turn(
         db.info.setdefault(_FRESH_CONVERSATIONS_INFO, set()).add(conversation_id)
     from app.chat.editor_recovery import recover_interrupted_edits
     await recover_interrupted_edits(db, conversation_id)
-    # Worker-born speech and deterministic chrome inherit this locale owner;
-    # plan/chat instead infer speech from user messages and history. None-safe:
-    # outside a request there is nothing to stamp, and a worker path never
-    # erases the owner.
-    from app.ui_locale import current_ui_language  # deferred: request ctx
-
-    _ui = current_ui_language()
-    if _ui:
-        conversation.ui_language = _ui
     from app.skills.resolution import SkillResolutionError, resolve_chat_skill
     from app.skills.store import SkillNotFoundError
 
@@ -1792,15 +1834,11 @@ async def prepare_chat_turn(
     answered_question: Message | None = None
     if pending is not None:
         pending_payload = QuestionPayload.model_validate(pending.question)
-        if pending_payload.kind == "question":
+        if pending_payload.kind == "question" and not (pending.intent or {}).get("media_permission"):
             matched = _match_option(request.message, pending_payload.options)
-            if matched is not None:
-                pending.answer = AnswerPayload(
-                    kind="option",
-                    option_id=matched.id,
-                    text=matched.label,
-                    answered_at=datetime.now(UTC),
-                ).model_dump(mode="json")
+            if matched is not None and await settle_creative_reply(db, pending, AnswerPayload(
+                kind="option", option_id=matched.id, text=matched.label, answered_at=datetime.now(UTC),
+            )):
                 answered_question = pending
                 # The durable user row owns its turn; this explicit association
                 # lets live and history suppress only its duplicate option bubble.
@@ -1832,6 +1870,59 @@ async def prepare_chat_turn(
         if confirmation is not None:
             user_message.intent = {**(user_message.intent or {}), "video_confirmation": confirmation}
 
+    from app.chat.conversation_context import lock_context, working_context, store_working_context
+    conversation = await lock_context(db, conversation_id)
+    conv_ctx = dict(conversation.context or {"schema_version": 1, "items": []})
+    if (
+        project is not None
+        and request.message.strip()
+        and should_auto_upgrade_title(
+            project.title,
+            auto_title=conv_ctx.get("auto_project_title"),
+            user_edited=bool(project.title_user_edited),
+            is_project=True,
+        )
+    ):
+        derived_proj = derive_project_title(request.message, fallback=project.title or "Untitled")
+        project.title = derived_proj
+        conv_ctx["auto_project_title"] = derived_proj
+    if (
+        request.message.strip()
+        and should_auto_upgrade_title(
+            conversation.title,
+            auto_title=conv_ctx.get("auto_title"),
+            user_edited=bool(conversation.title_user_edited or conv_ctx.get("title_user_edited")),
+        )
+    ):
+        next_title = _auto_conversation_title(
+            request.message,
+            project_title=project.title if project is not None else None,
+        )
+        conversation.title = next_title
+        conv_ctx["auto_title"] = next_title
+        conv_ctx.setdefault("title_stage", "l0")
+    conversation.context = conv_ctx
+    conversation.updated_at = datetime.now(UTC)
+    # Worker-born speech and deterministic chrome inherit this locale owner;
+    # plan/chat instead infer speech from user messages and history. None-safe:
+    # outside a request there is nothing to stamp, and a worker path never
+    # erases the owner.
+    from app.ui_locale import current_ui_language  # deferred: request ctx
+
+    _ui = current_ui_language()
+    if _ui:
+        conversation.ui_language = _ui
+    from app.chat.video_turn_seats import asks_for_export, draft_only_request, approves_review
+    working = working_context(conversation)
+    previous = working["active_goal"]
+    prior = next((m for m in reversed(history) if m.role == "assistant" and m.content), None)
+    inherited = (previous.get("wants_delivery") and not previous["delivered"] and prior
+                 and (prior.intent or {}).get("review_pause") and approves_review(request.message))
+    if not inherited and (not pending or draft_only_request(request.message)
+                          or asks_for_export(request.message)):
+        working["active_goal"] = {"request": request.message, "wants_delivery": asks_for_export(request.message),
+                                  "delivered": False}
+    store_working_context(conversation, working)
     await db.commit()
 
     # 标记随这次 commit 死亡: the fresh-conversation mark's only purpose
@@ -1964,7 +2055,7 @@ async def persist_partial_prose(
 
 
 def _interim_prose_callback(
-    db, conversation_id, on_interim_prose=None, turn_id: UUID | None = None, run_id: str | None = None
+    db, conversation_id, on_interim_prose=None, turn_id: UUID | None = None, run_id: str | None = None, *, resuming=False
 ):
     """Persist interim prose before exposing its stable row identity on SSE.
 
@@ -1976,7 +2067,7 @@ def _interim_prose_callback(
     """
     import inspect
 
-    emitted_count = 0
+    emitted_count = int(resuming)
     accepts_display_role = False
     if on_interim_prose is not None:
         try:
@@ -2100,6 +2191,11 @@ async def stop_turn_at_visible_frontier(
     media_rows = {m.id for m in assistant_rows if (m.intent or {}).get("editor_media")
                  and ((m.intent or {}).get("media_job") or (m.intent or {}).get("export_job") or (m.intent or {}).get("media_result"))}
     for m in assistant_rows:
+        ask_activity = (m.intent or {}).get("ask_activity_id")
+        if ask_activity and m.question and not m.answer:
+            m.answer = AnswerPayload(kind="bail", text="Stopped", answered_at=datetime.now(UTC)).model_dump(mode="json")
+            visible_structure.add(m.id)
+            visible_activity.add(UUID(ask_activity))
         permission = (m.intent or {}).get("media_permission")
         if permission and (m.intent.get("media_receipt_id") or permission.get("recovery_quote")):
             media_rows.add(m.id)
@@ -2150,10 +2246,10 @@ async def stop_turn_at_visible_frontier(
         if message_id in visible_activity or message_id in members:
             frame = dict((message.intent or {}).get("frame") or {})
             if frame.get("status") == "active":
-                if message_id in members:
+                if message_id in members or frame.get("call_state") == "awaiting_user":
                     frame["call_state"] = "not_executed" if frame.get("call_state") == "queued" else "cancelled"
                 frame.update({"status": "cancelled", "cancelled_at": now})
-                message.intent = {"type": ACTIVITY_ROW_TYPE, "frame": frame}
+                message.intent = {**message.intent, "frame": frame}
     row.intent = {
         **(row.intent or {}),
         "stop_requested_at": now,
@@ -2362,8 +2458,7 @@ async def execute_chat_turn(
             **(turn_row.intent or {}),
             "answered_question_id": str(prepared.answered_question.id),
         }
-    turn_row.turn_state = "settled"
-    prepared.user_message.turn_state = "settled"
+    turn_row.turn_state = prepared.user_message.turn_state = opening_state_after(assistant_message)
     conv_row = await db.get(Conversation, prepared.conversation_id)
     if conv_row is not None:
         conv_row.updated_at = datetime.now(UTC)

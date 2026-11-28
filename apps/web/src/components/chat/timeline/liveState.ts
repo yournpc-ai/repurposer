@@ -2,6 +2,7 @@
  * Consolidates activity/thinking/fold/streaming ownership so AgentThread and
  * ChatConversation share one conflict-free source of truth. */
 
+import { isAwaitingUser } from "./activity"
 import { activityAssetKey } from "./history"
 import type {
   ActivityFramePayload,
@@ -89,23 +90,26 @@ export function selectChatLiveState(input: ChatLiveStateInput): ChatLiveState {
   } = input
 
   let workFold: ActivityFoldUnit | undefined
+  let waitingFold: ActivityFoldUnit | undefined
   let currentTurnOpenFold: ActivityFoldUnit | undefined
   for (let i = conversationUnits.length - 1; i >= 0; i -= 1) {
     const unit = conversationUnits[i]
     if (unit.kind !== "activityFold" || !unit.openTail) continue
     if (!workFold) workFold = unit
+    if (!waitingFold && isAwaitingUser(unit.liveActivity)) waitingFold = unit
     if (chatBusy && !currentTurnOpenFold && currentActivityRowKeys.has(unit.rowKey)) {
       currentTurnOpenFold = unit
     }
   }
 
+  const waitingAsk = (!chatBusy || waitingFold === currentTurnOpenFold) ? waitingFold?.liveActivity : undefined
   const visibleProseTyping =
     proseActive &&
     messages.some((m) => m.streaming && m.content.trim().length > 0)
 
   const activeActivity = activities.find((a) => a.status === "active" && a.kind !== "focus" && a.kind !== "steps")
   const trimmedFocus = rawLiveFocus?.trim() || null
-  const liveFocus = chatBusy && !visibleProseTyping && trimmedFocus ? trimmedFocus : null
+  const liveFocus = !waitingAsk && chatBusy && !visibleProseTyping && trimmedFocus ? trimmedFocus : null
   const processingAssets = assets.filter(
     (a) =>
       sentAssetIds.has(a.id) &&
@@ -113,6 +117,7 @@ export function selectChatLiveState(input: ChatLiveStateInput): ChatLiveState {
   )
 
   const nowRow: NowRowPayload | null = (() => {
+    if (waitingAsk) return waitingAsk
     if (
       chatBusy &&
       activeActivity &&
@@ -156,7 +161,9 @@ export function selectChatLiveState(input: ChatLiveStateInput): ChatLiveState {
   })()
 
   let liveFold: ActivityFoldUnit | null = currentTurnOpenFold ?? null
-  if (workFold && recoveredJobTurn && workFold.turnId === recoveredJobTurn) {
+  if (waitingAsk && waitingFold) {
+    liveFold = waitingFold
+  } else if (workFold && recoveredJobTurn && workFold.turnId === recoveredJobTurn) {
     liveFold = workFold
   }
   const liveWorkFoldKey = liveFold ? liveFold.rowKey : null
@@ -183,7 +190,7 @@ export function selectChatLiveState(input: ChatLiveStateInput): ChatLiveState {
     ? "streaming_final"
     : isPostToolThinking
       ? "live_post_tool_thinking"
-      : chatBusy || recoveredJobTurn != null || processingAssets.length > 0
+      : waitingAsk || chatBusy || recoveredJobTurn != null || processingAssets.length > 0
         ? "live_working"
         : "idle"
 

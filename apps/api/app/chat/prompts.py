@@ -59,12 +59,12 @@ def _native_creation_tools(tools, *, facts):
     constraints = explicit_design_constraints(
         facts.get("user_text") or "",
         constraints=project.get("user_stated_constraints") or (),
-        brief=pending,
+        brief=pending, statements=facts.get("guard_statements", ()),
     )
     external = isinstance(facts.get("explicit_skill", facts.get("skill")), ExternalSkillReference)
     from app.chat.editor_create import voice_generation_forbidden
 
-    voice_excluded = voice_generation_forbidden(facts.get("user_text") or "")
+    voice_excluded = voice_generation_forbidden(facts.get("user_text") or "", statements=facts.get("guard_statements", ()))
     fixed_voice = (
         any(r.get("role") == "narration" and r.get("status") == "available"
             for r in facts.get("media_receipts") or [])
@@ -153,6 +153,8 @@ def _export_only_request(user_text: str) -> bool:
 
 def assemble_video_round(facts: dict) -> RoundAssembly:
     def finish(*, context, prefix="", template_files=(), **kwargs):
+        if working := facts.get("working_context"):
+            context["working_context"] = {k: working[k] for k in ("user_decisions", "active_goal", "latest_preview")}
         trace = {}
         if collector() is not None:
             resources = getattr(facts.get("snapshot"), "resources", ())
@@ -181,6 +183,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             }
         return RoundAssembly(context=prefix + json.dumps(context, ensure_ascii=False), trace=trace, **kwargs)
 
+    dialogue_names = {"answer"} if (facts.get("delivered") or {}).get("delivered_to_chat") else {"answer", "ask_user"}
     confirmation = facts.get("video_confirmation")
     if confirmation and confirmation["action"] in {"wait", "stale", "existing_export"}:
         action = confirmation["action"]
@@ -190,11 +193,11 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             "existing_export": "按导出任务的实际状态和回执作答。有交付消息时才能说已交付。",
         }
         return finish(
-            tools=[tool for tool in facts["tools"] if tool.name == "answer"],
+            tools=[tool for tool in facts["tools"] if tool.name in dialogue_names],
             system=f"用用户在本次对话中使用的语言作答。{rules[action]} 若只需告知情况，先在消息正文中说明，再调用 answer。",
             context={"video_confirmation": confirmation},
             stage="video_confirmation", include_project_context=False,
-            include_observation_media=False, opening_text=facts.get("user_text") or "",
+            include_observation_media=False,
         )
 
     snapshot = facts.get("snapshot")
@@ -218,7 +221,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         if pending and (pending_ctx := _pending_question_context(pending)):
             present_ctx["pending_question"] = pending_ctx
         return finish(
-            tools=[tool for tool in facts["tools"] if tool.name == "answer"],
+            tools=[tool for tool in facts["tools"] if tool.name in dialogue_names],
             system="用用户在本次对话中使用的语言作答。作品已经保存。根据本次保存回执展示实际版本，然后调用 answer（若无需结算待决卡也可直接在正文答复）。\n" + presentation,
             context=present_ctx, prefix="当前视频轮次（目标和状态由服务端提供）：\n",
             template_files=["chat/_video_presentation.j2"],
@@ -335,9 +338,9 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         from app.catalog.search import TOOLS as catalog_tools
         names.update(catalog_tools)
         context["creative_catalog"] = editor_catalog_guidance()
-        if media_generation_forbidden(user_text):
-            names.difference_update({"generate_voice", "design_voice", "generate_music", "generate_image", "generate_sfx"})
-        elif voice_generation_forbidden(user_text):
+        if media_generation_forbidden(user_text, statements=facts.get("guard_statements", ())):
+            names.difference_update({"generate_music", "generate_image", "generate_sfx"})
+        if voice_generation_forbidden(user_text, statements=facts.get("guard_statements", ())):
             names.difference_update({"generate_voice", "design_voice"})
         if not native_creation:
             names.discard("create_video")
@@ -347,8 +350,6 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         completed_delivery = facts.get("delivered") or {}
         if selected:
             names.update({"prepare_video_materials", "get_asset"})
-            if completed_delivery.get("composition_version_id") == selected["version_id"]:
-                names.discard("ask_user")
         website_evidence_rule = ""
         if native_creation:
             readiness = compute_source_readiness(
@@ -412,10 +413,13 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                     names.discard("create_video")
                     names.discard("instantiate_skill_blueprint")
         from app.chat.video_turn_seats import asks_for_export, draft_only_request
+        goal = (facts.get("working_context") or {}).get("active_goal") or {}
+        wants_delivery = goal.get("wants_delivery", asks_for_export(user_text))
+        draft_only = not wants_delivery and any(draft_only_request(s) for s in facts.get("guard_statements") or [user_text])
         delivery = facts.get("preceding_delivery") or {}
         if selected and delivery.get("composition_id") == selected["composition_id"]:
             context["preceding_reviewed_delivery"] = delivery
-            if recent.get("version_id") == selected["version_id"] and asks_for_export(user_text):
+            if recent.get("version_id") == selected["version_id"] and wants_delivery:
                 delivered = facts.get("delivered") or {}
                 exported = facts.get("exported") or {}
                 context["revised_delivery"] = {
@@ -424,11 +428,11 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                     "output": exported if exported.get("composition_version_id") == selected["version_id"] else None,
                     "chat_delivery": delivered if delivered.get("composition_version_id") == selected["version_id"] else None,
                 }
-        if not asks_for_export(user_text) and not hint.get("output_id") and not confirmation:
+        if not wants_delivery and not hint.get("output_id") and not confirmation:
             context["delivery_scope"] = "The opening does not explicitly request formal export. Complete the requested editing or preview and report the saved result. A separate formal export would require confirmation."
         elif (
-            asks_for_export(user_text)
-            and not draft_only_request(user_text)
+            wants_delivery
+            and not draft_only
             and selected is not None
             and not (facts.get("delivered") or {}).get("composition_version_id") == selected["version_id"]
         ):
@@ -445,17 +449,17 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                         "Call deliver_video immediately and reply with your concise editor handoff."
                     )
                 else:
-                    names.intersection_update({"export_video", "answer"})
+                    names.intersection_update({"export_video", "answer", "preview_range"})
                     context["delivery_scope"] = (
                         "The user requested immediate formal export of the current saved draft without further edits. "
-                        "Call export_video once (which renders and delivers the final MP4 directly) and reply with your concise editor handoff."
+                        "Inspect preview_range if the current version lacks matching preview evidence. Call export_video once (which renders and delivers the final MP4 directly) and reply with your concise editor handoff."
                     )
             else:
                 context["delivery_scope"] = (
                     "The user requested a finished video. Complete all visual/audio quality checks during free preview_range, "
                     "then call export_video ONCE to render and deliver the final MP4 directly to the user (do not re-run review_video or re-export after export_video succeeds)."
                 )
-        if draft_only_request(user_text):
+        if draft_only:
             context["delivery_scope"] = "Save the requested work and report any requested preview. Formal export is outside this request."
             context.pop("revised_delivery", None)
             names.discard("export_video")
@@ -463,7 +467,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         if hint.get("output_id") and selected is None:
             context["revision_target_status"] = "The referenced Output is historical. It can be reviewed and delivered as saved. Ask which baseline to use before editing."
             names = {"ask_user", "answer", "review_video"}
-            if not draft_only_request(user_text) and facts.get("reviewed_output_id") == hint["output_id"]:
+            if not draft_only and facts.get("reviewed_output_id") == hint["output_id"]:
                 names.add("deliver_video")
 
         exported = facts.get("exported") or {}
@@ -489,13 +493,13 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 names = {"answer", "review_video", "deliver_video"}
 
         def dialogue_wire(description, parameters):
-            pruned = {"brief", "material_text", "material_urls", "slot"}
-            if not native_creation:
-                pruned.add("items")
+            pruned = {"brief", "material_text", "material_urls"}
             return description, prune_wire_parameters(parameters, pruned)
 
-        if (facts.get("authorized_media") or {}).get("status") == "available":
+        if completed_delivery.get("delivered_to_chat"):
             names.discard("ask_user")
+        else:
+            names.add("ask_user")
 
         from app.chat.turn_tools import tools_for_bound_skill
         package_ref = facts.get("skill") if facts.get("package_active") else None
@@ -511,9 +515,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
 
             return replace(tool, wire_view=view, description=(
                 "根据实际结果结束本轮；也可以直接在消息正文答复。" if tool.name == "answer" else (
-                    "发起一次单卡确认：当需要确认多个制作偏好（如故事创作偏向、是否要旁白、旁白语言、字幕语言、时长）时，用 items 数组在同一张卡片里一次收集，不要拆成多轮追问。"
-                    if native_creation
-                    else "询问一个确定目标所需的问题。"
+                    "需要用户作创作取舍时提问；有关联的多个取舍可用 items 合并到同一张卡。"
                 )
             ))
 
@@ -556,10 +558,10 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             "你刚才只输出了过程说明而没有调用工具，成片尚未完成交付。"
             "请立即调用下一步工具继续推进（素材已齐就直接调用 create_video 一次性成稿；"
             "已成稿则在免费预览自检通过后调用 export_video 一次性正式导出并直接交付成片）。"
-            "只有遇到无法恢复的错误必须中止时，才调用 answer 工具如实说明。"
+            "需要用户审阅完整稿件时，在正文呈稿后调用 answer。"
             if (
-                asks_for_export(user_text)
-                and not draft_only_request(user_text)
+                wants_delivery
+                and not draft_only
                 and not pending
                 and not media_ready
                 and not facts.get("awaiting_media_authorization")
@@ -576,7 +578,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             tools=tools,
             system=system_prompt,
             context=context, include_project_context=False,
-            opening_text=None if native_creation else user_text, enforce_offered_tools=True,
+            opening_text=None, enforce_offered_tools=True,
             stream_prose=not media_ready and not facts.get("editor_labels") and (
                 native_creation or bool(selected and not facts.get("authorized_media"))
             ),
@@ -588,20 +590,20 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         )
     if pending and (pending_ctx := _pending_question_context(pending)):
         return finish(
-            tools=[tool for tool in facts["tools"] if tool.name == "answer"],
+            tools=[tool for tool in facts["tools"] if tool.name in dialogue_names],
             system=(
                 "用用户在本次对话中使用的语言自然、完整地回答用户刚发的消息。"
                 "当前仍有待确认的问题卡：若用户只是顺口提问，保持 pending_disposition='none' 并在结尾用一句同事口吻温和拉回原问题；"
                 "若用户明确取消或改走新方向，传入 pending_disposition='skip'。不要暴露内部机制，也无需重复提问。"
             ),
             context={"pending_question": pending_ctx},
-            include_project_context=False, opening_text=user_text, enforce_offered_tools=True,
+            include_project_context=False, enforce_offered_tools=True,
             allow_bare_reply=True,
         )
     return finish(
-        tools=[tool for tool in facts["tools"] if tool.name == "answer"],
+        tools=[tool for tool in facts["tools"] if tool.name in dialogue_names],
         system="保留现有成果。当前无法确定可编辑作品时，如实说明，不调用旧创作协议。",
         context={"video_target": "unresolved"},
-        include_project_context=False, opening_text=user_text, enforce_offered_tools=True,
+        include_project_context=False, enforce_offered_tools=True,
         allow_bare_reply=True,
     )

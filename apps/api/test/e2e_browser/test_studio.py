@@ -30,14 +30,28 @@ async def test_question_to_video(studio):
     page = studio.page
     question = "Which direction should the launch take?"
     intro = "Let's choose a direction."
-    studio.script(tool("list_project_media", {}, intro), tool("ask_user", {"question": question, "options": [
+    ask = tool("ask_user", {"question": question, "options": [
         {"id": "bold", "label": "Bold typography"}, {"id": "quiet", "label": "Quiet editorial"},
-    ]}, "Pick a direction below."))
+    ]}, "Pick a direction below.")
+    ask.tool_calls.extend(tool("update_steps", {"steps": [
+        {"title": "Choose a direction", "status": "in_progress"}, {"title": "Edit the film", "status": "pending"},
+    ]}).tool_calls)
+    studio.script(tool("list_project_media", {}, intro), ask)
     response = await studio.send("Create a launch film. Ask me about its direction first.")
     frames = parse_sse_frames(await response.text())
     assert any(intro in str(payload) for event, payload in frames if event in {"assistant.interim_prose", "assistant.delta"}), frames
-    choice = page.get_by_role("button", name=re.compile("Bold typography"))
-    await studio.capture("01-question", page.get_by_text(intro, exact=True), choice)
+    choice = page.get_by_role("option", name="Bold typography")
+    waiting = page.get_by_role("button", name=re.compile(r"Waiting for your answer… .+"))
+    steps = page.get_by_test_id("steps-plan-card")
+    await expect(steps.get_by_text("Choose a direction")).to_be_visible()
+    await studio.capture("01-question", page.get_by_text(re.compile("Let.s choose a direction")), choice, waiting)
+    await page.reload()
+    await expect(choice).to_be_visible()
+    await expect(steps.get_by_text("Choose a direction")).to_be_visible()
+    await expect(waiting).to_be_visible()
+    worked = page.get_by_role("button", name=re.compile("^Worked for"))
+    await expect(worked).to_have_count(0)
+    await expect(page.locator('[data-slot="chat-composer"] [contenteditable="true"]')).to_be_editable()
     create_draft(studio)
     await choice.click()
     reply = page.get_by_text(READY, exact=True)
@@ -52,19 +66,26 @@ async def test_question_to_video(studio):
     rows = await studio.messages()
     assert any(row.answer and row.answer.get("option_id") == "bold" for row in rows)
     assert any(row.content == READY for row in rows)
-    open_btn = page.get_by_role("button", name="Open in Workbench")
+    open_btn = page.get_by_role("button", name="Open preview pane")
     await studio.capture("02-draft", reply, open_btn)
     await open_btn.click()
     for step in ("03-timeline", "04-reload"):
         if step.endswith("reload"):
             await page.reload()
         await expect(reply).to_be_visible()
-        opener = page.get_by_role("button", name="Open workbench", exact=True)
+        opener = page.get_by_role("button", name="Open preview pane", exact=True)
         if await opener.is_visible():
             await opener.click()
         player = page.get_by_role("tabpanel")
         await expect(player.get_by_role("button", name="Play video")).to_be_attached()
-        await studio.capture(step, reply, page.get_by_text("Bold typography", exact=True),
+        await expect(worked).to_have_count(1)
+        await expect(steps).to_have_count(0)
+        chip = page.get_by_role("button", name="Bold typography", exact=True)
+        if not await chip.is_visible():
+            await worked.click()
+        await chip.focus()
+        await expect(page.get_by_text(question, exact=True)).to_be_visible()
+        await studio.capture(step, reply, chip,
                              player.get_by_text("Launch film", exact=True), player.get_by_text("Scenes (1)", exact=True))
 
 

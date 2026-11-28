@@ -150,6 +150,12 @@ export function buildConversationBlocks(units: ConversationUnit[]): Conversation
   // is present in this same projection. The underlying message and turn id stay intact.
   const optionQuestionIds = new Set<string>()
   for (const unit of units) {
+    const rows = unit.kind === "activityFold" ? unit.rows : unit.kind === "activity" ? [unit.activity] : []
+    for (const row of rows) {
+      if (row.receipt?.kind === "ask_user" && row.receipt.decisions.some(pick => pick.mode === "option")) {
+        optionQuestionIds.add(row.activity_id)
+      }
+    }
     if (unit.kind !== "message") continue
     const qa = unit.message.qa
     if (qa?.answerKind === "option" && qa.questionId) optionQuestionIds.add(qa.questionId)

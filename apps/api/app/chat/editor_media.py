@@ -139,9 +139,18 @@ async def _attach_output_to_chat(db, turn, output_id, base, *, report=None):
         message = await _create_message(
             db, turn.conversation_id, "assistant", "", turn_id=opening.id, intent=intent_payload
         )
-        await db.commit()
-        if turn.on_row_append:
-            await turn.on_row_append(message)
+    from app.chat.conversation_context import lock_context, store_working_context, working_context
+    conversation = await lock_context(db, turn.conversation_id)
+    working = working_context(conversation)
+    goal = working["active_goal"]
+    turn_goal = turn.working.get("active_goal")
+    if goal and (not turn_goal or goal["request"] == turn_goal["request"]):
+        working["active_goal"] = {**goal, "delivered": True}
+        store_working_context(conversation, working)
+        turn.working["active_goal"] = working["active_goal"]
+    await db.commit()
+    if existing is None and turn.on_row_append:
+        await turn.on_row_append(message)
     charge = (await db.execute(
         select(Message.turn_id, Message.intent["media_result"]["charged_credits"].as_integer())
         .join(ExportJob, ExportJob.receipt_id == Message.id)
@@ -235,11 +244,11 @@ async def answer_media_permission(db, project, receipt, approved):
     return execution
 
 
-async def submit_editor_media(turn, name, args, composition, version, call_id):
+async def submit_editor_media(turn, name, args, composition, version, call_id, *, statements=()):
     if name == "generate_voice":
         from app.chat.editor_create import voice_generation_forbidden
 
-        if voice_generation_forbidden(getattr(turn, "text", "")):
+        if voice_generation_forbidden(getattr(turn, "text", ""), statements=statements):
             raise ValueError("The user explicitly disallowed narration generation.")
     identity = str(uuid5(turn.turn_id, call_id))
     params = args.model_dump(mode="json")
@@ -290,7 +299,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id):
         else:
             from app.chat.editor_create import media_generation_forbidden
 
-            if name in KINDS and media_generation_forbidden(opening.content or ""):
+            if name in KINDS and name != "generate_voice" and media_generation_forbidden(opening.content or "", statements=statements):
                 raise ValueError("Use the existing project sources. The user excluded new media.")
             if opening.turn_state != "in_flight":
                 raise ValueError("This media request has ended.")
@@ -308,7 +317,8 @@ async def submit_editor_media(turn, name, args, composition, version, call_id):
 
             preview = None
             if name == "export_video":
-                if draft_only_request(opening.content or ""):
+                if next((draft_only_request(words) for words in reversed(statements or [opening.content or ""])
+                         if draft_only_request(words) or asks_for_export(words)), False):
                     raise ValueError("The current request is limited to the editable work and its preview.")
                 preview = getattr(turn, "_editor_last_preview", None) or {}
                 from app.tools.video.export import export_quote, fixed_export_spec
@@ -763,7 +773,7 @@ async def execute_generate_sfx(turn, args, composition, version):
     return _sfx_observation(facts)
 
 
-async def generate_media(turn, name, args, composition, version):
+async def generate_media(turn, name, args, composition, version, *, statements=()):
     call_id = current_call_id()
     if not turn.turn_id or not call_id:
         raise ValueError("A durable message and native call identity are required.")
@@ -774,7 +784,7 @@ async def generate_media(turn, name, args, composition, version):
     admission = turn.__dict__.setdefault("_media_admission", asyncio.Lock())
     async with admission:
         await turn.db.execute(select(func.pg_advisory_xact_lock(editor_lock_key(turn.turn_id))))
-        receipt = await submit_editor_media(turn, name, args, composition, version, call_id)
+        receipt = await submit_editor_media(turn, name, args, composition, version, call_id, statements=statements)
         if receipt.question and not receipt.answer:
             # The committed question belongs to a separate submission session.
             receipt = await turn.db.get(Message, receipt.id, populate_existing=True)
@@ -893,8 +903,9 @@ async def continue_media_turn(db, project, receipt, **hooks):
         if not opening or opening.turn_state != "in_flight":
             return None
         pending = await state.scalar(select(Message.id).where(
-            Message.turn_id == turn_id, (Message.intent.has_key("media_job") | Message.intent.has_key("export_job")),
-            ~Message.intent.has_key("media_result"),
+            Message.turn_id == turn_id,
+            ((Message.intent.has_key("media_job") | Message.intent.has_key("export_job"))
+             & ~Message.intent.has_key("media_result")) | (Message.question.isnot(None) & Message.answer.is_(None)),
         ).limit(1))
         if pending:
             return None
@@ -973,14 +984,15 @@ async def continue_media_turn(db, project, receipt, **hooks):
     with bind_conversation_turn(conversation_id=conversation.id, turn_id=turn_id, project_id=project.id) as usage:
         follow_up, _ = await _plan_turn(
             db, project.user_id, conversation, project,
-            ChatRequest(project_id=project.id, message=opening.content, mentions=opening.mentions or []),
+            ChatRequest(project_id=project.id, message=opening.content, mentions=opening.mentions or [],
+                        attachments=opening.attachments or []),
             recent=await list_conversation_messages(db, conversation.id), turn_id=turn_id,
             authorized_media=receipt, review_pinned_export=review_pinned_export, **hooks,
         )
     await fold_conversation_usage(db, user_id=project.user_id, project_id=project.id, accrued=usage.accrued)
     finished = await _lock_turn_for_transcript_write(db, turn_id, require_in_flight=True)
     pending = await latest_pending_question(db, opening.conversation_id)
-    awaiting_quote = pending and pending.turn_id == turn_id and (pending.intent or {}).get("media_permission")
+    awaiting_quote = pending and pending.turn_id == turn_id and not pending.answer
     finished.turn_state = "in_flight" if awaiting_quote else "settled"
     await db.commit()
     return follow_up

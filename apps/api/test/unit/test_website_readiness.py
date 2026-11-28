@@ -274,7 +274,7 @@ def test_open_website_question_stays_pending_across_a_new_round():
         f"给 {URL} 做一只宣传片", assets=[asset("completed")], snapshots=[snapshot()],
         state=CreativeState(brand_profile=profile()), pending=question,
     )
-    assert {tool.name for tool in waiting.tools} == {"answer"}
+    assert {tool.name for tool in waiting.tools} == {"answer", "ask_user"}
     assert "working_draft_recovery" not in waiting.context
 
 

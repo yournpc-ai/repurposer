@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest"
+import { foldActivityUnits } from "./activity"
+import { buildConversationUnits } from "./project"
 import { selectChatLiveState, type ChatLiveStateInput } from "./liveState"
 import type { ConversationUnit, OverlayMessage, ProjectAsset } from "./types"
 
@@ -264,4 +266,19 @@ describe("selectChatLiveState", () => {
     expect(state.mode).toBe("live_post_tool_thinking")
     expect(state.nowRow?.kind).toBe("think")
   })
+})
+
+it("keeps a pending question's fold and clock live with an idle composer", () => {
+  const ask = { activity_id: "ask", kind: "read", status: "active", key: "chat.activity.askUser",
+    tool_name: "ask_user", call_state: "awaiting_user" } as const
+  const messages: OverlayMessage[] = [
+    { id: "q", role: "assistant", turnId: "original", content: "", activity: ask },
+    { id: "aside", role: "user", turnId: "side-chat", content: "What's the difference?" },
+    { id: "aside-reply", role: "assistant", turnId: "side-chat", content: "One is instrumental." },
+  ]
+  for (const rows of [messages.slice(0, 1), messages]) {
+    const units = foldActivityUnits(buildConversationUnits(rows))
+    const state = selectChatLiveState(baseInput({ conversationUnits: units }))
+    expect(state).toMatchObject({ mode: "live_working", liveWorkFoldKey: "q", nowRow: ask, bottomNowRow: null })
+  }
 })

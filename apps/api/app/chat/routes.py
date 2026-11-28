@@ -42,6 +42,7 @@ from app.chat.run_bus import run_bus
 from app.chat.service import (
     TurnStopped,
     answer_question,
+    opening_state_after,
     append_activity_row,
     chat,
     compact_conversation_context,
@@ -522,7 +523,8 @@ def _interim_prose_frame(
 
 async def _sweep_activities(queue: asyncio.Queue, projector: ActivityProjector, outcome: str, mirror=None) -> None:
     """The terminal sweep (T16-B, 终帧律的活动同形): before the envelope,
-    every still-active activity is settled — no activity outlives its turn.
+    only projector-owned activities settle. The durable awaiting_user row belongs
+    to the question transaction and stays open across this stream boundary.
     Sweep frames persist through the same mirror (ADR-108 §5: a failed
     turn's rows settle failed, never vanish). mirror=None = a prepare-stage
     failure that never wired the persister (nothing was appended)."""
@@ -1133,7 +1135,7 @@ async def _answer_stream(
     queue = _DetachableQueue("answer.completed", "answer.failed")
     projector = _new_activity_projector()
     candidate_events: list[dict] = []
-    run_id = str(uuid4())
+
 
     async def run_answer() -> None:
         from app.models.database import AsyncSessionLocal
@@ -1143,19 +1145,22 @@ async def _answer_stream(
         conversation_id = None  # bound inside the try; the failure seat guards
         answer_turn_id = None
         decision_committed = False
+        run_id = str(message_id)
         try:
             async with AsyncSessionLocal() as db:
                 # The answer continuation inherits the question's persisted
                 # opening-turn association; it never invents a user row.
-                conversation_id, answer_turn_id, answer_project_id = (
+                source = (
                     await db.execute(
-                        select(Message.conversation_id, Message.turn_id, Conversation.project_id)
+                        select(Message.conversation_id, Message.turn_id, Conversation.project_id, Message.intent["run_id"].astext)
                         .join(Conversation, Conversation.id == Message.conversation_id)
-                        .where(Message.id == message_id)
+                        .where(Message.id == message_id, Conversation.user_id == user_id)
                     )
-                ).one()
-                queue.bind_bus(UUID(str(conversation_id)), run_id, answer_turn_id)
-                _register_turn_task(answer_turn_id, asyncio.current_task())
+                ).one_or_none()
+                if source is None:
+                    raise HTTPException(404, "Message not found")
+                conversation_id, answer_turn_id, answer_project_id, original_run = source
+                run_id = original_run or str(answer_turn_id or message_id)
                 append_open_read, mirror, cancel_open = _make_activity_persister(
                     queue,
                     projector,
@@ -1202,9 +1207,14 @@ async def _answer_stream(
                         _row_frame("append", {"row": _row_payload(message)})
                     )
 
+                async def on_row_update(row):
+                    await queue.put(_row_frame("update", {"id": str(row.id), "frame": row.intent["frame"]}))
+
                 async def on_decision_committed(answered_msg: Message, rid: str | None) -> None:
                     nonlocal decision_committed
                     decision_committed = True
+                    queue.bind_bus(conversation_id, run_id, answer_turn_id)
+                    _register_turn_task(answer_turn_id, asyncio.current_task())
                     await queue.put(
                         _sse(
                             "decision.committed",
@@ -1233,7 +1243,7 @@ async def _answer_stream(
                     on_activity=on_activity,
                     on_candidates=on_candidates,
                     on_row_append=on_row_append,
-                    on_decision_committed=on_decision_committed,
+                    on_decision_committed=on_decision_committed, on_row_update=on_row_update,
                     run_id=run_id,
                 )
             await _sweep_activities(queue, projector, "completed", mirror)
@@ -1283,6 +1293,8 @@ async def _answer_stream(
                     ).model_dump(mode="json"),
                 )
             )
+        except TurnStopped:
+            queue.signal_stopped()
         except Exception as exc:  # noqa: BLE001 — terminal frame, not a crash
             logger.exception(
                 "answer_turn_failed",
@@ -1294,14 +1306,14 @@ async def _answer_stream(
             detail = _failure_detail(exc, ui_language, decision_committed=decision_committed)
             failed_steps = (
                 await mark_turn_steps_failed(answer_turn_id)
-                if answer_turn_id is not None
+                if decision_committed and answer_turn_id is not None
                 else None
             )
             checkpoint = _build_failure_checkpoint(
                 exc, detail, run_id=run_id, decision_committed=decision_committed
             )
             failed_row = None
-            if isinstance(detail, str) and conversation_id is not None:
+            if decision_committed and isinstance(detail, str) and conversation_id is not None:
                 failed_row = await persist_turn_failed_line(
                     UUID(str(conversation_id)),
                     detail,
@@ -1453,19 +1465,6 @@ async def _resume_stream(
                     None,
                 )
                 resume_text = opening.content or ""
-                if answered_q is not None:
-                    ans_text = (answered_q.answer or {}).get("text") or ""
-                    q_title = (answered_q.question or {}).get("question") or ""
-                    resume_text = (
-                        f"{resume_text}\n\nQuestion: {q_title}\nUser answer: {ans_text}\n\n"
-                        "(Previous attempt encountered an error; resume and complete the task from preserved materials and brief.)"
-                    )
-                if resumed_steps:
-                    steps_json = json.dumps(resumed_steps, ensure_ascii=False)
-                    resume_text = (
-                        f"{resume_text}\n\n"
-                        f"(Existing step progress: {steps_json}. Reuse these exact step titles, keep completed steps as 'done', and immediately advance the active step as you proceed.)"
-                    )
                 with bind_conversation_turn(
                     conversation_id=conversation_id,
                     turn_id=turn_user_message_id,
@@ -1501,7 +1500,7 @@ async def _resume_stream(
                     db, user_id=user_id, project_id=project.id, accrued=usage.accrued
                 )
                 turn_row = await _lock_turn_for_final_commit(db, turn_user_message_id)
-                turn_row.turn_state = "settled"
+                turn_row.turn_state = opening_state_after(assistant_message)
                 conv_row = await db.get(Conversation, conversation_id)
                 if conv_row is not None:
                     conv_row.updated_at = datetime.now(UTC)

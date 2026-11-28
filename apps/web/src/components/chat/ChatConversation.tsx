@@ -7,7 +7,6 @@ import { useTranslation } from "react-i18next"
 import { Download, Minimize2 } from "@/components/ui/icons"
 
 import { ActivityRow, activityText, isSyntheticRepair, StepsPlanCard, WorkSegmentRow, type NowRowPayload } from "@/components/chat/ActivityStream"
-import { AnsweredQuestion } from "@/components/chat/AnsweredQuestion"
 import { CandidateSurfaceCard } from "@/components/chat/CandidateSurface"
 import { TurnMinimap, type TurnMinimapItem } from "@/components/chat/TurnMinimap"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
@@ -259,10 +258,11 @@ export function ChatConversation({
         : liveActivity
           ? activityText(liveActivity, t)
           : null
-  const chatStatusLabel = useChatStatusLabel(
+  const pacedStatusLabel = useChatStatusLabel(
     rawStatusLabel,
     liveWorkFoldKey == null,
   )
+  const chatStatusLabel = liveActivity?.call_state === "awaiting_user" ? rawStatusLabel : pacedStatusLabel
   const bottomStatusLabel = bottomNowRow != null ? chatStatusLabel : null
 
   /** One conversation message with its anchors: superseded plan-version
@@ -315,19 +315,7 @@ export function ChatConversation({
           m.role === "assistant" && m.content ? "" : undefined
         }
       >
-        {m.qa ? (
-          <>
-            <AnsweredQuestion
-              question={m.qa.question}
-              questionDetail={m.qa.detail}
-              answer={m.qa.answer}
-              items={m.qa.items}
-              muted={m.qa.muted}
-              hydrated={m.hydrated}
-            />
-            {deliveryOutputSlot}
-          </>
-        ) : m.meta === "error" ? (
+        {m.meta === "error" ? (
           m.failureCheckpoint && !m.creditTopup ? (
             <FailureCheckpointCard
               text={m.content}
@@ -637,12 +625,12 @@ export function ChatConversation({
       }
     }
 
-    if ((chatBusy || activeRunId != null) && liveSteps && liveSteps.length >= 2 && bottomSeatBlockKey) {
+    if ((chatBusy || liveWorkFoldKey != null || activeRunId != null) && liveSteps && liveSteps.length >= 2 && bottomSeatBlockKey) {
       map.set(bottomSeatBlockKey, liveSteps)
     }
 
     return map
-  }, [activeRunId, bottomSeatBlockKey, chatBusy, conversationBlocks, liveSteps])
+  }, [activeRunId, bottomSeatBlockKey, chatBusy, conversationBlocks, liveSteps, liveWorkFoldKey])
 
   return (
     <MessageScrollerProvider>

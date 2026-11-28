@@ -41,7 +41,9 @@ async def scripted_chat(database, monkeypatch, owner_id, project_id, message, ge
         frames = await post_chat(client, project_id, message, **fields)
     async with database() as db:
         opening = await db.get(Message, UUID(frames[-1][1]["user_message"]["id"]))
-        assert opening.content == message and opening.turn_state == "settled"
+        reply = frames[-1][1]["assistant_message"] or {}
+        waiting = reply.get("question") and (reply.get("intent") or {}).get("ask_activity_id")
+        assert opening.content == message and opening.turn_state == ("in_flight" if waiting else "settled")
     return llm, frames
 
 

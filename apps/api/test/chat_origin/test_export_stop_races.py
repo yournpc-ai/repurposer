@@ -92,3 +92,45 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
         assert sorted(await db.execute(select(CreditTransaction.kind, CreditTransaction.amount))) == [
             ("hold", hold), ("release", -hold),
         ]
+
+
+async def test_preview_across_openings_and_export_auto_delivery(database, monkeypatch):
+    from app.models.tables import Conversation, Project
+    from app.pipeline.export_jobs import _finish
+    from test.support.chat_http import scripted_chat
+
+    owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
+    project = await _project(database, owner)
+    await _snapshots(database, owner)
+    _, version, _ = await _create(database, owner, project)
+    media = MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA==")
+    monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
+        (media,), {"mp4_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
+    )))
+    _, preview = await scripted_chat(database, monkeypatch, owner, project, "Preview this edit.", [
+        tool("preview_range", {"start_seconds": 0, "end_seconds": 1}), tool("answer", {}, "Preview ready."),
+    ])
+    cid = UUID(preview[-1][1]["conversation_id"])
+    async with database() as db:
+        state = (await db.get(Conversation, cid)).context["working_context"]
+        assert state["latest_preview"] == {"content_digest": version.content_digest,
+            "composition_version_id": str(version.id), "mp4_sha256": "a" * 64}
+
+    async def finish_render(receipt, **kwargs):
+        async with database() as db:
+            job = await db.get(ExportJob, UUID(receipt.intent["export_job"]))
+            await _finish(db, job, await db.get(Project, project), "succeeded", files={"video": "local://export.mp4"})
+            await db.commit()
+            return await db.get(Message, receipt.id, populate_existing=True)
+
+    monkeypatch.setattr(editor_media, "wait_for_media_result", finish_render)
+    llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Export this video.", [
+        tool("export_video", {}), tool("answer", {}, "Your export is ready."),
+    ], conversation_id=str(cid))
+    assert "ask_user" not in {t["function"]["name"] for t in llm.calls[-1]["tools"]}
+    async with database() as db:
+        goal = (await db.get(Conversation, cid)).context["working_context"]["active_goal"]
+        assert goal == {"request": "Export this video.", "wants_delivery": True, "delivered": True}
+        receipt = (await db.scalars(select(Message).where(Message.conversation_id == cid,
+            Message.intent.has_key("output_refs")))).one()
+        assert receipt.turn_id == UUID(frames[-1][1]["user_message"]["id"])

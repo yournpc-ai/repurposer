@@ -107,8 +107,8 @@ describe("user rows", () => {
 
 })
 
-describe("answered OPTIONS questions — echo first, then the QA archive", () => {
-  it("framing prose replays above the collapsed QA block", () => {
+describe("historical answers in the work rail", () => {
+  it("maps each answered question to one activity", () => {
     const out = mapHistoryRows(
       [
         row({
@@ -124,13 +124,11 @@ describe("answered OPTIONS questions — echo first, then the QA archive", () =>
       ],
       ctx,
     )
-    expect(out).toHaveLength(2)
-    expect(out[0]).toMatchObject({ id: "m1-echo", content: "let me ask you something", seq: 9 })
-    expect(out[1]).toMatchObject({
-      id: "m1",
-      seq: 9,
-      qa: { question: "which language?", answer: "en", muted: false, questionId: "m1" },
-    })
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ id: "m1", seq: 9, content: "", activity: {
+      tool_name: "ask_user", receipt: { question: "which language?", decisions: [{ label: "English" }] },
+    } })
+
   })
 
 
@@ -143,7 +141,7 @@ describe("answered OPTIONS questions — echo first, then the QA archive", () =>
     for (const answer of [null, { kind: "option" as const, option_id: "ok" }]) {
       const history = mapHistoryRows([{ ...preview, answer }], ctx)
       expect(history.filter((message) => message.blocks?.length)).toMatchObject([
-        { id: "m1-echo", serverMessageId: "m1", blocks: preview.blocks },
+        { id: "m1-artifacts", serverMessageId: "m1", blocks: preview.blocks },
       ])
     }
   })
@@ -234,7 +232,7 @@ describe("answered OPTIONS questions — echo first, then the QA archive", () =>
       ],
       ctx,
     )
-    expect(out[0].qa).toMatchObject({ answer: "chat.qa.cancelled", muted: true })
+    expect(out[0].activity?.receipt).toMatchObject({ decisions: [{ label: "chat.qa.cancelled", mode: "bail" }] })
   })
 
   it("legacy rows without a bare-question field fall back to content (读容忍)", () => {
@@ -248,12 +246,9 @@ describe("answered OPTIONS questions — echo first, then the QA archive", () =>
       ],
       ctx,
     )
-    // questionEcho compares against the payload's bare-question FIELD (absent
-    // here), so the content replays as the echo row; the QA archive's Q line
-    // itself falls back to content via bareQuestion().
-    expect(out).toHaveLength(2)
-    expect(out[0]).toMatchObject({ id: "m1-echo", content: "which language?" })
-    expect(out[1].qa).toMatchObject({ question: "which language?", answer: "English" })
+    expect(out).toHaveLength(1)
+    expect(out[0].activity?.receipt).toMatchObject({ question: "which language?", decisions: [{ label: "English" }] })
+
   })
 })
 
@@ -284,7 +279,7 @@ describe("OPTIONS answer single-display projection", () => {
       followingReply(),
     ], ctx)
     const blocks = buildConversationBlocks(buildConversationUnits(mapped))
-    expect(visibleMessageIds(mapped)).toEqual(["q1", "a1"])
+    expect(visibleMessageIds(mapped)).toEqual(["a1"])
     expect(blocks[1]).toMatchObject({ kind: "turn", turnId: "u1", key: "turn:u1" })
     expect(mapped.find((message) => message.id === "u1")).toMatchObject({
       role: "user",
@@ -345,7 +340,7 @@ describe("OPTIONS answer single-display projection", () => {
 })
 
 describe("answered TEXT questions — the plain message pair", () => {
-  it("an options-empty answered question is a plain assistant message", () => {
+  it("an options-empty answer preserves its freeform response", () => {
     const out = mapHistoryRows(
       [
         row({
@@ -356,9 +351,7 @@ describe("answered TEXT questions — the plain message pair", () => {
       ],
       ctx,
     )
-    expect(out).toEqual([
-      expect.objectContaining({ id: "m1", role: "assistant", content: "what is this about?" }),
-    ])
+    expect(out[0].activity?.receipt).toMatchObject({ question: "what is this about?", decisions: [{ label: "a talk" }] })
     expect(out[0].qa).toBeUndefined()
   })
 })
@@ -388,9 +381,7 @@ describe("pending questions", () => {
       ],
       ctx,
     )
-    expect(out).toEqual([
-      expect.objectContaining({ id: "m1-echo", content: "let me ask" }),
-    ])
+    expect(out).toEqual([])
   })
 
 
@@ -609,9 +600,9 @@ it("upload refs stay on a follow-up question's framing speech through QA hydrati
     question: { kind: "question", question: "还要调整吗？", options: [{ id: "yes", label: "调整" }] },
   })
   const pending = mapHistoryRows([question], ctx)
-  expect(pending.find((m) => m.id === "upload-question-echo")?.outputRefs).toEqual(["uploaded-video"])
+  expect(pending.find((m) => m.id === "upload-question-artifacts")?.outputRefs).toEqual(["uploaded-video"])
   const answered = mapHistoryRows([{ ...question, answer: { kind: "option", option_id: "yes" } }], ctx)
-  expect(answered.find((m) => m.id === "upload-question-echo")?.outputRefs).toEqual(["uploaded-video"])
+  expect(answered.find((m) => m.id === "upload-question-artifacts")?.outputRefs).toEqual(["uploaded-video"])
 })
 
 
@@ -642,12 +633,11 @@ describe("question groups", () => {
         },
       }),
     ], ctx)
-    const qa = messages.find((message) => message.qa)?.qa
-    expect(qa?.items).toEqual([
-      { question: "Where will it run?", answer: "Website" },
-      { question: "How long?", answer: "60 seconds" },
-    ])
-    expect(qa?.answerKind).toBe("group")
+    expect(messages[0].activity?.receipt).toMatchObject({ kind: "ask_user", decisions: [
+      { question: "Where will it run?", label: "Website" },
+      { question: "How long?", label: "60 seconds" },
+    ] })
+
   })
 
   it("removes a legacy group title suffix from the pending echo", () => {
@@ -665,8 +655,7 @@ describe("question groups", () => {
       }),
     ], ctx)
 
-    expect(messages).toHaveLength(1)
-    expect(messages[0].content).toBe("Brand evidence is ready.")
+    expect(messages).toHaveLength(0)
   })
 
   it("replays persisted semantic activity detail and ignores malformed detail safely", () => {

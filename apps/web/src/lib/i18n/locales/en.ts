@@ -1513,6 +1513,11 @@ const en = {
      * the turn's form to another tool) — work facts, never the model's
      * self-reflection. */
     activity: {
+      askUser: "Waiting for your answer…",
+      askUserDone: "Confirmed with you",
+      askUserOption: "Selected option",
+      askUserFreeform: "Written answer",
+      askUserDefault: "Skipped with the recommended choice",
       draft: "Putting the plan together…",
       edit: "Making the change…",
       run: "Getting started…",

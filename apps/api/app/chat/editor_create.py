@@ -534,22 +534,34 @@ def _visual_cues(block_id: str, props: dict[str, Any]) -> list[tuple[float, str,
     return events
 
 
-def media_generation_forbidden(text: str) -> bool:
-    """An explicit instruction to work exclusively with existing material."""
-    return bool(re.search(
-        r"(?:^|[.!?。！？;；\n])\s*(?:no new media(?: or export)?|"
-        r"(?:do not|don't) generate (?:any )?new media|"
-        r"(?:不要|不用|禁止)(?:生成|新增)(?:任何)?(?:新)?素材)(?=\s*(?:$|[.!?。！？;；，,\n]))",
-        text or "", re.IGNORECASE,
-    ))
+def _media_restriction(words: str) -> bool | None:
+    if re.search(r"no new media|(?:do not|don't) generate (?:any )?new media|"
+                 r"(?:不要|不用|禁止)(?:生成|新增)(?:任何)?(?:新)?素材", words, re.I):
+        return True
+    if re.search(r"generate (?:new )?media|(?:生成|新增)(?:新)?素材", words, re.I):
+        return False
+    return None
 
 
-def voice_generation_forbidden(text: str) -> bool:
-    return media_generation_forbidden(text) or bool(re.search(
-        r"(?:不要|不用|不需要|禁止|不)(?:生成|合成|新增|创建|制作|使用|提供)?[^。！？；\n]{0,8}(?:配音|旁白|语音)"
-        r"|(?:do not|don't|without|no)\s+(?:\w+\s+){0,4}(?:voice|narration|speech)",
-        text or "", re.IGNORECASE,
-    ))
+def media_generation_forbidden(text: str, *, statements=()) -> bool:
+    """The most recent explicit media instruction wins."""
+    for words in reversed(statements or [text]):
+        restriction = _media_restriction(words)
+        if restriction is not None:
+            return restriction
+    return False
+
+
+def voice_generation_forbidden(text: str, *, statements=()) -> bool:
+    for words in reversed(statements or [text]):
+        if re.search(r"(?:不要|不用|不需要|禁止|无|不)(?:生成|合成|新增|创建|制作|使用|提供)?[^。！？；\n]{0,8}(?:配音|旁白|语音)"
+                     r"|(?:do not|don't|without|no)\s+(?:\w+\s+){0,4}(?:voice|narration|speech)|music_only", words, re.I):
+            return True
+        if re.search(r"(?:带|加|需要|生成|使用)(?:配音|旁白)|voiceover|with narration", words, re.I):
+            return False
+        if _media_restriction(words) is True:
+            return True
+    return False
 
 
 class FirstShot(CompositionSceneAuthoring):
@@ -948,7 +960,7 @@ def _creation_context(db, turn):
     return creative_state, provenance, skill, None
 
 
-async def create_video(db, turn, args: CreateVideoArgs):
+async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
     from app.chat.service import _lock_turn_for_transcript_write
     from app.editing.service import video_version_read
 
@@ -962,7 +974,7 @@ async def create_video(db, turn, args: CreateVideoArgs):
     marker = next((item for item in markers if item["request"] == identity), None)
     from app.tools.video.design import explicit_design_constraints
 
-    required = explicit_design_constraints(getattr(turn, "text", ""), brief=turn.project.pending_brief)
+    required = explicit_design_constraints(getattr(turn, "text", ""), brief=turn.project.pending_brief, statements=statements)
     sync_warnings = marker.get("sync_warnings", []) if marker else []
     narration_phrase_map = marker.get("narration_phrases", {}) if marker else {}
     if marker:
@@ -1009,7 +1021,7 @@ async def create_video(db, turn, args: CreateVideoArgs):
         has_any_narration = any(shot.narration is not None for shot in args.shots) or any(
             mb.narration is not None for mb in args.motion_blocks
         )
-        if has_any_narration and voice_generation_forbidden(getattr(turn, "text", "")):
+        if has_any_narration and voice_generation_forbidden(getattr(turn, "text", ""), statements=statements):
             raise ValueError("The user explicitly disallowed narration generation. Use existing sources or native text instead.")
         if required.get("target_seconds") is not None and args.voiceover_snapshot_id is None:
             ticks = seconds_to_ticks(required["target_seconds"])

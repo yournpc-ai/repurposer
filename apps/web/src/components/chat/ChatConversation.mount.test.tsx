@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ComponentProps, ReactNode } from "react"
-import { act, cleanup, render, screen, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { ChatConversation } from "./ChatConversation"
 import { buildConversationUnits } from "./timeline/project"
@@ -87,25 +87,27 @@ it("does not give an empty streaming speech row its own flex gap", () => {
   expect(items[3].textContent).toMatch(/^chat\.thinking\d+s$/)
 })
 
-it("keeps thinking below a submitted questionnaire when the continuation reuses the turn id", () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] })
+it("opens the saved choice inside the tool trail by hover, focus or click", () => {
   const rows: OverlayMessage[] = [user, opening, {
-    id: "answers", role: "assistant", content: "", turnId: "turn", independentKind: "qa",
-    qa: { question: "Brief", answer: "Demo", muted: false, items: [{ question: "Purpose?", answer: "Demo" }] },
+    id: "ask", turnId: "turn", role: "assistant", content: "", activity: {
+      activity_id: "q", tool_name: "ask_user", call_state: "completed", kind: "read", status: "completed",
+      key: "chat.activity.askUserDone", receipt: { kind: "ask_user", question: "Which track?", decisions: [
+        { question: "Which track?", label: "Track One", description: "Quiet piano", mode: "option" },
+      ] },
+    },
   }]
-  const thinking = { activity_id: "__now__", kind: "think" as const, status: "active" as const, key: null }
-  const busy = { chatBusy: true, activeTurnId: "turn", nowRow: thinking, bottomNowRow: thinking }
-  const view = render(<ChatConversation {...props(rows, busy)} />)
-  act(() => vi.advanceTimersByTime(1000))
-  const before = (first: string, second: string) =>
-    expect(screen.getByText(first).compareDocumentPosition(screen.getByText(second)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  before("Demo", "chat.thinking")
-
-  view.rerender(<ChatConversation {...props([...rows, {
-    id: "reply", role: "assistant", content: "Building the storyboard", turnId: "turn",
-  }], busy)} />)
-  before("Demo", "Building the storyboard")
-  before("Building the storyboard", "chat.thinking")
+  render(<ChatConversation {...props(rows)} />)
+  fireEvent.click(screen.getByRole("button", { name: "chat.activityFold.workedWithoutTime" }))
+  const choice = screen.getByRole("button", { name: "Track One" })
+  expect(screen.queryByText("Quiet piano")).toBeNull()
+  fireEvent.mouseEnter(choice)
+  expect(screen.getByText("Quiet piano")).toBeTruthy()
+  fireEvent.mouseLeave(choice)
+  fireEvent.focus(choice)
+  expect(choice.getAttribute("aria-expanded")).toBe("true")
+  fireEvent.blur(choice)
+  fireEvent.click(choice)
+  expect(screen.getByText("Which track?")).toBeTruthy()
 })
 
 it("skips brief standalone waits and shows only the latest status after a second", () => {
@@ -683,54 +685,18 @@ it("keeps hover ActionBar stable across Live QA, post-QA run_2 busy state, and r
   expect(onRetry).toHaveBeenCalledTimes(1)
 })
 
-it("keeps a pre-QA website summary visible above a bare QA bubble when no questionEcho row exists", () => {
+it("keeps the waiting rail and active checklist visible with the composer idle", () => {
+  const waiting = { activity_id: "q", tool_name: "ask_user", kind: "read" as const, status: "active" as const,
+    key: "chat.activity.askUser", call_state: "awaiting_user" }
   const rows: OverlayMessage[] = [
-    { id: "u1", role: "user", content: "给 https://agent.oxvalue.ai/ 制作一个宣传片", turnId: "u1" },
-    {
-      id: "a1",
-      role: "assistant",
-      content: "",
-      turnId: "u1",
-      activity: {
-        activity_id: "c1",
-        call_id: "c1",
-        tool_name: "prepare_video_materials",
-        kind: "read",
-        status: "completed",
-        key: "chat.activity.videoMaterialsDone",
-        at: "2026-11-26T18:10:00Z",
-        duration_ms: 48000,
-      },
-    },
-    {
-      id: "summary1",
-      role: "assistant",
-      content: "官网已采集完成：OxValue Agent 是科研成果商业化与技术估值工具。确认下面几个规格后就开工。",
-      turnId: "u1",
-      interim: true,
-    },
-    {
-      id: "qa1",
-      role: "assistant",
-      content: "",
-      turnId: "u1",
-      independentKind: "qa",
-      qa: {
-        question: "确认方向",
-        answer: "产品工作流实演",
-        muted: false,
-        items: [{ question: "这支片子主要讲哪条线?", answer: "产品工作流实演" }],
-      },
-    },
+    { ...user, steps: [{ title: "Choose music", status: "in_progress" }, { title: "Export", status: "pending" }] },
+    { id: "ask", role: "assistant", turnId: "turn", content: "", activity: waiting },
   ]
-  const units = foldActivityUnits(buildConversationUnits(rows), undefined, null)
-  // The pre-QA summary stays promoted outside Worked even after the QA bubble lands
-  expect(units.some((u) => u.kind === "message" && u.message.id === "summary1")).toBe(true)
-
-  render(<ChatConversation {...props(rows)} />)
-  const summary = screen.getByText("官网已采集完成：OxValue Agent 是科研成果商业化与技术估值工具。确认下面几个规格后就开工。")
-  const qaAnswer = screen.getByText("产品工作流实演")
-  expect(summary.compareDocumentPosition(qaAnswer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  render(<ChatConversation {...props(rows, { chatBusy: false, liveMode: "live_working", liveWorkFoldKey: "ask",
+    activeTurnId: "turn", nowRow: waiting })} />)
+  expect(screen.getByRole("button", { name: /chat.activity.askUser/ })).toBeTruthy()
+  expect(screen.getByText("Choose music")).toBeTruthy()
+  expect(screen.queryByText(/chat.activityFold.worked/)).toBeNull()
 })
 
 it("Option A single-rail: keeps one opening stage_note above the fold and absorbs mid-run notes into ONE work fold", () => {

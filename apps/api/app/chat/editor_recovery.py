@@ -134,12 +134,14 @@ async def partial_edit_text(db, opening, reason, *, edits=None):
 
     receipts = await db.scalars(select(Message).where(
         Message.turn_id == opening.id, Message.conversation_id == opening.conversation_id,
-        or_(Message.intent.has_key("media_permission"), Message.intent.has_key("media_job"),
+        or_(Message.intent.has_key("ask_activity_id"), Message.intent.has_key("media_permission"), Message.intent.has_key("media_job"),
             Message.intent.has_key("export_job")),
     ).order_by(Message.seq))
     for receipt in receipts:
         intent = receipt.intent
-        if intent.get("media_permission") and receipt.question and not receipt.answer:
+        if intent.get("ask_activity_id") and receipt.question and not receipt.answer:
+            lines.append(receipt.question["question"])
+        elif intent.get("media_permission") and receipt.question and not receipt.answer:
             lines.append("还有一项费用等待确认。" if zh else "A charge still awaits your approval.")
         elif delivered is not None and (intent.get("media_result") or {}).get("output_id") == str(delivered.id):
             continue  # The delivery supersedes the worker's earlier “review pending” text.
@@ -226,9 +228,9 @@ async def recover_interrupted_edits(db, conversation_id):
         row = await db.get(Message, turn_id, with_for_update=True, populate_existing=True)
         if row is not None and row.turn_state == "in_flight":
             media = list(await db.scalars(select(Message).where(
-                Message.turn_id == row.id, Message.intent.has_key("editor_media"),
+                Message.turn_id == row.id, or_(Message.intent.has_key("editor_media"), Message.intent.has_key("ask_activity_id")),
             ).order_by(Message.seq)))
-            if any(m.intent.get("media_permission") and not m.answer for m in media):
+            if any(m.question and not m.answer for m in media):
                 continue
             if any((m.intent.get("export_job") or m.intent.get("media_job")) and m.intent.get("media_result") and
                    not (row.intent or {}).get("resumed_media") for m in media):
@@ -289,7 +291,8 @@ async def resume_job_receipts():
                    or_(Message.intent.has_key("media_job"), Message.intent.has_key("export_job"),
                        Message.intent["media_permission"]["recovery_quote"].as_boolean().is_(True)))
             .where(~select(later.id).where(later.turn_id == opening.id, later.seq > Message.seq,
-                                         later.intent.has_key("editor_media")).exists())
+                                         (later.intent.has_key("editor_media") |
+                                          (later.question.isnot(None) & later.answer.is_(None)))).exists())
             .order_by(Message.created_at).limit(32))).all()
     for project_id, receipt_id in rows:
         async with AsyncSessionLocal() as db:

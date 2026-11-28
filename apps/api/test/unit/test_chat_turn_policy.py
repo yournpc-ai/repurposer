@@ -253,7 +253,7 @@ def test_saved_and_ambiguous_work_use_editor_without_legacy_draft_review():
     assert (EDITOR_NAMES - {"create_video", "instantiate_skill_blueprint"}) <= {tool.name for tool in presenting.tools}
     draft_only = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True,
                              user_text="请保存初稿给我看。")
-    assert {t.name for t in draft_only.tools} == {"answer"}
+    assert {t.name for t in draft_only.tools} == {"answer", "ask_user"}
 
     other = _composition_resource(suffix="two")
     ambiguous = _video_round(
@@ -267,7 +267,7 @@ def test_saved_and_ambiguous_work_use_editor_without_legacy_draft_review():
 
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.asyncio
-async def test_final_video_provider_request_clears_pending_and_historical_media(
+async def test_final_video_provider_request_clears_pending_and_keeps_historical_observations(
     monkeypatch, streaming,
 ):
     from app.agents import tool_loop
@@ -368,12 +368,7 @@ async def test_final_video_provider_request_clears_pending_and_historical_media(
                    for m in wire["messages"])
     assert "Which title?" in first_text
     assert "Which title?" not in second_text
-    assert "old review" not in second_text and "Historical observation old" not in second_text
-    assert all(
-        part.get("type") == "text"
-        for message in second["messages"] if isinstance(message.get("content"), list)
-        for part in message["content"] if isinstance(part, dict)
-    )
+    assert "old review" in second_text and "Historical observation old" in second_text
     assert "review_working_draft" not in {
         item["function"]["name"] for item in second["tools"]
     }
@@ -555,7 +550,7 @@ def test_export_opening_reviews_its_own_output_after_another_edit():
     facts = json.loads(result.context)
     assert facts["selected"] == work["base_ref"]
     assert facts["exported_this_opening"] == exported
-    assert {tool.name for tool in result.tools} == {"review_video", "deliver_video", "answer"}
+    assert {tool.name for tool in result.tools} == {"review_video", "deliver_video", "answer", "ask_user"}
 
     # A completed export can resume with the original edit request even when
     # no other opening advanced the head. The edit is already in the MP4.
@@ -572,7 +567,7 @@ def test_export_opening_reviews_its_own_output_after_another_edit():
     assert "review_video" in names and not {"extend_still", "export_video"} & names
     assert json.loads(resumed.context)["already_saved_this_turn"] == [{"tool": "extend_still", "version": 14}]
     reviewed = assemble_video_round({**recovery_facts, "reviewed_output_id": exported["output_id"]})
-    assert {tool.name for tool in reviewed.tools} == {"answer", "deliver_video", "review_video"}
+    assert {tool.name for tool in reviewed.tools} == {"answer", "deliver_video", "review_video", "ask_user"}
 
 
 def test_create_rejection_stops_repeated_or_unproductive_attempts():

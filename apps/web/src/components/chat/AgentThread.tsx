@@ -82,15 +82,15 @@ import { ComposerIconButton } from "@/components/composer/ComposerIconButton"
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
 import {
   mapHistoryRows,
+  parseStepsPlan,
   messageReceiptFacts,
   activityRowFrame,
-  answeredQuestionText,
+  askActivityId,
   answeredQuestionIdFromIntent,
   isNonRenderIntent,
   deliveryOutputRefs,
   questionEcho,
   bareQuestion,
-  groupAnswerDisplay,
   type HistoryRow,
 } from "./timeline/history"
 import type {
@@ -292,7 +292,7 @@ function isMediaApproval(message: QuestionMessage) {
  * grouped items dock as before. */
 export function dockWorthyQuestion(q: QuestionMessage | null): QuestionMessage | null {
   return q &&
-    ((q.question?.options?.length ?? 0) > 0 ||
+    (askActivityId(q) || (q.question?.options?.length ?? 0) > 0 ||
       (q.question?.items?.length ?? 0) > 0)
     ? q
     : null
@@ -508,7 +508,7 @@ export function AgentThread({
       setActivities((prev) => sweepActivities(prev, status))
       setMessages((prev) =>
         prev.map((m) =>
-          m.activity?.status === "active" && !m.activity.call_id
+          m.activity?.status === "active" && m.activity.call_state !== "awaiting_user" && !m.activity.call_id
             ? { ...m, activity: { ...m.activity, status } }
             : m
         ),
@@ -998,12 +998,12 @@ export function AgentThread({
           conv.active_run && conv.active_run.status === "running"
             ? (conv.active_run.turn_id ?? conv.active_run.run_id)
             : null
-        const activeTurnId = liveServerTurnId ?? receipt?.turn_id ?? recentInFlightRow?.id ?? null
+        const activeTurnId = askActivityId(dockPendingQ) ? null : liveServerTurnId ?? receipt?.turn_id ?? recentInFlightRow?.id ?? null
         const previouslyWatching = watchingMedia
         watchingMedia = Boolean(activeTurnId)
         if (!cancelled) {
           setRecoveredJobTurn(activeTurnId)
-          if (activeTurnId || previouslyWatching) {
+          if (dockPendingQ || activeTurnId || previouslyWatching) {
             setPendingQuestion(dockPendingQ)
           }
         }
@@ -1160,7 +1160,7 @@ export function AgentThread({
           setPendingQuestion((prev) => prev ?? dockWorthyQuestion(q))
           void fetchAssets()
           void workbench?.refresh()
-          settleActivities("completed")
+          if (!askActivityId(q)) settleActivities("completed")
           setThinkingPhase(null)
           abortRef.current = null
           setChatBusy(false)
@@ -1618,75 +1618,6 @@ export function AgentThread({
     void uploadStaged(item.localId, item.file)
   }
 
-  /** An answered question collapses into the flow (ask_user machinery: the flow keeps
-   * settled decisions, the dock holds the open one).
-   * Reason keys (payload data) render localized as the block's detail line.
-   * 形态律 (ADR-053 R1): the AnsweredQuestion block exists only for
-   * options questions — an options-empty plain question's answered form is
-   * the plain message pair (its question line already sits in the flow as
-   * a plain assistant message).
-   * QA 只归真问答（2026-09-05 用户拍板）：task_book 的 start 确认永不入
-   * QA 块——QA 是「用户做 option 选择」的 UI，start（无论 chat 文本还是
-   * pill 手势）不是问答；薄书的记录 = echo 散文 + 用户原话 + run 收据行。
-   * Builder form (2026-09-06): the streamAnswer settle SPLICES the row at
-   * the optimistic block's own index (the preview right after it must not
-   * remount); pushAnsweredQuestion keeps the append-at-end ordering for
-   * paths without a live preview. */
-  /** QA 块一个 builder（2026-09-08 收口）: the optimistic block at option
-   * click and the server archive row at the envelope build the SAME qa
-   * payload through this one funnel — the Q line reads bareQuestion() in
-   * both, so the envelope swap can never flip the block's wording (the
-   * 2026-09-08 QA-flip bug class was a second hand-written construction
-   * reading question.content). */
-  const buildQaBlock = (
-    message: QuestionMessage,
-    answer: string,
-    muted: boolean,
-    group?: ReturnType<typeof groupAnswerDisplay>,
-  ): NonNullable<OverlayMessage["qa"]> => ({
-    question: bareQuestion(message),
-    answer,
-    muted,
-    questionId: message.id,
-    answerKind: message.answer?.kind ?? (group ? "group" : undefined),
-    ...group,
-  })
-
-  const buildAnsweredQuestionRow = (
-    message: QuestionMessage,
-  ): Omit<OverlayMessage, "id"> | null => {
-    if (!message.answer) return null
-    // task-book start confirmations never archive as QA (ruling above).
-    if (
-      message.question?.kind === "question" &&
-      (message.question?.options?.length ?? 0) === 0 &&
-      (message.question?.items?.length ?? 0) === 0
-    ) {
-      return null
-    }
-    const display = answeredQuestionText(message.answer, t)
-    return {
-      role: "assistant",
-      content: "",
-      seq: message.seq ?? undefined,
-      at: message.created_at,
-      turnId: message.turn_id ?? undefined,
-      independentKind: "qa",
-      qa: buildQaBlock(
-        message,
-        display.text,
-        display.muted,
-        message.answer.answers?.length
-          ? groupAnswerDisplay(message, message.answer.answers)
-          : undefined,
-      ),
-    }
-  }
-  const pushAnsweredQuestion = (message: QuestionMessage) => {
-    const row = buildAnsweredQuestionRow(message)
-    if (row) pushMessage(row)
-  }
-
   /** The chat loop's reply: a pending OPTIONS question docks (never enters
    * the flow, prohibited-behavior #2); a pending TEXT question (no options)
    * IS a plain conversation message (形态律 ADR-053 R1 — it stays in the
@@ -1709,6 +1640,18 @@ export function AgentThread({
   ) => {
     const message = wire
     if (message.question && !message.answer) {
+      if (askActivityId(message)) {
+        setMessages(prev => prev.map(row => row.runId === message.run_id && row.activity && row.workEndedAtMs != null
+          ? { ...row, workEndedAtMs: undefined } : row))
+        const outputRefs = deliveryOutputRefs(message.intent)
+        if (message.blocks?.length || outputRefs.length) {
+          pushMessage({role: "assistant", content: "", serverMessageId: message.id,
+            turnId: message.turn_id ?? undefined, runId: message.run_id ?? undefined,
+            seq: message.seq ?? undefined, blocks: message.blocks ?? undefined, outputRefs})
+        }
+        setPendingQuestion(message)
+        return
+      }
       if (
         message.question.kind === "question" &&
         (message.question.options?.length ?? 0) === 0 &&
@@ -1765,6 +1708,7 @@ export function AgentThread({
         seq: message.seq ?? undefined,
         turnId: message.turn_id ?? undefined,
         ...messageReceiptFacts(message.intent),
+        steps: parseStepsPlan(message.steps, message.intent),
         outputRefs: deliveryOutputRefs(message.intent),
         proseDrainedAtMs: Date.now(),
         content: message.content ?? "",
@@ -1883,6 +1827,7 @@ export function AgentThread({
     setActivities(resetActivities()) // the new turn's own now-line stream starts empty
     currentActivityRowKeysRef.current = new Set()
     const workRowKeys = currentActivityRowKeysRef.current
+    let awaitingAnswer = false
     let terminalAtMs: number | null = null
     let speechStarted = false
     // C8-c: a new turn owns the candidate-rollback scope — rows committed
@@ -2205,7 +2150,13 @@ export function AgentThread({
       // Defensive sweep (T16-B): the server's terminal sweep already closed
       // every activity; this catches whatever the stream dropped — the
       // envelope leaves nothing spinning.
-      settleActivities("completed")
+      awaitingAnswer = Boolean(askActivityId(data.assistant_message))
+      if (awaitingAnswer) {
+        setActivities(resetActivities())
+        setChatBusy(false)
+      } else {
+        settleActivities("completed")
+      }
       // A turn can create assets server-side (declared-material promotion —
       // reachable in ANY project, not just an empty one) — always refresh
       // the prompt attachments after a turn.
@@ -2222,7 +2173,7 @@ export function AgentThread({
       // archive its answered block before the assistant's continuation.
       if (data.answered_question) {
         setPendingQuestion(null)
-        pushAnsweredQuestion(data.answered_question)
+        setHistoryAttempt(attempt => attempt + 1)
       }
       if (data.assistant_message == null) {
         // 素材待命承诺·落地压制: the understanding beat landed mid-turn, so
@@ -2234,7 +2185,10 @@ export function AgentThread({
         return
       }
       const message = data.assistant_message
-      if (message.question && !message.answer && dockWorthyQuestion(message)) {
+      if (awaitingAnswer) {
+        setMessages(prev => prev.filter(row => row.id !== streamId))
+        await handleAssistantMessage(message)
+      } else if (message.question && !message.answer && dockWorthyQuestion(message)) {
         // An OPTIONS question / task plan docks (a TEXT question IS the
         // prose reply and lands below like one — 形态律 ADR-053 R1). The
         // streamed echo bubble
@@ -2474,7 +2428,7 @@ export function AgentThread({
         setStopPending(false)
       }
       if (ownsTurn()) {
-        sealCurrentWorkSegment(workRowKeys, terminalAtMs ?? Date.now())
+        if (!awaitingAnswer) sealCurrentWorkSegment(workRowKeys, terminalAtMs ?? Date.now())
         if (abortRef.current === ctrl) {
           abortRef.current = null
           setChatBusy(false)
@@ -2524,29 +2478,14 @@ export function AgentThread({
     const question = pendingQuestion
     const digest = question?.question?.group_digest
     if (!question || !digest || !(question.question?.items?.length)) return
-    const group = groupAnswerDisplay(question, answers)
-    const displayText = group.items.map((item) => item.answer).filter(Boolean).join(" · ")
     if (answering) return
     await settleAnswerTurn(
       question,
       { kind: "group", group_digest: digest, answers },
-      displayText,
-      group,
     )
   }
 
-  /** Docked question answered by an option click — the answer endpoint
-   * records it and continues the conversation (answer = resume).
-   * Optimistic posture (chat-flow-sequencing B): the clicked option
-   * collapses into the flow INSTANTLY (question + label) — the card never
-   * sits waiting on a full answer round-trip — and the continuation STREAMS
-   * below it (answer SSE, 2026-09-04 验收批: the slot-answer continuation
-   * is an LLM turn, so an option click gets the same typing animation as a
-   * typed turn — deltas render into a streaming preview message, the
-   * terminal frame's envelope replaces it 真值裁决). The pencil row's
-   * freeform text lands on the SAME machine via handleFreeformAnswer /
-   * settleAnswerTurn. Failure rolls the optimistic block back and re-docks
-   * the question (the server settled nothing). */
+  /** An option click settles the durable question and resumes its opening. */
   const handleOptionAnswer = async (
     optionId: string,
   ) => {
@@ -2554,26 +2493,17 @@ export function AgentThread({
     if (!question) return
     const option = question.question?.options?.find((o) => o.id === optionId)
     if (answering || !option) return
-    await settleAnswerTurn(question, { kind: "option", option_id: optionId }, option.label)
+    await settleAnswerTurn(question, { kind: "option", option_id: optionId })
   }
 
-  /** The shared answer settlement machine: an option click and a pencil-row
-   * freeform text ride the SAME stream (W7 — the freeform pencil used to
-   * ride sendChat, where an options question's non-hit text settled as
-   * NOTHING: no answered_at, a stuck dock, and the next turn's agent
-   * re-asking). Optimistic archive → answer SSE → envelope splice →
-   * follow-up dock, one anatomy for both payloads. `displayText` is the QA
-   * block's answer line (the option's label / the freeform text verbatim —
-   * the envelope's archived row resolves to the same wording, so the
-   * optimistic block and the archive never flip). */
+  /** All dock answers share the same SSE continuation and activity receipt. */
   const settleAnswerTurn = async (
     question: QuestionMessage,
     body:
       | { kind: "option"; option_id: string }
       | { kind: "freeform"; text: string }
-      | { kind: "group"; group_digest: string; answers: BriefAnswerItem[] },
-    displayText: string,
-    group?: ReturnType<typeof groupAnswerDisplay>,
+      | { kind: "group"; group_digest: string; answers: BriefAnswerItem[] }
+      | { kind: "bail"; group_digest?: string; answers?: BriefAnswerItem[] },
   ) => {
     // C8-c: same rollback-scope handover as sendChat's turn start.
     liveCandidateRowsRef.current.clear()
@@ -2612,21 +2542,14 @@ export function AgentThread({
     setThinkingPhase(null)
     setLiveFocus(null)
     resetInterimActivityGates()
-    setActivities(resetActivities()) // the answer continuation is its own turn — new stream
-    currentActivityRowKeysRef.current = new Set()
+    if (question.run_id) setActiveRunId(question.run_id)
     const workRowKeys = currentActivityRowKeysRef.current
+    for (const row of messagesRef.current) {
+      if (row.turnId === question.turn_id && row.activity) workRowKeys.add(row.birthKey ?? row.id)
+    }
+    let awaitingAnswer = false
     let terminalAtMs: number | null = null
     setPendingQuestion(null)
-    setMessages((prev) => [...prev, {
-      id: optimisticId,
-      role: "assistant",
-      content: "",
-      turnId: question.turn_id ?? undefined,
-      independentKind: "qa",
-      qa: buildQaBlock(question, displayText, false, group),
-      at: new Date().toISOString(),
-      clientVisibleAtMs: Date.now(),
-    }])
 
     scrollerSendRef.current?.() // an option click is the same live-edge intent
     // Typewriter pacing (same reason as sendChat — 2026-08-05 fix): the
@@ -2693,22 +2616,7 @@ export function AgentThread({
           if (body.kind === "group") {
             clearGroupDraftByDigest(body.group_digest)
           }
-          const committedRow = buildAnsweredQuestionRow(answeredQuestion)
           noteObservedSeq(answeredQuestion.seq)
-          if (committedRow) {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === optimisticId
-                  ? {
-                      ...committedRow,
-                      id: answeredQuestion.id,
-                      serverMessageId: answeredQuestion.id,
-                      birthKey: m.birthKey ?? m.id,
-                    }
-                  : m,
-              ),
-            )
-          }
         }),
         onDelta: ownFrame((text) => {
           segments.onDelta(text)
@@ -2769,13 +2677,6 @@ export function AgentThread({
       if (body.kind === "group") {
         clearGroupDraftByDigest(body.group_digest)
       }
-      // Envelope wins (2026-09-06 原地落定，与 sendChat 的 finalizePreview
-      // 同一纪律): the optimistic block becomes the real answered row AT
-      // ITS OWN INDEX and the streaming preview settles static under the
-      // SAME key — never a remount. The old delete-then-repush remounted
-      // the settled echo and replayed its entrance animation (a visible
-      // flicker right after the last character). The follow-up's prose is
-      // already IN the preview → handleAssistantMessage rides echoCarried.
       // 打字机律·G2 修律 (sendChat 同款): the speech-commit protocol's flush
       // burst lands in this queue right before the envelope — flush() would
       // teleport it whole; drain() paces it out at cadence before the
@@ -2785,7 +2686,13 @@ export function AgentThread({
       await segments.drain()
       if (!ownsTurn()) return
       setThinkingPhase(null)
-      settleActivities("completed") // defensive twin of the server sweep
+      awaitingAnswer = Boolean(askActivityId(data.follow_up))
+      if (awaitingAnswer) {
+        setActivities(resetActivities())
+        setChatBusy(false)
+      } else {
+        settleActivities("completed")
+      }
       void fetchAssets()
       void workbench?.refresh()
       notifyConversationsChanged(projectId)
@@ -2793,7 +2700,6 @@ export function AgentThread({
       noteObservedSeq(data.follow_up?.seq)
       adoptTurnId(data.follow_up?.turn_id ?? data.answered_question.turn_id)
       setMessages((prev) => (ownsTurn() ? reconcileTurnRows(prev) : prev))
-      const answeredRow = buildAnsweredQuestionRow(data.answered_question)
       const followUp = data.follow_up
       // 打字机律最后闸门 (sendChat 同款): a zero-delta follow-up (the
       // funnel's repair round never streams) paces its prose through the
@@ -2804,7 +2710,7 @@ export function AgentThread({
       // the splice are the extracted pure seam (answerSettlement.ts,
       // ADR-093 §1 信封对账补全): the paced prose IS the stamped prose —
       // the preview never settles on a text the archive would not replay.
-      if (followUp) {
+      if (followUp && !awaitingAnswer) {
         const pacing = planEnvelopePacing({
           envelopeProse: answerEnvelopeProse(followUp),
           previewStreamed: segments.streamedAny,
@@ -2822,10 +2728,8 @@ export function AgentThread({
       // the updater after finally releases the turn. The splice targets only
       // the question and preview keys allocated for this answer.
       if (!ownsTurn()) return
-      setMessages((prev) => spliceAnswerEnvelope(prev, {
-        optimisticId,
+      setMessages((prev) => spliceAnswerEnvelope(awaitingAnswer ? prev.filter(row => row.id !== previewId) : prev, {
         previewId,
-        answeredRow,
         followUp,
         pendingCandidates,
       }))
@@ -2898,7 +2802,7 @@ export function AgentThread({
         void reconcileTurn(answerTurnStartMs, reconcileGen)
       } else if (committed) {
         // Two-Phase Decision Commit: the user's QA decision IS committed in DB.
-        // NEVER delete the AnsweredQuestion row or resurrect QuestionDock!
+        // The durable receipt survives a continuation failure.
         // Keep stage notes static, drop only empty preview shells, and land a
         // durable FailureCheckpointCard in-flow for one-click resume.
         const credits =
@@ -2999,7 +2903,7 @@ export function AgentThread({
         activeAnswerStopRef.current = null
       }
       if (ownsTurn()) {
-        sealCurrentWorkSegment(workRowKeys, terminalAtMs ?? Date.now())
+        if (!awaitingAnswer) sealCurrentWorkSegment(workRowKeys, terminalAtMs ?? Date.now())
         setAnswering(false)
         setChatBusy(false)
         setActiveRunId(null)
@@ -3016,7 +2920,6 @@ export function AgentThread({
    * skip. */
   const handleBailQuestion = async () => {
     if (!pendingQuestion || answering) return
-    setAnswering(true)
     const groupDigest = pendingQuestion.question?.group_digest ?? null
     const isGroup = (pendingQuestion.question?.items?.length ?? 0) > 0 && groupDigest !== null
     const body = isGroup
@@ -3026,57 +2929,10 @@ export function AgentThread({
           answers: groupDraftAnswers(pendingQuestion),
         }
       : { kind: "bail" as const }
-    try {
-      const res = await apiFetch(
-        `/api/v1/chat/messages/${pendingQuestion.id}/answer`,
-        // toast:false — a settled-question 409 is a quiet local settle
-        // (the option path's same grace), not the global error toast.
-        { method: "POST", body, toast: false },
-      )
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as {
-          detail?: unknown
-        }
-        const settledCode = questionSettledCode(data.detail)
-        if (settledCode) {
-          setPendingQuestion(null)
-          toast.info(
-            t(
-              settledCode === "question.superseded"
-                ? "chat.questionOutdated"
-                : "chat.questionAnswered",
-            ),
-          )
-        } else {
-          toast.error(t("chat.failed"))
-        }
-        return
-      }
-      const data = (await res.json()) as { answered_question: QuestionMessage }
-      setPendingQuestion(null)
-      if (groupDigest) {
-        clearGroupDraftByDigest(groupDigest)
-      }
-      // A task_book bail tears the draft graph down server-side — the page
-      // morphs back to the chat world (K5 条款: bail 拆图).
-      pushAnsweredQuestion(data.answered_question)
-    } finally {
-      setAnswering(false)
-    }
+    await settleAnswerTurn(pendingQuestion, body)
   }
 
-  /** The options dock's pencil row (ADR-053 R1 阻塞形态): with the input
-   * row morphed away, a freeform answer rides the ANSWER ENDPOINT — the
-   * same settlement machine as an option click (W7: it used to ride
-   * sendChat, where an options question's non-hit text settled as NOTHING —
-   * no answered_at, a stuck dock, and the next turn's agent re-asking).
-   * A typed letter/number/label hit converts PRE-POST to the option pick
-   * (matchOptionByText, the client mirror of the server's autoResume
-   * `_match_option` — a hit settles kind="option" exactly like the chat
-   * input's typed hit); anything else settles kind="freeform" with the
-   * text verbatim. The flow record is the optimistic QA block (the point's
-   * same anatomy), never a user bubble — the archive's answered row
-   * replays byte-identical. */
+  /** Text supplied in the decision card is an explicit answer. */
   const handleFreeformAnswer = async (
     text: string,
   ) => {
@@ -3088,7 +2944,7 @@ export function AgentThread({
       await handleOptionAnswer(matched.id)
       return
     }
-    await settleAnswerTurn(question, { kind: "freeform", text }, text)
+    await settleAnswerTurn(question, { kind: "freeform", text })
   }
 
   /** Stop either the attached active Run or the current assistant Turn. A
@@ -3105,13 +2961,14 @@ export function AgentThread({
     if (stopPending) return
     const controller = abortRef.current
     if (!controller) {
-      if (!recoveredJobTurn) return
+      const stoppedTurn = recoveredJobTurn ?? (askActivityId(pendingQuestion) ? pendingQuestion?.turn_id : null)
+      if (!stoppedTurn) return
       setStopPending(true)
       try {
-        const response = await apiFetch(`/api/v1/chat/turns/${recoveredJobTurn}/stop`, {
-          method: "POST", body: stopFrontier(recoveredJobTurn),
+        const response = await apiFetch(`/api/v1/chat/turns/${stoppedTurn}/stop`, {
+          method: "POST", body: stopFrontier(stoppedTurn),
         })
-        if (response.ok) setHistoryAttempt((attempt) => attempt + 1)
+        if (response.ok) { setPendingQuestion(null); setHistoryAttempt((attempt) => attempt + 1) }
       } catch {
         // History polling retains the server outcome if the request is interrupted.
       } finally {
@@ -3192,22 +3049,13 @@ export function AgentThread({
     // (× removes one). answering: an option answer is mid-flight — its
     // optimistic archive + the follow-up LLM turn own the flow until they
     // land.
-    if ((!text && ready.length === 0) || chatBusy || answering ) return
+    if ((!text && ready.length === 0) || chatBusy || answering) return
     if (staged.some((s) => s.status === "uploading")) return
-    // When a single pending question or media approval is docked above the
-    // live composer, plain text sent in the composer settles it directly
-    // (option hit or freeform answer) instead of needing a separate input box.
-    const activeSingleQuestion =
-      pendingQuestion &&
-      dockWorthyQuestion(pendingQuestion) &&
-      !(pendingQuestion.question?.items?.length) &&
-      !messagesRef.current.some((m) => m.qa?.questionId === pendingQuestion.id)
-        ? pendingQuestion
-        : null
-    if (activeSingleQuestion && text && ready.length === 0 && !selectedSkill) {
+    const matched = pendingQuestion && !isMediaApproval(pendingQuestion)
+      ? matchOptionByText(text, pendingQuestion.question?.options ?? []) : null
+    if (matched && ready.length === 0 && !selectedSkill) {
       editorRef.current?.clear()
-      scrollerSendRef.current?.()
-      void handleFreeformAnswer(text)
+      void handleOptionAnswer(matched.id)
       return
     }
     const sentAssets = ready.map((s) => s.asset)
@@ -3263,19 +3111,9 @@ export function AgentThread({
     })
   }
 
-  // The dock's live form outside the confirm beat: a pending OPTIONS
-  // question from the chat loop (task_book docks only while confirming; an
-  // options-empty text question never docks — 形态律 ADR-053 R1).
-  // ask_user 不变量 (2026-09-13): the flow's QA archive is the record of a
-  // DECIDED question; the dock is the one PENDING decision — the pair never
-  // coexists. Every settle path already lands the QA (option click's
-  // optimistic block, typed autoResume / judged settlement's envelope,
-  // bail, a refresh's replay) — so if the docked row's QA is in the flow,
-  // the dock is settled no matter which side failed to retire it (a stale
-  // re-dock once sat under its own QA archive mid-stream, dimmed options
-  // and all). Heal the state AND gate the render on the same fact.
+  // A settled tool receipt retires a stale pending-card response.
   const dockSettled = pendingQuestion
-    ? messages.some((m) => m.qa?.questionId === pendingQuestion.id)
+    ? messages.some(m => m.activity?.activity_id === pendingQuestion.id && m.activity.status !== "active")
     : false
   useEffect(() => {
     if (dockSettled) setPendingQuestion(null)
@@ -3286,7 +3124,7 @@ export function AgentThread({
     !dockSettled &&
     pendingQuestion.question?.kind === "question" &&
     !pendingQuestion.answer &&
-    ((pendingQuestion.question?.options?.length ?? 0) > 0 || (pendingQuestion.question?.items?.length ?? 0) > 0)
+    dockWorthyQuestion(pendingQuestion)
       ? pendingQuestion
       : null
 
@@ -3298,7 +3136,7 @@ export function AgentThread({
   // The NON-run timeline (ADR-108): every transcript row renders at its array
   // position. Run anchors join this same unit stream in ChatConversation's
   // block projection; no timestamp-based insertion lives here.
-  const liveTurnId = chatBusy ? adoptCurrentTurnId() : recoveredJobTurn
+  const liveTurnId = chatBusy ? adoptCurrentTurnId() : pendingQuestion?.turn_id ?? recoveredJobTurn
   const conversationUnits = useMemo(
     () => foldActivityUnits(buildConversationUnits(messages), undefined, liveTurnId),
     [messages, liveTurnId],
@@ -3386,6 +3224,7 @@ export function AgentThread({
     setActivities(resetActivities())
     currentActivityRowKeysRef.current = new Set()
     const workRowKeys = currentActivityRowKeysRef.current
+    let awaitingAnswer = false
     let terminalAtMs: number | null = null
     const pokeResume = () => {
       lastFrameAtRef.current = Date.now()
@@ -3505,12 +3344,21 @@ export function AgentThread({
       await segments.drain()
       if (!ownsTurn()) return
       setThinkingPhase(null)
-      settleActivities("completed")
+      awaitingAnswer = Boolean(askActivityId(data.assistant_message))
+      if (awaitingAnswer) {
+        setActivities(resetActivities())
+        setChatBusy(false)
+      } else {
+        settleActivities("completed")
+      }
       void fetchAssets()
       void workbench?.refresh()
       notifyConversationsChanged(projectId)
       const message = data.assistant_message
-      if (message) {
+      if (message && awaitingAnswer) {
+        setMessages(prev => prev.filter(row => row.id !== previewId))
+        await handleAssistantMessage(message)
+      } else if (message) {
         noteObservedSeq(message.seq)
         if (!segments.streamedAny && (message.content ?? "").trim()) {
           segments.push(message.content ?? "")
@@ -3590,7 +3438,7 @@ export function AgentThread({
     } finally {
       if (abortRef.current === ctrl) abortRef.current = null
       if (ownsTurn()) {
-        sealCurrentWorkSegment(workRowKeys, terminalAtMs ?? Date.now())
+        if (!awaitingAnswer) sealCurrentWorkSegment(workRowKeys, terminalAtMs ?? Date.now())
         setChatBusy(false)
         setActiveRunId(null)
         currentTurnRef.current = releaseTurnOwner(currentTurnRef.current, turnOwner)
@@ -3620,6 +3468,7 @@ export function AgentThread({
   ])
 
   const canStop = (chatBusy && abortRef.current !== null) || recoveredJobTurn !== null
+    || Boolean(askActivityId(pendingQuestion) && !input.trim() && staged.length === 0)
   const chatScroller = (
     <ChatConversation
       conversationUnits={conversationUnits}
@@ -3641,7 +3490,7 @@ export function AgentThread({
       postToolThinkingStartedAtMs={liveState.postToolThinkingStartedAtMs}
       nowRow={nowRow}
       bottomNowRow={bottomNowRow}
-      activeTurnId={adoptCurrentTurnId() ?? null}
+      activeTurnId={liveTurnId ?? null}
       activeRunId={activeRunId}
       onRetryCheckpoint={handleRetryCheckpoint}
       scrollerSendRef={scrollerSendRef}
@@ -3668,6 +3517,7 @@ export function AgentThread({
         answering={answering}
         onBail={handleBailQuestion}
         bailLabel={t("questionDock.skip")}
+        onFreeform={!isMediaApproval(pillQuestion) && pillQuestion.question?.allow_freeform !== false ? handleFreeformAnswer : undefined}
         freeformDisabled={chatBusy}
       />
     ) : null
@@ -3681,6 +3531,7 @@ export function AgentThread({
   // both forms — so the folded shimmer line docked above the input was a
   // pure duplicate of the narrative row. ONE progress surface: the in-flow
   // checklist.)
+  const hideComposer = Boolean(pillDock && !askActivityId(pillQuestion))
   const inputBody = (
     <>
       {/* Staged attachments — the upload lifecycle lives here (never
@@ -3795,14 +3646,14 @@ export function AgentThread({
           <AsyncJobStrip />
           <Card
             data-slot="chat-composer"
-            aria-hidden={Boolean(pillDock) || undefined}
+            aria-hidden={hideComposer || undefined}
             className={cn(
               "relative w-full rounded-[22px] bg-card",
               fileDragging && "outline-2 outline-dashed outline-ring",
-              Boolean(pillDock) && "!hidden",
+              hideComposer && "!hidden",
             )}
             style={{
-              ...(pillDock ? { display: "none" } : null),
+              ...(hideComposer ? { display: "none" } : null),
               ["--ui-crdc-radius" as string]: "22px",
               ["--ui-crdc-pad" as string]: "12px 14px",
             }}
@@ -3820,14 +3671,6 @@ export function AgentThread({
                 </div>
               </div>
             )}
-            {/* The input row morphs away while an options question is
-                pending (ADR-053 R1 阻塞形态) — CSS-hidden, NOT unmounted:
-                the editor keeps its DOM-owned draft across the morph. The
-                condition follows the RENDERED pill (pillDock), not the raw
-                pending state: while a task_book is docked the options pill
-                is absent (pillQuestion's kind filter), so there the input
-                must stay live (a typed answer settles via the slot
-                handshake). */}
             {inputBody}
           </Card>
       </div>

@@ -1,6 +1,6 @@
 # Batch 3 · Mid-Run Ask User、高级剪辑原语与 Vlog 首页演示（施工合同）
 
-> **状态（2026-11-29 修订 · 基线 `main@73081a28`）**：READY FOR BRANCH（基于最新 `main` 切新分支开工）。本合同整合三项强关联施工块，并按交付收益重排落地顺序：**Stage 1 · 底座 A（执行中与修改轮 `ask_user` 同轨挂起、去独立 QA 气泡藏入 Tool Call、可选 `answer` 过稿暂停与统一 `working_context`）** → **Stage 2 · 底座 B2-A（新分支紧接推进：React / TSX + HTML + SVG 受控代码画笔，解锁并跨平台化现有 `remotion-project` 运行时，独立可交付商业大片跃升）** → **Stage 3 · 底座 B1（实拍高级剪辑原语：画中画、层序、关键帧、蒙版、变速、Top 10 参数化滤镜、视频 Motion Block 与源帧感知）+ 底座 B2-B/B3（定格与视频 Luma Matte 抠像）+ 前台 C（隐藏「模板」Tab 与首页货架/标杆成片）**。
+> **Stage 1 状态（2026-11-29，`feat/ask`，施工基线 `main@d6281314`）**：实现已落入工作树。同轨提问与刷新续跑已通过 Chromium 验证。全量验收仍有基线失败，涉及字幕、会话标题和预设库导航；线上 Prompt Cache 命中率待验证。本合同整合三项强关联施工块，并按交付收益重排落地顺序：**Stage 1 · 底座 A（执行中与修改轮 `ask_user` 同轨挂起、去独立 QA 气泡藏入 Tool Call、可选 `answer` 过稿暂停与统一 `working_context`）** → **Stage 2 · 底座 B2-A（新分支紧接推进：React / TSX + HTML + SVG 受控代码画笔，解锁并跨平台化现有 `remotion-project` 运行时，独立可交付商业大片跃升）** → **Stage 3 · 底座 B1（实拍高级剪辑原语：画中画、层序、关键帧、蒙版、变速、Top 10 参数化滤镜、视频 Motion Block 与源帧感知）+ 底座 B2-B/B3（定格与视频 Luma Matte 抠像）+ 前台 C（隐藏「模板」Tab 与首页货架/标杆成片）**。
 >
 > 上位架构与硬约束以 [Agent Editor 主合同](new-agent.md)、[作品模型](../VIDEO_PROJECT.md)、[渲染契约](../RENDERING.md)、[声音合同](../MUSIC_ARCHITECTURE.md)、[账本与授权](../BILLING.md) 及 [进度 §0](../PROGRESS.md) 为准。
 

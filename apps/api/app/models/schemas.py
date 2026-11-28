@@ -7,7 +7,7 @@ import json
 import re
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any, Generic, Literal, TypeVar
+from typing import Annotated, Any, Generic, Literal, TypeVar, get_args
 from uuid import UUID
 
 from pydantic import (
@@ -523,6 +523,7 @@ class Option(BaseModel):
             return out
         return data
 
+    value: str | None = None
     id: str = Field(
         description="本题内的选项 ID。固定选项按当前工具规范使用数字，服务端管理的实体目标保留稳定 ID。"
     )
@@ -555,6 +556,19 @@ BriefQuestionSlot = Literal[
     "narration_language", "subtitle_languages", "aspect", "voice_requirements",
     "must_include", "avoid", "success_criteria",
 ]
+
+
+BRIEF_QUESTION_SLOTS = frozenset(get_args(BriefQuestionSlot))
+TopicKey = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^\S+$")]
+
+
+def _index_topics(items):
+    if not isinstance(items, list):
+        return items
+    return [
+        {**item, "slot": item.get("slot") or f"item_{index}"} if isinstance(item, dict) else item
+        for index, item in enumerate(items, 1)
+    ]
 
 
 class BriefQuestionOption(Option):
@@ -613,7 +627,7 @@ def _infer_missing_brief_option_value(slot: Any, option: dict[str, Any]) -> str 
 class BriefQuestionItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    slot: BriefQuestionSlot
+    slot: TopicKey
     question: str = Field(min_length=1)
     options: list[BriefQuestionOption] = Field(default_factory=list)
     recommended_id: str | None = None
@@ -655,7 +669,7 @@ class BriefQuestionItem(BaseModel):
 class BriefAnswerItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    slot: BriefQuestionSlot
+    slot: TopicKey
     kind: Literal["option", "freeform"]
     option_id: str | None = None
     text: str | None = None
@@ -677,6 +691,8 @@ class AnswerPayload(BaseModel):
     option_id: str | None = None
     text: str | None = None
     group_digest: str | None = None
+    _index_answers = field_validator("answers", mode="before")(_index_topics)
+
     answers: list[BriefAnswerItem] = Field(default_factory=list)
     answered_at: datetime
 
@@ -704,6 +720,8 @@ class GroupAnswerRequest(BaseModel):
 
     kind: Literal["group"]
     group_digest: str = Field(min_length=64, max_length=64)
+    _index_answers = field_validator("answers", mode="before")(_index_topics)
+
     answers: list[BriefAnswerItem] = Field(min_length=1, max_length=13)
 
 
@@ -718,6 +736,8 @@ class BailAnswerRequest(BaseModel):
 
     kind: Literal["bail"]
     group_digest: str | None = Field(default=None, min_length=64, max_length=64)
+    _index_answers = field_validator("answers", mode="before")(_index_topics)
+
     answers: list[BriefAnswerItem] = Field(default_factory=list, max_length=13)
 
 
@@ -957,7 +977,7 @@ class QuestionProposal(BaseModel):
     # the speech. ``default_path`` is 提问策略 ③'s schema tooth: the skip
     # path, consumed by the dock's × and the interjection reminder tail —
     # machine-readable only, the prose never carries it.
-    slot: BriefQuestionSlot | Literal["asset_role"] | None = None
+    slot: TopicKey | None = None
     default_path: str = ""
 
 
@@ -1032,10 +1052,12 @@ class PlanAskArgs(BaseModel):
         default_factory=list,
         description="从用户人设或上下文提取三个能用一个词回答的具体选项，并翻译为界面语言。只有真正的二选一才减为两项。每项在 description 中附一行理由。没有合理选项时可留空供自由回答；有选项时也始终允许自由输入。",
     )
+    _index_items = field_validator("items", mode="before")(_index_topics)
+
     items: list[BriefQuestionItem] = Field(
         default_factory=list,
         max_length=13,
-        description="可选，提供一组澄清问题。仅含缺失的 Brief 字段，每项一次。服务端会滤除已知值并签发 group_digest。",
+        description="可选，提供一组澄清问题。每项用独立的主题键，可承载创作取舍或缺失的 Brief 字段。服务端会滤除已知值并签发 group_digest。",
     )
     allow_freeform: bool = True
     recommended_id: str | None = Field(
@@ -1046,9 +1068,9 @@ class PlanAskArgs(BaseModel):
         default="",
         description="用一个短句说明用户跳过时将如何继续。跳过必须是安全的。",
     )
-    slot: BriefQuestionSlot | Literal["asset_role"] | None = Field(
+    slot: TopicKey | None = Field(
         default=None,
-        description="本题填充的 Brief 字段，用于运行前的意图路由。asset_role 不属于 Brief：至少附有两个视频且无法从消息区分用户原素材与参考样片时，才询问素材角色。"
+        description="本题的创作主题键；已知 Brief 字段会同步回填。asset_role 不属于 Brief：至少附有两个视频且无法从消息区分用户原素材与参考样片时，才询问素材角色。"
                     "选项由服务端根据视频生成，不自行写选项 ID。系统根据回答绑定原素材与样片。",
     )
     brief: Brief | None = Field(
@@ -1622,6 +1644,7 @@ class PlanAnswerArgs(BaseModel):
     def _read_tolerance(cls, data: Any) -> Any:
         return _drop_bad_brief(tolerate_null_keys(data, "material_text", "material_urls", "pending_disposition"))
 
+    awaiting_approval: bool = Field(default=False, description="仅在正文呈交方案或脚本、等待用户批准再制作时填 true。")
     brief: Brief | None = Field(
         default=None,
         description="本轮 Brief 更新（如有），规则与其他工具一致。",
@@ -1657,6 +1680,8 @@ class ChatAskArgs(BaseModel):
         default_factory=list,
         description="从用户人设或上下文提取三个能用一个词回答的具体值，翻译为界面语言。只有真正的二选一才减为两项。每项在 description 中附一行理由。仅自由作答时才留空。",
     )
+    _index_items = field_validator("items", mode="before")(_index_topics)
+
     items: list[BriefQuestionItem] = Field(
         default_factory=list,
         max_length=13,
@@ -2152,8 +2177,10 @@ class QuestionPayload(BaseModel):
     options: list[Option] = Field(default_factory=list)
     allow_freeform: bool = True
     recommended_id: str | None = None
-    slot: BriefQuestionSlot | Literal["asset_role"] | None = None
+    slot: TopicKey | None = None
     default_path: str = ""
+    _index_items = field_validator("items", mode="before")(_index_topics)
+
     items: list[BriefQuestionItem] = Field(default_factory=list)
     group_digest: str | None = None
 
@@ -2177,24 +2204,24 @@ def missing_brief_question_items(
         raise ValueError("a clarification group cannot contain duplicate slots")
     missing: list[BriefQuestionItem] = []
     for item in items:
-        if getattr(brief, item.slot).value:
+        if item.slot in BRIEF_QUESTION_SLOTS and getattr(brief, item.slot).value:
             continue
         if len({option.id for option in item.options}) != len(item.options):
             raise ValueError(f"{item.slot} needs unique option ids")
         if item.required and not item.options and not item.allow_freeform:
             raise ValueError(f"required slot {item.slot} needs options or freeform")
         # Use the destination Brief field's type before issuing any selectable value.
-        slot_type = Brief.model_fields[item.slot].annotation
+        slot_type = Brief.model_fields[item.slot].annotation if item.slot in BRIEF_QUESTION_SLOTS else None
         options = []
         for option in item.options:
             value = option.value
             if item.slot in {"subtitle_languages", "must_include", "avoid", "success_criteria"} and isinstance(value, str):
                 value = [value]
             try:
-                typed = slot_type(value=value)
+                value = slot_type(value=value).value if slot_type else value
             except ValueError as exc:
                 raise ValueError(f"{item.slot} has an invalid option value: {value!r}") from exc
-            options.append(option.model_copy(update={"value": typed.value}))
+            options.append(option.model_copy(update={"value": value}))
         missing.append(item.model_copy(update={
             "options": options,
             "recommended_id": resolve_recommended_id(item.recommended_id, item.options),

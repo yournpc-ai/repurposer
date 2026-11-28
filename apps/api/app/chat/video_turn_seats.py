@@ -3,6 +3,7 @@
 import json
 import re
 import time
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -1169,6 +1170,22 @@ def stamp_video_presentation(
     return updated
 
 
+def guard_statements(request, decisions, opened_at):
+    """Apply the opening and selected decisions chronologically, without question or alternative text."""
+    def utc_time(value: datetime) -> datetime:
+        return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+
+    statements = [(utc_time(opened_at or datetime.min), request)]
+    for decision in decisions:
+        value = decision["value"]
+        if decision["topic_key"] == "target_seconds" and str(value).isdigit():
+            value = f"duration: {value} seconds"
+        decided_at = utc_time(datetime.fromisoformat(decision["decided_at"]))
+        statements.append((decided_at, " ".join(dict.fromkeys(str(part) for part in (
+            decision["label"], value, decision["description"]) if part))))
+    return [words for _, words in sorted(statements, key=lambda entry: entry[0])]
+
+
 def asks_for_export(text: str) -> bool:
     if draft_only_request(text) or re.search(
         r"多少|多久|多长|如何|怎样|怎么|\b(?:how (?:much|long|do)|what|which|why|when)\b", text, re.I
@@ -1202,8 +1219,15 @@ async def preceding_delivery(db, conversation_id, opening):
     return None
 
 
+def approves_review(text: str) -> bool:
+    return bool(re.fullmatch(r"(?:好[的啊]?|可以|批准|通过|同意|继续(?:制作)?|按这个(?:方案|稿子)?做|开工|"
+                             r"ok(?:ay)?|yes|approved|go ahead|proceed|looks good)(?:[，, ]+(?:继续|开工|做吧|go ahead))?[.!。！]?",
+                             text.strip(), re.I))
+
+
 def draft_only_request(text: str) -> bool:
     return bool(re.search(
+        r"(?:^\s*(?:取消|算了|cancel|stop)[。.!！]?\s*$|聊聊|只看方案|先讨论|先聊|取消制作|停止制作|先停|先不做|just (?:discuss|talk)|cancel (?:it|production))|"
         r"(?:只(?:要|需|看|出|做)|仅(?:需|要)?)(?:可编辑的?)?(?:初稿|草稿|分镜|预览)|"
         r"(?:不要|不用|无需|不需要|暂不|先不|别|不)(?:正式)?(?:导出|交付)|"
         r"\b(?:preview only|draft only|only (?:a |the )?(?:draft|preview)|no new media or export|(?:do not|don't|no) (?:formal )?(?:export|render|deliver))\b",

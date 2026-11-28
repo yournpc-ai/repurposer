@@ -119,14 +119,15 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
         await post(client, project, "查常驻动效、字效、音效目录，制作一个三秒终端演示，无旁白。")
         await post(client, project, "将刚才的 foley_switch 音效在 0.5 秒加入时间线。")
     payloads = []
+    seen_calls = set()
     for iteration in llm.calls:
-        messages = iteration["messages"]
-        if messages[-1].get("role") == "tool":
-            body = messages[-1]["content"]
-            if isinstance(body, str) and body.startswith("{"):
-                value = json.loads(body)
-                if "items" in value:
-                    payloads.append(value["items"])
+        for msg in iteration["messages"]:
+            if msg.get("role") != "tool" or msg.get("name") not in ('search_blocks', 'get_blocks', 'search_text_presets', 'get_text_presets', 'search_sfx_library', 'get_sfx'):
+                continue
+            call_id = msg["tool_call_id"]
+            if call_id not in seen_calls and not call_id.startswith("history_"):
+                payloads.append(json.loads(msg["content"])["items"])
+                seen_calls.add(call_id)
     assert [len(rows) for rows in payloads[:6]] == [1, 2, 1, 2, 1, 2]
     for rows in payloads[:6:2]:
         assert not (

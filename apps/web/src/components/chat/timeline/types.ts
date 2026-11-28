@@ -206,7 +206,14 @@ export interface SkillSavedReceipt {
   sfx_cues_count: number
 }
 
+export interface AskUserReceipt {
+  kind: "ask_user"
+  question: string
+  decisions: { question: string; label: string; description: string; mode: string; value?: string | number | string[] | null }[]
+}
+
 export type ActivityReceipt =
+  | AskUserReceipt
   | VideoReviewReceipt
   | ComponentReceipt
   | VideoRevisionReceipt
@@ -589,7 +596,7 @@ export interface QuestionPayload {
    * store the question (or the echo prose) AS the content; every reader
    * falls back to `content`. */
   question?: string
-  options?: { id: string; label: string; description?: string }[]
+  options?: { id: string; label: string; value?: string | null; description?: string }[]
   allow_freeform?: boolean
   slot?: string | null
   default_path?: string

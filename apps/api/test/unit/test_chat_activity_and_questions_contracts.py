@@ -325,12 +325,12 @@ def test_group_validation_rejects_bad_membership_duplicates_required_and_freefor
 
 
 @pytest.mark.parametrize("kind", ["group", "bail"])
-def test_questionnaire_rejects_removed_notes_on_submit_and_skip(kind):
+def test_questionnaire_rejects_blank_topic_on_submit_and_skip(kind):
     with pytest.raises(ValidationError) as error:
         TypeAdapter(AnswerRequest).validate_python({
             "kind": kind,
             "group_digest": "0" * 64,
-            "answers": [{"slot": "constraints", "kind": "freeform", "text": "24 fps"}],
+            "answers": [{"slot": "  ", "kind": "freeform", "text": "24 fps"}],
         })
     assert error.value.errors()[0]["loc"][-1] == "slot"
 
@@ -477,7 +477,7 @@ def test_autonomous_promo_export_and_internal_error_filters():
         assert pres is not None and pres.kind == "read" and pres.active_key and pres.done_key
 
 
-def test_native_creation_ask_user_exposes_items_and_post_edit_prunes_it():
+def test_native_creation_ask_user_exposes_items_in_creation_and_post_edit():
     from app.agents.tool_loop import ContextSnapshot
     from app.chat.editor import EDITOR_TOOLS
     from app.chat.prompts import assemble_video_round
@@ -512,7 +512,7 @@ def test_native_creation_ask_user_exposes_items_and_post_edit_prunes_it():
     })
     ask_edit = next(t for t in editing.tools if t.name == "ask_user")
     _, edit_params = ask_edit.wire_view(ask_edit.description, ask_edit.params_model.model_json_schema())
-    assert "items" not in edit_params["properties"]
+    assert {"items", "slot"} <= edit_params["properties"].keys()
 
 
 @pytest.mark.asyncio
@@ -634,3 +634,22 @@ def test_projector_sweep_settles_all_parallel_active_activities():
     assert len(swept) == 2
     assert all(frame.status == "failed" for frame in swept)
     assert not projector.has_active()
+
+
+def test_selected_creative_choices_alone_set_editor_guards():
+    from datetime import UTC, datetime
+    from app.chat.editor_create import voice_generation_forbidden
+    from app.chat.video_turn_seats import asks_for_export, guard_statements
+    from app.tools.video.design import explicit_design_constraints
+
+    decision = {"topic_key": "target_seconds", "label": "短版", "value": 30, "description": "",
+                "question": "要不要旁白？不用旁白、90 秒还是直接导出？", "decided_at": "2026-09-01T10:30:00+00:00"}
+    words = guard_statements("先做草稿", [decision], datetime(2026, 9, 1, tzinfo=UTC))
+    assert not any(asks_for_export(w) for w in words)
+    assert not voice_generation_forbidden("", statements=words)
+    assert explicit_design_constraints(statements=words)["target_seconds"] == 30
+    later = guard_statements("改成 45 秒，不用旁白", [decision], datetime(2026, 9, 2, tzinfo=UTC))
+    assert explicit_design_constraints(statements=later)["target_seconds"] == 45
+    assert voice_generation_forbidden("", statements=later)
+    assert not voice_generation_forbidden("", statements=["不要新增素材", "加旁白"])
+    assert voice_generation_forbidden("", statements=["加旁白", "不要新增素材"])

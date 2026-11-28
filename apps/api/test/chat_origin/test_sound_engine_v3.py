@@ -81,12 +81,15 @@ async def test_peak_placement_through_chat(database, monkeypatch, tmp_path, soun
             frames = parse_sse_frames(response.text)
             assert frames and all(event != "error" for event, _ in frames)
     outlines = []
+    seen_calls = set()
     for iteration in llm.calls:
-        last = iteration["messages"][-1]
-        if last.get("role") == "tool" and last["content"].startswith("{"):
-            payload = json.loads(last["content"])
-            if "items" in payload:
-                outlines.append(payload["items"])
+        for msg in iteration["messages"]:
+            if msg.get("role") != "tool" or msg.get("name") not in ('search_sfx_library', 'get_sfx'):
+                continue
+            call_id = msg["tool_call_id"]
+            if call_id not in seen_calls and not call_id.startswith("history_"):
+                outlines.append(json.loads(msg["content"])["items"])
+                seen_calls.add(call_id)
     search, details = outlines
     assert len(search) == 4 and all(row["domain"] == "video" and row["category"] == "transitions" for row in search)
     assert len(details[0]["tune_schema"]) == 7

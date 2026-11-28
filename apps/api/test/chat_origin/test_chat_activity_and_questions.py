@@ -80,6 +80,7 @@ async def ask_group(database, monkeypatch, user, project, conversation, mentions
                            "items": [item.model_dump(mode="json") for item in payload.items],
                            "default_path": payload.default_path}, "请确认制作设置。")],
         conversation_id=str(conversation.id), mentions=mentions or [],
+        attachments=[{"id": "source", "name": "logo.png", "type": "image"}],
     )
     response = frames[-1][1]
     question = response["assistant_message"]
@@ -116,8 +117,7 @@ async def test_group_answer_settles_one_row_and_backfills_all_slots_atomically(
     async def no_model_follow_up(*args, **kwargs):
         assert kwargs["group_answer_submitted"]
         continued_request = args[4]
-        assert continued_request.message.startswith("给官网做一支宣传片")
-        assert payload.question in continued_request.message
+        assert continued_request.message == "给官网做一支宣传片"
         assert [m.label for m in continued_request.mentions] == ["logo.png"]
         from app.chat.service import _interim_prose_callback, _lock_turn_for_final_commit
         assert kwargs["turn_id"] == opening_id
@@ -139,7 +139,7 @@ async def test_group_answer_settles_one_row_and_backfills_all_slots_atomically(
         assert answered.answer["kind"] == "group"
         assert len(answered.answer["answers"]) == len(request.answers)
         assert [m["role"] for m in continuations[0]] == ["user", "assistant", "user"]
-        assert continuations[0][0]["content"] == "给官网做一支宣传片"
+        assert continuations[0][0]["content"] == "给官网做一支宣传片\n[attached: logo.png]"
         for item in payload.items:
             assert f"{item.question} {item.options[0].label}" in continuations[0][-1]["content"]
         stored = ProjectBrief.model_validate((await db.get(Project, project_id)).pending_brief)
@@ -156,7 +156,7 @@ async def test_group_answer_settles_one_row_and_backfills_all_slots_atomically(
             await db.scalar(
                 select(func.count(Message.id)).where(Message.conversation_id == conversation_id)
             )
-        ) == 3
+        ) == 4
         assert (await db.get(Message, opening_id)).turn_state == "settled"
         replay = await client.post(url, json=request.model_dump(mode="json"))
         assert replay.status_code == 409
@@ -185,6 +185,8 @@ async def _answer_group_bail(database, monkeypatch, answers):
 
     async def no_model_follow_up(*args, **kwargs):
         assert not kwargs.get("group_answer_submitted")
+        assert args[4].message == "给官网做一支宣传片"
+        assert [item.name for item in args[4].attachments] == ["logo.png"]
         return None, None
 
     monkeypatch.setattr("app.chat.service._plan_turn", no_model_follow_up)
@@ -222,3 +224,134 @@ async def test_group_bail_preserves_only_submitted_answers(database, monkeypatch
     assert stored.brief.target_seconds.source == BriefSlotSource.USER_STATED
     assert stored.brief.production_direction.value is None
     assert stored.brief.aspect.value is None
+
+
+@pytest.mark.asyncio
+async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(database, monkeypatch, tmp_path):
+    import json
+
+    from app.chat.editor_recovery import recover_interrupted_edits
+    from app.chat.intent import intent_router
+    from app.config import settings
+    from app.models.tables import CompositionVersion, Music
+    from app.pipeline.music import GeneratedMusic, create_music_from_generation
+    from scripts.eval_chat_e2e import parse_sse_frames
+    from test.chat_origin.test_permanent_audio_and_tts_motion_blocks import _wav_bytes
+    from test.support.db_helpers import _project, _user
+
+    owner = await _user(database, settings={"confirm_credits": "auto"})
+    project = await _project(database, owner)
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
+    monkeypatch.setattr("app.providers.llm.turn_trace._trace_path", lambda: tmp_path / "wire.jsonl")
+    async with database() as db:
+        wav = _wav_bytes()
+        music = await create_music_from_generation(
+            db, prompt="Warm piano", generated=GeneratedMusic(audio_bytes=wav, ext="wav", duration_seconds=2,
+                size_bytes=len(wav), model="fixture", generation_id="piano"), mood="warm", title="Warm piano",
+            user_id=owner, is_public=True, scope="user", status="ready",
+        )
+        music_id = str(music.id)
+        user = await db.get(User, owner)
+    ask = tool("ask_user", {"slot": "soundtrack", "question": "要不要旁白，多久，怎么导出？",
+        "options": [{"id": "piano", "label": "Warm piano", "value": music_id, "description": "Soft piano bed"},
+                    {"id": "silent", "label": "无音乐", "description": "不用旁白，不导出，90 秒"}],
+        "recommended_id": "piano", "default_path": "Warm piano"})
+    checklist = [{"title": "Select music", "status": "in_progress"}, {"title": "Edit the film", "status": "pending"}]
+    ask.tool_calls.extend(tool("update_steps", {"steps": checklist}).tool_calls)
+    llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Create a promo video.", [
+        tool("load_skill", {"skill_id": "kinetic-launch"}, call_id="method"),
+        tool("search_music", {"mood": "warm"}, call_id="library"),
+        tool("prepare_video_materials", {"material_music_ids": [music_id]}, call_id="materials"), ask,
+    ])
+    envelope = frames[-1][1]
+    prompt = envelope["assistant_message"]
+    assert prompt["steps"] == checklist
+    cid, opening_id = envelope["conversation_id"], envelope["user_message"]["id"]
+    rid = prompt["run_id"]
+    async with database() as db:
+        assert not await recover_interrupted_edits(db, UUID(cid))
+        assert (await db.get(Message, UUID(opening_id))).turn_state == "in_flight"
+    original_system = llm.calls[-1]["messages"][0]
+    continued = []
+
+    async def choose_from_context(**kwargs):
+        wire = kwargs["messages"]
+        shared = json.loads(wire[-1]["content"])["working_context"]
+        pick, = shared["user_decisions"]
+        continued.append(shared)
+        assert pick["value"] == music_id and pick["option_id"] == "piano"
+        if len(continued) == 1:
+            assert wire[0] == original_system and "working_context" not in str(wire[0])
+            observations = [m for m in wire if m["role"] == "tool"]
+            assert all(any(expected in str(m["content"]) for m in observations)
+                       for expected in ("以强鼓点为主时钟", music_id))
+            assert {"search_music", "prepare_video_materials", "load_skill"} <= {m["name"] for m in observations}
+            assert shared["active_goal"]["wants_delivery"]
+            return tool("create_video", {"name": "Piano launch", "music_id": pick["value"],
+                "motion_blocks": [{"block_id": "statement_hook", "duration_seconds": 3,
+                                   "props": {"headline": "Listen"}}]})
+        return tool("answer", {"awaiting_approval": len(continued) == 2}, "Please review the opening script.")
+
+    monkeypatch.setattr(intent_router.client, "generate_with_tools", choose_from_context)
+    async with full_api_client(database, user) as client:
+        reply = await client.post(f"/api/v1/chat/messages/{prompt['id']}/answer", headers={"Accept": "text/event-stream"},
+                                  json={"kind": "bail"})
+        result = parse_sse_frames(reply.text)
+        assert result[-1][0] == "answer.completed", str(result[-1])[:600]
+        final = result[-1][1]["follow_up"]
+        assert final["run_id"] == rid and final["turn_id"] == opening_id
+        assert final["steps"] == checklist and final["intent"]["review_pause"]
+        receipt, = [p["frame"]["receipt"] for e, p in result if e == "assistant.row.update"
+                    and p["id"] == prompt["intent"]["ask_activity_id"]]
+        assert receipt["decisions"][0]["mode"] == "bail"
+        assert receipt["decisions"][0]["value"] == music_id
+        async with database() as db:
+            assert (await db.get(Music, UUID(music_id))).use_count >= 1
+            version = (await db.scalars(select(CompositionVersion))).one()
+            assert any(t["role"] == "music" for t in version.timeline["tracks"])
+        for text, wants_delivery in [("Looks good", True), ("先只改第 3 幕不导出", False), ("先聊聊方案", False)]:
+            response = await client.post("/api/v1/chat", json={"project_id": str(project),
+                "conversation_id": cid, "message": text})
+            assert response.status_code == 201, response.text[:600]
+            assert continued[-1]["active_goal"]["wants_delivery"] is wants_delivery
+            assert continued[-1]["user_decisions"] == receipt["decisions"]
+    records = [json.loads(line) for line in (tmp_path / "turns" / cid / f"{opening_id}.jsonl").read_text().splitlines()]
+    assert [r["phase"] for r in records if r["event"] == "mid_run_ask"] == ["suspend", "resume"]
+    assert all(r["context_sources"]["working_context"] > 0 for r in records if r["event"] == "prompt_assembly")
+
+
+@pytest.mark.asyncio
+async def test_stop_or_paid_action_after_creative_question(database, monkeypatch):
+    from app.models.tables import CreditTransaction, MediaJob
+    from test.support.db_helpers import _project, _user
+
+    owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
+    project = await _project(database, owner)
+    async with database() as db:
+        user = await db.get(User, owner)
+    for stop in (True, False):
+        llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Let's discuss visual directions.", [
+            tool("ask_user", {"question": "Which look?", "options": [{"id": "amber", "label": "Amber"}]}),
+            tool("generate_image", {"prompt": "An amber circle"}),
+        ])
+        result = frames[-1][1]
+        question = result["assistant_message"]
+        path = f"/api/v1/chat/messages/{question['id']}/answer"
+        async with full_api_client(database, user) as client, database() as db:
+            if stop:
+                resp = await client.post(f"/api/v1/chat/turns/{result['user_message']['id']}/stop", json={})
+                assert resp.json()["turn_state"] == "cancelled"
+                saved = await db.get(Message, UUID(question["id"]))
+                assert saved.answer["kind"] == "bail" and saved.answer["text"] == "Stopped"
+                activity = await db.get(Message, UUID(question["intent"]["ask_activity_id"]))
+                assert activity.intent["run_id"] == question["run_id"]
+                assert activity.intent["frame"]["call_state"] == activity.intent["frame"]["status"] == "cancelled"
+            else:
+                response = await client.post(path, json={"kind": "option", "option_id": "amber"})
+                assert response.status_code == 200, response.text[:400]
+                permission = response.json()["follow_up"]
+                assert permission["answer"] is None
+                assert "media_permission" in (await db.get(Message, UUID(permission["id"]))).intent
+                assert await db.scalar(select(func.count()).select_from(MediaJob)) == 0
+                assert await db.scalar(select(func.count()).select_from(CreditTransaction).where(
+                    CreditTransaction.kind.in_(["hold", "capture"]))) == 0

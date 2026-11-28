@@ -50,6 +50,7 @@ export function isRunSpanRow(a: ActivityRowFrame): boolean {
 }
 
 const PRIMARY_LIVE_TOOLS = new Set([
+  "ask_user",
   "create_video",
   "export_video",
   "review_video",
@@ -69,7 +70,13 @@ const PRIMARY_LIVE_TOOLS = new Set([
   "edit_text",
 ])
 
+export function isAwaitingUser(row?: ActivityRowFrame): boolean {
+  return row?.tool_name === "ask_user" && row.status === "active" && row.call_state === "awaiting_user"
+}
+
 function pickLiveActivity(active: ActivityRowFrame[]): ActivityRowFrame | undefined {
+  const waitingAsk = active.find(isAwaitingUser)
+  if (waitingAsk) return waitingAsk
   const running = active.filter((a) => a.call_state === "running")
   const primaryRunning = running.find((a) => a.tool_name && PRIMARY_LIVE_TOOLS.has(a.tool_name))
   if (primaryRunning) return primaryRunning
@@ -288,7 +295,7 @@ export function foldActivityUnits(
       const m = unit.message
       if (!m.meta && (isConversationBoundary(m) || m.content.trim())) closed = true
     } else if (unit.kind === "activityFold") {
-      if (closed && unit.openTail) out[i] = { ...unit, openTail: false }
+      if (closed && unit.openTail && !isAwaitingUser(unit.liveActivity)) out[i] = { ...unit, openTail: false }
       closed = true
     } else {
       closed = true
