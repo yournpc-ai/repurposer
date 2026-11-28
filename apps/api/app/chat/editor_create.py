@@ -8,6 +8,7 @@ from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
 
 from app.agents.tool_progress import current_call_id
+from app.chat.visual_components import VisualComponentArgs, visual_component_ops
 from app.editing.catalog import MOTION_BLOCK_CATALOG, MotionBlockId
 from app.editing.edits import AddClip, AddScene, AddTrack, BindSource, SetTransition, UpdateScene, apply_ops
 from app.editing.revisions import coerce_motion_block_props, motion_block_ops, text_safe_layout
@@ -565,6 +566,18 @@ def voice_generation_forbidden(text: str, *, statements=()) -> bool:
 
 
 class FirstShot(CompositionSceneAuthoring):
+    visual_component: VisualComponentArgs | None = Field(default=None, exclude_if=lambda v: v is None,
+        description="One custom React/SVG scene lasting 0.5–15 seconds, placed below captions and titles.")
+
+    @model_validator(mode="after")
+    def component_scene(self):
+        if self.visual_component is not None:
+            if self.skill_resource or self.snapshot_id:
+                raise ValueError("Choose one visual source per shot.")
+            if self.duration_seconds is not None and not 0.5 <= self.duration_seconds <= 15:
+                raise ValueError("A visual component must span 0.5–15 seconds.")
+        return self
+
     scene_id: SkipJsonSchema[Literal[""]] = Field(default="", exclude=True)
     duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False,
                                            description="Exact duration of a still or title.")
@@ -1050,13 +1063,15 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         for field in ("aspect", "background", "fps"):
             if required.get(field) is not None and getattr(args, field) != required[field]:
                 raise ValueError(f"The requested {field} does not match the user's fixed value.")
-        if any(shot.skill_resource is not None for shot in args.shots):
+        if any(shot.skill_resource or shot.visual_component for shot in args.shots):
             from app.models.schemas import ExternalSkillReference
             from app.tools.video.components import component_bake_supported
 
             if not component_bake_supported():
                 raise ValueError("Controlled Skill Generators are unavailable. Use fixed media or native text.")
-            if not isinstance(getattr(turn, "explicit_skill", getattr(turn, "skill", None)), ExternalSkillReference):
+            if any(shot.skill_resource for shot in args.shots) and not isinstance(
+                getattr(turn, "explicit_skill", getattr(turn, "skill", None)), ExternalSkillReference
+            ):
                 raise ValueError("A controlled Generator requires the current bound external Skill.")
         creative_state, provenance, skill_loader, _ = _creation_context(db, turn)
         skill = await skill_loader() if skill_loader is not None else None
@@ -1087,6 +1102,14 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         generator_resources = {}
         for shot in shots:
             content = await _expand_scene_authoring(content, shot, facts, owner)
+            if shot.visual_component is not None:
+                candidate = CompositionContent.model_validate(content)
+                scene = next(s for s in candidate.scenes if s.scene_id == shot.scene_id)
+                ops, _, digests = await visual_component_ops(
+                    db, owner_id=owner, project_id=project, content=candidate, args=shot.visual_component,
+                    clip_id=f"clp_{scene.scene_id}_component", scene_id=scene.scene_id, span=scene.range,
+                )
+                content = apply_ops(candidate, ops, digests).model_dump(mode="json")
             placement = shot.skill_resource
             if placement is None:
                 continue

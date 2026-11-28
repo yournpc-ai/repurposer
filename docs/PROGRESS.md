@@ -22,7 +22,7 @@ I6 有条件收官。通用文字动画与显式 Skill 的 OxValue 宣传片均�
 
 - **Renderer 音频时钟候选（已合入 `main@17b0e3dc`，待生产发布门禁）。** Remotion 4.0.484 候选已在 macOS/Linux ARM64 验证并补齐 `verifyAudioWindow` 基线探测失败闭与注错测试（`audio.test.ts`），生产切换尚待 Linux x86_64 目标架构验收与旧缓存排空。[采样与容器证据](experiments/renderer-aac/backport-4.0.484/REPORT.md) · [ARM64 日志](tasks/agent-editor-evidence/iteration-8/final-acceptance/arm64.txt) · [生产只读回执](tasks/agent-editor-evidence/iteration-8/final-acceptance/production.txt)
 
-- **冻结研究边界（不进入 Batch 1 主线）。** 自有薄渲染核心 C 的同场景跨视频 CSS 合成与受控 WAAPI 240 帧确定性研究已收官，暂不替换生产 Renderer；`remotion-project` 任意 TSX 烘焙因现役沙箱仅支持 macOS Seatbelt，推迟至 Linux 生产隔离方案建成后再开放。原创 Whoosh/Impact/Click 声学研究已收官，产品正式升级为洁净室共享纯 TS 分层包 `packages/sound-engine`。[视觉合同](VIDEO_PROJECT.md) · [声音合同](MUSIC_ARCHITECTURE.md) · [渲染合同](RENDERING.md)
+- **冻结研究边界（不进入 Batch 1 主线）。** 自有薄渲染核心 C 的同场景跨视频 CSS 合成与受控 WAAPI 240 帧确定性研究已收官，暂不替换生产 Renderer；`remotion-project` 受控 TSX 已接普通 Chat 与无网 Linux Sidecar，生产目标机验收仍开放。原创 Whoosh/Impact/Click 声学研究已收官，产品正式升级为洁净室共享纯 TS 分层包 `packages/sound-engine`。[视觉合同](VIDEO_PROJECT.md) · [声音合同](MUSIC_ARCHITECTURE.md) · [渲染合同](RENDERING.md)
 
 - 6A 已在原验收库核对回归记录，并以真实认领函数复现跨时钟误回收。历史首个 token 与供应商最终账单未留证。详见 [执行审计](tasks/agent-editor-evidence/iteration-6/README.md)。6B 已在真实隔离栈完成原接缝、片尾卡、强杀恢复和十用户私有播放。TOS 建桶返回 403，云端上线待验。[6B 验收](tasks/agent-editor-evidence/iteration-6/export.md)。
 

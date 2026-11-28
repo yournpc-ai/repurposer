@@ -429,6 +429,7 @@ async def test_skills_api_endpoints_owner_isolation_and_fonts(database, installe
         assert builtin_ids == {
             "brand-promo",
             "kinetic-launch",
+            "generative-motion",
             "promo-video",
             "talking-head-video",
             "text-animation",

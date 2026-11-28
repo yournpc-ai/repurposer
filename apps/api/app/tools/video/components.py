@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -24,6 +25,7 @@ from app.editing.schemas import (
     GeneratorObject,
     ProgramOutput,
 )
+from app.providers.llm.turn_trace import record_component_bake
 from app.providers import storage
 from app.tools.video.preparation import store_source_bytes
 
@@ -101,7 +103,9 @@ async def assert_component_bake_available() -> None:
         response.status_code != 200
         or not isinstance(capability, dict)
         or capability.get("enabled") is not True
-        or capability.get("isolation") in {None, "disabled"}
+        or capability.get("isolation") not in (
+            "macos-seatbelt-loopback-and-workdir", "linux-sidecar-no-net", "linux-container-no-net", "linux-bwrap-no-net",
+        )
     ):
         raise ComponentError(
             "remotion-project is unavailable: the render service reports no active isolated component runner"
@@ -257,7 +261,8 @@ async def _bake(
         # Read compatibility for historical immutable single-component versions.
         request["code"] = obj.code
         request["resources"] = []
-    timeout = min(float(settings.render_timeout_seconds), 300.0)
+    # Eight queued jobs plus the active worker in the single-slot configuration.
+    timeout = min(float(settings.render_timeout_seconds), 9 * 240 + 10)
     try:
         async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
             async with client.stream("POST", _bake_url(), json=request) as response:
@@ -315,20 +320,32 @@ async def ensure_component_clip(
     on_reuse: Callable[[bool], None] | None = None,
 ) -> dict[str, Any]:
     """Reuse or bake the exact project; return its fixed execution facts."""
-    assert_component_bake_enabled()
     obj = clip.object
     if not isinstance(obj, GeneratorObject) or obj.producer != "remotion-project":
         raise ComponentError(f"clip {clip.clip_id} is not a remotion-project GeneratorObject")
-    cached = await _cached_manifest(obj, verify_media=True)
-    if cached is not None:
-        if on_reuse is not None:
-            on_reuse(True)
-        return {**cached, "clip_id": clip.clip_id, "object_id": obj.object_id}
-
+    started = time.monotonic()
+    digest = obj.program_digest()
+    hit = False
     try:
-        video, preview, diagnostics = await _bake(obj, snapshots=snapshots)
+        assert_component_bake_enabled()
+        manifest = await _cached_manifest(obj, verify_media=True)
+        hit = manifest is not None
+        if manifest is None:
+            manifest = await _bake_manifest(obj, snapshots)
     except ComponentError as exc:
+        record_component_bake(clip_id=clip.clip_id, program_digest=digest, cache_hit=hit,
+                              duration_ms=round((time.monotonic() - started) * 1000), ok=False,
+                              source_repairable=exc.source_repairable, error=str(exc))
         raise exc.at_clip(clip, obj) from exc
+    record_component_bake(clip_id=clip.clip_id, program_digest=digest, cache_hit=hit,
+                          duration_ms=round((time.monotonic() - started) * 1000), ok=True)
+    if on_reuse is not None:
+        on_reuse(hit)
+    return {**manifest, "clip_id": clip.clip_id, "object_id": obj.object_id}
+
+
+async def _bake_manifest(obj, snapshots):
+    video, preview, diagnostics = await _bake(obj, snapshots=snapshots)
     media_key, media_digest = await store_source_bytes(video, ".mp4", "video/mp4")
     preview_key, preview_digest = await store_source_bytes(preview, ".png", "image/png")
     manifest = {
@@ -344,17 +361,15 @@ async def ensure_component_clip(
         "diagnostics": diagnostics,
     }
     key = component_manifest_key(obj.program_digest())
-    if await storage.exists(key):
-        cached = await _cached_manifest(obj, verify_media=True)
-        assert cached is not None
-        if on_reuse is not None:
-            on_reuse(False)
-        return {**cached, "clip_id": clip.clip_id, "object_id": obj.object_id}
-    await storage.save(
-        key,
-        json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(),
-        content_type="application/json",
-    )
-    if on_reuse is not None:
-        on_reuse(False)
-    return {**manifest, "clip_id": clip.clip_id, "object_id": obj.object_id}
+    try:
+        await storage.save(
+            key, json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(),
+            content_type="application/json", create_only=True,
+        )
+    except FileExistsError:
+        # A concurrent bake published first. Both callers must return its media.
+        winner = await _cached_manifest(obj, verify_media=True)
+        if winner is None:
+            raise ComponentError("concurrent component manifest disappeared")
+        return winner
+    return manifest

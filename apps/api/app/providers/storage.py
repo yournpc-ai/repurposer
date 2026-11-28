@@ -22,7 +22,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Any, BinaryIO
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import boto3
 import structlog
@@ -370,20 +370,22 @@ async def presign_download(
     )
 
 
-async def save(key: str, data: bytes | BinaryIO, content_type: str | None = None) -> str:
+async def save(key: str, data: bytes | BinaryIO, content_type: str | None = None, *, create_only: bool = False) -> str:
     """Upload bytes or a file-like object to object storage and return the key."""
     body = data if isinstance(data, bytes) else data.read()
     if is_local_storage():
         def _write_local() -> None:
             dest = local_storage_path(key)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_name(f"{dest.name}.part-{os.getpid()}")
+            tmp = dest.with_name(f"{dest.name}.part-{uuid4().hex}")
             try:
                 tmp.write_bytes(body)
-                tmp.replace(dest)
-            except Exception:
+                if create_only:
+                    os.link(tmp, dest)
+                else:
+                    tmp.replace(dest)
+            finally:
                 tmp.unlink(missing_ok=True)
-                raise
 
         await asyncio.to_thread(_write_local)
         return key
@@ -395,7 +397,14 @@ async def save(key: str, data: bytes | BinaryIO, content_type: str | None = None
     }
     if content_type:
         params["ContentType"] = content_type
-    await asyncio.to_thread(client.put_object, **params)
+    if create_only:
+        params["IfNoneMatch"] = "*"
+    try:
+        await asyncio.to_thread(client.put_object, **params)
+    except ClientError as exc:
+        if create_only and exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 412:
+            raise FileExistsError(key) from exc
+        raise
     return key
 
 

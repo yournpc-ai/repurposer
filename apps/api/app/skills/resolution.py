@@ -22,6 +22,7 @@ from app.skills.store import get_skill_version
 # Only packs with a real create_video / current-Editor consumer are selectable video Skills.
 # The broader instruction-pack registry also contains writers and other crafts.
 _BUILTIN_VIDEO_CAPABILITIES = {
+    "generative-motion": ("remotion_project", "native_motion_graphics", "beat_led_typography", "text_style_presets"),
     "brand-promo": ("native_motion_graphics", "website_capture", "timed_captions", "text_style_presets"),
     "kinetic-launch": ("native_motion_graphics", "beat_led_typography", "ui_montage", "website_capture", "text_style_presets"),
     "promo-video": (

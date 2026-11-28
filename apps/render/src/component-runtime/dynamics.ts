@@ -7,6 +7,10 @@ export interface ComponentFrameSample {
   png: Buffer;
 }
 
+export function componentSampleFrames(n: number): number[] {
+  return [...new Set([0, Math.floor(n / 4), Math.floor(n / 2), n - 1])];
+}
+
 /** Bounded counterpart of draw-2d's real-pixel motion diagnostic. Source
  * API usage proves nothing: compare a few actual rendered frames instead of
  * scanning for useCurrentFrame or inspecting the whole film pixel by pixel. */

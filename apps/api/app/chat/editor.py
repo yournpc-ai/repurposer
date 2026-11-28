@@ -12,6 +12,8 @@ from sqlalchemy import func, select
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
 from app.agents.tool_progress import current_call_id, current_group_id
 from app.chat.editor_create import CreateVideoArgs, SelectedMotionBlock
+from app.chat.visual_components import InsertVisualComponentArgs, UpdateVisualComponentArgs, visual_component_ops
+from app.tools.video.components import ComponentError
 from app.skills.blueprint import InstantiateSkillBlueprintArgs, music_clips_for_window
 from app.editing.catalog import SoundRecipeId, SoundTuneArgs, VoiceId
 from app.editing.edits import AddClip, AddTrack, BindSource, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
@@ -677,6 +679,10 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
 
 
 EDITOR_TOOLS = (
+    _editor_tool("insert_visual_component", "Bake a single 2–8s custom React/HTML/SVG motion scene (0.5–15s). Use a default-exported TSX module or a complete registered project. Keep titles and captions native.",
+                 InsertVisualComponentArgs, "insertVisualComponent"),
+    _editor_tool("update_visual_component", "Re-bake one custom motion scene. Use props_patch for copy, size or color. Replace the code or files for structural changes.",
+                 UpdateVisualComponentArgs, "updateVisualComponent"),
     _editor_tool(
         "create_video",
         "Create the first editable version from ordered shots (title cards, images, video, webpage captures, and optional narration) and/or native declarative motion_blocks (with optional resources and act transitions). Save an editable draft without exporting.",
@@ -850,6 +856,7 @@ WRITE_TOOLS = {
     if t.name == "remove_clip" or t.params_model in (
         SplitClipArgs, TrimClipArgs, MoveClipArgs, TranslateArgs, ScaleArgs, SetKeyframeArgs,
         InsertVisualArgs, InsertAudioArgs, EditAudioClipArgs, InsertMotionBlockArgs, UpdateMotionBlockArgs,
+        InsertVisualComponentArgs, UpdateVisualComponentArgs,
         SetCompositionStyleArgs, InsertTextArgs, EditTextArgs, SetTransitionArgs, ExtendStillArgs, BindClipSourceArgs,
     )
 }
@@ -1138,6 +1145,8 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         **({"block_id": obj.block_id, "block_version": obj.block_version, "props": obj.props,
             "resources": [r.model_dump(mode="json") for r in obj.resources]}
            if obj.kind == "motion_block" else {}),
+        **({"producer": obj.producer, "program_digest": obj.program_digest(), "props": obj.project.props,
+            "props_schema": obj.project.props_schema} if obj.kind == "generator" and obj.project else {}),
         **text_fields,
         **({"text": obj.text, "language": obj.language, "voice_id": obj.voice_id,
             "alignment_id": str(obj.alignment.alignment_id) if obj.alignment else None}
@@ -1225,7 +1234,15 @@ async def edit_clip(
     extra = {}
     ops = []
     target = None
-    if isinstance(args, BindClipSourceArgs):
+    if isinstance(args, (InsertVisualComponentArgs, UpdateVisualComponentArgs)):
+        updating = isinstance(args, UpdateVisualComponentArgs)
+        clip_id = args.clip_id if updating else f"clp_{identity.hex}"
+        target = clips.get(clip_id) if updating else None
+        ops, extra, _ = await visual_component_ops(
+            db, owner_id=project.user_id, project_id=project.id, content=content, args=args,
+            clip_id=clip_id, scene_id=None if updating else args.scene_id, target=target,
+        )
+    elif isinstance(args, BindClipSourceArgs):
         from app.tools.video.export import bind_clip_source_ops
 
         target = clips.get(args.clip_id)
@@ -1975,6 +1992,11 @@ async def _save_preview_fingerprint(db, turn):
     await db.commit()
 
 
+def _component_error(exc):
+    return ToolObservation(json.dumps({"error": str(exc), "source_repairable": exc.source_repairable,
+                                       "clip_id": exc.clip_id, "program_digest": exc.program_digest}), ok=False)
+
+
 async def execute_editor(turn, name, args, *, statements=()):
     base = getattr(turn, "_video_base_ref", None)
     exported = getattr(turn, "_editor_export", None) or {}
@@ -2063,6 +2085,8 @@ async def execute_editor(turn, name, args, *, statements=()):
             try:
                 result = await create_video(db, turn, args, statements=statements)
                 return ToolObservation(json.dumps(result), version_saved=True)
+            except ComponentError as exc:
+                return _component_error(exc)
             except ValueError as exc:
                 return ToolObservation(str(exc), ok=False, user_error=str(exc))
     if not base and turn.project is not None and name == "generate_sfx":
@@ -2166,6 +2190,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                         "tool": name,
                         "arguments": args.model_dump(mode="json", exclude_none=True),
                     }
+                    if isinstance(args, (InsertVisualComponentArgs, UpdateVisualComponentArgs)):
+                        receipt["arguments"] = {"clip_id": result["clip_id"], "program_digest": result["program_digest"]}
                     if name in {"split_clip", "trim_clip", "move_clip", "extend_still"}:
                         receipt["target_before_seconds"] = result["target_before_seconds"]
                         receipt["target_after_seconds"] = {
@@ -2561,5 +2587,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 ok=False, fold_after_delivery=True,
                 user_error="Another edit changed the saved work. This change was not applied.",
             )
+        except ComponentError as exc:
+            return _component_error(exc)
         except ValueError as exc:
             return ToolObservation(str(exc), ok=False, fold_after_delivery=True, user_error=str(exc))

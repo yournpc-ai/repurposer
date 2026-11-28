@@ -23,6 +23,12 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 | `apps/render/src/component-runtime/` | 受控 Generator 的隔离烘焙 |
 | `apps/api/app/pipeline/rendering.py` / `render_probe.py` / `export_jobs.py` | 编排、探测、围栏、缓存重传与结果落库 |
 
+### 受控动态图形烘焙
+
+普通 Chat 可用 `create_video.shots[].visual_component` 创作首幕，或用 `insert_visual_component` 在主视觉轨插入 0.5–15 秒的独立镜头。`update_visual_component` 将点名的参数合并到现有 props 后校验封闭 schema。烘焙成功才保存版本。最终合成读取按 program_digest 固定的 H.264 MP4。原生字幕与声音保留各自轨道。
+
+`COMPONENT_BAKE_ENABLED=true` 启用隔离探测。macOS 使用 Seatbelt。Linux 使用仓库根目录的 `docker-compose.component-runner.yml`，主进程经共享 Unix socket 请求无网、只读、非 root 的 Sidecar。更新依赖锁时，设置新的 `COMPONENT_DEPS_REVISION`，让只读依赖卷从新镜像初始化。裸机可选择 `COMPONENT_ISOLATION_MODE=bwrap`，需已安装可执行的 bubblewrap 且宿主允许创建隔离命名空间。`COMPONENT_BROWSER_EXECUTABLE` 可指定浏览器绝对路径。`/health.component_bake` 报告实际隔离后端、并发和排队上限。`COMPONENT_MAX_ACTIVE_BAKES` 默认为 2，上限 4，另可 FIFO 排队 8 项。单个 worker 限时 240 秒。
+
 ## 3. video-spec 字段契约
 
 字段与类型由 `packages/video-spec/src/schema.ts` 和 API 编译器定义。时间、画幅、动画、图像和音轨使用该合同；预览按确切版本切片。spec 只含最终合成需要的固定数据与媒体引用，不含 React/Remotion 对象、程序源码、业务数据库引用、生成请求或预签名上传控制字段。

@@ -117,7 +117,7 @@ _INTERNAL_ID_RE = re.compile(
 _FILE_PATH_RE = re.compile(r"(?:(?:/[\w.-]+){2,}|(?:apps|packages|src)/[\w./-]+)")
 _SNAKE_TOOL_RE = re.compile(
     r"\b(?:update_focus|update_steps|set_composition_style|insert_motion_block|update_motion_block|"
-    r"insert_text|edit_text|generate_sfx|edit_audio_clip|set_transition|create_video|"
+    r"insert_visual_component|update_visual_component|insert_text|edit_text|generate_sfx|edit_audio_clip|set_transition|create_video|"
     r"preview_range|inspect_timeline|inspect_clip)\b"
 )
 

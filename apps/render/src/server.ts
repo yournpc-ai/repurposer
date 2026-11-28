@@ -6,6 +6,7 @@ import {
 } from "@repurposer/sound-engine";
 import { videoSpecSchema, type VideoSpec } from "@repurposer/video-spec";
 import express from "express";
+import { MAX_ACTIVE_BAKES, MAX_QUEUED_BAKES } from "./component-runtime/platform";
 import { z } from "zod";
 
 import { CACHE_DIR } from "./stage";
@@ -15,7 +16,6 @@ import { uploadFile, UploadError } from "./upload";
 import { renderVideo } from "./video";
 import {
   bakeComponent,
-  componentBakeEnabled,
   componentIsolation,
   ComponentBakeError,
 } from "./component-runtime/bake";
@@ -23,6 +23,12 @@ import { componentBakeRequestSchema } from "./component-runtime/contract";
 
 const app = express();
 
+if (process.env.COMPONENT_LISTEN_SOCKET) {
+  app.use((req, res, next) => {
+    if (req.path === "/health" || req.path === "/component-bake") next();
+    else res.sendStatus(404);
+  });
+}
 // Locally staged sources (see stage.ts), served back to Remotion over
 // loopback. CORS "*" because the composition's <Audio> fetches the staged URL
 // from the bundle-server origin.
@@ -73,13 +79,15 @@ function failureBody(err: unknown) {
   };
 }
 
-app.get("/health", (_req, res) => {
+app.get("/health", async (_req, res) => {
+  const isolation = await componentIsolation();
   res.json({
     status: "ok",
     component_bake: {
-      enabled: componentBakeEnabled(),
-      isolation: componentIsolation(),
-      max_concurrency: 1,
+      enabled: isolation !== "disabled",
+      isolation,
+      max_concurrency: MAX_ACTIVE_BAKES,
+      max_queue: MAX_QUEUED_BAKES,
     },
   });
 });
@@ -89,13 +97,6 @@ app.get("/health", (_req, res) => {
 // Static source diagnostics are not a security boundary, so the route is
 // fail-closed until a deployment supplies actual runner isolation.
 app.post("/component-bake", express.json({ limit: "64mb" }), async (req, res) => {
-  if (!componentBakeEnabled()) {
-    res.status(503).json({
-      error: "remotion-project bake is unavailable: no verified isolated component runner",
-      code: "COMPONENT_RUNNER_UNAVAILABLE",
-    });
-    return;
-  }
   const parsed = componentBakeRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -110,9 +111,10 @@ app.post("/component-bake", express.json({ limit: "64mb" }), async (req, res) =>
   } catch (error) {
     console.error("component_bake_failed", { program_digest: parsed.data.program_digest, error });
     const message = error instanceof Error ? error.message.slice(-4000) : "Component bake failed";
-    res.status(error instanceof ComponentBakeError ? 422 : 500).json({
+    const unavailable = error instanceof ComponentBakeError && error.unavailable;
+    res.status(unavailable ? 503 : error instanceof ComponentBakeError ? 422 : 500).json({
       error: message,
-      code: "COMPONENT_BAKE_FAILED",
+      code: unavailable ? "COMPONENT_RUNNER_UNAVAILABLE" : "COMPONENT_BAKE_FAILED",
       source_repairable: error instanceof ComponentBakeError ? error.sourceRepairable : false,
     });
   }
@@ -262,6 +264,8 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`[render] Remotion render service on http://localhost:${PORT}`);
+const endpoint = process.env.COMPONENT_LISTEN_SOCKET ?? PORT;
+app.listen(endpoint, (error?: Error) => {
+  if (error) throw error;
+  console.log(`[render] Remotion render service on ${endpoint}`);
 });

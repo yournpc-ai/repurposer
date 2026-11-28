@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
-import os from "node:os";
+import { browserExecutable, MAX_ACTIVE_BAKES, renderRoot } from "./platform";
+import { SEATBELT } from "./isolation";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { bundle } from "@remotion/bundler";
 import { makeCancelSignal, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
@@ -14,22 +14,14 @@ import {
   MAX_FIXED_RESOURCE_BYTES,
   MAX_TOTAL_FIXED_RESOURCE_BYTES,
 } from "./contract";
-import { assertDynamicComponentFrames, type ComponentFrameSample } from "./dynamics";
+import { assertDynamicComponentFrames, componentSampleFrames, type ComponentFrameSample } from "./dynamics";
 import { assertComponentSource, assertRemotionProject, guardStaticFileResources } from "./policy";
 
 const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
 const require = createRequire(import.meta.url);
-const RENDER_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const BROWSER_EXECUTABLE = process.env.COMPONENT_BROWSER_EXECUTABLE ?? path.join(
-  RENDER_ROOT,
-  "node_modules",
-  ".remotion",
-  "chrome-headless-shell",
-  `mac-${os.arch() === "arm64" ? "arm64" : "x64"}`,
-  `chrome-headless-shell-mac-${os.arch() === "arm64" ? "arm64" : "x64"}`,
-  "chrome-headless-shell",
-);
+const BROWSER_EXECUTABLE = browserExecutable();
+if (!BROWSER_EXECUTABLE) throw new Error("configured component browser is unavailable");
 
 function assertInstalledDependencyLock() {
   for (const [name, expected] of Object.entries(COMPONENT_DEPENDENCIES)) {
@@ -129,7 +121,7 @@ registerRoot(Root);
   console.error("component-bake: bundling");
   const serveUrl = await bundle({
     entryPoint: entryPath,
-    rootDir: RENDER_ROOT,
+    rootDir: renderRoot,
     outDir: path.join(work, "bundle"),
     publicDir,
     enableCaching: false,
@@ -142,11 +134,7 @@ registerRoot(Root);
   }
   const { cancelSignal } = makeCancelSignal();
   const previewFrame = Math.floor(output.duration_frames / 2);
-  const sampleFrames = [...new Set([
-    0,
-    previewFrame,
-    output.duration_frames - 1,
-  ])].sort((a, b) => a - b);
+  const sampleFrames = componentSampleFrames(output.duration_frames);
   const samples: ComponentFrameSample[] = [];
   for (const frame of sampleFrames) {
     console.error(`component-bake: rendering still ${frame}`);
@@ -210,10 +198,13 @@ registerRoot(Root);
         path: resourcePath, digest: resourceDigest, content_type,
       })),
       process_budget_seconds: 240,
-      network: "loopback-only-macos-seatbelt; postgres/mysql/redis-denied",
-      filesystem: "declared-dependencies-and-workdir-only-macos-seatbelt",
+      isolation: process.env.COMPONENT_WORKER_ISOLATION,
+      network: process.env.COMPONENT_WORKER_ISOLATION === SEATBELT
+        ? "loopback-only-macos-seatbelt; postgres/mysql/redis-denied" : "isolated-network-namespace",
+      filesystem: process.env.COMPONENT_WORKER_ISOLATION === SEATBELT
+        ? "declared-dependencies-and-workdir-only-macos-seatbelt" : process.env.COMPONENT_WORKER_ISOLATION,
       resource_limits: {
-        max_active_bakes: 1,
+        max_active_bakes: MAX_ACTIVE_BAKES,
         cpu_seconds: 220,
         memory_group_kb: 8 * 1024 * 1024,
         temporary_storage_kb: 512 * 1024,

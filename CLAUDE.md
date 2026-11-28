@@ -123,7 +123,7 @@ t("home.allProjects", { count: projects.length })
 
 ## Video Editor & Rendering
 
-`video-spec` 是唯一在线渲染入口，消费声明式原生对象（含原生 `MotionBlockObject`）与固定媒体；共享 `@repurposer/video-remotion` 同时驱动服务端 Remotion 渲染与 Web `@remotion/player` 预览，原生支持透明叠层且无跨平台沙箱阻塞。`GeneratorObject` 专用于上游烘焙/生成固定媒体（`draw-2d`、`image-generation` 与未来 Linux 隔离下的 `remotion-project`）。音效合成由洁净室共享纯 TS 包 `@repurposer/sound-engine` 驱动前后端同构产出 48 kHz 立体声 WAV。薄渲染核心 C 保留可行性研究结论，暂不替换生产 Renderer。原生文字、字幕和音频保留可编辑身份。详见 `docs/RENDERING.md`、`docs/VIDEO_PROJECT.md` 与 `docs/MUSIC_ARCHITECTURE.md`。
+`video-spec` 是唯一在线渲染入口，消费声明式原生对象（含原生 `MotionBlockObject`）与固定媒体；共享 `@repurposer/video-remotion` 同时驱动服务端 Remotion 渲染与 Web `@remotion/player` 预览，原生支持透明叠层且无跨平台沙箱阻塞。`GeneratorObject` 专用于上游烘焙/生成固定媒体（`draw-2d`、`image-generation` 与经隔离验证的 `remotion-project`）。音效合成由洁净室共享纯 TS 包 `@repurposer/sound-engine` 驱动前后端同构产出 48 kHz 立体声 WAV。薄渲染核心 C 保留可行性研究结论，暂不替换生产 Renderer。原生文字、字幕和音频保留可编辑身份。详见 `docs/RENDERING.md`、`docs/VIDEO_PROJECT.md` 与 `docs/MUSIC_ARCHITECTURE.md`。
 
 
 ## Error Handling & Toasts

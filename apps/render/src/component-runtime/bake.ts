@@ -1,11 +1,14 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { browserExecutable, MAX_ACTIVE_BAKES, MAX_QUEUED_BAKES } from "./platform";
+import { BWRAP, SEATBELT, SIDECAR, bwrapArgs, localIsolation } from "./isolation";
+import { ComponentBakeError, forwardBake, sidecarVerified } from "./sidecar";
+export { ComponentBakeError } from "./sidecar";
 import type { ComponentBakeRequest } from "./contract";
 
 const require = createRequire(import.meta.url);
@@ -13,53 +16,24 @@ const WORKER = fileURLToPath(new URL("./worker.ts", import.meta.url));
 const TSX_CLI = require.resolve("tsx/cli");
 const REPO_ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
-const RENDER_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const HEADLESS_SHELL = path.join(
-  RENDER_ROOT,
-  "node_modules",
-  ".remotion",
-  "chrome-headless-shell",
-  `mac-${os.arch() === "arm64" ? "arm64" : "x64"}`,
-  `chrome-headless-shell-mac-${os.arch() === "arm64" ? "arm64" : "x64"}`,
-  "chrome-headless-shell",
-);
 const MAX_RESULT_BYTES = 40 * 1024 * 1024;
 const BAKE_TIMEOUT_MS = 240_000;
 const CPU_SECONDS = 220;
 const MEMORY_KB = 8 * 1024 * 1024;
 const TEMP_QUOTA_KB = 512 * 1024;
-const MAX_ACTIVE_BAKES = 1;
 let activeBakes = 0;
+const waiters: Array<() => void> = [];
 
-export class ComponentBakeError extends Error {
-  constructor(message: string, readonly sourceRepairable = true) {
-    super(message);
+export async function componentIsolation() {
+  if (process.env.COMPONENT_BAKE_ENABLED !== "true") return "disabled";
+  if (process.platform === "linux" && process.env.COMPONENT_ISOLATION_MODE === "sidecar-no-net") {
+    return await sidecarVerified() ? SIDECAR : "disabled";
   }
+  return localIsolation();
 }
 
-function supportedIsolation(): boolean {
-  return process.platform === "darwin" &&
-    existsSync(SANDBOX_EXEC) &&
-    existsSync(process.env.COMPONENT_BROWSER_EXECUTABLE ?? HEADLESS_SHELL);
-}
-
-/** The public flag opens only the measured Seatbelt runner below. Other
- * platforms stay fail-closed instead of mistaking process policy for a sandbox. */
-export function componentBakeEnabled(): boolean {
-  return process.env.COMPONENT_BAKE_ENABLED === "true" && supportedIsolation();
-}
-
-export function componentIsolation(): string {
-  return componentBakeEnabled() ? "macos-seatbelt-loopback-and-workdir" : "disabled";
-}
-
-export function assertComponentBakeEnabled(): void {
-  if (!componentBakeEnabled()) {
-    throw new ComponentBakeError(
-      "remotion-project bake is disabled because this deployment has no verified isolated component runner",
-      false,
-    );
-  }
+export async function componentBakeEnabled() {
+  return await componentIsolation() !== "disabled";
 }
 
 function diagnosticTail(value: string): string {
@@ -92,34 +66,43 @@ export function sandboxProfile(work: string): string {
   ].join("\n");
 }
 
-/** One bake: one global slot, an unprivileged-by-confinement child process
- * group, loopback-only networking, dependency/workdir-only files, and hard
- * CPU/RSS/temp/file limits. No business environment reaches the child. */
 export async function bakeComponent(request: ComponentBakeRequest): Promise<unknown> {
-  assertComponentBakeEnabled();
-  if (activeBakes >= MAX_ACTIVE_BAKES) {
-    throw new ComponentBakeError("component bake capacity is occupied; retry after the active bake settles", false);
+  if (activeBakes < MAX_ACTIVE_BAKES) activeBakes++;
+  else {
+    if (waiters.length >= MAX_QUEUED_BAKES) throw new ComponentBakeError("component bake queue is full", false);
+    await new Promise<void>(resolve => waiters.push(resolve));
   }
-  activeBakes += 1;
-  const work = await fs.mkdtemp(path.join(os.tmpdir(), "remotion-project-"));
-  const realWork = await fs.realpath(work);
+  try {
+    const isolation = await componentIsolation();
+    if (isolation === "disabled") throw new ComponentBakeError("no verified isolated component runner", false, true);
+    if (isolation === SIDECAR) return await forwardBake(request);
+    const work = await fs.mkdtemp(path.join(os.tmpdir(), "remotion-project-"));
+    try { return await runWorker(request, await fs.realpath(work), isolation); }
+    finally { await fs.rm(work, { recursive: true, force: true }); }
+  } finally {
+    const next = waiters.shift();
+    if (next) next(); // Transfer the occupied slot directly to the oldest waiter.
+    else activeBakes--;
+  }
+}
+
+async function runWorker(request: ComponentBakeRequest, realWork: string, isolation: string) {
   const requestPath = path.join(realWork, "request.json");
   const resultPath = path.join(realWork, "result.json");
   const profilePath = path.join(realWork, "runner.sb");
   const temp = path.join(realWork, "tmp");
   await fs.mkdir(temp);
   await fs.writeFile(requestPath, JSON.stringify(request), "utf8");
-  await fs.writeFile(profilePath, sandboxProfile(realWork), "utf8");
-
-  const shellLimits = [
-    `ulimit -t ${CPU_SECONDS}`,
-    "ulimit -n 256",
-    "ulimit -f 262144",
-    'exec /usr/bin/sandbox-exec -f "$1" "$2" "$3" "$4" "$5" "$6"',
-  ].join("; ");
+  const command = [process.execPath, TSX_CLI, WORKER, requestPath, resultPath];
+  if (isolation === SEATBELT) {
+    await fs.writeFile(profilePath, sandboxProfile(realWork), "utf8");
+    command.unshift(SANDBOX_EXEC, "-f", profilePath);
+  } else if (isolation === BWRAP) {
+    command.unshift("/usr/bin/bwrap", ...bwrapArgs(realWork), "--");
+  }
+  const shellLimits = `set -e; ulimit -t ${CPU_SECONDS}; ulimit -n 256; ulimit -f 262144; exec "$@"`;
   const child = spawn("/bin/sh", [
-    "-c", shellLimits, "component-runner",
-    profilePath, process.execPath, TSX_CLI, WORKER, requestPath, resultPath,
+    "-c", shellLimits, "component-runner", ...command,
   ], {
     cwd: realWork,
     detached: true,
@@ -129,6 +112,9 @@ export async function bakeComponent(request: ComponentBakeRequest): Promise<unkn
       TMPDIR: temp,
       NODE_NO_WARNINGS: "1",
       NO_PROXY: "*",
+      COMPONENT_BROWSER_EXECUTABLE: browserExecutable(),
+      COMPONENT_WORKER_ISOLATION: isolation,
+      COMPONENT_MAX_ACTIVE_BAKES: String(MAX_ACTIVE_BAKES),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -138,9 +124,9 @@ export async function bakeComponent(request: ComponentBakeRequest): Promise<unkn
   child.stdout.on("data", (chunk: Buffer) => { stdout = diagnosticTail(stdout + chunk.toString()); });
   let timedOut = false;
   let resourceFailure: string | null = null;
-  const trackedGroups = new Set<number>();
+  const trackedGroups = new Set<number>(child.pid ? [child.pid] : []);
   const collectDescendantGroups = () => {
-    if (child.pid === undefined) return;
+    if (child.pid === undefined) return false;
     try {
       const rows = execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8" })
         .split("\n")
@@ -158,7 +144,8 @@ export async function bakeComponent(request: ComponentBakeRequest): Promise<unkn
         }
       }
       for (const [pid, , pgid] of rows) if (descendants.has(pid)) trackedGroups.add(pgid);
-    } catch { /* the root may already be reaped; retained groups remain killable */ }
+      return true;
+    } catch { return false; }
   };
   const killGroup = () => {
     if (child.pid === undefined) return;
@@ -171,13 +158,21 @@ export async function bakeComponent(request: ComponentBakeRequest): Promise<unkn
   };
   const timer = setTimeout(() => { timedOut = true; killGroup(); }, BAKE_TIMEOUT_MS);
   let monitorBusy = false;
+  let finished = false;
   const monitor = setInterval(() => {
     if (monitorBusy || child.pid === undefined) return;
     monitorBusy = true;
-    collectDescendantGroups();
+    if (!collectDescendantGroups()) {
+      resourceFailure = "component process-group monitor failed";
+      killGroup();
+      return;
+    }
     execFile("/bin/ps", ["-A", "-o", "pgid=,rss="], (error, output) => {
+      if (finished) return;
       if (error) {
         monitorBusy = false;
+        resourceFailure = "component RSS monitor failed";
+        killGroup();
         return;
       }
       const rss = output.split("\n").reduce((sum, line) => {
@@ -190,8 +185,9 @@ export async function bakeComponent(request: ComponentBakeRequest): Promise<unkn
       }
       execFile("/usr/bin/du", ["-sk", realWork], (duError, duOutput) => {
         monitorBusy = false;
-        if (duError) return;
-        const used = Number.parseInt(duOutput.split(/\s+/, 1)[0] ?? "0", 10);
+        if (finished) return;
+        if (duError) { resourceFailure = "component temporary storage monitor failed"; killGroup(); return; }
+        const used = Number.parseInt(duOutput.trim().split(/\s+/, 1)[0] ?? "0", 10);
         if (used > TEMP_QUOTA_KB) {
           resourceFailure = "component bake exceeded its 512MiB temporary-storage budget";
           killGroup();
@@ -214,6 +210,7 @@ export async function bakeComponent(request: ComponentBakeRequest): Promise<unkn
       );
     }
     if (resourceFailure) throw new ComponentBakeError(resourceFailure, false);
+    if (exitCode === null) throw new ComponentBakeError("component worker was terminated by a signal", false);
     if (exitCode !== 0) {
       throw new ComponentBakeError(diagnosticTail(stderr || stdout) || `bake worker exited ${exitCode}`);
     }
@@ -224,10 +221,9 @@ export async function bakeComponent(request: ComponentBakeRequest): Promise<unkn
     if (error instanceof SyntaxError) throw new ComponentBakeError("bake worker returned malformed JSON", false);
     throw error;
   } finally {
+    finished = true;
     clearTimeout(timer);
     clearInterval(monitor);
     killGroup();
-    await fs.rm(realWork, { recursive: true, force: true });
-    activeBakes -= 1;
   }
 }

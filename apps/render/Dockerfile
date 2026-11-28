@@ -1,7 +1,7 @@
 # Remotion render service (video-spec -> MP4). Node + pnpm workspace.
 #
 # Build context is the REPO ROOT so the native video workspace packages resolve.
-FROM node:22-bookworm-slim
+FROM node:22-bookworm-slim AS render-base
 
 # @remotion/renderer ships its own Chromium binary but launches it through
 # these system shared libs (headless Chrome runtime deps + base fonts).
@@ -57,3 +57,13 @@ WORKDIR /repo/apps/render
 ENV RENDER_PORT=3001
 EXPOSE 3001
 CMD ["pnpm", "start"]
+
+# Offline component runner. The distro Chromium is present before disconnecting the network.
+FROM render-base AS component-runner
+RUN apt-get update && apt-get install -y --no-install-recommends chromium procps \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o node -g node -m 0750 /run/component
+USER node
+CMD ["node", "node_modules/tsx/dist/cli.mjs", "src/server.ts"]
+
+FROM render-base AS render

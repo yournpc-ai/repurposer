@@ -631,6 +631,8 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   // Timeline inspection & direct editing
   inspect_timeline: "inspectClips",
   inspect_clip: "inspectClip",
+  insert_visual_component: "insertVisualComponent",
+  update_visual_component: "updateVisualComponent",
   insert_motion_block: "insertMotionBlock",
   update_motion_block: "updateMotionBlock",
   set_composition_style: "setCompositionStyle",

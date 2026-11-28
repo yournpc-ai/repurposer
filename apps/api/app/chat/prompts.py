@@ -82,6 +82,8 @@ def _native_creation_tools(tools, *, facts):
                 hidden = set()
                 if not external or not component_bake_supported():
                     hidden.add("skill_resource")
+                if not component_bake_supported():
+                    hidden.add("visual_component")
                 if fixed_voice or voice_excluded:
                     hidden.update({"narration", "narration_voice_id", "narration_language"})
                 if fixed_voice:
@@ -342,6 +344,9 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             names.difference_update({"generate_music", "generate_image", "generate_sfx"})
         if voice_generation_forbidden(user_text, statements=facts.get("guard_statements", ())):
             names.difference_update({"generate_voice", "design_voice"})
+        from app.tools.video.components import component_bake_supported
+        if not component_bake_supported():
+            names.difference_update({"insert_visual_component", "update_visual_component"})
         if not native_creation:
             names.discard("create_video")
             names.discard("instantiate_skill_blueprint")

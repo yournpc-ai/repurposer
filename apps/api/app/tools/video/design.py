@@ -229,7 +229,8 @@ class CompositionSceneAuthoring(BaseModel):
 
     @model_validator(mode="after")
     def _expressible_scene(self) -> "CompositionSceneAuthoring":
-        if self.snapshot_id is None and self.headline is None and not self.items and self.skill_resource is None:
+        if (self.snapshot_id is None and self.headline is None and not self.items and self.skill_resource is None
+                and getattr(self, "visual_component", None) is None):
             raise ValueError("a scene needs a frozen source, headline, native items or a declared Skill Generator")
         if self.supporting_text is not None and self.headline is None:
             raise ValueError("supporting_text needs a headline")

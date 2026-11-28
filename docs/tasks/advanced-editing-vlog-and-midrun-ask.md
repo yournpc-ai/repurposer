@@ -140,6 +140,9 @@
 ### 4.2 Phase B2（其中 B2-A 提前至 Stage 2 优先落地）：React / TSX + HTML + SVG 代码画笔 + 静图/定格主体抠像
 
 #### A. 解锁并跨平台化现有 `remotion-project` 受控组件运行时（Phase B2-A — Stage 2 核心）
+
+普通 Chat 的首幕、插入、参数修订和失败回执均已接入。macOS Seatbelt 与 Linux ARM64 无网 Sidecar 已验证真实 SVG 动画、H.264/PNG 输出及局部改色重烘。裸机 bwrap、生产目标架构与 §6 的两条完整演示片仍待实机验收。运行配置见 [渲染合同](../RENDERING.md)。
+
 严禁使用低表现力的自定义光栅指令（放弃扩写 `draw-2d` PIL 光栅方案），直接启用并补齐仓库已有的 **React + TSX + HTML + SVG + CSS** 组件烘焙管线（`apps/render/src/component-runtime/{policy,worker,bake}.ts` + `apps/api/app/tools/video/components.py`）：
 
 - **架构铁律：坚决不把 `remotion-project` 做成「半个 OpenFilm」**（源码、文件与全链路边界）：
