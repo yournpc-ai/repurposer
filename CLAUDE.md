@@ -1,6 +1,6 @@
 # Repurposer — Claude Collaboration Guidelines
 
-> 通用视觉与交互使用 affectUI Clean，组件使用见 `docs/UI_GUIDELINES.md`，消息与回放行为见 `docs/CHAT_ARCHITECTURE.md`。
+> 通用视觉与交互使用 affectUI Clean，组件使用见 `docs/UI_GUIDELINES.md`。**任何涉及 Turn / Chat / Tool Loop / SSE / Stop / 前端折叠 UI 的修改，动手前必读 `docs/CHAT_ARCHITECTURE.md`（含端到端 Mermaid 流程图、`Message.intent` 数据契约与折叠防回归红线）及 `docs/AGENT_ARCHITECTURE.md`。**
 
 > 文档卫生：本文与 docs 只承载**现行法**（现在时直陈）。只保留一个更新日期、当前规则、必要理由与开放事项；不记录拍板过程、翻案链、退役史或逐轮交付报告。**不创建或维护文档归档，不复制旧版本留底**。被替代内容直接删除，规则就地更新；仍有效的需求、未验证项与阻塞必须留在当前文档。
 
@@ -24,8 +24,8 @@
 - **Video Project**：项目、作品、版本与唯一内容写口读 `docs/VIDEO_PROJECT.md` §0、§8 与命中章节，目录契约见 §12。当前主线施工合同读 `docs/tasks/batch2-multiscene-skill.md`（I8 基础剪辑已阶段封板，见 `docs/tasks/i8.md`）。当前优先级见 PROGRESS §0。
 - **模块 / 表 / 队列 / 代码地图**：`docs/MODULE_ARCHITECTURE.md` §4（表归属）、§5（跨模块规则）、§7（代码地图与队列）；新表、新模块、新认领源必须登记。
 - **Studio UI**：`docs/UI_GUIDELINES.md` 的相关组件/布局章节；只有改 chat 行为时才同时读 CHAT_ARCHITECTURE。
-- **Chat、多轮与用户约束**：读 `docs/CHAT_ARCHITECTURE.md` 和 `docs/tasks/new-agent.md`。
-- **Agent、原生工具与后台作业**：读 `docs/AGENT_ARCHITECTURE.md`，费用与结算另读 `docs/BILLING.md`。
+- **Chat、Turn、Tool Loop 与 UI 折叠红线（改前必读）**：读 `docs/CHAT_ARCHITECTURE.md`（含 Mermaid 全链路流程图、`Message.intent` 字段契约、两拍节奏硬门控与前端折叠不变量）和 `docs/tasks/new-agent.md`。
+- **Agent 能力矩阵、风格解耦与后台作业**：读 `docs/AGENT_ARCHITECTURE.md`，费用与结算另读 `docs/BILLING.md`。
 - **Rendering**：`docs/RENDERING.md` 管 video-spec、渲染、上传、围栏与交付。作品结构见 VIDEO_PROJECT，编辑器交互见 VIDEO_EDITOR。
 - **Billing / credits / configs**：`docs/BILLING.md` 对应扣费、报价或钱包章节；守卫线任何档都不能被 auto 绕过。
 - **Payments / Stripe / 充值**：长期架构、凭据/部署、订单字段与 webhook 规则读 `docs/PAYMENTS.md`；首批一次性积分充值施工与验收读 `docs/tasks/stripe-credit-topup.md`。
@@ -140,9 +140,10 @@ t("home.allProjects", { count: projects.length })
   - `fix: correct SidebarMenuButton render usage`
   - `docs: update i18n and theme conventions`
 
-## Database Reset
+## Database Reset & Local Log Cleanup
 
-`apps/api/scripts/reset_db.py [--yes] [--db-only|--storage-only]` 清部署：dry-run 默认（印目标），`--yes` 落地。**保留前缀**：`demo/`（landing + 配方卡营销资产，内容寻址；生产永不再生）+ `music/`（Shotcraft 五首平台策展曲目；`scripts/import_library_music.py` 只导入缺失对象，启动 reconcile 零配额补行）。**生产慎跑**——dry-run banner 先看。启动前核对数据库目标，显式运行 Alembic 迁移；服务启动检查 revision，再进行音乐 reconcile；人设 `brand: null` 走系统默认皮，不布品牌种子；栈不布 demo 项目，`SKIP_DEMO_SEED` 是死旗，不依赖。
+- `apps/api/scripts/reset_db.py [--yes] [--db-only|--storage-only]` 清部署：dry-run 默认（印目标与 34 张表计数），`--yes` 落地。**保留前缀**：`demo/`（landing + 配方卡营销资产）、`music/`（平台策展曲目）、`video-presets/`（预设预览 MP4）与 `sfx/`（平台音效源）；清空后脚本自动调用 `sync_builtin_catalog`、`seed_default_music` 与 `reconcile_configs` 完整恢复内置预设/音效目录、默认曲库与平台配置。**生产慎跑**——dry-run banner 先看。启动前核对数据库目标，显式运行 `alembic upgrade head`。
+- `scripts/clean_local_logs.py [--yes] [--traces-only|--logs-only|--all-artifacts]` 清理本地 `LLM_TRACE_PATH`（含同级 `turns/` 目录）并原地截断 `/tmp/rep-*.log`（不中断正在运行的 `./scripts/dev.sh` 日志写入）；默认 dry-run。
 
 ## Testing
 

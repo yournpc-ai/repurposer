@@ -1,32 +1,151 @@
-# Agent Editor 的 Chat 执行契约
+# Chat、Turn 与 Tool Loop 架构及 UI 数据契约
 
-每次新消息仅从 request.skill 解析所选方法。回答原 opening 的问题时继续该 opening 的选择。官网宣传片依据当前 URL 的真实正文和画面创作，Agent 按需要调用品牌分析或提问。
+> **现行法（2026-11-30）** · 任何修改 Chat 对话流、Turn 生命周期、Tool Loop 开口节奏、SSE 协议、Stop 逻辑或前端活动折叠 UI 的开发，**动手前必读本文**与 [Agent 执行架构](AGENT_ARCHITECTURE.md)。
 
-用户在同一 Chat 提交素材，持续修改选中的影片。编辑自动保存，正文按动作和结果回答，用户明确询问历史或需消解作品歧义时再说明版本。POST /chat 校验所有者，保存用户消息并以该消息作为 opening。后续工具、授权、Stop 和异步续行都能指回这个身份。素材与作品使用项目权限，跨项目提及不授予读取或写入权限。
+用户在同一 Chat 提交目标与素材，Agent 经原生工具读取、编排、预览、精修并交付不可变 `CompositionVersion` 与 `Output`。`POST /api/v1/chat` 校验所有者后落库用户消息作为本次大轮的 **opening**；后续工具调用、`ask_user` 回答续行、授权、Stop 与后台异步交付全部指回这个身份。
 
-## 模型如何接手作品
+---
 
-chat/plan_turn.py 组装当前消息、项目素材、已知 Brief 及其来源、最近消息、待回答问题和费用偏好。chat/editor.py 和 chat/turn_tools.py 声明的原生工具经 agents/tool_loop.py 发给 Provider。模型通过 list_project_media、inspect_timeline 等实际读取定位作品；编辑从所选版本和 digest 经 apply_composition_edits 写入新版本。preview_range 返回该版本在指定窗口内的真实观察。模型自选的细节保持建议身份，只有用户说出的约束可作为用户要求。实际请求样本见[模型请求与作品旅程](tasks/agent-editor-evidence/iteration-6/6d-native-journey.json)。
+## 1. 端到端 Turn / Tool Loop / UI 呈现主流程图
 
-## 媒体、授权和交付
+```mermaid
+flowchart TD
+    U["用户发送消息 / 官网链接<br/>(POST /api/v1/chat · 携带 reasoning_effort)"] --> O["落库 opening User Message<br/>生成 turn_id & run_id · 绑定 bind_reasoning_effort"]
+    O --> L1["Tool Loop 调研阶段<br/>(Fixed Tool Prefix · KV-Cache 友好尾部动态 context)<br/>prepare_video_materials + search_music → analyze_brand"]
 
-检查旁白时，`inspect_clip` 返回原文、声音、源快照、时间窗及已绑定的对齐标识。已有待配音对象用 `bind_clip_source` 绑定录音，独立声音用 `insert_audio` 放置。Agent 可在检查和预览后以 `remove_clip(clip_id)` 移除单个重复片段。它复用既有 RemoveClip 和写入事务，校验所属项目、基础版本及摘要，同一原生调用可重放。需要一并删除关联片段或派生字幕时，单项删除会被拒绝。其他片段保留原位置。
+    L1 --> D{"是否需要导演拍板?<br/>(视觉体裁 / 语言声画 / 叙事切口)"}
+    D -- 是 --> B1["第 ① 拍开口 (turn_rhythm 触发)<br/>2–3 句简明交代调研事实与路线 (无 ActionBar)<br/>随后调用 ask_user → Fold 1 封口为「工作了 Xm Ys >」"]
+    B1 --> W["等待用户在 QuestionDock 提交答案<br/>(POST /chat/messages/{id}/answer · 携带 reasoning_effort)"]
+    W --> C["后端继承原 opening 的 turn_id 与同一 run_id<br/>自动扣除用户等待耗时 · 无缝续接 Tool Loop<br/>(前端将 ask_user 吸收进 Fold 2，不分裂「已确认」行)"]
 
-chat/editor_media.py 在生成前校验 opening、项目、原生 call ID、参数指纹和报价。需要授权时持久化带 approve/decline 选项的问题。服务端在回答原问题时使用原参数和上限。报价问题、授权接受、供应商实际返回以及钱包结算分别有自己的事实。同一消息附带的局部预览显示在授权问题上方，回答问题或刷新历史后仍可播放对应版本。
+    D -- 否 --> K
+    C --> K["规划与路由 (静默执行 · quiet_interim=True)<br/>load_skill + update_steps + update_focus<br/>→ 前端实时渲染 StepsPlanCard 路线图"]
 
-MediaJob 固定旁白、音乐或图片，成功回执包含所属项目、快照、摘要、时长或尺寸、计费与可用状态。插入时间线产生新的 CompositionVersion。ExportJob 固定确切版本与渲染规格；成功的 Output 可以审阅。review_video 读取真实 MP4，deliver_video 核对审片摘要、版本及字节后写入持久交付消息。后续修改保存新版本，之前的卡继续指向当时的 Output。 导出授权续行按 opening 的提交标记和不可变版本恢复已执行的编辑。续行的工具投影在审阅前后都限定于已授权文件的审阅、交付和答复。若审阅发现尚存缺陷，在回执中说明；新的修订由后续用户请求发起。用户点选历史 Output 时可审阅并交付原文件，交付校验该 Output 的版本和 SHA-256。
+    K --> M["主时钟双管线编排 (静默执行)<br/>旁白驱动(先定稿对齐) / 节拍驱动(纯音画配乐)<br/>search_blocks/voices/text_presets → create_video<br/>(18 原生 Block + 8 MotionKit 原语 + 不限幕数 TSX visual_component)"]
+    M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾)<br/>preview_range (2–3 个短窗) → 微调 + generate_sfx<br/>(所有非导出工具 quiet_interim=True，不发流水账气泡)"]
 
-## 消息、Stop 与恢复
+    P --> B2["第 ② 拍开口 (唯一允许的 mid-turn interim prose)<br/>MAX_INTERIM_PROSES_PER_TURN = 1<br/>1 句利落交代审片通过/开导 → Fold 2 封口为「工作了 Xm Ys >」"]
+    B2 --> E["export_video (非静默里程碑 · 继承同一 run_id)<br/>创建 ExportJob → 渲染 1080p MP4 → 上传 TOS<br/>→ 同事务写 Output + 账本 + 交付回执 + Steps 全部标 done"]
+    E --> F["导演收尾回复 + 成片卡片<br/>(仅本 turnId 最后一条可见助手正文展示 MessageActionBar)"]
 
-自然正文和 `answer` 均可结束编辑。保存回执足以支持“图片已左移”；尚未看片时可以直接交代修改。能在 Chat 打开预览、模型实际收到样帧或声音、用户点击播放，是不同事实。正文只陈述实际发生的事，明确要求播放的窗口须真实提供。
+    M -. "用户点击 Stop (0ms 刹车)" .-> S1["前端 0ms 即时冻结 in_progress Step → stopped 并挂回用户行<br/>封口工作折叠 + 显示固定「本轮对话已终止」(无 ActionBar)<br/>后端 POST /turns/{id}/stop 置 turn_state=cancelled · 零 LLM 调用"]
+    P -. "系统触发轮次上限 / 无进展 / 崩溃" .-> S2["后端冻结遗留 Step → stopped<br/>调用 compose_graceful_partial_reply (thinking=False, 12s 超时)<br/>以剪辑师口吻自然交代最新草稿与下一步"]
+```
 
-**手动 Stop 与系统提前终止严格分流**：
-- **手动 Stop（0ms 刹车，零 LLM 调用）**：客户端按原 opening 发送 `POST /turns/{turn_id}/stop`（提交可见前沿）；前端 0ms 即时冻结所有 `in_progress` 步骤为静态 `stopped` 图标（并挂回用户行防止卡片消失）、封口工作折叠并显示固定文案「本轮对话已终止」（英文 `"This turn has been stopped."`，`displayRole: "turn_stopped"`，不展示操作按钮）。服务端原子提交 `turn_state = "cancelled"`、写入固定 `turn_stopped` 行并取消后台任务（空可见前沿仍撤回 opening）。
-- **系统提前终止（`no_progress` / `exhausted` / 拒绝收尾 / 崩溃恢复）**：冻结遗留 `in_progress` 步骤为 `stopped`，走 `compose_graceful_partial_reply`（`thinking=False`，12s 超时兜底）由 LLM 以剪辑师口吻自然交代最新已保存草稿与下一步，已彻底移除旧版逐版拼接流水账代码（`partial_edit_text`）。
+---
 
-- SSE 提供 `turn.started`、`decision.committed`、`assistant.row.append`、`assistant.row.update` 和回合完成或失败通知。消息顺序使用会话内 `seq`。原生 Tool Group 以 `group_id` 与 `call_index` 排序，`call_id` 标识各成员，各自保留结果。
-- `ask_user` 回答续行（`routes.py` + `service.py`）与导出回执（`editor_media.py`）均继承同一 `run_id`，确保回答后在原折叠内无缝续接工具循环且导出中途不分裂重复折叠；工作时长自动扣除用户等待耗时。
-- 刷新读取原会话消息、原问题和作品引用，同一执行消息可由 Job 更新。Worker 与请求端恢复共用 opening 的数据库锁和持久回执。每个已结束用户大轮（`turnId`）仅在最后一条可见助手正文展示 `MessageActionBar`。
-- 分镜展示 ACK 验证消息、确切版本和 digest。授权在其对应的原生调用上处理。组件按原消息的 blocks、output_refs 及 reviewed_version 回放。用户下载的文件来自所选 Output 的授权播放接口。
+## 2. 核心数据结构与持久化模型
 
-Chat 前端的文件归属、字段、排序与恢复见 [UI 交接](tasks/agent-editor-evidence/iteration-6/ui-handoff.md)。作品编辑、音频、字幕和专业剪辑扩展见 [Video Project](VIDEO_PROJECT.md)。
+所有对话与创作状态均围绕零新增临时表的持久领域表组织（源码真值源：`apps/api/app/models/tables.py`）：
+
+```mermaid
+erDiagram
+    Project ||--o{ Conversation : "1:N 独立会话"
+    Project ||--o{ Asset : "项目级共享素材"
+    Project ||--o{ Composition : "项目级作品"
+    Project ||--o{ Output : "正式成片"
+    Conversation ||--o{ Message : "按 seq 严格递增"
+    Conversation ||--|| MessageSeqCounter : "原子分配 seq"
+    Composition ||--o{ CompositionVersion : "不可变版本链"
+    CompositionVersion ||--o{ ExportJob : "锁定版本导出"
+    ExportJob ||--o| Output : "核验字节后提交"
+    Message ||--o| MessageFeedback : "good/bad + 快照"
+    Message ||--o| ExportJob : "receipt_id"
+    Message ||--o| MediaJob : "receipt_id"
+```
+
+### 2.1 `Message` 表与 `Message.intent` JSONB 契约
+
+会话内每条可见消息、工具执行回执、问题卡与交付卡统一落入 `messages` 表，以 `seq` 保证绝对顺序：
+
+| 字段 / `intent` 键 | 写入方 | 含义与前端消费契约 |
+| --- | --- | --- |
+| `role` | `service.py` | `"user"`（用户开场/提问）或 `"assistant"`（正文、工具活动、问卡、交付、停止通知） |
+| `seq` | `MessageSeqCounter` | 会话内严格递增序号；SSE 断线重连通过 `after_seq` 增量追帧 |
+| `intent.turn_id` | `service.py` | 本次用户大轮唯一 ID（等于 opening User Message ID）。`ask_user` 回答续行沿用同一 `turn_id` |
+| `intent.run_id` | `service.py` / `routes.py` / `editor_media.py` | **工作折叠连续性锚点**。同大轮内调研、`ask_user` 回答续行与 `export_video` 异步回执全部继承同一 `run_id` |
+| `intent.turn_state` | `service.py` | `running` / `awaiting_user` / `completed` / `cancelled` / `failed`；Stop 时原子置 `cancelled` |
+| `intent.type` | `service.py` / `activity.py` | 特殊行类型：`turn_stopped`（固定停止通知，前端映射 `displayRole: "turn_stopped"`）、`activity`、`question`、`delivery` 等 |
+| `intent.steps` | `activity.py` | 持久化进度清单 `[{title, status}]`（`pending`/`in_progress`/`done`/`skipped`/`failed`/`stopped`）。交付时全量收清为 `done`，Stop/提前终止时将 `in_progress` 冻结为 `stopped` |
+| `intent.tool_calls` / `group_id` / `call_index` / `call_id` | `tool_loop.py` / `activity.py` | 原生工具批顺序与每成员回执，刷新后与直播态 100% 同构还原 |
+| `intent.output_refs` / `blocks` / `reviewed_version` | `editor_media.py` / `editor.py` | 钉定的 `Output` 交付卡与分镜版本快照；后续新编辑绝不篡改历史交付卡指向 |
+| `intent.eval_meta` | `service.py` | 轻量 Prompt / 模型 / 版本指纹（对外序列化隐藏，仅在 `message_feedback` 冻结评估快照） |
+
+### 2.2 思考深度档位（零 SQL 列）
+
+- 前端 `apps/web/src/lib/reasoningEffort.ts` 将用户在 Home / Chat Composer 胶囊选择的档位（`low` / `medium` / `high` / `xhigh` / `max`，默认 `xhigh`）持久化在 `localStorage` 并跨组件同步。
+- 每次发消息（`POST /api/v1/chat`）或提交 `ask_user` 答案（`POST /api/v1/chat/messages/{id}/answer`）随请求体 `reasoning_effort` 透传；后端 `app/chat/service.py` 通过 `bind_reasoning_effort`（`contextvars`）在本次请求作用域内覆盖 `settings.minimax_reasoning_effort`，不污染并发请求、不新增数据库列。
+
+---
+
+## 3. Tool Loop 架构与两拍确定性开口节奏
+
+为了同时保证 **KV Prefix Cache 高命中** 与 **对话界面克制清晰**，服务端执行四条硬约束：
+
+1. **Fixed Tool Prefix（严禁破坏）**：同一轮迭代内发给模型的 `tools=facts["tools"]` 列表与静态 System Prompt 必须保持字节级恒定；所有随轮次变化的动态状态一律追加在尾部动态 `context`（`apps/api/app/chat/prompts.py`）。
+2. **动态尾部注入**：
+   - `current_roadmap`：把当前已有步骤清单及状态喂回模型，保障 `set_step_status` 随阶段推进实时打勾。
+   - `turn_rhythm`：按真实上下文状态精准触发两拍开口时机：
+     - **第 ① 拍（`ask_user` 前）**：已提取 `brand_profile` 且尚未提问确认时，提示先用 2–3 句简明交代调研到的产品核心与路线，再调用 `ask_user`。
+     - **第 ② 拍（`export_video` 前）**：已出现 `observed_preview` 进入精修/交付阶段时，提示局部微调全程静默，只在准备调用 `export_video` 前说 1 句利落的「定稿开导」收口话术。
+3. **静默工具门控（代码硬锁）**：
+   - 除 `export_video` 外，全部剪辑、预览、音效及 `UPDATE_STEPS_TOOL` 均设为 `quiet_interim=True`（`apps/api/app/chat/editor.py`、`apps/api/app/chat/turn_tools.py`）。
+   - `apps/api/app/agents/tool_loop.py` 锁定 `MAX_INTERIM_PROSES_PER_TURN = 1`。
+   - **关键原因**：若模型在 `ask_user` 之后紧跟 `update_steps` 时开口插话，前端折叠器会把 `ask_user` 单独切在上面形成多余的「已确认 · …」行；将 `UPDATE_STEPS_TOOL.quiet_interim = True` 从代码层彻底根除该裂行。
+4. **幂等空操作容错**：`update_motion_block` 遇到参数与现状一致时返回 `ToolObservation(ok=True, status="unchanged")`，不抛出 `ValueError` 也不触发 `video_rejection_stop` 熔断。
+
+---
+
+## 4. 前端 Timeline 折叠、SSE 与 UI 不变量（防回归红线）
+
+前端聊天流采用**纯投影 + 单一原生滚动视口**架构，核心逻辑分布在 4 个模块：
+
+| 模块 | 职责 | 不可破坏的不变量 |
+| --- | --- | --- |
+| `apps/web/src/components/chat/timeline/activity.ts` | 将消息流与工具活动折叠为「工作了 Xm Ys >」分段 | **仅在可见助手正文边界（`isConversationBoundary`）切分工作折叠**；不得因为孤立 `ask_user` 切分出单独的「已确认 · …」行；自动扣除 `ask_user` 等待用户作答耗时；`export_video` 沿用同一 `run_id` 避免出现重复「已工作 >」 |
+| `apps/web/src/components/chat/timeline/liveState.ts` | 驱动三段式思考/工作态（`live_working` → `live_post_tool_thinking` → `settled`） | 直播期优先展示 `liveFocus`；所有工具结算后、正文吐字前平滑展示 `Thinking Xs`；终态自动清除 `liveFocus` 并收拢为无框单行 |
+| `apps/web/src/components/chat/AgentThread.tsx` | SSE 订阅、QuestionDock、StepsPlanCard、Composer 与 0ms Stop 刹车 | 点 Stop 时立即调用 `pauseInProgressSteps` 将活跃步骤冻结为 `stopped` 并挂回 opening 用户行（防止卡片消失），同时本地 `appendLocalStoppedNotice` 0ms 封口工作折叠并显示固定文案，history 刷新时自动去重 |
+| `apps/web/src/components/chat/ChatConversation.tsx` | 渲染消息列表、StepsPlanCard、DeliveryCard 与 `MessageActionBar` | `MessageActionBar`（复制/👍/👎）**按 `turnId` 严格隔离**：仅在每个已结束大轮的**最后一条可见助手正文**下方渲染；提问引导语（`question_framing`）、过程播报、`turn_stopped` 通知永不展示操作栏 |
+
+### 4.1 SSE 事件协议
+
+`POST /api/v1/chat`、`POST /api/v1/chat/messages/{id}/answer` 与 `GET /api/v1/chat/conversations/{id}/events?after_seq=N` 共享同一套帧格式：
+
+- `turn.started`：宣告 `turn_id`、`run_id` 与 opening `seq`。
+- `assistant.activity`：实时工具状态行（含 `project_tool_detail` 脱敏参数标签）、`kind="focus"`（实时阶段焦点）、`kind="steps"`（实时路线图更新，不产生冗余活动行）。
+- `decision.committed`：`ask_user` / `media_permission` 决策落库确认。
+- `assistant.row.append` / `assistant.row.update`：正文消息、交付卡片、异步 Job 回执增量落位与原位更新。
+- `turn.completed` / `turn.failed`：回合终态结算（前端触发状态收口与钱包/工作台轻刷）。
+
+---
+
+## 5. 手动 Stop vs 系统提前终止（严格分流）
+
+| 场景 | 触发路径 | Step 清单状态 | 回复生成方式 | 前端表现 |
+| --- | --- | --- | --- | --- |
+| **手动 Stop** | 用户点停止按钮 → `POST /turns/{id}/stop` | 所有 `in_progress` 冻结为静态 `stopped` 图标（不丢失卡片） | **零 LLM 调用**；后端直接写固定 `intent.type = "turn_stopped"`（中：「本轮对话已终止」 / 英：`"This turn has been stopped."`）；若可见前沿为空则撤回 opening | **0ms 即时刹车**，立即封口折叠并显示固定文案，无 `MessageActionBar` |
+| **系统提前终止** | `no_progress` / `exhausted` / 拒绝收尾 / 崩溃恢复 | 遗留 `in_progress` 冻结为 `stopped` | 走 `compose_graceful_partial_reply`（`thinking=False`，12s 超时兜底）由 LLM 以剪辑师口吻自然说明当前已保存草稿与下一步（已彻底删除旧版 `partial_edit_text` 流水账） | 正常作为该大轮最后一条助手消息呈现 |
+
+---
+
+## 6. 媒体生成、授权、交付与多会话
+
+- **媒体与权限**：素材与作品受项目所有者校验，跨项目提及不授予读写权限。`chat/editor_media.py` 在付费生成前校验 opening、项目、原生 `call_id`、参数指纹与报价；纯文字旁路插话永不自动放行付费授权。
+- **旁白与单剪**：`inspect_clip` 返回原文、声音、快照与对齐；`bind_clip_source` 绑定录音，`insert_audio` 放置独立音频，`remove_clip` 校验摘要并保护派生字幕一致性。
+- **导出与历史钉版**：`export_video` 创建 `ExportJob` 并锁定确切版本与 digest；Worker 渲染上传后在同事务写入 `Output`、账本与交付消息，并将本轮 `steps` 全量收清为 `done`。后续修订生成新版本，历史交付卡永远指向当时的 `Output`；用户显式 `@output` 时可调用 `review_video` 审阅历史成片。
+- **待决卡旁路插话**：存在未点击的 `ask_user` 或 `media_permission` 时，用户发送自由文本不会误取消原卡片；助手自然答复并温和拉回（`pending_disposition="none"`），仅当用户明确转向或取消时通过 `pending_disposition="skip"` 关闭旧待决卡。
+- **Project 1:N Conversation & 上下文压缩**：同一项目支持多条独立会话（共享项目素材/作品/成片），支持手动 `/compact` 将已结算历史汇总到 `Conversation.context["compact_summary"]` 而不隐藏前端可读记录。
+
+---
+
+## 7. 关键代码地图（修改前对照）
+
+- **路由与续行入口**：`apps/api/app/chat/routes.py`、`apps/api/app/chat/service.py`
+- **上下文装配与动态尾注**：`apps/api/app/chat/plan_turn.py`、`apps/api/app/chat/prompts.py`
+- **Tool Loop 与静默/停机控制**：`apps/api/app/agents/tool_loop.py`、`apps/api/app/chat/turn_tools.py`、`apps/api/app/chat/activity.py`、`apps/api/app/chat/editor_recovery.py`
+- **视频编辑与媒体工具**：`apps/api/app/chat/editor.py`、`apps/api/app/chat/editor_create.py`、`apps/api/app/chat/editor_media.py`、`apps/api/app/tools/video/brand.py`
+- **提示词与 Skill**：`apps/api/app/prompts/chat/video_editor.j2`、`apps/api/app/skills/*/SKILL.md`
+- **前端对话流与折叠**：`apps/web/src/components/chat/AgentThread.tsx`、`apps/web/src/components/chat/ChatConversation.tsx`、`apps/web/src/components/chat/timeline/activity.ts`、`apps/web/src/components/chat/timeline/liveState.ts`、`apps/web/src/components/chat/timeline/history.ts`
+- **Composer 与思考深度**：`apps/web/src/lib/reasoningEffort.ts`、`apps/web/src/components/composer/ReasoningEffortPill.tsx`、`apps/web/src/components/composer/AssetChips.tsx`
+
+作品对象模型、渲染协议与专业剪辑细节见 [Video Project](VIDEO_PROJECT.md) 与 [Rendering](RENDERING.md)。

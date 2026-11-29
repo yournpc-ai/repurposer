@@ -448,7 +448,7 @@ UPDATE_STEPS_TOOL = ChatTool(
     name="update_steps",
     terminal=False,
     batchable=True,
-    quiet_interim=False,
+    quiet_interim=True,
     description=(
         "用用户当前语言建立面向用户的阶段路线图（2–10 步）。在创作方向明确、准备正式开工时与首个制作工具并行调用"
         "（前期读官网摸底或向用户确认方向前不要提前画路线图，以免提前押注尚未拍板的口播、音色等手法）。"

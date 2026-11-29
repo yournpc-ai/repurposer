@@ -157,7 +157,7 @@ def tool_spec(tool: ChatTool) -> dict:
 
 # 言语账本 (T2b) 见 ``call_loop``; ADR-085 的 interim_prose 通道与其分家——
 # interim_prose 散文永不入账本。
-MAX_INTERIM_PROSES_PER_TURN = 2  # ADR-109 §2: 节奏护栏（防逐调用啰嗦），仅限里程碑开口
+MAX_INTERIM_PROSES_PER_TURN = 1  # ADR-109 §2: 节奏护栏，单轮仅放行导出前 1 次里程碑交底
 
 
 @dataclass

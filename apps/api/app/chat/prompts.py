@@ -296,6 +296,22 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             ],
             "rule": "Whenever a stage completes or you enter the next stage (e.g. create_video, preview_range, export_video), call set_step_status in parallel with your tool call to advance the checklist.",
         }
+    if not context["delivery_completed"]:
+        if (
+            not context["has_composition"]
+            and not facts.get("answered_this_opening")
+            and getattr(creative_state, "brand_profile", None) is not None
+            and not pending
+        ):
+            context["turn_rhythm"] = (
+                "Before calling ask_user, write 2-3 crisp sentences sharing your real editorial read of the brand "
+                "and proposed direction—never bare-call ask_user without framing prose."
+            )
+        elif context.get("observed_preview"):
+            context["turn_rhythm"] = (
+                "Keep micro-edits and previews silent (advance set_step_status instead). "
+                "When polish is complete and you call export_video, write 1 crisp sentence summarizing what you verified before starting formal export."
+            )
     if context["delivery_completed"]:
         context["delivery_scope"] = "The exact exported version is attached and the checklist is already complete. Do not call any tools—write your brief director’s closing note now."
     trace = {}

@@ -48,7 +48,8 @@ metadata:
 
 - 调用 `search_music({})` 查看全库曲目的 BPM、曲风、情绪与实测 **LUFS 响度**，**根据本片叙事方向与品牌气质挑选最匹配的曲目**。若不同曲目会改变核心观感，带着试听依据与用户对齐。**根据曲目的实测 LUFS 自主在 `create_video(bgm_gain_db=...)` 中设定混音电平**（系统默认 0 dB 不再替你暗中压低：旁白段通常结合曲目 LUFS 适当衰减使人声清晰通透，纯画面节奏段可更高能量，随后用 `preview_range` 返回的 `audio_windows` 校验实际电平）。
 - **字体与文字样式完全独立，全凭观感搭配**：调用 `search_text_presets` 从精选 Top 10 样式中自主挑选 `caption_preset`，并可独立指定 Top 10 精选字体 `caption_font_id` / `font_id`（中英自由搭配，无须机械套底框）；在 `preview_range` 实看成片画面时，若某幕字幕观感或可读性欠佳，直接用 `edit_text` 调整该幕样式、字体、颜色或位置。
-- **打开全部 18 个原生 Block + 1–2 幕招牌 TSX 手搓，彻底告别同质化套模板**：
+- **打开全部 18 个原生 Block + 放开 TSX 手搓（不设幕数上限），一切为双主时钟与高级成片服务**：
+  - 无论选定哪套风格预设，**旁白驱动（实测词轨 `cue_phrase` 严丝合缝对位）与节拍驱动（纯画面高潮拍踩准 BPM 重拍与 Foley）始终是成片的骨架**；
   - 按每幕的戏剧意图自由调度全部 18 个原生 Block，避免每次都重复同一套 `split_compare + flow_diagram + bento_features` 流水线：亮出界面可在 `browser_url_load`（地址键入加载）、`zoom_follows_click`（纯光标推镜特写）、`device_mockup`（`split_focus` / `dual` / `hero_bleed` 双端或分屏）、`ui_montage`（`cascade_3d` / `fan_slide` / `rapid_cut` 多屏纵深巡航）与 `product_showcase`（纯净 `dolly_zoom` / `tilt_left` / `scroll_reveal` 运镜，确有必要再加 `callout_steps`）之间按节奏混搭；证据与叙事幕根据素材真实形态在 `kinetic_beat`（5 种字效）、`statement_hook`、`metric_grid`、`data_chart`、`step_timeline`、`quote_proof`、`logo_wall`、`chat_demo`、`code_terminal`、`split_compare`、`flow_diagram`、`bento_features`、`closing_cta` 中挑选最贴切的一块；
-  - **招牌高潮手搓律**：只要产品有真正独特的核心机制、抽象流程或视觉隐喻（常规卡片网格讲不出张力的那一幕），主动创作 1–2 幕 2–8 秒的定制 TSX `visual_component`（配合 `@repurposer/motion-kit` 的 `<Stage>` / `<GridBackdrop>` / `<Reveal>` / `<Stagger>` / `<PathDraw>` / `<CameraRig>` / `<NumberRoll>` / `<Spotlight>` 等视觉原语，以及 Tailwind v4、具名 Hugeicons、D3、`@remotion/paths`），用克制灰度、大留白 spacing 与精准卡点打造整支片让人一眼记住的招牌镜头，字幕仍留在上层原生轨。
+  - **定制代码画笔放开手脚**：凡是常规卡片网格讲不出高级感的核心概念、抽象机制、数据演进或视觉隐喻，不限幕数、放手使用定制 TSX `visual_component`（配合 `@repurposer/motion-kit` 的 `<Stage>` / `<GridBackdrop>` / `<Reveal>` / `<Stagger>` / `<PathDraw>` / `<CameraRig>` / `<NumberRoll>` / `<Spotlight>` 等 8 大原语，以及 Tailwind v4、具名 Hugeicons、D3、`@remotion/paths`），以克制灰度、大留白 spacing 与精准卡点把整支片的视觉上限拉满，字幕仍留在上层原生轨。
 - 免费预览时对照 audio_windows 和 masking_warnings 检查旁白、配乐与音效的遮蔽，核对字幕对比度与镜头切点。

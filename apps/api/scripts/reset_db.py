@@ -10,18 +10,20 @@ Preserved object-storage prefixes (never touched, by design):
 - ``music/`` — curated platform tracks. Startup reconciles Music rows against
   existing objects WITHOUT spending MiniMax quota; deleting the objects would
   require re-importing the curated source bytes after every reset.
+- ``video-presets/`` — pre-rendered motion-block / text-preset preview MP4s
+  referenced by ``app/editing/preset_previews.json``.
+- ``sfx/`` — shared platform / curated Freesound SFX audio objects.
 
 Everything else in the bucket (``{user_id}/uploads|outputs|personas|
-brand-media/...`` and any stray top-level prefix) is deleted, and every row
-is deleted from every table (users, projects, assets, outputs,
-publications, media and export jobs, chat, music, channel accounts,
-notifications, verification codes, the billing ledger — wallets +
-credit_transactions, ADR-055 — and the ``configs`` operating-parameter rows:
-factory settings ARE the CONFIG_REGISTRY defaults; the startup reconcile
-reinserts the rows and a missing row reads as the default via
-``get_config()``, so the wipe is the reset. One caveat: a RUNNING API
-process caches config values in memory — restart it if a pre-wipe override
-must stop serving immediately).
+brand-media/...``, ``exports/...``, and any stray top-level prefix) is deleted,
+and every row is deleted from every current domain table in ``Base.metadata``
+(users, projects, assets, compositions, composition_versions, outputs,
+publications, media/export jobs, conversations, messages, message_feedback,
+sound_effects, visual_presets, voices, music, video_narrations,
+narration_alignments, source_snapshots, page_readings, user_skills,
+skill_versions, channel_accounts, notifications, verification_codes,
+login_sessions, wallets, credit_transactions, payment_orders,
+payment_webhook_events, conversation_usage, and ``configs``).
 
 Dry-run by default — prints the DB row counts and the storage plan (per
 top-level prefix: object count + bytes). Pass ``--yes`` to execute.
@@ -32,14 +34,17 @@ Usage (from apps/api/):
     uv run python scripts/reset_db.py --yes --db-only       # DB only
     uv run python scripts/reset_db.py --yes --storage-only  # storage only
 
-After the wipe the script itself restores the curated platform records it just
-removed (Music rows reconciled against the preserved ``music/`` objects —
-idempotent, no MiniMax quota spent), so no restart or manual seeding is
-required afterwards. There is no brand seed: a persona whose skin block is
-NULL falls back to the system default skin at bake time. Migrations are
-NOT run here: verify the target and run ``alembic upgrade head`` explicitly — the drift check aborts early if the schema is behind.
-Demo-project seeding is retired — there is no SKIP_DEMO_SEED flag (it
-never existed in code).
+After the wipe the script itself restores ALL startup platform seeds (matching
+``app/main.py`` lifespan):
+1. ``sync_builtin_catalog`` — built-in ``visual_presets`` (18 blocks, 10 text
+   presets, 5 transitions) and ``sound_effects`` (80 Sound Engine v3 recipes).
+2. ``seed_default_music`` — curated ``music`` rows reconciled against the
+   preserved ``music/`` objects (idempotent, zero MiniMax quota spent).
+3. ``reconcile_configs`` — default ``configs`` operating-parameter rows.
+Note: a RUNNING API process caches config values in memory — restart it if a
+pre-wipe config override must stop serving immediately. Migrations are NOT run
+here: verify the target and run ``alembic upgrade head`` explicitly — the drift
+check aborts early if the schema is behind.
 """
 
 import argparse
@@ -51,18 +56,20 @@ from pathlib import Path
 # Make ``app`` importable when run as a file (apps/api on sys.path).
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlalchemy import delete, func, inspect, select  # noqa: E402
+from sqlalchemy import delete, func, inspect, select, update  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
+from app.catalog.sync import sync_builtin_catalog  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.models.database import AsyncSessionLocal  # noqa: E402
-from app.models.tables import Base  # noqa: E402 -- imports all current domain models
+from app.models.tables import Base, Message  # noqa: E402 -- imports all current domain models
 from app.pipeline.music import seed_default_music  # noqa: E402
+from app.platform.configs import reconcile_configs  # noqa: E402
 from app.providers.storage import _get_s3_client  # noqa: E402
 
 # Prefixes the storage purge never touches (see module docstring).
-PROTECTED_PREFIXES = ("demo/", "music/")
+PROTECTED_PREFIXES = ("demo/", "music/", "video-presets/", "sfx/")
 
 def _plan():
     """List the current domain tables in reverse foreign-key dependency order."""
@@ -194,17 +201,21 @@ async def main() -> None:
                 print(f"  {'TOTAL':24} {total}")
             else:
                 print("Wiping ALL database rows (nothing is preserved)...")
+                # Break self-referential FK before deleting messages.
+                await db.execute(update(Message).values(parent_id=None))
                 for label, table in steps:
                     result = await db.execute(delete(table))
                     print(f"  {label:24} deleted {result.rowcount}")
                 await db.commit()
                 print("Database is empty.")
-                # The wipe also removed the platform seed (default music) —
-                # restore it NOW so the system is usable without another API
-                # restart. Music reconcile reuses the preserved objects: no
-                # MiniMax quota spent.
+                # Restore ALL startup platform records (matching app/main.py
+                # lifespan) so the stack is immediately usable without a
+                # restart or extra MiniMax quota spend.
+                await sync_builtin_catalog(db)
+                await db.commit()
                 await seed_default_music(db)
-                print("Platform seed restored (music rows).")
+                await reconcile_configs(db)
+                print("Platform seeds restored (builtin visual/SFX catalog, music rows, default configs).")
         print()
 
     if do_storage:

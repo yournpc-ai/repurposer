@@ -4,12 +4,12 @@ Repurposer is a professional AI video editor operated through natural language. 
 
 Complex edits should grow from a few composable actions. Four capabilities serve this editing loop:
 
-- **Native Tools** inspect sources, edit tracks, clips, objects and audio, preview a version and deliver it. Composition edits use `apply_composition_edits` to save an immutable CompositionVersion.
-- **Motion Blocks** provide reusable, parameterized visuals. The current controlled Generator bakes a component or agent-authored program into fixed media. Its source and declared inputs determine what can be revised. Controlled React/TSX/CSS is the direction for professional visuals. A Chromium-based renderer has passed an offline feasibility study. Motion Block editing through Chat and a production renderer replacement remain open. [Rendering evidence](docs/RENDERING.md)
-- **Sound Recipes** have passed an independent synthesis and listening study for Whoosh, Impact and Click. Editing one use of a recipe through Chat remains a product integration goal. [Sound sources and evidence](docs/MUSIC_ARCHITECTURE.md)
-- **Skills** guide creative choices such as framing, movement, pacing, sound and review. The agent chooses the actions that fit the user's goal.
+- **Native Tools** inspect sources, edit tracks, clips, objects and audio, preview a version and deliver it. Composition edits use `apply_composition_edits` to save an immutable `CompositionVersion`.
+- **Motion Blocks & Custom TSX** provide 18 native parameterized Motion Blocks, 8 `@repurposer/motion-kit` primitives, 4 orthogonal style presets (`institutional_dark` / `swiss_paper` / `vox_editorial` / `kinetic_anime`), 10 typography presets, and sandboxed custom TSX `visual_component` scenes — all editable through Chat and rendered via shared `@repurposer/video-remotion`. [Rendering contract](docs/RENDERING.md)
+- **Sound Engine v3** runs pure-TS deterministic audio synthesis (`@repurposer/sound-engine`, 24 categories / 80 recipes, 48 kHz stereo WAV) shared across browser Studio Sound Lab and server-side Renderer, controllable directly in Chat via `generate_sfx` and `edit_audio_clip`. [Sound contract](docs/MUSIC_ARCHITECTURE.md)
+- **Skills & Dual Master-Clock** dynamically route across 6 built-in skills (`brand-promo`, `kinetic-launch`, `text-animation`, `generative-motion`, `knowledge-explainer`, `talking-head-video`) anchored to either a narration-driven or beat-driven master clock.
 
-Chat shows actual tool activity, questions, previews and deliveries. The agent asks when a decision blocks progress. Paid generation and export follow account permissions and authorization. Workers return results to the originating message. Each delivery points to its reviewed Output so earlier versions remain playable.
+Chat shows actual tool activity, live roadmap steps, director `ask_user` cards, previews and auto-delivered MP4 outputs, with a per-turn reasoning effort pill (`low`–`max`, default `xhigh`) in the composer. See the end-to-end Turn / Chat / Tool-Loop architecture and Mermaid flowcharts in [Chat Architecture](docs/CHAT_ARCHITECTURE.md) and [Agent Architecture](docs/AGENT_ARCHITECTURE.md).
 
 The API and worker live in `apps/api`, the web client in `apps/web`, and the renderer in `apps/render`. The player and renderer share `packages/video-spec` and `packages/video-remotion`.
 
@@ -115,8 +115,11 @@ Once started, open **http://localhost:3000** in your browser.
 No need to install Node / Python locally; run the full stack **db + api + worker + render + web** directly with Docker:
 
 ```bash
-# The compose file reads .env (or shell env) — MINIMAX_API_KEY and the S3_* keys are required
+# Standard full stack (reads .env — MINIMAX_API_KEY and S3_* keys are required)
 docker compose up --build
+
+# Production Linux with sandboxed custom TSX visual_component baking (sidecar-no-net):
+docker compose -f docker-compose.yml -f docker-compose.component-runner.yml up -d --build
 # Then visit http://localhost:3000
 ```
 
@@ -153,16 +156,23 @@ location /api/ {
 - Rebuild `api`/`worker`/`web` together (`docker compose up -d --build api worker web`) so new frontend bundles never call routes an old api image doesn't have.
 - The api logs every request as `http_request` (method, path as received post-proxy, query, status, duration, client IP from `X-Forwarded-For`, plus redacted JSON request/response bodies) and every error with its reason (`http_error` / `http_validation_error` / `http_unhandled_error`) — the first place to check when a request behaves differently between environments.
 
-## Tests
+## Tests & Local Hygiene
 
-Run the applicable checks in `CLAUDE.md`; everything run must be green before deployment:
+Run the applicable `Makefile` gates before deployment (see `docs/TESTING.md` & `CLAUDE.md`):
 
-1. **Core API/DB tests**: `cd apps/api && uv run --extra dev python -m pytest test/core -q`. These use no real model or paid production; transactional tests use disposable PostgreSQL databases.
-2. **Real user journeys**: `cd apps/api && uv run python test/journeys/chat.py`, or `--only <name>[,<name>]` for a subset of the current `JOURNEYS` registry. They require a live API, current migrations, a fresh dev worker and provider quota. Journeys that produce media need separate authorization.
-3. **Web suites**: `cd apps/web && pnpm test`, plus the applicable TypeScript checks.
+```bash
+make test-fast     # Layer 0: API unit + video-spec + sound-engine + Web tsc
+make test-chat     # Layer 1A: Chat-Origin deterministic integration (disposable PG)
+make test-all      # Full monorepo deterministic gate (zero live LLM / paid media)
+```
 
-Journey assertions lock user-visible results and server/database facts, not LLM wording or client-only DOM behavior. Browser interaction, final audiovisual quality, production rollout and publishing remain separate acceptance layers; an old green run is not current-HEAD evidence.
+Local log & LLM trace cleanup (dry-run by default; truncates `/tmp/rep-*.log` safely in place):
+
+```bash
+python3 scripts/clean_local_logs.py          # preview
+python3 scripts/clean_local_logs.py --yes    # clean traces & truncate dev logs
+```
 
 ## Documentation
 
-Read the [product requirements](docs/PRD.md) and [Chat journeys](docs/JOURNEYS.md) for user goals. For implementation, start at [current milestones](docs/PROGRESS.md) and follow the [Agent Editor contract](docs/tasks/new-agent.md) and [domain index](docs/README.md).
+Start with [Chat Architecture](docs/CHAT_ARCHITECTURE.md) and [Agent Architecture](docs/AGENT_ARCHITECTURE.md) for the Turn / Chat / Tool-Loop flowcharts, data contracts, and UI invariants. See [current milestones](docs/PROGRESS.md) and [domain index](docs/README.md) for the full documentation map.

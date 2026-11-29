@@ -8,7 +8,7 @@ I6 有条件收官。通用文字动画与显式 Skill 的 OxValue 宣传片均�
 
 ## 0. 当前里程碑与施工序列
 
-**当前进展（2026-11-30 · `feat/ask` 端到端全流程闭环跑通）：** 官网链接 → 调研与品牌色提取 → 导演三支柱 `ask_user`（视觉体裁 / 语言声画 / 叙事切口）→ 原位续接 `update_steps` + `set_step_status` 实时逐项打勾 → `create_video` → `preview_range` → 静默局部精修 + Sound Engine v3 音效 → `export_video` 自动交付 1080p MP4 全链路已首次真实闭环跑通。同步落地：四层正交风格解耦（`brand_palette_facts` 与 4 套 `style_preset` 正交，激活 6 大 Skill / 18 Block / 8 MotionKit 原语 / TSX 手搓）、Composer 思考深度档位（默认 `xhigh`，支持 `low/medium/high/xhigh/max` 实时切换）、0ms 手动 Stop 刹车与系统提前终止 LLM 礼貌收尾隔离，以及 Home/Chat 统一 `AssetChips` 与移动端友好卡片 UI。
+**当前进展（2026-11-30 · 官网宣传片端到端全流程闭环收口并合入 `main`）：** 官网链接 → 调研与实测品牌色提取 → 第 ① 拍简明引导 + 导演三支柱 `ask_user`（视觉体裁 / 语言声画 / 叙事切口）→ 原位续接 `load_skill` + `update_steps` + `set_step_status` 实时逐项打勾 → 双主时钟（旁白驱动 / 节拍驱动）`create_video` → `preview_range` → 静默局部精修 + Sound Engine v3 音效 → 第 ② 拍定稿开导 → `export_video` 自动交付 1080p MP4 全链路真实闭环跑通。同步落地：两拍确定性开口硬门控（`UPDATE_STEPS_TOOL.quiet_interim=True`、`MAX_INTERIM_PROSES_PER_TURN=1` 与尾部动态 `turn_rhythm`）、四层正交风格解耦（`brand_palette_facts` 与 4 套 `style_preset` 正交，6 大 Skill / 18 Block / 8 MotionKit 原语 / 不设幕数上限 TSX `visual_component`）、Composer 思考深度档位（默认 `xhigh`，支持 `low/medium/high/xhigh/max` 实时切换）、0ms 手动 Stop 刹车与系统提前终止 LLM 礼貌收尾分流、Home/Chat 统一 `AssetChips` 与移动端友好卡片 UI，以及 `reset_db.py` 全量目录恢复与本地 trace/日志清理脚本。架构与流程图已归档至 [Chat 架构](CHAT_ARCHITECTURE.md) 与 [Agent 执行架构](AGENT_ARCHITECTURE.md)。
 
 **主仓声音与多幕基线：** 浏览器与 Renderer 共用 Sound Engine v3 确定性音效合成，输出 48 kHz 立体声 WAV。Studio Sound Lab 提供影视与交互两域、24 类共 80 个配方的试听和七维调音，可将所选声音及参数引用到对话。Agent 可调整时长、将实测峰值对齐切点，再把固定音源写入工程。旧版本沿原快照回放。声音合同与主观实听的验收边界见[声音架构](MUSIC_ARCHITECTURE.md)。
 

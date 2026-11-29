@@ -1,4 +1,4 @@
-.PHONY: test-fast test-chat test-infra test-api test-web test-render test-all test-e2e eval-chat eval-list
+.PHONY: test-fast test-chat test-infra test-api test-web test-render test-all test-e2e eval-chat eval-list clean-logs
 
 PYTEST_RUN = cd apps/api && uv run --extra dev python scripts/run_pytest.py
 
@@ -55,3 +55,7 @@ eval-list:
 
 eval-chat:
 	@cd apps/api && uv run python scripts/eval_chat_e2e.py --scenario $(SCENARIO) --out-dir ../../$(OUT_DIR)
+
+# Local hygiene: preview/clean LLM trace files & truncate /tmp/rep-*.log safely
+clean-logs:
+	@python3 scripts/clean_local_logs.py --yes
