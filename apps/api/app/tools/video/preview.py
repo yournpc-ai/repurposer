@@ -208,7 +208,8 @@ def project_video_scrub(
             ):
                 continue
             try:
-                projected = deepcopy(clip) if kept == clip.range else slice_clip(content, clip, kept)
+                custom = isinstance(clip.object, GeneratorObject) and clip.object.producer == "remotion-project"
+                projected = deepcopy(clip) if kept == clip.range or custom else slice_clip(content, clip, kept)
             except ValueError as exc:
                 raise ScrubTargetError(
                     f"clip {clip.clip_id} cannot be cut at this window; choose its complete Clip or isolated Object"
@@ -281,7 +282,7 @@ def compile_video_scrub(
         clip.clip_id
         for clip in clips
         if isinstance(clip.object, GeneratorObject)
-        and clip.object.producer in {"draw-2d", "remotion-project"}
+        and clip.object.producer == "draw-2d"
         and (
             generator_media.get(clip.object.object_id) or {}
         ).get("program_digest") != clip.object.program_digest()
@@ -326,6 +327,27 @@ def compile_video_scrub(
                 if isinstance(target, VideoRangeScrubTarget) else None
             ),
         )
+        # A scoped Sequence may begin before preview frame zero. Keep its
+        # original local clock and full duration, including transition handles.
+        custom_clips = [c for t in spec["tracks"] for c in t["clips"] if c["object"]["kind"] == "custom_component"]
+        if custom_clips:
+            from app.editing.transitions import transition_windows
+
+            settings = content.settings
+            frame = lambda tick: ticks_to_frames(tick, settings.timebase, settings.fps.num, settings.fps.den)
+            origin = frame(round(scope["source_range_seconds"]["start"] * settings.timebase))
+            originals = {c.clip_id: c for t in content.timeline.tracks for c in t.clips}
+            transitions = transition_windows(content, snapshots)
+            for c in custom_clips:
+                original = originals[c["clip_id"]]
+                lead = sum(t["cut_frame"] - t["start_frame"] for t in transitions if t["to_clip_id"] == original.clip_id)
+                tail = sum(t["end_frame"] - t["cut_frame"] for t in transitions if t["from_clip_id"] == original.clip_id)
+                c["start_frame"] = frame(original.range.start) - origin - lead
+                c["end_frame"] = frame(original.range.end) - origin + tail
+                if lead and not any(t["to_clip_id"] == original.clip_id for t in spec.get("transitions", [])):
+                    for animation in c["animations"]:
+                        for key in animation["keyframes"]:
+                            key["at"] += lead
     except (CompileError, ValueError):
         return {"status": "unavailable", "reason": "preview_compile_failed", "scope": scope}
     return {"status": "ready", "video_spec": spec, "scope": scope}
@@ -377,7 +399,6 @@ async def prepare_saved_video_scrub(
     target: VideoScrubTarget | VideoRangeScrubTarget,
 ) -> dict[str, Any]:
     """Prepare local Generator media only for an explicitly requested scope."""
-    from app.tools.video.components import ComponentError
     from app.tools.video.programs import (
         ProgramError,
         enrich_generator_previews,
@@ -389,10 +410,9 @@ async def prepare_saved_video_scrub(
     )
     content = content_of(version)
     projected, scope = project_video_scrub(content, target)
-    facts = await snapshot_facts(db, {binding.snapshot_id for binding in projected.sources})
     try:
-        await prepare_generator_media(projected, snapshots=facts)
-    except (ProgramError, ComponentError) as exc:
+        await prepare_generator_media(projected)
+    except ProgramError as exc:
         return {
             **read,
             "scrub": target.model_dump(mode="json"),
@@ -441,25 +461,24 @@ async def enrich_video_scrub(
     return {**read, "scrub": target.model_dump(mode="json"), "video_preview": preview}
 
 
-
-
-
-
-
-
-
-
-
-
-async def render_preview(spec: dict) -> bytes:
+async def render_preview(spec: dict, *, component_sources=None) -> bytes:
     from app.config import settings
 
     endpoint = settings.render_url.removesuffix("/render") + "/preview"
     try:
         async with httpx.AsyncClient(timeout=settings.render_timeout_seconds, trust_env=False) as client:
-            response = await client.post(endpoint, json={"spec": spec})
+            response = await client.post(endpoint, json={"spec": spec, **({"component_sources": component_sources} if component_sources else {})})
     except httpx.HTTPError as exc:
         raise ScrubTargetError(f"continuous preview request failed: {type(exc).__name__}") from exc
+    if response.status_code == 422:
+        from app.tools.video.components import ComponentError
+
+        try:
+            detail = response.json()
+        except ValueError:
+            detail = {}
+        if isinstance(detail, dict) and detail.get("source_repairable") is True:
+            raise ComponentError(str(detail.get("error"))[:4000], source_repairable=True)
     if response.status_code != 200:
         raise ScrubTargetError(f"continuous preview failed with renderer status {response.status_code}")
     return response.content
@@ -766,7 +785,7 @@ def _audio_window_facts(video: bytes, spec: dict, bounds_start: float, fps: Frac
     }
 
 
-async def saved_preview_media(preview: dict, version_id: UUID):
+async def saved_preview_media(preview: dict, version_id: UUID, *, content=None):
     """Return the actual playback range and identify the media delivered to the model."""
     from app.providers.llm import get_llm_client
 
@@ -775,15 +794,29 @@ async def saved_preview_media(preview: dict, version_id: UUID):
         from app.tools.video.preparation import ensure_font_resources
 
         await ensure_font_resources()
-    video = await render_preview(preview["video_spec"])
+    from app.tools.video.components import collect_component_sources, has_custom_components
+
+    spec = preview["video_spec"]
+    if has_custom_components(spec):
+        if content is None:
+            raise ScrubTargetError("Component sources are unavailable for this preview.")
+        needed = {
+            c["object"]["program_digest"]
+            for t in spec.get("tracks", [])
+            for c in t["clips"]
+            if c["object"]["kind"] == "custom_component"
+        }
+        sources = {k: v for k, v in collect_component_sources(content).items() if k in needed}
+        video = await render_preview(spec, component_sources=sources)
+    else:
+        video = await render_preview(spec)
     from app.tools.video.review import ReviewError, _decode_frame, _jpeg
 
     if not video or len(video) > 32 * 1024 * 1024:
         raise ScrubTargetError("The rendered preview is empty or exceeds its evidence budget.")
-    spec = preview["video_spec"]
     fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
     clips = [clip for track in spec["tracks"] if track["kind"] == "visual" for clip in track["clips"]]
-    cuts = sorted({0, spec["duration_frames"], *(c[k] for c in clips for k in ("start_frame", "end_frame"))})
+    cuts = sorted({0, spec["duration_frames"], *(max(0, min(spec["duration_frames"], c[k])) for c in clips for k in ("start_frame", "end_frame"))})
     intervals = [(start, end) for start, end in zip(cuts, cuts[1:]) if start < end]
     frames = []
     try:

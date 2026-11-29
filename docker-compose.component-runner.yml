@@ -11,10 +11,12 @@ services:
         condition: service_healthy
     environment:
       COMPONENT_BAKE_ENABLED: "true"
+      COMPONENT_MAX_ACTIVE_BAKES: "1"
       COMPONENT_ISOLATION_MODE: sidecar-no-net
       COMPONENT_SIDECAR_URL: unix:///run/component/bake.sock
     volumes:
       - component-control:/run/component:ro
+      - component-staged:/run/staged:rw
   component-runner:
     build:
       context: .
@@ -32,13 +34,15 @@ services:
     pids_limit: 512
     shm_size: 256m
     tmpfs:
-      - /tmp:size=1200m,mode=1777
+      - /tmp:size=2500m,mode=1777
     volumes:
       - component-control:/run/component
+      - component-staged:/run/staged:ro
       # Docker seeds this volume from the Linux image. Rotate its name with the dependency lock.
       - component-deps:/repo/apps/render/node_modules:ro
     environment:
       COMPONENT_BAKE_ENABLED: "true"
+      COMPONENT_MAX_ACTIVE_BAKES: "1"
       COMPONENT_ISOLATION_MODE: container-no-net
       COMPONENT_BROWSER_EXECUTABLE: /usr/bin/chromium
       COMPONENT_LISTEN_SOCKET: /run/component/bake.sock
@@ -49,5 +53,6 @@ services:
       retries: 5
 volumes:
   component-control:
+  component-staged:
   component-deps:
     name: ${COMPOSE_PROJECT_NAME}-component-deps-${COMPONENT_DEPS_REVISION:-4.0.484}

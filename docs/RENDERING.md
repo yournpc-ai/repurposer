@@ -19,19 +19,21 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 | `apps/api/app/tools/video/export.py` | 固定版本的规格与报价 |
 | `apps/api/app/editing/video_spec.py` / `packages/video-spec` | Python 编译与共享 TS schema、定时/动画契约 |
 | `packages/video-remotion` | 共享视频画笔 |
-| `apps/render/src/server.ts` / `video/` | `/render` 与 `/upload`、渲染、上传与缓存 |
-| `apps/render/src/component-runtime/` | 受控 Generator 的隔离烘焙 |
+| `apps/render/src/server.ts` / `video/` | `/render`、`/preview`、`/component-validate` 与 `/upload`、单树渲染、上传与缓存 |
+| `apps/render/src/component-runtime/` | 受控 TSX 组件校验与单棵 React 树隔离渲染 |
 | `apps/api/app/pipeline/rendering.py` / `render_probe.py` / `export_jobs.py` | 编排、探测、围栏、缓存重传与结果落库 |
 
-### 受控动态图形烘焙
+### 受控动态图形（零预烘焙 · 单棵 React 树隔离渲染）
 
-普通 Chat 可用 `create_video.shots[].visual_component` 创作首幕，或用 `insert_visual_component` 在主视觉轨插入 0.5–15 秒的独立镜头。`update_visual_component` 将点名的参数合并到现有 props 后校验封闭 schema。烘焙成功才保存版本。最终合成读取按 program_digest 固定的 H.264 MP4。原生字幕与声音保留各自轨道。
+普通 Chat 可用 `create_video.shots[].visual_component` 创作首幕，或用 `insert_visual_component`（支持 `replace_clip_id` 原地替换并保留相邻转场、自动帧对齐、`items` 批量写入及 `background: "transparent"` 透明叠加）在视觉轨创作 0.5–15 秒的独立镜头；`update_visual_component` 支持 `props_patch` 参数化微调或替换源码。
 
-`COMPONENT_BAKE_ENABLED=true` 启用隔离探测。macOS 使用 Seatbelt。Linux 使用仓库根目录的 `docker-compose.component-runner.yml`，主进程经共享 Unix socket 请求无网、只读、非 root 的 Sidecar。更新依赖锁时，设置新的 `COMPONENT_DEPS_REVISION`，让只读依赖卷从新镜像初始化。裸机可选择 `COMPONENT_ISOLATION_MODE=bwrap`，需已安装可执行的 bubblewrap 且宿主允许创建隔离命名空间。`COMPONENT_BROWSER_EXECUTABLE` 可指定浏览器绝对路径。`/health.component_bake` 报告实际隔离后端、并发和排队上限。`COMPONENT_MAX_ACTIVE_BAKES` 默认为 2，上限 4，另可 FIFO 排队 8 项。单个 worker 限时 240 秒。
+- **编辑态零预烘焙**：写入版本前只调用 `POST /component-validate` 做 Zod 契约、TypeScript AST 安全审计与语法/导入校验（不启动 Chromium、不生成中间 MP4/PNG），校验通过即保存不可变版本；错误以 `source_repairable=true` 秒级返回模型修复。
+- **预览/导出态单棵 React 树一次渲染**：`remotion-project` 在 `video-spec` 中编译为声明式 `kind: "custom_component"`（只含 `program_digest`、`props`、`resources` 与 `background`，不含原始 TSX 源码）。当 `video-spec` 不含 `custom_component` 时走常规 `renderVideo`；含任意 `custom_component` 时，API 随请求附带按 `program_digest` 校验一致的 `component_sources`（导出链路从 `ExportJob.composition_version_id` 读取不可变版本源码，0 新 SQL 列）。宿主 `render` 先经 `stageVideoSpecSources` 下载全部远程字体/音视频/图片/组件资源，再仅将该次任务的已 staging 文件只读暴露给断网隔离渲染器，与原生 Block、字幕、转场和音轨在**同一棵 React 树**中一次性渲染出最终 MP4（消除二次 H.264 压缩并原生支持透明前景叠加）。每个自定义组件在沙箱内获得按 Clip 作用域隔离的 `useVideoConfig()`（返回该 Clip 精确画幅与帧数）与 `staticFile()` 白名单。
+- **隔离配置（fail-closed）**：`COMPONENT_BAKE_ENABLED=true` 启用隔离探测。macOS 使用 Seatbelt；Linux 使用仓库根目录的 `docker-compose.component-runner.yml`（`render` 通过共享 Unix socket + 只读 per-job staged 目录卷请求无网、只读、非 root 的 `component-runner` Sidecar，更新依赖锁时旋转 `COMPONENT_DEPS_REVISION`）；裸机可选 `COMPONENT_ISOLATION_MODE=bwrap`；`COMPONENT_BROWSER_EXECUTABLE` 指定浏览器路径。`/health.component_bake` 报告实际隔离后端、并发和排队上限（`COMPONENT_MAX_ACTIVE_BAKES` 默认 2，上限 4，FIFO 排队 8 项）。
 
 ## 3. video-spec 字段契约
 
-字段与类型由 `packages/video-spec/src/schema.ts` 和 API 编译器定义。时间、画幅、动画、图像和音轨使用该合同；预览按确切版本切片。spec 只含最终合成需要的固定数据与媒体引用，不含 React/Remotion 对象、程序源码、业务数据库引用、生成请求或预签名上传控制字段。
+字段与类型由 `packages/video-spec/src/schema.ts` 和 API 编译器定义。时间、画幅、动画、图像、自定义组件声明与音轨使用该合同；预览按确切版本切片。spec 只含最终合成需要的固定数据、声明式引用（`custom_component` 仅携带 `program_digest`/`props`/`resources`/`background`）与媒体引用，不含 React/Remotion 对象、原始 TSX 源码、业务数据库引用、生成请求或预签名上传控制字段。
 
 **网页状态仍是 WebObject**：CapturePlan 的 populated/full/cutout/blank_plate/hero 制品冻结为同一 web SourceSnapshot 下的独立 `view_id`；普通网页层仍由 `WebObject + view_id` 引用。受控 Generator 的显式派生 image Snapshot 资源由上游准备层校验 owner、原 web/view 与精确 digest，不能直接将 web 清单当 image 使用。共享相机的 RGBA cutout 按配对目标盒无缩放补齐透明全画布，保存原裁切与配对 digest；renderer 只消费固定 Generator 视频与独立原生文字，不拼采集坐标。selected 特写使用冻结元素盒与既有相机数学，before/after 使用普通 centered crossfade，原生 plate/cutout 使用普通 opacity/transform 动画；video-spec 不新增网页状态或 renderer 字段。
 

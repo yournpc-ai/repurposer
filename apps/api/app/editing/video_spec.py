@@ -212,6 +212,10 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "transform": obj.transform.model_dump(mode="json"),
             "opacity": obj.opacity,
         }
+        if obj.producer == "remotion-project":
+            return {"kind": "custom_component", **common, "program_digest": obj.program_digest(),
+                    "props": obj.project.props if obj.project else {"parameters": obj.parameters},
+                    "resources": [], "background": obj.output.background}
         if obj.producer == "image-generation":
             return {"kind": "image", **common}
         return {
@@ -446,23 +450,26 @@ def _compile_clip(
         "object": _compile_object(clip),
         "animations": _compile_animations(clip, content),
     }
-    if isinstance(clip.object, MotionBlockObject):
+    custom = out["object"]["kind"] == "custom_component"
+    if custom or isinstance(clip.object, MotionBlockObject):
+        resources = (clip.object.project.resources if clip.object.project else []) if custom else clip.object.resources
         compiled_resources: list[dict[str, Any]] = []
-        for resource in clip.object.resources:
+        for resource in resources:
             facts = snapshots.get(resource.snapshot_id)
             if facts is None or facts["digest"] != resource.snapshot_digest:
                 raise CompileError(
-                    f"clip {clip.clip_id}: motion_block resource {resource.path!r} "
+                    f"clip {clip.clip_id}: visual resource {resource.path!r} "
                     f"snapshot {resource.snapshot_id} is unresolved"
                 )
             compiled_resources.append({
                 "path": resource.path,
                 "url": facts["storage_key"],
+                **({"storage_key": facts["storage_key"]} if custom else {}),
                 "digest": facts["digest"],
                 "content_type": resource.content_type,
             })
         out["object"]["resources"] = compiled_resources
-        if compiled_resources:
+        if compiled_resources and not custom:
             # Mirror the primary resource onto static clip.source so render's
             # existing proxy-aware staging cache serves it over loopback.
             out["source"] = {
@@ -482,7 +489,7 @@ def _compile_clip(
             "url": media["storage_key"],
             "digest": media["digest"],
         }
-        if clip.object.producer in {"draw-2d", "remotion-project"}:
+        if clip.object.producer == "draw-2d":
             out["source"].update({
                 "start_frame": 0,
                 "end_frame": out["end_frame"] - out["start_frame"],

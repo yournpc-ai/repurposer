@@ -1606,6 +1606,7 @@ const ClosingCtaBlock: React.FC<{
   const isEditorial = tokens.hasCompositionStyle && tokens.cardTreatment === "editorial_rule";
   const isBrutal = tokens.hasCompositionStyle && tokens.cardTreatment === "brutal_offset";
   const isSwiss = tokens.hasCompositionStyle && tokens.cardTreatment === "minimal_hairline";
+  const swissPillInk = isDark ? tokens.canvasBg : "#FFFFFF";
 
   return (
     <div
@@ -1831,7 +1832,7 @@ const ClosingCtaBlock: React.FC<{
                   fontSize: Math.round(18 * scaleUnit),
                   fontWeight: headingWeight === 900 ? 900 : 600,
                   letterSpacing: "0.02em",
-                  color: isEditorial || isBrutal ? tokens.accentInk : isSwiss ? "#FFFFFF" : studioInk(accent, true),
+                  color: isEditorial || isBrutal ? tokens.accentInk : isSwiss ? swissPillInk : studioInk(accent, true),
                 }}
               >
                 {props.cta_label}
@@ -1842,7 +1843,11 @@ const ClosingCtaBlock: React.FC<{
                 style={{
                   width: isEditorial ? 2 : 1,
                   height: Math.round(18 * scaleUnit),
-                  background: isEditorial ? hexToRgba(tokens.accentInk, 0.35) : "rgba(255,255,255,0.28)",
+                  background: isEditorial
+                    ? hexToRgba(tokens.accentInk, 0.35)
+                    : isSwiss
+                      ? hexToRgba(swissPillInk, 0.28)
+                      : "rgba(255,255,255,0.28)",
                 }}
               />
             ) : null}
@@ -1852,7 +1857,7 @@ const ClosingCtaBlock: React.FC<{
                   fontSize: Math.round(21 * scaleUnit),
                   fontWeight: headingWeight === 900 ? 900 : 600,
                   letterSpacing: "0.01em",
-                  color: isEditorial || isBrutal ? tokens.accentInk : "#F8FAFC",
+                  color: isEditorial || isBrutal ? tokens.accentInk : isSwiss ? swissPillInk : "#F8FAFC",
                 }}
               >
                 {props.url_text}

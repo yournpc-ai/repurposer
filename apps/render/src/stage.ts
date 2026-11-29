@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -135,7 +135,7 @@ async function stageDataUrl(url: string, expectedSha256?: string): Promise<strin
   const dest = path.join(CACHE_DIR, hash + ext);
   const existing = await fs.stat(dest).catch(() => null);
   if (!existing || existing.size !== buf.length) {
-    const tmp = `${dest}.part-${process.pid}-${Date.now()}`;
+    const tmp = `${dest}.part-${randomUUID()}`;
     await fs.writeFile(tmp, buf);
     await fs.rename(tmp, dest);
   }
@@ -176,7 +176,7 @@ export async function stageRemoteSource(
   return p;
 }
 
-async function verifyDigest(filePath: string, expectedSha256?: string): Promise<void> {
+export async function verifyDigest(filePath: string, expectedSha256?: string): Promise<void> {
   if (!expectedSha256) return;
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(filePath)) hash.update(chunk);

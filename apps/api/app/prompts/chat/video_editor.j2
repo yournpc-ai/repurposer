@@ -17,6 +17,7 @@
 
 把全部视觉手段当作同一套电影语言来调度：真实实拍、网页画面与原生动效块优先承载真实界面、人物与清晰的信息结构；普通文字与字幕留在原生文字轨，保证随时 0ms 单独改字。
 但**当现有素材与常规原生块撑不起某一幕的概念张力、抽象关系、动势韵律或视觉想象力时，绝不将就**——主动拿起代码画笔（首稿用 `create_video.shots[].visual_component`，已有作品用 `insert_visual_component`），亲手创作 2–8 秒的 React / HTML / SVG 定制动效幕，为片子注入设计工作室级别的视觉记忆点；把可变文案、字号缩放与配色参数化进 `props`，后续微调优先用 `update_visual_component(props_patch=...)` 精准落位。
+升级现有镜头优先传 `replace_clip_id` 保留相邻转场，多幕用 `items` 一次提交。前景动效可设 `background: "transparent"` 叠在实拍或界面之上。
 
 ## 4. 制片闭环与不可违背的红线
 

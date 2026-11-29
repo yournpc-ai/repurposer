@@ -413,14 +413,13 @@ async def ensure_generator_clip(
 
 async def prepare_generator_media(
     content: CompositionContent,
-    snapshots: dict[UUID, dict[str, Any]] | None = None,
     *,
     execution_id: str | None = None,
     composition_id: str | None = None,
     regenerate_media: bool = False,
     on_reuse: Callable[[bool], None] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Prepare local program/component previews; model media requires an authorized Run."""
+    """Prepare draw-2d previews and authorized image-generation outputs."""
     from app.tools.video.generated_images import ensure_generated_image_clip
 
     prepared: dict[str, dict[str, Any]] = {}
@@ -432,13 +431,7 @@ async def prepare_generator_media(
                 prepared[clip.object.object_id] = await ensure_generator_clip(
                     clip, on_reuse=on_reuse
                 )
-            elif clip.object.producer == "remotion-project":
-                from app.tools.video.components import ensure_component_clip
-
-                prepared[clip.object.object_id] = await ensure_component_clip(
-                    clip, snapshots=snapshots, on_reuse=on_reuse
-                )
-            elif execution_id is not None:
+            elif clip.object.producer == "image-generation" and execution_id is not None:
                 prepared[clip.object.object_id] = await ensure_generated_image_clip(
                     clip,
                     execution_id=execution_id,
@@ -466,15 +459,9 @@ async def _preview_manifests(
     for clip in _generator_clips(read):
         if clip_ids is not None and clip["clip_id"] not in clip_ids:
             continue
-        producer = clip.get("producer")
-        if producer == "draw-2d":
-            key = _manifest_key(clip["program_digest"])
-        elif producer == "remotion-project":
-            from app.tools.video.components import component_manifest_key
-
-            key = component_manifest_key(clip["program_digest"])
-        else:
+        if clip.get("producer") != "draw-2d":
             continue
+        key = _manifest_key(clip["program_digest"])
         if not await storage.exists(key):
             continue
         manifest = json.loads(await storage.read(key))

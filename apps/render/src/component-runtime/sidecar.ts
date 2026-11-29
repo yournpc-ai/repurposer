@@ -1,49 +1,56 @@
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { Client } from "undici";
 import { CONTAINER } from "./isolation";
 import { MAX_QUEUED_BAKES } from "./platform";
-import type { ComponentBakeRequest } from "./contract";
+import type { VideoSpec } from "@repurposer/video-spec";
+import type { ComponentSourceBundle } from "./contract";
 
-export class ComponentBakeError extends Error {
-  constructor(message: string, readonly sourceRepairable = true, readonly unavailable = false) {
+export interface IsolatedRequest {
+  spec: VideoSpec;
+  component_sources: Record<string, ComponentSourceBundle>;
+}
+
+export class ComponentRenderError extends Error {
+  constructor(message: string, readonly sourceRepairable = true) {
     super(message);
   }
 }
 
-// The control socket is the only route into a container with network_mode:none.
-async function sidecarRequest(request?: ComponentBakeRequest) {
+async function sidecarRequest(request?: IsolatedRequest & { job: string }, destination?: string) {
   const url = new URL(process.env.COMPONENT_SIDECAR_URL ?? "");
-  const unix = url.protocol === "unix:";
-  if (unix ? url.host || url.pathname === "/" : !["http:", "https:"].includes(url.protocol)) {
-    throw new Error("invalid component sidecar address");
-  }
+  if (url.protocol !== "unix:" || url.host || url.pathname === "/") throw new Error("invalid component socket");
   const timeout = request ? (MAX_QUEUED_BAKES + 1) * 240_000 + 10_000 : 2000;
-  const client = new Client(unix ? "http://localhost" : url.origin, {
-    socketPath: unix ? url.pathname : undefined, headersTimeout: timeout,
-    maxResponseSize: request ? 40 * 1024 * 1024 : 4096,
+  const client = new Client("http://localhost", {
+    socketPath: url.pathname, headersTimeout: timeout, maxResponseSize: request ? 512 * 1024 * 1024 : 4096,
   });
   try {
     const { statusCode, body } = await client.request({
-      path: request ? "/component-bake" : "/health", method: request ? "POST" : "GET",
+      path: request ? "/render-isolated" : "/health", method: request ? "POST" : "GET",
       headers: { "content-type": "application/json" }, body: request && JSON.stringify(request),
       signal: AbortSignal.timeout(timeout),
     });
+    if (statusCode === 200 && destination) {
+      await pipeline(body, createWriteStream(destination));
+      return;
+    }
     const data = await body.json() as Record<string, unknown>;
-    if (statusCode !== 200) throw new ComponentBakeError(String(data.error ?? "sidecar unavailable").slice(-4000),
-      statusCode === 422 && data.source_repairable === true, statusCode === 503);
+    if (statusCode !== 200) throw new ComponentRenderError(String(data.error ?? "sidecar unavailable").slice(-4000),
+      statusCode === 422 && data.source_repairable === true);
     return data;
   } finally { await client.destroy(); }
 }
 
 export async function sidecarVerified() {
   try {
-    const health = (await sidecarRequest()).component_bake as Record<string, unknown> | undefined;
+    const health = (await sidecarRequest())?.component_bake as Record<string, unknown> | undefined;
     return health?.enabled === true && health.isolation === CONTAINER;
   } catch { return false; }
 }
 
-export async function forwardBake(request: ComponentBakeRequest) {
-  try { return await sidecarRequest(request); } catch (error) {
-    if (error instanceof ComponentBakeError) throw error;
-    throw new ComponentBakeError("component sidecar transport failed", false);
+export async function forwardRender(request: IsolatedRequest & { job: string }, destination: string) {
+  try { await sidecarRequest(request, destination); } catch (error) {
+    if (error instanceof ComponentRenderError) throw error;
+    throw new ComponentRenderError("component sidecar transport failed", false);
   }
 }

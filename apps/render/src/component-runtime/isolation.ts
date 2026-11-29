@@ -19,7 +19,7 @@ export function bwrapArgs(work?: string): string[] {
   }
   return ["--die-with-parent", "--unshare-all", "--unshare-net", "--cap-drop", "ALL",
     ...reads.filter(existsSync).flatMap(p => ["--ro-bind", p, p]), "--proc", "/proc", "--dev", "/dev",
-    "--dir", "/tmp", ...(work ? ["--bind", work, work, "--chdir", work] : []), "--remount-ro", "/"];
+    "--dir", "/tmp", ...(work ? ["--bind", work, work, "--ro-bind", path.join(work, "public"), path.join(work, "public"), "--chdir", work] : []), "--remount-ro", "/"];
 }
 
 function containerVerified(): boolean {
@@ -37,6 +37,8 @@ function containerVerified(): boolean {
     process.getuid?.() !== 0 && /^CapPrm:\s*0+$/m.test(status) && /^CapEff:\s*0+$/m.test(status) && /^NoNewPrivs:\s*1$/m.test(status) &&
     mounts.some(m => m[4] === "/" && m[5].split(",").includes("ro")) &&
     mounts.filter(m => m[4] === repo || m[4].startsWith(repo + "/")).every(m => m[5].split(",").includes("ro")) &&
+    mounts.some(m => m[4] === (process.env.COMPONENT_STAGED_DIR ?? "/run/staged") && m[5].split(",").includes("ro")) &&
+    executable("/usr/bin/flock") &&
     mounts.some(m => m[4] === "/tmp" && m[m.indexOf("-") + 1] === "tmpfs");
 }
 
@@ -60,6 +62,12 @@ export function verifiedLinuxIsolation(mode = process.env.COMPONENT_ISOLATION_MO
 
 export function localIsolation() {
   if (!browserExecutable() || !executable("/bin/ps") || !executable("/usr/bin/du")) return "disabled";
-  if (process.platform === "darwin" && executable("/usr/bin/sandbox-exec")) return SEATBELT;
+  if (process.platform === "darwin" && executable("/usr/bin/sandbox-exec")) {
+    try {
+      execFileSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)(deny network-outbound)", "/usr/bin/true"],
+        { stdio: "ignore", timeout: 2000 });
+      return SEATBELT;
+    } catch { return "disabled"; }
+  }
   return process.platform === "linux" ? verifiedLinuxIsolation() : "disabled";
 }

@@ -4,6 +4,7 @@ import json
 from uuid import uuid4
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -20,14 +21,28 @@ pytestmark = pytest.mark.chat_origin
 CODE = 'import React from "react";\nimport {useCurrentFrame} from "remotion";\nexport default ({color}) => <svg><circle cx={useCurrentFrame()} cy={20} r={10} fill={color}/></svg>;'
 
 
-async def test_create_insert_patch_cache_and_repair(database, monkeypatch, tmp_path):
+def validation_endpoint(monkeypatch):
+    post = httpx.AsyncClient.post
+    calls = []
+    async def respond(client, url, **kwargs):
+        if not url.endswith("/component-validate"):
+            return await post(client, url, **kwargs)
+        bundle = kwargs["json"]
+        calls.append(bundle)
+        if bundle["project"]["props"].get("color") == "blue":
+            return httpx.Response(422, json={"error":"Scene.tsx failed", "source_repairable": True})
+        return httpx.Response(200, json={"ok": True, "dependencies":bundle["dependencies"],
+                                        "program_digest":bundle["program_digest"]})
+    monkeypatch.setattr(httpx.AsyncClient, "post", respond)
+    return calls
+
+
+async def test_create_insert_patch_and_repair(database, monkeypatch, tmp_path):
     owner = await _user(database)
     project = await _project(database, owner)
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}/storage")
     monkeypatch.setattr(settings, "llm_trace_path", str(tmp_path / "trace.jsonl"))
-    monkeypatch.setattr(components, "assert_component_bake_available", AsyncMock())
-    bake = AsyncMock(return_value=(b"video", b"png", {"frames": 60}))
-    monkeypatch.setattr(components, "_bake", bake)
+    validations = validation_endpoint(monkeypatch)
     source = {"code": CODE, "props": {"color": "#335577"}}
     llm, frames = await scripted_chat(database, monkeypatch, owner, project, "用动态图形做一个短片，第二幕保留标题和旁白。", [
         tool("load_skill", {"skill_id": "generative-motion"}),
@@ -50,16 +65,16 @@ async def test_create_insert_patch_cache_and_repair(database, monkeypatch, tmp_p
             return [content_of(v) for v in await db.scalars(select(CompositionVersion).order_by(CompositionVersion.version))]
 
     initial, = await versions()
-    assert bake.await_count == 1
+    assert len(validations) == 1
     result, _ = await tool_result(database, monkeypatch, owner, project, "把第一幕的动态图形也加在第二幕标题下面。",
         "insert_visual_component", {**source, "start_seconds": 2, "end_seconds": 4, "scene_id": "scene_2"},
         operation="app.chat.editor.edit_clip", **thread)
-    assert result["cache_hit"] and result["version"] == 2 and bake.await_count == 1
+    assert result["validated"] and result["version"] == 2 and len(validations) == 2
     cid = result["clip_id"]
     changed, _ = await tool_result(database, monkeypatch, owner, project, "只改第二幕图形的配色。",
         "update_visual_component", {"clip_id": cid, "props_patch": {"color": "#aa1122"}},
         operation="app.chat.editor.edit_clip", **thread)
-    assert changed["version"] == 3 and not changed["cache_hit"]
+    assert changed["version"] == 3 and changed["validated"]
     assert changed["program_digest"] != result["program_digest"]
     _, inserted, patched = await versions()
     before, after = [next(c for t in v.timeline.tracks for c in t.clips if c.clip_id == cid) for v in [inserted, patched]]
@@ -73,11 +88,11 @@ async def test_create_insert_patch_cache_and_repair(database, monkeypatch, tmp_p
     assert [t for t in patched.timeline.tracks if t.role != "main"] == native
     main = next(t for t in patched.timeline.tracks if t.role == "main")
     assert all(t.order > main.order for t in native if t.kind == "visual")
-    bake.side_effect = components.ComponentError("Scene.tsx failed", source_repairable=True)
     failed, _ = await scripted_chat(database, monkeypatch, owner, project, "继续修第二幕。", [
         tool("update_visual_component", {"clip_id": cid, "props_patch": {"color": 12}}),
         tool("update_visual_component", {"clip_id": cid, "props_patch": {"color": "blue"}}),
-        tool("answer", {}, "这一版没有保存。"),
+        tool("update_visual_component", {"clip_id": cid, "props_patch": {"color": "red"}}),
+        tool("answer", {}, "修复已保存。"),
     ], **thread)
     offered = {t["function"]["name"] for t in failed.calls[0]["tools"]}
     assert {"insert_visual_component", "update_visual_component"} <= offered
@@ -85,12 +100,23 @@ async def test_create_insert_patch_cache_and_repair(database, monkeypatch, tmp_p
     observation = next(m["content"] for m in reversed(failed.calls[2]["messages"]) if m["role"] == "tool")
     error = json.loads(observation)
     assert error["clip_id"] == cid and error["source_repairable"] and len(error["program_digest"]) == 64
-    assert bake.await_count == 3 and len(await versions()) == 3
+    assert len(validations) == 5 and len(await versions()) == 4
     events = [json.loads(line) for path in (tmp_path / "turns").rglob("*.jsonl") for line in path.read_text().splitlines()]
-    bakes = [e for e in events if e["event"] == "component_bake"]
-    assert len(bakes) == 4 and all(e["duration_ms"] >= 0 for e in bakes)
-    assert sum(e["cache_hit"] for e in bakes) == 1
-    assert [e["source_repairable"] for e in bakes if not e["ok"]] == [True]
+    checks = [e for e in events if e["event"] == "component_validation"]
+    assert len(checks) == 5 and all(e["duration_ms"] >= 0 for e in checks)
+    assert [e["source_repairable"] for e in checks if not e["ok"]] == [True]
+    await scripted_chat(database, monkeypatch, owner, project, "同时升级两幕。", [
+        tool("insert_visual_component", {"items": [{**source, "replace_clip_id":cid},
+            {**source, "props":{"color":"blue"}, "start_seconds":4, "end_seconds":5}]}),
+        tool("answer", {}, "第二幕校验失败。")], **thread)
+    assert len(await versions()) == 4
+    replacement, _ = await tool_result(database, monkeypatch, owner, project, "一次升级这两个镜头。",
+        "insert_visual_component", {"items":[{**source, "replace_clip_id":cid},
+                                             {**source, "replace_clip_id":initial.timeline.tracks[0].clips[0].clip_id}]},
+        operation="app.chat.editor.edit_clip", **thread)
+    assert replacement["version"] == 5 and len(replacement["items"]) == 2
+    assert replacement["items"][0]["clip_id"] == cid
+
 
 async def test_pinned_project_images_and_capability_gating(database, monkeypatch, tmp_path):
     owner = await _user(database)
@@ -106,14 +132,8 @@ async def test_pinned_project_images_and_capability_gating(database, monkeypatch
                                   storage_key="image.png", digest=digest, meta={"content_type": "image/png"}))
         await db.commit()
     await storage.save("image.png", pixels, content_type="image/png")
-    monkeypatch.setattr(components, "assert_component_bake_available", AsyncMock())
 
-    async def bake(obj, *, snapshots):
-        fixed, = await components._fixed_resources(obj, snapshots)
-        assert fixed["path"] == "media/picture.png" and fixed["digest"] == digest
-        return b"video", b"png", {"frames": obj.output.duration_frames}
-
-    monkeypatch.setattr(components, "_bake", bake)
+    validations = validation_endpoint(monkeypatch)
     code = {"code": CODE, "props": {"color": "red"}}
     def shot(sid):
         return {"visual_component": {**code, "resources": [{"path": "media/picture.png", "source_id": str(sid)}]}}
@@ -125,6 +145,8 @@ async def test_pinned_project_images_and_capability_gating(database, monkeypatch
     assert "fixed image snapshots available in this project" in str(llm.calls[1]["messages"])
     async with database() as db:
         saved = content_of((await db.scalars(select(CompositionVersion))).one())
+    resource, = validations[0]["resources"]
+    assert resource["path"] == "media/picture.png" and resource["digest"] == digest and "data_base64" not in resource
     assert saved.sources[0].snapshot_id == image and saved.sources[0].snapshot_digest == digest
     monkeypatch.setattr(components, "component_bake_supported", lambda: False)
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, "查看作品。", [
@@ -132,3 +154,79 @@ async def test_pinned_project_images_and_capability_gating(database, monkeypatch
     ], conversation_id=frames[-1][1]["conversation_id"])
     assert not ({"insert_visual_component", "update_visual_component"} &
                 {t["function"]["name"] for t in llm.calls[0]["tools"]})
+
+
+async def test_component_preview_and_export_dispatch_pinned_sources(database, monkeypatch):
+    import io
+    import av
+    from app.chat import editor_media
+    from app.models.tables import ExportJob, Message, Output
+    from app.pipeline import export_jobs
+    from test.support.db_helpers import ScriptedToolClient
+
+    owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
+    project = await _project(database, owner)
+    validations = validation_endpoint(monkeypatch)
+    _, frames = await scripted_chat(database, monkeypatch, owner, project, "做两秒动态图形。", [
+        tool("create_video", {"name":"Orbit", "shots":[{"duration_seconds":2,
+            "visual_component":{"code":CODE,"props":{"color":"red"}}}]}), tool("answer", {}, "已保存。")])
+    digest = validations[0]["program_digest"]
+    conversation = frames[-1][1]["conversation_id"]
+
+    # External renderer/storage boundaries. Use a decodable stream so the
+    # normal preview_range evidence path samples the exact requested window.
+    mp4 = io.BytesIO()
+    with av.open(mp4, "w", format="mp4") as mux:
+        stream = mux.add_stream("mpeg4", rate=30)
+        stream.width, stream.height = 64, 64
+        for _ in range(30):
+            mux.mux(stream.encode(av.VideoFrame(64, 64, "yuv420p")))
+        mux.mux(stream.encode())
+    original_init = ScriptedToolClient.__init__
+    def init(client, *args, **kwargs):
+        original_init(client, *args, **kwargs)
+        client.capabilities.supports_video_input = False
+        client.capabilities.supports_tool_result_images = True
+        client.capabilities.understands_video_audio = False
+    monkeypatch.setattr(ScriptedToolClient, "__init__", init)
+    calls = []
+    post = httpx.AsyncClient.post
+    async def dispatch(client, url, **kwargs):
+        route = str(url).rsplit("/", 1)[-1]
+        if route not in ("preview","prepare-export","upload"):
+            return await post(client, url, **kwargs)
+        payload = kwargs["json"]
+        calls.append(route)
+        assert "export default" not in json.dumps(payload["spec"])
+        request = httpx.Request("POST",url)
+        if route == "upload":
+            assert "component_sources" not in payload
+            return httpx.Response(200, request=request, json={"video":payload["outputs"]["video"]["key"]})
+        bundle, = payload["component_sources"].values()
+        assert bundle["program_digest"] == digest and CODE in [f["content"] for f in bundle["project"]["files"]]
+        clip = next(c for t in payload["spec"]["tracks"] for c in t["clips"] if c["object"]["kind"] == "custom_component")
+        assert clip["object"]["program_digest"] == digest
+        if route == "preview":
+            assert clip["start_frame"] == -15 and clip["end_frame"] == 45
+            return httpx.Response(200, request=request, content=mp4.getvalue())
+        return httpx.Response(200, request=request, json={"ready":True,"upload_identity":True})
+    monkeypatch.setattr(httpx.AsyncClient,"post",dispatch)
+    monkeypatch.setattr(export_jobs,"exists",AsyncMock(return_value=False))
+    monkeypatch.setattr(export_jobs,"presign_upload",AsyncMock(return_value="https://example.test/upload"))
+    monkeypatch.setattr(export_jobs,"_probe_artifacts",AsyncMock(return_value=([], "f"*64)))
+    async def wait(receipt, **kwargs):
+        async with database() as db:
+            identity = await export_jobs.claim_export(db)
+        await export_jobs.execute_export(*identity)
+        async with database() as db:
+            return await db.get(Message, receipt.id)
+    monkeypatch.setattr(editor_media,"wait_for_media_result",wait)
+    llm, _ = await scripted_chat(database, monkeypatch, owner, project, "先预览中间一秒，然后导出。", [
+        tool("preview_range", {"start_seconds":0.5,"end_seconds":1.5}),
+        tool("export_video", {}), tool("answer", {}, "已导出。")], conversation_id=conversation)
+    assert calls == ["preview","prepare-export","upload"], llm.calls[-1]["messages"][-1]
+    async with database() as db:
+        job = (await db.scalars(select(ExportJob))).one()
+        output = await db.get(Output, job.id)
+        assert job.status == "succeeded" and output.render_spec == job.render_spec
+        assert "component_sources" not in job.render_spec and "export default" not in json.dumps(job.render_spec)

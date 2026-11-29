@@ -387,7 +387,7 @@ class ProgramOutput(BaseModel):
     height: int = Field(ge=16, le=1920)
     fps: int = Field(default=GENERATOR_FPS, gt=0, le=60)
     duration_frames: int = Field(gt=0, le=GENERATOR_MAX_FRAMES)
-    background: str = _HEX_COLOR
+    background: str = Field(pattern=r"^(transparent|#[0-9a-fA-F]{6})$")
 
     @model_validator(mode="after")
     def _even_raster(self) -> ProgramOutput:
@@ -1548,7 +1548,7 @@ class Clip(BaseModel):
 
 
 TrackKind = Literal["visual", "audio"]
-TrackRole = Literal["main", "title", "caption", "dialogue", "music", "effect"]
+TrackRole = Literal["main", "overlay", "title", "caption", "dialogue", "music", "effect"]
 
 
 class Track(BaseModel):

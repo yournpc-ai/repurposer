@@ -567,7 +567,7 @@ def voice_generation_forbidden(text: str, *, statements=()) -> bool:
 
 class FirstShot(CompositionSceneAuthoring):
     visual_component: VisualComponentArgs | None = Field(default=None, exclude_if=lambda v: v is None,
-        description="One custom React/SVG scene lasting 0.5–15 seconds, placed below captions and titles.")
+        description="One source-validated React/SVG scene lasting 0.5–15 seconds, placed below captions and titles.")
 
     @model_validator(mode="after")
     def component_scene(self):

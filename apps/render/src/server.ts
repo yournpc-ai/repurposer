@@ -15,17 +15,17 @@ import type { Artifacts } from "./artifacts";
 import { uploadFile, UploadError } from "./upload";
 import { renderVideo } from "./video";
 import {
-  bakeComponent,
+  renderSidecarJob, auditedSources,
   componentIsolation,
-  ComponentBakeError,
-} from "./component-runtime/bake";
-import { componentBakeRequestSchema } from "./component-runtime/contract";
+  ComponentRenderError,
+} from "./component-runtime/render";
+import { validateComponent } from "./component-runtime/policy";
 
 const app = express();
 
 if (process.env.COMPONENT_LISTEN_SOCKET) {
   app.use((req, res, next) => {
-    if (req.path === "/health" || req.path === "/component-bake") next();
+    if (["/health", "/component-validate", "/render-isolated"].includes(req.path)) next();
     else res.sendStatus(404);
   });
 }
@@ -59,6 +59,11 @@ async function artifactsForRequest(
 }
 
 function failureBody(err: unknown) {
+  if (err instanceof ComponentRenderError) {
+    return { status: err.sourceRepairable ? 422 : 503,
+      body: { error: err.message, code: err.sourceRepairable ? "COMPONENT_RENDER_FAILED" : "COMPONENT_RUNNER_UNAVAILABLE",
+        source_repairable: err.sourceRepairable } };
+  }
   if (err instanceof ArtifactCacheMiss) {
     return {
       status: 409,
@@ -92,33 +97,37 @@ app.get("/health", async (_req, res) => {
   });
 });
 
-// Upstream controlled Generator bake. This is deliberately separate from the
-// renderer-neutral /render endpoint: authored TSX never enters a video-spec.
-// Static source diagnostics are not a security boundary, so the route is
-// fail-closed until a deployment supplies actual runner isolation.
-app.post("/component-bake", express.json({ limit: "64mb" }), async (req, res) => {
-  const parsed = componentBakeRequestSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({
-      error: parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "),
-      code: "INVALID_COMPONENT_REQUEST",
-    });
-    return;
-  }
+app.post("/component-validate", express.json({ limit: "1mb" }), (req, res) => {
   try {
-    const result = await bakeComponent(parsed.data);
-    res.json(result);
+    const { program_digest, dependencies } = validateComponent(req.body, true);
+    res.json({ ok: true, program_digest, dependencies });
   } catch (error) {
-    console.error("component_bake_failed", { program_digest: parsed.data.program_digest, error });
-    const message = error instanceof Error ? error.message.slice(-4000) : "Component bake failed";
-    const unavailable = error instanceof ComponentBakeError && error.unavailable;
-    res.status(unavailable ? 503 : error instanceof ComponentBakeError ? 422 : 500).json({
-      error: message,
-      code: unavailable ? "COMPONENT_RUNNER_UNAVAILABLE" : "COMPONENT_BAKE_FAILED",
-      source_repairable: error instanceof ComponentBakeError ? error.sourceRepairable : false,
-    });
+    res.status(422).json({ error: String(error).slice(-4000), code: "INVALID_COMPONENT_REQUEST", source_repairable: true });
   }
 });
+
+if (process.env.COMPONENT_LISTEN_SOCKET) {
+  app.post("/render-isolated", express.json({ limit: "8mb" }), async (req, res) => {
+    const spec = videoSpecSchema.safeParse(req.body.spec);
+    if (!spec.success || spec.data.duration_frames > VIDEO_MAX_FRAMES) { res.sendStatus(400); return; }
+    try {
+      const sources = auditedSources(spec.data, req.body.component_sources);
+      await renderSidecarJob(req.body.job, { spec: spec.data, component_sources: sources }, raw =>
+        new Promise<void>((resolve, reject) =>
+          res.type("application/octet-stream").sendFile(raw, err => err ? reject(err) : resolve())));
+    } catch (err) {
+      const failure = failureBody(err);
+      if (!res.headersSent) res.status(failure.status).json(failure.body);
+    }
+  });
+}
+
+async function checkComponentRequest(spec: VideoSpec, sources: Record<string, unknown>) {
+  if (spec.tracks.some(t => t.clips.some(c => c.object.kind === "custom_component"))) {
+    auditedSources(spec, sources);
+    if (await componentIsolation() === "disabled") throw new ComponentRenderError("no verified isolated component runner", false);
+  }
+}
 
 // Direct MP4 render for self-contained slot-promo exports (bounded by VIDEO_MAX_FRAMES).
 // Mounted before the 8mb default JSON parser so inline wireframe PNGs + WAVs fit comfortably.
@@ -135,14 +144,16 @@ app.post("/render-mp4", express.json({ limit: "32mb" }), async (req, res) => {
     return;
   }
   try {
+    await checkComponentRequest(parsed.data, req.body.component_sources);
     const { videoPath } = await renderArtifacts(
       { direct: parsed.data },
-      (outDir) => renderVideo(parsed.data, outDir, "video"),
+      (outDir) => renderVideo(parsed.data, outDir, "video", req.body.component_sources),
     );
     res.type("video/mp4").sendFile(videoPath);
   } catch (err) {
     console.error("video_render_mp4_failed", { error: err });
-    res.status(500).json({ error: "Direct MP4 rendering failed" });
+    const failure = failureBody(err);
+    res.status(failure.status).json(failure.body);
   }
 });
 
@@ -206,14 +217,16 @@ app.post("/preview", async (req, res) => {
     return;
   }
   try {
+    await checkComponentRequest(parsed.data, req.body.component_sources);
     const { videoPath } = await renderArtifacts(
       { preview: parsed.data },
-      (outDir) => renderVideo(parsed.data, outDir, "video"),
+      (outDir) => renderVideo(parsed.data, outDir, "video", req.body.component_sources),
     );
     res.type("video/mp4").sendFile(videoPath);
   } catch (err) {
     console.error("video_preview_failed", { error: err });
-    res.status(500).json({ error: "Working-draft preview rendering failed" });
+    const failure = failureBody(err);
+    res.status(failure.status).json(failure.body);
   }
 });
 
@@ -245,10 +258,11 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
     return;
   }
   try {
+    if (!upload_only) await checkComponentRequest(parsed.data, req.body.component_sources);
     const { videoPath } = await artifactsForRequest(
       { id: render_id ?? outputs!.video!.key, spec: parsed.data },
       upload_only === true,
-      (outDir) => renderVideo(parsed.data, outDir, "video"),
+      (outDir) => renderVideo(parsed.data, outDir, "video", req.body.component_sources),
     );
     if (prepareOnly) {
       res.json({ ready: true, single_put: true, upload_identity: true });

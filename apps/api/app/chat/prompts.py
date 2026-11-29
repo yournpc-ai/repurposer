@@ -214,13 +214,11 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             context["bound_skill_method"] = snapshot.skill_method
     if creative_state is not None:
         context["creative_state"] = _creative_state_projection(creative_state)
-    from app.chat.video_turn_seats import asks_for_export, draft_only_scope, requests_export_without_edits
+    from app.chat.video_turn_seats import asks_for_export, draft_only_scope
     goal = (facts.get("working_context") or {}).get("active_goal") or {}
     wants_delivery = goal.get("wants_delivery", asks_for_export(user_text))
     draft_only = draft_only_scope(user_text, statements)
-    context["constraints"].update(
-        draft_only=draft_only, export_without_edits=bool(selected and requests_export_without_edits(user_text)),
-    )
+    context["constraints"].update(draft_only=draft_only)
     delivery = facts.get("preceding_delivery") or {}
     if selected and delivery.get("composition_id") == selected["composition_id"]:
         context["preceding_reviewed_delivery"] = delivery

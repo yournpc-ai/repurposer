@@ -240,7 +240,6 @@ import hashlib
 import json
 
 
-from types import SimpleNamespace
 
 
 from uuid import UUID, uuid4
@@ -415,31 +414,3 @@ def test_generator_project_accepts_json_data_but_keeps_a_typescript_entry():
             entry=entry['path'],
             **{**payload, 'files': [entry, {**layout, 'content': '{"camera":}'}]},
         )
-
-
-@pytest.mark.asyncio
-async def test_generator_collection_keeps_single_and_total_resource_byte_budgets(monkeypatch):
-    from app.tools.video import components
-
-    data = bytes(11 * 1024 * 1024)
-    digest = hashlib.sha256(data).hexdigest()
-    resources = [
-        _fixed_resource(index).model_copy(update={'snapshot_digest': digest})
-        for index in range(3)
-    ]
-    snapshots = {}
-
-    for resource in resources:
-        snapshots[resource.snapshot_id] = {
-            'kind': 'image', 'digest': resource.snapshot_digest,
-            'storage_key': resource.path,
-        }
-
-    async def read(_key):
-        return data
-
-    monkeypatch.setattr(components.storage, 'read', read)
-    obj = SimpleNamespace(project=SimpleNamespace(resources=resources))
-    with pytest.raises(components.ComponentError, match='byte budget'):
-        await components._fixed_resources(obj, snapshots)
-

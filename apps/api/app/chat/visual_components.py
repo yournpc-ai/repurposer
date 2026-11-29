@@ -1,18 +1,19 @@
 """Author and verify one editable Remotion scene before the composition write."""
 import json
+from math import gcd, isfinite
 import mimetypes
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 
-from app.editing.edits import AddClip, BindSource, UpdateClip
+from app.editing.edits import AddClip, AddTrack, BindSource, SetTrackOrder, UpdateClip
 from app.editing.schemas import (
     Clip, GeneratorObject, LayoutBox, ProgramOutput, RemotionProjectSource,
-    RemotionResource, RemotionSourceFile, TimeRange,
+    RemotionResource, RemotionSourceFile, TimeRange, Track,
 )
-from app.editing.timing import seconds_to_ticks
+from app.editing.timing import seconds_to_ticks, ticks_to_frames
 from app.models.tables import Asset, SourceSnapshot
 from app.tools.video import components
 
@@ -23,13 +24,26 @@ class ImageResource(BaseModel):
     source_id: UUID
 
 
+def _parse_json_object(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return value
+        if isinstance(parsed, dict):
+            return parsed
+    return value
+
+
 class ComponentSourceArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     code: str | None = Field(default=None, min_length=1, max_length=24000,
                              description="TSX module with imports and a default-exported scene receiving props.")
     files: list[RemotionSourceFile] | None = Field(default=None, min_length=2, max_length=24)
     props_schema: dict[str, Any] | None = None
-    background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    background: str | None = Field(default=None, pattern=r"^(transparent|#[0-9a-fA-F]{6})$")
+
+    _coerce_props_schema = field_validator("props_schema", mode="before")(_parse_json_object)
 
 
 class VisualComponentArgs(ComponentSourceArgs):
@@ -38,26 +52,41 @@ class VisualComponentArgs(ComponentSourceArgs):
     props: dict[str, Any] = Field(default_factory=dict)
     resources: list[ImageResource] = Field(default_factory=list, max_length=64)
 
+    _coerce_props = field_validator("props", mode="before")(_parse_json_object)
+
     @model_validator(mode="after")
     def one_source(self):
+        if getattr(self, "items", None):
+            return self
         if (self.code is None) == (self.files is None):
             raise ValueError("Supply either code or a complete files project.")
-        if self.code is not None and self.entry != "src/Root.tsx":
-            raise ValueError("Single-component code uses src/Root.tsx as its entry.")
+        if self.code is not None:
+            self.entry = "src/Root.tsx"
         return self
 
 
-class InsertVisualComponentArgs(VisualComponentArgs):
-    start_seconds: float = Field(ge=0)
-    end_seconds: float = Field(gt=0, description="Exclusive end. One scene lasts 0.5–15 seconds, usually 2–8.")
+class InsertVisualComponentItem(VisualComponentArgs):
+    start_seconds: float | None = Field(default=None, ge=0)
+    end_seconds: float | None = Field(default=None, gt=0)
+    replace_clip_id: str | None = Field(default=None, min_length=1)
     scene_id: str | None = None
     track_id: str | None = None
 
     @model_validator(mode="after")
     def bounded_scene(self):
-        if not 0.5 <= self.end_seconds - self.start_seconds <= 15:
+        if getattr(self, "items", None):
+            if self.model_fields_set != {"items"}:
+                raise ValueError("Choose single-item fields or items.")
+        elif self.start_seconds is None or self.end_seconds is None:
+            if not self.replace_clip_id:
+                raise ValueError("Supply both endpoints or a replace_clip_id.")
+        elif not seconds_to_ticks(0.5) <= seconds_to_ticks(self.end_seconds) - seconds_to_ticks(self.start_seconds) <= seconds_to_ticks(15):
             raise ValueError("A visual component must span 0.5–15 seconds.")
         return self
+
+
+class InsertVisualComponentArgs(InsertVisualComponentItem):
+    items: list[InsertVisualComponentItem] | None = Field(default=None, min_length=1, max_length=8)
 
 
 class UpdateVisualComponentArgs(ComponentSourceArgs):
@@ -67,6 +96,8 @@ class UpdateVisualComponentArgs(ComponentSourceArgs):
     start_seconds: float | None = Field(default=None, ge=0)
     end_seconds: float | None = Field(default=None, gt=0)
 
+    _coerce_props_patch = field_validator("props_patch", mode="before")(_parse_json_object)
+
     @model_validator(mode="after")
     def has_edit(self):
         if self.code is not None and self.files is not None:
@@ -74,6 +105,21 @@ class UpdateVisualComponentArgs(ComponentSourceArgs):
         if not self.model_dump(exclude_none=True, exclude={"clip_id"}):
             raise ValueError("Specify a change to the visual component.")
         return self
+
+
+def _coerce_prop(value: Any, prop_schema: Any) -> Any:
+    if not (isinstance(value, str) and isinstance(prop_schema, dict)):
+        return value
+    expected = prop_schema.get("type")
+    if expected not in ("number", "integer"):
+        return value
+    try:
+        if expected == "integer":
+            return int(value)
+        num = float(value)
+        return num if isfinite(num) else value
+    except (ValueError, OverflowError):
+        return value
 
 
 def _inferred_schema(props):
@@ -90,15 +136,10 @@ def _registration_header(output):
             f'const output = {output.model_dump_json()};')
 
 
-def _scene_files(code, composition_id, props, schema, output):
-    # Authored prop names must start with a letter. Keep the registration's
-    # schema available in defaultProps without shadowing a user's scene prop.
-    defaults = {**props, "__project": {"props_schema": schema}}
+def _scene_files(code, composition_id, output):
     root = f'''{_registration_header(output)}
-const Baked = ({{__project, ...props}}) => <AbsoluteFill style={{{{ background: output.background }}}}><Scene {{...props}} /></AbsoluteFill>;
-const Root = () => <Composition id={{{json.dumps(composition_id)}}} component={{Baked}}
-  width={{output.width}} height={{output.height}} fps={{output.fps}} durationInFrames={{output.duration_frames}}
-  defaultProps={{{json.dumps(defaults, sort_keys=True, allow_nan=False)}}} />;
+const Root = () => <Composition id={{{json.dumps(composition_id)}}} component={{Scene}}
+  width={{output.width}} height={{output.height}} fps={{output.fps}} durationInFrames={{output.duration_frames}} />;
 registerRoot(Root);
 '''
     return [RemotionSourceFile(path="src/Root.tsx", content=root),
@@ -139,17 +180,31 @@ def _project(args, old, resources, output):
 
     if schema is None:
         schema = _inferred_schema(props)
+    elif isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+        # Accept standard JSON Schema property annotations (e.g. items/description)
+        # and default to a closed object schema so omitted additionalProperties
+        # does not bounce valid authoring calls.
+        schema = {
+            "type": "object",
+            **schema,
+            "additionalProperties": False,
+            "properties": {
+                k: {"type": v["type"]} if isinstance(v, dict) and isinstance(v.get("type"), str) else v
+                for k, v in schema["properties"].items()
+            },
+        }
+        props = {k: _coerce_prop(v, schema["properties"].get(k)) for k, v in props.items()}
 
     if args.code is not None:
         entry = "src/Root.tsx"
-        files = _scene_files(args.code, cid, props, schema, output)
+        files = _scene_files(args.code, cid, output)
     elif args.files is not None:
         files = args.files
     elif previous is not None:
         files = previous.files
         if output != old.output:
             # Only retime the host-owned registration. Custom roots retain their
-            # own registration and are checked against output by the worker.
+            # own registration and receive the current clip scope at render time.
             old_header = _registration_header(old.output)
             files = [
                 RemotionSourceFile(path=f.path, content=_registration_header(output) + f.content[len(old_header):])
@@ -158,40 +213,47 @@ def _project(args, old, resources, output):
     else:
         # Historical components received a parameters object and implicit imports.
         files = _scene_files('import React from "react";\nimport Original from "./Original";\n'
-                             'export default props => <Original parameters={props} />;', cid, props, schema, output)
+                             'export default props => <Original parameters={props} />;', cid, output)
         files.append(RemotionSourceFile(path="src/Original.tsx", content='import React from "react";\n'
                      'import { AbsoluteFill, Sequence, Series, useCurrentFrame, useVideoConfig, interpolate, spring, Easing, random } from "remotion";\n' + old.code))
     return RemotionProjectSource(entry=entry, composition_id=cid, files=files, props=props,
                                  props_schema=schema, resources=resources)
 
 
-def _visual_track(content, span, clip_id, target, track_id):
+def _visual_track(content, span, clip_id, target, track_id, transparent):
     def overlaps(clip):
         return clip.range.start < span.end and span.start < clip.range.end
 
     tracks = [t for t in content.timeline.tracks if t.kind == "visual"]
-    text_orders = [t.order for t in tracks if t.role in {"title", "caption"}
-                   or any(c.object.kind == "text" and overlaps(c) for c in t.clips)]
-    candidates = sorted((t for t in tracks if t.role == "main"), key=lambda t: (t.track_id != "trk_main", t.order))
-    for track in candidates:
-        if track_id is not None and track.track_id != track_id:
-            continue
-        if target and not any(c.clip_id == clip_id for c in track.clips):
-            continue
-        if text_orders and track.order >= min(text_orders):
-            continue
-        if all(c.clip_id == clip_id or not overlaps(c) for c in track.clips):
-            return track
-    raise ValueError("Choose a free window on a main visual track below native titles and captions.")
+    if target:
+        track = next((t for t in tracks if target in t.clips), None)
+        if (not track or track.role == "caption" or getattr(target.object, "caption", None)
+                or track_id and track.track_id != track_id):
+            raise ValueError("Select a visual clip outside the caption track.")
+        return track, []
+    role = "overlay" if transparent else "main"
+    ceiling = min((t.order for t in tracks if t.role in {"title", "caption"}
+                   or any(c.object.kind == "text" and overlaps(c) for c in t.clips)), default=float("inf"))
+    floor = max((t.order for t in tracks if t.role == "main"), default=-1) if transparent else -1
+    for track in sorted(tracks, key=lambda t: (t.track_id != "trk_main", t.order)):
+        if (track.role == role and floor < track.order < ceiling and (not track_id or track_id == track.track_id)
+                and not any(overlaps(c) for c in track.clips)):
+            return track, []
+    if not transparent or track_id or floor >= ceiling:
+        raise ValueError("Choose a free visual track below native titles and captions.")
+    order = floor + 1
+    track = Track(track_id=f"trk_{clip_id}", kind="visual", role="overlay", order=order)
+    ops = [SetTrackOrder(op="set_track_order", track_id=t.track_id, order=t.order + 1)
+           for t in tracks if t.order >= order]
+    return track, [*ops, AddTrack(op="add_track", track=track)]
 
 
 async def visual_component_ops(db, *, owner_id, project_id, content, args, clip_id, scene_id=None, span=None, target=None):
     settings = content.settings
     rate = settings.timebase
-    old = target.object if target else None
-    if isinstance(args, UpdateVisualComponentArgs) and (
-        not isinstance(old, GeneratorObject) or old.producer != "remotion-project"
-    ):
+    updating = isinstance(args, UpdateVisualComponentArgs)
+    old = target.object if updating and target else None
+    if updating and (not isinstance(old, GeneratorObject) or old.producer != "remotion-project"):
         raise ValueError("Select an existing remotion-project clip.")
     if span is None:
         span = TimeRange(start=seconds_to_ticks(args.start_seconds, rate) if args.start_seconds is not None else target.range.start,
@@ -199,17 +261,48 @@ async def visual_component_ops(db, *, owner_id, project_id, content, args, clip_
     if not rate / 2 <= span.duration <= 15 * rate:
         raise ValueError("A visual component must span 0.5–15 seconds.")
     fps = old.output.fps if old else round(settings.fps.num / settings.fps.den)
-    frames, remainder = divmod(span.duration * fps, rate)
-    if remainder:
-        raise ValueError(f"Choose a duration aligned to a whole number of frames at {fps} fps.")
+    step = rate // gcd(rate, fps)
+    # Preserve exact inherited range (e.g. voiceover-driven clips anchored by
+    # transitions on both ends) instead of shifting cuts; quantize duration_frames
+    # with the same ticks_to_frames law as compile_video_spec.
+    if target and span == target.range:
+        start, end = span.start, span.end
+    else:
+        anchor = 0
+        if target:
+            transitions = content.timeline.transitions
+            keep_start = span.start == target.range.start and any(t.to_clip_id == clip_id for t in transitions)
+            keep_end = span.end == target.range.end and any(t.from_clip_id == clip_id for t in transitions)
+            if keep_end:
+                anchor = span.end
+            elif keep_start:
+                anchor = span.start
+
+        def snap(tick):
+            return anchor + ((2 * (tick - anchor) + step) // (2 * step)) * step
+
+        start, end = snap(span.start), snap(span.end)
+    scene_id = target.scene_id if target else scene_id
+    scene = next((s for s in content.scenes if s.scene_id == scene_id), None)
+    if scene and not (target and span == target.range):
+        start = max(start, anchor - ((anchor - scene.range.start) // step) * step)
+        end = min(end, anchor + (scene.range.end - anchor) // step * step)
+    span = TimeRange(start=start, end=end)
+    if not rate / 2 <= span.duration <= 15 * rate:
+        raise ValueError("The aligned scene must span 0.5–15 seconds.")
+    duration_frames = (
+        ticks_to_frames(span.end, rate, settings.fps.num, settings.fps.den)
+        - ticks_to_frames(span.start, rate, settings.fps.num, settings.fps.den)
+    )
     output = ProgramOutput(width=old.output.width if old else settings.width, height=old.output.height if old else settings.height,
-                           fps=fps, duration_frames=frames, background=args.background or (old.output.background if old else settings.background))
-    track = _visual_track(content, span, clip_id, target, getattr(args, "track_id", None))
+                           fps=fps, duration_frames=duration_frames,
+                           background=args.background or (old.output.background if old else settings.background))
+    track, track_ops = _visual_track(content, span, clip_id, target, getattr(args, "track_id", None), output.background == "transparent")
     inputs = args.resources
     if inputs is None:
         inputs = [ImageResource(path=r.path, source_id=r.snapshot_id) for r in old.project.resources] if old.project else []
     resources, snapshots = await _resources(db, owner_id, project_id, inputs)
-    if args.resources is None and old.project and old.project.resources != resources:
+    if old and args.resources is None and old.project and old.project.resources != resources:
         raise ValueError("The pinned image resource differs from the saved project.")
     project = _project(args, old, resources, output)
     if old:
@@ -217,19 +310,13 @@ async def visual_component_ops(db, *, owner_id, project_id, content, args, clip_
         clip = target.model_copy(update={"object": obj, "range": span})
         write = UpdateClip(op="update_clip", clip_id=clip_id, object=obj, range=span)
     else:
-        obj = GeneratorObject(kind="generator", object_id=clip_id.replace("clp_", "obj_", 1), producer="remotion-project",
+        obj = GeneratorObject(kind="generator", object_id=target.object.object_id if target else clip_id.replace("clp_", "obj_", 1), producer="remotion-project",
                               project=project, output=output, layout=LayoutBox(x=0, y=0, width=settings.width, height=settings.height))
         clip = Clip(clip_id=clip_id, range=span, scene_id=scene_id, object=obj)
-        write = AddClip(op="add_clip", track_id=track.track_id, clip=clip)
-    try:
-        await components.assert_component_bake_available()
-        reuse = []
-        await components.ensure_component_clip(clip, snapshots=snapshots, on_reuse=reuse.append)
-    except components.ComponentError as exc:
-        if exc.clip_id is not None:
-            raise
-        raise exc.at_clip(clip, obj) from exc
+        write = (UpdateClip(op="update_clip", clip_id=clip_id, object=obj, source=None, animations=[], range=span)
+                 if target else AddClip(op="add_clip", track_id=track.track_id, clip=clip))
+    await components.validate_component_project(clip, snapshots=snapshots)
     bound = {b.snapshot_id for b in content.sources}
     ops = [BindSource(op="bind_source", snapshot_id=sid) for sid in snapshots if sid not in bound]
-    return [*ops, write], {"clip_id": clip_id, "program_digest": obj.program_digest(), "props": project.props,
-                           "cache_hit": reuse[0]}, {r.snapshot_id: r.snapshot_digest for r in resources}
+    return [*ops, *track_ops, write], {"clip_id": clip_id, "program_digest": obj.program_digest(), "props": project.props,
+                           "validated": True}, {r.snapshot_id: r.snapshot_digest for r in resources}

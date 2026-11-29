@@ -608,18 +608,6 @@ def _infer_missing_brief_option_value(slot: Any, option: dict[str, Any]) -> str 
         if langs:
             return langs
         return [raw_id or label]
-    if slot == "narration_language":
-        if any(tok in combined for tok in ("none", "无需", "不需要", "不要旁白", "不配音", "无旁白")):
-            return "none"
-        if any(tok in combined for tok in ("英文", "英语", "english")) or raw_id.lower() == "en":
-            return "en"
-        if any(tok in combined for tok in ("中文", "汉语", "chinese")) or raw_id.lower() == "zh":
-            return "zh"
-    if slot == "narrative_mode":
-        if any(tok in combined for tok in ("music_only", "无旁白", "纯画面")):
-            return "music_only"
-        if any(tok in combined for tok in ("voiceover", "mode_vo", "旁白", "口播")):
-            return "voiceover"
     if slot in {"must_include", "avoid", "success_criteria"}:
         return [label or raw_id]
     return label or raw_id

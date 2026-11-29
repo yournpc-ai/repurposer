@@ -1,221 +1,130 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
-import { browserExecutable, MAX_ACTIVE_BAKES, renderRoot } from "./platform";
-import { SEATBELT } from "./isolation";
 import path from "node:path";
-
 import { bundle } from "@remotion/bundler";
-import { makeCancelSignal, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 
-import {
-  componentBakeRequestSchema,
-  COMPONENT_DEPENDENCIES,
-  MAX_FIXED_RESOURCE_BYTES,
-  MAX_TOTAL_FIXED_RESOURCE_BYTES,
-} from "./contract";
-import { assertDynamicComponentFrames, componentSampleFrames, type ComponentFrameSample } from "./dynamics";
-import { assertComponentSource, assertRemotionProject, guardStaticFileResources } from "./policy";
+import { COMPONENT_DEPENDENCIES, type ComponentSourceBundle } from "./contract";
+import { scopedImports } from "./policy";
+import { browserExecutable, renderRoot } from "./platform";
+import type { VideoMotionBlockObject } from "@repurposer/video-spec";
+import type { IsolatedRequest } from "./sidecar";
+import { renderRawVideo } from "../video/raw";
 
-const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
-const MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
-const require = createRequire(import.meta.url);
-const BROWSER_EXECUTABLE = browserExecutable();
-if (!BROWSER_EXECUTABLE) throw new Error("configured component browser is unavailable");
-
-function assertInstalledDependencyLock() {
-  for (const [name, expected] of Object.entries(COMPONENT_DEPENDENCIES)) {
-    const actual = (require(`${name}/package.json`) as { version?: string }).version;
-    if (actual !== expected) {
-      throw new Error(`component dependency ${name} is ${actual ?? "unknown"}, expected ${expected}`);
-    }
-  }
+const shim = `import React from "react";
+import { CustomComponentScopeContext } from "@repurposer/video-remotion";
+export { AbsoluteFill, Sequence, Series, useCurrentFrame, interpolate, spring, Easing, random, Img } from "remotion";
+export function useVideoConfig() {
+  const {width, height, fps, durationInFrames} = React.useContext(CustomComponentScopeContext);
+  return {width, height, fps, durationInFrames};
 }
+export function scoped(Scene) {
+  return function ClipScene(props) {
+    // A digest pins the same resource identities for every instance. Also
+    // support staticFile calls during module initialization and in callbacks.
+    resources = React.useContext(CustomComponentScopeContext).resources;
+    return <Scene {...props}/>;
+  };
+}
+export function staticFile(path) {
+  const resource = resources.find(r => r.path === path);
+  if (!resource) throw new Error("staticFile path is not a declared fixed resource: " + path);
+  return resource.url;
+}
+const Props = React.createContext(null);
+let Root;
+export function registerRoot(component) { Root = component; }
+export function Composition({id, component: Scene, defaultProps}) {
+  const {props, selected} = React.useContext(Props);
+  if (id !== compositionId) return null;
+  selected.current = true;
+  return <Scene {...defaultProps} {...props}/>;
+}
+export function RegisteredScene(props) {
+  const selected = React.useRef(false);
+  selected.current = false;
+  React.useLayoutEffect(() => {
+    if (!selected.current) throw new Error("Missing registered composition " + compositionId);
+  });
+  return <Props.Provider value={{props, selected}}><Root/></Props.Provider>;
+}`;
 
-const ALLOWED_PRELUDE = `import React from "react";
-import { AbsoluteFill, Sequence, Series, useCurrentFrame, useVideoConfig, interpolate, spring, Easing, random } from "remotion";
+async function writeComponent(work: string, source: ComponentSourceBundle, resources: VideoMotionBlockObject["resources"]) {
+  const dir = path.join(work, source.program_digest);
+  await fs.mkdir(dir);
+  const shimPath = path.join(dir, "shim.tsx");
+  const project = source.project;
+  await fs.writeFile(shimPath, shim + "\nconst compositionId = " + JSON.stringify(project?.composition_id ?? "Scene")
+    + ";\nlet resources = " + JSON.stringify(resources.map(({path, url}) => ({path, url}))) + ";");
+  if (!project) {
+    const generated = path.join(dir, "scene.tsx");
+    await fs.writeFile(generated, 'import React from "react";\nimport {AbsoluteFill,Sequence,Series,useCurrentFrame,useVideoConfig,interpolate,spring,Easing,random} from "./shim";\n' + source.code);
+    return generated;
+  }
+  for (const file of project.files) {
+    const destination = path.join(dir, "project", file.path);
+    await fs.mkdir(path.dirname(destination), { recursive: true });
+    await fs.writeFile(destination, scopedImports(file, shimPath), { flag: "wx" });
+  }
+  const entry = path.join(dir, "project", project.entry);
+  // The API registration has exactly one direct Scene export. Other authored
+  // roots keep their registration and select the requested Composition by id.
+  const root = project.files.find(file => file.path === project.entry)!.content;
+  const simpleRoot = `import React from "react";
+import { AbsoluteFill, Composition, registerRoot } from "remotion";
+import Scene from "./Scene";
+const output = ${JSON.stringify(source.output)};
+const Root = () => <Composition id={${JSON.stringify(project.composition_id)}} component={Scene}
+  width={output.width} height={output.height} fps={output.fps} durationInFrames={output.duration_frames} />;
+registerRoot(Root);
 `;
-
-function digest(data: string | Buffer): string {
-  return createHash("sha256").update(data).digest("hex");
-}
-
-async function writeProject(work: string, request: ReturnType<typeof componentBakeRequestSchema.parse>) {
-  if (!request.project) return { entryPath: path.join(work, "entry.tsx"), publicDir: null };
-  for (const file of request.project.files) {
-    const destination = path.join(work, file.path);
-    await fs.mkdir(path.dirname(destination), { recursive: true });
-    await fs.writeFile(destination, guardStaticFileResources(file, request.resources), "utf8");
-  }
-  const publicDir = path.join(work, "public");
-  await fs.mkdir(publicDir, { recursive: true });
-  let total = 0;
-  for (const resource of request.resources) {
-    const data = Buffer.from(resource.data_base64, "base64");
-    total += data.length;
-    if (!data.length || data.length > MAX_FIXED_RESOURCE_BYTES || total > MAX_TOTAL_FIXED_RESOURCE_BYTES) {
-      throw new Error("component fixed resources exceed their byte budget");
-    }
-    if (digest(data) !== resource.digest) throw new Error(`${resource.path}: fixed resource digest mismatch`);
-    if (resource.content_type === "image/png" && !data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
-      throw new Error(`${resource.path}: declared PNG bytes are malformed`);
-    }
-    if (resource.content_type === "image/jpeg" && (data.length < 3 || data[0] !== 0xff || data[1] !== 0xd8 || data[2] !== 0xff)) {
-      throw new Error(`${resource.path}: declared JPEG bytes are malformed`);
-    }
-    if (resource.content_type === "image/webp" && (data.length < 12 || data.toString("ascii", 0, 4) !== "RIFF" || data.toString("ascii", 8, 12) !== "WEBP")) {
-      throw new Error(`${resource.path}: declared WebP bytes are malformed`);
-    }
-    const destination = path.join(publicDir, resource.path);
-    await fs.mkdir(path.dirname(destination), { recursive: true });
-    await fs.writeFile(destination, data);
-  }
-  return { entryPath: path.join(work, request.project.entry), publicDir };
+  if (project.entry === "src/Root.tsx" && root === simpleRoot) return path.join(dir, "project/src/Scene.tsx");
+  const adapter = path.join(dir, "component.tsx");
+  await fs.writeFile(adapter, `import ${JSON.stringify(entry)};\nexport { RegisteredScene as default } from "./shim";`);
+  return adapter;
 }
 
 async function main() {
-  assertInstalledDependencyLock();
-  const [requestPath, resultPath] = process.argv.slice(2);
-  const request = componentBakeRequestSchema.parse(JSON.parse(await fs.readFile(requestPath, "utf8")));
+  const require = createRequire(import.meta.url);
+  for (const [name, version] of Object.entries(COMPONENT_DEPENDENCIES)) {
+    if (require(name + "/package.json").version !== version) throw new Error("Unexpected dependency version: " + name);
+  }
+  const [requestPath, resultPath, publicDir] = process.argv.slice(2);
+  const { spec, component_sources }: IsolatedRequest = JSON.parse(await fs.readFile(requestPath, "utf8"));
   const work = path.dirname(requestPath);
-  const output = request.output;
-  let entryPath: string;
-  let publicDir: string | null;
-  let compositionId: string;
-  let inputProps: Record<string, unknown>;
-
-  if (request.project) {
-    assertRemotionProject(request.project, request.resources);
-    ({ entryPath, publicDir } = await writeProject(work, request));
-    compositionId = request.project.composition_id;
-    inputProps = request.project.props;
-  } else {
-    assertComponentSource(request.code!);
-    const generatedPath = path.join(work, "generated.tsx");
-    entryPath = path.join(work, "entry.tsx");
-    publicDir = null;
-    compositionId = "Component";
-    inputProps = { parameters: request.parameters };
-    await fs.writeFile(generatedPath, ALLOWED_PRELUDE + request.code, "utf8");
-    await fs.writeFile(entryPath, `import React from "react";
-import { AbsoluteFill, Composition, registerRoot } from "remotion";
-import GeneratedComponent from "./generated";
-const Baked = (props: { parameters: Record<string, string | number | boolean> }) => (
-  <AbsoluteFill style={{ background: "${output.background}" }}>
-    <GeneratedComponent {...props} />
-  </AbsoluteFill>
-);
-const Root = () => <Composition
-  id="Component"
-  component={Baked}
-  fps={${output.fps}}
-  width={${output.width}}
-  height={${output.height}}
-  durationInFrames={${output.duration_frames}}
-  defaultProps={{ parameters: {} }}
-/>;
-registerRoot(Root);
-`, "utf8");
+  const imports = [], registry = [];
+  const resources = new Map<string, VideoMotionBlockObject["resources"]>();
+  for (const track of spec.tracks) for (const { object } of track.clips) {
+    if (object.kind !== "custom_component") continue;
+    // Equal digests pin identical ordered image identities, even if two
+    // signed URLs staged those bytes under different cache filenames.
+    object.resources = resources.get(object.program_digest) ?? object.resources;
+    resources.set(object.program_digest, object.resources);
   }
-
-  console.error("component-bake: bundling");
+  for (const [i, source] of Object.values(component_sources).entries()) {
+    const file = await writeComponent(work, source, resources.get(source.program_digest)!);
+    imports.push(`import {scoped as scope${i}} from "./${source.program_digest}/shim";`);
+    imports.push(`import Scene${i} from ${JSON.stringify(file)};`);
+    registry.push(`${JSON.stringify(source.program_digest)}: scope${i}(Scene${i})`);
+  }
+  const entryPoint = path.join(work, "entry.tsx");
+  await fs.writeFile(entryPoint, `import React from "react";
+import { Composition, registerRoot } from "remotion";
+import { Video } from "@repurposer/video-remotion";
+${imports.join("\n")}
+const customComponents = {${registry.join(",")}};
+const Movie = ({spec}) => <Video spec={spec} customComponents={customComponents}/>;
+registerRoot(() => <Composition id="Video" component={Movie} width={${spec.width}} height={${spec.height}}
+  fps={${spec.fps.num / spec.fps.den}} durationInFrames={${spec.duration_frames}}/>);`);
   const serveUrl = await bundle({
-    entryPoint: entryPath,
-    rootDir: renderRoot,
-    outDir: path.join(work, "bundle"),
-    publicDir,
-    enableCaching: false,
-  });
-  console.error("component-bake: selecting composition");
-  const composition = await selectComposition({ serveUrl, id: compositionId, inputProps, browserExecutable: BROWSER_EXECUTABLE, chromeMode: "headless-shell" });
-  if (composition.durationInFrames !== output.duration_frames || composition.fps !== output.fps ||
-      composition.width !== output.width || composition.height !== output.height) {
-    throw new Error("registered Composition does not match the declared output constraints");
-  }
-  const { cancelSignal } = makeCancelSignal();
-  const previewFrame = Math.floor(output.duration_frames / 2);
-  const sampleFrames = componentSampleFrames(output.duration_frames);
-  const samples: ComponentFrameSample[] = [];
-  for (const frame of sampleFrames) {
-    console.error(`component-bake: rendering still ${frame}`);
-    const rendered = await renderStill({
-      composition,
-      serveUrl,
-      frame,
-      inputProps,
-      browserExecutable: BROWSER_EXECUTABLE,
-      chromeMode: "headless-shell",
-      imageFormat: "png",
-      envVariables: {},
-      timeoutInMilliseconds: 30_000,
-      cancelSignal,
-    });
-    if (!rendered.buffer || !rendered.buffer.length || rendered.buffer.length > MAX_PREVIEW_BYTES) {
-      throw new Error("component PNG preview exceeds its byte budget");
-    }
-    samples.push({ frame, png: rendered.buffer });
-  }
-  assertDynamicComponentFrames(samples);
-  const preview = samples.find(({ frame }) => frame === previewFrame)?.png;
-  if (!preview) throw new Error("component bake produced no representative frame");
-
-  const videoPath = path.join(work, "component.mp4");
-  console.error("component-bake: rendering media");
-  await renderMedia({
-    composition,
-    serveUrl,
-    codec: "h264",
-    outputLocation: videoPath,
-    inputProps,
-    browserExecutable: BROWSER_EXECUTABLE,
-    muted: true,
-    concurrency: 2,
-    envVariables: {},
-    timeoutInMilliseconds: 30_000,
-    cancelSignal,
-  });
-  const videoStat = await fs.stat(videoPath);
-  if (!videoStat.size || videoStat.size > MAX_MEDIA_BYTES) {
-    throw new Error("component MP4 exceeds its byte budget");
-  }
-  const video = await fs.readFile(videoPath);
-  await fs.writeFile(resultPath, JSON.stringify({
-    producer: request.producer,
-    program_digest: request.program_digest,
-    dependencies: COMPONENT_DEPENDENCIES,
-    output: request.output,
-    video_base64: video.toString("base64"),
-    preview_base64: preview.toString("base64"),
-    diagnostics: {
-      frames: output.duration_frames,
-      preview_frame: previewFrame,
-      dynamic_sample_frames: sampleFrames,
-      dependency_lock: COMPONENT_DEPENDENCIES,
-      entry: request.project?.entry ?? "entry.tsx",
-      composition_id: compositionId,
-      files: request.project?.files.map(({ path: filePath, digest: fileDigest }) => ({ path: filePath, digest: fileDigest })) ?? [],
-      resources: request.resources.map(({ path: resourcePath, digest: resourceDigest, content_type }) => ({
-        path: resourcePath, digest: resourceDigest, content_type,
-      })),
-      process_budget_seconds: 240,
-      isolation: process.env.COMPONENT_WORKER_ISOLATION,
-      network: process.env.COMPONENT_WORKER_ISOLATION === SEATBELT
-        ? "loopback-only-macos-seatbelt; postgres/mysql/redis-denied" : "isolated-network-namespace",
-      filesystem: process.env.COMPONENT_WORKER_ISOLATION === SEATBELT
-        ? "declared-dependencies-and-workdir-only-macos-seatbelt" : process.env.COMPONENT_WORKER_ISOLATION,
-      resource_limits: {
-        max_active_bakes: MAX_ACTIVE_BAKES,
-        cpu_seconds: 220,
-        memory_group_kb: 8 * 1024 * 1024,
-        temporary_storage_kb: 512 * 1024,
-        max_open_files: 256,
-      },
-      cleanup: "descendant-process-groups-sigkill-and-temp-tree-removal",
+    entryPoint, rootDir: renderRoot, publicDir,
+    outDir: path.join(work, "bundle"), enableCaching: false,
+    webpackOverride(config) {
+      return { ...config, resolve: { ...config.resolve, modules: [path.join(renderRoot, "node_modules"), "node_modules"] } };
     },
-  }));
+  });
+  const browser = browserExecutable();
+  if (!browser) throw new Error("Isolated browser unavailable");
+  await renderRawVideo(spec, serveUrl, resultPath, browser);
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.stack ?? error.message : String(error));
-  process.exitCode = 1;
-});
+main().catch(error => { console.error(error); process.exitCode = 1; });

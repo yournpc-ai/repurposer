@@ -198,6 +198,7 @@ const shapeObjectSchema = z
 const motionBlockResourceSchema = z
   .object({
     path: z.string().min(1).max(120),
+    storage_key: z.string().min(1).optional(),
     url: z.string().min(1),
     digest: z.string().length(64),
     content_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
@@ -342,6 +343,18 @@ const motionBlockObjectSchema = z
   })
   .strict();
 
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
+  z.string(), z.number().finite(), z.boolean(), z.null(), z.array(jsonValue), z.record(jsonValue),
+]));
+const customComponentObjectSchema = motionBlockObjectSchema.omit({ block_id: true, block_version: true }).extend({
+  kind: z.literal("custom_component"),
+  program_digest: z.string().regex(/^[0-9a-f]{64}$/),
+  props: z.record(jsonValue),
+  resources: z.array(motionBlockResourceSchema).max(64),
+  background: z.union([z.literal("transparent"), hexColor]),
+});
+
 const audioObjectSchema = z
   .object({
     kind: z.literal("audio"),
@@ -357,6 +370,7 @@ const objectSchema = z.discriminatedUnion("kind", [
   videoObjectSchema,
   shapeObjectSchema,
   motionBlockObjectSchema,
+  customComponentObjectSchema,
   audioObjectSchema,
 ]);
 
@@ -489,7 +503,7 @@ const clipSourceSchema = z
 const clipSchema = z
   .object({
     clip_id: z.string().min(1),
-    start_frame: z.number().int().nonnegative(),
+    start_frame: z.number().int(),
     end_frame: z.number().int().positive(),
     scene_id: z.string().min(1).nullable(),
     source: clipSourceSchema.nullable(),
@@ -498,6 +512,9 @@ const clipSchema = z
   })
   .strict()
   .superRefine((clip, ctx) => {
+    if (clip.start_frame < 0 && clip.object.kind !== "custom_component") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "only a projected component may begin before the window" });
+    }
     if (clip.end_frame <= clip.start_frame) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "end_frame must exceed start_frame" });
     }
@@ -547,7 +564,7 @@ const clipSchema = z
     if (["image", "web", "motion_block"].includes(clip.object.kind) && hasWindow) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "static sources carry no source window" });
     }
-    if (["text", "shape"].includes(clip.object.kind) && clip.source) {
+    if (["text", "shape", "custom_component"].includes(clip.object.kind) && clip.source) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "native objects take no media source" });
     }
     clip.animations.forEach((animation, index) => {
@@ -573,7 +590,7 @@ const trackSchema = z
   .object({
     track_id: z.string().min(1),
     kind: z.enum(["visual", "audio"]),
-    role: z.enum(["main", "title", "caption", "dialogue", "music", "effect"]),
+    role: z.enum(["main", "overlay", "title", "caption", "dialogue", "music", "effect"]),
     order: z.number().int().nonnegative(),
     clips: z.array(clipSchema),
   })

@@ -1,6 +1,6 @@
 export { DeviceFrame } from "./engine/DeviceFrame";
 export { clickCameraScale } from "./engine/cursor";
-export { Video } from "./Video";
+export { Video, CustomComponentScopeContext } from "./Video";
 export {
   VIDEO_CAPABILITIES,
   VideoCapabilityError,

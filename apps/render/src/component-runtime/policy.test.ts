@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import type { RemotionProject } from "./contract";
+import { COMPONENT_DEPENDENCIES, type RemotionProject } from "./contract";
 import {
   assertRemotionProject,
-  guardStaticFileResources,
-  STATIC_FILE_RESOURCE_GUARD_BODY,
+  scopedImports,
 } from "./policy";
 
 function project(visual: string): RemotionProject {
@@ -21,7 +20,7 @@ registerRoot(Root);
     { path: "src/Visual.tsx", content: visual },
   ].map((file) => ({ ...file, digest: createHash("sha256").update(file.content, "utf8").digest("hex") }));
   return {
-    schema_version: 1,
+    schema_version: 1, dependencies: COMPONENT_DEPENDENCIES, resources: [],
     entry: "src/index.tsx",
     composition_id: "GeneratedVisual",
     files,
@@ -55,7 +54,7 @@ test("declared JSON layout modules remain data and keep their original bytes", (
   const file = layout('{"title":"Value","camera":{"x":320}}\n');
   source.files.push(file);
   assert.doesNotThrow(() => assertRemotionProject(source, []));
-  assert.equal(guardStaticFileResources(file, []), file.content);
+  assert.equal(scopedImports(file, "./shim"), file.content);
   source.files[2] = layout('{"title":}');
   assert.throws(() => assertRemotionProject(source, []), /valid JSON/);
   source.files[2] = layout('{"texture":"https://example.test/image.png"}');
@@ -75,6 +74,21 @@ test("external and data resources remain forbidden beside local fragments", () =
     }`);
     assert.throws(() => assertRemotionProject(source, []), /external URLs, CSS and data resources/);
   }
+  for (const expr of [
+    "`https://${host}/leak.png`",
+    "`data:image/svg+xml,${payload}`",
+    "`url(${dynamicUrl})`",
+  ]) {
+    const source = project(`export default function Visual({ host, payload, dynamicUrl }: any) {
+      const forbidden = ${expr};
+      return <AbsoluteFill>{forbidden}</AbsoluteFill>;
+    }`);
+    assert.throws(() => assertRemotionProject(source, []), /external URLs, CSS and data resources/);
+  }
+  const dynamicLocalFragment = project(`export default function Visual({ id }: { id: string }) {
+    return <AbsoluteFill><svg width={640} height={360}><rect fill={\`url(#grad-\${id})\`} /></svg></AbsoluteFill>;
+  }`);
+  assert.doesNotThrow(() => assertRemotionProject(dynamicLocalFragment, []));
 });
 
 test("staticFile accepts fixed resources through ordinary expressions", () => {
@@ -136,51 +150,7 @@ test("staticFile cannot be aliased or detached from its guarded call", () => {
   }
 });
 
-test("the execution copy guards every direct staticFile call against the exact resource manifest", () => {
-  const resourcePath = "source-snapshots/page.png";
-  const source = project(`export default function Visual({ page }: { page: string }) {
-    return <AbsoluteFill><Img src={staticFile(page)} /><Img src={staticFile("source-snapshots/page.png")} /></AbsoluteFill>;
-  }`);
-  const file = source.files.find(({ path }) => path === "src/Visual.tsx")!;
-  const transformed = guardStaticFileResources(file, [{ path: resourcePath }]);
-  assert.notEqual(transformed, file.content);
-  assert.match(transformed, /import \{ staticFile as __repurposerOriginalStaticFile \} from "remotion"/);
-  assert.match(transformed, /new Set\(\["source-snapshots\/page.png"\]\)/);
-  assert.match(transformed, /__repurposerStaticFile\(page\)/);
-  assert.match(transformed, /__repurposerStaticFile\("source-snapshots\/page.png"\)/);
-  assert.equal(guardStaticFileResources(source.files[0], []), source.files[0].content);
-});
-
-test("the runtime guard accepts only exact declared paths", () => {
-  const evaluate = new Function("resourcePath", "resourcePaths", "originalStaticFile", STATIC_FILE_RESOURCE_GUARD_BODY) as (
-    resourcePath: unknown,
-    resourcePaths: ReadonlySet<string>,
-    originalStaticFile: (resourcePath: string) => string,
-  ) => string;
-  const paths = new Set(["source-snapshots/page.png"]);
-  const original = (resourcePath: string) => `/assets/${resourcePath}`;
-  assert.equal(evaluate("source-snapshots/page.png", paths, original), "/assets/source-snapshots/page.png");
-  for (const resourcePath of [
-    "source-snapshots/other.png",
-    "../page.png",
-    "https://example.test/page.png",
-    null,
-    7,
-  ]) {
-    assert.throws(() => evaluate(resourcePath, paths, original), /not a declared fixed resource/);
-  }
-});
-
-test("instrumentation identifiers cannot collide with authored bindings", () => {
-  const source = project(`const __repurposerStaticFile = "authored";
-  const __repurposerOriginalStaticFile = "authored";
-  const __repurposerResourcePaths = "authored";
-  export default function Visual({ page }: { page: string }) {
-    return <AbsoluteFill><Img src={staticFile(page)} />{__repurposerStaticFile}</AbsoluteFill>;
-  }`);
-  const file = source.files.find(({ path }) => path === "src/Visual.tsx")!;
-  const transformed = guardStaticFileResources(file, [{ path: "source-snapshots/page.png" }]);
-  assert.match(transformed, /staticFile as ___repurposerOriginalStaticFile/);
-  assert.match(transformed, /const ___repurposerStaticFile =/);
-  assert.match(transformed, /___repurposerStaticFile\(page\)/);
+test("only remotion module specifiers are rewritten in the execution copy", () => {
+  const file = project('export default () => null').files[0];
+  assert.equal(scopedImports(file, "../shim"), file.content.replace('from "remotion"', 'from "../shim"'));
 });

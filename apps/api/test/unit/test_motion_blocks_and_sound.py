@@ -1647,10 +1647,3 @@ def test_batch_tool_schemas_and_export_only_scope():
         ]
     )
     assert len(batch_preview.ranges) == 2
-
-    from app.chat.video_turn_seats import requests_export_without_edits
-
-    assert requests_export_without_edits("直接导出视频")
-    assert requests_export_without_edits("不用再修改了，直接交付成片")
-    assert not requests_export_without_edits("把第二幕字幕改大一点再导出")
-    assert not requests_export_without_edits("制作宣传片")

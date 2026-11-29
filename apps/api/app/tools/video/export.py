@@ -12,7 +12,7 @@ from app.models.schemas import PlanEstimate
 from app.models.tables import Output, SourceSnapshot
 from app.platform.billing import credits_for_cost, estimate_usd_range
 from app.providers import storage
-from app.tools.video import components, generated_images, programs
+from app.tools.video import generated_images, programs
 from app.tools.video.narration_store import (
     NarrationStoreError,
     peek_original,
@@ -37,6 +37,8 @@ async def fixed_export_spec(db, project, composition, version):
         for clip in track.clips:
             obj = clip.object
             if isinstance(obj, GeneratorObject):
+                if obj.producer == "remotion-project":
+                    continue
                 if obj.producer == "image-generation":
                     try:
                         media = await generated_images.find_fixed_generated_image(
@@ -58,8 +60,7 @@ async def fixed_export_spec(db, project, composition, version):
                         )
                         continue
                 else:
-                    store = programs if obj.producer == "draw-2d" else components
-                    media = await store._cached_manifest(obj, verify_media=True)
+                    media = await programs._cached_manifest(obj, verify_media=True)
                 if media:
                     generators[obj.object_id] = media
                 else:

@@ -836,6 +836,22 @@ def test_brief_question_target_seconds_infers_value_from_label_not_ordinal_id():
     assert [opt.value for opt in item.options] == [45, 30, 60]
 
 
+def test_brief_question_narration_language_does_not_misclassify_bilingual_labels():
+    from app.models.schemas import BriefQuestionItem
+
+    item = BriefQuestionItem.model_validate({
+        "slot": "narration_language",
+        "question": "旁白语言怎么配？",
+        "options": [
+            {"id": "1", "label": "英文旁白 + 中文字幕（推荐）"},
+            {"id": "2", "label": "中文旁白 + 英文字幕"},
+            {"id": "3", "label": "纯中文旁白与字幕"},
+        ],
+    })
+    assert item.options[1].value == "中文旁白 + 英文字幕"
+    assert item.options[1].value != "en"
+
+
 def test_brand_profile_merges_playwright_css_facts_and_style_canvas_bg():
     from types import SimpleNamespace
 

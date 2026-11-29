@@ -1,51 +1,47 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import test from "node:test";
+import { COMPONENT_DEPENDENCIES, type ComponentSourceBundle } from "./contract";
+import { programDigest, validateComponent } from "./policy";
 
-import {
-  componentBakeRequestSchema,
-  COMPONENT_DEPENDENCIES,
-  fixedResourceSchema,
-  MAX_FIXED_RESOURCE_BASE64_CHARS,
-  MAX_FIXED_RESOURCE_BYTES,
-  MAX_TOTAL_FIXED_RESOURCE_BYTES,
-} from "./contract";
-
-function resource(data: Buffer) {
-  return {
-    path: "textures/page.png",
-    digest: createHash("sha256").update(data).digest("hex"),
-    content_type: "image/png" as const,
-    data_base64: data.toString("base64"),
-  };
-}
-
-test("fixed resource envelope accepts a full-page image above the former threshold", () => {
-  const parsed = fixedResourceSchema.parse(resource(Buffer.alloc(5 * 1024 * 1024, 1)));
-  assert.equal(Buffer.from(parsed.data_base64, "base64").length, 5 * 1024 * 1024);
+test("validates historical code and its exact Python numeric identity", () => {
+  const source: ComponentSourceBundle = { producer:"remotion-project", program_digest:"", dependencies:COMPONENT_DEPENDENCIES,
+    code:"export default () => null", parameters:{scale:1}, props_json:'{"scale":1.0}',
+    output:{width:64,height:64,fps:30,duration_frames:15,background:"transparent"} };
+  source.program_digest = programDigest(source);
+  assert.deepEqual(validateComponent(source),source);
+  assert.throws(() => validateComponent({...source,props_json:undefined}), /digest/);
+  assert.throws(() => validateComponent({...source,code:"export default () => fetch('x')"}), /not available/);
+  assert.throws(() => validateComponent({...source,code:"export default () => <"}), /syntax error/);
 });
 
-test("fixed resource limits remain bounded", () => {
-  assert.equal(MAX_FIXED_RESOURCE_BYTES, 16 * 1024 * 1024);
-  assert.equal(MAX_TOTAL_FIXED_RESOURCE_BYTES, 32 * 1024 * 1024);
-  assert.equal(MAX_FIXED_RESOURCE_BASE64_CHARS, 4 * Math.ceil(MAX_FIXED_RESOURCE_BYTES / 3));
-  assert.throws(() => fixedResourceSchema.parse(resource(Buffer.alloc(MAX_FIXED_RESOURCE_BYTES + 3, 1))));
-});
-
-test("bake accepts the API's resource count and rejects one above it", () => {
-  const image = resource(Buffer.from([1]));
-  const resources = Array.from({ length: 65 }, (_, index) => ({
-    ...image,
-    path: `textures/card-${index}.png`,
-  }));
-  const request = {
-    producer: "remotion-project",
-    program_digest: image.digest,
-    dependencies: COMPONENT_DEPENDENCIES,
-    code: "export default function Visual() { return null; }",
-    parameters: {},
-    output: { width: 640, height: 360, fps: 30, duration_frames: 60, background: "#000000" },
-  };
-  assert.equal(componentBakeRequestSchema.parse({ ...request, resources: resources.slice(0, 64) }).resources.length, 64);
-  assert.equal(componentBakeRequestSchema.safeParse({ ...request, resources }).success, false);
+test("/component-validate returns repairable TSX diagnostics without a browser", async t => {
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const port = (socket.address() as {port:number}).port;
+  await new Promise<void>(resolve => socket.close(() => resolve()));
+  const server = spawn(process.execPath, ["--import","tsx","src/server.ts"], {
+    env:{...process.env, RENDER_PORT:String(port), COMPONENT_BAKE_ENABLED:"false", COMPONENT_BROWSER_EXECUTABLE:"/absent"},
+    stdio:["ignore","pipe","inherit"],
+  });
+  try {
+    await Promise.race([once(server.stdout,"data"), once(server,"exit").then(() => {throw new Error("server exited");})]);
+    const url = `http://127.0.0.1:${port}/component-validate`;
+    for (const [code, expected] of [["export default p => <div>{p.title}</div>",200],
+      ["export default ()=>fetch('x')",422],["export default () => <",422]] as const) {
+      const start = performance.now();
+      const response = await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+        producer:"remotion-project",program_digest:"a".repeat(64),dependencies:COMPONENT_DEPENDENCIES,code,
+        resources:[],output:{width:64,height:64,fps:30,duration_frames:15,background:"transparent"},
+      })});
+      const payload = await response.json();
+      assert.equal(response.status,expected);
+      if (expected === 200) {
+        assert.deepEqual(payload,{ok:true,program_digest:"a".repeat(64),dependencies:COMPONENT_DEPENDENCIES});
+        t.diagnostic(`component validation HTTP round trip ${Math.round(performance.now()-start)} ms`);
+      } else assert.equal(payload.source_repairable,true);
+    }
+  } finally { server.kill(); await once(server,"exit"); }
 });

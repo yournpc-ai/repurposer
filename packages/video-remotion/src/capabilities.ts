@@ -7,7 +7,7 @@ import {
 
 /** Explicit capability court: schema-valid but unimplemented input fails. */
 export const VIDEO_CAPABILITIES = {
-  objects: ["text", "shape", "image", "web", "video", "motion_block", "audio"],
+  objects: ["text", "shape", "image", "web", "video", "motion_block", "custom_component", "audio"],
   motion_blocks: [
     "kinetic_title",
     "product_showcase",

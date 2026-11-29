@@ -679,9 +679,9 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
 
 
 EDITOR_TOOLS = (
-    _editor_tool("insert_visual_component", "Bake a single 2–8s custom React/HTML/SVG motion scene (0.5–15s). Use a default-exported TSX module or a complete registered project. Keep titles and captions native.",
+    _editor_tool("insert_visual_component", "Insert a 0.5–15s custom motion scene. Use replace_clip_id to preserve adjacent transitions, items for an atomic batch, or transparent background for an overlay. Use a default-exported TSX module or a complete registered project. Keep titles and captions native.",
                  InsertVisualComponentArgs, "insertVisualComponent"),
-    _editor_tool("update_visual_component", "Re-bake one custom motion scene. Use props_patch for copy, size or color. Replace the code or files for structural changes.",
+    _editor_tool("update_visual_component", "Update one custom motion scene. Use props_patch for copy, size or color. Replace the code or files for structural changes.",
                  UpdateVisualComponentArgs, "updateVisualComponent"),
     _editor_tool(
         "create_video",
@@ -1235,13 +1235,26 @@ async def edit_clip(
     ops = []
     target = None
     if isinstance(args, (InsertVisualComponentArgs, UpdateVisualComponentArgs)):
-        updating = isinstance(args, UpdateVisualComponentArgs)
-        clip_id = args.clip_id if updating else f"clp_{identity.hex}"
-        target = clips.get(clip_id) if updating else None
-        ops, extra, _ = await visual_component_ops(
-            db, owner_id=project.user_id, project_id=project.id, content=content, args=args,
-            clip_id=clip_id, scene_id=None if updating else args.scene_id, target=target,
-        )
+        from app.editing.edits import apply_ops
+
+        items = args.items if isinstance(args, InsertVisualComponentArgs) and args.items else [args]
+        candidate, receipts = content, []
+        touched = set()
+        for i, item in enumerate(items):
+            target_id = item.clip_id if isinstance(item, UpdateVisualComponentArgs) else item.replace_clip_id
+            if target_id and (target_id not in clips or target_id in touched):
+                raise ValueError("Choose a distinct existing visual clip for each replacement.")
+            clip_id = target_id or f"clp_{identity.hex}" + (f"_{i}" if i else "")
+            touched.add(clip_id)
+            writes, receipt, digests = await visual_component_ops(
+                db, owner_id=project.user_id, project_id=project.id, content=candidate, args=item,
+                clip_id=clip_id, scene_id=getattr(item, "scene_id", None), target=clips.get(target_id),
+            )
+            ops.extend(writes)
+            receipts.append(receipt)
+            if i + 1 < len(items):
+                candidate = apply_ops(candidate, writes, digests)
+        extra = {"items": receipts} if getattr(args, "items", None) else receipts[0]
     elif isinstance(args, BindClipSourceArgs):
         from app.tools.video.export import bind_clip_source_ops
 
@@ -1999,7 +2012,6 @@ def _component_error(exc):
 
 async def execute_editor(turn, name, args, *, statements=()):
     from app.chat.editor_media import media_scope_error
-    from app.chat.video_turn_seats import requests_export_without_edits
 
     text = getattr(turn, "text", "")
     if error := media_scope_error(name, text, statements):
@@ -2016,8 +2028,6 @@ async def execute_editor(turn, name, args, *, statements=()):
     )
     if (historical or fixed_export) and name != "deliver_video":
         return ToolObservation("This request refers to a fixed output. Review that output before delivery.", ok=False)
-    if base and requests_export_without_edits(text) and name not in {"inspect_timeline", "inspect_clip", "preview_range", "export_video", "deliver_video"}:
-        return ToolObservation("The user requested export of the saved version without further edits.", ok=False)
     if name == "deliver_video":
         wanted = exported.get("output_id") or pin.get("output_id")
         if wanted and str(args.output_id) != wanted:
@@ -2138,7 +2148,10 @@ async def execute_editor(turn, name, args, *, statements=()):
                 if group and previous_write and previous_write[0] == group:
                     base = previous_write[1]
                     target_id = getattr(args, "clip_id", None) or getattr(args, "id", None)
-                    if target_id in previous_write[2]:
+                    target_ids = {target_id}
+                    if isinstance(args, InsertVisualComponentArgs):
+                        target_ids.update(item.replace_clip_id for item in args.items or [args])
+                    if target_ids.intersection(previous_write[2]):
                         raise ValueError("Observe the saved split before addressing the new clip or object.")
                 if not turn.turn_id or not current_call_id():
                     raise ValueError("A persisted turn and native call identity are required.")
@@ -2211,7 +2224,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                         "arguments": args.model_dump(mode="json", exclude_none=True),
                     }
                     if isinstance(args, (InsertVisualComponentArgs, UpdateVisualComponentArgs)):
-                        receipt["arguments"] = {"clip_id": result["clip_id"], "program_digest": result["program_digest"]}
+                        receipt["arguments"] = ({"items": [{k: r[k] for k in ("clip_id", "program_digest")} for r in result["items"]]}
+                                                if "items" in result else {k: result[k] for k in ("clip_id", "program_digest")})
                     if name in {"split_clip", "trim_clip", "move_clip", "extend_still"}:
                         receipt["target_before_seconds"] = result["target_before_seconds"]
                         receipt["target_after_seconds"] = {
@@ -2444,7 +2458,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 ]
                 for req_win, adj, r_win in prepared_items:
                     pv = r_win["video_preview"]
-                    m_items, ev = await saved_preview_media(pv, version.id)
+                    m_items, ev = await saved_preview_media(pv, version.id, content=comp_content_obj)
                     if adj:
                         ev["requested_range_seconds"] = {
                             "start": req_win.start_seconds,
@@ -2514,7 +2528,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 raise ValueError(reason)
             # The renderer consumes the prepared immutable specification.
             await db.close()
-            media, evidence = await saved_preview_media(preview, version.id)
+            media, evidence = await saved_preview_media(preview, version.id, content=content_of(version))
             if boundary_adjusted:
                 evidence["requested_range_seconds"] = {
                     "start": single_target.start_seconds,

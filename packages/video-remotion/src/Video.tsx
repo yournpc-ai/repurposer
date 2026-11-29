@@ -533,15 +533,22 @@ const ShapeObjectView: React.FC<{ clip: VideoClip; frame: number }> = ({ clip, f
   );
 };
 
+type CustomComponents = Record<string, React.ComponentType<Record<string, unknown>>>;
+export const CustomComponentScopeContext = React.createContext<{
+  width: number; height: number; fps: number; durationInFrames: number;
+  resources: VideoMotionBlockObject["resources"];
+} | null>(null);
+
 const VisualObjectView: React.FC<{
   clip: VideoClip;
   fonts: VideoSpec["fonts"];
+  customComponents?: CustomComponents;
   compositionStyle?: VideoSpec["style"];
   fps: number;
   gain: number;
   cueOffsetFrames: number;
   tailFrames: number;
-}> = ({ clip, fonts, compositionStyle, fps, gain, cueOffsetFrames, tailFrames }) => {
+}> = ({ clip, fonts, compositionStyle, fps, gain, cueOffsetFrames, tailFrames, customComponents }) => {
   const frame = useCurrentFrame();
   const obj = clip.object;
   if (obj.kind === "audio") return null;
@@ -553,6 +560,15 @@ const VisualObjectView: React.FC<{
   }
   if (obj.kind === "shape") {
     return <ShapeObjectView clip={clip} frame={frame} />;
+  }
+  if (obj.kind === "custom_component") {
+    const Component = customComponents?.[obj.program_digest];
+    return <div style={{ ...wholeObjectStyle(clip, frame), background: obj.background === "transparent" ? undefined : obj.background }}>
+      {Component && <CustomComponentScopeContext.Provider value={{
+        width: obj.layout.width, height: obj.layout.height, fps,
+        durationInFrames: clip.end_frame - clip.start_frame, resources: obj.resources,
+      }}><Component {...obj.props} /></CustomComponentScopeContext.Provider>}
+    </div>;
   }
   if (obj.kind === "motion_block") {
     return (
@@ -610,9 +626,10 @@ const AudioClipView: React.FC<{ clip: VideoClip }> = ({ clip }) => {
 
 export const Video: React.FC<{
   spec: VideoSpec;
+  customComponents?: CustomComponents;
   onFontsReady?: () => void;
   onFontsError?: () => void;
-}> = ({ spec, onFontsReady, onFontsError }) => {
+}> = ({ spec, customComponents, onFontsReady, onFontsError }) => {
   const frame = useCurrentFrame();
   const cueOffsets = new Map((spec.transitions ?? []).map(t => [t.to_clip_id, t.cut_frame - t.start_frame]));
   const tailFrames = new Map((spec.transitions ?? []).map(t => [t.from_clip_id, t.end_frame - t.cut_frame]));
@@ -650,6 +667,7 @@ export const Video: React.FC<{
                 <VisualObjectView
                   clip={clip}
                   fonts={spec.fonts}
+                  customComponents={customComponents}
                   compositionStyle={spec.style}
                   fps={spec.fps.num / spec.fps.den}
                   tailFrames={tailFrames.get(clip.clip_id) ?? 0}

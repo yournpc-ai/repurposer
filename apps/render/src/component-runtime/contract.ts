@@ -10,13 +10,6 @@ export const COMPONENT_DEPENDENCIES = {
   "@remotion/renderer": "4.0.484",
 } as const;
 
-// Mirrored by app.tools.video.components on the API side. The HTTP route allows
-// 64 MiB because the 32 MiB aggregate expands to about 42.7 MiB in base64.
-export const MAX_FIXED_RESOURCE_BYTES = 16 * 1024 * 1024;
-export const MAX_TOTAL_FIXED_RESOURCE_BYTES = 32 * 1024 * 1024;
-const MAX_FIXED_RESOURCES = 64;
-export const MAX_FIXED_RESOURCE_BASE64_CHARS = 4 * Math.ceil(MAX_FIXED_RESOURCE_BYTES / 3);
-
 const scalarParameter = z.union([
   z.string().max(128),
   z.number().finite(),
@@ -31,7 +24,7 @@ const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
 
 const projectPath = z.string().max(120).regex(/^[A-Za-z0-9_][A-Za-z0-9_./-]*$/).refine(
   (value) => !value.startsWith(".") && !value.includes("//") &&
-    !value.split("/").includes("..") && !value.endsWith("/"),
+    !value.split("/").some(part => [".", "..", "node_modules"].includes(part)) && !value.endsWith("/"),
   "project paths are relative and cannot traverse",
 );
 const sourcePath = projectPath.refine(
@@ -49,10 +42,32 @@ export const projectFileSchema = z.object({
   digest: sha256,
 }).strict();
 
+const dependencyLock = z.object({
+    react: z.literal(COMPONENT_DEPENDENCIES.react),
+    "react-dom": z.literal(COMPONENT_DEPENDENCIES["react-dom"]),
+    remotion: z.literal(COMPONENT_DEPENDENCIES.remotion),
+    "@remotion/bundler": z.literal(COMPONENT_DEPENDENCIES["@remotion/bundler"]),
+    "@remotion/renderer": z.literal(COMPONENT_DEPENDENCIES["@remotion/renderer"]),
+  }).strict();
+
+export const resourceSchema = z.object({
+  path: projectPath,
+  snapshot_digest: sha256,
+  snapshot_id: z.string().uuid(),
+  content_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
+}).strict().superRefine((resource, ctx) => {
+  const suffix = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" }[resource.content_type];
+  if (!resource.path.toLowerCase().endsWith(suffix)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "resource suffix differs from content_type" });
+  }
+});
+
 export const remotionProjectSchema = z.object({
   schema_version: z.literal(1),
   entry: sourcePath,
   composition_id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
+  dependencies: dependencyLock.default(COMPONENT_DEPENDENCIES),
+  resources: z.array(resourceSchema).max(64).default([]),
   files: z.array(projectFileSchema).min(2).max(24),
   props: z.record(jsonValue),
   props_schema: z.object({
@@ -64,6 +79,9 @@ export const remotionProjectSchema = z.object({
     required: z.array(z.string()).optional(),
   }).strict(),
 }).strict().superRefine((project, ctx) => {
+  if (project.files.some(f => /(^|\/)(?:package|tsconfig|jsconfig)\.json$/i.test(f.path))) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "project files cannot configure the bundler" });
+  }
   const paths = project.files.map(({ path }) => path);
   if (new Set(paths).size !== paths.length || !paths.includes(project.entry)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "project files need unique paths and the declared entry" });
@@ -81,40 +99,22 @@ export const remotionProjectSchema = z.object({
   }
 });
 
-export const fixedResourceSchema = z.object({
-  path: projectPath,
-  digest: sha256,
-  content_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
-  data_base64: z.string().min(4).max(MAX_FIXED_RESOURCE_BASE64_CHARS),
-}).strict().superRefine((resource, ctx) => {
-  const suffix = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" }[resource.content_type];
-  if (!resource.path.toLowerCase().endsWith(suffix)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "resource suffix differs from content_type" });
-  }
-});
-
 export const componentOutputSchema = z.object({
   width: z.number().int().min(16).max(1920),
   height: z.number().int().min(16).max(1920),
   fps: z.number().int().positive().max(60),
   duration_frames: z.number().int().positive().max(3600),
-  background: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  background: z.string().regex(/^(transparent|#[0-9a-fA-F]{6})$/),
 }).strict().superRefine((output, ctx) => {
   if (output.width % 2 || output.height % 2) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "raster dimensions must be even" });
   }
 });
 
-export const componentBakeRequestSchema = z.object({
+export const componentValidateRequestSchema = z.object({
   producer: z.literal("remotion-project"),
   program_digest: sha256,
-  dependencies: z.object({
-    react: z.literal(COMPONENT_DEPENDENCIES.react),
-    "react-dom": z.literal(COMPONENT_DEPENDENCIES["react-dom"]),
-    remotion: z.literal(COMPONENT_DEPENDENCIES.remotion),
-    "@remotion/bundler": z.literal(COMPONENT_DEPENDENCIES["@remotion/bundler"]),
-    "@remotion/renderer": z.literal(COMPONENT_DEPENDENCIES["@remotion/renderer"]),
-  }).strict(),
+  dependencies: dependencyLock,
   code: z.string().min(1).max(24000).optional(),
   project: remotionProjectSchema.optional(),
   parameters: z.record(scalarParameter).superRefine((parameters, ctx) => {
@@ -130,8 +130,11 @@ export const componentBakeRequestSchema = z.object({
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${key} is not a fixed resource` });
       }
     }
-  }),
-  resources: z.array(fixedResourceSchema).max(MAX_FIXED_RESOURCES),
+  }).default({}),
+  resources: z.array(z.object({
+    path: projectPath, digest: sha256, content_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
+  }).strict()).max(64).optional(),
+  props_json: z.string().max(32768).optional(),
   output: componentOutputSchema,
 }).strict().superRefine((request, ctx) => {
   if ((request.code === undefined) === (request.project === undefined)) {
@@ -140,12 +143,12 @@ export const componentBakeRequestSchema = z.object({
   if (request.project && Object.keys(request.parameters).length > 0) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "complete projects carry values in project.props" });
   }
-  const paths = request.resources.map(({ path }) => path);
+  const paths = (request.resources ?? request.project?.resources ?? []).map(r => r.path);
   if (new Set(paths).size !== paths.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "resource paths must be unique" });
   }
 });
 
-export type ComponentBakeRequest = z.infer<typeof componentBakeRequestSchema>;
+export type ComponentSourceBundle = z.infer<typeof componentValidateRequestSchema>;
 export type RemotionProject = z.infer<typeof remotionProjectSchema>;
 export type ProjectFile = z.infer<typeof projectFileSchema>;
