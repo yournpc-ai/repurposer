@@ -34,7 +34,7 @@ let activeRenders = 0;
 const waiters: Array<() => void> = [];
 
 export async function componentIsolation() {
-  if (process.env.COMPONENT_BAKE_ENABLED !== "true") return "disabled";
+  if (process.env.COMPONENT_BAKE_ENABLED === "false") return "disabled";
   if (process.platform === "linux" && process.env.COMPONENT_ISOLATION_MODE === "sidecar-no-net") {
     return await sidecarVerified() ? SIDECAR : "disabled";
   }

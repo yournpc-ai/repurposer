@@ -46,7 +46,7 @@ ssh volc-ide "docker inspect repurposer-worker-1 --format '{{range .Config.Env}}
 ssh volc-ide "docker exec repurposer-render-1 node -e 'fetch(\"http://127.0.0.1:3001/health\").then(r=>r.text()).then(console.log)'"
 ```
 
-> **Linux TSX `visual_component` 隔离门控**：Linux 容器下 `COMPONENT_BAKE_ENABLED=true` 必须配合 `docker-compose.component-runner.yml`（`COMPONENT_ISOLATION_MODE=sidecar-no-net` + 无网 `component-runner` Sidecar），否则 `componentIsolation()` 会 fail-closed 返回 `"disabled"`。确认 `/health` 输出中 `component_bake.enabled` 为 `true` 且隔离模式为 `linux-sidecar-no-net`。
+> **Linux TSX `visual_component` 隔离门控**：主 `docker-compose.yml` 已内置无网 `component-runner` Sidecar（`COMPONENT_ISOLATION_MODE=sidecar-no-net`），`apps/render` 启动时自动探测隔离后端（无需配置 `COMPONENT_BAKE_ENABLED`；仅在隔离不可用时 fail-closed 返回 `"disabled"`）。确认 `/health` 输出中 `component_bake.enabled` 为 `true` 且隔离模式为 `linux-sidecar-no-net`。
 
 `docker exec` 里用非登录 shell，避免登录 shell 重置 `PATH` 造成“依赖不存在”的假证据：
 
@@ -62,7 +62,7 @@ ssh volc-ide "docker exec repurposer-worker-1 sh -c 'command -v chromium; python
 |---|---|---|
 | `web_capture_chrome_missing` | worker 找不到浏览器 | 查镜像是否有 Chromium、`CHROME_PATH`、`CHROME_NO_SANDBOX=true` |
 | `web_capture_processed ... screenshot=False warnings=['chrome_missing']` | 文本采集成功、视觉采集缺失 | 修容器浏览器运行态，再重发链接触发重抓 |
-| `component render ... disabled` | Linux 未启动 `component-runner` Sidecar 或未开启 `COMPONENT_BAKE_ENABLED=true` | 按 `docker compose -f docker-compose.yml -f docker-compose.component-runner.yml up -d --build` 部署并查 render `/health` |
+| `component render ... disabled` | `component-runner` Sidecar 未就绪或宿主机缺少隔离环境 | 查 `docker compose ps component-runner` 与 `render` `/health` |
 | `agent_call_started` 后暂无 `agent_call_completed` | 模型仍在推理或流式输出中 | 看耗时、思考深度档位与预算，不先判死锁 |
 | `curated_music_missing_object` | TOS 桶缺少对应 `music/<uuid>.mp3` | 核对 S3 桶或运行 `apps/api/scripts/import_library_music.py` |
 
@@ -107,7 +107,7 @@ ssh volc-ide "docker exec repurposer-db-1 psql -U postgres -d repurposer -c '<sq
 
 1. `docker ps` 确认 `db` / `api` / `worker` / `render`（及 `component-runner`）/ `web` 都处于 healthy / Up。
 2. `docker inspect` 核对镜像创建时间和容器启动时间。
-3. 查关键环境变量（用 `docker inspect`，重点核对 `MINIMAX_MODEL`、`MINIMAX_BASE_URL`、`MINIMAX_REASONING_EFFORT`、`FREESOUND_API_KEY` 无前导空格、`STRIPE_WEBHOOK_SECRET` 为 `whsec_`、`COMPONENT_BAKE_ENABLED`）。
+3. 查关键环境变量（用 `docker inspect`，重点核对 `MINIMAX_MODEL`、`MINIMAX_BASE_URL`、`MINIMAX_REASONING_EFFORT`、`FREESOUND_API_KEY` 无前导空格、`STRIPE_WEBHOOK_SECRET` 为 `whsec_`）。
 4. 查 `render` `/health` 确认 `component_bake` 与隔离模式符合预期。
 5. 做一次最小运行时探针（Chromium `about:blank` 与只读 `capture_page`）。
 6. 走一次真实产品链路；同时看 API 与 worker 日志确认 `turn.completed`、导出上传与 Output 入库。

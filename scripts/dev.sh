@@ -11,16 +11,6 @@ cd "$ROOT" || { echo "Cannot cd to repo root ($ROOT)"; exit 1; }
 
 export DEMO_SEED_ASYNC=true
 
-# The Node render process does not load the repository .env itself. Forward
-# only the component-runner opt-in; an explicit process environment wins.
-if [ -z "${COMPONENT_BAKE_ENABLED+x}" ] && [ -r "$ROOT/.env" ]; then
-  while IFS= read -r line; do
-    case "$line" in
-      COMPONENT_BAKE_ENABLED=*) export COMPONENT_BAKE_ENABLED="${line#*=}" ;;
-    esac
-  done < "$ROOT/.env"
-fi
-
 # --- helpers ---------------------------------------------------------------
 kill_port() {
   local port=$1 name=$2 pids

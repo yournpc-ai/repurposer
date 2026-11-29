@@ -154,9 +154,9 @@ test("isolated single tree renders native text, motion, solid and transparent co
   const dir = await mkdtemp(path.join(tmpdir(),"single-tree-test-"));
   const original = process.env.COMPONENT_BAKE_ENABLED;
   try {
-    delete process.env.COMPONENT_BAKE_ENABLED;
+    process.env.COMPONENT_BAKE_ENABLED = "false";
     await assert.rejects(renderIsolatedVideo(spec, sources, dir), /no verified/);
-    process.env.COMPONENT_BAKE_ENABLED = "true";
+    delete process.env.COMPONENT_BAKE_ENABLED;
     const start = performance.now();
     const result = await renderVideo(spec,dir,"scene",sources);
     assert.equal((await readFile(result.videoPath)).subarray(4,8).toString(),"ftyp");

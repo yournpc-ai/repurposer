@@ -29,7 +29,7 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 
 - **编辑态零预烘焙**：写入版本前只调用 `POST /component-validate` 做 Zod 契约、TypeScript AST 安全审计与语法/导入校验（不启动 Chromium、不生成中间 MP4/PNG），校验通过即保存不可变版本；错误以 `source_repairable=true` 秒级返回模型修复。
 - **预览/导出态单棵 React 树一次渲染**：`remotion-project` 在 `video-spec` 中编译为声明式 `kind: "custom_component"`（只含 `program_digest`、`props`、`resources` 与 `background`，不含原始 TSX 源码）。当 `video-spec` 不含 `custom_component` 时走常规 `renderVideo`；含任意 `custom_component` 时，API 随请求附带按 `program_digest` 校验一致的 `component_sources`（导出链路从 `ExportJob.composition_version_id` 读取不可变版本源码，0 新 SQL 列）。宿主 `render` 先经 `stageVideoSpecSources` 下载全部远程字体/音视频/图片/组件资源，再仅将该次任务的已 staging 文件只读暴露给断网隔离渲染器，与原生 Block、字幕、转场和音轨在**同一棵 React 树**中一次性渲染出最终 MP4（消除二次 H.264 压缩并原生支持透明前景叠加）。每个自定义组件在沙箱内获得按 Clip 作用域隔离的 `useVideoConfig()`（返回该 Clip 精确画幅与帧数）与 `staticFile()` 白名单。
-- **隔离配置（fail-closed）**：`COMPONENT_BAKE_ENABLED=true` 启用隔离探测。macOS 使用 Seatbelt；Linux 使用仓库根目录的 `docker-compose.component-runner.yml`（`render` 通过共享 Unix socket + 只读 per-job staged 目录卷请求无网、只读、非 root 的 `component-runner` Sidecar，更新依赖锁时旋转 `COMPONENT_DEPS_REVISION`）；裸机可选 `COMPONENT_ISOLATION_MODE=bwrap`；`COMPONENT_BROWSER_EXECUTABLE` 指定浏览器路径。`/health.component_bake` 报告实际隔离后端、并发和排队上限（`COMPONENT_MAX_ACTIVE_BAKES` 默认 2，上限 4，FIFO 排队 8 项）。
+- **隔离配置（自动探测、fail-closed）**：无需额外开关，`apps/render` 自动探测已验证的隔离后端（仅显式设 `COMPONENT_BAKE_ENABLED=false` 时强制关闭）。macOS 自动使用 Seatbelt；Linux 由主 `docker-compose.yml` 内置无网、只读、非 root 的 `component-runner` Sidecar（共享 Unix socket + 只读 per-job staged 卷，更新依赖锁时旋转 `COMPONENT_DEPS_REVISION`）；裸机可选 `COMPONENT_ISOLATION_MODE=bwrap`；`COMPONENT_BROWSER_EXECUTABLE` 指定浏览器路径。`/health.component_bake` 报告实际隔离后端、并发和排队上限（`COMPONENT_MAX_ACTIVE_BAKES` 默认 2，上限 4，FIFO 排队 8 项）。
 
 ## 3. video-spec 字段契约
 

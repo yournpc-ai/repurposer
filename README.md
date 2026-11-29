@@ -115,11 +115,9 @@ Once started, open **http://localhost:3000** in your browser.
 No need to install Node / Python locally; run the full stack **db + api + worker + render + web** directly with Docker:
 
 ```bash
-# Standard full stack (reads .env — MINIMAX_API_KEY and S3_* keys are required)
-docker compose up --build
-
-# Production Linux with sandboxed custom TSX visual_component baking (sidecar-no-net):
-docker compose -f docker-compose.yml -f docker-compose.component-runner.yml up -d --build
+# Full stack (reads .env — MINIMAX_API_KEY and S3_* keys are required;
+# includes db + api + worker + render + offline component-runner sidecar + web)
+docker compose up -d --build
 # Then visit http://localhost:3000
 ```
 
