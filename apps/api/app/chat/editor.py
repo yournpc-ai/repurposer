@@ -2256,7 +2256,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     if name == "split_clip":
                         receipt["right_clip_id"] = result["right_clip_id"]
                     before = getattr(turn, "_editor_last_preview", None)
-                    if before and before["version_id"] == result["base_version_id"]:
+                    if before and before["version_id"] == result["base_version_id"] and before.get("window_seconds") is not None:
                         receipt["previewed_before_edit"] = before["window_seconds"]
                     applied.append(receipt)
                 turn._editor_recent = {

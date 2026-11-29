@@ -1329,6 +1329,7 @@ async def run_plan_turn(
                 turn._editor_last_preview = {
                     **preview, "version_id": preview["composition_version_id"],
                     "composition_id": evidence["composition_id"],
+                    "window_seconds": windows[-1].get("window_seconds"),
                     "model_media": [ref["type"] for ref in item["media_refs"]],
                 }
                 break
