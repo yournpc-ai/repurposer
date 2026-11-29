@@ -609,6 +609,20 @@ class PlanTurn:
                 next_steps[idx]["status"] = patch.status
         return next_steps
 
+    def _advance_steps_for_export(self) -> list[dict[str, str]] | None:
+        """Deterministically advance the roadmap to the final export step when export_video starts."""
+        previous = self._latest_steps
+        if not previous or len(previous) < 2:
+            return None
+        if previous[-1]["status"] in ("in_progress", "done"):
+            return None
+        next_steps = [dict(item) for item in previous]
+        for item in next_steps[:-1]:
+            if item["status"] in ("pending", "in_progress"):
+                item["status"] = "done"
+        next_steps[-1]["status"] = "in_progress"
+        return next_steps
+
     async def execute(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal | CandidateRejected:
         """The LoopExecute seat: validate → (reject: feedback, zero writes) →
         accept: writes + the outcome stashed → None (terminal stop). A
@@ -1457,6 +1471,15 @@ async def run_plan_turn(
                     if steps:
                         from app.chat.turn_tools import UpdateStepsArgs
                         event = replace(event, params=UpdateStepsArgs(steps=steps))
+                elif isinstance(event, ReadExecuting) and event.tool_name == "export_video":
+                    export_steps = turn._advance_steps_for_export()
+                    if export_steps:
+                        turn._latest_steps = export_steps
+                        await turn._persist_live_steps(export_steps)
+                        from app.chat.turn_tools import UpdateStepsArgs
+                        await base_on_loop_event(
+                            ReadExecuting(tool_name="update_steps", params=UpdateStepsArgs(steps=export_steps))
+                        )
                 await base_on_loop_event(event)
 
         on_loop_event = on_loop_event_with_retract
