@@ -201,8 +201,8 @@ async def main() -> None:
                 print(f"  {'TOTAL':24} {total}")
             else:
                 print("Wiping ALL database rows (nothing is preserved)...")
-                # Break self-referential FK before deleting messages.
-                await db.execute(update(Message).values(parent_id=None))
+                # Break self-referential FK (Message.turn_id -> messages.id) before deleting.
+                await db.execute(update(Message).values(turn_id=None))
                 for label, table in steps:
                     result = await db.execute(delete(table))
                     print(f"  {label:24} deleted {result.rowcount}")
