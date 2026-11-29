@@ -33,15 +33,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshAuth()
   }, [refreshAuth])
 
-  // Any API call that answers 401 (expired/invalid token) forces re-login.
+  // Any API call that answers 401 (expired/invalid token) clears auth silently
+  // on public landing pages; only protected studio routes force re-login.
   useEffect(() => {
     const onUnauthorized = () => {
       refreshAuth()
-      setLoginOpen(true)
+      if (!PUBLIC_PATHS.has(pathname)) {
+        setLoginOpen(true)
+      }
     }
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
-  }, [refreshAuth])
+  }, [refreshAuth, pathname])
 
   const requireAuth = useCallback(
     async (callback?: () => void | Promise<void>) => {
