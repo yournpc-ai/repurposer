@@ -1,0 +1,8 @@
+@import "tailwindcss";
+@source "../../../../../packages/video-remotion/src";
+
+.mk-deterministic,
+.mk-deterministic * {
+  animation: none !important;
+  transition: none !important;
+}

@@ -25,7 +25,11 @@ import {
 } from "@repurposer/video-spec";
 import { hexToRgba } from "./engine/math";
 import { evaluateTransition } from "./engine/transitions";
+import { CustomComponentScopeContext } from "./kit/scope";
+import { MotionKitThemeContext, resolveMotionKitTokens, themeCssVars } from "./kit/tokens";
 import { MotionBlockView } from "./MotionBlocks";
+
+export { CustomComponentScopeContext } from "./kit/scope";
 
 function scalar(v: AnimValue | undefined, fallback: number): number {
   return typeof v === "number" ? v : fallback;
@@ -534,10 +538,6 @@ const ShapeObjectView: React.FC<{ clip: VideoClip; frame: number }> = ({ clip, f
 };
 
 type CustomComponents = Record<string, React.ComponentType<Record<string, unknown>>>;
-export const CustomComponentScopeContext = React.createContext<{
-  width: number; height: number; fps: number; durationInFrames: number;
-  resources: VideoMotionBlockObject["resources"];
-} | null>(null);
 
 const VisualObjectView: React.FC<{
   clip: VideoClip;
@@ -563,7 +563,7 @@ const VisualObjectView: React.FC<{
   }
   if (obj.kind === "custom_component") {
     const Component = customComponents?.[obj.program_digest];
-    return <div style={{ ...wholeObjectStyle(clip, frame), background: obj.background === "transparent" ? undefined : obj.background }}>
+    return <div className="mk-deterministic" style={{ ...wholeObjectStyle(clip, frame), background: obj.background === "transparent" ? undefined : obj.background }}>
       {Component && <CustomComponentScopeContext.Provider value={{
         width: obj.layout.width, height: obj.layout.height, fps,
         durationInFrames: clip.end_frame - clip.start_frame, resources: obj.resources,
@@ -647,8 +647,10 @@ export const Video: React.FC<{
     .filter((track) => track.kind === "visual")
     .sort((a, b) => a.order - b.order);
   const audioTracks = spec.tracks.filter((track) => track.kind === "audio");
+  const kitTokens = resolveMotionKitTokens(spec.style);
   return (
-    <AbsoluteFill style={{ background: spec.background }}>
+    <MotionKitThemeContext.Provider value={kitTokens}>
+      <AbsoluteFill style={{ background: spec.background, ...themeCssVars(kitTokens) }}>
       <FontResources
         fonts={spec.fonts}
         onReady={onFontsReady}
@@ -690,6 +692,7 @@ export const Video: React.FC<{
           </Sequence>
         )),
       )}
-    </AbsoluteFill>
+      </AbsoluteFill>
+    </MotionKitThemeContext.Provider>
   );
 };

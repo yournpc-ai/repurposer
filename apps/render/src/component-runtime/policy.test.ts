@@ -154,3 +154,44 @@ test("only remotion module specifiers are rewritten in the execution copy", () =
   const file = project('export default () => null').files[0];
   assert.equal(scopedImports(file, "../shim"), file.content.replace('from "remotion"', 'from "../shim"'));
 });
+
+test("whitelisted L1/L2 modules pass while wall-clock libraries, namespace icons, and CSS animation classes are rejected", () => {
+  const allowed = project(`import React from "react";
+    import { Reveal, GlassCard, PathDraw, useThemeTokens, useClipConfig } from "@repurposer/motion-kit";
+    import { HugeiconsIcon } from "@hugeicons/react";
+    import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
+    import { scaleLinear } from "d3-scale";
+    import { line } from "d3-shape";
+    import { interpolateNumber } from "d3-interpolate";
+    import { evolvePath } from "@remotion/paths";
+    import { makeCircle } from "@remotion/shapes";
+    import { noise2D } from "@remotion/noise";
+    export default function Visual() {
+      const tokens = useThemeTokens();
+      const { durationInFrames } = useClipConfig();
+      const s = scaleLinear().domain([0, durationInFrames]).range([0, 100]);
+      void line; void interpolateNumber; void evolvePath; void makeCircle; void noise2D;
+      return <GlassCard className="flex items-center gap-2 rounded-xl bg-[var(--mk-surface)] p-2">
+        <Reveal><HugeiconsIcon icon={ArrowRight01Icon} size={16} color={tokens.accent} /></Reveal>
+        <svg width={100} height={20}><PathDraw d={\`M 0 10 L \${s(5)} 10\`} /></svg>
+      </GlassCard>;
+    }`);
+  assert.doesNotThrow(() => assertRemotionProject(allowed, []));
+
+  const namespaceIcons = project(`import * as Icons from "@hugeicons/core-free-icons";
+    export default function Visual() { return <div>{String(Boolean(Icons))}</div>; }`);
+  assert.throws(() => assertRemotionProject(namespaceIcons, []), /named icon imports/);
+
+  for (const mod of ["framer-motion", "motion", "gsap", "d3-selection"]) {
+    const denied = project(`import { x } from ${JSON.stringify(mod)};
+      export default function Visual() { return <div>{String(x)}</div>; }`);
+    assert.throws(() => assertRemotionProject(denied, []), /undeclared dependency/);
+  }
+
+  for (const code of [
+    `export default function Visual() { return <div className="animate-spin" />; }`,
+    `export default function Visual({ extra }: { extra: string }) { return <div className={\`flex \${extra} animate-pulse\`} />; }`,
+  ]) {
+    assert.throws(() => assertRemotionProject(project(code), []), /not frame-deterministic/);
+  }
+});

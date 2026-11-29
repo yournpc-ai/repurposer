@@ -8,6 +8,14 @@
  * v4 source scan so its utility classes are generated. */
 @import "streamdown/styles.css";
 @source "../node_modules/streamdown/dist/*.js";
+@source "../../../packages/video-remotion/src";
+
+/* Disable wall-clock CSS animations/transitions inside video compositions for frame determinism. */
+.mk-deterministic,
+.mk-deterministic * {
+  animation: none !important;
+  transition: none !important;
+}
 
 @custom-variant dark (&:is(.dark *));
 

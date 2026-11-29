@@ -55,4 +55,4 @@ volumes:
   component-control:
   component-staged:
   component-deps:
-    name: ${COMPOSE_PROJECT_NAME}-component-deps-${COMPONENT_DEPS_REVISION:-4.0.484}
+    name: ${COMPOSE_PROJECT_NAME}-component-deps-${COMPONENT_DEPS_REVISION:-4.0.484-kit1}

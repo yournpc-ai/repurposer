@@ -405,14 +405,33 @@ class GeneratedImageOutput(BaseModel):
 
 
 # These exact locked versions are part of the project's content identity and
-# checked again by the upstream bake runner. No runtime dependency installation.
-COMPONENT_DEPENDENCIES = {
+# checked again by the upstream runner. No runtime dependency installation.
+LEGACY_COMPONENT_DEPENDENCIES = {
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "remotion": "4.0.484",
     "@remotion/bundler": "4.0.484",
     "@remotion/renderer": "4.0.484",
 }
+
+COMPONENT_DEPENDENCIES = {
+    **LEGACY_COMPONENT_DEPENDENCIES,
+    "@remotion/paths": "4.0.484",
+    "@remotion/shapes": "4.0.484",
+    "@remotion/noise": "4.0.484",
+    "@hugeicons/react": "1.1.10",
+    "@hugeicons/core-free-icons": "4.4.0",
+    "d3-scale": "4.0.2",
+    "d3-shape": "3.2.0",
+    "d3-interpolate": "3.0.1",
+    "tailwindcss": "4.3.1",
+    "@tailwindcss/postcss": "4.3.5",
+}
+
+APPROVED_COMPONENT_DEPENDENCY_LOCKS = (
+    COMPONENT_DEPENDENCIES,
+    LEGACY_COMPONENT_DEPENDENCIES,
+)
 
 
 _PROJECT_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,119}$")
@@ -621,7 +640,7 @@ class RemotionProjectSource(BaseModel):
         resource_paths = [item.path for item in self.resources]
         if len(resource_paths) != len(set(resource_paths)) or set(resource_paths) & set(paths):
             raise ValueError("project resource paths must be unique and outside source files")
-        if self.dependencies != COMPONENT_DEPENDENCIES:
+        if self.dependencies not in APPROVED_COMPONENT_DEPENDENCY_LOCKS:
             raise ValueError("Remotion project dependencies differ from the approved lock")
         if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", key) for key in self.props):
             raise ValueError("project prop keys use letters, digits and underscores")

@@ -1,3 +1,4 @@
+import "./tailwind.css";
 import { registerRoot } from "remotion";
 
 import { VideoRoot } from "./Root";

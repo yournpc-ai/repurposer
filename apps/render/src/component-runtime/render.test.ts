@@ -90,14 +90,26 @@ function fixture() {
     const files = [
       ["src/Root.tsx", 'import React from "react";import {Composition,registerRoot} from "remotion";import Scene from "./Scene";registerRoot(() => <Composition id="Demo" component={Scene}/>);'],
       ["src/Scene.tsx", `import React from "react";import {Img,staticFile,useVideoConfig} from "remotion";
+import {GlassCard,Reveal,PathDraw,useThemeTokens,useClipConfig} from "@repurposer/motion-kit";
+import {HugeiconsIcon} from "@hugeicons/react";
+import {ArrowRight01Icon} from "@hugeicons/core-free-icons";
+import {scaleLinear} from "d3-scale";
 const fixed = staticFile("logo.png");
 export default ({frames,file,name}) => {
   const {width,height,fps,durationInFrames} = useVideoConfig();
+  const kitCfg = useClipConfig();
+  const tokens = useThemeTokens();
   if (width !== 160 || height !== 96 || fps !== 30 || frames !== durationInFrames) throw new Error("wrong clip scope");
+  if (kitCfg.durationInFrames !== frames || kitCfg.width !== 160 || !tokens.accent) throw new Error("wrong kit clip scope");
   let denied = false;
   try { staticFile(file + ".missing"); } catch { denied = true; }
   if (!denied || fixed !== staticFile(file) || !fixed.endsWith(name)) throw new Error("wrong fixed resource scope");
-  return <Img src={staticFile(file)} style={{width:12,height:12}}/>;
+  const x = scaleLinear().domain([0, frames]).range([0, 40])(5);
+  return <GlassCard className="flex items-center gap-1 rounded-lg bg-[var(--mk-surface)] p-1">
+    <Reveal durationFrames={6}><Img src={staticFile(file)} style={{width:12,height:12}}/></Reveal>
+    <HugeiconsIcon icon={ArrowRight01Icon} size={10} color={tokens.accent}/>
+    <svg width={44} height={12}><PathDraw d={\`M 2 6 L \${x.toFixed(1)} 6\`} durationFrames={6}/></svg>
+  </GlassCard>;
 };`],
     ].map(([path, content]) => ({ path, content, digest: sha(content) }));
     const source: ComponentSourceBundle = { producer: "remotion-project", program_digest: "", dependencies: COMPONENT_DEPENDENCIES,

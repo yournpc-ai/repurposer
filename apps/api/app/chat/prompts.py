@@ -150,11 +150,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                     item["preview_range"] = {"start_seconds": start, "end_seconds": end}
                 clips.append(item)
             context["recently_edited_clips"] = clips
-    from app.chat.editor import requests_observation_first
-
     last_preview = facts.get("last_preview") or {}
-    if selected and not recent and requests_observation_first(user_text):
-        context["observation_requested_before_edit"] = "Inspect actual rendered footage before deciding whether anything needs changing."
     if selected and last_preview.get("version_id") == selected["version_id"]:
         context["observed_preview"] = last_preview
     from app.chat.editor_create import media_generation_forbidden, voice_generation_forbidden

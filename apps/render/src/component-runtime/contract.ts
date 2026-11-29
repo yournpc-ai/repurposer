@@ -2,12 +2,26 @@ import { z } from "zod";
 
 // Keep this lock in sync with editing.schemas.COMPONENT_DEPENDENCIES. The
 // request carries it across the API/runner boundary and the digest covers it.
-export const COMPONENT_DEPENDENCIES = {
+export const LEGACY_COMPONENT_DEPENDENCIES = {
   react: "19.2.7",
   "react-dom": "19.2.7",
   remotion: "4.0.484",
   "@remotion/bundler": "4.0.484",
   "@remotion/renderer": "4.0.484",
+} as const;
+
+export const COMPONENT_DEPENDENCIES = {
+  ...LEGACY_COMPONENT_DEPENDENCIES,
+  "@remotion/paths": "4.0.484",
+  "@remotion/shapes": "4.0.484",
+  "@remotion/noise": "4.0.484",
+  "@hugeicons/react": "1.1.10",
+  "@hugeicons/core-free-icons": "4.4.0",
+  "d3-scale": "4.0.2",
+  "d3-shape": "3.2.0",
+  "d3-interpolate": "3.0.1",
+  tailwindcss: "4.3.1",
+  "@tailwindcss/postcss": "4.3.5",
 } as const;
 
 const scalarParameter = z.union([
@@ -42,13 +56,33 @@ export const projectFileSchema = z.object({
   digest: sha256,
 }).strict();
 
-const dependencyLock = z.object({
-    react: z.literal(COMPONENT_DEPENDENCIES.react),
-    "react-dom": z.literal(COMPONENT_DEPENDENCIES["react-dom"]),
-    remotion: z.literal(COMPONENT_DEPENDENCIES.remotion),
-    "@remotion/bundler": z.literal(COMPONENT_DEPENDENCIES["@remotion/bundler"]),
-    "@remotion/renderer": z.literal(COMPONENT_DEPENDENCIES["@remotion/renderer"]),
-  }).strict();
+const legacyDependencyLock = z.object({
+  react: z.literal(LEGACY_COMPONENT_DEPENDENCIES.react),
+  "react-dom": z.literal(LEGACY_COMPONENT_DEPENDENCIES["react-dom"]),
+  remotion: z.literal(LEGACY_COMPONENT_DEPENDENCIES.remotion),
+  "@remotion/bundler": z.literal(LEGACY_COMPONENT_DEPENDENCIES["@remotion/bundler"]),
+  "@remotion/renderer": z.literal(LEGACY_COMPONENT_DEPENDENCIES["@remotion/renderer"]),
+}).strict();
+
+const currentDependencyLock = z.object({
+  react: z.literal(COMPONENT_DEPENDENCIES.react),
+  "react-dom": z.literal(COMPONENT_DEPENDENCIES["react-dom"]),
+  remotion: z.literal(COMPONENT_DEPENDENCIES.remotion),
+  "@remotion/bundler": z.literal(COMPONENT_DEPENDENCIES["@remotion/bundler"]),
+  "@remotion/renderer": z.literal(COMPONENT_DEPENDENCIES["@remotion/renderer"]),
+  "@remotion/paths": z.literal(COMPONENT_DEPENDENCIES["@remotion/paths"]),
+  "@remotion/shapes": z.literal(COMPONENT_DEPENDENCIES["@remotion/shapes"]),
+  "@remotion/noise": z.literal(COMPONENT_DEPENDENCIES["@remotion/noise"]),
+  "@hugeicons/react": z.literal(COMPONENT_DEPENDENCIES["@hugeicons/react"]),
+  "@hugeicons/core-free-icons": z.literal(COMPONENT_DEPENDENCIES["@hugeicons/core-free-icons"]),
+  "d3-scale": z.literal(COMPONENT_DEPENDENCIES["d3-scale"]),
+  "d3-shape": z.literal(COMPONENT_DEPENDENCIES["d3-shape"]),
+  "d3-interpolate": z.literal(COMPONENT_DEPENDENCIES["d3-interpolate"]),
+  tailwindcss: z.literal(COMPONENT_DEPENDENCIES.tailwindcss),
+  "@tailwindcss/postcss": z.literal(COMPONENT_DEPENDENCIES["@tailwindcss/postcss"]),
+}).strict();
+
+const dependencyLock = z.union([currentDependencyLock, legacyDependencyLock]);
 
 export const resourceSchema = z.object({
   path: projectPath,

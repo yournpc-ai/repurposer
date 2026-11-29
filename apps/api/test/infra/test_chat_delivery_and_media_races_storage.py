@@ -193,13 +193,8 @@ async def test_native_remove_clip_preserves_original_and_other_tracks(database, 
         opening.turn_state = "in_flight"
         await db.commit()
     target = ClipArgs(clip_id=duplicate["added_clips"][0])
-    with pytest.raises(ValueError, match="Preview the affected window"):
-        await edit("remove_clip", target, before, "remove")
     preview = dict(version_id=str(before.id), content_digest=before.content_digest, mp4_sha256="7"*64,
-                   windows=[{"start": 4, "end": 5}])
-    with pytest.raises(ValueError, match="containing this clip"):
-        await edit("remove_clip", target, before, "remove", preview)
-    preview["windows"] = [{"start": 0, "end": 4}]
+                   windows=[{"start": 0, "end": 4}])
     with pytest.raises(ValueError, match="does not exist"):
         await edit("remove_clip", ClipArgs(clip_id="absent"), before, "missing", preview)
     result = await edit("remove_clip", target, before, "remove", preview)

@@ -24,6 +24,18 @@ const ALLOWED_REMOTION_IMPORTS = new Set([
   "useVideoConfig", "interpolate", "spring", "Easing", "random", "Img",
   "staticFile", "registerRoot",
 ]);
+const ALLOWED_EXTERNAL_MODULES = new Set([
+  "@repurposer/motion-kit",
+  "@hugeicons/react",
+  "@hugeicons/core-free-icons",
+  "d3-scale",
+  "d3-shape",
+  "d3-interpolate",
+  "@remotion/paths",
+  "@remotion/shapes",
+  "@remotion/noise",
+]);
+const WALL_CLOCK_ANIMATION_CLASS = /\banimate-(?:spin|pulse|bounce|ping)\b/;
 
 function parseSource(file: ProjectFile): ts.SourceFile {
   const source = ts.createSourceFile(file.path, file.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -66,6 +78,17 @@ function assertImports(source: ts.SourceFile, paths: ReadonlySet<string> | null)
       }
       const specifier = statement.moduleSpecifier.text;
       if (specifier === "react") continue;
+      if (ALLOWED_EXTERNAL_MODULES.has(specifier)) {
+        if (specifier === "@hugeicons/core-free-icons") {
+          const clause = statement.importClause;
+          if (!clause || clause.name || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) {
+            throw new ComponentPolicyError(
+              "@hugeicons/core-free-icons requires named icon imports; namespace imports are disabled to keep sandbox builds fast",
+            );
+          }
+        }
+        continue;
+      }
       if (specifier === "remotion") {
         const clause = statement.importClause;
         if (!clause || clause.name || clause.isTypeOnly && !clause.namedBindings) {
@@ -180,14 +203,21 @@ function assertNodes(source: ts.SourceFile, resourcePaths: ReadonlySet<string> |
         if (!fixedImg) throw new ComponentPolicyError(`JSX attribute ${attribute.name.text} may not load a resource`);
       }
     }
-    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
-        containsExternalResourceText(node.text)) {
-      throw new ComponentPolicyError("external URLs, CSS and data resources are not available");
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      if (containsExternalResourceText(node.text)) {
+        throw new ComponentPolicyError("external URLs, CSS and data resources are not available");
+      }
+      if (WALL_CLOCK_ANIMATION_CLASS.test(node.text)) {
+        throw new ComponentPolicyError("wall-clock CSS animation classes (animate-spin/pulse/bounce/ping) are not frame-deterministic; drive motion with useCurrentFrame() or @repurposer/motion-kit");
+      }
     }
     if (ts.isTemplateExpression(node)) {
       const synthetic = node.head.text + node.templateSpans.map((span) => `__EXPR__${span.literal.text}`).join("");
       if (containsExternalResourceText(synthetic)) {
         throw new ComponentPolicyError("external URLs, CSS and data resources are not available");
+      }
+      if (WALL_CLOCK_ANIMATION_CLASS.test(synthetic)) {
+        throw new ComponentPolicyError("wall-clock CSS animation classes (animate-spin/pulse/bounce/ping) are not frame-deterministic; drive motion with useCurrentFrame() or @repurposer/motion-kit");
       }
     }
     ts.forEachChild(node, visit);

@@ -1,5 +1,4 @@
 import fs from "node:fs/promises";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { bundle } from "@remotion/bundler";
 
@@ -9,6 +8,7 @@ import { browserExecutable, renderRoot } from "./platform";
 import type { VideoMotionBlockObject } from "@repurposer/video-spec";
 import type { IsolatedRequest } from "./sidecar";
 import { renderRawVideo } from "../video/raw";
+import { createMotionKitWebpack, TAILWIND_CSS_ENTRY, VIDEO_REMOTION_SRC } from "../video/tailwindWebpack";
 
 const shim = `import React from "react";
 import { CustomComponentScopeContext } from "@repurposer/video-remotion";
@@ -84,9 +84,10 @@ registerRoot(Root);
 }
 
 async function main() {
-  const require = createRequire(import.meta.url);
   for (const [name, version] of Object.entries(COMPONENT_DEPENDENCIES)) {
-    if (require(name + "/package.json").version !== version) throw new Error("Unexpected dependency version: " + name);
+    const manifestPath = path.join(renderRoot, "node_modules", name, "package.json");
+    const installed = JSON.parse(await fs.readFile(manifestPath, "utf8")).version;
+    if (installed !== version) throw new Error("Unexpected dependency version: " + name);
   }
   const [requestPath, resultPath, publicDir] = process.argv.slice(2);
   const { spec, component_sources }: IsolatedRequest = JSON.parse(await fs.readFile(requestPath, "utf8"));
@@ -106,8 +107,13 @@ async function main() {
     imports.push(`import Scene${i} from ${JSON.stringify(file)};`);
     registry.push(`${JSON.stringify(source.program_digest)}: scope${i}(Scene${i})`);
   }
+  await fs.writeFile(
+    path.join(work, "tailwind.css"),
+    `@import ${JSON.stringify(TAILWIND_CSS_ENTRY)};\n@source ${JSON.stringify(VIDEO_REMOTION_SRC)};\n@source "./";\n.mk-deterministic, .mk-deterministic * { animation: none !important; transition: none !important; }\n`,
+  );
   const entryPoint = path.join(work, "entry.tsx");
-  await fs.writeFile(entryPoint, `import React from "react";
+  await fs.writeFile(entryPoint, `import "./tailwind.css";
+import React from "react";
 import { Composition, registerRoot } from "remotion";
 import { Video } from "@repurposer/video-remotion";
 ${imports.join("\n")}
@@ -116,11 +122,9 @@ const Movie = ({spec}) => <Video spec={spec} customComponents={customComponents}
 registerRoot(() => <Composition id="Video" component={Movie} width={${spec.width}} height={${spec.height}}
   fps={${spec.fps.num / spec.fps.den}} durationInFrames={${spec.duration_frames}}/>);`);
   const serveUrl = await bundle({
-    entryPoint, rootDir: renderRoot, publicDir,
+    entryPoint, rootDir: work, publicDir,
     outDir: path.join(work, "bundle"), enableCaching: false,
-    webpackOverride(config) {
-      return { ...config, resolve: { ...config.resolve, modules: [path.join(renderRoot, "node_modules"), "node_modules"] } };
-    },
+    webpackOverride: createMotionKitWebpack(work),
   });
   const browser = browserExecutable();
   if (!browser) throw new Error("Isolated browser unavailable");

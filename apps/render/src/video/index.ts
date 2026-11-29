@@ -13,12 +13,16 @@ export { stageVideoSpecSources } from "./staging";
 import { renderIsolatedVideo } from "../component-runtime/render";
 import { renderRawVideo, hasAudio } from "./raw";
 import { assertVideoSupported } from "./capabilities";
+import { createMotionKitWebpack, RENDER_ROOT } from "./tailwindWebpack";
 
 let videoBundlePromise: Promise<string> | null = null;
 function getVideoBundle(): Promise<string> {
   if (!videoBundlePromise) {
     const entryPoint = fileURLToPath(new URL("./remotion/entry.tsx", import.meta.url));
-    videoBundlePromise = bundle({ entryPoint });
+    videoBundlePromise = bundle({
+      entryPoint,
+      webpackOverride: createMotionKitWebpack(RENDER_ROOT),
+    });
   }
   return videoBundlePromise;
 }

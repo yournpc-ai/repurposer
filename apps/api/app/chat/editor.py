@@ -771,7 +771,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "generate_voice",
-        "Record the exact script at the requested speed and emotion using a permanent library voice_id (from search_voices/design_voice) or stock voice. Return playable audio, measured duration, alignment status and compact word cues.",
+        "Record one standalone narration clip using a permanent library voice_id (from search_voices/design_voice). For new promos, let create_video synthesize scene voiceovers in one call instead of calling generate_voice first; use generate_voice only for re-recording an existing clip or when the user explicitly requests one continuous unsegmented voice track.",
         GenerateVoiceArgs,
         "recordVoice",
     ),
@@ -1154,16 +1154,6 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
     }
 
 
-def requests_observation_first(text: str) -> bool:
-    """Honor an explicit watch-then-decide request before its first edit."""
-    return bool(re.search(
-        r"先(?:检查(?:并|后)|实际)?(?:预览|播放|试听)|"
-        r"(?:实际|先).{0,8}(?:看片|看一下|预览|播放|试听).{0,65}(?:问题|不合适|发现|再).{0,20}(?:改|调|移除|删除)|"
-        r"\b(?:watch|listen|preview|review)\b.{0,100}\b(?:if|before|then)\b.{0,65}\b(?:fix|edit|adjust|change|remove|delete)\w*",
-        text, re.I | re.S,
-    ))
-
-
 async def edit_clip(
     db, *, name, project, opening_id, conversation_id, call_id, base, args, inspected_version=None, observed_preview=None
 ):
@@ -1210,16 +1200,6 @@ async def edit_clip(
     entries = [(track, clip) for track in content.timeline.tracks for clip in track.clips]
     clips = {clip.clip_id: clip for _, clip in entries}
     commits = (opening.intent or {}).get("editor_commits", [])
-    if not previous and not commits and requests_observation_first(opening.content or ""):
-        preview = observed_preview or {}
-        if (preview.get("version_id") != str(version.id) or preview.get("content_digest") != version.content_digest
-                or not preview.get("mp4_sha256") or current_group_id() and preview.get("decision") == current_group_id()):
-            raise ValueError("The user asked to see the footage before deciding on an edit. Preview the affected window of this version and inspect the returned frames first.")
-        if name == "remove_clip" and args.clip_id in clips:
-            span = clips[args.clip_id].range
-            rate = content.settings.timebase
-            if not any(w["start"] < span.end / rate and w["end"] > span.start / rate for w in preview.get("windows", [])):
-                raise ValueError("Preview the affected window containing this clip before removing it.")
     prior = next((c for c in commits if c["request"] == str(identity)), None)
     wire_args = args.model_dump(mode="json")
     if isinstance(args, InsertAudioArgs):
