@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from app.dependencies import DBDep, get_current_user, get_current_user_required
 from app.models.schemas import VoiceDesignRequest, VoiceResponse
 from app.models.tables import User, Voice
+from app.pipeline.errors import user_error_line
 from app.pipeline.voices import design_and_save_voice, get_visible_voice, search_voices
 from app.providers import storage
 from app.providers.voice import VoiceError
@@ -97,8 +98,8 @@ async def design_voice_endpoint(
         )
     except VoiceError as exc:
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Voice design failed: {exc}",
+            status_code=400 if exc.user_key == "voice_input" else 502,
+            detail=user_error_line(exc, (current_user.settings or {}).get("ui_language", "en")),
         ) from exc
     except ValueError as exc:
         raise HTTPException(

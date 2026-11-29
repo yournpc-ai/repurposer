@@ -477,7 +477,6 @@ from app.skills.blueprint import (
     BLUEPRINT_PATH,
     BlueprintAct,
     BlueprintAudioProfile,
-    BlueprintOverlay,
     BlueprintSfxCue,
     BlueprintTransition,
     SkillBlueprintV1,
@@ -514,7 +513,7 @@ from app.skills.store import import_external_skill
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
-def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
+def _make_foundation_blocks_blueprint() -> SkillBlueprintV1:
     acts = [
         BlueprintAct(
             act_id="act_1",
@@ -527,15 +526,6 @@ def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
             transition_after=BlueprintTransition(kind="wipe_reveal", duration_s=0.5),
         ),
         BlueprintAct(
-            act_id="act_2",
-            block_id="kinetic_title",
-            role="title",
-            target_duration_s=3.0,
-            min_duration_s=2.0,
-            required_slots=["headline"],
-            optional_slots=["subheadline"],
-        ),
-        BlueprintAct(
             act_id="act_3",
             block_id="product_showcase",
             role="showcase",
@@ -546,14 +536,6 @@ def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
             optional_slots=["url_bar", "callout_steps"],
             callout_windows_s=[(1.0, 2.8), (3.1, 5.2)],
             cursor_click_at_s=2.0,
-            overlays=[
-                BlueprintOverlay(
-                    overlay_id="act_3_overlay_1",
-                    rel_start_s=0.6,
-                    rel_end_s=3.4,
-                    style_defaults={"surface_style": "pill_caption", "position": "bottom_left"},
-                )
-            ],
             transition_after=BlueprintTransition(kind="crossfade", duration_s=0.5),
         ),
         BlueprintAct(
@@ -664,9 +646,9 @@ def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
     ]
     sfx_cues = [
         BlueprintSfxCue(cue_id="sfx_1", recipe_id="sub_swell", act_index=0, anchor="act_start", offset_s=0.0, gain_db=-12.0),
-        BlueprintSfxCue(cue_id="sfx_2", recipe_id="callout_ping", act_index=2, anchor="act_start", offset_s=1.0, gain_db=-11.0),
-        BlueprintSfxCue(cue_id="sfx_3", recipe_id="swoosh_cut", act_index=5, anchor="cut_after", offset_s=-0.15, gain_db=-12.0),
-        BlueprintSfxCue(cue_id="sfx_4", recipe_id="stinger", act_index=12, anchor="act_start", offset_s=0.2, gain_db=-11.0),
+        BlueprintSfxCue(cue_id="sfx_2", recipe_id="callout_ping", act_index=1, anchor="act_start", offset_s=1.0, gain_db=-11.0),
+        BlueprintSfxCue(cue_id="sfx_3", recipe_id="swoosh_cut", act_index=4, anchor="cut_after", offset_s=-0.15, gain_db=-12.0),
+        BlueprintSfxCue(cue_id="sfx_4", recipe_id="stinger", act_index=11, anchor="act_start", offset_s=0.2, gain_db=-11.0),
     ]
     return SkillBlueprintV1(
         canvas={"width": 1920, "height": 1080, "fps_num": 30, "fps_den": 1, "background": "#0A0F16"},
@@ -678,7 +660,7 @@ def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
 
 
 def _make_6_act_blueprint() -> SkillBlueprintV1:
-    full = _make_all_13_blocks_blueprint()
+    full = _make_foundation_blocks_blueprint()
     picked_ids = {
         "product_showcase",
         "metric_grid",

@@ -64,6 +64,7 @@ export default function FontLibraryPanel({
 }) {
   const { t, i18n } = useTranslation()
   const workbench = useOptionalWorkbench()
+  const showActions = Boolean(workbench || onUsePreset)
   const [rows, setRows] = useState<CuratedFont[]>([])
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
   const [retry, setRetry] = useState(0)
@@ -142,6 +143,31 @@ export default function FontLibraryPanel({
     })
   }
 
+  function renderActions(row: CuratedFont, title: string) {
+    return (
+      <div className="inline-flex items-center justify-end gap-1.5">
+        {!workbench ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<Copy size={13} />}
+            onClick={() => handleCopy(row, title)}
+          >
+            {t("common.copy")}
+          </Button>
+        ) : null}
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
+          onClick={() => handleAction(row, title)}
+        >
+          {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
+        </Button>
+      </div>
+    )
+  }
+
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={t("visualGallery.fonts")}>
       {!hideToolbar ? (
@@ -179,7 +205,7 @@ export default function FontLibraryPanel({
                   <th className="ui-th-table__th">{t("presetsPage.colName")}</th>
                   <th className="ui-th-table__th">{t("presetsPage.colCategory")}</th>
                   <th className="ui-th-table__th">{t("presetsPage.colSummary")}</th>
-                  <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>
+                  {showActions && <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>}
                 </tr>
               </thead>
               <tbody className="ui-th-table__body">
@@ -211,28 +237,9 @@ export default function FontLibraryPanel({
                       <td className="ui-th-table__td max-w-sm text-xs text-muted-foreground">
                         {t(`visualGallery.fontSummaries.${row.id}`, { defaultValue: row.summary })}
                       </td>
-                      <td className="ui-th-table__td whitespace-nowrap text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          {!workbench ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              icon={<Copy size={13} />}
-                              onClick={() => handleCopy(row, title)}
-                            >
-                              {t("common.copy")}
-                            </Button>
-                          ) : null}
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
-                            onClick={() => handleAction(row, title)}
-                          >
-                            {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
-                          </Button>
-                        </div>
-                      </td>
+                      {showActions && (
+                        <td className="ui-th-table__td whitespace-nowrap text-right">{renderActions(row, title)}</td>
+                      )}
                     </tr>
                   )
                 })}
@@ -272,26 +279,11 @@ export default function FontLibraryPanel({
                       {t(`visualGallery.fontSummaries.${row.id}`, { defaultValue: row.summary })}
                     </p>
                   </div>
-                  <div className="mt-auto flex items-center justify-end gap-1.5 border-t border-subtle pt-2">
-                    {!workbench ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={<Copy size={13} />}
-                        onClick={() => handleCopy(row, title)}
-                      >
-                        {t("common.copy")}
-                      </Button>
-                    ) : null}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
-                      onClick={() => handleAction(row, title)}
-                    >
-                      {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
-                    </Button>
-                  </div>
+                  {showActions && (
+                    <div className="mt-auto flex items-center justify-end gap-1.5 border-t border-subtle pt-2">
+                      {renderActions(row, title)}
+                    </div>
+                  )}
                 </article>
               )
             })}

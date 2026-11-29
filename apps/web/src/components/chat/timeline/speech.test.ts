@@ -12,6 +12,9 @@
 import { describe, expect, it } from "vitest"
 
 import type { OverlayMessage } from "./types"
+import { foldActivityUnits } from "./activity"
+import { mapHistoryRows } from "./history"
+import { buildConversationUnits } from "./project"
 import { createSpeechSegments, isSpeechSegmentRow } from "./speech"
 
 /** A frame boundary: pending chain microtasks settle before the next SSE
@@ -98,6 +101,7 @@ function harness(baseId = "preview-1", turnId?: string, initialRows: OverlayMess
       turnId: string | null = null,
       messageId?: string,
       seq?: number,
+      displayRole?: "stage_note" | "rail_note",
     ) => {
       const n = ++interimRow
       rawSegments.onInterimProse(
@@ -106,6 +110,8 @@ function harness(baseId = "preview-1", turnId?: string, initialRows: OverlayMess
         turnId,
         messageId ?? `server-interim-${n}`,
         seq ?? n,
+        undefined,
+        displayRole,
       )
     },
     push: rawSegments.push,
@@ -128,6 +134,7 @@ function harness(baseId = "preview-1", turnId?: string, initialRows: OverlayMess
       ...rows,
       {
         id,
+        turnId,
         role: "assistant" as const,
         content: "",
         at: new Date().toISOString(),
@@ -146,6 +153,7 @@ function harness(baseId = "preview-1", turnId?: string, initialRows: OverlayMess
     segments,
     tw: () => tw,
     appendActivityRow,
+    rows: () => rows,
     ids: () => rows.map((m) => m.id),
     row: (id: string) => rows.find((m) => m.id === id),
     visible,
@@ -154,6 +162,49 @@ function harness(baseId = "preview-1", turnId?: string, initialRows: OverlayMess
 }
 
 describe("createSpeechSegments", () => {
+  it("keeps every streamed passage in place at settlement, duplicate delivery and hydration", () => {
+    const h = harness("preview", "opening")
+    const table = ["| Shot | Direction |", "| --- | --- |",
+      ...Array.from({ length: 32 }, (_, i) => `| ${i + 1} | Hold for the voiceover. |`)].join("\n")
+    const transcript = (rows: OverlayMessage[]) =>
+      foldActivityUnits(buildConversationUnits(rows)).map(unit =>
+        unit.kind === "message" ? unit.message.content : unit.rowKey)
+    const expected = []
+    for (const [i, text] of ["Opening analysis", table, "Final timing notes"].entries()) {
+      const tool = `tool-${i}`
+      const id = `note-${i}`
+      const role = i === 1 ? "rail_note" : "stage_note"
+      h.appendActivityRow(tool)
+      h.segments.onDelta(text)
+      h.tw().release()
+      expected.push(tool, text)
+      expect(transcript(h.rows())).toEqual(expected)
+      h.segments.onInterimProse(text, undefined, "opening", id, i + 1, role)
+      h.segments.onInterimProse(text, undefined, "opening", id, i + 1, role)
+      expect(transcript(h.rows())).toEqual(expected)
+    }
+    const history = mapHistoryRows(h.rows().map((m, seq) => ({
+      id: m.serverMessageId ?? m.id, seq, role: m.role, content: m.content,
+      turn_id: "opening", question: null, answer: null,
+      intent: m.activity ? { type: "activity", frame: m.activity }
+        : { type: "interim_prose", rail_note: m.displayRole === "rail_note" },
+    })), { t: key => key })
+    expect(transcript(history)).toEqual(expected)
+  })
+
+  it("promotes retry deltas to the persisted rail note in place, including a replay", () => {
+    const h = harness("retry")
+    h.segments.onDelta("重新配音")
+    h.appendActivityRow("step")
+    h.segments.onInterimProse("重新配音", undefined, "opening", "af0d7f42", 8, "rail_note")
+    h.segments.onInterimProse("重新配音", undefined, "opening", "af0d7f42", 8, "rail_note")
+    h.segments.onDelta("完成")
+    h.tw().release()
+    expect(h.ids()).toEqual(["retry#ip1", "step", "retry"])
+    expect(h.row("retry#ip1")).toMatchObject({content: "重新配音", displayRole: "rail_note", serverMessageId: "af0d7f42"})
+    expect(h.row("retry")?.content).toBe("完成")
+  })
+
   it("interim_prose rows consume the frame's server identity in both birth paths", async () => {
     const promoted = harness()
     promoted.segments.onDelta("Before the read.")

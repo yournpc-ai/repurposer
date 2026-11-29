@@ -23,7 +23,9 @@ const trail: WorkTrailEntry[] = [
   { kind: "activity", rowKey: "upload", activity: {
     activity_id: "upload", kind: "read", status: "completed", key: "chat.activity.uploadDone",
   } },
-  { kind: "note", rowKey: "note", text: "Checking the edit." },
+  { kind: "activity", rowKey: "read", activity: {
+    activity_id: "read", kind: "read", status: "completed", key: "chat.activity.brandDone",
+  } },
 ]
 
 it("collapses live and settled trails by default, honors manual toggle, and resets on settlement", () => {
@@ -47,7 +49,7 @@ it("collapses live and settled trails by default, honors manual toggle, and rese
   expect(screen.queryByRole("listitem")).toBeNull()
   // Clicking collapsed settled row expands cleanly
   fireEvent.click(header)
-  expect(screen.getAllByRole("listitem")[1].textContent).toBe("Checking the edit.")
+  expect(screen.getAllByRole("listitem")[1].textContent).toContain("chat.activity.brandDone")
   expect(anchor).toHaveBeenCalledTimes(2)
 })
 
@@ -143,7 +145,6 @@ it("covers 100% of high-frequency video tools in TOOL_ACTIONS, en.ts, and zh.ts 
     "scale",
     "extend_still",
     "bind_clip_source",
-    "deliver_video",
     "export_video",
     "review_video",
     "generate_image",
@@ -388,9 +389,63 @@ it("ticks a live elapsed timer on standalone Thinking rows without explicit star
   const settledSteps = [
     { title: "准备素材与配音配乐", status: "done" as const },
     { title: "编排分镜与字幕", status: "done" as const },
-    { title: "导出审片并交付", status: "done" as const },
+    { title: "导出并交付", status: "done" as const },
   ]
   rerender(<WorkSegmentRow trail={trail} elapsedMs={12_000} attachedSteps={settledSteps} />)
   expect(screen.queryByTestId("steps-toggle-pill")).toBeNull()
   expect(screen.queryByTestId("steps-plan-card")).toBeNull()
+})
+
+it("renders a standalone ask_user decision fold with confirmed picks instead of worked 0s", () => {
+  const decisionOnly: WorkTrailEntry[] = [
+    {
+      kind: "activity",
+      rowKey: "ask-1",
+      activity: {
+        activity_id: "ask-1",
+        tool_name: "ask_user",
+        kind: "read",
+        key: "chat.activity.askUserDone",
+        status: "completed",
+        receipt: {
+          kind: "ask_user",
+          question: "这支片怎么定？",
+          decisions: [
+            { mode: "option", label: "中文口播", question: "语言？", description: "" },
+            { mode: "option", label: "16:9 横屏", question: "画幅？", description: "" },
+          ],
+        },
+      },
+    },
+  ]
+  render(<WorkSegmentRow trail={decisionOnly} elapsedMs={0} />)
+  expect(screen.getByRole("button").textContent).toBe("chat.activity.askUserDone · 中文口播 / 16:9 横屏")
+})
+
+it("keeps stopped steps visible without the spinning dots indicator", () => {
+  const workEntry: WorkTrailEntry = {
+    kind: "activity",
+    rowKey: "work-1",
+    activity: {
+      activity_id: "work-1",
+      tool_name: "create_video",
+      kind: "draft",
+      key: "chat.activity.createVideoDone",
+      status: "completed",
+    },
+  }
+  const { container } = render(
+    <WorkSegmentRow
+      trail={[workEntry]}
+      elapsedMs={12000}
+      attachedSteps={[
+        { title: "定调", status: "done" },
+        { title: "编排六幕画面与转场", status: "stopped" },
+        { title: "导出成片", status: "pending" },
+      ]}
+    />,
+  )
+  const card = screen.getByTestId("steps-plan-card")
+  expect(card.querySelector('[data-status="stopped"]')).toBeTruthy()
+  expect(container.querySelector(".ui-conv-dots")).toBeNull()
 })

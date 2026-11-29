@@ -257,9 +257,6 @@ export function tokenizeLine(line: string): string[] {
 
 const cueSecond = z.number().finite().nonnegative();
 const interactiveProps = {
-  cursor_magnetic_click: z.object({
-    ...studioProps, click_at_s: cueSecond.optional(), eyebrow: shortLabel.nullish(), headline, cta_label: shortLabel, subcopy: detail.nullish(),
-  }).strict(),
   zoom_follows_click: z.object({
     ...screenStyleProps, headline: headline.nullish(), callout_label: shortLabel.nullish(),
     target_x: targetCoordinate, target_y: targetCoordinate,
@@ -309,14 +306,13 @@ export type InteractiveBlockProps = {
 };
 
 export const motionBlockIds = [
-  "kinetic_title",
   "product_showcase",
   "statement_hook",
   "metric_grid",
   "closing_cta",
   "chat_demo",
   "code_terminal", "logo_wall",
-  "cursor_magnetic_click", "zoom_follows_click", "browser_url_load",
+  "zoom_follows_click", "browser_url_load",
   "device_mockup",
   "flow_diagram",
   "split_compare",
@@ -536,7 +532,7 @@ const clipSchema = z
             ctx.addIssue({ ...issue, path: ["object", "props", ...issue.path] });
           }
         }
-        if (block.block_id !== "cursor_magnetic_click" && !block.resources.length) {
+        if (!block.resources.length) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${block.block_id} requires a pinned image` });
         }
       }

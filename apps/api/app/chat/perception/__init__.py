@@ -192,6 +192,7 @@ def perception_chat_tools(*names: str) -> list[ChatTool]:
                 params_model=entry.params_model,
                 terminal=False,
                 batchable=True,
+                quiet_interim=entry.name in {"get_web_page", "search_web", "search_music", "search_voices"},
                 presentation=ToolPresentation(kind="read", active_key=entry.activity_key),
             )
         )

@@ -130,7 +130,7 @@ def test_sound_spec_digest_excludes_discovery_metadata():
     spec_c = build_sound_spec("impact", params={"pitch": 68, "tone": 38}, seed=1248)
     assert sound_spec_digest(spec_c) != digest_a
     assert len(VERIFIED_VOICE_IDS) >= 8
-    assert {"kinetic_title", "product_showcase"} <= set(MOTION_BLOCK_CATALOG)
+    assert {"statement_hook", "product_showcase"} <= set(MOTION_BLOCK_CATALOG)
 
 
 def test_motion_block_z_order_below_captions_and_compiles_video_spec():
@@ -145,21 +145,6 @@ def test_motion_block_z_order_below_captions_and_compiles_video_spec():
             "meta": {"content_type": "image/png"},
         }
     }
-
-    # Insert kinetic_title FIRST, then product_showcase SECOND — Z-order must still be
-    # product_showcase (main) < kinetic_title (title) < trk_caption (caption).
-    title_ops = motion_block_ops(
-        content,
-        block_id="kinetic_title",
-        props={"headline": "AI-Native Valuation", "eyebrow": "OXVALUE AI", "entrance_duration_s": 0.8},
-        resources=[],
-        clip_id="clp_title",
-        object_id="obj_title",
-        scene_id="scene_1",
-        start=30000,
-        end=480000,
-    )
-    content = apply_ops(content, title_ops, bound_digests={img_id: img_digest})
 
     showcase_ops = motion_block_ops(
         content,
@@ -181,7 +166,7 @@ def test_motion_block_z_order_below_captions_and_compiles_video_spec():
 
     validate_content(content, snapshots)
     orders = {t.track_id: t.order for t in content.timeline.tracks}
-    assert orders["trk_mg_main"] < orders["trk_mg_title"] < orders["trk_caption"]
+    assert orders["trk_mg_main"] < orders["trk_caption"]
 
     spec = compile_video_spec(
         content,
@@ -202,8 +187,6 @@ def test_motion_block_z_order_below_captions_and_compiles_video_spec():
         "url": "uploads/oxvalue-hero.png",
         "digest": img_digest,
     }
-    assert compiled_clips["clp_title"]["object"]["block_id"] == "kinetic_title"
-    assert compiled_clips["clp_title"]["source"] is None
 
 
 def test_product_showcase_requires_image_resource():
@@ -225,16 +208,16 @@ def test_motion_block_translate_safe_bounds():
     title = MotionBlockObject(
         kind="motion_block",
         object_id="obj_title_1",
-        block_id="kinetic_title",
+        block_id="statement_hook",
         layout=LayoutBox(x=0, y=0, width=1920, height=1080),
-        props={"headline": "OxValue", "position": "bottom_left"},
+        props={"headline": "OxValue"},
     )
     # Region-select upward adjustment and reset to 0 are allowed
     validate_motion_block_translate(title, x=0.0, y=0.0, width=1920.0, height=1080.0)
     validate_motion_block_translate(title, x=40.0, y=-80.0, width=1920.0, height=1080.0)
     # Pushing bottom_left card off the bottom edge (+110px) is blocked
-    with pytest.raises(ValueError, match="safe area"):
-        validate_motion_block_translate(title, x=0.0, y=110.0, width=1920.0, height=1080.0)
+    with pytest.raises(ValueError, match="safe canvas"):
+        validate_motion_block_translate(title, x=0.0, y=250.0, width=1920.0, height=1080.0)
 
 
 # --- Multi-scene transitions & audio gain envelopes ---
@@ -390,24 +373,6 @@ def test_new_motion_blocks_and_opaque_crossfade_compile():
         end=24 * tb,
     ), digests)
 
-    # Overlay pill_caption on Act 2 (lives on trk_mg_title, does not block main track crossfades)
-    content = apply_ops(content, motion_block_ops(
-        content,
-        block_id="kinetic_title",
-        props={
-            "eyebrow": "LIVE INTERFACE",
-            "headline": "Real-time Evidence Graph",
-            "surface_style": "pill_caption",
-            "position": "bottom_left",
-        },
-        resources=[],
-        clip_id="clp_pill",
-        object_id="obj_pill",
-        scene_id="scn_1",
-        start=5 * tb,
-        end=12 * tb,
-    ), digests)
-
     # Add centered crossfades across all 4 adjacent opaque main acts
     content = content.model_copy(update={
         "timeline": content.timeline.model_copy(update={
@@ -433,7 +398,6 @@ def test_new_motion_blocks_and_opaque_crossfade_compile():
     assert by_id["clp_hook"]["end_frame"] == 150 + 6
     assert by_id["clp_ui"]["start_frame"] == 150 - 6
     assert by_id["clp_cta"]["object"]["props"]["logo_surface"] == "light_pill"
-    assert by_id["clp_pill"]["object"]["props"]["surface_style"] == "pill_caption"
 
 
 def test_transparent_motion_block_rejects_crossfade():
@@ -825,7 +789,6 @@ from app.skills.blueprint import (
     BLUEPRINT_PATH,
     BlueprintAct,
     BlueprintAudioProfile,
-    BlueprintOverlay,
     BlueprintSfxCue,
     BlueprintTransition,
     SkillBlueprintV1,
@@ -862,7 +825,7 @@ from app.skills.store import import_external_skill
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
-def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
+def _make_foundation_blocks_blueprint() -> SkillBlueprintV1:
     acts = [
         BlueprintAct(
             act_id="act_1",
@@ -875,15 +838,6 @@ def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
             transition_after=BlueprintTransition(kind="wipe_reveal", duration_s=0.5),
         ),
         BlueprintAct(
-            act_id="act_2",
-            block_id="kinetic_title",
-            role="title",
-            target_duration_s=3.0,
-            min_duration_s=2.0,
-            required_slots=["headline"],
-            optional_slots=["subheadline"],
-        ),
-        BlueprintAct(
             act_id="act_3",
             block_id="product_showcase",
             role="showcase",
@@ -894,14 +848,6 @@ def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
             optional_slots=["url_bar", "callout_steps"],
             callout_windows_s=[(1.0, 2.8), (3.1, 5.2)],
             cursor_click_at_s=2.0,
-            overlays=[
-                BlueprintOverlay(
-                    overlay_id="act_3_overlay_1",
-                    rel_start_s=0.6,
-                    rel_end_s=3.4,
-                    style_defaults={"surface_style": "pill_caption", "position": "bottom_left"},
-                )
-            ],
             transition_after=BlueprintTransition(kind="crossfade", duration_s=0.5),
         ),
         BlueprintAct(
@@ -1012,9 +958,9 @@ def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
     ]
     sfx_cues = [
         BlueprintSfxCue(cue_id="sfx_1", recipe_id="sub_swell", act_index=0, anchor="act_start", offset_s=0.0, gain_db=-12.0),
-        BlueprintSfxCue(cue_id="sfx_2", recipe_id="callout_ping", act_index=2, anchor="act_start", offset_s=1.0, gain_db=-11.0),
-        BlueprintSfxCue(cue_id="sfx_3", recipe_id="swoosh_cut", act_index=5, anchor="cut_after", offset_s=-0.15, gain_db=-12.0),
-        BlueprintSfxCue(cue_id="sfx_4", recipe_id="stinger", act_index=12, anchor="act_start", offset_s=0.2, gain_db=-11.0),
+        BlueprintSfxCue(cue_id="sfx_2", recipe_id="callout_ping", act_index=1, anchor="act_start", offset_s=1.0, gain_db=-11.0),
+        BlueprintSfxCue(cue_id="sfx_3", recipe_id="swoosh_cut", act_index=4, anchor="cut_after", offset_s=-0.15, gain_db=-12.0),
+        BlueprintSfxCue(cue_id="sfx_4", recipe_id="stinger", act_index=11, anchor="act_start", offset_s=0.2, gain_db=-11.0),
     ]
     return SkillBlueprintV1(
         canvas={"width": 1920, "height": 1080, "fps_num": 30, "fps_den": 1, "background": "#0A0F16"},
@@ -1026,7 +972,7 @@ def _make_all_13_blocks_blueprint() -> SkillBlueprintV1:
 
 
 def _make_6_act_blueprint() -> SkillBlueprintV1:
-    full = _make_all_13_blocks_blueprint()
+    full = _make_foundation_blocks_blueprint()
     picked_ids = {
         "product_showcase",
         "metric_grid",
@@ -1079,7 +1025,7 @@ def _skill_draft_for_blueprint(name: str, bp: SkillBlueprintV1) -> SkillDraft:
 
 @pytest.mark.parity
 def test_compile_all_20_motion_blocks_and_zod_video_spec_parity():
-    bp = _make_all_13_blocks_blueprint()
+    bp = _make_foundation_blocks_blueprint()
     from typing import get_args
     from app.editing.catalog import MotionBlockId
     from app.editing.styles import INHERITABLE_BLOCK_STYLE_KEYS
@@ -1090,10 +1036,10 @@ def test_compile_all_20_motion_blocks_and_zod_video_spec_parity():
         BlueprintAct(act_id="act_17", block_id="logo_wall", role="partners", target_duration_s=2, min_duration_s=1),
         BlueprintAct(act_id="act_15", block_id="ui_montage", role="screens", target_duration_s=0.35, min_duration_s=0.2),
     ])
-    for index, block in enumerate(("cursor_magnetic_click", "zoom_follows_click", "browser_url_load"), 18):
+    for index, block in enumerate(("zoom_follows_click", "browser_url_load"), 18):
         bp.acts.append(BlueprintAct(act_id=f"act_{index}", block_id=block, role="interaction",
                                     target_duration_s=3, min_duration_s=1))
-    assert len(set(get_args(MotionBlockId))) == 20
+    assert len(set(get_args(MotionBlockId))) == 18
     assert set(MOTION_BLOCK_PROP_MODELS) == set(get_args(MotionBlockId))
     assert {a.block_id for a in bp.acts} == set(MOTION_BLOCK_CATALOG) == set(get_args(MotionBlockId)) == set(INHERITABLE_BLOCK_STYLE_KEYS)
 
@@ -1140,7 +1086,7 @@ def test_compile_all_20_motion_blocks_and_zod_video_spec_parity():
 
             # Verify HUD track has 1 corner TextObject badge per act
             hud_track = next(t for t in spec["tracks"] if t["track_id"] == "trk_slot_hud")
-            assert len(hud_track["clips"]) == 20
+            assert len(hud_track["clips"]) == 18
             for clip in hud_track["clips"]:
                 assert clip["object"]["kind"] == "text"
                 assert clip["object"]["style"]["background_mode"] == "pill"
@@ -1177,7 +1123,7 @@ def test_compile_all_20_motion_blocks_and_zod_video_spec_parity():
             if obj["kind"] != "motion_block":
                 continue
             block, props = obj["block_id"], obj["props"]
-            if block in {"zoom_follows_click", "cursor_magnetic_click"}:
+            if block == "zoom_follows_click":
                 props["click_at_s"] = 0
             elif block == "browser_url_load":
                 props.update(type_at_s=0.15, load_at_s=1.4)
@@ -1289,30 +1235,27 @@ def test_motion_tool_schema_discovers_blocks_at_call_time(name):
     ("browser_url_load", ["dsp_type_soft_key", "dsp_nav_forward"]),
 ])
 def test_interactive_catalog_and_blueprint_replacement(block_id, sfx):
-    from app.catalog.sync import RETIRED_BLOCK_IDS, builtin_rows
+    from app.catalog.sync import builtin_rows
     from app.skills.blueprint import extract_skill_draft_from_composition
 
     visuals, sounds = builtin_rows()
-    assert RETIRED_BLOCK_IDS.isdisjoint({row["preset_id"] for row in visuals if row["asset_kind"] == "block"})
     row = next(row for row in visuals if row["preset_id"] == block_id)
     assert row["recommended_sfx"] == sfx
     assert set(sfx) <= {sound["slug"] for sound in sounds}
     assert row["props_schema"]["additionalProperties"] is False
     clip = row["preview_spec"]["tracks"][0]["clips"][0]
     assert clip["source"] is None
-    assert bool(clip["object"]["resources"]) == (block_id != "cursor_magnetic_click")
+    assert clip["object"]["resources"]
     props = row["example_props"]
     with pytest.raises(ValueError, match="get_blocks"):
         MotionBlockObject(kind="motion_block", object_id="bad", layout=BOX, block_id=block_id,
                           props={**props, "unexpected": True})
 
     content = CompositionContent(settings=VersionSettings(width=1280, height=720))
-    resources = []
-    if block_id != "cursor_magnetic_click":
-        resources = [dict(path="media/private.png", snapshot_id=str(uuid4()),
+    resources = [dict(path="media/private.png", snapshot_id=str(uuid4()),
                           snapshot_digest="a" * 64, content_type="image/png")]
-        with pytest.raises(ValueError, match="pinned image"):
-            MotionBlockObject(kind="motion_block", object_id="missing", layout=BOX,
+    with pytest.raises(ValueError, match="pinned image"):
+        MotionBlockObject(kind="motion_block", object_id="missing", layout=BOX,
                               block_id=block_id, props=props)
     ops = motion_block_ops(content, block_id=block_id, props=props, resources=resources,
                            scene_id=None, clip_id="test", object_id="obj", start=0, end=180000)

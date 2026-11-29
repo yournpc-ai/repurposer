@@ -878,7 +878,15 @@ class ChatMessageResponse(BaseModel):
         if self.role in (MessageRole.ASSISTANT, MessageRole.USER) and self.steps is None:
             raw_steps = intent.get("steps")
             if isinstance(raw_steps, list) and raw_steps:
-                self.steps = raw_steps
+                if self.turn_state == "cancelled":
+                    self.steps = [
+                        {**s, "status": "stopped"}
+                        if isinstance(s, dict) and s.get("status") == "in_progress"
+                        else s
+                        for s in raw_steps
+                    ]
+                else:
+                    self.steps = raw_steps
         if "editor_media" in intent or "media_permission" in intent:
             self.intent = {key: intent[key] for key in (
                 "native_call_id", "media_job", "export_job", "media_result", "run_id",
@@ -888,7 +896,7 @@ class ChatMessageResponse(BaseModel):
             if intent.get("media_job") or intent.get("export_job"):
                 self.intent["operation"] = intent["tool"]
                 if "media_result" not in intent:
-                    self.intent["media_status"] = "accepted"
+                    self.intent["media_status"] = intent.get("media_status") or "accepted"
         elif "resumed_media" in intent:
             self.intent = {
                 k: v

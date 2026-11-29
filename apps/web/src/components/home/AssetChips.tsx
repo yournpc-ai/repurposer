@@ -12,7 +12,14 @@ import {
   formatChipDuration,
   useStagedFileMeta,
 } from "@/lib/stagedFiles"
-import type { StagingUpload } from "@/lib/stagingUploads"
+import { cn } from "@/lib/utils"
+
+export interface StagedChipItem {
+  localId: string
+  file: File
+  status: "uploading" | "done" | "error"
+  progress: number
+}
 
 /** Staged asset chips — the composer's TOP band (the "what I have" list
  * reads above the "what I want" text). Typed anatomy: video = thumbnail
@@ -21,18 +28,20 @@ import type { StagingUpload } from "@/lib/stagingUploads"
  * Batch A lifecycle (2026-09-18): each chip carries its upload state —
  * uploading = spinner + real %, error = a retry affordance, done = the
  * typed meta label as before. */
-export function AssetChips({
+export function AssetChips<T extends StagedChipItem>({
   items,
   onRemove,
   onRetry,
+  className,
 }: {
-  items: StagingUpload[]
-  onRemove: (item: StagingUpload) => void
-  onRetry: (item: StagingUpload) => void
+  items: T[]
+  onRemove: (item: T) => void
+  onRetry: (item: T) => void
+  className?: string
 }) {
   if (items.length === 0) return null
   return (
-    <div className="mb-3 flex flex-wrap gap-2">
+    <div className={cn("mb-3 flex flex-wrap gap-2", className)}>
       {items.map((item) => (
         <AssetChip
           key={item.localId}
@@ -50,7 +59,7 @@ function AssetChip({
   onRemove,
   onRetry,
 }: {
-  item: StagingUpload
+  item: StagedChipItem
   onRemove: () => void
   onRetry: () => void
 }) {
@@ -66,7 +75,10 @@ function AssetChip({
     : fileFormatLabel(file)
 
   return (
-    <span className="inline-flex h-8 max-w-60 items-center gap-1.5 rounded-md bg-muted py-0 pr-1.5 pl-1 text-xs text-foreground">
+    <span
+      data-upload-state={item.status}
+      className="inline-flex h-8 max-w-60 items-center gap-1.5 rounded-md bg-muted py-0 pr-1.5 pl-1 text-xs text-foreground"
+    >
       {meta.thumbUrl ? (
         <img
           src={meta.thumbUrl}

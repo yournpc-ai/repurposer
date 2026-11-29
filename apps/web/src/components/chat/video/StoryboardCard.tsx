@@ -212,7 +212,7 @@ export function StoryboardCard({
     ].filter(Boolean)
 
     return (
-      <div className="mt-2 flex max-w-md items-center gap-2 rounded-lg border border-subtle bg-card px-3 py-2.5 shadow-resting transition-colors hover:bg-accent">
+      <div className="group/sb mt-2 flex w-full max-w-md items-center gap-1.5 rounded-xl border border-subtle bg-card p-2 pr-2 shadow-resting transition-colors hover:border-foreground/15 hover:bg-accent/50">
         <button
           type="button"
           onClick={() =>
@@ -229,26 +229,28 @@ export function StoryboardCard({
                 : {}),
             })
           }
-          className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
+          aria-label={compName}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1 text-left focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-foreground">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/80 text-foreground transition-colors group-hover/sb:bg-muted">
             <Film className="size-4" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-foreground">
+            <span className="block truncate text-[13.5px] font-medium leading-5 text-foreground">
               {compName}
             </span>
-            <span className="block truncate text-xs text-muted-foreground">
+            <span className="block truncate text-xs leading-4 text-muted-foreground">
               {metaParts.length > 0
                 ? metaParts.join(" · ")
                 : t("workbench.storyboard.cardSubtitle")}
             </span>
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-            <span>{t("workbench.storyboard.openRightAction")}</span>
-            <ArrowUpRight className="size-3.5" />
-          </span>
+          <ArrowUpRight
+            aria-hidden
+            className="mr-0.5 size-4 shrink-0 text-muted-foreground/70 transition-transform duration-150 group-hover/sb:translate-x-0.5 group-hover/sb:-translate-y-0.5 group-hover/sb:text-foreground"
+          />
         </button>
+        <span aria-hidden className="h-5 w-px shrink-0 bg-border/60" />
         <button
           type="button"
           title={t("workbench.storyboard.openAction")}
@@ -261,7 +263,7 @@ export function StoryboardCard({
               title: t("workbench.storyboard.tabTitle", { name: compName }),
             })
           }
-          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
           <FileText className="size-4" />
         </button>

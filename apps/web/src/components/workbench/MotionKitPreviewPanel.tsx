@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react"
-import { Player } from "@remotion/player"
+import { Player, Thumbnail } from "@remotion/player"
 import {
   Badge as KitBadge,
   BrowserFrame,
@@ -40,6 +40,13 @@ interface KitPrimitiveItem {
 
 const DARK_TOKENS = resolveMotionKitTokens(STYLE_PRESETS.institutional_dark)
 const LIGHT_TOKENS = resolveMotionKitTokens(STYLE_PRESETS.swiss_paper)
+const KIT_PREVIEW = {
+  durationInFrames: 90,
+  fps: 30,
+  compositionWidth: 1920,
+  compositionHeight: 1080,
+  style: { width: "100%" },
+}
 
 const KitFrame: React.FC<{ dark?: boolean; children: React.ReactNode }> = ({
   dark = true,
@@ -312,6 +319,7 @@ export default function MotionKitPreviewPanel({
 }) {
   const { t, i18n } = useTranslation()
   const workbench = useOptionalWorkbench()
+  const showActions = Boolean(workbench || onUsePreset)
   const [active, setActive] = useState<string | null>(null)
   const zh = i18n.language.startsWith("zh")
 
@@ -371,11 +379,7 @@ export default function MotionKitPreviewPanel({
         {isActive ? (
           <Player
             component={item.preview}
-            durationInFrames={90}
-            fps={30}
-            compositionWidth={1920}
-            compositionHeight={1080}
-            style={{ width: "100%" }}
+            {...KIT_PREVIEW}
             autoPlay
             loop
             initiallyMuted
@@ -387,12 +391,34 @@ export default function MotionKitPreviewPanel({
             type="button"
             onClick={() => setActive(item.id)}
             aria-label={t("chat.candidates.playPreset", { title: zh ? item.name_zh : item.name })}
-            className="absolute inset-0 grid place-items-center px-3 text-center text-muted-foreground"
+            className="absolute inset-0 grid place-items-center focus-visible:outline-2 focus-visible:-outline-offset-2"
           >
-            <span className="max-w-full truncate text-[11px] font-medium">{item.id}</span>
-            <Play className="absolute right-2 bottom-2 size-3" />
+            <Thumbnail component={item.preview} {...KIT_PREVIEW} frameToDisplay={KIT_PREVIEW.durationInFrames / 2} />
+            <span className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full border border-subtle bg-card text-foreground">
+              <Play size={14} />
+            </span>
           </button>
         )}
+      </div>
+    )
+  }
+
+  function renderActions(item: KitPrimitiveItem, title: string) {
+    return (
+      <div className="inline-flex items-center justify-end gap-1.5">
+        {!workbench ? (
+          <Button variant="ghost" size="sm" icon={<Copy size={13} />} onClick={() => handleCopy(item, title)}>
+            {t("common.copy")}
+          </Button>
+        ) : null}
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
+          onClick={() => handleAction(item, title)}
+        >
+          {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
+        </Button>
       </div>
     )
   }
@@ -408,7 +434,7 @@ export default function MotionKitPreviewPanel({
                 <th className="ui-th-table__th">{t("presetsPage.colName")}</th>
                 <th className="ui-th-table__th">{t("presetsPage.colCategory")}</th>
                 <th className="ui-th-table__th">{t("presetsPage.colSummary")}</th>
-                <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>
+                {showActions && <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>}
               </tr>
             </thead>
             <tbody className="ui-th-table__body">
@@ -433,23 +459,9 @@ export default function MotionKitPreviewPanel({
                     <td className="ui-th-table__td max-w-sm text-xs text-muted-foreground">
                       {zh ? item.summary_zh : item.summary}
                     </td>
-                    <td className="ui-th-table__td whitespace-nowrap text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        {!workbench ? (
-                          <Button variant="ghost" size="sm" icon={<Copy size={13} />} onClick={() => handleCopy(item, title)}>
-                            {t("common.copy")}
-                          </Button>
-                        ) : null}
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
-                          onClick={() => handleAction(item, title)}
-                        >
-                          {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
-                        </Button>
-                      </div>
-                    </td>
+                    {showActions && (
+                      <td className="ui-th-table__td whitespace-nowrap text-right">{renderActions(item, title)}</td>
+                    )}
                   </tr>
                 )
               })}
@@ -483,21 +495,11 @@ export default function MotionKitPreviewPanel({
                   {zh ? item.summary_zh : item.summary}
                 </p>
               </div>
-              <div className="mt-auto flex items-center justify-end gap-1.5 border-t border-subtle pt-2">
-                {!workbench ? (
-                  <Button variant="ghost" size="sm" icon={<Copy size={13} />} onClick={() => handleCopy(item, title)}>
-                    {t("common.copy")}
-                  </Button>
-                ) : null}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
-                  onClick={() => handleAction(item, title)}
-                >
-                  {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
-                </Button>
-              </div>
+              {showActions && (
+                <div className="mt-auto flex items-center justify-end gap-1.5 border-t border-subtle pt-2">
+                  {renderActions(item, title)}
+                </div>
+              )}
             </article>
           )
         })}

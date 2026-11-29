@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select
 
 from app.agents.tool_loop import ContextSnapshot
 from app.models.database import AsyncSessionLocal
-from app.models.schemas import AssetStatus
+from app.models.schemas import AssetStatus, AssetType
 from app.models.tables import Asset, Composition, CompositionVersion, Conversation, PageReading, Project, SourceSnapshot
 from app.tools.world import normalize_page_url
 
@@ -266,9 +266,18 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
                                .order_by(Asset.created_at))).all()
     from app.pipeline.assets import asset_text_content
     for asset in assets:
+        # Opportunistically auto-discovered subpages that failed capture are noise
+        # when the parent page is already in the project; omit them so the agent
+        # doesn't waste turns retrying dead subpages.
+        if (
+            asset.type == AssetType.WEB_PAGE
+            and asset.processing_status == AssetStatus.FAILED
+            and (asset.meta or {}).get("discovered_from")
+        ):
+            continue
         # Material content is available without manufacturing a new reading.
         text = asset_text_content(asset)
-        resources.append((f"asset:{asset.id}", {
+        entry = {
             "kind": "asset", "asset_id": str(asset.id), "type": getattr(asset.type, "value", asset.type),
             "name": asset.title or asset.display_name, "status": getattr(asset.processing_status, "value", asset.processing_status),
             "text": text if asset.processing_status == AssetStatus.COMPLETED else "",
@@ -276,7 +285,10 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             "url": (asset.meta or {}).get("capture_url"),
             "captured_view_count": len((asset.meta or {}).get("shots") or []),
             "language": (asset.meta or {}).get("language"),
-        }))
+        }
+        if asset.processing_status == AssetStatus.FAILED and asset.processing_error:
+            entry["error"] = asset.processing_error
+        resources.append((f"asset:{asset.id}", entry))
     snapshots = (await db.scalars(
         select(SourceSnapshot).outerjoin(Asset, SourceSnapshot.asset_id == Asset.id)
         .where(SourceSnapshot.owner_id == owner_id, or_(

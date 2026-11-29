@@ -60,3 +60,19 @@ it("restores an in-flight native job and stops its original opening after refres
   expect(await screen.findByText("Recording outcome unknown")).toBeDefined()
   expect(screen.queryByRole("button", { name: "chat.stop" })).toBeNull()
 })
+
+it.each([true, false])("shows the composer only for a non-ask confirmation (ask=%s)", async (ask) => {
+  const question = { id: "q", content: "Proceed?", role: "assistant", answer: null,
+    intent: ask ? { ask_activity_id: "q" } : {},
+    question: { kind: "question", question: "Proceed?", options: [{ id: "yes", label: "Continue" }] } }
+  vi.mocked(apiFetch).mockImplementation(async path => {
+    if (path.includes("/chat/conversation?")) return Response.json({ id: "c", pending_question: question })
+    if (path.endsWith("/messages")) return Response.json({ items: [question] })
+    return new Response(null, {status: 404})
+  })
+  const {container} = render(<AgentThread projectId="p" prompt="" onProjectChanged={vi.fn()} />)
+  await screen.findByText("Continue")
+  const composer = container.querySelector<HTMLElement>('[data-slot="chat-composer"]')!
+  expect(getComputedStyle(composer).display === "none").toBe(ask)
+  expect(composer.getAttribute("aria-hidden")).toBe(ask ? "true" : null)
+})

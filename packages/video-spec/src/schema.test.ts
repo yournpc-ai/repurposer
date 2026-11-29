@@ -113,14 +113,12 @@ test("the serialized native block library accepts all twenty IDs and validates i
       object_id: "block", layout: clip.object.layout, fit: "cover", transform: clip.object.transform, opacity: 1 };
     return videoSpecSchema.parse({ ...base, tracks: [{ ...base.tracks[0], clips: [{ ...clip, object, animations: [] }] }] });
   };
-  for (const id of ["statement_hook", "kinetic_title", "product_showcase", "metric_grid", "closing_cta",
+  for (const id of ["statement_hook", "product_showcase", "metric_grid", "closing_cta",
     "chat_demo", "device_mockup", "flow_diagram", "split_compare", "step_timeline", "bento_features", "data_chart", "quote_proof", "kinetic_beat", "ui_montage"]) {
     parse(id);
   }
   parse("code_terminal", [], { lines: ["make"] });
   parse("logo_wall", [], { items: [{ text: "Forma" }] });
-  parse("cursor_magnetic_click", [], { headline: "Go", cta_label: "Open" });
-  assert.throws(() => parse("cursor_magnetic_click", [], { headline: "Go" }));
   for (const target of [0.1, 0.9]) {
     parse("zoom_follows_click", [image], { target_x: target, target_y: target });
   }
@@ -141,7 +139,6 @@ test("the serialized native block library accepts all twenty IDs and validates i
   for (const [id, props, key] of [
     ["browser_url_load", { url_text: "example.org" }, "type_at_s"],
     ["browser_url_load", { url_text: "example.org" }, "load_at_s"],
-    ["cursor_magnetic_click", { headline: "Go", cta_label: "Open" }, "click_at_s"],
     ["zoom_follows_click", target, "click_at_s"],
   ] as const) {
     parse(id, [image], { ...props, [key]: 0 });

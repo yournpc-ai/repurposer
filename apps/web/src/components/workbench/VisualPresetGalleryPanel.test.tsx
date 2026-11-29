@@ -12,6 +12,11 @@ vi.mock("./WorkbenchContext", () => ({
   useOptionalWorkbench: () => ({ citeText: cite }),
 }))
 vi.mock("@/lib/api", () => ({ apiFetch: vi.fn() }))
+vi.mock("@repurposer/video-remotion", () => ({ Video: () => null }))
+vi.mock("@remotion/player", () => ({
+  Thumbnail: ({ frameToDisplay }: { frameToDisplay: number }) =>
+    <span data-testid="preview-frame">{frameToDisplay}</span>,
+}))
 vi.mock("motion/react", () => ({ useReducedMotion: () => false }))
 vi.mock("@/components/chat/video/MotionPresetPlayer", () => ({
   default: ({ title, spec }: { title: string; spec: { duration_frames: number } }) =>
@@ -21,7 +26,7 @@ vi.mock("@/components/chat/video/MotionPresetPlayer", () => ({
 const block = {
   name: "Logo Wall", name_zh: "标志墙", id: "logo_wall", category: "logos_partners",
   summary: "Rolling partner logos", recommended_sfx: ["dsp_velvet_pass"],
-  preview_spec: { duration_frames: 90, width: 1280, height: 720 }, preview_duration_s: 3,
+  preview_spec: { fps: { num: 30, den: 1 }, duration_frames: 90, width: 1280, height: 720 }, preview_duration_s: 3,
 }
 const text = { ...block, name: "Neon Pulse", name_zh: "霓虹辉光", id: "neon_pulse", category: "fx_display", recommended_sfx: [] }
 const stage = { ...block, name: "Stage", name_zh: "舞台", id: "stage", category: "devices" }
@@ -40,8 +45,8 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals() })
 
-function gallery(kind: "block" | "text_preset", language: "en" | "zh" = "en") {
-  return render(<I18nextProvider i18n={createI18n(language)}><VisualPresetGalleryPanel kind={kind} /></I18nextProvider>)
+function gallery(kind: "block" | "text_preset", language: "en" | "zh" = "en", view: "grid" | "list" = "grid") {
+  return render(<I18nextProvider i18n={createI18n(language)}><VisualPresetGalleryPanel kind={kind} view={view} /></I18nextProvider>)
 }
 
 describe("visual preset galleries", () => {
@@ -61,10 +66,13 @@ describe("visual preset galleries", () => {
     expect(screen.getByRole("status").textContent).toBe("No matching presets")
   })
 
-  it("mounts just the active shared player, loops on hover and supports explicit preview", async () => {
-    gallery("block")
-    const logo = await screen.findByRole("article", { name: "Logo Wall" })
-    const stageCard = screen.getByRole("article", { name: "Stage" })
+  it.each(["grid", "list"] as const)("shows preview frames before and after hover in %s view", async (view) => {
+    gallery("block", "en", view)
+    const role = view === "grid" ? "article" : "row"
+    const logo = await screen.findByRole(role, { name: /Logo Wall/ })
+    const stageCard = screen.getByRole(role, { name: /Stage/ })
+    expect(within(logo).getByTestId("preview-frame").textContent).toBe("45")
+    expect(within(stageCard).getByTestId("preview-frame")).toBeTruthy()
     expect(screen.queryByTestId("player")).toBeNull()
     fireEvent.mouseEnter(logo)
     expect(within(logo).getByTestId("player").textContent).toBe("90")
@@ -73,6 +81,7 @@ describe("visual preset galleries", () => {
     expect(within(logo).queryByTestId("player")).toBeNull()
     expect(within(stageCard).getByTestId("player")).toBeTruthy()
     fireEvent.mouseLeave(stageCard)
+    expect(screen.getAllByTestId("preview-frame")).toHaveLength(2)
     expect(screen.queryByTestId("player")).toBeNull()
     fireEvent.click(within(logo).getByRole("button", { name: "Play Logo Wall" }))
     expect(document.activeElement).toBe(within(logo).getByTestId("player"))

@@ -166,11 +166,13 @@ def _parse_tool_arguments(name: str, raw: str, finish_reason: str | None) -> dic
         raise LLMSchemaError(
             f"tool call {name!r} arguments did not parse "
             f"(finish_reason={finish_reason}; truncation or malformation): {exc}\n"
-            f"Raw: {raw[:500]}"
+            f"Raw: {raw[:500]}",
+            tool_name=name,
         ) from exc
     if not isinstance(arguments, dict):
         raise LLMSchemaError(
-            f"tool call {name!r} arguments are not a JSON object: {raw[:200]}"
+            f"tool call {name!r} arguments are not a JSON object: {raw[:200]}",
+            tool_name=name,
         )
     return arguments
 

@@ -33,8 +33,6 @@ def test_extract_skill_draft_strips_private_snapshots_and_copy():
     ]
     assert bp.acts[0].transition_after is not None
     assert bp.acts[0].transition_after.duration_s == pytest.approx(0.4, abs=0.01)
-    assert len(bp.acts[1].overlays) == 1
-    assert bp.acts[1].overlays[0].style_defaults["surface_style"] == "pill_caption"
     assert bp.audio_profile.has_bgm is True
     assert bp.audio_profile.bgm_fade_in_s == pytest.approx(1.2, abs=0.05)
     assert bp.audio_profile.bgm_fade_out_s == pytest.approx(2.0, abs=0.05)

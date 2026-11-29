@@ -124,8 +124,9 @@ describe("historical answers in the work rail", () => {
       ],
       ctx,
     )
-    expect(out).toHaveLength(1)
-    expect(out[0]).toMatchObject({ id: "m1", seq: 9, content: "", activity: {
+    expect(out).toHaveLength(2)
+    expect(out[0]).toMatchObject({ id: "m1-echo", seq: 9, content: "let me ask you something", questionEcho: true })
+    expect(out[1]).toMatchObject({ id: "m1", seq: 9, content: "", activity: {
       tool_name: "ask_user", receipt: { question: "which language?", decisions: [{ label: "English" }] },
     } })
 
@@ -381,7 +382,9 @@ describe("pending questions", () => {
       ],
       ctx,
     )
-    expect(out).toEqual([])
+    expect(out).toEqual([
+      expect.objectContaining({ id: "m1", content: "let me ask", questionEcho: true }),
+    ])
   })
 
 
@@ -600,9 +603,11 @@ it("upload refs stay on a follow-up question's framing speech through QA hydrati
     question: { kind: "question", question: "还要调整吗？", options: [{ id: "yes", label: "调整" }] },
   })
   const pending = mapHistoryRows([question], ctx)
-  expect(pending.find((m) => m.id === "upload-question-artifacts")?.outputRefs).toEqual(["uploaded-video"])
+  expect(pending.find((m) => m.outputRefs?.length)?.outputRefs).toEqual(["uploaded-video"])
+  expect(pending.find((m) => m.content.includes("上传好了"))).toBeTruthy()
   const answered = mapHistoryRows([{ ...question, answer: { kind: "option", option_id: "yes" } }], ctx)
-  expect(answered.find((m) => m.id === "upload-question-artifacts")?.outputRefs).toEqual(["uploaded-video"])
+  expect(answered.find((m) => m.outputRefs?.length)?.outputRefs).toEqual(["uploaded-video"])
+  expect(answered.find((m) => m.content.includes("上传好了"))).toBeTruthy()
 })
 
 
@@ -655,7 +660,35 @@ describe("question groups", () => {
       }),
     ], ctx)
 
-    expect(messages).toHaveLength(0)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      id: "group-pending",
+      content: "Brand evidence is ready.",
+      questionEcho: true,
+    })
+  })
+
+  it("preserves framing prose on ask_user rows backed by a sibling ask_activity_id", () => {
+    const out = mapHistoryRows([
+      row({
+        id: "ask-with-sibling",
+        content: "三个页面我都看完了，开工前有三个岔路口得你拍板：",
+        intent: { type: "ask_user", ask_activity_id: "act-ask-1" },
+        question: {
+          kind: "question",
+          question: "开工前确认三件事",
+          options: [],
+          items: [{ slot: "aspect", question: "画幅用哪种比例？", options: [{ id: "16:9", label: "16:9 横版", value: "16:9" }] }],
+        },
+        answer: { kind: "group", group_digest: "d", answers: [{ slot: "aspect", kind: "option", option_id: "16:9" }], answered_at: "2026-01-01T00:00:00Z" },
+      }),
+    ], ctx)
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({
+      id: "ask-with-sibling",
+      content: "三个页面我都看完了，开工前有三个岔路口得你拍板：",
+      questionEcho: true,
+    })
   })
 
   it("replays persisted semantic activity detail and ignores malformed detail safely", () => {

@@ -6,7 +6,7 @@ import {
   typeSize,
   type Frame,
   type StudioStyle,
-  PinnedImage,
+  PinnedImage, Heading,
 } from "./Stage";
 
 interface Props extends StudioStyle {
@@ -27,7 +27,7 @@ export function LogoWallBlock({
   const spotlight = props.mode === "spotlight_lockup";
   const active = Math.min(
     props.items.length - 1,
-    Math.floor((frame.tSec / frame.durSec) * props.items.length),
+    Math.max(0, Math.floor((frame.tSec / frame.durSec) * props.items.length)),
   );
   const count = props.items.length;
   const repeated = marquee
@@ -37,29 +37,7 @@ export function LogoWallBlock({
       : props.items;
   return (
     <Stage style={props} frame={frame}>
-      <div style={{ position: "absolute", top: 140, left: 148, right: 148 }}>
-        <div
-          style={{
-            fontSize: 24,
-            letterSpacing: ".13em",
-            textTransform: "uppercase",
-            color: c.accentText,
-          }}
-        >
-          {props.eyebrow}
-        </div>
-        <div
-          style={{
-            fontSize: typeSize(props.headline ?? "", 96, 1600, 2),
-            fontWeight: 700,
-            letterSpacing: "-.05em",
-            lineHeight: 1.1,
-            marginTop: 22,
-          }}
-        >
-          {props.headline}
-        </div>
-      </div>
+      <Heading title={props.headline} eyebrow={props.eyebrow} colors={c}/>
       <div
         style={{
           position: "absolute",
@@ -112,7 +90,7 @@ export function LogoWallBlock({
             >
               {item.resource_index != null ? (
                 <div style={{ height: spotlight ? 220 : 92 }}>
-                  <PinnedImage src={frame.resources[item.resource_index]} />
+                  <PinnedImage fit="contain" src={frame.resources[item.resource_index]} />
                 </div>
               ) : (
                 item.text

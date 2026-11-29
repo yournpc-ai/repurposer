@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { KineticBeatBlock } from "../../../../packages/video-remotion/src/blocks/KineticBeatBlock";
@@ -7,7 +7,14 @@ import { UiMontageBlock } from "../../../../packages/video-remotion/src/blocks/U
 import { evaluateCamera } from "../../../../packages/video-remotion/src/engine/camera";
 import { activeFocusStyle, type Frame } from "../../../../packages/video-remotion/src/blocks/Stage";
 
+vi.mock("remotion", async (original) => ({
+  ...await original<typeof import("remotion")>(),
+  useVideoConfig: () => ({ width: 1920, height: 1080, fps: 30, durationInFrames: 60 }),
+  useCurrentFrame: () => 0,
+}));
+
 const frame: Frame = {
+  fps: 30, cueOffsetFrames: 0,
   tSec: 0, durSec: 2, width: 1920, height: 1080, scaleUnit: 1, fontFamily: "sans-serif",
   resources: ["first.png", "second.png", "third.png"],
 };

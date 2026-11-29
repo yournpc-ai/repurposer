@@ -79,6 +79,12 @@ class DeferredFrames:
 
         return queued
 
+    def clear_buffered(self) -> None:
+        """Drop buffered iter-0 preamble frames (e.g. suppressed quiet-research
+        chatter) without marking the turn rejected so later terminal speech
+        still paces cleanly."""
+        self._frames.clear()
+
     def retract(self) -> None:
         """REJECT seat: a rejected call's queued prose is retracted speech —
         clear the stale queue at once and mark the turn, STAYING ARMED (the

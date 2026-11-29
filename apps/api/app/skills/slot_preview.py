@@ -489,14 +489,10 @@ def _plan_act_slots(
                 {"text": copy_slot(f"items[{i}].text", "关键词", "Keyword"), "icon": icons[i % len(icons)]}
                 for i in range(count)
             ]
-    elif bid in {"cursor_magnetic_click", "zoom_follows_click", "browser_url_load"}:
-        if bid != "cursor_magnetic_click":
-            add_image_slot("image_resource", "产品截图", "Product screen",
-                           width=1280, height=720, aspect_ratio="16:9", res_index=0)
-        if bid == "cursor_magnetic_click":
-            replacement["headline"] = copy_slot("headline", "主张", "Headline")
-            replacement["cta_label"] = copy_slot("cta_label", "按钮文案", "Action")
-        elif bid == "zoom_follows_click":
+    elif bid in {"zoom_follows_click", "browser_url_load"}:
+        add_image_slot("image_resource", "产品截图", "Product screen",
+                       width=1280, height=720, aspect_ratio="16:9", res_index=0)
+        if bid == "zoom_follows_click":
             replacement.update(target_x=0.5, target_y=0.5)
         else:
             replacement["url_text"] = copy_slot("url_text", "网址", "Web address")
@@ -543,33 +539,6 @@ def _plan_act_slots(
                 example_en="{code} One concise line framing the audience or context",
             )
             replacement["subheadline"] = _truncate(s_sub.example_value, 200)
-
-    elif bid == "kinetic_title":
-        s_head = allocator.next(
-            act_index=act_index,
-            act_id=act.act_id,
-            block_id=bid,
-            slot_key="headline",
-            kind="text",
-            label_zh="屏幕强调标题",
-            label_en="Screen Impact Title",
-            example_zh="{code} 屏幕强调标题 · 核心观点",
-            example_en="{code} Screen Impact Title · Key Thesis",
-        )
-        replacement["headline"] = _truncate(s_head.example_value, 140)
-        if "subheadline" in act.required_slots or "subheadline" in act.optional_slots:
-            s_sub = allocator.next(
-                act_index=act_index,
-                act_id=act.act_id,
-                block_id=bid,
-                slot_key="subheadline",
-                kind="text",
-                label_zh="标题副文",
-                label_en="Title Subheadline",
-                example_zh="{code} 简短展开说明或节奏承接",
-                example_en="{code} Brief supporting subtitle or transition line",
-            )
-            replacement["subheadline"] = _truncate(s_sub.example_value, 180)
 
     elif bid == "product_showcase":
         add_image_slot(
@@ -1176,7 +1145,7 @@ def _plan_act_slots(
         raise ValueError(f"Unsupported motion block: {bid}")
 
     # Guarantee opaque canvas backdrop on main acts so blueprint transitions validate cleanly
-    if bid not in {"kinetic_title", "kinetic_beat", "ui_montage"}:
+    if bid not in {"kinetic_beat", "ui_montage"}:
         replacement.setdefault("show_backdrop", True)
 
     merged_props = act_for_bind.bind_props(replacement)
@@ -1199,18 +1168,6 @@ def count_blueprint_slots(blueprint: SkillBlueprintV1) -> int:
             generate_png=False,
             placeholder_resources=None,
         )
-        for ov_idx, _ in enumerate(act.overlays):
-            allocator.next(
-                act_index=idx,
-                act_id=act.act_id,
-                block_id="kinetic_title",
-                slot_key=f"overlay[{ov_idx}].headline",
-                kind="text",
-                label_zh=f"叠加角标标题 #{ov_idx + 1}",
-                label_en=f"Overlay Title #{ov_idx + 1}",
-                example_zh="{code} 叠加标注短句",
-                example_en="{code} Overlay Callout",
-            )
     return len(allocator.items)
 
 
@@ -1325,7 +1282,6 @@ def compile_blueprint_slot_preview_with_assets(
 
     scenes: list[Scene] = []
     main_clips: list[Clip] = []
-    title_clips: list[Clip] = []
     hud_clips: list[Clip] = []
     act_windows: list[tuple[int, int, str]] = []
 
@@ -1380,7 +1336,7 @@ def compile_blueprint_slot_preview_with_assets(
             props=merged_props,
             resources=act_resources,
             layout=LayoutBox(x=0, y=0, width=float(width), height=float(height)),
-            fit="cover" if act.block_id != "kinetic_title" else "contain",
+            fit="cover",
         )
         main_clips.append(
             Clip(
@@ -1392,48 +1348,6 @@ def compile_blueprint_slot_preview_with_assets(
                 animations=[],
             )
         )
-
-        # Preserve act overlays with numbered headline slots
-        for ov_idx, ov in enumerate(act.overlays):
-            s_ov = allocator.next(
-                act_index=idx,
-                act_id=act.act_id,
-                block_id="kinetic_title",
-                slot_key=f"overlay[{ov_idx}].headline",
-                kind="text",
-                label_zh=f"叠加角标标题 #{ov_idx + 1}",
-                label_en=f"Overlay Title #{ov_idx + 1}",
-                example_zh="{code} 叠加标注短句",
-                example_en="{code} Overlay Callout",
-            )
-            ov_defaults = dict(ov.style_defaults)
-            if override_style:
-                for k in INHERITABLE_BLOCK_STYLE_KEYS["kinetic_title"]:
-                    ov_defaults.pop(k, None)
-            ov_props = {**ov_defaults, "headline": _truncate(s_ov.example_value, 140)}
-            ov_start = max(start, min(end - quantize_up_ticks(0.4), start + quantize_up_ticks(ov.rel_start_s)))
-            ov_dur = max(1.0, ov.rel_end_s - ov.rel_start_s)
-            ov_end = min(end - quantize_up_ticks(0.1), ov_start + quantize_up_ticks(ov_dur))
-            if ov_end > ov_start:
-                title_clips.append(
-                    Clip(
-                        clip_id=f"clp_slot_ov_{idx + 1}_{ov_idx + 1}",
-                        range=TimeRange(start=ov_start, end=ov_end),
-                        scene_id=scene_id,
-                        source=None,
-                        object=MotionBlockObject(
-                            kind="motion_block",
-                            object_id=f"obj_slot_ov_{idx + 1}_{ov_idx + 1}",
-                            block_id="kinetic_title",
-                            block_version=1,
-                            props=ov_props,
-                            resources=[],
-                            layout=LayoutBox(x=0, y=0, width=float(width), height=float(height)),
-                            fit="contain",
-                        ),
-                        animations=[],
-                    )
-                )
 
         # Per-act corner slot HUD badge on dedicated top caption track
         act_slots = allocator.items[first_slot_before:]
@@ -1499,10 +1413,6 @@ def compile_blueprint_slot_preview_with_assets(
     tracks: list[Track] = [
         Track(track_id="trk_slot_main", kind="visual", role="main", order=0, clips=main_clips),
     ]
-    if title_clips:
-        tracks.append(
-            Track(track_id="trk_slot_title", kind="visual", role="title", order=1, clips=title_clips)
-        )
     if hud_clips:
         tracks.append(
             Track(track_id="trk_slot_hud", kind="visual", role="caption", order=10, clips=hud_clips)

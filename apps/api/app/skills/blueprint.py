@@ -96,7 +96,6 @@ BLUEPRINT_CAPABILITY = "slot_blueprint_v1"
 
 # Props that carry brand/project-specific content (stripped during extraction).
 _CONTENT_PROP_KEYS: dict[str, set[str]] = {
-    "cursor_magnetic_click": {"eyebrow", "headline", "cta_label", "subcopy"},
     "zoom_follows_click": {"headline", "callout_label", "target_x", "target_y"},
     "browser_url_load": {"url_text", "headline", "badge"},
     "kinetic_beat": {"headline", "highlight_phrase", "prefix", "words", "left_text", "right_text", "badge_text", "items"},
@@ -112,7 +111,6 @@ _CONTENT_PROP_KEYS: dict[str, set[str]] = {
     "data_chart": {"title", "points", "eyebrow", "subtitle", "unit"},
     "quote_proof": {"quote", "author", "role_or_source", "verification_badge", "highlight_phrase"},
     "statement_hook": {"eyebrow", "headline", "highlight_phrase", "subheadline"},
-    "kinetic_title": {"eyebrow", "headline", "subheadline"},
     "product_showcase": {"url_bar", "badge", "callout", "callout_steps", "cursor"},
     "metric_grid": {"eyebrow", "title", "items"},
     "closing_cta": {"brand_name", "tagline", "cta_label", "url_text"},
@@ -121,7 +119,6 @@ _CONTENT_PROP_KEYS: dict[str, set[str]] = {
 _NARRATIVE_STYLE = {"theme", "backdrop_style", "accent_color", "show_backdrop"}
 
 _STYLE_PROP_KEYS: dict[str, set[str]] = {
-    "cursor_magnetic_click": _NARRATIVE_STYLE,
     "zoom_follows_click": (_NARRATIVE_STYLE - {"accent_color"}) | {"zoom_scale", "click_at_ratio"},
     "browser_url_load": _NARRATIVE_STYLE - {"accent_color"},
     "kinetic_beat": _NARRATIVE_STYLE | {"mode", "rows", "badge_icon", "scale_emphasis", "entrance_duration_s"},
@@ -137,7 +134,6 @@ _STYLE_PROP_KEYS: dict[str, set[str]] = {
     "data_chart": _NARRATIVE_STYLE | {"highlight_index", "chart_type"},
     "quote_proof": _NARRATIVE_STYLE | {"highlight_at_s"},
     "statement_hook": {"backdrop_style", "highlight_at_s", "theme", "layout_variant", "accent_color", "entrance_duration_s", "exit_duration_s", "show_backdrop"},
-    "kinetic_title": {"align", "position", "entrance_duration_s", "exit_duration_s", "accent_color", "text_color", "surface_style"},
     "product_showcase": {"camera_preset", "backdrop_style", "scroll_from_y", "scroll_to_y", "theme", "chrome_mode", "camera_motion", "entrance_duration_s", "zoom_scale", "focus_x", "focus_y", "accent_color", "show_backdrop"},
     "metric_grid": {"backdrop_style", "columns", "theme", "accent_color", "stagger_s", "count_up", "show_backdrop"},
     "closing_cta": {"backdrop_style", "theme", "accent_color", "entrance_duration_s", "logo_surface", "show_backdrop"},
@@ -161,17 +157,6 @@ class BlueprintTransition(BaseModel):
     duration_s: float = Field(gt=0, allow_inf_nan=False)
 
 
-class BlueprintOverlay(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    overlay_id: str
-    block_id: Literal["kinetic_title"] = "kinetic_title"
-    block_version: Literal[1] = 1
-    rel_start_s: float = Field(ge=0.0)
-    rel_end_s: float = Field(gt=0.0)
-    style_defaults: dict[str, Any] = Field(default_factory=dict)
-    required_slots: list[str] = Field(default_factory=lambda: ["headline"])
-
-
 class BlueprintAct(BaseModel):
     model_config = ConfigDict(extra="forbid")
     act_id: str
@@ -186,7 +171,6 @@ class BlueprintAct(BaseModel):
     resource_count: int | None = Field(default=None, ge=1, le=16, exclude_if=lambda v: v is None)
     has_narration: bool = False
     transition_after: BlueprintTransition | None = None
-    overlays: list[BlueprintOverlay] = Field(default_factory=list)
 
     # Timing survives a remake. Only the replacement slot supplies geometry or copy.
     cursor_click_at_s: CueSecond | None = None
@@ -372,13 +356,9 @@ def _render_skill_md(name: str, description: str, bp: SkillBlueprintV1) -> str:
         req = ", ".join(act.required_slots) or "—"
         if act.resource_count:
             req += f" ({act.resource_count} ordered images)"
-        opt_parts = list(act.optional_slots)
-        if act.overlays:
-            opt_parts.append("overlay_props (kinetic_title pill_caption headline)")
-        opt = ", ".join(opt_parts) or "—"
-        overlay_note = f" (+{len(act.overlays)} overlay)" if act.overlays else ""
+        opt = ", ".join(act.optional_slots) or "—"
         lines.append(
-            f"| {idx} | `{act.act_id}` | `{act.block_id}`{overlay_note} | {act.role} | "
+            f"| {idx} | `{act.act_id}` | `{act.block_id}` | {act.role} | "
             f"{act.target_duration_s:g}s | Keep dialogue within {1.5 * act.target_duration_s:g}s | {req} | {opt} |"
         )
     lines.extend([
@@ -408,7 +388,7 @@ def _render_skill_md(name: str, description: str, bp: SkillBlueprintV1) -> str:
         "## How to Instantiate (Remake Workflow)",
         "1. Gather fresh target materials (`capture_web` / `prepare_video_materials` for screenshots, `search_music` + `prepare_video_materials` for BGM if desired).",
         "2. Keep silent beats silent. When the brief calls for narration, prepare per-act voice in the requested language.",
-        "3. Call `instantiate_skill_blueprint` once with `skill_version_id` from `skill_reference.skill_version_id` and the ordered `acts` slot values (`act_id`, `props`, `resources`/`view_id`, `narration_snapshot_id`, optional `overlay_props`) plus optional `bgm_snapshot_id`. Replace ALL headlines, copy, metrics, URLs, and voiceovers with the new target brief.",
+        "3. Call `instantiate_skill_blueprint` once with `skill_version_id` from `skill_reference.skill_version_id` and the ordered `acts` slot values (`act_id`, `props`, `resources`/`view_id`, `narration_snapshot_id`) plus optional `bgm_snapshot_id`. Replace ALL headlines, copy, metrics, URLs, and voiceovers with the new target brief.",
         "For each visual cue in the blueprint, bind a fresh target from the chosen capture. Match callout steps and timed list items in order to inherit their timing.",
         "4. The instantiated work is a normal editable `CompositionVersion` — preview and continue refining any individual act, audio clip, or transition in Chat.",
     ])
@@ -451,16 +431,6 @@ def extract_skill_draft_from_composition(
             "This composition has no main-track MotionBlockObject acts to extract as a slot blueprint."
         )
 
-    title_overlays = sorted(
-        (
-            clip
-            for track in content.timeline.tracks
-            if track.kind == "visual" and track.role == "title"
-            for clip in track.clips
-            if isinstance(clip.object, MotionBlockObject) and clip.object.block_id == "kinetic_title"
-        ),
-        key=lambda c: c.range.start,
-    )
     dialogue_clips = [
         clip
         for track in content.timeline.tracks
@@ -486,7 +456,6 @@ def extract_skill_draft_from_composition(
         "product_showcase": "showcase",
         "metric_grid": "metrics",
         "closing_cta": "closing",
-        "kinetic_title": "title",
     }
 
     acts: list[BlueprintAct] = []
@@ -533,7 +502,7 @@ def extract_skill_draft_from_composition(
             req_slots.extend(["target_x", "target_y"])
         if obj.block_id == "browser_url_load":
             req_slots.append("url_text")
-        if obj.block_id in {"cursor_magnetic_click", "zoom_follows_click", "browser_url_load"}:
+        if obj.block_id in {"zoom_follows_click", "browser_url_load"}:
             opt_slots = [key for key in opt_slots if obj.props.get(key)]
 
         if obj.block_id in {"code_terminal","logo_wall"}:
@@ -563,24 +532,6 @@ def extract_skill_draft_from_composition(
         if trn is not None and idx + 1 < len(main_blocks) and trn.to_clip_id == main_blocks[idx + 1].clip_id:
             trn_after = BlueprintTransition(kind=trn.kind, duration_s=trn.duration / tb)
 
-        # Anchor overlapping title overlays to this main act
-        overlays: list[BlueprintOverlay] = []
-        for ov_idx, ov in enumerate(title_overlays):
-            if ov.range.start < clip.range.end and clip.range.start < ov.range.end:
-                ov_obj = ov.object
-                assert isinstance(ov_obj, MotionBlockObject)
-                ov_style = {k: v for k, v in ov_obj.props.items() if k in _STYLE_PROP_KEYS["kinetic_title"]}
-                rel_start = max(0.0, frame_time(ov.range.start) - s_s)
-                rel_end = min(dur_s, frame_time(ov.range.end) - s_s)
-                if rel_end > rel_start + 0.2:
-                    overlays.append(BlueprintOverlay(
-                        overlay_id=f"act_{idx + 1}_overlay_{ov_idx + 1}",
-                        block_id="kinetic_title",
-                        rel_start_s=rel_start,
-                        rel_end_s=rel_end,
-                        style_defaults=ov_style,
-                    ))
-
         acts.append(BlueprintAct(
             act_id=f"act_{idx + 1}",
             block_id=obj.block_id,
@@ -599,7 +550,6 @@ def extract_skill_draft_from_composition(
             metric_reveals_s=[item.get("reveal_at_s") for item in obj.props.get("items", [])] if obj.block_id == "metric_grid" else [],
             has_narration=has_narr,
             transition_after=trn_after,
-            overlays=overlays,
         ))
 
     # Audio profile (BGM gain + fades)
@@ -842,10 +792,6 @@ class BlueprintActSlotInput(BaseModel):
     narration_snapshot_id: UUID | None = Field(
         default=None,
         description="Optional fixed voice narration snapshot for this act; act duration auto-adapts to measured voice + breathing.",
-    )
-    overlay_props: dict[str, Any] | None = Field(
-        default=None,
-        description="Optional replacement props for this act's anchored kinetic_title overlay (e.g. pill_caption headline).",
     )
     duration_seconds: float | None = Field(
         default=None, ge=0.2, le=60.0, allow_inf_nan=False,
@@ -1125,7 +1071,7 @@ async def instantiate_skill_blueprint(
                 props=merged_props,
                 resources=act_resources,
                 layout=LayoutBox(x=0, y=0, width=settings_obj.width, height=settings_obj.height),
-                fit="cover" if bp_act.block_id != "kinetic_title" else "contain",
+                fit="cover",
             )
             resolved_acts.append({
                 "bp": bp_act,
@@ -1186,7 +1132,6 @@ async def instantiate_skill_blueprint(
 
     scenes: list[Scene] = []
     main_clips: list[Clip] = []
-    title_clips: list[Clip] = []
     dialogue_clips: list[Clip] = []
     act_windows: list[tuple[int, int, str]] = []  # (start_ticks, end_ticks, clip_id)
 
@@ -1221,33 +1166,6 @@ async def instantiate_skill_blueprint(
             object=item["object"],
             animations=[],
         ))
-
-        # Optional anchored overlay (e.g., pill_caption) when caller supplies overlay_props
-        if bp_act.overlays and slot.overlay_props:
-            ov = bp_act.overlays[0]
-            ov_props = {**ov.style_defaults, **slot.overlay_props}
-            ov_start = max(start, min(end - quantize_up_ticks(0.5), start + quantize_up_ticks(ov.rel_start_s)))
-            ov_dur_target = max(1.5, ov.rel_end_s - ov.rel_start_s)
-            ov_end = min(end - quantize_up_ticks(0.2), ov_start + quantize_up_ticks(ov_dur_target))
-            if ov_end > ov_start:
-                ov_obj = MotionBlockObject(
-                    kind="motion_block",
-                    object_id=f"obj_bp_ov_{idx + 1}",
-                    block_id="kinetic_title",
-                    block_version=1,
-                    props=ov_props,
-                    resources=[],
-                    layout=LayoutBox(x=0, y=0, width=settings_obj.width, height=settings_obj.height),
-                    fit="contain",
-                )
-                title_clips.append(Clip(
-                    clip_id=f"clp_bp_ov_{idx + 1}",
-                    range=TimeRange(start=ov_start, end=ov_end),
-                    scene_id=scene_id,
-                    source=None,
-                    object=ov_obj,
-                    animations=[],
-                ))
 
         # Per-act narration with centered breathing margin
         if narr is not None:
@@ -1309,8 +1227,6 @@ async def instantiate_skill_blueprint(
     tracks: list[Track] = [
         Track(track_id="trk_mg_main", kind="visual", role="main", order=0, clips=main_clips),
     ]
-    if title_clips:
-        tracks.append(Track(track_id="trk_mg_title", kind="visual", role="title", order=1, clips=title_clips))
 
     audio_order = 0
     if dialogue_clips:

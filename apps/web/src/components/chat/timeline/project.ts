@@ -36,6 +36,7 @@ export function buildConversationUnits(
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i]
     if (m.turnId !== messages[i + 1]?.turnId || !m.turnId ||
+      (m.runId && messages[i + 1]?.runId && m.runId !== messages[i + 1].runId) ||
       isConversationBoundary(m) || i === messages.length - 1) {
       appendUnits(messages.slice(start, i + 1), units)
       start = i + 1
@@ -226,16 +227,16 @@ export function closeWorkSegment(
   const edge = beforeRowId == null ? messages.length : messages.findIndex(m => m.id === beforeRowId)
   if (edge < 0) return messages
   const visible = buildConversationUnits(messages.slice(0, edge))
-  const lastHost = visible.slice().reverse().find(u => u.kind === "activity")
-  const units = foldActivityUnits(visible, defaultWorkStartedAtMs, lastHost?.turnId)
+  const units = foldActivityUnits(visible, defaultWorkStartedAtMs)
   let fold: Extract<ConversationUnit, { kind: "activityFold" }> | undefined
   for (let i = units.length - 1; i >= 0; i -= 1) {
     const unit = units[i]
     if (
       unit.kind === "activityFold" &&
-      unit.rows.length > 0 && // an active-only attempt is not completed work
+      unit.rows.length > 0 && !unit.liveActivity &&
       unit.openTail &&
-      currentRowKeys.has(unit.clockRowKey)
+      currentRowKeys.has(unit.rowKey) &&
+      !(beforeRowId && messages[edge].runId && unit.runId && messages[edge].runId !== unit.runId)
     ) {
       fold = unit
       break
@@ -244,12 +245,12 @@ export function closeWorkSegment(
   if (!fold) return messages
   let changed = false
   const next = messages.map((m) => {
-    if ((m.birthKey ?? m.id) !== fold.clockRowKey || !m.activity) return m
+    if ((m.birthKey ?? m.id) !== fold.rowKey || !m.activity) return m
     if (m.workEndedAtMs != null) return m
     changed = true
     return {
       ...m,
-      ...(fold.clockRowKey === fold.rowKey && m.workStartedAtMs == null && fold.startedAtMs != null
+      ...(m.workStartedAtMs == null && fold.startedAtMs != null
         ? { workStartedAtMs: fold.startedAtMs }
         : {}),
       workEndedAtMs: endedAtMs,

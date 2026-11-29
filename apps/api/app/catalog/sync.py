@@ -4,7 +4,7 @@ from functools import lru_cache
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import TypeAdapter
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
 from app.catalog.builtin import BLOCK_SUMMARIES, BLOCKS, TRANSITIONS
@@ -17,9 +17,6 @@ from app.editing.text_presets import (
     TextStylePresetToken,
 )
 from app.models.tables import SoundEffect, VisualPreset
-
-
-RETIRED_BLOCK_IDS = frozenset({"kinetic_title", "cursor_magnetic_click"})
 
 
 def search_document(row):
@@ -54,8 +51,6 @@ def _styles(energy):
 def builtin_rows():
     visuals, sounds = [], []
     for key, meta in MOTION_BLOCK_CATALOG.items():
-        if key in RETIRED_BLOCK_IDS:
-            continue
         zh, category, mood, energy, recipes, props = BLOCKS[key]
         model = MOTION_BLOCK_PROP_MODELS[key]
         model.model_validate(props)
@@ -210,53 +205,23 @@ async def sync_builtin_catalog(db):
                 & or_(*(model.__table__.c[k].is_distinct_from(v) for k, v in updates.items())),
             )
         )
-    # Archive retired builtin visual presets (e.g. removed legacy text_presets / blocks).
-    active_by_kind: dict[str, set[str]] = {}
-    for row in visuals:
-        active_by_kind.setdefault(row["asset_kind"], set()).add(row["preset_id"])
-    for kind, active_ids in active_by_kind.items():
-        await db.execute(
-            update(VisualPreset)
-            .where(
-                VisualPreset.scope == "platform",
-                VisualPreset.is_builtin,
-                VisualPreset.asset_kind == kind,
-                VisualPreset.status.in_(("curated", "ready")),
-                VisualPreset.preset_id.notin_(active_ids),
-            )
-            .values(status="archived", updated_at=func.now())
-        )
+    await db.execute(delete(VisualPreset).where(
+        VisualPreset.scope == "platform", VisualPreset.is_builtin,
+        tuple_(VisualPreset.asset_kind, VisualPreset.preset_id).not_in(
+            [(row["asset_kind"], row["preset_id"]) for row in visuals]
+        ),
+    ))
 
 
 async def ensure_builtin_catalog(db):
     """Refresh missing or retired built-ins on first read when startup hooks are bypassed."""
-    sentinels = ("code_terminal", "browser_url_load")
-    visual_count = select(func.count()).select_from(VisualPreset).where(
-        VisualPreset.asset_kind == "block",
-        VisualPreset.preset_id.in_(sentinels),
-        VisualPreset.scope == "platform",
-        VisualPreset.is_builtin,
-        VisualPreset.status.in_(("curated", "ready")),
-    ).scalar_subquery()
-    expected_active_blocks = len(MOTION_BLOCK_CATALOG) - len(RETIRED_BLOCK_IDS)
-    block_total = select(func.count()).select_from(VisualPreset).where(
-        VisualPreset.asset_kind == "block",
-        VisualPreset.scope == "platform",
-        VisualPreset.is_builtin,
-        VisualPreset.status.in_(("curated", "ready")),
-    ).scalar_subquery()
-    text_sentinels = ("cinema_clean", "minimal_ink", "bold_impact")
-    text_sentinel_count = select(func.count()).select_from(VisualPreset).where(
-        VisualPreset.asset_kind == "text_preset",
-        VisualPreset.preset_id.in_(text_sentinels),
-        VisualPreset.scope == "platform",
-        VisualPreset.is_builtin,
-        VisualPreset.status.in_(("curated", "ready")),
-    ).scalar_subquery()
-    text_total = select(func.count()).select_from(VisualPreset).where(
-        VisualPreset.asset_kind == "text_preset",
-        VisualPreset.scope == "platform",
-        VisualPreset.is_builtin,
+    visuals, _ = builtin_rows()
+    keys = [(row["asset_kind"], row["preset_id"]) for row in visuals]
+    owned = select(func.count()).select_from(VisualPreset).where(
+        VisualPreset.scope == "platform", VisualPreset.is_builtin,
+    )
+    active_count = owned.where(
+        tuple_(VisualPreset.asset_kind, VisualPreset.preset_id).in_(keys),
         VisualPreset.status.in_(("curated", "ready")),
     ).scalar_subquery()
     sound = select(SoundEffect.id).where(
@@ -267,10 +232,7 @@ async def ensure_builtin_catalog(db):
     ).exists()
     if not await db.scalar(
         select(
-            (visual_count == len(sentinels))
-            & (block_total == expected_active_blocks)
-            & (text_sentinel_count == len(text_sentinels))
-            & (text_total == len(TEXT_STYLE_PRESET_CATALOG))
+            (owned.scalar_subquery() == len(keys)) & (active_count == len(keys))
             & sound
         )
     ):

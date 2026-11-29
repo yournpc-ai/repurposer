@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react"
 
+import { useIsMobile } from "@/hooks/use-mobile"
 import type { ChatMention } from "@/lib/mentions"
 import {
   fetchProjectWorkbench,
@@ -325,6 +326,10 @@ export function WorkbenchProvider({
       : null
   })
 
+  const mobile = useIsMobile()
+  const mobileRef = useRef(mobile)
+  mobileRef.current = mobile
+
   const mentionHandlerRef = useRef<((mention: ChatMention) => void) | null>(null)
   const textRef = useRef<((text: string) => void) | null>(null)
   const registerTextHandler = useCallback(
@@ -336,6 +341,7 @@ export function WorkbenchProvider({
   const citeText = useCallback((text: string) => {
     if (!textRef.current) return false
     textRef.current(text)
+    if (mobileRef.current) setIsOpen(false)
     return true
   }, [])
   const propCiteRef = useRef(onCiteMention)
@@ -758,6 +764,7 @@ export function WorkbenchProvider({
     const handler = mentionHandlerRef.current ?? propCiteRef.current
     if (!handler) return false
     handler(mention)
+    if (mobileRef.current) setIsOpen(false)
     return true
   }, [])
 

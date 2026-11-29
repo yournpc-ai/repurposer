@@ -587,7 +587,6 @@ def test_resolve_motion_block_cue_phrases_maps_words_to_numeric_props():
 
 
 @pytest.mark.parametrize(("block", "props", "times"), [
-    ("cursor_magnetic_click", {"headline": "Ready", "cta_label": "Go", "cue_phrase": "Launch"}, {"click_at_s": 1.47}),
     ("zoom_follows_click", {"target_x": 0.5, "target_y": 0.6, "click_at_ratio": 0.3,
                             "cue_phrase": "Launch"}, {"click_at_s": 1.55}),
     ("browser_url_load", {"url_text": "example.org", "type_cue_phrase": "Prepare", "load_cue_phrase": "Launch"},

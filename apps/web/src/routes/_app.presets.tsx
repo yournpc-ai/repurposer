@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react"
-import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import { lazy, Suspense, useEffect, useState } from "react"
+import { createFileRoute } from "@tanstack/react-router"
 import {
   AudioLines,
   Languages,
@@ -49,7 +49,6 @@ export const Route = createFileRoute("/_app/presets")({
 function PresetsPage() {
   const { t } = useTranslation()
   const { user } = useAuth()
-  const navigate = useNavigate()
   const [section, setSection] = useState<PresetSection>("block")
   const [view, setView] = useState<PresetView>("list")
   const [query, setQuery] = useState("")
@@ -65,16 +64,6 @@ function PresetsPage() {
       // Storage may be unavailable
     }
   }, [])
-
-  const handleUsePreset = useCallback(
-    (instruction: string) => {
-      void navigate({
-        to: "/home",
-        state: { prefillPrompt: instruction } as Record<string, unknown>,
-      })
-    },
-    [navigate],
-  )
 
   return (
     <div className="projects-page">
@@ -215,7 +204,7 @@ function PresetsPage() {
             }
           >
             {section === "sounds" ? (
-              <SoundLabPanel standalone onUsePreset={handleUsePreset} />
+              <SoundLabPanel standalone />
             ) : section === "fonts" ? (
               <FontLibraryPanel
                 view={view}
@@ -224,7 +213,6 @@ function PresetsPage() {
                 category={category}
                 onCategoriesChange={setCategories}
                 onCountChange={setCount}
-                onUsePreset={handleUsePreset}
               />
             ) : section === "kit" ? (
               <MotionKitPreviewPanel
@@ -233,7 +221,6 @@ function PresetsPage() {
                 category={category}
                 onCategoriesChange={setCategories}
                 onCountChange={setCount}
-                onUsePreset={handleUsePreset}
               />
             ) : section === "music" ? (
               <MusicLibraryPanel
@@ -243,7 +230,6 @@ function PresetsPage() {
                 category={category}
                 onCategoriesChange={setCategories}
                 onCountChange={setCount}
-                onUsePreset={handleUsePreset}
               />
             ) : section === "voices" ? (
               <VoiceLibraryPanel
@@ -253,7 +239,6 @@ function PresetsPage() {
                 category={category}
                 onCategoriesChange={setCategories}
                 onCountChange={setCount}
-                onUsePreset={handleUsePreset}
               />
             ) : (
               <VisualPresetGalleryPanel
@@ -265,7 +250,6 @@ function PresetsPage() {
                 category={category}
                 onCategoriesChange={setCategories}
                 onCountChange={setCount}
-                onUsePreset={handleUsePreset}
               />
             )}
           </Suspense>

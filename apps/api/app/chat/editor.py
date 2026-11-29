@@ -6,7 +6,7 @@ from fractions import Fraction
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid5
 
-from pydantic import WithJsonSchema, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, WithJsonSchema, BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
@@ -601,11 +601,6 @@ class ExtendStillArgs(ClipArgs):
     seconds: float = Field(gt=0, allow_inf_nan=False, description="Additional seconds of the final still.")
 
 
-class DeliverVideoArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    output_id: UUID = Field(description="Exact MP4 Output inspected and chosen for delivery.")
-
-
 class BindClipSourceArgs(ClipArgs):
     source_id: UUID = Field(description="Fixed project snapshot to bind to this pending media clip.")
 
@@ -616,7 +611,33 @@ class SplitClipArgs(ClipArgs):
     )
 
 
+class TemporalTargetArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clip_id: str | None = Field(None, min_length=1, max_length=64, exclude_if=lambda v: v is None)
+    scene_id: str | None = Field(None, min_length=1, max_length=64, exclude_if=lambda v: v is None)
+    clip_ids: list[str] | None = Field(None, max_length=256, exclude_if=lambda v: v is None)
+    scene_ids: list[str] | None = Field(None, max_length=256, exclude_if=lambda v: v is None)
+    ripple: Literal["none", "forward"] = Field("none", exclude_if=lambda v: v == "none")
+
+    @model_validator(mode="after")
+    def require_target(self):
+        if not (self.clip_id or self.scene_id or self.clip_ids or self.scene_ids):
+            raise ValueError("Specify at least one clip or scene ID.")
+        return self
+
+    def edit_target(self) -> EditTarget:
+        if not (self.clip_ids or self.scene_ids):
+            if self.clip_id and not self.scene_id:
+                return EditTarget(kind="clip", id=self.clip_id)
+            if self.scene_id and not self.clip_id:
+                return EditTarget(kind="scene", id=self.scene_id)
+        return EditTarget(kind="selection",
+                          clip_ids=([self.clip_id] if self.clip_id else []) + (self.clip_ids or []),
+                          scene_ids=([self.scene_id] if self.scene_id else []) + (self.scene_ids or []))
+
+
 class TrimClipArgs(ClipArgs):
+    ripple: Literal["none", "forward"] = Field("none", exclude_if=lambda v: v == "none")
     start: float | None = Field(
         None,
         ge=0,
@@ -639,9 +660,10 @@ class TrimClipArgs(ClipArgs):
         return self
 
 
-class MoveClipArgs(ClipArgs):
+class MoveClipArgs(TemporalTargetArgs):
     time: float = Field(
-        ge=0, allow_inf_nan=False, description="New absolute start in composition seconds."
+        ge=0, allow_inf_nan=False, validation_alias=AliasChoices("start_seconds", "time"),
+        description="New absolute start of the earliest target in composition seconds."
     )
 
 
@@ -683,6 +705,9 @@ class SetKeyframeArgs(ClipArgs):
     )
 
 
+_MILESTONE_SPEECH_EDITOR_TOOLS = frozenset({"export_video"})
+
+
 def _editor_tool(name, description, args, key, *, receipt_kind=None):
     return ChatTool(
         name,
@@ -690,6 +715,7 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
         args,
         terminal=False,
         batchable=True,
+        quiet_interim=name not in _MILESTONE_SPEECH_EDITOR_TOOLS,
         independent_media=name in {"generate_voice", "generate_music", "generate_image", "generate_sfx"},
         snapshot_read=name in {"inspect_timeline", "inspect_clip"},
         presentation=ToolPresentation(
@@ -723,15 +749,11 @@ EDITOR_TOOLS = (
         receipt_kind="skill_saved",
     ),
     _editor_tool(
-        "deliver_video", "Attach the reviewed MP4 to this conversation when ready to hand it to the user.",
-        DeliverVideoArgs, "deliverVideo",
-    ),
-    _editor_tool(
         "extend_still", "Extend the closing static image, shape or title by additional seconds. Other tracks retain their duration.",
         ExtendStillArgs, "extendStill",
     ),
     _editor_tool(
-        "export_video", "Export the selected, previewed version as a formal 1080p MP4 and automatically deliver it directly to Chat (no post-export review_video or deliver_video step required).",
+        "export_video", "Export the selected, previewed version as a formal 1080p MP4 and automatically deliver it directly to Chat.",
         ExportVideoArgs, "exportVideo",
     ),
     _editor_tool("bind_clip_source", "Bind a fixed project snapshot to a pending voice or image clip. Preserve timing and layout; inspect the saved version before export.",
@@ -812,7 +834,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "inspect_timeline",
-        "Read clips in timeline order, their tracks, scene numbers, source windows and spatial object IDs.",
+        "Read scenes with stable scene IDs and time windows, clips in timeline order, their tracks, scene numbers, source windows and spatial object IDs.",
         InspectTimelineArgs,
         "inspectClips",
     ),
@@ -824,10 +846,9 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "remove_clip",
-        "Remove one identified clip after inspecting its source, timing and relations. "
-        "If asked to listen or watch first, preview the affected window before removing it. "
-        "Linked clips and dependent captions must remain intact. Other clips keep their positions.",
-        ClipArgs, "removeClip",
+        "Remove clips or whole scenes in one version. Use scene_ids for complete acts and ripple='forward' "
+        "to close the gaps. Other clips keep their positions by default. Preview first when asked.",
+        TemporalTargetArgs, "removeClip",
     ),
     _editor_tool(
         "split_clip",
@@ -837,13 +858,13 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "trim_clip",
-        "Keep a subrange measured from this clip's start. Crop linked fixed sources at 1x, leave gaps, keep other clips in place. Reject broken transitions or loss of a linked member.",
+        "Keep a subrange measured from this clip's start. Crop linked fixed sources at 1x. Use ripple='forward' to shift following clips. Reject broken transitions or loss of a linked member.",
         TrimClipArgs,
         "trimClip",
     ),
     _editor_tool(
         "move_clip",
-        "Set a clip's start on the timeline, moving its linked clips equally. Preserve duration and source window, leave gaps. Reject same-track collisions, broken transitions and scene escape.",
+        "Move a clip, complete scene, or selection to start_seconds as one unit. Preserve relative timing, linked media and valid cuts. Use ripple='forward' to shift downstream content.",
         MoveClipArgs,
         "moveClip",
     ),
@@ -925,23 +946,7 @@ def validate_motion_block_translate(
     obj: MotionBlockObject, *, x: float, y: float, width: float, height: float
 ) -> None:
     """Keep region-select micro-adjustments working while preventing off-canvas clipping."""
-    if obj.block_id == "kinetic_title":
-        pos = str(obj.props.get("position", "bottom_left"))
-        min_x = -48.0 if pos.endswith("left") else -width * 0.35
-        max_x = width * 0.45 if pos.endswith("left") else width * 0.35
-        if pos.startswith("bottom"):
-            min_y, max_y = -height * 0.55, 24.0
-        elif pos.startswith("top"):
-            min_y, max_y = -24.0, height * 0.55
-        else:
-            min_y, max_y = -height * 0.35, height * 0.35
-        if not (min_x <= x <= max_x and min_y <= y <= max_y):
-            raise ValueError(
-                f"Translation (x={x:g}, y={y:g}) would push kinetic_title ({pos}) outside "
-                f"the visible canvas safe area (allowed x:[{min_x:g},{max_x:g}], y:[{min_y:g},{max_y:g}]). "
-                "Keep y <= 24 for bottom titles (0 resets layout, negative moves up) or change position via update_motion_block."
-            )
-    elif abs(x) > width * 0.15 or abs(y) > height * 0.15:
+    if abs(x) > width * 0.15 or abs(y) > height * 0.15:
         raise ValueError(
             "Translation would shift the full-frame motion_block outside safe canvas bounds."
         )
@@ -1177,6 +1182,10 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
     }
 
 
+class _IdempotentNoOpEdit(Exception):
+    """Raised when an edit request already matches the current clip state."""
+
+
 async def edit_clip(
     db, *, name, project, opening_id, conversation_id, call_id, base, args, inspected_version=None, observed_preview=None
 ):
@@ -1185,6 +1194,8 @@ async def edit_clip(
     opening = await _lock_turn_for_transcript_write(db, opening_id)
     if opening.conversation_id != conversation_id or opening.role != "user":
         raise ValueError("The editing request is unavailable.")
+    if name == "remove_clip" and type(args) is ClipArgs:
+        args = TemporalTargetArgs(clip_id=args.clip_id)
     if name not in WRITE_TOOLS or not isinstance(args, WRITE_TOOLS[name].params_model):
         raise ValueError("Arguments do not match this editor operation.")
     identity = uuid5(opening_id, call_id)
@@ -1776,12 +1787,40 @@ async def edit_clip(
                     )
                 )
         if not ops:
-            raise ValueError("The motion block already has these prop values.")
+            raise _IdempotentNoOpEdit("The motion block already has these prop values.")
         if len(batch_changes) == 1:
             extra["props_before"] = batch_changes[0]["props_before"]
             extra["props_after"] = batch_changes[0]["props_after"]
         else:
             extra["updated_blocks"] = [c["clip_id"] for c in batch_changes]
+    elif isinstance(args, TemporalTargetArgs):
+        edit_target = args.edit_target()
+        action = "move" if name == "move_clip" else "delete"
+        related = resolve_temporal_target(content, edit_target, action=action)
+        target_range = related.range
+        extra["target_before_seconds"] = [target_range.start / rate, target_range.end / rate]
+        if action == "move":
+            start = _ticks(args.time, rate)
+            if start == target_range.start:
+                raise ValueError("The selection is already at that start time.")
+            op = TemporalEdit(op="temporal_edit", action="move", target=edit_target,
+                              ripple=args.ripple, start=start)
+        elif edit_target.kind == "clip" and args.ripple == "none":
+            # Preserve the single-clip safety contract and the original revision digest on replay.
+            from app.editing.revisions import RemoveClipOp, expand_revision_op
+
+            if related.clip_ids != {args.clip_id}:
+                raise ValueError("Removing this clip would also remove linked clips or derived captions.")
+            ops = expand_revision_op(RemoveClipOp(op="remove_clip", clip_id=args.clip_id), content, facts={})
+            remaining_end = max((c.range.end for _, c in entries if c.clip_id != args.clip_id), default=0)
+            for scene in content.scenes:
+                if scene.range.start < remaining_end < scene.range.end:
+                    ops.append(UpdateScene(op="update_scene", scene_id=scene.scene_id,
+                                           range=TimeRange(start=scene.range.start, end=remaining_end)))
+        else:
+            op = TemporalEdit(op="temporal_edit", action="delete", target=edit_target, ripple=args.ripple)
+        if action == "delete" and edit_target.kind == "clip":
+            extra["removed_clip_id"] = args.clip_id
     elif isinstance(args, ObjectArgs):
         target = next((clip for _, clip in entries if clip.object.object_id == args.id), None)
         if target is None or not getattr(target.object, "transform", None):
@@ -1846,25 +1885,6 @@ async def edit_clip(
                                        range=TimeRange(start=scene.range.start, end=end)))
             ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id,
                                   range=TimeRange(start=target.range.start, end=end)))
-        elif name == "remove_clip":
-            from app.editing.revisions import RemoveClipOp, expand_revision_op
-
-            related = resolve_temporal_target(content, EditTarget(kind="clip", id=target.clip_id), action="delete")
-            if related.clip_ids != {target.clip_id}:
-                raise ValueError("Removing this clip would also remove linked clips or derived captions.")
-            ops = expand_revision_op(RemoveClipOp(op="remove_clip", clip_id=target.clip_id), content, facts={})
-            remaining_end = max(
-                (c.range.end for _, c in entries if c.clip_id != target.clip_id),
-                default=0,
-            )
-            for scene in content.scenes:
-                if scene.range.start < remaining_end < scene.range.end:
-                    ops.append(UpdateScene(
-                        op="update_scene",
-                        scene_id=scene.scene_id,
-                        range=TimeRange(start=scene.range.start, end=remaining_end),
-                    ))
-            extra["removed_clip_id"] = target.clip_id
         elif name == "split_clip":
             cut = target.range.start + _ticks(args.time, rate)
             if not target.range.start < cut < target.range.end:
@@ -1901,17 +1921,7 @@ async def edit_clip(
                 target=EditTarget(kind="clip", id=target.clip_id),
                 start=start,
                 end=end,
-                source_policy="crop_1x",
-            )
-        else:
-            start = _ticks(args.time, rate)
-            if start == target.range.start:
-                raise ValueError("The clip is already at that start time.")
-            op = TemporalEdit(
-                op="temporal_edit",
-                action="move",
-                target=EditTarget(kind="clip", id=target.clip_id),
-                start=start,
+                source_policy="crop_1x", ripple=args.ripple,
             )
     if previous is None:
         # The pointer and the immutable version live in the same store transaction.
@@ -1944,6 +1954,9 @@ async def edit_clip(
         ops=ops or [op],
     )
     saved_content = content_of(saved)
+    if name in {"remove_clip", "trim_clip"}:
+        remaining = {c.clip_id for t in saved_content.timeline.tracks for c in t.clips}
+        extra["removed_clip_ids"] = sorted(clips.keys() - remaining)
     saved_clips = [c for t in saved_content.timeline.tracks for c in t.clips if c != clips.get(c.clip_id)]
     origins = await _load_snapshot_origins(db, saved_clips)
     changed = [
@@ -1959,8 +1972,8 @@ async def edit_clip(
         "version_id": str(saved.id),
         "version": saved.version,
         "content_digest": saved.content_digest,
-        **extra,
         "target_before_seconds": [target.range.start / rate, target.range.end / rate] if target else None,
+        **extra,
         "replayed": replayed,
         "changed_clips": changed,
         "added_clips": [c["clip_id"] for c in changed if c["clip_id"] not in clips],
@@ -2023,30 +2036,11 @@ async def execute_editor(turn, name, args, *, statements=()):
     if error := media_scope_error(name, text, statements):
         return ToolObservation(error, ok=False, user_error=error)
     base = getattr(turn, "_video_base_ref", None)
-    exported = getattr(turn, "_editor_export", None) or {}
     pin = getattr(turn, "_editor_output_pin", None) or {}
-    review = getattr(turn, "_video_review_report", None) or {}
     if pin.get("unavailable"):
         return ToolObservation("Select an accessible output before continuing.", ok=False)
-    historical = bool(pin.get("output_id") and not base)
-    fixed_export = getattr(turn, "_authorized_export", False) or bool(
-        exported.get("output_id") and base and exported.get("composition_version_id") != base["composition_version_id"]
-    )
-    if (historical or fixed_export) and name != "deliver_video":
-        return ToolObservation("This request refers to a fixed output. Review that output before delivery.", ok=False)
-    if name == "deliver_video":
-        wanted = exported.get("output_id") or pin.get("output_id")
-        if wanted and str(args.output_id) != wanted:
-            return ToolObservation("Deliver the exact selected output.", ok=False)
-        if (fixed_export or historical) and review.get("output_id") != str(args.output_id):
-            return ToolObservation("Review the selected output before delivery.", ok=False)
-    if name == "deliver_video" and exported.get("output_id") == str(args.output_id):
-        # This receipt belongs to the original opening even if another edit advanced the head.
-        base = {k: exported[k] for k in ("composition_id", "composition_version_id", "content_digest")}
-    elif name == "deliver_video":
-        if (pin.get("output_id") == str(args.output_id) == review.get("output_id")
-                and pin.get("output_version_id") == review.get("composition_version_id")):
-            base = {k: review[k] for k in ("composition_id", "composition_version_id", "content_digest")}
+    if pin.get("output_id") and not base:
+        return ToolObservation("Choose an editable version before changing this historical Output.", ok=False)
     if name == "instantiate_skill_blueprint":
         from app.models.schemas import ExternalSkillReference
         from app.skills.blueprint import instantiate_skill_blueprint
@@ -2091,7 +2085,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                     description=args.description,
                 )
             except (ValueError, VoiceError) as exc:
-                return ToolObservation(str(exc), ok=False, user_error=str(exc))
+                from app.pipeline.errors import user_error_line
+                detail = user_error_line(exc, turn.project.language)
+                return ToolObservation(detail, ok=False, user_error=detail)
         return ToolObservation(
             json.dumps(
                 {
@@ -2155,6 +2151,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                     base = previous_write[1]
                     target_id = getattr(args, "clip_id", None) or getattr(args, "id", None)
                     target_ids = {target_id}
+                    if isinstance(args, TemporalTargetArgs):
+                        target_ids.update(args.clip_ids or [])
                     if isinstance(args, InsertVisualComponentArgs):
                         target_ids.update(item.replace_clip_id for item in args.items or [args])
                     if target_ids.intersection(previous_write[2]):
@@ -2168,19 +2166,30 @@ async def execute_editor(turn, name, args, *, statements=()):
                     await turn.db.execute(
                         select(func.pg_advisory_xact_lock(editor_lock_key(turn.turn_id)))
                     )
-                result = await edit_clip(
-                    db,
-                    name=name,
-                    project=turn.project,
-                    opening_id=turn.turn_id,
-                    conversation_id=turn.conversation_id,
-                    call_id=current_call_id(),
-                    base=base,
-                    args=args,
-                    observed_preview=getattr(turn, "_editor_last_preview", None),
-                    inspected_version=(base["composition_version_id"] if group and previous_write and previous_write[0] == group
-                                       else getattr(turn, "_inspected_version", None)),
-                )
+                try:
+                    result = await edit_clip(
+                        db,
+                        name=name,
+                        project=turn.project,
+                        opening_id=turn.turn_id,
+                        conversation_id=turn.conversation_id,
+                        call_id=current_call_id(),
+                        base=base,
+                        args=args,
+                        observed_preview=getattr(turn, "_editor_last_preview", None),
+                        inspected_version=(base["composition_version_id"] if group and previous_write and previous_write[0] == group
+                                           else getattr(turn, "_inspected_version", None)),
+                    )
+                except _IdempotentNoOpEdit as noop:
+                    return ToolObservation(
+                        json.dumps({
+                            "status": "unchanged",
+                            "composition_id": base["composition_id"],
+                            "version_id": base["composition_version_id"],
+                            "note": f"{noop} No change needed; proceed to your next step (e.g. audio polish or export_video).",
+                        }),
+                        ok=True,
+                    )
                 _remember_labels(
                     turn,
                     result["changed_clips"],
@@ -2195,8 +2204,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                     if recent.get("version_id") == result["base_version_id"]
                     else {}
                 )
-                if name == "remove_clip":
-                    focused.pop(result["removed_clip_id"], None)
+                for removed_id in result.get("removed_clip_ids", []):
+                    focused.pop(removed_id, None)
                 for clip in result["changed_clips"]:
                     entry = {
                         k: clip[k]
@@ -2331,6 +2340,12 @@ async def execute_editor(turn, name, args, *, statements=()):
                     page = clips[args.offset : args.offset + 24]
                     next_offset = args.offset + len(page)
                     scope = {
+                        "scenes": [
+                            {"scene_id": scene.scene_id, "scene_number": number,
+                             "start_seconds": scene.range.start / content.settings.timebase,
+                             "end_seconds": scene.range.end / content.settings.timebase}
+                            for number, scene in enumerate(content.scenes, 1)
+                        ],
                         "offset": args.offset,
                         "next_offset": next_offset if next_offset < len(clips) else None,
                         "transitions": [
@@ -2397,10 +2412,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                     valid_for_key=version_key,
                     receipt=skill_saved_receipt(result),
                 )
-            if name == "deliver_video":
-                from app.chat.editor_media import deliver_video
-
-                return await deliver_video(db, turn, args.output_id, base)
             if name == "generate_sfx":
                 from app.chat.editor_media import execute_generate_sfx
 

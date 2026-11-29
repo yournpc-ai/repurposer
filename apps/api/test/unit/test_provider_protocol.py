@@ -94,6 +94,7 @@ def test_truncation_signature_raises_schema_class() -> None:
     with pytest.raises(LLMSchemaError) as excinfo:
         acc.finish("tool_calls")
     assert excinfo.value.user_key == "ai_unreadable"
+    assert excinfo.value.tool_name == "submit_answer"
 
 
 def test_length_finish_with_a_partial_call_is_truncation_too() -> None:

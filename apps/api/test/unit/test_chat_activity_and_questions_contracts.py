@@ -54,7 +54,7 @@ def test_read_activity_opens_at_execute_after_the_interim_prose_seat():
 
 
 @pytest.mark.parametrize(("params", "key"), [
-    ({"material_urls": ["https://www.legitevi.com/en"]}, "viewWebPage"),
+    ({"material_urls": ["https://www.legitevi.com/en"]}, "prepareWebMaterials"),
     ({"material_music_ids": [uuid4()]}, "videoMaterials"),
     ({"material_urls": ["https://www.legitevi.com/en"], "material_music_ids": [uuid4()]}, "videoMaterials"),
 ])
@@ -112,7 +112,7 @@ def test_mixed_material_steps_update_one_row_and_ignore_stale_progress(ok):
     end, = projector.feed_event(ReadAccepted(name, ok))
     assert {f.activity_id for f in (start, web, music, end)} == {start.activity_id}
     assert [f.key for f in (start, web, music)] == [
-        "chat.activity.videoMaterials", "chat.activity.viewWebPage", "chat.activity.importMusic",
+        "chat.activity.videoMaterials", "chat.activity.prepareWebMaterials", "chat.activity.importMusic",
     ]
     assert end.key == ("chat.activity.videoMaterialsDone" if ok else music.key)
     assert end.status == ("completed" if ok else "failed")

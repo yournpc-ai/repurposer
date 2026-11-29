@@ -359,7 +359,7 @@ async def test_export_quote_replay_competing_openings_and_stop(database, monkeyp
             turn, "export_video", ExportVideoArgs(), comp, newer, "export1")
         assert replay_on_new_head.id == execution.id
         turn._video_base_ref = {**ref, "composition_version_id": str(newer.id), "content_digest": newer.content_digest}
-        turn._editor_last_preview = {**turn._video_base_ref, "mp4_sha256": "b" * 64}
+        turn._editor_last_preview = {**turn._video_base_ref, "model_media": ["video"], "mp4_sha256": "b" * 64}
         second_version = await editor_media.submit_editor_media(
             turn, "export_video", ExportVideoArgs(), comp, newer, "distinct-export")
         assert second_version.question and "media_permission" in second_version.intent

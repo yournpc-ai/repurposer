@@ -193,6 +193,11 @@ export function ThinkingState({
                         <circle cx="8" cy="8" r="6.5" />
                         <path d="M8 5v3.5M8 10.9v.2" />
                       </svg>
+                    ) : planItem.status === "stopped" ? (
+                      <svg viewBox="0 0 16 16" className="ui-thinkc__plan-skip">
+                        <circle cx="8" cy="8" r="6.5" />
+                        <path d="M6.5 5.5v5M9.5 5.5v5" />
+                      </svg>
                     ) : planItem.status === "skipped" ? (
                       <svg viewBox="0 0 16 16" className="ui-thinkc__plan-skip">
                         <circle cx="8" cy="8" r="6.5" />

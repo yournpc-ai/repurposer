@@ -45,7 +45,6 @@ class SoundTuneArgs(BaseModel):
 
 
 MotionBlockId = Literal[
-    "kinetic_title",
     "product_showcase",
     "statement_hook",
     "metric_grid",
@@ -61,7 +60,6 @@ MotionBlockId = Literal[
     "quote_proof",
     "kinetic_beat",
     "ui_montage",
-    "cursor_magnetic_click",
     "zoom_follows_click",
     "browser_url_load",
 ]
@@ -142,14 +140,6 @@ VoiceId = Literal[
 ]
 
 MOTION_BLOCK_CATALOG: dict[str, dict[str, Any]] = {
-    "cursor_magnetic_click": {
-        "id": "cursor_magnetic_click", "version": 1, "domain": "product", "category": "cursors",
-        "name": "Magnetic Click", "desc": "A capsule follows the approaching pointer, compresses and lights on contact. Anchor contact to narration with cue_phrase.",
-        "use_for": ["Confirm a single invitation to act."], "avoid": ["Multiple competing actions."],
-        "supports_alpha": True, "suggested_duration_s": [2, 5],
-        "required_slots": ["headline", "cta_label"],
-        "optional_slots": ["cue_phrase", "click_at_s", "eyebrow", "subcopy", "accent_color", "theme", "backdrop_style", "show_backdrop"],
-    },
     "zoom_follows_click": {
         "id": "zoom_follows_click", "version": 1, "domain": "product", "category": "cursors",
         "name": "Zoom Follows Click",
@@ -315,32 +305,6 @@ MOTION_BLOCK_CATALOG: dict[str, dict[str, Any]] = {
             "show_backdrop",
         ],
     },
-    "kinetic_title": {
-        "id": "kinetic_title",
-        "version": 1,
-        "domain": "text",
-        "category": "titles_and_phrases",
-        "name": "Kinetic Title",
-        "desc": "Transparent-ready headline lockup or compact pill_caption badge with masked rise and crisp typography.",
-        "use_for": [
-            "lightweight pill_caption context tag over a product_showcase view",
-            "section title overlay over clean visual footage",
-        ],
-        "avoid": ["duplicating a headline already visible inside the captured webpage", "subtitles/captions"],
-        "supports_alpha": True,
-        "suggested_duration_s": [2.0, 8.0],
-        "required_slots": ["headline"],
-        "optional_slots": [
-            "eyebrow",
-            "subheadline",
-            "align",
-            "position",
-            "entrance_duration_s",
-            "accent_color",
-            "text_color",
-            "surface_style",
-        ],
-    },
     "product_showcase": {
         "id": "product_showcase",
         "version": 1,
@@ -430,90 +394,6 @@ MOTION_BLOCK_CATALOG: dict[str, dict[str, Any]] = {
             "backdrop_style",
             "show_backdrop",
         ],
-    },
-}
-
-
-# Pure declarative Shot + Slot combinations (0 SQL tables; zero-rework base for
-# future Skill/VideoTemplate slotification and passive user selection in Chat).
-SHOT_SLOT_COMBINATIONS: dict[str, dict[str, Any]] = {
-    "product_hero_card": {
-        "id": "product_hero_card",
-        "version": 1,
-        "domain": "product",
-        "category": "interfaces",
-        "name": "Light Studio Hero + Frosted Headline Card",
-        "recommended": True,
-        "desc": "Option B baseline: bright alabaster studio canvas with floating browser UI and a high-contrast deep-slate frosted title card.",
-        "use_for": ["light-themed SaaS or institutional web homepages", "opening product showcase with data dashboard"],
-        "avoid": ["already-dark neon gaming sites"],
-        "slots": {
-            "required": ["image_snapshot", "headline"],
-            "optional": ["url_bar", "badge", "eyebrow", "subheadline", "narration_script", "voice_id", "bgm_music_id"],
-        },
-        "blocks": [
-            {
-                "block_id": "product_showcase",
-                "defaults": {"theme": "light", "camera_motion": "settle_tilt", "zoom_scale": 1.05, "focus_y": 0.35, "accent_color": "#0D9488"},
-            },
-            {
-                "block_id": "kinetic_title",
-                "defaults": {"surface_style": "glass_card", "position": "bottom_left", "align": "left", "entrance_duration_s": 0.85, "accent_color": "#14B8A6", "text_color": "#F8FAFC"},
-            },
-        ],
-        "sfx_pair": ["whoosh", "impact"],
-    },
-    "dark_executive_scrim": {
-        "id": "dark_executive_scrim",
-        "version": 1,
-        "domain": "product",
-        "category": "interfaces",
-        "name": "Dark Obsidian Showcase + Editorial Scrim",
-        "recommended": False,
-        "desc": "Moody dark architectural grid backdrop with subtle push-in and a soft bottom gradient scrim for dramatic executive reveals.",
-        "use_for": ["dark-mode software UI", "core technology or architecture sections"],
-        "avoid": ["pages with critical bright-bottom content"],
-        "slots": {
-            "required": ["image_snapshot", "headline"],
-            "optional": ["url_bar", "badge", "eyebrow", "subheadline", "narration_script", "voice_id", "bgm_music_id"],
-        },
-        "blocks": [
-            {
-                "block_id": "product_showcase",
-                "defaults": {"theme": "dark", "camera_motion": "drift_focus", "zoom_scale": 1.07, "focus_y": 0.35, "accent_color": "#14B8A6"},
-            },
-            {
-                "block_id": "kinetic_title",
-                "defaults": {"surface_style": "scrim", "position": "bottom_left", "align": "left", "entrance_duration_s": 0.85, "accent_color": "#14B8A6", "text_color": "#F8FAFC"},
-            },
-        ],
-        "sfx_pair": ["riser", "impact"],
-    },
-    "editorial_statement_card": {
-        "id": "editorial_statement_card",
-        "version": 1,
-        "domain": "text",
-        "category": "titles_and_phrases",
-        "name": "Centered Editorial Card + Studio UI Backdrop",
-        "recommended": False,
-        "desc": "Centered bright frosted statement card floating calmly over a gently pushing studio product frame, paired with a brand stinger.",
-        "use_for": ["keynote thesis statement", "executive positioning opener", "closing brand lockup"],
-        "avoid": ["shots where the center of the webpage must stay unobstructed"],
-        "slots": {
-            "required": ["image_snapshot", "headline"],
-            "optional": ["url_bar", "badge", "eyebrow", "subheadline", "narration_script", "voice_id", "bgm_music_id"],
-        },
-        "blocks": [
-            {
-                "block_id": "product_showcase",
-                "defaults": {"theme": "light", "camera_motion": "subtle_push", "zoom_scale": 1.04, "focus_y": 0.35, "accent_color": "#0D9488"},
-            },
-            {
-                "block_id": "kinetic_title",
-                "defaults": {"surface_style": "light_card", "position": "center", "align": "center", "entrance_duration_s": 0.85, "accent_color": "#0D9488", "text_color": "#0F172A"},
-            },
-        ],
-        "sfx_pair": ["whoosh", "stinger"],
     },
 }
 
@@ -684,18 +564,6 @@ def catalog_prompt_index() -> dict[str, Any]:
                 "params": {k: f"{v['min']}-{v['max']}{v['unit']} (def {v['default']})" for k, v in r["params"].items()},
             }
             for r in SOUND_RECIPE_CATALOG.values()
-        ],
-        "shot_combinations": [
-            {
-                "id": c["id"],
-                "name": c["name"],
-                "recommended": c["recommended"],
-                "desc": c["desc"],
-                "slots": c["slots"],
-                "blocks": c["blocks"],
-                "sfx_pair": c["sfx_pair"],
-            }
-            for c in SHOT_SLOT_COMBINATIONS.values()
         ],
         "voices": [
             {"voice_id": v["voice_id"], "languages": list(v["languages"]), "style": v["style"]}

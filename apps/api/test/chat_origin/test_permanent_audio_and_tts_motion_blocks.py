@@ -444,12 +444,15 @@ async def test_chat_origin_permanent_audio_flywheel_and_tts_motion_blocks(
         caption_tracks = [t for t in content.timeline.tracks if t.kind == "visual" and t.role == "caption"]
         assert len(caption_tracks) == 1
         assert len(caption_tracks[0].clips) == 3
+        from app.editing.text_presets import TEXT_STYLE_PRESETS
+
+        caption_style = TEXT_STYLE_PRESETS["cinema_glass"]
         for cap in caption_tracks[0].clips:
             assert cap.object.style.background_mode == "pill"
-            assert cap.object.style.background == "#111318"
-            assert cap.object.style.background_padding == (20.0, 10.0)
-            assert cap.object.style.background_radius == 10.0
-            assert cap.object.style.secondary_line_scale == 0.74
+            assert cap.object.style.background == caption_style["background"]
+            assert cap.object.style.background_padding == tuple(caption_style["background_padding"])
+            assert cap.object.style.background_radius == caption_style["background_radius"]
+            assert cap.object.style.secondary_line_scale == caption_style["secondary_line_scale"]
         from app.chat.editor import EditTextArgs, SetCompositionStyleArgs, UpdateMotionBlockArgs, edit_clip
         from app.editing.schemas import SourceCaptionDerivation, speech_text_digest
         from app.editing.timing import source_ticks_to_output_ticks
@@ -529,7 +532,7 @@ async def test_create_video_motion_block_pending_speech_and_voice_forbidden_guar
         conv = Conversation(user_id=owner_id, project_id=project_id, title="Pending speech test")
         db.add(conv)
         await db.commit()
-        opening = await _create_message(db, conv.id, "user", "Create a narrated 2-act motion promo")
+        opening = await _create_message(db, conv.id, "user", "Create a narrated 6-second motion promo")
         opening.turn_state = "in_flight"
         await db.commit()
 
@@ -564,6 +567,11 @@ async def test_create_video_motion_block_pending_speech_and_voice_forbidden_guar
                 },
             ],
         )
+        silent = args.model_copy(update={"motion_blocks": [
+            block.model_copy(update={"narration": None, "caption_translations": []}) for block in args.motion_blocks
+        ]})
+        with bind_progress("silent-duration", None), pytest.raises(ValueError, match="target duration"):
+            await create_video(db, turn, silent)
         with bind_progress("create-pending-vo-1", None):
             result = await create_video(db, turn, args)
 

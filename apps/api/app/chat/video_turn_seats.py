@@ -1,4 +1,4 @@
-"""Project video observations, scoped confirmations and reviewed delivery facts."""
+"""Project video observations, scoped confirmations and delivery facts."""
 
 import json
 import re
@@ -262,9 +262,9 @@ async def review_video_seat(
     from app.models.database import AsyncSessionLocal
     from app.tools.video.review import ReviewAttemptFailed, ReviewError, review_video
 
-    turn._video_review_report = None
-    selected = (getattr(turn, "_editor_export", None) or getattr(turn, "_editor_output_pin", None) or {})
-    if selected.get("output_id") and str(args.output_id) != selected["output_id"]:
+    selected = getattr(turn, "_editor_output_pin", None) or {}
+    current_export = getattr(turn, "_editor_export", None) or {}
+    if str(args.output_id) != selected.get("output_id") or str(args.output_id) == current_export.get("output_id"):
         return ToolObservation("Review the exact selected Output.", ok=False)
     try:
         async with AsyncSessionLocal() as video_db:
@@ -282,10 +282,6 @@ async def review_video_seat(
         )
     except (ReviewError, ValueError) as exc:
         return ToolObservation(str(exc), ok=False, user_error=str(exc))
-    from app.agents.tool_progress import current_group_id
-
-    turn._video_review_report = report
-    turn._video_review_group = current_group_id()
     from app.chat.activity_receipts import video_review_receipt
 
     return ToolObservation(
@@ -1134,7 +1130,7 @@ def stamp_video_presentation(
     )
 
     intent = message.intent if isinstance(message.intent, dict) else {}
-    if intent.get("output_refs") or intent.get("delivered_output"):
+    if intent.get("output_refs"):
         return None
     blocks = list(observed_ranges or [])
     if read is not None:
@@ -1160,7 +1156,7 @@ def stamp_video_presentation(
     receipt = video_presentation_receipt(read, review_hold=True)
     if production_requested and read["version"] == 1:
         receipt["production_invited"] = True
-    for key in ("authorized_revision_message_id", "prior_presented_message_id", "prior_reviewed_output_id"):
+    for key in ("authorized_revision_message_id", "prior_presented_message_id"):
         if read.get(key):
             receipt[key] = read[key]
     receipt["presented_message_id"] = str(message.id)
@@ -1201,7 +1197,7 @@ def asks_for_export(text: str) -> bool:
 
 
 async def preceding_delivery(db, conversation_id, opening):
-    """Read the reviewed delivery on the immediately preceding user turn."""
+    """Read the delivery on the immediately preceding user turn."""
     from sqlalchemy import select
 
     if opening is None:
@@ -1212,10 +1208,10 @@ async def preceding_delivery(db, conversation_id, opening):
     ).order_by(Message.seq.desc()).limit(1).scalar_subquery()
     receipt = await db.scalar(select(Message.intent).where(
         Message.conversation_id == conversation_id, Message.turn_id == prior,
-        Message.intent.has_key("reviewed_version"), Message.intent.has_key("output_refs"),
+        Message.intent.has_key("delivered_version"), Message.intent.has_key("output_refs"),
     ).order_by(Message.seq.desc()).limit(1))
     if receipt and receipt["output_refs"]:
-        return {**receipt["reviewed_version"], "output_id": receipt["output_refs"][0]}
+        return {**receipt["delivered_version"], "output_id": receipt["output_refs"][0]}
     return None
 
 
@@ -1296,7 +1292,7 @@ async def short_video_confirmation(db, project, conversation_id, text, pending):
             if job.status == "succeeded" and await db.get(Output, job.id) is not None:
                 delivery = await db.scalar(select(Message).where(
                     Message.conversation_id == conversation_id, Message.turn_id == tool.turn_id,
-                    Message.intent["reviewed_version"].contains(base_ref),
+                    Message.intent["delivered_version"].contains(base_ref),
                     Message.intent["output_refs"].contains([str(job.id)]),
                 ).order_by(Message.seq.desc()).limit(1))
             return {

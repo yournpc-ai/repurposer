@@ -651,25 +651,6 @@ class RemotionProjectSource(BaseModel):
         return self
 
 
-class KineticTitleProps(BaseModel):
-    """Closed, pure-JSON props for native `kinetic_title` MotionBlockObject."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    headline: str = Field(min_length=1, max_length=140)
-    eyebrow: str | None = Field(default=None, max_length=60)
-    subheadline: str | None = Field(default=None, max_length=180)
-    align: Literal["left", "center", "right"] = "left"
-    position: Literal["top", "center", "bottom", "bottom_left", "top_left"] = "bottom_left"
-    entrance_duration_s: float = Field(default=0.75, ge=0.2, le=3.5, allow_inf_nan=False)
-    exit_duration_s: float = Field(default=0.4, ge=0.0, le=2.0, allow_inf_nan=False)
-    accent_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
-    text_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
-    surface_style: Literal["transparent", "scrim", "glass_card", "light_card", "pill_caption"] | None = Field(
-        default=None, exclude_if=lambda v: v is None
-    )
-
-
 def captured_element_box(element: dict) -> list[float] | None:
     if any(element.get(key) is None for key in ("x", "y", "w", "h")):
         return None
@@ -930,14 +911,6 @@ class NarrativeStyle(StudioFields):
     accent_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
-class CursorMagneticClickProps(NarrativeStyle):
-    click_at_s: CueSecond | None = Field(default=None, exclude_if=lambda v: v is None)
-    eyebrow: ShortLabel | None = None
-    headline: BlockHeading
-    cta_label: ShortLabel
-    subcopy: BlockDetail | None = None
-
-
 class ZoomFollowsClickProps(StudioFields):
     click_at_s: CueSecond | None = Field(default=None, exclude_if=lambda v: v is None)
     headline: BlockHeading | None = None
@@ -1184,7 +1157,6 @@ class UiMontageProps(BaseModel):
 
 
 MOTION_BLOCK_PROP_MODELS: dict[str, type[BaseModel]] = {
-    "kinetic_title": KineticTitleProps,
     "product_showcase": ProductShowcaseProps,
     "statement_hook": StatementHookProps,
     "metric_grid": MetricGridProps,
@@ -1192,7 +1164,6 @@ MOTION_BLOCK_PROP_MODELS: dict[str, type[BaseModel]] = {
     "chat_demo": ChatDemoProps,
     "code_terminal": CodeTerminalProps,
     "logo_wall": LogoWallProps,
-    "cursor_magnetic_click": CursorMagneticClickProps,
     "zoom_follows_click": ZoomFollowsClickProps,
     "browser_url_load": BrowserUrlLoadProps,
     "device_mockup": DeviceMockupProps,

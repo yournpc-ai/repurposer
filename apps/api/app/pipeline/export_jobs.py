@@ -86,8 +86,14 @@ async def enqueue_export(db, project, receipt, spec, credits):
         raise ValueError("Export authorization does not match the observed version.")
     if prior:
         original = await db.get(Message, receipt_id)
-        receipt.intent = {**receipt.intent, "media_result": original.intent["media_result"]}
-        receipt.content = original.content
+        original_result = original.intent["media_result"]
+        receipt.intent = {**receipt.intent, "export_job": str(output.id), "media_result": {
+            "status": "available", "role": "export", **ref, "output_id": str(output.id),
+            "duration_seconds": original_result["duration_seconds"], "charged_credits": 0, "reserved_credits": 0,
+            "original_export_charge": original_result["charged_credits"],
+        }}
+        receipt.content = ("已找到本版本的 MP4，正在交付。" if (project.language or "").startswith("zh")
+                           else "Verified the existing MP4. Attaching to chat.")
         return
     if await db.scalar(
         select(ExportJob.id)
@@ -172,7 +178,6 @@ async def _finish(db, job, project, status, error=None, files=None):
             **ref,
             "output_id": str(job.id),
             "duration_seconds": seconds,
-            "review_pending": True,
         }
     else:
         facts = {"status": status, "role": "export", **ref, "error": error}
@@ -187,7 +192,7 @@ async def _finish(db, job, project, status, error=None, files=None):
     receipt.intent = {**receipt.intent, "media_result": facts}
     zh = (project.language or "").startswith("zh")
     receipt.content = (
-        ("正式 MP4 已导出，待审片。" if zh else "MP4 export complete. Review pending.")
+        ("MP4 已生成，正在交付。" if zh else "MP4 rendered. Attaching to chat.")
         if success
         else error
     )
@@ -303,6 +308,8 @@ async def claim_export(db):
     token = uuid4()
     job.status, job.claim_token, job.lease_until = "running", token, func.now() + LEASE
     job.attempt += 1
+    if receipt is not None and not (receipt.intent or {}).get("media_result"):
+        receipt.intent = {**(receipt.intent or {}), "media_status": "running"}
     await db.commit()
     return job.id, token
 

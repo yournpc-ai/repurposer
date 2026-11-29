@@ -758,7 +758,7 @@ describe("activityCategoryKey — the settled surface's category form (归档归
 })
 
 describe("buildConversationBlocks — explicit turn ownership, stable block identity", () => {
-  it("folds interim prose between tools and keeps the final reply in its opening", () => {
+  it("keeps interim prose between tool segments in its opening", () => {
     const rows = [
       { ...msg("u1"), turnId: "t1" },
       { ...assistantMsg("opening"), turnId: "t1" },
@@ -777,13 +777,9 @@ describe("buildConversationBlocks — explicit turn ownership, stable block iden
     expect(blockUnits(blocks[0]).map(unitId)).toEqual([
       "u1",
       "opening",
-      "fold:a1+a2",
+      "fold:a1", "middle", "fold:a2",
       "final",
     ])
-    expect(blockUnits(blocks[0])[2]).toMatchObject({ trail: [
-      { kind: "activity", rowKey: "row-a1" }, { kind: "note", text: "middle" },
-      { kind: "activity", rowKey: "row-a2" },
-    ] })
     expect(blockUnits(blocks[1]).map(unitId)).toEqual(["u2", "next"])
   })
 
@@ -975,10 +971,10 @@ describe("turn work trails", () => {
     ]
     const project = (messages: OverlayMessage[]) => foldActivityUnits(buildConversationUnits(messages))
     const live = project(rows)
-    expect(live).toHaveLength(2)
+    expect(live).toHaveLength(4)
     expect(live[0]).toMatchObject({ rowKey: "row-single", trail: [
       { rowKey: "row-single" }, { rowKey: "row-first" }, { rowKey: "row-second" },
-      { kind: "note", text: "checking" }, { rowKey: "row-third" },
+
     ] })
     const replay = mapHistoryRows(rows.map((m, seq) => ({
       id: m.id, seq, role: m.role, content: m.content, turn_id: m.turnId, question: null, answer: null,
@@ -1000,33 +996,35 @@ describe("turn work trails", () => {
     expect(units[1]).toMatchObject({ message: entity })
   })
 
-  it("keeps the last released prose outside on Stop, even if more work followed it", () => {
-    const units = buildConversationUnits([
-      activity("first"), speech("earlier"), activity("second"), speech("latest"), activity("third"),
+  it("seals each segment independently across prose and a resumed run", () => {
+    const initial = [turn(msg("opening", "1970-01-01T00:00:01Z")), { ...activity("a"), runId: "r1" }]
+    const note = { ...speech("interim"), runId: "r1", interim: true, proseDrainedAtMs: 4500 }
+    const first = closeWorkSegment([...initial, note], new Set(["row-a"]), 4000, undefined, "interim")
+    const ask = { ...activity("ask", {
+      tool_name: "ask_user", at: "1970-01-01T00:00:06Z", receipt: { kind: "ask_user", question: "Go?", decisions: [] },
+    }), runId: "r1" }
+    const running = { ...activity("b", {
+      at: "1970-01-01T00:00:12Z", call_id: "b", status: "active",
+    }), runId: "r2" }
+    const rows = [...first, ask, running]
+    const keys = new Set(["row-b"])
+    const folds = (rows: OverlayMessage[]) => foldActivityUnits(buildConversationUnits(rows)).filter(u => u.kind === "activityFold")
+    expect(folds(rows).map(f => [f.startedAtMs, f.endedAtMs, f.openTail])).toEqual([
+      [1000, 4000, false], [4500, 6000, false], [12000, null, true],
     ])
-    const live = foldActivityUnits(units, undefined, "opening")
-    expect(live).toHaveLength(1)
-    expect(live[0]).toMatchObject({ openTail: true, trail: [
-      {}, { kind: "note", text: "earlier" }, {}, { kind: "note", text: "latest" }, {},
-    ] })
-    const stopped = foldActivityUnits(units)
-    expect(stopped.map(unitId)).toEqual(["fold:first+second+third", "latest"])
-    expect(stopped[0]).toMatchObject({ trail: [{}, { kind: "note", text: "earlier" }, {}, {}] })
-  })
-
-  it("freezes the combined span at the final reply, even after an earlier interim seal", () => {
-    const keys = new Set(["row-a", "row-b"])
-    const initial = [turn(msg("opening", "1970-01-01T00:00:01Z")), activity("a")]
-    const first = closeWorkSegment([...initial, { ...speech("interim"), content: "" }], keys, 4000, undefined, "interim")
-    const rows = [first[0], first[1], speech("interim"), activity("b")]
-    const current = foldActivityUnits(buildConversationUnits(rows), undefined, "opening")
-    expect(current[1]).toMatchObject({ startedAtMs: 1000, endedAtMs: null, openTail: true })
-    const sealed = closeWorkSegment([...rows, { ...speech("reply"), content: "" }], keys, 17000, undefined, "reply")
-    const final = [...sealed.slice(0, -1), speech("reply")]
-    expect(foldActivityUnits(buildConversationUnits(final))[1]).toMatchObject({
-      startedAtMs: 1000, endedAtMs: 17000, elapsedMs: 16000, openTail: false,
-    })
-    expect(closeWorkSegment(final, keys, 25000)).toBe(final)
+    const reply = { ...speech("reply"), runId: "r2", clientVisibleAtMs: 14000 }
+    const active = [...rows, reply]
+    expect(closeWorkSegment(active, keys, 14000, undefined, "reply")).toBe(active)
+    expect(folds(active).at(-1)).toMatchObject({ endedAtMs: null, openTail: true })
+    const done = [...rows.slice(0, -1), { ...running, activity: {
+      ...running.activity!, status: "completed" as const, duration_ms: 4000,
+    } }, reply]
+    expect(folds(done).at(-1)).toMatchObject({ endedAtMs: 16000, openTail: false })
+    // Old history sometimes reused the pre-decision run ID.
+    expect(folds(done.map(row => ({ ...row, runId: "r1" }))).map(f => f.rowKey))
+      .toEqual(["row-a", "row-ask", "row-b"])
+    const sealed = closeWorkSegment(done, keys, 17000, undefined, "reply")
+    expect(folds(sealed).map(f => f.elapsedMs)).toEqual([3000, 1500, 5000])
   })
 
   it("keeps a worker receipt after authorization and uses overlapping wall time on replay", () => {

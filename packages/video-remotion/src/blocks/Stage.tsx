@@ -1,16 +1,15 @@
 import React, { type CSSProperties, type ReactNode } from "react";
 import type { BackdropStyle } from "../engine/backdrop";
-import { clamp01, cueProgress, easeOutQuart, springOut } from "../engine/math";
+import { cueProgress, easeOutQuart, springOut } from "../engine/math";
 import {
-  cardSurfaceStyle,
   resolveBlockStyle,
   type CardTreatment,
   type HeadlineTreatment,
   type ResolvedBlockStyle,
   type ResolvedStyleTokens,
 } from "../engine/styles";
-import { GridBackdrop } from "../kit/stage";
-import { MotionKitThemeContext, themeCssVars, type MotionKitTokens } from "../kit/tokens";
+import { Stage as KitStage } from "../kit/stage";
+import { MotionKitThemeContext, resolveMotionKitTokens } from "../kit/tokens";
 
 export interface StudioStyle {
   theme?: "dark" | "light" | null;
@@ -20,6 +19,8 @@ export interface StudioStyle {
 }
 
 export interface Frame {
+  fps: number;
+  cueOffsetFrames: number;
   width: number;
   height: number;
   tSec: number;
@@ -34,10 +35,10 @@ export interface Frame {
 export const ImageAdapter =
   React.createContext<React.ElementType<{ src: string; style?: CSSProperties }>>("img");
 
-export function PinnedImage({ src }: { src: string }): React.JSX.Element {
+export function PinnedImage({ src, fit = "cover" }: { src: string; fit?: "contain" | "cover" }): React.JSX.Element {
   const Image = React.useContext(ImageAdapter);
   return (
-    <Image src={src} style={{ width: "100%", height: "100%", display: "block", objectFit: "contain" }} />
+    <Image src={src} style={{ width: "100%", height: "100%", display: "block", objectFit: fit, objectPosition: fit === "cover" ? "top" : "center" }} />
   );
 }
 
@@ -61,7 +62,7 @@ export interface Palette {
 export function palette(style: StudioStyle, compositionStyle?: ResolvedStyleTokens): Palette {
   const tokens = resolveBlockStyle(compositionStyle, style, {
     theme: "dark",
-    accent: "#20968B",
+    accent: "#14B8A6",
     backdrop_style: "ambient_mesh",
   });
   return {
@@ -92,63 +93,15 @@ export function Stage({
   frame: Frame;
   children: ReactNode;
 }): React.JSX.Element {
-  const c = palette(style, frame.compositionStyle);
-  const breath = 1 + 0.018 * clamp01(frame.tSec / Math.max(frame.durSec, 0.5));
-  const kitTokens: MotionKitTokens = {
-    theme: c.tokens.theme,
-    isDark: c.tokens.isDark,
-    canvasBg: c.canvasBg,
-    surface: c.surface,
-    ink: c.ink,
-    inkMuted: c.secondary,
-    line: c.line,
-    accent: c.accent,
-    accentSecondary: c.accentSecondary,
-    accentInk: c.accentInk,
-    accentText: c.accentText,
-    backdropStyle: c.tokens.backdropStyle,
-    cardTreatment: c.cardTreatment,
-    headingWeight: c.headingWeight,
-  };
+  const tokens = resolveMotionKitTokens(frame.compositionStyle, {
+    theme: style.theme, accent: style.accent_color, backdropStyle: style.backdrop_style,
+  });
   return (
-    <MotionKitThemeContext.Provider value={kitTokens}>
-      <div
-        className="mk-deterministic"
-        style={{
-          position: "relative",
-          height: "100%",
-          width: "100%",
-          overflow: "hidden",
-          ...themeCssVars(kitTokens),
-        }}
-      >
-        {style.show_backdrop !== false && (
-          <GridBackdrop
-            theme={c.tokens.theme}
-            accent={c.accent}
-            canvasBg={c.tokens.hasCompositionStyle ? c.canvasBg : undefined}
-            lineColor={c.tokens.hasCompositionStyle ? c.line : undefined}
-            style={c.tokens.backdropStyle}
-          />
-        )}
-        <div
-          style={{
-            position: "absolute",
-            width: 1920,
-            height: 1080,
-            top: "50%",
-            left: "50%",
-            transform: `translate(-50%, -50%) scale(${frame.scaleUnit * breath})`,
-            fontFamily: frame.fontFamily,
-            color: c.ink,
-            overflowWrap: "anywhere",
-            lineHeight: 1.3,
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {children}
-        </div>
-      </div>
+    <MotionKitThemeContext.Provider value={tokens}>
+      <KitStage className="mk-deterministic tabular-nums" showBackdrop={style.show_backdrop !== false}
+        style={{fontFamily: frame.fontFamily}}>
+        {children}
+      </KitStage>
     </MotionKitThemeContext.Provider>
   );
 }
@@ -192,112 +145,12 @@ export function Heading({
   eyebrow?: string | null;
   colors: Palette;
 }): React.JSX.Element {
-  const treatment = colors.headlineTreatment;
   return (
-    <header style={{ position: "absolute", top: 100, left: 132, right: 132 }}>
-      {treatment === "swiss_rule" && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            width: "100%",
-            marginBottom: 16,
-          }}
-        >
-          <span style={{ width: 92, height: 4, background: colors.accent }} />
-          <span style={{ flex: 1, height: 1.5, background: colors.line }} />
-        </div>
-      )}
-      {eyebrow && (
-        <div
-          style={
-            treatment === "highlight_tape"
-              ? {
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 10,
-                  padding: "6px 16px",
-                  fontSize: 22,
-                  fontWeight: 900,
-                  letterSpacing: "0.08em",
-                  textTransform: "uppercase",
-                  background: colors.accent,
-                  color: colors.accentInk,
-                  border: `2px solid ${colors.line}`,
-                  borderRadius: 3,
-                  boxShadow: `3px 3px 0px ${colors.line}`,
-                }
-              : treatment === "outlined_impact"
-                ? {
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 10,
-                    padding: "6px 18px",
-                    fontSize: 22,
-                    fontWeight: 900,
-                    letterSpacing: "0.1em",
-                    textTransform: "uppercase",
-                    background: colors.accent,
-                    color: colors.accentInk,
-                    borderRadius: 2,
-                    transform: "skewX(-10deg)",
-                    boxShadow: `4px 4px 0px ${colors.accentSecondary}`,
-                  }
-                : {
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 16,
-                    fontSize: 24,
-                    fontWeight: treatment === "swiss_rule" ? 700 : 600,
-                    letterSpacing: treatment === "swiss_rule" ? "0.12em" : "0.06em",
-                    textTransform: treatment === "swiss_rule" ? "uppercase" : undefined,
-                    color: treatment === "swiss_rule" ? colors.accentText : colors.secondary,
-                  }
-          }
-        >
-          {treatment === "clean" && <i style={{ width: 40, height: 3, background: colors.accent }} />}
-          {treatment === "swiss_rule" && (
-            <i style={{ width: 10, height: 10, background: colors.accent, display: "inline-block" }} />
-          )}
-          <span style={treatment === "outlined_impact" ? { transform: "skewX(10deg)" } : undefined}>
-            {eyebrow}
-          </span>
-        </div>
-      )}
-      {title && (
-        <div
-          style={{
-            fontWeight: colors.headingWeight,
-            marginTop: treatment === "highlight_tape" || treatment === "outlined_impact" ? 18 : 16,
-            lineHeight: 1.1,
-            letterSpacing: treatment === "swiss_rule" ? "-0.042em" : "-0.035em",
-            fontSize: typeSize(title, 72, 1640, 2),
-            textShadow:
-              treatment === "outlined_impact" ? `3px 3px 0px ${colors.accent}` : undefined,
-          }}
-        >
-          {title}
-        </div>
-      )}
+    <header className="absolute inset-x-[132px] top-[100px]">
+      <div className="mb-5 h-px w-full bg-(--mk-line)"><div className="h-[2px] w-20 bg-(--mk-accent)" /></div>
+      {eyebrow && <div className="text-[22px] font-semibold tracking-[.12em] text-(--mk-accent-text) uppercase">{eyebrow}</div>}
+      {title && <div className="mt-4 leading-[1.08] tracking-[-.045em]"
+        style={{fontSize: typeSize(title, 72, 1640, 2), fontWeight: colors.headingWeight}}>{title}</div>}
     </header>
   );
 }
-
-export const cardFace = (
-  c: Palette,
-  options?: { selected?: boolean; elevated?: boolean },
-): CSSProperties => {
-  if (!c.tokens.hasCompositionStyle) {
-    return {
-      background: options?.selected ? c.tint : c.surface,
-      border: `1px solid ${options?.selected ? c.accent : c.line}`,
-      borderRadius: 22,
-      boxSizing: "border-box",
-    };
-  }
-  return cardSurfaceStyle(c.tokens, {
-    scaleUnit: 1,
-    selected: options?.selected,
-    elevated: options?.elevated,
-  });
-};

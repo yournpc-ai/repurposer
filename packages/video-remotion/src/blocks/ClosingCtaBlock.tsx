@@ -1,15 +1,13 @@
-import React from "react";
 import { Img } from "remotion";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
-import type { VideoClip, VideoMotionBlockObject, VideoSpec } from "@repurposer/video-spec";
 
 import { studioInk, type BackdropStyle } from "../engine/backdrop";
 import { clamp01, easeOutCubic, easeOutQuart, hexToRgba, springOut } from "../engine/math";
-import { resolveBlockStyle, type ResolvedStyleTokens } from "../engine/styles";
+import { resolveBlockStyle } from "../engine/styles";
 import { GridBackdrop } from "../kit/stage";
 import { MotionKitThemeContext, themeCssVars, type MotionKitTokens } from "../kit/tokens";
-import { fontStack, resolveResourceUrl } from "./legacyHelpers";
+import type { Frame } from "./Stage";
 
 export interface ClosingCtaProps {
   brand_name: string;
@@ -28,23 +26,9 @@ export interface ClosingCtaProps {
  * Closing CTA card rebuilt on L1 (Tailwind v4 + Hugeicons) & L2 Motion Kit
  * tokens/backdrop, with guaranteed dark/light contrast across all 4 styles.
  */
-export const ClosingCtaBlock: React.FC<{
-  clip: VideoClip & { object: VideoMotionBlockObject };
-  fonts: VideoSpec["fonts"];
-  compositionStyle?: ResolvedStyleTokens;
-  fps: number;
-  frame: number;
-}> = ({ clip, fonts, compositionStyle, fps, frame }) => {
-  const obj = clip.object;
-  const props = obj.props as unknown as ClosingCtaProps;
-
-  const width = obj.layout.width;
-  const height = obj.layout.height;
-  const scaleUnit = Math.min(width / 1920, height / 1080);
-  const durationFrames = Math.max(1, clip.end_frame - clip.start_frame);
-  const tSec = frame / fps;
-  const progressAll = clamp01(frame / Math.max(1, durationFrames - 1));
-
+export function ClosingCtaBlock({props, frame}: {props: ClosingCtaProps; frame: Frame}) {
+  const {scaleUnit, tSec, compositionStyle} = frame;
+  const progressAll = clamp01(tSec / frame.durSec);
   const tokens = resolveBlockStyle(compositionStyle, props, {
     theme: "dark",
     accent: "#14B8A6",
@@ -55,7 +39,7 @@ export const ClosingCtaBlock: React.FC<{
   const showBackdrop = props.show_backdrop ?? true;
   const entranceDur = Math.max(0.25, props.entrance_duration_s ?? 0.9);
   const logoSurface = props.logo_surface ?? "light_pill";
-  const logoUrl = resolveResourceUrl(clip, obj, 0);
+  const logoUrl = frame.resources[0];
 
   const kitTokens: MotionKitTokens = {
     theme: tokens.theme,
@@ -102,16 +86,16 @@ export const ClosingCtaBlock: React.FC<{
         ? "rgba(15, 25, 34, 0.92)"
         : "#0F172A";
   const pillBorder = isEditorial
-    ? `2px solid ${kitTokens.line}`
+    ? `1px solid ${kitTokens.line}`
     : isBrutal
-      ? `2px solid ${kitTokens.ink}`
+      ? `1px solid ${kitTokens.ink}`
       : isSwiss
         ? `1.5px solid ${kitTokens.ink}`
         : `1px solid ${hexToRgba(accent, 0.55)}`;
   const pillShadow = isEditorial
-    ? `5px 5px 0px ${kitTokens.line}`
+    ? "none"
     : isBrutal
-      ? `6px 6px 0px ${kitTokens.accentSecondary}`
+      ? `inset 3px 0 ${kitTokens.accentSecondary}`
       : isSwiss
         ? "none"
         : `0 20px 52px ${hexToRgba(accent, isDark ? 0.24 : 0.18)}`;
@@ -133,7 +117,7 @@ export const ClosingCtaBlock: React.FC<{
         style={{
           ...themeCssVars(kitTokens),
           background: showBackdrop ? kitTokens.canvasBg : "transparent",
-          fontFamily: fontStack(fonts),
+          fontFamily: frame.fontFamily,
         }}
       >
         {showBackdrop ? (

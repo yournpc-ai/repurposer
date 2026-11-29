@@ -247,31 +247,6 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
                         ],
                     ),
                     Track(
-                        track_id="trk_mg_title",
-                        kind="visual",
-                        role="title",
-                        order=1,
-                        clips=[
-                            Clip(
-                                clip_id="clp_kt",
-                                range=TimeRange(start=0, end=180000),
-                                object=MotionBlockObject(
-                                    kind="motion_block",
-                                    object_id="obj_kt",
-                                    block_id="kinetic_title",
-                                    props={
-                                        "headline": "Context",
-                                        "accent_color": "#14B8A6",
-                                        "text_color": "#F8FAFC",
-                                        "surface_style": "glass_card",
-                                    },
-                                    layout=BOX,
-                                    fit="contain",
-                                ),
-                            ),
-                        ],
-                    ),
-                    Track(
                         track_id="trk_title_plain",
                         kind="visual",
                         role="title",
@@ -325,7 +300,7 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
             base=base_ref,
             args=SetCompositionStyleArgs(preset_id="vox_editorial"),
         )
-        assert res_vox["style_summary"]["blocks_updated"] == 3
+        assert res_vox["style_summary"]["blocks_updated"] == 2
         assert res_vox["style_summary"]["captions_updated"] == 1
         assert res_vox["style_summary"]["independent_captions_preserved"] == 1
         assert res_vox["style_summary"]["transitions_updated"] == 0
@@ -333,13 +308,12 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
         _, v2 = await get_video_version(db, owner_id=owner, version_id=UUID(res_vox["version_id"]))
         c2 = content_of(v2)
         assert c2.settings.style == CompositionStyle(preset_id="vox_editorial")
-        assert c2.settings.background == "#F4EFE2"
+        assert c2.settings.background == "#F7F0E6"
         clips_v2 = {c.clip_id: c for t in c2.timeline.tracks for c in t.clips}
-        # Local overrides stripped from all 3 motion blocks
+        # Local overrides stripped from both motion blocks
         for cid, forbidden in (
             ("clp_1", {"theme", "accent_color", "backdrop_style"}),
             ("clp_2", {"theme", "accent_color", "backdrop_style"}),
-            ("clp_kt", {"accent_color", "text_color", "surface_style"}),
         ):
             assert not (forbidden & set(clips_v2[cid].object.props))
         # Derived caption got Vox compact dark pill; independent caption & plain text untouched!
@@ -371,7 +345,7 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
         _, v3 = await get_video_version(db, owner_id=owner, version_id=UUID(res_kin["version_id"]))
         c3 = content_of(v3)
         clips_v3 = {c.clip_id: c for t in c3.timeline.tracks for c in t.clips}
-        assert c3.settings.background == "#0D0B14"
+        assert c3.settings.background == "#111220"
         assert clips_v3["clp_cap_derived"].object.style.background is None
         assert clips_v3["clp_cap_derived"].object.style.weight == 900
         assert clips_v3["clp_cap_independent"].object.model_dump(mode="json") == independent_cap.object.model_dump(mode="json")
@@ -385,7 +359,7 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
         local_clips = {c.clip_id: c for t in c_with_local.timeline.tracks for c in t.clips}
         assert local_clips["clp_1"].object.props["theme"] == "dark"
         assert c_with_local.settings.style == CompositionStyle(preset_id="swiss_paper")
-        assert local_clips["clp_cap_derived"].object.style.background is None
+        assert local_clips["clp_cap_derived"].object.style.background == "#FFFFFF"
         assert local_clips["clp_cap_derived"].object.style.color == "#111820"
 
 
@@ -486,7 +460,7 @@ async def test_template_x_style_orthogonal_skill_blueprint(database, monkeypatch
         _, remake_ver = await get_video_version(db, owner_id=owner, version_id=UUID(result["version_id"]))
         remake_content = content_of(remake_ver)
         assert remake_content.settings.style == CompositionStyle(preset_id="vox_editorial")
-        assert remake_content.settings.background == "#F4EFE2"
+        assert remake_content.settings.background == "#F7F0E6"
         spec = compile_video_spec(
             remake_content,
             await snapshot_facts(db, {s.snapshot_id for s in remake_content.sources}),
@@ -783,9 +757,9 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
         c2 = content_of(v2)
         tag_clip = next(c for t in c2.timeline.tracks for c in t.clips if c.clip_id == res1["text_summary"]["clip_ids"][0])
         assert tag_clip.object.style.align == "left"
-        assert tag_clip.object.style.text_transform == "uppercase"
+        assert tag_clip.object.style.text_transform == "none"
         assert tag_clip.object.style.border is not None
-        assert tag_clip.object.style.border.color == "#14B8A6"  # institutional_dark accent
+        assert tag_clip.object.style.border.color == "#7CCAB8"  # institutional_dark accent
         assert tag_clip.object.layout.x < 200 and tag_clip.object.layout.y > 800
 
         # 2. Direct insert_text: bilingual caption placed on caption track above title track
@@ -1077,7 +1051,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
         c4 = content_of(v4)
         cap_zh_v4 = next(c for t in c4.timeline.tracks for c in t.clips if c.clip_id == "clp_cap_zh")
         assert cap_zh_v4.object.caption.state == "independent"
-        assert cap_zh_v4.object.style.secondary_line_scale == 0.74
+        assert cap_zh_v4.object.style.secondary_line_scale == 0.76
         assert cap_zh_v4.object.style.background_mode == "pill"
         assert cap_zh_v4.animations == []
 
@@ -1118,7 +1092,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
         ctx_snapshot = await load_project_context(db, project_id=project_id, owner_id=owner)
         comp_res = next(r for _, r in ctx_snapshot.resources if r.get("kind") == "composition")
         assert comp_res["composition_style"]["preset_id"] == "institutional_dark"
-        assert comp_res["composition_style"]["accent"] == "#14B8A6"
+        assert comp_res["composition_style"]["accent"] == "#7CCAB8"
         assert comp_res["background"] == "#0A0F16"
 
         from app.chat.editor import EDITOR_TOOLS
@@ -1153,7 +1127,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
     assert tl_data["composition_style"]["preset_id"] == "institutional_dark"
     by_id = {c["clip_id"]: c for c in tl_data["clips"]}
     assert by_id["clp_cap_zh"]["caption_state"] == "independent"
-    assert by_id["clp_cap_zh"]["style"]["secondary_line_scale"] == 0.74
+    assert by_id["clp_cap_zh"]["style"]["secondary_line_scale"] == 0.76
     assert by_id["clp_cap_zh"]["style"]["background_mode"] == "pill"
     assert by_id["clp_cap_zh"]["style"]["has_stroke"] is False
     assert by_id["clp_cap_zh"]["karaoke_active"] is False

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Maximize2, Play, Video } from "@/components/ui/icons"
+import { Play, Video } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { anchorCardOf, anchorLabel, isChatVideoOutput } from "@/lib/anchorCards"
@@ -131,15 +131,6 @@ export function OutputDeliveryCard({
               </span>
             </button>
           )}
-          <button
-            type="button"
-            aria-label={t("chat.anchorCards.openInWorkbench", { name: label })}
-            title={t("chat.anchorCards.openInWorkbench", { name: label })}
-            onClick={() => onOpen(output.id)}
-            className="absolute right-2.5 top-2.5 z-10 flex h-7 w-7 items-center justify-center rounded-md border border-subtle bg-background/85 text-foreground shadow-xs backdrop-blur-sm transition-colors hover:bg-background focus-visible:outline-2 focus-visible:outline-ring/30"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
         </div>
       </div>
     </div>

@@ -10,6 +10,7 @@ import binascii
 import math
 import os
 import tempfile
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,16 +47,37 @@ class VoiceError(Exception):
     client (N-29), so the voice wrapper speaks its own error; callers up the
     stack (dub procedure) map it onto their error contract."""
 
-    # Every voice failure reads as the same user line (pipeline/errors.py)
-    # unless the raise site names a more honest one (e.g. the film narration
-    # fit failure is a design problem — a line too long for its scene —
-    # never an outage, so it carries its own key).
-    user_key = "voice_unavailable"
-
-    def __init__(self, message: str, *, user_key: str | None = None) -> None:
+    def __init__(self, message: str, *, user_key: str = "voice_response") -> None:
         super().__init__(message)
-        if user_key is not None:
-            self.user_key = user_key
+        self.user_key = user_key
+
+    @property
+    def request_rejected(self) -> bool:
+        return self.user_key in {"voice_input", "voice_quota", "voice_rate_limit", "voice_configuration"}
+
+
+def _business_error(operation: str, response: dict) -> VoiceError:
+    code = response.get("status_code")
+    if code in {1002, 1039, 1041, 1045, 2045, 2046, 2047}:
+        key = "voice_rate_limit"
+    elif code in {1026, 1027, 1040, 1042, 1043, 1044, 1046, 2013, 20132, 2014, 2037, 2043}:
+        key = "voice_input"
+    else:
+        key = {1001: "voice_network", 1004: "voice_configuration", 1008: "voice_quota",
+               2022: "voice_configuration", 2042: "voice_configuration", 2049: "voice_configuration"}.get(code, "voice_response")
+    return VoiceError(f"{operation} failed: {response.get('status_msg')} (code {code})", user_key=key)
+
+
+def _transport_error(operation: str, exc: Exception) -> VoiceError:
+    if isinstance(exc, httpx.RequestError):
+        return VoiceError(operation, user_key="voice_network")
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        key = {429: "voice_rate_limit", 402: "voice_quota", 401: "voice_configuration",
+               403: "voice_configuration", 400: "voice_input"}.get(status, "voice_response")
+        return VoiceError(f"{operation} (HTTP {status})", user_key=key)
+    return VoiceError(f"{operation}: {type(exc).__name__}")
+
 
 # Map our ISO codes to MiniMax `language_boost` names.
 _LANG_BOOST = {
@@ -95,13 +117,10 @@ def clone_voice(audio_path: Path) -> str | None:
             up_data = up.json()
             base_resp = up_data.get("base_resp") or {}
             if base_resp.get("status_code") != 0:
-                raise VoiceError(
-                    f"MiniMax file upload failed: {base_resp.get('status_msg')}"
-                    f" (code {base_resp.get('status_code')})"
-                )
+                raise _business_error("MiniMax file upload", base_resp)
             file_id = (up_data.get("file") or {}).get("file_id")
             if not file_id:
-                raise VoiceError(f"file upload returned no file_id: {up.text[:300]}")
+                raise VoiceError("File upload returned no file_id")
             cl = client.post(
                 f"{base}/voice_clone",
                 headers={**_headers(), "Content-Type": "application/json"},
@@ -110,16 +129,13 @@ def clone_voice(audio_path: Path) -> str | None:
             cl.raise_for_status()
             cl_resp = cl.json().get("base_resp") or {}
             if cl_resp.get("status_code") != 0:
-                raise VoiceError(
-                    f"MiniMax voice clone failed: {cl_resp.get('status_msg')}"
-                    f" (code {cl_resp.get('status_code')})"
-                )
+                raise _business_error("MiniMax voice clone", cl_resp)
         return voice_id
     except VoiceError:
         raise
     except Exception as e:  # noqa: BLE001
         logger.error("voice_clone_failed", error=str(e))
-        raise VoiceError(f"Voice clone failed: {e}") from e
+        raise _transport_error("Voice clone", e) from e
 
 
 @dataclass(frozen=True)
@@ -148,13 +164,13 @@ def design_voice(
 ) -> VoiceDesignResult:
     """Design a custom MiniMax voiceprint from a text description via ``/voice_design``."""
     if not settings.minimax_api_key:
-        raise VoiceError("MINIMAX_API_KEY not configured")
+        raise VoiceError("MINIMAX_API_KEY not configured", user_key="voice_configuration")
     clean_prompt = (prompt or "").strip()
     clean_preview = (preview_text or "").strip()
     if not clean_prompt:
-        raise VoiceError("Voice design prompt must not be empty")
+        raise VoiceError("Voice design prompt must not be empty", user_key="voice_input")
     if not clean_preview:
-        raise VoiceError("Voice design preview_text must not be empty")
+        raise VoiceError("Voice design preview_text must not be empty", user_key="voice_input")
     payload: dict = {
         "prompt": clean_prompt,
         "preview_text": clean_preview,
@@ -178,10 +194,7 @@ def design_voice(
             data = resp.json()
         base_resp = data.get("base_resp") or {}
         if base_resp.get("status_code") != 0:
-            raise VoiceError(
-                f"MiniMax voice design failed: {base_resp.get('status_msg')} "
-                f"(code {base_resp.get('status_code')})"
-            )
+            raise _business_error("MiniMax voice design", base_resp)
         inner = data.get("data") if isinstance(data.get("data"), dict) else {}
         returned_voice_id = data.get("voice_id") or inner.get("voice_id") or voice_id
         if not returned_voice_id or not isinstance(returned_voice_id, str):
@@ -204,7 +217,7 @@ def design_voice(
         raise
     except Exception as e:  # noqa: BLE001
         logger.error("voice_design_failed", error=str(e))
-        raise VoiceError(f"Voice design failed: {e}") from e
+        raise _transport_error("Voice design", e) from e
 
 
 def is_voice_expired_error(exc: Exception) -> bool:
@@ -229,7 +242,6 @@ def is_voice_expired_error(exc: Exception) -> bool:
             "音色已过期",
             "code 2054",
             "code 2055",
-            "code 1042",
         )
     ):
         return True
@@ -274,14 +286,14 @@ def _synthesize_t2a(
     emotion: str | None = None,
 ) -> T2AResult:
     if not settings.minimax_api_key:
-        raise VoiceError("MINIMAX_API_KEY not configured")
+        raise VoiceError("MINIMAX_API_KEY not configured", user_key="voice_configuration")
     if not 0.5 <= speed <= 2.0:
-        raise VoiceError(f"T2A speed {speed} is outside the provider's 0.5–2.0 range")
+        raise VoiceError(f"T2A speed {speed} is outside the provider's 0.5–2.0 range", user_key="voice_input")
     voice_setting: dict = {"voice_id": voice_id, "speed": speed, "vol": 1, "pitch": 0}
     if emotion is not None:
         norm_emotion = emotion.strip().lower()
         if norm_emotion not in VOICE_EMOTIONS:
-            raise VoiceError(f"T2A emotion {emotion!r} is not supported")
+            raise VoiceError(f"T2A emotion {emotion!r} is not supported", user_key="voice_input")
         voice_setting["emotion"] = norm_emotion
     payload = {
         "model": _TTS_MODEL,
@@ -311,10 +323,7 @@ def _synthesize_t2a(
             data = resp.json()
         base_resp = data.get("base_resp") or {}
         if base_resp.get("status_code") != 0:
-            raise VoiceError(
-                f"MiniMax T2A failed: {base_resp.get('status_msg')} "
-                f"(code {base_resp.get('status_code')})"
-            )
+            raise _business_error("MiniMax T2A", base_resp)
         audio_hex = (data.get("data") or {}).get("audio")
         if not audio_hex:
             raise VoiceError(f"T2A returned no audio: {base_resp}")
@@ -331,7 +340,7 @@ def _synthesize_t2a(
         raise
     except Exception as e:  # noqa: BLE001
         logger.error("t2a_failed", error=str(e))
-        raise VoiceError(f"T2A synthesis failed: {e}") from e
+        raise _transport_error("T2A synthesis", e) from e
 
 
 def synthesize(text: str, voice_id: str, language: str = "en", speed: float = 1.0) -> bytes:
@@ -349,7 +358,7 @@ def synthesize_detailed(
 ) -> T2AResult:
     """One narrated synthesis with sentence-timing metadata, never truncated."""
     if not text or len(text) > 9000:
-        raise VoiceError("T2A narration takes 1–9000 characters without truncation")
+        raise VoiceError("T2A narration takes 1–9000 characters without truncation", user_key="voice_input")
     return _synthesize_t2a(text, voice_id, language, speed, subtitles=True, emotion=emotion)
 
 
@@ -361,68 +370,86 @@ def _parse_subtitle_cues(payload: object, *, source_text: str) -> list[dict]:
         entries = payload.get("subtitles") or payload.get("results")
         if entries is None:
             data = payload.get("data")
-            entries = data if isinstance(data, list) else (data or {}).get("subtitles")
+            entries = data.get("subtitles") if isinstance(data, dict) else data
     if not isinstance(entries, list) or not entries:
-        raise VoiceError("T2A subtitle file has no sentence entries")
+        raise VoiceError(f"T2A subtitles missing for {source_text[:45]!r}", user_key="voice_alignment")
     clean_source = strip_pause_tags(source_text)
-    has_markup_tags = clean_source != source_text or "<#" in source_text
-    cues: list[dict] = []
-    expected_begin = 0
-    previous_time_end = 0.0
-    collected_clean: list[str] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            raise VoiceError("T2A subtitle entry is not an object")
-        begin, end = entry.get("text_begin"), entry.get("text_end")
-        start, finish = entry.get("time_begin"), entry.get("time_end")
-        if any(isinstance(v, bool) or not isinstance(v, int) for v in (begin, end)):
-            raise VoiceError("T2A subtitle text offsets must be integers")
-        if any(
-            isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
-            for v in (start, finish)
-        ):
-            raise VoiceError("T2A subtitle times must be finite millisecond numbers")
-        if start < 0 or start < previous_time_end or finish <= start:
-            raise VoiceError("T2A subtitle times are not ordered and non-overlapping")
-        if not has_markup_tags:
-            if begin != expected_begin or end <= begin or end > len(source_text):
-                raise VoiceError("T2A subtitles do not cover the exact narration text contiguously")
-            original = source_text[begin:end]
-            if "".join(str(entry.get("text") or "").split()) != "".join(original.split()):
-                raise VoiceError("T2A subtitle text differs from the reviewed narration")
-            expected_begin = end
-            cue_text = original
-        else:
-            raw_entry_text = str(entry.get("text") or "")
-            cue_text = strip_pause_tags(raw_entry_text)
-            if not cue_text:
-                previous_time_end = float(finish)
-                continue
-            collected_clean.append(cue_text)
-        raw_words = entry.get("timestamped_words")
-        parsed_words: list[dict] = []
-        if isinstance(raw_words, list):
-            for w in raw_words:
-                if not isinstance(w, dict):
+    # MiniMax offsets can refer to its normalized transcript. Match its spoken
+    # characters, then slice the approved script at the corresponding boundaries.
+    def spoken_chars(text: str):
+        # Keep typographic and spoken English symbol forms on the same text axis.
+        symbol_words = {"&": "and", "%": "percent"}
+        for index, char in enumerate(text):
+            for c in unicodedata.normalize("NFKD", char).casefold():
+                if c.isspace() or unicodedata.category(c) == "Cf":
                     continue
-                raw_wt = str(w.get("word") or "")
-                wt = strip_pause_tags(raw_wt) if has_markup_tags else raw_wt
-                wb, we = w.get("time_begin"), w.get("time_end")
-                if (
-                    wt
-                    and not isinstance(wb, bool)
-                    and not isinstance(we, bool)
-                    and isinstance(wb, (int, float))
-                    and isinstance(we, (int, float))
-                    and math.isfinite(wb)
-                    and math.isfinite(we)
-                    and we >= wb >= 0
-                ):
-                    parsed_words.append({
-                        "word": wt,
-                        "time_begin": float(wb),
-                        "time_end": float(we),
-                    })
+                if unicodedata.category(c).startswith("P") and c not in {"%", "‰", "&"}:
+                    # A minus sign or decimal point changes the spoken quantity.
+                    next_digit = index + 1 < len(text) and text[index + 1].isdecimal()
+                    if not (next_digit and (c == "-" or (c == "." and index and text[index-1].isdecimal()))):
+                        continue
+                for letter in symbol_words.get(c, "-" if c == "−" else c):
+                    yield index, letter
+
+    source_chars = list(spoken_chars(clean_source))
+    source_positions = [i for i, _ in source_chars]
+    normalized = "".join(c for _, c in source_chars)
+    consumed = 0
+    cues: list[dict] = []
+    previous_time_end = 0.0
+    for index, entry in enumerate(entries):
+        def invalid(detail: str) -> VoiceError:
+            return VoiceError(f"T2A subtitle #{index + 1}: {detail}", user_key="voice_alignment")
+
+        if not isinstance(entry, dict):
+            raise invalid("missing sentence data")
+        start, finish = entry.get("time_begin"), entry.get("time_end")
+        raw_text = strip_pause_tags(str(entry.get("text") or ""))
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+               for v in (start, finish)) or not (previous_time_end <= start < finish):
+            raise invalid(f"{raw_text[:40]!r}, invalid interval {start!r}–{finish!r} ms after {previous_time_end:g} ms")
+        previous_time_end = float(finish)
+        words = "".join(c for _, c in spoken_chars(raw_text))
+        if not words:
+            continue
+        if not normalized.startswith(words, consumed):
+            offset = next((i for i, (left, right) in enumerate(zip(normalized[consumed:], words))
+                           if left != right), min(len(normalized) - consumed, len(words)))
+            pos = source_positions[consumed + offset] if consumed + offset < len(source_positions) else len(clean_source)
+            raise invalid(f"expected {clean_source[pos:pos+35]!r}, received {words[offset:offset+35]!r}")
+        begin = source_positions[consumed] if consumed else 0
+        consumed += len(words)
+        end = source_positions[consumed] if consumed < len(source_positions) else len(clean_source)
+        cue_text = clean_source[begin:end]
+        raw_words = entry.get("timestamped_words")
+        if raw_words is not None and not isinstance(raw_words, list):
+            raise invalid(f"invalid word timeline for {cue_text[:35]!r}")
+        parsed_words: list[dict] = []
+        word_cursor = consumed - len(words)
+        last_end = start
+        for raw_word in raw_words or []:
+            if not isinstance(raw_word, dict):
+                raise invalid(f"invalid word data for {cue_text[:35]!r}")
+            token = "".join(c for _, c in spoken_chars(strip_pause_tags(str(raw_word.get("word") or ""))))
+            literal = unicodedata.normalize("NFKC", str(raw_word.get("word") or "")).strip()
+            if literal in {".", "-"} and normalized.startswith(literal, word_cursor, consumed):
+                token = literal
+            if not token:
+                continue
+            wb, we = raw_word.get("time_begin"), raw_word.get("time_end")
+            if (any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                    for v in (wb, we)) or not last_end <= wb <= we <= finish):
+                raise invalid(f"{token!r}, invalid word interval {wb!r}–{we!r} ms within {start}–{finish} ms")
+            if not normalized.startswith(token, word_cursor, consumed):
+                raise invalid(f"word {token[:35]!r} differs near {clean_source[source_positions[word_cursor]:][:35]!r}"
+                              if word_cursor < consumed else f"unexpected extra word {token[:35]!r}")
+            word_start = source_positions[word_cursor] if parsed_words else begin
+            word_cursor += len(token)
+            word_end = source_positions[word_cursor] if word_cursor < consumed else end
+            parsed_words.append({"word": clean_source[word_start:word_end], "time_begin": wb, "time_end": we})
+            last_end = we
+        if raw_words and word_cursor != consumed:
+            raise invalid(f"word timings omit {clean_source[source_positions[word_cursor]:end][:35]!r}")
         cue_entry: dict = {
             "text": cue_text,
             "text_begin": begin,
@@ -433,13 +460,9 @@ def _parse_subtitle_cues(payload: object, *, source_text: str) -> list[dict]:
         if parsed_words:
             cue_entry["words"] = parsed_words
         cues.append(cue_entry)
-        previous_time_end = float(finish)
-    if not has_markup_tags:
-        if expected_begin != len(source_text):
-            raise VoiceError("T2A subtitles omit part of the reviewed narration")
-    else:
-        if not cues or "".join("".join(collected_clean).split()) != "".join(clean_source.split()):
-            raise VoiceError("T2A subtitle text differs from the reviewed narration")
+    if not cues or consumed != len(normalized):
+        missing = clean_source[source_positions[consumed]:] if consumed < len(source_positions) else clean_source
+        raise VoiceError(f"T2A subtitles omit {missing[:45]!r}", user_key="voice_alignment")
     return cues
 
 
@@ -455,7 +478,7 @@ def fetch_subtitle_cues(subtitle_file: str, *, source_text: str) -> list[dict]:
     except VoiceError:
         raise
     except Exception as e:  # noqa: BLE001
-        raise VoiceError(f"T2A subtitle download failed: {e}") from e
+        raise _transport_error("T2A subtitle download", e) from e
     return _parse_subtitle_cues(payload, source_text=source_text)
 
 

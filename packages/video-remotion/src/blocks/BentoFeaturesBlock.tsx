@@ -1,9 +1,9 @@
+import { GlassCard } from "../kit/surfaces";
 import React from "react";
 import {
   Heading,
   activeFocusStyle,
   appear,
-  cardFace,
   itemTime,
   palette,
   Stage,
@@ -32,12 +32,9 @@ export function BentoFeaturesBlock({ props, frame }: { props: BentoProps; frame:
   return (
     <Stage style={props} frame={frame}>
       <Heading eyebrow={props.eyebrow} title={props.title} colors={c} />
-      <div
+      <div className="absolute grid gap-[22px]"
         style={{
-          position: "absolute",
           inset: "322px 132px 164px",
-          display: "grid",
-          gap: 22,
           gridTemplateColumns: three ? "1.12fr 1fr" : "1fr 1fr",
           gridTemplateRows: "1fr 1fr",
         }}
@@ -46,10 +43,10 @@ export function BentoFeaturesBlock({ props, frame }: { props: BentoProps; frame:
           const lead = three && i === 0;
           const selected = props.highlight_index === i;
           return (
-            <article
+            <GlassCard
               key={i}
               style={{
-                ...cardFace(c, { selected }),
+                borderColor: selected ? c.accent : undefined,
                 ...appear(frame.tSec, times[i], activeFocusStyle(frame.tSec, times, i, frame.durSec)),
                 gridRow: lead ? "span 2" : undefined,
                 padding: lead ? 48 : "24px 38px",
@@ -97,7 +94,7 @@ export function BentoFeaturesBlock({ props, frame }: { props: BentoProps; frame:
                   {card.detail}
                 </div>
               </div>
-            </article>
+            </GlassCard>
           );
         })}
       </div>

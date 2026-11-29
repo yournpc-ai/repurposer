@@ -2,7 +2,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { TFunction } from "i18next"
-import { AlertCircle, CheckCircle2, ChevronRight, Circle, Film, MinusCircle, Play, TriangleAlert, Video } from "@/components/ui/icons"
+import { AlertCircle, CheckCircle2, ChevronRight, Circle, Film, MinusCircle, Pause, Play, TriangleAlert, Video } from "@/components/ui/icons"
 
 import type {
   ActivityReceipt,
@@ -23,7 +23,7 @@ import type {
   VideoReviewReceipt,
   VideoRevisionReceipt,
 } from "./timeline/types"
-import { activityCategoryKey, activityFailureKey } from "./timeline/activity"
+import { activityCategoryKey, activityFailureKey, askUserWaitMs } from "./timeline/activity"
 import { formatElapsed } from "@/components/chat/workTiming"
 import { OutputPosterImage } from "@/components/chat/OutputDeliveryCard"
 import { useMessageScrollerViewportAnchor } from "@/components/chat/MessageScroller"
@@ -503,35 +503,52 @@ function SkillSavedEvidence({ receipt }: { receipt: SkillSavedReceipt }) {
   )
 }
 
-function AskUserEvidence({ receipt }: { receipt: AskUserReceipt }) {
+function DecisionQAList({
+  decisions,
+  rootQuestion,
+  className,
+}: {
+  decisions: AskUserReceipt["decisions"]
+  rootQuestion?: string
+  className?: string
+}) {
   const { t } = useTranslation()
-  const [hovered, setHovered] = useState(false)
-  const [focused, setFocused] = useState(false)
-  const [pinned, setPinned] = useState(false)
-  const open = hovered || focused || pinned
   return (
-    <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
-      <button type="button" aria-expanded={open} onClick={() => {
-          if (pinned) { setHovered(false); setFocused(false) }
-          setPinned(!pinned)
-        }}
-        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-        onKeyDown={event => { if (event.key === "Escape") { setFocused(false); setHovered(false); setPinned(false) } }}
-        className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground focus-visible:outline-ring">
-        {receipt.decisions.map(pick => pick.label).filter(Boolean).join(" · ") || t("chat.activityReceipt.details")}
-      </button>
-      {open && <div className="mt-2 space-y-2 rounded-md border border-subtle bg-card p-3 text-xs shadow-xs">
-        <p className="text-muted-foreground">{receipt.question}</p>
-        {receipt.decisions.map((pick, index) => <div key={index} className="space-y-1">
-          {pick.question !== receipt.question && <p className="text-muted-foreground">{pick.question}</p>}
-          <p className="font-medium text-foreground">{pick.label}{pick.value && String(pick.value) !== pick.label ? ` · ${pick.value}` : ""}</p>
-          <p className="text-[11px] text-muted-foreground">{t(pick.mode === "bail" ? "chat.activity.askUserDefault"
-            : pick.mode === "freeform" ? "chat.activity.askUserFreeform" : "chat.activity.askUserOption")}</p>
-          {pick.description && <p className="text-muted-foreground">{pick.description}</p>}
-        </div>)}
-      </div>}
+    <div
+      className={cn(
+        "ml-1.5 mt-2 space-y-3 border-l border-border/60 pl-3.5 text-[13px] leading-5",
+        className,
+      )}
+    >
+      {decisions.map((pick, index) => {
+        const q = pick.question || rootQuestion || ""
+        const answerLabel =
+          pick.label ||
+          (pick.value != null ? String(pick.value) : "") ||
+          t(pick.mode === "bail" ? "chat.activity.askUserDefault" : "chat.activity.askUserOption")
+        return (
+          <div key={index} className="space-y-0.5">
+            {q ? <p className="text-foreground/85">{q}</p> : null}
+            <p className="text-muted-foreground">
+              {answerLabel}
+              {pick.mode === "bail" ? (
+                <span className="ml-1.5 text-xs text-muted-foreground/70">
+                  ({t("chat.activity.askUserDefault")})
+                </span>
+              ) : null}
+            </p>
+            {pick.description ? (
+              <p className="text-xs text-muted-foreground/75">{pick.description}</p>
+            ) : null}
+          </div>
+        )
+      })}
     </div>
   )
+}
+
+function AskUserEvidence({ receipt }: { receipt: AskUserReceipt }) {
+  return <DecisionQAList decisions={receipt.decisions} rootQuestion={receipt.question} className="ml-0 mt-1.5" />
 }
 
 function ActivityEvidence({ receipt }: { receipt: ActivityReceipt }) {
@@ -689,7 +706,6 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   preview_range: "previewRange",
   review_video: "videoReview",
   export_video: "exportVideo",
-  deliver_video: "deliverVideo",
 }
 
 function CollapsibleReceipt({ receipt }: { receipt: ActivityReceipt }) {
@@ -720,7 +736,6 @@ function trailStep(
   onOpen?: (id: string) => void,
   outputs?: Output[],
 ): ThinkingTrailStep {
-  if (entry.kind === "note") return { id: entry.rowKey, kind: "note", label: entry.text, status: "done" }
   const row = entry.activity
   const job = row.jobReceipt
   const receipt = row.receipt
@@ -735,7 +750,12 @@ function trailStep(
   if (success || running) {
     const semantic = semanticActivityLabel(row.detail, success, t)
     if (semantic) label = semantic
-    else if (action) label = t(`chat.activity.${action}${success ? "Done" : ""}`)
+    else if (
+      row.key &&
+      (row.key.includes("prepareWebMaterials") || row.key.includes("importMusic"))
+    ) {
+      label = activityText(row, t)
+    } else if (action) label = t(`chat.activity.${action}${success ? "Done" : ""}`)
     else if (row.key) label = activityText(row, t)
   } else if (failed && !tool) {
     label = activityText({ ...row, status: "failed" }, t)
@@ -765,7 +785,7 @@ function trailStep(
   const hasDetail = Boolean((cleanError && cleanError !== job?.error) || hasJobMedia || receipt)
   return {
     id: entry.rowKey, label, chips, meta: [statusMeta, creditsMeta, duration].filter(Boolean).join(" · "),
-    kind: failed ? "error" : row.assetType === "web_page" || row.key?.includes("viewWebPage") || tool === "capture_web" || tool === "search_web" || tool === "get_web_page" ? "web" : "step",
+    kind: failed ? "error" : row.assetType === "web_page" || row.key?.includes("viewWebPage") || row.key?.includes("prepareWebMaterials") || tool === "capture_web" || tool === "search_web" || tool === "get_web_page" ? "web" : "step",
     status: failed ? "error" : running ? "running" : "done",
     detail: hasDetail ? (
       <>
@@ -816,6 +836,8 @@ export function StepsPlanCard({ steps }: { steps: StepPlanItem[] }) {
                 </span>
               ) : item.status === "failed" ? (
                 <AlertCircle className="size-3.5 text-destructive" />
+              ) : item.status === "stopped" ? (
+                <Pause className="size-3 text-muted-foreground/75" />
               ) : item.status === "skipped" ? (
                 <MinusCircle className="size-3.5 text-muted-foreground/55" />
               ) : (
@@ -871,7 +893,6 @@ export function WorkSegmentRow({
   const succeededTools = new Set<string>()
   for (const entry of trail) {
     if (
-      entry.kind === "activity" &&
       entry.activity.tool_name &&
       entry.activity.status === "completed"
     ) {
@@ -879,7 +900,6 @@ export function WorkSegmentRow({
     }
   }
   const filteredTrail = trail.filter((entry) => {
-    if (entry.kind !== "activity") return true
     const { status, call_state, tool_name, error: rawError } = entry.activity
     // Synthetic non-tool repair/exhaustion markers ("这次没能完成 · 0s") belong
     // to the assistant's own status reply, never inside the tool work trail.
@@ -897,7 +917,6 @@ export function WorkSegmentRow({
           trail.some(
             (other) =>
               other !== entry &&
-              other.kind === "activity" &&
               other.activity.tool_name === tool_name &&
               other.activity.group_id !== entry.activity.group_id &&
               (other.activity.status === "completed" || other.activity.status === "active"),
@@ -917,7 +936,7 @@ export function WorkSegmentRow({
   })
   const steps = filteredTrail.map(entry => {
     const step = trailStep(entry, live, t, onOpen, outputs)
-    if (entry.kind === "activity" && (entry.activity.status !== "cancelled" || step.kind === "error")) {
+    if (entry.activity.status !== "cancelled" || step.kind === "error") {
       // Keep failures in the final batch visible. A later successful call
       // leaves earlier errors inspectable inside the completed trail.
       if (!group || group !== entry.activity.group_id) error = undefined
@@ -939,22 +958,36 @@ export function WorkSegmentRow({
     error = trailStep({ kind: "activity", activity: failure, rowKey: failure.activity_id }, false, t, onOpen)
     steps.push(error)
   }
+  const isDecisionOnly = !live && !error && filteredTrail.length > 0 &&
+    filteredTrail.every(entry => entry.activity.receipt?.kind === "ask_user")
+  const decisionSummary = isDecisionOnly
+    ? filteredTrail.flatMap(entry =>
+        entry.activity.receipt?.kind === "ask_user"
+          ? entry.activity.receipt.decisions.map(d => d.label).filter(Boolean)
+          : [],
+      )
+    : []
+  const decisionHeader = isDecisionOnly
+    ? (decisionSummary.length > 0
+      ? `${t("chat.activity.askUserDone")} · ${decisionSummary.slice(0, 3).join(" / ")}`
+      : t("chat.activity.askUserDone"))
+    : null
   const elapsed = elapsedMs != null ? formatElapsed(elapsedMs) : null
-  const header = liveLabel ?? (error && !recovered
+  const header = liveLabel ?? decisionHeader ?? (error && !recovered
     ? [error.label, error.meta].filter(Boolean).join(" · ")
     : elapsed ? t("chat.activityFold.worked", { elapsed }) : t("chat.activityFold.workedWithoutTime"))
   const [override, setOverride] = useState<{ live: boolean; open: boolean } | null>(null)
   if (override && override.live !== live) setOverride(null)
   // All status rows default collapsed (both live and settled); users can click
-  // any row to inspect its underlying tool trail on demand. While live and
-  // collapsed, surface the latest stage notes as a clean narrative brief stream
-  // that automatically folds away into the single "Worked for …" row on finish.
+  // any row to inspect its underlying tool trail on demand.
   const open = override?.live === live ? override.open : false
   const hasAttachedSteps = Boolean(attachedSteps && attachedSteps.length >= 2)
   const attachedStepsSettled =
     hasAttachedSteps &&
     !live &&
-    !attachedSteps!.some((s) => s.status === "in_progress" || s.status === "failed")
+    !attachedSteps!.some(
+      (s) => s.status === "in_progress" || s.status === "failed" || s.status === "stopped",
+    )
   const doneStepsCount = stepsPlan?.filter((s) => s.status === "done").length ?? 0
   const stepsProgressLabel =
     stepsPlan && stepsPlan.length > 0
@@ -970,7 +1003,53 @@ export function WorkSegmentRow({
       setFallbackLiveStartMs(null)
     }
   }, [live, startedAtMs])
-  const effectiveStartedAtMs = startedAtMs ?? fallbackLiveStartMs
+  const awaitingUser =
+    live &&
+    filteredTrail.some(
+      (entry) =>
+        entry.activity.status === "active" && entry.activity.call_state === "awaiting_user",
+    )
+  const askWaitMs = askUserWaitMs(filteredTrail.map((entry) => entry.activity))
+  const rawStartedAtMs = startedAtMs ?? fallbackLiveStartMs
+  const effectiveStartedAtMs = awaitingUser
+    ? null
+    : rawStartedAtMs != null
+      ? Math.min(Date.now(), rawStartedAtMs + askWaitMs)
+      : null
+  if (isDecisionOnly) {
+    const receipts = filteredTrail
+      .map((entry) => entry.activity.receipt)
+      .filter((r): r is AskUserReceipt => r?.kind === "ask_user")
+    const decisions = receipts.flatMap((r) => r.decisions)
+    const rootQuestion = receipts[0]?.question
+    return (
+      <div ref={rowRef} className="py-0.5">
+        {hasAttachedSteps && !attachedStepsSettled && attachedSteps ? (
+          <div className="mb-2.5">
+            <StepsPlanCard steps={attachedSteps} />
+          </div>
+        ) : null}
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOverride({ live: false, open: !open })}
+          className="inline-flex max-w-full items-center gap-1.5 text-left text-[13px] leading-5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-ring"
+        >
+          <span className="truncate">{decisionHeader}</span>
+          <ChevronRight
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 transition-transform duration-150",
+              open && "rotate-90",
+            )}
+          />
+        </button>
+        {open && decisions.length > 0 ? (
+          <DecisionQAList decisions={decisions} rootQuestion={rootQuestion} />
+        ) : null}
+      </div>
+    )
+  }
   return (
     <div ref={rowRef}>
       {hasAttachedSteps && !attachedStepsSettled && attachedSteps ? (

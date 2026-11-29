@@ -1,5 +1,5 @@
 import React from "react";
-import { DeviceFrame } from "../engine/DeviceFrame";
+import { DeviceFrame } from "../kit/surfaces";
 import { evaluateCamera } from "../engine/camera";
 import { cueProgress, easeOutCubic } from "../engine/math";
 import {
@@ -75,7 +75,7 @@ export function DeviceMockupBlock({
         </div>
       )}
       {split ? (
-        <div style={{ position: "absolute", left: 132, top: 310, width: 790 }}>
+        <div className="absolute top-[310px] left-[132px] w-[790px]">
           <div
             style={{
               fontSize: 23,

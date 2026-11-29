@@ -1,7 +1,7 @@
 import { apiFetch } from "@/lib/api"
 import type { SkillOption } from "@/lib/skills"
 
-export type StepPlanStatus = "pending" | "in_progress" | "done" | "skipped" | "failed"
+export type StepPlanStatus = "pending" | "in_progress" | "done" | "skipped" | "failed" | "stopped"
 
 export interface StepPlanItem {
   title: string

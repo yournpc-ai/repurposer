@@ -25,7 +25,6 @@ function makeFold(overrides: Partial<Extract<ConversationUnit, { kind: "activity
   return {
     kind: "activityFold",
     rowKey: "act-1",
-    clockRowKey: "act-1",
     turnId: "turn-1",
     trail: [
       {

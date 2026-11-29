@@ -133,14 +133,11 @@ import {
 } from "@/components/chat/QuestionDock"
 import { ChatConversation } from "./ChatConversation"
 import { ThreadLoadingSkeleton } from "./ThreadLoadingSkeleton"
-import { assetTypeIcon } from "./rows/UserMessage"
+import { AssetChips } from "@/components/home/AssetChips"
 import type { ChatAttachment, ChatOutputEntry, Output } from "@/lib/types"
 import {
   acceptsStagedFile,
-  fileIconFor,
-  formatChipDuration,
   probeMediaDims,
-  useStagedFileMeta,
 } from "@/lib/stagedFiles"
 import { putWithProgress } from "@/lib/stagingUploads"
 import { useFileDrop } from "@/lib/useFileDrop"
@@ -224,61 +221,6 @@ function restoredStagedUploads(attachments: readonly ChatAttachment[]): StagedUp
   })
 }
 
-/** One staged attachment in the dock's input band — THUMBNAIL FIRST (2026-
- * 09-06: dock chips learned the composer chip anatomy, one staged-file
- * language across every input surface): image = the file itself, video =
- * first frame, both via the shared useStagedFileMeta probe (object URLs
- * self-revoke); audio/docs keep the type icon. Upload lifecycle: uploading
- * = spinner + REAL % in the description slot (2026-09-24 composer/recipe
- * parity — the XHR-backed PUT feeds the ratio), error = retry, × removes
- * (and deletes the already-created asset). */
-function StagedAttachmentChip({
-  item,
-  onRetry,
-  onRemove,
-}: {
-  item: StagedUpload
-  onRetry: () => void
-  onRemove: () => void
-}) {
-  const { t } = useTranslation()
-  const meta = useStagedFileMeta(item.file)
-  const Icon = item.asset
-    ? assetTypeIcon(item.asset.type)
-    : fileIconFor(item.file)
-  const isAv =
-    item.file.type.startsWith("video/") || item.file.type.startsWith("audio/")
-  const typeLabel = item.asset
-    ? t(`generationOverlay.assetTypes.${item.asset.type}`, {
-        defaultValue: item.asset.type,
-      })
-    : t("generationOverlay.assetTypes.file")
-  const metaLine =
-    item.status === "error"
-      ? t("composer.uploadFailed")
-      : isAv && meta.duration !== undefined
-        ? `${typeLabel} · ${formatChipDuration(meta.duration)}`
-        : typeLabel
-  return (
-    <Card className="max-w-full" data-upload-state={item.status}>
-      <CardHeader
-        titleAs="p"
-        title={item.file.name}
-        description={item.status === "uploading" ? (
-          <span role="status"><Spinner size={12} /> {Math.round(item.progress * 100)}%</span>
-        ) : metaLine}
-        icon={meta.thumbUrl ? <img src={meta.thumbUrl} alt="" className="size-8 rounded object-cover" /> : <Icon />}
-        action={<div className="flex">
-          {item.status === "error" && (
-            <IconButton icon={<Undo2 />} label={t("generationOverlay.retryUpload")} onClick={onRetry} />
-          )}
-          <IconButton icon={<X />} label={t("generationOverlay.removeAttachment")} onClick={onRemove} />
-        </div>}
-      />
-    </Card>
-  )
-}
-
 function isMediaApproval(message: QuestionMessage) {
   const intent = message.intent as { native_call_id?: unknown } | null
   const options = message.question?.options ?? []
@@ -296,6 +238,54 @@ export function dockWorthyQuestion(q: QuestionMessage | null): QuestionMessage |
       (q.question?.items?.length ?? 0) > 0)
     ? q
     : null
+}
+
+/** Place a question's framing prose immediately BEFORE its sibling ask_user
+ * activity row in array order (matching DB seq), so the preceding work fold
+ * seals cleanly above the prose while ask_user opens/continues directly below. */
+function placeRowBeforeTarget(
+  rows: OverlayMessage[],
+  rowId: string,
+  beforeId: string | undefined,
+): OverlayMessage[] {
+  if (!beforeId || rowId === beforeId) return rows
+  const rowIdx = rows.findIndex((m) => m.id === rowId || m.serverMessageId === rowId)
+  const targetIdx = rows.findIndex(
+    (m) => m.id === beforeId || m.serverMessageId === beforeId || m.activity?.activity_id === beforeId,
+  )
+  if (rowIdx < 0 || targetIdx < 0 || rowIdx < targetIdx) return rows
+  const next = rows.slice()
+  const [moved] = next.splice(rowIdx, 1)
+  next.splice(targetIdx, 0, moved)
+  return next
+}
+
+/** Collect the contiguous activity rowKeys of the active fold containing the
+ * pending ask_user row so answering continues in-place without spawning a new row. */
+function continuingWorkRowKeysForAsk(
+  rows: readonly OverlayMessage[],
+  askId: string | undefined,
+): { rowKeys: Set<string>; runId: string | null } {
+  const rowKeys = new Set<string>()
+  if (!askId) return { rowKeys, runId: null }
+  const askIdx = rows.findIndex(
+    (m) => m.id === askId || m.serverMessageId === askId || m.activity?.activity_id === askId,
+  )
+  if (askIdx < 0) return { rowKeys, runId: null }
+  const anchor = rows[askIdx]
+  const turnId = anchor.turnId
+  const runId = anchor.runId ?? null
+  for (let i = askIdx; i >= 0; i -= 1) {
+    const m = rows[i]
+    if (!m.activity) {
+      if (m.content.trim() || m.qa || m.role === "user") break
+      continue
+    }
+    if (turnId && m.turnId && m.turnId !== turnId) break
+    if (runId && m.runId && m.runId !== runId) break
+    rowKeys.add(m.birthKey ?? m.id)
+  }
+  return { rowKeys, runId }
 }
 
 interface AgentThreadProps {
@@ -544,6 +534,10 @@ export function AgentThread({
       const facts = messageReceiptFacts(row.intent)
       const { jobReceipt } = facts
       const outputRefs = deliveryOutputRefs(row.intent)
+      if (outputRefs?.length && row.steps?.length) {
+        setLiveSteps(row.steps)
+        setLiveFocus(null)
+      }
       if (row.role !== "assistant" || (!jobReceipt && !row.content && !row.blocks?.length && !outputRefs?.length)) return
       const isFailure = intentObj?.type === "turn_failed"
       const checkpoint =
@@ -645,7 +639,7 @@ export function AgentThread({
         const marked = prev.map((m) =>
           m.id === rowId ? { ...m, clientVisibleAtMs: atMs } : m,
         )
-        return rowKeys && !target.interim
+        return rowKeys
           ? closeWorkSegment(marked, rowKeys, atMs, undefined, rowId)
           : marked
       })
@@ -1375,7 +1369,10 @@ export function AgentThread({
       editorRef.current?.insertMention(mention)
       requestAnimationFrame(() => editorRef.current?.focus())
     })
-    workbench.registerTextHandler((text) => editorRef.current?.insertText(text))
+    workbench.registerTextHandler((text) => {
+      editorRef.current?.insertText(text)
+      requestAnimationFrame(() => editorRef.current?.focus())
+    })
     return () => {
       workbench.registerMentionHandler(null)
       workbench.registerTextHandler(null)
@@ -1640,14 +1637,26 @@ export function AgentThread({
   ) => {
     const message = wire
     if (message.question && !message.answer) {
-      if (askActivityId(message)) {
-        setMessages(prev => prev.map(row => row.runId === message.run_id && row.activity && row.workEndedAtMs != null
-          ? { ...row, workEndedAtMs: undefined } : row))
+      const askId = askActivityId(message)
+      if (askId) {
         const outputRefs = deliveryOutputRefs(message.intent)
-        if (message.blocks?.length || outputRefs.length) {
-          pushMessage({role: "assistant", content: "", serverMessageId: message.id,
-            turnId: message.turn_id ?? undefined, runId: message.run_id ?? undefined,
-            seq: message.seq ?? undefined, blocks: message.blocks ?? undefined, outputRefs})
+        const echo = questionEcho(message)
+        if (!opts?.echoCarried && (echo || message.blocks?.length || outputRefs.length)) {
+          pushMessage({
+            role: "assistant",
+            content: echo ?? "",
+            serverMessageId: message.id,
+            questionEcho: Boolean(echo),
+            displayRole: message.display_role ?? undefined,
+            turnId: message.turn_id ?? undefined,
+            runId: message.run_id ?? undefined,
+            seq: message.seq ?? undefined,
+            at: message.created_at,
+            proseDrainedAtMs: Date.now(),
+            blocks: message.blocks?.length ? message.blocks : undefined,
+            outputRefs: outputRefs.length ? outputRefs : undefined,
+          })
+          setMessages((prev) => placeRowBeforeTarget(prev, message.id, askId))
         }
         setPendingQuestion(message)
         return
@@ -2021,37 +2030,9 @@ export function AgentThread({
             }
           }),
           onInterimProse: ownFrame((text, at, turnId, messageId, seq, runId, displayRole) => {
-            if (displayRole === "rail_note") {
-              noteObservedSeq(seq)
-              if (text.trim()) {
-                setMessages((prev) =>
-                  prev.some((m) => m.id === messageId || m.serverMessageId === messageId)
-                    ? prev
-                    : [
-                        ...prev,
-                        {
-                          id: messageId,
-                          serverMessageId: messageId,
-                          birthKey: messageId,
-                          role: "assistant" as const,
-                          content: text,
-                          interim: true,
-                          displayRole: "rail_note" as const,
-                          turnId: turnId ?? adoptTurnId(),
-                          ...(runId ?? activeRunIdRef.current
-                            ? { runId: (runId ?? activeRunIdRef.current) ?? undefined }
-                            : {}),
-                          seq: seq ?? undefined,
-                          at: at ?? new Date().toISOString(),
-                        },
-                      ],
-                )
-              }
-              return
-            }
-            if (text.trim()) speechStarted = true
+            noteObservedSeq(seq)
             setLiveFocus(null)
-            segments.onInterimProse(text, at, turnId, messageId, seq, runId)
+            segments.onInterimProse(text, at, turnId, messageId, seq, runId, displayRole === "rail_note" ? "rail_note" : "stage_note")
           }),
           onActivity: ownFrame((frame) => {
             handleActivityFrame(frame)
@@ -2185,10 +2166,7 @@ export function AgentThread({
         return
       }
       const message = data.assistant_message
-      if (awaitingAnswer) {
-        setMessages(prev => prev.filter(row => row.id !== streamId))
-        await handleAssistantMessage(message)
-      } else if (message.question && !message.answer && dockWorthyQuestion(message)) {
+      if (message.question && !message.answer && dockWorthyQuestion(message)) {
         // An OPTIONS question / task plan docks (a TEXT question IS the
         // prose reply and lands below like one — 形态律 ADR-053 R1). The
         // streamed echo bubble
@@ -2222,6 +2200,14 @@ export function AgentThread({
           } else {
             setMessages((prev) => prev.filter((m) => m.id !== streamId))
           }
+        }
+        const askId = askActivityId(message)
+        if (askId && segments.streamedAny) {
+          const sealAt = terminalAtMs ?? Date.now()
+          setMessages((prev) => {
+            const ordered = placeRowBeforeTarget(prev, streamId, askId)
+            return closeWorkSegment(ordered, workRowKeys, sealAt, undefined, streamId)
+          })
         }
         // The streamed (or last-gate-paced) bubble already carries the echo —
         // the dock handler must not duplicate it as a second message.
@@ -2542,11 +2528,12 @@ export function AgentThread({
     setThinkingPhase(null)
     setLiveFocus(null)
     resetInterimActivityGates()
-    if (question.run_id) setActiveRunId(question.run_id)
-    const workRowKeys = currentActivityRowKeysRef.current
-    for (const row of messagesRef.current) {
-      if (row.turnId === question.turn_id && row.activity) workRowKeys.add(row.birthKey ?? row.id)
-    }
+    const { rowKeys: workRowKeys, runId: inheritedRunId } = continuingWorkRowKeysForAsk(
+      messagesRef.current,
+      askActivityId(question),
+    )
+    setActiveRunId(inheritedRunId)
+    currentActivityRowKeysRef.current = workRowKeys
     let awaitingAnswer = false
     let terminalAtMs: number | null = null
     setPendingQuestion(null)
@@ -2627,36 +2614,9 @@ export function AgentThread({
           }
         }),
         onInterimProse: ownFrame((text, at, turnId, messageId, seq, runId, displayRole) => {
-          if (displayRole === "rail_note") {
-            noteObservedSeq(seq)
-            if (text.trim()) {
-              setMessages((prev) =>
-                prev.some((m) => m.id === messageId || m.serverMessageId === messageId)
-                  ? prev
-                  : [
-                      ...prev,
-                      {
-                        id: messageId,
-                        serverMessageId: messageId,
-                        birthKey: messageId,
-                        role: "assistant" as const,
-                        content: text,
-                        interim: true,
-                        displayRole: "rail_note" as const,
-                        turnId: turnId ?? adoptTurnId(),
-                        ...(runId ?? activeRunIdRef.current
-                          ? { runId: (runId ?? activeRunIdRef.current) ?? undefined }
-                          : {}),
-                        seq: seq ?? undefined,
-                        at: at ?? new Date().toISOString(),
-                      },
-                    ],
-              )
-            }
-            return
-          }
+          noteObservedSeq(seq)
           setLiveFocus(null)
-          segments.onInterimProse(text, at, turnId, messageId, seq, runId)
+          segments.onInterimProse(text, at, turnId, messageId, seq, runId, displayRole === "rail_note" ? "rail_note" : "stage_note")
         }),
         onActivity: ownFrame((frame) => {
           handleActivityFrame(frame)
@@ -2710,7 +2670,7 @@ export function AgentThread({
       // the splice are the extracted pure seam (answerSettlement.ts,
       // ADR-093 §1 信封对账补全): the paced prose IS the stamped prose —
       // the preview never settles on a text the archive would not replay.
-      if (followUp && !awaitingAnswer) {
+      if (followUp) {
         const pacing = planEnvelopePacing({
           envelopeProse: answerEnvelopeProse(followUp),
           previewStreamed: segments.streamedAny,
@@ -2728,11 +2688,26 @@ export function AgentThread({
       // the updater after finally releases the turn. The splice targets only
       // the question and preview keys allocated for this answer.
       if (!ownsTurn()) return
-      setMessages((prev) => spliceAnswerEnvelope(awaitingAnswer ? prev.filter(row => row.id !== previewId) : prev, {
-        previewId,
-        followUp,
-        pendingCandidates,
-      }))
+      const dropEmptyAnswerPreview =
+        awaitingAnswer &&
+        !segments.streamedAny &&
+        !(followUp && answerEnvelopeProse(followUp))
+      const followUpAskId = followUp ? askActivityId(followUp) : undefined
+      setMessages((prev) => {
+        const spliced = spliceAnswerEnvelope(
+          dropEmptyAnswerPreview ? prev.filter((row) => row.id !== previewId) : prev,
+          {
+            previewId,
+            followUp,
+            pendingCandidates,
+          },
+        )
+        if (followUpAskId && !dropEmptyAnswerPreview) {
+          const ordered = placeRowBeforeTarget(spliced, previewId, followUpAskId)
+          return closeWorkSegment(ordered, workRowKeys, terminalAtMs ?? Date.now(), undefined, previewId)
+        }
+        return spliced
+      })
       if (followUp) {
         // echoCarried ≡ the settled bubble carries streamed prose
         // (2026-09-09 单派生): a paced zero-delta follow-up rides the same
@@ -2957,6 +2932,26 @@ export function AgentThread({
     return visibleFrontierForTurn(messagesRef.current, turnId, structureIds)
   }
 
+  const pauseInProgressSteps = (turnId?: string | null) => {
+    const freeze = (items: StepPlanItem[]) =>
+      items.some((item) => item.status === "in_progress")
+        ? items.map((item) =>
+            item.status === "in_progress" ? { ...item, status: "stopped" as const } : item,
+          )
+        : items
+    setLiveSteps((prev) => (prev ? freeze(prev) : prev))
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (!m.steps?.length) return m
+        if (turnId && m.turnId && m.turnId !== turnId && m.id !== turnId && m.serverMessageId !== turnId) {
+          return m
+        }
+        const next = freeze(m.steps)
+        return next === m.steps ? m : { ...m, steps: next }
+      }),
+    )
+  }
+
   const handleStop = async () => {
     if (stopPending) return
     const controller = abortRef.current
@@ -2968,7 +2963,11 @@ export function AgentThread({
         const response = await apiFetch(`/api/v1/chat/turns/${stoppedTurn}/stop`, {
           method: "POST", body: stopFrontier(stoppedTurn),
         })
-        if (response.ok) { setPendingQuestion(null); setHistoryAttempt((attempt) => attempt + 1) }
+        if (response.ok) {
+          pauseInProgressSteps(stoppedTurn)
+          setPendingQuestion(null)
+          setHistoryAttempt((attempt) => attempt + 1)
+        }
       } catch {
         // History polling retains the server outcome if the request is interrupted.
       } finally {
@@ -2983,13 +2982,20 @@ export function AgentThread({
       const answerStop = activeAnswerStopRef.current
       if (answerStop && answerStop.controller === controller) {
         answerStop.markStopped()
+        pauseInProgressSteps(answerStop.turnId)
         if (answerStop.turnId) {
           void apiFetch(`/api/v1/chat/turns/${answerStop.turnId}/stop`, {
             method: "POST",
             body: stopFrontier(answerStop.turnId),
             toast: false,
-          }).catch(() => {})
+          })
+            .then((res) => {
+              if (res.ok) setHistoryAttempt((attempt) => attempt + 1)
+            })
+            .catch(() => {})
         }
+      } else {
+        pauseInProgressSteps()
       }
       controller.abort()
       if (abortRef.current === controller) {
@@ -3019,10 +3025,14 @@ export function AgentThread({
       // A terminal Turn wins the race; Stop otherwise returns the one durable
       // outcome already committed by the server, never a second client guess.
       if (outcome.turn_state !== "cancelled" && outcome.turn_state !== "retracted") return
+      pauseInProgressSteps(turnId)
       context.stopOutcome = outcome.turn_state
       context.frontier = frontier
       context.stopRequested = true
       controller.abort()
+      if (outcome.turn_state === "cancelled") {
+        setHistoryAttempt((attempt) => attempt + 1)
+      }
       requestAnimationFrame(() => editorRef.current?.focus())
     } catch {
       // apiFetch already reported the failure; keep the assistant stream alive.
@@ -3138,8 +3148,8 @@ export function AgentThread({
   // block projection; no timestamp-based insertion lives here.
   const liveTurnId = chatBusy ? adoptCurrentTurnId() : pendingQuestion?.turn_id ?? recoveredJobTurn
   const conversationUnits = useMemo(
-    () => foldActivityUnits(buildConversationUnits(messages), undefined, liveTurnId),
-    [messages, liveTurnId],
+    () => foldActivityUnits(buildConversationUnits(messages)),
+    [messages],
   )
 
   const liveState = selectChatLiveState({
@@ -3229,19 +3239,15 @@ export function AgentThread({
     const pokeResume = () => {
       lastFrameAtRef.current = Date.now()
     }
-    // Flip any failed step on the latest opening row back to in_progress optimistically
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.role === "user" && m.steps?.some((s) => s.status === "failed")
-          ? {
-              ...m,
-              steps: m.steps.map((s) =>
-                s.status === "failed" ? { ...s, status: "in_progress" as const } : s,
-              ),
-            }
-          : m,
-      ),
-    )
+    setMessages((prev) => {
+      const opening = [...prev].reverse().find((row) => row.role === "user")
+      if (!opening?.steps?.some((step) => step.status === "failed")) return prev
+      return prev.map((row) => row === opening ? {
+        ...row,
+        steps: row.steps?.map((step) =>
+          step.status === "failed" ? { ...step, status: "in_progress" as const } : step),
+      } : row)
+    })
     const segments = createSpeechSegments({
       baseId: previewId,
       apply: (update) => setMessages((prev) => (ownsTurn() ? update(prev) : prev)),
@@ -3286,36 +3292,9 @@ export function AgentThread({
         onInterimProse: (text, at, turnId, messageId, seq, runId, displayRole) => {
           if (!ownsTurn()) return
           pokeResume()
-          if (displayRole === "rail_note") {
-            noteObservedSeq(seq)
-            if (text.trim()) {
-              setMessages((prev) =>
-                prev.some((m) => m.id === messageId || m.serverMessageId === messageId)
-                  ? prev
-                  : [
-                      ...prev,
-                      {
-                        id: messageId,
-                        serverMessageId: messageId,
-                        birthKey: messageId,
-                        role: "assistant" as const,
-                        content: text,
-                        interim: true,
-                        displayRole: "rail_note" as const,
-                        turnId: turnId ?? adoptTurnId(),
-                        ...(runId ?? activeRunIdRef.current
-                          ? { runId: (runId ?? activeRunIdRef.current) ?? undefined }
-                          : {}),
-                        seq: seq ?? undefined,
-                        at: at ?? new Date().toISOString(),
-                      },
-                    ],
-              )
-            }
-            return
-          }
+          noteObservedSeq(seq)
           setLiveFocus(null)
-          segments.onInterimProse(text, at, turnId, messageId, seq, runId)
+          segments.onInterimProse(text, at, turnId, messageId, seq, runId, displayRole === "rail_note" ? "rail_note" : "stage_note")
         },
         onActivity: (frame) => {
           if (!ownsTurn()) return
@@ -3356,8 +3335,48 @@ export function AgentThread({
       notifyConversationsChanged(projectId)
       const message = data.assistant_message
       if (message && awaitingAnswer) {
-        setMessages(prev => prev.filter(row => row.id !== previewId))
-        await handleAssistantMessage(message)
+        const settledEcho = questionEcho(message)
+        if (!settledEcho) {
+          setMessages(prev => prev.filter(row => row.id !== previewId))
+          await handleAssistantMessage(message)
+        } else {
+          noteObservedSeq(message.seq)
+          if (!segments.streamedAny) {
+            segments.push(settledEcho)
+            await segments.drain()
+            if (!ownsTurn()) return
+          }
+          const retryAskId = askActivityId(message)
+          setMessages((prev) => {
+            const stamped = stampMessagePresentation(
+              stampServerMessageId(
+                prev.map((m) =>
+                  m.id === previewId
+                    ? {
+                        ...m,
+                        content: settledEcho,
+                        questionEcho: true,
+                        turnId: adoptTurnId(message.turn_id ?? data.user_message.id),
+                        seq: message.seq ?? m.seq,
+                        streaming: false,
+                        proseDrainedAtMs: m.proseDrainedAtMs ?? Date.now(),
+                      }
+                    : m,
+                ),
+                previewId,
+                message.id,
+              ),
+              previewId,
+              message,
+            )
+            if (retryAskId) {
+              const ordered = placeRowBeforeTarget(stamped, previewId, retryAskId)
+              return closeWorkSegment(ordered, workRowKeys, terminalAtMs ?? Date.now(), undefined, previewId)
+            }
+            return stamped
+          })
+          await handleAssistantMessage(message, { echoCarried: true })
+        }
       } else if (message) {
         noteObservedSeq(message.seq)
         if (!segments.streamedAny && (message.content ?? "").trim()) {
@@ -3531,7 +3550,7 @@ export function AgentThread({
   // both forms — so the folded shimmer line docked above the input was a
   // pure duplicate of the narrative row. ONE progress surface: the in-flow
   // checklist.)
-  const hideComposer = Boolean(pillDock && !askActivityId(pillQuestion))
+  const hideComposer = Boolean(pillDock && askActivityId(pillQuestion))
   const inputBody = (
     <>
       {/* Staged attachments — the upload lifecycle lives here (never
@@ -3539,16 +3558,12 @@ export function AgentThread({
           send button, error chips offer retry; × removes (and deletes
           the already-created asset). */}
       {staged.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-1 pb-2">
-          {staged.map((s) => (
-            <StagedAttachmentChip
-              key={s.localId}
-              item={s}
-              onRetry={() => retryStaged(s)}
-              onRemove={() => removeStaged(s)}
-            />
-          ))}
-        </div>
+        <AssetChips
+          items={staged}
+          onRetry={retryStaged}
+          onRemove={removeStaged}
+          className="mb-0 px-1 pb-2"
+        />
       )}
       {/* Two-band anatomy (2026-09-06 user ruling, ElevenLabs parity —
           FINAL): text band on top (FULL width, top-aligned) + control strip

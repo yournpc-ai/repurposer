@@ -579,7 +579,7 @@ def _coerce_motion_value(block_id: str, key: str, value: Any) -> Any:
             for item in value
         ]
     if key in _SHORT_LABEL_MAX_LEN and isinstance(value, str):
-        limit = 60 if (key == "eyebrow" and block_id in {"statement_hook", "kinetic_title", "metric_grid"}) else (
+        limit = 60 if (key == "eyebrow" and block_id in {"statement_hook", "metric_grid"}) else (
             48 if (key == "badge" and block_id == "product_showcase") else _SHORT_LABEL_MAX_LEN[key]
         )
         if len(value) > limit:
@@ -641,7 +641,7 @@ def motion_block_ops(
 
     props = coerce_motion_block_props(block_id, props)
 
-    role = "title" if block_id == "kinetic_title" else "main"
+    role = "main"
     prefix = f"trk_mg_{role}"
 
     def overlaps(track) -> bool:
@@ -673,10 +673,7 @@ def motion_block_ops(
             suffix += 1
 
         # Keep Z-order deterministic: main < title < caption.
-        if role == "main":
-            above_roles = {"title", "caption"}
-        else:
-            above_roles = {"caption"}
+        above_roles = {"title", "caption"}
         below = [t for t in visual_tracks if t.role not in above_roles]
         above = sorted((t for t in visual_tracks if t.role in above_roles), key=lambda t: t.order)
         desired_order = max((t.order for t in below), default=-1) + 1
@@ -731,7 +728,7 @@ def motion_block_ops(
             width=content.settings.width,
             height=content.settings.height,
         ),
-        fit="cover" if block_id != "kinetic_title" else "contain",
+        fit="cover",
     )
     ops.append(
         AddClip(

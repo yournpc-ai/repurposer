@@ -9,7 +9,6 @@ import {
 export const VIDEO_CAPABILITIES = {
   objects: ["text", "shape", "image", "web", "video", "motion_block", "custom_component", "audio"],
   motion_blocks: [
-    "kinetic_title",
     "product_showcase",
     "statement_hook",
     "metric_grid",
@@ -25,7 +24,6 @@ export const VIDEO_CAPABILITIES = {
     "quote_proof",
     "ui_montage",
     "kinetic_beat",
-    "cursor_magnetic_click",
     "browser_url_load",
     "zoom_follows_click",
   ] as readonly string[],

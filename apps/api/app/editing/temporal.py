@@ -109,7 +109,8 @@ def slice_clip(content: CompositionContent, clip: Clip, kept: TimeRange, *, exte
         original = result.source.source_range
         source_length = _source_ticks(kept.duration, settings.timebase)
         first_frame = ticks_to_frames(original.start, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den) + offset
-        first_tick = frames_to_ticks(first_frame, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den)
+        first_tick = (original.start if kept.start == clip.range.start else
+                      frames_to_ticks(first_frame, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den))
         result.source.source_range = TimeRange(start=first_tick, end=first_tick+source_length)
     result.animations = []
     for animation in clip.animations:
@@ -405,6 +406,55 @@ class _RippleUnit:
     delta: int
 
 
+def _picture_and_dialogue_end(content: CompositionContent) -> int:
+    return max((clip.range.end for track in content.timeline.tracks
+                if track.kind == "visual" or track.role == "dialogue" for clip in track.clips), default=0)
+
+
+def _fit_music_tail(original: CompositionContent, candidate: CompositionContent) -> None:
+    old_end = _picture_and_dialogue_end(original)
+    end = _picture_and_dialogue_end(candidate)
+    if end >= old_end:
+        return
+    originals = _clips_by_id(original)
+    for track in candidate.timeline.tracks:
+        if track.role != "music":
+            continue
+        # A looped bed is stored as adjacent 1x windows of the same recording.
+        # Keep their source phase continuous when a scene disappears mid-loop.
+        fitted = []
+        bed: list[Clip] = []
+
+        def finish_bed() -> None:
+            if originals[bed[-1].clip_id].range.end < old_end:
+                fitted.extend(bed)
+            else:
+                cursor = bed[0].range.start
+                for part in bed:
+                    if cursor >= end:
+                        break
+                    part.range = TimeRange(start=cursor, end=cursor + part.range.duration)
+                    if part.range.end > end:
+                        part = slice_clip(candidate, part, TimeRange(start=cursor, end=end))
+                    fitted.append(part)
+                    cursor = part.range.end
+            bed.clear()
+
+        for clip in sorted(track.clips, key=lambda c: originals[c.clip_id].range.start):
+            previous = bed[-1] if bed else None
+            if previous and (clip.scene_id is not None or not clip.source or not previous.source
+                             or previous.source.snapshot_id != clip.source.snapshot_id
+                             or originals[previous.clip_id].range.end != originals[clip.clip_id].range.start):
+                finish_bed()
+            if clip.scene_id is None:
+                bed.append(clip)
+            else:
+                fitted.append(clip)
+        if bed:
+            finish_bed()
+        track.clips = fitted
+
+
 def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> CompositionContent:
     """Apply one generic edit to a deep-copied candidate or reject it whole."""
     resolved = resolve_temporal_target(content, edit.target, action=edit.action)
@@ -541,6 +591,13 @@ def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> Comp
             if scene.scene_id in affected_scene_ids:
                 scene.visual_description = None
 
+    if edit.ripple == "forward" and edit.action in {"trim", "delete"}:
+        _fit_music_tail(content, candidate)
+        end = timeline_duration(candidate)
+        for scene in candidate.scenes:
+            if scene.range.start < end < scene.range.end:
+                scene.range = TimeRange(start=scene.range.start, end=end)
+
     final_clips = _clips_by_id(candidate)
     # When the last clip moves earlier its owning scene can no longer end
     # beyond the film. Only contract the old terminal boundary of that scene.
@@ -582,7 +639,7 @@ def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> Comp
         transitions.append(transition.model_copy(update={"duration": duration}))
     candidate.timeline.transitions = transitions
 
-    changed_clip_ids = set(resolved.clip_ids) | {
+    changed_clip_ids = set(resolved.clip_ids) | (original_clips.keys() - final_clips.keys()) | {
         clip_id for clip_id, clip in final_clips.items()
         if clip.range != original_clips[clip_id].range
     }
@@ -598,7 +655,7 @@ def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> Comp
     for group_id in touched_groups:
         before = [clip for clip in original_clips.values() if clip.linked_group_id == group_id]
         after = [clip for clip in final_clips.values() if clip.linked_group_id == group_id]
-        if len(before) != len(after):
+        if after and len(before) != len(after):
             raise TemporalEditError(f"linked_group {group_id!r} would lose only part of its media")
         if after and any(clip.range != after[0].range for clip in after[1:]):
             raise TemporalEditError(f"linked_group {group_id!r} would lose synchronized output windows")
@@ -616,7 +673,8 @@ def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> Comp
             ),
             None,
         )
-        if speech is None or speech.range != clip.range:
+        if (speech is None or _intersection(speech.range, clip.range) != clip.range
+                or (clip.object.caption.text_start is None and speech.range != clip.range)):
             raise TemporalEditError(
                 f"derived caption {clip.clip_id!r} would lose its Speech window"
             )

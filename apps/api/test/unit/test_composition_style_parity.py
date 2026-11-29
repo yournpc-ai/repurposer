@@ -364,8 +364,8 @@ def test_set_composition_style_adapts_only_unreadable_unbacked_titles():
     assert light_summary["title_texts_contrast_adapted"] == 2
     assert light_summary["independent_captions_preserved"] == 1
     light_clips = {c.clip_id: c for t in light_content.timeline.tracks for c in t.clips}
-    assert light_clips["clp_white_heading"].object.style.color == "#141413"
-    assert light_clips["clp_white_sub"].object.style.color == "#3E3D39"
+    assert light_clips["clp_white_heading"].object.style.color == "#281E20"
+    assert light_clips["clp_white_sub"].object.style.color == "#665459"
     # Readable unbacked title, pill-backed title, independent caption, and audio stay 100% untouched!
     assert light_clips["clp_readable_navy"].model_dump(mode="json") == readable_navy.model_dump(mode="json")
     assert light_clips["clp_pill_tag"].model_dump(mode="json") == pill_tag.model_dump(mode="json")
@@ -376,9 +376,9 @@ def test_set_composition_style_adapts_only_unreadable_unbacked_titles():
     back_dark, dark_summary = apply_composition_style(light_content, preset_id="institutional_dark")
     assert dark_summary["title_texts_contrast_adapted"] == 3
     dark_clips = {c.clip_id: c for t in back_dark.timeline.tracks for c in t.clips}
-    assert dark_clips["clp_white_heading"].object.style.color == "#F4F7FA"
-    assert dark_clips["clp_white_sub"].object.style.color == "#B8C7D4"
-    assert dark_clips["clp_readable_navy"].object.style.color == "#F4F7FA"
+    assert dark_clips["clp_white_heading"].object.style.color == "#F5F4EE"
+    assert dark_clips["clp_white_sub"].object.style.color == "#AEBCC4"
+    assert dark_clips["clp_readable_navy"].object.style.color == "#F5F4EE"
     assert dark_clips["clp_pill_tag"].model_dump(mode="json") == pill_tag.model_dump(mode="json")
     assert dark_clips["clp_ind_cap"].model_dump(mode="json") == independent_cap.model_dump(mode="json")
     assert dark_clips["clp_vo"].model_dump(mode="json") == audio_clip.model_dump(mode="json")

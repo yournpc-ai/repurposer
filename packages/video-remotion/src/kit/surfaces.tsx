@@ -1,7 +1,6 @@
 import React from "react";
 import { useCurrentFrame } from "remotion";
 
-import { DeviceFrame as EngineDeviceFrame } from "../engine/DeviceFrame";
 import { clamp01, hexToRgba } from "../engine/math";
 import { useThemeTokens } from "./tokens";
 
@@ -39,16 +38,16 @@ export const GlassCard: React.FC<GlassCardProps> = ({
       : mode === "editorial"
         ? {
             background: tokens.surface,
-            border: `1.5px solid ${tokens.line}`,
+            border: `1px solid ${tokens.line}`,
             borderRadius: 4,
-            boxShadow: `4px 4px 0px ${tokens.line}`,
+            borderTop: `2px solid ${tokens.ink}`,
           }
         : mode === "brutal"
           ? {
               background: tokens.surface,
-              border: `2px solid ${tokens.ink}`,
+              border: `1px solid ${tokens.line}`,
               borderRadius: 2,
-              boxShadow: `6px 6px 0px ${tokens.accent}`,
+              borderLeft: `3px solid ${tokens.accent}`,
             }
           : {
               background: tokens.isDark ? hexToRgba(tokens.surface, 0.78) : hexToRgba(tokens.surface, 0.86),
@@ -166,8 +165,8 @@ export const BrowserFrame: React.FC<BrowserFrameProps> = ({
         border: `1px solid ${borderCol}`,
         background: dark ? "#0A0F16" : "#FFFFFF",
         boxShadow: dark
-          ? "0 28px 72px rgba(0,0,0,0.48)"
-          : "0 24px 64px rgba(15,23,42,0.14)",
+          ? "0 12px 32px rgba(0,0,0,0.18)"
+          : "0 12px 32px rgba(15,23,42,0.08)",
         ...style,
       }}
     >
@@ -243,12 +242,16 @@ export const DeviceFrame: React.FC<DeviceFrameProps> = ({
 }) => {
   const defaultW = variant === "phone" ? 360 : variant === "tablet" ? 640 : 960;
   const defaultH = variant === "phone" ? 720 : variant === "tablet" ? 860 : 600;
+  const tokens = useThemeTokens();
+  const size = {width: width ?? defaultW, height: height ?? defaultH, ...style};
+  if (variant === "browser") return <BrowserFrame className={className} style={size}>{children}</BrowserFrame>;
   return (
-    <div className={className} style={{ width: width ?? defaultW, height: height ?? defaultH, ...style }}>
-      <EngineDeviceFrame variant={variant} style={{ width: "100%", height: "100%" }}>
-        {children}
-      </EngineDeviceFrame>
-    </div>
+    <div className={className} style={{
+      position: "relative", overflow: "hidden", boxSizing: "border-box",
+      border: `1px solid ${tokens.line}`, background: tokens.surface,
+      borderRadius: variant === "phone" ? 28 : variant === "tablet" ? 18 : 12,
+      boxShadow: "0 12px 30px rgba(15,23,42,.10)", ...size,
+    }}>{children}</div>
   );
 };
 
@@ -287,9 +290,9 @@ export const Terminal: React.FC<TerminalProps> = ({
         flexDirection: "column",
         overflow: "hidden",
         borderRadius: 14,
-        background: "#0B1117",
-        border: "1px solid rgba(255,255,255,0.12)",
-        boxShadow: "0 24px 60px rgba(0,0,0,0.45)",
+        background: tokens.surface,
+        border: `1px solid ${tokens.line}`,
+        boxShadow: "0 14px 36px rgba(15,23,42,0.12)",
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
         ...style,
       }}
@@ -300,7 +303,7 @@ export const Terminal: React.FC<TerminalProps> = ({
           alignItems: "center",
           gap: 8,
           padding: "10px 16px",
-          background: "#111923",
+          background: tokens.canvasBg,
           borderBottom: "1px solid rgba(255,255,255,0.08)",
         }}
       >
@@ -309,7 +312,7 @@ export const Terminal: React.FC<TerminalProps> = ({
         <span style={{ width: 9, height: 9, borderRadius: 99, background: "#475569" }} />
         <span style={{ marginLeft: 8, fontSize: 12, color: "#94A3B8" }}>{title}</span>
       </div>
-      <div style={{ padding: "16px 20px", display: "flex", flexDirection: "column", gap: 8, fontSize: 15, lineHeight: 1.5 }}>
+      <div style={{ padding: "16px 20px", display: "flex", flexDirection: "column", gap: 8, fontSize: "var(--terminal-font-size, 15px)", lineHeight: 1.5 }}>
         {lines.map((raw, index) => {
           const item: TerminalLine = typeof raw === "string" ? { text: raw, kind: index === 0 ? "command" : "output" } : raw;
           const lineStart = startFrame + index * lineStaggerFrames;
@@ -319,12 +322,10 @@ export const Terminal: React.FC<TerminalProps> = ({
             : item.text;
           const color =
             item.kind === "accent"
-              ? tokens.accent
+              ? tokens.accentText
               : item.kind === "muted"
-                ? "#64748B"
-                : item.kind === "command"
-                  ? "#F8FAFC"
-                  : "#CBD5E1";
+                ? tokens.inkMuted
+                : tokens.ink;
           return (
             <div key={index} style={{ color, whiteSpace: "pre-wrap" }}>
               {item.kind === "command" ? <span style={{ color: tokens.accent, marginRight: 8 }}>$</span> : null}

@@ -1514,7 +1514,7 @@ const en = {
      * self-reflection. */
     activity: {
       askUser: "Waiting for your answer…",
-      askUserDone: "Confirmed with you",
+      askUserDone: "Confirmed",
       askUserOption: "Selected option",
       askUserFreeform: "Written answer",
       askUserDefault: "Skipped with the recommended choice",
@@ -1586,6 +1586,8 @@ const en = {
       readHistoryDone: "Read conversation history",
       viewWebPage: "Viewing the webpage…",
       viewWebPageDone: "Viewed the webpage",
+      prepareWebMaterials: "Browsing website…",
+      prepareWebMaterialsDone: "Browsed website",
       videoMaterials: "Preparing video materials…",
       videoMaterialsDone: "Prepared video materials",
       brandAnalyze: "Analyzing the brand evidence…",
@@ -1609,8 +1611,6 @@ const en = {
       scaleDone: "Scaled the object",
       splitClip: "Splitting the clip",
       splitClipDone: "Split the clip into two parts",
-      deliverVideo: "Delivering the reviewed video",
-      deliverVideoDone: "Delivered the reviewed video",
       setKeyframe: "Adjusting a keyframe",
       setKeyframeDone: "Adjusted a keyframe",
       extendStill: "Extending the closing still",
@@ -1693,7 +1693,6 @@ const en = {
       },
       blocks: {
         statement_hook: "Statement Hook",
-        kinetic_title: "Kinetic Title",
         product_showcase: "Product Showcase",
         code_terminal: "Code terminal",
         logo_wall: "Logo wall",
@@ -1897,7 +1896,6 @@ const en = {
     },
     toolName: {
       create_video: "Create video draft",
-      deliver_video: "Deliver video",
       export_video: "Export video",
       review_video: "Review video",
       capture_web: "Capture webpage",
@@ -2574,7 +2572,6 @@ const en = {
       "jetbrains-mono": "Sharp technical monospace for code, metrics, and timecode stamps.",
     },
     summaries: {
-      cursor_magnetic_click: "A button draws the pointer in and a ripple marks the click.",
       zoom_follows_click: "The camera zooms in on the point clicked in a screenshot.",
       browser_url_load: "An address types out and a progress bar leads into the page reveal.",
       chat_demo: "Messages reveal a prompt, the steps and the result.",
@@ -2590,7 +2587,6 @@ const en = {
       data_chart: "Bars or a line reveal a trend and highlight one data point.",
       quote_proof: "A quotation appears alongside its speaker and source.",
       statement_hook: "An opening statement lands ahead of its supporting line.",
-      kinetic_title: "An animated headline enters over footage or on its own.",
       product_showcase: "A framed interface pairs cursor movement with timed callouts.",
       metric_grid: "Metric cards appear in sequence and count up to their values.",
       closing_cta: "A brand mark, tagline and call to action close the sequence.",
@@ -2670,6 +2666,8 @@ const en = {
     },
   },
   soundLab: {
+    waveform: "Waveform",
+    duration: "Duration",
     "interface": "Interface",
     "video": "Video",
     "all": "All sounds",
@@ -2779,12 +2777,10 @@ const en = {
       openRightAction: "Open",
       blockRoles: {
         statement_hook: "Opening statement",
-        kinetic_title: "Kinetic title",
         kinetic_beat: "Visual beat",
         browser_url_load: "Browser load",
         product_showcase: "Product UI",
         zoom_follows_click: "Click zoom",
-        cursor_magnetic_click: "Cursor click",
         ui_montage: "UI montage",
         device_mockup: "Device showcase",
         chat_demo: "Chat demo",

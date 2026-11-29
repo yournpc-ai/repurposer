@@ -339,6 +339,10 @@ def _compile_aligned_speech_clip(
 
 
 def _reviewed_cues(normalized_text: str, cues: list[dict], reviewed_text: str) -> list[dict]:
+    from app.editing.caption_timing import strip_pause_tags
+
+    normalized_text = strip_pause_tags(normalized_text)
+    reviewed_text = strip_pause_tags(reviewed_text)
     if normalized_text == reviewed_text:
         return [dict(cue) for cue in cues]
     positions: list[int] = []

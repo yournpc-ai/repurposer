@@ -1,4 +1,5 @@
 import React from "react";
+import { GlassCard } from "../kit/surfaces";
 import { evolvePath } from "@remotion/paths";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
@@ -7,7 +8,6 @@ import { cueProgress, easeInOutCubic, hexToRgba } from "../engine/math";
 import {
   activeFocusStyle,
   appear,
-  cardFace,
   Heading,
   itemTime,
   palette,
@@ -107,10 +107,9 @@ export function FlowDiagramBlock({ props, frame }: { props: FlowProps; frame: Fr
                 </div>
               )}
 
-              <article
+              <GlassCard
                 className="absolute flex flex-col justify-center gap-4 px-6 py-7"
                 style={{
-                  ...cardFace(c),
                   ...appear(frame.tSec, start, activeFocusStyle(frame.tSec, times, i, frame.durSec)),
                   left,
                   width,
@@ -177,7 +176,7 @@ export function FlowDiagramBlock({ props, frame }: { props: FlowProps; frame: Fr
                     {node.badge}
                   </span>
                 )}
-              </article>
+              </GlassCard>
             </React.Fragment>
           );
         })}

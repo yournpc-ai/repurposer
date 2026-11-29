@@ -176,36 +176,6 @@ def _sample_master_composition() -> tuple[CompositionContent, dict[UUID, dict], 
                     ],
                 ),
                 Track(
-                    track_id="trk_title",
-                    kind="visual",
-                    role="title",
-                    order=1,
-                    clips=[
-                        Clip(
-                            clip_id="clp_ov_2",
-                            range=TimeRange(
-                                start=seconds_to_ticks(5.6, tb),
-                                end=seconds_to_ticks(11.4, tb),
-                            ),
-                            scene_id="scene_2",
-                            object=MotionBlockObject(
-                                kind="motion_block",
-                                object_id="obj_ov_2",
-                                block_id="kinetic_title",
-                                block_version=1,
-                                props={
-                                    "headline": "SECRET_PILL_TEXT",
-                                    "surface_style": "pill_caption",
-                                    "position": "bottom_left",
-                                    "accent_color": "#0F766E",
-                                },
-                                layout=LayoutBox(x=0, y=0, width=1920, height=1080),
-                                fit="cover",
-                            ),
-                        ),
-                    ],
-                ),
-                Track(
                     track_id="trk_vo",
                     kind="audio",
                     role="dialogue",

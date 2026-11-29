@@ -1,9 +1,11 @@
+import { Badge, GlassCard } from "../kit/surfaces";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Tick02Icon } from "@hugeicons/core-free-icons";
 import React from "react";
 import { cueProgress, easeOutCubic } from "../engine/math";
 import {
   PinnedImage,
   appear,
-  cardFace,
   palette,
   Stage,
   typeSize,
@@ -47,16 +49,7 @@ export function ChatDemoBlock({ props, frame }: { props: ChatProps; frame: Frame
   return (
     <Stage style={props} frame={frame}>
       <div style={{ position: "absolute", inset: "78px 232px 106px", display: "flex", alignItems: "center" }}>
-        <section
-          style={{
-            ...cardFace(c, { elevated: true }),
-            width: "100%",
-            padding: "34px 52px",
-            ...(c.tokens.hasCompositionStyle
-              ? {}
-              : { borderRadius: 30, boxShadow: "0 25px 60px rgba(5,14,21,.13)" }),
-          }}
-        >
+        <GlassCard className="w-full px-[52px] py-[34px]">
           {props.title && (
             <header
               style={{
@@ -124,17 +117,7 @@ export function ChatDemoBlock({ props, frame }: { props: ChatProps; frame: Frame
                               fontSize: typeSize(step.label, 25, 555, 2),
                             }}
                           >
-                            <svg width="23" height="23" viewBox="0 0 24 24" style={{ flexShrink: 0 }}>
-                              <path
-                                d="M3 12l6 6L21 5"
-                                fill="none"
-                                stroke={c.accent}
-                                strokeWidth="3"
-                                pathLength="1"
-                                strokeDasharray="1"
-                                strokeDashoffset={1 - progress}
-                              />
-                            </svg>
+                            <HugeiconsIcon icon={Tick02Icon} size={23} color={c.accent} className="shrink-0" />
                             {step.label}
                           </div>
                         );
@@ -171,22 +154,12 @@ export function ChatDemoBlock({ props, frame }: { props: ChatProps; frame: Frame
                   )}
                 </div>
                 {result.badge && (
-                  <span
-                    style={{
-                      ...cardFace(c),
-                      background: c.tint,
-                      maxWidth: 310,
-                      padding: "8px 16px",
-                      fontSize: typeSize(result.badge, 23, 270, 2),
-                    }}
-                  >
-                    {result.badge}
-                  </span>
+                  <Badge style={{fontSize: typeSize(result.badge, 23, 270, 2)}}>{result.badge}</Badge>
                 )}
               </div>
             )}
           </div>
-        </section>
+        </GlassCard>
       </div>
     </Stage>
   );

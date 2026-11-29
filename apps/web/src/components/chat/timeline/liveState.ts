@@ -65,9 +65,14 @@ function makeThinkRow(
 function latestSettledTimestampMs(fold: ActivityFoldUnit): number | null {
   let latest: number | null = null
   for (const row of fold.rows) {
+    const settled = Date.parse(row.settled_at ?? "")
     const parsed = Date.parse(row.at ?? "")
-    if (Number.isNaN(parsed)) continue
-    const endMs = parsed + Math.max(0, row.duration_ms ?? 0)
+    const endMs = !Number.isNaN(settled)
+      ? settled
+      : !Number.isNaN(parsed)
+        ? parsed + Math.max(0, row.duration_ms ?? 0)
+        : null
+    if (endMs == null) continue
     if (latest === null || endMs > latest) latest = endMs
   }
   return latest ?? fold.startedAtMs

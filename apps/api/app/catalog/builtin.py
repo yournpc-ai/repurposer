@@ -3,11 +3,6 @@
 from app.tools.video.presets import MOTION_PREVIEW_CATALOG
 
 BLOCKS = {
-    "cursor_magnetic_click": (
-        "磁吸点击", "cursors", "assured", "medium", ("tap_glass", "select_pill"),
-        {"eyebrow": "Material library", "headline": "A closer look.", "cta_label": "Open collection",
-         "subcopy": "Explore the surface studies.", "accent_color": "#E1AA80"},
-    ),
     "zoom_follows_click": (
         "点击推焦", "cursors", "precise", "medium", ("click", "whoosh_micro"),
         {"headline": "Look into the detail.", "callout_label": "Surface detail",
@@ -145,14 +140,6 @@ BLOCKS = {
         ("impact",),
         {"headline": "Make the first second count."},
     ),
-    "kinetic_title": (
-        "动态标题",
-        "titles",
-        "kinetic",
-        "high",
-        ("title_bloom",),
-        {"headline": "Made for motion"},
-    ),
     "product_showcase": (
         "产品界面",
         "interfaces",
@@ -180,7 +167,6 @@ BLOCKS = {
 }
 
 BLOCK_SUMMARIES = {
-    "cursor_magnetic_click": "A physical pointer draws a pill toward it, then a ring of light confirms the press.",
     "zoom_follows_click": "A click anchors a damped camera push into one region of a pinned product screen.",
     "browser_url_load": "A typed address and fine load indicator introduce a captured page in a brushed-metal frame.",
     "chat_demo": "Alternating messages reveal a real prompt, its work steps and a compact result.",
@@ -196,7 +182,6 @@ BLOCK_SUMMARIES = {
     "data_chart": "Bars or a line reveal a measured trend, with a highlighted data point.",
     "quote_proof": "A quotation holds alongside its attributed speaker and source.",
     "statement_hook": "A short opening claim lands before its supporting line.",
-    "kinetic_title": "An animated headline enters over footage or a standalone composition.",
     "product_showcase": "A captured interface fills a studio frame with timed cursor and callout cues.",
     "metric_grid": "Two to four metric cards settle in sequence and count up to their final values.",
     "closing_cta": "A brand lockup, final tagline and action close the sequence.",

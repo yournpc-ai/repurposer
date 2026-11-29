@@ -87,7 +87,7 @@ it("does not give an empty streaming speech row its own flex gap", () => {
   expect(items[3].textContent).toMatch(/^chat\.thinking\d+s$/)
 })
 
-it("opens the saved choice inside the tool trail by hover, focus or click", () => {
+it("opens the saved Q&A details directly inside the confirmed decision fold on one click", () => {
   const rows: OverlayMessage[] = [user, opening, {
     id: "ask", turnId: "turn", role: "assistant", content: "", activity: {
       activity_id: "q", tool_name: "ask_user", call_state: "completed", kind: "read", status: "completed",
@@ -97,17 +97,13 @@ it("opens the saved choice inside the tool trail by hover, focus or click", () =
     },
   }]
   render(<ChatConversation {...props(rows)} />)
-  fireEvent.click(screen.getByRole("button", { name: "chat.activityFold.workedWithoutTime" }))
-  const choice = screen.getByRole("button", { name: "Track One" })
-  expect(screen.queryByText("Quiet piano")).toBeNull()
-  fireEvent.mouseEnter(choice)
-  expect(screen.getByText("Quiet piano")).toBeTruthy()
-  fireEvent.mouseLeave(choice)
-  fireEvent.focus(choice)
-  expect(choice.getAttribute("aria-expanded")).toBe("true")
-  fireEvent.blur(choice)
-  fireEvent.click(choice)
+  const toggle = screen.getByRole("button", { name: "chat.activity.askUserDone · Track One" })
+  expect(screen.queryByText("Which track?")).toBeNull()
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute("aria-expanded")).toBe("true")
   expect(screen.getByText("Which track?")).toBeTruthy()
+  expect(screen.getByText("Track One")).toBeTruthy()
+  expect(screen.getByText("Quiet piano")).toBeTruthy()
 })
 
 it("skips brief standalone waits and shows only the latest status after a second", () => {
@@ -240,16 +236,10 @@ it("keeps interim prose visible in the main narrative flow between tool folds (z
       },
     },
   ]
-  const liveUnits = foldActivityUnits(buildConversationUnits(rows), undefined, "u1")
+  const liveUnits = foldActivityUnits(buildConversationUnits(rows))
   const liveFolds = liveUnits.filter((u) => u.kind === "activityFold")
-  // Option A single-rail: mid-run interim note after tools started folds into the ONE work fold
-  expect(liveFolds).toHaveLength(1)
-  expect(liveUnits.some((u) => u.kind === "message" && u.message.id === "ip1")).toBe(false)
-  expect(liveFolds[0].kind === "activityFold" && liveFolds[0].openTail).toBe(true)
-  expect(
-    liveFolds[0].kind === "activityFold" &&
-      liveFolds[0].trail.some((entry) => entry.kind === "note" && entry.text.includes("官网已采集完成")),
-  ).toBe(true)
+  expect(liveFolds.map(fold => [fold.rowKey, fold.openTail])).toEqual([["a1", false], ["a2", true]])
+  expect(liveUnits.filter(u => u.kind === "message").map(u => u.message.id)).toEqual(["u1", "ip1"])
 
   const { container, rerender } = render(
     <ChatConversation
@@ -262,7 +252,7 @@ it("keeps interim prose visible in the main narrative flow between tool folds (z
       onStructureVisible={vi.fn()}
       presentationRecovery={null}
       currentActivityRowKeysRef={{ current: new Set(["a1", "a2"]) }}
-      liveWorkFoldKey="a1"
+      liveWorkFoldKey="a2"
       liveFocus={null}
       nowRow={{
         activity_id: "c2",
@@ -278,10 +268,9 @@ it("keeps interim prose visible in the main narrative flow between tool folds (z
       scrollerSendRef={{ current: null }}
     />,
   )
-  // Live state: mid-run note stays inside the single collapsed fold; no ActionBar
+  expect(screen.getAllByText(rows[2].content)).toHaveLength(1)
   expect(container.querySelector("[data-slot='message-action-bar']")).toBeNull()
 
-  // Settled state: still ONE single work fold, final reply gets ActionBar
   const settledRows: OverlayMessage[] = [
     ...rows.slice(0, 3),
     {
@@ -295,8 +284,8 @@ it("keeps interim prose visible in the main narrative flow between tool folds (z
     },
     { id: "final1", serverMessageId: "final1", role: "assistant", content: "成片已交付。", turnId: "u1", runId: "run-1" },
   ]
-  const settledUnits = foldActivityUnits(buildConversationUnits(settledRows), undefined, null)
-  expect(settledUnits.filter((u) => u.kind === "activityFold")).toHaveLength(1)
+  const settledUnits = foldActivityUnits(buildConversationUnits(settledRows))
+  expect(settledUnits.filter((u) => u.kind === "activityFold")).toHaveLength(2)
   rerender(
     <ChatConversation
       conversationUnits={settledUnits}
@@ -317,7 +306,7 @@ it("keeps interim prose visible in the main narrative flow between tool folds (z
       scrollerSendRef={{ current: null }}
     />,
   )
-  expect(screen.getByText("成片已交付。")).toBeTruthy()
+  expect(screen.getAllByText(rows[2].content)).toHaveLength(1)
   expect(screen.getByText("成片已交付。")).toBeTruthy()
   expect(container.querySelectorAll("[data-slot='message-action-bar']")).toHaveLength(1)
 })
@@ -346,7 +335,7 @@ it("renders standalone StepsPlanCard above collapsed ThinkingState live and surv
     },
     { id: "ip1", role: "assistant", content: "正在编排第 1 版分镜", turnId: "u1", interim: true },
   ]
-  const liveUnits = foldActivityUnits(buildConversationUnits(rows), undefined, "u1")
+  const liveUnits = foldActivityUnits(buildConversationUnits(rows))
   const { container, rerender } = render(
     <ChatConversation
       conversationUnits={liveUnits}
@@ -415,7 +404,7 @@ it("renders standalone StepsPlanCard above collapsed ThinkingState live and surv
     },
     { id: "final1", serverMessageId: "final1", role: "assistant", content: "成片已交付。", turnId: "u1", steps: doneSteps, turnProse: true },
   ]
-  const settledUnits = foldActivityUnits(buildConversationUnits(settledRows), undefined, null)
+  const settledUnits = foldActivityUnits(buildConversationUnits(settledRows))
   rerender(
     <ChatConversation
       conversationUnits={settledUnits}
@@ -478,12 +467,12 @@ it("preserves a turnProse handoff message between interleaved work folds on the 
         duration_ms: 5000,
       },
     },
-    { id: "final", serverMessageId: "final", role: "assistant", content: "审片通过，成片已交付。", turnId: "u1", turnProse: true },
+    { id: "final", serverMessageId: "final", role: "assistant", content: "成片已交付。", turnId: "u1", turnProse: true },
   ]
   const units = foldActivityUnits(buildConversationUnits(rows))
   expect(units.map((u) => u.kind)).toEqual(["message", "activityFold", "message", "activityFold", "message"])
   expect(units[2].kind === "message" && units[2].message.content).toBe("已定位并修复，正在等待后台导出完成。")
-  expect(units[4].kind === "message" && units[4].message.content).toBe("审片通过，成片已交付。")
+  expect(units[4].kind === "message" && units[4].message.content).toBe("成片已交付。")
 })
 
 it("keeps orphan asset-reading rows folded with their tool batch, preserves stage notes visibly, and hides ActionBar on short questionEcho stubs", () => {
@@ -516,12 +505,10 @@ it("keeps orphan asset-reading rows folded with their tool batch, preserves stag
       activity: { activity_id: "c2", call_id: "c2", tool_name: "get_blocks", kind: "read", status: "completed", key: null, at: "2026-11-26T17:01:00Z", duration_ms: 2000 },
     },
   ]
-  const units = foldActivityUnits(buildConversationUnits(rows), undefined, "u1")
-  // Orphan asset-reading AND mid-run ip1 stay inside Run 2's SINGLE fold;
-  // opening stage_note ip0 stays cleanly visible above the fold.
-  expect(units.filter((u) => u.kind === "activityFold")).toHaveLength(1)
-  expect(units.some((u) => u.kind === "message" && u.message.id === "ip0")).toBe(true)
-  expect(units.some((u) => u.kind === "message" && u.message.id === "ip1")).toBe(false)
+  const units = foldActivityUnits(buildConversationUnits(rows))
+  expect(units.filter(u => u.kind === "activityFold").map(u => u.rows.map(a => a.activity_id)))
+    .toEqual([["c1", "asset-reading:83e1b6cb"], ["c2"]])
+  expect(units.filter(u => u.kind === "message").map(u => u.message.id)).toContain("ip1")
 
   const { container } = render(
     <ChatConversation
@@ -560,7 +547,7 @@ it("keeps hover ActionBar stable across Live QA, post-QA run_2 busy state, and r
       steps: [
         { title: "采集官网真实界面与文案证据", status: "done" },
         { title: "编排 16 幕工作流实演分镜与旁白", status: "failed" },
-        { title: "审片交付成片", status: "pending" },
+        { title: "导出并交付成片", status: "pending" },
       ],
     },
     {
@@ -638,7 +625,7 @@ it("keeps hover ActionBar stable across Live QA, post-QA run_2 busy state, and r
     },
   ]
 
-  const units = foldActivityUnits(buildConversationUnits(rows), undefined, null)
+  const units = foldActivityUnits(buildConversationUnits(rows))
   // Run 1 and Run 2 are strictly isolated into 2 separate folds; Run 2 failure never hijacks Run 1
   const folds = units.filter((u) => u.kind === "activityFold")
   expect(folds).toHaveLength(2)
@@ -699,7 +686,7 @@ it("keeps the waiting rail and active checklist visible with the composer idle",
   expect(screen.queryByText(/chat.activityFold.worked/)).toBeNull()
 })
 
-it("Option A single-rail: keeps one opening stage_note above the fold and absorbs mid-run notes into ONE work fold", () => {
+it("keeps opening and legacy rail notes visible across a decision and the resumed run", () => {
   const rows: OverlayMessage[] = [
     { id: "u1", role: "user", content: "给官网做一个 45 秒宣传片", turnId: "u1" },
     {
@@ -773,21 +760,12 @@ it("Option A single-rail: keeps one opening stage_note above the fold and absorb
     },
   ]
 
-  const units = foldActivityUnits(buildConversationUnits(rows), undefined, null)
+  const units = foldActivityUnits(buildConversationUnits(rows))
   // Opening stage_note stays visible outside the fold (never swallowed)
   expect(units.some((u) => u.kind === "message" && u.message.id === "open-note")).toBe(true)
-  // Mid-run rail_note is absorbed inside the SINGLE work fold — NEVER splits into multiple "工作了 Xs"
-  expect(units.some((u) => u.kind === "message" && u.message.id === "mid-note-1")).toBe(false)
-  const folds = units.filter((u) => u.kind === "activityFold")
-  expect(folds).toHaveLength(1)
-  expect(
-    folds[0].kind === "activityFold" &&
-      folds[0].trail.some((entry) => entry.kind === "note" && entry.text === "官网截图齐了，现在读积木参数。"),
-  ).toBe(true)
+  expect(units.some(u => u.kind === "message" && u.message.id === "mid-note-1")).toBe(true)
+  expect(units.filter(u => u.kind === "activityFold").map(u => u.rowKey)).toEqual(["a1", "a2"])
 
-  // Safety net: if a settled run ends with NO following reply/echo (e.g. pending
-  // QuestionDock with bare title), its trailing summary note is rescued out of the
-  // fold so the user never sees a blank void above QuestionDock.
   const pendingQaRows: OverlayMessage[] = [
     { id: "u1", role: "user", content: "给官网做宣传片", turnId: "u1" },
     {
@@ -826,7 +804,7 @@ it("Option A single-rail: keeps one opening stage_note above the fold and absorb
       displayRole: "rail_note",
     },
   ]
-  const rescuedUnits = foldActivityUnits(buildConversationUnits(pendingQaRows), undefined, null)
+  const rescuedUnits = foldActivityUnits(buildConversationUnits(pendingQaRows))
   expect(rescuedUnits.some((u) => u.kind === "message" && u.message.id === "summary-rail")).toBe(true)
 
   // Even AFTER the user submits QA and Run 2 starts live on the SAME turnId ("u1"),
@@ -851,11 +829,11 @@ it("Option A single-rail: keeps one opening stage_note above the fold and absorb
       displayRole: "stage_note",
     },
   ]
-  const liveAfterQaUnits = foldActivityUnits(buildConversationUnits(afterQaSubmitRows), undefined, "u1")
+  const liveAfterQaUnits = foldActivityUnits(buildConversationUnits(afterQaSubmitRows))
   expect(liveAfterQaUnits.some((u) => u.kind === "message" && u.message.id === "summary-rail")).toBe(true)
 })
 
-it("suppresses running export boilerplate so active export never shatters the work fold, and hides legacy delivery stub copy", () => {
+it("suppresses running export boilerplate so active export never shatters the work fold, and displays the delivered card with the closing note", () => {
   const runningExportRows: OverlayMessage[] = [
     { id: "u1", role: "user", content: "制作宣传片", turnId: "u1" },
     {
@@ -902,7 +880,7 @@ it("suppresses running export boilerplate so active export never shatters the wo
       },
     },
   ]
-  const units = foldActivityUnits(buildConversationUnits(runningExportRows), undefined, "u1")
+  const units = foldActivityUnits(buildConversationUnits(runningExportRows))
   // Running export receipt must NEVER appear as a standalone prose message or close the fold
   expect(units.some((u) => u.kind === "message" && u.message.content.includes("正在渲染 MP4"))).toBe(false)
   const folds = units.filter((u) => u.kind === "activityFold")
@@ -910,17 +888,16 @@ it("suppresses running export boilerplate so active export never shatters the wo
   expect(folds[0].openTail).toBe(true)
   expect(folds[0].liveActivity?.tool_name).toBe("export_video")
 
-  // Legacy delivery stub with outputRefs suppresses redundant "正式成片已交付。" text & action bar
+  // The attachment has its own durable row, followed by the director’s closing note.
   const deliveredRows: OverlayMessage[] = [
     { id: "u2", role: "user", content: "制作宣传片", turnId: "u2" },
     {
       id: "del-1",
       serverMessageId: "del-1",
       role: "assistant",
-      content: "正式成片已交付。",
+      content: "",
       turnId: "u2",
       hydrated: true,
-      reviewedVersionId: "ver-1",
       outputRefs: ["out-1"],
     },
     {
@@ -961,7 +938,6 @@ it("suppresses running export boilerplate so active export never shatters the wo
       scrollerSendRef={{ current: null }}
     />,
   )
-  expect(rendered.queryByText("正式成片已交付。")).toBeNull()
   expect(rendered.getByText("成片做好了，右侧可以直接看。")).toBeTruthy()
 })
 
@@ -984,7 +960,7 @@ it("shows Thinking honestly during live_post_tool_thinking instead of snapping b
       },
     },
   ]
-  const units = foldActivityUnits(buildConversationUnits(rows), undefined, "u1")
+  const units = foldActivityUnits(buildConversationUnits(rows))
   const { container } = render(
     <ChatConversation
       conversationUnits={units}
@@ -1024,7 +1000,7 @@ it.each(["standalone marker", "folded marker"])("keeps only the actionable check
   if (shape === "folded marker") {
     options.conversationUnits = options.conversationUnits.map(slot => slot.kind !== "activity" ? slot : ({
       kind: "activityFold", rows: [], failure: slot.activity, trail: [], rowKey: slot.rowKey, turnId: slot.turnId,
-      clockRowKey: slot.rowKey, firstActivityAt: undefined, startedAtMs: null, endedAtMs: null,
+      firstActivityAt: undefined, startedAtMs: null, endedAtMs: null,
       elapsedMs: 2000, openTail: false,
     }))
   }

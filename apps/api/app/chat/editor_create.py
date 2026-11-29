@@ -291,11 +291,10 @@ def resolve_motion_block_cue_phrases(
             if fallback_hit is not None:
                 result["highlight_at_s"] = round(max(0.0, fallback_hit[0] - visual_lead_s), 3)
 
-    elif block_id in {"cursor_magnetic_click", "zoom_follows_click"}:
+    elif block_id == "zoom_follows_click":
         hit = explicit(result.pop("cue_phrase", None))
         if hit is not None:
-            lead = visual_lead_s if block_id == "cursor_magnetic_click" else 0.0
-            result["click_at_s"] = round(max(0, hit[0] - lead), 3)
+            result["click_at_s"] = round(max(0, hit[0]), 3)
 
     elif block_id == "browser_url_load":
         single = result.pop("cue_phrase", None)
@@ -1077,30 +1076,19 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         )
         if has_any_narration and voice_generation_forbidden(text, statements=statements):
             raise ValueError("The user explicitly disallowed narration generation. Use existing sources or native text instead.")
-        if required.get("target_seconds") is not None and args.voiceover_snapshot_id is None:
-            ticks = seconds_to_ticks(required["target_seconds"])
-            planned_seconds = (
-                sum(shot.duration_seconds or 0 for shot in args.shots)
-                + sum(mb.duration_seconds for mb in args.motion_blocks)
-            )
-            if planned_seconds > 0:
-                actual_ticks = (
-                    sum(seconds_to_ticks(shot.duration_seconds or 0) for shot in args.shots)
-                    + sum(seconds_to_ticks(mb.duration_seconds) for mb in args.motion_blocks)
+        narrated_motion = bool(args.motion_blocks) and (
+            has_any_narration or args.voiceover_snapshot_id is not None
+            or any(shot.narration_snapshot_id for shot in args.shots)
+        )
+        if required.get("target_seconds") is not None and args.voiceover_snapshot_id is None and not narrated_motion:
+            target_ticks = seconds_to_ticks(required["target_seconds"])
+            planned_ticks = (sum(seconds_to_ticks(shot.duration_seconds or 0) for shot in args.shots)
+                             + sum(seconds_to_ticks(block.duration_seconds) for block in args.motion_blocks))
+            if planned_ticks and abs(planned_ticks - target_ticks) > 3000:
+                raise ValueError(
+                    f"The ordered shots do not match the user's target duration "
+                    f"(got {planned_ticks / DEFAULT_TIMEBASE:g}s, expected ~{target_ticks / DEFAULT_TIMEBASE:g}s)."
                 )
-                # Motion-block films use target_seconds as a pacing tier (e.g. 30/45/60s)
-                # so measured narration and natural breath pauses are never clipped;
-                # pure non-narrated shots keep tight exact-duration matching.
-                tolerance_ticks = (
-                    max(seconds_to_ticks(4.0), int(ticks * 0.25))
-                    if args.motion_blocks
-                    else 3000
-                )
-                if abs(actual_ticks - ticks) > tolerance_ticks:
-                    raise ValueError(
-                        f"The ordered shots do not match the user's target duration "
-                        f"(got {actual_ticks / DEFAULT_TIMEBASE:g}s, expected ~{ticks / DEFAULT_TIMEBASE:g}s)."
-                    )
         for field in ("aspect", "background", "fps"):
             if required.get(field) is not None and getattr(args, field) != required[field]:
                 raise ValueError(f"The requested {field} does not match the user's fixed value.")
@@ -1695,7 +1683,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
             )
             target_ticks = seconds_to_ticks(required["target_seconds"])
             # Narrated motion-block timelines stretch naturally to avoid truncating speech.
-            if not args.motion_blocks and abs(total_ticks - target_ticks) > 3000:
+            if not narrated_motion and abs(total_ticks - target_ticks) > 3000:
                 raise ValueError("The assembled work does not match the user's fixed total duration.")
         activity = await db.scalar(select(Message.id).where(Message.turn_id == opening.id,
                                    Message.intent["frame"]["call_id"].astext == current_call_id(),

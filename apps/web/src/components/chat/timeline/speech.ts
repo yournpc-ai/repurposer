@@ -76,6 +76,7 @@ export interface SpeechSegments {
     messageId: string,
     seq: number | null,
     runId?: string | null,
+    displayRole?: "stage_note" | "rail_note",
   ) => void
   /** Envelope-time pacing channel (the zero-delta / unseen-tail law): a
    * push rides the SAME typewriter into the main segment, pinning its row
@@ -122,7 +123,7 @@ export function createSpeechSegments(deps: SpeechSegmentsDeps): SpeechSegments {
   const visibleRows = new Set<string>()
 
   const openInterimRows = new Set<string>()
-  const interimRowIds = new Set<string>()
+  const settledMessageIds = new Set<string>()
   const settleInterim = (rowId: string) => {
     if (openInterimRows.delete(rowId)) deps.onInterimSettled?.(rowId)
   }
@@ -139,7 +140,7 @@ export function createSpeechSegments(deps: SpeechSegmentsDeps): SpeechSegments {
     turnId?: string | null,
     serverMessageId?: string,
     seq?: number | null,
-    interim?: boolean,
+    displayRole?: "stage_note" | "rail_note",
     runId?: string | null,
   ) => {
     apply((prev) => {
@@ -162,7 +163,7 @@ export function createSpeechSegments(deps: SpeechSegmentsDeps): SpeechSegments {
           serverIdAliases: serverMessageId ? [serverMessageId] : undefined,
           seq: seq ?? undefined,
           streaming: true,
-          ...(interim ? { interim: true, displayRole: "stage_note" as const } : {}),
+          ...(displayRole ? { interim: true, displayRole } : {}),
           at: at ?? new Date().toISOString(),
         },
       ]
@@ -255,11 +256,12 @@ export function createSpeechSegments(deps: SpeechSegmentsDeps): SpeechSegments {
     messageId: string,
     seq: number | null,
     runId?: string | null,
+    displayRole: "stage_note" | "rail_note" = "stage_note",
   ) => {
-    if (!text.trim()) return
+    if (!text.trim() || settledMessageIds.has(messageId)) return
+    settledMessageIds.add(messageId)
     const interimRowId = `${baseId}#ip${++interimProseCount}`
     openInterimRows.add(interimRowId)
-    interimRowIds.add(interimRowId)
     deps.onInterimStart?.(interimRowId)
     const resolvedRunId = runId ?? deps.runId?.()
     if (receivedAny) {
@@ -270,7 +272,7 @@ export function createSpeechSegments(deps: SpeechSegmentsDeps): SpeechSegments {
                 ...m,
                 id: interimRowId,
                 interim: true,
-                displayRole: "stage_note" as const,
+                displayRole,
                 serverMessageId: messageId,
                 seq: seq ?? m.seq,
                 at: at ?? m.at,
@@ -317,7 +319,7 @@ export function createSpeechSegments(deps: SpeechSegmentsDeps): SpeechSegments {
     // Path B — pin the row NOW (出生钉位), pace the text into it through
     // the same typewriter; the settle markers ride the same queue, so a
     // main-segment delta arriving mid-typing routes to its OWN row.
-    ensureSpeechRow(interimRowId, at, turnId, messageId, seq, true, resolvedRunId)
+    ensureSpeechRow(interimRowId, at, turnId, messageId, seq, displayRole, resolvedRunId)
     releaseQueue.push({
       rowId: baseId,
       remaining: 0,

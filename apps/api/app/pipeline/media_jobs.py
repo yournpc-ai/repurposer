@@ -389,6 +389,8 @@ async def _voice(job, project, token):
 
 
 async def execute_media(job_id, token):
+    from app.pipeline.errors import user_error_line
+    from app.providers.voice import VoiceError
     from app.chat.editor_media import _record_audio, _record_image
     from app.tools.music.score import GenerateMusicArgs, instrumental_score
     from app.tools.video.music_preparation import prepare_minimax_music, prepare_programmatic_music
@@ -448,20 +450,22 @@ async def execute_media(job_id, token):
                     fixed = None
                     if job.kind == "generate_voice" and receipt.intent.get("provider_started"):
                         fixed = await _fixed_voice_digest(db, job, project)
-                        if fixed and job.attempt < MAX_ATTEMPTS:
+                        alignment_error = isinstance(exc, VoiceError) and exc.user_key == "voice_alignment"
+                        if fixed and not alignment_error and job.attempt < MAX_ATTEMPTS:
                             job.status, job.claim_token, job.lease_until = "queued", None, None
                             await db.commit()
                             return
-                    uncertain = isinstance(exc, NarrationOutcomeUnknown) or receipt.intent.get(
-                        "provider_started"
-                    )
+                    voice_error = exc if isinstance(exc, VoiceError) else None
+                    uncertain = isinstance(exc, NarrationOutcomeUnknown) or receipt.intent.get("provider_started")
+                    if voice_error and voice_error.request_rejected:
+                        uncertain = False
                     await _terminal(
                         db,
                         job,
                         receipt,
                         project,
                         "unknown" if uncertain and not fixed else "failed",
-                        error=(
+                        error=user_error_line(voice_error, project.language) if voice_error else (
                             "The original recording is fixed. Media recovery and settlement are pending."
                             if fixed
                             else "The provider result needs reconciliation."

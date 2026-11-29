@@ -1,3 +1,4 @@
+import { Badge } from "../kit/surfaces";
 import React from "react";
 import { cueProgress, easeInOutCubic } from "../engine/math";
 import { activeFocusStyle, appear, Heading, itemTime, palette, Stage, typeSize, type Frame, type StudioStyle } from "./Stage";
@@ -61,48 +62,10 @@ export function StepTimelineBlock({
                 />
               )}
               <div style={{ position: "relative", height: 64, display: "flex", alignItems: "center" }}>
-                <div
-                  style={{
-                    width: 64,
-                    height: 64,
-                    borderRadius:
-                      c.cardTreatment === "editorial_rule"
-                        ? 4
-                        : c.cardTreatment === "brutal_offset"
-                          ? 2
-                          : "50%",
-                    background: selected ? c.accent : c.surface,
-                    color: selected ? c.accentInk : c.ink,
-                    boxSizing: "border-box",
-                    border: `${selected ? 3 : 2}px solid ${
-                      c.cardTreatment === "editorial_rule"
-                        ? c.line
-                        : selected
-                          ? c.accent
-                          : c.line
-                    }`,
-                    boxShadow:
-                      selected && c.cardTreatment === "editorial_rule"
-                        ? `3px 3px 0px ${c.line}`
-                        : selected && c.cardTreatment === "brutal_offset"
-                          ? `4px 4px 0px ${c.accentSecondary}`
-                          : undefined,
-                    display: "grid",
-                    placeContent: "center",
-                    textAlign: "center",
-                  }}
-                >
-                  <span
-                    style={{
-                      opacity: progress,
-                      maxWidth: 53,
-                      fontWeight: c.headingWeight,
-                      fontSize: typeSize(badge, 25, 53, 2),
-                    }}
-                  >
-                    {badge}
-                  </span>
-                </div>
+                <Badge tone={selected ? "accent" : "neutral"} style={{width:64,height:64,
+                  justifyContent:"center", padding:0, fontSize:typeSize(badge,25,53,2)}}>
+                  <span style={{opacity:progress}}>{badge}</span>
+                </Badge>
               </div>
               <div
                 style={{

@@ -49,7 +49,7 @@ export function StudioBackdrop({
 
   const drift = Math.sin(tSec * 0.28);
   const gridLine = lineColor
-    ? hexToRgba(lineColor, dark ? 0.22 : 0.38)
+    ? hexToRgba(lineColor, dark ? 0.15 : 0.22)
     : dark
       ? "rgba(226,238,246,.06)"
       : "rgba(29,42,54,.06)";
@@ -60,60 +60,38 @@ export function StudioBackdrop({
       : "rgba(29,42,54,.07)";
   const grainId = React.useId();
   const studioLights = {
-    studio_spotlight: "radial-gradient(ellipse at 65% 14%, #535960 0%, #282e34 29%, transparent 67%), linear-gradient(155deg,#1c2025,#080b0f 80%)",
-    warm_obsidian: "radial-gradient(ellipse at 84% 32%, #8c68534d, transparent 37%), radial-gradient(ellipse at 69% 101%, #684d3c 0%, #302928 33%, #121214 77%)",
-    editorial_studio: "radial-gradient(ellipse at 54% 72%, #fffefa 10%, #ebe8e1 62%, #d5d1c9)",
+    studio_spotlight: `radial-gradient(ellipse at 65% 14%, ${dark ? "#b1bfd130" : "#ffffffb0"}, transparent 64%), ${base}`,
+    warm_obsidian: `radial-gradient(ellipse at 84% 32%, #a67f6029, transparent 40%), radial-gradient(ellipse at 68% 110%, ${dark ? "#77584b66" : "#d5baa547"}, transparent 65%), ${base}`,
+    editorial_studio: `radial-gradient(ellipse at 54% 72%, ${dark ? "#c2b8ac1c" : "#ffffffa8"}, transparent 65%), linear-gradient(150deg, transparent 48%, #746b5d1c), ${base}`,
   };
   const lights = style in studioLights ? studioLights[style as keyof typeof studioLights] : undefined;
-  const cell = 54 * scaleUnit;
+  const cell = 92 * scaleUnit;
 
   return (
     <div aria-hidden style={{ position: "absolute", inset: 0, overflow: "hidden", background: lights ?? base }}>
-      {lights && <svg width="100%" height="100%" style={{position:"absolute",inset:0,opacity:.048}}><filter id={grainId}><feTurbulence type="fractalNoise" baseFrequency=".81" numOctaves="3" seed="37" stitchTiles="stitch"/></filter><rect width="100%" height="100%" filter={`url(#${grainId})`}/></svg>}
+      {(lights || paper || grid) && <svg width="100%" height="100%" style={{position:"absolute",inset:0,opacity:lights ? .04 : .021}}><filter id={grainId}><feTurbulence type="fractalNoise" baseFrequency=".81" numOctaves="3" seed="37" stitchTiles="stitch"/></filter><rect width="100%" height="100%" filter={`url(#${grainId})`}/></svg>}
       {style === "ambient_mesh" && (
         <div
           style={{
             position: "absolute",
             inset: 0,
-            background: `radial-gradient(ellipse at ${38 + drift * 6}% 28%, ${hexToRgba(accent, 0.11 + drift * 0.018)}, transparent 65%),
-              radial-gradient(ellipse at 78% ${72 - drift * 4}%, ${hexToRgba(secondary, 0.075)}, transparent 54%)`,
+            background: `radial-gradient(ellipse at ${14 + drift * 3}% -8%, ${hexToRgba(accent, 0.11 + drift * 0.018)}, transparent 65%),
+              radial-gradient(ellipse at 95% ${90 - drift * 3}%, ${hexToRgba(secondary, 0.075)}, transparent 54%)`,
           }}
         />
       )}
 
       {grid && (
-        <>
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              backgroundImage: `linear-gradient(90deg, ${gridLine} 1px, transparent 1px), linear-gradient(${gridLine} 1px, transparent 1px)`,
-              backgroundSize: `${cell}px ${cell}px`,
-              backgroundPosition: `${drift * cell * 0.12}px ${Math.sin(tSec * 0.2) * cell * 0.08}px`,
-            }}
-          />
-          {/* Swiss architectural perimeter hairline */}
-          <div
-            style={{
-              position: "absolute",
-              top: Math.round(28 * scaleUnit),
-              left: Math.round(36 * scaleUnit),
-              right: Math.round(36 * scaleUnit),
-              height: Math.max(1, Math.round(1.5 * scaleUnit)),
-              background: lineColor ? hexToRgba(lineColor, 0.75) : gridLine,
-            }}
-          />
-          <div
-            style={{
-              position: "absolute",
-              top: Math.round(28 * scaleUnit),
-              left: Math.round(36 * scaleUnit),
-              width: Math.round(72 * scaleUnit),
-              height: Math.max(2, Math.round(3 * scaleUnit)),
-              background: accent,
-            }}
-          />
-        </>
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            maskImage: "linear-gradient(135deg, black, transparent 76%)",
+            backgroundImage: `linear-gradient(90deg, ${gridLine} 1px, transparent 1px), linear-gradient(${gridLine} 1px, transparent 1px)`,
+            backgroundSize: `${cell}px ${cell}px`,
+            backgroundPosition: `${drift * cell * 0.12}px ${Math.sin(tSec * 0.2) * cell * 0.08}px`,
+          }}
+        />
       )}
 
       {paper && (
@@ -133,7 +111,7 @@ export function StudioBackdrop({
               top: 0,
               left: 0,
               right: 0,
-              height: Math.max(6, Math.round(8 * scaleUnit)),
+              height: Math.max(2, Math.round(3 * scaleUnit)),
               background: accent,
               borderBottom: `${Math.max(1.5, Math.round(2 * scaleUnit))}px solid ${lineColor ?? "#141413"}`,
             }}
@@ -150,8 +128,8 @@ export function StudioBackdrop({
               inset: 0,
               backgroundImage: `repeating-linear-gradient(135deg, ${hexToRgba(
                 "#FFFFFF",
-                0.032,
-              )} 0px, ${hexToRgba("#FFFFFF", 0.032)} ${Math.max(1, Math.round(2 * scaleUnit))}px, transparent ${Math.max(1, Math.round(2 * scaleUnit))}px, transparent ${Math.round(28 * scaleUnit)}px)`,
+                0.022,
+              )} 0px, ${hexToRgba("#FFFFFF", 0.022)} ${Math.max(1, Math.round(2 * scaleUnit))}px, transparent ${Math.max(1, Math.round(2 * scaleUnit))}px, transparent ${Math.round(28 * scaleUnit)}px)`,
               backgroundPosition: `${Math.round(tSec * 14 * scaleUnit)}px 0px`,
             }}
           />

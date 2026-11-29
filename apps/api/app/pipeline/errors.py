@@ -35,9 +35,33 @@ USER_ERROR_LINES: dict[str, dict[str, str]] = {
         "en": "My answer came back unusable — that's on me, not you. Please try again.",
         "zh": "我给出的回答没法用——是我的问题，请再试一次",
     },
-    "voice_unavailable": {
-        "en": "The voice service is unavailable right now — please try again later",
-        "zh": "配音服务暂时不可用，请稍后重试",
+    "voice_response": {
+        "en": "The voice provider returned an error",
+        "zh": "配音服务商返回错误，请根据详情检查本次请求",
+    },
+    "voice_alignment": {
+        "en": "Check the narration and subtitle timing",
+        "zh": "请核对旁白原稿与字幕时间",
+    },
+    "voice_input": {
+        "en": "Check the voice settings and narration",
+        "zh": "请检查音色参数与旁白文本",
+    },
+    "voice_rate_limit": {
+        "en": "Voice rate limit reached. Retry later.",
+        "zh": "配音请求已触发限流，请稍后重试。",
+    },
+    "voice_quota": {
+        "en": "Voice provider quota exhausted. Check the provider balance.",
+        "zh": "配音服务商额度不足，请检查服务商账户余额。",
+    },
+    "voice_network": {
+        "en": "Voice service connection failed or timed out. Check connectivity.",
+        "zh": "连接配音服务超时或失败，请检查网络。",
+    },
+    "voice_configuration": {
+        "en": "Check the voice provider credentials and permissions.",
+        "zh": "请检查配音服务商凭据与访问权限。",
     },
     "narration_window_conflict": {
         "en": "This scene's narration is too long for its reviewed cut. The cut and text were not changed; shorten the narration before producing again.",
@@ -112,7 +136,7 @@ def user_line(key: str, ui_language: str = "en") -> str:
     """The localized user-facing line for ``key``. Unknown keys/locales fall
     back to the generic line in English."""
     lines = USER_ERROR_LINES.get(key) or USER_ERROR_LINES["step_failed"]
-    lang = (ui_language or "en").lower()
+    lang = (ui_language or "en").lower().split("-")[0]
     return lines.get(lang) or lines["en"]
 
 
@@ -130,6 +154,8 @@ def user_error_line(exc: BaseException, ui_language: str = "en") -> str:
        generic ``step_failed`` line.
     """
     key = getattr(exc, "user_key", None)
+    if key in {"voice_alignment", "voice_input", "voice_response"}:
+        return f"{user_line(key, ui_language)} · {str(exc)[:300]}"
     if key:
         return user_line(key, ui_language)
     if type(exc) is ValueError:

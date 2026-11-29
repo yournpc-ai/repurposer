@@ -99,7 +99,7 @@ function isIsolatedFailure(slot: ConversationUnit) {
   if (slot.kind !== "activityFold" || slot.liveActivity) return false
   const rows = slot.failure ? [...slot.rows, slot.failure] : slot.rows
   return rows.some(row => row.status === "failed") && rows.every(isSyntheticRepair) &&
-    slot.trail.every(entry => entry.kind === "activity" && isSyntheticRepair(entry.activity))
+    slot.trail.every(entry => isSyntheticRepair(entry.activity))
 }
 
 function isAssistantOutcome(slot: ConversationUnit) {
@@ -169,11 +169,6 @@ interface ChatConversationProps {
 }
 
 const CHAT_STATUS_MIN_DISPLAY_MS = 1000
-const LEGACY_DELIVERY_BOILERPLATE = new Set([
-  "正式成片已交付。",
-  "Your reviewed MP4 is ready.",
-])
-
 function useChatStatusLabel(label: string | null, standalone: boolean) {
   const [displayedLabel, setDisplayedLabel] = useState<string | null>(null)
   const nextChangeAt = useRef<number | null>(null)
@@ -270,7 +265,7 @@ export function ChatConversation({
    * in-flight live plan card anchors after its own echo bubble. */
   const renderConversationMessage = (
     m: OverlayMessage,
-    opts?: { checkpointSuperseded?: boolean; checkpointRecovered?: boolean },
+    opts?: { checkpointSuperseded?: boolean; checkpointRecovered?: boolean; isLastMessage?: boolean },
   ) => {
     const deliveryOutputSlot = hasMessageOutputs(m) ? (
       <div data-message-scroller-reading-edge>
@@ -278,7 +273,6 @@ export function ChatConversation({
           slot={{
             kind: "output",
             key: `delivery-output:${m.id}`,
-            reviewedVersionId: m.reviewedVersionId,
             outputs: deliveredOutputsForRefs(m.outputRefs ?? [], chatOutputs),
             ...deliveryOutputReveal(m),
           }}
@@ -297,7 +291,7 @@ export function ChatConversation({
       m.role === "assistant" &&
       !m.qa &&
       m.meta == null &&
-      !m.content &&
+      !m.content.trim() &&
       deliveryOutputSlot == null &&
       (m.suggestions?.length ?? 0) === 0 &&
       !m.candidates &&
@@ -353,12 +347,7 @@ export function ChatConversation({
           </div>
         ) : (
           <div className="group/msg">
-            {m.content &&
-            !(
-              deliveryOutputSlot != null &&
-              Boolean(m.reviewedVersionId) &&
-              LEGACY_DELIVERY_BOILERPLATE.has(m.content.trim())
-            ) ? (
+            {m.content ? (
               <AssistantText
                 text={m.content}
                 streaming={m.streaming}
@@ -410,44 +399,22 @@ export function ChatConversation({
                 />
               ) : null
             })}
-            {m.content &&
-            !(
-              deliveryOutputSlot != null &&
-              Boolean(m.reviewedVersionId) &&
-              LEGACY_DELIVERY_BOILERPLATE.has(m.content.trim())
-            )
+            {m.content
               ? (() => {
                   if (
+                    !opts?.isLastMessage ||
                     m.streaming ||
                     m.interim ||
                     m.displayRole === "stage_note" ||
                     m.displayRole === "rail_note" ||
+                    m.displayRole === "question_framing" ||
                     m.displayRole === "question_framing_stub" ||
+                    Boolean(m.questionEcho) ||
                     m.jobReceipt ||
                     m.fromJobReceipt ||
                     !(m.serverMessageId || m.hydrated)
                   ) {
                     return null
-                  }
-                  const isQuestionFraming =
-                    m.displayRole === "question_framing" ||
-                    Boolean(m.questionEcho)
-                  if (isQuestionFraming) {
-                    const substantive =
-                      m.displayRole === "question_framing" ||
-                      (m.displayRole == null && m.content.trim().length >= 40)
-                    if (!substantive) return null
-                    return (
-                      <MessageActionBar
-                        messageId={m.serverMessageId ?? (m.hydrated ? m.id : undefined)}
-                        text={m.content}
-                        createdAt={m.at}
-                        feedback={m.feedback}
-                        onFeedbackChange={onFeedbackChange}
-                        revealOnHover
-                        hideTimestamp
-                      />
-                    )
                   }
                   const ownRunBusy =
                     chatBusy &&
@@ -632,6 +599,65 @@ export function ChatConversation({
     return map
   }, [activeRunId, bottomSeatBlockKey, chatBusy, conversationBlocks, liveSteps, liveWorkFoldKey])
 
+  const lastActionableMessageKeys = useMemo<ReadonlySet<string>>(() => {
+    const keys = new Set<string>()
+    const isVisibleSlot = (slot: ConversationUnit): boolean => {
+      if (slot.kind === "activityFold") {
+        const live = slot.rowKey === liveWorkFoldKey
+        return slot.rows.length > 0 || Boolean(slot.failure) || live
+      }
+      if (slot.kind === "activity") return true
+      const m = slot.message
+      return (
+        m.role === "user" ||
+        Boolean(m.qa) ||
+        m.meta != null ||
+        Boolean(m.content.trim()) ||
+        hasMessageOutputs(m) ||
+        (m.suggestions?.length ?? 0) > 0 ||
+        Boolean(m.candidates) ||
+        (m.blocks?.length ?? 0) > 0
+      )
+    }
+    const lastSlotByTurnId = new Map<string, ConversationUnit>()
+    for (const block of conversationBlocks) {
+      if (block.kind === "turn") {
+        for (const slot of block.slots) {
+          if (isVisibleSlot(slot)) {
+            lastSlotByTurnId.set(block.turnId, slot)
+          }
+        }
+      } else {
+        let lastStandalone: ConversationUnit | null = null
+        for (const slot of block.slots) {
+          if (isVisibleSlot(slot)) lastStandalone = slot
+        }
+        if (
+          lastStandalone?.kind === "message" &&
+          lastStandalone.message.role === "assistant" &&
+          lastStandalone.message.meta == null &&
+          Boolean(lastStandalone.message.content.trim())
+        ) {
+          keys.add(lastStandalone.message.birthKey ?? lastStandalone.message.id)
+        }
+      }
+    }
+    for (const [turnId, lastSlot] of lastSlotByTurnId.entries()) {
+      const turnBusy =
+        turnId === activeTurnId && (chatBusy || bottomStatusLabel !== null)
+      if (turnBusy) continue
+      if (
+        lastSlot.kind === "message" &&
+        lastSlot.message.role === "assistant" &&
+        lastSlot.message.meta == null &&
+        Boolean(lastSlot.message.content.trim())
+      ) {
+        keys.add(lastSlot.message.birthKey ?? lastSlot.message.id)
+      }
+    }
+    return keys
+  }, [activeTurnId, bottomStatusLabel, chatBusy, chatOutputs, conversationBlocks, liveWorkFoldKey])
+
   return (
     <MessageScrollerProvider>
       <ScrollerSendBridge apiRef={scrollerSendRef} />
@@ -662,7 +688,13 @@ export function ChatConversation({
               let stepsHostIndex = -1
               if (hasStepsCard) {
                 for (let i = visibleSlots.length - 1; i >= 0; i -= 1) {
-                  if (visibleSlots[i].kind === "activityFold") {
+                  const slot = visibleSlots[i]
+                  const isDecisionOnly =
+                    slot.kind === "activityFold" &&
+                    !slot.liveActivity &&
+                    slot.rows.length > 0 &&
+                    slot.rows.every((r) => r.receipt?.kind === "ask_user")
+                  if (slot.kind === "activityFold" && !isDecisionOnly) {
                     stepsHostIndex = i
                     break
                   }
@@ -707,6 +739,7 @@ export function ChatConversation({
                     checkpointSuperseded,
                     checkpointRecovered: checkpointSuperseded &&
                       (lastOutcomeBlock > blockIndex || laterSlots.some(isAssistantOutcome)),
+                    isLastMessage: lastActionableMessageKeys.has(slot.message.birthKey ?? slot.message.id),
                   })
                 }
                 return renderActivityUnit(slot, hasLaterOutcome, slotIndex === stepsHostIndex ? blockSteps : undefined)

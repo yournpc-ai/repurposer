@@ -453,7 +453,6 @@ export interface OverlayMessage {
   independentKind?: "qa" | "candidate" | "trigger"
   /** Exact products delivered by THIS message. An empty array is an honest
    * zero-delivery result; missing refs never reopen Run-level ownership. */
-  reviewedVersionId?: string
   outputRefs?: string[]
   /** Server-persisted message id for a live speech/structure row. The local id
    * keeps React/typewriter identity; this id is the only valid Stop frontier key. */
@@ -554,7 +553,7 @@ export interface OverlayMessage {
    * Absent/empty on every legacy row (读容忍). */
   blocks?: MessageBlock[]
   /** Mid-turn colleague progress note (intent.type === "interim_prose").
-   * Stays inside the active work fold and never shows final-reply actions. */
+   * Renders at its transcript position without final-reply actions. */
   interim?: boolean
   /** True when this message originated as a media/export job receipt row. */
   fromJobReceipt?: boolean
@@ -693,9 +692,7 @@ export type NowRowPayload = Omit<ActivityRowFrame, "kind"> & {
 }
 
 /** Source row identities survive streaming updates and history hydration. */
-export type WorkTrailEntry =
-  | { kind: "activity"; rowKey: string; activity: ActivityRowFrame }
-  | { kind: "note"; rowKey: string; text: string }
+export type WorkTrailEntry = { kind: "activity"; rowKey: string; activity: ActivityRowFrame }
 
 /** A trail keeps the first activity host as its React key in both poses. */
 export type ConversationUnit =
@@ -714,9 +711,6 @@ export type ConversationUnit =
       kind: "activityFold"
       liveActivity?: ActivityRowFrame
       trail: WorkTrailEntry[]
-      /** The first host after the most recent interim speech owns the final
-       * display edge. Earlier speech seals stay attached to their own hosts. */
-      clockRowKey: string
       rows: ActivityRowFrame[]
       /** A contiguous failure settles this same segment; isolated failures
        * remain standalone activity units instead. */
@@ -750,7 +744,6 @@ export type ComponentSlot =
     }
   | {
       kind: "output"
-      reviewedVersionId?: string
       key: string
       outputs: Output[]
       priorDrained: boolean

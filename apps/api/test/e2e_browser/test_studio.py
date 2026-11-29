@@ -242,7 +242,6 @@ async def test_interactive_blocks_in_chinese_gallery(studio):
     await page.get_by_role("radio", name="动效块", exact=True).click()
     gallery = page.get_by_role("region", name="动效块", exact=True)
     for block_id, title, category in (
-        ("cursor_magnetic_click", "磁吸点击", "光标动效"),
         ("zoom_follows_click", "点击推焦", "光标动效"),
         ("browser_url_load", "浏览器载入", "界面"),
     ):

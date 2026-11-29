@@ -1,9 +1,9 @@
+import { GlassCard } from "../kit/surfaces";
 import React from "react";
 import { cueProgress, easeInOutCubic } from "../engine/math";
 import {
   activeFocusStyle,
   appear,
-  cardFace,
   Heading,
   itemTime,
   palette,
@@ -55,16 +55,10 @@ export function SplitCompareBlock({
           }}
         />
         {sides.map(({ heading, items }, side) => (
-          <article
+          <GlassCard className="flex min-w-0 flex-1 flex-col px-10 py-9"
             key={side}
             style={{
-              ...cardFace(c, { selected: Boolean(side) }),
-              padding: "34px 40px",
-              flex: 1,
-              minWidth: 0,
-              display: "flex",
-              flexDirection: "column",
-              borderTop: `4px solid ${side ? c.accent : c.line}`,
+              borderTop: `2px solid ${side ? c.accent : c.line}`,
             }}
           >
             <strong
@@ -130,7 +124,7 @@ export function SplitCompareBlock({
                 </div>
               );
             })}
-          </article>
+          </GlassCard>
         ))}
       </div>
     </Stage>

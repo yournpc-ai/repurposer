@@ -217,12 +217,12 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     context["constraints"].update(draft_only=draft_only)
     delivery = facts.get("preceding_delivery") or {}
     if selected and delivery.get("composition_id") == selected["composition_id"]:
-        context["preceding_reviewed_delivery"] = delivery
+        context["preceding_delivery"] = delivery
         if recent.get("version_id") == selected["version_id"] and wants_delivery:
             delivered = facts.get("delivered") or {}
             exported = facts.get("exported") or {}
             context["revised_delivery"] = {
-                "requested_artifact": "Reviewed MP4 in this Chat, updated with the requested change",
+                "requested_artifact": "MP4 in this Chat, updated with the requested change",
                 "revised_version": selected["base_ref"],
                 "output": exported if exported.get("composition_version_id") == selected["version_id"] else None,
                 "chat_delivery": delivered if delivered.get("composition_version_id") == selected["version_id"] else None,
@@ -235,19 +235,10 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     if hint.get("unavailable"):
         context["revision_target_status"] = "The selected output is unavailable."
     if hint.get("output_id") and selected is None:
-        context["revision_target_status"] = "The referenced Output is historical. It can be reviewed and delivered as saved. Ask which baseline to use before editing."
+        context["revision_target_status"] = "The referenced Output is historical. It can be reviewed as saved. Ask which baseline to use before editing."
     exported = facts.get("exported") or {}
     if exported.get("status") == "available" and exported.get("output_id"):
         context["exported_this_opening"] = exported
-        current = next((work for work in works if work["composition_id"] == exported["composition_id"]), None)
-        if facts.get("review_pinned_export") or (
-            current and current["version_id"] != exported["composition_version_id"]
-            and recent.get("version_id") != current["version_id"]
-        ):
-            context["delivery_scope"] = (
-                "Another opening is working on this project. Review and deliver the exact MP4 in "
-                "exported_this_opening if it meets this opening's request. Identify the exported version."
-            )
     if confirmation:
         context["video_confirmation"] = confirmation
         if confirmation["action"] == "produce":
@@ -265,8 +256,8 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         context["completed_media_this_turn"] = {
             **completed, "delivered_to_chat": completed.get("role") != "export" or attached,
         }
-        if facts["authorized_media"].get("role") == "export":
-            context["authorized_deliverable"] = "The user approved the exact Output above. Review it and deliver that version when it meets the request. Respect instructions to retain the edit. Report defects if it cannot be delivered."
+        if attached and completed.get("role") == "export":
+            context["authorized_deliverable"] = "The approved MP4 is attached and the checklist is already complete. Do not call any tools—write your brief director’s closing note now."
     if pending and (pending_ctx := _pending_question_context(pending)):
         context["pending_question"] = pending_ctx
     if compact := facts.get("compact_summary"):
@@ -297,6 +288,16 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     )
     if working := facts.get("working_context"):
         context["working_context"] = {k: working[k] for k in ("user_decisions", "active_goal", "latest_preview")}
+    if (current_steps := facts.get("current_steps")) and not context["delivery_completed"]:
+        context["current_roadmap"] = {
+            "steps": [
+                {"step": idx + 1, "title": item["title"], "status": item["status"]}
+                for idx, item in enumerate(current_steps)
+            ],
+            "rule": "Whenever a stage completes or you enter the next stage (e.g. create_video, preview_range, export_video), call set_step_status in parallel with your tool call to advance the checklist.",
+        }
+    if context["delivery_completed"]:
+        context["delivery_scope"] = "The exact exported version is attached and the checklist is already complete. Do not call any tools—write your brief director’s closing note now."
     trace = {}
     if collector() is not None:
         files = []

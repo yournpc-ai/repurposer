@@ -125,18 +125,23 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
 
     monkeypatch.setattr(editor_media, "wait_for_media_result", finish_render)
     llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Export this video.", [
-        tool("export_video", {}), tool("ask_user", {"question": "Another change?"}),
+        tool("update_steps", {"steps": [{"title": "Preview", "status": "done"}, {"title": "Export and deliver", "status": "in_progress"}]}),
+        tool("export_video", {}),
+        tool("preview_range", {"start_seconds": 0, "end_seconds": 1}),
         tool("answer", {}, "Your export is ready."),
     ], conversation_id=str(cid))
-    assert "finished video was delivered" in str(llm.calls[-1]["messages"])
-    assert all(c["tools"] == llm.calls[0]["tools"] for c in llm.calls)
-    assert "ask_user" in {t["function"]["name"] for t in llm.calls[-1]["tools"]}
+    import json
+    assert len({json.dumps(c["tools"], ensure_ascii=False).encode() for c in llm.calls}) == 1
+    assert any(m["role"] == "tool" and "The MP4 is attached. Close this turn." in m["content"]
+               for m in llm.calls[-1]["messages"])
     async with database() as db:
         goal = (await db.get(Conversation, cid)).context["working_context"]["active_goal"]
         assert goal == {"request": "Export this video.", "wants_delivery": True, "delivered": True}
         receipt = (await db.scalars(select(Message).where(Message.conversation_id == cid,
             Message.intent.has_key("output_refs")))).one()
         assert receipt.turn_id == UUID(frames[-1][1]["user_message"]["id"])
+        opening = await db.get(Message, receipt.turn_id)
+        assert opening.intent["steps"][-1] == {"title": "Export and deliver", "status": "done"}
 
 
 async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(database, monkeypatch):
@@ -177,9 +182,9 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
         tool("create_video", work), tool("prepare_video_materials", {"material_urls": [url]}),
         tool("create_video", work), tool("create_video", work),
         tool("preview_range", {"start_seconds": 0, "end_seconds": 1}), tool("export_video", {}),
-        tool("ask_user", {"question": "Choose another direction?"}), tool("answer", {}, "Delivered."),
+        tool("answer", {}, "Delivered."),
     ])
-    assert len(llm.calls) == 8
+    assert len(llm.calls) == 7
     assert len({json.dumps(c["tools"], ensure_ascii=False).encode() for c in llm.calls}) == 1
     assert {"insert_visual_component", "update_visual_component"} <= {t["function"]["name"] for t in llm.calls[0]["tools"]}
     facts = []
@@ -197,6 +202,6 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
     errors = [m["content"] for m in llm.calls[-1]["messages"] if m["role"] == "tool"]
     assert any("Call prepare_video_materials" in msg for msg in errors)
     assert any("Use editing tools" in msg for msg in errors)
-    assert any("End the reply" in msg for msg in errors)
+    assert "exact exported version is attached" in facts[6]["delivery_scope"]
     async with database() as db:
         assert (await db.scalars(select(CompositionVersion.version))).all() == [1]

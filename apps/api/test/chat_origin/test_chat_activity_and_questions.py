@@ -115,7 +115,7 @@ async def test_group_answer_settles_one_row_and_backfills_all_slots_atomically(
     continuations = []
 
     async def no_model_follow_up(*args, **kwargs):
-        assert kwargs["group_answer_submitted"]
+        assert kwargs["creative_choice_submitted"]
         continued_request = args[4]
         assert continued_request.message == "给官网做一支宣传片"
         assert [m.label for m in continued_request.mentions] == ["logo.png"]
@@ -184,7 +184,7 @@ async def _answer_group_bail(database, monkeypatch, answers):
     _, question_id, payload = await ask_group(database, monkeypatch, user, project, conversation)
 
     async def no_model_follow_up(*args, **kwargs):
-        assert not kwargs.get("group_answer_submitted")
+        assert not kwargs.get("creative_choice_submitted")
         assert args[4].message == "给官网做一支宣传片"
         assert [item.name for item in args[4].attachments] == ["logo.png"]
         return None, None
@@ -260,15 +260,22 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
     ask.tool_calls.extend(tool("update_steps", {"steps": checklist}).tool_calls)
     llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Create a promo video.", [
         tool("load_skill", {"skill_id": "kinetic-launch"}, call_id="method"),
-        tool("search_music", {"mood": "warm"}, call_id="library"),
-        tool("prepare_video_materials", {"material_music_ids": [music_id]}, call_id="materials"), ask,
+        tool("search_music", {"mood": "warm"}, "开场先让钢琴落下，再切入产品画面。", call_id="library"),
+        tool("prepare_video_materials", {"material_music_ids": [music_id]}, "这段钢琴的留白适合放第一句旁白。", call_id="materials"), ask,
     ])
     envelope = frames[-1][1]
     prompt = envelope["assistant_message"]
     assert prompt["steps"] == checklist
     cid, opening_id = envelope["conversation_id"], envelope["user_message"]["id"]
     rid = prompt["run_id"]
+    notes = [payload for event, payload in frames if event == "assistant.interim_prose"]
+    # Background research/prep tools stay quiet inside one unified work rail so
+    # discovery never shatters into fragmented pre-question bubbles.
+    assert notes == []
     async with database() as db:
+        persisted = list(await db.scalars(select(Message).where(
+            Message.turn_id == UUID(opening_id), Message.intent["type"].astext == "interim_prose").order_by(Message.seq)))
+        assert persisted == []
         assert not await recover_interrupted_edits(db, UUID(cid))
         assert (await db.get(Message, UUID(opening_id))).turn_state == "in_flight"
     original_system = llm.calls[-1]["messages"][0]
@@ -281,6 +288,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         continued.append(shared)
         assert pick["value"] == music_id and pick["option_id"] == "piano"
         if len(continued) == 1:
+            assert kwargs["tools"] == llm.calls[0]["tools"]
             assert wire[0] == original_system and "working_context" not in str(wire[0])
             observations = [m for m in wire if m["role"] == "tool"]
             assert all(any(expected in str(m["content"]) for m in observations)
@@ -289,7 +297,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
             assert shared["active_goal"]["wants_delivery"]
             return tool("create_video", {"name": "Piano launch", "music_id": pick["value"],
                 "motion_blocks": [{"block_id": "statement_hook", "duration_seconds": 3,
-                                   "props": {"headline": "Listen"}}]})
+                                   "props": {"headline": "Listen"}}]}, "开头留给钢琴，标题随后出现。")
         return tool("answer", {"awaiting_approval": len(continued) == 2}, "Please review the opening script.")
 
     monkeypatch.setattr(intent_router.client, "generate_with_tools", choose_from_context)
@@ -299,7 +307,13 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         result = parse_sse_frames(reply.text)
         assert result[-1][0] == "answer.completed", str(result[-1])[:600]
         final = result[-1][1]["follow_up"]
-        assert final["run_id"] == rid and final["turn_id"] == opening_id
+        decision, = [payload for event, payload in result if event == "decision.committed"]
+        assert final["run_id"] == decision["run_id"] != rid
+        assert final["turn_id"] == decision["turn_id"] == opening_id
+        assert decision["answered_question"]["run_id"] == rid
+        resumed_notes = [p for event, p in result if event == "assistant.interim_prose"]
+        assert resumed_notes and all(n["display_role"] == "stage_note" and n["run_id"] == final["run_id"]
+                                     for n in resumed_notes)
         assert final["steps"] == checklist and final["intent"]["review_pause"]
         receipt, = [p["frame"]["receipt"] for e, p in result if e == "assistant.row.update"
                     and p["id"] == prompt["intent"]["ask_activity_id"]]

@@ -15,7 +15,7 @@ from sqlalchemy import func, select, update
 
 from app.chat import editor_media, service
 from app.models.schemas import ChatTurnStopRequest
-from app.models.tables import CreditTransaction, ExportJob, Message, Output, Project, Wallet
+from app.models.tables import MessageSeqCounter, CreditTransaction, ExportJob, Message, Output, Project, Wallet
 from app.pipeline import export_jobs
 from test.support.db_helpers import _create, _snapshots, client_for
 from test.support.db_helpers import seed_project_with_receipt as seed
@@ -26,6 +26,7 @@ pytestmark = pytest.mark.infra
 
 @pytest_asyncio.fixture
 async def export(database, monkeypatch):
+    monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
     owner, pid, rid = await seed(database)
     await _snapshots(database, owner)
     comp, version, _ = await _create(database, owner, pid)
@@ -42,6 +43,7 @@ async def export(database, monkeypatch):
         db.add(opening)
         await db.flush()
         receipt.seq, receipt.turn_id = 3, opening.id
+        db.add(MessageSeqCounter(conversation_id=receipt.conversation_id, last_seq=3))
         receipt.intent = {**receipt.intent, "tool": "export_video",
                           "export_preview": {**ref, "model_media": True, "mp4_sha256": "a" * 64}}
         await export_jobs.enqueue_export(db, await db.get(Project, pid), receipt, spec, 8)
@@ -284,14 +286,7 @@ async def test_cancel_refreshes_receipt_read_before_dispatch(database, export):
 
 
 @pytest.mark.asyncio
-async def test_visible_export_pins_old_version_and_only_reports_reviewed_delivery(database, export, renderer, monkeypatch):
-    import hashlib
-
-    from app.chat.editor import DeliverVideoArgs, execute_editor
-
-    monkeypatch.setattr("app.chat.editor.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.tools.video.review.read_output_video", AsyncMock(return_value=b"reviewed MP4"))
+async def test_visible_export_pins_old_version_and_delivers_the_pinned_output_once(database, export, renderer, monkeypatch):
     from app.chat.video_turn_seats import short_video_confirmation, stamp_video_presentation
     from app.editing.service import video_version_read
     from app.editing.store import apply_composition_edits
@@ -328,20 +323,13 @@ async def test_visible_export_pins_old_version_and_only_reports_reviewed_deliver
         facts = await confirm()
         assert facts["export_job_id"] == str(export.job) and facts["status"] == "succeeded"
         assert facts["media_result"]["charged_credits"] == 8 and facts["output_refs"] == []
-        turn = SimpleNamespace(project=project, conversation_id=cid, turn_id=export.turn, on_row_append=None,
-                               _editor_export=facts["media_result"],
-                               _video_base_ref={**base, "composition_version_id": str(newer.id),
-                                                "content_digest": newer.content_digest},
-                               _video_review_report={**base, "output_id": str(export.job), "frames": [1],
-                                                     "video_sha256": hashlib.sha256(b"reviewed MP4").hexdigest(),
-                                                     "reviewed_at": "test"})
+        turn = SimpleNamespace(project=project, conversation_id=cid, turn_id=export.turn, on_row_append=None, working={})
         for _ in range(2):
-            observation = await execute_editor(turn, "deliver_video", DeliverVideoArgs(output_id=export.job))
-            assert observation.ok, observation.content
-            assert turn._editor_delivery["export_charged_this_opening"] == 8
+            delivery = await editor_media._attach_output_to_chat(db, turn, export.rid)
+            assert delivery["export_charged_this_opening"] == 8
         deliveries = (await db.scalars(select(Message).where(Message.turn_id == export.turn,
-                                     Message.intent.has_key("reviewed_version")))).all()
-        assert len(deliveries) == 1 and deliveries[0].intent["reviewed_version"] == base
+                                     Message.intent.has_key("delivered_version")))).all()
+        assert len(deliveries) == 1 and deliveries[0].intent["delivered_version"] == base
         assert (await confirm())["delivery_message_id"] == str(deliveries[0].id)
         unrelated = Message(conversation_id=cid, seq=5, role="user", content="Another topic")
         db.add(unrelated)
@@ -351,17 +339,33 @@ async def test_visible_export_pins_old_version_and_only_reports_reviewed_deliver
         assert await confirm() is None
         unrelated.turn_state = "in_flight"
         await db.commit()
-        turn.turn_id = unrelated.id
-        turn._editor_export = {}
-        turn._video_base_ref = base
-        observed = await execute_editor(turn, "deliver_video", DeliverVideoArgs(output_id=export.job))
-        assert observed.ok, observed.content
-        assert turn._editor_delivery["original_export_charge"] == 8
-        assert turn._editor_delivery["export_charged_this_opening"] == 0
+@pytest.mark.asyncio
+async def test_repeat_export_from_a_new_opening_attaches_verified_bytes_without_a_second_charge(database, export, renderer):
+    for event in (renderer.allow_prepare, renderer.allow_put, renderer.allow_reply):
+        event.set()
+    await export_jobs.execute_export(*await claim(database))
+    async with database() as db:
+        original = await db.get(Message, export.rid)
+        job = await db.get(ExportJob, export.job)
+        project = await db.get(Project, export.pid)
+        cid = original.conversation_id
+        opening = await service._create_message(db, cid, "user", "Export again")
+        opening.turn_state = "in_flight"
+        receipt = await service._create_message(db, cid, "assistant", "", turn_id=opening.id, intent={
+            "tool": "export_video", "editor_media": str(uuid4()), "export_preview": original.intent["export_preview"],
+        })
+        await export_jobs.enqueue_export(db, project, receipt, job.render_spec, 8)
+        await db.commit()
+        turn = SimpleNamespace(project=project, conversation_id=cid, turn_id=opening.id, on_row_append=None, working={})
+        result = await editor_media._attach_output_to_chat(db, turn, receipt.id)
+        assert result["output_id"] == str(job.id) and result["delivered_to_chat"]
+        assert result["export_charged_this_opening"] == 0 and result["original_export_charge"] == 8
+        assert (await db.get(Wallet, export.owner)).balance == 92
+        assert await db.scalar(select(func.count()).select_from(ExportJob)) == 1
 
 
 @pytest.mark.asyncio
-async def test_recovery_reviews_prior_opening_export_once_after_newer_opening(database, export, renderer, monkeypatch):
+async def test_recovery_resumes_prior_opening_export_once_after_newer_opening(database, export, renderer, monkeypatch):
     async with database() as db:
         tool = await db.get(Message, export.rid)
         job = await db.get(ExportJob, export.job)
@@ -383,7 +387,6 @@ async def test_recovery_reviews_prior_opening_export_once_after_newer_opening(da
         assert (await db.get(Message, export.turn)).turn_state == "settled"
         resume.assert_awaited_once()
         assert resume.await_args.kwargs["turn_id"] == export.turn
-        assert resume.await_args.kwargs["review_pinned_export"]
         assert resume.await_args.kwargs["authorized_media"].intent["media_result"]["output_id"] == str(export.job)
 
 

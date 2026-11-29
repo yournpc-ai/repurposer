@@ -106,6 +106,7 @@ export default function MusicLibraryPanel({
 }) {
   const { t, i18n } = useTranslation()
   const workbench = useOptionalWorkbench()
+  const showActions = Boolean(workbench || onUsePreset)
   const zh = i18n.language.startsWith("zh")
 
   const [rows, setRows] = useState<MusicLibraryItem[]>([])
@@ -538,21 +539,23 @@ export default function MusicLibraryPanel({
             {t("common.copy")}
           </Button>
         ) : null}
-        <Button
-          variant="secondary"
-          size="sm"
-          icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
-          onClick={() => citeTrack(row, primaryRec)}
-          title={primaryRec ? sectionNote(primaryRec) : undefined}
-        >
-          {primaryRec
-            ? t("musicLibrary.useFromRecommended", {
-                time: formatDuration(primaryRec.start_seconds),
-              })
-            : workbench
-              ? t("soundLab.cite")
-              : t("presetsPage.usePreset")}
-        </Button>
+        {(workbench || onUsePreset) && (
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
+            onClick={() => citeTrack(row, primaryRec)}
+            title={primaryRec ? sectionNote(primaryRec) : undefined}
+          >
+            {primaryRec
+              ? t("musicLibrary.useFromRecommended", {
+                  time: formatDuration(primaryRec.start_seconds),
+                })
+              : workbench
+                ? t("soundLab.cite")
+                : t("presetsPage.usePreset")}
+          </Button>
+        )}
       </div>
     )
   }
@@ -641,7 +644,7 @@ export default function MusicLibraryPanel({
                 <th className="ui-th-table__th w-64">{t("presetsPage.colTrack")}</th>
                 <th className="ui-th-table__th w-40">{t("presetsPage.colSpecs")}</th>
                 <th className="ui-th-table__th">{t("presetsPage.colWaveform")}</th>
-                <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>
+                {showActions && <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>}
               </tr>
             </thead>
             <tbody className="ui-th-table__body">
@@ -649,7 +652,7 @@ export default function MusicLibraryPanel({
                 const isActive = activeId === row.id
                 const rowPlaying = isActive && isPlaying
                 const duration =
-                  (isActive && liveDuration > 0 ? liveDuration : row.duration_seconds) || 0
+                  isActive && liveDuration > 0 ? liveDuration : row.duration_seconds
                 const hasVoiceSafe =
                   row.tags.includes("voice-friendly") ||
                   row.sections.some((s) => s.recommended && s.voice_friendly)
@@ -672,19 +675,15 @@ export default function MusicLibraryPanel({
                           ) : (
                             <Play className="size-4 translate-x-[1px]" />
                           )}
-                          <span className="pointer-events-none absolute bottom-0.5 left-1 text-[9px] leading-3 font-medium tabular-nums opacity-85">
-                            {formatDuration(duration)}
-                          </span>
                         </button>
                         <div className="min-w-0">
                           <div className="truncate font-medium text-foreground">
                             {displayTitle(row)}
                           </div>
-                          {sub ? (
-                            <div className="mt-0.5 truncate text-xs font-normal text-muted-foreground">
-                              {sub}
-                            </div>
-                          ) : null}
+                          <div className="mt-0.5 flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                            <span className="shrink-0 tabular-nums">{formatDuration(duration)}</span>
+                            {sub && <><span aria-hidden="true">·</span><span className="truncate">{sub}</span></>}
+                          </div>
                           {hasVoiceSafe ? (
                             <div className="mt-1">
                               <Badge size="sm" tone="info">
@@ -720,9 +719,9 @@ export default function MusicLibraryPanel({
                         {renderSections(row)}
                       </div>
                     </td>
-                    <td className="ui-th-table__td whitespace-nowrap text-right">
-                      {renderActions(row)}
-                    </td>
+                    {showActions && (
+                      <td className="ui-th-table__td whitespace-nowrap text-right">{renderActions(row)}</td>
+                    )}
                   </tr>
                 )
               })}
@@ -735,7 +734,7 @@ export default function MusicLibraryPanel({
             const isActive = activeId === row.id
             const rowPlaying = isActive && isPlaying
             const duration =
-              (isActive && liveDuration > 0 ? liveDuration : row.duration_seconds) || 0
+              isActive && liveDuration > 0 ? liveDuration : row.duration_seconds
             const hasVoiceSafe =
               row.tags.includes("voice-friendly") ||
               row.sections.some((s) => s.recommended && s.voice_friendly)
@@ -764,9 +763,6 @@ export default function MusicLibraryPanel({
                     ) : (
                       <Play className="size-4.5 translate-x-[1px]" />
                     )}
-                    <span className="pointer-events-none absolute bottom-0.5 left-1 text-[9px] leading-3 font-medium tabular-nums opacity-85">
-                      {formatDuration(duration)}
-                    </span>
                   </button>
 
                   <div className="min-w-0 flex-1">
@@ -789,6 +785,7 @@ export default function MusicLibraryPanel({
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                       {[
+                        formatDuration(duration),
                         sub || null,
                         row.bpm ? `${row.bpm} BPM` : null,
                         row.lufs != null ? `${row.lufs.toFixed(1)} LUFS` : null,
@@ -806,12 +803,14 @@ export default function MusicLibraryPanel({
                 {renderWaveform(row, false)}
                 {renderSections(row)}
 
-                <div className="mt-auto flex items-center justify-between gap-2 border-t border-subtle pt-2.5">
-                  <span className="truncate text-xs text-muted-foreground">
-                    {row.use_for[0] ?? ""}
-                  </span>
-                  {renderActions(row)}
-                </div>
+                {(showActions || Boolean(row.use_for[0])) && (
+                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-subtle pt-2.5">
+                    <span className="truncate text-xs text-muted-foreground">
+                      {row.use_for[0] ?? ""}
+                    </span>
+                    {showActions && renderActions(row)}
+                  </div>
+                )}
               </article>
             )
           })}
@@ -932,18 +931,20 @@ export default function MusicLibraryPanel({
           </div>
 
           <div className="flex shrink-0 items-center justify-end gap-1.5">
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<Sparkles size={13} />}
-              onClick={() => citeAtTimestamp(activeTrack, currentTime)}
-            >
-              <span className="tabular-nums">
-                {t("musicLibrary.useFromCurrent", {
-                  time: formatDuration(currentTime),
-                })}
-              </span>
-            </Button>
+            {(workbench || onUsePreset) && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Sparkles size={13} />}
+                onClick={() => citeAtTimestamp(activeTrack, currentTime)}
+              >
+                <span className="tabular-nums">
+                  {t("musicLibrary.useFromCurrent", {
+                    time: formatDuration(currentTime),
+                  })}
+                </span>
+              </Button>
+            )}
             <IconButton
               size="sm"
               variant="ghost"

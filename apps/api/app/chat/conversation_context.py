@@ -74,7 +74,7 @@ async def lock_context(db, conversation_id, *, owner_id=None):
 
 def working_context(conversation):
     return {"user_decisions": [], "active_goal": {}, "latest_preview": None,
-            **((conversation.context or {}).get("working_context") or {})}
+            **((getattr(conversation, "context", None) or {}).get("working_context") or {})}
 
 
 def store_working_context(conversation, working):

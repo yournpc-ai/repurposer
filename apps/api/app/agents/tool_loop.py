@@ -133,6 +133,7 @@ class ChatTool:
     presentation: ToolPresentation | None = None
     independent_media: bool = False
     snapshot_read: bool = False
+    quiet_interim: bool = False
     finish_batch: Callable[[list[tuple[BaseModel, "ToolObservation"]]], Awaitable["ToolObservation | None"]] | None = None
 
 
@@ -156,7 +157,7 @@ def tool_spec(tool: ChatTool) -> dict:
 
 # 言语账本 (T2b) 见 ``call_loop``; ADR-085 的 interim_prose 通道与其分家——
 # interim_prose 散文永不入账本。
-MAX_INTERIM_PROSES_PER_TURN = 4  # ADR-109 §2: 节奏护栏（防逐调用啰嗦），非资格限制
+MAX_INTERIM_PROSES_PER_TURN = 2  # ADR-109 §2: 节奏护栏（防逐调用啰嗦），仅限里程碑开口
 
 
 @dataclass
@@ -483,6 +484,13 @@ class BatchMember:
 @dataclass(frozen=True)
 class BatchDeclared:
     members: tuple[BatchMember, ...]
+
+
+@dataclass(frozen=True)
+class QuietProseSuppressed:
+    """Background research/prep iteration suppressed interim chatter so the
+    work rail stays unified without flushing buffered iter-0 preamble deltas."""
+    iteration: int
 
 
 @dataclass(frozen=True)
@@ -849,7 +857,7 @@ class ToolLoopAgent:
             rejections.append(event)
             active_rejections.append(event)
             if (
-                event.tool_name is not None
+                (event.tool_name is not None or event.kind == "schema_truncation")
                 and should_stop_rejection is not None
                 and should_stop_rejection(event, previous)
             ):
@@ -870,7 +878,7 @@ class ToolLoopAgent:
                         params=None,
                         iterations=iteration + 1,
                         calls=calls,
-                        no_progress_tool=event.tool_name,
+                        no_progress_tool=event.tool_name or event.kind,
                     )
                 )
             # Keep the opening byte-stable for provider prefix caching. The
@@ -1139,23 +1147,32 @@ class ToolLoopAgent:
                     agent=self.name,
                     iteration=iteration,
                     kind="schema_truncation",
+                    tool=e.tool_name,
                     detail=str(e)[:200],
                 )
-                # The name may never have become reliably known (the stream
-                # can sever inside the arguments) — None is the honest fact.
+                if e.tool_name == "ask_user":
+                    truncation_feedback = (
+                        f"{e}\n"
+                        "Your `ask_user` arguments were truncated mid-JSON. "
+                        "Switch to the flat single-question form using only top-level `question`, `options`, "
+                        "`recommended_id`, and `default_path` (omit nested `items`), keeping each option's "
+                        "`description` concise — or skip asking and proceed directly with your recommended default."
+                    )
+                else:
+                    truncation_feedback = (
+                        f"{e}\n"
+                        "Your tool arguments were truncated mid-JSON. "
+                        "Return valid, compact JSON arrays and objects with concise string values and properly escaped quotes."
+                    )
                 stopped = await _reject(
                     ToolRejected(
                         kind="schema_truncation",
-                        tool_name=None,
+                        tool_name=e.tool_name,
                         iteration=iteration,
                         detail=str(e)[:200],
                         duration_ms=int((time.monotonic() - iteration_started) * 1000),
                     ),
-                    feedback=(
-                        f"{e}\n"
-                        "Use strict compact JSON for all tool arguments: represent lists as JSON arrays [...] "
-                        "(never XML/nested {\"item\": ...}), keep descriptions short, and escape any quotes."
-                    ),
+                    feedback=truncation_feedback,
                     iteration=iteration,
                 )
                 if stopped is not None:
@@ -1245,7 +1262,7 @@ class ToolLoopAgent:
             batched = len(result.tool_calls) > 1
             terminals = {"ask_user", "answer"}
             collaboration_batch = (batched and sum(c.name in terminals for c in result.tool_calls) == 1
-                                   and all(c.name in terminals | {"update_steps", "update_focus"} for c in result.tool_calls))
+                                   and all(c.name in terminals | {"update_steps", "set_step_status", "update_focus"} for c in result.tool_calls))
             response_prose = prose
             response_has_prose = bool(prose.strip())
             prose_handled = False
@@ -1269,11 +1286,25 @@ class ToolLoopAgent:
                 raise ValueError("The provider returned ambiguous duplicate native call IDs.")
             members = {}
             started = set()
+            has_non_terminal = any(
+                (by_name.get(c.name) is not None and not by_name[c.name].terminal)
+                for c in result.tool_calls
+            )
+            has_terminal = any(
+                (by_name.get(c.name) is not None and by_name[c.name].terminal)
+                for c in result.tool_calls
+            )
+            all_quiet_interim = bool(result.tool_calls) and all(
+                (by_name.get(c.name) is not None and by_name[c.name].quiet_interim)
+                for c in result.tool_calls
+            )
             if group_id:
                 for index, (request, wire) in enumerate(zip(result.tool_calls, wire_calls, strict=True)):
                     declared = by_name.get(request.name)
                     presentation = declared.presentation if declared else None
                     if presentation is not None and presentation.kind in ("focus", "steps"):
+                        continue
+                    if has_non_terminal and declared is not None and declared.terminal:
                         continue
                     member = BatchMember(group_id, wire["id"], request.name, index, len(wire_calls),
                                          presentation.active_key if presentation else None)
@@ -1282,14 +1313,6 @@ class ToolLoopAgent:
                 # transcript order is always [interim_prose] -> [batch activities],
                 # preventing the frontend from prematurely closing the previous work
                 # fold and exposing an orphan interim row with action buttons.
-                has_non_terminal = any(
-                    (by_name.get(c.name) is not None and not by_name[c.name].terminal)
-                    for c in result.tool_calls
-                )
-                has_terminal = any(
-                    (by_name.get(c.name) is not None and by_name[c.name].terminal)
-                    for c in result.tool_calls
-                )
                 batch_will_reject = (
                     active_repair is not None
                     and any(c.name != CORRECTION_TOOL_NAME for c in result.tool_calls)
@@ -1311,15 +1334,20 @@ class ToolLoopAgent:
                     and on_interim_prose is not None
                 ):
                     prose_handled = True
-                    if suppress_retry_interim or active_repair is not None:
+                    if all_quiet_interim:
+                        await _emit(on_loop_event, QuietProseSuppressed(iteration=iteration))
+                        logger.info(
+                            "tool_loop_interim_prose_suppressed_quiet",
+                            agent=self.name,
+                            iteration=iteration,
+                        )
+                    elif suppress_retry_interim or active_repair is not None:
                         logger.info(
                             "tool_loop_interim_prose_suppressed_retry",
                             agent=self.name,
                             iteration=iteration,
                         )
-                    elif interim_proses_sent < MAX_INTERIM_PROSES_PER_TURN or (
-                        self.service_per_call and interim_proses_sent < MAX_INTERIM_PROSES_PER_TURN * 2
-                    ):
+                    elif interim_proses_sent < MAX_INTERIM_PROSES_PER_TURN:
                         await _emit(on_interim_prose, response_prose.strip())
                         interim_proses_sent += 1
                         logger.info(
@@ -1655,13 +1683,20 @@ class ToolLoopAgent:
                     and bool(prose.strip())
                     and on_interim_prose is not None
                 )
-                if interim_prose_route and (suppress_retry_interim or active_repair is not None or is_correction):
+                if interim_prose_route and tool.quiet_interim:
+                    await _emit(on_loop_event, QuietProseSuppressed(iteration=iteration))
+                    logger.info(
+                        "tool_loop_interim_prose_suppressed_quiet",
+                        agent=self.name,
+                        iteration=iteration,
+                    )
+                elif interim_prose_route and (suppress_retry_interim or active_repair is not None or is_correction):
                     logger.info(
                         "tool_loop_interim_prose_suppressed_retry",
                         agent=self.name,
                         iteration=iteration,
                     )
-                elif interim_prose_route and (self.service_per_call or interim_proses_sent < MAX_INTERIM_PROSES_PER_TURN):
+                elif interim_prose_route and interim_proses_sent < MAX_INTERIM_PROSES_PER_TURN:
                     await _emit(on_interim_prose, prose.strip())
                     interim_proses_sent += 1
                     logger.info(

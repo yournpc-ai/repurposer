@@ -418,3 +418,55 @@ def test_global_caption_leaves_mid_sentence_music_break_clear():
     ]}], 3)
     assert [(p.text, p.time_begin_ms, p.time_end_ms) for p in measured_caption_phrases(cue)] == [
         ("Light", 100, 350), ("up", 2600, 2850)]
+
+
+def test_minimax_measured_mixed_script_uses_approved_spelling_and_acoustic_edges():
+    from app.editing.caption_timing import measured_narration_cues
+    from app.providers.voice import _parse_subtitle_cues
+
+    source = "OxValue，评估 <#0.4#> ＶＥＳＴ！"
+    tokens = [("oxvalue", 10, 242), ("评估", 350, 610), ("vest.", 820, 1060)]
+    cues = _parse_subtitle_cues([{
+        "text": "Oxvalue 评估 vest.", "time_begin": 0, "time_end": 1100,
+        "timestamped_words": [{"word": t, "time_begin": b, "time_end": e} for t, b, e in tokens],
+    }], source_text=source)
+    cue, = measured_narration_cues(cues, 1.1)
+    assert cue["text"] == "OxValue，评估 ＶＥＳＴ！"
+    assert "".join(w["word"] for w in cue["words"]) == cue["text"]
+    assert [(w["time_begin"], w["time_end"]) for w in cue["words"]] == [(b, e) for _, b, e in tokens]
+
+
+@pytest.mark.parametrize(("entries", "detail"), [
+    ([{"text": "OxValue", "time_begin": 0, "time_end": 100}], "VEST"),
+    ([{"text": "OxValue VEST", "time_begin": 500, "time_end": 400}], "500"),
+])
+def test_minimax_subtitle_errors_identify_missing_text_or_broken_time(entries, detail):
+    from app.pipeline.errors import user_error_line
+    from app.providers.voice import VoiceError, _parse_subtitle_cues
+
+    with pytest.raises(VoiceError) as exc:
+        _parse_subtitle_cues(entries, source_text="OxValue VEST")
+    assert exc.value.user_key == "voice_alignment"
+    assert detail in user_error_line(exc.value, "zh-CN")
+
+
+@pytest.mark.parametrize(("code", "key"), [
+    (1024, "voice_response"), (1008, "voice_quota"), (1045, "voice_rate_limit"),
+    (1004, "voice_configuration"), (2013, "voice_input"), (1001, "voice_network"),
+])
+def test_t2a_business_error_classification(code, key):
+    from app.providers.voice import _business_error
+
+    error = _business_error("T2A", {"status_code": code, "status_msg": "provider detail"})
+    assert error.user_key == key
+
+
+def test_t2a_spoken_symbol_forms_keep_the_approved_financial_claim():
+    from app.providers.voice import VoiceError, _parse_subtitle_cues
+
+    script = "R＆D：４.２％"
+    sentence = {"text": "R and D, 4.2 percent", "time_begin": 0, "time_end": 1500}
+    cue, = _parse_subtitle_cues([sentence], source_text=script)
+    assert cue["text"] == script
+    with pytest.raises(VoiceError, match="expected"):
+        _parse_subtitle_cues([{**sentence, "text": "R and D, 42 percent"}], source_text=script)

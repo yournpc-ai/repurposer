@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react"
 import { useReducedMotion } from "motion/react"
-import { Copy, Layers, MessageSquarePlus, Play, Search, Sparkles, Type } from "@/components/ui/icons"
+import { Copy, MessageSquarePlus, Play, Search, Sparkles } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { getSoundRecipe } from "@repurposer/sound-engine"
+import { Thumbnail } from "@remotion/player"
+import { Video } from "@repurposer/video-remotion"
 import type { VideoSpec } from "@repurposer/video-spec"
 
 import MotionPresetPlayer from "@/components/chat/video/MotionPresetPlayer"
@@ -70,6 +72,7 @@ export default function VisualPresetGalleryPanel({
 }) {
   const { t, i18n } = useTranslation()
   const workbench = useOptionalWorkbench()
+  const showActions = Boolean(workbench || onUsePreset)
   const reducedMotion = useReducedMotion()
   const [rows, setRows] = useState<VisualPreset[]>([])
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
@@ -124,8 +127,31 @@ export default function VisualPresetGalleryPanel({
     if (state === "ready") onCountChange?.(filtered.length)
   }, [state, filtered.length, onCountChange])
 
-  const active = hovered ?? selected
-  const PreviewIcon = kind === "block" ? Layers : Type
+  const active = reducedMotion ? selected : hovered ?? selected
+  function renderPreview(row: VisualPreset, title: string) {
+    const spec = row.preview_spec
+    if (!spec || !(spec.width > 0 && spec.height > 0 && spec.duration_frames > 0)) {
+      return <span className="p-1 text-xs text-muted-foreground">
+        {view === "list" ? "—" : t("chat.candidates.presetUnavailable")}
+      </span>
+    }
+
+    if (active === row.id) {
+      return <LivePreview spec={spec} title={title} autoPlay={!reducedMotion || selected === row.id} focus={selected === row.id} />
+    }
+
+    return <button type="button" onClick={() => setSelected(row.id)}
+      aria-label={t("chat.candidates.playPreset", { title })}
+      className="absolute inset-0 grid place-items-center focus-visible:outline-2 focus-visible:-outline-offset-2">
+      <Thumbnail component={Video} inputProps={{ spec }} frameToDisplay={Math.floor(spec.duration_frames / 2)}
+        durationInFrames={spec.duration_frames} fps={spec.fps.num / spec.fps.den}
+        compositionWidth={spec.width} compositionHeight={spec.height} style={{ width: "100%" }}
+        errorFallback={() => <span>{t("chat.candidates.presetUnavailable")}</span>} />
+      <span className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full border border-subtle bg-card text-foreground">
+        <Play size={14} />
+      </span>
+    </button>
+  }
 
   const handleAction = (row: VisualPreset, title: string) => {
     const instruction = t(kind === "block" ? "visualGallery.blockInstruction" : "visualGallery.textInstruction",
@@ -152,6 +178,31 @@ export default function VisualPresetGalleryPanel({
     })
   }
 
+  function renderActions(row: VisualPreset, title: string) {
+    return (
+      <div className="inline-flex items-center justify-end gap-1.5">
+        {!workbench ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<Copy size={13} />}
+            onClick={() => handleCopy(row, title)}
+          >
+            {t("common.copy")}
+          </Button>
+        ) : null}
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
+          onClick={() => handleAction(row, title)}
+        >
+          {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
+        </Button>
+      </div>
+    )
+  }
+
   return <section className="flex min-h-0 flex-1 flex-col" aria-label={t(kind === "block" ? "visualGallery.blocks" : "visualGallery.text")}>
     {!hideToolbar ? (
       <div className="flex shrink-0 items-center gap-2 px-3 py-3">
@@ -174,7 +225,7 @@ export default function VisualPresetGalleryPanel({
                 <th className="ui-th-table__th">{t("presetsPage.colCategory")}</th>
                 <th className="ui-th-table__th">{t("presetsPage.colSummary")}</th>
                 <th className="ui-th-table__th">{t("presetsPage.colSound")}</th>
-                <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>
+                {showActions && <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>}
               </tr>
             </thead>
             <tbody className="ui-th-table__body">
@@ -185,8 +236,6 @@ export default function VisualPresetGalleryPanel({
                   const recipe = getSoundRecipe(id.replace(/^dsp_/, ""))
                   return (zh ? recipe?.name_zh : recipe?.name) || id
                 })
-                const spec = row.preview_spec
-                const playable = spec && spec.width > 0 && spec.height > 0 && spec.duration_frames > 0
                 return (
                   <tr
                     key={row.id}
@@ -196,21 +245,7 @@ export default function VisualPresetGalleryPanel({
                   >
                     <td className="ui-th-table__td w-40">
                       <div className="relative grid aspect-video w-36 place-items-center overflow-hidden rounded-md bg-muted">
-                        {playable && active === row.id ? (
-                          <LivePreview spec={spec} title={title} autoPlay={!reducedMotion || selected === row.id} focus={selected === row.id} />
-                        ) : playable ? (
-                          <button
-                            type="button"
-                            onClick={() => setSelected(row.id)}
-                            aria-label={t("chat.candidates.playPreset", { title })}
-                            className="absolute inset-0 grid place-items-center text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2"
-                          >
-                            <PreviewIcon size={22} strokeWidth={1.25} />
-                            <Play className="absolute right-1.5 bottom-1.5 size-3" />
-                          </button>
-                        ) : (
-                          <span className="p-1 text-[11px] text-muted-foreground">—</span>
-                        )}
+                        {renderPreview(row, title)}
                       </div>
                     </td>
                     <td className="ui-th-table__td">
@@ -230,28 +265,9 @@ export default function VisualPresetGalleryPanel({
                     <td className="ui-th-table__td text-xs text-muted-foreground">
                       {sounds?.length ? sounds.join(zh ? "、" : ", ") : "—"}
                     </td>
-                    <td className="ui-th-table__td whitespace-nowrap text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        {!workbench ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            icon={<Copy size={13} />}
-                            onClick={() => handleCopy(row, title)}
-                          >
-                            {t("common.copy")}
-                          </Button>
-                        ) : null}
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
-                          onClick={() => handleAction(row, title)}
-                        >
-                          {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
-                        </Button>
-                      </div>
-                    </td>
+                    {showActions && (
+                      <td className="ui-th-table__td whitespace-nowrap text-right">{renderActions(row, title)}</td>
+                    )}
                   </tr>
                 )
               })}
@@ -267,21 +283,12 @@ export default function VisualPresetGalleryPanel({
               const recipe = getSoundRecipe(id.replace(/^dsp_/, ""))
               return (zh ? recipe?.name_zh : recipe?.name) || id
             })
-            const spec = row.preview_spec
-            const playable = spec && spec.width > 0 && spec.height > 0 && spec.duration_frames > 0
             return <article key={row.id} aria-label={title}
               onMouseEnter={() => setHovered(row.id)} onMouseLeave={() => setHovered(null)}
               className="flex flex-col gap-3 rounded-xl border border-subtle bg-card p-3 text-foreground">
               <div className="flex items-start gap-3">
                 <div className="relative grid aspect-video w-1/2 shrink-0 place-items-center overflow-hidden rounded-md bg-muted">
-                  {playable && active === row.id
-                    ? <LivePreview spec={spec} title={title} autoPlay={!reducedMotion || selected === row.id} focus={selected === row.id} />
-                    : playable ? <button type="button" onClick={() => setSelected(row.id)}
-                        aria-label={t("chat.candidates.playPreset", { title })}
-                        className="absolute inset-0 grid place-items-center text-muted-foreground focus-visible:outline-2 focus-visible:-outline-offset-2">
-                        <PreviewIcon size={28} strokeWidth={1.25} /><Play className="absolute right-2 bottom-2 size-3" />
-                      </button>
-                      : <span className="p-2 text-xs text-muted-foreground">{t("chat.candidates.presetUnavailable")}</span>}
+                  {renderPreview(row, title)}
                 </div>
                 <div className="min-w-0 flex-1">
                   <Badge size="sm">{categoryLabel(row.category)}</Badge>
@@ -290,21 +297,14 @@ export default function VisualPresetGalleryPanel({
                   <p className="mt-2 text-xs leading-relaxed">{t(`visualGallery.summaries.${row.id}`, { defaultValue: row.summary })}</p>
                 </div>
               </div>
-              <div className="mt-auto flex items-center justify-between gap-2 border-t border-subtle pt-2">
-                <span className="min-w-0 text-xs text-muted-foreground">
-                  {sounds?.length ? t("visualGallery.sound", { name: sounds.join(zh ? "、" : ", ") }) : null}
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {!workbench ? (
-                    <Button variant="ghost" size="sm" icon={<Copy size={13} />} onClick={() => handleCopy(row, title)}>
-                      {t("common.copy")}
-                    </Button>
-                  ) : null}
-                  <Button variant="secondary" size="sm" icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />} onClick={() => handleAction(row, title)}>
-                    {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
-                  </Button>
+              {(showActions || Boolean(sounds?.length)) && (
+                <div className="mt-auto flex items-center justify-between gap-2 border-t border-subtle pt-2">
+                  <span className="min-w-0 text-xs text-muted-foreground">
+                    {sounds?.length ? t("visualGallery.sound", { name: sounds.join(zh ? "、" : ", ") }) : null}
+                  </span>
+                  {showActions && renderActions(row, title)}
                 </div>
-              </div>
+              )}
             </article>
           })}
         </div>

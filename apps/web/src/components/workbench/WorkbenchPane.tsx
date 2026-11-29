@@ -603,18 +603,6 @@ function OutputArtifactView({
                 : "workbench.inspector.selectRegion",
             )}
           </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<MessageSquarePlus className="size-3.5" />}
-            onClick={() => handleCite(Boolean(region))}
-          >
-            {t(
-              region
-                ? "workbench.inspector.citeRegionInChat"
-                : "workbench.inspector.citeInChat",
-            )}
-          </Button>
           {output.composition_version_id ? (
             <Button
               size="sm"

@@ -1,6 +1,7 @@
 """Native project editor turn, grounded context assembly and tool execution."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -11,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.candidate_correction import CandidateRejected, CandidateScope
 from app.agents.tool_loop import (
+    QuietProseSuppressed,
+    ReadExecuting,
     TerminalRefusal,
     ToolObservation,
 )
@@ -167,6 +170,7 @@ class PlanTurn:
         # read the user's own words only).
         self.suggestion_note: str | None = None
         # Latest sanitized checklist steps from update_steps + lightweight eval metadata.
+        self._can_refine_steps = False
         self._latest_steps: list[dict[str, str]] | None = None
         self._last_eval_meta: dict[str, Any] = {}
 
@@ -577,6 +581,34 @@ class PlanTurn:
 
     # ---- the loop's execute dispatch ----------------------------------------
 
+    def _steps_for_update(self, raw_steps):
+        from app.chat.activity import sanitize_steps
+
+        steps = sanitize_steps(raw_steps)
+        previous = self._latest_steps
+        if not steps or not previous:
+            return steps
+        resizing = len(steps) != len(previous)
+        if resizing and (not self._can_refine_steps or any(s["status"] == "done" for s in previous[len(steps):])):
+            return previous
+        for index, (old, new) in enumerate(zip(previous, steps)):
+            if old["status"] == "done":
+                steps[index] = dict(old)
+            elif not resizing:
+                new["title"] = old["title"]
+        return steps
+
+    def _apply_step_status(self, updates):
+        previous = self._latest_steps
+        if not previous or not updates:
+            return None
+        next_steps = [dict(item) for item in previous]
+        for patch in updates:
+            idx = patch.step - 1
+            if 0 <= idx < len(next_steps):
+                next_steps[idx]["status"] = patch.status
+        return next_steps
+
     async def execute(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal | CandidateRejected:
         """The LoopExecute seat: validate → (reject: feedback, zero writes) →
         accept: writes + the outcome stashed → None (terminal stop). A
@@ -585,22 +617,41 @@ class PlanTurn:
         iterates — 终态工具一调即停 covers the terminal tools only)."""
         from app.chat.editor import EDITOR_NAMES, execute_editor
 
+        delivered = bool((getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"))
+        if delivered and name not in {"answer", "update_steps", "set_step_status"}:
+            return ToolObservation("The MP4 is attached. Close this turn.", ok=False)
         confirmation = getattr(self, "video_confirmation", None) or {}
-        if confirmation.get("action") in {"wait", "stale", "existing_export"} and name not in {"ask_user", "answer"}:
+        if not delivered and confirmation.get("action") in {"wait", "stale", "existing_export"} and name not in {"ask_user", "answer"}:
             return ToolObservation("Report the confirmation status before taking another action.", ok=False)
         if name in {"create_video", "instantiate_skill_blueprint"} and self.pending_q and (self.pending_q.question or {}).get("items"):
             return ToolObservation("Resolve the pending creative choices before saving the first version.", ok=False)
         if name == "update_focus":
             return ToolObservation("Focus updated.", ok=True, context_lifetime="call", persist=False)
+        if name == "set_step_status":
+            if delivered and self._latest_steps:
+                return ToolObservation("The delivery checklist is complete.", ok=True, persist=False)
+            updated = self._apply_step_status(params.updates)
+            if not updated:
+                return ToolObservation("Call update_steps first to establish the roadmap before updating step status.", ok=False, persist=False)
+            self._latest_steps = updated
+            await self._persist_live_steps(updated)
+            return ToolObservation(
+                f"Step progress updated: {json.dumps(updated, ensure_ascii=False)}",
+                ok=True,
+                context_lifetime="turn",
+                persist=False,
+            )
         if name == "update_steps":
-            from app.chat.activity import sanitize_steps
-
-            sanitized = sanitize_steps(getattr(params, "steps", None))
+            sanitized = self._steps_for_update(params.steps)
+            if delivered and self._latest_steps:
+                return ToolObservation("The delivery checklist is complete.", ok=True, persist=False)
             if sanitized:
+                if self._latest_steps and len(sanitized) != len(self._latest_steps):
+                    self._can_refine_steps = False
                 self._latest_steps = sanitized
                 await self._persist_live_steps(sanitized)
                 return ToolObservation(
-                    f"Steps updated (reuse these exact titles on later updates, only change status): {json.dumps(sanitized, ensure_ascii=False)}",
+                    f"Roadmap set (advance progress later with set_step_status): {json.dumps(sanitized, ensure_ascii=False)}",
                     ok=True,
                     context_lifetime="turn",
                     persist=False,
@@ -856,8 +907,6 @@ class PlanTurn:
 
     async def _ask_user(self, params: PlanAskArgs, prose: str) -> str | None:
         """Dock one clarification interaction through the ask_user machinery."""
-        if (getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"):
-            return "The finished video was delivered to this chat. End the reply with answer."
         stored = self._current_pending()
         from app.chat.readiness import creative_state_for_pending, creative_state_with_brief
 
@@ -1037,7 +1086,11 @@ class PlanTurn:
             intent["turn_prose"] = True
         review_pause = bool(intent.get("review_pause"))
         paused = bool(message.question) or (review_pause and any(step["status"] == "pending" for step in self._latest_steps or []))
-        final_steps = finalize_steps(self._latest_steps, completed=completed and not paused)
+        final_steps = finalize_steps(
+            self._latest_steps,
+            completed=completed and not paused,
+            stopped=(not completed and not paused),
+        )
         if final_steps:
             intent["steps"] = final_steps
             if not paused:
@@ -1094,8 +1147,15 @@ class PlanTurn:
         # flushes (the queued prose IS the reply), a rejection-marked queue
         # drops (every queued word was rejected speech).
         await self._resolve_deferred()
+        if getattr(self, "_editor_delivery", None) and (not normal_completion or not result.prose.strip()):
+            message = await _create_message(
+                self.db, self.conversation_id, "assistant",
+                _design_no_progress_text(self.text, version_saved=True, delivered=True), turn_id=self.turn_id,
+            )
+            await self._stamp_turn_metadata(message, completed=True)
+            return message, self.settled_pending
         if self.turn_id and (result.no_progress_tool or result.exhausted or result.ended_by):
-            from app.chat.editor_recovery import partial_edit_text
+            from app.chat.editor_recovery import compose_graceful_partial_reply
             from app.chat.service import _lock_turn_for_transcript_write, _prefers_zh
 
             # Edits committed on separate sessions. Read the fresh opening under
@@ -1114,7 +1174,7 @@ class PlanTurn:
                 reason = reasons.get(kind, ("后续操作未完成。", "The follow-up operation did not finish."))[0 if zh else 1]
             else:
                 reason = "已达到本轮处理上限，后续工作未完成。" if zh else "The turn reached its processing limit before the follow-up work finished."
-            partial = await partial_edit_text(self.db, opening, reason)
+            partial = await compose_graceful_partial_reply(self.db, opening, reason)
             if partial:
                 message = await _create_message(self.db, self.conversation_id, "assistant", partial, turn_id=self.turn_id)
                 await self._stamp_video_presentation(message)
@@ -1259,9 +1319,8 @@ async def run_plan_turn(
     on_row_append=None,
     turn_id: UUID | None = None,
     run_id: str | None = None,
-    group_answer_submitted: bool = False,
+    creative_choice_submitted: bool = False,
     authorized_media: Message | None = None,
-    review_pinned_export: bool = False,
 ) -> PlanTurnOutcome:
     """Assemble the opening and its receipts, execute native tools, and persist the reply."""
     turn = PlanTurn(
@@ -1296,7 +1355,11 @@ async def run_plan_turn(
         if authorized_media.intent["media_result"].get("role") == "export":
             turn._editor_export = authorized_media.intent["media_result"]
             mention_target["version_id"] = authorized_media.intent["version_id"]
-    turn._authorized_export = bool(authorized_media and authorized_media.intent["media_result"].get("role") == "export")
+            if turn._editor_export.get("status") == "available":
+                from app.chat.editor_media import _attach_output_to_chat
+                from app.models.database import AsyncSessionLocal
+                async with AsyncSessionLocal() as delivery_db:
+                    await _attach_output_to_chat(delivery_db, turn, authorized_media.id)
     turn._editor_output_pin = mention_target
     opening = await db.get(Message, turn_id) if turn_id is not None else None
     from app.chat.video_turn_seats import guard_statements
@@ -1321,20 +1384,36 @@ async def run_plan_turn(
         for item in reversed(context_items(conversation.context)):
             if item["tool"] != "preview_range" or not item["ok"] or not item["media_refs"]:
                 continue
-            evidence = json.loads(item["text"])
+            try:
+                evidence = json.loads(item["text"])
+            except (TypeError, ValueError):
+                continue
             windows = evidence.get("windows") or [evidence]
+            matched_window = next(
+                (w for w in reversed(windows) if w.get("mp4_sha256") == preview["mp4_sha256"]),
+                None,
+            )
             if (evidence.get("composition_version_id") == preview["composition_version_id"]
                     and evidence.get("content_digest") == preview["content_digest"]
-                    and windows[-1].get("mp4_sha256") == preview["mp4_sha256"]):
+                    and matched_window is not None):
                 turn._editor_last_preview = {
                     **preview, "version_id": preview["composition_version_id"],
                     "composition_id": evidence["composition_id"],
-                    "window_seconds": windows[-1].get("window_seconds"),
+                    "window_seconds": matched_window.get("window_seconds"),
                     "model_media": [ref["type"] for ref in item["media_refs"]],
                 }
                 break
+        if (getattr(turn, "_editor_last_preview", None) is None
+                and preview.get("composition_version_id")
+                and preview.get("content_digest")
+                and preview.get("mp4_sha256")):
+            turn._editor_last_preview = {
+                **preview,
+                "version_id": preview["composition_version_id"],
+            }
     answered_this_opening = any(m.turn_id == turn_id and m.question and m.answer
                                 and not (m.intent or {}).get("media_permission") for m in recent or ())
+    turn._can_refine_steps = creative_choice_submitted
     confirmation = ((opening.intent or {}) if opening is not None else {}).get("video_confirmation")
     from app.chat.video_turn_seats import preceding_delivery
 
@@ -1364,13 +1443,24 @@ async def run_plan_turn(
         base_on_loop_event = on_loop_event
 
         async def on_loop_event_with_retract(event) -> None:
+            if isinstance(event, QuietProseSuppressed):
+                deferred.clear_buffered()
+                return
             if isinstance(event, LoopToolRejected):
                 deferred.retract()
             if base_on_loop_event is not None:
+                if isinstance(event, ReadExecuting) and event.tool_name == "update_steps":
+                    steps = turn._steps_for_update(event.params.steps)
+                    event = replace(event, params=event.params.model_copy(update={"steps": steps}))
+                elif isinstance(event, ReadExecuting) and event.tool_name == "set_step_status":
+                    steps = turn._apply_step_status(event.params.updates)
+                    if steps:
+                        from app.chat.turn_tools import UpdateStepsArgs
+                        event = replace(event, params=UpdateStepsArgs(steps=steps))
                 await base_on_loop_event(event)
 
         on_loop_event = on_loop_event_with_retract
-        base_on_interim_prose = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id, resuming=answered_this_opening)
+        base_on_interim_prose = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
 
         async def on_interim_prose_after_flush(text: str) -> None:
             if deferred.armed:
@@ -1379,7 +1469,7 @@ async def run_plan_turn(
 
         interim_prose_hook = on_interim_prose_after_flush
     else:
-        interim_prose_hook = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id, resuming=answered_this_opening)
+        interim_prose_hook = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
     from app.chat.conversation_context import ConversationContext, conversation_context_tool
     from app.chat.turn_tools import tools_for_bound_skill, video_rejection_stop
     from app.skills.resolution import list_available_skills
@@ -1414,7 +1504,7 @@ async def run_plan_turn(
             **facts,
             "working_context": turn.working,
             "guard_statements": turn.guard_statements,
-            "answered_this_opening": answered_this_opening or group_answer_submitted,
+            "answered_this_opening": answered_this_opening or creative_choice_submitted,
             "speech_language": speech_language or getattr(conversation, "ui_language", None),
             "mode": "plan",
             "skill": turn.skill,
@@ -1427,7 +1517,6 @@ async def run_plan_turn(
             "video_confirmation": confirmation,
             "preceding_delivery": turn.preceding_delivery,
             "exported": getattr(turn, "_editor_export", None),
-            "review_pinned_export": review_pinned_export,
             "delivered": getattr(turn, "_editor_delivery", None),
             "pending_question": lambda: turn.pending_q,
             "media_receipts": completed_media,
@@ -1438,6 +1527,7 @@ async def run_plan_turn(
             "target_hint": target_hint,
             "creative_state": creative_state_for_pending(current_pending),
             "compact_summary": compact_summary,
+            "current_steps": turn._latest_steps,
         })
         target = (assembly.caller_state or {}).get("video_target") or {}
         turn._video_preview_style = target.get("composition_style_input")
@@ -1473,11 +1563,12 @@ async def run_plan_turn(
             opening_history = await conversation_context.restore(snapshot, messages)
         return opening_history
 
+    available_tools = [*intent_router.tools, *context_tools]
     result = await intent_router.call_loop(
         turn.execute,
         dialogue=dialogue,
         speech_language_hint=speech_language,
-        tools=tools_for_bound_skill([*intent_router.tools, *context_tools], turn.explicit_skill),
+        tools=tools_for_bound_skill(available_tools, turn.explicit_skill),
         round_assembler=assemble_round,
         on_delta=on_delta,
         on_reasoning=on_reasoning,

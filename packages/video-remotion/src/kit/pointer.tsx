@@ -14,6 +14,7 @@ export interface CursorPoint {
 export interface CursorProps {
   points: readonly CursorPoint[];
   size?: number;
+  normalized?: boolean;
   color?: string;
   accent?: string;
 }
@@ -21,6 +22,7 @@ export interface CursorProps {
 export const Cursor: React.FC<CursorProps> = ({
   points,
   size = 28,
+  normalized = false,
   color = "#0F172A",
   accent,
 }) => {
@@ -66,8 +68,8 @@ export const Cursor: React.FC<CursorProps> = ({
     <div
       style={{
         position: "absolute",
-        left: x,
-        top: y,
+        left: normalized ? `${x * 100}%` : x,
+        top: normalized ? `${y * 100}%` : y,
         pointerEvents: "none",
         zIndex: 40,
       }}

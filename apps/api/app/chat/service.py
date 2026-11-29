@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 import structlog
 from fastapi import HTTPException, status
 from sqlalchemy import delete, or_, select
@@ -965,69 +965,6 @@ def _video_review_failure_text(text: str, facts: dict[str, Any]) -> str:
     )
 
 
-def _video_review_report_text(text: str, report: dict[str, Any]) -> str:
-    """Close from a completed report when the later prose continuation fails.
-
-    The focused reviewer has already persisted its findings. Losing the outer
-    model call must not erase that work or misread it as an ambiguous request.
-    """
-    zh = _prefers_zh(text)
-    scope = report.get("scope") if isinstance(report.get("scope"), dict) else {}
-    frames = report.get("frames") if isinstance(report.get("frames"), list) else []
-    findings = report.get("findings") if isinstance(report.get("findings"), list) else []
-    summary = str(report.get("summary") or "").strip()
-    if summary and _prefers_zh(summary) != zh:
-        summary = ""
-    observations = [
-        value
-        for finding in findings
-        if isinstance(finding, dict)
-        and (value := str(finding.get("observed") or "").strip())
-        and _prefers_zh(value) == zh
-    ]
-    if summary:
-        content = summary
-        if not content.endswith(("。", "！", "？", ".", "!", "?")):
-            content += "。" if zh else "."
-        if observations:
-            content += (
-                "具体发现：" + "；".join(observations) + "。"
-                if zh else "Specific findings: " + "; ".join(observations) + ". "
-            )
-    elif observations:
-        content = (
-            "本次检查发现：" + "；".join(observations) + "。"
-            if zh else "This review found: " + "; ".join(observations) + ". "
-        )
-    elif zh:
-        content = (
-            f"本次检查已完成，实际解码并检查了 {len(frames)} 个采样帧；"
-            + (f"记录了 {len(findings)} 条内容发现。" if findings else "这些采样帧中没有内容发现。")
-        )
-    else:
-        content = (
-            f"This review completed and checked {len(frames)} actual decoded sample frames; "
-            + (
-                f"it recorded {len(findings)} content findings. "
-                if findings else "those sampled frames contained no content findings. "
-            )
-        )
-    unchecked: list[str] = []
-    if not scope.get("motion_and_transitions_checked"):
-        unchecked.append("连续运动与转场" if zh else "continuous motion and transitions")
-    if scope.get("audio_signal_checked"):
-        unchecked.append("主观听感" if zh else "perceived listening quality")
-    if not scope.get("audio_and_av_sync_checked"):
-        unchecked.append("音画同步" if zh else "audio-visual synchronization")
-    if unchecked:
-        content += (
-            "本次未检查" + "、".join(unchecked) + "；结论只覆盖上述采样与信号范围。"
-            if zh else "This review did not check " + ", ".join(unchecked)
-            + "; its conclusions cover only the samples and signals above. "
-        )
-    return content + ("本次没有修改成片。" if zh else "The video was not changed. ")
-
-
 def _sfx_import_failure_text(text: str) -> str:
     """Close a failed selection honestly; the next search or pick is the user's."""
     if _prefers_zh(text):
@@ -1134,7 +1071,7 @@ def _design_no_progress_text(
     failed first design must not claim that any new storyboard exists.
     """
     if delivered:
-        return "已审阅的 MP4 已交付到本次对话。" if _prefers_zh(text) else "The reviewed MP4 is attached to this chat."
+        return "MP4 已交付到本次对话。" if _prefers_zh(text) else "The MP4 is attached to this chat."
     if exported:
         return ("MP4 已导出，本轮未完成交付。" if _prefers_zh(text)
                 else "The MP4 was exported. Delivery did not finish in this turn.")
@@ -1383,7 +1320,7 @@ async def _continue_chat_answer(
             db, user_id, conversation, project,
             ChatRequest(project_id=project.id, message=reply, mentions=mentions,
                         attachments=attachments, suggestion_ref=suggestion_ref),
-            group_answer_submitted=data.kind == "group", recent=recent, turn_id=turn_id, run_id=run_id,
+            creative_choice_submitted=data.kind != "bail", recent=recent, turn_id=turn_id, run_id=run_id,
             on_delta=on_delta, on_phase=on_phase, on_tool_call=on_tool_call,
             on_tool_ready=on_tool_ready, on_interim_prose=on_interim_prose,
             on_loop_event=on_loop_event, on_activity=on_activity,
@@ -1579,7 +1516,8 @@ async def answer_question(
                     on_row_append=on_row_append,
                 )
     elif question.kind == "question":
-        run_id = (message.intent or {}).get("run_id") or run_id
+        activity_run_id = ((activity.intent or {}).get("run_id") if activity is not None else None)
+        run_id = (activity_run_id if isinstance(activity_run_id, str) and activity_run_id else None) or run_id or str(uuid4())
         with bind_conversation_turn(
             conversation_id=conversation.id, turn_id=turn_id or message.id,
             project_id=conversation.project_id,
@@ -1666,9 +1604,8 @@ async def _plan_turn(
     on_row_append=None,
     turn_id: UUID | None = None,
     run_id: str | None = None,
-    group_answer_submitted: bool = False,
+    creative_choice_submitted: bool = False,
     authorized_media: Message | None = None,
-    review_pinned_export: bool = False,
 ) -> tuple[Message | None, Message | None]:
     """Execute the native tool loop for an owned project opening."""
     from app.chat.plan_turn import run_plan_turn
@@ -1692,9 +1629,8 @@ async def _plan_turn(
         request,
         skill=skill,
         recent=recent,
-        group_answer_submitted=group_answer_submitted,
+        creative_choice_submitted=creative_choice_submitted,
         authorized_media=authorized_media,
-        review_pinned_export=review_pinned_export,
         on_delta=on_delta,
         on_reasoning=on_reasoning,
         on_phase=on_phase,
@@ -1997,7 +1933,6 @@ async def persist_interim_prose(
     text: str,
     *,
     run_id: str | None = None,
-    rail_note: bool = False,
 ) -> Message:
     """Persist one middle-of-Turn prose row and replace its trailing partial."""
     await _lock_turn_for_transcript_write(db, turn_id)
@@ -2010,8 +1945,6 @@ async def persist_interim_prose(
     intent: dict[str, Any] = {"type": "interim_prose"}
     if run_id:
         intent["run_id"] = run_id
-    if rail_note:
-        intent["rail_note"] = True
     return await _create_message(
         db,
         conversation_id,
@@ -2055,41 +1988,14 @@ async def persist_partial_prose(
 
 
 def _interim_prose_callback(
-    db, conversation_id, on_interim_prose=None, turn_id: UUID | None = None, run_id: str | None = None, *, resuming=False
+    db, conversation_id, on_interim_prose=None, turn_id: UUID | None = None, run_id: str | None = None
 ):
-    """Persist interim prose before exposing its stable row identity on SSE.
-
-    Option A single-rail invariant: only the FIRST interim prose of a Run
-    lands as a visible opening ``stage_note`` above the work rail; any
-    subsequent mid-run interim prose is born as ``rail_note`` directly inside
-    the Run's single collapsible work rail (never flashes in main chat, never
-    splits ``工作了 Xs`` into multiple fragments).
-    """
-    import inspect
-
-    emitted_count = int(resuming)
-    accepts_display_role = False
-    if on_interim_prose is not None:
-        try:
-            sig = inspect.signature(on_interim_prose)
-            accepts_display_role = (
-                "display_role" in sig.parameters
-                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-            )
-        except (TypeError, ValueError):
-            accepts_display_role = False
-
+    """Persist each stage note before publishing its stable row identity."""
     async def _emit(text: str) -> None:
-        nonlocal emitted_count
-        rail_note = emitted_count > 0
-        emitted_count += 1
-        display_role = "rail_note" if rail_note else "stage_note"
         if turn_id is None:
             intent: dict[str, Any] = {"type": "interim_prose"}
             if run_id:
                 intent["run_id"] = run_id
-            if rail_note:
-                intent["rail_note"] = True
             await _create_message(db, conversation_id, "assistant", text, intent=intent)
             return
 
@@ -2097,30 +2003,33 @@ def _interim_prose_callback(
 
         async with AsyncSessionLocal() as interim_db:
             message = await persist_interim_prose(
-                interim_db, conversation_id, turn_id, text, run_id=run_id, rail_note=rail_note
+                interim_db, conversation_id, turn_id, text, run_id=run_id
             )
             await interim_db.commit()
         if on_interim_prose is None:
             return
-        if accepts_display_role:
-            result = on_interim_prose(
-                text,
-                message.created_at.isoformat(),
-                str(message.id),
-                message.seq,
-                display_role=display_role,
-            )
-        else:
-            result = on_interim_prose(
-                text,
-                message.created_at.isoformat(),
-                str(message.id),
-                message.seq,
-            )
+        result = on_interim_prose(text, message.created_at.isoformat(), str(message.id), message.seq)
         if result is not None:
             await result
 
     return _emit
+
+
+def _freeze_steps_on_stop(intent: dict | None) -> dict | None:
+    if not isinstance(intent, dict):
+        return intent
+    raw_steps = intent.get("steps")
+    if not isinstance(raw_steps, list):
+        return intent
+    changed = False
+    frozen = []
+    for step in raw_steps:
+        if isinstance(step, dict) and step.get("status") == "in_progress":
+            frozen.append({**step, "status": "stopped"})
+            changed = True
+        else:
+            frozen.append(step)
+    return {**intent, "steps": frozen} if changed else intent
 
 
 async def stop_turn_at_visible_frontier(
@@ -2202,7 +2111,7 @@ async def stop_turn_at_visible_frontier(
             if not m.answer and m.question:
                 m.answer = AnswerPayload(kind="bail", text="Stopped", answered_at=datetime.now(UTC)).model_dump(mode="json")
                 m.intent = {**m.intent, "media_result": {"status": "cancelled"}}
-    deliveries = {m.id for m in assistant_rows if (m.intent or {}).get("reviewed_version") and (m.intent or {}).get("output_refs")}
+    deliveries = {m.id for m in assistant_rows if (m.intent or {}).get("delivered_version") and (m.intent or {}).get("output_refs")}
     if media_rows:
         project_id = await db.scalar(select(Conversation.project_id).where(Conversation.id == row.conversation_id))
         project = await db.get(Project, project_id, with_for_update=True)
@@ -2250,14 +2159,17 @@ async def stop_turn_at_visible_frontier(
                     frame["call_state"] = "not_executed" if frame.get("call_state") == "queued" else "cancelled"
                 frame.update({"status": "cancelled", "cancelled_at": now})
                 message.intent = {**message.intent, "frame": frame}
-    row.intent = {
+        frozen_child_intent = _freeze_steps_on_stop(message.intent)
+        if frozen_child_intent is not message.intent:
+            message.intent = frozen_child_intent
+    row.intent = _freeze_steps_on_stop({
         **(row.intent or {}),
         "stop_requested_at": now,
         "stop_visible": frontier.model_dump(mode="json"),
-    }
+    })
     if committed:
         from app.chat.editor_recovery import report_committed_edits
-        await report_committed_edits(db, row)
+        await report_committed_edits(db, row, user_stopped=True)
     row.turn_state = "cancelled"
     await db.commit()
     return "cancelled"

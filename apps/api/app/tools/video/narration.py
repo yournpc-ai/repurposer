@@ -171,13 +171,14 @@ def _speech_clips(content: CompositionContent) -> list[Clip]:
 
 
 async def _cues(subtitle_file: str | None, normalized_text: str, duration_s: float) -> list[dict]:
-    from app.providers.voice import fetch_subtitle_cues
+    from app.providers.voice import VoiceError, fetch_subtitle_cues
 
     if not subtitle_file:
-        raise NarrationError("T2A returned fixed audio without its subtitle file")
+        raise VoiceError("T2A returned fixed audio without its subtitle file", user_key="voice_alignment")
     cues = await asyncio.to_thread(fetch_subtitle_cues, subtitle_file, source_text=normalized_text)
     if cues[-1]["time_end"] > duration_s * 1000 + 150:
-        raise NarrationError("T2A sentence timings exceed the decoded narration duration")
+        raise VoiceError(f"Subtitle end {cues[-1]['time_end']:g} ms exceeds the {duration_s:g} s recording",
+                         user_key="voice_alignment")
     return cues
 
 
@@ -231,7 +232,7 @@ async def prepare_original_narration(
 ) -> tuple[dict[str, Any], bool]:
     """Resolve the speed-1.0 recording and its sentence timings under one authorization."""
     from app.metering import record_media_usage
-    from app.providers.voice import synthesize_detailed
+    from app.providers.voice import VoiceError, synthesize_detailed
     from app.tools.video.narration_store import (
         NarrationOutcomeUnknown,
         cancel_unsubmitted,
@@ -292,9 +293,14 @@ async def prepare_original_narration(
                         )
                 generated = True
             except Exception as exc:
+                if isinstance(exc, VoiceError) and exc.request_rejected:
+                    await cancel_unsubmitted(user_id, speech, execution_id=execution_id)
+                    raise
                 await mark_outcome_unknown(
                     user_id, speech, execution_id=execution_id, error=str(exc)
                 )
+                if isinstance(exc, VoiceError):
+                    raise
                 raise NarrationOutcomeUnknown(
                     f"Original narration outcome is unconfirmed: {exc}"
                 ) from exc

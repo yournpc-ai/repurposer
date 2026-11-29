@@ -116,7 +116,7 @@ _INTERNAL_ID_RE = re.compile(
 )
 _FILE_PATH_RE = re.compile(r"(?:(?:/[\w.-]+){2,}|(?:apps|packages|src)/[\w./-]+)")
 _SNAKE_TOOL_RE = re.compile(
-    r"\b(?:update_focus|update_steps|set_composition_style|insert_motion_block|update_motion_block|"
+    r"\b(?:update_focus|update_steps|set_step_status|set_composition_style|insert_motion_block|update_motion_block|"
     r"insert_visual_component|update_visual_component|insert_text|edit_text|generate_sfx|edit_audio_clip|set_transition|create_video|"
     r"preview_range|inspect_timeline|inspect_clip)\b"
 )
@@ -152,7 +152,7 @@ def sanitize_focus_text(raw: str | None, *, max_len: int = 60) -> str | None:
     return cleaned
 
 
-_VALID_STEP_STATUSES = frozenset({"pending", "in_progress", "done", "skipped", "failed"})
+_VALID_STEP_STATUSES = frozenset({"pending", "in_progress", "done", "skipped", "failed", "stopped"})
 
 
 def sanitize_steps(raw_steps: Any) -> list[dict[str, str]] | None:
@@ -178,15 +178,33 @@ def finalize_steps(
     steps: list[dict[str, str]] | None,
     *,
     completed: bool = True,
+    all_done: bool = False,
+    stopped: bool = False,
 ) -> list[dict[str, str]] | None:
     """Finalize steps on turn settlement; promotes leftover in_progress items on normal completion."""
     sanitized = sanitize_steps(steps)
     if not sanitized:
         return None
     if not completed:
-        return sanitized
+        if not stopped:
+            return sanitized
+        return [
+            {
+                "title": item["title"],
+                "status": "stopped" if item["status"] == "in_progress" else item["status"],
+            }
+            for item in sanitized
+        ]
     return [
-        {"title": item["title"], "status": "done" if item["status"] == "in_progress" else item["status"]}
+        {
+            "title": item["title"],
+            "status": (
+                "done"
+                if item["status"] == "in_progress"
+                or (all_done and item["status"] == "pending")
+                else item["status"]
+            ),
+        }
         for item in sanitized
     ]
 

@@ -15,7 +15,7 @@ from app.chat.service import (
 )
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import canonical_json_hash
-from app.models.tables import Composition, Conversation, ExportJob, Message, Output, Project
+from app.models.tables import Composition, Conversation, Message, Output, Project
 from app.pipeline.media_jobs import KINDS, enqueue_media, media_quote
 from app.tools.video.audio_playback import playback_item
 
@@ -28,7 +28,7 @@ def media_scope_error(name, text, statements=()):
         return "The user excluded new media. Use existing project sources."
     if name in {"generate_voice", "design_voice"} and voice_generation_forbidden(text, statements=statements):
         return "The user explicitly disallowed narration generation."
-    if name in {"export_video", "deliver_video"} and draft_only_scope(text, statements):
+    if name == "export_video" and draft_only_scope(text, statements):
         return "The request is limited to the editable draft and its preview."
     return None
 
@@ -125,30 +125,39 @@ async def _record_image(db, project, receipt, asset):
     return receipt
 
 
-async def _attach_output_to_chat(db, turn, output_id, base, *, report=None):
+async def _attach_output_to_chat(db, turn, receipt_id):
+    from app.chat.activity import finalize_steps
     from app.pipeline.outputs import is_delivered_output
+
+    opening = await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
+    receipt = await db.scalar(select(Message).where(
+        Message.id == receipt_id, Message.turn_id == opening.id, Message.intent["tool"].astext == "export_video",
+    ).execution_options(populate_existing=True))
+    if receipt is None or opening.conversation_id != turn.conversation_id:
+        raise ValueError("The export receipt does not belong to this opening.")
+    facts = receipt.intent["media_result"]
+    output_id = UUID(facts["output_id"])
+    base = {k: facts[k] for k in ("composition_id", "composition_version_id", "content_digest")}
 
     output = await db.scalar(select(Output).where(Output.id == output_id, Output.project_id == turn.project.id))
     if output is None or not is_delivered_output(output):
         raise ValueError("The exported Output is unavailable.")
-    if base and output.render_spec.get("provenance") != base:
+    if output.render_spec.get("provenance") != base:
         raise ValueError("The exported Output does not match the selected version.")
-    opening = await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
-    if opening.conversation_id != turn.conversation_id:
-        raise ValueError("The delivery does not belong to this Chat.")
     existing = await db.scalar(select(Message.id).where(
         Message.turn_id == opening.id, Message.intent["output_refs"].contains([str(output_id)]),
     ).limit(1))
+    steps = finalize_steps((opening.intent or {}).get("steps"), all_done=True)
+    if steps:
+        steps[-1]["status"] = "done"
+        opening.intent = {**opening.intent, "steps": steps}
+        turn._latest_steps = steps
     if existing is None:
         intent_payload = {
             "output_refs": [str(output_id)],
-            "reviewed_version": base,
+            "delivered_version": base,
+            **({"steps": steps} if steps else {}),
         }
-        if report:
-            if report.get("reviewed_at"):
-                intent_payload["reviewed_at"] = report["reviewed_at"]
-            if report.get("video_sha256"):
-                intent_payload["video_sha256"] = report["video_sha256"]
         message = await _create_message(
             db, turn.conversation_id, "assistant", "", turn_id=opening.id, intent=intent_payload
         )
@@ -157,54 +166,31 @@ async def _attach_output_to_chat(db, turn, output_id, base, *, report=None):
     working = working_context(conversation)
     goal = working["active_goal"]
     turn_goal = turn.working.get("active_goal")
-    if goal and (not turn_goal or goal["request"] == turn_goal["request"]):
+    latest = await db.scalar(select(Message.id).where(
+        Message.conversation_id == turn.conversation_id, Message.role == "user",
+    ).order_by(Message.seq.desc()).limit(1))
+    if latest == opening.id and goal and turn_goal and goal["request"] == turn_goal["request"]:
         working["active_goal"] = {**goal, "delivered": True}
         store_working_context(conversation, working)
         turn.working["active_goal"] = working["active_goal"]
+    receipt.content = ("正式 MP4 已导出并交付。" if (turn.project.language or "").startswith("zh")
+                       else "MP4 export complete and delivered.")
+    receipt.intent = {**receipt.intent, "media_result": {**facts, "delivered_to_chat": True}}
     await db.commit()
+    if turn.on_row_append:
+        await turn.on_row_append(receipt)
     if existing is None and turn.on_row_append:
         await turn.on_row_append(message)
-    charge = (await db.execute(
-        select(Message.turn_id, Message.intent["media_result"]["charged_credits"].as_integer())
-        .join(ExportJob, ExportJob.receipt_id == Message.id)
-        .where(ExportJob.id == output.id, ExportJob.project_id == turn.project.id)
-    )).one_or_none()
     delivery = {
         "output_id": str(output_id),
         "workbench_link": f"#workbench:output/{output_id}",
         **(base or {}),
         "delivered_to_chat": True,
     }
-    if charge:
-        delivery["export_charged_this_opening"] = charge[1] if charge[0] == turn.turn_id else 0
-        delivery["original_export_charge"] = charge[1]
+    delivery["export_charged_this_opening"] = facts["charged_credits"]
+    delivery["original_export_charge"] = facts.get("original_export_charge", facts["charged_credits"])
     turn._editor_delivery = delivery
     return delivery
-
-
-async def deliver_video(db, turn, output_id, base):
-    import hashlib
-    from app.tools.video.review import read_output_video
-
-    if error := media_scope_error("deliver_video", getattr(turn, "text", ""), getattr(turn, "guard_statements", ())):
-        raise ValueError(error)
-    group = current_group_id()
-    if group and group == getattr(turn, "_video_review_group", None):
-        raise ValueError("Read the Output review before deciding whether to deliver.")
-    report = getattr(turn, "_video_review_report", None) or None
-    if report and (
-        report.get("output_id") != str(output_id)
-        or any(report.get(k) != v for k, v in (base or {}).items())
-    ):
-        report = None
-    if report and report.get("video_sha256"):
-        output = await db.scalar(select(Output).where(Output.id == output_id, Output.project_id == turn.project.id))
-        if output is not None and output.files.get("video"):
-            data = await read_output_video(output.files["video"])
-            if hashlib.sha256(data).hexdigest() != report["video_sha256"]:
-                raise ValueError("The MP4 has changed since review. Review the actual file again.")
-    delivery = await _attach_output_to_chat(db, turn, output_id, base, report=report)
-    return ToolObservation(json.dumps(delivery))
 
 
 async def answer_media_permission(db, project, receipt, approved):
@@ -365,6 +351,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 db, turn.conversation_id, "assistant", "", turn_id=opening.id,
                 intent={"editor_media": identity, "native_call_id": call_id, "fingerprint": fingerprint,
                         "composition_id": composition_id, "version_id": version_id, "tool": name,
+                        **({"run_id": turn.run_id} if getattr(turn, "run_id", None) else {}),
                         **({"export_preview": preview} if preview else {}),
                         "activity_id": str(activity_id) if activity_id else None},
             )
@@ -396,7 +383,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 )
             paid = estimate.total[1] > 0
             another_paid_call = False
-            if paid and not auto_production:
+            if paid and (name == "export_video" or not auto_production):
                 another_paid_call = await db.scalar(select(Message.id).where(
                     Message.turn_id == opening.id, Message.id != receipt.id,
                     Message.intent["tool"].astext == name,
@@ -808,22 +795,9 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
     if facts.get("role") == "export":
         turn._editor_export = facts
         if facts.get("status") == "available" and facts.get("output_id"):
-            export_base = {
-                "composition_id": facts.get("composition_id") or (str(composition.id) if composition else None),
-                "composition_version_id": facts.get("composition_version_id") or (str(version.id) if version else None),
-                "content_digest": facts.get("content_digest") or (version.content_digest if version else None),
-            }
-            if all(export_base.values()):
-                try:
-                    async with AsyncSessionLocal() as delivery_db:
-                        delivery = await _attach_output_to_chat(
-                            delivery_db, turn, UUID(str(facts["output_id"])), export_base
-                        )
-                    facts["delivered_to_chat"] = True
-                    facts["workbench_link"] = delivery["workbench_link"]
-                    facts["output_delivered"] = True
-                except Exception:
-                    facts["delivered_to_chat"] = False
+            async with AsyncSessionLocal() as delivery_db:
+                facts.update(await _attach_output_to_chat(delivery_db, turn, receipt.id))
+            facts["next_action"] = "The MP4 is attached and the checklist is already complete. Do not call any tools—write your brief director’s closing note now."
     if facts.get("alignment_id"):
         from app.tools.video.alignment_store import wait_for_alignment
 
@@ -887,10 +861,14 @@ async def wait_for_media_result(receipt, *, on_progress=None):
         await asyncio.sleep(0.5)
         async with AsyncSessionLocal() as db:
             prior_content = receipt.content
+            prior_status = (receipt.intent or {}).get("media_status")
             receipt = await db.get(Message, receipt.id)
             if receipt is None:
                 raise ValueError("Media receipt unavailable.")
-            if on_progress and not receipt.intent.get("media_result") and receipt.content != prior_content:
+            next_status = (receipt.intent or {}).get("media_status")
+            if on_progress and not receipt.intent.get("media_result") and (
+                receipt.content != prior_content or next_status != prior_status
+            ):
                 await on_progress(receipt)
     return receipt
 
@@ -952,9 +930,9 @@ async def continue_media_turn(db, project, receipt, **hooks):
                 opening.turn_state = "settled"
                 await state.commit()
                 return None
-        review_pinned_export = exported and receipt.intent["media_result"]["status"] == "available" and latest != turn_id
+        completed_export = exported and receipt.intent["media_result"]["status"] == "available" and latest != turn_id
         if ((comp_id and not exported and str(head) != receipt.intent["version_id"])
-                or (latest != turn_id and not review_pinned_export) or
+                or (latest != turn_id and not completed_export) or
                 (receipt.intent["media_result"]["status"] != "available" and
                  not any(member.intent["media_result"]["status"] == "available" for member in siblings))):
             await report_committed_edits(state, opening)
@@ -963,9 +941,6 @@ async def continue_media_turn(db, project, receipt, **hooks):
                 notice = ("素材已保存。生成期间影片已有新版本，请在当前版本选择插入位置。"
                           if _prefers_zh(opening.content) else
                           "The media is saved. The film changed during generation. Select a position in the current version.")
-                if exported:
-                    notice = ("原版本已导出，待检查正式成片。" if _prefers_zh(opening.content)
-                              else "The previous version was exported and awaits Output review.")
                 await _create_message(state, opening.conversation_id, "assistant", notice, turn_id=turn_id)
             opening.turn_state = "settled" if available and not comp_id else "failed"
             await state.commit()
@@ -994,7 +969,7 @@ async def continue_media_turn(db, project, receipt, **hooks):
             ChatRequest(project_id=project.id, message=opening.content, mentions=opening.mentions or [],
                         attachments=opening.attachments or []),
             recent=await list_conversation_messages(db, conversation.id), turn_id=turn_id,
-            authorized_media=receipt, review_pinned_export=review_pinned_export, **hooks,
+            authorized_media=receipt, **hooks,
         )
     await fold_conversation_usage(db, user_id=project.user_id, project_id=project.id, accrued=usage.accrued)
     finished = await _lock_turn_for_transcript_write(db, turn_id, require_in_flight=True)

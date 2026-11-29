@@ -59,6 +59,7 @@ export default function VoiceLibraryPanel({
 }) {
   const { t } = useTranslation()
   const workbench = useOptionalWorkbench()
+  const showActions = Boolean(workbench || onUsePreset)
 
   const [rows, setRows] = useState<VoiceLibraryItem[]>([])
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
@@ -277,6 +278,31 @@ export default function VoiceLibraryPanel({
     )
   }
 
+  function renderActions(row: VoiceLibraryItem) {
+    return (
+      <div className="inline-flex items-center justify-end gap-1.5">
+        {!workbench ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<Copy size={13} />}
+            onClick={() => handleCopyVoice(row)}
+          >
+            {t("common.copy")}
+          </Button>
+        ) : null}
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
+          onClick={() => citeVoice(row)}
+        >
+          {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
+        </Button>
+      </div>
+    )
+  }
+
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-3" aria-label={t("visualGallery.voices")}>
       {!hideToolbar && (
@@ -330,7 +356,7 @@ export default function VoiceLibraryPanel({
                 <th className="ui-th-table__th w-64">{t("presetsPage.colVoice")}</th>
                 <th className="ui-th-table__th w-40">{t("presetsPage.colAttributes")}</th>
                 <th className="ui-th-table__th">{t("presetsPage.colTone")}</th>
-                <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>
+                {showActions && <th className="ui-th-table__th text-right">{t("presetsPage.colActions")}</th>}
               </tr>
             </thead>
             <tbody className="ui-th-table__body">
@@ -415,28 +441,9 @@ export default function VoiceLibraryPanel({
                         </div>
                       ) : null}
                     </td>
-                    <td className="ui-th-table__td whitespace-nowrap text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        {!workbench ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            icon={<Copy size={13} />}
-                            onClick={() => handleCopyVoice(row)}
-                          >
-                            {t("common.copy")}
-                          </Button>
-                        ) : null}
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
-                          onClick={() => citeVoice(row)}
-                        >
-                          {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
-                        </Button>
-                      </div>
-                    </td>
+                    {showActions && (
+                      <td className="ui-th-table__td whitespace-nowrap text-right">{renderActions(row)}</td>
+                    )}
                   </tr>
                 )
               })}
@@ -522,26 +529,11 @@ export default function VoiceLibraryPanel({
                   </div>
                 )}
 
-                <div className="mt-auto flex items-center justify-end gap-1.5 border-t border-subtle pt-2.5">
-                  {!workbench ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<Copy size={13} />}
-                      onClick={() => handleCopyVoice(row)}
-                    >
-                      {t("common.copy")}
-                    </Button>
-                  ) : null}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={workbench ? <MessageSquarePlus size={13} /> : <Sparkles size={13} />}
-                    onClick={() => citeVoice(row)}
-                  >
-                    {workbench ? t("soundLab.cite") : t("presetsPage.usePreset")}
-                  </Button>
-                </div>
+                {showActions && (
+                  <div className="mt-auto flex items-center justify-end gap-1.5 border-t border-subtle pt-2.5">
+                    {renderActions(row)}
+                  </div>
+                )}
               </article>
             )
           })}

@@ -1135,6 +1135,10 @@ class CaptureRequest(BaseModel):
 
     @model_validator(mode="after")
     def _references(self) -> "CaptureRequest":
+        if "route" not in self.model_fields_set and self.source_url:
+            parsed_path = urlparse(self.source_url).path or "/"
+            if parsed_path.startswith("/") and parsed_path != "/":
+                self.route = parsed_path
         states = _unique_by_id(self.states, "state_id", "state")
         targets = _unique_by_id(self.targets, "target_id", "target")
         _unique_by_id(self.outputs, "output_id", "output")

@@ -1,8 +1,7 @@
 import React from "react";
-import { DeviceFrame } from "../engine/DeviceFrame";
+import { Terminal } from "../kit/surfaces";
 import {
   Stage,
-  palette,
   type Frame,
   type StudioStyle,
   typeSize,
@@ -23,103 +22,22 @@ export function CodeTerminalBlock({
   props: Props;
   frame: Frame;
 }): React.JSX.Element {
-  const c = palette(props, frame.compositionStyle);
-  const light = c.tokens.theme === "light";
-  const chars = props.lines.map((line) => Array.from(line));
-  let remaining = Math.floor(
-    chars.reduce((n, line) => n + line.length, 0) *
-      Math.min(1, frame.tSec / (frame.durSec * 0.74)),
-  );
-  const paletteMode = props.mode === "command_palette";
-  const fg = light ? "#202c35" : "#e9edf2";
-  return (
-    <Stage style={props} frame={frame}>
-      <DeviceFrame
-        variant="tablet"
-        style={{
-          position: "absolute",
-          left: 280,
-          top: 194,
-          width: 1360,
-          height: 692,
-          padding: 3,
-          borderRadius: 30,
-        }}
-      >
-        <div
-          style={{
-            height: "100%",
-            padding: "52px 70px",
-            boxSizing: "border-box",
-            background: light
-              ? "#fafaf8"
-              : "linear-gradient(135deg,#22262b,#111519)",
-            color: fg,
-          }}
-        >
-          <div
-            style={{
-              fontSize: 26,
-              letterSpacing: ".05em",
-              borderBottom: `1px solid ${light ? "#ddd" : "#484b50"}`,
-              paddingBottom: 25,
-              marginBottom: 30,
-            }}
-          >
-            {props.title}
-          </div>
-          {chars.map((line, i) => {
-            const visible =
-              props.mode === "typing_cli"
-                ? Math.max(0, Math.min(remaining, line.length))
-                : line.length;
-            const cursor =
-              props.mode === "typing_cli" &&
-              remaining >= 0 &&
-              remaining < line.length;
-            remaining -= line.length;
-            const raw = props.lines[i];
-            const selected =
-              (props.highlight_line ?? (paletteMode ? 1 : 0)) === i + 1;
-            const color = raw.startsWith("+")
-              ? light
-                ? "#236148"
-                : "#a8ebc5"
-              : raw.startsWith("-")
-                ? light
-                  ? "#972d42"
-                  : "#ffabb6"
-                : fg;
-            return (
-              <div
-                key={i}
-                style={{
-                  fontFamily: "ui-monospace, monospace",
-                  fontSize: typeSize(raw, 39, 1150),
-                  lineHeight: "56px",
-                  color,
-                  background: selected
-                    ? light
-                      ? "#dce7ed"
-                      : "#36424d"
-                    : undefined,
-                  padding: "0 16px",
-                  borderRadius: 7,
-                  whiteSpace: "pre",
-                }}
-              >
-                {visible > 0 &&
-                  (paletteMode
-                    ? "› "
-                    : i === 0 && !raw.startsWith(props.prompt_prefix ?? "$")
-                      ? (props.prompt_prefix ?? "$") + " "
-                      : "") + line.slice(0, visible).join("")}
-                {cursor && <span style={{ color: c.accent }}>▍</span>}
-              </div>
-            );
-          })}
-        </div>
-      </DeviceFrame>
-    </Stage>
-  );
+  const typing = props.mode === "typing_cli";
+  let remaining = Math.floor(props.lines.reduce((n,line) => n + Array.from(line).length, 0)
+    * Math.max(0, Math.min(1, frame.tSec / (frame.durSec * .74))));
+  const lines = props.lines.map((line, i) => {
+    const chars = Array.from(line);
+    const prefix = props.mode === "command_palette" ? "› " : i === 0 && !line.startsWith(props.prompt_prefix ?? "$") ? (props.prompt_prefix ?? "$") + " " : "";
+    const visible = typing ? chars.slice(0, Math.max(0,remaining)).join("") : line;
+    const cursor = typing && remaining >= 0 && remaining < chars.length;
+    remaining -= chars.length;
+    const selected = i+1 === (props.highlight_line ?? (props.mode === "command_palette" ? 1 : 0));
+    return {text: (visible ? prefix + visible : "") + (cursor ? "▍" : ""),
+      kind: selected || line.startsWith("+") ? "accent" as const : line.startsWith("-") ? "muted" as const : "output" as const};
+  });
+  return <Stage style={props} frame={frame}>
+    <Terminal title={props.title ?? ""} lines={lines} lineStaggerFrames={0}
+      className="absolute inset-x-[260px] top-[190px] min-h-[670px] [&>div:first-child]:px-10 [&>div:first-child_span:last-child]:text-[24px] [&>div:last-child]:p-10"
+      style={{"--terminal-font-size": `${Math.min(...props.lines.map(line => typeSize(line, 37, 1260)))}px`} as React.CSSProperties} />
+  </Stage>;
 }

@@ -54,7 +54,6 @@ const PRIMARY_LIVE_TOOLS = new Set([
   "create_video",
   "export_video",
   "review_video",
-  "deliver_video",
   "preview_range",
   "generate_sfx",
   "generate_voice",
@@ -88,7 +87,6 @@ function pickLiveActivity(active: ActivityRowFrame[]): ActivityRowFrame | undefi
 }
 
 type ActivityUnit = Extract<ConversationUnit, { kind: "activity" }>
-type MessageUnit = Extract<ConversationUnit, { kind: "message" }>
 
 export function isConversationBoundary(m: OverlayMessage): boolean {
   return m.role === "user" || !!(
@@ -109,92 +107,55 @@ export function isConversationBoundary(m: OverlayMessage): boolean {
 /** Declaration order is local to a batch. A later group may restart at zero. */
 function orderTrail(entries: WorkTrailEntry[]): WorkTrailEntry[] {
   const ordered: WorkTrailEntry[] = []
-  let batch: Extract<WorkTrailEntry, { kind: "activity" }>[] = []
+  let batch: WorkTrailEntry[] = []
   const finishBatch = () => {
     ordered.push(...batch.sort((a, b) => (a.activity.call_index ?? 0) - (b.activity.call_index ?? 0)))
     batch = []
   }
   for (const entry of entries) {
-    const group = entry.kind === "activity" && entry.activity.group_id
+    const group = entry.activity.group_id
     if (batch.length && batch[0].activity.group_id !== group) finishBatch()
-    if (entry.kind === "activity" && group) batch.push(entry)
+    if (group) batch.push(entry)
     else ordered.push(entry)
   }
   finishBatch()
   return ordered
 }
 
-/** One contiguous work trail per opening. Pending prose becomes a note only
- * when another activity arrives. Keep the last prose visible on a silent
- * terminal edge, even when that means lifting it out of the folded trail. */
+/** Only consecutive tool rows share a clock. Prose stays at its transcript position. */
 export function foldActivityUnits(
   units: ConversationUnit[],
   defaultWorkStartedAtMs?: number,
-  liveTurnId?: string | null,
 ): ConversationUnit[] {
   const out: ConversationUnit[] = []
   let run: ActivityUnit[] = []
-  let trail: WorkTrailEntry[] = []
-  let pending: MessageUnit[] = []
-  let leadingInterim: MessageUnit[] = []
-  let lastNote: MessageUnit | undefined
-  let clockHost: ActivityUnit | undefined
 
-  const flushLeadingInterim = () => {
-    if (!leadingInterim.length) return
-    out.push(...leadingInterim)
-    leadingInterim = []
-  }
-
-  const flush = (
-    failure: ActivityRowFrame | null = null,
-    following?: OverlayMessage,
-    settledBoundary = false,
-  ) => {
-    flushLeadingInterim()
+  const flush = (failure: ActivityRowFrame | null = null, following?: OverlayMessage) => {
     const first = run[0]
-    if (first && clockHost) {
+    if (first) {
       const rows = run.map(u => u.activity).filter(a => a.status !== "active" || a.call_id || a.group_id)
       const active = run.map(u => u.activity).filter(a => a.jobReceipt
         ? ["accepted", "queued", "running", "active"].includes(a.jobReceipt.status)
         : a.status === "active")
       const liveActivity = pickLiveActivity(active)
       const startedAtMs = workStart(out, first, defaultWorkStartedAtMs)
-      const nextSpeech = pending.find(u => u.message.content.trim())?.message ?? following
-      const displayEdge = nextSpeech?.independentKind || nextSpeech?.qa ? undefined : nextSpeech?.clientVisibleAtMs
-      const endedAtMs = activityEndMs(failure) ?? clockHost.workEndedAtMs ?? displayEdge ?? null
-      const hasFollowingResult = Boolean(
-        following && (following.content.trim() || following.outputRefs?.length || following.blocks?.length),
+      const displayEdge = following?.independentKind || following?.qa || liveActivity
+        ? undefined : following?.clientVisibleAtMs
+      const speechEdge = displayEdge == null ? null : rows.reduce(
+        (end, row) => Math.max(end, activityEndMs(row) ?? end), displayEdge,
       )
-      const isFrozenEarlierRun = Boolean(
-        settledBoundary || following?.qa || following?.independentKind || endedAtMs != null,
-      )
-      const keepLast = Boolean(
-        lastNote &&
-          (first.turnId !== liveTurnId || isFrozenEarlierRun) &&
-          !hasFollowingResult &&
-          !pending.some(u => u.message.content.trim()),
-      )
-      if (keepLast && lastNote) {
-        const key = lastNote.message.birthKey ?? lastNote.message.id
-        trail = trail.filter(entry => entry.rowKey !== key)
-      }
+      const endedAtMs = activityEndMs(failure) ?? first.workEndedAtMs ?? speechEdge
+      const trail = run.map(u => ({ kind: "activity" as const, rowKey: u.rowKey, activity: u.activity }))
       out.push({
         kind: "activityFold", trail: orderTrail(trail), rows, failure, liveActivity,
         firstActivityAt: first.activity.at, startedAtMs, endedAtMs,
         elapsedMs: foldElapsedMs(rows, startedAtMs, endedAtMs, failure),
         openTail: !failure && endedAtMs == null,
-        rowKey: first.rowKey, clockRowKey: clockHost.rowKey,
+        rowKey: first.rowKey,
         turnId: first.turnId, runId: first.runId, independentKind: first.independentKind,
       })
-      if (keepLast && lastNote) out.push(lastNote)
     }
-    out.push(...pending)
     run = []
-    trail = []
-    pending = []
-    lastNote = undefined
-    clockHost = undefined
   }
 
   for (const unit of units) {
@@ -210,79 +171,27 @@ export function foldActivityUnits(
         Boolean(unit.activity.activity_id?.startsWith("asset-reading:"))
       if (isOrphanAssetReading) {
         run.push(unit)
-        trail.push({ kind: "activity", rowKey: unit.rowKey, activity: unit.activity })
         continue
       }
       const differentRun = Boolean(first?.runId && unit.runId && first.runId !== unit.runId)
       if (first && (first.turnId !== unit.turnId || differentRun || first.independentKind || unit.independentKind)) {
-        flush(null, undefined, true)
+        flush()
       }
       if (unit.activity.status === "failed" && !unit.activity.call_id && !unit.activity.group_id &&
         (!run.length || !unit.turnId)) {
-        if (run.length && !pending.length) flush(unit.activity)
+        if (run.length) flush(unit.activity)
         else {
           flush()
           out.push(unit)
         }
         continue
       }
-      flushLeadingInterim()
-      if (!run.length || pending.length) clockHost = unit
-      for (const prose of pending) {
-        if (!prose.message.content.trim()) continue
-        lastNote = prose
-        trail.push({ kind: "note", rowKey: prose.message.birthKey ?? prose.message.id, text: prose.message.content })
-      }
-      pending = []
       run.push(unit)
-      trail.push({ kind: "activity", rowKey: unit.rowKey, activity: unit.activity })
-    } else if (
-      unit.kind === "message" &&
-      (unit.message.interim ||
-        unit.message.displayRole === "stage_note" ||
-        unit.message.displayRole === "rail_note")
-    ) {
-      // Option A — Single-Rail Interleaved Narrative (Antigravity parity):
-      // 1. An opening stage_note BEFORE the Run's first tool (`!first`) stays
-      //    as quiet visible prose above the work rail — NEVER swallowed.
-      // 2. Any subsequent mid-run note (`rail_note` or a later interim note
-      //    arriving while an activity fold for the SAME (turnId, runId) is
-      //    already open) goes directly inside that ONE work rail's `trail`,
-      //    so a continuous Run never shatters into `工作了 6s / 11s / 1m 6s`.
-      const sameOpenRun = Boolean(
-        first &&
-          !first.independentKind &&
-          unit.message.turnId === first.turnId &&
-          !(first.runId && unit.message.runId && first.runId !== unit.message.runId),
-      )
-      if (sameOpenRun) {
-        if (unit.message.content.trim()) {
-          lastNote = unit
-          trail.push({
-            kind: "note",
-            rowKey: unit.message.birthKey ?? unit.message.id,
-            text: unit.message.content,
-          })
-        }
-      } else {
-        flush(null, unit.message)
-        if (unit.message.displayRole !== "rail_note" || unit.message.content.trim()) {
-          out.push(unit)
-        }
-      }
-    } else if (unit.kind === "message" && first?.turnId && !first.independentKind &&
-      unit.message.turnId === first.turnId &&
-      !(first.runId && unit.message.runId && first.runId !== unit.message.runId) &&
-      !isConversationBoundary(unit.message)) {
-      pending.push(unit)
     } else {
       const following = unit.kind === "message" && unit.message.turnId === first?.turnId &&
         !(first?.runId && unit.message.runId && first.runId !== unit.message.runId) &&
         unit.message.role === "assistant" && !unit.message.meta ? unit.message : undefined
-      const isBoundaryClose = Boolean(
-        unit.kind === "message" && (unit.message.qa || unit.message.independentKind || unit.message.role === "user"),
-      )
-      flush(null, following, isBoundaryClose)
+      flush(null, following)
       out.push(unit)
     }
   }
@@ -297,7 +206,7 @@ export function foldActivityUnits(
       const m = unit.message
       if (!m.meta && (isConversationBoundary(m) || m.content.trim())) closed = true
     } else if (unit.kind === "activityFold") {
-      if (closed && unit.openTail && !isAwaitingUser(unit.liveActivity)) out[i] = { ...unit, openTail: false }
+      if (closed && unit.openTail && !unit.liveActivity) out[i] = { ...unit, openTail: false }
       closed = true
     } else {
       closed = true
@@ -344,6 +253,7 @@ function workStart(
     if (unit.kind !== "message") return fallback
     const m = unit.message
     if (m.turnId && first.turnId && m.turnId !== first.turnId) return fallback
+    if (m.runId && first.runId && m.runId !== first.runId) return fallback
     if (m.role === "user") return parseMs(m.at) ?? fallback
     if (m.qa) {
       return validMs(m.clientVisibleAtMs) ? m.clientVisibleAtMs : fallback
@@ -362,16 +272,31 @@ function workStart(
  * replayed rows fall back to the observable activity span. Parallel tool
  * durations are NEVER summed into a pretend wall clock; without timestamps
  * the honest fallback is no elapsed (the header omits the time). */
+export function askUserWaitMs(rows: readonly ActivityRowFrame[]): number {
+  let total = 0
+  for (const row of rows) {
+    if (row.tool_name !== "ask_user" && row.receipt?.kind !== "ask_user") continue
+    if (row.status === "active") continue
+    const start = parseMs(row.at)
+    const end = parseMs(row.settled_at)
+    if (start != null && end != null && end > start) {
+      total += end - start
+    }
+  }
+  return total
+}
+
 function foldElapsedMs(
   rows: ActivityRowFrame[],
   startedAtMs: number | null,
   endedAtMs: number | null,
   failure: ActivityRowFrame | null = null,
 ): number | null {
+  const waitMs = askUserWaitMs(rows)
   if (endedAtMs != null) {
     const liveStart = startedAtMs ?? parseMs(rows[0]?.at)
     if (liveStart != null && endedAtMs >= liveStart) {
-      return endedAtMs - liveStart
+      return Math.max(0, endedAtMs - liveStart - waitMs)
     }
   }
   // Replay / legacy rows have no first-visible client fact. Preserve the
@@ -384,9 +309,14 @@ function foldElapsedMs(
     const at = parseMs(row.at)
     if (at == null) continue
     earliest = Math.min(earliest, at)
-    latest = Math.max(latest, at + Math.max(0, row.duration_ms ?? 0))
+    const settled = parseMs(row.settled_at)
+    const end =
+      row.tool_name === "ask_user" || row.receipt?.kind === "ask_user"
+        ? (settled ?? at)
+        : at + Math.max(0, row.duration_ms ?? 0)
+    latest = Math.max(latest, end)
   }
-  if (latest > earliest) return latest - earliest
+  if (latest > earliest) return Math.max(0, latest - earliest - waitMs)
   return null
 }
 

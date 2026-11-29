@@ -245,7 +245,6 @@ async def test_instantiate_skill_blueprint_sfx_outside_write_lock_and_adaptive_t
                 props={"url_bar": "agent.oxvalue.ai/platform", "badge": "核心平台"},
                 resources=[new_img.id],
                 narration_snapshot_id=new_vo2.id,
-                overlay_props={"headline": "全链路技术估值与治理看板"},
             ),
             BlueprintActSlotInput(
                 act_id="act_3",
@@ -300,7 +299,7 @@ async def test_instantiate_skill_blueprint_sfx_outside_write_lock_and_adaptive_t
         dumped = json.dumps(remake_content.model_dump(mode="json"), ensure_ascii=False)
         assert "SECRET_MASTER_HEADLINE" not in dumped
         assert "让早期硬科技估值有据可依" in dumped
-        assert "全链路技术估值与治理看板" in dumped
+        assert "核心平台" in dumped
 
         # Verify swoosh_cut shifted from 4.85s (master) to 7.5 - 0.15 = 7.35s (adapted cut_after act 1!)
         sfx_clips = [

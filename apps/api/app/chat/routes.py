@@ -502,7 +502,6 @@ def _interim_prose_frame(
     seq: int | None,
     turn_id: UUID | None,
     run_id: str | None = None,
-    display_role: str = "stage_note",
 ) -> str:
     """Interim prose carries its persisted row identity, Turn identity, Run identity, and display role."""
     return _sse(
@@ -515,7 +514,7 @@ def _interim_prose_frame(
                 "seq": seq,
                 "turn_id": str(turn_id) if turn_id is not None else None,
                 "run_id": run_id,
-                "display_role": display_role,
+                "display_role": "stage_note",
             }
         ),
     )
@@ -970,8 +969,6 @@ async def _turn_stream(user_id: UUID, data: ChatRequest, ui_language: str):
                     at: str,
                     message_id: str,
                     seq: int | None,
-                    *,
-                    display_role: str = "stage_note",
                 ) -> None:
                     nonlocal partial_message_id
                     # The persisted interim row replaces the trailing partial;
@@ -985,7 +982,6 @@ async def _turn_stream(user_id: UUID, data: ChatRequest, ui_language: str):
                             seq,
                             turn_user_message_id,
                             run_id=run_id,
-                            display_role=display_role,
                         )
                     )
 
@@ -1145,22 +1141,36 @@ async def _answer_stream(
         conversation_id = None  # bound inside the try; the failure seat guards
         answer_turn_id = None
         decision_committed = False
-        run_id = str(message_id)
+        run_id = str(uuid4())
         try:
             async with AsyncSessionLocal() as db:
                 # The answer continuation inherits the question's persisted
                 # opening-turn association; it never invents a user row.
                 source = (
                     await db.execute(
-                        select(Message.conversation_id, Message.turn_id, Conversation.project_id, Message.intent["run_id"].astext)
+                        select(Message.conversation_id, Message.turn_id, Conversation.project_id, Message.intent)
                         .join(Conversation, Conversation.id == Message.conversation_id)
                         .where(Message.id == message_id, Conversation.user_id == user_id)
                     )
                 ).one_or_none()
                 if source is None:
                     raise HTTPException(404, "Message not found")
-                conversation_id, answer_turn_id, answer_project_id, original_run = source
-                run_id = original_run or str(answer_turn_id or message_id)
+                conversation_id, answer_turn_id, answer_project_id, intent = source
+                inherited_run_id = (intent or {}).get("run_id")
+                if not isinstance(inherited_run_id, str) or not inherited_run_id:
+                    ask_aid = (intent or {}).get("ask_activity_id")
+                    if isinstance(ask_aid, str) and ask_aid:
+                        try:
+                            ask_row = await db.get(Message, UUID(ask_aid))
+                            candidate = (ask_row.intent or {}).get("run_id") if ask_row is not None else None
+                            if isinstance(candidate, str) and candidate:
+                                inherited_run_id = candidate
+                        except ValueError:
+                            inherited_run_id = None
+                if isinstance(inherited_run_id, str) and inherited_run_id:
+                    run_id = inherited_run_id
+                elif (intent or {}).get("media_permission"):
+                    run_id = str(answer_turn_id or message_id)
                 append_open_read, mirror, cancel_open = _make_activity_persister(
                     queue,
                     projector,
@@ -1187,8 +1197,6 @@ async def _answer_stream(
                     at: str,
                     message_id: str,
                     seq: int | None,
-                    *,
-                    display_role: str = "stage_note",
                 ) -> None:
                     await queue.put(
                         _interim_prose_frame(
@@ -1198,7 +1206,6 @@ async def _answer_stream(
                             seq,
                             answer_turn_id,
                             run_id=run_id,
-                            display_role=display_role,
                         )
                     )
 
@@ -1441,8 +1448,6 @@ async def _resume_stream(
                     at: str,
                     mid: str,
                     seq: int | None,
-                    *,
-                    display_role: str = "stage_note",
                 ) -> None:
                     await queue.put(
                         _interim_prose_frame(
@@ -1452,18 +1457,12 @@ async def _resume_stream(
                             seq,
                             turn_user_message_id,
                             run_id=run_id,
-                            display_role=display_role,
                         )
                     )
 
                 async def on_row_append(msg: Message) -> None:
                     await queue.put(_row_frame("append", {"row": _row_payload(msg)}))
 
-                # Reconstruct the continuation prompt cleanly from opening + latest answered QA if any
-                answered_q = next(
-                    (m for m in reversed(recent) if m.turn_id == turn_user_message_id and m.question and m.answer),
-                    None,
-                )
                 resume_text = opening.content or ""
                 with bind_conversation_turn(
                     conversation_id=conversation_id,
@@ -1485,7 +1484,6 @@ async def _resume_stream(
                         recent=recent,
                         turn_id=turn_user_message_id,
                         run_id=run_id,
-                        group_answer_submitted=bool(answered_q and (answered_q.answer or {}).get("kind") == "group"),
                         on_delta=on_delta,
                         on_reasoning=on_reasoning,
                         on_phase=on_phase,

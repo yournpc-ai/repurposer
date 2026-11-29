@@ -84,15 +84,15 @@ export const STYLE_PRESETS: Record<StylePresetId, ResolvedStyleTokens> = {
     preset_id: "institutional_dark",
     theme: "dark",
     backdrop_style: "ambient_mesh",
-    canvas_bg: "#0A0F16",
-    surface_bg: "#141E28",
-    ink: "#F4F7FA",
-    secondary_ink: "#B8C7D4",
-    line_color: "#2D3F4F",
-    accent: "#14B8A6",
-    accent_secondary: "#38BDF8",
-    accent_ink: "#061318",
-    accent_text: "#5EEAD4",
+    canvas_bg: "#0C1015",
+    surface_bg: "#182027",
+    ink: "#F5F4EE",
+    secondary_ink: "#AEBCC4",
+    line_color: "#34434A",
+    accent: "#7CCAB8",
+    accent_secondary: "#C0AD91",
+    accent_ink: "#101916",
+    accent_text: "#A5DCD0",
     card_treatment: "glass_soft",
     headline_treatment: "clean",
     heading_weight: 700,
@@ -103,15 +103,15 @@ export const STYLE_PRESETS: Record<StylePresetId, ResolvedStyleTokens> = {
     preset_id: "swiss_paper",
     theme: "light",
     backdrop_style: "architectural_grid",
-    canvas_bg: "#F6F5F0",
-    surface_bg: "#FFFFFF",
-    ink: "#111820",
-    secondary_ink: "#455360",
-    line_color: "#CBD3DA",
-    accent: "#D94626",
-    accent_secondary: "#111820",
+    canvas_bg: "#F8F6F1",
+    surface_bg: "#FFFEFA",
+    ink: "#201F1D",
+    secondary_ink: "#595750",
+    line_color: "#D8D4CA",
+    accent: "#C4452C",
+    accent_secondary: "#6D7066",
     accent_ink: "#FFFFFF",
-    accent_text: "#B93216",
+    accent_text: "#A33722",
     card_treatment: "minimal_hairline",
     headline_treatment: "swiss_rule",
     heading_weight: 700,
@@ -122,15 +122,15 @@ export const STYLE_PRESETS: Record<StylePresetId, ResolvedStyleTokens> = {
     preset_id: "vox_editorial",
     theme: "light",
     backdrop_style: "editorial_paper",
-    canvas_bg: "#F4EFE2",
-    surface_bg: "#FFFDF7",
-    ink: "#141413",
-    secondary_ink: "#3E3D39",
-    line_color: "#141413",
-    accent: "#FACC15",
-    accent_secondary: "#2563EB",
-    accent_ink: "#141413",
-    accent_text: "#1D4ED8",
+    canvas_bg: "#F7F0E6",
+    surface_bg: "#FFF9F1",
+    ink: "#281E20",
+    secondary_ink: "#665459",
+    line_color: "#CDB9AD",
+    accent: "#F7D375",
+    accent_secondary: "#903D51",
+    accent_ink: "#181315",
+    accent_text: "#773549",
     card_treatment: "editorial_rule",
     headline_treatment: "highlight_tape",
     heading_weight: 900,
@@ -141,15 +141,15 @@ export const STYLE_PRESETS: Record<StylePresetId, ResolvedStyleTokens> = {
     preset_id: "kinetic_anime",
     theme: "dark",
     backdrop_style: "kinetic_diagonal",
-    canvas_bg: "#0D0B14",
-    surface_bg: "#181426",
-    ink: "#FFFFFF",
-    secondary_ink: "#D4D0E8",
-    line_color: "#3F345C",
-    accent: "#FF2E63",
-    accent_secondary: "#00F0FF",
-    accent_ink: "#FFFFFF",
-    accent_text: "#FF6B8E",
+    canvas_bg: "#111220",
+    surface_bg: "#202132",
+    ink: "#FAFAFF",
+    secondary_ink: "#C2C4D8",
+    line_color: "#434659",
+    accent: "#C7F63D",
+    accent_secondary: "#A190FF",
+    accent_ink: "#171B12",
+    accent_text: "#D8F887",
     card_treatment: "brutal_offset",
     headline_treatment: "outlined_impact",
     heading_weight: 900,
@@ -484,53 +484,15 @@ export function cardSurfaceStyle(
 ): CSSProperties {
   const s = options.scaleUnit ?? 1;
   const selected = options.selected ?? false;
-  const elevated = options.elevated ?? false;
-
-  switch (tokens.cardTreatment) {
-    case "minimal_hairline":
-      return {
-        background: selected ? tokens.tint : tokens.surfaceBg,
-        border: `${Math.max(1, Math.round(1.5 * s * 10) / 10)}px solid ${selected ? tokens.accent : tokens.lineColor}`,
-        borderRadius: Math.round(6 * s),
-        boxShadow: "none",
-        boxSizing: "border-box",
-      };
-    case "editorial_rule": {
-      const off = Math.max(3, Math.round((elevated ? 6 : 4) * s));
-      return {
-        background: selected ? tokens.tint : tokens.surfaceBg,
-        border: `${Math.max(1.5, Math.round(2 * s))}px solid ${tokens.lineColor}`,
-        borderRadius: Math.round(4 * s),
-        boxShadow: `${off}px ${off}px 0px ${selected ? tokens.accent : tokens.lineColor}`,
-        boxSizing: "border-box",
-      };
-    }
-    case "brutal_offset": {
-      const off = Math.max(4, Math.round((elevated ? 8 : 6) * s));
-      return {
-        background: selected ? tokens.tint : tokens.surfaceBg,
-        border: `${Math.max(1.5, Math.round(2 * s))}px solid ${selected ? tokens.accentSecondary : tokens.accent}`,
-        borderRadius: Math.round(2 * s),
-        boxShadow: `${off}px ${off}px 0px ${selected ? tokens.accentSecondary : tokens.accent}`,
-        boxSizing: "border-box",
-      };
-    }
-    case "glass_soft":
-    default:
-      return {
-        background: selected ? tokens.tint : tokens.surfaceBg,
-        border: `1px solid ${selected ? tokens.accent : tokens.lineColor}`,
-        borderRadius: Math.round(22 * s),
-        boxShadow: elevated
-          ? tokens.isDark
-            ? `0 ${Math.round(28 * s)}px ${Math.round(72 * s)}px rgba(0, 0, 0, 0.56), inset 0 1px 0 ${hexToRgba("#FFFFFF", 0.08)}`
-            : `0 ${Math.round(22 * s)}px ${Math.round(56 * s)}px rgba(15, 23, 42, 0.12)`
-          : tokens.isDark
-            ? `0 ${Math.round(14 * s)}px ${Math.round(36 * s)}px rgba(0, 0, 0, 0.36)`
-            : `0 ${Math.round(12 * s)}px ${Math.round(32 * s)}px rgba(15, 23, 42, 0.07)`,
-        boxSizing: "border-box",
-      };
-  }
+  return {
+    background: selected ? tokens.tint : tokens.surfaceBg,
+    border: `1px solid ${selected ? tokens.accent : tokens.lineColor}`,
+    borderTopWidth: tokens.cardTreatment === "editorial_rule" ? 2 : 1,
+    borderLeft: tokens.cardTreatment === "brutal_offset" ? `3px solid ${tokens.accent}` : undefined,
+    borderRadius: (tokens.cardTreatment === "glass_soft" ? 16 : tokens.cardTreatment === "minimal_hairline" ? 10 : 4) * s,
+    boxShadow: options.elevated ? "0 12px 30px rgba(15,23,42,.09)" : undefined,
+    boxSizing: "border-box",
+  };
 }
 
 export function highlightTapeStyle(

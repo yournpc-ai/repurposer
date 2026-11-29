@@ -55,8 +55,15 @@ class LLMSchemaError(LLMError):
     tenacity-retried — a transport concern, never repaired by the harness.
     """
 
-    def __init__(self, message: str, *, user_key: str = "ai_unreadable") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        user_key: str = "ai_unreadable",
+        tool_name: str | None = None,
+    ) -> None:
         super().__init__(message, user_key=user_key)
+        self.tool_name = tool_name
 
 
 @dataclass(frozen=True)

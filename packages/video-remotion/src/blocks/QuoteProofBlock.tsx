@@ -1,6 +1,9 @@
+import { Badge } from "../kit/surfaces";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { QuoteUpIcon } from "@hugeicons/core-free-icons";
 import React from "react";
 import { cueProgress, easeInOutCubic, easeOutCubic } from "../engine/math";
-import { appear, cardFace, palette, Stage, typeSize, type Frame, type StudioStyle } from "./Stage";
+import { appear, palette, Stage, typeSize, type Frame, type StudioStyle } from "./Stage";
 
 interface QuoteProps extends StudioStyle {
   quote: string;
@@ -46,13 +49,7 @@ export function QuoteProofBlock({ props, frame }: { props: QuoteProps; frame: Fr
           justifyContent: "center",
         }}
       >
-        <svg width="92" height="69" viewBox="0 0 92 69" fill={c.accent} aria-hidden>
-          <path
-            d="M0 69V42Q0 15 30 1l6 9Q16 22 16 37h18v32ZM48 69V42Q48 15 78 1l6 9Q64 22 64 37h18v32Z"
-            stroke={c.cardTreatment === "editorial_rule" ? c.line : undefined}
-            strokeWidth={c.cardTreatment === "editorial_rule" ? 2.5 : undefined}
-          />
-        </svg>
+        <HugeiconsIcon icon={QuoteUpIcon} size={88} color={c.accent} />
         <blockquote
           style={{
             margin: "38px 0 40px",
@@ -121,24 +118,7 @@ export function QuoteProofBlock({ props, frame }: { props: QuoteProps; frame: Fr
             )}
           </div>
           {props.verification_badge && (
-            <div
-              style={{
-                ...(c.tokens.hasCompositionStyle
-                  ? cardFace(c, { selected: true })
-                  : {
-                      background: c.tint,
-                      border: `1px solid ${c.line}`,
-                      borderRadius: 30,
-                    }),
-                color: c.cardTreatment === "editorial_rule" ? c.ink : c.accentText,
-                fontWeight: 700,
-                maxWidth: 380,
-                padding: "10px 22px",
-                fontSize: typeSize(props.verification_badge, 23, 370, 2),
-              }}
-            >
-              {props.verification_badge}
-            </div>
+            <Badge style={{fontSize: typeSize(props.verification_badge, 23, 370, 2)}}>{props.verification_badge}</Badge>
           )}
         </footer>
       </div>

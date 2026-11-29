@@ -42,6 +42,7 @@ const VALID_STEP_STATUSES = new Set<StepPlanStatus>([
   "done",
   "skipped",
   "failed",
+  "stopped",
 ])
 
 /** Parse user-safe step checklist from either message.steps or intent.steps. */
@@ -142,11 +143,7 @@ export function nativeJobReceipt(intent: unknown): NativeJobReceipt | undefined 
 
 export function messageReceiptFacts(intent: unknown) {
   const jobReceipt = nativeJobReceipt(intent)
-  const reviewed = (intent as { reviewed_version?: { composition_version_id?: unknown } } | null)?.reviewed_version
-  return {
-    ...(jobReceipt && { jobReceipt }),
-    ...(typeof reviewed?.composition_version_id === "string" && { reviewedVersionId: reviewed.composition_version_id }),
-  }
+  return jobReceipt ? { jobReceipt } : {}
 }
 
 export function deliveryOutputRefs(intent: unknown): string[] {
@@ -779,7 +776,8 @@ export function askActivityId(message?: QuestionMessage | null): string | undefi
 export function questionEcho(m: QuestionMessage): string | null {
   const content = (m.content ?? "").trim()
   const bare = (m.question?.question ?? "").trim()
-  if (bare && content.endsWith(`\n\n${bare}`)) {
+  if (!bare) return null
+  if (content.endsWith(`\n\n${bare}`)) {
     return content.slice(0, -(bare.length + 2)).trim() || null
   }
   return content && content !== bare ? content : null
@@ -867,10 +865,32 @@ export function mapHistoryRows(
         assets: messageAssetsFromAttachments(m.attachments ?? []),
       })
     } else if (m.question) {
-      // New questions have a durable sibling activity. Older answers render in the same rail.
+      // Preserve the assistant's framing prose (insight + setup before asking)
+      // across both pending and answered states so the thread never drops the
+      // human bridge between research and the user's decision.
       const outputRefs = deliveryOutputRefs(m.intent)
-      if (m.blocks?.length || outputRefs.length) {
-        pushRow({ id: `${m.id}-artifacts`, role: "assistant", content: "", at: m.created_at, blocks: m.blocks ?? undefined, outputRefs })
+      const echo = questionEcho(m)
+      const isTextOnlyQuestion = !(m.question.options?.length || m.question.items?.length)
+      const hasLegacyStandaloneActivity = Boolean(m.answer && !intentRecord?.native_call_id && !askActivityId(m))
+      if (echo) {
+        pushRow({
+          id: hasLegacyStandaloneActivity ? `${m.id}-echo` : m.id,
+          role: "assistant",
+          content: echo,
+          questionEcho: !isTextOnlyQuestion,
+          at: m.created_at,
+          ...(m.blocks?.length ? { blocks: m.blocks } : {}),
+          ...(outputRefs.length ? { outputRefs } : {}),
+        })
+      } else if (m.blocks?.length || outputRefs.length) {
+        pushRow({
+          id: `${m.id}-artifacts`,
+          role: "assistant",
+          content: "",
+          at: m.created_at,
+          blocks: m.blocks ?? undefined,
+          outputRefs,
+        })
       }
       if (askActivityId(m)) continue
       if (m.answer && !intentRecord?.native_call_id) {
@@ -890,7 +910,7 @@ export function mapHistoryRows(
           key: "chat.activity.askUserDone", at: m.created_at, call_state: "completed",
           receipt: { kind: "ask_user", question: bareQuestion(m), decisions },
         } })
-      } else if (m.content && !(m.question.options?.length || m.question.items?.length)) {
+      } else if (!echo && m.content && isTextOnlyQuestion) {
         pushRow({ id: m.id, role: "assistant", content: m.content, at: m.created_at })
       }
     } else {

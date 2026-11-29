@@ -510,12 +510,12 @@ def test_revised_playback_request_keeps_prior_export_as_history():
     short, long = context["recently_edited_clips"]
     assert short["preview_range"] == {"start_seconds": 2, "end_seconds": 4}
     assert "preview_range" not in long
-    assert context["preceding_reviewed_delivery"] == previous
+    assert context["preceding_delivery"] == previous
     assert "revised_delivery" not in context
     assert "does not explicitly request formal export" in context["delivery_scope"]
 
 
-def test_export_opening_reviews_its_own_output_after_another_edit():
+def test_delivered_export_keeps_fixed_tool_prefix_and_closing_scope():
     from app.agents.tool_loop import ContextSnapshot
     from app.chat.intent import intent_router
     from app.chat.prompts import assemble_video_round
@@ -526,28 +526,36 @@ def test_export_opening_reviews_its_own_output_after_another_edit():
     result = assemble_video_round({
         "tools": intent_router.tools, "user_text": "Review and deliver the exported version",
         "snapshot": ContextSnapshot("head", resources=(("work", work),)), "exported": exported,
+        "delivered": {**exported, "delivered_to_chat": True},
     })
     facts = json.loads(result.context)
     assert facts["selected"] == work["base_ref"]
     assert facts["exported_this_opening"] == exported
-    assert "exact MP4" in facts["delivery_scope"]
+    assert "exact exported version is attached" in facts["delivery_scope"]
 
     # A completed export can resume with the original edit request even when
     # no other opening advanced the head. The edit is already in the MP4.
+    # Keep the wire tool prefix identical across every round for KV Prompt Cache;
+    # PlanTurn.execute enforces closing-only tools at runtime.
     exported = {**work["base_ref"], "role": "export", "status": "available", "output_id": "the-export"}
     recovery_facts = {
         "tools": intent_router.tools, "user_text": "Extend the closing still by one second and export",
         "snapshot": ContextSnapshot("head", resources=(("work", work),)), "exported": exported,
-        "authorized_media": exported,
+        "authorized_media": exported, "delivered": {**exported, "delivered_to_chat": True},
         "recent_edit": {"composition_id": work["composition_id"], "version_id": work["version_id"],
                         "clips": {}, "applied": [{"tool": "extend_still", "version": 14}]},
     }
     resumed = assemble_video_round(recovery_facts)
-    names = {tool.name for tool in resumed.tools}
-    assert {"review_video", "extend_still", "export_video"} <= names
-    assert json.loads(resumed.context)["already_saved_this_turn"] == [{"tool": "extend_still", "version": 14}]
-    reviewed = assemble_video_round({**recovery_facts, "reviewed_output_id": exported["output_id"]})
-    assert reviewed.tools == resumed.tools
+    assert resumed.tools == intent_router.tools
+    resumed_ctx = json.loads(resumed.context)
+    assert resumed_ctx["delivery_completed"] is True
+    assert "exact exported version is attached" in resumed_ctx["delivery_scope"]
+    assert resumed_ctx["already_saved_this_turn"] == [{"tool": "extend_still", "version": 14}]
+    history = {"composition_id": work["composition_id"], "output_id": "historical-output"}
+    base = {"tools": intent_router.tools, "user_text": "Review the film", "snapshot": recovery_facts["snapshot"]}
+    assert assemble_video_round(base).tools == intent_router.tools
+    assert assemble_video_round({**base, "target_hint": history}).tools == intent_router.tools
+    assert assemble_video_round({**recovery_facts, "target_hint": history}).tools == intent_router.tools
 
 
 def test_create_rejection_stops_repeated_or_unproductive_attempts():
@@ -608,8 +616,10 @@ def test_completed_delivery_does_not_reopen_optional_questionnaire():
         "user_text": "把刚才已审阅的 MP4 交付给我，不要再导出。",
         "delivered": {"composition_version_id": resource["version_id"], "delivered_to_chat": True},
     })
-    assert json.loads(assembly.context)["delivery_completed"]
-    assert "ask_user" in {tool.name for tool in assembly.tools}
+    ctx = json.loads(assembly.context)
+    assert ctx["delivery_completed"]
+    assert "exact exported version is attached" in ctx["delivery_scope"]
+    assert assembly.tools == intent_router.tools
 
 
 @pytest.mark.asyncio
@@ -704,6 +714,56 @@ async def test_failed_observations_stop_across_equivalent_arguments_and_other_re
     assert result.iterations == 5
     assert agent.client.requests == 5
     assert [event.tool_name for event in result.rejections] == ["preview_range"] * 4
+
+
+@pytest.mark.asyncio
+async def test_repeated_ask_user_schema_truncation_guides_flat_fallback_and_stops():
+    from copy import copy
+    from app.agents.tool_loop import ChatTool
+    from app.chat.intent import intent_router
+    from app.chat.turn_tools import video_rejection_stop
+    from app.models.schemas import PlanAskArgs
+    from app.providers.llm.base import ProviderCapabilities
+
+    seen_feedbacks: list[str] = []
+
+    class TruncatingClient:
+        capabilities = ProviderCapabilities(supports_native_tools=True)
+        requests = 0
+
+        async def generate_with_tools(self, *, messages, **_kwargs):
+            self.requests += 1
+            for msg in messages:
+                if msg.get("role") == "user" and isinstance(msg.get("content"), str) and "ask_user" in msg["content"]:
+                    seen_feedbacks.append(msg["content"])
+            raise LLMSchemaError(
+                f"tool call 'ask_user' arguments did not parse (attempt {self.requests})",
+                tool_name="ask_user",
+            )
+
+    agent = copy(intent_router)
+    agent.client = TruncatingClient()
+    agent.tools = [
+        ChatTool(name="ask_user", description="Ask", params_model=PlanAskArgs, terminal=True),
+    ]
+    agent.max_iterations = 8
+
+    async def execute(_name, _params, _speech):
+        raise AssertionError("truncated call must not execute")
+
+    result = await agent.call_loop(
+        execute,
+        should_stop_rejection=video_rejection_stop,
+        message="帮我做一条宣传片",
+    )
+    assert result.no_progress_tool == "ask_user"
+    assert result.iterations == 3
+    assert agent.client.requests == 3
+    assert [event.kind for event in result.rejections] == ["schema_truncation"] * 3
+    assert [event.tool_name for event in result.rejections] == ["ask_user"] * 3
+    assert seen_feedbacks, "expected flat single-question feedback on retry"
+    assert "flat single-question" in seen_feedbacks[0]
+    assert '{"item":' not in seen_feedbacks[0]
 
 
 @pytest.mark.asyncio
@@ -1032,7 +1092,6 @@ async def test_mixed_terminal_and_invalid_member_keep_the_valid_sibling(monkeypa
     ("generate_voice", "No new media. Use the existing voiceover.", "disallowed narration"),
     ("design_voice", "不要旁白", "disallowed narration"),
     ("export_video", "只要草稿", "editable draft"),
-    ("deliver_video", "只要草稿", "editable draft"),
     ("insert_visual_component", "做一幕动效", "create_video"),
     ("update_visual_component", "修改动效", "create_video"),
 ])
@@ -1041,3 +1100,97 @@ async def test_editor_guards_precede_media_and_composition_io(name, words, reaso
 
     rejected = await execute_editor(SimpleNamespace(project=object(), text=words), name, None)
     assert not rejected.ok and reason in rejected.text
+
+
+@pytest.mark.asyncio
+async def test_update_steps_preserves_titles_and_allows_one_post_question_refinement():
+    from unittest.mock import AsyncMock
+
+    from app.chat.plan_turn import PlanTurn
+    from app.chat.turn_tools import UpdateStepsArgs
+
+    turn = PlanTurn.__new__(PlanTurn)
+    turn._latest_steps = [{"title": "查阅素材", "status": "done"}, {"title": "编排分镜", "status": "in_progress"}]
+    turn._can_refine_steps = True
+    turn._persist_live_steps = AsyncMock()
+
+    async def update(*items):
+        params = UpdateStepsArgs(steps=[{"title": title, "status": status} for title, status in items])
+        await turn.execute("update_steps", params, "")
+        return [(s["title"], s["status"]) for s in turn._latest_steps]
+
+    assert await update(("重复查阅", "pending"), ("删除两幕", "done")) == [("查阅素材", "done"), ("编排分镜", "done")]
+    assert await update(("替换标题", "done"), ("重新编排", "done"), ("审阅成片", "in_progress")) == [
+        ("查阅素材", "done"), ("编排分镜", "done"), ("审阅成片", "in_progress")]
+    assert len(await update(("查阅素材", "done"), ("编排分镜", "done"))) == 3
+
+
+@pytest.mark.asyncio
+async def test_quiet_research_tools_suppress_chatter_while_creative_milestones_speak(monkeypatch):
+    from app.agents.tool_loop import ChatTool, QuietProseSuppressed
+    from app.chat.deferred_frames import DeferredFrames
+
+    class Provider:
+        capabilities = SimpleNamespace(supports_native_tools=True, supports_streaming=True)
+
+        def __init__(self, responses):
+            self._responses = list(responses)
+
+        async def generate_stream_with_tools(self, **kwargs):
+            gen = self._responses.pop(0)
+            if kwargs.get("on_delta") is not None and gen.content:
+                res = kwargs["on_delta"](gen.content)
+                if res is not None:
+                    await res
+            return gen
+
+        async def generate_with_tools(self, **kwargs):
+            return await self.generate_stream_with_tools(**kwargs)
+
+    responses = [
+        ToolGeneration("I'll start by reading the site.", [
+            ToolCall(id="c1", name="load_skill", arguments={}),
+            ToolCall(id="c2", name="prepare_video_materials", arguments={}),
+        ]),
+        ToolGeneration("官网看完了，先摸曲库。", [ToolCall(id="c3", name="search_music", arguments={})]),
+        ToolGeneration("方向定好了，开始搭初稿。", [ToolCall(id="c4", name="create_video", arguments={})]),
+        ToolGeneration("初稿已就绪。", [ToolCall(id="c5", name="answer", arguments={})]),
+    ]
+    monkeypatch.setattr(intent_router, "client", Provider(responses))
+
+    sent_deltas: list[str] = []
+    interim_notes: list[str] = []
+    suppressed_events: list[int] = []
+    deferred = DeferredFrames({"delta": lambda text: sent_deltas.append(text)})
+
+    async def on_loop_event(event):
+        if isinstance(event, QuietProseSuppressed):
+            suppressed_events.append(event.iteration)
+            deferred.clear_buffered()
+
+    async def on_interim(text: str):
+        if deferred.armed:
+            await deferred.flush()
+        interim_notes.append(text)
+
+    async def execute(name, _params, _speech):
+        return ToolObservation("ok") if name != "answer" else None
+
+    result = await intent_router.call_loop(
+        execute,
+        tools=[
+            ChatTool(name="load_skill", description="Skill", params_model=None, terminal=False, batchable=True, quiet_interim=True),
+            ChatTool(name="prepare_video_materials", description="Prep", params_model=None, terminal=False, batchable=True, quiet_interim=True),
+            ChatTool(name="search_music", description="Music", params_model=None, terminal=False, batchable=True, quiet_interim=True),
+            ChatTool(name="create_video", description="Create", params_model=None, terminal=False, batchable=True),
+            ChatTool(name="answer", description="Reply", params_model=None),
+        ],
+        message="做一个宣传片",
+        on_delta=deferred.wrap("delta"),
+        on_interim_prose=on_interim,
+        on_loop_event=on_loop_event,
+    )
+    assert suppressed_events == [0, 1]
+    assert sent_deltas == []
+    assert interim_notes == ["方向定好了，开始搭初稿。"]
+    assert result.prose == "初稿已就绪。"

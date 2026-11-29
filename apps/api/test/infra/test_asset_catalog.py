@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select, update
 from app.catalog.search import BlockArgs, SearchArgs, catalog_details, search_catalog
 from app.catalog.sfx_ingest import Recording, ingest_recording
 from app.config import settings
-from app.catalog.sync import RETIRED_BLOCK_IDS, ensure_builtin_catalog, sync_builtin_catalog
+from app.catalog.sync import ensure_builtin_catalog, sync_builtin_catalog
 from app.editing.catalog import MOTION_BLOCK_CATALOG, SOUND_ACOUSTICS
 from app.models.tables import SoundEffect, User, VisualPreset
 from test.support.db_helpers import _user, full_api_client
@@ -33,7 +33,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
                     select(VisualPreset.asset_kind, func.count()).group_by(VisualPreset.asset_kind)
                 )
             ).all()
-        ) == {"block": len(MOTION_BLOCK_CATALOG) - len(RETIRED_BLOCK_IDS), "transition": 5, "text_preset": 10}
+        ) == {"block": len(MOTION_BLOCK_CATALOG), "transition": 5, "text_preset": 10}
         assert await db.scalar(select(func.count()).select_from(SoundEffect)) == 80
         assert not await db.scalar(select(func.count()).select_from(SoundEffect).where(
             SoundEffect.engine_kind == "dsp_recipe", func.jsonb_array_length(SoundEffect.waveform_peaks) != 0))
@@ -140,6 +140,26 @@ async def test_recorded_switch_waveform_reaches_sound_gallery(database, monkeypa
         assert response.status_code == 200
         match = next(row for row in response.json()["items"] if row["id"] == entry["slug"])
         assert match["engine_kind"] == "sample" and match["waveform_peaks"] == peaks
+
+
+async def test_first_catalog_read_removes_retired_builtins_including_archives(database):
+    owner = await _user(database)
+    async with database() as db:
+        await sync_builtin_catalog(db)
+        db.add_all([VisualPreset(
+            asset_kind="block", preset_id=slug, name=slug, summary="Retired", domain="video",
+            category="test", scope=scope, owner_id=owner if scope == "user" else None,
+            status="archived", is_builtin=builtin,
+        ) for slug, scope, builtin in [
+            ("retired_fixture", "platform", True), ("private_fixture", "user", False),
+            ("curator_fixture", "platform", False),
+        ]])
+        await db.commit()
+        await ensure_builtin_catalog(db)
+        remaining = await db.scalars(select(VisualPreset.preset_id).where(
+            VisualPreset.preset_id.in_(["retired_fixture", "private_fixture", "curator_fixture"]),
+        ))
+        assert set(remaining) == {"private_fixture", "curator_fixture"}
 
 
 async def test_ensure_builtin_catalog_backfills_sounds_when_visual_catalog_exists(database):
