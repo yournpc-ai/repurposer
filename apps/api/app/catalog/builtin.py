@@ -175,7 +175,7 @@ BLOCKS = {
         "confident",
         "medium",
         ("confirm_chime",),
-        {"brand_name": "Studio", "tagline": "Start creating."},
+        {"brand_name": "Studio", "tagline": "Start creating.", "cta_label": "Start free", "url_text": "rookie.ai"},
     ),
 }
 

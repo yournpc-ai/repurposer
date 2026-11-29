@@ -1285,15 +1285,15 @@ def test_motion_tool_schema_discovers_blocks_at_call_time(name):
 
 
 @pytest.mark.parametrize(("block_id", "sfx"), [
-    ("cursor_magnetic_click", ["dsp_tap_glass", "dsp_select_pill"]),
     ("zoom_follows_click", ["dsp_click", "dsp_whoosh_micro"]),
     ("browser_url_load", ["dsp_type_soft_key", "dsp_nav_forward"]),
 ])
 def test_interactive_catalog_and_blueprint_replacement(block_id, sfx):
-    from app.catalog.sync import builtin_rows
+    from app.catalog.sync import RETIRED_BLOCK_IDS, builtin_rows
     from app.skills.blueprint import extract_skill_draft_from_composition
 
     visuals, sounds = builtin_rows()
+    assert RETIRED_BLOCK_IDS.isdisjoint({row["preset_id"] for row in visuals if row["asset_kind"] == "block"})
     row = next(row for row in visuals if row["preset_id"] == block_id)
     assert row["recommended_sfx"] == sfx
     assert set(sfx) <= {sound["slug"] for sound in sounds}

@@ -19,6 +19,9 @@ from app.editing.text_presets import (
 from app.models.tables import SoundEffect, VisualPreset
 
 
+RETIRED_BLOCK_IDS = frozenset({"kinetic_title", "cursor_magnetic_click"})
+
+
 def search_document(row):
     fields = (
         "slug",
@@ -51,6 +54,8 @@ def _styles(energy):
 def builtin_rows():
     visuals, sounds = [], []
     for key, meta in MOTION_BLOCK_CATALOG.items():
+        if key in RETIRED_BLOCK_IDS:
+            continue
         zh, category, mood, energy, recipes, props = BLOCKS[key]
         model = MOTION_BLOCK_PROP_MODELS[key]
         model.model_validate(props)
@@ -233,6 +238,13 @@ async def ensure_builtin_catalog(db):
         VisualPreset.is_builtin,
         VisualPreset.status.in_(("curated", "ready")),
     ).scalar_subquery()
+    expected_active_blocks = len(MOTION_BLOCK_CATALOG) - len(RETIRED_BLOCK_IDS)
+    block_total = select(func.count()).select_from(VisualPreset).where(
+        VisualPreset.asset_kind == "block",
+        VisualPreset.scope == "platform",
+        VisualPreset.is_builtin,
+        VisualPreset.status.in_(("curated", "ready")),
+    ).scalar_subquery()
     text_sentinels = ("cinema_clean", "minimal_ink", "bold_impact")
     text_sentinel_count = select(func.count()).select_from(VisualPreset).where(
         VisualPreset.asset_kind == "text_preset",
@@ -256,6 +268,7 @@ async def ensure_builtin_catalog(db):
     if not await db.scalar(
         select(
             (visual_count == len(sentinels))
+            & (block_total == expected_active_blocks)
             & (text_sentinel_count == len(text_sentinels))
             & (text_total == len(TEXT_STYLE_PRESET_CATALOG))
             & sound

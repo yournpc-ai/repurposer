@@ -1,5 +1,5 @@
 import React, { type CSSProperties, type ReactNode } from "react";
-import { StudioBackdrop, type BackdropStyle } from "../engine/backdrop";
+import type { BackdropStyle } from "../engine/backdrop";
 import { clamp01, cueProgress, easeOutQuart, springOut } from "../engine/math";
 import {
   cardSurfaceStyle,
@@ -9,6 +9,8 @@ import {
   type ResolvedBlockStyle,
   type ResolvedStyleTokens,
 } from "../engine/styles";
+import { GridBackdrop } from "../kit/stage";
+import { MotionKitThemeContext, themeCssVars, type MotionKitTokens } from "../kit/tokens";
 
 export interface StudioStyle {
   theme?: "dark" | "light" | null;
@@ -80,7 +82,7 @@ export function palette(style: StudioStyle, compositionStyle?: ResolvedStyleToke
   };
 }
 
-// Layout uses a 1920 × 1080 design space inside the full-size backdrop.
+// Layout uses a 1920 × 1080 design space inside the shared Motion Kit backdrop & theme tokens.
 export function Stage({
   style,
   frame,
@@ -92,38 +94,62 @@ export function Stage({
 }): React.JSX.Element {
   const c = palette(style, frame.compositionStyle);
   const breath = 1 + 0.018 * clamp01(frame.tSec / Math.max(frame.durSec, 0.5));
+  const kitTokens: MotionKitTokens = {
+    theme: c.tokens.theme,
+    isDark: c.tokens.isDark,
+    canvasBg: c.canvasBg,
+    surface: c.surface,
+    ink: c.ink,
+    inkMuted: c.secondary,
+    line: c.line,
+    accent: c.accent,
+    accentSecondary: c.accentSecondary,
+    accentInk: c.accentInk,
+    accentText: c.accentText,
+    backdropStyle: c.tokens.backdropStyle,
+    cardTreatment: c.cardTreatment,
+    headingWeight: c.headingWeight,
+  };
   return (
-    <div style={{ position: "relative", height: "100%", width: "100%", overflow: "hidden" }}>
-      {style.show_backdrop !== false && (
-        <StudioBackdrop
-          theme={c.tokens.theme}
-          accent={c.accent}
-          accentSecondary={c.accentSecondary}
-          canvasBg={c.tokens.hasCompositionStyle ? c.canvasBg : undefined}
-          lineColor={c.tokens.hasCompositionStyle ? c.line : undefined}
-          style={c.tokens.backdropStyle}
-          tSec={frame.tSec}
-          scaleUnit={frame.scaleUnit}
-        />
-      )}
+    <MotionKitThemeContext.Provider value={kitTokens}>
       <div
+        className="mk-deterministic"
         style={{
-          position: "absolute",
-          width: 1920,
-          height: 1080,
-          top: "50%",
-          left: "50%",
-          transform: `translate(-50%, -50%) scale(${frame.scaleUnit * breath})`,
-          fontFamily: frame.fontFamily,
-          color: c.ink,
-          overflowWrap: "anywhere",
-          lineHeight: 1.3,
-          fontVariantNumeric: "tabular-nums",
+          position: "relative",
+          height: "100%",
+          width: "100%",
+          overflow: "hidden",
+          ...themeCssVars(kitTokens),
         }}
       >
-        {children}
+        {style.show_backdrop !== false && (
+          <GridBackdrop
+            theme={c.tokens.theme}
+            accent={c.accent}
+            canvasBg={c.tokens.hasCompositionStyle ? c.canvasBg : undefined}
+            lineColor={c.tokens.hasCompositionStyle ? c.line : undefined}
+            style={c.tokens.backdropStyle}
+          />
+        )}
+        <div
+          style={{
+            position: "absolute",
+            width: 1920,
+            height: 1080,
+            top: "50%",
+            left: "50%",
+            transform: `translate(-50%, -50%) scale(${frame.scaleUnit * breath})`,
+            fontFamily: frame.fontFamily,
+            color: c.ink,
+            overflowWrap: "anywhere",
+            lineHeight: 1.3,
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {children}
+        </div>
       </div>
-    </div>
+    </MotionKitThemeContext.Provider>
   );
 }
 

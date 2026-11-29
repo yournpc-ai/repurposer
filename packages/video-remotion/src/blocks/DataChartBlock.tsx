@@ -1,5 +1,9 @@
 import React from "react";
-import { cueProgress, easeInOutCubic, springOut } from "../engine/math";
+import { scaleBand, scaleLinear } from "d3-scale";
+import { area as d3Area, curveMonotoneX, line as d3Line } from "d3-shape";
+import { evolvePath } from "@remotion/paths";
+
+import { cueProgress, easeInOutCubic, hexToRgba, springOut } from "../engine/math";
 import { appear, Heading, itemTime, palette, Stage, typeSize, type Frame, type StudioStyle } from "./Stage";
 
 interface Point {
@@ -8,6 +12,7 @@ interface Point {
   display_value?: string;
   reveal_at_s?: number;
 }
+
 interface ChartProps extends StudioStyle {
   eyebrow?: string;
   title: string;
@@ -18,80 +23,176 @@ interface ChartProps extends StudioStyle {
   highlight_index?: number;
 }
 
+/**
+ * DataChartBlock upgraded onto L1 (d3-scale + d3-shape + @remotion/paths + Tailwind v4)
+ * and unified L2 Stage theme tokens.
+ */
 export function DataChartBlock({ props, frame }: { props: ChartProps; frame: Frame }): React.JSX.Element {
   const c = palette(props, frame.compositionStyle);
   const { points } = props;
-  // Normalize first so that opposite-sign finite values cannot overflow the domain.
-  const magnitude = Math.max(...points.map((p) => Math.abs(p.value))) || 1;
-  const values = points.map((p) => p.value / magnitude);
-  const lo = Math.min(0, ...values);
-  const hi = Math.max(0, ...values);
-  const width = 1640;
-  const plotHeight = 348;
-  const column = width / points.length;
-  const y = (v: number) => ((hi - v) * plotHeight) / (hi - lo || 1) + 100;
-  const zero = y(0);
-  const x = (i: number) => column * (i + 0.5);
+  const chartWidth = 1640;
+  const plotTop = 92;
+  const plotHeight = 356;
+  const plotBottom = plotTop + plotHeight;
+
+  // Normalize domain so extreme magnitudes never overflow SVG coordinates.
+  const magnitude = Math.max(...points.map((p) => Math.abs(p.value)), 1);
+  const normalized = points.map((p) => p.value / magnitude);
+  const lo = Math.min(0, ...normalized);
+  const hi = Math.max(0, ...normalized) || 1;
+
+  const xBand = scaleBand<number>()
+    .domain(points.map((_, i) => i))
+    .range([0, chartWidth])
+    .paddingInner(0.32)
+    .paddingOuter(0.18);
+
+  const yScale = scaleLinear()
+    .domain([lo, hi])
+    .range([plotBottom, plotTop]);
+
+  const zeroY = yScale(0);
+  const columnW = chartWidth / Math.max(1, points.length);
+  const cx = (i: number) => (xBand(i) ?? i * columnW) + xBand.bandwidth() / 2;
   const times = points.map((p, i) => itemTime(p.reveal_at_s, i, points.length, frame.durSec));
-  const bar = props.chart_type === "bar";
+
+  const isBar = props.chart_type === "bar";
   const barRadius =
     c.cardTreatment === "brutal_offset"
       ? 0
       : c.cardTreatment === "editorial_rule" || c.cardTreatment === "minimal_hairline"
-        ? 2
-        : 5;
+        ? 3
+        : 8;
   const barStroke =
     c.cardTreatment === "editorial_rule"
       ? c.line
       : c.cardTreatment === "brutal_offset"
         ? c.accentSecondary
         : undefined;
+
+  const lineColor = c.cardTreatment === "editorial_rule" ? c.accentSecondary : c.accent;
+  const gradId = `mk-chart-area-${props.title.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12) || "g"}`;
+
+  // Build smooth D3 monotone line & area paths for line charts.
+  let linePath = "";
+  let areaPath = "";
+  let lineRevealProgress = 0;
+  if (!isBar && points.length > 0) {
+    const coords = points.map((_, i) => ({ x: cx(i), y: yScale(normalized[i]) }));
+    linePath =
+      d3Line<{ x: number; y: number }>()
+        .x((d) => d.x)
+        .y((d) => d.y)
+        .curve(curveMonotoneX)(coords) ?? "";
+    areaPath =
+      d3Area<{ x: number; y: number }>()
+        .x((d) => d.x)
+        .y0(zeroY)
+        .y1((d) => d.y)
+        .curve(curveMonotoneX)(coords) ?? "";
+    const firstStart = times[0] ?? 0.2;
+    const lastEnd = (times[times.length - 1] ?? 0.8) + 0.45;
+    lineRevealProgress = easeInOutCubic(
+      cueProgress(frame.tSec, firstStart, Math.max(0.45, lastEnd - firstStart)),
+    );
+  }
+
+  const evolvedLine =
+    linePath && lineRevealProgress > 0
+      ? evolvePath(Math.min(1, Math.max(0.001, lineRevealProgress)), linePath)
+      : null;
+
   return (
     <Stage style={props} frame={frame}>
       <Heading title={props.title} eyebrow={props.eyebrow} colors={c} />
       {props.subtitle && (
         <div
+          className="absolute left-[138px] top-[306px]"
           style={{
-            position: "absolute",
-            top: 306,
-            left: 138,
-            width: width,
+            width: chartWidth,
             color: c.secondary,
-            fontSize: typeSize(props.subtitle, 29, width, 1),
+            fontSize: typeSize(props.subtitle, 29, chartWidth, 1),
           }}
         >
           {props.subtitle}
         </div>
       )}
-      <div style={{ position: "absolute", left: 140, top: 358, width, height: 580 }}>
-        <svg width={width} height="475" style={{ position: "absolute", overflow: "visible" }}>
-          {[0, 0.25, 0.5, 0.75, 1].map((t) => (
+
+      <div className="absolute left-[140px] top-[358px]" style={{ width: chartWidth, height: 580 }}>
+        <svg width={chartWidth} height="475" className="absolute overflow-visible">
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={lineColor} stopOpacity={c.tokens.isDark ? 0.34 : 0.22} />
+              <stop offset="100%" stopColor={lineColor} stopOpacity={0.01} />
+            </linearGradient>
+          </defs>
+
+          {/* D3 linear grid ticks */}
+          {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+            const gy = plotTop + t * plotHeight;
+            return (
+              <path
+                key={t}
+                d={`M0 ${gy}H${chartWidth}`}
+                fill="none"
+                stroke={c.line}
+                strokeWidth="1"
+                strokeDasharray={t > 0 && t < 1 ? "4 6" : undefined}
+                opacity={c.cardTreatment === "editorial_rule" ? 0.26 : 0.46}
+              />
+            );
+          })}
+          <path d={`M0 ${zeroY}H${chartWidth}`} stroke={c.line} strokeWidth="2" />
+
+          {/* Smooth D3 area + @remotion/paths line draw */}
+          {!isBar && areaPath ? (
             <path
-              key={t}
-              d={`M0 ${100 + t * plotHeight}h${width}`}
-              fill="none"
-              stroke={c.line}
-              strokeWidth="1"
-              opacity={c.cardTreatment === "editorial_rule" ? ".24" : ".46"}
+              d={areaPath}
+              fill={`url(#${gradId})`}
+              opacity={lineRevealProgress}
             />
-          ))}
-          <path d={`M0 ${zero}h${width}`} stroke={c.line} strokeWidth="2" />
+          ) : null}
+
+          {!isBar && linePath && evolvedLine ? (
+            <path
+              d={linePath}
+              fill="none"
+              stroke={lineColor}
+              strokeWidth="5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray={evolvedLine.strokeDasharray}
+              strokeDashoffset={evolvedLine.strokeDashoffset}
+            />
+          ) : null}
+
+          {/* Bars or line points */}
           {points.map((p, i) => {
             const start = times[i];
             const grow = springOut(frame.tSec - start);
-            const valueY = y(values[i]);
-            const height = Math.abs(valueY - zero) * grow;
+            const valueY = yScale(normalized[i]);
             const selected = i === props.highlight_index;
-            const color = selected || props.highlight_index == null ? c.accent : c.line;
-            if (bar)
+
+            if (isBar) {
+              const barX = xBand(i) ?? 0;
+              const barW = xBand.bandwidth();
+              const height = Math.abs(valueY - zeroY) * grow;
+              const yPos = p.value >= 0 ? zeroY - height : zeroY;
+              const fill = selected
+                ? c.accent
+                : props.highlight_index == null
+                  ? c.accent
+                  : c.cardTreatment === "editorial_rule"
+                    ? "#D6CFC0"
+                    : hexToRgba(c.line, c.tokens.isDark ? 0.75 : 0.9);
               return (
                 <g key={i}>
                   {c.cardTreatment === "editorial_rule" && height > 2 && (
                     <rect
-                      x={x(i) - column * 0.26 + 5}
-                      width={column * 0.52}
+                      x={barX + 5}
+                      width={barW}
                       rx={barRadius}
-                      y={(p.value >= 0 ? zero - height : zero) + 5}
+                      y={yPos + 5}
                       height={height}
                       fill={c.line}
                       opacity={selected ? 0.9 : 0.35}
@@ -99,72 +200,75 @@ export function DataChartBlock({ props, frame }: { props: ChartProps; frame: Fra
                   )}
                   {c.cardTreatment === "brutal_offset" && selected && height > 2 && (
                     <rect
-                      x={x(i) - column * 0.26 + 6}
-                      width={column * 0.52}
-                      y={(p.value >= 0 ? zero - height : zero) + 6}
+                      x={barX + 6}
+                      width={barW}
+                      y={yPos + 6}
                       height={height}
                       fill={c.accentSecondary}
                     />
                   )}
                   <rect
-                    x={x(i) - column * 0.26}
-                    width={column * 0.52}
+                    x={barX}
+                    width={barW}
                     rx={barRadius}
-                    y={p.value >= 0 ? zero - height : zero}
+                    y={yPos}
                     height={height}
-                    fill={selected ? c.accent : props.highlight_index == null ? c.accent : c.cardTreatment === "editorial_rule" ? "#D6CFC0" : c.line}
+                    fill={fill}
                     stroke={selected ? barStroke : c.cardTreatment === "editorial_rule" ? c.line : undefined}
                     strokeWidth={barStroke ? 2 : undefined}
                   />
                 </g>
               );
-            const draw = easeInOutCubic(cueProgress(frame.tSec, start, 0.44));
+            }
+
+            const dotColor = selected || props.highlight_index == null ? lineColor : c.line;
             return (
               <g key={i}>
-                {i > 0 && (
-                  <path
-                    d={`M${x(i - 1)} ${y(values[i - 1])}L${x(i)} ${valueY}`}
-                    stroke={c.cardTreatment === "editorial_rule" ? c.accentSecondary : c.accent}
-                    strokeWidth="5"
-                    fill="none"
-                    pathLength="1"
-                    strokeDasharray="1"
-                    strokeDashoffset={1 - draw}
+                {selected && grow > 0.05 ? (
+                  <circle
+                    cx={cx(i)}
+                    cy={valueY}
+                    r={22 * grow}
+                    fill={hexToRgba(c.accent, 0.18)}
                   />
-                )}
+                ) : null}
                 <circle
-                  cx={x(i)}
+                  cx={cx(i)}
                   cy={valueY}
-                  r={(selected ? 13 : 8) * grow}
+                  r={(selected ? 12 : 8) * grow}
                   fill={selected ? c.accent : c.surface}
-                  stroke={selected && c.cardTreatment === "editorial_rule" ? c.line : color}
+                  stroke={selected && c.cardTreatment === "editorial_rule" ? c.line : dotColor}
                   strokeWidth={grow * 4}
                 />
               </g>
             );
           })}
         </svg>
+
+        {/* Value pills & X-axis labels */}
         {points.map((point, i) => {
           const value = point.display_value ?? `${point.value}${props.unit ?? ""}`;
           const selected = i === props.highlight_index;
+          const centerX = cx(i);
+          const labelW = Math.max(96, columnW - 12);
           return (
             <React.Fragment key={i}>
               <div
+                className="absolute text-center leading-[1.1]"
                 style={{
-                  ...appear(frame.tSec, times[i] + 0.18),
-                  position: "absolute",
-                  left: i * column + 5,
-                  width: column - 10,
-                  bottom: 580 - y(values[i]) + 24,
-                  textAlign: "center",
-                  lineHeight: 1.1,
+                  ...appear(frame.tSec, times[i] + 0.16),
+                  left: centerX - labelW / 2,
+                  width: labelW,
+                  bottom: 580 - yScale(normalized[i]) + 22,
                   fontWeight: c.headingWeight,
-                  fontSize: typeSize(value, 37, column - 16, 2),
+                  fontSize: typeSize(value, 36, labelW - 10, 2),
                 }}
               >
                 <span
+                  className="inline-block px-2.5 py-0.5"
                   style={{
-                    background: selected && c.cardTreatment === "editorial_rule" ? c.accent : c.surface,
+                    background:
+                      selected && c.cardTreatment === "editorial_rule" ? c.accent : c.surface,
                     color: selected
                       ? c.cardTreatment === "editorial_rule"
                         ? c.accentInk
@@ -173,28 +277,24 @@ export function DataChartBlock({ props, frame }: { props: ChartProps; frame: Fra
                     border:
                       c.cardTreatment === "editorial_rule"
                         ? `1.5px solid ${c.line}`
-                        : c.cardTreatment === "brutal_offset" && selected
-                          ? `1.5px solid ${c.accent}`
-                          : undefined,
-                    borderRadius: c.cardTreatment === "brutal_offset" ? 2 : 6,
-                    padding: "2px 8px",
+                        : selected
+                          ? `1.5px solid ${hexToRgba(c.accent, 0.65)}`
+                          : `1px solid ${hexToRgba(c.line, 0.4)}`,
+                    borderRadius: c.cardTreatment === "brutal_offset" ? 2 : 8,
                   }}
                 >
                   {value}
                 </span>
               </div>
               <div
+                className="absolute top-[466px] text-center leading-[1.18]"
                 style={{
                   ...appear(frame.tSec, times[i]),
-                  position: "absolute",
-                  left: i * column + 5,
-                  width: column - 10,
-                  top: 463,
-                  textAlign: "center",
-                  lineHeight: 1.18,
+                  left: centerX - labelW / 2,
+                  width: labelW,
                   fontWeight: selected ? 700 : 500,
                   color: selected ? c.ink : c.secondary,
-                  fontSize: typeSize(point.label, 28, column - 12, 3),
+                  fontSize: typeSize(point.label, 28, labelW, 3),
                 }}
               >
                 {point.label}
