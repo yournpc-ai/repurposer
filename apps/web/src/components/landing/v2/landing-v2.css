@@ -1,0 +1,58 @@
+/* Scoped styles for the 3 kept landing modules (Header pill, FilmsMarquee, FAQ).
+ * Inherits native Rookie theme tokens from styles.css — no canvas override. */
+
+.lv2-header-pill {
+  background-color: color-mix(in oklch, var(--popover) 82%, transparent);
+  border: 1px solid var(--border-subtle);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 8px 30px -12px rgb(0 0 0 / 12%);
+}
+
+.dark .lv2-header-pill {
+  box-shadow: 0 12px 36px -14px rgb(0 0 0 / 55%);
+}
+
+.lv2-marquee-mask {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 5%,
+    black 95%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 5%,
+    black 95%,
+    transparent
+  );
+}
+
+@keyframes lv2-marquee-left {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.lv2-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: lv2-marquee-left 48s linear infinite;
+  will-change: transform;
+}
+
+.lv2-marquee-track[data-paused="true"],
+.lv2-marquee-mask:hover .lv2-marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lv2-marquee-track {
+    animation: none;
+  }
+}

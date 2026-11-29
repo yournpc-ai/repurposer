@@ -2,16 +2,15 @@ import { createFileRoute } from "@tanstack/react-router"
 
 import en from "@/lib/i18n/locales/en"
 import zhLocale from "@/lib/i18n/locales/zh"
-import { CreationShowcase } from "@/components/landing/CreationShowcase"
-import { CreationStory } from "@/components/landing/CreationStory"
-import { LandingSkills } from "@/components/landing/LandingSkills"
-import { LandingFaq } from "@/components/landing/LandingFaq"
-import { EarlyAccess } from "@/components/landing/EarlyAccess"
-import { Footer } from "@/components/landing/Footer"
-import { LandingHeader } from "@/components/landing/LandingHeader"
-import { LandingHero } from "@/components/landing/LandingHero"
 import { ReducedMotionProvider } from "@/components/landing/motion"
 import { SkipToContent } from "@/components/landing/SkipToContent"
+import { FilmsMarquee } from "@/components/landing/v2/FilmsMarquee"
+import { LandingV2Faq } from "@/components/landing/v2/LandingV2Faq"
+import { LandingV2Footer } from "@/components/landing/v2/LandingV2Footer"
+import { LandingV2Header } from "@/components/landing/v2/LandingV2Header"
+import { LandingV2Hero } from "@/components/landing/v2/LandingV2Hero"
+import { PresetsShowcase } from "@/components/landing/v2/PresetsShowcase"
+import { StudioShowcaseV2 } from "@/components/landing/v2/StudioShowcaseV2"
 
 export const Route = createFileRoute("/")({
   head: (ctx) => {
@@ -68,16 +67,15 @@ function LandingPage() {
         className="landing-surface min-h-svh bg-background"
       >
         <SkipToContent />
-        <LandingHeader />
+        <LandingV2Header />
         <main id="main-content">
-          <LandingHero />
-          <CreationShowcase />
-          <CreationStory />
-          <LandingSkills />
-          <LandingFaq />
-          <EarlyAccess />
+          <LandingV2Hero />
+          <StudioShowcaseV2 />
+          <FilmsMarquee />
+          <PresetsShowcase />
+          <LandingV2Faq />
         </main>
-        <Footer />
+        <LandingV2Footer />
       </div>
     </ReducedMotionProvider>
   )
