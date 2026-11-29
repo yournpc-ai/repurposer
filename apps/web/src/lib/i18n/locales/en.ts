@@ -227,7 +227,7 @@ const en = {
     "play": "Play demonstration",
     "pause": "Pause demonstration",
     "replies": {
-      "product-promo": "The edit opens on the dropper and adds a simple product title.\nYou can ask to change the title or adjust the pace.",
+      "product-promo": "Opens with the credibility hook and split contrast, moves into annotated website captures, and closes on the brand manifesto.\nTell me if you want to adjust the pacing or visual style.",
       "talking-head": "The series label sits at the top, and the episode title slides in below the speaker.\nYou can change when the title appears.",
       "text-animation": "Your wording is unchanged, with text beats and emphasis timed to the copy.\nPick any line to change its animation, pacing, or colors.",
       "knowledge-explainer": "The Moon footage sits beside a short explanation of what we see from Earth.\nYou can ask for a longer explanation or change the layout."
@@ -235,7 +235,7 @@ const en = {
     "disclosure": "Sample edit · Illustrative chat",
     "disclosureShort": "Interaction illustration",
     "requests": {
-      "product-promo": "Make a short promo for this serum. Open with the dropper in use.",
+      "product-promo": "Make a brand promo film for https://www.legitevi.com/en.",
       "talking-head": "Give this podcast clip a series label and an animated title.",
       "text-animation": "Animate “Light in motion” over a neon background. Keep the wording.",
       "knowledge-explainer": "Explain why the Moon changes shape, using a Moon shot and a short on-screen explanation."
@@ -243,16 +243,16 @@ const en = {
     "steps": {
       "product-promo": {
         "understand": {
-          "active": "Finding the dropper shot…",
-          "done": "Found the dropper shot."
+          "active": "Capturing website copy & brand colors…",
+          "done": "Captured website facts & brand palette."
         },
         "storyboard": {
-          "active": "Setting the opening shot…",
-          "done": "Set the opening shot."
+          "active": "Arranging voice-clocked scenes…",
+          "done": "Arranged scenes & website callouts."
         },
         "produce": {
-          "active": "Adding the product title…",
-          "done": "Added the product title."
+          "active": "Mixing voiceover, SFX & exporting 1080p…",
+          "done": "Exported 1080p brand promo film."
         }
       },
       "talking-head": {
@@ -398,7 +398,7 @@ const en = {
     gallery: {
       heading: "Need an idea? Start here.",
       intro: "A few directions to explore. Start with the one closest to your idea.",
-      create: "Make one like this",
+      create: "Use prompt",
       items: {
         "product-promo": {
           title: "Product Promo",
@@ -464,13 +464,13 @@ const en = {
     dropHint: "Drop files to upload",
     dropInvalid: "That file type isn't supported yet",
     reasoningEffort: {
-      title: "Thinking Effort",
+      title: "Reasoning Effort",
       options: {
-        low: { short: "Fast", label: "Fast", description: "Quickest replies for small tweaks" },
-        medium: { short: "Balanced", label: "Balanced", description: "Good balance of speed and quality" },
-        high: { short: "Deep", label: "Deep", description: "Strong multi-step editing precision" },
-        xhigh: { short: "Extra Deep", label: "Extra Deep (Default)", description: "Most reliable pacing and craft" },
-        max: { short: "Max", label: "Max", description: "Maximum reasoning depth, slower" },
+        low: { short: "Low", label: "Low", description: "Fastest for quick tweaks" },
+        medium: { short: "Medium", label: "Medium", description: "Balanced speed & quality" },
+        high: { short: "High", label: "High", description: "Strong multi-step editing" },
+        xhigh: { short: "XHigh", label: "XHigh (Default)", description: "Best pacing & craft" },
+        max: { short: "Max", label: "Max", description: "Deepest reasoning, slower" },
       },
     },
     // Honest Auto panel (2026-08-30): every row is the pipeline's REAL
@@ -536,7 +536,7 @@ const en = {
       previousPage: "Previous",
       template: "Template",
       useTemplate: "Use template",
-      makeSimilar: "Make one like this",
+      makeSimilar: "Use prompt",
       playSound: "Play sound",
       mute: "Mute",
       emptyDemo: "No samples in this section yet.",
@@ -544,8 +544,11 @@ const en = {
       requiredSlot: "Add the highlighted detail to continue.",
       demos: {
         "product-promo": {
-          prompt:
-            "Product launch: [Product name and what’s new]\nOpening shot (optional): [optional:A detail to show first]",
+          prompt: "Make a promo film for [website URL]",
+        },
+        "product-promo-oxvalue-swiss": {
+          title: "Swiss Minimalist Walkthrough",
+          prompt: "Make a promo film for [website URL]",
         },
         "talking-head": {
           prompt:
@@ -589,13 +592,11 @@ const en = {
         },
         "product-promo-oxvalue-product-evidence": {
           title: "Product evidence",
-          prompt:
-            "Website promo: [Your website URL]\nSelling point (optional): [optional:A benefit the footage can demonstrate]",
+          prompt: "Make a promo film for [website URL]",
         },
         "product-promo-oxvalue-energy-arc": {
           title: "Energy arc",
-          prompt:
-            "Website promo: [Your website URL]\nOpening beat (optional): [optional:The product detail to lead with]",
+          prompt: "Make a promo film for [website URL]",
         },
         "text-short-clear-rhythm": {
           title: "Clear rhythm",
@@ -2316,12 +2317,15 @@ const en = {
     done: "Done",
     stepOf: "Step {{current}} of {{total}}",
     composer: {
-      assetsTitle: "Add your material",
-      assetsDesc:
-        "Video, audio, slides, photos, or a transcript — use whatever you have. You can also skip this and write your idea below.",
-      promptTitle: "Say what to make",
+      promptTitle: "Describe your video or paste a URL",
       promptDesc:
-        "Write the result you want. Use @ to point to an uploaded asset, then send it.",
+        "State your goal or paste a website link. Use @ to reference uploaded assets and / to pick a template.",
+      assetsTitle: "Add material anytime",
+      assetsDesc:
+        "Attach video, audio, slides, photos, or a script — or skip uploading and start straight from a URL or idea.",
+      effortTitle: "Adjust reasoning effort",
+      effortDesc:
+        "Defaults to XHigh for full production craft. Switch to Low or Medium when you just want faster small tweaks.",
     },
   },
   notifications: {

@@ -4,9 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
   Plus,
-  Undo2,
   Upload,
-  X,
 } from "@/components/ui/icons"
 
 import { apiFetch } from "@/lib/api"
@@ -63,9 +61,7 @@ import {
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button-clean"
-import { Card, CardHeader } from "@/components/ui/card-clean"
-import { IconButton } from "@/components/ui/icon-button-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
+import { Card } from "@/components/ui/card-clean"
 import { ChatOutputViewer } from "@/components/chat/ChatOutputViewer"
 import { AsyncJobStrip } from "@/components/workbench/AsyncJobStrip"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"

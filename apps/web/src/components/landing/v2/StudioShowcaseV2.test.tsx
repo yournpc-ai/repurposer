@@ -38,17 +38,17 @@ describe("StudioShowcaseV2", () => {
     fireEvent.click(screen.getByRole("tab", { name: "分镜方案" }))
     expect(screen.getByText(/点击任意一幕跳回视频/)).toBeTruthy()
     fireEvent.click(screen.getByRole("tab", { name: "所用预设" }))
-    expect(screen.getByText(/Stage 柔光画幅/)).toBeTruthy()
+    expect(screen.getByText(/Statement Hook \+ 对比分栏/)).toBeTruthy()
 
     // Trigger 1-click revision -> opens new "精修 · v2" tab
-    const revBtns = screen.getAllByRole("button", { name: /标题多停 2 秒/ })
+    const revBtns = screen.getAllByRole("button", { name: /白底加字幕胶囊/ })
     fireEvent.click(revBtns[0])
     act(() => {
       vi.advanceTimersByTime(650)
     })
 
     expect(screen.getByRole("tab", { name: "精修 · v2" }).getAttribute("aria-selected")).toBe("true")
-    expect(screen.getAllByText(/已仅修改第 2 幕/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/抽检通过并精修字幕与标注/).length).toBeGreaterThan(0)
   })
 })
 

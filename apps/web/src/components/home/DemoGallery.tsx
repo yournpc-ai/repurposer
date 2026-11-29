@@ -38,8 +38,26 @@ function archivedDemo(id: string, hash: string, section: string): Demo {
   }
 }
 
-const demos = [
-  showcase("product-promo", "product-launch"),
+const LEGITEVI_PROMO_URL =
+  "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-legitevi-49082075.mp4"
+const OXVALUE_SWISS_URL =
+  "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-oxvalue-swiss-f2bc2a31.mp4"
+
+const demos: Demo[] = [
+  {
+    section: "product-launch",
+    src: LEGITEVI_PROMO_URL,
+    poster: "/gallery/showcase/product-promo.webp",
+    title: "landing.gallery.items.product-promo.title",
+    prompt: "recipes.shelf.demos.product-promo.prompt",
+  },
+  {
+    section: "walkthrough",
+    src: OXVALUE_SWISS_URL,
+    poster: "/gallery/showcase/oxvalue-swiss.webp",
+    title: "recipes.shelf.demos.product-promo-oxvalue-swiss.title",
+    prompt: "recipes.shelf.demos.product-promo-oxvalue-swiss.prompt",
+  },
   showcase("talking-head", "opinion-talking-head", "9:16"),
   showcase("text-animation", "announcements"),
   showcase("knowledge-explainer", "concepts"),
@@ -116,7 +134,7 @@ export function DemoCard({ demo, onPrefill }: { demo: Demo; onPrefill: (demo: De
 
   return (
     <article
-      className={`demo-preview group relative h-[13.5rem] shrink-0 overflow-hidden rounded-lg bg-media-scrim sm:h-[15rem] ${aspectClasses[demo.aspect ?? "16:9"]}`}
+      className={`demo-preview group relative w-full overflow-hidden rounded-lg bg-media-scrim md:h-[15rem] md:w-auto md:shrink-0 ${aspectClasses[demo.aspect ?? "16:9"]} ${demo.aspect === "9:16" ? "max-h-[30rem] md:max-h-none" : ""}`}
       onPointerEnter={(event) => {
         if (event.pointerType === "mouse" && !matchMedia("(prefers-reduced-motion: reduce)").matches)
           previewWithSound()
@@ -214,7 +232,7 @@ function DemoShelf({ demos, onPrefill }: { demos: Demo[]; onPrefill: (demo: Demo
     <div className="relative">
       <div
         ref={track}
-        className="no-scrollbar flex select-none gap-3 overflow-x-auto overscroll-x-contain rounded-lg"
+        className="no-scrollbar flex flex-col gap-3 rounded-lg md:flex-row md:select-none md:overflow-x-auto md:overscroll-x-contain"
         onPointerDown={(event) => {
           dragged.current = false
           if (event.pointerType === "mouse" && event.button === 0 && (edges.back || edges.next)) {
@@ -247,7 +265,7 @@ function DemoShelf({ demos, onPrefill }: { demos: Demo[]; onPrefill: (demo: Demo
         ))}
       </div>
       {edges.back && (
-        <div className="absolute left-3 top-1/2 -translate-y-1/2">
+        <div className="hidden md:block absolute left-3 top-1/2 -translate-y-1/2">
           <IconButton
             label={t("recipes.shelf.previousPage")}
             icon={<ChevronLeft />}
@@ -257,7 +275,7 @@ function DemoShelf({ demos, onPrefill }: { demos: Demo[]; onPrefill: (demo: Demo
         </div>
       )}
       {edges.next && (
-        <div className="absolute right-3 top-1/2 -translate-y-1/2">
+        <div className="hidden md:block absolute right-3 top-1/2 -translate-y-1/2">
           <IconButton
             label={t("recipes.shelf.nextPage")}
             icon={<ChevronRight />}

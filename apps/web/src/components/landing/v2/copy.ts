@@ -54,7 +54,7 @@ const DEMO_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs
 
 const ZH_COPY: LandingKeptCopy = {
   nav: {
-    showcase: "工作台",
+    showcase: "演示",
     films: "成片",
     howItWorks: "流程",
     skills: "模板与预设",
@@ -66,14 +66,24 @@ const ZH_COPY: LandingKeptCopy = {
   films: {
     eyebrow: "真实成片",
     title: "看看 Rookie 剪出来的片子。",
-    subtitle: "每一支都由对话驱动剪辑、动效与声音。点开可听原声，喜欢哪支的节奏可以直接做同款。",
+    subtitle: "每一支都由对话驱动剪辑、动效与声音。点开可听原声，喜欢哪支可以直接使用提示词开始创作。",
     pauseMarquee: "暂停滚动",
     playMarquee: "继续滚动",
     watchFilm: "播放成片",
-    makeSimilar: "用同款节奏做一支",
+    makeSimilar: "使用提示词",
     promptLabel: "示例创作方向",
     closeLightbox: "关闭预览",
     items: [
+      {
+        id: "legitevi-brand-promo",
+        category: "品牌宣传片",
+        title: "LegitEvi 品牌宣传片",
+        prompt: "给 https://www.legitevi.com/en 做一部暗黑发布会质感的品牌宣传片。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-legitevi-49082075.mp4`,
+        posterUrl: "/gallery/showcase/product-promo.webp",
+        galleryItemId: "product-promo",
+      },
       {
         id: "agentveil",
         category: "产品发布",
@@ -111,16 +121,6 @@ const ZH_COPY: LandingKeptCopy = {
         prompt: "根据官网链接提取核心卖点与界面画面，剪一支清晰有说服力的产品介绍。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-oxvalue-product-evidence-e1e78348.mp4`,
-        galleryItemId: "product-promo",
-      },
-      {
-        id: "serum-promo",
-        category: "消费品短片",
-        title: "精华液特写宣传",
-        prompt: "开头直接放滴管特写，搭配克制标题和轻快鼓点。",
-        aspect: "16:9",
-        videoUrl: "/gallery/showcase/product-promo.mp4",
-        posterUrl: "/gallery/showcase/product-promo.webp",
         galleryItemId: "product-promo",
       },
       {
@@ -205,10 +205,20 @@ const EN_COPY: LandingKeptCopy = {
     pauseMarquee: "Pause reel",
     playMarquee: "Resume reel",
     watchFilm: "Watch film",
-    makeSimilar: "Make one like this",
+    makeSimilar: "Use prompt",
     promptLabel: "Starting direction",
     closeLightbox: "Close preview",
     items: [
+      {
+        id: "legitevi-brand-promo",
+        category: "Brand Film",
+        title: "LegitEvi Brand Promo",
+        prompt: "Make a dark keynote-style brand promo film for https://www.legitevi.com/en.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-legitevi-49082075.mp4`,
+        posterUrl: "/gallery/showcase/product-promo.webp",
+        galleryItemId: "product-promo",
+      },
       {
         id: "agentveil",
         category: "Product Launch",
@@ -246,16 +256,6 @@ const EN_COPY: LandingKeptCopy = {
         prompt: "Pull key product visuals and proof points from our website into a crisp product story.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/product-promo-oxvalue-product-evidence-e1e78348.mp4`,
-        galleryItemId: "product-promo",
-      },
-      {
-        id: "serum-promo",
-        category: "Product Promo",
-        title: "Botanical Serum Cut",
-        prompt: "Open on the dropper close-up, followed by restrained editorial typography.",
-        aspect: "16:9",
-        videoUrl: "/gallery/showcase/product-promo.mp4",
-        posterUrl: "/gallery/showcase/product-promo.webp",
         galleryItemId: "product-promo",
       },
       {

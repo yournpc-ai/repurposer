@@ -259,23 +259,22 @@ export function ProjectConversationsTree({
       window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, onChanged)
   }, [projectId, loadConversations, loadProjects])
 
+  // Keep projects in true server-returned recency order (last chat timestamp desc).
+  // Never hoist a clicked/active project to index 0; only append if deep-linked
+  // outside the fetched top-N window.
   const orderedProjects = useMemo<SidebarProject[]>(() => {
     const list: SidebarProject[] = []
     const seen = new Set<string>()
-    if (projectId) {
-      const activeMatch = projects.find((p) => p.id === projectId)
-      list.push(
-        activeMatch ?? {
-          id: projectId,
-          title: t("nav.myProjects"),
-        },
-      )
-      seen.add(projectId)
-    }
     for (const p of projects) {
       if (seen.has(p.id)) continue
       seen.add(p.id)
       list.push(p)
+    }
+    if (projectId && !seen.has(projectId)) {
+      list.push({
+        id: projectId,
+        title: t("nav.myProjects"),
+      })
     }
     return list
   }, [projects, projectId, t])

@@ -34,7 +34,10 @@ export function CreationShowcase() {
   const running = visible && !reduce && !background
   const item = LANDING_GALLERY[active]
   const mediaPath = `/gallery/showcase/${item.id}`
-  const preview = { ...item, videoUrl: `${mediaPath}.mp4`, posterUrl: `${mediaPath}.webp` }
+  const preview =
+    item.id === "product-promo"
+      ? item
+      : { ...item, videoUrl: `${mediaPath}.mp4`, posterUrl: `${mediaPath}.webp` }
   useEffect(() => {
     if (!root.current) return
     const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { threshold: 0.15 })

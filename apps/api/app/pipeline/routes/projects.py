@@ -107,7 +107,26 @@ async def list_projects(
         .where(Conversation.project_id == Project.id)
         .exists()
     )
-    query = select(Project).where(Project.user_id == current_user.id, has_messages)
+    last_chat = (
+        select(
+            Conversation.project_id.label("project_id"),
+            func.max(Message.created_at).label("last_chat_at"),
+        )
+        .join(Message, Message.conversation_id == Conversation.id)
+        .where(
+            Conversation.user_id == current_user.id,
+            Conversation.project_id.isnot(None),
+            Message.role.in_(("user", "assistant")),
+            visible_conversation_message_filter(),
+        )
+        .group_by(Conversation.project_id)
+        .subquery()
+    )
+    query = (
+        select(Project, last_chat.c.last_chat_at)
+        .outerjoin(last_chat, last_chat.c.project_id == Project.id)
+        .where(Project.user_id == current_user.id, has_messages)
+    )
     if include_thumbnail:
         thumb = (
             select(
@@ -131,17 +150,28 @@ async def list_projects(
     if persona_id:
         query = query.where(Project.persona_id == persona_id)
     query = (
-        query.order_by(Project.updated_at.desc().nulls_last(), Project.id)
+        query.order_by(
+            func.coalesce(last_chat.c.last_chat_at, Project.updated_at, Project.created_at).desc().nulls_last(),
+            Project.id,
+        )
         .offset(skip)
         .limit(limit)
     )
     result = await db.execute(query)
     if not include_thumbnail:
-        return [ProjectResponse.model_validate(project) for project in result.scalars()]
+        responses = []
+        for project, last_chat_at in result:
+            resp = ProjectResponse.model_validate(project)
+            if last_chat_at is not None:
+                resp.updated_at = last_chat_at
+            responses.append(resp)
+        return responses
 
     responses = []
-    for project, output_id, video_url, duration, render_spec in result:
+    for project, last_chat_at, output_id, video_url, duration, render_spec in result:
         resp = ProjectResponse.model_validate(project)
+        if last_chat_at is not None:
+            resp.updated_at = last_chat_at
         if is_export_location(video_url):
             if matches_export_location(video_url, current_user.id, project.id, output_id):
                 resp.thumbnail_url = resolve_stored_url(video_url)
@@ -382,7 +412,11 @@ async def list_project_conversations(
     conv_ids = [c.id for c in conversations]
     count_rows = (
         await db.execute(
-            select(Message.conversation_id, func.count(Message.id))
+            select(
+                Message.conversation_id,
+                func.count(Message.id),
+                func.max(Message.created_at),
+            )
             .where(
                 Message.conversation_id.in_(conv_ids),
                 Message.role.in_(("user", "assistant")),
@@ -391,7 +425,8 @@ async def list_project_conversations(
             .group_by(Message.conversation_id)
         )
     ).all()
-    counts = {cid: int(cnt) for cid, cnt in count_rows}
+    counts = {cid: int(cnt) for cid, cnt, _ in count_rows}
+    last_chat_at_by_conv = {cid: last_at for cid, _, last_at in count_rows}
 
     active_export_convs = set(
         await db.scalars(
@@ -440,16 +475,27 @@ async def list_project_conversations(
     }
     active_convs = active_export_convs | active_media_convs | (active_turn_convs - pending_question_convs)
 
+    # Sort strictly by real last chat message time (fallback to created_at when empty),
+    # so viewing or renaming a conversation never hijacks its chronological order.
+    conversations.sort(
+        key=lambda c: (
+            last_chat_at_by_conv.get(c.id) or c.created_at or datetime.min.replace(tzinfo=UTC),
+            str(c.id),
+        ),
+        reverse=True,
+    )
+
     summaries: list[ProjectConversationSummary] = []
     for conv in conversations:
         compact = (conv.context or {}).get("compact_summary")
+        last_activity_at = last_chat_at_by_conv.get(conv.id) or conv.created_at
         summaries.append(
             ProjectConversationSummary(
                 id=conv.id,
                 project_id=project_id,
                 title=conv.title,
                 created_at=conv.created_at,
-                updated_at=conv.updated_at,
+                updated_at=last_activity_at,
                 message_count=counts.get(conv.id, 0),
                 has_active_job=conv.id in active_convs,
                 has_pending_question=conv.id in pending_question_convs,

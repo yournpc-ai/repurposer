@@ -81,6 +81,8 @@ export interface ActivityFramePayload {
    * 不参与排序。The reducer replaces frames wholesale — the latest frame's
    * `at` wins, no field-level merging. */
   at?: string
+  /** Optional settle timestamp (ISO) for active->settled work spans. */
+  settled_at?: string
   /** iter-3 S7 (E7): the real elapsed of a genuinely-active span, present
    * only on its settling frame — a born-completed milestone is an instant
    * fact and carries none. Read/repair spans anchor the elapsed at EXECUTE
@@ -469,6 +471,8 @@ export interface OverlayMessage {
    * mid-run QA archives by real time (#5: the stream never scrambles).
    * Server-rebuilt items carry the row's created_at; live pushes stamp now. */
   at?: string
+  /** Optional settle timestamp (ISO) for active->settled work spans. */
+  settled_at?: string
   /** Files uploaded mid-conversation (the chat's attach button) — rendered
    * as attachment chips on the user bubble. */
   assets?: ProjectAsset[]

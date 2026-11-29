@@ -57,15 +57,21 @@ const TOUR_SEEN_KEY = "repurposer-tour-seen"
 
 const COMPOSER_TOUR_STEPS: TourStepDef[] = [
   {
+    target: "[data-tour='composer-prompt']",
+    titleKey: "tour.composer.promptTitle",
+    descKey: "tour.composer.promptDesc",
+    side: "bottom",
+  },
+  {
     target: "[data-tour='composer-assets']",
     titleKey: "tour.composer.assetsTitle",
     descKey: "tour.composer.assetsDesc",
     side: "bottom",
   },
   {
-    target: "[data-tour='composer-prompt']",
-    titleKey: "tour.composer.promptTitle",
-    descKey: "tour.composer.promptDesc",
+    target: "[data-tour='composer-effort']",
+    titleKey: "tour.composer.effortTitle",
+    descKey: "tour.composer.effortDesc",
     side: "bottom",
   },
 ]
@@ -334,6 +340,7 @@ export function HomeComposer({
               onChange={setReasoningEffort}
               disabled={isGenerating}
               side="bottom"
+              data-tour="composer-effort"
             />
           </div>
           <ComposerSendButton

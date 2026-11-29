@@ -16,6 +16,7 @@ interface ReasoningEffortPillProps {
   disabled?: boolean
   side?: "top" | "bottom"
   className?: string
+  "data-tour"?: string
 }
 
 export function ReasoningEffortPill({
@@ -24,6 +25,7 @@ export function ReasoningEffortPill({
   disabled = false,
   side = "top",
   className,
+  "data-tour": dataTour,
 }: ReasoningEffortPillProps) {
   const { t } = useTranslation()
 
@@ -43,13 +45,14 @@ export function ReasoningEffortPill({
       <DropdownMenu
         side={side}
         align="start"
-        width={220}
+        width={248}
         title={t("composer.reasoningEffort.title")}
         items={items}
         trigger={({ open, triggerProps }) => (
           <button
             type="button"
             disabled={disabled}
+            data-tour={dataTour}
             {...triggerProps}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full border border-transparent px-2.5 text-xs font-medium text-muted-foreground transition-colors",

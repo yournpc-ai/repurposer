@@ -215,7 +215,7 @@ const zh: Resources = {
     "play": "播放演示",
     "pause": "暂停演示",
     "replies": {
-      "product-promo": "开头是滴管使用特写，下面加了简洁的产品标题。\n想换标题或调节奏，接着说就行。",
+      "product-promo": "前 20 秒立住行业痛点与左右对照，中段切入官网实测画面与逐句标注，结尾定格品牌宣言。\n想调整节奏或换风格，接着说就行。",
       "talking-head": "栏目标签放在顶部，本期标题从人物下方滑入。\n想调整标题出现的时间，接着说就行。",
       "text-animation": "文案没有改，已按语义安排文字节拍和重点动效。\n指定某一句，就能继续换动画、调速度或改配色。",
       "knowledge-explainer": "月球实拍旁放了简短解释，说明我们从地球上看到了什么。\n想多讲一点或调整排版，接着说就行。"
@@ -223,7 +223,7 @@ const zh: Resources = {
     "disclosure": "素材剪辑示例 · 对话示意",
     "disclosureShort": "交互示意",
     "requests": {
-      "product-promo": "给这款精华做个短宣传片，开头先展示滴管怎么用。",
+      "product-promo": "给 https://www.legitevi.com/en 做一部品牌宣传片。",
       "talking-head": "给这段播客片段加上栏目标签和入场标题。",
       "text-animation": "在霓虹背景上做一段「Light in motion」的文字动画，文案不要改。",
       "knowledge-explainer": "用月球实拍和简短的屏幕文字，讲清楚月相为什么会变化。"
@@ -231,16 +231,16 @@ const zh: Resources = {
     "steps": {
       "product-promo": {
         "understand": {
-          "active": "正在查找滴管特写…",
-          "done": "已查找滴管特写。"
+          "active": "正在采集官网内容与品牌色…",
+          "done": "已提取官网事实与品牌色。"
         },
         "storyboard": {
-          "active": "正在把特写放在开头…",
-          "done": "已把特写放在开头。"
+          "active": "正在按旁白主时钟编排分镜…",
+          "done": "已编排分镜与官网标注。"
         },
         "produce": {
-          "active": "正在加入产品标题…",
-          "done": "已加入产品标题。"
+          "active": "正在合成配音、音效并导出成片…",
+          "done": "已导出 1080p 品牌宣传片。"
         }
       },
       "talking-head": {
@@ -386,7 +386,7 @@ const zh: Resources = {
     gallery: {
       heading: "还没想好做什么？看看这些。",
       intro: "看看不同的视频方向，从接近你想法的那个开始。",
-      create: "用它开始创作",
+      create: "使用提示词",
       items: {
         "product-promo": {
           title: "产品宣传",
@@ -521,7 +521,7 @@ const zh: Resources = {
       previousPage: "上一页",
       template: "模板",
       useTemplate: "用此模板",
-      makeSimilar: "做同款",
+      makeSimilar: "使用提示词",
       playSound: "播放声音",
       mute: "静音",
       emptyDemo: "这个分类暂无样片。",
@@ -529,8 +529,11 @@ const zh: Resources = {
       requiredSlot: "请先补充选中的必填内容。",
       demos: {
         "product-promo": {
-          prompt:
-            "新品发布：[产品名与本次上新的亮点]\n开场画面（可选）：[optional:想先展示的产品细节]",
+          prompt: "给 [网址] 做一部宣传片",
+        },
+        "product-promo-oxvalue-swiss": {
+          title: "瑞士极简风产品演示",
+          prompt: "给 [网址] 做一部宣传片",
         },
         "talking-head": {
           prompt:
@@ -574,13 +577,11 @@ const zh: Resources = {
         },
         "product-promo-oxvalue-product-evidence": {
           title: "产品实证",
-          prompt:
-            "宣传片官网链接：[你的网站链接]\n重点卖点（可选）：[optional:希望用画面展示的优势]",
+          prompt: "给 [网址] 做一部宣传片",
         },
         "product-promo-oxvalue-energy-arc": {
           title: "动势节奏",
-          prompt:
-            "宣传片官网链接：[你的网站链接]\n开场重点（可选）：[optional:希望最先出现的产品细节]",
+          prompt: "给 [网址] 做一部宣传片",
         },
         "text-short-clear-rhythm": {
           title: "清晰节奏",
@@ -2231,11 +2232,15 @@ const zh: Resources = {
     done: "完成",
     stepOf: "第 {{current}} 步，共 {{total}} 步",
     composer: {
-      assetsTitle: "添加你的素材",
+      promptTitle: "说出想法或贴上官网链接",
+      promptDesc:
+        "直接描述想要的成片或粘贴网站链接。输入 @ 引用已上传素材，输入 / 选用创作模板。",
+      assetsTitle: "随时补充参考素材",
       assetsDesc:
-        "视频、音频、幻灯片、照片或文字稿都行，有什么放什么。也可以先不上传，直接在下面写想法。",
-      promptTitle: "说明要做什么",
-      promptDesc: "写下想要的结果。用 @ 点名已上传的素材，然后发送。",
+        "支持视频、图片、音频或文稿；手头没有素材也可以跳过，直接发网址或想法开剪。",
+      effortTitle: "按需调节思考深度",
+      effortDesc:
+        "默认使用极深思考（XHigh）兼顾节奏与成片质感；轻量小改可切低/中档更快响应。",
     },
   },
   notifications: {

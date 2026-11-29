@@ -149,24 +149,6 @@ location /api/ {
 }
 ```
 
-For IP-based page language, configure nginx to look up the visitor's country
-and overwrite `X-Visitor-Country` when proxying to the web container. For
-example, with the HTTP GeoIP2 module and an up-to-date GeoLite2 Country database:
-
-```nginx
-# http context
-geoip2 /etc/nginx/GeoLite2-Country.mmdb {
-    $visitor_country country iso_code;
-}
-
-# Inside the existing web location
-proxy_set_header X-Visitor-Country $visitor_country;
-```
-
-If nginx sits behind a CDN, use the client address supplied by the trusted
-CDN for this lookup. A visitor with no saved language gets Simplified Chinese
-for `CN` and English for any other or missing country code.
-
 - Web build arg: `VITE_API_URL=https://<your-domain>` (**no trailing `/api`**; the value is inlined into the JS bundle at build time, so changing it requires `--build web`, not a restart).
 - Pitfall: `proxy_pass http://127.0.0.1:8000/;` (with trailing slash) strips the `/api/` prefix. Pairing that with a bundle base that ends in `/api` produces the double-`/api/api/v1/...` URL shape — it only works while both misconfigurations stay in lockstep and breaks confusingly during partial deploys.
 - Rebuild `api`/`worker`/`web` together (`docker compose up -d --build api worker web`) so new frontend bundles never call routes an old api image doesn't have.

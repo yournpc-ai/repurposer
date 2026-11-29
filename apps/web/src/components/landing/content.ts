@@ -17,10 +17,10 @@ export type LandingGalleryItem = {
 export const LANDING_GALLERY: readonly LandingGalleryItem[] = [
   {
     id: "product-promo",
-    skill: { kind: "builtin", skill_id: "promo-video", version: "bdd94be16d60fa8f" },
+    skill: { kind: "builtin", skill_id: "brand-promo", version: "1.0.0" },
     videoUrl:
-      "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-demo-agentveil-in-motion-420b7ffe.mp4",
-    posterUrl: "/gallery/product-demo-agentveil-in-motion-420b7ffe.jpg",
+      "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-legitevi-49082075.mp4",
+    posterUrl: "/gallery/showcase/product-promo.webp",
   },
   {
     id: "talking-head",
