@@ -23,12 +23,37 @@ degradation is automatic.
   parallel calls / reasoning control), declared per provider.
 """
 
+import contextvars
 from collections.abc import Awaitable, Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar
 
 from pydantic import BaseModel
+
+ReasoningEffort = Literal["low", "medium", "high", "xhigh", "max"]
+
+_reasoning_effort_var: contextvars.ContextVar[ReasoningEffort | None] = contextvars.ContextVar(
+    "llm_reasoning_effort",
+    default=None,
+)
+
+
+def current_reasoning_effort() -> ReasoningEffort | None:
+    return _reasoning_effort_var.get()
+
+
+@contextmanager
+def bind_reasoning_effort(effort: ReasoningEffort | None):
+    if effort is None:
+        yield
+        return
+    token = _reasoning_effort_var.set(effort)
+    try:
+        yield
+    finally:
+        _reasoning_effort_var.reset(token)
 
 
 class LLMError(Exception):

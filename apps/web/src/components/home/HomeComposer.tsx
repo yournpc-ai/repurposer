@@ -22,6 +22,8 @@ import { Card } from "@/components/ui/card-clean"
 import { AssetChips } from "@/components/home/AssetChips"
 import { ComposerPanelButton } from "@/components/composer/ComposerPanelButton"
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
+import { ReasoningEffortPill } from "@/components/composer/ReasoningEffortPill"
+import { useReasoningEffort } from "@/lib/reasoningEffort"
 import { AssetsPanel } from "@/components/composer/AssetsPanel"
 import { Tour, type TourStep } from "@/components/ui/tour"
 import {
@@ -94,6 +96,7 @@ export function HomeComposer({
   // staging session (useStagingUploads) — Generate never waits on the wire;
   // the chips carry the upload lifecycle (spinner+% / retry / ×).
   const { staged, addFiles, removeStaged, retryStaged, clearStaged } = useStagingUploads()
+  const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [tourOpen, setTourOpen] = useState(false)
 
@@ -313,18 +316,26 @@ export function HomeComposer({
             onSubmit={handleGenerate}
           />
         </div>
-        <div className="flex items-center justify-between" onClick={focusEditor}>
-          <ComposerPanelButton
-            icon={Plus}
-            label={t("composer.assets")}
-            open={assetsOpen}
-            onOpenChange={setAssetsOpen}
-            popoverSide="bottom"
-            align="start"
-            data-tour="composer-assets"
-          >
-            <AssetsPanel items={staged} onAdd={addFiles} onRemove={removeStaged} onRetry={retryStaged} />
-          </ComposerPanelButton>
+        <div className="flex items-center justify-between gap-2" onClick={focusEditor}>
+          <div className="flex items-center gap-1">
+            <ComposerPanelButton
+              icon={Plus}
+              label={t("composer.assets")}
+              open={assetsOpen}
+              onOpenChange={setAssetsOpen}
+              popoverSide="bottom"
+              align="start"
+              data-tour="composer-assets"
+            >
+              <AssetsPanel items={staged} onAdd={addFiles} onRemove={removeStaged} onRetry={retryStaged} />
+            </ComposerPanelButton>
+            <ReasoningEffortPill
+              value={reasoningEffort}
+              onChange={setReasoningEffort}
+              disabled={isGenerating}
+              side="bottom"
+            />
+          </div>
           <ComposerSendButton
             data-tour="composer-send"
             disabled={isGenerating}

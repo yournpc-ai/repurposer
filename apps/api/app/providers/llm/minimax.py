@@ -275,9 +275,12 @@ class _MiniMaxToolMarkupStripper:
 def _generation_options(temperature: float, thinking: bool | None) -> dict:
     if settings.minimax_model.casefold() == MINIMAX_FLASH_MODEL.casefold():
         # Flash always thinks. Fast routing requests use its lowest supported effort.
+        from app.providers.llm.base import current_reasoning_effort
+
+        effort = current_reasoning_effort() or settings.minimax_reasoning_effort
         return {
             "thinking": {"type": "adaptive"},
-            "reasoning_effort": "low" if thinking is False else settings.minimax_reasoning_effort,
+            "reasoning_effort": "low" if thinking is False else effort,
         }
     options = {"temperature": temperature}
     if thinking is not None:

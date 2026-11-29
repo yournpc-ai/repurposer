@@ -402,6 +402,7 @@ export type DisplayRole =
   | "decision"
   | "activity"
   | "failure_checkpoint"
+  | "turn_stopped"
 
 export interface FailureCheckpoint {
   code?: string

@@ -463,6 +463,16 @@ const en = {
     // supported type (the ASSETS_ACCEPT list).
     dropHint: "Drop files to upload",
     dropInvalid: "That file type isn't supported yet",
+    reasoningEffort: {
+      title: "Thinking Effort",
+      options: {
+        low: { short: "Fast", label: "Fast", description: "Quickest replies for small tweaks" },
+        medium: { short: "Balanced", label: "Balanced", description: "Good balance of speed and quality" },
+        high: { short: "Deep", label: "Deep", description: "Strong multi-step editing precision" },
+        xhigh: { short: "Extra Deep", label: "Extra Deep (Default)", description: "Most reliable pacing and craft" },
+        max: { short: "Max", label: "Max", description: "Maximum reasoning depth, slower" },
+      },
+    },
     // Honest Auto panel (2026-08-30): every row is the pipeline's REAL
     // per-modality assignment, read-only — no selectable rows while each
     // modality has exactly one provider.
@@ -1328,6 +1338,7 @@ const en = {
     assistantLabel: "Rookie",
     userLabel: "You",
     thinking: "Thinking...",
+    turnStopped: "This turn has been stopped.",
     thinkingPhases: {
       capturing: "Reading the pages…",
       storyboarding: "Designing the storyboard…",

@@ -20,11 +20,13 @@ MediaJob 固定旁白、音乐或图片，成功回执包含所属项目、快�
 
 自然正文和 `answer` 均可结束编辑。保存回执足以支持“图片已左移”；尚未看片时可以直接交代修改。能在 Chat 打开预览、模型实际收到样帧或声音、用户点击播放，是不同事实。正文只陈述实际发生的事，明确要求播放的窗口须真实提供。
 
-部分写入后遇到拒绝、预算耗尽或中断，结算应读取原 opening 的 `editor_commits`、对应作品内容与 Job/Output 回执，区分本轮所改和并发推进后的当前稿。比如“片尾字幕已延长半秒，主画面还没延长。之前交付的文件仍可打开，可以从当前稿继续。”保留已保存的修改，同一条持久消息供 Live 与 Replay 展示。无进展、预算耗尽和终止性拒绝由普通结束入口写正文。流式供应商异常沿失败出口持久化同一条事实消息，终帧携带该行 ID 和正文。[I8 评审](tasks/i8.md#15-现行处置与交付)
+**手动 Stop 与系统提前终止严格分流**：
+- **手动 Stop（0ms 刹车，零 LLM 调用）**：客户端按原 opening 发送 `POST /turns/{turn_id}/stop`（提交可见前沿）；前端 0ms 即时冻结所有 `in_progress` 步骤为静态 `stopped` 图标（并挂回用户行防止卡片消失）、封口工作折叠并显示固定文案「本轮对话已终止」（英文 `"This turn has been stopped."`，`displayRole: "turn_stopped"`，不展示操作按钮）。服务端原子提交 `turn_state = "cancelled"`、写入固定 `turn_stopped` 行并取消后台任务（空可见前沿仍撤回 opening）。
+- **系统提前终止（`no_progress` / `exhausted` / 拒绝收尾 / 崩溃恢复）**：冻结遗留 `in_progress` 步骤为 `stopped`，走 `compose_graceful_partial_reply`（`thinking=False`，12s 超时兜底）由 LLM 以剪辑师口吻自然交代最新已保存草稿与下一步，已彻底移除旧版逐版拼接流水账代码（`partial_edit_text`）。
 
-- SSE 提供 turn.started、assistant.row.append、assistant.row.update 和回合完成或失败通知。消息顺序使用会话内 seq。原生 Tool Group 以 group_id 与 call_index 排序，call_id 标识各成员，各自保留结果。
-- 客户端按原 opening 发送 Stop，提交实际可见的正文前缀、Activity 和组件 ID。空可见前沿可撤回 opening。已提交版本、固定媒体、Output 与账本按原身份保留。
-- 刷新读取原会话消息、原问题和作品引用，同一执行消息可由 Job 更新。Worker 与请求端恢复共用 opening 的数据库锁和持久回执。恢复时原请求、已执行操作、当前 head 与尚未授予的费用仍然可区分。
+- SSE 提供 `turn.started`、`decision.committed`、`assistant.row.append`、`assistant.row.update` 和回合完成或失败通知。消息顺序使用会话内 `seq`。原生 Tool Group 以 `group_id` 与 `call_index` 排序，`call_id` 标识各成员，各自保留结果。
+- `ask_user` 回答续行（`routes.py` + `service.py`）与导出回执（`editor_media.py`）均继承同一 `run_id`，确保回答后在原折叠内无缝续接工具循环且导出中途不分裂重复折叠；工作时长自动扣除用户等待耗时。
+- 刷新读取原会话消息、原问题和作品引用，同一执行消息可由 Job 更新。Worker 与请求端恢复共用 opening 的数据库锁和持久回执。每个已结束用户大轮（`turnId`）仅在最后一条可见助手正文展示 `MessageActionBar`。
 - 分镜展示 ACK 验证消息、确切版本和 digest。授权在其对应的原生调用上处理。组件按原消息的 blocks、output_refs 及 reviewed_version 回放。用户下载的文件来自所选 Output 的授权播放接口。
 
 Chat 前端的文件归属、字段、排序与恢复见 [UI 交接](tasks/agent-editor-evidence/iteration-6/ui-handoff.md)。作品编辑、音频、字幕和专业剪辑扩展见 [Video Project](VIDEO_PROJECT.md)。

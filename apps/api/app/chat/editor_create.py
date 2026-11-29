@@ -724,19 +724,26 @@ class CreateVideoArgs(BaseModel):
     style_preset: StylePresetId | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
-        description="Optional orthogonal CompositionStyle preset (institutional_dark, swiss_paper, vox_editorial, kinetic_anime).",
+        description=(
+            "Orthogonal film visual grammar preset (institutional_dark, swiss_paper, vox_editorial, kinetic_anime). "
+            "Independent of website light/dark polarity: pick the preset matching the chosen creative direction; "
+            "it owns the film's default canvas polarity, typography feel, and surface rhythm."
+        ),
     )
     accent_color: str | None = Field(
         default=None,
         pattern=r"^#[0-9A-Fa-f]{6}$",
         exclude_if=lambda v: v is None,
-        description="Optional hex accent override paired with style_preset (prefer real brand CSS accent_color).",
+        description="Optional hex brand accent override (prefer real brand CSS accent_color from brand_palette_facts); works orthogonally across any style_preset.",
     )
     canvas_bg: str | None = Field(
         default=None,
         pattern=r"^#[0-9A-Fa-f]{6}$",
         exclude_if=lambda v: v is None,
-        description="Optional hex brand canvas background override paired with style_preset (e.g. website css_facts.canvas_bg); ink & surface contrast adapt automatically.",
+        description=(
+            "Optional hex canvas background override ONLY when intentionally mirroring the website's exact surface color. "
+            "Omit to let style_preset own the film's canvas polarity (e.g. obsidian dark for institutional_dark, paper white for swiss_paper)."
+        ),
     )
     voice_id: str | None = Field(
         default=None,

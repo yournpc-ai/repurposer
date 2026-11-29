@@ -1516,12 +1516,17 @@ async def answer_question(
                     on_row_append=on_row_append,
                 )
     elif question.kind == "question":
+        from app.providers.llm.base import bind_reasoning_effort
+
         activity_run_id = ((activity.intent or {}).get("run_id") if activity is not None else None)
         run_id = (activity_run_id if isinstance(activity_run_id, str) and activity_run_id else None) or run_id or str(uuid4())
-        with bind_conversation_turn(
-            conversation_id=conversation.id, turn_id=turn_id or message.id,
-            project_id=conversation.project_id,
-        ) as _usage_bind:
+        with (
+            bind_conversation_turn(
+                conversation_id=conversation.id, turn_id=turn_id or message.id,
+                project_id=conversation.project_id,
+            ) as _usage_bind,
+            bind_reasoning_effort(data.reasoning_effort),
+        ):
             follow_up = (
                 await _continue_chat_answer(
                     db,
@@ -2167,9 +2172,8 @@ async def stop_turn_at_visible_frontier(
         "stop_requested_at": now,
         "stop_visible": frontier.model_dump(mode="json"),
     })
-    if committed:
-        from app.chat.editor_recovery import report_committed_edits
-        await report_committed_edits(db, row, user_stopped=True)
+    from app.chat.editor_recovery import report_committed_edits
+    await report_committed_edits(db, row, user_stopped=True)
     row.turn_state = "cancelled"
     await db.commit()
     return "cancelled"
@@ -2336,10 +2340,15 @@ async def execute_chat_turn(
     run_id: str | None = None,
 ) -> ChatResponse:
     """chat() phase 2: run the agent turn, commit once, assemble the response."""
-    with bind_conversation_turn(
-        conversation_id=prepared.conversation_id, turn_id=prepared.user_message.id,
-        project_id=prepared.project.id,
-    ) as usage:
+    from app.providers.llm.base import bind_reasoning_effort
+
+    with (
+        bind_conversation_turn(
+            conversation_id=prepared.conversation_id, turn_id=prepared.user_message.id,
+            project_id=prepared.project.id,
+        ) as usage,
+        bind_reasoning_effort(request.reasoning_effort),
+    ):
         assistant_message, answered = await _plan_turn(
             db, prepared.user_id, prepared.conversation, prepared.project, request,
             skill=prepared.skill,

@@ -4,30 +4,59 @@
 
 | 操作 | 写入或读取 | 恢复身份 |
 | --- | --- | --- |
-| 首稿与即时剪辑 | `create_video` 支持 `shots` 与原生 `motion_blocks`（含资源绑定、正交 `style_preset` 与幕间 `transition_after`）原子提交 v1；`insert_motion_block` 支持平滑自动扩展画布总时长（上限 180s、间隔上限 2s）；`apply_composition_edits` 校验 head 和 digest，保存新的 CompositionVersion | 原生调用、版本、结果回执 |
-| 预览 | preview_range 读取指定版本和窗口的真实帧及混音分析 | 版本、范围、预览摘要 |
+| 首稿与即时剪辑 | `create_video` 支持 `shots`（含 `visual_component` 定制 TSX 幕）与 18 个原生 `motion_blocks`（含资源绑定、正交 `style_preset` / `accent_color` 与幕间 `transition_after`）原子提交 v1；`insert_motion_block` 支持平滑自动扩展画布总时长（上限 180s、间隔上限 2s）；`update_motion_block` 幂等空操作返回 `ok=True`（`status="unchanged"`）不误触熔断；`apply_composition_edits` 校验 head 和 digest，保存新的 CompositionVersion | 原生调用、版本、结果回执 |
+| 预览 | `preview_range` 读取指定版本和窗口（支持 `ranges` 批量 2–3 个 4–6s 关键短窗）的真实帧及混音分析 | 版本、范围、预览摘要 |
 | 图片、旁白、音乐 | MediaJob 复用媒体领域实现，固定 SourceSnapshot，结算已有钱包 | 项目、opening、call、Job、claim_token |
-| 音效合成 | `generate_sfx` 经 `apps/render` 调 `@repurposer/sound-engine` 零积分确定性合成 48 kHz WAV，固定为 SourceSnapshot；已有作品时支持传 `place_at_seconds` / `gain_db` 原子一步落轨至 `effect` 音频轨 | owner、project、spec_sha256、wav_digest、可选版本回执 |
-| 整片风格换装 | `set_composition_style` 经 `apply_composition_edits` 原子切换 `settings.style`、画布底色、Motion Block 继承与派生字幕（保护 `independent` 字幕与全部音频轨不动） | 原生调用、版本、风格回执 |
-| 文字与字幕增改 | `insert_text`（直写花字/角标/双语字幕或由已对齐音频/ASR 生成派生字幕轨）与 `edit_text`（按 `clip`/`track`/`all_derived_captions` 原子编辑文案、安全区位置与 11 套行业预设，含 `karaoke_focus` 逐词动画自动重建与 `independent` 字幕/音频轨保护） | 原生调用、版本、文字回执 |
-| 模板固化与换料 | `save_composition_as_skill` 脱敏提取 `slot_blueprint_v1`（含 `blueprint.style`，并下发 `skill_saved` 回执提供「编号槽位宣传片」快捷预览入口）；`instantiate_skill_blueprint` 按槽位与可选 `style_preset`/`accent_color` 跨风格换料并原子提交新版本；独立 Slot 宣传片工具（`app/skills/slot_preview.py`、`/api/v1/skills/*`、`scripts/render_slot_preview.py`、`SlotPreviewDialog.tsx`）支持全 13 块 `[01]..[N]` 预览、4 风格切换与 1080p MP4 导出 | SkillVersion、blueprint digest、CompositionVersion |
-| 正式导出 | ExportJob 锁定版本，Renderer 上传后核对 MP4，提交 Output、资金和回执 | 版本、Job、对象 key、实际字节摘要 |
-| 审阅、交付 | review_video 读取实际 Output，deliver_video 核对已审阅身份 | 持久消息、版本和 Output 引用 |
+| 音效合成 | `generate_sfx` 经 `apps/render` 调 `@repurposer/sound-engine` v3（24 类 80 配方）零积分确定性合成 48 kHz WAV，固定为 SourceSnapshot；已有作品时支持传 `place_at_seconds` / `align_peak_at_seconds` / `gain_db` 原子一步落轨至 `effect` 音频轨 | owner、project、spec_sha256、wav_digest、可选版本回执 |
+| 整片风格换装 | `set_composition_style` 经 `apply_composition_edits` 原子切换 `settings.style`（4 套正交风格预设：`institutional_dark` / `swiss_paper` / `vox_editorial` / `kinetic_anime`）、画布底色、Motion Block 继承与派生字幕（保护 `independent` 字幕与全部音频轨不动） | 原生调用、版本、风格回执 |
+| 文字与字幕增改 | `insert_text`（直写花字/角标/双语字幕或由已对齐音频/ASR 生成派生字幕轨）与 `edit_text`（按 `clip`/`track`/`all_derived_captions` 原子编辑文案、安全区位置与 10 套行业预设，含 `karaoke_focus` 逐词动画自动重建与 `independent` 字幕/音频轨保护） | 原生调用、版本、文字回执 |
+| 模板固化与换料 | `save_composition_as_skill` 脱敏提取 `slot_blueprint_v1`（含 `blueprint.style`，并下发 `skill_saved` 回执提供「编号槽位宣传片」快捷预览入口）；`instantiate_skill_blueprint` 按槽位与可选 `style_preset`/`accent_color` 跨风格换料并原子提交新版本；独立 Slot 宣传片工具（`app/skills/slot_preview.py`、`/api/v1/skills/*`、`scripts/render_slot_preview.py`、`SlotPreviewDialog.tsx`）支持全 18 块 `[01]..[N]` 预览、4 风格切换与 1080p MP4 导出 | SkillVersion、blueprint digest、CompositionVersion |
+| 正式导出与自动交付 | `export_video` 锁定版本、创建 ExportJob，Renderer 上传并核对真实字节与流信息后，同事务提交 Output、账本与持久化交付消息自动送达 Chat；`review_video` 仅用于用户显式 `@output` 审阅历史成片 | 版本、Job、对象 key、实际字节摘要、Output 引用 |
 
 ## 模型推理分档与端到端创作管线
 
-- **模型推理分档（`app/agents/tool_loop.py` & `app/providers/llm/minimax.py`）**：视频编辑/导演轮（`"video_target" in caller_state`）默认开启 `thinking={"type": "adaptive"}`、`reasoning_effort="xhigh"`、`reasoning_split=True`，保证多幕节奏规划、DOM 坐标选择与音画踩点质量；普通轻量对话与 `app/chat/warmup.py` 启动预热保持 `thinking=False`（`reasoning_effort="low"`）以控制首字延迟。
+- **模型推理分档与 Composer 实时切换（`app/providers/llm/base.py` & `minimax.py` & `ReasoningEffortPill.tsx`）**：
+  - 视频编辑/导演轮默认开启 `thinking={"type": "adaptive"}`、`reasoning_effort="xhigh"`、`reasoning_split=True`；
+  - Home 与 Chat 输入框均提供 Affect UI 风格的思考深度切换胶囊（`low` / `medium` / `high` / `xhigh` / `max`，默认 `xhigh`，本地持久同步），通过 `ChatRequest.reasoning_effort` / `AnswerRequest.reasoning_effort` 透传并在服务层由 `contextvars`（`bind_reasoning_effort`）按轮覆盖（0 新 SQL 列）；
+  - 轻量路由、`app/chat/warmup.py` 启动预热与提前收尾总结保持 `thinking=False`（`reasoning_effort="low"`）。
+- **四层正交风格解耦 + 6 大内置 Skill**：
+  - `analyze_brand` 返回纯事实 `brand_palette_facts`（实测 `website_bg`、`accent_color`、`heading_font`、`theme_polarity`），不再硬编码 `recommended_presets`；
+  - 品牌 `accent_color` 与字体可跨 4 套正交 `style_preset` 自由组合，`canvas_bg` 默认由所选风格预设决定；
+  - 6 大内置 Skill 按用户拍板方向动态路由：`brand-promo`、`kinetic-launch`、`text-animation`、`generative-motion`、`knowledge-explainer`、`talking-head-video`。
+- **端到端闭环主流程图**：
+
+```mermaid
+flowchart TD
+    U["用户发送需求 / 官网链接<br/>(携带 Composer 思考深度档位)"] --> R["首轮静默调研<br/>prepare_video_materials + search_music → analyze_brand"]
+    R --> D{"是否需要导演拍板?<br/>(视觉体裁 / 语言声画 / 叙事切口)"}
+    D -- 是 --> Q["可选引导语(无操作按钮)<br/>+ ask_user 决策卡<br/>Fold 1 封口 · Fold 2 保持活态"]
+    Q --> A["用户提交答案<br/>(后端继承同一 run_id · 扣除等待耗时)"]
+    D -- 否 --> K
+    A --> K["原位无缝续接: load_skill + update_steps + update_focus<br/>(确立贴合体裁的阶段路线图)"]
+    K --> B["主时钟双管线编排 (旁白驱动 / 节拍驱动)<br/>search_blocks/voices/text_presets → create_video<br/>(18 原生 Block + 8 MotionKit 原语 + TSX visual_component)"]
+    B --> P["视觉与音频自检闭环<br/>preview_range (2–3 个关键短窗) → 局部精修 + generate_sfx<br/>(全程 quiet_interim 静默执行 · set_step_status 逐项打勾)"]
+    P --> E["export_video 正式导出 1080p MP4<br/>→ 自动挂载 Output 交付卡 + 全部 Step 自动收清"]
+    E --> F["导演收尾回复 + 成片卡片<br/>(仅该大轮最后一条助手正文展示 Action Bar)"]
+    B -. "用户点 Stop (0ms 刹车)" .-> S1["前端即时冻结 Step 为 stopped + 固定「本轮对话已终止」<br/>后端 /stop 原子置 cancelled 并取消任务 (零 LLM 调用)"]
+    P -. "系统触发上限 / 无法继续" .-> S2["冻结 Step 为 stopped<br/>compose_graceful_partial_reply (LLM 礼貌讲解当前草稿)"]
+```
+
 - **主时钟双管线（Beat Sheet）→ 多轨编排 → 视觉自检**：用户只需给出网址、资料或一句简短意图（无需手写分镜或镜头描述）：
-  1. **采集与理解**：抓取目标网页真实视图/DOM 坐标或读取用户素材，必要时一次 `ask_user` 对齐核心受众/语言/风格基调；
+  1. **采集与理解**：首轮并行 `prepare_video_materials(material_urls=[...])` 与 `search_music({})`，完成 `analyze_brand` 提取实测 `brand_palette_facts`，再围绕「视觉与体裁路线 / 语言与声画形式 / 叙事切口」发起一次 `ask_user` 对齐；
   2. **确立主时钟与节拍骨架（Beat Sheet）**：
-     - *旁白驱动型（产品宣传/知识讲解/口播）*：先定分幕讲稿并生成/对齐旁白，以实测句/词时间轴与 `0.4–0.6s` 幕间气口作为全片节拍骨架；
+     - *旁白驱动型（产品宣传/知识讲解/口播）*：先定通顺完整的口播文稿并经 `create_video` 一次合成/对齐旁白，以实测毫秒级词轨与 `0.4–0.6s` 幕间气口作为全片节拍骨架；
      - *节拍/音乐驱动型（无旁白快剪/悬念预告/动态文字）*：先锁定配乐与关键时间锚点（Beat Grid），不强行注入旁白；
-  3. **围绕节拍骨架多轨编排**：按每拍选择原生 Motion Block（13 块）或真实网页交互/B-Roll 图文叠层（支持幕内 `reveal_at_s` / `callout_steps` 逐拍响应），叠加 BGM 循环与 v2 多轨长短音效（底噪/起势 + 切点重击 + 幕内微点缀）及 5 种电影转场；
-  4. **视觉与音频自检闭环（Eval）**：通过 `preview_range` / `review_video` 抽帧与检查音频能量窗/掩蔽提示，发现遮字、偏移或电平冲突立即单实例修订，验收无误再交付或固化为可复用 Template（必要时可由独立工具生成带数字编号的 Slot 宣传片）。
+  3. **围绕节拍骨架多轨编排**：按戏剧功能自由调度 18 个原生 Motion Block、8 个 `@repurposer/motion-kit` 视觉原语及定制 TSX `visual_component`，叠加 BGM 自主混音与 Sound Engine v3 多轨长短音效及 5 种电影转场；
+  4. **视觉与音频自检闭环（Eval）**：通过 `preview_range` 精准抽检 2–3 个关键短窗、核对 `audio_windows` / `masking_warnings` 与字幕对比度，静默局部精修后调用一次 `export_video` 正式导出并自动交付。
 
 ## Chat 对话过程呈现契约与视频编辑提示词组织
 
-- **视频编辑系统提示词（`apps/api/app/prompts/chat/video_editor.j2`）**：`assemble_video_round` 复用共享的 `_identity_menu.j2`、`_interaction_constitution.j2` 与 `_markdown_speech.j2`，以 5 节结构化 Markdown 明确 5 步剪辑闭环、双主时钟 Beat Sheet、正交风格包与多轨声画/自检纪律、局部修订/Skill 规则及硬安全边界；所有工具参数语法、4 套风格包、11 套文字与字幕预设、13 个 Motion Block 与 22 个 v2 音效配方归位到 `app/chat/editor.py` Schema 与 `creative_catalog`。
+- **视频编辑系统提示词（`apps/api/app/prompts/chat/video_editor.j2`）**：`assemble_video_round` 复用共享的 `_identity_menu.j2`、`_interaction_constitution.j2` 与 `_markdown_speech.j2`，以 4 节结构化 Markdown 明确剪辑美学、导演三支柱提问、代码画笔语法与制片红线；每轮尾部动态上下文注入 `current_roadmap` 保障 `set_step_status` 实时推进；所有工具参数语法、4 套风格包、10 套文字与字幕预设、18 个 Motion Block 与 80 个 Sound Engine v3 音效配方归位到 `app/chat/editor.py` Schema 与 `creative_catalog`。
+- **静默执行纪律与过程呈现契约（`tool_loop.py` + `editor.py` + `activity.py` + `timeline/activity.ts` + `ActivityStream.tsx`）**：
+  - 除 `update_steps` 与 `export_video` 外，全部剪辑/预览/音效微调工具开启 `quiet_interim=True`，且单轮 `MAX_INTERIM_PROSES_PER_TURN = 2`（不再被 `service_per_call` 绕过），避免微调期间频发流水账气泡；
+  - `ask_user` 与回答续行继承同一 `run_id`，前端仅以可见助手正文切分工作折叠（自动兼容提问前有引导语的 Case A 与无引导语的 Case B），回答提交后在原折叠内无缝续接工具循环并自动扣除用户等待耗时；
+  - `MessageActionBar` 按用户大轮（`turnId`）隔离：仅每个已结束大轮的最后一条可见助手正文显示复制/赞踩按钮，提问引导语、过程话与固定 `turn_stopped` 通知永不展示操作按钮；
+  - 其余实时工作轨、三段式状态机与多会话/工作台能力保持统一：Home 与 Chat 复用同一套紧凑 `AssetChips`，草稿卡片与产物面板去除空间方位词（兼容移动端），成片详情页专注「框选区域 / 分镜表 / 下载 MP4」。
 - 设置 `LLM_TRACE_PATH` 后，完整 Provider 交换写入配置的 JSONL。其同级 `turns/<conversation_id>/<turn_id>.jsonl` 按轮保留模板与 Skill 来源、上下文字节数、项目快照、缓存用量和工具执行回执。`<turn_id>.summary.md` 按执行顺序汇总各次调用及产出，重试沿用同一轮记录。
 - **脱敏中段播报、实时阶段焦点与三段式无框工作轨（`tool_loop.py` + `activity.py` + `timeline/liveState.ts` + `ActivityStream.tsx`）**：
   - 服务端在存在 `editor_labels`（含 `composition_id`、`version_id`、`clip_id`、`object_id` 与短前缀映射）时关闭原始 `on_delta` 防内部 ID 泄露，同时保留经 `project_editor_reply` 脱敏后的阶段说明与最终回复；

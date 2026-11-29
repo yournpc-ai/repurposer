@@ -4,11 +4,13 @@ I6 有条件收官。通用文字动画与显式 Skill 的 OxValue 宣传片均�
 
 **2026-11-22 成片存储策略更新**　正式导出与素材共用当前公开 TOS 桶。新成片写入 `exports/`，既有公开测试成片按原对象地址回放。成片预览使用公开直链，上传与带文件名的下载继续使用签名。项目、版本、导出费用和交付检查仍由原有接口负责。下方关于私有桶的记录属于此前的验收环境。
 
-> 更新至 2026-11-26。Agent Editor 的当前顺序见 §0，作品模型和验收标准以 [主合同](tasks/new-agent.md) 为准。下方历史官网项目的阶段和开放事项继续用于核对各自项目。
+> 更新至 2026-11-30。Agent Editor 的当前顺序见 §0，作品模型和验收标准以 [主合同](tasks/new-agent.md) 为准。下方历史官网项目的阶段和开放事项继续用于核对各自项目。
 
 ## 0. 当前里程碑与施工序列
 
-**当前主仓基线为 Sound Engine v3（`eedc401f`）。** 浏览器与 Renderer 共用确定性音效合成，输出 48 kHz 立体声 WAV。Studio Sound Lab 提供影视与交互两域、24 类共 80 个配方的试听和七维调音，可将所选声音及参数引用到对话。Agent 可调整时长、将实测峰值对齐切点，再把固定音源写入工程。旧版本沿原快照回放。声音合同与主观实听的验收边界见[声音架构](MUSIC_ARCHITECTURE.md)。
+**当前进展（2026-11-30 · `feat/ask` 端到端全流程闭环跑通）：** 官网链接 → 调研与品牌色提取 → 导演三支柱 `ask_user`（视觉体裁 / 语言声画 / 叙事切口）→ 原位续接 `update_steps` + `set_step_status` 实时逐项打勾 → `create_video` → `preview_range` → 静默局部精修 + Sound Engine v3 音效 → `export_video` 自动交付 1080p MP4 全链路已首次真实闭环跑通。同步落地：四层正交风格解耦（`brand_palette_facts` 与 4 套 `style_preset` 正交，激活 6 大 Skill / 18 Block / 8 MotionKit 原语 / TSX 手搓）、Composer 思考深度档位（默认 `xhigh`，支持 `low/medium/high/xhigh/max` 实时切换）、0ms 手动 Stop 刹车与系统提前终止 LLM 礼貌收尾隔离，以及 Home/Chat 统一 `AssetChips` 与移动端友好卡片 UI。
+
+**主仓声音与多幕基线：** 浏览器与 Renderer 共用 Sound Engine v3 确定性音效合成，输出 48 kHz 立体声 WAV。Studio Sound Lab 提供影视与交互两域、24 类共 80 个配方的试听和七维调音，可将所选声音及参数引用到对话。Agent 可调整时长、将实测峰值对齐切点，再把固定音源写入工程。旧版本沿原快照回放。声音合同与主观实听的验收边界见[声音架构](MUSIC_ARCHITECTURE.md)。
 
 多幕商业宣传片支持混合素材、转场、配乐包络与单幕续改。已交付作品可保存为 Skill，按槽位替换文案和素材进行复刻。真实成片与恢复验证范围见[多幕与同款合同](tasks/batch2-multiscene-skill.md)。Renderer 音频时钟的生产切换仍待 Linux x86_64 验收与旧缓存排空。独立渲染核心 C 继续冻结。真实模型验收使用 MiniMax；隔离 Gemini 适配器的实测仍需凭据，后续施工方向待定。
 

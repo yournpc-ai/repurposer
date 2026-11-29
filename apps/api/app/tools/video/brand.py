@@ -263,13 +263,12 @@ def _merge_css_brand_facts(
     accents = [c for c in (css_facts.get("accent_colors") or []) if isinstance(c, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", c)]
     return {
         "theme_polarity": polarity,
-        "canvas_bg": str(css_facts["canvas_bg"]).upper(),
+        "website_bg": str(css_facts["canvas_bg"]).upper(),
         "surface_bg": css_facts.get("surface_bg"),
         "primary_ink": css_facts.get("primary_ink"),
         "accent_color": accents[0].upper() if accents else None,
         "heading_font": (typo.get("heading") or {}).get("font_family") if isinstance(typo.get("heading"), dict) else None,
         "body_font": (typo.get("body") or {}).get("font_family") if isinstance(typo.get("body"), dict) else None,
-        "recommended_presets": ["institutional_dark", "kinetic_anime"] if polarity == "dark" else ["swiss_paper", "vox_editorial"],
     }
 
 
@@ -404,10 +403,10 @@ async def analyze_brand(
         source_refs=source_refs,
         color_evidence=color_evidence,
     )
-    css_style = _merge_css_brand_facts(extraction.model_copy(deep=True), snapshots)
+    brand_palette_facts = _merge_css_brand_facts(extraction.model_copy(deep=True), snapshots)
     return profile, {
         "brand_profile": profile.model_dump(mode="json"),
-        **({"css_style_suggestion": css_style} if css_style else {}),
+        **({"brand_palette_facts": brand_palette_facts} if brand_palette_facts else {}),
         "media_files": len(images),
         "citable_line_count": sum(len(frozen_source_lines(snapshot)) for snapshot in snapshots),
         "source_snapshots_unchanged": True,

@@ -1300,7 +1300,7 @@ async def _answer_stream(
                     ).model_dump(mode="json"),
                 )
             )
-        except TurnStopped:
+        except (TurnStopped, asyncio.CancelledError):
             queue.signal_stopped()
         except Exception as exc:  # noqa: BLE001 — terminal frame, not a crash
             logger.exception(

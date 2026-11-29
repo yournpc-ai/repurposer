@@ -450,6 +450,16 @@ const zh: Resources = {
     // 拖入文件全部不符合 ASSETS_ACCEPT 类型时的 toast。
     dropHint: "松开以上传文件",
     dropInvalid: "暂不支持该文件类型",
+    reasoningEffort: {
+      title: "思考深度",
+      options: {
+        low: { short: "极速思考", label: "极速", description: "响应最快，适合简单调整" },
+        medium: { short: "均衡思考", label: "均衡", description: "速度与质量平衡" },
+        high: { short: "深度思考", label: "深度", description: "复杂剪辑与多步编排" },
+        xhigh: { short: "极深思考", label: "极深（默认）", description: "更稳的节奏规划与画面精度" },
+        max: { short: "极限思考", label: "极限", description: "最高推理深度，耗时更长" },
+      },
+    },
     // 诚实 Auto 面板（2026-08-30）：每行都是 pipeline 真实的分模态分配，
     // 只读——每个模态只有一个 provider 时没有可选行。
     modelsRows: {
@@ -1285,6 +1295,7 @@ const zh: Resources = {
     assistantLabel: "Rookie",
     userLabel: "你",
     thinking: "思考中...",
+    turnStopped: "本轮对话已终止",
     thinkingPhases: {
       capturing: "正在读网页…",
       storyboarding: "正在设计分镜…",

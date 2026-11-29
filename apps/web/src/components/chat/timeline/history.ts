@@ -921,6 +921,17 @@ export function mapHistoryRows(
       // 失败行回放: a persisted turn-failure row replays as the SAME grey
       // meta row the live turn.failed frame renders — a refresh keeps the
       // failure's stage and its lawful next step instead of dropping them.
+      if (intentType === "turn_stopped") {
+        if (!(m.content ?? "").trim()) continue
+        pushRow({
+          id: m.id,
+          role: "assistant",
+          content: m.content ?? "",
+          displayRole: "turn_stopped",
+          at: m.created_at,
+        })
+        continue
+      }
       if (intentType === "turn_failed") {
         if (!(m.content ?? "").trim()) continue // never an empty bubble
         const checkpoint =

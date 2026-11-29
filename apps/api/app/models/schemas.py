@@ -686,6 +686,9 @@ class AnswerPayload(BaseModel):
     answered_at: datetime
 
 
+ReasoningEffortLevel = Literal["low", "medium", "high", "xhigh", "max"]
+
+
 class OptionAnswerRequest(BaseModel):
     """Pick one of the question's options (choice questions)."""
 
@@ -693,6 +696,7 @@ class OptionAnswerRequest(BaseModel):
 
     kind: Literal["option"]
     option_id: str
+    reasoning_effort: ReasoningEffortLevel | None = None
 
 
 class FreeformAnswerRequest(BaseModel):
@@ -702,6 +706,7 @@ class FreeformAnswerRequest(BaseModel):
 
     kind: Literal["freeform"]
     text: str
+    reasoning_effort: ReasoningEffortLevel | None = None
 
 
 class GroupAnswerRequest(BaseModel):
@@ -712,6 +717,7 @@ class GroupAnswerRequest(BaseModel):
     _index_answers = field_validator("answers", mode="before")(_index_topics)
 
     answers: list[BriefAnswerItem] = Field(min_length=1, max_length=13)
+    reasoning_effort: ReasoningEffortLevel | None = None
 
 
 class BailAnswerRequest(BaseModel):
@@ -728,6 +734,7 @@ class BailAnswerRequest(BaseModel):
     _index_answers = field_validator("answers", mode="before")(_index_topics)
 
     answers: list[BriefAnswerItem] = Field(default_factory=list, max_length=13)
+    reasoning_effort: ReasoningEffortLevel | None = None
 
 
 # Request body for ``POST /chat/messages/{id}/answer`` — discriminated on
@@ -1783,6 +1790,8 @@ class ChatRequest(BaseModel):
     # The composer's persona choice rides the first message; written into the
     # project brief. Later turns may omit it to keep the stored choice.
     persona_id: UUID | None = None
+    # Optional per-turn thinking depth override chosen in the composer pill.
+    reasoning_effort: ReasoningEffortLevel | None = None
 
 
 class ChatResponse(BaseModel):

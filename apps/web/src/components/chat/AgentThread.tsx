@@ -80,6 +80,8 @@ import {
 import { createSpeechSegments, isSpeechSegmentRow } from "./timeline/speech"
 import { ComposerIconButton } from "@/components/composer/ComposerIconButton"
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
+import { ReasoningEffortPill } from "@/components/composer/ReasoningEffortPill"
+import { useReasoningEffort } from "@/lib/reasoningEffort"
 import {
   mapHistoryRows,
   parseStepsPlan,
@@ -755,6 +757,7 @@ export function AgentThread({
   // the input group as lifecycle chips (uploading → done/error) and ride the
   // next send — picking a file never sends anything by itself.
   const [staged, setStaged] = useState<StagedUpload[]>([])
+  const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
   const fileInputRef = useRef<HTMLInputElement>(null)
   // Source materials shown as attachments on the opening prompt.
   const [assets, setAssets] = useState<ProjectAsset[]>([])
@@ -1009,12 +1012,33 @@ export function AgentThread({
           for (const row of data.items ?? []) noteObservedSeq(row.seq)
           if (history.length > 0) {
             const receipts = new Map(history.map((row) => [row.id, row]))
-            setMessages((prev) => prependMissingHistory(prev.map((m) => {
-              const row = receipts.get(m.serverMessageId ?? m.id)
-              if (row?.jobReceipt && m.jobReceipt) return { ...m, jobReceipt: row.jobReceipt, content: row.content, blocks: row.blocks }
-              if (row?.activity && m.activity?.status === "active") return { ...m, activity: row.activity }
-              return m
-            }), history))
+            const persistedStoppedTurns = new Set(
+              history
+                .filter((row) => row.displayRole === "turn_stopped" && row.turnId)
+                .map((row) => row.turnId as string),
+            )
+            setMessages((prev) =>
+              prependMissingHistory(
+                prev
+                  .filter(
+                    (m) =>
+                      !(
+                        m.id.startsWith("local-stopped:") &&
+                        m.turnId &&
+                        persistedStoppedTurns.has(m.turnId)
+                      ),
+                  )
+                  .map((m) => {
+                    const row = receipts.get(m.serverMessageId ?? m.id)
+                    if (row?.jobReceipt && m.jobReceipt)
+                      return { ...m, jobReceipt: row.jobReceipt, content: row.content, blocks: row.blocks }
+                    if (row?.activity && m.activity?.status === "active")
+                      return { ...m, activity: row.activity }
+                    return m
+                  }),
+                history,
+              ),
+            )
           }
         }
       } catch {
@@ -1993,6 +2017,7 @@ export function AgentThread({
           skill: opts?.skill?.reference,
           attachments: opts?.attachments ?? [],
           persona_id: opts?.personaId,
+          reasoning_effort: reasoningEffort,
           // The sender's surface (2026-09-25 canvas↔chat 联动): panel form
           // = the plan's canvas lives beside this conversation — the reply
           // may name it; every other form stays surface-neutral.
@@ -2595,7 +2620,7 @@ export function AgentThread({
       const data = await streamAnswer<{
         answered_question: QuestionMessage
         follow_up: QuestionMessage | null
-      }>(question.id, body, {
+      }>(question.id, { ...body, reasoning_effort: reasoningEffort }, {
         signal: answerCtrl.signal,
         onDecisionCommitted: ownFrame(({ runId, answeredQuestion }) => {
           decisionCommitted = true
@@ -2939,17 +2964,76 @@ export function AgentThread({
             item.status === "in_progress" ? { ...item, status: "stopped" as const } : item,
           )
         : items
-    setLiveSteps((prev) => (prev ? freeze(prev) : prev))
+    const frozenLive = liveSteps && liveSteps.length >= 2 ? freeze(liveSteps) : null
+    if (frozenLive) setLiveSteps(frozenLive)
     setMessages((prev) =>
       prev.map((m) => {
-        if (!m.steps?.length) return m
-        if (turnId && m.turnId && m.turnId !== turnId && m.id !== turnId && m.serverMessageId !== turnId) {
-          return m
+        const matchesTurn =
+          !turnId || m.turnId === turnId || m.id === turnId || m.serverMessageId === turnId
+        if (!matchesTurn) return m
+        if (m.steps?.length) {
+          const next = freeze(m.steps)
+          return next === m.steps ? m : { ...m, steps: next }
         }
-        const next = freeze(m.steps)
-        return next === m.steps ? m : { ...m, steps: next }
+        if (m.role === "user" && frozenLive) {
+          return { ...m, steps: frozenLive }
+        }
+        return m
       }),
     )
+  }
+
+  const appendLocalStoppedNotice = (turnId?: string | null) => {
+    const resolvedTurnId = turnId ?? adoptCurrentTurnId() ?? undefined
+    const nowMs = Date.now()
+    const nowIso = new Date(nowMs).toISOString()
+    setLiveFocus(null)
+    setThinkingPhase(null)
+    setActivities((prev) => sweepActivities(prev, "cancelled"))
+    setMessages((prev) => {
+      const settledActivities = prev.map((m) => {
+        if (
+          m.activity?.status === "active" &&
+          (!resolvedTurnId || m.turnId === resolvedTurnId)
+        ) {
+          return {
+            ...m,
+            activity: {
+              ...m.activity,
+              status: "cancelled" as const,
+              settled_at: nowIso,
+            },
+          }
+        }
+        return m
+      })
+      const sealed = closeWorkSegment(
+        settledActivities,
+        currentActivityRowKeysRef.current,
+        nowMs,
+      )
+      const localId = `local-stopped:${resolvedTurnId ?? nowMs}`
+      if (
+        sealed.some(
+          (m) =>
+            m.id === localId ||
+            (m.displayRole === "turn_stopped" && (!resolvedTurnId || m.turnId === resolvedTurnId)),
+        )
+      ) {
+        return sealed
+      }
+      return [
+        ...sealed,
+        {
+          id: localId,
+          role: "assistant" as const,
+          content: t("chat.turnStopped"),
+          displayRole: "turn_stopped" as const,
+          turnId: resolvedTurnId,
+          at: nowIso,
+        },
+      ]
+    })
   }
 
   const handleStop = async () => {
@@ -2965,6 +3049,7 @@ export function AgentThread({
         })
         if (response.ok) {
           pauseInProgressSteps(stoppedTurn)
+          appendLocalStoppedNotice(stoppedTurn)
           setPendingQuestion(null)
           setHistoryAttempt((attempt) => attempt + 1)
         }
@@ -2983,6 +3068,7 @@ export function AgentThread({
       if (answerStop && answerStop.controller === controller) {
         answerStop.markStopped()
         pauseInProgressSteps(answerStop.turnId)
+        appendLocalStoppedNotice(answerStop.turnId)
         if (answerStop.turnId) {
           void apiFetch(`/api/v1/chat/turns/${answerStop.turnId}/stop`, {
             method: "POST",
@@ -2996,6 +3082,7 @@ export function AgentThread({
         }
       } else {
         pauseInProgressSteps()
+        appendLocalStoppedNotice()
       }
       controller.abort()
       if (abortRef.current === controller) {
@@ -3026,6 +3113,9 @@ export function AgentThread({
       // outcome already committed by the server, never a second client guess.
       if (outcome.turn_state !== "cancelled" && outcome.turn_state !== "retracted") return
       pauseInProgressSteps(turnId)
+      if (outcome.turn_state === "cancelled") {
+        appendLocalStoppedNotice(turnId)
+      }
       context.stopOutcome = outcome.turn_state
       context.frontier = frontier
       context.stopRequested = true
@@ -3623,6 +3713,12 @@ export function AgentThread({
             label={t("generationOverlay.attachFiles")}
             className="ml-[3px]"
             onClick={() => fileInputRef.current?.click()}
+          />
+          <ReasoningEffortPill
+            value={reasoningEffort}
+            onChange={setReasoningEffort}
+            disabled={chatBusy}
+            side="top"
           />
           <span className="min-w-0 flex-1" />
           {/* The same 36px seat switches between send and the current

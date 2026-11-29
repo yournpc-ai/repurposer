@@ -409,6 +409,7 @@ export function ChatConversation({
                     m.displayRole === "rail_note" ||
                     m.displayRole === "question_framing" ||
                     m.displayRole === "question_framing_stub" ||
+                    m.displayRole === "turn_stopped" ||
                     Boolean(m.questionEcho) ||
                     m.jobReceipt ||
                     m.fromJobReceipt ||

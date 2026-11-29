@@ -36,9 +36,13 @@ services:
       - MANAGED_SKILL_ROOT=/opt/repurposer/skills
       - MANAGED_SKILL_VERSIONS=${MANAGED_SKILL_VERSIONS:-{}}
       - LLM_PROVIDER=${LLM_PROVIDER:-minimax}
+      - LLM_TRACE_PATH=${LLM_TRACE_PATH:-}
       - MINIMAX_API_KEY=${MINIMAX_API_KEY}
       - MINIMAX_MODEL=${MINIMAX_MODEL:-MiniMax-M3.1-Flash}
-      - MINIMAX_BASE_URL=${MINIMAX_BASE_URL:-https://api.minimax.chat/v1}
+      - MINIMAX_BASE_URL=${MINIMAX_BASE_URL:-https://api.minimax.io/v1}
+      - MINIMAX_REASONING_EFFORT=${MINIMAX_REASONING_EFFORT:-xhigh}
+      - MINIMAX_WARMUP_ENABLED=${MINIMAX_WARMUP_ENABLED:-true}
+      - FREESOUND_API_KEY=${FREESOUND_API_KEY:-}
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
       - DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-flash}
       - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
@@ -86,9 +90,13 @@ services:
       - MANAGED_SKILL_ROOT=/opt/repurposer/skills
       - MANAGED_SKILL_VERSIONS=${MANAGED_SKILL_VERSIONS:-{}}
       - LLM_PROVIDER=${LLM_PROVIDER:-minimax}
+      - LLM_TRACE_PATH=${LLM_TRACE_PATH:-}
       - MINIMAX_API_KEY=${MINIMAX_API_KEY}
       - MINIMAX_MODEL=${MINIMAX_MODEL:-MiniMax-M3.1-Flash}
-      - MINIMAX_BASE_URL=${MINIMAX_BASE_URL:-https://api.minimax.chat/v1}
+      - MINIMAX_BASE_URL=${MINIMAX_BASE_URL:-https://api.minimax.io/v1}
+      - MINIMAX_REASONING_EFFORT=${MINIMAX_REASONING_EFFORT:-xhigh}
+      - MINIMAX_WARMUP_ENABLED=${MINIMAX_WARMUP_ENABLED:-true}
+      - FREESOUND_API_KEY=${FREESOUND_API_KEY:-}
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
       - DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-flash}
       - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
@@ -131,6 +139,8 @@ services:
       dockerfile: apps/render/Dockerfile
     environment:
       - RENDER_PORT=3001
+      - COMPONENT_BAKE_ENABLED=${COMPONENT_BAKE_ENABLED:-false}
+      - RENDER_PROXY=${RENDER_PROXY:-}
     restart: unless-stopped
 
   web:

@@ -11,11 +11,12 @@ metadata:
 
 有旁白的商业宣传片，**先有一篇自身通顺、优雅、有章法的好文章，再用极简高级的画面与精准卡点动效去放大它**。先读官网真实卖点与实测 CSS 品牌视觉（`css_facts` / `brand_profile`），再按产品气质与用户所选方向构思完整文稿与叙事结构，绝不为了迁就画面格子把口播写碎，也绝不机械套用同一套固定顺序。
 
-## 1. 克制的品牌基因、灰度层级与留白美学
+## 1. 品牌基因与影片风格正交：克制灰度、大留白与自由变调
 
-- **以官网实测 CSS 决定底色与强调色，用黑白灰和 spacing 做出高级感**：读取 `prepare_video_materials` 与 `analyze_brand` 返回的真实 `css_facts` / `css_style_suggestion`（含实测 `canvas_bg`、`accent_color`、`theme_polarity` 与字体信息），在 `create_video` 中直接透传 `canvas_bg` 和 `accent_color` 让成片与官网视觉血脉一致。高级感来自细腻的灰度层级、大留白间距与精准排版，而非花哨配色——品牌强调色只在唯一焦点与高潮处点亮：
-  - 官网为**浅色底**（`theme_polarity == "light"`）：优先选 `swiss_paper` 或 `vox_editorial`，传入官网真实 `canvas_bg` 与 `accent_color`（不要把浅色官网默认拍成黑底 `#0A0F16`），在高潮或反差转折处穿插 1–2 幕深色 `theme: "dark"` 黑白反差冲击拍，制造极简发布会的凌厉张力。
-  - 官网为**深色底**（`theme_polarity == "dark"`）：优先选 `institutional_dark` 或 `kinetic_anime`，传入官网真实 `canvas_bg` 与 `accent_color`，局部穿插 1–2 幕浅色纸白反差拍制造呼吸与记忆点。
+- **颜色基因独立于影片风格，拒绝「浅色官网只能拍白底网格」**：`prepare_video_materials` 与 `analyze_brand` 返回的 `brand_palette_facts`（实测 `accent_color`、`heading_font`、`website_bg`、`theme_polarity`）只记录品牌自身的色彩与字体事实，绝不替你限定风格：
+  - 根据用户选定的气质与本片创意方向，从 4 套正交风格预设中自由定调：`institutional_dark`（暗黑影棚发布会质感）、`swiss_paper`（瑞士纸面网格与极细标尺）、`vox_editorial`（温暖纪录片编辑杂志感）、`kinetic_anime`（强节奏高对比动效）；
+  - **品牌 `accent_color` 跨所有风格通用**：例如白底红字的品牌，既可以走 `institutional_dark` + 品牌红点亮（徕卡/苹果暗黑发布会质感），也可以走 `vox_editorial` 纪录片叙事，也可以走 `swiss_paper` 纸面极简；
+  - **`canvas_bg` 默认由 `style_preset` 决定**：只在你刻意要让成片沿用官网原底色时才传 `canvas_bg`（切勿把浅色官网的 `#FFFFFF` 误传给 `institutional_dark`）。在核心高潮或反差转折处，依然可以穿插 1–2 幕明暗 `theme` 对切制造视觉张力。
 
 ## 2. 先成文，后分镜：口播稿本身必须是一篇好文章
 
@@ -47,6 +48,7 @@ metadata:
 
 - 调用 `search_music({})` 查看全库曲目的 BPM、曲风、情绪与实测 **LUFS 响度**，**根据本片叙事方向与品牌气质挑选最匹配的曲目**。若不同曲目会改变核心观感，带着试听依据与用户对齐。**根据曲目的实测 LUFS 自主在 `create_video(bgm_gain_db=...)` 中设定混音电平**（系统默认 0 dB 不再替你暗中压低：旁白段通常结合曲目 LUFS 适当衰减使人声清晰通透，纯画面节奏段可更高能量，随后用 `preview_range` 返回的 `audio_windows` 校验实际电平）。
 - **字体与文字样式完全独立，全凭观感搭配**：调用 `search_text_presets` 从精选 Top 10 样式中自主挑选 `caption_preset`，并可独立指定 Top 10 精选字体 `caption_font_id` / `font_id`（中英自由搭配，无须机械套底框）；在 `preview_range` 实看成片画面时，若某幕字幕观感或可读性欠佳，直接用 `edit_text` 调整该幕样式、字体、颜色或位置。
-- **像真实发布大片一样变化镜头语法，避免反复同款框选**：不同产品展示幕应按意图选用最恰当的表现形式——首次亮出官网用 `browser_url_load`（打字加载）、单点交互特写用 `zoom_follows_click`（纯光标推镜无重边框）、图文并列或双端展示用 `device_mockup`（`split_focus` / `dual` / `hero_bleed`）、多屏纵深巡航用 `ui_montage`（`cascade_3d` / `fan_slide`）；使用 `product_showcase` 时，纯净的 `dolly_zoom` / `tilt_left` / `scroll_reveal` 运镜往往比满屏框选更高级，只在确有必要从密集界面中抠出局部信息时再点缀 `callout_steps`。同时与 `kinetic_beat`（5 种字效模式）、`split_compare`、`metric_grid`、`flow_diagram`、`data_chart`、`closing_cta` 交替混搭，并在高潮处用 1–2 幕明暗 `theme` 反转制造记忆点。
-- 当官网截图与常规原生块撑不起某一幕的核心概念、抽象机制或视觉高潮时，穿插 1–2 幕 2–8 秒的定制代码画笔（`visual_component`，用 `@repurposer/motion-kit`、Tailwind v4、具名 Hugeicons、D3、`@remotion/paths`）——哪怕是极简黑白灰几何、精密曲线、字形切分或透明前景叠层，靠克制灰度、大留白 spacing 与精准卡点把设计质感拉满，字幕仍留在上层原生轨。
+- **打开全部 18 个原生 Block + 1–2 幕招牌 TSX 手搓，彻底告别同质化套模板**：
+  - 按每幕的戏剧意图自由调度全部 18 个原生 Block，避免每次都重复同一套 `split_compare + flow_diagram + bento_features` 流水线：亮出界面可在 `browser_url_load`（地址键入加载）、`zoom_follows_click`（纯光标推镜特写）、`device_mockup`（`split_focus` / `dual` / `hero_bleed` 双端或分屏）、`ui_montage`（`cascade_3d` / `fan_slide` / `rapid_cut` 多屏纵深巡航）与 `product_showcase`（纯净 `dolly_zoom` / `tilt_left` / `scroll_reveal` 运镜，确有必要再加 `callout_steps`）之间按节奏混搭；证据与叙事幕根据素材真实形态在 `kinetic_beat`（5 种字效）、`statement_hook`、`metric_grid`、`data_chart`、`step_timeline`、`quote_proof`、`logo_wall`、`chat_demo`、`code_terminal`、`split_compare`、`flow_diagram`、`bento_features`、`closing_cta` 中挑选最贴切的一块；
+  - **招牌高潮手搓律**：只要产品有真正独特的核心机制、抽象流程或视觉隐喻（常规卡片网格讲不出张力的那一幕），主动创作 1–2 幕 2–8 秒的定制 TSX `visual_component`（配合 `@repurposer/motion-kit` 的 `<Stage>` / `<GridBackdrop>` / `<Reveal>` / `<Stagger>` / `<PathDraw>` / `<CameraRig>` / `<NumberRoll>` / `<Spotlight>` 等视觉原语，以及 Tailwind v4、具名 Hugeicons、D3、`@remotion/paths`），用克制灰度、大留白 spacing 与精准卡点打造整支片让人一眼记住的招牌镜头，字幕仍留在上层原生轨。
 - 免费预览时对照 audio_windows 和 masking_warnings 检查旁白、配乐与音效的遮蔽，核对字幕对比度与镜头切点。

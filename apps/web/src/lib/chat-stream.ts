@@ -33,6 +33,7 @@ import { sseProbe } from "@/lib/sse-probe" // TEMPORARY forensics — delete wit
 import type { CandidateEventPayload } from "@/lib/chatStreamFrames"
 import type { ChatAttachment } from "@/lib/types"
 import type { ChatMention } from "@/lib/mentions"
+import type { ReasoningEffort } from "@/lib/reasoningEffort"
 
 // The frame vocabulary's single seat is chatStreamFrames.ts (Phase 3 Batch
 // A test seam) — re-exported here so existing import sites stay put.
@@ -68,6 +69,8 @@ export interface ChatTurnBody {
    * project (ADR-038 — the single identity payload; the skin follows the
    * persona). */
   persona_id?: string
+  /** Optional per-turn thinking effort chosen in the composer pill. */
+  reasoning_effort?: ReasoningEffort
   /** The Studio Thread always sends false. */
 }
 
@@ -107,6 +110,7 @@ export interface AnswerTurnBody {
   group_digest?: string
   answers?: BriefAnswerItem[]
   intent?: unknown
+  reasoning_effort?: ReasoningEffort
 }
 
 /** The one SSE turn pump both surfaces share (2026-09-05 减法批 — the two
