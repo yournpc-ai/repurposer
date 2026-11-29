@@ -41,7 +41,7 @@ function LivePreview({ spec, title, autoPlay, focus }: {
     if (focus && document.activeElement === document.body) control?.focus({ preventScroll: true })
     if (autoPlay && control?.ariaLabel === t("chat.candidates.playPreset", { title })) control.click()
   }, [autoPlay, focus, t, title])
-  return <div ref={host} className="relative w-full grayscale">
+  return <div ref={host} className="relative w-full">
     <MotionPresetPlayer spec={spec} title={title} />
   </div>
 }

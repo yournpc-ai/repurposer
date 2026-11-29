@@ -154,7 +154,7 @@ STYLE_PRESETS: dict[StylePresetId, ResolvedStyleTokens] = {
         "headline_treatment": "clean",
         "heading_weight": 700,
         "default_transition": "crossfade",
-        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["clean_broadcast"]),
+        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["cinema_clean"]),
     },
     "swiss_paper": {
         "preset_id": "swiss_paper",
@@ -173,7 +173,7 @@ STYLE_PRESETS: dict[StylePresetId, ResolvedStyleTokens] = {
         "headline_treatment": "swiss_rule",
         "heading_weight": 700,
         "default_transition": "wipe_reveal",
-        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["minimal_light"]),
+        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["editorial_callout"]),
     },
     "vox_editorial": {
         "preset_id": "vox_editorial",
@@ -211,7 +211,7 @@ STYLE_PRESETS: dict[StylePresetId, ResolvedStyleTokens] = {
         "headline_treatment": "outlined_impact",
         "heading_weight": 900,
         "default_transition": "whip_pan",
-        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["kinetic_impact"]),
+        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["bold_impact"]),
     },
 }
 
@@ -369,7 +369,7 @@ def resolve_style_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
         tokens["line_color"] = base["line_color"]
         if tokens["caption_style"]["background"] is None:
             preserved_weight = tokens["caption_style"]["weight"]
-            fallback_id = "clean_broadcast" if style.theme == "dark" else "minimal_light"
+            fallback_id = "cinema_clean" if style.theme == "dark" else "editorial_callout"
             tokens["caption_style"] = copy_text_preset_token(TEXT_STYLE_PRESETS[fallback_id])
             tokens["caption_style"]["weight"] = preserved_weight
 
@@ -384,7 +384,7 @@ def resolve_style_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
             tokens["secondary_ink"] = base["secondary_ink"]
             if tokens["caption_style"]["background"] is None:
                 preserved_weight = tokens["caption_style"]["weight"]
-                fallback_id = "clean_broadcast" if target_theme == "dark" else "minimal_light"
+                fallback_id = "cinema_clean" if target_theme == "dark" else "editorial_callout"
                 tokens["caption_style"] = copy_text_preset_token(TEXT_STYLE_PRESETS[fallback_id])
                 tokens["caption_style"]["weight"] = preserved_weight
             theme_changed = True

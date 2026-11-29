@@ -133,52 +133,21 @@ packages/video-remotion/
 
 ---
 
-## 4. `TextObject` 排版预设体系重构（24 → 13 款高审美闭集）
+## 4. Top 10 精选字体 × Top 10 经典文字样式（完全正交、全凭观感）
 
-### 4.1 心智统一与现有 24 预设淘汰/合并清单
-产品、目录、Prompt 与前端统一升级为 **`TextObject` 排版预设（文字排版 / Typography Presets）**，不再狭隘称作“字幕样式”。
-
-**从目录淘汰 / 合并的 11 个旧预设**（在 `text_presets.py` / `textPresets.ts` 中保留 `LEGACY_TEXT_PRESET_ALIASES` 只读别名保障历史作品不崩，但彻底移出目录与 Agent 工具检索）：
-- **淘汰廉价粗描边/过时特效（7 个）**：`clean_broadcast`（3px 粗黑边）、`creator_pop`（6px 粗黑边且与 `karaoke_focus` 重复）、`kinetic_impact`（5px 黑边+品红硬阴影）、`chrome_cinema`（廉价金属斜角）、`neon_pulse`（荧光霓虹）、`outline_ghost`（空心难读）、`soft_gradient_pill`（粉紫渐变与多数品牌冲突）、`news_ticker_bar`（写死深红新闻条）。
-- **合并高度雷同胶囊（3 个并入 2 个）**：`minimal_light` + `frosted_badge` 并入统一通透浅底胶囊 **`editorial_callout`**；`bilingual_cinema` 并入统一深色磨砂胶囊 **`cinema_glass`**（所有口播预设统一自带双语次行层级 `secondary_line_scale: 0.76, secondary_line_opacity: 0.86`）。
-
-### 4.2 精炼后的高审美闭集（文字排版完全独立，全凭观感选用）
-
-文字排版是完全独立的视觉维度：**不引入 `backdrop_fit` 规则字段，不写“某类画面必须配某款字”的机械代码/Prompt 规则**。每款预设只负责自身的字形、字重、底衬与排版气质；实际成片选哪一款、颜色与字号是否协调，全部交给导演 Agent 结合 `search_text_presets` 与 `preview_range` 实看画面观感自主判断与微调。
-
-| 分类 (`category`) | 预设 ID | 中文名 | 视觉气质要点（零廉价粗黑边） |
-| :--- | :--- | :--- | :--- |
-| **口播文字 (`spoken`)** | `minimal_ink` *(原 `apple_minimal_light`)* | 极简深墨净字 | 600 深墨 `#161B22`、无底框无描边、双语自动次行 |
-| **口播文字 (`spoken`)** | `minimal_ivory` *(原 `apple_minimal_dark`)* | 极简柔白净字 | 600 柔白 `#F5F7FA`、无底框无描边、极轻柔影 |
-| **口播文字 (`spoken`)** | `cinema_clean` *(原 `subtitle_netflix_clean`)* | 影院净字幕 | 600 纯白 + 1px 极细轮廓 + 柔和柔影，无底框 |
-| **口播文字 (`spoken`)** | `cinema_glass` *(合原 `bilingual_cinema`)* | 影院磨砂胶囊 | 600 柔白 + 74% 磨砂深墨胶囊 + 1px 微高光边，双语次行 `0.76×` |
-| **口播文字 (`spoken`)** | `karaoke_focus` *(重制去 6px 粗边)* | 逐词律动聚焦 | 800 干净白字 + 1.5px 细边柔影 + 主题强调色逐词弹跳 `1.08×` |
-| **标题主张 (`headline`)** | `editorial_serif` | 杂志衬线题签 | 衬线书卷体 + 干净底衬，人文与纪实感 |
-| **标题主张 (`headline`)** | `split_accent_hook` | 错色冲击大字 | 900 大字重 + 品牌主色克制撞色切割 |
-| **标题主张 (`headline`)** | `brutal_stamp` | 硬边海报印章 | 900 全大写粗体 + 强调色块 + 利落硬边偏移 |
-| **标题主张 (`headline`)** | `vox_highlighter` | 荧光划重点 | 900 墨黑字 + 荧光黄行内贴条，金句强调 |
-| **标签注释 (`annotation`)** | `editorial_callout` *(合 `minimal_light`/`frosted_badge`)* | 界面批注胶囊 | 700 深墨字 + 94% 通透白底 + 1px 发丝线框 |
-| **标签注释 (`annotation`)** | `lower_third_tag` | 下三分之一题签 | 700 亮字 + 86% 深墨胶囊 + 2px 品牌强调色边 |
-| **标签注释 (`annotation`)** | `vox_label` | 纪实黑条标签 | 700 暖白字 + 紧凑炭黑行条 |
-| **标签注释 (`annotation`)** | `terminal_mono` | 终端等宽注记 | 500 等宽荧光绿 + 深炭终端条 |
-
-### 4.3 纯视觉观感闭环（去规则化）
-- 清理 `styles.py` / `revisions.py` 中旧的粗描边默认兜底（`clean_broadcast` / `kinetic_impact` → `cinema_clean` / `minimal_ink` 等干净默认），但不增加任何底图判定逻辑；
-- 精简 `brand-promo` / `text-animation` Skills 与 `editor_create.py` 中的冗长预设名枚举：只提醒导演凭成片观感挑选文字排版，并在 `preview_range` 审片发现可读性或审美不协调时直接用 `edit_text` 调整。
+### 4.1 彻底解耦：字体（`font_id`）与样式（`text_preset`）各自独立 Top 10
+借鉴 Final Cut Pro、蒙太奇与 CapCut 最高频、最耐看的排版体系，把原本锁死在样式里的老旧 `DejaVu` 字体与 24 个良莠不齐的样式大刀阔斧收口为两个**完全独立、自由组合的 Top 10**：
+- **Top 10 独立字体（`font_id`，开源可商用 SIL OFL / Apache 2.0，离线随仓封装 + 内容哈希）**：`noto-sans-sc`（思源黑体）、`noto-serif-sc`（思源宋体）、`lxgw-wenkai`（霞鹜文楷）、`smiley-sans`（得意黑）、`inter`、`montserrat`、`bebas-neue`、`oswald`、`playfair-display`、`jetbrains-mono`；在 `insert_text` / `edit_text` / `create_video` 独立开放 `font_id` / `caption_font_id`，且切换样式预设时自动保留用户独立指定的字体。
+- **Top 10 经典文字样式（`text_preset`，24 → 10，其余 14 款保留只读兼容别名并从目录归档下架）**：`cinema_clean`（电影净字幕）、`minimal_ink`（极简深墨字）、`minimal_ivory`（极简柔白字）、`cinema_glass`（磨砂黑胶囊）、`editorial_callout`（通透白胶囊）、`karaoke_focus`（逐词弹跳高亮）、`vox_highlighter`（荧光笔划重点）、`vox_label`（纪实黑条标签）、`lower_third_tag`（人名/章节题签）、`bold_impact`（海报冲击大字）。
+- **零机械规则**：不引入 `backdrop_fit` 分类字段，不写“某画面必须配某字体/样式”的硬编码规则；全凭人眼与导演 Agent 通过 `preview_range` 实看画面观感自由选配与微调。
 
 ---
 
-## 5. `/presets` 预设库可视化家底升级（极简直观）
+## 5. `/presets` 预设库可视化家底升级（全彩直观）
 
-基于现有 [apps/web/src/routes/_app.presets.tsx](file:///Users/sylas/repurposer/apps/web/src/routes/_app.presets.tsx) 与 [VisualPresetGalleryPanel.tsx](file:///Users/sylas/repurposer/apps/web/src/components/workbench/VisualPresetGalleryPanel.tsx) 增量重构（0 冗余页面、0 花哨状态机）：
-
-1. **移除 `LivePreview` 的 `grayscale` 滤镜**（[VisualPresetGalleryPanel.tsx](file:///Users/sylas/repurposer/apps/web/src/components/workbench/VisualPresetGalleryPanel.tsx#L44)）：恢复所有动态块与文字排版的真实色彩、品牌强调色与明暗质感。
-2. **`TextObject` 排版 Tab 正名与自然呈现（「字幕样式」→「文字排版 / Typography」）**：
-   - 分类筛选对齐新三类（`口播文字` / `标题主张` / `标签注释`）；
-   - 不加「浅/深/复杂底图三态切换器」与「推荐基底徽章」，仅在生成预览时为深墨字体自动配中性浅底画布（避免纯黑画布上看不见字），其余一切全凭直观肉眼观感。
-3. **统一全视觉资产货架结构**：
-   - 本期：`动态块` · `文字排版（13 款精修版）` · `视觉部件（Motion Kit 12 款原语实时预览）` · `音乐` · `音色` · `音效`；
-   - 下期（随 Stage 3A 底座 B1）：在同一 `/presets` 顶栏平滑接入 `风格调色（Color Grades Top 10）`，复用 `visual_presets`（`asset_kind="color_grade"`，0 新 SQL 表）。
+基于现有 [apps/web/src/routes/_app.presets.tsx](file:///Users/sylas/repurposer/apps/web/src/routes/_app.presets.tsx) 与 [VisualPresetGalleryPanel.tsx](file:///Users/sylas/repurposer/apps/web/src/components/workbench/VisualPresetGalleryPanel.tsx) 增量重构：
+1. **彻底移除 `grayscale` 滤镜**（`VisualPresetGalleryPanel.tsx` + `MotionPresetPlayer.tsx`）：恢复所有动效块、文字样式与视觉部件的真实色彩与明暗质感。
+2. **统一全视觉资产货架**：`动效块` · `文字样式（Top 10）` · `精选字体（Top 10 实字渲染）` · `视觉部件（Motion Kit 实时预览）` · `配乐` · `声纹` · `音效`（下期 Stage 3A 平滑接入 `风格调色`）。
 
 ---
 

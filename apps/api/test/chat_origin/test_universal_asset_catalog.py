@@ -98,8 +98,8 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
         [
             call("search_blocks", category="code_terminal"),
             call("get_blocks", ids=["code_terminal", "logo_wall"]),
-            call("search_text_presets", query="neon"),
-            call("get_text_presets", ids=["neon_pulse", "chrome_cinema"]),
+            call("search_text_presets", query="karaoke"),
+            call("get_text_presets", ids=["karaoke_focus", "bold_impact"]),
             call("search_sfx_library", query="foley_switch"),
             call("get_sfx", ids=["foley_switch", "dsp_select_tick"]),
             call(
@@ -140,7 +140,7 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
             {"props_schema", "example_props", "preview_spec", "params_schema"} & rows[0].keys()
         )
     assert payloads[1][1]["id"] == "logo_wall" and payloads[1][1]["props_schema"]
-    assert payloads[3][0]["example_props"]["color"] == "#B9FFF8"
+    assert payloads[3][0]["example_props"]["color"] == "#FFFFFF"
     assert payloads[5][0]["storage_ready"] and payloads[5][1]["params_schema"]
     async with database() as db:
         version = (

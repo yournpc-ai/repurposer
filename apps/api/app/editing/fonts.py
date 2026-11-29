@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 
 FONT_ID = "noto-sans-sc"
@@ -67,12 +67,204 @@ _LEGACY_FONT_FILES = (_REGULAR, _BOLD, _EMOJI)
 FONT_FILES = (_REGULAR, _BOLD, _BLACK, _EMOJI)
 
 
-DISPLAY_FONTS = {
-    "editorial-serif": {"filename": "DejaVuSerif.ttf", "family": "DejaVu Serif", "weight": 400, "format": "truetype",
-                        "digest": "107244956e9962b9e96faccdc551825e0ae0898ae13737133e1b921a2fd35ffa"},
-    "terminal-mono": {"filename": "DejaVuSansMono.ttf", "family": "DejaVu Sans Mono", "weight": 400, "format": "truetype",
-                      "digest": "602ec86b8948cfcd956482fe64f94c36c867770149ef2f791d4613f443bcecb3"},
+FontId = Literal[
+    "noto-sans-sc",
+    "noto-serif-sc",
+    "lxgw-wenkai",
+    "smiley-sans",
+    "inter",
+    "montserrat",
+    "bebas-neue",
+    "oswald",
+    "playfair-display",
+    "jetbrains-mono",
+]
+
+DISPLAY_FONTS: dict[str, dict[str, Any]] = {
+    # Curated Top 10 display/editorial faces (SIL OFL 1.1; CJK auto-falls back to Noto Sans SC).
+    "noto-serif-sc": {
+        "filename": "NotoSerifSC-Variable.ttf",
+        "family": "Noto Serif SC",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9",
+    },
+    "lxgw-wenkai": {
+        "filename": "LXGWWenKaiLite-Medium.ttf",
+        "family": "LXGW WenKai",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "9282063131640c9558a102560cf6d6f8ecc4bb441e74f2bcff032ce4786238d0",
+    },
+    "smiley-sans": {
+        "filename": "SmileySans-Oblique.otf",
+        "family": "Smiley Sans",
+        "weight": 400,
+        "format": "opentype",
+        "digest": "139b5dcbe70d6d52de85a62d148784c6af4bd161e38fdb62ba0c1e7e5065fca6",
+    },
+    "inter": {
+        "filename": "Inter-Variable.ttf",
+        "family": "Inter",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031",
+    },
+    "montserrat": {
+        "filename": "Montserrat-Variable.ttf",
+        "family": "Montserrat",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7",
+    },
+    "bebas-neue": {
+        "filename": "BebasNeue-Regular.ttf",
+        "family": "Bebas Neue",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "08e4623805102d819f58601e46e345648846075e363b2ceb23313c2d1c83ec73",
+    },
+    "oswald": {
+        "filename": "Oswald-Variable.ttf",
+        "family": "Oswald",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "5b38c246e255a12f5712d640d56bcced0472466fc68983d2d0410ec0457c2817",
+    },
+    "playfair-display": {
+        "filename": "PlayfairDisplay-Variable.ttf",
+        "family": "Playfair Display",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6",
+    },
+    "jetbrains-mono": {
+        "filename": "JetBrainsMono-Variable.ttf",
+        "family": "JetBrains Mono",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda",
+    },
+    # Legacy read-only faces kept intact so historical CompositionVersion digests never break.
+    "editorial-serif": {
+        "filename": "DejaVuSerif.ttf",
+        "family": "DejaVu Serif",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "107244956e9962b9e96faccdc551825e0ae0898ae13737133e1b921a2fd35ffa",
+    },
+    "terminal-mono": {
+        "filename": "DejaVuSansMono.ttf",
+        "family": "DejaVu Sans Mono",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "602ec86b8948cfcd956482fe64f94c36c867770149ef2f791d4613f443bcecb3",
+    },
 }
+
+# Curated Top 10 independent fonts (Final Cut Pro / Montage / CapCut essentials).
+TOP_FONTS_CATALOG: tuple[dict[str, Any], ...] = (
+    {
+        "id": "noto-sans-sc",
+        "name": "Noto Sans SC",
+        "name_zh": "思源黑体",
+        "family": FONT_FAMILY,
+        "category": "sans",
+        "summary": "Clean modern CJK + Latin sans across Regular, Bold, and Black weights.",
+        "sample": "简洁有力 · Modern Clarity",
+        "variable": False,
+    },
+    {
+        "id": "noto-serif-sc",
+        "name": "Noto Serif SC",
+        "name_zh": "思源宋体",
+        "family": "Noto Serif SC",
+        "category": "serif",
+        "summary": "Cinematic editorial serif for film titles, essays, and storytelling.",
+        "sample": "光影叙事 · Editorial Film",
+        "variable": True,
+    },
+    {
+        "id": "lxgw-wenkai",
+        "name": "LXGW WenKai",
+        "name_zh": "霞鹜文楷",
+        "family": "LXGW WenKai",
+        "category": "handwritten",
+        "summary": "Warm literary Chinese Kai script beloved in vlogs and lifestyle reels.",
+        "sample": "温柔日常 · Quiet Moments",
+        "variable": False,
+    },
+    {
+        "id": "smiley-sans",
+        "name": "Smiley Sans",
+        "name_zh": "得意黑",
+        "family": "Smiley Sans",
+        "category": "display",
+        "summary": "Dynamic slanted display sans made for punchy titles and fast cuts.",
+        "sample": "节奏开场 · Kinetic Hook",
+        "variable": False,
+    },
+    {
+        "id": "inter",
+        "name": "Inter",
+        "name_zh": "Inter 无衬线",
+        "family": "Inter",
+        "category": "sans",
+        "summary": "Crisp Swiss-Apple product sans tailored for UI, SaaS, and brand films.",
+        "sample": "Designed for Precision 2026",
+        "variable": True,
+    },
+    {
+        "id": "montserrat",
+        "name": "Montserrat",
+        "name_zh": "Montserrat 几何黑",
+        "family": "Montserrat",
+        "category": "sans",
+        "summary": "Geometric headline and creator sans popular across YouTube and CapCut.",
+        "sample": "CREATE WITHOUT LIMITS",
+        "variable": True,
+    },
+    {
+        "id": "bebas-neue",
+        "name": "Bebas Neue",
+        "name_zh": "Bebas Neue 电影窄黑",
+        "family": "Bebas Neue",
+        "category": "display",
+        "summary": "Iconic condensed all-caps trailer and poster title face.",
+        "sample": "THE NEXT CHAPTER",
+        "variable": False,
+    },
+    {
+        "id": "oswald",
+        "name": "Oswald",
+        "name_zh": "Oswald 节奏窄体",
+        "family": "Oswald",
+        "category": "display",
+        "summary": "Tight condensed grotesque for bold beats, sports, and fast montages.",
+        "sample": "FAST CUTS · HIGH IMPACT",
+        "variable": True,
+    },
+    {
+        "id": "playfair-display",
+        "name": "Playfair Display",
+        "name_zh": "Playfair 杂志衬线",
+        "family": "Playfair Display",
+        "category": "serif",
+        "summary": "High-contrast fashion and travel editorial display serif.",
+        "sample": "A Study in Light",
+        "variable": True,
+    },
+    {
+        "id": "jetbrains-mono",
+        "name": "JetBrains Mono",
+        "name_zh": "JetBrains 等宽",
+        "family": "JetBrains Mono",
+        "category": "mono",
+        "summary": "Sharp technical monospace for code, metrics, and timecode stamps.",
+        "sample": "00:14:22 · 60 FPS",
+        "variable": True,
+    },
+)
 
 
 def _font_set_digest(files: tuple[dict[str, Any], ...], font_id: str = FONT_ID) -> str:
@@ -143,3 +335,23 @@ def font_resources(font_id: str, set_digest: str, weights: set[int]) -> list[dic
             resource["unicode_range"] = item["unicode_range"]
         resources.append(resource)
     return resources
+
+
+def font_ref_for_id(font_id: str) -> dict[str, str]:
+    """Return FontRef fields (font_id, digest) for a known curated or legacy font id."""
+    if font_id == FONT_ID:
+        return {"font_id": FONT_ID, "digest": FONT_SET_DIGEST}
+    if font_id in DISPLAY_DIGESTS:
+        return {"font_id": font_id, "digest": DISPLAY_DIGESTS[font_id]}
+    raise ValueError(f"unsupported font_id: {font_id!r}")
+
+
+def font_file_for_id(font_id: str) -> tuple[str, str]:
+    """Return (filename, media_type) for serving a bundled font face."""
+    if font_id == FONT_ID:
+        return _BOLD["filename"], "font/otf"
+    face = DISPLAY_FONTS.get(font_id)
+    if face is None:
+        raise KeyError(font_id)
+    media_type = "font/otf" if face["format"] == "opentype" else "font/ttf"
+    return str(face["filename"]), media_type

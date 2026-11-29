@@ -24,7 +24,7 @@ export default function MotionPresetPlayer({ spec, title }: { spec: VideoSpec; t
   return <>
     <Player ref={ref} component={Video} inputProps={{ spec }} durationInFrames={spec.duration_frames}
       fps={spec.fps.num / spec.fps.den} compositionWidth={spec.width} compositionHeight={spec.height}
-      className={spec.style ? undefined : "grayscale"} style={{ width: "100%" }} loop initiallyMuted acknowledgeRemotionLicense numberOfSharedAudioTags={0}
+      style={{ width: "100%" }} loop initiallyMuted acknowledgeRemotionLicense numberOfSharedAudioTags={0}
       errorFallback={() => <span>{t("chat.candidates.presetUnavailable")}</span>} />
     <button type="button" aria-label={t(playing ? "chat.candidates.pausePreset" : "chat.candidates.playPreset", { title })}
       onClick={() => {

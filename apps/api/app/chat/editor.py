@@ -6,7 +6,7 @@ from fractions import Fraction
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid5
 
-from pydantic import WithJsonSchema, BaseModel, ConfigDict, Field, model_validator
+from pydantic import WithJsonSchema, BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
@@ -35,8 +35,9 @@ from app.editing.schemas import (
     VoiceEmotion,
     speech_text_digest,
 )
+from app.editing.fonts import FontId
 from app.editing.styles import BackdropStyle, StylePresetId, resolve_style_tokens
-from app.editing.text_presets import TextBackgroundMode, TextStylePresetId
+from app.editing.text_presets import TextBackgroundMode, TextStylePresetId, canonical_text_preset_id
 from app.editing.store import (
     RequestMismatch,
     StaleBase,
@@ -435,8 +436,19 @@ class InsertTextArgs(BaseModel):
     )
     preset_id: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
         default=None,
-        description="Text style ID selected with search_text_presets.",
+        description="Text style ID selected with search_text_presets (Top 10 styles).",
     )
+    font_id: FontId | None = Field(
+        default=None,
+        description="Optional independent font family ID (Top 10 curated fonts: noto-sans-sc, noto-serif-sc, lxgw-wenkai, smiley-sans, inter, montserrat, bebas-neue, oswald, playfair-display, jetbrains-mono).",
+    )
+
+    @field_validator("preset_id", mode="before")
+    @classmethod
+    def _normalize_preset_id(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return canonical_text_preset_id(value)
+        return value
     font_size: int | None = Field(default=None, gt=0, le=400, description="Optional font size in canvas pixels.")
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional text fill hex color override.")
     highlight_color: str | None = Field(
@@ -500,8 +512,19 @@ class EditTextArgs(BaseModel):
     )
     preset_id: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
         default=None,
-        description="Text style ID selected with search_text_presets.",
+        description="Text style ID selected with search_text_presets (Top 10 styles).",
     )
+    font_id: FontId | None = Field(
+        default=None,
+        description="Optional independent font family ID (Top 10 curated fonts: noto-sans-sc, noto-serif-sc, lxgw-wenkai, smiley-sans, inter, montserrat, bebas-neue, oswald, playfair-display, jetbrains-mono).",
+    )
+
+    @field_validator("preset_id", mode="before")
+    @classmethod
+    def _normalize_preset_id(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return canonical_text_preset_id(value)
+        return value
     color: str | None = Field(
         default=None, pattern=r"^#[0-9a-fA-F]{6}$",
         description="Optional text fill hex color override.",
@@ -1598,6 +1621,7 @@ async def edit_clip(
                 id_prefix=identity.hex[:10],
                 position=args.position,
                 preset_id=args.preset_id,
+                font_id=args.font_id,
                 font_size=args.font_size,
                 color=args.color,
                 highlight_color=args.highlight_color,
@@ -1629,6 +1653,7 @@ async def edit_clip(
                 role=args.role,
                 position=args.position,
                 preset_id=args.preset_id,
+                font_id=args.font_id,
                 font_size=args.font_size,
                 color=args.color,
                 highlight_color=args.highlight_color,
@@ -1652,6 +1677,7 @@ async def edit_clip(
             text=args.text,
             keep_derived=args.keep_derived,
             preset_id=args.preset_id,
+            font_id=args.font_id,
             color=args.color,
             highlight_color=args.highlight_color,
             font_size=args.font_size,

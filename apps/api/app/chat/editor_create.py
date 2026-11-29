@@ -43,10 +43,13 @@ from app.editing.schemas import (
     speech_text_digest,
     validate_motion_block_props,
 )
+from app.editing.fonts import FontId, font_ref_for_id
+from app.editing.schemas import FontRef
 from app.editing.store import RequestMismatch, apply_composition_edits, snapshot_facts
 from app.editing.styles import CompositionStyle, StylePresetId, resolve_style_tokens
 from app.editing.text_presets import (
     TextStylePresetId,
+    canonical_text_preset_id,
     default_caption_text_style,
     resolve_text_preset_token,
     text_style_from_token,
@@ -776,11 +779,25 @@ class CreateVideoArgs(BaseModel):
         default=None,
         exclude_if=lambda v: v is None,
         description=(
-            "Optional caption text style preset chosen intentionally via search_text_presets "
-            "(e.g. borderless cinema styles 'subtitle_netflix_clean', 'clean_broadcast', 'apple_minimal_light', "
-            "'apple_minimal_dark'; or pill/label backing styles 'cinema_glass', 'minimal_light', 'bilingual_cinema', 'vox_label')."
+            "Optional caption text style preset chosen intentionally via search_text_presets (Top 10 styles)."
         ),
     )
+    caption_font_id: FontId | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Optional independent font family ID for captions (Top 10 curated fonts: "
+            "noto-sans-sc, noto-serif-sc, lxgw-wenkai, smiley-sans, inter, montserrat, "
+            "bebas-neue, oswald, playfair-display, jetbrains-mono)."
+        ),
+    )
+
+    @field_validator("caption_preset", mode="before")
+    @classmethod
+    def _normalize_caption_preset(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return canonical_text_preset_id(value)
+        return value
     pending_disposition: Literal["answer", "skip", "none"] = Field(
         default="none",
         description=(
@@ -852,9 +869,11 @@ def _resolve_create_caption_style(
     settings_obj: VersionSettings,
     *,
     caption_preset: TextStylePresetId | None,
+    caption_font_id: FontId | None = None,
     is_bilingual: bool,
 ):
     font_size = max(28, round(settings_obj.width * 38 / 1920))
+    font_override = FontRef(**font_ref_for_id(caption_font_id)) if caption_font_id is not None else None
     style_tokens = (
         resolve_style_tokens(settings_obj.style)
         if settings_obj.style is not None
@@ -864,13 +883,13 @@ def _resolve_create_caption_style(
         token = resolve_text_preset_token(caption_preset, style_tokens)
         if is_bilingual and float(token.get("secondary_line_scale", 1.0)) >= 0.99:
             token = {**token, "secondary_line_scale": 0.76, "secondary_line_opacity": 0.88}
-        style = text_style_from_token(token, font_size=font_size, align="center", line_height=1.3)
+        style = text_style_from_token(token, font_size=font_size, align="center", line_height=1.3, font=font_override)
     elif is_bilingual:
-        token = resolve_text_preset_token("bilingual_cinema", style_tokens)
-        style = text_style_from_token(token, font_size=font_size, align="center", line_height=1.3)
+        token = resolve_text_preset_token("cinema_glass", style_tokens)
+        style = text_style_from_token(token, font_size=font_size, align="center", line_height=1.3, font=font_override)
     else:
         style = default_caption_text_style(
-            settings_obj, font_size=font_size, align="center", line_height=1.3
+            settings_obj, font_size=font_size, align="center", line_height=1.3, font=font_override
         )
     if style.background is not None and style.background_mode == "box":
         style = style.model_copy(
@@ -1393,6 +1412,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                         caption_style = _resolve_create_caption_style(
                             comp_content.settings,
                             caption_preset=args.caption_preset,
+                            caption_font_id=args.caption_font_id,
                             is_bilingual=is_bilingual,
                         )
                         prev_end = speech_start
@@ -1471,6 +1491,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                         caption_style = _resolve_create_caption_style(
                             comp_content.settings,
                             caption_preset=args.caption_preset,
+                            caption_font_id=args.caption_font_id,
                             is_bilingual=pending_line2 is not None,
                         )
                         derivation = CaptionDerivation(

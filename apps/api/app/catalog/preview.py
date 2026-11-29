@@ -59,6 +59,8 @@ def preview_spec(kind, key, props, needs_media=False):
         ]
     else:
         token = TEXT_STYLE_PRESETS[key]
+        if token["color"].upper() in ("#161B22", "#111820", "#141413") and token["background"] is None:
+            settings = settings.model_copy(update={"background": "#F4F5F7"})
         texts = [key.replace("_", " ").title()]
         objects = [
             TextObject(

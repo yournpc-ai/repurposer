@@ -47,7 +47,7 @@ metadata:
 ## 5. 多样化选曲、自主混音与电影感镜头语言
 
 - 调用 `search_music({})` 查看全库曲目的 BPM、曲风、情绪与实测 **LUFS 响度**，**根据本片叙事方向与品牌气质挑选最匹配的曲目**。若不同曲目会改变核心观感，带着试听依据与用户对齐。**根据曲目的实测 LUFS 自主在 `create_video(bgm_gain_db=...)` 中设定混音电平**（系统默认 0 dB 不再替你暗中压低：旁白段通常结合曲目 LUFS 适当衰减使人声清晰通透，纯画面节奏段可更高能量，随后用 `preview_range` 返回的 `audio_windows` 校验实际电平）。
-- **字幕气质与画面融为一体（绝不机械套底框胶囊）**：调用 `search_text_presets` 自主在 `create_video(caption_preset=...)` 中选择最贴合本片审美的字幕预设。商业宣传片通常优先选用**无底框净字幕**（如通吃明暗混切的 `subtitle_netflix_clean` / `clean_broadcast`，或纯浅色极简净字 `apple_minimal_light` 并对深色反转幕按需批量反色，双语字幕同样自动保留主副行字号层级）；仅在实拍底纹杂乱、杂志/纪录片风或用户偏好底衬时才选用 `cinema_glass` / `minimal_light` / `bilingual_cinema` / `vox_label`。
+- **字体与文字样式完全独立，全凭观感搭配**：调用 `search_text_presets` 从精选 Top 10 样式中自主挑选 `caption_preset`，并可独立指定 Top 10 精选字体 `caption_font_id` / `font_id`（中英自由搭配，无须机械套底框）；在 `preview_range` 实看成片画面时，若某幕字幕观感或可读性欠佳，直接用 `edit_text` 调整该幕样式、字体、颜色或位置。
 - **像真实发布大片一样变化镜头语法，避免反复同款框选**：不同产品展示幕应按意图选用最恰当的表现形式——首次亮出官网用 `browser_url_load`（打字加载）、单点交互特写用 `zoom_follows_click`（纯光标推镜无重边框）、图文并列或双端展示用 `device_mockup`（`split_focus` / `dual` / `hero_bleed`）、多屏纵深巡航用 `ui_montage`（`cascade_3d` / `fan_slide`）；使用 `product_showcase` 时，纯净的 `dolly_zoom` / `tilt_left` / `scroll_reveal` 运镜往往比满屏框选更高级，只在确有必要从密集界面中抠出局部信息时再点缀 `callout_steps`。同时与 `kinetic_beat`（5 种字效模式）、`split_compare`、`metric_grid`、`flow_diagram`、`data_chart`、`closing_cta` 交替混搭，并在高潮处用 1–2 幕明暗 `theme` 反转制造记忆点。
 - 当官网截图与常规原生块撑不起某一幕的核心概念、抽象机制或品牌视觉高潮时，穿插 1–2 幕 2–8 秒的定制代码画笔（`visual_component`）把变化过程与设计质感推到极致，字幕仍留在上层原生轨。
 - 免费预览时对照 audio_windows 和 masking_warnings 检查旁白、配乐与音效的遮蔽，核对字幕对比度与镜头切点。

@@ -4,7 +4,7 @@ from functools import lru_cache
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import TypeAdapter
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.catalog.builtin import BLOCK_SUMMARIES, BLOCKS, TRANSITIONS
@@ -188,12 +188,13 @@ async def sync_builtin_catalog(db):
         values = [
             {
                 **row,
+                "status": "curated",
                 "id": uuid5(NAMESPACE_URL, "repurposer/catalog/" + "/".join(row[k] for k in keys)),
             }
             for row in rows
         ]
         stmt = insert(model).values(values)
-        updates = {k: stmt.excluded[k] for k in rows[0] if k not in keys}
+        updates = {k: stmt.excluded[k] for k in (*rows[0].keys(), "status") if k not in keys}
         owned = model.is_builtin if model is VisualPreset else model.engine_kind == "dsp_recipe"
         await db.execute(
             stmt.on_conflict_do_update(
@@ -204,16 +205,47 @@ async def sync_builtin_catalog(db):
                 & or_(*(model.__table__.c[k].is_distinct_from(v) for k, v in updates.items())),
             )
         )
+    # Archive retired builtin visual presets (e.g. removed legacy text_presets / blocks).
+    active_by_kind: dict[str, set[str]] = {}
+    for row in visuals:
+        active_by_kind.setdefault(row["asset_kind"], set()).add(row["preset_id"])
+    for kind, active_ids in active_by_kind.items():
+        await db.execute(
+            update(VisualPreset)
+            .where(
+                VisualPreset.scope == "platform",
+                VisualPreset.is_builtin,
+                VisualPreset.asset_kind == kind,
+                VisualPreset.status.in_(("curated", "ready")),
+                VisualPreset.preset_id.notin_(active_ids),
+            )
+            .values(status="archived", updated_at=func.now())
+        )
 
 
 async def ensure_builtin_catalog(db):
-    """Refresh missing built-ins on first read when startup hooks are bypassed."""
+    """Refresh missing or retired built-ins on first read when startup hooks are bypassed."""
     sentinels = ("code_terminal", "browser_url_load")
     visual_count = select(func.count()).select_from(VisualPreset).where(
         VisualPreset.asset_kind == "block",
         VisualPreset.preset_id.in_(sentinels),
         VisualPreset.scope == "platform",
         VisualPreset.is_builtin,
+        VisualPreset.status.in_(("curated", "ready")),
+    ).scalar_subquery()
+    text_sentinels = ("cinema_clean", "minimal_ink", "bold_impact")
+    text_sentinel_count = select(func.count()).select_from(VisualPreset).where(
+        VisualPreset.asset_kind == "text_preset",
+        VisualPreset.preset_id.in_(text_sentinels),
+        VisualPreset.scope == "platform",
+        VisualPreset.is_builtin,
+        VisualPreset.status.in_(("curated", "ready")),
+    ).scalar_subquery()
+    text_total = select(func.count()).select_from(VisualPreset).where(
+        VisualPreset.asset_kind == "text_preset",
+        VisualPreset.scope == "platform",
+        VisualPreset.is_builtin,
+        VisualPreset.status.in_(("curated", "ready")),
     ).scalar_subquery()
     sound = select(SoundEffect.id).where(
         SoundEffect.slug == "dsp_tension_radar",
@@ -221,6 +253,13 @@ async def ensure_builtin_catalog(db):
         SoundEffect.engine_kind == "dsp_recipe",
         SoundEffect.scope == "platform",
     ).exists()
-    if not await db.scalar(select((visual_count == len(sentinels)) & sound)):
+    if not await db.scalar(
+        select(
+            (visual_count == len(sentinels))
+            & (text_sentinel_count == len(text_sentinels))
+            & (text_total == len(TEXT_STYLE_PRESET_CATALOG))
+            & sound
+        )
+    ):
         await sync_builtin_catalog(db)
         await db.commit()

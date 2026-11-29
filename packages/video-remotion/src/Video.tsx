@@ -47,6 +47,15 @@ const gainLinear = (db: number) => Math.pow(10, db / 20);
 const originCss = (origin: "center" | "top_left") =>
   origin === "top_left" ? "0% 0%" : "50% 50%";
 
+const VARIABLE_FONT_IDS = new Set([
+  "noto-serif-sc",
+  "inter",
+  "montserrat",
+  "oswald",
+  "playfair-display",
+  "jetbrains-mono",
+]);
+
 const FontResources: React.FC<{
   fonts: VideoSpec["fonts"];
   onReady?: () => void;
@@ -57,12 +66,16 @@ const FontResources: React.FC<{
     let active = true;
     Promise.all(
       fonts.map(async (resource) => {
+        const isVariableFace =
+          VARIABLE_FONT_IDS.has(resource.font_id) &&
+          resource.family !== "Noto Sans SC" &&
+          resource.family !== "Noto Emoji";
         const face = new FontFace(
           resource.family,
           `url(${JSON.stringify(resource.url)}) format("${resource.format}")`,
           {
             style: "normal",
-            weight: String(resource.weight),
+            weight: isVariableFace ? "100 900" : String(resource.weight),
             ...(resource.unicode_range ? { unicodeRange: resource.unicode_range } : {}),
           },
         );

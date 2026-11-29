@@ -57,12 +57,15 @@ from app.editing.styles import (
     resolve_style_tokens,
 )
 from app.editing.caption_timing import is_cjk_char
+from app.editing.fonts import FontId, font_ref_for_id
+from app.editing.schemas import FontRef
 from app.editing.text_presets import (
     KARAOKE_ACTIVE_SCALE,
     KARAOKE_DEFAULT_HIGHLIGHT_COLOR,
     TEXT_STYLE_PRESETS,
     TextBackgroundMode,
     TextStylePresetId,
+    canonical_text_preset_id,
     default_caption_text_style,
     resolve_text_preset_token,
     text_style_from_token,
@@ -1306,7 +1309,8 @@ def _resolve_text_style_for_insert(
     *,
     role: Literal["title", "caption"],
     position: TextPosition,
-    preset_id: TextStylePresetId | None = None,
+    preset_id: str | None = None,
+    font_id: FontId | None = None,
     font_size: int | None = None,
     color: str | None = None,
     background: str | None = None,
@@ -1315,8 +1319,9 @@ def _resolve_text_style_for_insert(
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
 ) -> TextStyle:
+    canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
     eff_size = font_size if font_size is not None else _default_font_size(
-        content.settings.width, role, preset_id
+        content.settings.width, role, canonical_preset
     )
     eff_align = align if align is not None else _default_align_for_position(position)
     style_tokens = (
@@ -1325,8 +1330,8 @@ def _resolve_text_style_for_insert(
         else None
     )
 
-    if preset_id is not None:
-        token = resolve_text_preset_token(preset_id, style_tokens)
+    if canonical_preset is not None:
+        token = resolve_text_preset_token(canonical_preset, style_tokens)
         style = text_style_from_token(
             token, font_size=eff_size, align=eff_align, line_height=1.3
         )
@@ -1336,9 +1341,9 @@ def _resolve_text_style_for_insert(
         )
     else:
         fallback_id: TextStylePresetId = (
-            "minimal_light"
+            "editorial_callout"
             if style_tokens is not None and style_tokens["theme"] == "light"
-            else "clean_broadcast"
+            else "cinema_clean"
         )
         style = text_style_from_token(
             TEXT_STYLE_PRESETS[fallback_id],
@@ -1348,6 +1353,8 @@ def _resolve_text_style_for_insert(
         )
 
     updates: dict[str, Any] = {}
+    if font_id is not None:
+        updates["font"] = FontRef(**font_ref_for_id(font_id))
     if color is not None:
         updates["color"] = color.upper()
     if background is not None:
@@ -1655,7 +1662,8 @@ def insert_text_ops(
     scene_id: str | None = None,
     role: Literal["title", "caption"] = "title",
     position: TextPosition | None = None,
-    preset_id: TextStylePresetId | None = None,
+    preset_id: str | None = None,
+    font_id: FontId | None = None,
     font_size: int | None = None,
     color: str | None = None,
     highlight_color: str | None = None,
@@ -1667,7 +1675,8 @@ def insert_text_ops(
     word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a direct native TextObject clip."""
-    eff_position = position if position is not None else _default_position(role, preset_id)
+    canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
+    eff_position = position if position is not None else _default_position(role, canonical_preset)
     layout = text_safe_layout(
         content.settings.width, content.settings.height, eff_position, role=role
     )
@@ -1675,7 +1684,8 @@ def insert_text_ops(
         content,
         role=role,
         position=eff_position,
-        preset_id=preset_id,
+        preset_id=canonical_preset,
+        font_id=font_id,
         font_size=font_size,
         color=color,
         background=background,
@@ -1699,7 +1709,7 @@ def insert_text_ops(
         animations=[],
     )
     karaoke_active = False
-    if preset_id == "karaoke_focus":
+    if canonical_preset == "karaoke_focus":
         style_tokens = (
             resolve_style_tokens(content.settings.style)
             if content.settings.style is not None
@@ -1744,7 +1754,8 @@ def insert_aligned_captions_ops(
     cues: list[dict[str, Any]],
     id_prefix: str,
     position: TextPosition | None = None,
-    preset_id: TextStylePresetId | None = None,
+    preset_id: str | None = None,
+    font_id: FontId | None = None,
     font_size: int | None = None,
     color: str | None = None,
     highlight_color: str | None = None,
@@ -1761,7 +1772,8 @@ def insert_aligned_captions_ops(
             loc=["from_audio_clip_id"],
             kind="target_not_found",
         )
-    eff_position = position if position is not None else _default_position("caption", preset_id)
+    canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
+    eff_position = position if position is not None else _default_position("caption", canonical_preset)
     layout = text_safe_layout(
         content.settings.width, content.settings.height, eff_position, role="caption"
     )
@@ -1769,7 +1781,8 @@ def insert_aligned_captions_ops(
         content,
         role="caption",
         position=eff_position,
-        preset_id=preset_id,
+        preset_id=canonical_preset,
+        font_id=font_id,
         font_size=font_size,
         color=color,
         background=background,
@@ -1811,7 +1824,7 @@ def insert_aligned_captions_ops(
             ),
             animations=[],
         )
-        if preset_id == "karaoke_focus":
+        if canonical_preset == "karaoke_focus":
             anims = _build_karaoke_animations(
                 content,
                 clip,
@@ -1855,7 +1868,8 @@ def edit_text_ops(
     track_id: str | None = None,
     text: str | None = None,
     keep_derived: bool = False,
-    preset_id: TextStylePresetId | None = None,
+    preset_id: str | None = None,
+    font_id: FontId | None = None,
     color: str | None = None,
     highlight_color: str | None = None,
     font_size: int | None = None,
@@ -1901,6 +1915,7 @@ def edit_text_ops(
         for v in (
             text,
             preset_id,
+            font_id,
             color,
             highlight_color,
             font_size,
@@ -2090,9 +2105,12 @@ def edit_text_ops(
                 obj_updates["transform"] = obj.transform.model_copy(update={"x": 0.0, "y": 0.0})
 
         style_updates: dict[str, Any] = {}
-        if preset_id is not None:
-            token = resolve_text_preset_token(preset_id, style_tokens)
+        canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
+        if canonical_preset is not None:
+            token = resolve_text_preset_token(canonical_preset, style_tokens)
             style_updates.update(text_style_updates_from_token(token))
+        if font_id is not None:
+            style_updates["font"] = FontRef(**font_ref_for_id(font_id))
 
         if clear_background:
             style_updates.update(
@@ -2173,7 +2191,7 @@ def edit_text_ops(
                 ) from exc
             new_animations = list(kept_anims)
 
-        if preset_id == "karaoke_focus":
+        if canonical_preset == "karaoke_focus":
             eff_highlight = (
                 highlight_color.upper()
                 if highlight_color is not None

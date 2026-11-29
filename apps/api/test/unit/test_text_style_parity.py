@@ -129,7 +129,7 @@ def _node_eval_ts(code: str, payload: dict) -> dict:
 
 
 @pytest.mark.parity
-def test_python_and_ts_24_text_presets_and_style_captions_zero_drift():
+def test_python_and_ts_top10_text_presets_and_style_captions_zero_drift():
     ts_script = """
 import { readFileSync } from "node:fs";
 import { TEXT_STYLE_PRESETS } from "../video-remotion/src/engine/textPresets.ts";
@@ -143,30 +143,16 @@ process.stdout.write(JSON.stringify({ textPresets: TEXT_STYLE_PRESETS, styleCapt
     ts_out = _node_eval_ts(ts_script, {})
 
     expected_ids = [
-        "clean_broadcast",
+        "cinema_clean",
+        "minimal_ink",
+        "minimal_ivory",
         "cinema_glass",
-        "minimal_light",
-        "vox_label",
-        "vox_highlighter",
-        "creator_pop",
-        "kinetic_impact",
         "editorial_callout",
-        "lower_third_tag",
         "karaoke_focus",
-        "bilingual_cinema",
-        "apple_minimal_dark",
-        "apple_minimal_light",
-        "chrome_cinema",
-        "neon_pulse",
-        "frosted_badge",
-        "editorial_serif",
-        "brutal_stamp",
-        "terminal_mono",
-        "soft_gradient_pill",
-        "outline_ghost",
-        "split_accent_hook",
-        "news_ticker_bar",
-        "subtitle_netflix_clean",
+        "vox_highlighter",
+        "vox_label",
+        "lower_third_tag",
+        "bold_impact",
     ]
     assert list(TEXT_STYLE_PRESETS.keys()) == expected_ids
     assert ts_out["textPresets"] == TEXT_STYLE_PRESETS
@@ -178,9 +164,9 @@ process.stdout.write(JSON.stringify({ textPresets: TEXT_STYLE_PRESETS, styleCapt
     assert STYLE_PRESETS["vox_editorial"]["caption_style"]["background"] == "#141413"
     assert STYLE_PRESETS["vox_editorial"]["caption_style"]["background_padding"] == [20.0, 8.0]
     assert STYLE_PRESETS["vox_editorial"]["caption_style"]["background_radius"] == 4.0
-    assert STYLE_PRESETS["institutional_dark"]["caption_style"] == TEXT_STYLE_PRESETS["clean_broadcast"]
-    assert STYLE_PRESETS["swiss_paper"]["caption_style"] == TEXT_STYLE_PRESETS["minimal_light"]
-    assert STYLE_PRESETS["kinetic_anime"]["caption_style"] == TEXT_STYLE_PRESETS["kinetic_impact"]
+    assert STYLE_PRESETS["institutional_dark"]["caption_style"] == TEXT_STYLE_PRESETS["cinema_clean"]
+    assert STYLE_PRESETS["swiss_paper"]["caption_style"] == TEXT_STYLE_PRESETS["editorial_callout"]
+    assert STYLE_PRESETS["kinetic_anime"]["caption_style"] == TEXT_STYLE_PRESETS["bold_impact"]
 
 
 def test_legacy_text_style_zero_digest_drift_and_zod_validation():
@@ -360,10 +346,10 @@ def test_caption_creation_defaults_inherit_style_or_clean_broadcast_without_blac
     )
     cap_style_none = ops_none[0].clip.object.style
     assert cap_style_none.background is None
-    assert cap_style_none.color == "#F8FAFC"
-    assert cap_style_none.weight == 700
-    assert cap_style_none.stroke == TextStroke(color="#0A0F16", width=3.0)
-    assert cap_style_none.shadow == TextShadow(color="#0A0F16", offset=(0.0, 2.0), blur=8.0)
+    assert cap_style_none.color == "#FFFFFF"
+    assert cap_style_none.weight == 600
+    assert cap_style_none.stroke == TextStroke(color="#0A0F16", width=1.0)
+    assert cap_style_none.shadow == TextShadow(color="#000000", offset=(0.0, 2.0), blur=10.0)
 
     ops_vox = expand_preset(
         "caption-phrases",
@@ -387,8 +373,8 @@ def test_caption_creation_defaults_inherit_style_or_clean_broadcast_without_blac
     )
     src_cap_style = src_ops_none[1].clip.object.style
     assert src_cap_style.background is None
-    assert src_cap_style.stroke == TextStroke(color="#0A0F16", width=3.0)
-    assert src_cap_style.shadow == TextShadow(color="#0A0F16", offset=(0.0, 2.0), blur=8.0)
+    assert src_cap_style.stroke == TextStroke(color="#0A0F16", width=1.0)
+    assert src_cap_style.shadow == TextShadow(color="#000000", offset=(0.0, 2.0), blur=10.0)
 
     src_ops_vox = source_caption_ops(
         _base_content(CompositionStyle(preset_id="vox_editorial")),
@@ -429,7 +415,7 @@ def test_caption_creation_defaults_inherit_style_or_clean_broadcast_without_blac
     assert nar_cap_clip.object.style.color == "#111820"
     assert nar_cap_clip.object.style.background == "#FFFFFF"
     assert nar_cap_clip.object.style.background_mode == "pill"
-    assert nar_cap_clip.object.style.background_padding == (20.0, 8.0)
+    assert nar_cap_clip.object.style.background_padding == (22.0, 9.0)
     assert nar_cap_clip.object.style.background_radius == 10.0
     assert nar_cap_clip.object.style.stroke is None
 
@@ -447,19 +433,32 @@ def test_caption_creation_defaults_inherit_style_or_clean_broadcast_without_blac
     assert derived_style.background_padding == (20.0, 10.0)
 
 
-def test_catalog_prompt_index_exposes_all_24_text_style_presets():
+def test_catalog_prompt_index_exposes_top10_text_style_presets_and_top10_fonts():
+    import hashlib
+    from pathlib import Path
+    from app.editing.fonts import DISPLAY_FONTS, TOP_FONTS_CATALOG, font_file_for_id
+
     index = catalog_prompt_index()
     ids = [item["id"] for item in index["text_style_presets"]]
-    assert len(ids) == 24
+    assert len(ids) == 10
     assert ids == list(TEXT_STYLE_PRESETS.keys())
     for item in index["text_style_presets"]:
         assert item["name"]
         assert item["use_for"]
         assert item["visual_signature"]
 
+    assert len(TOP_FONTS_CATALOG) == 10
+    fonts_dir = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+    for entry in TOP_FONTS_CATALOG:
+        filename, _ = font_file_for_id(entry["id"])
+        font_path = fonts_dir / filename
+        assert font_path.is_file(), f"Missing bundled font binary: {filename}"
+        if entry["id"] in DISPLAY_FONTS:
+            assert hashlib.sha256(font_path.read_bytes()).hexdigest() == DISPLAY_FONTS[entry["id"]]["digest"]
+
 
 @pytest.mark.parity
-def test_bilingual_cinema_theme_awareness_and_py_ts_resolver_parity():
+def test_top10_presets_legacy_aliases_independent_fonts_and_py_ts_resolver_parity():
     from app.editing.edits import apply_ops
     from app.editing.revisions import insert_text_ops
     from app.editing.styles import resolve_style_tokens
@@ -472,77 +471,42 @@ def test_bilingual_cinema_theme_awareness_and_py_ts_resolver_parity():
             timeline=Timeline(tracks=[Track(track_id="trk_main", kind="visual", role="main", order=0, clips=[])]),
         )
 
-    # 1. insert_text with bilingual_cinema on light themes -> crisp tight dark-ink pill (zero edge bleed)
-    for preset_id in ("vox_editorial", "swiss_paper"):
-        base = _make_content(CompositionStyle(preset_id=preset_id))
-        ops, _ = insert_text_ops(
-            base,
-            text="双语字幕清晰可读\nCrisp bilingual captions on light paper",
-            start=0,
-            end=180000,
-            clip_id="clp_bi",
-            object_id="obj_bi",
-            role="caption",
-            preset_id="bilingual_cinema",
-        )
-        updated = apply_ops(base, ops, {})
-        st = next(c for t in updated.timeline.tracks for c in t.clips if c.clip_id == "clp_bi").object.style
-        assert st.color == "#F8FAFC"
-        assert st.background == "#111318"
-        assert st.background_mode == "pill"
-        assert st.background_opacity == 0.82
-        assert st.background_padding == (20.0, 10.0)
-        assert st.background_radius == 10.0
-        assert st.stroke is None
-        assert st.shadow is None
-        assert st.weight == 700
-        assert st.secondary_line_scale == 0.74
-        assert st.secondary_line_opacity == 0.88
+    # 1. Legacy alias bilingual_cinema resolves cleanly to cinema_glass with independent font_id preserved across style edits
+    base = _make_content(CompositionStyle(preset_id="swiss_paper"))
+    ops, _ = insert_text_ops(
+        base,
+        text="双语字幕清晰可读\nCrisp bilingual captions",
+        start=0,
+        end=180000,
+        clip_id="clp_bi",
+        object_id="obj_bi",
+        role="caption",
+        preset_id="bilingual_cinema",
+        font_id="smiley-sans",
+    )
+    updated = apply_ops(base, ops, {})
+    st = next(c for t in updated.timeline.tracks for c in t.clips if c.clip_id == "clp_bi").object.style
+    assert st.color == "#F8FAFC"
+    assert st.background == "#0B1016"
+    assert st.background_mode == "pill"
+    assert st.background_opacity == 0.74
+    assert st.secondary_line_scale == 0.76
+    assert st.font.font_id == "smiley-sans"
 
-        # edit_text produces the exact same light-theme bilingual_cinema tight pill style
-        re_styled, _ = edit_text(
-            updated, scope="clip", clip_id="clp_bi", preset_id="clean_broadcast"
-        )
-        re_bi, _ = edit_text(
-            re_styled, scope="clip", clip_id="clp_bi", preset_id="bilingual_cinema"
-        )
-        st2 = next(c for t in re_bi.timeline.tracks for c in t.clips if c.clip_id == "clp_bi").object.style
-        assert st2.color == "#F8FAFC"
-        assert st2.background == "#111318"
-        assert st2.background_mode == "pill"
-        assert st2.background_opacity == 0.82
-        assert st2.background_padding == (20.0, 10.0)
-        assert st2.background_radius == 10.0
-        assert st2.stroke is None
-        assert st2.shadow is None
+    # Switching style preset preserves the independently chosen font_id!
+    re_styled, _ = edit_text(updated, scope="clip", clip_id="clp_bi", preset_id="cinema_clean")
+    st2 = next(c for t in re_styled.timeline.tracks for c in t.clips if c.clip_id == "clp_bi").object.style
+    assert st2.background is None
+    assert st2.color == "#FFFFFF"
+    assert st2.font.font_id == "smiley-sans"
 
-    # 2. Dark theme and style=None keep white ink + tight dark-ink pill + subtle shadow
-    for style in (CompositionStyle(preset_id="institutional_dark"), None):
-        base = _make_content(style)
-        ops, _ = insert_text_ops(
-            base,
-            text="双语字幕\nBilingual on dark",
-            start=0,
-            end=180000,
-            clip_id="clp_bi_dark",
-            object_id="obj_bi_dark",
-            role="caption",
-            preset_id="bilingual_cinema",
-        )
-        updated = apply_ops(base, ops, {})
-        st = next(c for t in updated.timeline.tracks for c in t.clips if c.clip_id == "clp_bi_dark").object.style
-        assert st.color == "#FFFFFF"
-        assert st.background == "#111318"
-        assert st.background_mode == "pill"
-        assert st.background_opacity == 0.76
-        assert st.background_padding == (20.0, 10.0)
-        assert st.background_radius == 10.0
-        assert st.stroke is None
-        assert st.shadow == TextShadow(color="#0A0F16", offset=(0.0, 1.0), blur=4.0)
-        assert st.secondary_line_scale == 0.74
-        assert st.secondary_line_opacity == 0.88
+    # Explicit font_id edit updates font without disturbing style
+    re_font, _ = edit_text(re_styled, scope="clip", clip_id="clp_bi", font_id="lxgw-wenkai")
+    st3 = next(c for t in re_font.timeline.tracks for c in t.clips if c.clip_id == "clp_bi").object.style
+    assert st3.font.font_id == "lxgw-wenkai"
+    assert st3.color == "#FFFFFF"
 
-    # 3. Guardrail: setting background on a caption/box clip without explicit background_mode='box' auto-upgrades to tight pill
+    # 2. Guardrail: setting background on a box clip auto-upgrades to tight pill
     base_dark = _make_content(CompositionStyle(preset_id="institutional_dark"))
     ins_ops, _ = insert_text_ops(
         base_dark,
@@ -552,7 +516,7 @@ def test_bilingual_cinema_theme_awareness_and_py_ts_resolver_parity():
         clip_id="clp_guard_ins",
         object_id="obj_guard_ins",
         role="caption",
-        preset_id="clean_broadcast",
+        preset_id="cinema_clean",
         background="#000000",
     )
     ins_updated = apply_ops(base_dark, ins_ops, {})
@@ -563,39 +527,19 @@ def test_bilingual_cinema_theme_awareness_and_py_ts_resolver_parity():
     assert ins_style.background_radius == 10.0
     assert ins_style.background_opacity == 0.78
 
-    # edit_text on a clean_broadcast clip (which has background_mode='box', background=None) upgrades to tight pill
-    raw_ops, _ = insert_text_ops(
-        base_dark,
-        text="Caption edited to add dark backing",
-        start=0,
-        end=180000,
-        clip_id="clp_guard_edit",
-        object_id="obj_guard_edit",
-        role="caption",
-        preset_id="clean_broadcast",
-    )
-    raw_updated = apply_ops(base_dark, raw_ops, {})
-    edited_pill, _ = edit_text(raw_updated, scope="clip", clip_id="clp_guard_edit", background="#111318")
-    ed_style = next(c for t in edited_pill.timeline.tracks for c in t.clips if c.clip_id == "clp_guard_edit").object.style
-    assert ed_style.background == "#111318"
-    assert ed_style.background_mode == "pill"
-    assert ed_style.background_padding == (20.0, 10.0)
-    assert ed_style.background_radius == 10.0
-    assert ed_style.background_opacity == 0.78
-
     # Explicit background_mode='box' is still respected on single-clip edits
     edited_box, _ = edit_text(
-        raw_updated, scope="clip", clip_id="clp_guard_edit", background="#111318", background_mode="box"
+        ins_updated, scope="clip", clip_id="clp_guard_ins", background="#111318", background_mode="box"
     )
-    box_style = next(c for t in edited_box.timeline.tracks for c in t.clips if c.clip_id == "clp_guard_edit").object.style
+    box_style = next(c for t in edited_box.timeline.tracks for c in t.clips if c.clip_id == "clp_guard_ins").object.style
     assert box_style.background_mode == "box"
 
-    # 4. Verify Python <-> TS zero drift for resolve_text_preset_token across styles
+    # 3. Verify Python <-> TS zero drift for resolve_text_preset_token across active + legacy IDs
     cases = [
-        ("bilingual_cinema", None),
+        ("cinema_glass", None),
         ("bilingual_cinema", resolve_style_tokens(CompositionStyle(preset_id="vox_editorial"))),
-        ("bilingual_cinema", resolve_style_tokens(CompositionStyle(preset_id="swiss_paper"))),
-        ("bilingual_cinema", resolve_style_tokens(CompositionStyle(preset_id="institutional_dark"))),
+        ("clean_broadcast", None),
+        ("apple_minimal_light", None),
         ("lower_third_tag", resolve_style_tokens(CompositionStyle(preset_id="vox_editorial"))),
     ]
     py_resolved = [resolve_text_preset_token(pid, tok) for pid, tok in cases]

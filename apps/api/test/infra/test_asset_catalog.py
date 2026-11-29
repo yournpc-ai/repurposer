@@ -33,7 +33,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
                     select(VisualPreset.asset_kind, func.count()).group_by(VisualPreset.asset_kind)
                 )
             ).all()
-        ) == {"block": len(MOTION_BLOCK_CATALOG), "transition": 5, "text_preset": 24}
+        ) == {"block": len(MOTION_BLOCK_CATALOG), "transition": 5, "text_preset": 10}
         assert await db.scalar(select(func.count()).select_from(SoundEffect)) == 80
         assert not await db.scalar(select(func.count()).select_from(SoundEffect).where(
             SoundEffect.engine_kind == "dsp_recipe", func.jsonb_array_length(SoundEffect.waveform_peaks) != 0))
@@ -81,7 +81,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
         assert (await catalog_details(db, owner, "sfx", [hidden.slug]))["items"][0][
             "storage_ready"
         ] is False
-        for kind, args in (("block", BlockArgs(query="logo_wall")), ("text_preset", SearchArgs(query="neon_pulse"))):
+        for kind, args in (("block", BlockArgs(query="logo_wall")), ("text_preset", SearchArgs(query="cinema_clean"))):
             outline = (await search_catalog(db, owner, kind, args, gallery=False))["items"][0]
             assert outline["id"] == args.query
             assert {"preview_spec", "props_schema", "example_props"}.isdisjoint(outline)
@@ -89,7 +89,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
     async with full_api_client(database, user) as client:
         for path, key in (
             ("blocks", "logo_wall"),
-            ("text-presets", "neon_pulse"),
+            ("text-presets", "cinema_clean"),
             ("sfx", "dsp_deep_hit"),
         ):
             r = await client.get(f"/api/v1/catalog/{path}", params={"query": key, "limit": 1})
@@ -112,6 +112,13 @@ async def test_catalog_sync_visibility_and_gallery(database):
                     assert "recommended_sfx" not in item
         r = await client.get("/api/v1/catalog/blocks", params={"category": "private"})
         assert [row["id"] for row in r.json()["items"]] == ["own"]
+        fonts_resp = await client.get("/api/v1/catalog/fonts")
+        assert fonts_resp.status_code == 200
+        font_items = fonts_resp.json()["items"]
+        assert len(font_items) == 10
+        assert any(f["id"] == "smiley-sans" and f["file_url"] == "/api/v1/catalog/fonts/smiley-sans/file" for f in font_items)
+        font_bin = await client.get("/api/v1/catalog/fonts/bebas-neue/file")
+        assert font_bin.status_code == 200 and len(font_bin.content) > 10_000
 
 
 async def test_recorded_switch_waveform_reaches_sound_gallery(database, monkeypatch, tmp_path):

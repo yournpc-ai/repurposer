@@ -92,6 +92,7 @@ describe("visual preset galleries", () => {
     expect(cite).toHaveBeenCalledWith(expect.stringContaining(title))
     const classes = [...container.querySelectorAll("[class]")].map(el => el.getAttribute("class")).join(" ")
     expect(classes).not.toMatch(/(?:^|[\s:-])(?:slate|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d/)
+    expect(classes).not.toMatch(/\bgrayscale\b/)
   })
 
   it("retries a failed catalog request", async () => {

@@ -2,12 +2,14 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import {
   AudioLines,
+  Languages,
   Layers,
   LayoutGrid,
   List,
   Mic,
   Music2,
   Search,
+  Sparkles,
   Type,
 } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
@@ -21,6 +23,12 @@ import { useAuth } from "@/lib/auth-context"
 const VisualPresetGalleryPanel = lazy(
   () => import("@/components/workbench/VisualPresetGalleryPanel"),
 )
+const FontLibraryPanel = lazy(
+  () => import("@/components/workbench/FontLibraryPanel"),
+)
+const MotionKitPreviewPanel = lazy(
+  () => import("@/components/workbench/MotionKitPreviewPanel"),
+)
 const MusicLibraryPanel = lazy(
   () => import("@/components/workbench/MusicLibraryPanel"),
 )
@@ -31,7 +39,7 @@ const SoundLabPanel = lazy(
   () => import("@/components/workbench/SoundLabPanel"),
 )
 
-type PresetSection = "block" | "text_preset" | "music" | "voices" | "sounds"
+type PresetSection = "block" | "text_preset" | "fonts" | "kit" | "music" | "voices" | "sounds"
 type PresetView = "list" | "grid"
 
 export const Route = createFileRoute("/_app/presets")({
@@ -106,6 +114,18 @@ function PresetsPage() {
                 label: t("visualGallery.text"),
                 icon: <Type size={15} />,
                 count: section === "text_preset" && count != null ? count : undefined,
+              },
+              {
+                value: "fonts",
+                label: t("visualGallery.fonts"),
+                icon: <Languages size={15} />,
+                count: section === "fonts" && count != null ? count : undefined,
+              },
+              {
+                value: "kit",
+                label: t("visualGallery.kit"),
+                icon: <Sparkles size={15} />,
+                count: section === "kit" && count != null ? count : undefined,
               },
               {
                 value: "music",
@@ -196,6 +216,25 @@ function PresetsPage() {
           >
             {section === "sounds" ? (
               <SoundLabPanel standalone onUsePreset={handleUsePreset} />
+            ) : section === "fonts" ? (
+              <FontLibraryPanel
+                view={view}
+                hideToolbar
+                query={query}
+                category={category}
+                onCategoriesChange={setCategories}
+                onCountChange={setCount}
+                onUsePreset={handleUsePreset}
+              />
+            ) : section === "kit" ? (
+              <MotionKitPreviewPanel
+                view={view}
+                query={query}
+                category={category}
+                onCategoriesChange={setCategories}
+                onCountChange={setCount}
+                onUsePreset={handleUsePreset}
+              />
             ) : section === "music" ? (
               <MusicLibraryPanel
                 view={view}

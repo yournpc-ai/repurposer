@@ -97,7 +97,7 @@ export const STYLE_PRESETS: Record<StylePresetId, ResolvedStyleTokens> = {
     headline_treatment: "clean",
     heading_weight: 700,
     default_transition: "crossfade",
-    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.clean_broadcast),
+    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.cinema_clean),
   },
   swiss_paper: {
     preset_id: "swiss_paper",
@@ -116,7 +116,7 @@ export const STYLE_PRESETS: Record<StylePresetId, ResolvedStyleTokens> = {
     headline_treatment: "swiss_rule",
     heading_weight: 700,
     default_transition: "wipe_reveal",
-    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.minimal_light),
+    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.editorial_callout),
   },
   vox_editorial: {
     preset_id: "vox_editorial",
@@ -154,7 +154,7 @@ export const STYLE_PRESETS: Record<StylePresetId, ResolvedStyleTokens> = {
     headline_treatment: "outlined_impact",
     heading_weight: 900,
     default_transition: "whip_pan",
-    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.kinetic_impact),
+    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.bold_impact),
   },
 };
 
@@ -279,8 +279,8 @@ export function resolveStyleTokens(style: CompositionStyleInput): ResolvedStyleT
       const preservedWeight = tokens.caption_style.weight;
       tokens.caption_style = cloneTextStylePresetToken(
         style.theme === "dark"
-          ? TEXT_STYLE_PRESETS.clean_broadcast
-          : TEXT_STYLE_PRESETS.minimal_light,
+          ? TEXT_STYLE_PRESETS.cinema_clean
+          : TEXT_STYLE_PRESETS.editorial_callout,
       );
       tokens.caption_style.weight = preservedWeight;
     }
@@ -300,8 +300,8 @@ export function resolveStyleTokens(style: CompositionStyleInput): ResolvedStyleT
         const preservedWeight = tokens.caption_style.weight;
         tokens.caption_style = cloneTextStylePresetToken(
           targetTheme === "dark"
-            ? TEXT_STYLE_PRESETS.clean_broadcast
-            : TEXT_STYLE_PRESETS.minimal_light,
+            ? TEXT_STYLE_PRESETS.cinema_clean
+            : TEXT_STYLE_PRESETS.editorial_callout,
         );
         tokens.caption_style.weight = preservedWeight;
       }
