@@ -149,12 +149,30 @@ location /api/ {
 }
 ```
 
+For IP-based page language, configure nginx to look up the visitor's country
+and overwrite `X-Visitor-Country` when proxying to the web container. For
+example, with the HTTP GeoIP2 module and an up-to-date GeoLite2 Country database:
+
+```nginx
+# http context
+geoip2 /etc/nginx/GeoLite2-Country.mmdb {
+    $visitor_country country iso_code;
+}
+
+# Inside the existing web location
+proxy_set_header X-Visitor-Country $visitor_country;
+```
+
+If nginx sits behind a CDN, use the client address supplied by the trusted
+CDN for this lookup. A visitor with no saved language gets Simplified Chinese
+for `CN` and English for any other or missing country code.
+
 - Web build arg: `VITE_API_URL=https://<your-domain>` (**no trailing `/api`**; the value is inlined into the JS bundle at build time, so changing it requires `--build web`, not a restart).
 - Pitfall: `proxy_pass http://127.0.0.1:8000/;` (with trailing slash) strips the `/api/` prefix. Pairing that with a bundle base that ends in `/api` produces the double-`/api/api/v1/...` URL shape — it only works while both misconfigurations stay in lockstep and breaks confusingly during partial deploys.
 - Rebuild `api`/`worker`/`web` together (`docker compose up -d --build api worker web`) so new frontend bundles never call routes an old api image doesn't have.
 - The api logs every request as `http_request` (method, path as received post-proxy, query, status, duration, client IP from `X-Forwarded-For`, plus redacted JSON request/response bodies) and every error with its reason (`http_error` / `http_validation_error` / `http_unhandled_error`) — the first place to check when a request behaves differently between environments.
 
-## Tests & Local Hygiene
+## Tests, Local Hygiene & Database Reset
 
 Run the applicable `Makefile` gates before deployment (see `docs/TESTING.md` & `CLAUDE.md`):
 
@@ -164,11 +182,34 @@ make test-chat     # Layer 1A: Chat-Origin deterministic integration (disposable
 make test-all      # Full monorepo deterministic gate (zero live LLM / paid media)
 ```
 
-Local log & LLM trace cleanup (dry-run by default; truncates `/tmp/rep-*.log` safely in place):
+### Clean Local LLM Traces & Dev Logs
+
+Dry-run by default (`--yes` to execute). Active `/tmp/rep-*.log` files are truncated in place so running `./scripts/dev.sh` processes keep writing cleanly:
 
 ```bash
-python3 scripts/clean_local_logs.py          # preview
-python3 scripts/clean_local_logs.py --yes    # clean traces & truncate dev logs
+python3 scripts/clean_local_logs.py                         # preview files & reclaimable size
+python3 scripts/clean_local_logs.py --yes                   # clean traces & truncate /tmp/rep-*.log
+make clean-logs                                             # shortcut for --yes
+python3 scripts/clean_local_logs.py --yes --traces-only     # only remove LLM trace / turns/
+python3 scripts/clean_local_logs.py --yes --logs-only       # only truncate /tmp/rep-*.log
+python3 scripts/clean_local_logs.py --yes --all-artifacts   # also remove untracked trace/log files under artifacts/
+```
+
+### Reset Database & Object Storage
+
+Dry-run by default (`--yes` to execute). Preserves platform prefixes (`demo/`, `music/`, `video-presets/`, `sfx/`) and automatically restores the built-in visual/SFX catalog, curated music rows, and default `configs`:
+
+```bash
+# Local dev (from apps/api/)
+cd apps/api
+uv run python scripts/reset_db.py                       # preview DB + storage plan
+uv run python scripts/reset_db.py --yes                 # wipe DB + purge storage
+uv run python scripts/reset_db.py --yes --db-only       # DB only
+uv run python scripts/reset_db.py --yes --storage-only  # object storage only
+
+# Docker deployment (always run preview first to verify target DB & bucket)
+docker compose exec api python scripts/reset_db.py
+docker compose exec api python scripts/reset_db.py --yes --db-only
 ```
 
 ## Documentation

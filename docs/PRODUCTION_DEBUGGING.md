@@ -111,3 +111,31 @@ ssh volc-ide "docker exec repurposer-db-1 psql -U postgres -d repurposer -c '<sq
 4. 查 `render` `/health` 确认 `component_bake` 与隔离模式符合预期。
 5. 做一次最小运行时探针（Chromium `about:blank` 与只读 `capture_page`）。
 6. 走一次真实产品链路；同时看 API 与 worker 日志确认 `turn.completed`、导出上传与 Output 入库。
+
+## 8. 常用运维脚本（默认 dry-run，加 `--yes` 执行）
+
+### 8.1 重置数据库与对象存储（`apps/api/scripts/reset_db.py`）
+
+保留平台前缀 `demo/`、`music/`、`video-presets/`、`sfx/`，清库后自动调用 `sync_builtin_catalog`、`seed_default_music` 与 `reconcile_configs` 恢复内置目录、策展曲库和默认配置。**生产环境务必先跑预览确认目标库与桶名**：
+
+```bash
+# 线上 Docker
+docker compose exec api python scripts/reset_db.py                   # 预览（只读）
+docker compose exec api python scripts/reset_db.py --yes --db-only   # 只清数据库
+docker compose exec api python scripts/reset_db.py --yes             # 清数据库 + 对象存储
+
+# 本地开发（在 apps/api/ 目录）
+uv run python scripts/reset_db.py --yes [--db-only|--storage-only]
+```
+
+### 8.2 清理本地 Trace 与开发日志（`scripts/clean_local_logs.py`）
+
+原地截断 `/tmp/rep-*.log`（不中断正在运行的 `./scripts/dev.sh`），且不触碰 git 追踪文件：
+
+```bash
+python3 scripts/clean_local_logs.py                         # 预览可回收空间
+python3 scripts/clean_local_logs.py --yes                   # 清理 trace + 截断开发日志（等同 make clean-logs）
+python3 scripts/clean_local_logs.py --yes --traces-only     # 只删 LLM trace / turns/
+python3 scripts/clean_local_logs.py --yes --logs-only       # 只截断 /tmp/rep-*.log
+python3 scripts/clean_local_logs.py --yes --all-artifacts   # 连同 artifacts/ 下其它未追踪 .jsonl/.summary.md/.log 一并清理
+```
