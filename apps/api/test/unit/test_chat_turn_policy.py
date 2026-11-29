@@ -90,53 +90,33 @@ def _video_round(tools, *, drafts=(), snapshot, skill=None, material_pending=Fal
     })
 
 
-def test_bound_skill_tools_follow_material_and_saved_version_state():
-    from types import SimpleNamespace
-    from app.agents.tool_loop import ContextSnapshot
-    from app.chat.conversation_context import conversation_context_tool
+def test_editor_wire_is_stable_from_uncaptured_source_to_delivery():
+    from app.agents.tool_loop import ContextSnapshot, tool_spec
     from app.chat.intent import intent_router
+    from app.chat.prompts import assemble_video_round
     from app.chat.turn_tools import tools_for_bound_skill
 
-    skill = SimpleNamespace(skill_id="promo-video")
-    declared = [*tools_for_bound_skill(intent_router.tools, skill), conversation_context_tool()]
-
-    fresh = _video_round(
-        declared, snapshot=ContextSnapshot("fresh", frozenset({"project:one"})),
-        skill=skill, material_pending=True,
-    ).tools
-    fresh_names = {tool.name for tool in fresh}
-    assert not {"get_graph", "get_node", "edit_graph"} & fresh_names
-    assert "design_video" not in fresh_names
-    assert "get_understanding" in fresh_names
-    assert "prepare_video_materials" in fresh_names
-    assert "read_conversation_context" in fresh_names
-    assert {"ask_user", "answer"} <= fresh_names
-
-    prepared = _video_round(
-        declared,
-        snapshot=ContextSnapshot(
-            "prepared", frozenset({"project:one", "snapshot:source:digest"}),
-            resources=(("snapshot:source:digest", {"kind": "image", "snapshot_id": "source", "digest": "d" * 64}),),
-        ),
-        skill=skill, material_pending=True,
-    ).tools
-    assert "create_video" in {tool.name for tool in prepared}
-    assert "present_plan" not in {tool.name for tool in prepared}
-
-    saved_resource = _composition_resource(provenance={"skill": "promo-video"})
-    saved = _video_round(
-        declared,
-        snapshot=ContextSnapshot(
-            "saved", frozenset({"project:one", "snapshot:source:digest", "composition:version:digest"}),
-            resources=(("composition:version:digest", saved_resource),),
-        ),
-        skill=skill, material_pending=True, user_text="change the title",
-    ).tools
-    saved_names = {tool.name for tool in saved}
-    assert {"split_clip", "inspect_timeline", "preview_range"} <= saved_names
-    assert not {"revise_video", "present_plan", "start_run"} & saved_names
-    assert "design_video" not in saved_names
-    assert "create_video" not in saved_names
+    url = "https://site.example/"
+    source = ("web", {"kind": "web", "canonical_url": url, "snapshot_id": "source",
+                      "citable_lines": [{"text": "Claim"}], "views": [{"view_id": "v", "storage_key": "view",
+                      "digest": "d", "width": 20, "height": 20}]})
+    work = ("work", _composition_resource())
+    tools = tools_for_bound_skill(intent_router.tools, None)
+    names = [tool.name for tool in tools]
+    assert names == sorted(set(names))
+    assert {"insert_visual_component", "update_visual_component", "create_video", "ask_user"} <= set(names)
+    rounds = [
+        assemble_video_round({"tools": tools, "user_text": f"Create a promo for {url}", "iteration": i,
+                              "snapshot": ContextSnapshot("", resources=resources),
+                              "version_saved": i >= 2, "delivered": {"delivered_to_chat": i == 3}})
+        for i, resources in enumerate([(), (source,), (source, work), (source, work)])
+    ]
+    assert len({json.dumps([tool_spec(t) for t in r.tools], ensure_ascii=False).encode() for r in rounds}) == 1
+    assert len({r.system for r in rounds}) == 1
+    facts = [json.loads(r.context) for r in rounds]
+    assert [f["source_readiness"]["required_views_ready"] for f in facts] == [False, True, True, True]
+    assert [f["has_composition"] for f in facts] == [False, False, True, True]
+    assert [f["delivery_completed"] for f in facts] == [False, False, False, True]
 
 
 def test_scene_plan_and_explicit_count_have_no_six_scene_cap():
@@ -246,14 +226,13 @@ def test_saved_and_ambiguous_work_use_editor_without_legacy_draft_review():
     assert not {"design_video", "review_working_draft"} & {tool.name for tool in edited.tools}
     assert "complete project and an unrelated asset" not in edited.context
     assert "title-second" not in edited.context
-    assert edited.include_observation_media
     presenting = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True,
                               user_text="Review the draft and deliver the MP4")
     assert presenting.caller_state["video_target"] == saved
     assert (EDITOR_NAMES - {"create_video", "instantiate_skill_blueprint"}) <= {tool.name for tool in presenting.tools}
     draft_only = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True,
                              user_text="请保存初稿给我看。")
-    assert {t.name for t in draft_only.tools} == {"answer", "ask_user"}
+    assert draft_only.tools == presenting.tools
 
     other = _composition_resource(suffix="two")
     ambiguous = _video_round(
@@ -419,7 +398,7 @@ def test_video_rounds_allow_service_text_for_reads_and_edits():
     assert edit.stream_prose and edit.project_reply is not None
 
 
-def test_existing_media_only_offer_keeps_creation_and_excludes_generation():
+def test_existing_media_constraints_are_projected_with_static_creation_schema():
     from app.agents.tool_loop import ContextSnapshot, tool_spec
     from app.chat.intent import intent_router
     from app.chat.prompts import assemble_video_round
@@ -430,9 +409,10 @@ def test_existing_media_only_offer_keeps_creation_and_excludes_generation():
     })
     tools = {tool.name: tool for tool in turn.tools}
     assert {"create_video", "prepare_video_materials"} <= tools.keys()
-    assert not {"generate_voice", "generate_image", "generate_music", "export_video"} & tools.keys()
+    assert {"generate_voice", "generate_image", "generate_music", "export_video"} <= tools.keys()
+    assert all(json.loads(turn.context)["constraints"][k] for k in ("draft_only", "media_generation_forbidden", "voice_generation_forbidden"))
     shot = tool_spec(tools["create_video"])["function"]["parameters"]["$defs"]["FirstShot"]["properties"]
-    assert "narration" not in shot and "snapshot_id" in shot
+    assert "narration" in shot and "snapshot_id" in shot
 
 
 def test_fixed_recording_is_available_before_word_alignment():
@@ -449,8 +429,8 @@ def test_fixed_recording_is_available_before_word_alignment():
     })
     tools = {tool.name: tool for tool in projected.tools}
     shot = tool_spec(tools["create_video"])["function"]["parameters"]["$defs"]["FirstShot"]["properties"]
-    assert not {"narration", "narration_alignment_id", "narration_snapshot_id"} & shot.keys()
-    assert "inspect_timeline" not in tools and "insert_audio" not in tools
+    assert {"narration", "narration_alignment_id", "narration_snapshot_id"} <= shot.keys()
+    assert json.loads(projected.context)["fixed_media"] == [{**audio, "role": "narration"}]
     assert "fixed" in projected.context
 
 
@@ -550,7 +530,7 @@ def test_export_opening_reviews_its_own_output_after_another_edit():
     facts = json.loads(result.context)
     assert facts["selected"] == work["base_ref"]
     assert facts["exported_this_opening"] == exported
-    assert {tool.name for tool in result.tools} == {"review_video", "deliver_video", "answer", "ask_user"}
+    assert "exact MP4" in facts["delivery_scope"]
 
     # A completed export can resume with the original edit request even when
     # no other opening advanced the head. The edit is already in the MP4.
@@ -564,10 +544,10 @@ def test_export_opening_reviews_its_own_output_after_another_edit():
     }
     resumed = assemble_video_round(recovery_facts)
     names = {tool.name for tool in resumed.tools}
-    assert "review_video" in names and not {"extend_still", "export_video"} & names
+    assert {"review_video", "extend_still", "export_video"} <= names
     assert json.loads(resumed.context)["already_saved_this_turn"] == [{"tool": "extend_still", "version": 14}]
     reviewed = assemble_video_round({**recovery_facts, "reviewed_output_id": exported["output_id"]})
-    assert {tool.name for tool in reviewed.tools} == {"answer", "deliver_video", "review_video", "ask_user"}
+    assert reviewed.tools == resumed.tools
 
 
 def test_create_rejection_stops_repeated_or_unproductive_attempts():
@@ -611,7 +591,7 @@ def test_saved_version_offers_materials_and_blocking_clarification():
     snapshot = ContextSnapshot("saved", resources=(("work", resource),))
     assembly = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True)
     names = {tool.name for tool in assembly.tools}
-    assert "create_video" not in names
+    assert "create_video" in names
     assert {"ask_user", "prepare_video_materials", "insert_visual"} <= names
     assert "translate" in names
 
@@ -628,7 +608,8 @@ def test_completed_delivery_does_not_reopen_optional_questionnaire():
         "user_text": "把刚才已审阅的 MP4 交付给我，不要再导出。",
         "delivered": {"composition_version_id": resource["version_id"], "delivered_to_chat": True},
     })
-    assert "ask_user" not in {tool.name for tool in assembly.tools}
+    assert json.loads(assembly.context)["delivery_completed"]
+    assert "ask_user" in {tool.name for tool in assembly.tools}
 
 
 @pytest.mark.asyncio
@@ -671,7 +652,7 @@ async def test_observed_version_wire_allows_clarification_without_recreating_wor
     assert result.calls == ["answer"]
     assert len(client.wires) == 1
     names = {tool["function"]["name"] for tool in client.wires[0]}
-    assert "ask_user" in names and "create_video" not in names
+    assert "ask_user" in names and "create_video" in names
 
 
 @pytest.mark.asyncio
@@ -1040,3 +1021,23 @@ async def test_mixed_terminal_and_invalid_member_keep_the_valid_sibling(monkeypa
     assert "params_validation" in replies[1]["content"]
     assert replies[2]["content"] == "found known"
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "words", "reason"), [
+    ("generate_sfx", "No new media", "excluded new media"),
+    ("generate_music", "No new media", "excluded new media"),
+    ("generate_image", "No new media", "excluded new media"),
+    ("generate_voice", "不要旁白", "disallowed narration"),
+    ("generate_voice", "No new media. Use the existing voiceover.", "disallowed narration"),
+    ("design_voice", "不要旁白", "disallowed narration"),
+    ("export_video", "只要草稿", "editable draft"),
+    ("deliver_video", "只要草稿", "editable draft"),
+    ("insert_visual_component", "做一幕动效", "create_video"),
+    ("update_visual_component", "修改动效", "create_video"),
+])
+async def test_editor_guards_precede_media_and_composition_io(name, words, reason):
+    from app.chat.editor import execute_editor
+
+    rejected = await execute_editor(SimpleNamespace(project=object(), text=words), name, None)
+    assert not rejected.ok and reason in rejected.text

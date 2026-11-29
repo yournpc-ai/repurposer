@@ -31,7 +31,6 @@ def test_h4_h5_redaction_catalog_guidance_and_local_storage(tmp_path, monkeypatc
     assert "当前作品" in redacted
     assert "第 1 版" in redacted
 
-    # version_present wires project_reply
     assembly = assemble_video_round({
         "tools": intent_router.tools,
         "snapshot": ContextSnapshot("empty"),
@@ -39,7 +38,7 @@ def test_h4_h5_redaction_catalog_guidance_and_local_storage(tmp_path, monkeypatc
         "version_saved": True,
         "editor_labels": turn._editor_labels,
     })
-    assert assembly.stage == "version_present"
+    assert '"has_composition": true' in assembly.context
     assert assembly.project_reply is not None
     assert "27c839ec" not in assembly.project_reply("组合 27c839ec 已保存")
 
@@ -125,3 +124,44 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
     assert [m.tool_name for m in declared[0].members] == ["set_composition_style"]
     executing_tools = [e.tool_name for e in events if isinstance(e, ReadExecuting)]
     assert executing_tools == ["update_focus", "set_composition_style"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("large_text", [False, True])
+async def test_observation_prefix_is_append_only_until_media_budget(large_text):
+    from app.agents.tool_loop import ToolObservation
+    from app.models.schemas import MediaInput
+
+    def call(name, index, **args):
+        return ToolCall(id=str(index), name=name, arguments=args)
+
+    count = 3 if large_text else 4
+    generations = [ToolGeneration("", [
+        call("update_focus", "focus", focus="检查镜头"),
+        call("update_steps", "steps", steps=[{"title": "检查镜头", "status": "in_progress"}, {"title": "复核结果", "status": "pending"}]),
+    ])]
+    generations.extend(ToolGeneration("", [call("preview_range", i, start_seconds=i, end_seconds=i+1)])
+                       for i in range(count))
+    generations.append(ToolGeneration("Done", [call("answer", "end")]))
+    agent = copy(intent_router)
+    agent.client = _PendingSideScriptedClient(generations)
+    image = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,AA==")
+
+    async def execute(name, args, _speech):
+        if name == "preview_range":
+            text = "观" * 120_001 if large_text and args.start_seconds == 0 else "Preview"
+            return ToolObservation(text, images=(image,), project_text="Observed window")
+        if name != "answer":
+            return ToolObservation(name, context_lifetime="call", persist=False)
+        return None
+
+    result = await agent.call_loop(execute, message="Preview the cut")
+    assert result.tool_name == "answer"
+    tails = [[m for m in request["messages"] if m.get("tool_calls") or m["role"] == "tool"]
+             for request in agent.client.calls]
+    for previous, current in zip(tails[:-2], tails[1:-1]):
+        assert current[:len(previous)] == previous
+    final = {m["tool_call_id"]: m["content"] for m in tails[-1] if m["role"] == "tool"}
+    assert final["focus"] == "update_focus" and final["steps"] == "update_steps"
+    assert all(final[str(i)] == "Observed window" for i in range(count - 2))
+    assert all(isinstance(final[str(i)], list) for i in range(count - 2, count))

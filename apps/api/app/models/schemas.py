@@ -20,6 +20,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 import structlog
 
 from app.editing.edits import ClipEntityWrite
@@ -1050,7 +1051,7 @@ class PlanAskArgs(BaseModel):
     )
     options: list[Option] = Field(
         default_factory=list,
-        description="从用户人设或上下文提取三个能用一个词回答的具体选项，并翻译为界面语言。只有真正的二选一才减为两项。每项在 description 中附一行理由。没有合理选项时可留空供自由回答；有选项时也始终允许自由输入。",
+        description="根据真实素材和可行的创作方向给出具体选项，使用界面语言。每项在 description 中附一行理由。没有合理选项时可留空供自由回答；有选项时也始终允许自由输入。",
     )
     _index_items = field_validator("items", mode="before")(_index_topics)
 
@@ -1073,15 +1074,15 @@ class PlanAskArgs(BaseModel):
         description="本题的创作主题键；已知 Brief 字段会同步回填。asset_role 不属于 Brief：至少附有两个视频且无法从消息区分用户原素材与参考样片时，才询问素材角色。"
                     "选项由服务端根据视频生成，不自行写选项 ID。系统根据回答绑定原素材与样片。",
     )
-    brief: Brief | None = Field(
+    brief: SkipJsonSchema[Brief | None] = Field(
         default=None,
         description="本轮 Brief 更新。只填你有依据的字段，并标明各自来源。仅当用户原话明确陈述了该值时可用 user-stated。省略的字段保留已存值。",
     )
-    material_text: str | None = Field(
+    material_text: SkipJsonSchema[str | None] = Field(
         default=None,
         description="用户本轮明确声明为自有素材的逐字原文（如“这是我的逐字稿……”）。其他情况为 null，单纯请求不属于素材。",
     )
-    material_urls: list[str] | None = Field(
+    material_urls: SkipJsonSchema[list[str] | None] = Field(
         default=None,
         description="用户此轮明确作为制作素材提供的网页 URL。逐字复制各 URL，系统会采集为项目素材。仅供讨论的链接不计入。其他情况填 null。",
     )
@@ -1645,15 +1646,15 @@ class PlanAnswerArgs(BaseModel):
         return _drop_bad_brief(tolerate_null_keys(data, "material_text", "material_urls", "pending_disposition"))
 
     awaiting_approval: bool = Field(default=False, description="仅在正文呈交方案或脚本、等待用户批准再制作时填 true。")
-    brief: Brief | None = Field(
+    brief: SkipJsonSchema[Brief | None] = Field(
         default=None,
         description="本轮 Brief 更新（如有），规则与其他工具一致。",
     )
-    material_text: str | None = Field(
+    material_text: SkipJsonSchema[str | None] = Field(
         default=None,
         description="用户本轮明确声明为自有素材的逐字原文，其他情况填 null。",
     )
-    material_urls: list[str] | None = Field(
+    material_urls: SkipJsonSchema[list[str] | None] = Field(
         default=None,
         description="用户此轮明确作为制作素材提供的网页 URL。逐字复制各 URL，系统会采集为项目素材。仅供讨论的链接不计入。其他情况填 null。",
     )
@@ -1678,7 +1679,7 @@ class ChatAskArgs(BaseModel):
     )
     options: list[Option] = Field(
         default_factory=list,
-        description="从用户人设或上下文提取三个能用一个词回答的具体值，翻译为界面语言。只有真正的二选一才减为两项。每项在 description 中附一行理由。仅自由作答时才留空。",
+        description="根据上下文给出可行的具体选择，使用界面语言。每项在 description 中附一行理由。仅自由作答时才留空。",
     )
     _index_items = field_validator("items", mode="before")(_index_topics)
 

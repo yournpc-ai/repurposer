@@ -340,14 +340,7 @@ async def test_tool_loop_clears_active_rejections_after_tool_succeeds_and_redire
 
 
 @pytest.mark.asyncio
-async def test_write_receipts_survive_version_bumps_and_stale_preview_keeps_compact_receipt():
-    """Live E2E 0db96fa1 regression:
-    1) Write tool receipts (create_video, generate_sfx, update_motion_block) must NOT vanish from
-       observation_tail when a later write bumps the composition version; otherwise the model
-       forgets it created v1 or placed SFX and duplicates work.
-    2) preview_range (valid_for_key + images + project_text) must strip stale base64 images when a
-       newer version is saved while keeping its compact project_text window receipt.
-    """
+async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
     from app.agents.tool_loop import (
         AGENTS,
         ChatTool,
@@ -410,7 +403,7 @@ async def test_write_receipts_survive_version_bumps_and_stale_preview_keeps_comp
                 ok=True,
                 images=(img,),
                 valid_for_key="composition:v2:d2",
-                project_text='{"window_seconds": [0, 12], "frames_omitted_after_newer_version": true}',
+                project_text='{"window_seconds": [0, 12], "frames_omitted": true}',
             )
         if name == "update_motion_block":
             current_version[0] = "composition:v3:d3"
@@ -448,13 +441,9 @@ async def test_write_receipts_survive_version_bumps_and_stale_preview_keeps_comp
     # 1) generate_sfx write receipt survived v2 -> v3 version bump!
     assert "c1" in tool_msgs
     assert "deep_hit" in str(tool_msgs["c1"]["content"])
-    # 2) preview_range survived as compact text receipt with NO stale image bytes!
-    assert "c2" in tool_msgs
-    c2_content = tool_msgs["c2"]["content"]
-    assert isinstance(c2_content, str), f"expected image-free string receipt, got {type(c2_content)}"
-    assert "frames_omitted_after_newer_version" in c2_content
-    assert "ZmFrZS1wbmctYnl0ZXM=" not in c2_content
-    # 3) update_motion_block write receipt is present too
+    earlier = next(m for m in observed_requests[-2] if m.get("tool_call_id") == "c2")
+    assert tool_msgs["c2"] == earlier
+    assert any(part["type"] == "image_url" for part in earlier["content"])
     assert "c3" in tool_msgs
 
 

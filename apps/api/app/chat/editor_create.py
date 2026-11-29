@@ -555,13 +555,13 @@ def media_generation_forbidden(text: str, *, statements=()) -> bool:
 
 def voice_generation_forbidden(text: str, *, statements=()) -> bool:
     for words in reversed(statements or [text]):
+        if _media_restriction(words) is True:
+            return True
         if re.search(r"(?:不要|不用|不需要|禁止|无|不)(?:生成|合成|新增|创建|制作|使用|提供)?[^。！？；\n]{0,8}(?:配音|旁白|语音)"
                      r"|(?:do not|don't|without|no)\s+(?:\w+\s+){0,4}(?:voice|narration|speech)|music_only", words, re.I):
             return True
         if re.search(r"(?:带|加|需要|生成|使用)(?:配音|旁白)|voiceover|with narration", words, re.I):
             return False
-        if _media_restriction(words) is True:
-            return True
     return False
 
 
@@ -973,6 +973,26 @@ def _creation_context(db, turn):
     return creative_state, provenance, skill, None
 
 
+async def check_creation_sources(db, turn, text):
+    from app.chat.readiness import creation_source_text, infer_task_kind, project_source_readiness, urls_from_text
+    from app.tools.project_context import load_project_context
+
+    pending = turn.project.pending_brief or {}
+    source_text = creation_source_text(text, pending.get("prompt"))
+    website = infer_task_kind(source_text) == "website_promo"
+    request = getattr(turn, "request", None)
+    supplied = urls_from_text(text) or getattr(request, "attachments", None) or getattr(request, "mentions", None)
+    if not (website or supplied):
+        return
+    snapshot = await load_project_context(db, project_id=turn.project.id, owner_id=turn.project.user_id)
+    if website:
+        readiness = project_source_readiness(snapshot.resources, user_text=text, source_text=source_text)
+        if not (readiness.text_ready and readiness.required_views_ready):
+            raise ValueError("Call prepare_video_materials to collect readable website text and views before creating the video.")
+    elif not any(resource.get("snapshot_id") for _, resource in snapshot.resources):
+        raise ValueError("Call prepare_video_materials to prepare the supplied sources before creating the video.")
+
+
 async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
     from app.chat.service import _lock_turn_for_transcript_write
     from app.editing.service import video_version_read
@@ -987,7 +1007,8 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
     marker = next((item for item in markers if item["request"] == identity), None)
     from app.tools.video.design import explicit_design_constraints
 
-    required = explicit_design_constraints(getattr(turn, "text", ""), brief=turn.project.pending_brief, statements=statements)
+    text = getattr(turn, "text", "") or opening.content or ""
+    required = explicit_design_constraints(text, brief=turn.project.pending_brief, statements=statements)
     sync_warnings = marker.get("sync_warnings", []) if marker else []
     narration_phrase_map = marker.get("narration_phrases", {}) if marker else {}
     if marker:
@@ -1004,7 +1025,8 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         await db.execute(select(Project.id).where(Project.id == project, Project.user_id == owner)
                          .with_for_update(key_share=True))
         if await db.scalar(select(Composition.id).where(Composition.origin_project_id == project).limit(1)):
-            raise ValueError("This project already has a saved work. Inspect it before editing.")
+            raise ValueError("This project already has a saved work. Use editing tools to revise the existing composition.")
+        await check_creation_sources(db, turn, text)
         if identity in (opening.intent or {}).get("media_replay_ids", {}) or await db.scalar(
             select(Message.id).where(Message.turn_id == opening.id, Message.intent["editor_media"].astext == identity)
         ):
@@ -1034,7 +1056,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         has_any_narration = any(shot.narration is not None for shot in args.shots) or any(
             mb.narration is not None for mb in args.motion_blocks
         )
-        if has_any_narration and voice_generation_forbidden(getattr(turn, "text", ""), statements=statements):
+        if has_any_narration and voice_generation_forbidden(text, statements=statements):
             raise ValueError("The user explicitly disallowed narration generation. Use existing sources or native text instead.")
         if required.get("target_seconds") is not None and args.voiceover_snapshot_id is None:
             ticks = seconds_to_ticks(required["target_seconds"])

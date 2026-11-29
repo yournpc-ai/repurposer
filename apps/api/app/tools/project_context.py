@@ -57,6 +57,7 @@ def source_context(snapshot: Any) -> dict[str, Any]:
                 {
                     "view_id": view.get("view_id"),
                     "heading": view.get("heading"),
+                    "artifact_role": view.get("artifact_role"),
                     "width": view.get("width"),
                     "height": view.get("height"),
                     "digest": view.get("digest"),

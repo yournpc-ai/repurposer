@@ -238,7 +238,8 @@ def test_website_creation_requires_real_source_and_leaves_method_to_agent():
     waiting = round_assembly(text, assets=[asset()])
     names = {tool.name for tool in waiting.tools}
     assert {"ask_user", "capture_web", "prepare_video_materials"} <= names
-    assert "create_video" not in names
+    assert "create_video" in names
+    assert not json.loads(waiting.context)["source_readiness"]["required_views_ready"]
     captured = {**asset("completed"), "text_snapshot_id": "snapshot-1"}
     source = {**snapshot(), "canonical_url": None}
     ready = round_assembly(text, assets=[captured], snapshots=[source], material_pending=True)
@@ -274,7 +275,8 @@ def test_open_website_question_stays_pending_across_a_new_round():
         f"给 {URL} 做一只宣传片", assets=[asset("completed")], snapshots=[snapshot()],
         state=CreativeState(brand_profile=profile()), pending=question,
     )
-    assert {tool.name for tool in waiting.tools} == {"answer", "ask_user"}
+    assert {"create_video", "ask_user"} <= {tool.name for tool in waiting.tools}
+    assert json.loads(waiting.context)["pending_question"]["items"] == [{"slot": "aspect"}]
     assert "working_draft_recovery" not in waiting.context
 
 

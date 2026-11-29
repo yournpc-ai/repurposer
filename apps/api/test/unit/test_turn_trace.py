@@ -75,8 +75,7 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
     events = [json.loads(line) for line in path.read_text().splitlines()]
     assembly, exchange, span = events[:3]
     assert set(assembly["template_files"]) >= {
-        "chat/video_editor.j2", "chat/_identity_menu.j2", "chat/_interaction_constitution.j2",
-        "chat/_markdown_speech.j2", "demo/SKILL.md",
+        "chat/video_editor.j2", "demo/SKILL.md",
     }
     assert assembly["context_sources"]["bound_skill_method"] == len(json.dumps("私有创作方法", ensure_ascii=False).encode())
     assert assembly["offered_tools"] == ["create_video", "answer"]

@@ -585,6 +585,11 @@ class PlanTurn:
         iterates — 终态工具一调即停 covers the terminal tools only)."""
         from app.chat.editor import EDITOR_NAMES, execute_editor
 
+        confirmation = getattr(self, "video_confirmation", None) or {}
+        if confirmation.get("action") in {"wait", "stale", "existing_export"} and name not in {"ask_user", "answer"}:
+            return ToolObservation("Report the confirmation status before taking another action.", ok=False)
+        if name in {"create_video", "instantiate_skill_blueprint"} and self.pending_q and (self.pending_q.question or {}).get("items"):
+            return ToolObservation("Resolve the pending creative choices before saving the first version.", ok=False)
         if name == "update_focus":
             return ToolObservation("Focus updated.", ok=True, context_lifetime="call", persist=False)
         if name == "update_steps":
@@ -617,16 +622,6 @@ class PlanTurn:
                 self.project,
                 name,
                 params,
-            )
-        # Require the model to address the pending question before writing.
-        if (
-            name == "create_video"
-            and self.pending_q is not None
-            and params is not None
-            and "pending_disposition" not in params.model_fields_set
-        ):
-            return (
-                "当前仍有待处理的问题，请在调用参数中明确填写 pending_disposition（answer / skip / none）后重试。"
             )
         disposition = (
             getattr(params, "pending_disposition", "none") if params is not None else "none"
@@ -861,6 +856,8 @@ class PlanTurn:
 
     async def _ask_user(self, params: PlanAskArgs, prose: str) -> str | None:
         """Dock one clarification interaction through the ask_user machinery."""
+        if (getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"):
+            return "The finished video was delivered to this chat. End the reply with answer."
         stored = self._current_pending()
         from app.chat.readiness import creative_state_for_pending, creative_state_with_brief
 
@@ -1279,7 +1276,6 @@ async def run_plan_turn(
     from app.chat.speech_language import conversation_speech_language
     from app.chat.video_turn_seats import (
         prepare_bound_skill_context,
-        requested_video_production,
         video_target_hint,
     )
     context_reader = await prepare_bound_skill_context(
@@ -1300,6 +1296,7 @@ async def run_plan_turn(
         if authorized_media.intent["media_result"].get("role") == "export":
             turn._editor_export = authorized_media.intent["media_result"]
             mention_target["version_id"] = authorized_media.intent["version_id"]
+    turn._authorized_export = bool(authorized_media and authorized_media.intent["media_result"].get("role") == "export")
     turn._editor_output_pin = mention_target
     opening = await db.get(Message, turn_id) if turn_id is not None else None
     from app.chat.video_turn_seats import guard_statements
@@ -1383,7 +1380,7 @@ async def run_plan_turn(
     else:
         interim_prose_hook = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id, resuming=answered_this_opening)
     from app.chat.conversation_context import ConversationContext, conversation_context_tool
-    from app.chat.turn_tools import video_rejection_stop
+    from app.chat.turn_tools import tools_for_bound_skill, video_rejection_stop
     from app.skills.resolution import list_available_skills
 
     methods = await list_available_skills(db, owner_id=project.user_id, methods_only=True) if project else []
@@ -1399,8 +1396,7 @@ async def run_plan_turn(
     turn._conversation_context = conversation_context
     context_tools = [conversation_context_tool()] if conversation_context is not None else []
 
-    from app.chat.readiness import creative_state_for_pending, infer_task_kind
-    from app.pipeline.assets import urls_in_text
+    from app.chat.readiness import creation_source_text, creative_state_for_pending
     turn.infer_kwargs["pending_question"] = None
 
     compact_summary = (getattr(conversation, "context", None) or {}).get("compact_summary")
@@ -1412,20 +1408,15 @@ async def run_plan_turn(
 
         target_hint = mention_target
         current_pending = turn._current_pending()
-        source_text = (
-            request.message if infer_task_kind(request.message) == "website_promo"
-            else (current_pending.prompt if current_pending is not None else "") or request.message
-        )
+        source_text = creation_source_text(request.message, current_pending.prompt if current_pending else None)
         assembly = assemble_video_round({
             **facts,
-            "group_answer_submitted": group_answer_submitted,
             "working_context": turn.working,
             "guard_statements": turn.guard_statements,
-            "answered_this_opening": answered_this_opening,
+            "answered_this_opening": answered_this_opening or group_answer_submitted,
             "speech_language": speech_language or getattr(conversation, "ui_language", None),
             "mode": "plan",
             "skill": turn.skill,
-            "explicit_skill": turn.explicit_skill,
             "available_skills": available_skills,
             "opening_references": turn.infer_kwargs.get("recent"),
             "user_text": request.message,
@@ -1436,9 +1427,7 @@ async def run_plan_turn(
             "preceding_delivery": turn.preceding_delivery,
             "exported": getattr(turn, "_editor_export", None),
             "review_pinned_export": review_pinned_export,
-            "reviewed_output_id": (getattr(turn, "_video_review_report", None) or {}).get("output_id"),
             "delivered": getattr(turn, "_editor_delivery", None),
-            "production_requested": requested_video_production(request.message),
             "pending_question": lambda: turn.pending_q,
             "media_receipts": completed_media,
             "authorized_media": authorized_media.intent["media_result"] if authorized_media is not None else None,
@@ -1446,9 +1435,7 @@ async def run_plan_turn(
             "recent_edit": getattr(turn, "_editor_recent", None),
             "editor_labels": turn.__dict__.setdefault("_editor_labels", {}),
             "target_hint": target_hint,
-            "material_pending": bool(urls_in_text(request.message) or request.attachments or request.mentions),
             "creative_state": creative_state_for_pending(current_pending),
-            "package_active": turn.skill is not None and turn.skill.model_dump_json() in turn._skill_package_sessions,
             "compact_summary": compact_summary,
         })
         target = (assembly.caller_state or {}).get("video_target") or {}
@@ -1477,11 +1464,19 @@ async def run_plan_turn(
                 {"role": "assistant", "content": authorized_media.content},
                 {"role": "user", "content": (authorized_media.answer or {}).get("text") or "Decline"},
             ])
+    opening_history = None
+
+    async def restore_opening_history(snapshot, messages):
+        nonlocal opening_history
+        if opening_history is None:
+            opening_history = await conversation_context.restore(snapshot, messages)
+        return opening_history
+
     result = await intent_router.call_loop(
         turn.execute,
         dialogue=dialogue,
         speech_language_hint=speech_language,
-        tools=[*intent_router.tools, *context_tools],
+        tools=tools_for_bound_skill([*intent_router.tools, *context_tools], turn.explicit_skill),
         round_assembler=assemble_round,
         on_delta=on_delta,
         on_reasoning=on_reasoning,
@@ -1491,7 +1486,7 @@ async def run_plan_turn(
         on_loop_event=on_loop_event,
         should_stop_rejection=video_rejection_stop,
         refresh_context=context_reader,
-        restore_context=conversation_context.restore if conversation_context else None,
+        restore_context=restore_opening_history if conversation_context else None,
         on_context_event=conversation_context.record if conversation_context else None,
         candidate_scope=CandidateScope(owner_id=str(user_id), conversation_id=str(turn.conversation_id)),
         **turn.infer_kwargs,

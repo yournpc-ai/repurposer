@@ -1616,9 +1616,8 @@ def test_review_visual_targets_avoid_transition_windows():
         assert not _active_transitions(spec, int(frame)), f"sampled frame {frame} fell inside transition window"
 
 
-def test_batch_tool_schemas_and_export_only_routing():
+def test_batch_tool_schemas_and_export_only_scope():
     from app.chat.editor import EditTextArgs, PreviewRangeArgs, SetTransitionArgs, UpdateMotionBlockArgs
-    from app.chat.prompts import _export_only_request
 
     batch_text = EditTextArgs(scope="scenes", scene_ids=["scene_2", "scene_3"], position="top")
     assert batch_text.scene_ids == ["scene_2", "scene_3"]
@@ -1649,7 +1648,9 @@ def test_batch_tool_schemas_and_export_only_routing():
     )
     assert len(batch_preview.ranges) == 2
 
-    assert _export_only_request("直接导出视频") is True
-    assert _export_only_request("不用再修改了，直接交付成片") is True
-    assert _export_only_request("把第二幕字幕改大一点再导出") is False
-    assert _export_only_request("帮我给 https://www.legitevi.com/en 做一条宣传片") is False
+    from app.chat.video_turn_seats import requests_export_without_edits
+
+    assert requests_export_without_edits("直接导出视频")
+    assert requests_export_without_edits("不用再修改了，直接交付成片")
+    assert not requests_export_without_edits("把第二幕字幕改大一点再导出")
+    assert not requests_export_without_edits("制作宣传片")

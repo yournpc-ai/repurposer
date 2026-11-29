@@ -217,6 +217,18 @@ def current_web_snapshots(snapshots: list[Any] | tuple[Any, ...]) -> list[Any]:
     return [item[1] for item in sorted(latest.values(), key=lambda item: item[0])]
 
 
+def creation_source_text(text: str, pending_prompt: str | None) -> str:
+    return text if infer_task_kind(text) == "website_promo" else pending_prompt or text
+
+
+def project_source_readiness(resources, **kwargs):
+    return compute_source_readiness(
+        assets=[r for _, r in resources if r.get("kind") == "asset"],
+        snapshots=[r for _, r in resources if r.get("kind") == "web"],
+        **kwargs,
+    )
+
+
 def compute_source_readiness(
     *,
     user_text: str,
@@ -264,10 +276,16 @@ def compute_source_readiness(
             candidates.append(snapshot)
     matched_snapshots = current_web_snapshots(candidates)
 
-    text_ready = bool(matched_snapshots) and all(
+    covered = {canonical_url(str(_value(s, "canonical_url") or _meta(s).get("canonical_url") or ""))
+               for s in matched_snapshots}
+    snapshot_ids = {_snapshot_identity(s)[0] for s in matched_snapshots}
+    covered.update(canonical_url(str(_value(a, "url") or _meta(a).get("capture_url") or ""))
+                   for a in matched_assets if str(_value(a, "text_snapshot_id")) in snapshot_ids)
+    all_pages = bool(matched_snapshots) and url_keys <= covered
+    text_ready = all_pages and all(
         _line_facts(snapshot) for snapshot in matched_snapshots
     )
-    required_views_ready = bool(matched_snapshots) and all(
+    required_views_ready = all_pages and all(
         _readable_views(snapshot) for snapshot in matched_snapshots
     )
     evidence_ready = text_ready and required_views_ready

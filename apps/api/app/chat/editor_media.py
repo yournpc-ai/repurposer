@@ -20,6 +20,19 @@ from app.pipeline.media_jobs import KINDS, enqueue_media, media_quote
 from app.tools.video.audio_playback import playback_item
 
 
+def media_scope_error(name, text, statements=()):
+    from app.chat.editor_create import media_generation_forbidden, voice_generation_forbidden
+    from app.chat.video_turn_seats import draft_only_scope
+
+    if name in {"generate_image", "generate_music", "generate_sfx"} and media_generation_forbidden(text, statements=statements):
+        return "The user excluded new media. Use existing project sources."
+    if name in {"generate_voice", "design_voice"} and voice_generation_forbidden(text, statements=statements):
+        return "The user explicitly disallowed narration generation."
+    if name in {"export_video", "deliver_video"} and draft_only_scope(text, statements):
+        return "The request is limited to the editable draft and its preview."
+    return None
+
+
 def _requests_paid_media(words, tool):
     """Recognize a direct request for this medium; ambiguous scope uses its quote."""
     medium_en, medium_zh = {
@@ -173,6 +186,8 @@ async def deliver_video(db, turn, output_id, base):
     import hashlib
     from app.tools.video.review import read_output_video
 
+    if error := media_scope_error("deliver_video", getattr(turn, "text", ""), getattr(turn, "guard_statements", ())):
+        raise ValueError(error)
     group = current_group_id()
     if group and group == getattr(turn, "_video_review_group", None):
         raise ValueError("Read the Output review before deciding whether to deliver.")
@@ -245,11 +260,8 @@ async def answer_media_permission(db, project, receipt, approved):
 
 
 async def submit_editor_media(turn, name, args, composition, version, call_id, *, statements=()):
-    if name == "generate_voice":
-        from app.chat.editor_create import voice_generation_forbidden
-
-        if voice_generation_forbidden(getattr(turn, "text", ""), statements=statements):
-            raise ValueError("The user explicitly disallowed narration generation.")
+    if error := media_scope_error(name, getattr(turn, "text", ""), statements):
+        raise ValueError(error)
     identity = str(uuid5(turn.turn_id, call_id))
     params = args.model_dump(mode="json")
     composition_id = str(composition.id) if composition else None
@@ -297,10 +309,8 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                     await db.commit()
                 return receipt
         else:
-            from app.chat.editor_create import media_generation_forbidden
-
-            if name in KINDS and name != "generate_voice" and media_generation_forbidden(opening.content or "", statements=statements):
-                raise ValueError("Use the existing project sources. The user excluded new media.")
+            if error := media_scope_error(name, opening.content or getattr(turn, "text", ""), statements):
+                raise ValueError(error)
             if opening.turn_state != "in_flight":
                 raise ValueError("This media request has ended.")
             if composition:
@@ -313,13 +323,10 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             pending = await latest_pending_question(db, turn.conversation_id)
             if pending and (pending.intent or {}).get("media_permission"):
                 raise ValueError("Resolve the outstanding authorization before generating more media.")
-            from app.chat.video_turn_seats import asks_for_export, draft_only_request
+            from app.chat.video_turn_seats import asks_for_export
 
             preview = None
             if name == "export_video":
-                if next((draft_only_request(words) for words in reversed(statements or [opening.content or ""])
-                         if draft_only_request(words) or asks_for_export(words)), False):
-                    raise ValueError("The current request is limited to the editable work and its preview.")
                 preview = getattr(turn, "_editor_last_preview", None) or {}
                 from app.tools.video.export import export_quote, fixed_export_spec
 

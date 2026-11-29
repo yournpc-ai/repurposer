@@ -492,7 +492,8 @@ def test_native_creation_ask_user_exposes_items_in_creation_and_post_edit():
         "user_text": "给 https://agent.oxvalue.ai/ 制作一个宣传片",
     })
     ask_fresh = next(t for t in fresh.tools if t.name == "ask_user")
-    _, fresh_params = ask_fresh.wire_view(ask_fresh.description, ask_fresh.params_model.model_json_schema())
+    from app.agents.tool_loop import tool_spec
+    fresh_params = tool_spec(ask_fresh)["function"]["parameters"]
     assert "items" in fresh_params["properties"]
 
     comp_resource = ("composition:1", {
@@ -511,7 +512,8 @@ def test_native_creation_ask_user_exposes_items_in_creation_and_post_edit():
         "user_text": "把标题字号调大一点",
     })
     ask_edit = next(t for t in editing.tools if t.name == "ask_user")
-    _, edit_params = ask_edit.wire_view(ask_edit.description, ask_edit.params_model.model_json_schema())
+    edit_params = tool_spec(ask_edit)["function"]["parameters"]
+    assert edit_params == fresh_params
     assert {"items", "slot"} <= edit_params["properties"].keys()
 
 

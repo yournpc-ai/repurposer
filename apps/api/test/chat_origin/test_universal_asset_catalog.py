@@ -88,6 +88,12 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
         assert real_sample.content_sha256 == digest
         assert (real_sample.duration_ms, real_sample.peak_offset_ms) == (385, 17)
         assert real_sample.lufs == pytest.approx(-20.849, abs=0.01)
+        from app.catalog.search import BlockArgs, search_catalog
+
+        mixed = await search_catalog(db, owner_id, "block", BlockArgs(query="终端，code_terminal；标志墙 unmatched"))
+        assert [r["id"] for r in mixed["items"]] == ["code_terminal", "logo_wall"]
+        empty = await search_catalog(db, owner_id, "block", BlockArgs(category="missing"))
+        assert empty["items"] == [] and "charts_numbers" in empty["hint"]
     llm = ScriptedToolClient(
         [
             call("search_blocks", category="code_terminal"),

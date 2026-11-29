@@ -80,9 +80,10 @@ async def test_existing_media_instruction_rejects_generation_before_any_receipt(
         db.add(convo)
         await db.commit()
         words = "Edit the footage. No new media or export."
-        llm, frames = await scripted_chat(database, monkeypatch, owner, pid, words, [tool("answer", {}, "Understood.")],
+        llm, frames = await scripted_chat(database, monkeypatch, owner, pid, words, [tool("generate_image", {"prompt": "A circle"}), tool("answer", {}, "Understood.")],
                                           conversation_id=str(convo.id))
-        assert "generate_image" not in {t["function"]["name"] for t in llm.calls[0]["tools"]}
+        assert "excluded new media" in str(llm.calls[1]["messages"])
+        assert "generate_image" in {t["function"]["name"] for t in llm.calls[0]["tools"]}
         opening = await db.get(Message, UUID(frames[-1][1]["user_message"]["id"]))
         turn = SimpleNamespace(project=project, user_id=owner, turn_id=opening.id, conversation_id=convo.id)
         assert not await db.scalar(select(Message.id).where(

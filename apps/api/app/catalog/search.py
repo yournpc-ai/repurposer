@@ -1,5 +1,6 @@
 """Visibility, ranking and bounded projections shared by the gallery and editor."""
 
+import re
 from typing import Literal
 from uuid import UUID
 
@@ -20,7 +21,14 @@ class SearchArgs(BaseModel):
     limit: int = Field(default=10, ge=1, le=20)
 
 
+BLOCK_CATEGORIES = ("agents_flows, charts_numbers, code_terminal, cursors, devices, endings_cta, "
+                    "galleries, interfaces, logos_partners, testimonials, titles")
+
+
 class BlockArgs(SearchArgs):
+    category: str | None = Field(default=None, max_length=48, description=(
+        f"可用类目包括 {BLOCK_CATEGORIES}。全库约 20 块，传入 {{limit: 20}} 可一次浏览。"
+    ))
     style_preset: str | None = Field(default=None, max_length=64)
     needs_media: Literal["any", "none", "image_or_video"] = "any"
 
@@ -91,16 +99,20 @@ async def search_catalog(db, owner_id, kind, args, *, offset=0, gallery=False):
         score += case((match, 4.0), else_=0.0)
     if style := getattr(args, "style_preset", None):
         score += case((model.compatible_styles.contains([style]), 3.0), else_=0.0)
-    if q := args.query:
+    tokens = list(dict.fromkeys(re.findall(r"\w+", (args.query or "").lower())))[:12]
+    if tokens:
         text = model.search_text
-        literal = text.icontains(q, autoescape=True)
-        exact = or_(model.tags.contains([q]), model.moods.contains([q]))
-        stmt = stmt.where(or_(literal, text.op("%")(q), text.op("%>")(q), exact))
-        score += (
-            2.5 * func.similarity(text, q)
-            + case((literal, 2.0), else_=0.0)
-            + case((exact, 4.0), else_=0.0)
-        )
+        matches = []
+        for token in tokens:
+            literal = text.icontains(token, autoescape=True)
+            exact = or_(model.tags.contains([token]), model.moods.contains([token]))
+            hit = or_(literal, exact)
+            matches.append(hit)
+            score += (case((hit, 3.0), else_=0.0) + case((literal, 2.0), else_=0.0)
+                      + case((exact, 4.0), else_=0.0) + 2.5 * func.similarity(text, token))
+        if len(tokens) == 1:
+            matches.extend([text.op("%")(tokens[0]), text.op("%>")(tokens[0])])
+        stmt = stmt.where(or_(*matches))
     if gallery and kind == "sfx":
         stmt = stmt.add_columns(model.name_zh, model.engine_kind, model.recipe_id, model.storage_key, model.waveform_peaks)
     elif gallery and kind in ("block", "text_preset"):
@@ -119,6 +131,9 @@ async def search_catalog(db, owner_id, kind, args, *, offset=0, gallery=False):
             item["audio_url"] = stream_url(key) if key else None
             if item["engine_kind"] == "dsp_recipe":
                 item["waveform_peaks"] = SOUND_ACOUSTICS.get(item["recipe_id"], {}).get("waveform_peaks", [])
+    if not items:
+        hint = f"可用类目包括 {BLOCK_CATEGORIES}。" if kind == "block" else ""
+        return {"items": [], "hint": hint + "请放宽关键词或移除筛选条件。"}
     return {"items": items}
 
 

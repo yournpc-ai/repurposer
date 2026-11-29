@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agents.tool_loop import ChatTool, NATIVE_PRESENTATION, ToolPresentation, ToolPresentationVariant, ToolRejected, prune_wire_parameters
+from app.agents.tool_loop import ChatTool, NATIVE_PRESENTATION, ToolPresentation, ToolPresentationVariant, ToolRejected
 from app.catalog.search import TOOLS as CATALOG_TOOLS
 from app.chat.editor import EDITOR_TOOLS
 from app.chat.perception import perception_chat_tools
@@ -298,38 +298,16 @@ def _video_material_tools() -> list[ChatTool]:
 
 
 def tools_for_bound_skill(tools: list[ChatTool], skill: object | None) -> list[ChatTool]:
-    """Project package reads only while an immutable Skill is bound."""
-    if skill is not None:
-        return tools
-    names = {tool.name for tool in _skill_authoring_read_tools()}
-    return [tool for tool in tools if tool.name not in names]
+    """Build the stable editor surface once for the bound package and deployment."""
+    from app.models.schemas import ExternalSkillReference
+    from app.tools.video.components import component_bake_supported
 
-
-def _explicit_constraint_wire(
-    parameters: dict, constraints: dict, *, include_fixed: bool,
-) -> dict:
-    fields = {"scene_count", "target_seconds", "fps", "aspect", "background"}
-    hidden = fields - set(constraints) if include_fixed else fields
-    parameters = prune_wire_parameters(parameters, hidden)
-    for field, value in constraints.items():
-        if not include_fixed or field not in (parameters.get("properties") or {}):
-            continue
-        parameters["properties"][field] = {
-            "type": {"scene_count": "integer", "fps": "integer", "target_seconds": "number"}.get(field, "string"),
-            "enum": [value],
-            "description": f"用户已固定 {field}，服务端将在续写和保存时恢复该值。",
-        }
-    return parameters
-
-
-
-
-
-
-
-
-
-
+    excluded = set()
+    if not isinstance(skill, ExternalSkillReference):
+        excluded = {tool.name for tool in _skill_authoring_read_tools()} | {"instantiate_skill_blueprint"}
+    if not component_bake_supported():
+        excluded.update({"insert_visual_component", "update_visual_component"})
+    return sorted((tool for tool in tools if tool.name not in excluded), key=lambda tool: tool.name)
 
 
 _CATALOG_TOOL_KEYS: dict[str, tuple[str, str]] = {

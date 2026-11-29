@@ -41,7 +41,8 @@ async def test_create_insert_patch_cache_and_repair(database, monkeypatch, tmp_p
     assert "先定一条能被观众看懂的运动线索" in str(llm.calls[1]["messages"])
     create_wire = next(t for t in llm.calls[0]["tools"] if t["function"]["name"] == "create_video")
     props = create_wire["function"]["parameters"]["$defs"]["FirstShot"]["properties"]
-    assert "visual_component" in props and "skill_resource" not in props
+    assert {"visual_component", "skill_resource"} <= props.keys()
+    assert all(c["tools"] == llm.calls[0]["tools"] for c in llm.calls)
     thread = {"conversation_id": frames[-1][1]["conversation_id"]}
 
     async def versions():

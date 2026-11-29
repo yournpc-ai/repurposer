@@ -125,12 +125,78 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
 
     monkeypatch.setattr(editor_media, "wait_for_media_result", finish_render)
     llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Export this video.", [
-        tool("export_video", {}), tool("answer", {}, "Your export is ready."),
+        tool("export_video", {}), tool("ask_user", {"question": "Another change?"}),
+        tool("answer", {}, "Your export is ready."),
     ], conversation_id=str(cid))
-    assert "ask_user" not in {t["function"]["name"] for t in llm.calls[-1]["tools"]}
+    assert "finished video was delivered" in str(llm.calls[-1]["messages"])
+    assert all(c["tools"] == llm.calls[0]["tools"] for c in llm.calls)
+    assert "ask_user" in {t["function"]["name"] for t in llm.calls[-1]["tools"]}
     async with database() as db:
         goal = (await db.get(Conversation, cid)).context["working_context"]["active_goal"]
         assert goal == {"request": "Export this video.", "wants_delivery": True, "delivered": True}
         receipt = (await db.scalars(select(Message).where(Message.conversation_id == cid,
             Message.intent.has_key("output_refs")))).one()
         assert receipt.turn_id == UUID(frames[-1][1]["user_message"]["id"])
+
+
+async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(database, monkeypatch):
+    import json
+    from uuid import uuid4
+    from app.models.tables import CompositionVersion, Project, SourceSnapshot
+    from app.pipeline.export_jobs import _finish
+    from test.support.chat_http import scripted_chat
+
+    owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
+    project = await _project(database, owner)
+    url = "https://site.example/"
+    work = {"name": "First cut", "shots": [{"headline": "Opening", "duration_seconds": 2}]}
+
+    async def capture(**kwargs):
+        async with database.begin() as db:
+            db.add(SourceSnapshot(id=uuid4(), owner_id=owner, origin_project_id=project, kind="web",
+                digest="a"*64, storage_key="page.json", meta={"canonical_url": url,
+                "lines": [{"line_id": "first", "text": "Opening"}], "views": [{"view_id": "hero",
+                "digest": "b"*64, "storage_key": "hero.png", "width": 320, "height": 180}]}))
+        return {"context_keys": []}, ()
+
+    async def render(receipt, **kwargs):
+        async with database() as db:
+            job = await db.get(ExportJob, UUID(receipt.intent["export_job"]))
+            await _finish(db, job, await db.get(Project, project), "succeeded", files={"video": "local://export.mp4"})
+            await db.commit()
+            return await db.get(Message, receipt.id, populate_existing=True)
+
+    monkeypatch.setattr("app.tools.video.design.prepare_video_materials", capture)
+    media = MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA==")
+    monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
+        (media,), {"mp4_sha256": "a"*64, "sample_seconds": [0], "audio_available_to_model": False},
+    )))
+    monkeypatch.setattr(editor_media, "wait_for_media_result", render)
+    monkeypatch.setattr(intent_router, "max_iterations", 8)
+    llm, _ = await scripted_chat(database, monkeypatch, owner, project, f"Create a promo for {url} and export it.", [
+        tool("create_video", work), tool("prepare_video_materials", {"material_urls": [url]}),
+        tool("create_video", work), tool("create_video", work),
+        tool("preview_range", {"start_seconds": 0, "end_seconds": 1}), tool("export_video", {}),
+        tool("ask_user", {"question": "Choose another direction?"}), tool("answer", {}, "Delivered."),
+    ])
+    assert len(llm.calls) == 8
+    assert len({json.dumps(c["tools"], ensure_ascii=False).encode() for c in llm.calls}) == 1
+    assert {"insert_visual_component", "update_visual_component"} <= {t["function"]["name"] for t in llm.calls[0]["tools"]}
+    facts = []
+    previous = []
+    for request in llm.calls:
+        messages = request["messages"]
+        end = next(i for i, m in enumerate(messages) if m.get("name") in {"tool_feedback", "project_evidence"})
+        prefix = messages[:end]
+        assert prefix[:len(previous)] == previous
+        previous = prefix
+        facts.append(json.loads(next(m["content"] for m in messages if m.get("name") == "project_evidence")))
+    assert not facts[0]["source_readiness"]["required_views_ready"]
+    assert facts[2]["source_readiness"]["required_views_ready"] and not facts[2]["has_composition"]
+    assert facts[3]["has_composition"] and facts[6]["delivery_completed"]
+    errors = [m["content"] for m in llm.calls[-1]["messages"] if m["role"] == "tool"]
+    assert any("Call prepare_video_materials" in msg for msg in errors)
+    assert any("Use editing tools" in msg for msg in errors)
+    assert any("End the reply" in msg for msg in errors)
+    async with database() as db:
+        assert (await db.scalars(select(CompositionVersion.version))).all() == [1]

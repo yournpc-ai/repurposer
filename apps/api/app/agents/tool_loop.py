@@ -120,19 +120,12 @@ class ChatTool:
     call. ``terminal``: a terminal tool's accepted call ends
     the turn (终态工具一调即停); a non-terminal tool (the perception family's
     reads) returns a ``ToolObservation`` and the loop iterates.
-
-    ``wire_view``: an optional deployment-gate hook applied at spec time —
-    it rewrites the (description, parameters) pair the MODEL sees, so a
-    capability slice keyed to a deployment flag never reaches the wire while
-    the flag is off (the tool's execute branch refuses the same slice
-    independently — declaration and enforcement gate together).
     """
 
     name: str
     description: str
     params_model: type[BaseModel] | None
     terminal: bool = True
-    wire_view: Callable[[str, dict], tuple[str, dict]] | None = None
     # Explicit opt-in for sequential multi-call batches; content writes and
     # terminal actions remain standalone even when non-terminal on the wire.
     batchable: bool = False
@@ -151,64 +144,14 @@ def tool_spec(tool: ChatTool) -> dict:
         if tool.params_model is not None
         else {"type": "object", "properties": {}}
     )
-    description = tool.description
-    if tool.wire_view is not None:
-        description, parameters = tool.wire_view(description, parameters)
     return {
         "type": "function",
         "function": {
             "name": tool.name,
-            "description": description,
+            "description": tool.description,
             "parameters": parameters,
         },
     }
-
-
-def _defs_refs(node: object) -> set[str]:
-    """Every ``#/$defs/<name>`` reference reachable from a schema node."""
-    found: set[str] = set()
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "$ref" and isinstance(value, str) and value.startswith("#/$defs/"):
-                found.add(value.rsplit("/", 1)[-1])
-            else:
-                found |= _defs_refs(value)
-    elif isinstance(node, list):
-        for value in node:
-            found |= _defs_refs(value)
-    return found
-
-
-def prune_wire_parameters(parameters: dict, keys: set[str]) -> dict:
-    """A deployment gate's schema pruning (the wire_view hooks' shared
-    seat): drop the named properties (+ their ``required`` entries) from a
-    deep copy, then garbage-collect orphan ``$defs`` so the gated slice's
-    vocabulary (e.g. the edit op models) never leaks onto the wire."""
-    import copy
-
-    pruned = copy.deepcopy(parameters)
-    properties = pruned.get("properties")
-    if isinstance(properties, dict):
-        for key in keys:
-            properties.pop(key, None)
-    required = pruned.get("required")
-    if isinstance(required, list):
-        pruned["required"] = [k for k in required if k not in keys]
-    defs = pruned.get("$defs")
-    if isinstance(defs, dict):
-        body = {k: v for k, v in pruned.items() if k != "$defs"}
-        needed = _defs_refs(body)
-        frontier = list(needed)
-        while frontier:
-            name = frontier.pop()
-            for ref in _defs_refs(defs.get(name)):
-                if ref not in needed:
-                    needed.add(ref)
-                    frontier.append(ref)
-        pruned["$defs"] = {k: v for k, v in defs.items() if k in needed}
-        if not pruned["$defs"]:
-            del pruned["$defs"]
-    return pruned
 
 
 # 言语账本 (T2b) 见 ``call_loop``; ADR-085 的 interim_prose 通道与其分家——
@@ -322,10 +265,7 @@ class RoundAssembly:
     system: str
     context: str | None = None
     media: tuple[Any, ...] = ()
-    stage: str | None = None
     include_project_context: bool = True
-    include_observation_media: bool = True
-    observation_tools: frozenset[str] | None = None
     stream_prose: bool = True
     missing_tool_feedback: str | None = None
     opening_text: str | None = None
@@ -378,15 +318,10 @@ class ToolObservation:
     # Opaque internal evidence for the accepted-event consumer. The loop never
     # interprets it and never adds it to the model-facing observation wire.
     receipt: BaseModel | None = None
-    # call: one model continuation; turn: this loop; project: canonical facts
-    # may replace the observation only after the fresh snapshot includes its keys.
+    # Retention policy for durable conversation history across openings.
     context_lifetime: str = "turn"
     context_keys: tuple[str, ...] = ()
     project_text: str | None = None
-    # Fold the protocol pair after its first delivered continuation without
-    # changing its durable ConversationContext lifetime.
-    fold_after_delivery: bool = False
-    # Independent of within-loop folding: may this result survive this turn?
     persist: bool = True
     # Accepted domain evidence may supply one user-facing finding after acceptance.
     accepted_interim_prose: str | None = None
@@ -395,7 +330,7 @@ class ToolObservation:
     provider_outcome_unknown: bool = False
     stop_after_observation: bool = False
     awaiting_authorization: bool = False
-    # A version-scoped observation expires when the snapshot no longer has its key.
+    # Identify a version-scoped result that a sibling write can supersede before first display.
     valid_for_key: str | None = None
     version_saved: bool = False
 
@@ -854,12 +789,8 @@ class ToolLoopAgent:
         # tail survives later rejections, including the rejected call/result
         # pairs, so corrections have the full candidate and prior evidence.
         observation_tail: list[dict] = []
-        observation_scopes: dict[str, tuple[str, tuple[str, ...]]] = {}
-        project_image_observations: dict[str, ToolObservation] = {}
-        delivered_observations: set[str] = set()
-        batch_keys: dict[str, str] = {}
-        fold_after_delivery: set[str] = set()
-        observed_keys: dict[str, str] = {}
+        batch_keys: dict[int, tuple[str, str]] = {}
+        media_summaries: dict[int, str] = {}
         # Repair-label truthfulness (交互完整性批 ②): set by the rejection
         # paths below, cleared at each iteration's top — on_repair marks a
         # rejection's retry, never an accepted read's continuation.
@@ -877,8 +808,8 @@ class ToolLoopAgent:
         restored_live_ids: set[str] = set()
         retired_candidate_ids: set[str] = set()
         repair_candidate_id: str | None = None
-        execution_by_name: dict[str, ChatTool] = {}
-        execution_parameter_schemas: dict[str, dict] = {}
+        execution_by_name = dict(declared_by_name)
+        parameter_schemas = dict(declared_parameter_schemas)
 
         async def retire_failed_candidate(record: CandidateRecord, *, iteration: int, kind: str) -> None:
             """A terminal design failure is a durable inactive fact, not a
@@ -966,54 +897,24 @@ class ToolLoopAgent:
             snapshot = await refresh_context() if refresh_context is not None else None
             if snapshot is not None and not isinstance(snapshot, ContextSnapshot):
                 raise TypeError("refresh_context must return ContextSnapshot")
-            omitted = {
-                call_id for call_id, (lifetime, keys) in observation_scopes.items()
-                # Every result must reach the model in one complete assistant/
-                # tool protocol pair before any lifetime can retire it. A fresh
-                # project snapshot may already contain the just-written resource
-                # on the very next iteration; folding at that point would hide
-                # the successful call itself and make the model repeat the work.
-                if call_id in delivered_observations
-                and (
-                    lifetime == "call" or call_id in fold_after_delivery
-                    or (lifetime == "project" and keys and snapshot is not None
-                        and set(keys).issubset(snapshot.keys))
-                )
-            }
-            if snapshot is not None:
-                omitted.update(call_id for call_id, key in observed_keys.items() if key not in snapshot.keys)
-            replacements = {
-                call_id: observation_wire_content(
-                    replace(observation, text=observation.project_text, images=())
-                )
-                for call_id, observation in project_image_observations.items()
-                if call_id in omitted and (
-                    observation.context_lifetime == "project"
-                    or call_id in observed_keys
-                )
-            }
-            # Retain a receipt once for a sibling superseded by a later write;
-            # never send stale pixels or silently erase a successful native call.
-            for call_id in omitted.intersection(batch_keys).difference(delivered_observations):
-                replacements[call_id] = json.dumps({
-                    "observed_on": observed_keys[call_id], "superseded": True,
-                    "result": batch_keys[call_id],
-                }, ensure_ascii=False)
-            omitted -= replacements.keys()
-            # Remove whole protocol pairs, never orphan assistant/tool messages.
-            tail = []
-            for message in observation_tail:
-                if message.get("tool_call_id") in replacements:
-                    tail.append({**message, "content": replacements[message["tool_call_id"]]})
-                    continue
-                if message.get("tool_call_id") in omitted:
-                    continue
-                if message.get("tool_calls"):
-                    retained = [c for c in message["tool_calls"] if c["id"] not in omitted]
-                    if retained:
-                        tail.append({**message, "tool_calls": retained})
-                else:
-                    tail.append(message)
+            summarized = []
+            for index, (key, summary) in batch_keys.items():
+                if snapshot is not None and key not in snapshot.keys:
+                    receipt = json.dumps({"observed_on": key, "superseded": True, "result": summary}, ensure_ascii=False)
+                    observation_tail[index] = {**observation_tail[index], "content": receipt}
+                    media_summaries.pop(index, None)
+                    summarized.append(observation_tail[index]["tool_call_id"])
+            batch_keys.clear()
+
+            # Compact only under pressure. Preserve protocol pairs and the two newest media results.
+            if len(media_summaries) > 2:
+                from app.chat.conversation_context import text_cost
+
+                if len(media_summaries) > 3 or text_cost(observation_tail) > 120_000:
+                    for index in list(media_summaries)[:-2]:
+                        message = observation_tail[index]
+                        observation_tail[index] = {**message, "content": media_summaries.pop(index)}
+                        summarized.append(message["tool_call_id"])
             feedback = (
                 [{"role": "user", "content": pending_rejection_feedback}]
                 if pending_rejection_feedback is not None else []
@@ -1023,7 +924,7 @@ class ToolLoopAgent:
             # any newly rejected call's own feedback.
             pending_rejection_feedback = None
             shared = [{"role": "user", "content": observation_wire_content(ToolObservation(snapshot.text, images=snapshot.images))}] if snapshot and (snapshot.text or snapshot.images) else []
-            history = await restore_context(snapshot, [*base_messages, *(dialogue or []), *tail, *feedback, *shared]) if restore_context is not None else ConversationHistory()
+            history = await restore_context(snapshot, [*base_messages, *(dialogue or []), *observation_tail, *feedback, *shared]) if restore_context is not None else ConversationHistory()
             current_restored_ids: set[str] = set()
             for restored in history.candidates:
                 target = declared_by_name.get(restored.tool_name)
@@ -1074,15 +975,12 @@ class ToolLoopAgent:
                 assembled = RoundAssembly(tools=restricted_tools, system=effective_system)
             round_tools = assembled.tools
             # Soft-landing wrap-up on the final iteration of long agent turns:
-            # instead of crashing into LoopExhausted with a hardcoded mechanical
-            # version log, let the model summarize progress naturally with no tools.
+            # Ask for a handoff in the tail without changing the tool prefix.
             soft_landing = (
                 self.max_iterations >= 8
                 and iteration == self.max_iterations - 1
                 and bool(round_tools)
             )
-            if soft_landing:
-                round_tools = []
             # The editor owns video_target even while creating the first draft.
             thinking = "video_target" in (assembled.caller_state or {})
             effective_system = assembled.system
@@ -1107,65 +1005,17 @@ class ToolLoopAgent:
                         ),
                     },
                 ]
-            if assembled.observation_tools is not None:
-                retained_call_ids = {
-                    message.get("tool_call_id") for message in tail
-                    if message.get("role") == "tool" and (
-                        message.get("name") in assembled.observation_tools
-                        or message.get("tool_call_id") not in delivered_observations
-                    )
-                }
-                filtered_tail = []
-                for message in tail:
-                    if message.get("role") == "tool":
-                        if message.get("tool_call_id") in retained_call_ids:
-                            filtered_tail.append(message)
-                    elif message.get("tool_calls"):
-                        retained_calls = [
-                            call for call in message["tool_calls"] if call.get("id") in retained_call_ids
-                        ]
-                        if retained_calls:
-                            filtered_tail.append({**message, "tool_calls": retained_calls})
-                tail = filtered_tail
-            if not assembled.include_observation_media:
-                def without_media(message: dict) -> dict:
-                    content = message.get("content")
-                    if not isinstance(content, list):
-                        return message
-                    return {**message, "content": [
-                        part for part in content
-                        if not isinstance(part, dict) or part.get("type") == "text"
-                    ]}
-
-                history_messages = [without_media(message) for message in history.messages]
-                tail = [without_media(message) for message in tail]
-            else:
-                history_messages = list(history.messages)
+            history_messages = list(history.messages)
             opening = base_messages[1:]
             if assembled.opening_text is not None:
                 history_messages = []
                 opening = [{"role": "user", "content": assembled.opening_text}]
-            by_name = {
-                **{t.name: t for t in active_tools},
-                **execution_by_name,
-                **{t.name: t for t in [*round_tools, correction_declaration]},
-            }
-            parameter_schemas = {
-                **{
-                    t.name: t.params_model.model_json_schema()
-                    for t in active_tools if t.params_model is not None
-                },
-                **execution_parameter_schemas,
-                **{
-                    t.name: t.params_model.model_json_schema()
-                    for t in [*round_tools, correction_declaration]
-                    if t.params_model is not None
-                },
-            }
-            execution_by_name = by_name
-            execution_parameter_schemas = parameter_schemas
-            if assembled.enforce_offered_tools:
-                by_name = {tool.name: tool for tool in round_tools}
+            for tool in round_tools:
+                if execution_by_name.get(tool.name) is not tool:
+                    execution_by_name[tool.name] = tool
+                    if tool.params_model is not None:
+                        parameter_schemas[tool.name] = tool.params_model.model_json_schema()
+            by_name = {t.name: t for t in round_tools} if assembled.enforce_offered_tools else execution_by_name
             round_specs = specs if round_tools == active_tools else [tool_spec(t) for t in round_tools]
             # Keep refreshed evidence outside the stable history/observation prefix.
             if dialogue is not None:
@@ -1197,10 +1047,10 @@ class ToolLoopAgent:
                 }
             opening_index = 1 + len(history_messages)
             if dialogue is None:
-                messages = [base_messages[0], *history_messages, *opening, *tail, *feedback, *shared]
+                messages = [base_messages[0], *history_messages, *opening, *observation_tail, *feedback, *shared]
                 dialogue_start = opening_index + len(opening)
                 observation_start = dialogue_start
-                feedback_start = observation_start + len(tail)
+                feedback_start = observation_start + len(observation_tail)
                 project_start = feedback_start + len(feedback)
             else:
                 # The transcript includes the current input, even when it was a dock pick.
@@ -1210,10 +1060,10 @@ class ToolLoopAgent:
                     opening = []
                 dialogue_start = opening_index + len(opening)
                 observation_start = dialogue_start + len(round_dialogue)
-                feedback_start = observation_start + len(tail)
+                feedback_start = observation_start + len(observation_tail)
                 project_start = feedback_start + len(feedback)
                 messages = [base_messages[0], *history_messages, *opening,
-                            *round_dialogue, *tail, *feedback, *shared]
+                            *round_dialogue, *observation_tail, *feedback, *shared]
             assembly = {
                 "agent": self.name, "iteration": iteration, "max_iterations": self.max_iterations,
                 "system_sources": [
@@ -1229,14 +1079,13 @@ class ToolLoopAgent:
                 "rejections": [{"iteration": r.iteration, "tool_name": r.tool_name,
                                 "kind": r.kind, "detail": r.detail} for r in rejections],
                 "accepted_reads": list(accepted_reads),
-                "omitted_observation_ids": sorted(omitted),
-                "summarized_observation_ids": sorted(replacements),
+                "summarized_observation_ids": summarized,
                 "repair_tool": active_repair.tool_name if active_repair is not None else None,
                 "repair_candidate": ({"candidate_id": active_repair.candidate_id,
                     "candidate_digest": active_repair.candidate_digest,
                     "target_tool": active_repair.tool_name} if active_repair is not None else None),
                 "available_candidate_ids": sorted(candidates),
-                "retained_observation_ids": [m["tool_call_id"] for m in tail if m.get("tool_call_id")],
+                "retained_observation_ids": [m["tool_call_id"] for m in observation_tail if m.get("tool_call_id")],
                 "rejected_candidates": list(rejected_candidates),
                 "candidate_retained": (
                     all(any(c.get("id") == candidate["call_id"]
@@ -1327,7 +1176,6 @@ class ToolLoopAgent:
                     invitation = prose.strip()
             else:
                 invitation = None
-            delivered_observations.update(observation_scopes)
             if not result.tool_calls:
                 if not prose.strip():
                     # 空裸回复护栏 (2026-10-06, live 取证 96a86172 起 — the
@@ -1363,7 +1211,7 @@ class ToolLoopAgent:
                 required_feedback = assembled.missing_tool_feedback
                 editor_can_finish = (
                     assembled.allow_bare_reply
-                    or (assembled.project_reply is not None and bool(observation_scopes))
+                    or (assembled.project_reply is not None and bool(observation_tail))
                 )
                 if self.service_per_call and not required_feedback and not editor_can_finish:
                     required_feedback = "在助手消息正文中回答，并调用合适的终结工具。"
@@ -1498,20 +1346,14 @@ class ToolLoopAgent:
                     prev_iteration_had_rejection = True
                 if group_id and call_id in members and call_id not in started:
                     await _emit(on_loop_event, replace(members[call_id], state="not_executed"))
-                if group_id and observation.valid_for_key:
-                    batch_keys[call_id] = observation.project_text or observation.text
-                if observation.context_lifetime not in {"call", "turn", "project"}:
-                    raise ValueError("unknown observation context lifetime")
-                fold_keys = observation.context_keys if not observation.images or observation.project_text is not None else ()
-                if observation.images and observation.project_text is not None:
-                    project_image_observations[call_id] = observation
-                if observation.valid_for_key:
-                    observed_keys[call_id] = observation.valid_for_key
-                if observation.fold_after_delivery:
-                    fold_after_delivery.add(call_id)
-                observation_scopes[call_id] = (observation.context_lifetime, fold_keys)
                 if not batched:
                     observation_tail.append(assistant_message)
+                index = len(observation_tail)
+                summary = observation.project_text or observation.text
+                if batched and observation.valid_for_key:
+                    batch_keys[index] = (observation.valid_for_key, summary)
+                if observation.images:
+                    media_summaries[index] = summary
                 observation_tail.append({"role": "tool", "tool_call_id": call_id, "name": call.name,
                                          "content": observation_wire_content(observation)})
                 await _emit(on_context_event, ToolExchange(

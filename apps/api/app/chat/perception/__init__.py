@@ -65,7 +65,6 @@ class PerceptionTool:
     # nature, e.g. web search). A NEW fetch-capable tool without a seat
     # declaration is the repeat-fetch bug class reborn — declare one.
     seat: str | None = None
-    wire_view: Any = None  # Callable[[str, dict], tuple[str, dict]] | None
     # ADR-109: interim_prose 资格已通用化——任何非终态调用前的散文都走
     # interim_prose 座位（app/agents/tool_loop.py），注册表不再携带资格字段。
 
@@ -193,7 +192,6 @@ def perception_chat_tools(*names: str) -> list[ChatTool]:
                 params_model=entry.params_model,
                 terminal=False,
                 batchable=True,
-                wire_view=entry.wire_view,
                 presentation=ToolPresentation(kind="read", active_key=entry.activity_key),
             )
         )

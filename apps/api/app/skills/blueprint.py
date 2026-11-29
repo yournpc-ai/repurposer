@@ -995,8 +995,16 @@ async def instantiate_skill_blueprint(
         if opening.turn_state != "in_flight":
             raise TurnStopped(str(turn.turn_id))
 
+        from app.chat.editor_create import check_creation_sources, media_generation_forbidden
+
+        if await db.scalar(select(Composition.id).where(Composition.origin_project_id == project).limit(1)):
+            raise ValueError("Use editing tools to revise the existing composition.")
+        text = getattr(turn, "text", "") or opening.content or ""
+        await check_creation_sources(db, turn, text)
         skill_ver = await get_skill_version(db, owner_id=owner, skill_version_id=args.skill_version_id)
         bp = load_blueprint_from_skill_version(skill_ver)
+        if bp.sfx_cues and media_generation_forbidden(text, statements=getattr(turn, "guard_statements", ())):
+            raise ValueError("This template synthesizes sound effects. Use existing project sources instead.")
         if len(args.acts) != len(bp.acts):
             raise ValueError(
                 f"Blueprint expects {len(bp.acts)} acts ({[a.act_id for a in bp.acts]}), got {len(args.acts)}."

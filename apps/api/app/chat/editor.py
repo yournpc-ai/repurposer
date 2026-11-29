@@ -1998,19 +1998,46 @@ def _component_error(exc):
 
 
 async def execute_editor(turn, name, args, *, statements=()):
+    from app.chat.editor_media import media_scope_error
+    from app.chat.video_turn_seats import requests_export_without_edits
+
+    text = getattr(turn, "text", "")
+    if error := media_scope_error(name, text, statements):
+        return ToolObservation(error, ok=False, user_error=error)
     base = getattr(turn, "_video_base_ref", None)
     exported = getattr(turn, "_editor_export", None) or {}
+    pin = getattr(turn, "_editor_output_pin", None) or {}
+    review = getattr(turn, "_video_review_report", None) or {}
+    if pin.get("unavailable"):
+        return ToolObservation("Select an accessible output before continuing.", ok=False)
+    historical = bool(pin.get("output_id") and not base)
+    fixed_export = getattr(turn, "_authorized_export", False) or bool(
+        exported.get("output_id") and base and exported.get("composition_version_id") != base["composition_version_id"]
+    )
+    if (historical or fixed_export) and name != "deliver_video":
+        return ToolObservation("This request refers to a fixed output. Review that output before delivery.", ok=False)
+    if base and requests_export_without_edits(text) and name not in {"inspect_timeline", "inspect_clip", "preview_range", "export_video", "deliver_video"}:
+        return ToolObservation("The user requested export of the saved version without further edits.", ok=False)
+    if name == "deliver_video":
+        wanted = exported.get("output_id") or pin.get("output_id")
+        if wanted and str(args.output_id) != wanted:
+            return ToolObservation("Deliver the exact selected output.", ok=False)
+        if (fixed_export or historical) and review.get("output_id") != str(args.output_id):
+            return ToolObservation("Review the selected output before delivery.", ok=False)
     if name == "deliver_video" and exported.get("output_id") == str(args.output_id):
         # This receipt belongs to the original opening even if another edit advanced the head.
         base = {k: exported[k] for k in ("composition_id", "composition_version_id", "content_digest")}
     elif name == "deliver_video":
-        pin = getattr(turn, "_editor_output_pin", None) or {}
-        review = getattr(turn, "_video_review_report", None) or {}
         if (pin.get("output_id") == str(args.output_id) == review.get("output_id")
                 and pin.get("output_version_id") == review.get("composition_version_id")):
             base = {k: review[k] for k in ("composition_id", "composition_version_id", "content_digest")}
     if name == "instantiate_skill_blueprint":
+        from app.models.schemas import ExternalSkillReference
         from app.skills.blueprint import instantiate_skill_blueprint
+
+        bound = getattr(turn, "explicit_skill", None)
+        if not isinstance(bound, ExternalSkillReference) or bound.skill_version_id != args.skill_version_id:
+            return ToolObservation("Choose the blueprint from the bound external Skill version.", ok=False)
 
         if not turn.project or not turn.turn_id or not current_call_id():
             return ToolObservation("A project and persisted opening are required.", ok=False)
@@ -2025,18 +2052,11 @@ async def execute_editor(turn, name, args, *, statements=()):
         except ValueError as exc:
             return ToolObservation(str(exc), ok=False, user_error=str(exc))
     if name == "design_voice":
-        from app.chat.editor_create import voice_generation_forbidden
         from app.pipeline.voices import design_and_save_voice
         from app.providers.voice import VoiceError
 
         if not turn.project:
             return ToolObservation("A project is required to design and save a voice.", ok=False)
-        if voice_generation_forbidden(turn.text, statements=statements):
-            return ToolObservation(
-                "The user explicitly disallowed voice generation.",
-                ok=False,
-                user_error="The user explicitly disallowed voice generation.",
-            )
         async with AsyncSessionLocal() as db:
             try:
                 voice_row = await design_and_save_voice(
@@ -2105,7 +2125,7 @@ async def execute_editor(turn, name, args, *, statements=()):
             return ToolObservation(str(exc), ok=False)
     if not base or turn.project is None:
         return ToolObservation(
-            "Select one accessible, current saved work before editing.", ok=False
+            "Select a current saved work first. If there is no composition yet, call create_video.", ok=False
         )
     async with AsyncSessionLocal() as db:
         try:
@@ -2470,7 +2490,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                         {
                             "windows": all_windows,
                             "observed_on_version": version_id_str,
-                            "frames_omitted_after_newer_version": True,
+                            "frames_omitted": True,
                         },
                         ensure_ascii=False,
                     ),
@@ -2572,7 +2592,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     {
                         "window_seconds": window,
                         "observed_on_version": str(version.id),
-                        "frames_omitted_after_newer_version": True,
+                        "frames_omitted": True,
                         "note": "Preview frames omitted after a newer version was saved; only re-preview this window if clips inside it changed.",
                     },
                     ensure_ascii=False,
@@ -2584,10 +2604,10 @@ async def execute_editor(turn, name, args, *, statements=()):
                 "which is no longer current. This call made no change. "
                 "If the user asked to stop on conflict, report it now and do not retry. "
                 "Otherwise inspect the new version before choosing another edit.",
-                ok=False, fold_after_delivery=True,
+                ok=False,
                 user_error="Another edit changed the saved work. This change was not applied.",
             )
         except ComponentError as exc:
             return _component_error(exc)
         except ValueError as exc:
-            return ToolObservation(str(exc), ok=False, fold_after_delivery=True, user_error=str(exc))
+            return ToolObservation(str(exc), ok=False, user_error=str(exc))

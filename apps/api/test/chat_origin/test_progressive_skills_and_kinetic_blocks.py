@@ -21,8 +21,8 @@ def call(name, args, text=""):
     return ToolGeneration(content=text, tool_calls=[ToolCall(id=str(uuid4()), name=name, arguments=args)])
 
 
-async def post(client, project, message):
-    response = await client.post("/api/v1/chat", json={"project_id": str(project), "message": message},
+async def post(client, project, message, **fields):
+    response = await client.post("/api/v1/chat", json={"project_id": str(project), "message": message, **fields},
                                  headers={"Accept": "text/event-stream"})
     assert response.status_code == 200
     frames = parse_sse_frames(response.text)
@@ -108,7 +108,7 @@ async def test_launch_from_free_text_through_saved_template_and_candidate_stream
                    for kind, p in selection if kind == "assistant.candidates")
 
 
-async def test_external_method_reads_are_scoped_and_package_tools_activate(database, monkeypatch):
+async def test_external_package_reads_require_binding_at_opening(database, monkeypatch):
     bind_test_database(monkeypatch, database)
     uid, foreign = await _user(database), await _user(database)
     pid = await _project(database, uid)
@@ -122,18 +122,22 @@ async def test_external_method_reads_are_scoped_and_package_tools_activate(datab
             version, _ = await import_external_skill(db, owner_id=who, draft=draft)
             if who == foreign:
                 foreign_id = str(version.skill_id)
+            else:
+                bound = {"kind": "external", "skill_version_id": str(version.id)}
         await db.commit()
     llm = ScriptedToolClient([
         call("load_skill", {"skill_id": foreign_id}), call("load_skill", {"skill_id": "my-method"}),
-        call("read_skill_reference", {"path": "references/cuts.md"}),
         call("answer", {}, "Direction is ready."),
+        call("read_skill_reference", {"path": "references/cuts.md"}), call("answer", {}, "Read."),
     ], streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
     async with full_api_client(database, owner) as client:
         await post(client, pid, "Plan the screen cuts.")
+        await post(client, pid, "Read the selected method.", skill=bound)
     assert "my-method" in wire(llm, 0) and "foreign-method" not in wire(llm, 0)
     assert "unavailable" in wire(llm, 1) and "read_skill_reference" not in methods(llm, 1)
     assert "Director notes for my-method" in wire(llm, 2)
-    assert {"read_skill_reference", "read_skill_demo", "list_skill_shots", "get_skill_preview"} <= methods(llm, 2)
-    assert "Align the cut with the pickup" in wire(llm, 3)
+    assert methods(llm, 2) == methods(llm, 0)
+    assert {"read_skill_reference", "read_skill_demo", "list_skill_shots", "get_skill_preview"} <= methods(llm, 3)
+    assert "Align the cut with the pickup" in wire(llm, 4)
