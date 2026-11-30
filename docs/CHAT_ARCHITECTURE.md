@@ -43,7 +43,10 @@ flowchart TD
     H -- 本轮已要求正式交付 --> B2
 
     M -. "用户点击 Stop (0ms 刹车)" .-> S1["前端 0ms 即时冻结 in_progress Step → stopped 并挂回用户行<br/>封口工作折叠 + 显示固定「本轮对话已终止」(无 ActionBar)<br/>后端 POST /turns/{id}/stop 置 turn_state=cancelled · 零 LLM 调用"]
-    P -. "系统触发轮次上限 / 无进展 / 崩溃" .-> S2["后端冻结遗留 Step → stopped<br/>调用 compose_graceful_partial_reply (thinking=False, 12s 超时)<br/>以剪辑师口吻自然交代最新草稿与下一步"]
+    P -. "系统触发轮次上限 / 无进展 / 异常 / 服务重启" .-> S2["后端冻结遗留 Step → stopped (含尚未落轨草稿时)<br/>统一走 compose_graceful_partial_reply (thinking=False, 12s 超时)<br/>落库 editor_recovery / turn_failed 自然收尾回复 + 可重试 checkpoint"]
+    S1 -. "用户发「继续 / continue」" .-> S3["前端自动收拢旧轮 StepsPlanCard 进 Worked 胶囊(停转圈)<br/>后端 0.1s 继承上一轮未完成 Roadmap (resumed_from_interrupted=true)<br/>保留已完成调研与拍板决定，直接从中断步骤续跑"]
+    S2 -. "用户发「继续 / 重试」" .-> S3
+    S3 --> M
 ```
 
 ---
