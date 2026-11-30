@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { usePickerNavigation } from "@/components/composer/usePickerNavigation"
 import { Card } from "@/components/ui/card-clean"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
@@ -50,7 +51,6 @@ export function MentionPicker({
   const [candidates, setCandidates] = useState<
     { type: ChatMention["type"]; candidate: MentionCandidate }[]
   >([])
-  const [activeIndex, setActiveIndex] = useState(0)
 
   // Load candidates from every registered type on open (and when the live
   // context changes — e.g. a file attached mid-typing). Per-open fetch keeps
@@ -80,9 +80,7 @@ export function MentionPicker({
       candidate.id.toLowerCase().includes(q),
   )
 
-  useEffect(() => {
-    setActiveIndex(0)
-  }, [q])
+  const { listRef, activeIndex, setActiveIndex, move } = usePickerNavigation(q, filtered.length)
 
   // Capture-phase keyboard ownership while open: arrows cycle, Enter picks,
   // Escape closes. stopPropagation keeps the composer's own Enter-to-send
@@ -95,11 +93,7 @@ export function MentionPicker({
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault()
         e.stopPropagation()
-        if (filtered.length === 0) return
-        setActiveIndex((prev) => {
-          const delta = e.key === "ArrowDown" ? 1 : -1
-          return (prev + delta + filtered.length) % filtered.length
-        })
+        move(e.key === "ArrowDown" ? 1 : -1)
       } else if (e.key === "Enter") {
         e.preventDefault()
         e.stopPropagation()
@@ -115,20 +109,25 @@ export function MentionPicker({
     }
     window.addEventListener("keydown", handler, true)
     return () => window.removeEventListener("keydown", handler, true)
-  }, [filtered, activeIndex, onSelect, onClose])
+  }, [filtered, activeIndex, move, onSelect, onClose])
+
+  const spaceBelow = window.innerHeight - position.bottom
+  const openAbove = position.top >= 268 || position.top > spaceBelow
 
   return createPortal(
     // Anchor to the caret: above it while there's room, below otherwise.
     <Card
+      ref={listRef}
       style={{
         position: "fixed",
         width: 256,
         maxWidth: "calc(100vw - 16px)",
         left: Math.max(8, Math.min(position.left, window.innerWidth - 256 - 8)),
-        top: position.top > 220 ? position.top : position.bottom + 4,
-        transform: position.top > 220 ? "translateY(calc(-100% - 4px))" : undefined,
+        maxHeight: Math.min(256, (openAbove ? position.top : spaceBelow) - 12),
+        top: openAbove ? position.top : position.bottom + 4,
+        transform: openAbove ? "translateY(calc(-100% - 4px))" : undefined,
       }}
-      className="composer-picker thin-scroll z-50 max-h-64 overflow-y-auto"
+      className="composer-picker z-50"
     >
       {filtered.length === 0 ? (
         <span className="px-2 py-1.5 text-muted-foreground">
@@ -140,9 +139,10 @@ export function MentionPicker({
           return (
             <button
               key={`${type}:${candidate.id}`}
+              data-picker-index={index}
               type="button"
               onMouseDown={(e) => e.preventDefault() /* keep textarea focus */}
-              onMouseEnter={() => setActiveIndex(index)}
+              onMouseMove={() => setActiveIndex(index)}
               onClick={() =>
                 onSelect({ type, id: candidate.id, label: candidate.chipLabel ?? candidate.label })
               }

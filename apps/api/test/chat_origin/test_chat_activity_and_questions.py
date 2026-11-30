@@ -308,12 +308,11 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         assert result[-1][0] == "answer.completed", str(result[-1])[:600]
         final = result[-1][1]["follow_up"]
         decision, = [payload for event, payload in result if event == "decision.committed"]
-        assert final["run_id"] == decision["run_id"] != rid
+        assert final["run_id"] == decision["run_id"] == rid
         assert final["turn_id"] == decision["turn_id"] == opening_id
         assert decision["answered_question"]["run_id"] == rid
         resumed_notes = [p for event, p in result if event == "assistant.interim_prose"]
-        assert resumed_notes and all(n["display_role"] == "stage_note" and n["run_id"] == final["run_id"]
-                                     for n in resumed_notes)
+        assert resumed_notes == []  # create_video stays inside Worked on resume.
         assert final["steps"] == checklist and final["intent"]["review_pause"]
         receipt, = [p["frame"]["receipt"] for e, p in result if e == "assistant.row.update"
                     and p["id"] == prompt["intent"]["ask_activity_id"]]

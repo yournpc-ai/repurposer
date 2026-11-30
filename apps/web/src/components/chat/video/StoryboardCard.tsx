@@ -43,6 +43,7 @@ export function StoryboardCard({
 }) {
   const { t } = useTranslation()
   const workbench = useOptionalWorkbench()
+  const inWorkbench = workbench != null
   const [activeVersionId, setActiveVersionId] = useState(block.composition_version_id)
   const [read, setRead] = useState<VideoVersionRead | null>(null)
   const [failed, setFailed] = useState(false)
@@ -90,12 +91,9 @@ export function StoryboardCard({
         }
         if (!cancelled) {
           setRead(data)
-          // When hosted inside the Studio Workbench, the chat stream displays a
-          // clean artifact entrance card (never a duplicate inline player), so
-          // a ready preview DTO satisfies the presentation ACK immediately.
           setPreviewReady(
             data.video_preview === undefined ||
-              (workbench != null && data.video_preview.status === "ready"),
+              (inWorkbench && scrub?.kind !== "range" && data.video_preview.status === "ready"),
           )
         }
       })
@@ -111,7 +109,7 @@ export function StoryboardCard({
     block.composition_version_id,
     block.content_digest,
     block.scrub,
-    workbench,
+    inWorkbench,
   ])
 
   useEffect(() => {
@@ -170,23 +168,31 @@ export function StoryboardCard({
   }
   if (!read) return null
 
-  // Inside the Studio Workbench shell, render an Antigravity-style artifact
-  // entrance card instead of duplicating an inline video player in chat.
+  const player = block.scrub?.kind === "range" && block.playback_url ? (
+    <video
+      src={block.playback_url}
+      controls
+      playsInline
+      preload="metadata"
+      aria-label={t("common.preview")}
+      className="mt-2 w-full max-w-lg rounded-md bg-muted"
+    />
+  ) : read.video_preview && (
+    <CompositionPreview
+      preview={read.video_preview}
+      identity={{
+        composition_id: read.composition_id,
+        composition_version_id: read.composition_version_id,
+        content_digest: read.content_digest,
+      }}
+      textSizeDraft={textSizeDraft}
+      onReady={() => setPreviewReady(read.video_preview?.status === "ready")}
+      onError={() => setPreviewReady(false)}
+    />
+  )
+  let workbenchEntry = null
   if (workbench && read.video_preview) {
-    if (read.video_preview.status === "pending_media") {
-      return (
-        <p className="mt-2 text-xs text-muted-foreground">
-          {t("chat.videoStoryboard.pendingMedia")}
-        </p>
-      )
-    }
-    if (read.video_preview.status === "unavailable") {
-      return (
-        <p className="mt-2 text-xs text-muted-foreground">
-          {t("chat.videoStoryboard.previewError")}
-        </p>
-      )
-    }
+    if (read.video_preview.status !== "ready") return player
 
     const comp = workbench.workbench?.compositions.find(
       (c) => c.composition_id === read.composition_id,
@@ -211,7 +217,7 @@ export function StoryboardCard({
       sceneCount > 0 ? `${sceneCount} ${t("workbench.player.scenesHeading")}` : null,
     ].filter(Boolean)
 
-    return (
+    workbenchEntry = (
       <div className="group/sb mt-2 flex w-full max-w-md items-center gap-1.5 rounded-xl border border-subtle bg-card p-2 pr-2 shadow-resting transition-colors hover:border-foreground/15 hover:bg-accent/50">
         <button
           type="button"
@@ -273,19 +279,8 @@ export function StoryboardCard({
 
   return (
     <>
-      {read.video_preview && (
-        <CompositionPreview
-          preview={read.video_preview}
-          identity={{
-            composition_id: read.composition_id,
-            composition_version_id: read.composition_version_id,
-            content_digest: read.content_digest,
-          }}
-          textSizeDraft={textSizeDraft}
-          onReady={() => setPreviewReady(read.video_preview?.status === "ready")}
-          onError={() => setPreviewReady(false)}
-        />
-      )}
+      {(!workbenchEntry || block.scrub?.kind === "range") && player}
+      {workbenchEntry}
       {SHOW_TEXT_SIZE_SCRUB && (
         <TextSizeScrubInput
           read={read}

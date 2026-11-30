@@ -146,12 +146,12 @@ const PathDrawPreview: React.FC = () => (
 
 const CameraRigPreview: React.FC = () => (
   <KitFrame dark={false}>
-    <Stage backdropStyle="editorial_paper">
+    <Stage backdropStyle="editorial_paper" breathScale={0}>
       <CameraRig
         keyframes={[
           { atFrame: 0, scale: 1, x: 0, y: 0 },
           { atFrame: 40, scale: 1.24, x: -90, y: -40 },
-          { atFrame: 80, scale: 1.04, x: 40, y: 20 },
+          { atFrame: KIT_PREVIEW.durationInFrames - 1, scale: 1, x: 0, y: 0 },
         ]}
       >
         <div className="flex h-full items-center justify-center gap-8">
@@ -380,6 +380,7 @@ export default function MotionKitPreviewPanel({
           <Player
             component={item.preview}
             {...KIT_PREVIEW}
+            initialFrame={KIT_PREVIEW.durationInFrames / 2}
             autoPlay
             loop
             initiallyMuted

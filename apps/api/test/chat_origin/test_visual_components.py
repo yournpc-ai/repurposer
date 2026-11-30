@@ -37,6 +37,31 @@ def validation_endpoint(monkeypatch):
     return calls
 
 
+async def test_create_video_preserves_mixed_shot_order(database, monkeypatch):
+    owner = await _user(database)
+    project = await _project(database, owner)
+    validations = validation_endpoint(monkeypatch)
+    await scripted_chat(database, monkeypatch, owner, project, "做一支短片，静音。", [
+        tool("create_video", {"name": "Mixed", "shots": [
+            {"block_id": "statement_hook", "props": {"headline": "Start"}, "duration_seconds": 2},
+            {"visual_component": {"code": CODE, "props": {"color": "red"}}, "duration_seconds": 3},
+            {"block_id": "closing_cta", "props": {"brand_name": "Rookie", "tagline": "Make the cut"}, "duration_seconds": 2},
+            {"headline": "Credits", "duration_seconds": 1},
+        ]}),
+        tool("answer", {}, "初稿已保存。"),
+    ])
+    async with database() as db:
+        saved = content_of((await db.scalars(select(CompositionVersion))).one())
+    rate = saved.settings.timebase
+    assert [(s.range.start / rate, s.range.end / rate) for s in saved.scenes] == [(0, 2), (2, 5), (5, 7), (7, 8)]
+    clips = sorted((c for t in saved.timeline.tracks for c in t.clips), key=lambda c: c.range.start)
+    assert [(c.scene_id, c.object.kind, c.range) for c in clips] == [
+        (s.scene_id, kind, s.range)
+        for s, kind in zip(saved.scenes, ["motion_block", "generator", "motion_block", "text"], strict=True)
+    ]
+    assert len(validations) == 1
+
+
 async def test_create_insert_patch_and_repair(database, monkeypatch, tmp_path):
     owner = await _user(database)
     project = await _project(database, owner)
@@ -156,7 +181,7 @@ async def test_pinned_project_images_and_capability_gating(database, monkeypatch
                 {t["function"]["name"] for t in llm.calls[0]["tools"]})
 
 
-async def test_component_preview_and_export_dispatch_pinned_sources(database, monkeypatch):
+async def test_component_preview_and_export_dispatch_pinned_sources(database, monkeypatch, tmp_path):
     import io
     import av
     from app.chat import editor_media
@@ -164,6 +189,7 @@ async def test_component_preview_and_export_dispatch_pinned_sources(database, mo
     from app.pipeline import export_jobs
     from test.support.db_helpers import ScriptedToolClient
 
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
     owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
     project = await _project(database, owner)
     validations = validation_endpoint(monkeypatch)
@@ -221,8 +247,15 @@ async def test_component_preview_and_export_dispatch_pinned_sources(database, mo
         async with database() as db:
             return await db.get(Message, receipt.id)
     monkeypatch.setattr(editor_media,"wait_for_media_result",wait)
-    llm, _ = await scripted_chat(database, monkeypatch, owner, project, "先预览中间一秒，然后导出。", [
+    _, preview = await scripted_chat(database, monkeypatch, owner, project, "先看中间一秒。", [
         tool("preview_range", {"start_seconds":0.5,"end_seconds":1.5}),
+        tool("answer", {}, "看看这一秒。")], conversation_id=conversation)
+    block, = preview[-1][1]["assistant_message"]["blocks"]
+    playback_digest = hashlib.sha256(mp4.getvalue()).hexdigest()
+    key = f"{storage.get_project_upload_dir(project, owner)}/previews/{block['composition_version_id']}/{playback_digest}.mp4"
+    assert block["playback_url"] == storage.public_url(key)
+    assert await storage.read(key) == mp4.getvalue()
+    llm, _ = await scripted_chat(database, monkeypatch, owner, project, "导出这版。", [
         tool("export_video", {}), tool("answer", {}, "已导出。")], conversation_id=conversation)
     assert calls == ["preview","prepare-export","upload"], llm.calls[-1]["messages"][-1]
     async with database() as db:

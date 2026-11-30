@@ -759,7 +759,7 @@ const zh: Resources = {
     addMaterialFirst: "先用加号添加素材，即可在这里引用。",
     pickerEmpty: "没有匹配项",
     remove: "移除提及",
-    regionChip: "{{time}} · {{width}}×{{height}}px",
+    regionChip: "选区 · {{time}} · {{width}}×{{height}}px",
     regionText: "[框选区域：x={{x}}，y={{y}}，宽={{width}}px，高={{height}}px；源画面={{sourceWidth}}×{{sourceHeight}}px；媒体时间={{time}}]",
     types: {
       asset: "素材",

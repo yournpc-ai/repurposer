@@ -873,7 +873,6 @@ class PlanTurn:
         persisted row that actually presents the saved facts."""
         pending = self._video_presentation_pending
         self._video_presentation_pending = None
-        observed_ranges = self.__dict__.pop("_editor_preview_blocks", [])
         if getattr(self, "_editor_delivery", None):
             return
         from app.chat.video_turn_seats import (  # deferred: same layer
@@ -883,7 +882,6 @@ class PlanTurn:
 
         updated = stamp_video_presentation(
             self.project, message, pending,
-            observed_ranges=observed_ranges,
             production_requested=bool(pending and pending.get("fresh_design"))
             and requested_video_production(self.text),
         )

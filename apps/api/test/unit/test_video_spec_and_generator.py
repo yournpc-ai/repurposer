@@ -334,6 +334,12 @@ async def test_valid_draw_2d_fixture_executes_and_compiles_to_fixed_media(monkey
     assert manifest["program_digest"] == clip.object.program_digest()
     assert manifest["diagnostics"]["unique_frames"] > 1
     assert hashlib.sha256(objects[manifest["media"]["storage_key"]]).hexdigest() == manifest["media"]["digest"]
+    from app.editing.storyboard import storyboard_payload
+
+    storyboard = storyboard_payload(content, composition_id=uuid4(), version_id=uuid4(), version=1, content_digest="c" * 64)
+    read = await programs.enrich_generator_previews({"storyboard": storyboard}, clip_ids={clip.clip_id})
+    preview, = read["generator_previews"]
+    assert preview["media_digest"] == manifest["media"]["digest"]
     spec = compile_video_spec(
         content, facts,
         composition_id=UUID("33333333-3333-3333-3333-333333333333"),

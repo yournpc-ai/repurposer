@@ -29,11 +29,12 @@ interface VisualPreset {
   preview_spec: VideoSpec | null
 }
 
-function LivePreview({ spec, title, autoPlay, focus }: {
+function LivePreview({ spec, title, autoPlay, focus, initialFrame }: {
   spec: VideoSpec
   title: string
   autoPlay: boolean
   focus: boolean
+  initialFrame: number
 }) {
   const host = useRef<HTMLDivElement>(null)
   const { t } = useTranslation()
@@ -44,7 +45,7 @@ function LivePreview({ spec, title, autoPlay, focus }: {
     if (autoPlay && control?.ariaLabel === t("chat.candidates.playPreset", { title })) control.click()
   }, [autoPlay, focus, t, title])
   return <div ref={host} className="relative w-full">
-    <MotionPresetPlayer spec={spec} title={title} />
+    <MotionPresetPlayer spec={spec} title={title} initialFrame={initialFrame} />
   </div>
 }
 
@@ -136,14 +137,15 @@ export default function VisualPresetGalleryPanel({
       </span>
     }
 
+    const posterFrame = Math.floor(spec.duration_frames * (kind === "block" ? 0.75 : 0.5))
     if (active === row.id) {
-      return <LivePreview spec={spec} title={title} autoPlay={!reducedMotion || selected === row.id} focus={selected === row.id} />
+      return <LivePreview spec={spec} title={title} initialFrame={posterFrame} autoPlay={!reducedMotion || selected === row.id} focus={selected === row.id} />
     }
 
     return <button type="button" onClick={() => setSelected(row.id)}
       aria-label={t("chat.candidates.playPreset", { title })}
       className="absolute inset-0 grid place-items-center focus-visible:outline-2 focus-visible:-outline-offset-2">
-      <Thumbnail component={Video} inputProps={{ spec }} frameToDisplay={Math.floor(spec.duration_frames / 2)}
+      <Thumbnail component={Video} inputProps={{ spec }} frameToDisplay={posterFrame}
         durationInFrames={spec.duration_frames} fps={spec.fps.num / spec.fps.den}
         compositionWidth={spec.width} compositionHeight={spec.height} style={{ width: "100%" }}
         errorFallback={() => <span>{t("chat.candidates.presetUnavailable")}</span>} />
@@ -220,7 +222,7 @@ export default function VisualPresetGalleryPanel({
           <table className="ui-th-table ui-th-table--middle">
             <thead className="ui-th-table__head">
               <tr>
-                <th className="ui-th-table__th w-40">{t("presetsPage.colPreview")}</th>
+                <th className="ui-th-table__th w-52">{t("presetsPage.colPreview")}</th>
                 <th className="ui-th-table__th">{t("presetsPage.colName")}</th>
                 <th className="ui-th-table__th">{t("presetsPage.colCategory")}</th>
                 <th className="ui-th-table__th">{t("presetsPage.colSummary")}</th>
@@ -243,8 +245,8 @@ export default function VisualPresetGalleryPanel({
                     onMouseEnter={() => setHovered(row.id)}
                     onMouseLeave={() => setHovered(null)}
                   >
-                    <td className="ui-th-table__td w-40">
-                      <div className="relative grid aspect-video w-36 place-items-center overflow-hidden rounded-md bg-muted">
+                    <td className="ui-th-table__td w-52">
+                      <div className="relative grid aspect-video w-48 place-items-center overflow-hidden rounded-md bg-muted">
                         {renderPreview(row, title)}
                       </div>
                     </td>
@@ -286,8 +288,8 @@ export default function VisualPresetGalleryPanel({
             return <article key={row.id} aria-label={title}
               onMouseEnter={() => setHovered(row.id)} onMouseLeave={() => setHovered(null)}
               className="flex flex-col gap-3 rounded-xl border border-subtle bg-card p-3 text-foreground">
-              <div className="flex items-start gap-3">
-                <div className="relative grid aspect-video w-1/2 shrink-0 place-items-center overflow-hidden rounded-md bg-muted">
+              <div className="flex flex-col gap-3">
+                <div className="relative grid aspect-video w-full place-items-center overflow-hidden rounded-md bg-muted">
                   {renderPreview(row, title)}
                 </div>
                 <div className="min-w-0 flex-1">

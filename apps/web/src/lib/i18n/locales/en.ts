@@ -780,7 +780,7 @@ const en = {
     addMaterialFirst: "Add material with the plus button to mention it here.",
     pickerEmpty: "No matches",
     remove: "Remove mention",
-    regionChip: "{{time}} · {{width}}×{{height}}px",
+    regionChip: "Region · {{time}} · {{width}}×{{height}}px",
     regionText: "[selected region: x={{x}}, y={{y}}, width={{width}}px, height={{height}}px; source={{sourceWidth}}×{{sourceHeight}}px; media_time={{time}}]",
     types: {
       asset: "Asset",

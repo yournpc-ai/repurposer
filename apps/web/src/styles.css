@@ -539,8 +539,26 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 
 .composer-picker.ui-crdc {
   --ui-crdc-pad: 6px;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
   gap: 2px;
   box-shadow: var(--shadow-popover);
+}
+
+.composer-picker::-webkit-scrollbar {
+  width: 8px;
+}
+.composer-picker::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 35%, transparent) padding-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .composer-picker {
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted-foreground) transparent;
+  }
 }
 
 /* Browsers paint autofill on the inner input. Match the surrounding Clean field. */

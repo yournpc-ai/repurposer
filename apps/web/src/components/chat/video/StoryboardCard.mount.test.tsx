@@ -69,3 +69,13 @@ it("acknowledges an overview without a requested preview after the prose is visi
     body: { composition_version_id: "pinned", presentation_digest: dto.presentation_digest },
   })
 })
+
+it("plays the saved MP4 of an isolated component window with native controls", async () => {
+  const range = { kind: "range", start_seconds: 4, end_seconds: 6 } as const
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ ...dto, scrub: range, video_preview: { status: "ready" } }))
+  render(<StoryboardCard block={{ ...block, scrub: range, playback_url: "/saved/window.mp4" }}
+    messageId="host" prosePresented allowPresentationAck />)
+  const player = await screen.findByLabelText<HTMLVideoElement>("common.preview")
+  expect(player.controls).toBe(true)
+  expect(player.getAttribute("src")).toBe("/saved/window.mp4")
+})

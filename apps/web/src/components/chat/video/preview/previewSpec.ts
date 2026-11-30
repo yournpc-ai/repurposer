@@ -55,6 +55,9 @@ export function parseScopedPreviewSpec(
   }
   const spec = parsePreviewSpec(value, expected)
   const clips = spec.tracks.flatMap((track) => track.clips)
+  if (clips.some(clip => clip.object.kind === "custom_component")) {
+    throw new Error("Custom component playback requires the rendered excerpt")
+  }
   if (clips.length === 0 || clips.some((clip) => !scope.clip_ids.some((id) =>
     clip.clip_id === id || clip.clip_id.startsWith(`${id}:cue:`),
   ))) {

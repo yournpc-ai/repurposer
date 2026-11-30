@@ -734,7 +734,7 @@ EDITOR_TOOLS = (
                  UpdateVisualComponentArgs, "updateVisualComponent"),
     _editor_tool(
         "create_video",
-        "Create the first editable version from ordered shots (title cards, images, video, webpage captures, and optional narration) and/or native declarative motion_blocks (with optional resources and act transitions). Save an editable draft without exporting.",
+        "Create the first editable draft. In shots, arrange custom TSX (visual_component), fixed media, titles and native blocks (block_id + props) in playback order. Native blocks support narration, resources and transitions to an adjacent native block.",
         CreateVideoArgs, "createVideo",
     ),
     _editor_tool(
@@ -888,7 +888,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "preview_range",
-        "Play the current draft across all tracks and publish the selected window(s) in Chat with sampled visual frames plus audio_windows and masking_warnings. Pass either (start_seconds, end_seconds) for one window or ranges=[...] (up to 4 windows, each <= 12s) to audit multiple acts in a single call.",
+        "Play the current draft across all tracks and publish the selected window(s) in Chat with sampled visual frames plus audio_windows and masking_warnings. Pass either (start_seconds, end_seconds) for one window or ranges=[...] (up to 4 windows, each <= 12s) to show several excerpts together. The final reply presents the windows from the last successful preview call on the saved version.",
         PreviewRangeArgs,
         "previewRange",
     ),
@@ -1508,7 +1508,8 @@ async def edit_clip(
                 "from_clip_id": item.from_clip_id,
                 "to_clip_id": item.to_clip_id,
                 "kind": item.kind,
-                "duration_seconds": item.duration_seconds,
+                "duration_seconds": duration_ticks / rate,
+                "cut_seconds": clips[item.from_clip_id].range.end / rate,
             })
             ops.append(SetTransition(op="set_transition", transition=transition))
         if not ops:
@@ -2186,7 +2187,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                             "status": "unchanged",
                             "composition_id": base["composition_id"],
                             "version_id": base["composition_version_id"],
-                            "note": f"{noop} No change needed; proceed to your next step (e.g. audio polish or export_video).",
+                            "note": f"{noop} No change needed.",
                         }),
                         ok=True,
                     )
@@ -2241,7 +2242,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     if isinstance(args, (InsertVisualComponentArgs, UpdateVisualComponentArgs)):
                         receipt["arguments"] = ({"items": [{k: r[k] for k in ("clip_id", "program_digest")} for r in result["items"]]}
                                                 if "items" in result else {k: result[k] for k in ("clip_id", "program_digest")})
-                    if name in {"split_clip", "trim_clip", "move_clip", "extend_still"}:
+                    if name in {"split_clip", "trim_clip", "move_clip", "extend_still", "remove_clip"}:
                         receipt["target_before_seconds"] = result["target_before_seconds"]
                         receipt["target_after_seconds"] = {
                             c["clip_id"]: [c["start_seconds"], c["end_seconds"]]
@@ -2306,6 +2307,10 @@ async def execute_editor(turn, name, args, *, statements=()):
                     turn._editor_output_pin["version_id"] = result["version_id"]
                 turn._video_presentation_pending = None
                 return ToolObservation(json.dumps(result), version_saved=True)
+            # The round snapshot predates writes in this native call group.
+            batch_commit = getattr(turn, "_batch_commit", None)
+            if name == "preview_range" and batch_commit and batch_commit[0] == current_group_id():
+                base = batch_commit[1]
             composition, version = await get_video_version(
                 db,
                 owner_id=turn.project.user_id,
@@ -2426,6 +2431,7 @@ async def execute_editor(turn, name, args, *, statements=()):
             if name != "preview_range":
                 raise ValueError("Unknown editor operation.")
             from app.editing.service import storyboard_block, video_version_read
+            from app.providers.storage import get_project_upload_dir
             from app.tools.video.preview import (
                 prepare_saved_video_scrub,
                 saved_preview_media,
@@ -2433,6 +2439,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 source_framing,
             )
 
+            playback_prefix = f"{get_project_upload_dir(turn.project.id, turn.project.user_id)}/previews"
             requested_windows = (
                 list(args.ranges)
                 if getattr(args, "ranges", None)
@@ -2468,14 +2475,12 @@ async def execute_editor(turn, name, args, *, statements=()):
                 all_windows: list[Any] = []
                 last_read = prepared_items[-1][2]
                 version_id_str = str(version.id)
-                blocks = [
-                    existing
-                    for existing in turn.__dict__.get("_editor_preview_blocks", [])
-                    if existing.get("composition_version_id") == version_id_str
-                ]
+                blocks = []
                 for req_win, adj, r_win in prepared_items:
                     pv = r_win["video_preview"]
-                    m_items, ev = await saved_preview_media(pv, version.id, content=comp_content_obj)
+                    m_items, ev = await saved_preview_media(
+                        pv, version.id, content=comp_content_obj, playback_prefix=playback_prefix
+                    )
                     if adj:
                         ev["requested_range_seconds"] = {
                             "start": req_win.start_seconds,
@@ -2487,7 +2492,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                     all_windows.append(win)
                     window_evidences.append(ev)
                     blk = storyboard_block(r_win)
-                    if blk not in blocks:
+                    if ev.get("playback_url"):
+                        blk["playback_url"] = ev["playback_url"]
+                    if not any(existing["scrub"] == blk["scrub"] for existing in blocks):
                         blocks.append(blk)
                 if not combined_media:
                     raise ValueError("The configured model cannot receive visual evidence for these windows.")
@@ -2504,8 +2511,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     "audio_available_to_model": last_ev["audio_available_to_model"],
                 }
                 await _save_preview_fingerprint(db, turn)
-                turn._editor_preview_blocks = blocks
-                turn._video_presentation_pending = last_read
+                turn._video_presentation_pending = {**last_read, "range_blocks": blocks}
                 batch_payload = {
                     **base,
                     "window_count": len(window_evidences),
@@ -2545,7 +2551,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                 raise ValueError(reason)
             # The renderer consumes the prepared immutable specification.
             await db.close()
-            media, evidence = await saved_preview_media(preview, version.id, content=content_of(version))
+            media, evidence = await saved_preview_media(
+                preview, version.id, content=content_of(version), playback_prefix=playback_prefix
+            )
             if boundary_adjusted:
                 evidence["requested_range_seconds"] = {
                     "start": single_target.start_seconds,
@@ -2602,16 +2610,9 @@ async def execute_editor(turn, name, args, *, statements=()):
             }
             await _save_preview_fingerprint(db, turn)
             block = storyboard_block(read)
-            version_id_str = str(version.id)
-            blocks = [
-                existing
-                for existing in turn.__dict__.get("_editor_preview_blocks", [])
-                if existing.get("composition_version_id") == version_id_str
-            ]
-            if block not in blocks:
-                blocks.append(block)
-            turn._editor_preview_blocks = blocks
-            turn._video_presentation_pending = read
+            if evidence.get("playback_url"):
+                block["playback_url"] = evidence["playback_url"]
+            turn._video_presentation_pending = {**read, "range_blocks": [block]}
             evidence["coverage"] = (
                 "Exact requested window of this version, across all tracks. Reuse for this window until the work changes."
             )

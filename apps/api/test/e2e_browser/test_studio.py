@@ -26,6 +26,74 @@ def create_draft(studio):
                   ]}), tool("answer", {}, READY))
 
 
+async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.models.schemas import MediaInput
+    from app.models.tables import CreditTransaction, ExportJob
+
+    # Stand in for the evidence renderer sent to the scripted model. The browser
+    # still fetches and plays the real scoped video spec from the saved version.
+    monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
+        (MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA=="),),
+        {"mp4_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
+    )))
+    page = studio.page
+    studio.script(tool("create_video", {"name": "Bookends", "motion_blocks": [
+        {"block_id": "statement_hook", "duration_seconds": 3, "props": {"headline": title}}
+        for title in ("Opening", "Ending")
+    ]}), tool("answer", {}, READY))
+    await studio.send("Make an editable silent draft with two title scenes.")
+    await expect(page.get_by_text(READY, exact=True)).to_be_visible()
+    async with studio.database() as db:
+        ledger_before = set(await db.scalars(select(CreditTransaction.id)))
+    studio.script(tool("ask_user", {"question": "Which pair of titles?", "options": [
+        {"id": "bookends", "label": "First light / After dark"},
+        {"id": "journey", "label": "Here / Home"},
+    ]}))
+    request = await studio.send("Recommend better titles for the opening and ending.")
+    envelope = parse_sse_frames(await request.text())[-1][1]
+    question = envelope["assistant_message"]
+    ranges = [{"start_seconds": 0, "end_seconds": 2}, {"start_seconds": 4, "end_seconds": 6}]
+    summary = "Both titles are in the cut."
+    studio.script(
+        tool("preview_range", {"start_seconds": 1, "end_seconds": 2}),
+        tool("update_motion_block", {"patches": [
+            {"clip_id": "clp_mg_1", "props_patch": {"headline": "First light"}},
+            {"clip_id": "clp_mg_2", "props_patch": {"headline": "After dark"}},
+        ]}),
+        tool("preview_range", {"start_seconds": 2, "end_seconds": 3}),
+        tool("preview_range", {"ranges": ranges}),
+        tool("answer", {}, summary),
+    )
+    async with page.expect_response(lambda r: r.url.endswith(f"/{question['id']}/answer")) as resumed:
+        await page.get_by_role("option", name="First light / After dark").click()
+    final = parse_sse_frames(await (await resumed.value).text())[-1][1]["follow_up"]
+    assert final["run_id"] == question["run_id"]
+    assert final["turn_id"] == question["turn_id"] == envelope["user_message"]["id"]
+    async with studio.database() as db:
+        version = (await db.scalars(select(CompositionVersion).where(CompositionVersion.version == 2))).one()
+        assert [(b["composition_version_id"], b["content_digest"], b["scrub"]) for b in final["blocks"]] == [
+            (str(version.id), version.content_digest, {"kind": "range", **window}) for window in ranges
+        ]
+        assert await db.scalar(select(ExportJob.id)) is None
+        assert set(await db.scalars(select(CreditTransaction.id))) == ledger_before
+
+    response = page.locator('[data-slot="assistant-response"]').filter(has_text=summary)
+    players = response.locator("[data-preview-slot]")
+    for reload in (False, True):
+        if reload:
+            await page.reload()
+        await expect(page.get_by_text(summary, exact=True)).to_be_visible()
+        worked = response.get_by_role("button", name=re.compile("^Worked")).last
+        await expect(worked).to_have_attribute("aria-expanded", "false")
+        await expect(players).to_have_count(2)
+        for player in await players.all():
+            await player.hover()
+            await player.get_by_role("button", name="Play video").click()
+            await player.get_by_role("button", name="Pause video").click()
+
+
 async def test_question_to_video(studio):
     page = studio.page
     question = "Which direction should the launch take?"

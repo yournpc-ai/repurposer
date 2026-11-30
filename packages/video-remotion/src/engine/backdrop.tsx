@@ -111,7 +111,9 @@ export function StudioBackdrop({
               top: 0,
               left: 0,
               right: 0,
-              height: Math.max(2, Math.round(3 * scaleUnit)),
+              // Keep the accent visible when a full frame is scaled down to a gallery thumbnail.
+              boxSizing: "content-box",
+              height: Math.max(2, Math.round(14 * scaleUnit)),
               background: accent,
               borderBottom: `${Math.max(1.5, Math.round(2 * scaleUnit))}px solid ${lineColor ?? "#141413"}`,
             }}

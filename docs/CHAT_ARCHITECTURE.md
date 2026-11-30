@@ -11,7 +11,7 @@
 ```mermaid
 flowchart TD
     U["用户发送消息 / 官网链接<br/>(POST /api/v1/chat · 携带 reasoning_effort)"] --> O["落库 opening User Message<br/>生成 turn_id & run_id · 绑定 bind_reasoning_effort"]
-    O --> L1["Tool Loop 调研阶段<br/>(Fixed Tool Prefix · KV-Cache 友好尾部动态 context)<br/>prepare_video_materials + search_music → analyze_brand"]
+    O -- 首次创作 --> L1["Tool Loop 调研阶段<br/>(Fixed Tool Prefix · KV-Cache 友好尾部动态 context)<br/>prepare_video_materials + search_music → analyze_brand"]
 
     L1 --> D{"是否需要导演拍板?<br/>(视觉体裁 / 语言声画 / 叙事切口)"}
     D -- 是 --> B1["第 ① 拍开口 (turn_rhythm 触发)<br/>2–3 句简明交代调研事实与路线 (无 ActionBar)<br/>随后调用 ask_user → Fold 1 封口为「工作了 Xm Ys >」"]
@@ -19,14 +19,28 @@ flowchart TD
     W --> C["后端继承原 opening 的 turn_id 与同一 run_id<br/>自动扣除用户等待耗时 · 无缝续接 Tool Loop<br/>(前端将 ask_user 吸收进 Fold 2，不分裂「已确认」行)"]
 
     D -- 否 --> K
-    C --> K["规划与路由 (静默执行 · quiet_interim=True)<br/>load_skill + update_steps + update_focus<br/>→ 前端实时渲染 StepsPlanCard 路线图"]
+    C -- 继续首作 --> K["规划与路由 (静默执行 · quiet_interim=True)<br/>load_skill + update_steps + update_focus<br/>→ 前端实时渲染 StepsPlanCard 路线图"]
 
     K --> M["主时钟双管线编排 (静默执行)<br/>旁白驱动(先定稿对齐) / 节拍驱动(纯音画配乐)<br/>search_blocks/voices/text_presets → create_video<br/>(18 原生 Block + 8 MotionKit 原语 + 不限幕数 TSX visual_component)"]
     M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾)<br/>preview_range (2–3 个短窗) → 微调 + generate_sfx<br/>(所有非导出工具 quiet_interim=True，不发流水账气泡)"]
 
     P --> B2["第 ② 拍开口 (唯一允许的 mid-turn interim prose)<br/>MAX_INTERIM_PROSES_PER_TURN = 1<br/>1 句利落交代审片通过/开导 → Fold 2 封口为「工作了 Xm Ys >」"]
-    B2 --> E["export_video (非静默里程碑 · 继承同一 run_id)<br/>创建 ExportJob → 渲染 1080p MP4 → 上传 TOS<br/>→ 同事务写 Output + 账本 + 交付回执 + Steps 全部标 done"]
+    B2 -- 按现有导出费用授权 --> E["export_video (非静默里程碑 · 继承同一 run_id)<br/>创建 ExportJob → 渲染 1080p MP4 → 上传 TOS<br/>→ 同事务写 Output + 账本 + 交付回执 + Steps 全部标 done"]
     E --> F["导演收尾回复 + 成片卡片<br/>(仅本 turnId 最后一条可见助手正文展示 MessageActionBar)"]
+
+    F -- 新的修改请求 --> U
+    O -- 已有作品 --> R{"Agent 根据本次请求判断<br/>可先读工程、看片或直接处理"}
+    R -- 讨论或推荐 --> A["给出具体建议"]
+    R -- 需要用户选择 --> Q["ask_user 给出具体选项"]
+    Q --> W
+    C -- 已有作品续改 --> R
+    R -- 要求导出且当前版本已审片 --> B2
+    R -- 实际修改 --> V["保存新版本 · 工具回执给出改动与时间位置"]
+    V --> H["Agent 用 preview_range 选新版片段<br/>一次 ranges 可展示多个窗口"]
+    H --> T["Worked 收起 → 总回复 → 可直接播放的选段"]
+    T -- 继续修改或要求导出 --> U
+    A -- 新请求 --> U
+    H -- 本轮已要求正式交付 --> B2
 
     M -. "用户点击 Stop (0ms 刹车)" .-> S1["前端 0ms 即时冻结 in_progress Step → stopped 并挂回用户行<br/>封口工作折叠 + 显示固定「本轮对话已终止」(无 ActionBar)<br/>后端 POST /turns/{id}/stop 置 turn_state=cancelled · 零 LLM 调用"]
     P -. "系统触发轮次上限 / 无进展 / 崩溃" .-> S2["后端冻结遗留 Step → stopped<br/>调用 compose_graceful_partial_reply (thinking=False, 12s 超时)<br/>以剪辑师口吻自然交代最新草稿与下一步"]
@@ -68,7 +82,7 @@ erDiagram
 | `intent.type` | `service.py` / `activity.py` | 特殊行类型：`turn_stopped`（固定停止通知，前端映射 `displayRole: "turn_stopped"`）、`activity`、`question`、`delivery` 等 |
 | `intent.steps` | `activity.py` | 持久化进度清单 `[{title, status}]`（`pending`/`in_progress`/`done`/`skipped`/`failed`/`stopped`）。交付时全量收清为 `done`，Stop/提前终止时将 `in_progress` 冻结为 `stopped` |
 | `intent.tool_calls` / `group_id` / `call_index` / `call_id` | `tool_loop.py` / `activity.py` | 原生工具批顺序与每成员回执，刷新后与直播态 100% 同构还原 |
-| `intent.output_refs` / `blocks` / `reviewed_version` | `editor_media.py` / `editor.py` | 钉定的 `Output` 交付卡与分镜版本快照；后续新编辑绝不篡改历史交付卡指向 |
+| `intent.output_refs` / `blocks` / `reviewed_version` | `editor_media.py` / `editor.py` | 交付卡绑定原 `Output`。范围预览按最后一次成功的 `preview_range` 保留整组窗口，每段绑定版本与内容摘要；需隔离渲染的片段复用该窗口已生成的 MP4 |
 | `intent.eval_meta` | `service.py` | 轻量 Prompt / 模型 / 版本指纹（对外序列化隐藏，仅在 `message_feedback` 冻结评估快照） |
 
 ### 2.2 思考深度档位（零 SQL 列）

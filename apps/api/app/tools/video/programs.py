@@ -465,7 +465,7 @@ async def _preview_manifests(
         if not await storage.exists(key):
             continue
         manifest = json.loads(await storage.read(key))
-        if manifest.get("program_digest") != clip["program_digest"] or manifest.get("producer") != producer:
+        if manifest.get("program_digest") != clip["program_digest"] or manifest.get("producer") != clip["producer"]:
             raise ProgramError("preview identity does not match the saved program")
         rows.append((clip, manifest))
     return rows

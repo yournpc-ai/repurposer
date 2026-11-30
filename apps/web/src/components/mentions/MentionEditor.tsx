@@ -22,7 +22,7 @@ import i18n from "@/lib/i18n"
 import { formatMediaTimeMs, type MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import { cn } from "@/lib/utils"
 import { MentionPicker } from "@/components/mentions/MentionPicker"
-import { MENTION_CHIP_CLASS_NAME } from "@/components/mentions/MentionChip"
+import { MENTION_CHIP_CLASS_NAME, REGION_CHIP_CLASS_NAME, REGION_META_CLASS_NAME } from "@/components/mentions/MentionChip"
 import {
   SKILL_CHIP_CLASS_NAME,
   skillChipLabel,
@@ -259,10 +259,14 @@ export function MentionEditor({
       chip.dataset.mentionLabel = mention.label
       if (mention.quote) chip.dataset.mentionQuote = mention.quote
       if (mention.region) chip.dataset.mentionRegion = JSON.stringify(mention.region)
-      chip.className = cn(MENTION_CHIP_CLASS_NAME, mentionChipClassName)
+      chip.className = mention.region ? REGION_CHIP_CLASS_NAME : cn(MENTION_CHIP_CLASS_NAME, mentionChipClassName)
 
       const label = document.createElement("span")
       label.textContent = `@${mention.label}`
+      if (mention.region) {
+        label.className = "min-w-0 max-w-48 truncate"
+        label.title = mention.label
+      }
       chip.appendChild(label)
 
       // 选区引用: the pinned passage shows as a muted snippet — the chip
@@ -282,7 +286,7 @@ export function MentionEditor({
           width: mention.region.sourceRect.width,
           height: mention.region.sourceRect.height,
         })
-        region.className = "text-muted-foreground"
+        region.className = REGION_META_CLASS_NAME
         chip.appendChild(region)
       }
 

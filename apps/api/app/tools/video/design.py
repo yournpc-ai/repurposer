@@ -1096,8 +1096,11 @@ async def _expand_scene_authoring(
     scene: CompositionSceneAuthoring,
     facts: dict[UUID, dict[str, Any]],
     owner_id: UUID | None = None,
+    *,
+    caption_sentences: tuple | None = None,
 ) -> dict[str, Any]:
-    scene, caption_sentences = await _resolve_scene_source(scene, facts)
+    if caption_sentences is None:
+        scene, caption_sentences = await _resolve_scene_source(scene, facts)
     settings = VersionSettings.model_validate(content["settings"])
     _set_current_scene_timing(content, scene.scene_id, _scene_reading_ticks(scene, settings))
     candidate = CompositionContent.model_validate(content)

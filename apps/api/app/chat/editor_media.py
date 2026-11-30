@@ -740,6 +740,9 @@ async def execute_generate_sfx(turn, args, composition, version):
             "composition_version_id": placed_version_info["version_id"],
             "content_digest": placed_version_info["content_digest"],
         }
+        turn._video_presentation_pending = None
+        if getattr(turn, "_editor_output_pin", None):
+            turn._editor_output_pin["version_id"] = placed_version_info["version_id"]
         turn._video_base_ref = new_base_ref
         turn._inspected_version = placed_version_info["version_id"]
         group = current_group_id()

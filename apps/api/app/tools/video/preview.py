@@ -785,7 +785,7 @@ def _audio_window_facts(video: bytes, spec: dict, bounds_start: float, fps: Frac
     }
 
 
-async def saved_preview_media(preview: dict, version_id: UUID, *, content=None):
+async def saved_preview_media(preview: dict, version_id: UUID, *, content=None, playback_prefix: str):
     """Return the actual playback range and identify the media delivered to the model."""
     from app.providers.llm import get_llm_client
 
@@ -797,7 +797,8 @@ async def saved_preview_media(preview: dict, version_id: UUID, *, content=None):
     from app.tools.video.components import collect_component_sources, has_custom_components
 
     spec = preview["video_spec"]
-    if has_custom_components(spec):
+    needs_rendered_playback = has_custom_components(spec)
+    if needs_rendered_playback:
         if content is None:
             raise ScrubTargetError("Component sources are unavailable for this preview.")
         needed = {
@@ -887,4 +888,16 @@ async def saved_preview_media(preview: dict, version_id: UUID, *, content=None):
                                            requested_probes=["decode", "pcm_stats", "loudness"])
         evidence["mixed_audio"] = {k: measured.media_facts[k] for k in ("decode", "pcm_stats", "loudness")}
         evidence.update(await asyncio.to_thread(_audio_window_facts, video, spec, bounds["start"], fps))
+    # Browser Remotion has no private component registry. Keep the already
+    # rendered window (including its mix) for playback without running user TSX.
+    if needs_rendered_playback or not preview["scope"]["clip_ids"]:
+        from botocore.exceptions import BotoCoreError, ClientError
+        from app.providers import storage
+
+        key = f"{playback_prefix}/{version_id}/{evidence['mp4_sha256']}.mp4"
+        try:
+            await storage.save(key, video, content_type="video/mp4")
+        except (BotoCoreError, ClientError, OSError) as exc:
+            raise ScrubTargetError("Could not save the rendered range for playback.") from exc
+        evidence["playback_url"] = storage.public_url(key)
     return tuple(media), evidence

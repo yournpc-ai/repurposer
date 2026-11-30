@@ -1108,7 +1108,7 @@ async def align_recording_seat(
 
 def stamp_video_presentation(
     project: Project, message: Message | None, read: dict[str, Any] | None,
-    *, production_requested: bool = False, observed_ranges: list[dict] | None = None,
+    *, production_requested: bool = False,
 ) -> ProjectBrief | None:
     """The presentation association (ADR-145 phase B; the film stamp's
     sibling): fires from a runner's finish when a video design/revision
@@ -1122,7 +1122,7 @@ def stamp_video_presentation(
 
     The first design records whether the user requested production.
     """
-    if message is None or (read is None and not observed_ranges):
+    if message is None or read is None:
         return None
     from app.editing.service import (  # deferred: editing seam
         storyboard_block,
@@ -1132,25 +1132,13 @@ def stamp_video_presentation(
     intent = message.intent if isinstance(message.intent, dict) else {}
     if intent.get("output_refs"):
         return None
-    blocks = list(observed_ranges or [])
-    if read is not None:
-        final_block = storyboard_block(read)
-        target_vid = final_block.get("composition_version_id")
-        blocks = [b for b in blocks if b.get("composition_version_id") == target_vid]
-        if final_block not in blocks:
-            blocks.append(final_block)
-    elif blocks:
-        latest_vid = blocks[-1].get("composition_version_id")
-        blocks = [b for b in blocks if b.get("composition_version_id") == latest_vid]
-    # Show only the single most recent preview block in chat rather than stacking
-    # multiple intermediate self-check clips.
-    if len(blocks) > 1:
-        blocks = [blocks[-1]]
+    # One successful preview call owns the whole selection, all from its pinned read.
+    blocks = read.get("range_blocks") or [storyboard_block(read)]
     message.blocks = [
         *(block for block in message.blocks or [] if block.get("kind") != "video_storyboard"),
         *({**block, "presented_message_id": str(message.id)} for block in blocks),
     ]
-    if read is None or (read.get("scrub") or {}).get("kind") == "range":
+    if (read.get("scrub") or {}).get("kind") == "range":
         return None
 
     receipt = video_presentation_receipt(read, review_hold=True)

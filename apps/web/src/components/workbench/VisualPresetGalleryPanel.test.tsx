@@ -19,8 +19,8 @@ vi.mock("@remotion/player", () => ({
 }))
 vi.mock("motion/react", () => ({ useReducedMotion: () => false }))
 vi.mock("@/components/chat/video/MotionPresetPlayer", () => ({
-  default: ({ title, spec }: { title: string; spec: { duration_frames: number } }) =>
-    <button aria-label={`Play ${title}`} onClick={play} data-testid="player">{spec.duration_frames}</button>,
+  default: ({ title, spec, initialFrame }: { title: string; spec: { duration_frames: number }; initialFrame: number }) =>
+    <button aria-label={`Play ${title}`} onClick={play} data-testid="player" data-start-frame={initialFrame}>{spec.duration_frames}</button>,
 }))
 
 const block = {
@@ -71,11 +71,13 @@ describe("visual preset galleries", () => {
     const role = view === "grid" ? "article" : "row"
     const logo = await screen.findByRole(role, { name: /Logo Wall/ })
     const stageCard = screen.getByRole(role, { name: /Stage/ })
-    expect(within(logo).getByTestId("preview-frame").textContent).toBe("45")
+    const posterFrame = within(logo).getByTestId("preview-frame").textContent
+    expect(posterFrame).toBe("67")
     expect(within(stageCard).getByTestId("preview-frame")).toBeTruthy()
     expect(screen.queryByTestId("player")).toBeNull()
     fireEvent.mouseEnter(logo)
     expect(within(logo).getByTestId("player").textContent).toBe("90")
+    expect(within(logo).getByTestId("player").getAttribute("data-start-frame")).toBe(posterFrame)
     expect(play).toHaveBeenCalledTimes(1)
     fireEvent.mouseEnter(stageCard)
     expect(within(logo).queryByTestId("player")).toBeNull()

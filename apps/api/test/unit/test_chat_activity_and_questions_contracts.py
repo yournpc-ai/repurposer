@@ -525,14 +525,15 @@ async def test_stamp_video_presentation_skips_partial_preview_after_delivery():
     runner = object.__new__(PlanTurn)
     runner.project = Project(id=uuid4(), user_id=uuid4(), title="OxValue")
     runner.text = "交付成片"
-    runner._video_presentation_pending = None
-    runner._editor_preview_blocks = [{"kind": "video_storyboard", "scrub": {"kind": "range", "start_seconds": 18.0, "end_seconds": 30.0}}]
+    runner._video_presentation_pending = {"range_blocks": [
+        {"kind": "video_storyboard", "scrub": {"kind": "range", "start_seconds": 18, "end_seconds": 30}},
+    ]}
     runner._editor_delivery = {"output_id": str(uuid4()), "delivered_to_chat": True}
     msg = SimpleNamespace(id=uuid4(), blocks=[], intent={})
 
     await runner._stamp_video_presentation(msg)
     assert msg.blocks == []
-    assert getattr(runner, "_editor_preview_blocks", None) is None
+    assert runner._video_presentation_pending is None
 
 
 @pytest.mark.asyncio

@@ -309,8 +309,8 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             )
         elif context.get("observed_preview"):
             context["turn_rhythm"] = (
-                "Keep micro-edits and previews silent (advance set_step_status instead). "
-                "When polish is complete and you call export_video, write 1 crisp sentence summarizing what you verified before starting formal export."
+                "Keep micro-edits and previews silent (advance the checklist if one exists). "
+                "If formal delivery is requested and you call export_video, write 1 crisp sentence summarizing what you verified before starting formal export."
             )
     if context["delivery_completed"]:
         context["delivery_scope"] = "The exact exported version is attached and the checklist is already complete. Do not call any tools—write your brief director’s closing note now."

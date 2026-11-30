@@ -5,7 +5,7 @@ import type { VideoSpec } from "@repurposer/video-spec"
 import { Pause, Play } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
-export default function MotionPresetPlayer({ spec, title }: { spec: VideoSpec; title: string }) {
+export default function MotionPresetPlayer({ spec, title, initialFrame }: { spec: VideoSpec; title: string; initialFrame?: number }) {
   const ref = useRef<PlayerRef>(null)
   const [playing, setPlaying] = useState(false)
   const { t } = useTranslation()
@@ -22,7 +22,7 @@ export default function MotionPresetPlayer({ spec, title }: { spec: VideoSpec; t
     }
   }, [])
   return <>
-    <Player ref={ref} component={Video} inputProps={{ spec }} durationInFrames={spec.duration_frames}
+    <Player ref={ref} component={Video} initialFrame={initialFrame} inputProps={{ spec }} durationInFrames={spec.duration_frames}
       fps={spec.fps.num / spec.fps.den} compositionWidth={spec.width} compositionHeight={spec.height}
       style={{ width: "100%" }} loop initiallyMuted acknowledgeRemotionLicense numberOfSharedAudioTags={0}
       errorFallback={() => <span>{t("chat.candidates.presetUnavailable")}</span>} />

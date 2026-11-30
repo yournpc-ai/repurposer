@@ -352,6 +352,8 @@ export interface VideoStoryboardBlock {
   presentation_digest?: string
   /** Optional bounded local inspection; its absence means no dynamic preview. */
   scrub?: VideoScrubTarget
+  /** Rendered range for content that requires the isolated renderer. */
+  playback_url?: string
   /** Server-persisted completion receipt; old/live blocks omit it until the
    * presentation ACK lands. */
   presentation_complete?: boolean

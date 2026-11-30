@@ -17,8 +17,9 @@ vi.mock("./rows/AssistantText", () => ({
 }))
 vi.mock("./rows/UserMessage", () => ({ UserBubble: ({ text }: { text: string }) => <p>{text}</p> }))
 vi.mock("./blocks/ComponentSlot", () => ({
-  ComponentSlot: ({ slot }: { slot: { kind: string; block?: { text: string } } }) => (
-    <div>{slot.kind === "systemNotice" ? slot.block?.text : "Delivered video"}</div>
+  ComponentSlot: ({ slot }: { slot: { kind: string; block?: { text?: string; scrub?: { start_seconds: number } } } }) => (
+    <div>{slot.kind === "storyboard" ? `Storyboard at ${slot.block?.scrub?.start_seconds}`
+      : slot.kind === "systemNotice" ? slot.block?.text : "Delivered video"}</div>
   ),
 }))
 vi.mock("@/components/chat/MessageScroller", () => {
@@ -151,6 +152,19 @@ it("renders system notices after assistant prose through the shared component sl
   const response = screen.getByText("Here is the answer.").closest('[data-slot="assistant-response"]')!
   expect(response.contains(screen.getByText("Still waiting for your answer."))).toBe(true)
   expect(screen.getByText("Here is the answer.").textContent).not.toContain("Still waiting")
+})
+
+it("retains both range players under a reply that also links to the storyboard", () => {
+  const content = "Review the titles in the [storyboard](#workbench:storyboard/v2)."
+  const ref = { kind: "video_storyboard" as const, composition_id: "film", composition_version_id: "v2", version: 2 }
+  const reply: OverlayMessage = {
+    id: "reply", role: "assistant", turnId: "turn", content, hydrated: true,
+    blocks: [ref, ...[0, 10].map(start => ({
+      ...ref, scrub: { kind: "range" as const, start_seconds: start, end_seconds: start + 2 },
+    }))],
+  }
+  render(<ChatConversation {...props([user, reply])} />)
+  expect(screen.getAllByText(/^Storyboard at/).map(el => el.textContent)).toEqual(["Storyboard at 0", "Storyboard at 10"])
 })
 
 it("keeps native receipts in declaration order and scopes job outcomes to the original opening and call", () => {

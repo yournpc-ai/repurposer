@@ -171,7 +171,8 @@ export function ProductShowcaseBlock({
       >
         <div
           className="relative h-full"
-          style={{ transform: camera.stage, opacity: camera.opacity }}
+          // During an incoming transition the outer clip already reveals the page.
+          style={{ transform: camera.stage, opacity: frame.cueOffsetFrames > 0 ? 1 : camera.opacity }}
         >
           {props.chrome_mode === "frameless" ? (
             <GlassCard className="relative h-full overflow-hidden">

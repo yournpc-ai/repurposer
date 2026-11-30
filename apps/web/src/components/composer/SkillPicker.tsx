@@ -15,6 +15,7 @@ import {
   type SkillOption,
 } from "@/lib/skills"
 import { cn } from "@/lib/utils"
+import { usePickerNavigation } from "./usePickerNavigation"
 
 function optionKey(option: SkillOption): string {
   return option.reference.kind === "builtin"
@@ -44,7 +45,6 @@ export function SkillPicker({
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   )
-  const [activeIndex, setActiveIndex] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -75,18 +75,9 @@ export function SkillPicker({
     }
   }, [options, query, t])
 
-  useEffect(() => {
-    setActiveIndex(0)
-  }, [query])
-
-  useEffect(() => {
-    if (ordered.length > 0 && activeIndex >= ordered.length) {
-      setActiveIndex(0)
-    }
-  }, [ordered.length, activeIndex])
-
-  const navRef = useRef({ ordered, activeIndex, onSelect, onClose })
-  navRef.current = { ordered, activeIndex, onSelect, onClose }
+  const { listRef, activeIndex, setActiveIndex, move } = usePickerNavigation(query, ordered.length)
+  const navRef = useRef({ ordered, activeIndex, move, onSelect, onClose })
+  navRef.current = { ordered, activeIndex, move, onSelect, onClose }
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -95,11 +86,7 @@ export function SkillPicker({
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault()
         event.stopPropagation()
-        if (current.ordered.length === 0) return
-        setActiveIndex((previous) => {
-          const delta = event.key === "ArrowDown" ? 1 : -1
-          return (previous + delta + current.ordered.length) % current.ordered.length
-        })
+        current.move(event.key === "ArrowDown" ? 1 : -1)
       } else if (event.key === "Enter") {
         event.preventDefault()
         event.stopPropagation()
@@ -133,7 +120,8 @@ export function SkillPicker({
     return (
       <div
         key={optionKey(option)}
-        onMouseEnter={() => setActiveIndex(flatIndex)}
+        data-picker-index={flatIndex}
+        onMouseMove={() => setActiveIndex(flatIndex)}
         className={cn(
           "flex items-center gap-1 rounded-md pr-1 transition-colors",
           flatIndex === activeIndex && "bg-accent",
@@ -206,15 +194,17 @@ export function SkillPicker({
 
   return createPortal(
     <Card
+      ref={listRef}
       style={{
         position: "fixed",
         width: 384,
         maxWidth: "calc(100vw - 16px)",
         left: Math.max(8, Math.min(position.left, window.innerWidth - 384 - 8)),
+        maxHeight: Math.min(360, (openAbove ? position.top : spaceBelow) - 12),
         top: openAbove ? position.top : position.bottom + 4,
         transform: openAbove ? "translateY(calc(-100% - 4px))" : undefined,
       }}
-      className="composer-picker thin-scroll z-50 max-h-[360px] overflow-y-auto"
+      className="composer-picker z-50"
     >
       {status === "loading" ? (
         <Loading label={t("common.loading")} className="flex flex-col gap-2.5 p-2">

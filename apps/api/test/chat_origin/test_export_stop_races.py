@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.chat import editor_media
 from app.chat.intent import intent_router
 from app.models.schemas import MediaInput
-from app.models.tables import CreditTransaction, ExportJob, Message, Output, User, Wallet
+from app.models.tables import CompositionVersion, CreditTransaction, ExportJob, Message, Output, User, Wallet
 from scripts.eval_chat_e2e import parse_sse_frames
 from test.support.chat_http import tool
 from test.support.db_helpers import (
@@ -33,10 +33,12 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
     # The renderer is the external boundary. The preview scope, export quote,
     # admission, hold and stop all go through the real application.
     media = MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA==")
-    monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
+    preview = AsyncMock(return_value=(
         (media,), {"mp4_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
-    )))
+    ))
+    monkeypatch.setattr("app.tools.video.preview.saved_preview_media", preview)
     client = ScriptedToolClient([
+        tool("edit_audio_clip", {"clip_id": "clp_bed", "gain_db": -24}),
         tool("preview_range", {"start_seconds": 0, "end_seconds": 1}),
         tool("export_video", {}),
         tool("answer", {}, "The export was stopped."),
@@ -56,7 +58,7 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
     async with full_api_client(database, user) as http:
         async with asyncio.timeout(15):
             request = asyncio.create_task(http.post(
-                "/api/v1/chat", json={"project_id": str(project), "message": "Preview and export this version as MP4."},
+                "/api/v1/chat", json={"project_id": str(project), "message": "Lower the music, then export the edit as MP4."},
                 headers={"Accept": "text/event-stream"},
             ))
             try:
@@ -66,7 +68,8 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
                 job_id = UUID(receipt.intent["export_job"])
                 async with database() as db:
                     job = await db.get(ExportJob, job_id)
-                    assert job.version_id == version.id and job.status == "queued"
+                    revised = await db.get(CompositionVersion, job.version_id)
+                    assert revised.base_version_id == version.id and job.status == "queued"
                     hold = (await db.scalars(select(CreditTransaction.amount).where(
                         CreditTransaction.kind == "hold"))).one()
                     assert hold < 0
@@ -77,6 +80,7 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
                 release.set()
                 response = await request
     assert response.status_code == 200
+    preview.assert_awaited_once()
     frames = parse_sse_frames(response.text)
     assert any(
         event == "turn.started" and payload.get("turn_id") == str(receipt.turn_id)

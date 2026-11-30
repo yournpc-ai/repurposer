@@ -65,10 +65,10 @@ from app.models.schemas import canonical_json_hash
 from app.models.tables import Asset, Composition, CompositionVersion, Message, Music, Project, SourceSnapshot
 from app.tools.video.design import (
     CompositionSceneAuthoring,
-    CompositionScenePlan,
+    _resolve_scene_source,
+    _scene_reading_ticks,
     _expand_scene_authoring,
     _place_skill_generator,
-    _scene_plan_write,
 )
 
 
@@ -698,10 +698,10 @@ class FirstMotionBlock(SelectedMotionBlock):
 class CreateVideoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
-    shots: list[FirstShot] = Field(
+    shots: list[FirstShot | FirstMotionBlock] = Field(
         default_factory=list,
         max_length=64,
-        description="Ordered media/title shots. Optional when declaring native motion_blocks directly.",
+        description="Timeline order. Each entry is a media/title/visual_component shot or a native block with block_id, props and duration_seconds. Mix them freely in playback order.",
     )
     voiceover_snapshot_id: UUID | None = Field(
         default=None,
@@ -715,7 +715,7 @@ class CreateVideoArgs(BaseModel):
         default_factory=list,
         max_length=48,
         description=(
-            "Ordered motion blocks with props from get_blocks, optional narration, caption translations, pinned resources and transitions."
+            "Legacy list appended after shots. For new drafts place block entries directly in shots in the desired order."
         ),
     )
     aspect: Literal["16:9", "9:16", "1:1"] = "16:9"
@@ -812,24 +812,29 @@ class CreateVideoArgs(BaseModel):
         ),
     )
 
+    @property
+    def ordered_acts(self) -> list[FirstShot | FirstMotionBlock]:
+        return [*self.shots, *self.motion_blocks]
+
     @model_validator(mode="after")
     def _require_shots_or_motion_blocks(self):
         if not self.shots and not self.motion_blocks:
             raise ValueError("Provide at least one entry in shots or motion_blocks.")
+        blocks = [act for act in self.ordered_acts if isinstance(act, FirstMotionBlock)]
         if self.voiceover_snapshot_id:
-            if not self.motion_blocks:
+            if not blocks:
                 raise ValueError("Continuous voiceover requires motion_blocks.")
-            if any(m.narration for m in self.motion_blocks) or any(
-                s.narration or s.narration_snapshot_id for s in self.shots
+            if any(m.narration for m in blocks) or any(
+                s.narration or s.narration_snapshot_id for s in self.shots if isinstance(s, FirstShot)
             ):
                 raise ValueError("Choose either a continuous voiceover or per-act narration.")
-        elif any(m.start_cue_phrase or m.end_cue_phrase for m in self.motion_blocks):
+        elif any(m.start_cue_phrase or m.end_cue_phrase for m in blocks):
             raise ValueError("Cut phrases require voiceover_snapshot_id.")
         return self
 
 
 def _voiceover_block_ranges(
-    blocks: list[FirstMotionBlock], text: str, cues: list[dict], duration_s: float, cursor: int, rate: int,
+    blocks: list[FirstMotionBlock | FirstShot], text: str, cues: list[dict], duration_s: float, cursor: int, rate: int,
 ) -> list[tuple[int, int]]:
     """Resolve each shared cut once. Unanchored acts keep their planned duration."""
     def edge(phrase, index, after, side):
@@ -843,11 +848,12 @@ def _voiceover_block_ranges(
 
     ranges = []
     for i, block in enumerate(blocks):
-        if i == 0 and block.start_cue_phrase:
+        if i == 0 and isinstance(block, FirstMotionBlock) and block.start_cue_phrase:
             cursor = edge(block.start_cue_phrase, i, cursor, 0)
         end = None
-        next_start_phrase = blocks[i + 1].start_cue_phrase if i + 1 < len(blocks) else None
-        if block.end_cue_phrase and not (
+        following = blocks[i + 1] if i + 1 < len(blocks) else None
+        next_start_phrase = following.start_cue_phrase if isinstance(following, FirstMotionBlock) else None
+        if isinstance(block, FirstMotionBlock) and block.end_cue_phrase and not (
             next_start_phrase
             and block.end_cue_phrase.strip().casefold() == next_start_phrase.strip().casefold()
         ):
@@ -1025,6 +1031,9 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
     opening = await _lock_turn_for_transcript_write(db, turn.turn_id)
     if opening.role != "user" or opening.conversation_id != turn.conversation_id:
         raise ValueError("The opening message is unavailable.")
+    acts = args.ordered_acts
+    media_shots = [act for act in acts if isinstance(act, FirstShot)]
+    blocks = [act for act in acts if isinstance(act, FirstMotionBlock)]
     owner, project = turn.project.user_id, turn.project.id
     identity = str(uuid5(turn.turn_id, current_call_id()))
     fingerprint = canonical_json_hash({"tool": "create_video", "args": args.model_dump(mode="json")})
@@ -1057,7 +1066,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         ):
             raise RequestMismatch("This call already belongs to a media request.")
 
-        ids = {sid for shot in args.shots for sid in (shot.snapshot_id, shot.narration_snapshot_id) if sid}
+        ids = {sid for shot in media_shots for sid in (shot.snapshot_id, shot.narration_snapshot_id) if sid}
         facts: dict[UUID, dict[str, Any]] = {}
         if ids:
             accessible = set(await db.scalars(select(SourceSnapshot.id).where(SourceSnapshot.id.in_(ids),
@@ -1075,22 +1084,22 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 if owned != parents - ids:
                     raise ValueError("The webpage behind this view is unavailable in this project.")
                 facts.update(await snapshot_facts(db, owned))
-        total_acts = len(args.shots) + len(args.motion_blocks)
+        total_acts = len(acts)
         if required.get("scene_count") is not None and total_acts != required["scene_count"]:
             raise ValueError(f"The user fixed {required['scene_count']} shots; received {total_acts}.")
-        has_any_narration = any(shot.narration is not None for shot in args.shots) or any(
-            mb.narration is not None for mb in args.motion_blocks
+        has_any_narration = any(shot.narration is not None for shot in media_shots) or any(
+            mb.narration is not None for mb in blocks
         )
         if has_any_narration and voice_generation_forbidden(text, statements=statements):
             raise ValueError("The user explicitly disallowed narration generation. Use existing sources or native text instead.")
-        narrated_motion = bool(args.motion_blocks) and (
+        narrated_motion = bool(blocks) and (
             has_any_narration or args.voiceover_snapshot_id is not None
-            or any(shot.narration_snapshot_id for shot in args.shots)
+            or any(shot.narration_snapshot_id for shot in media_shots)
         )
         if required.get("target_seconds") is not None and args.voiceover_snapshot_id is None and not narrated_motion:
             target_ticks = seconds_to_ticks(required["target_seconds"])
-            planned_ticks = (sum(seconds_to_ticks(shot.duration_seconds or 0) for shot in args.shots)
-                             + sum(seconds_to_ticks(block.duration_seconds) for block in args.motion_blocks))
+            planned_ticks = (sum(seconds_to_ticks(shot.duration_seconds or 0) for shot in media_shots)
+                             + sum(seconds_to_ticks(block.duration_seconds) for block in blocks))
             if planned_ticks and abs(planned_ticks - target_ticks) > 3000:
                 raise ValueError(
                     f"The ordered shots do not match the user's target duration "
@@ -1099,13 +1108,13 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         for field in ("aspect", "background", "fps"):
             if required.get(field) is not None and getattr(args, field) != required[field]:
                 raise ValueError(f"The requested {field} does not match the user's fixed value.")
-        if any(shot.skill_resource or shot.visual_component for shot in args.shots):
+        if any(shot.skill_resource or shot.visual_component for shot in media_shots):
             from app.models.schemas import ExternalSkillReference
             from app.tools.video.components import component_bake_supported
 
             if not component_bake_supported():
                 raise ValueError("Controlled Skill Generators are unavailable. Use fixed media or native text.")
-            if any(shot.skill_resource for shot in args.shots) and not isinstance(
+            if any(shot.skill_resource for shot in media_shots) and not isinstance(
                 getattr(turn, "explicit_skill", getattr(turn, "skill", None)), ExternalSkillReference
             ):
                 raise ValueError("A controlled Generator requires the current bound external Skill.")
@@ -1131,13 +1140,32 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
             width=width, height=height, fps={"num": args.fps}, background=effective_bg, style=comp_style
         )
         content = CompositionContent(settings=version_settings, creative_state=creative_state).model_dump(mode="json")
-        shots = [shot.model_copy(update={"scene_id": f"scene_{i + 1}"}) for i, shot in enumerate(args.shots)]
-        if shots:
-            content = _scene_plan_write(content, [CompositionScenePlan(scene_id=shot.scene_id,
-                                        intent=shot.headline or args.name) for shot in shots])
         generator_resources = {}
-        for shot in shots:
-            content = await _expand_scene_authoring(content, shot, facts, owner)
+        if media_shots:
+            content["timeline"]["tracks"].append(
+                Track(track_id="trk_main", kind="visual", role="main", order=0).model_dump(mode="json")
+            )
+
+        # Source selection can invoke a model. Keep the exact selected window for both timing and placement.
+        prepared_shots = {}
+        for index, act in enumerate(acts):
+            if isinstance(act, FirstShot):
+                shot, sentences = await _resolve_scene_source(act, facts)
+                prepared_shots[index] = (shot, sentences, _scene_reading_ticks(shot, version_settings))
+
+        async def append_shot(content: dict, index: int, duration_ticks: int | None = None) -> dict:
+            shot, sentences, source_duration = prepared_shots[index]
+            scene_id = f"scene_{index + 1}"
+            updates = {"scene_id": scene_id}
+            if duration_ticks is not None and duration_ticks != source_duration:
+                updates["duration_seconds"] = duration_ticks / version_settings.timebase
+            shot = shot.model_copy(update=updates)
+            start = content["scenes"][-1]["range"]["end"] if content["scenes"] else 0
+            content["scenes"].append(Scene(
+                scene_id=scene_id, range=TimeRange(start=start, end=start + (duration_ticks or source_duration)),
+                intent=shot.headline or args.name,
+            ).model_dump(mode="json"))
+            content = await _expand_scene_authoring(content, shot, facts, owner, caption_sentences=sentences)
             if shot.visual_component is not None:
                 candidate = CompositionContent.model_validate(content)
                 scene = next(s for s in candidate.scenes if s.scene_id == shot.scene_id)
@@ -1148,7 +1176,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 content = apply_ops(candidate, ops, digests).model_dump(mode="json")
             placement = shot.skill_resource
             if placement is None:
-                continue
+                return content
             placement = placement.model_copy(update={
                 "scene_id": shot.scene_id,
                 "track_id": placement.track_id or "trk_main",
@@ -1169,7 +1197,12 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 "declaration_digest": declaration_digest,
                 "skill_version_id": str(skill.version.id),
             }
-        if args.motion_blocks:
+            return content
+
+        first_block = next((i for i, act in enumerate(acts) if isinstance(act, FirstMotionBlock)), len(acts))
+        for index in range(first_block):
+            content = await append_shot(content, index)
+        if blocks:
             comp_content = CompositionContent.model_validate(content)
             rate = comp_content.settings.timebase
             cursor_ticks = max(
@@ -1177,7 +1210,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 + [scene.range.end for scene in comp_content.scenes]
                 + [0]
             )
-            scene_index = len(comp_content.scenes)
+            remaining_acts = acts[first_block:]
             placed_blocks: list[tuple[str, str, int, int, FirstMotionBlock]] = []
             bound_digests: dict[UUID, str] = {
                 b.snapshot_id: b.snapshot_digest
@@ -1185,7 +1218,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 if b.snapshot_digest
             }
 
-            has_mb_narration = any(mb.narration is not None for mb in args.motion_blocks)
+            has_mb_narration = any(mb.narration is not None for mb in blocks)
             resolved_provider_voice_id: str | None = None
             if has_mb_narration:
                 from app.pipeline.voices import resolve_voice_id
@@ -1221,9 +1254,25 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 timed_script = "".join(cue["text"] for cue in global_cues)
                 if "".join(strip_pause_tags(script).split()) != "".join(timed_script.split()):
                     raise ValueError("Voiceover word timings must cover the complete recorded transcript.")
-                ranges = _voiceover_block_ranges(args.motion_blocks, script, global_cues, recording_seconds,
+                timed_acts = []
+                for index, act in enumerate(remaining_acts, start=first_block):
+                    if isinstance(act, FirstShot):
+                        duration = prepared_shots[index][2] / rate
+                        act = act.model_copy(update={"duration_seconds": duration})
+                    timed_acts.append(act)
+                ranges = _voiceover_block_ranges(timed_acts, script, global_cues, recording_seconds,
                                                  cursor_ticks, rate)
-            for idx, mb in enumerate(args.motion_blocks):
+            for offset, act in enumerate(remaining_acts):
+                scene_index = first_block + offset + 1
+                if isinstance(act, FirstShot):
+                    span = ranges[offset][1] - ranges[offset][0] if voiceover is not None else None
+                    updated = await append_shot(comp_content.model_dump(mode="json"), scene_index - 1, span)
+                    comp_content = CompositionContent.model_validate(updated)
+                    cursor_ticks = comp_content.scenes[-1].range.end
+                    bound_digests.update({b.snapshot_id: b.snapshot_digest for b in comp_content.sources})
+                    continue
+                idx = len(placed_blocks)
+                mb = act
                 resolved_props, resolved_resources = await resolve_motion_block_resources(
                     db,
                     owner_id=owner,
@@ -1237,7 +1286,6 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 for res in resolved_resources:
                     bound_digests[UUID(res["snapshot_id"])] = res["snapshot_digest"]
 
-                scene_index += 1
                 scene_id = f"scene_{scene_index}"
                 eff_duration_s = mb.duration_seconds
                 narr_prep: dict[str, Any] | None = None
@@ -1276,7 +1324,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 spoken_seconds = narr_prep["duration_s"] if prepared else None
                 speech_lead = 0.15 if mb.narration else 0.0
                 if voiceover:
-                    cursor_ticks, cut_end = ranges[idx]
+                    cursor_ticks, cut_end = ranges[offset]
                     eff_duration_s = (cut_end - cursor_ticks) / rate
                     local_text, local_cues, speech_lead, spoken_seconds = local_narration_window(
                         global_cues, 0.15 - cursor_ticks / rate, eff_duration_s,
@@ -1338,7 +1386,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                     audio_scene, audio_text = None, script
                     audio_start = 0
                     audio_end = seconds_to_ticks(0.15, rate) + source_ticks_to_output_ticks(voiceover.duration_ticks, rate)
-                    translations = [line for block in args.motion_blocks for line in block.caption_translations or []]
+                    translations = [line for block in blocks for line in block.caption_translations or []]
                     caption_text = None
                 if narr_prep is not None:
                     dialogue_track = next(
@@ -1773,7 +1821,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
             visual_cues.extend({**context, "kind": kind, "label": label, "at_seconds": round(start + at, 3)}
                                for at, kind, label in events if 0 <= at < duration)
     duration_meta: dict[str, Any] = {}
-    if args.motion_blocks and required.get("target_seconds") is not None:
+    if blocks and required.get("target_seconds") is not None:
         target_s = float(required["target_seconds"])
         tolerance_s = max(6.0, target_s * 0.35)
         delta_s = total_duration_seconds - target_s
@@ -1824,7 +1872,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 "end_seconds": clip["range"]["end"] / rate_saved,
                 **(
                     {"spoken_phrases": narration_phrase_map[clip["clip_id"]]}
-                    if args.motion_blocks and clip["clip_id"] in narration_phrase_map
+                    if blocks and clip["clip_id"] in narration_phrase_map
                     else {}
                 ),
             }

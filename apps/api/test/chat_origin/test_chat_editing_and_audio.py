@@ -1791,3 +1791,65 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
         head = next(v for v in versions if v["is_head"])
         assert head["version"] == 3
         assert head["style_preset"] == "vox_editorial"
+
+
+@pytest.mark.asyncio
+async def test_audio_edit_preview_replays_the_saved_gain_without_export(database, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.models.schemas import MediaInput
+    from app.models.tables import CreditTransaction, ExportJob, User
+    from test.support.chat_http import scripted_chat, tool
+    from test.support.composition_fixtures import ADAPT, AUDIO_DIGEST, AUDIO_SNAPSHOT, FOUR_S_TICKS, creation_ops
+    from test.support.db_helpers import _snapshots, full_api_client
+
+    owner = await _user(database)
+    project = await _project(database, owner)
+    await _snapshots(database, owner)
+    second_act = {"start": FOUR_S_TICKS, "end": FOUR_S_TICKS * 2}
+    ops = [
+        {"op": "add_scene", "scene": {"scene_id": "scn_two", "range": second_act}},
+        {"op": "add_track", "track": {"track_id": "voice", "kind": "audio", "role": "dialogue", "order": 1}},
+        {"op": "add_clip", "track_id": "voice", "clip": {
+            "clip_id": "voice_two", "scene_id": "scn_two", "range": second_act,
+            "source": {"snapshot_id": str(AUDIO_SNAPSHOT), "snapshot_digest": AUDIO_DIGEST,
+                       "source_range": {"start": 0, "end": FOUR_S_TICKS}},
+            "object": {"object_id": "narration", "kind": "audio", "gain_db": -6},
+        }},
+    ]
+    async with database() as db:
+        await apply_composition_edits(db, owner_id=owner, origin_project_id=project,
+                                      ops=[*creation_ops(), *(ADAPT.validate_python(op) for op in ops)])
+    monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
+        (MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA=="),),
+        {"mp4_sha256": "a" * 64, "sample_seconds": [5], "audio_available_to_model": False},
+    )))
+    window = {"start_seconds": 5, "end_seconds": 7}
+    edit = tool("edit_audio_clip", {"clip_id": "voice_two", "gain_db": -10})
+    edit.tool_calls.extend(tool("preview_range", window).tool_calls)
+    _, frames = await scripted_chat(database, monkeypatch, owner, project, "把第二幕旁白压低一点。", [
+        edit, tool("answer", {}, "听听这段的旁白。"),
+    ])
+    reply = frames[-1][1]["assistant_message"]
+    block, = reply["blocks"]
+    assert block["version"] == 2 and block["scrub"] == {"kind": "range", **window}
+    _, later = await scripted_chat(database, monkeypatch, owner, project, "Lower it again.", [
+        tool("preview_range", window),
+        tool("edit_audio_clip", {"clip_id": "voice_two", "gain_db": -12}),
+        tool("answer", {}, "Saved."),
+    ], conversation_id=frames[-1][1]["conversation_id"])
+    assert not later[-1][1]["assistant_message"]["blocks"]
+    async with database() as db:
+        user = await db.get(User, owner)
+        assert await db.scalar(select(ExportJob.id)) is None
+        assert await db.scalar(select(CreditTransaction.id)) is None
+    async with full_api_client(database, user) as http:
+        replay = await http.get(f"/api/v1/chat/video/versions/{block['composition_version_id']}/storyboard",
+                                params={"scrub": json.dumps(block["scrub"])})
+        replay.raise_for_status()
+        dto = replay.json()
+        assert dto["content_digest"] == block["content_digest"]
+        preview = dto["video_preview"]
+        assert preview["scope"]["source_range_seconds"] == {"start": 5, "end": 7}
+        audio, = [clip for track in preview["video_spec"]["tracks"] for clip in track["clips"]
+                  if clip["clip_id"] == "voice_two"]
+        assert audio["object"]["gain_db"] == -10

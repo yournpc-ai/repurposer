@@ -379,7 +379,7 @@ export function ChatConversation({
               const priorDrained = m.hydrated === true || m.proseDrainedAtMs != null
               const suppressRedundantStoryboard =
                 block.kind === "video_storyboard" &&
-                (deliveryOutputSlot != null || Boolean(m.content?.includes("#workbench:storyboard/")))
+                (deliveryOutputSlot != null || (block.scrub?.kind !== "range" && m.content?.includes("#workbench:storyboard/")))
               const slot =
                 block.kind === "video_storyboard" && !suppressRedundantStoryboard
                   ? { kind: "storyboard" as const, key, message: m, block }

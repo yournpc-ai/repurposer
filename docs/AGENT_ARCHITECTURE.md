@@ -8,7 +8,7 @@
 
 | 操作 | 写入或读取 | 恢复身份 |
 | --- | --- | --- |
-| 首稿与即时剪辑 | `create_video` 支持 `shots`（含不设幕数上限的 `visual_component` 定制 TSX 幕）与 18 个原生 `motion_blocks`（含资源绑定、正交 `style_preset` / `accent_color` 与幕间 `transition_after`）原子提交 v1；`insert_motion_block` 支持平滑自动扩展画布总时长（上限 180s、间隔上限 2s）；`update_motion_block` 幂等空操作返回 `ok=True`（`status="unchanged"`）不误触熔断；`apply_composition_edits` 校验 head 和 digest，保存新的 `CompositionVersion` | 原生调用、版本、结果回执 |
+| 首稿与即时剪辑 | `create_video` 按 `shots` 数组原序混排媒体、标题、`visual_component` 定制 TSX 幕与 18 个原生块（`block_id` + `props`）；兼容字段 `motion_blocks` 追加在数组末尾。支持资源绑定、正交 `style_preset` / `accent_color` 与相邻原生块间 `transition_after`，整稿原子提交 v1；`insert_motion_block` 支持平滑自动扩展画布总时长（上限 180s、间隔上限 2s）；`update_motion_block` 幂等空操作返回 `ok=True`（`status="unchanged"`）不误触熔断；`apply_composition_edits` 校验 head 和 digest，保存新的 `CompositionVersion` | 原生调用、版本、结果回执 |
 | 预览与视觉自检 | `preview_range` 读取指定版本和窗口（支持 `ranges` 批量 2–3 个 4–6s 关键短窗）的真实样帧、`audio_windows` 响度与 `masking_warnings` | 版本、范围、预览摘要 |
 | 图片、旁白、音乐 | `MediaJob` 复用媒体领域实现，固定 `SourceSnapshot`，结算已有钱包 | 项目、opening、call、Job、claim_token |
 | 音效合成 | `generate_sfx` 经 `apps/render` 调 `@repurposer/sound-engine` v3（24 类 80 配方）零积分确定性合成 48 kHz 立体声 WAV，固定为 `SourceSnapshot`；已有作品时支持传 `place_at_seconds` / `align_peak_at_seconds` / `gain_db` 原子一步落轨至 `effect` 音频轨 | owner、project、spec_sha256、wav_digest、可选版本回执 |
