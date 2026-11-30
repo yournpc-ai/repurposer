@@ -1812,11 +1812,19 @@ async def prepare_chat_turn(
             user_message.intent = {**(user_message.intent or {}), "video_confirmation": confirmation}
 
     from app.chat.conversation_context import lock_context, working_context, store_working_context
+    from app.chat.video_turn_seats import (
+        approves_review,
+        asks_for_export,
+        draft_only_request,
+        is_continuation_utterance,
+    )
     conversation = await lock_context(db, conversation_id)
     conv_ctx = dict(conversation.context or {"schema_version": 1, "items": []})
+    is_continuation = is_continuation_utterance(request.message)
     if (
         project is not None
         and request.message.strip()
+        and not is_continuation
         and should_auto_upgrade_title(
             project.title,
             auto_title=conv_ctx.get("auto_project_title"),
@@ -1829,6 +1837,7 @@ async def prepare_chat_turn(
         conv_ctx["auto_project_title"] = derived_proj
     if (
         request.message.strip()
+        and not is_continuation
         and should_auto_upgrade_title(
             conversation.title,
             auto_title=conv_ctx.get("auto_title"),
@@ -1853,12 +1862,35 @@ async def prepare_chat_turn(
     _ui = current_ui_language()
     if _ui:
         conversation.ui_language = _ui
-    from app.chat.video_turn_seats import asks_for_export, draft_only_request, approves_review
     working = working_context(conversation)
     previous = working["active_goal"]
     prior = next((m for m in reversed(history) if m.role == "assistant" and m.content), None)
-    inherited = (previous.get("wants_delivery") and not previous["delivered"] and prior
-                 and (prior.intent or {}).get("review_pause") and approves_review(request.message))
+    prev_opening = next((m for m in reversed(history) if m.role == "user"), None)
+    prev_steps = ((prior.intent or {}).get("steps") if prior else None) or (
+        (prev_opening.intent or {}).get("steps") if prev_opening else None
+    )
+    prev_interrupted = bool(
+        (prev_opening is not None and prev_opening.turn_state in {"failed", "cancelled"})
+        or (
+            isinstance(prev_steps, list)
+            and any(
+                isinstance(s, dict) and s.get("status") in {"stopped", "failed", "in_progress"}
+                for s in prev_steps
+            )
+        )
+        or (
+            prior is not None
+            and (prior.intent or {}).get("type") in {"editor_recovery", "turn_failed", "turn_stopped"}
+        )
+    )
+    inherited = bool(
+        previous.get("wants_delivery")
+        and not previous.get("delivered")
+        and (
+            (prior and (prior.intent or {}).get("review_pause") and approves_review(request.message))
+            or (prev_interrupted and is_continuation_utterance(request.message))
+        )
+    )
     if not inherited and (not pending or draft_only_request(request.message)
                           or asks_for_export(request.message)):
         working["active_goal"] = {"request": request.message, "wants_delivery": asks_for_export(request.message),

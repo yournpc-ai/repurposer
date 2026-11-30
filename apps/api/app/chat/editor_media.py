@@ -374,7 +374,13 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             # (voiceover, music, visuals, and export). Non-production edits or
             # questions still require explicit consent before spending credits.
             recovering = bool((opening.intent or {}).get("resumed_media"))
-            auto_production = asks_for_export(opening.content or "") and not recovering
+            active_goal = (getattr(turn, "working", None) or {}).get("active_goal") or {}
+            resumed_delivery = bool(
+                getattr(turn, "_resumed_from_interrupted", False)
+                and active_goal.get("wants_delivery")
+                and not active_goal.get("delivered")
+            )
+            auto_production = (asks_for_export(opening.content or "") or resumed_delivery) and not recovering
             export_needs_consent = False
             if name == "export_video" and not auto_production:
                 confirmed = (opening.intent or {}).get("video_confirmation") or {}

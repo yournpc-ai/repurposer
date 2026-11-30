@@ -44,7 +44,7 @@ flowchart TD
 
     M -. "用户点击 Stop (0ms 刹车)" .-> S1["前端 0ms 即时冻结 in_progress Step → stopped 并挂回用户行<br/>封口工作折叠 + 显示固定「本轮对话已终止」(无 ActionBar)<br/>后端 POST /turns/{id}/stop 置 turn_state=cancelled · 零 LLM 调用"]
     P -. "系统触发轮次上限 / 无进展 / 异常 / 服务重启" .-> S2["后端冻结遗留 Step → stopped (含尚未落轨草稿时)<br/>统一走 compose_graceful_partial_reply (thinking=False, 12s 超时)<br/>落库 editor_recovery / turn_failed 自然收尾回复 + 可重试 checkpoint"]
-    S1 -. "用户发「继续 / continue」" .-> S3["前端自动收拢旧轮 StepsPlanCard 进 Worked 胶囊(停转圈)<br/>后端 0.1s 继承上一轮未完成 Roadmap (resumed_from_interrupted=true)<br/>保留已完成调研与拍板决定，直接从中断步骤续跑"]
+    S1 -. "用户发「继续 / continue」" .-> S3["前端自动收拢旧轮 StepsPlanCard 进 Worked 胶囊(停转圈)<br/>后端 0.1s 继承上一轮未完成 Roadmap 与 active_goal.wants_delivery (不覆写项目标题)<br/>保留已完成调研与拍板决定，按原 confirm_credits 策略从中断步骤续跑"]
     S2 -. "用户发「继续 / 重试」" .-> S3
     S3 --> M
 ```
@@ -149,7 +149,7 @@ erDiagram
 
 ## 6. 媒体生成、授权、交付与多会话
 
-- **媒体与权限**：素材与作品受项目所有者校验，跨项目提及不授予读写权限。`chat/editor_media.py` 在付费生成前校验 opening、项目、原生 `call_id`、参数指纹与报价；纯文字旁路插话永不自动放行付费授权。
+- **媒体与权限**：素材与作品受项目所有者校验，跨项目提及不授予读写权限。`chat/editor_media.py` 在付费生成前校验 opening、项目、原生 `call_id`、参数指纹与报价；纯文字旁路插话永不自动放行付费授权；`stamp_video_presentation` 严禁将内部自检 `preview_range` 选段（`range_blocks`）附加到 `media_permission` 授权确认消息或待决提问卡上。
 - **旁白与单剪**：`inspect_clip` 返回原文、声音、快照与对齐；`bind_clip_source` 绑定录音，`insert_audio` 放置独立音频，`remove_clip` 校验摘要并保护派生字幕一致性。
 - **导出与历史钉版**：`export_video` 创建 `ExportJob` 并锁定确切版本与 digest；Worker 渲染上传后在同事务写入 `Output`、账本与交付消息，并将本轮 `steps` 全量收清为 `done`。后续修订生成新版本，历史交付卡永远指向当时的 `Output`；用户显式 `@output` 时可调用 `review_video` 审阅历史成片。
 - **待决卡旁路插话**：存在未点击的 `ask_user` 或 `media_permission` 时，用户发送自由文本不会误取消原卡片；助手自然答复并温和拉回（`pending_disposition="none"`），仅当用户明确转向或取消时通过 `pending_disposition="skip"` 关闭旧待决卡。

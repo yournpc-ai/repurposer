@@ -214,8 +214,6 @@ class PlanTurn:
             if hydrated_steps:
                 self._latest_steps = hydrated_steps
             elif recent:
-                import re
-
                 # If the immediately preceding user turn was interrupted/cancelled with an
                 # unfinished roadmap, carry it forward seamlessly instead of reinventing
                 # discovery from scratch when the user says "继续" / "continue".
@@ -264,11 +262,9 @@ class PlanTurn:
                                 resumed.append({"title": step["title"], "status": "pending"})
                         self._resumed_roadmap_steps = resumed
                         self._resumed_from_interrupted = True
-                        cleaned_utt = re.sub(r"[\s！!。.?？,，~～]+", "", (text or "").strip().lower())
-                        if cleaned_utt in {
-                            "继续", "继续吧", "继续做", "继续剪", "接着", "接着做", "接着来", "接着剪", "重试", "恢复",
-                            "continue", "resume", "retry", "goon", "proceed", "keepgoing",
-                        }:
+                        from app.chat.video_turn_seats import is_continuation_utterance
+
+                        if is_continuation_utterance(text or ""):
                             self._latest_steps = resumed
                             await self._persist_live_steps(resumed)
 

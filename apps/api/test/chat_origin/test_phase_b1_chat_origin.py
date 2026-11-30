@@ -427,7 +427,25 @@ async def test_interrupted_turn_without_committed_edits_freezes_steps_and_writes
     group_id = str(uuid4())
 
     async with database() as db:
-        db.add(Conversation(id=conv_id, project_id=project_id, user_id=user_id, title="Kaggle Interrupted"))
+        db.add(
+            Conversation(
+                id=conv_id,
+                project_id=project_id,
+                user_id=user_id,
+                title="Kaggle Interrupted",
+                context={
+                    "working_context": {
+                        "user_decisions": [],
+                        "active_goal": {
+                            "request": "帮 https://www.kaggle.com/ 做一条宣传片",
+                            "wants_delivery": True,
+                            "delivered": False,
+                        },
+                        "latest_preview": None,
+                    }
+                },
+            )
+        )
         await db.flush()
         db.add(MessageSeqCounter(conversation_id=conv_id, last_seq=2))
         db.add(
@@ -528,3 +546,40 @@ async def test_interrupted_turn_without_committed_edits_freezes_steps_and_writes
         and "按节奏拆出八个镜头的骨架" in str(m.get("content", ""))
         for m in resume_wire
     )
+    # active_goal.wants_delivery MUST survive "继续" so export_video honors confirm_credits="auto",
+    # and "继续" must NEVER overwrite project/conversation titles.
+    async with database() as db:
+        conv_after = await db.get(Conversation, conv_id)
+        proj_after = await db.get(Project, project_id)
+        goal_after = (conv_after.context or {}).get("working_context", {}).get("active_goal", {})
+        assert goal_after.get("wants_delivery") is True
+        assert "kaggle.com" in (goal_after.get("request") or "")
+        assert proj_after.title != "继续"
+        assert conv_after.title != "继续"
+
+    # Guardrail: stamp_video_presentation must NEVER dump internal preview range_blocks onto a media_permission prompt
+    from app.chat.video_turn_seats import stamp_video_presentation
+
+    perm_msg = Message(
+        id=uuid4(),
+        conversation_id=conv_id,
+        role="assistant",
+        content="允许导出这个版本的 MP4 吗？最多使用 80 积分。",
+        seq=99,
+        intent={"media_permission": {"quote": {"total": [80, 80]}}},
+        blocks=[],
+    )
+    async with database() as db:
+        proj = await db.get(Project, project_id)
+        res = stamp_video_presentation(
+            proj,
+            perm_msg,
+            {
+                "version": 16,
+                "range_blocks": [
+                    {"kind": "video_storyboard", "version": 16, "scrub": {"kind": "range", "start_seconds": 0, "end_seconds": 2}},
+                ],
+            },
+        )
+        assert res is None
+        assert perm_msg.blocks == []

@@ -1130,7 +1130,9 @@ def stamp_video_presentation(
     )
 
     intent = message.intent if isinstance(message.intent, dict) else {}
-    if intent.get("output_refs"):
+    if intent.get("output_refs") or intent.get("media_permission") or (
+        getattr(message, "question", None) and read.get("range_blocks")
+    ):
         return None
     # One successful preview call owns the whole selection, all from its pinned read.
     blocks = read.get("range_blocks") or [storyboard_block(read)]
@@ -1207,6 +1209,14 @@ def approves_review(text: str) -> bool:
     return bool(re.fullmatch(r"(?:好[的啊]?|可以|批准|通过|同意|继续(?:制作)?|按这个(?:方案|稿子)?做|开工|"
                              r"ok(?:ay)?|yes|approved|go ahead|proceed|looks good)(?:[，, ]+(?:继续|开工|做吧|go ahead))?[.!。！]?",
                              text.strip(), re.I))
+
+
+def is_continuation_utterance(text: str) -> bool:
+    cleaned = re.sub(r"[\s！!。.?？,，~～]+", "", (text or "").strip().lower())
+    return cleaned in {
+        "继续", "继续吧", "继续做", "继续剪", "继续制作", "接着", "接着做", "接着来", "接着剪", "重试", "恢复",
+        "continue", "resume", "retry", "goon", "proceed", "keepgoing",
+    }
 
 
 def draft_only_request(text: str) -> bool:
