@@ -399,10 +399,16 @@ async def test_mobile_question_dock_and_worked_spacing(studio):
         worked = page.get_by_role("button", name=re.compile("^Worked")).first
         await expect(worked).to_be_attached()
         item = worked.locator('xpath=ancestor::*[@data-slot="message-scroller-item"][1]')
-        for width, margin in [(375, "-6px"), (1024, "0px")]:
+        turn = page.locator('[data-slot="turn-block"]').filter(has=worked)
+        actions = turn.locator('[data-slot="user-message-action-bar"]').first
+        response = turn.locator('[data-slot="assistant-response"]').first
+        for width, margin, gap in [(304, "-6px", 16), (375, "-6px", 16), (1024, "0px", 24)]:
             await page.set_viewport_size({"width": width, "height": 740})
             await expect(item).to_have_css("margin-top", margin)
             await expect(item).to_have_css("margin-bottom", margin)
+            actions_box = await actions.bounding_box()
+            response_box = await response.bounding_box()
+            assert abs(response_box["y"] - (actions_box["y"] + actions_box["height"]) - gap) <= 1
 
 
 async def test_question_to_video(studio):

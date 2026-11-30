@@ -15,7 +15,7 @@ export function TurnBlock({
     <div
       data-slot="turn-block"
       data-turn-minimap-id={turnMinimapId}
-      className="flex min-w-0 flex-col empty:hidden gap-6"
+      className="flex min-w-0 flex-col gap-4 empty:hidden md:gap-6"
     >
       {user}
       {Children.toArray(children).length > 0 ? <AssistantResponse>{children}</AssistantResponse> : null}
