@@ -4,7 +4,7 @@
 
 ## 现役来源与操作
 
-后台已实现下列来源。普通编辑/创作轮已开放曲库候选投影、11 个活体验证 MiniMax `speech-2.6-hd` 音色、多 `effect` 轨避撞、库曲映射 `music` 轨与无断缝多段连续循环铺底（首段淡入、末段淡出，零协议新增字段）、以及 `edit_audio_clip(clip_id, gain_db?, source_id?, fade_in_seconds?, fade_out_seconds?, duck_windows?)` 单实例修订。[工具注册](../apps/api/app/chat/turn_tools.py) · [每轮实际投影](../apps/api/app/chat/prompts.py) · [Batch 2 合同](tasks/batch2-multiscene-skill.md)
+后台已实现下列来源。普通编辑/创作轮已开放曲库候选投影、11 个活体验证 MiniMax `speech-2.6-hd` 音色、多 `effect` 轨避撞、库曲映射 `music` 轨与无断缝多段连续循环铺底（首段淡入、末段淡出，零协议新增字段）、以及 `edit_audio_clip(clip_id, gain_db?, source_id?, fade_in_seconds?, fade_out_seconds?, duck_windows?)` 单实例修订。[工具注册](../apps/api/app/chat/turn_tools.py) · [每轮实际投影](../apps/api/app/chat/prompts.py) · [下一代引擎与混音规划](tasks/nextgen-video-engine-and-creation-plan.md)
 
 | 内容 | 如何取得来源 | 如何进入作品 |
 |---|---|---|

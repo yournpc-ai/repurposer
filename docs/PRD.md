@@ -6,4 +6,4 @@ Repurposer 是通过自然语言操作持久视频工程的专业 AI 视频剪�
 
 每次预览指明版本和范围。正式交付绑定具体 Output，允许用户回看、下载及基于当前工程继续编辑。验收分别核对成片、Agent 的观察与陈述、交付与恢复。指标包括首次跨素材成功、连续修订保持率、失败后是否重复编辑或扣费，以及包含失败尝试的总成本。
 
-作品与工具的主合同见 [Agent Editor](tasks/new-agent.md)，本阶段能力及真实证据见 [I8](tasks/i8.md)，发布边界见 [进度](PROGRESS.md)。
+作品与工具的主合同见 [Agent Editor](tasks/new-agent.md)，当前引擎与创作主规划见 [下一代视频引擎与创作主规划](tasks/nextgen-video-engine-and-creation-plan.md)，发布边界见 [进度](PROGRESS.md)。
