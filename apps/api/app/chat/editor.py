@@ -170,7 +170,7 @@ class AnimateKeyframeArg(BaseModel):
     model_config = ConfigDict(extra="forbid")
     at_seconds: float = Field(ge=0.0, allow_inf_nan=False, description="Clip-local timestamp in seconds (0 = clip start).")
     value: float | tuple[float, float] = Field(description="Target value: [dx, dy] canvas px for transform.position, [x, y] normalized for mask.center/mask.size, scalar for all other properties.")
-    easing: Literal["linear", "ease_out", "ease_in_out", "spring_soft", "hold"] | tuple[float, float, float, float] = "ease_out"
+    easing: Literal["linear", "ease_in", "ease_out", "ease_in_out", "spring_soft", "hold"] | tuple[float, float, float, float] = "ease_out"
 
 
 ObjectAnimatableProperty = Literal[
@@ -204,7 +204,7 @@ class SetMaskArgs(BaseModel):
     clip_id: str = Field(min_length=1, max_length=64)
     shape: Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "none"]
     center: tuple[float, float] | None = Field(default=None, description="Normalized [x, y] center (0.5, 0.5 = canvas center).")
-    size: tuple[float, float] | None = Field(default=None, description="Normalized [w, h] mask size.")
+    size: tuple[float, float] | None = Field(default=None, description="Normalized [w, h] mask size in [0.0, 2.0] (2.0 covers full canvas).")
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
     angle_deg: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False)
     progress: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
@@ -2558,15 +2558,20 @@ async def execute_editor(turn, name, args, *, statements=()):
             local_path = await download_to_temp(storage_key)
             if local_path is None:
                 raise ValueError("Video source bytes could not be downloaded.")
-            if duration_s <= 0:
+            probed_width = meta.get("width")
+            probed_height = meta.get("height")
+            if duration_s <= 0 or not probed_width or not probed_height:
                 import av
 
                 with av.open(str(local_path), mode="r") as container:
-                    if container.duration:
-                        duration_s = float(container.duration) / float(av.time_base)
-                    else:
-                        vstream = next((s for s in container.streams if s.type == "video"), None)
-                        if vstream is not None and vstream.duration and vstream.time_base:
+                    vstream = next((s for s in container.streams if s.type == "video"), None)
+                    if vstream is not None:
+                        probed_width = probed_width or int(vstream.width or 0) or None
+                        probed_height = probed_height or int(vstream.height or 0) or None
+                    if duration_s <= 0:
+                        if container.duration:
+                            duration_s = float(container.duration) / float(av.time_base)
+                        elif vstream is not None and vstream.duration and vstream.time_base:
                             duration_s = float(vstream.duration * vstream.time_base)
             if duration_s <= 0:
                 raise ValueError("Unable to probe duration for this video source.")
@@ -2590,20 +2595,34 @@ async def execute_editor(turn, name, args, *, statements=()):
             )
             for ts, raw in extracted
         )
+        orientation = None
+        if probed_width and probed_height:
+            orientation = (
+                "portrait" if probed_height > probed_width
+                else "landscape" if probed_width > probed_height
+                else "square"
+            )
+        payload = {
+            "source_id": str(args.source_id),
+            "resolved_as": resolved_kind,
+            "duration_seconds": round(duration_s, 3),
+            "width": probed_width,
+            "height": probed_height,
+            "orientation": orientation,
+            "sampled_timestamps_seconds": [ts for ts, _ in extracted],
+            "coordinate_grid": "Normalized [0, 1] x [0, 1] lines at 0.25, 0.50 (red center crosshair), and 0.75.",
+        }
         return ToolObservation(
-            json.dumps(
+            json.dumps(payload, ensure_ascii=False),
+            images=images,
+            project_text=json.dumps(
                 {
-                    "source_id": str(args.source_id),
-                    "resolved_as": resolved_kind,
-                    "duration_seconds": round(duration_s, 3),
-                    "width": meta.get("width"),
-                    "height": meta.get("height"),
-                    "sampled_timestamps_seconds": [ts for ts, _ in extracted],
-                    "coordinate_grid": "Normalized [0, 1] x [0, 1] lines at 0.25, 0.50 (red center crosshair), and 0.75.",
+                    **payload,
+                    "frames_omitted": True,
+                    "note": "Source frames were already shown in an earlier round and compacted for context budget; do not re-inspect this unchanged source.",
                 },
                 ensure_ascii=False,
             ),
-            images=images,
         )
     if name == "create_video":
         from contextlib import nullcontext

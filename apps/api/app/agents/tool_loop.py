@@ -819,7 +819,7 @@ class ToolLoopAgent:
         # pairs, so corrections have the full candidate and prior evidence.
         observation_tail: list[dict] = []
         batch_keys: dict[int, tuple[str, str]] = {}
-        media_summaries: dict[int, str] = {}
+        media_summaries: dict[int, tuple[str, int]] = {}
         # Repair-label truthfulness (交互完整性批 ②): set by the rejection
         # paths below, cleared at each iteration's top — on_repair marks a
         # rejection's retry, never an accepted read's continuation.
@@ -935,14 +935,21 @@ class ToolLoopAgent:
                     summarized.append(observation_tail[index]["tool_call_id"])
             batch_keys.clear()
 
-            # Compact only under pressure. Preserve protocol pairs and the two newest media results.
+            # Compact only under pressure. Preserve protocol pairs, the two newest
+            # media results, and NEVER strip media from the immediately preceding
+            # iteration before the model has seen it once (e.g. parallel multi-clip
+            # inspect_source_frames batches).
             if len(media_summaries) > 2:
                 from app.chat.conversation_context import text_cost
 
                 if len(media_summaries) > 3 or text_cost(observation_tail) > 120_000:
                     for index in list(media_summaries)[:-2]:
+                        summary_text, added_iter = media_summaries[index]
+                        if added_iter >= iteration - 1:
+                            continue
+                        media_summaries.pop(index, None)
                         message = observation_tail[index]
-                        observation_tail[index] = {**message, "content": media_summaries.pop(index)}
+                        observation_tail[index] = {**message, "content": summary_text}
                         summarized.append(message["tool_call_id"])
             feedback = (
                 [{"role": "user", "content": pending_rejection_feedback}]
@@ -1425,7 +1432,7 @@ class ToolLoopAgent:
                 if batched and observation.valid_for_key:
                     batch_keys[index] = (observation.valid_for_key, summary)
                 if observation.images:
-                    media_summaries[index] = summary
+                    media_summaries[index] = (summary, iteration)
                 observation_tail.append({"role": "tool", "tool_call_id": call_id, "name": call.name,
                                          "content": observation_wire_content(observation)})
                 await _emit(on_context_event, ToolExchange(

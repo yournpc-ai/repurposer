@@ -89,7 +89,13 @@ async def resolve_motion_block_resources(
     legacy_asset = select(Asset.id).where(Asset.user_id == owner_id, Asset.project_id == project_id)
     resolved_props = props
     resolved_resources: list[dict[str, Any]] = []
-    ext_map = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+    ext_map = {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/webp": ".webp",
+        "video/mp4": ".mp4",
+        "video/webm": ".webm",
+    }
     for idx, res_id in enumerate(resources or []):
         snap = await db.scalar(select(SourceSnapshot).where(
             SourceSnapshot.id == res_id,
@@ -110,21 +116,35 @@ async def resolve_motion_block_resources(
                 db, owner_id=owner_id, web_snapshot=snap, view_id=chosen_view,
             )
             await db.flush()
-        if snap.kind != "image" or not snap.storage_key:
-            raise ValueError("Motion block resources must be fixed images or captured webpage views.")
-        ctype = (snap.meta or {}).get("content_type") or (
-            "image/jpeg" if snap.storage_key.lower().endswith((".jpg", ".jpeg"))
-            else "image/webp" if snap.storage_key.lower().endswith(".webp")
-            else "image/png"
-        )
-        if ctype not in ext_map:
-            ctype = "image/png"
-        resolved_resources.append({
-            "path": f"media/img_{idx}{ext_map[ctype]}",
-            "snapshot_id": str(snap.id),
-            "snapshot_digest": snap.digest,
-            "content_type": ctype,
-        })
+        if snap.kind not in ("image", "video") or not snap.storage_key:
+            raise ValueError("Motion block resources must be fixed images, videos, or captured webpage views.")
+        if snap.kind == "video":
+            ctype = (snap.meta or {}).get("content_type") or (
+                "video/webm" if snap.storage_key.lower().endswith(".webm") else "video/mp4"
+            )
+            if ctype not in ("video/mp4", "video/webm"):
+                ctype = "video/mp4"
+            resolved_resources.append({
+                "path": f"media/vid_{idx}{ext_map[ctype]}",
+                "snapshot_id": str(snap.id),
+                "snapshot_digest": snap.digest,
+                "content_type": ctype,
+                "muted": True,
+            })
+        else:
+            ctype = (snap.meta or {}).get("content_type") or (
+                "image/jpeg" if snap.storage_key.lower().endswith((".jpg", ".jpeg"))
+                else "image/webp" if snap.storage_key.lower().endswith(".webp")
+                else "image/png"
+            )
+            if ctype not in ("image/png", "image/jpeg", "image/webp"):
+                ctype = "image/png"
+            resolved_resources.append({
+                "path": f"media/img_{idx}{ext_map[ctype]}",
+                "snapshot_id": str(snap.id),
+                "snapshot_digest": snap.digest,
+                "content_type": ctype,
+            })
     # Authoring inputs may refer to captured elements. Check the resolved props
     # before preparing narration or using them to assemble a timeline.
     if validate_props:

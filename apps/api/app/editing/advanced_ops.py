@@ -51,6 +51,7 @@ from app.editing.timing import (
 EASING_PRESETS: dict[str, Easing] = {
     "linear": Easing(kind="linear"),
     "hold": Easing(kind="hold"),
+    "ease_in": Easing(kind="cubic_bezier", params=(0.42, 0.0, 1.0, 1.0)),
     "ease_out": Easing(kind="cubic_bezier", params=(0.16, 1.0, 0.3, 1.0)),
     "ease_in_out": Easing(kind="cubic_bezier", params=(0.42, 0.0, 0.58, 1.0)),
     "spring_soft": Easing(kind="cubic_bezier", params=(0.22, 1.25, 0.36, 1.0)),
