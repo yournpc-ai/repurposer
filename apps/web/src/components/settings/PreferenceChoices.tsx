@@ -24,7 +24,6 @@ export function AppearanceChoice({
   return (
     <SegmentedControl<Theme>
       size="sm"
-      fullWidth={compact}
       className={className}
       aria-label={t("common.theme")}
       value={theme}
@@ -49,7 +48,6 @@ export function LanguageChoice({
   return (
     <SegmentedControl<Locale>
       size="sm"
-      fullWidth={compact}
       className={className}
       aria-label={t("common.language")}
       value={i18n.language === "zh" ? "zh" : "en"}

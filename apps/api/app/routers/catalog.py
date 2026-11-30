@@ -28,7 +28,7 @@ def outline_endpoint(kind):
     return outlines
 
 
-for path, kind in (("blocks", "block"), ("text-presets", "text_preset"), ("sfx", "sfx")):
+for path, kind in (("blocks", "block"), ("text-presets", "text_preset"), ("color-grades", "color_grade"), ("sfx", "sfx")):
     router.add_api_route(
         "/" + path, outline_endpoint(kind), methods=["GET"], name="catalog_" + kind
     )

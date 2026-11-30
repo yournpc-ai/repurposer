@@ -432,3 +432,31 @@ def test_mixed_mp4_with_trailing_index_has_measured_loudness(tmp_path):
     measured = analyze_audio_bytes(data, snapshot_id=str(uuid4())).media_facts["loudness"]
     assert measured["integrated_lufs"] == pytest.approx(-15, abs=1)
     assert measured["true_peak_dbtp"] == pytest.approx(-12, abs=2)
+
+
+async def test_output_transcript_uses_recorded_word_edges_and_export_clock(database):
+    from app.editing.output_transcript import output_words
+    from app.models.tables import SourceSnapshot
+    from test.support.db_helpers import _user
+
+    owner = await _user(database)
+    digest = "b" * 64
+    clip = {"clip_id": "vo", "object": {"kind": "audio"}, "source": {
+        "digest": digest, "start_frame": 10, "end_frame": 30,
+    }, "start_frame": 40, "end_frame": 50, "playback_rate": 2}
+    spec = {"fps": {"num": 10, "den": 1}, "tracks": [{"role": "dialogue", "clips": [clip]}]}
+    async with database() as db:
+        db.add(SourceSnapshot(owner_id=owner, kind="audio", storage_key="vo.wav", digest=digest,
+                              duration_ticks=4 * SOURCE_TIMEBASE, meta={"cues": [
+                                  {"text": "Billions learn.", "words": [
+                                      {"word": "Bill", "time_begin": 900, "time_end": 1200},
+                                      {"word": "ions", "time_begin": 1200, "time_end": 1400},
+                                      {"word": "learn", "time_begin": 1800, "time_end": 3400},
+                                  ]},
+                              ]}))
+        await db.flush()
+        assert await output_words(db, owner, spec) == [
+            {"clip_id": "vo", "text": "Billions ", "start": 4, "end": 4.2},
+            {"clip_id": "vo", "text": "learn.", "start": 4.4, "end": 5},
+        ]
+        assert await output_words(db, uuid4(), spec) == []

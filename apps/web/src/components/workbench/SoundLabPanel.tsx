@@ -1,3 +1,4 @@
+import { PresetLoading } from "./PresetLoading"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { AudioLines, Copy, MessageSquarePlus, Play, RotateCcw, Search } from "@/components/ui/icons"
@@ -197,8 +198,9 @@ export default function SoundLabPanel({
         <span className="w-16">{waveform(row)}</span>
         <span className="w-14 text-right text-[11px] tabular-nums text-muted-foreground">{row.duration_ms} ms</span>
       </button>)}
-      {!filtered.length && <p role="status" className="p-3 text-xs text-muted-foreground">
-        {t("soundLab." + (loading ? "loading" : failed ? "failed" : "empty"))}
+      {loading && <PresetLoading view="list" />}
+      {!loading && !filtered.length && <p role="status" className="p-3 text-xs text-muted-foreground">
+        {t("soundLab." + (failed ? "failed" : "empty"))}
         {failed && <Button size="sm" variant="ghost" onClick={() => setRetry(v => v + 1)}>{t("soundLab.retry")}</Button>}
       </p>}
     </div>

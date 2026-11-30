@@ -99,7 +99,16 @@ export type ActivityRowFramePayload = Omit<ActivityFramePayload, "seq" | "kind" 
   seq?: number
 }
 
+export interface ContextUsage {
+  conversation_id: string
+  capacity: number
+  input_tokens: number
+  observed_at: number
+  estimated: boolean
+}
+
 export type RoutedStreamFrame =
+  | { kind: "context_usage"; usage: ContextUsage }
   | { kind: "turn_started"; turnId: string; runId?: string | null }
   | {
       kind: "decision_committed"
@@ -304,6 +313,9 @@ export function routeStreamFrame(
       text: parsed.text,
       messageId: typeof parsed.message_id === "string" ? parsed.message_id : null,
     }
+  }
+  if (event === "conversation.context_usage") {
+    return { kind: "context_usage", usage: JSON.parse(data) as ContextUsage }
   }
   if (event === "assistant.thinking") {
     return { kind: "thinking", payload: JSON.parse(data) as ThinkingPayload }

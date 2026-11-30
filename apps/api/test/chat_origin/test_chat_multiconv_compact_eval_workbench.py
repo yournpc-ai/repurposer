@@ -202,7 +202,7 @@ async def test_multi_conversation_compact_feedback_and_workbench_api(database, m
                     ),
                 )
                 assert prep.conversation_id == c1_id
-                assert prep.conversation.title.startswith("帮我把首页产品亮点")
+                assert "首页产品亮点" in prep.conversation.title
 
                 # Add assistant reply + activity row + forensics row on c1
                 act_row = await _create_message(

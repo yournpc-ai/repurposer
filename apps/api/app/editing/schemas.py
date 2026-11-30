@@ -27,6 +27,7 @@ from uuid import UUID
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator, model_validator
 
 from app.editing.catalog import MotionBlockId
+from app.editing.color_grades import ColorGrade
 from app.editing.fonts import FONT_ID, FONT_SET_DIGEST, LAYOUT_VERSION, SEGMENTATION_VERSION
 from app.editing.styles import BackdropStyle, CompositionStyle
 from app.editing.timing import DEFAULT_TIMEBASE
@@ -77,6 +78,7 @@ class VersionSettings(BaseModel):
     channels: int = Field(default=2, gt=0)
     background: str = Field(default="#000000", pattern=r"^#[0-9a-fA-F]{6}$")
     style: CompositionStyle | None = Field(default=None, exclude_if=lambda v: v is None)
+    color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class TimeRange(BaseModel):
@@ -138,6 +140,75 @@ class Transform(BaseModel):
     scale: float = Field(default=1.0, gt=0, description="正的缩放倍数。1 为原大小，2 为布局尺寸的两倍，不使用像素或百分比。")
     rotation: float = Field(default=0.0, description="绕指定原点旋转的角度，单位为度，不使用弧度。")
     origin: Literal["center", "top_left"] = "center"
+    flip_x: bool = Field(default=False, exclude_if=lambda v: not v)
+    flip_y: bool = Field(default=False, exclude_if=lambda v: not v)
+
+
+BlendMode = Literal["normal", "screen", "multiply", "overlay", "lighten"]
+MaskShape = Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon"]
+
+
+class CropBox(BaseModel):
+    """归一化源媒体裁切区域 [0, 1]，用于横转竖局部构图与分屏裁切。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    y: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    width: float = Field(default=1.0, gt=0.0, le=1.0, allow_inf_nan=False)
+    height: float = Field(default=1.0, gt=0.0, le=1.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _within_source(self) -> CropBox:
+        if self.x + self.width > 1.001 or self.y + self.height > 1.001:
+            raise ValueError("crop box must stay inside [0, 1] source coordinates")
+        return self
+
+
+class VisualFrame(BaseModel):
+    """画中画与媒体浮窗的结构化外框（圆角、边框、阴影）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    corner_radius: float = Field(default=0.0, ge=0.0, le=500.0, allow_inf_nan=False)
+    border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None)
+    border_width: float = Field(default=0.0, ge=0.0, le=32.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    shadow: Literal["none", "soft", "elevated"] = Field(default="none", exclude_if=lambda v: v == "none")
+
+
+class VisualMask(BaseModel):
+    """声明式几何蒙版，渲染端以按 clip_id 隔离的 SVG <mask>/<clipPath> 逐帧求值。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    shape: MaskShape
+    center: tuple[float, float] = (0.5, 0.5)
+    size: tuple[float, float] = (1.0, 1.0)
+    corner_radius: float = Field(default=0.0, ge=0.0, le=500.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    angle_deg: float = Field(default=0.0, ge=-360.0, le=360.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    progress: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 1.0)
+    feather_px: float = Field(default=0.0, ge=0.0, le=200.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    invert: bool = Field(default=False, exclude_if=lambda v: not v)
+    points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _validate_geometry(self) -> VisualMask:
+        for val in (*self.center, *self.size):
+            if not math.isfinite(val):
+                raise ValueError("mask coordinates must be finite")
+        if not (-0.5 <= self.center[0] <= 1.5 and -0.5 <= self.center[1] <= 1.5):
+            raise ValueError("mask center must stay within [-0.5, 1.5]")
+        if not (0.0 <= self.size[0] <= 2.0 and 0.0 <= self.size[1] <= 2.0):
+            raise ValueError("mask size must stay within [0.0, 2.0]")
+        if self.shape == "polygon":
+            if not self.points or len(self.points) < 3:
+                raise ValueError("polygon mask requires at least 3 normalized points")
+            for px, py in self.points:
+                if not (math.isfinite(px) and math.isfinite(py) and -0.5 <= px <= 1.5 and -0.5 <= py <= 1.5):
+                    raise ValueError("polygon mask points must be finite coordinates in [-0.5, 1.5]")
+        elif self.points is not None:
+            raise ValueError("only polygon masks carry points")
+        return self
 
 
 class FontRef(BaseModel):
@@ -296,6 +367,8 @@ class TextObject(BaseModel):
     segmentation_version: str = SEGMENTATION_VERSION
     layout_version: str = LAYOUT_VERSION
     caption: CaptionDerivation | SourceCaptionDerivation | None = None
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
 
 class ImageObject(BaseModel):
@@ -307,6 +380,11 @@ class ImageObject(BaseModel):
     fit: Literal["cover", "contain"] = "cover"
     transform: Transform = Transform()
     opacity: float = _OPACITY
+    crop: CropBox | None = Field(default=None, exclude_if=lambda v: v is None)
+    frame: VisualFrame | None = Field(default=None, exclude_if=lambda v: v is None)
+    color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
 
 class WebObject(BaseModel):
@@ -321,6 +399,8 @@ class WebObject(BaseModel):
     fit: Literal["cover", "contain"] = "cover"
     transform: Transform = Transform()
     opacity: float = _OPACITY
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
 
 class VideoObject(BaseModel):
@@ -336,6 +416,11 @@ class VideoObject(BaseModel):
     opacity: float = _OPACITY
     gain_db: float = Field(default=0.0, ge=-60, le=12)
     muted: bool = False
+    crop: CropBox | None = Field(default=None, exclude_if=lambda v: v is None)
+    frame: VisualFrame | None = Field(default=None, exclude_if=lambda v: v is None)
+    color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
 
 class ShapeObject(BaseModel):
@@ -354,6 +439,8 @@ class ShapeObject(BaseModel):
     path: str | None = Field(default=None, max_length=4096)
     transform: Transform = Transform()
     opacity: float = _OPACITY
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
     @model_validator(mode="after")
     def _geometry_matches_shape(self) -> ShapeObject:
@@ -531,14 +618,19 @@ class RemotionSourceFile(BaseModel):
 
 
 class RemotionResource(BaseModel):
-    """固定的图片，与其他媒体一样绑定到不可变 SourceSnapshot。"""
+    """固定的图片或视频素材，与其他媒体一样绑定到不可变 SourceSnapshot。"""
 
     model_config = ConfigDict(extra="forbid")
 
     path: str
     snapshot_id: UUID
     snapshot_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    content_type: Literal["image/png", "image/jpeg", "image/webp"]
+    content_type: Literal["image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm"]
+    source_start_frame: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
+    source_end_frame: int | None = Field(default=None, gt=0, exclude_if=lambda v: v is None)
+    muted: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    gain_db: float | None = Field(default=None, ge=-60.0, le=12.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
+    playback_rate: float | None = Field(default=None, ge=0.25, le=4.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
 
     @field_validator("path")
     @classmethod
@@ -547,9 +639,31 @@ class RemotionResource(BaseModel):
 
     @model_validator(mode="after")
     def _matching_suffix(self) -> RemotionResource:
-        expected = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+        expected = {
+            "image/png": ".png",
+            "image/jpeg": ".jpg",
+            "image/webp": ".webp",
+            "video/mp4": ".mp4",
+            "video/webm": ".webm",
+        }
         if not self.path.lower().endswith(expected[self.content_type]):
             raise ValueError("resource path suffix must match its fixed content type")
+        is_video = self.content_type.startswith("video/")
+        video_only = (
+            self.source_start_frame,
+            self.source_end_frame,
+            self.muted,
+            self.gain_db,
+            self.playback_rate,
+        )
+        if not is_video and any(v is not None for v in video_only):
+            raise ValueError("source window/audio/speed options belong only to video resources")
+        if (
+            self.source_start_frame is not None
+            and self.source_end_frame is not None
+            and self.source_end_frame <= self.source_start_frame
+        ):
+            raise ValueError("video resource source_end_frame must exceed source_start_frame")
         return self
 
 
@@ -1156,6 +1270,31 @@ class UiMontageProps(BaseModel):
     entrance_duration_s: float = Field(default=0.35, gt=0.05, le=2.0, allow_inf_nan=False)
 
 
+class EditorialGridFrameProps(BaseModel):
+    """Swiss dynamic 3x3 hairline grid with beat-driven viewport morph over image or live video."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    headline: str = Field(min_length=1, max_length=64)
+    subline: str | None = Field(default=None, max_length=120)
+    annotations: list[str] = Field(default_factory=list, max_length=6)
+    mode: Literal["swiss_grid", "frosted_viewport", "split_editorial"] = "swiss_grid"
+    grid_beats_s: list[CueSecond] | None = Field(default=None, max_length=12, exclude_if=lambda v: not v)
+    blur_backdrop: bool = True
+    frosted_bar: bool = True
+    theme: Literal["light", "dark"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    accent_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
+    backdrop_style: BackdropStyle | None = Field(default=None, exclude_if=lambda v: v is None)
+    show_backdrop: bool = True
+
+    @field_validator("grid_beats_s")
+    @classmethod
+    def _ordered_beats(cls, beats: list[float] | None) -> list[float] | None:
+        if beats is not None and any(a >= b for a, b in zip(beats, beats[1:])):
+            raise ValueError("grid_beats_s must be strictly increasing")
+        return beats
+
+
 MOTION_BLOCK_PROP_MODELS: dict[str, type[BaseModel]] = {
     "product_showcase": ProductShowcaseProps,
     "statement_hook": StatementHookProps,
@@ -1175,6 +1314,7 @@ MOTION_BLOCK_PROP_MODELS: dict[str, type[BaseModel]] = {
     "quote_proof": QuoteProofProps,
     "kinetic_beat": KineticBeatProps,
     "ui_montage": UiMontageProps,
+    "editorial_grid_frame": EditorialGridFrameProps,
 }
 
 
@@ -1208,6 +1348,8 @@ class MotionBlockObject(BaseModel):
     fit: Literal["cover", "contain"] = "contain"
     transform: Transform = Transform()
     opacity: float = _OPACITY
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
     @property
     def opaque_backdrop(self) -> bool:
@@ -1231,6 +1373,8 @@ class MotionBlockObject(BaseModel):
             raise ValueError("chat_demo accepts one result preview image")
         if self.block_id in {"product_showcase", "ui_montage", "zoom_follows_click", "browser_url_load"} and not self.resources:
             raise ValueError(f"{self.block_id} requires at least one pinned image resource")
+        if self.block_id == "editorial_grid_frame" and not self.resources:
+            raise ValueError("editorial_grid_frame requires at least one pinned media resource")
         return self
 
 
@@ -1253,6 +1397,8 @@ class GeneratorObject(BaseModel):
     fit: Literal["cover", "contain"] = "cover"
     transform: Transform = Transform()
     opacity: float = _OPACITY
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
     @model_validator(mode="after")
     def _bounded_parameters(self) -> GeneratorObject:
@@ -1434,6 +1580,14 @@ AnimatableProperty = Literal[
     "transform.scale",
     "transform.rotation",
     "filter.blur",
+    "filter.motion_blur",
+    "filter.bloom",
+    "color_grade.intensity",
+    "color_grade.saturation",
+    "mask.center",
+    "mask.size",
+    "mask.progress",
+    "mask.feather",
     "text.letter_spacing",
     "text.color",
     "text.stroke_color",
@@ -1498,7 +1652,7 @@ class Animation(BaseModel):
                     for frame in frames
                 ],
             }
-        if value.get("property") == "transform.position":
+        if value.get("property") in {"transform.position", "mask.center", "mask.size"}:
             return value
         copied = []
         for frame in frames:
@@ -1530,6 +1684,16 @@ class Clip(BaseModel):
     source: ClipSource | None = None
     object: Object
     animations: list[Animation] = Field(default_factory=list, description="动画放在这个完整 Clip 内。每个 target_object_id 都指向本 Clip 自身的对象。")
+    playback_rate: float = Field(
+        default=1.0, ge=0.25, le=4.0, allow_inf_nan=False,
+        exclude_if=lambda v: v == 1.0,
+        description="Clip 播放速率倍数，范围 [0.25, 4.0]，默认 1.0（原速）。",
+    )
+    preserve_pitch: bool = Field(
+        default=True,
+        exclude_if=lambda v: v is True,
+        description="变速时是否保持原声/音频音高不变，默认 True。",
+    )
 
     @field_validator("animations", mode="before")
     @classmethod

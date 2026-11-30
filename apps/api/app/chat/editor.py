@@ -16,11 +16,13 @@ from app.chat.visual_components import InsertVisualComponentArgs, UpdateVisualCo
 from app.tools.video.components import ComponentError
 from app.skills.blueprint import InstantiateSkillBlueprintArgs, music_clips_for_window
 from app.editing.catalog import SoundRecipeId, SoundTuneArgs, VoiceId
+from app.editing.color_grades import ColorGradePresetId
 from app.editing.edits import AddClip, AddTrack, BindSource, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
 from app.editing.revisions import TextPosition
 from app.editing.schemas import (
     Animation,
     AudioObject,
+    BlendMode,
     CaptionDerivation,
     ClipSource,
     EditTarget,
@@ -82,14 +84,170 @@ class InsertAudioArgs(BaseModel):
     fade_out_seconds: float | None = Field(default=None, ge=0, le=10, description="Music ending fade.")
 
 
+class NormalizedBoxArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    x: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    y: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    width: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
+    height: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
+
+
+VisualLayoutPreset = Literal[
+    "fullscreen",
+    "pip_top_right",
+    "pip_top_left",
+    "pip_bottom_right",
+    "pip_bottom_left",
+    "split_left",
+    "split_right",
+    "split_top",
+    "split_bottom",
+    "custom",
+]
+
+
 class InsertVisualArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source_id: UUID = Field(description="Fixed image snapshot returned by prepare_video_materials.")
+    source_id: UUID = Field(description="Fixed image or video snapshot returned by prepare_video_materials.")
     start_seconds: float = Field(ge=0, allow_inf_nan=False, description="Inclusive composition time.")
-    end_seconds: float = Field(gt=0, allow_inf_nan=False, description="Exclusive composition time.")
+    end_seconds: float = Field(gt=0, allow_inf_nan=False, description="Exclusive composition time (for videos, derived from source window / playback_rate if omitted or matched).")
     position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
     width_ratio: float = Field(default=0.25, gt=0.05, le=1, allow_inf_nan=False,
-                               description="Fraction of canvas width; preserves image proportions.")
+                               description="Fraction of canvas width; preserves media proportions.")
+    layout_preset: VisualLayoutPreset | None = Field(
+        default=None,
+        description="Layout preset: fullscreen, pip_top_right/left, pip_bottom_right/left, split_left/right/top/bottom, or custom.",
+    )
+    box: NormalizedBoxArg | None = Field(default=None, description="Normalized [0..1] box when layout_preset='custom'.")
+    fit: Literal["cover", "contain"] | None = None
+    crop: NormalizedBoxArg | None = Field(default=None, description="Optional normalized [0..1] source crop.")
+    corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
+    border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    border_width: float | None = Field(default=None, ge=0.0, le=32.0, allow_inf_nan=False)
+    shadow: Literal["none", "soft", "elevated"] | None = None
+    blend_mode: BlendMode = "normal"
+    flip_x: bool = False
+    flip_y: bool = False
+    opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    layer: Literal["above_main", "below_captions", "top"] = "below_captions"
+    source_start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Required for video snapshots: source in-point in seconds.")
+    source_end_seconds: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Required for video snapshots: source out-point in seconds.")
+    muted: bool = Field(default=True, description="For video overlays: mute embedded audio by default.")
+    gain_db: float = Field(default=0.0, ge=-60.0, le=12.0, allow_inf_nan=False)
+    playback_rate: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False)
+    preserve_pitch: bool = True
+
+
+class UpdateVisualArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clip_id: str = Field(min_length=1, max_length=64)
+    layout_preset: VisualLayoutPreset | None = None
+    box: NormalizedBoxArg | None = None
+    fit: Literal["cover", "contain"] | None = None
+    crop: NormalizedBoxArg | None = None
+    clear_crop: bool = False
+    corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
+    border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    border_width: float | None = Field(default=None, ge=0.0, le=32.0, allow_inf_nan=False)
+    shadow: Literal["none", "soft", "elevated"] | None = None
+    clear_frame: bool = False
+    blend_mode: BlendMode | None = None
+    flip_x: bool | None = None
+    flip_y: bool | None = None
+    opacity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    muted: bool | None = None
+    gain_db: float | None = Field(default=None, ge=-60.0, le=12.0, allow_inf_nan=False)
+
+
+class SetLayerOrderArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clip_id: str = Field(min_length=1, max_length=64)
+    position: Literal["above", "below", "to_back", "below_captions"]
+    reference_clip_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class AnimateKeyframeArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    at_seconds: float = Field(ge=0.0, allow_inf_nan=False, description="Clip-local timestamp in seconds (0 = clip start).")
+    value: float | tuple[float, float] = Field(description="Target value: [dx, dy] canvas px for transform.position, [x, y] normalized for mask.center/mask.size, scalar for all other properties.")
+    easing: Literal["linear", "ease_out", "ease_in_out", "spring_soft", "hold"] | tuple[float, float, float, float] = "ease_out"
+
+
+ObjectAnimatableProperty = Literal[
+    "transform.position",
+    "transform.scale",
+    "transform.rotation",
+    "opacity",
+    "filter.blur",
+    "filter.motion_blur",
+    "filter.bloom",
+    "color_grade.intensity",
+    "color_grade.saturation",
+    "mask.progress",
+    "mask.center",
+    "mask.size",
+    "mask.feather",
+    "audio.gain",
+]
+
+
+class AnimateObjectArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clip_id: str = Field(min_length=1, max_length=64)
+    property: ObjectAnimatableProperty
+    mode: Literal["replace", "upsert", "clear"] = "replace"
+    keyframes: list[AnimateKeyframeArg] = Field(default_factory=list, max_length=64)
+
+
+class SetMaskArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clip_id: str = Field(min_length=1, max_length=64)
+    shape: Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "none"]
+    center: tuple[float, float] | None = Field(default=None, description="Normalized [x, y] center (0.5, 0.5 = canvas center).")
+    size: tuple[float, float] | None = Field(default=None, description="Normalized [w, h] mask size.")
+    corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
+    angle_deg: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False)
+    progress: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    feather_px: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
+    invert: bool | None = None
+    points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32)
+    wipe_in_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False, description="Auto-compile mask.progress 0->1 wipe-in keyframes.")
+    wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False, description="Auto-compile mask.progress 1->0 wipe-out keyframes.")
+
+
+class SetClipSpeedArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clip_id: str = Field(min_length=1, max_length=64)
+    playback_rate: float = Field(ge=0.25, le=4.0, allow_inf_nan=False, description="Speed multiplier [0.25..4.0]. 0.5 = half-speed slow motion, 2.0 = double speed.")
+    preserve_pitch: bool | None = Field(default=None, description="Keep audio pitch unchanged when speeding/slowing (default true).")
+    ripple: bool = Field(default=False, description="Shift downstream clips on the same track to close or open the duration delta.")
+
+
+class SetColorGradeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: Literal["composition", "clip"] = "composition"
+    clip_id: str | None = Field(default=None, min_length=1, max_length=64)
+    preset_id: ColorGradePresetId | None = Field(default=None, description="Optional Top 10 preset from search_color_grades.")
+    intensity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    exposure: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    contrast: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    saturation: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    temperature: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    tint: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    vignette: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    grain: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    clear: bool = False
+
+
+class InspectSourceFramesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: UUID = Field(description="Uploaded video asset_id or prepared video snapshot_id from this project.")
+    timestamps_seconds: list[float] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=6,
+        description="Optional specific timestamps in seconds (up to 6). Omit to sample 4–5 evenly spaced frames with normalized coordinate grid.",
+    )
 
 
 class GenerateImageArgs(BaseModel):
@@ -759,8 +917,44 @@ EDITOR_TOOLS = (
     _editor_tool("bind_clip_source", "Bind a fixed project snapshot to a pending voice or image clip. Preserve timing and layout; inspect the saved version before export.",
                  BindClipSourceArgs, "bindClipSource"),
     _editor_tool(
-        "insert_visual", "Place a fixed project image above the existing footage for a timeline window. "
-        "Use the returned object ID for later position or scale changes.", InsertVisualArgs, "insertVisual",
+        "insert_visual",
+        "Place a fixed project image OR video snapshot above existing footage for a timeline window (supports PiP presets, split-screen, custom normalized box, source crop, rounded corners/border/shadow, blend_mode, mirror flip, video source window and playback_rate). Use the returned clip_id for later update_visual, animate_object, or set_mask refinements.",
+        InsertVisualArgs, "insertVisual",
+    ),
+    _editor_tool(
+        "update_visual",
+        "Patch appearance on one existing visual clip in place (layout_preset/box, crop, corner_radius, border, shadow, blend_mode, flip_x/flip_y, opacity, fit, or video muted/gain_db) without touching untouched fields, keyframes, or clip_id.",
+        UpdateVisualArgs, "updateVisual",
+    ),
+    _editor_tool(
+        "set_layer_order",
+        "Move a visual clip's stacking layer ('above'/'below' a reference_clip_id, 'to_back', or 'below_captions'), splitting its track automatically when needed while protecting subtitles.",
+        SetLayerOrderArgs, "setLayerOrder",
+    ),
+    _editor_tool(
+        "animate_object",
+        "Create, update, or clear clip-local second-based keyframes on any visual/audio property (transform.position relative offset px, transform.scale/rotation absolute, opacity, filter.blur/motion_blur/bloom, color_grade.intensity/saturation, mask.progress/center/size/feather, audio.gain) with easing presets or cubic-bezier curves. Preserves other animated properties on the clip.",
+        AnimateObjectArgs, "animateObject",
+    ),
+    _editor_tool(
+        "set_mask",
+        "Apply or clear a declarative geometric mask (rect, circle, ellipse, pill, linear_wipe, polygon, or none) with normalized center/size, feather_px, angle_deg, invert, and optional wipe_in_seconds/wipe_out_seconds compiled into standard mask.progress keyframes.",
+        SetMaskArgs, "setMask",
+    ),
+    _editor_tool(
+        "set_clip_speed",
+        "Change a clip's playback_rate (0.25x slow-motion to 4.0x fast-forward) with preserve_pitch (default true) and optional ripple shift. Works uniformly across video, audio, text, image, shape, and motion blocks while scaling clip keyframes.",
+        SetClipSpeedArgs, "setClipSpeed",
+    ),
+    _editor_tool(
+        "set_color_grade",
+        "Apply, fine-tune, or clear parameterized film/cinematic color grading across the whole composition (scope='composition') or a single video/image clip (scope='clip'). Pass preset_id from search_color_grades and/or individual parameter tweaks (intensity, exposure, contrast, saturation, temperature, tint, vignette, grain) without overwriting untouched fields.",
+        SetColorGradeArgs, "setColorGrade",
+    ),
+    _editor_tool(
+        "inspect_source_frames",
+        "Sample up to 6 real frames with a normalized (0.25 / 0.5 / 0.75) coordinate grid from an uploaded project video asset or prepared video snapshot so you can inspect framing, subject centers (e.g. circular match-cut alignment), and bad takes before cutting.",
+        InspectSourceFramesArgs, "inspectSourceFrames",
     ),
     _editor_tool(
         "insert_audio", "Place fixed audio on the current timeline at original speed. Set the level using gain_db.",
@@ -899,7 +1093,9 @@ WRITE_TOOLS = {
     for t in EDITOR_TOOLS
     if t.name == "remove_clip" or t.params_model in (
         SplitClipArgs, TrimClipArgs, MoveClipArgs, TranslateArgs, ScaleArgs, SetKeyframeArgs,
-        InsertVisualArgs, InsertAudioArgs, EditAudioClipArgs, InsertMotionBlockArgs, UpdateMotionBlockArgs,
+        InsertVisualArgs, UpdateVisualArgs, SetLayerOrderArgs, AnimateObjectArgs, SetMaskArgs,
+        SetClipSpeedArgs, SetColorGradeArgs,
+        InsertAudioArgs, EditAudioClipArgs, InsertMotionBlockArgs, UpdateMotionBlockArgs,
         InsertVisualComponentArgs, UpdateVisualComponentArgs,
         SetCompositionStyleArgs, InsertTextArgs, EditTextArgs, SetTransitionArgs, ExtendStillArgs, BindClipSourceArgs,
     )
@@ -913,6 +1109,27 @@ def _ticks(seconds, timebase):
 def _transform_animations(animations):
     return [a.model_dump(mode="json") for a in animations
             if a.text_part is None and a.property in {"transform.scale", "transform.position"}]
+
+
+def _object_animations(animations, timebase: int):
+    out = []
+    for anim in animations:
+        if anim.text_part is not None:
+            continue
+        out.append({
+            "animation_id": anim.animation_id,
+            "property": anim.property,
+            "keyframes": [
+                {
+                    "at": kf.at,
+                    "at_seconds": round(kf.at / timebase, 4),
+                    "value": list(kf.value) if isinstance(kf.value, tuple) else kf.value,
+                    "easing": kf.easing.model_dump(mode="json"),
+                }
+                for kf in anim.keyframes
+            ],
+        })
+    return out
 
 
 async def _load_snapshot_origins(db, clips) -> dict[UUID, dict[str, Any]]:
@@ -1160,6 +1377,12 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         "layout": obj.layout.model_dump() if getattr(obj, "layout", None) else None,
         "transform": transform.model_dump() if transform else None,
         **({"fit": obj.fit} if hasattr(obj, "fit") else {}),
+        **({"playback_rate": clip.playback_rate, **({"preserve_pitch": clip.preserve_pitch} if not clip.preserve_pitch else {})} if clip.playback_rate != 1.0 else {}),
+        **({"crop": obj.crop.model_dump(mode="json")} if getattr(obj, "crop", None) is not None else {}),
+        **({"frame": obj.frame.model_dump(mode="json")} if getattr(obj, "frame", None) is not None else {}),
+        **({"mask": obj.mask.model_dump(mode="json")} if getattr(obj, "mask", None) is not None else {}),
+        **({"color_grade": obj.color_grade.model_dump(mode="json")} if getattr(obj, "color_grade", None) is not None else {}),
+        **({"blend_mode": obj.blend_mode} if getattr(obj, "blend_mode", "normal") != "normal" else {}),
         "animated_properties": sorted({a.property for a in clip.animations if a.text_part is None}),
         **(
             {
@@ -1275,6 +1498,7 @@ async def edit_clip(
         target = clips.get(args.clip_id)
         ops = await bind_clip_source_ops(db, project, content, target, args.source_id)
     elif isinstance(args, InsertVisualArgs):
+        from app.editing.advanced_ops import build_insert_visual_ops
         from app.editing.revisions import fixed_visual_ops
         from app.models.tables import Asset, SourceSnapshot
 
@@ -1283,32 +1507,205 @@ async def edit_clip(
         source = await db.scalar(select(SourceSnapshot).where(
             SourceSnapshot.id == args.source_id,
             SourceSnapshot.owner_id == project.user_id,
-            SourceSnapshot.kind == "image",
+            SourceSnapshot.kind.in_(("image", "video")),
             (SourceSnapshot.origin_project_id == project.id)
             | (SourceSnapshot.origin_project_id.is_(None) & SourceSnapshot.asset_id.in_(legacy_asset)),
         ))
         if source is None or not source.storage_key:
-            raise ValueError("Select a fixed image from this project.")
-        start = _ticks(args.start_seconds, rate)
-        end = _ticks(args.end_seconds, rate)
-        if not start < end <= timeline_duration(content):
-            raise ValueError("The visual window must fit inside the composition.")
-        scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
-        fact = {"kind": source.kind, "digest": source.digest, "meta": source.meta or {}}
-        margin = min(content.settings.height * 0.04, content.settings.width * (1 - args.width_ratio) / 2)
-        ops = fixed_visual_ops(content, fact, source_id=source.id, identity=identity.hex,
-                               scene_id=scene.scene_id if scene else None, start=start, end=end,
-                               position=args.position, width_ratio=args.width_ratio, margin_px=margin)
+            raise ValueError("Select a fixed image or video snapshot from this project.")
+        has_advanced = any([
+            source.kind == "video",
+            args.layout_preset is not None,
+            args.box is not None,
+            args.fit is not None,
+            args.crop is not None,
+            args.corner_radius is not None,
+            args.border_color is not None,
+            args.border_width is not None,
+            args.shadow is not None,
+            args.blend_mode != "normal",
+            args.flip_x,
+            args.flip_y,
+            args.opacity != 1.0,
+            args.layer != "below_captions",
+            args.source_start_seconds is not None,
+            args.source_end_seconds is not None,
+        ])
+        if not has_advanced:
+            start = _ticks(args.start_seconds, rate)
+            end = _ticks(args.end_seconds, rate)
+            if not start < end <= timeline_duration(content):
+                raise ValueError("The visual window must fit inside the composition.")
+            scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+            fact = {"kind": source.kind, "digest": source.digest, "meta": source.meta or {}}
+            margin = min(content.settings.height * 0.04, content.settings.width * (1 - args.width_ratio) / 2)
+            ops = fixed_visual_ops(content, fact, source_id=source.id, identity=identity.hex,
+                                   scene_id=scene.scene_id if scene else None, start=start, end=end,
+                                   position=args.position, width_ratio=args.width_ratio, margin_px=margin)
+        else:
+            ops, visual_extra = build_insert_visual_ops(
+                content,
+                source_id=source.id,
+                source_kind=source.kind,
+                source_digest=source.digest,
+                source_meta=source.meta or {},
+                source_duration_ticks=source.duration_ticks,
+                identity=identity.hex,
+                start_seconds=args.start_seconds,
+                end_seconds=args.end_seconds,
+                layout_preset=args.layout_preset,
+                box=args.box.model_dump() if args.box else None,
+                position=args.position,
+                width_ratio=args.width_ratio,
+                fit=args.fit,
+                crop=args.crop.model_dump() if args.crop else None,
+                corner_radius=args.corner_radius,
+                border_color=args.border_color,
+                border_width=args.border_width,
+                shadow=args.shadow,
+                blend_mode=args.blend_mode,
+                flip_x=args.flip_x,
+                flip_y=args.flip_y,
+                opacity=args.opacity,
+                layer=args.layer,
+                source_start_seconds=args.source_start_seconds,
+                source_end_seconds=args.source_end_seconds,
+                muted=args.muted,
+                gain_db=args.gain_db,
+                playback_rate=args.playback_rate,
+                preserve_pitch=args.preserve_pitch,
+            )
+            extra.update(visual_extra)
+    elif isinstance(args, UpdateVisualArgs):
+        from app.editing.advanced_ops import build_update_visual_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, extra_patch = build_update_visual_ops(
+            content,
+            target,
+            layout_preset=args.layout_preset,
+            box=args.box.model_dump() if args.box else None,
+            fit=args.fit,
+            crop=args.crop.model_dump() if args.crop else None,
+            clear_crop=args.clear_crop,
+            corner_radius=args.corner_radius,
+            border_color=args.border_color,
+            border_width=args.border_width,
+            shadow=args.shadow,
+            clear_frame=args.clear_frame,
+            blend_mode=args.blend_mode,
+            flip_x=args.flip_x,
+            flip_y=args.flip_y,
+            opacity=args.opacity,
+            muted=args.muted,
+            gain_db=args.gain_db,
+        )
+        extra.update(extra_patch)
+    elif isinstance(args, SetLayerOrderArgs):
+        from app.editing.advanced_ops import build_set_layer_order_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, order_extra = build_set_layer_order_ops(
+            content,
+            clip_id=args.clip_id,
+            position=args.position,
+            reference_clip_id=args.reference_clip_id,
+            identity=identity.hex,
+        )
+        extra.update(order_extra)
+    elif isinstance(args, AnimateObjectArgs):
+        from app.editing.advanced_ops import build_animate_object_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, anim_extra = build_animate_object_ops(
+            content,
+            target,
+            prop=args.property,
+            mode=args.mode,
+            keyframes=[kf.model_dump() for kf in args.keyframes],
+        )
+        extra.update(anim_extra)
+    elif isinstance(args, SetMaskArgs):
+        from app.editing.advanced_ops import build_set_mask_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, mask_extra = build_set_mask_ops(
+            content,
+            target,
+            shape=args.shape,
+            center=args.center,
+            size=args.size,
+            corner_radius=args.corner_radius,
+            angle_deg=args.angle_deg,
+            progress=args.progress,
+            feather_px=args.feather_px,
+            invert=args.invert,
+            points=args.points,
+            wipe_in_seconds=args.wipe_in_seconds,
+            wipe_out_seconds=args.wipe_out_seconds,
+        )
+        extra.update(mask_extra)
+    elif isinstance(args, SetClipSpeedArgs):
+        from app.editing.advanced_ops import build_set_clip_speed_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, speed_extra = build_set_clip_speed_ops(
+            content,
+            target,
+            playback_rate=args.playback_rate,
+            preserve_pitch=args.preserve_pitch,
+            ripple=args.ripple,
+        )
+        extra.update(speed_extra)
+    elif isinstance(args, SetColorGradeArgs):
+        from app.editing.advanced_ops import build_set_color_grade_ops
+
+        target = clips.get(args.clip_id) if args.clip_id else None
+        if args.scope == "clip" and target is None:
+            raise ValueError("scope='clip' requires an existing clip_id.")
+        ops, grade_extra = build_set_color_grade_ops(
+            content,
+            scope=args.scope,
+            clip=target,
+            preset_id=args.preset_id,
+            clear=args.clear,
+            overrides={
+                "intensity": args.intensity,
+                "exposure": args.exposure,
+                "contrast": args.contrast,
+                "saturation": args.saturation,
+                "temperature": args.temperature,
+                "tint": args.tint,
+                "vignette": args.vignette,
+                "grain": args.grain,
+            },
+        )
+        extra.update(grade_extra)
     elif isinstance(args, InsertAudioArgs):
         from app.editing.revisions import fixed_audio_ops
+        from app.editing.sources import snapshot_accessible_in_project
         from app.editing.timing import output_ticks_to_source_ticks, source_ticks_to_output_ticks
         from app.models.tables import SourceSnapshot
 
         from app.tools.video.library_sfx import freeze_library_sfx
         snapshot = (await freeze_library_sfx(db, project, args.sfx_slug) if args.sfx_slug
                     else await db.get(SourceSnapshot, args.source_id))
-        if (snapshot is None or snapshot.owner_id != project.user_id or snapshot.origin_project_id != project.id
-                or snapshot.kind != "audio" or not snapshot.duration_ticks):
+        if (
+            not snapshot_accessible_in_project(
+                snapshot, owner_id=project.user_id, project_id=project.id, kind="audio"
+            )
+            or not snapshot.duration_ticks
+        ):
             raise ValueError("Select a fixed audio source from the current project.")
         start = _ticks(args.start_seconds, rate)
         source_start = (
@@ -1404,12 +1801,13 @@ async def edit_clip(
             update_fields["object"] = updated_obj
         effective_range = target.range
         if args.source_id is not None and new_source_id != old_source_id:
+            from app.editing.sources import snapshot_accessible_in_project
+
             snapshot = await db.get(SourceSnapshot, args.source_id)
             if (
-                snapshot is None
-                or snapshot.owner_id != project.user_id
-                or snapshot.origin_project_id != project.id
-                or snapshot.kind != "audio"
+                not snapshot_accessible_in_project(
+                    snapshot, owner_id=project.user_id, project_id=project.id, kind="audio"
+                )
                 or not snapshot.duration_ticks
             ):
                 raise ValueError("Select a fixed audio source from the current project.")
@@ -2105,6 +2503,108 @@ async def execute_editor(turn, name, args, *, statements=()):
                 }
             )
         )
+    if name == "inspect_source_frames":
+        import base64
+
+        from app.editing.advanced_ops import extract_source_frames_with_grid
+        from app.models.schemas import AssetType, MediaInput, MediaInputType
+        from app.models.tables import Asset, SourceSnapshot
+        from app.providers.storage import download_to_temp
+
+        if not turn.project:
+            return ToolObservation("A project is required to inspect source frames.", ok=False)
+        async with AsyncSessionLocal() as db:
+            legacy_asset = select(Asset.id).where(
+                Asset.user_id == turn.project.user_id,
+                Asset.project_id == turn.project.id,
+            )
+            snap = await db.scalar(
+                select(SourceSnapshot).where(
+                    SourceSnapshot.id == args.source_id,
+                    SourceSnapshot.owner_id == turn.project.user_id,
+                    SourceSnapshot.kind == "video",
+                    (SourceSnapshot.origin_project_id == turn.project.id)
+                    | (SourceSnapshot.origin_project_id.is_(None) & SourceSnapshot.asset_id.in_(legacy_asset)),
+                )
+            )
+            storage_key: str | None = None
+            duration_s: float = 0.0
+            meta: dict[str, Any] = {}
+            resolved_kind = "snapshot"
+            if snap is not None and snap.storage_key:
+                storage_key = snap.storage_key
+                duration_s = float(snap.duration_ticks or 0) / SOURCE_TIMEBASE
+                meta = snap.meta or {}
+            else:
+                asset = await db.scalar(
+                    select(Asset).where(
+                        Asset.id == args.source_id,
+                        Asset.user_id == turn.project.user_id,
+                        Asset.project_id == turn.project.id,
+                        Asset.type == AssetType.VIDEO,
+                    )
+                )
+                if asset is None or not asset.file_url:
+                    return ToolObservation(
+                        "Select a video asset or prepared video snapshot from this project.",
+                        ok=False,
+                    )
+                resolved_kind = "asset"
+                storage_key = asset.file_url
+                meta = asset.meta or {}
+                duration_s = float(meta.get("duration") or meta.get("duration_seconds") or 0.0)
+        local_path = None
+        try:
+            local_path = await download_to_temp(storage_key)
+            if local_path is None:
+                raise ValueError("Video source bytes could not be downloaded.")
+            if duration_s <= 0:
+                import av
+
+                with av.open(str(local_path), mode="r") as container:
+                    if container.duration:
+                        duration_s = float(container.duration) / float(av.time_base)
+                    else:
+                        vstream = next((s for s in container.streams if s.type == "video"), None)
+                        if vstream is not None and vstream.duration and vstream.time_base:
+                            duration_s = float(vstream.duration * vstream.time_base)
+            if duration_s <= 0:
+                raise ValueError("Unable to probe duration for this video source.")
+            extracted = await extract_source_frames_with_grid(
+                local_path, duration_s, args.timestamps_seconds
+            )
+        except Exception as exc:
+            return ToolObservation(f"Could not extract source frames: {exc}", ok=False)
+        finally:
+            if local_path is not None:
+                try:
+                    local_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        images = tuple(
+            MediaInput(
+                type=MediaInputType.IMAGE,
+                mime="image/jpeg",
+                data_url=f"data:image/jpeg;base64,{base64.b64encode(raw).decode('ascii')}",
+                caption=f"Source frame at t={ts:.2f}s (grid lines at 0.25 / 0.50 / 0.75)",
+            )
+            for ts, raw in extracted
+        )
+        return ToolObservation(
+            json.dumps(
+                {
+                    "source_id": str(args.source_id),
+                    "resolved_as": resolved_kind,
+                    "duration_seconds": round(duration_s, 3),
+                    "width": meta.get("width"),
+                    "height": meta.get("height"),
+                    "sampled_timestamps_seconds": [ts for ts, _ in extracted],
+                    "coordinate_grid": "Normalized [0, 1] x [0, 1] lines at 0.25, 0.50 (red center crosshair), and 0.75.",
+                },
+                ensure_ascii=False,
+            ),
+            images=images,
+        )
     if name == "create_video":
         from contextlib import nullcontext
         from app.chat.editor_create import create_video
@@ -2340,6 +2840,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     scope = {
                         "target_clip_id": args.clip_id,
                         "transform_animations": _transform_animations(target[1].animations),
+                        "object_animations": _object_animations(target[1].animations, content.settings.timebase),
                     }
                 else:
                     page = clips[args.offset : args.offset + 24]
@@ -2380,6 +2881,11 @@ async def execute_editor(turn, name, args, *, statements=()):
                             "canvas_px": [content.settings.width, content.settings.height],
                             "background": content.settings.background,
                             "composition_style": _composition_style_summary(content),
+                            **(
+                                {"composition_color_grade": content.settings.color_grade.model_dump(mode="json")}
+                                if content.settings.color_grade is not None
+                                else {}
+                            ),
                             "timebase": content.settings.timebase,
                             "source_timebase": SOURCE_TIMEBASE,
                             "clips": facts,

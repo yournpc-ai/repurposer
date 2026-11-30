@@ -242,8 +242,7 @@ class GeminiClient:
         return ToolGeneration(
             content=msg.get("content") or "",
             tool_calls=calls,
-            finish_reason=choice.get("finish_reason") or "stop",
-            usage=data.get("usage") or {},
+            prompt_tokens=(data.get("usage") or {}).get("prompt_tokens"),
         )
 
     async def generate_stream_with_tools(
@@ -300,8 +299,7 @@ class GeminiClient:
         return ToolGeneration(
             content="".join(text_parts),
             tool_calls=acc.finish(),
-            finish_reason=finish_reason,
-            usage=usage,
+            prompt_tokens=usage.get("prompt_tokens"),
         )
 
 

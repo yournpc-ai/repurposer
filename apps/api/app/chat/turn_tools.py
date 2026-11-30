@@ -268,7 +268,7 @@ def _video_material_tools() -> list[ChatTool]:
             terminal=False,
             batchable=True,
             quiet_interim=True,
-            description="准备所选网页，并导入选定素材、已交付视频或曲库音乐以供剪辑。等待网页加载完成。结果含当前所有者范围内的 SourceSnapshot 标识，可用作工具参数。视频默认提供有限的代表静帧，不能据此声称连续审片。仅用户明确要求连续检查源视频时用 video_observation=continuous。search_music 或 select_music 返回的 Music ID 传入 material_music_ids，不传 material_asset_ids。只返回已完成资源或明确失败，不返回待处理。复用已导入的媒体，后续设计被拒绝不影响已准备好的资源。只读现有媒体，不合成或渲染。",
+            description="准备所选网页，并导入选定素材（图片/视频/音频固定为不可变 SourceSnapshot，PDF/PPT/文稿等参考资料同批返回可读文本）、已交付视频或曲库音乐以供剪辑。等待处理完成后返回。结果含当前所有者范围内的 SourceSnapshot 标识与参考文档文本，可用作工具参数。视频默认提供有限的代表静帧，需要看清实拍细节或主体坐标时再调 inspect_source_frames。仅用户明确要求连续检查源视频时用 video_observation=continuous。search_music 或 select_music 返回的 Music ID 传入 material_music_ids，不传 material_asset_ids。只读现有媒体，不合成或渲染。",
             params_model=PrepareVideoMaterialsArgs,
             presentation=ToolPresentation(
                 kind="read", active_key="chat.activity.videoMaterials",
@@ -330,6 +330,8 @@ _CATALOG_TOOL_KEYS: dict[str, tuple[str, str]] = {
     "get_blocks": ("chat.activity.getBlocks", "chat.activity.getBlocksDone"),
     "search_text_presets": ("chat.activity.searchTextPresets", "chat.activity.searchTextPresetsDone"),
     "get_text_presets": ("chat.activity.getTextPresets", "chat.activity.getTextPresetsDone"),
+    "search_color_grades": ("chat.activity.searchColorGrades", "chat.activity.searchColorGradesDone"),
+    "get_color_grades": ("chat.activity.getColorGrades", "chat.activity.getColorGradesDone"),
     "search_sfx_library": ("chat.activity.searchSfxLibrary", "chat.activity.searchSfxLibraryDone"),
     "get_sfx": ("chat.activity.getSfx", "chat.activity.getSfxDone"),
 }

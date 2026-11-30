@@ -10,33 +10,33 @@
 
 ```mermaid
 flowchart TD
-    U["用户发送消息 / 官网链接<br/>(POST /api/v1/chat · 携带 reasoning_effort)"] --> O["落库 opening User Message<br/>生成 turn_id & run_id · 绑定 bind_reasoning_effort"]
-    O -- 首次创作 --> L1["Tool Loop 调研阶段<br/>(Fixed Tool Prefix · KV-Cache 友好尾部动态 context)<br/>prepare_video_materials + search_music → analyze_brand"]
+    U["用户发送消息 / 官网 / 上传资料与实拍<br/>(POST /api/v1/chat · 携带 reasoning_effort)"] --> O["落库 opening User Message<br/>生成 turn_id & run_id · 绑定 bind_reasoning_effort"]
+    O -- 首次创作 --> L1["通用多源摸底 (五面一体 · Fixed Tool Prefix)<br/>prepare_video_materials (媒体→SourceSnapshot / 文档→只读参考文本)<br/>+ search_music / inspect_source_frames (实拍看帧与坐标网格)<br/>+ 按需 analyze_brand (仅官网提炼纯事实 brand_palette_facts)"]
 
-    L1 --> D{"是否需要导演拍板?<br/>(视觉体裁 / 语言声画 / 叙事切口)"}
-    D -- 是 --> B1["第 ① 拍开口 (turn_rhythm 触发)<br/>2–3 句简明交代调研事实与路线 (无 ActionBar)<br/>随后调用 ask_user → Fold 1 封口为「工作了 Xm Ys >」"]
+    L1 --> D{"Agent 自主判断是否需要导演拍板?<br/>(不按官网/资料/Vlog写死 switch-case)"}
+    D -- 有关键分叉 --> B1["第 ① 拍开口 (通用 Agentic turn_rhythm)<br/>2–3 句交代真实材料洞察与剪辑设想 (无 ActionBar)<br/>随后调用 ask_user → Fold 1 封口为「工作了 Xm Ys >」"]
     B1 --> W["等待用户在 QuestionDock 提交答案<br/>(POST /chat/messages/{id}/answer · 携带 reasoning_effort)"]
     W --> C["后端继承原 opening 的 turn_id 与同一 run_id<br/>自动扣除用户等待耗时 · 无缝续接 Tool Loop<br/>(前端将 ask_user 吸收进 Fold 2，不分裂「已确认」行)"]
 
-    D -- 否 --> K
-    C -- 继续首作 --> K["规划与路由 (静默执行 · quiet_interim=True)<br/>load_skill + update_steps + update_focus<br/>→ 前端实时渲染 StepsPlanCard 路线图"]
+    D -- 意图明确直剪 --> K
+    C -- 继续首作 --> K["规划与路由 (静默执行 · quiet_interim=True)<br/>load_skill (含 vlog-editing / 升级版 talking-head-video 等 7 大 Skill)<br/>+ update_steps / update_focus → 前端实时渲染 StepsPlanCard"]
 
-    K --> M["主时钟双管线编排 (静默执行)<br/>旁白驱动(先定稿对齐) / 节拍驱动(纯音画配乐)<br/>search_blocks/voices/text_presets → create_video<br/>(18 原生 Block + 8 MotionKit 原语 + 不限幕数 TSX visual_component)"]
-    M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾)<br/>preview_range (2–3 个短窗) → 微调 + generate_sfx<br/>(所有非导出工具 quiet_interim=True，不发流水账气泡)"]
+    K --> M["双主时钟 + 高级剪辑统一编排 (唯一写口 apply_composition_edits)<br/>旁白驱动 / 节拍驱动 · search_blocks/color_grades/voices/text_presets<br/>→ create_video (shots 自由混编实拍/图文/19 原生块含 editorial_grid_frame/TSX)<br/>+ 画中画(insert_visual/update_visual) / 层序(set_layer_order) / 关键帧(animate_object)<br/>+ 蒙版(set_mask) / 变速(set_clip_speed+atempo) / 调色(set_color_grade)"]
+    M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾)<br/>preview_range (批量 2–3 个短窗) → 微调 + generate_sfx (Sound Engine v3)<br/>(全部非导出工具 quiet_interim=True，不发流水账气泡)"]
 
     P --> B2["第 ② 拍开口 (唯一允许的 mid-turn interim prose)<br/>MAX_INTERIM_PROSES_PER_TURN = 1<br/>1 句利落交代审片通过/开导 → Fold 2 封口为「工作了 Xm Ys >」"]
-    B2 -- 按现有导出费用授权 --> E["export_video (非静默里程碑 · 继承同一 run_id)<br/>创建 ExportJob → 渲染 1080p MP4 → 上传 TOS<br/>→ 同事务写 Output + 账本 + 交付回执 + Steps 全部标 done"]
+    B2 -- 按现有导出费用授权 --> E["export_video (非静默里程碑 · 继承同一 run_id)<br/>创建 ExportJob → 宿主 staging(含 FFmpeg atempo 变速保调) → 单树隔离渲染 1080p MP4<br/>→ 核验 48 kHz 音频时钟 + 上传 TOS → 同事务写 Output + 账本 + 交付回执 + Steps 全标 done"]
     E --> F["导演收尾回复 + 成片卡片<br/>(仅本 turnId 最后一条可见助手正文展示 MessageActionBar)"]
 
     F -- 新的修改请求 --> U
-    O -- 已有作品 --> R{"Agent 根据本次请求判断<br/>可先读工程、看片或直接处理"}
+    O -- 已有作品 --> R{"Agent 根据本次请求自主判断<br/>inspect_timeline / inspect_clip (含圆角/变速/蒙版/调色/全属性关键帧)"}
     R -- 讨论或推荐 --> A["给出具体建议"]
-    R -- 需要用户选择 --> Q["ask_user 给出具体选项"]
+    R -- 需要用户选择 --> Q["2–3 句洞察 + ask_user 给出具体选项"]
     Q --> W
     C -- 已有作品续改 --> R
     R -- 要求导出且当前版本已审片 --> B2
-    R -- 实际修改 --> V["保存新版本 · 工具回执给出改动与时间位置"]
-    V --> H["Agent 用 preview_range 选新版片段<br/>一次 ranges 可展示多个窗口"]
+    R -- 实际修改 --> V["唯一写口保存新版本 (update_visual / set_clip_speed / set_color_grade /<br/>set_mask / animate_object / set_layer_order 等) · 回执返回改动与时间窗"]
+    V --> H["Agent 用 preview_range 选新版片段<br/>一次 ranges 展示多个可播窗口 (含 TSX 渲染 MP4 复用)"]
     H --> T["Worked 收起 → 总回复 → 可直接播放的选段"]
     T -- 继续修改或要求导出 --> U
     A -- 新请求 --> U
@@ -99,8 +99,8 @@ erDiagram
 1. **Fixed Tool Prefix（严禁破坏）**：同一轮迭代内发给模型的 `tools=facts["tools"]` 列表与静态 System Prompt 必须保持字节级恒定；所有随轮次变化的动态状态一律追加在尾部动态 `context`（`apps/api/app/chat/prompts.py`）。
 2. **动态尾部注入**：
    - `current_roadmap`：把当前已有步骤清单及状态喂回模型，保障 `set_step_status` 随阶段推进实时打勾。
-   - `turn_rhythm`：按真实上下文状态精准触发两拍开口时机：
-     - **第 ① 拍（`ask_user` 前）**：已提取 `brand_profile` 且尚未提问确认时，提示先用 2–3 句简明交代调研到的产品核心与路线，再调用 `ask_user`。
+   - `turn_rhythm`：按真实上下文状态触发通用两拍开口时机（不按官网 `brand_profile` 写死场景特判）：
+     - **第 ① 拍（通用创作摸底 → `ask_user` 前）**：尚无成品且尚未提问时，无论材料是官网、上传资料/图片/实拍还是纯创意，模型自主判断直接开工或先用 2–3 句简明交代真实洞察与剪辑设想，再调用 `ask_user`（绝不裸调）。
      - **第 ② 拍（`export_video` 前）**：已出现 `observed_preview` 进入精修/交付阶段时，提示局部微调全程静默，只在准备调用 `export_video` 前说 1 句利落的「定稿开导」收口话术。
 3. **静默工具门控（代码硬锁）**：
    - 除 `export_video` 外，全部剪辑、预览、音效及 `UPDATE_STEPS_TOOL` 均设为 `quiet_interim=True`（`apps/api/app/chat/editor.py`、`apps/api/app/chat/turn_tools.py`）。
@@ -111,6 +111,8 @@ erDiagram
 ---
 
 ## 4. 前端 Timeline 折叠、SSE 与 UI 不变量（防回归红线）
+
+`conversation.context_usage` 单独传输主 Chat 每次模型调用的输入量（发送前按消息与工具估算，返回后按供应商 prompt tokens 校准）。Composer 按 1,000,000 tokens 显示剩余比例，回合结束时将最后一次调用的读数写入 Conversation.context，历史接口恢复读数。旧会话与压缩后的会话按静态前缀、对话及工具记录估算，并标注为估算；历史恢复预算独立配置。该事件只更新指示器。
 
 前端聊天流采用**纯投影 + 单一原生滚动视口**架构，核心逻辑分布在 4 个模块：
 

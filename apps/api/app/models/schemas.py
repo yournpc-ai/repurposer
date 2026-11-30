@@ -915,10 +915,19 @@ class ChatMessageResponse(BaseModel):
         return self
 
 
+class ConversationContextUsage(BaseModel):
+    conversation_id: UUID
+    input_tokens: int
+    capacity: int
+    estimated: bool
+    observed_at: float
+
+
 class MessageListResponse(BaseModel):
     """List of chat messages in a session."""
 
     items: list[ChatMessageResponse]
+    context_usage: ConversationContextUsage | None = None
     compact_summary: dict[str, Any] | None = None
 
 

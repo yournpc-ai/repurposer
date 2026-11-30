@@ -896,9 +896,9 @@ def test_brand_profile_merges_playwright_css_facts_and_style_canvas_bg():
     suggestion = _merge_css_brand_facts(BrandProfileExtraction(), [snapshot])
     assert suggestion is not None
     assert suggestion["theme_polarity"] == "light"
-    assert suggestion["canvas_bg"] == "#F8FAFC"
+    assert suggestion["website_bg"] == "#F8FAFC"
     assert suggestion["accent_color"] == "#0EA5A4"
-    assert "swiss_paper" in suggestion["recommended_presets"]
+    assert "recommended_presets" not in suggestion
 
     # CompositionStyle with custom light canvas_bg adapts theme, ink, surface, and WCAG contrast
     tokens = resolve_style_tokens(

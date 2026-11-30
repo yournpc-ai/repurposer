@@ -16,6 +16,36 @@ from app.models.ids import source_snapshot_id
 from app.models.tables import Asset, SourceSnapshot
 
 
+def is_catalog_music_snapshot(snapshot: SourceSnapshot) -> bool:
+    """Return True for asset-less library music snapshots (catalog-scoped, reusable across the owner's projects)."""
+    if snapshot.asset_id is not None or snapshot.kind != "audio":
+        return False
+    music_meta = (snapshot.meta or {}).get("music")
+    return isinstance(music_meta, dict) and bool(music_meta.get("music_id"))
+
+
+def snapshot_accessible_in_project(
+    snapshot: SourceSnapshot | None,
+    *,
+    owner_id: UUID,
+    project_id: UUID,
+    kind: str | None = None,
+) -> bool:
+    """Authorize a SourceSnapshot for use in ``project_id``.
+
+    Project-scoped media (uploaded assets and project-local derivatives) stay
+    strictly isolated to ``origin_project_id == project_id``. Asset-less library
+    music snapshots belong to the owner's reusable catalog, never a single project.
+    """
+    if snapshot is None or snapshot.owner_id != owner_id:
+        return False
+    if kind is not None and snapshot.kind != kind:
+        return False
+    if snapshot.origin_project_id == project_id:
+        return True
+    return is_catalog_music_snapshot(snapshot)
+
+
 async def register_snapshot(
     db: AsyncSession,
     *,

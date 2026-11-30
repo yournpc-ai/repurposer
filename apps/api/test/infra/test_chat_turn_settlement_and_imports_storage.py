@@ -532,3 +532,73 @@ async def test_concurrent_import_returns_one_verified_asset_and_snapshot(databas
     async with asyncio.timeout(15):
         first, second = await asyncio.gather(import_candidate(), import_candidate())
     await assert_one_import(database, race, first, second)
+
+
+@pytest.mark.asyncio
+async def test_degrade_stamp_turn_metadata_does_not_deadlock_under_opening_lock(database, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat.plan_turn import PlanTurn
+    from app.chat.service import (
+        _create_message,
+        _lock_turn_for_final_commit,
+        _lock_turn_for_transcript_write,
+        stop_turn_at_visible_frontier,
+    )
+    from app.models.schemas import ChatRequest, ChatTurnStopRequest
+    from app.models.tables import Project
+
+    monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
+    uid = await owner(database)
+    conversation_id, turn_id, project_id = await _open_turn(database, uid)
+
+    # Simulate an editor commit persisted on an independent session earlier in the turn.
+    async with database() as commit_db:
+        opening_row = await commit_db.get(Message, turn_id, with_for_update=True)
+        opening_row.intent = {
+            "editor_commits": [{"tool": "create_video", "request": "req-1"}],
+            "steps": [{"title": "打磨转场与音画平衡", "status": "in_progress"}],
+        }
+        await commit_db.commit()
+
+    async with database() as main:
+        project = await main.get(Project, project_id)
+        # Replicate PlanTurn.finish degrade path: outer session holds FOR NO KEY UPDATE on opening.
+        await _lock_turn_for_transcript_write(main, turn_id)
+        assistant = await _create_message(main, conversation_id, "assistant", "已保存最新草稿。", turn_id=turn_id)
+        request = ChatRequest(project_id=project_id, message="制作宣传片")
+        turn = PlanTurn(main, uid, SimpleNamespace(id=conversation_id), project, request, turn_id=turn_id)
+        turn._latest_steps = [{"title": "打磨转场与音画平衡", "status": "in_progress"}]
+
+        # Must finish without deadlocking against the opening lock held by `main`.
+        async with asyncio.timeout(5):
+            await turn._stamp_turn_metadata(assistant, completed=False)
+        locked = await _lock_turn_for_final_commit(main, turn_id)
+        locked.turn_state = "settled"
+        await main.commit()
+
+    async with database() as check_db:
+        persisted = await check_db.get(Message, turn_id)
+        assert persisted.turn_state == "settled"
+        assert persisted.intent["steps"] == [{"title": "打磨转场与音画平衡", "status": "stopped"}]
+        assert persisted.intent["editor_commits"] == [{"tool": "create_video", "request": "req-1"}]
+
+    # Mid-turn _persist_live_steps must not clobber a cancelled turn's frozen steps.
+    conversation_id2, turn_id2, project_id2 = await _open_turn(database, uid)
+    async with database() as stop_db:
+        opening2 = await stop_db.get(Message, turn_id2, with_for_update=True)
+        opening2.intent = {"steps": [{"title": "步骤一", "status": "in_progress"}]}
+        await stop_db.commit()
+    async with database() as stop_db:
+        assert await stop_turn_at_visible_frontier(
+            stop_db, turn_id2, ChatTurnStopRequest(),
+        ) == "retracted"
+    async with database() as main2:
+        project2 = await main2.get(Project, project_id2)
+        turn2 = PlanTurn(
+            main2, uid, SimpleNamespace(id=conversation_id2), project2,
+            ChatRequest(project_id=project_id2, message="test"), turn_id=turn_id2,
+        )
+        await turn2._persist_live_steps([{"title": "步骤一", "status": "in_progress"}])
+    async with database() as check_db:
+        assert await check_db.get(Message, turn_id2) is None

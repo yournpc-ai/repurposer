@@ -65,6 +65,56 @@ async def test_real_music_bytes_freeze_once_and_reuse_across_owned_chats(databas
     assert ids[0]==ids[1]==ids[2]
     async with database() as db:
         row=await db.scalar(select(SourceSnapshot).where(SourceSnapshot.owner_id==uid))
-        assert row.origin_project_id==pa and row.kind=='audio' and row.duration_ticks>0
+        assert row.origin_project_id is None and row.kind=='audio' and row.duration_ticks>0
         assert row.meta['music']['music_id']==str(mid)
         assert objects[row.storage_key]==audio
+
+        from app.editing.sources import snapshot_accessible_in_project
+        assert snapshot_accessible_in_project(row, owner_id=uid, project_id=pa, kind='audio')
+        assert snapshot_accessible_in_project(row, owner_id=uid, project_id=pb, kind='audio')
+        assert not snapshot_accessible_in_project(row, owner_id=uuid4(), project_id=pb, kind='audio')
+
+        # Library music prepared in project A must be directly insertable via insert_audio in project B.
+        from app.chat.editor import InsertAudioArgs, edit_clip
+        from app.editing.store import apply_composition_edits
+        from app.models.tables import Conversation, Message
+        from test.support.composition_fixtures import SNAPSHOT_FACTS, valid_content
+
+        for snap_id, facts in SNAPSHOT_FACTS.items():
+            db.add(SourceSnapshot(
+                id=snap_id, owner_id=uid, origin_project_id=pb,
+                kind=facts["kind"], storage_key=facts["storage_key"],
+                digest=facts["digest"], duration_ticks=facts["duration_ticks"],
+            ))
+        await db.flush()
+        proj_b = await db.get(Project, pb)
+        comp_b, ver_b, _ = await apply_composition_edits(
+            db, owner_id=uid, origin_project_id=pb, content=valid_content(),
+        )
+        conv_b = Conversation(user_id=uid, project_id=pb)
+        db.add(conv_b)
+        await db.flush()
+        opening_b = Message(
+            id=uuid4(), conversation_id=conv_b.id, role="user",
+            content="Add library track", turn_state="in_flight", seq=1,
+        )
+        opening_b.turn_id = opening_b.id
+        db.add(opening_b)
+        await db.commit()
+        placed = await edit_clip(
+            db,
+            name="insert_audio",
+            project=proj_b,
+            opening_id=opening_b.id,
+            conversation_id=conv_b.id,
+            call_id="insert-lib-music-in-project-b",
+            base={
+                "composition_id": str(comp_b.id),
+                "composition_version_id": str(ver_b.id),
+                "version": ver_b.version,
+                "content_digest": ver_b.content_digest,
+            },
+            args=InsertAudioArgs(source_id=row.id, start_seconds=0.0, duration_seconds=0.1),
+        )
+        assert placed["version"] == 2
+        assert placed["added_clips"]

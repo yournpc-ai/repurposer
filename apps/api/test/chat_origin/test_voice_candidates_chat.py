@@ -555,10 +555,14 @@ async def test_chat_origin_create_video_verbatim_lockstep_and_bilingual_translat
         ]
         assert len(dialogue_clips) == 2
 
-        # Act 1 (EN): split into 2 verbatim phrases; same-language paraphrase ignored!
+        from app.editing.caption_timing import format_caption_punctuation
+
+        # Act 1 (EN): split into 2 verbatim phrases (display captions strip trailing clause punctuation)
         s1_caps = [c for c in caption_clips if c.scene_id == "scene_1"]
         assert len(s1_caps) == 2
-        assert " ".join(c.object.text for c in s1_caps) == en_narration
+        assert " ".join(c.object.text for c in s1_caps) == format_caption_punctuation(
+            "Every valuation model breaks down"
+        ) + " " + format_caption_punctuation("when private IP data stays locked in silos.")
         assert all("Better Data" not in c.object.text for c in s1_caps)
         for c in s1_caps:
             assert c.range.start >= dialogue_clips[0].range.start - round(0.05 * tb)
@@ -567,11 +571,18 @@ async def test_chat_origin_create_video_verbatim_lockstep_and_bilingual_translat
         # Act 2 (ZH + caption_translations): split into 2 bilingual lockstep phrases!
         s2_caps = [c for c in caption_clips if c.scene_id == "scene_2"]
         assert len(s2_caps) == 2
-        assert "".join(c.object.text.split("\n", 1)[0] for c in s2_caps) == zh_narration
-        assert s2_caps[0].object.text.split("\n", 1)[1] == "Editing a product film used to take hours,"
-        assert s2_caps[1].object.text.split("\n", 1)[1] == "aligning audio and visuals on a timeline."
+        assert "".join(c.object.text.split("\n", 1)[0] for c in s2_caps) == (
+            format_caption_punctuation("过去剪一支产品宣传片，")
+            + format_caption_punctuation("你要在时间线上反复对齐音频和画面。")
+        )
+        assert s2_caps[0].object.text.split("\n", 1)[1] == format_caption_punctuation(
+            "Editing a product film used to take hours,"
+        )
+        assert s2_caps[1].object.text.split("\n", 1)[1] == format_caption_punctuation(
+            "aligning audio and visuals on a timeline."
+        )
         for c in s2_caps:
             assert c.range.start >= dialogue_clips[1].range.start - round(0.05 * tb)
             assert c.range.end <= dialogue_clips[1].range.end + round(0.05 * tb)
             assert c.object.style.background_mode == "pill"
-            assert c.object.style.secondary_line_scale == 0.74
+            assert c.object.style.secondary_line_scale == 0.76

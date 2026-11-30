@@ -1036,10 +1036,10 @@ def test_compile_all_20_motion_blocks_and_zod_video_spec_parity():
         BlueprintAct(act_id="act_17", block_id="logo_wall", role="partners", target_duration_s=2, min_duration_s=1),
         BlueprintAct(act_id="act_15", block_id="ui_montage", role="screens", target_duration_s=0.35, min_duration_s=0.2),
     ])
-    for index, block in enumerate(("zoom_follows_click", "browser_url_load"), 18):
+    for index, block in enumerate(("zoom_follows_click", "browser_url_load", "editorial_grid_frame"), 18):
         bp.acts.append(BlueprintAct(act_id=f"act_{index}", block_id=block, role="interaction",
                                     target_duration_s=3, min_duration_s=1))
-    assert len(set(get_args(MotionBlockId))) == 18
+    assert len(set(get_args(MotionBlockId))) == 19
     assert set(MOTION_BLOCK_PROP_MODELS) == set(get_args(MotionBlockId))
     assert {a.block_id for a in bp.acts} == set(MOTION_BLOCK_CATALOG) == set(get_args(MotionBlockId)) == set(INHERITABLE_BLOCK_STYLE_KEYS)
 
@@ -1074,7 +1074,7 @@ def test_compile_all_20_motion_blocks_and_zod_video_spec_parity():
 
             # Verify Pillow wireframe PNGs exist for product_showcase (16:9),
             # device_mockup dual (16:9 + 9:16), and chat_demo preview (16:9)
-            assert len(assets) == 9
+            assert len(assets) == 10
             assert sum(asset.width == 640 for asset in assets) == 3
             dims = [(a.width, a.height) for a in assets]
             assert (1280, 720) in dims
@@ -1086,7 +1086,7 @@ def test_compile_all_20_motion_blocks_and_zod_video_spec_parity():
 
             # Verify HUD track has 1 corner TextObject badge per act
             hud_track = next(t for t in spec["tracks"] if t["track_id"] == "trk_slot_hud")
-            assert len(hud_track["clips"]) == 18
+            assert len(hud_track["clips"]) == 19
             for clip in hud_track["clips"]:
                 assert clip["object"]["kind"] == "text"
                 assert clip["object"]["style"]["background_mode"] == "pill"

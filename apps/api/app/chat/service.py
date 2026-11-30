@@ -2947,6 +2947,7 @@ async def compact_conversation_context(
         "compacted_at": now.isoformat(),
         "message_count": total_conv_messages,
     }
+    prior_ctx.pop("context_usage", None)
     conversation.context = {**prior_ctx, "compact_summary": compact_record}
     conversation.updated_at = now
     await db.commit()

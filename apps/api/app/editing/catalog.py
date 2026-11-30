@@ -62,6 +62,7 @@ MotionBlockId = Literal[
     "ui_montage",
     "zoom_follows_click",
     "browser_url_load",
+    "editorial_grid_frame",
 ]
 
 # Verified against live MiniMax speech-2.6-hd `/get_voice` system catalog.
@@ -189,6 +190,16 @@ MOTION_BLOCK_CATALOG: dict[str, dict[str, Any]] = {
         "supports_alpha": True, "suggested_duration_s": [1.5, 5.0],
         "required_slots": ["image_resource"],
         "optional_slots": ["headline", "badge", "layout_mode", "cut_interval_s", "theme", "backdrop_style", "accent_color", "show_backdrop", "entrance_duration_s"],
+    },
+    "editorial_grid_frame": {
+        "id": "editorial_grid_frame", "version": 1, "domain": "visuals", "category": "galleries",
+        "name": "Editorial Grid Frame",
+        "desc": "Swiss-minimalist 3x3 hairline grid with crimson/accent intersection dots that shifts across rhythmic beats; pairs a blurred full-bleed footage/photo backdrop with a sharp central grid viewport, frosted annotation strip, and condensed editorial typography.",
+        "use_for": ["Swiss dynamic grid reels over live-action video or photography.", "High-craft visual-craft montages pairing rhythmic grid deformation with bold keywords."],
+        "avoid": ["Dense body paragraphs or multi-column tables."],
+        "supports_alpha": True, "suggested_duration_s": [2.5, 8.0],
+        "required_slots": ["image_resource"],
+        "optional_slots": ["headline", "subline", "annotations", "mode", "grid_beats_s", "blur_backdrop", "frosted_bar", "accent_color", "theme", "backdrop_style", "show_backdrop"],
     },
     "code_terminal": {
         "id": "code_terminal", "version": 1, "domain": "product", "category": "code_terminal",

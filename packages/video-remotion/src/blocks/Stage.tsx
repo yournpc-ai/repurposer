@@ -1,4 +1,5 @@
 import React, { type CSSProperties, type ReactNode } from "react";
+import { OffthreadVideo } from "remotion";
 import type { BackdropStyle } from "../engine/backdrop";
 import { cueProgress, easeOutQuart, springOut } from "../engine/math";
 import {
@@ -18,6 +19,16 @@ export interface StudioStyle {
   show_backdrop?: boolean;
 }
 
+export interface FrameMediaResource {
+  url: string;
+  content_type: string;
+  source_start_frame?: number;
+  source_end_frame?: number;
+  muted?: boolean;
+  gain_db?: number;
+  playback_rate?: number;
+}
+
 export interface Frame {
   fps: number;
   cueOffsetFrames: number;
@@ -28,6 +39,7 @@ export interface Frame {
   scaleUnit: number;
   fontFamily: string;
   resources: string[];
+  mediaResources?: FrameMediaResource[];
   compositionStyle?: ResolvedStyleTokens;
 }
 
@@ -40,6 +52,48 @@ export function PinnedImage({ src, fit = "cover" }: { src: string; fit?: "contai
   return (
     <Image src={src} style={{ width: "100%", height: "100%", display: "block", objectFit: fit, objectPosition: fit === "cover" ? "top" : "center" }} />
   );
+}
+
+export function PinnedMedia({
+  resource,
+  fallbackUrl,
+  fit = "cover",
+  forceMuted = false,
+  style,
+}: {
+  resource?: FrameMediaResource;
+  fallbackUrl?: string;
+  fit?: "contain" | "cover";
+  forceMuted?: boolean;
+  style?: CSSProperties;
+}): React.JSX.Element | null {
+  const Image = React.useContext(ImageAdapter);
+  const url = resource?.url ?? fallbackUrl;
+  if (!url) return null;
+  const mediaStyle: CSSProperties = {
+    width: "100%",
+    height: "100%",
+    display: "block",
+    objectFit: fit,
+    ...style,
+  };
+  if (resource?.content_type.startsWith("video/")) {
+    const muted = forceMuted || (resource.muted ?? true);
+    const gainDb = resource.gain_db ?? 0;
+    const volume = muted ? 0 : Math.pow(10, gainDb / 20);
+    return (
+      <OffthreadVideo
+        src={url}
+        startFrom={resource.source_start_frame ?? 0}
+        endAt={resource.source_end_frame}
+        playbackRate={resource.playback_rate ?? 1}
+        muted={muted}
+        volume={volume}
+        style={mediaStyle}
+      />
+    );
+  }
+  return <Image src={url} style={mediaStyle} />;
 }
 
 export interface Palette {

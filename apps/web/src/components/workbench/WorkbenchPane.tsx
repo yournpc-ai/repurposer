@@ -32,6 +32,8 @@ import { toast } from "sonner"
 import { Streamdown } from "streamdown"
 
 import { MediaRegionSelectionOverlay } from "@/components/results/MediaRegionSelectionOverlay"
+import { Popover } from "@/components/ui/popover-clean"
+import { formatMediaTimeMs } from "@/lib/mediaRegionSelection"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
@@ -108,7 +110,10 @@ interface NormalizedScene {
   durationSeconds: number
 }
 
+type SpokenWord = { text: string; start: number; end: number; clip_id: string }
+
 interface StoryboardResponse {
+  words?: SpokenWord[]
   composition_id: string
   composition_version_id: string
   version: number
@@ -368,12 +373,14 @@ function OutputArtifactView({
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const [selecting, setSelecting] = useState(initialSelectRegion)
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
+  const [openWord, setOpenWord] = useState<SpokenWord | null>(null)
   const [currentTime, setCurrentTime] = useState(0)
-  const [scenes, setScenes] = useState<NormalizedScene[]>([])
+  const [loaded, setLoaded] = useState<{ outputId: string; versionId: string; data: StoryboardResponse } | null>(null)
 
   useEffect(() => {
     setRegion(null)
     setSelecting(initialSelectRegion)
+    setOpenWord(null)
     setCurrentTime(0)
   }, [outputId, initialSelectRegion])
 
@@ -389,32 +396,37 @@ function OutputArtifactView({
 
   useEffect(() => {
     const versionId = output?.composition_version_id
-    if (!versionId) {
-      setScenes([])
-      return
+    if (!versionId) return
+    const abort = new AbortController()
+    void apiFetch(`/api/v1/chat/video/versions/${versionId}/storyboard?output_id=${encodeURIComponent(outputId)}`, {
+      toast: false, signal: abort.signal,
+    }).then(async res => {
+      if (!res.ok) return
+      const data: StoryboardResponse = await res.json()
+      if (!abort.signal.aborted) setLoaded({ outputId, versionId, data })
+    }).catch(() => {})
+    return () => abort.abort()
+  }, [outputId, output?.composition_version_id])
+  const data = loaded?.outputId === outputId && loaded.versionId === output?.composition_version_id ? loaded.data : null
+  const paragraphs = useMemo(() => {
+    const groups: SpokenWord[][] = []
+    for (const word of data?.words ?? []) {
+      const group = groups.at(-1)
+      if (group?.[0].clip_id === word.clip_id) group.push(word)
+      else groups.push([word])
     }
-    let cancelled = false
-    void apiFetch(`/api/v1/chat/video/versions/${versionId}/storyboard`, {
-      toast: false,
-    })
-      .then(async (res) => {
-        if (!res.ok) return
-        const data = (await res.json()) as StoryboardResponse
-        if (!cancelled) {
-          setScenes(
-            normalizeScenes(
-              data.storyboard?.scenes ?? data.scenes,
-              t("workbench.player.scenePrefix"),
-              { compName: matchingComp?.name, translate: t },
-            ),
-          )
-        }
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [output?.composition_version_id, matchingComp?.name, t])
+    return groups
+  }, [data])
+  const scenes = useMemo(() => normalizeScenes(
+    data?.storyboard?.scenes ?? data?.scenes, t("workbench.player.scenePrefix"),
+    { compName: matchingComp?.name, translate: t },
+  ), [data, matchingComp?.name, t])
+
+  function seek(seconds: number) {
+    if (!videoRef.current) return
+    videoRef.current.currentTime = seconds
+    setCurrentTime(seconds)
+  }
 
   const activeScene = useMemo(() => {
     if (scenes.length === 0) return null
@@ -554,12 +566,7 @@ function OutputArtifactView({
                     aria-label={t("workbench.storyboard.jumpToScene", {
                       range: formatTimeRange(scene.startSeconds, scene.endSeconds),
                     })}
-                    onClick={() => {
-                      if (videoRef.current) {
-                        videoRef.current.currentTime = scene.startSeconds
-                        setCurrentTime(scene.startSeconds)
-                      }
-                    }}
+                    onClick={() => seek(scene.startSeconds)}
                     style={{ flexGrow }}
                     className={cn(
                       "h-full rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-ring",
@@ -636,6 +643,58 @@ function OutputArtifactView({
           {t("workbench.inspector.dragRegionHint")}
         </p>
       ) : null}
+      {paragraphs.length > 0 && (
+        <section aria-label={t("workbench.player.transcript")} className="min-h-0 overflow-y-auto thin-scroll py-2">
+          <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("workbench.player.transcript")}</h3>
+          {paragraphs.map((words, paragraph) => (
+            <div key={paragraph} className="mb-2 text-sm leading-7">
+              {words.map((word, index) => {
+                const range = `${formatMediaTimeMs(word.start * 1000)}–${formatMediaTimeMs(word.end * 1000)}`
+                const text = word.text.trim()
+                const active = currentTime >= word.start && currentTime < word.end
+                const open = openWord === word
+                return (
+                  <span key={`${word.clip_id}:${index}`} className="inline-flex"
+                    onPointerEnter={() => setOpenWord(word)}
+                    onPointerLeave={event => {
+                      if (event.pointerType === "mouse" && !event.currentTarget.contains(document.activeElement)) {
+                        setOpenWord(current => current === word ? null : current)
+                      }
+                    }}>
+                    <button type="button" aria-haspopup="dialog" aria-expanded={open}
+                      onFocus={event => {
+                        if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) setOpenWord(word)
+                      }}
+                      onClick={() => { seek(word.start); setOpenWord(word) }}
+                      aria-label={`${text} · ${range}`} aria-current={active || undefined}
+                      className={cn(
+                        "inline-block rounded px-0.5 hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+                        active || open ? "bg-muted text-foreground" : "text-muted-foreground",
+                      )}>
+                      {text}
+                    </button>
+                    {open && (
+                      <Popover open onClose={() => setOpenWord(current => current === word ? null : current)}
+                        side="top" offset={0} focusOnOpen={false} aria-label={text}>
+                        <div className="flex items-center gap-2 whitespace-nowrap">
+                          <span className="text-xs tabular-nums">{range}</span>
+                          <Button size="sm" variant="secondary" onClick={() => {
+                            if (citeMention({ type: "output", id: output.id, label: `${label} · ${range}`, quote: text })) {
+                              setOpenWord(null)
+                            }
+                          }}>
+                            {t("workbench.inspector.citeInChat")}
+                          </Button>
+                        </div>
+                      </Popover>
+                    )}
+                  </span>
+                )
+              })}
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   )
 }
@@ -1684,6 +1743,7 @@ function PresetsArtifactView({
           options={[
             { value: "block", label: t("visualGallery.blocks") },
             { value: "text_preset", label: t("visualGallery.text") },
+            { value: "color_grade", label: t("visualGallery.colorGrades") },
             { value: "music", label: t("visualGallery.music") },
             { value: "voices", label: t("visualGallery.voices") },
             { value: "sounds", label: t("visualGallery.sounds") },

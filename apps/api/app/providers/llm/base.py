@@ -174,6 +174,7 @@ class ToolGeneration:
     content: str
     tool_calls: list[ToolCall]
     assistant_message: dict | None = field(default=None, repr=False, compare=False)
+    prompt_tokens: int | None = field(default=None, compare=False)
 
 
 T = TypeVar("T", bound=BaseModel)

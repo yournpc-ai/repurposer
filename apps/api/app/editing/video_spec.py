@@ -129,6 +129,21 @@ def _compile_animations(clip: Clip, content: CompositionContent) -> list[dict[st
     return compiled
 
 
+def _visual_extras(obj: Any) -> dict[str, Any]:
+    extras: dict[str, Any] = {}
+    if getattr(obj, "crop", None) is not None:
+        extras["crop"] = obj.crop.model_dump(mode="json")
+    if getattr(obj, "frame", None) is not None:
+        extras["frame"] = obj.frame.model_dump(mode="json")
+    if getattr(obj, "color_grade", None) is not None:
+        extras["color_grade"] = obj.color_grade.model_dump(mode="json")
+    if getattr(obj, "mask", None) is not None:
+        extras["mask"] = obj.mask.model_dump(mode="json")
+    if getattr(obj, "blend_mode", "normal") != "normal":
+        extras["blend_mode"] = obj.blend_mode
+    return extras
+
+
 def _compile_object(clip: Clip) -> dict[str, Any]:
     obj = clip.object
     if isinstance(obj, TextObject):
@@ -146,6 +161,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "parts": [
                 part.model_dump(mode="json") for part in derive_text_part_families(obj.text, kinds)
             ],
+            **_visual_extras(obj),
         }
     if isinstance(obj, ShapeObject):
         return {
@@ -160,6 +176,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "path": obj.path,
             "transform": obj.transform.model_dump(mode="json"),
             "opacity": obj.opacity,
+            **_visual_extras(obj),
         }
     if isinstance(obj, ImageObject):
         return {
@@ -169,6 +186,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "fit": obj.fit,
             "transform": obj.transform.model_dump(mode="json"),
             "opacity": obj.opacity,
+            **_visual_extras(obj),
         }
     if isinstance(obj, WebObject):
         return {
@@ -179,6 +197,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "fit": obj.fit,
             "transform": obj.transform.model_dump(mode="json"),
             "opacity": obj.opacity,
+            **_visual_extras(obj),
         }
     if isinstance(obj, VideoObject):
         return {
@@ -190,6 +209,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "opacity": obj.opacity,
             "gain_db": obj.gain_db,
             "muted": obj.muted,
+            **_visual_extras(obj),
         }
     if isinstance(obj, MotionBlockObject):
         return {
@@ -203,6 +223,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "fit": obj.fit,
             "transform": obj.transform.model_dump(mode="json"),
             "opacity": obj.opacity,
+            **_visual_extras(obj),
         }
     if isinstance(obj, GeneratorObject):
         common = {
@@ -211,6 +232,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "fit": obj.fit,
             "transform": obj.transform.model_dump(mode="json"),
             "opacity": obj.opacity,
+            **_visual_extras(obj),
         }
         if obj.producer == "remotion-project":
             return {"kind": "custom_component", **common, "program_digest": obj.program_digest(),
@@ -453,6 +475,14 @@ def _compile_clip(
         "source": None,
         "object": _compile_object(clip),
         "animations": _compile_animations(clip, content),
+        **(
+            {
+                "playback_rate": clip.playback_rate,
+                **({"preserve_pitch": clip.preserve_pitch} if not clip.preserve_pitch else {}),
+            }
+            if clip.playback_rate != 1.0
+            else {}
+        ),
     }
     custom = out["object"]["kind"] == "custom_component"
     if custom or isinstance(clip.object, MotionBlockObject):
@@ -465,13 +495,18 @@ def _compile_clip(
                     f"clip {clip.clip_id}: visual resource {resource.path!r} "
                     f"snapshot {resource.snapshot_id} is unresolved"
                 )
-            compiled_resources.append({
+            item_res: dict[str, Any] = {
                 "path": resource.path,
                 "url": facts["storage_key"],
                 **({"storage_key": facts["storage_key"]} if custom else {}),
                 "digest": facts["digest"],
                 "content_type": resource.content_type,
-            })
+            }
+            for opt_key in ("source_start_frame", "source_end_frame", "muted", "gain_db", "playback_rate"):
+                opt_val = getattr(resource, opt_key, None)
+                if opt_val is not None:
+                    item_res[opt_key] = opt_val
+            compiled_resources.append(item_res)
         out["object"]["resources"] = compiled_resources
         if compiled_resources and not custom:
             # Mirror the primary resource onto static clip.source so render's
@@ -525,10 +560,19 @@ def _compile_clip(
             )
             source["start_frame"] = source_start
             if isinstance(clip.object, (VideoObject, AudioObject)):
-                # Quantize once, then preserve the exact 1× output duration.
-                # Independently rounding source start/end can otherwise add or
-                # drop a frame and desynchronize the coupled original audio.
-                source["end_frame"] = source_start + out["end_frame"] - out["start_frame"]
+                if clip.playback_rate == 1.0:
+                    # Quantize once, then preserve the exact 1× output duration.
+                    # Independently rounding source start/end can otherwise add or
+                    # drop a frame and desynchronize the coupled original audio.
+                    source["end_frame"] = source_start + out["end_frame"] - out["start_frame"]
+                else:
+                    source_end = ticks_to_frames(
+                        clip.source.source_range.end,
+                        SOURCE_TIMEBASE,
+                        settings.fps.num,
+                        settings.fps.den,
+                    )
+                    source["end_frame"] = max(source_start + 1, source_end)
             else:
                 source["end_frame"] = ticks_to_frames(
                     clip.source.source_range.end,
@@ -643,9 +687,9 @@ def compile_video_spec(
         outgoing["end_frame"] += after
         incoming["start_frame"] -= before
         if outgoing.get("source") and outgoing["source"].get("end_frame") is not None:
-            outgoing["source"]["end_frame"] += after
+            outgoing["source"]["end_frame"] += max(1, round(after * outgoing.get("playback_rate", 1.0))) if after else 0
         if incoming.get("source") and incoming["source"].get("start_frame") is not None:
-            incoming["source"]["start_frame"] -= before
+            incoming["source"]["start_frame"] -= max(1, round(before * incoming.get("playback_rate", 1.0))) if before else 0
         for animation in incoming["animations"]:
             for keyframe in animation["keyframes"]:
                 keyframe["at"] += before
@@ -657,6 +701,7 @@ def compile_video_spec(
         "height": settings.height,
         "background": settings.background,
         **({"style": resolve_style_tokens(settings.style)} if settings.style is not None else {}),
+        **({"color_grade": settings.color_grade.model_dump(mode="json")} if settings.color_grade is not None else {}),
         "sample_rate": settings.sample_rate,
         "duration_frames": total_frames,
         "fonts": _compile_fonts(content),

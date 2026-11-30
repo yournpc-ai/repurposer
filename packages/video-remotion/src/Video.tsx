@@ -24,6 +24,16 @@ import {
   type VideoTextPart,
 } from "@repurposer/video-spec";
 import { hexToRgba } from "./engine/math";
+import {
+  colorBalanceMatrix,
+  computeClipFx,
+  croppedMediaStyle,
+  evaluateColorGrade,
+  frameStyle,
+  GradeOverlayLayers,
+  sanitizeSvgId,
+  type ClipFxComputation,
+} from "./engine/effects";
 import { evaluateTransition } from "./engine/transitions";
 import { CustomComponentScopeContext } from "./kit/scope";
 import { MotionKitThemeContext, resolveMotionKitTokens, themeCssVars } from "./kit/tokens";
@@ -107,7 +117,11 @@ const FontResources: React.FC<{
   return null;
 };
 
-function wholeObjectStyle(clip: VideoClip, frame: number): React.CSSProperties {
+function wholeObjectStyle(
+  clip: VideoClip,
+  frame: number,
+  fx?: ClipFxComputation,
+): React.CSSProperties {
   const obj = clip.object;
   if (obj.kind === "audio") throw new Error("audio object has no visual layout");
   const { animations } = clip;
@@ -126,10 +140,16 @@ function wholeObjectStyle(clip: VideoClip, frame: number): React.CSSProperties {
     evaluateProperty(animations, obj.object_id, "opacity", frame),
     obj.opacity,
   );
-  const blur = scalar(
-    evaluateProperty(animations, obj.object_id, "filter.blur", frame),
-    0,
-  ) ?? 0;
+  const blur =
+    fx === undefined
+      ? scalar(evaluateProperty(animations, obj.object_id, "filter.blur", frame), 0) ?? 0
+      : 0;
+  const flipX = obj.transform.flip_x ? -1 : 1;
+  const flipY = obj.transform.flip_y ? -1 : 1;
+  const scaleCss =
+    flipX === 1 && flipY === 1
+      ? `scale(${scale})`
+      : `scale(${scale * flipX}, ${scale * flipY})`;
   return {
     position: "absolute",
     left: obj.layout.x,
@@ -137,11 +157,16 @@ function wholeObjectStyle(clip: VideoClip, frame: number): React.CSSProperties {
     width: obj.layout.width,
     height: obj.layout.height,
     opacity,
-    filter: blur > 0 ? `blur(${blur}px)` : undefined,
+    filter: fx ? fx.filterCss : blur > 0 ? `blur(${blur}px)` : undefined,
+    mixBlendMode:
+      obj.blend_mode && obj.blend_mode !== "normal"
+        ? (obj.blend_mode as React.CSSProperties["mixBlendMode"])
+        : undefined,
+    ...(fx?.maskStyle ?? {}),
     transformOrigin: originCss(obj.transform.origin),
     transform: `translate(${obj.transform.x + position[0]}px, ${
       obj.transform.y + position[1]
-    }px) scale(${scale}) rotate(${rotation}deg)`,
+    }px) ${scaleCss} rotate(${rotation}deg)`,
   };
 }
 
@@ -372,7 +397,8 @@ const TextObjectView: React.FC<{
   clip: VideoClip & { object: VideoTextObject };
   fonts: VideoSpec["fonts"];
   frame: number;
-}> = ({ clip, fonts, frame }) => {
+  fx: ClipFxComputation;
+}> = ({ clip, fonts, frame, fx }) => {
   const object = clip.object;
   const families = fonts.filter(
     (resource) =>
@@ -435,50 +461,58 @@ const TextObjectView: React.FC<{
   ));
 
   return (
-    <div
-      style={{
-        ...wholeObjectStyle(clip, frame),
-        ...textPaintStyle(clip, frame),
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        alignItems,
-        boxSizing: "border-box",
-        gap:
-          bgMode === "line" ? Math.max(6, Math.round(object.style.font_size * 0.16)) : undefined,
-        ...(bgMode === "box" ? surfaceStyle : { background: "transparent" }),
-        fontFamily: families.map((resource) => resource.family).join(", "),
-        fontSynthesis: "none",
-        fontSize: object.style.font_size,
-        textAlign: object.style.align,
-        textTransform: textTransform === "uppercase" ? "uppercase" : undefined,
-        letterSpacing: `${letterSpacing}em`,
-        lineHeight: object.style.line_height,
-        whiteSpace: "pre-wrap",
-      }}
-    >
-      {bgMode === "pill" ? (
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems,
-            width: "fit-content",
-            maxWidth: "100%",
-            boxSizing: "border-box",
-            ...surfaceStyle,
-          }}
-        >
-          {lineElements}
-        </div>
-      ) : (
-        lineElements
-      )}
-    </div>
+    <>
+      {fx.svgDefs}
+      <div
+        style={{
+          ...wholeObjectStyle(clip, frame, fx),
+          ...textPaintStyle(clip, frame),
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          alignItems,
+          boxSizing: "border-box",
+          gap:
+            bgMode === "line" ? Math.max(6, Math.round(object.style.font_size * 0.16)) : undefined,
+          ...(bgMode === "box" ? surfaceStyle : { background: "transparent" }),
+          fontFamily: families.map((resource) => resource.family).join(", "),
+          fontSynthesis: "none",
+          fontSize: object.style.font_size,
+          textAlign: object.style.align,
+          textTransform: textTransform === "uppercase" ? "uppercase" : undefined,
+          letterSpacing: `${letterSpacing}em`,
+          lineHeight: object.style.line_height,
+          whiteSpace: "pre-wrap",
+        }}
+      >
+        {bgMode === "pill" ? (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems,
+              width: "fit-content",
+              maxWidth: "100%",
+              boxSizing: "border-box",
+              ...surfaceStyle,
+            }}
+          >
+            {lineElements}
+          </div>
+        ) : (
+          lineElements
+        )}
+      </div>
+    </>
   );
 };
 
-const VideoObjectView: React.FC<{ clip: VideoClip; frame: number; gain: number }> = ({ clip, frame, gain }) => {
+const VideoObjectView: React.FC<{ clip: VideoClip; frame: number; gain: number; fx: ClipFxComputation }> = ({
+  clip,
+  frame,
+  gain,
+  fx,
+}) => {
   if (clip.object.kind !== "video" || !clip.source) return null;
   const object = clip.object;
   const base = gainLinear(object.gain_db) * gain;
@@ -488,30 +522,58 @@ const VideoObjectView: React.FC<{ clip: VideoClip; frame: number; gain: number }
       animation.target_text_part_id === null &&
       animation.property === "audio.gain",
   );
+  const volumeProp = gainAnim
+    ? (localFrame: number) =>
+        base *
+        scalar(
+          evaluateProperty(clip.animations, object.object_id, "audio.gain", localFrame),
+          1,
+        )
+    : base;
+  const hasOverride = Boolean(clip.audio_override && !object.muted);
+  const playbackRate = clip.playback_rate ?? 1;
+  const hasFrame = Boolean(object.frame);
+  const mediaEl = (
+    <OffthreadVideo
+      src={clip.source.url}
+      startFrom={clip.source.start_frame ?? 0}
+      endAt={clip.source.end_frame}
+      playbackRate={playbackRate}
+      muted={object.muted || hasOverride}
+      volume={hasOverride ? 0 : volumeProp}
+      style={croppedMediaStyle(object.fit, object.crop)}
+    />
+  );
   return (
-    <div style={wholeObjectStyle(clip, frame)}>
-      <OffthreadVideo
-        src={clip.source.url}
-        startFrom={clip.source.start_frame ?? 0}
-        endAt={clip.source.end_frame}
-        muted={object.muted}
-        volume={
-          gainAnim
-            ? (localFrame) =>
-                base *
-                scalar(
-                  evaluateProperty(clip.animations, object.object_id, "audio.gain", localFrame),
-                  1,
-                )
-            : base
-        }
-        style={{ width: "100%", height: "100%", objectFit: object.fit }}
-      />
-    </div>
+    <>
+      {fx.svgDefs}
+      <div style={wholeObjectStyle(clip, frame, fx)}>
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            height: "100%",
+            overflow: object.crop || hasFrame ? "hidden" : undefined,
+            ...frameStyle(object.frame),
+          }}
+        >
+          {mediaEl}
+          {fx.gradeOverlays}
+        </div>
+      </div>
+      {hasOverride && clip.audio_override && (
+        <Audio
+          src={clip.audio_override.url}
+          startFrom={clip.audio_override.start_frame ?? 0}
+          endAt={clip.audio_override.end_frame}
+          volume={volumeProp}
+        />
+      )}
+    </>
   );
 };
 
-const ShapeObjectView: React.FC<{ clip: VideoClip; frame: number }> = ({ clip, frame }) => {
+const ShapeObjectView: React.FC<{ clip: VideoClip; frame: number; fx: ClipFxComputation }> = ({ clip, frame, fx }) => {
   if (clip.object.kind !== "shape") return null;
   const object = clip.object;
   const { width, height } = object.layout;
@@ -525,28 +587,31 @@ const ShapeObjectView: React.FC<{ clip: VideoClip; frame: number }> = ({ clip, f
     1,
   );
   return (
-    <div style={wholeObjectStyle(clip, frame)}>
-      <svg
-        width="100%"
-        height="100%"
-        viewBox={`0 0 ${width} ${height}`}
-        role="presentation"
-      >
-        {object.shape === "rect" ? (
-          <rect x={0} y={0} width={width} height={height} rx={object.corner_radius} {...paint} />
-        ) : object.shape === "ellipse" ? (
-          <ellipse cx={width / 2} cy={height / 2} rx={width / 2} ry={height / 2} {...paint} />
-        ) : (
-          <path
-            d={object.path ?? ""}
-            {...paint}
-            pathLength={1}
-            strokeDasharray={1}
-            strokeDashoffset={1 - reveal}
-          />
-        )}
-      </svg>
-    </div>
+    <>
+      {fx.svgDefs}
+      <div style={wholeObjectStyle(clip, frame, fx)}>
+        <svg
+          width="100%"
+          height="100%"
+          viewBox={`0 0 ${width} ${height}`}
+          role="presentation"
+        >
+          {object.shape === "rect" ? (
+            <rect x={0} y={0} width={width} height={height} rx={object.corner_radius} {...paint} />
+          ) : object.shape === "ellipse" ? (
+            <ellipse cx={width / 2} cy={height / 2} rx={width / 2} ry={height / 2} {...paint} />
+          ) : (
+            <path
+              d={object.path ?? ""}
+              {...paint}
+              pathLength={1}
+              strokeDasharray={1}
+              strokeDashoffset={1 - reveal}
+            />
+          )}
+        </svg>
+      </div>
+    </>
   );
 };
 
@@ -561,50 +626,88 @@ const VisualObjectView: React.FC<{
   gain: number;
   cueOffsetFrames: number;
   tailFrames: number;
-}> = ({ clip, fonts, compositionStyle, fps, gain, cueOffsetFrames, tailFrames, customComponents }) => {
+  idScope: string;
+}> = ({ clip, fonts, compositionStyle, fps, gain, cueOffsetFrames, tailFrames, customComponents, idScope }) => {
   const frame = useCurrentFrame();
   const obj = clip.object;
   if (obj.kind === "audio") return null;
+  const fx = computeClipFx(clip, frame, idScope);
   if (obj.kind === "text") {
-    return <TextObjectView clip={clip as VideoClip & { object: VideoTextObject }} fonts={fonts} frame={frame} />;
+    return <TextObjectView clip={clip as VideoClip & { object: VideoTextObject }} fonts={fonts} frame={frame} fx={fx} />;
   }
   if (obj.kind === "video") {
-    return <VideoObjectView clip={clip} frame={frame} gain={gain} />;
+    return <VideoObjectView clip={clip} frame={frame} gain={gain} fx={fx} />;
   }
   if (obj.kind === "shape") {
-    return <ShapeObjectView clip={clip} frame={frame} />;
+    return <ShapeObjectView clip={clip} frame={frame} fx={fx} />;
   }
   if (obj.kind === "custom_component") {
     const Component = customComponents?.[obj.program_digest];
-    return <div className="mk-deterministic" style={{ ...wholeObjectStyle(clip, frame), background: obj.background === "transparent" ? undefined : obj.background }}>
-      {Component && <CustomComponentScopeContext.Provider value={{
-        width: obj.layout.width, height: obj.layout.height, fps,
-        durationInFrames: clip.end_frame - clip.start_frame, resources: obj.resources,
-      }}><Component {...obj.props} /></CustomComponentScopeContext.Provider>}
-    </div>;
+    return (
+      <>
+        {fx.svgDefs}
+        <div
+          className="mk-deterministic"
+          style={{
+            ...wholeObjectStyle(clip, frame, fx),
+            background: obj.background === "transparent" ? undefined : obj.background,
+          }}
+        >
+          {Component && (
+            <CustomComponentScopeContext.Provider
+              value={{
+                width: obj.layout.width,
+                height: obj.layout.height,
+                fps,
+                durationInFrames: clip.end_frame - clip.start_frame,
+                resources: obj.resources,
+              }}
+            >
+              <Component {...obj.props} />
+            </CustomComponentScopeContext.Provider>
+          )}
+        </div>
+      </>
+    );
   }
   if (obj.kind === "motion_block") {
     return (
-      <MotionBlockView
-        clip={clip as VideoClip & { object: VideoMotionBlockObject }}
-        fonts={fonts}
-        compositionStyle={compositionStyle}
-        fps={fps}
-        frame={frame}
-        tailFrames={tailFrames}
-        cueOffsetFrames={cueOffsetFrames}
-        containerStyle={wholeObjectStyle(clip, frame)}
-      />
+      <>
+        {fx.svgDefs}
+        <MotionBlockView
+          clip={clip as VideoClip & { object: VideoMotionBlockObject }}
+          fonts={fonts}
+          compositionStyle={compositionStyle}
+          fps={fps}
+          frame={frame}
+          tailFrames={tailFrames}
+          cueOffsetFrames={cueOffsetFrames}
+          containerStyle={wholeObjectStyle(clip, frame, fx)}
+        />
+      </>
     );
   }
   if (!clip.source) throw new Error(`${obj.kind} clip ${clip.clip_id} carries no source`);
+  const imageCrop = obj.kind === "image" ? obj.crop : undefined;
+  const imageFrame = obj.kind === "image" ? obj.frame : undefined;
   return (
-    <div style={wholeObjectStyle(clip, frame)}>
-      <Img
-        src={clip.source.url}
-        style={{ width: "100%", height: "100%", objectFit: obj.fit }}
-      />
-    </div>
+    <>
+      {fx.svgDefs}
+      <div style={wholeObjectStyle(clip, frame, fx)}>
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            height: "100%",
+            overflow: imageCrop || imageFrame ? "hidden" : undefined,
+            ...frameStyle(imageFrame),
+          }}
+        >
+          <Img src={clip.source.url} style={croppedMediaStyle(obj.fit, imageCrop)} />
+          {fx.gradeOverlays}
+        </div>
+      </div>
+    </>
   );
 };
 
@@ -618,21 +721,31 @@ const AudioClipView: React.FC<{ clip: VideoClip }> = ({ clip }) => {
       animation.target_text_part_id === null &&
       animation.property === "audio.gain",
   );
+  const volumeProp = gainAnim
+    ? (frame: number) =>
+        base *
+        scalar(
+          evaluateProperty(clip.animations, clip.object.object_id, "audio.gain", frame),
+          1,
+        )
+    : base;
+  if (clip.audio_override) {
+    return (
+      <Audio
+        src={clip.audio_override.url}
+        startFrom={clip.audio_override.start_frame ?? 0}
+        endAt={clip.audio_override.end_frame}
+        volume={volumeProp}
+      />
+    );
+  }
   return (
     <Audio
       src={src.url}
       startFrom={src.start_frame ?? 0}
       endAt={src.end_frame}
-      volume={
-        gainAnim
-          ? (frame) =>
-              base *
-              scalar(
-                evaluateProperty(clip.animations, clip.object.object_id, "audio.gain", frame),
-                1,
-              )
-          : base
-      }
+      playbackRate={clip.playback_rate ?? 1}
+      volume={volumeProp}
     />
   );
 };
@@ -644,6 +757,8 @@ export const Video: React.FC<{
   onFontsError?: () => void;
 }> = ({ spec, customComponents, onFontsReady, onFontsError }) => {
   const frame = useCurrentFrame();
+  const idScope = sanitizeSvgId(React.useId());
+  const compGradeFilterId = `${idScope}_comp_grade_wb`;
   const cueOffsets = new Map((spec.transitions ?? []).map(t => [t.to_clip_id, t.cut_frame - t.start_frame]));
   const tailFrames = new Map((spec.transitions ?? []).map(t => [t.from_clip_id, t.end_frame - t.cut_frame]));
   const transitionAt = (clipId: string) => {
@@ -661,6 +776,48 @@ export const Video: React.FC<{
     .sort((a, b) => a.order - b.order);
   const audioTracks = spec.tracks.filter((track) => track.kind === "audio");
   const kitTokens = resolveMotionKitTokens(spec.style);
+  const compGrade = spec.color_grade ? evaluateColorGrade(spec.color_grade) : null;
+  const compFilterParts: string[] = [];
+  if (compGrade) {
+    if (Math.abs(compGrade.brightness - 1) > 0.002) {
+      compFilterParts.push(`brightness(${compGrade.brightness.toFixed(4)})`);
+    }
+    if (Math.abs(compGrade.contrast - 1) > 0.002) {
+      compFilterParts.push(`contrast(${compGrade.contrast.toFixed(4)})`);
+    }
+    if (Math.abs(compGrade.saturate - 1) > 0.002) {
+      compFilterParts.push(`saturate(${compGrade.saturate.toFixed(4)})`);
+    }
+    if (compGrade.hasColorMatrix) {
+      compFilterParts.push(`url(#${compGradeFilterId})`);
+    }
+  }
+  const visualNodes = visualTracks.flatMap((track) =>
+    track.clips.map((clip) => {
+      const { style, gain } = transitionAt(clip.clip_id);
+      return (
+        <Sequence
+          key={clip.clip_id}
+          from={clip.start_frame}
+          durationInFrames={clip.end_frame - clip.start_frame}
+        >
+          <AbsoluteFill style={style}>
+            <VisualObjectView
+              clip={clip}
+              fonts={spec.fonts}
+              customComponents={customComponents}
+              compositionStyle={spec.style}
+              fps={spec.fps.num / spec.fps.den}
+              tailFrames={tailFrames.get(clip.clip_id) ?? 0}
+              cueOffsetFrames={cueOffsets.get(clip.clip_id) ?? 0}
+              gain={gain}
+              idScope={idScope}
+            />
+          </AbsoluteFill>
+        </Sequence>
+      );
+    }),
+  );
   return (
     <MotionKitThemeContext.Provider value={kitTokens}>
       <AbsoluteFill style={{ background: spec.background, ...themeCssVars(kitTokens) }}>
@@ -669,30 +826,37 @@ export const Video: React.FC<{
         onReady={onFontsReady}
         onError={onFontsError}
       />
-      {visualTracks.flatMap((track) =>
-        track.clips.map((clip) => {
-          const { style, gain } = transitionAt(clip.clip_id);
-          return (
-            <Sequence
-              key={clip.clip_id}
-              from={clip.start_frame}
-              durationInFrames={clip.end_frame - clip.start_frame}
-            >
-              <AbsoluteFill style={style}>
-                <VisualObjectView
-                  clip={clip}
-                  fonts={spec.fonts}
-                  customComponents={customComponents}
-                  compositionStyle={spec.style}
-                  fps={spec.fps.num / spec.fps.den}
-                  tailFrames={tailFrames.get(clip.clip_id) ?? 0}
-                  cueOffsetFrames={cueOffsets.get(clip.clip_id) ?? 0}
-                  gain={gain}
-                />
-              </AbsoluteFill>
-            </Sequence>
-          );
-        }),
+      {compGrade?.hasColorMatrix && (
+        <svg
+          width={0}
+          height={0}
+          aria-hidden="true"
+          style={{ position: "absolute", width: 0, height: 0, overflow: "hidden", pointerEvents: "none" }}
+        >
+          <defs>
+            <filter id={compGradeFilterId} colorInterpolationFilters="sRGB">
+              <feColorMatrix
+                type="matrix"
+                values={colorBalanceMatrix(compGrade.temperature, compGrade.tint)}
+              />
+            </filter>
+          </defs>
+        </svg>
+      )}
+      {compGrade ? (
+        <AbsoluteFill style={{ filter: compFilterParts.length ? compFilterParts.join(" ") : undefined }}>
+          {visualNodes}
+          {(compGrade.vignette > 0.005 || compGrade.grain > 0.005) && (
+            <GradeOverlayLayers
+              idPrefix={`${idScope}_composition`}
+              vignette={compGrade.vignette}
+              grain={compGrade.grain}
+              frame={frame}
+            />
+          )}
+        </AbsoluteFill>
+      ) : (
+        visualNodes
       )}
       {audioTracks.flatMap((track) =>
         track.clips.map((clip) => (

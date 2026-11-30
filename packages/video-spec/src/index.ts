@@ -10,11 +10,18 @@ export {
   headlineTreatments,
   textBackgroundModes,
   textTransforms,
+  blendModes,
+  maskShapes,
+  colorGradePresetIds,
+  colorGradeSchema,
+  visualMaskSchema,
   videoStyleSchema,
   videoSpecSchema,
 } from "./schema";
 export type {
   VideoStyle,
+  VideoColorGrade,
+  VideoVisualMask,
   VideoSpec,
   VideoClip,
   InteractiveBlockProps,

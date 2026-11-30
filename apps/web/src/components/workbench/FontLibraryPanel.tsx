@@ -1,3 +1,4 @@
+import { PresetLoading } from "./PresetLoading"
 import { useEffect, useState } from "react"
 import { Copy, MessageSquarePlus, Search, Sparkles } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
@@ -290,7 +291,8 @@ export default function FontLibraryPanel({
           </div>
         ) : null}
 
-        {(state !== "ready" || !filtered.length) && (
+        {state === "loading" && <PresetLoading view={view} />}
+      {state !== "loading" && (state === "failed" || !filtered.length) && (
           <div role="status" className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
             {t(state === "ready" ? "visualGallery.empty" : `visualGallery.${state}`)}
             {state === "failed" && (

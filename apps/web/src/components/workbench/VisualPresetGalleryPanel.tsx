@@ -1,3 +1,4 @@
+import { PresetLoading } from "./PresetLoading"
 import { useEffect, useRef, useState } from "react"
 import { useReducedMotion } from "motion/react"
 import { Copy, MessageSquarePlus, Play, Search, Sparkles } from "@/components/ui/icons"
@@ -16,7 +17,7 @@ import { TextField } from "@/components/ui/text-field-clean"
 import { apiFetch } from "@/lib/api"
 import { useOptionalWorkbench } from "./WorkbenchContext"
 
-type VisualKind = "block" | "text_preset"
+type VisualKind = "block" | "text_preset" | "color_grade"
 
 interface VisualPreset {
   id: string
@@ -53,6 +54,7 @@ export default function VisualPresetGalleryPanel({
   kind,
   view = "grid",
   hideToolbar = false,
+  hideEmpty = false,
   query: queryProp,
   category: categoryProp,
   onCategoriesChange,
@@ -64,6 +66,8 @@ export default function VisualPresetGalleryPanel({
   view?: "grid" | "list"
   /** Hide built-in search/category bar when hosted inside /presets's shared toolbar. */
   hideToolbar?: boolean
+  /** Suppress empty-state banner when composed inside a multi-section page. */
+  hideEmpty?: boolean
   query?: string
   category?: string
   onCategoriesChange?: (categories: { value: string; label: string }[]) => void
@@ -89,7 +93,7 @@ export default function VisualPresetGalleryPanel({
 
   useEffect(() => {
     const abort = new AbortController()
-    const path = kind === "block" ? "blocks" : "text-presets"
+    const path = kind === "block" ? "blocks" : kind === "color_grade" ? "color-grades" : "text-presets"
     async function load() {
       setState("loading")
       const collected: VisualPreset[] = []
@@ -156,8 +160,13 @@ export default function VisualPresetGalleryPanel({
   }
 
   const handleAction = (row: VisualPreset, title: string) => {
-    const instruction = t(kind === "block" ? "visualGallery.blockInstruction" : "visualGallery.textInstruction",
-      { name: title, id: row.id })
+    const key =
+      kind === "block"
+        ? "visualGallery.blockInstruction"
+        : kind === "color_grade"
+          ? "visualGallery.colorGradeInstruction"
+          : "visualGallery.textInstruction"
+    const instruction = t(key, { name: title, id: row.id })
     if (workbench) {
       if (workbench.citeText(instruction + " ")) toast.success(t("soundLab.cited"))
       else toast.error(t("visualGallery.citeFailed"))
@@ -173,8 +182,13 @@ export default function VisualPresetGalleryPanel({
   }
 
   const handleCopy = (row: VisualPreset, title: string) => {
-    const instruction = t(kind === "block" ? "visualGallery.blockInstruction" : "visualGallery.textInstruction",
-      { name: title, id: row.id })
+    const key =
+      kind === "block"
+        ? "visualGallery.blockInstruction"
+        : kind === "color_grade"
+          ? "visualGallery.colorGradeInstruction"
+          : "visualGallery.textInstruction"
+    const instruction = t(key, { name: title, id: row.id })
     void navigator.clipboard?.writeText(instruction).then(() => {
       toast.success(t("common.copied"))
     })
@@ -205,7 +219,17 @@ export default function VisualPresetGalleryPanel({
     )
   }
 
-  return <section className="flex min-h-0 flex-1 flex-col" aria-label={t(kind === "block" ? "visualGallery.blocks" : "visualGallery.text")}>
+  if (hideEmpty && state === "ready" && filtered.length === 0) return null
+
+  const sectionLabel = t(
+    kind === "block"
+      ? "visualGallery.blocks"
+      : kind === "color_grade"
+        ? "visualGallery.colorGrades"
+        : "visualGallery.text",
+  )
+
+  return <section className="flex min-h-0 flex-1 flex-col" aria-label={sectionLabel}>
     {!hideToolbar ? (
       <div className="flex shrink-0 items-center gap-2 px-3 py-3">
         <TextField size="sm" type="search" className="min-w-0 flex-1" prefix={<Search size={14} />}
@@ -311,7 +335,8 @@ export default function VisualPresetGalleryPanel({
           })}
         </div>
       ) : null}
-      {(state !== "ready" || !filtered.length) && <div role="status" className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
+      {state === "loading" && <PresetLoading view={view} />}
+      {state !== "loading" && (state === "failed" || !filtered.length) && <div role="status" className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
         {t(state === "ready" ? "visualGallery.empty" : `visualGallery.${state}`)}
         {state === "failed" && <Button size="sm" variant="ghost" onClick={() => setRetry(v => v + 1)}>{t("soundLab.retry")}</Button>}
       </div>}

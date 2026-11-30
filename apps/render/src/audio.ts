@@ -123,6 +123,86 @@ export async function verifyAudioWindow(
   return true;
 }
 
+export function buildSpeedAudioFilterChain(rate: number, preservePitch: boolean): string {
+  const clamped = Math.max(0.25, Math.min(4.0, rate));
+  if (!preservePitch) {
+    const newRate = Math.max(8000, Math.round(48000 * clamped));
+    return `aresample=48000,asetrate=${newRate},aresample=48000`;
+  }
+  const factors: number[] = [];
+  let remaining = clamped;
+  while (remaining > 2.0 + 1e-6) {
+    factors.push(2.0);
+    remaining /= 2.0;
+  }
+  while (remaining < 0.5 - 1e-6) {
+    factors.push(0.5);
+    remaining /= 0.5;
+  }
+  factors.push(Number(remaining.toFixed(6)));
+  return [...factors.map((f) => `atempo=${f}`), "aresample=48000"].join(",");
+}
+
+export async function renderSpeedAudioWav(
+  inputPath: string,
+  outputWavPath: string,
+  options: {
+    startSeconds: number;
+    sourceDurationSeconds: number;
+    playbackRate: number;
+    preservePitch: boolean;
+    outputDurationSeconds: number;
+  },
+): Promise<boolean> {
+  const ffprobe = resolveFfBinary("ffprobe");
+  const { stdout } = await execFileAsync(
+    ffprobe,
+    ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "json", inputPath],
+    ffSpawnOpts(ffprobe),
+  );
+  const parsed = JSON.parse(stdout) as { streams?: unknown[] };
+  if (!Array.isArray(parsed.streams) || parsed.streams.length === 0) {
+    return false;
+  }
+  const ffmpeg = resolveFfBinary("ffmpeg");
+  const filter = buildSpeedAudioFilterChain(options.playbackRate, options.preservePitch);
+  const outSamples = Math.max(1, Math.round(options.outputDurationSeconds * 48000));
+  const fullFilter = `${filter},apad,atrim=end_sample=${outSamples}`;
+  const tmpPath = `${outputWavPath}.tmp.${process.pid}.wav`;
+  try {
+    await execFileAsync(
+      ffmpeg,
+      [
+        "-y",
+        "-v",
+        "error",
+        "-ss",
+        options.startSeconds.toFixed(6),
+        "-t",
+        Math.max(0.01, options.sourceDurationSeconds).toFixed(6),
+        "-i",
+        inputPath,
+        "-vn",
+        "-af",
+        fullFilter,
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+        tmpPath,
+      ],
+      ffSpawnOpts(ffmpeg),
+    );
+    await fs.rename(tmpPath, outputWavPath);
+    return true;
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
 export async function normalizeLoudness(
   videoPath: string,
   expectedSamples: number,

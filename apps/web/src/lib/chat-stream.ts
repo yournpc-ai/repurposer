@@ -21,6 +21,7 @@
  * duplicate user row while the aborted turn was stamped failed).
  */
 
+import { rememberContextUsage } from "./contextUsage"
 import { fetchEventSource } from "@microsoft/fetch-event-source"
 
 import { API_URL, UNAUTHORIZED_EVENT, WALLET_REFRESH_EVENT } from "@/lib/api"
@@ -282,6 +283,9 @@ function streamTurn<T>(
           case "delta":
             onDelta?.(frame.text, frame.messageId)
             break
+          case "context_usage":
+            rememberContextUsage(frame.usage)
+            break
           case "thinking":
             onThinking?.(frame.payload)
             break
@@ -484,6 +488,9 @@ export function streamConversationEvents(
               break
             case "delta":
               handlers.onDelta?.(frame.text, frame.messageId)
+              break
+            case "context_usage":
+              rememberContextUsage(frame.usage)
               break
             case "thinking":
               handlers.onThinking?.(frame.payload)

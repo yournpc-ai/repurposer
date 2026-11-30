@@ -8,26 +8,26 @@ import {
   List,
   Mic,
   Music2,
+  Palette,
   Search,
-  Sparkles,
   Type,
 } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select } from "@/components/ui/select-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
+import { PresetLoading } from "@/components/workbench/PresetLoading"
 import { TextField } from "@/components/ui/text-field-clean"
 import { useAuth } from "@/lib/auth-context"
 
+const MotionPresetsPanel = lazy(
+  () => import("@/components/workbench/MotionPresetsPanel"),
+)
 const VisualPresetGalleryPanel = lazy(
   () => import("@/components/workbench/VisualPresetGalleryPanel"),
 )
 const FontLibraryPanel = lazy(
   () => import("@/components/workbench/FontLibraryPanel"),
-)
-const MotionKitPreviewPanel = lazy(
-  () => import("@/components/workbench/MotionKitPreviewPanel"),
 )
 const MusicLibraryPanel = lazy(
   () => import("@/components/workbench/MusicLibraryPanel"),
@@ -39,7 +39,7 @@ const SoundLabPanel = lazy(
   () => import("@/components/workbench/SoundLabPanel"),
 )
 
-type PresetSection = "block" | "text_preset" | "fonts" | "kit" | "music" | "voices" | "sounds"
+type PresetSection = "motion" | "text_preset" | "color_grade" | "fonts" | "music" | "voices" | "sounds"
 type PresetView = "list" | "grid"
 
 export const Route = createFileRoute("/_app/presets")({
@@ -49,12 +49,11 @@ export const Route = createFileRoute("/_app/presets")({
 function PresetsPage() {
   const { t } = useTranslation()
   const { user } = useAuth()
-  const [section, setSection] = useState<PresetSection>("block")
+  const [section, setSection] = useState<PresetSection>("motion")
   const [view, setView] = useState<PresetView>("list")
   const [query, setQuery] = useState("")
   const [category, setCategory] = useState("")
   const [categories, setCategories] = useState<{ value: string; label: string }[]>([])
-  const [count, setCount] = useState<number | null>(null)
 
   useEffect(() => {
     try {
@@ -79,65 +78,60 @@ function PresetsPage() {
       </header>
 
       <section aria-label={t("workbench.tabs.presets")} className="flex flex-col gap-5">
-        <div className="flex flex-col gap-3 border-b border-subtle pb-3 sm:flex-row sm:items-center sm:justify-between">
-          <SegmentedControl<PresetSection>
-            kind="tabs"
-            aria-label={t("workbench.tabs.presets")}
-            value={section}
-            onChange={(next) => {
-              setSection(next)
-              setCategory("")
-              setQuery("")
-              setCount(null)
-            }}
-            variant="underline"
-            options={[
-              {
-                value: "block",
-                label: t("visualGallery.blocks"),
-                icon: <Layers size={15} />,
-                count: section === "block" && count != null ? count : undefined,
-              },
-              {
-                value: "text_preset",
-                label: t("visualGallery.text"),
-                icon: <Type size={15} />,
-                count: section === "text_preset" && count != null ? count : undefined,
-              },
-              {
-                value: "fonts",
-                label: t("visualGallery.fonts"),
-                icon: <Languages size={15} />,
-                count: section === "fonts" && count != null ? count : undefined,
-              },
-              {
-                value: "kit",
-                label: t("visualGallery.kit"),
-                icon: <Sparkles size={15} />,
-                count: section === "kit" && count != null ? count : undefined,
-              },
-              {
-                value: "music",
-                label: t("visualGallery.music"),
-                icon: <Music2 size={15} />,
-                count: section === "music" && count != null ? count : undefined,
-              },
-              {
-                value: "voices",
-                label: t("visualGallery.voices"),
-                icon: <Mic size={15} />,
-                count: section === "voices" && count != null ? count : undefined,
-              },
-              {
-                value: "sounds",
-                label: t("visualGallery.sounds"),
-                icon: <AudioLines size={15} />,
-              },
-            ]}
-          />
+        <div className="flex flex-col gap-3 border-b border-subtle pb-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0">
+            <SegmentedControl<PresetSection>
+              kind="tabs"
+              aria-label={t("workbench.tabs.presets")}
+              value={section}
+              onChange={(next) => {
+                setSection(next)
+                setCategory("")
+                setQuery("")
+              }}
+              variant="underline"
+              options={[
+                {
+                  value: "motion",
+                  label: t("visualGallery.motion"),
+                  icon: <Layers size={15} />,
+                },
+                {
+                  value: "text_preset",
+                  label: t("visualGallery.text"),
+                  icon: <Type size={15} />,
+                },
+                {
+                  value: "color_grade",
+                  label: t("visualGallery.colorGrades"),
+                  icon: <Palette size={15} />,
+                },
+                {
+                  value: "fonts",
+                  label: t("visualGallery.fonts"),
+                  icon: <Languages size={15} />,
+                },
+                {
+                  value: "music",
+                  label: t("visualGallery.music"),
+                  icon: <Music2 size={15} />,
+                },
+                {
+                  value: "voices",
+                  label: t("visualGallery.voices"),
+                  icon: <Mic size={15} />,
+                },
+                {
+                  value: "sounds",
+                  label: t("visualGallery.sounds"),
+                  icon: <AudioLines size={15} />,
+                },
+              ]}
+            />
+          </div>
 
-          {section !== "sounds" ? (
-            <div className="flex flex-wrap items-center gap-2">
+          {section !== "sounds" && section !== "motion" ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               {categories.length > 0 ? (
                 <Select
                   size="sm"
@@ -197,14 +191,23 @@ function PresetsPage() {
 
         <div>
           <Suspense
-            fallback={
-              <div className="flex h-48 items-center justify-center">
-                <Spinner size={18} />
-              </div>
-            }
+            fallback={<PresetLoading view={view} />}
           >
             {section === "sounds" ? (
               <SoundLabPanel standalone />
+            ) : section === "motion" ? (
+              <MotionPresetsPanel
+                view={view}
+                onViewChange={(next) => {
+                  setView(next)
+                  try {
+                    localStorage.setItem("presets-view", next)
+                  } catch {
+                    // Keep session choice
+                  }
+                }}
+                cacheScope={user?.id ?? "guest"}
+              />
             ) : section === "fonts" ? (
               <FontLibraryPanel
                 view={view}
@@ -212,15 +215,6 @@ function PresetsPage() {
                 query={query}
                 category={category}
                 onCategoriesChange={setCategories}
-                onCountChange={setCount}
-              />
-            ) : section === "kit" ? (
-              <MotionKitPreviewPanel
-                view={view}
-                query={query}
-                category={category}
-                onCategoriesChange={setCategories}
-                onCountChange={setCount}
               />
             ) : section === "music" ? (
               <MusicLibraryPanel
@@ -229,7 +223,6 @@ function PresetsPage() {
                 query={query}
                 category={category}
                 onCategoriesChange={setCategories}
-                onCountChange={setCount}
               />
             ) : section === "voices" ? (
               <VoiceLibraryPanel
@@ -238,7 +231,6 @@ function PresetsPage() {
                 query={query}
                 category={category}
                 onCategoriesChange={setCategories}
-                onCountChange={setCount}
               />
             ) : (
               <VisualPresetGalleryPanel
@@ -249,7 +241,6 @@ function PresetsPage() {
                 query={query}
                 category={category}
                 onCategoriesChange={setCategories}
-                onCountChange={setCount}
               />
             )}
           </Suspense>

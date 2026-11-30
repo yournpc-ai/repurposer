@@ -141,12 +141,12 @@ export function AccountConsole({ onClose }: { onClose: () => void }) {
         <div className={rowLayout}>
           <Palette className={rowIcon} />
           <span>{t("common.theme")}</span>
-          <AppearanceChoice compact className="w-[96px]" />
+          <AppearanceChoice compact className="account-preference-choice" />
         </div>
         <div className={rowLayout}>
           <Languages className={rowIcon} />
           <span>{t("common.language")}</span>
-          <LanguageChoice compact className="w-[96px]" />
+          <LanguageChoice compact className="account-preference-choice" />
         </div>
         <button
           type="button"

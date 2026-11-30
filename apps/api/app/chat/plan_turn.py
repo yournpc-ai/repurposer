@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.candidate_correction import CandidateRejected, CandidateScope
@@ -172,6 +172,8 @@ class PlanTurn:
         # Latest sanitized checklist steps from update_steps + lightweight eval metadata.
         self._can_refine_steps = False
         self._latest_steps: list[dict[str, str]] | None = None
+        self._resumed_roadmap_steps: list[dict[str, str]] | None = None
+        self._resumed_from_interrupted = False
         self._last_eval_meta: dict[str, Any] = {}
 
     # ---- assembly (the retired _plan_turn's pre-call block, verbatim) ------
@@ -211,6 +213,64 @@ class PlanTurn:
             hydrated_steps = sanitize_steps(raw_opening_steps)
             if hydrated_steps:
                 self._latest_steps = hydrated_steps
+            elif recent:
+                import re
+
+                # If the immediately preceding user turn was interrupted/cancelled with an
+                # unfinished roadmap, carry it forward seamlessly instead of reinventing
+                # discovery from scratch when the user says "继续" / "continue".
+                prev_opening = next(
+                    (
+                        msg
+                        for msg in reversed(recent)
+                        if msg.role == "user" and msg.id != self.turn_id
+                    ),
+                    None,
+                )
+                if prev_opening is not None:
+                    # Also check the settled assistant row of prev_opening in case frozen steps
+                    # were stamped there (e.g. no_progress / exhausted turns end turn_state="settled"
+                    # with a step marked "stopped" or "failed").
+                    prev_settled_msg = next(
+                        (
+                            msg
+                            for msg in reversed(recent)
+                            if msg.role == "assistant"
+                            and msg.turn_id == prev_opening.id
+                            and (msg.intent or {}).get("steps")
+                        ),
+                        None,
+                    )
+                    prev_steps = sanitize_steps(
+                        ((prev_settled_msg.intent or {}).get("steps") if prev_settled_msg else None)
+                        or (prev_opening.intent or {}).get("steps")
+                    )
+                    has_interrupted_step = bool(
+                        prev_steps
+                        and any(step["status"] in {"stopped", "failed", "in_progress"} for step in prev_steps)
+                    )
+                    is_interrupted_turn = prev_opening.turn_state in {"failed", "cancelled"} or has_interrupted_step
+                    if is_interrupted_turn and prev_steps and any(step["status"] != "done" for step in prev_steps):
+                        resumed: list[dict[str, str]] = []
+                        promoted = False
+                        for step in prev_steps:
+                            st = step["status"]
+                            if st == "done":
+                                resumed.append({"title": step["title"], "status": "done"})
+                            elif not promoted:
+                                resumed.append({"title": step["title"], "status": "in_progress"})
+                                promoted = True
+                            else:
+                                resumed.append({"title": step["title"], "status": "pending"})
+                        self._resumed_roadmap_steps = resumed
+                        self._resumed_from_interrupted = True
+                        cleaned_utt = re.sub(r"[\s！!。.?？,，~～]+", "", (text or "").strip().lower())
+                        if cleaned_utt in {
+                            "继续", "继续吧", "继续做", "继续剪", "接着", "接着做", "接着来", "接着剪", "重试", "恢复",
+                            "continue", "resume", "retry", "goon", "proceed", "keepgoing",
+                        }:
+                            self._latest_steps = resumed
+                            await self._persist_live_steps(resumed)
 
         # 建议点选落地解算 (ADR-099 §4): a pick-carrying request resolves
         # its provenance NOW — the note (fresh = the control event named;
@@ -1067,21 +1127,60 @@ class PlanTurn:
         return None
 
     async def _persist_live_steps(self, steps: list[dict[str, str]]) -> None:
-        """Persist the latest checklist onto the opening row so mid-turn refreshes keep it."""
+        """Persist mid-turn checklist updates on an independent short transaction so refreshes keep live progress."""
         if self.turn_id is None or not steps:
             return
         try:
             from app.models.database import AsyncSessionLocal
 
             async with AsyncSessionLocal() as steps_db:
-                opening = await steps_db.get(Message, self.turn_id)
-                if opening is not None:
-                    opening_intent = dict(opening.intent or {})
-                    opening_intent["steps"] = steps
-                    opening.intent = opening_intent
-                    await steps_db.commit()
+                await steps_db.execute(text("SET LOCAL lock_timeout = '3s'"))
+                opening = (
+                    await steps_db.execute(
+                        select(Message)
+                        .where(Message.id == self.turn_id)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if (
+                    opening is None
+                    or opening.turn_state in {"cancelled", "retracted"}
+                    or bool((opening.intent or {}).get("stop_requested_at"))
+                ):
+                    return
+                opening_intent = dict(opening.intent or {})
+                opening_intent["steps"] = steps
+                opening.intent = opening_intent
+                await steps_db.commit()
         except Exception:
             logger.warning("plan_turn_persist_live_steps_failed", turn_id=str(self.turn_id), exc_info=True)
+
+    async def _stamp_final_steps_on_opening(self, steps: list[dict[str, str]]) -> None:
+        """Persist settled checklist onto the opening row within the outer turn transaction.
+
+        Must reuse ``self.db`` (never open a second session) because degrade paths
+        may already hold a row lock on the opening message in ``self.db``.
+        """
+        if self.turn_id is None or not steps:
+            return
+        opening = (
+            await self.db.execute(
+                select(Message)
+                .where(Message.id == self.turn_id)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if (
+            opening is None
+            or opening.turn_state in {"cancelled", "retracted"}
+            or bool((opening.intent or {}).get("stop_requested_at"))
+        ):
+            return
+        opening_intent = dict(opening.intent or {})
+        opening_intent["steps"] = steps
+        opening.intent = opening_intent
+        await self.db.flush()
 
     async def _stamp_turn_metadata(self, message: Message | None, *, completed: bool) -> None:
         """Stamp finalized steps, turn_prose boundary, and eval_meta onto the settled assistant row."""
@@ -1106,7 +1205,7 @@ class PlanTurn:
         if final_steps:
             intent["steps"] = final_steps
             if not paused:
-                await self._persist_live_steps(final_steps)
+                await self._stamp_final_steps_on_opening(final_steps)
         eval_meta = dict(self._last_eval_meta)
         base_ref = getattr(self, "_video_base_ref", None) or {}
         pending_pres = self._video_presentation_pending or {}
@@ -1481,6 +1580,12 @@ async def run_plan_turn(
                 await base_on_loop_event(event)
 
         on_loop_event = on_loop_event_with_retract
+        if turn._resumed_from_interrupted and turn._latest_steps and base_on_loop_event is not None:
+            from app.chat.turn_tools import UpdateStepsArgs
+
+            await base_on_loop_event(
+                ReadExecuting(tool_name="update_steps", params=UpdateStepsArgs(steps=turn._latest_steps))
+            )
         base_on_interim_prose = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
 
         async def on_interim_prose_after_flush(text: str) -> None:
@@ -1548,7 +1653,8 @@ async def run_plan_turn(
             "target_hint": target_hint,
             "creative_state": creative_state_for_pending(current_pending),
             "compact_summary": compact_summary,
-            "current_steps": turn._latest_steps,
+            "current_steps": turn._latest_steps or turn._resumed_roadmap_steps,
+            "resumed_from_interrupted": turn._resumed_from_interrupted,
         })
         target = (assembly.caller_state or {}).get("video_target") or {}
         turn._video_preview_style = target.get("composition_style_input")
@@ -1605,6 +1711,11 @@ async def run_plan_turn(
         **turn.infer_kwargs,
     )
     outcome = await turn.finish(result)
+    if result.context_usage is not None and turn_id is not None:
+        from app.chat.conversation_context import lock_context
+
+        locked = await lock_context(db, turn.conversation_id, owner_id=user_id)
+        locked.context = {**(locked.context or {}), "context_usage": result.context_usage.payload(locked.id)}
     if (
         outcome[0] is not None
         and turn_id is not None

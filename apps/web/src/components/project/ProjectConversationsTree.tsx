@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import {
   ArrowRight,
@@ -26,7 +26,6 @@ import { IconButton } from "@/components/ui/icon-button-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { apiFetch } from "@/lib/api"
-import { AuthContext } from "@/lib/auth-context"
 import {
   compactConversation,
   CONVERSATION_ACTIVITY_EVENT,
@@ -36,6 +35,7 @@ import {
   getConversationActivitySnapshot,
   listProjectConversations,
   markConversationSeen,
+  notifyConversationsChanged,
   renameConversation,
   type ProjectConversationSummary,
 } from "@/lib/workbench"
@@ -51,6 +51,7 @@ interface SidebarProject {
 }
 
 export interface ProjectConversationsTreeProps {
+  tree: ReturnType<typeof useSidebarProjects>
   projectId?: string
   activeConversationId?: string
   /** When the sidebar is folded into its 48px icon rail, show compact project folder icons. */
@@ -102,16 +103,7 @@ function formatCompactAge(
   return `${diffDays}d`
 }
 
-export function ProjectConversationsTree({
-  projectId,
-  activeConversationId,
-  collapsed = false,
-  onNavigate,
-}: ProjectConversationsTreeProps) {
-  const { t, i18n } = useTranslation()
-  const isZh = Boolean(i18n?.language?.startsWith("zh"))
-  const navigate = useNavigate()
-  const authUserId = useContext(AuthContext)?.user?.id ?? null
+export function useSidebarProjects(projectId: string | undefined, collapsed: boolean, enabled: boolean) {
   const [projects, setProjects] = useState<SidebarProject[]>([])
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() =>
     projectId ? new Set([projectId]) : new Set(),
@@ -119,10 +111,126 @@ export function ProjectConversationsTree({
   const [conversationsByProject, setConversationsByProject] = useState<
     Record<string, ProjectConversationSummary[]>
   >({})
-  const [loadedProjects, setLoadedProjects] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  )
-  const fetchedProjectsRef = useRef<Set<string>>(new Set())
+  const projectRequest = useRef(0)
+  const conversationRequests = useRef(new Map<string, number>())
+  const loadConversations = useCallback(async (pid: string, refresh = false) => {
+    if (!enabled || (!refresh && conversationRequests.current.has(pid))) return
+    const sequence = (conversationRequests.current.get(pid) ?? 0) + 1
+    conversationRequests.current.set(pid, sequence)
+    try {
+      const list = await listProjectConversations(pid)
+      if (conversationRequests.current.get(pid) === sequence && Array.isArray(list)) {
+        setConversationsByProject((prev) => ({ ...prev, [pid]: list }))
+      }
+    } catch {
+      if (conversationRequests.current.get(pid) === sequence) conversationRequests.current.delete(pid)
+    }
+  }, [enabled])
+
+  // Load recent projects for the sidebar Projects list.
+  const loadProjects = useCallback(async () => {
+    if (!enabled) return
+    const sequence = ++projectRequest.current
+    try {
+      const res = await apiFetch(
+        "/api/v1/projects?skip=0&limit=10&include_thumbnail=false",
+        { toast: false },
+      )
+      if (!res.ok) return
+      const rows = (await res.json()) as {
+        id?: string
+        title?: string
+        status?: string | null
+        language?: string | null
+        created_at?: string | null
+        updated_at?: string | null
+      }[]
+      if (sequence !== projectRequest.current || !Array.isArray(rows)) return
+      const parsed = rows
+        .filter((r): r is { id: string } & typeof r => Boolean(r?.id))
+        .map((r) => ({
+          id: r.id,
+          title: r.title || "",
+          status: r.status ?? null,
+          language: r.language ?? null,
+          created_at: r.created_at ?? null,
+          updated_at: r.updated_at ?? null,
+        }))
+      setProjects(parsed)
+    } catch {
+      // Keep existing project list on transient fetch error
+    }
+  }, [enabled])
+
+  useEffect(() => {
+    void loadProjects()
+  }, [loadProjects])
+
+  useEffect(() => {
+    const onFocus = () => {
+      void loadProjects()
+    }
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [loadProjects])
+
+  const firstProjectId = projects[0]?.id
+  useEffect(() => {
+    if (!projectId && firstProjectId) setExpandedIds(prev => prev.size ? prev : new Set([firstProjectId]))
+  }, [firstProjectId, projectId])
+
+  // Always keep the active project expanded.
+  useEffect(() => {
+    if (!projectId) return
+    setExpandedIds((prev) => {
+      if (prev.has(projectId)) return prev
+      const next = new Set(prev)
+      next.add(projectId)
+      return next
+    })
+  }, [projectId])
+
+  // Load conversations once per expanded project when sidebar is expanded.
+  useEffect(() => {
+    if (collapsed) return
+    for (const pid of expandedIds) {
+      void loadConversations(pid)
+    }
+  }, [expandedIds, collapsed, loadConversations])
+
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string }>).detail
+      void loadProjects()
+      if (detail?.projectId) {
+        void loadConversations(detail.projectId, true)
+      }
+    }
+    window.addEventListener(CONVERSATIONS_CHANGED_EVENT, onChanged)
+    return () =>
+      window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, onChanged)
+  }, [loadConversations, loadProjects])
+
+  return {
+    projects, setProjects, expandedIds, setExpandedIds,
+    conversationsByProject, setConversationsByProject, loadConversations,
+  }
+}
+
+export function ProjectConversationsTree({
+  projectId,
+  activeConversationId,
+  collapsed = false,
+  onNavigate,
+  tree,
+}: ProjectConversationsTreeProps) {
+  const { t, i18n } = useTranslation()
+  const isZh = Boolean(i18n?.language?.startsWith("zh"))
+  const navigate = useNavigate()
+  const {
+    projects, setProjects, expandedIds, setExpandedIds,
+    conversationsByProject, setConversationsByProject, loadConversations,
+  } = tree
   const [creatingForProject, setCreatingForProject] = useState<string | null>(
     null,
   )
@@ -154,111 +262,6 @@ export function ProjectConversationsTree({
     return () => window.clearInterval(timer)
   }, [])
 
-  const loadConversations = useCallback(async (pid: string) => {
-    fetchedProjectsRef.current.add(pid)
-    try {
-      const list = await listProjectConversations(pid)
-      if (Array.isArray(list)) {
-        setConversationsByProject((prev) => ({ ...prev, [pid]: list }))
-      }
-    } catch {
-      // Keep existing tree visible on transient fetch error
-    } finally {
-      setLoadedProjects((prev) => {
-        if (prev.has(pid)) return prev
-        const next = new Set(prev)
-        next.add(pid)
-        return next
-      })
-    }
-  }, [])
-
-  // Load recent projects for the sidebar Projects list.
-  const loadProjects = useCallback(async () => {
-    try {
-      const res = await apiFetch(
-        "/api/v1/projects?skip=0&limit=10&include_thumbnail=false",
-        { toast: false },
-      )
-      if (!res.ok) return
-      const rows = (await res.json()) as {
-        id?: string
-        title?: string
-        status?: string | null
-        language?: string | null
-        created_at?: string | null
-        updated_at?: string | null
-      }[]
-      if (!Array.isArray(rows)) return
-      const parsed = rows
-        .filter((r): r is { id: string } & typeof r => Boolean(r?.id))
-        .map((r) => ({
-          id: r.id,
-          title: r.title || t("common.untitled"),
-          status: r.status ?? null,
-          language: r.language ?? null,
-          created_at: r.created_at ?? null,
-          updated_at: r.updated_at ?? null,
-        }))
-      setProjects(parsed)
-      if (!projectId && parsed[0]) {
-        setExpandedIds((prev) =>
-          prev.size > 0 ? prev : new Set([parsed[0].id]),
-        )
-      }
-    } catch {
-      // Keep existing project list on transient fetch error
-    }
-  }, [projectId, t])
-
-  useEffect(() => {
-    void loadProjects()
-  }, [loadProjects, authUserId])
-
-  useEffect(() => {
-    const onFocus = () => {
-      void loadProjects()
-    }
-    window.addEventListener("focus", onFocus)
-    return () => window.removeEventListener("focus", onFocus)
-  }, [loadProjects])
-
-  // Always keep the active project expanded.
-  useEffect(() => {
-    if (!projectId) return
-    setExpandedIds((prev) => {
-      if (prev.has(projectId)) return prev
-      const next = new Set(prev)
-      next.add(projectId)
-      return next
-    })
-  }, [projectId])
-
-  // Load conversations once per expanded project when sidebar is expanded.
-  useEffect(() => {
-    if (collapsed) return
-    for (const pid of expandedIds) {
-      if (!fetchedProjectsRef.current.has(pid)) {
-        void loadConversations(pid)
-      }
-    }
-  }, [expandedIds, collapsed, loadConversations])
-
-  useEffect(() => {
-    const onChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ projectId?: string }>).detail
-      void loadProjects()
-      if (detail?.projectId) {
-        void loadConversations(detail.projectId)
-      } else if (projectId) {
-        void loadConversations(projectId)
-      }
-    }
-    window.addEventListener(CONVERSATIONS_CHANGED_EVENT, onChanged)
-    return () =>
-      window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, onChanged)
-  }, [projectId, loadConversations, loadProjects])
-
   // Keep projects in true server-returned recency order (last chat timestamp desc).
   // Never hoist a clicked/active project to index 0; only append if deep-linked
   // outside the fetched top-N window.
@@ -268,7 +271,7 @@ export function ProjectConversationsTree({
     for (const p of projects) {
       if (seen.has(p.id)) continue
       seen.add(p.id)
-      list.push(p)
+      list.push(p.title ? p : { ...p, title: t("common.untitled") })
     }
     if (projectId && !seen.has(projectId)) {
       list.push({
@@ -362,6 +365,7 @@ export function ProjectConversationsTree({
               p.id === renamingProject.id ? { ...p, title: trimmed } : p,
             ),
           )
+          notifyConversationsChanged()
           setRenamingProject(null)
         }
       }
@@ -533,11 +537,7 @@ export function ProjectConversationsTree({
                 type="button"
                 aria-label={proj.title}
                 aria-current={isCurrent ? "page" : undefined}
-                onPointerEnter={() => {
-                  if (!fetchedProjectsRef.current.has(proj.id)) {
-                    void loadConversations(proj.id)
-                  }
-                }}
+                onPointerEnter={() => void loadConversations(proj.id)}
                 onClick={() => {
                   onNavigate?.()
                   void navigate({
@@ -576,7 +576,7 @@ export function ProjectConversationsTree({
           const isExpanded = expandedIds.has(proj.id)
           const isCurrentProject = proj.id === projectId
           const items = conversationsByProject[proj.id] ?? []
-          const isLoaded = loadedProjects.has(proj.id)
+          const isLoaded = conversationsByProject[proj.id] !== undefined
           const resolvedActiveId = isCurrentProject
             ? (activeConversationId ?? items[0]?.id)
             : undefined
@@ -595,11 +595,7 @@ export function ProjectConversationsTree({
                   <button
                     type="button"
                     aria-expanded={isExpanded}
-                    onPointerEnter={() => {
-                      if (!fetchedProjectsRef.current.has(proj.id)) {
-                        void loadConversations(proj.id)
-                      }
-                    }}
+                    onPointerEnter={() => void loadConversations(proj.id)}
                     onClick={() => toggleProject(proj.id)}
                     className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
                   >

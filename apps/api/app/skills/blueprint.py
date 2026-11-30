@@ -114,6 +114,7 @@ _CONTENT_PROP_KEYS: dict[str, set[str]] = {
     "product_showcase": {"url_bar", "badge", "callout", "callout_steps", "cursor"},
     "metric_grid": {"eyebrow", "title", "items"},
     "closing_cta": {"brand_name", "tagline", "cta_label", "url_text"},
+    "editorial_grid_frame": {"headline", "subline", "annotations"},
 }
 
 _NARRATIVE_STYLE = {"theme", "backdrop_style", "accent_color", "show_backdrop"}
@@ -133,6 +134,7 @@ _STYLE_PROP_KEYS: dict[str, set[str]] = {
     "bento_features": _NARRATIVE_STYLE | {"highlight_index"},
     "data_chart": _NARRATIVE_STYLE | {"highlight_index", "chart_type"},
     "quote_proof": _NARRATIVE_STYLE | {"highlight_at_s"},
+    "editorial_grid_frame": _NARRATIVE_STYLE | {"mode", "grid_beats_s", "blur_backdrop", "frosted_bar"},
     "statement_hook": {"backdrop_style", "highlight_at_s", "theme", "layout_variant", "accent_color", "entrance_duration_s", "exit_duration_s", "show_backdrop"},
     "product_showcase": {"camera_preset", "backdrop_style", "scroll_from_y", "scroll_to_y", "theme", "chrome_mode", "camera_motion", "entrance_duration_s", "zoom_scale", "focus_x", "focus_y", "accent_color", "show_backdrop"},
     "metric_grid": {"backdrop_style", "columns", "theme", "accent_color", "stagger_s", "count_up", "show_backdrop"},

@@ -170,7 +170,7 @@ LOG_WEB=/tmp/rep-web.log
 : > "$LOG_API"; : > "$LOG_WORKER"; : > "$LOG_RENDER"; : > "$LOG_WEB"
 
 api_command() {
-  ( cd "$ROOT/apps/api" && uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000 2>&1 | tee -a "$LOG_API" )
+  ( cd "$ROOT/apps/api" && uv run uvicorn app.main:app --reload --reload-dir app --host 0.0.0.0 --port 8000 2>&1 | tee -a "$LOG_API" )
 }
 worker_command() {
   (

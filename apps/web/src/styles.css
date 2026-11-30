@@ -568,6 +568,19 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   caret-color: var(--foreground);
 }
 
+/* The account popover shares the preference controls with Settings, at menu density. */
+.account-preference-choice.ui-seg[data-size="sm"] {
+  --ui-seg-px: 6px;
+  --ui-seg-fs: 11.5px;
+  --ui-seg-icon: 12px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .account-preference-choice.ui-seg[data-size="sm"] {
+    --ui-seg-h: 22px;
+  }
+}
+
 :root {
   color-scheme: light;
 
@@ -1027,4 +1040,32 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 
 @media (prefers-reduced-motion: reduce) {
   .landing-skills-frames { transition: none; }
+}
+
+/* Use the Clean small button's visual dimensions inside a comfortable hit area. */
+.composer-control,
+.ui-icbc.composer-control {
+  --composer-hit: 36px;
+  --composer-inset: calc((var(--composer-hit) - 24px) / 2);
+  height: var(--composer-hit);
+  box-sizing: border-box;
+  border: var(--composer-inset) solid transparent;
+  border-radius: calc(var(--aui-radius, 6px) + var(--composer-inset));
+  /* affectUI button variants set the background shorthand again on hover. */
+  background-clip: padding-box !important;
+}
+.ui-icbc.composer-control {
+  --icon: 14px;
+  width: var(--composer-hit);
+}
+@media (pointer: coarse) {
+  .composer-control, .ui-icbc.composer-control { --composer-hit: 44px; }
+  .ui-icbc.composer-control::after { inset: 0; }
+}
+
+/* Both Studio themes use the dark floating toolbar label. */
+:root .ui-tipc.composer-tip {
+  --ui-tipc-bg: #101012;
+  --ui-tipc-ink: #fafafa;
+  border: 1px solid rgb(255 255 255 / 15%);
 }

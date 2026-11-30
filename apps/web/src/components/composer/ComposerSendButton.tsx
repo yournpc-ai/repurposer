@@ -14,7 +14,6 @@ export function ComposerSendButton({
   generating,
   stop,
   className,
-  style,
   ...props
 }: ComposerSendButtonProps) {
   const icon = stop ? (
@@ -26,25 +25,10 @@ export function ComposerSendButton({
   )
   return (
     <IconButton
-      variant={stop ? "secondary" : "primary"}
+      variant="primary"
       icon={icon}
       data-stop={stop ? "" : undefined}
-      className={cn(
-        "rounded-full",
-        stop && "hover:bg-destructive/15!",
-        className,
-      )}
-      style={{
-        ["--radius" as string]: "9999px",
-        ["--size" as string]: "32px",
-        ...(stop
-          ? {
-              ["--ui-icbc-icon" as string]: "#ef4444",
-              ["--ui-icbc-ink" as string]: "#ef4444",
-            }
-          : {}),
-        ...style,
-      }}
+      className={cn("composer-control", className)}
       {...props}
     />
   )

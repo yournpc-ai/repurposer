@@ -21,6 +21,7 @@ import { StepTimelineBlock } from "./blocks/StepTimelineBlock";
 import { BentoFeaturesBlock } from "./blocks/BentoFeaturesBlock";
 import { DataChartBlock } from "./blocks/DataChartBlock";
 import { QuoteProofBlock } from "./blocks/QuoteProofBlock";
+import { EditorialGridFrameBlock } from "./blocks/EditorialGridFrameBlock";
 
 function narrative<P>(Block: React.ComponentType<{ props: P; frame: Frame }>) {
   return (props: VideoMotionBlockObject["props"], frame: Frame) => <Block props={props as P} frame={frame} />;
@@ -45,6 +46,7 @@ const narratives = {
   bento_features: narrative(BentoFeaturesBlock),
   data_chart: narrative(DataChartBlock),
   quote_proof: narrative(QuoteProofBlock),
+  editorial_grid_frame: narrative(EditorialGridFrameBlock),
 } satisfies Record<VideoMotionBlockObject["block_id"], (props: VideoMotionBlockObject["props"], frame: Frame) => React.ReactNode>;
 
 export const MotionBlockView: React.FC<{
@@ -66,6 +68,10 @@ export const MotionBlockView: React.FC<{
     scaleUnit: Math.min(layout.width / 1920, layout.height / 1080),
     fontFamily: [...families, '"Inter"', "sans-serif"].join(", "),
     resources: resources.map((res, i) => i === 0 && clip.source?.digest === res.digest ? clip.source.url : res.url),
+    mediaResources: resources.map((res, i) => ({
+      ...res,
+      url: i === 0 && clip.source?.digest === res.digest ? clip.source.url : res.url,
+    })),
   };
   if (!resources.length && clip.source) timing.resources.push(clip.source.url);
   return <div style={containerStyle}>

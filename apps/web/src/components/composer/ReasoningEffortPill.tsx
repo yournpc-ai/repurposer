@@ -3,7 +3,7 @@
 import { useTranslation } from "react-i18next"
 
 import { DropdownMenu, type DropdownMenuItem } from "@/components/ui/dropdown-menu-clean"
-import { ChevronDown, Sparkles } from "@/components/ui/icons"
+import { ChevronDown } from "@/components/ui/icons"
 import {
   REASONING_EFFORT_OPTIONS,
   type ReasoningEffort,
@@ -55,13 +55,12 @@ export function ReasoningEffortPill({
             data-tour={dataTour}
             {...triggerProps}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-full border border-transparent px-2.5 text-xs font-medium text-muted-foreground transition-colors",
+              "composer-control inline-flex items-center gap-1 px-1.5 text-xs leading-4 font-medium text-muted-foreground transition-colors",
               "hover:bg-muted/80 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
               open && "bg-muted text-foreground",
               disabled && "pointer-events-none opacity-50",
             )}
           >
-            <Sparkles className="size-3.5 shrink-0" />
             <span className="truncate">
               {t(`composer.reasoningEffort.options.${value}.short`)}
             </span>

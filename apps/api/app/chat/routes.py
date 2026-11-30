@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 from sqlalchemy import func, select
 
 from app.agents.contexts import output_one_liner
-from app.agents.tool_loop import BatchDeclared, BatchMember, ReadExecuting
+from app.agents.tool_loop import BatchDeclared, BatchMember, ContextUsage, ReadExecuting
 from app.chat.activity import (
     KIND_READ,
     STATUS_ACTIVE,
@@ -423,11 +423,15 @@ def _make_activity_persister(
     return append_open_read, mirror, cancel_open
 
 
-def _make_loop_event_hook(queue: asyncio.Queue, projector: ActivityProjector, append_open_read, mirror):
+def _make_loop_event_hook(queue: asyncio.Queue, projector: ActivityProjector, append_open_read, mirror, conversation_id=None):
     """The typed loop-event channel's SSE seat (U1): internal events in,
     user-safe activity frames out — the translation lives entirely in the
     projector. ReadExecuting additionally seats the row append (ADR-108)."""
     async def on_loop_event(event) -> None:
+        if isinstance(event, ContextUsage):
+            if queue is not None and conversation_id is not None:
+                await queue.put(_sse("conversation.context_usage", json.dumps(event.payload(conversation_id))))
+            return
         if isinstance(event, (BatchDeclared, BatchMember)):
             await append_open_read(event)
             return
@@ -940,7 +944,7 @@ async def _turn_stream(user_id: UUID, data: ChatRequest, ui_language: str):
 
                 on_delta = _make_delta_hook(queue, persist_delta)
                 on_tool_call = _make_tool_call_hook(queue, projector)
-                on_loop_event = _make_loop_event_hook(queue, projector, append_open_read, mirror)
+                on_loop_event = _make_loop_event_hook(queue, projector, append_open_read, mirror, turn_conversation_id)
                 on_activity = _make_activity_hook(queue, projector, mirror)
                 on_candidates = _make_candidates_hook(
                     queue, candidate_events, turn_user_message_id
@@ -1070,6 +1074,26 @@ async def _turn_stream(user_id: UUID, data: ChatRequest, ui_language: str):
                     detail = partial_failure.content
                 await stamp_turn_failed(turn_user_message_id)
                 failed_steps = await mark_turn_steps_failed(turn_user_message_id)
+                if (
+                    partial_failure is None
+                    and isinstance(detail, str)
+                    and interrupted_state not in {"cancelled", "retracted"}
+                ):
+                    from app.chat.editor_recovery import (
+                        _recent_completed_activity_summary,
+                        compose_graceful_partial_reply,
+                    )
+
+                    async with AsyncSessionLocal() as close_db:
+                        opening_row = await close_db.get(Message, turn_user_message_id)
+                        if opening_row is not None:
+                            done_tools = await _recent_completed_activity_summary(close_db, opening_row)
+                            if failed_steps or done_tools:
+                                graceful = await compose_graceful_partial_reply(
+                                    close_db, opening_row, detail, allow_without_edits=True
+                                )
+                                if graceful:
+                                    detail = graceful
             checkpoint = _build_failure_checkpoint(exc, detail, run_id=run_id, decision_committed=False)
             failed_row = partial_failure
             if (
@@ -1181,7 +1205,7 @@ async def _answer_stream(
                 )
                 on_delta = _make_delta_hook(queue)
                 on_tool_call = _make_tool_call_hook(queue, projector)
-                on_loop_event = _make_loop_event_hook(queue, projector, append_open_read, mirror)
+                on_loop_event = _make_loop_event_hook(queue, projector, append_open_read, mirror, conversation_id)
                 on_activity = _make_activity_hook(queue, projector, mirror)
                 on_candidates = _make_candidates_hook(
                     queue, candidate_events, answer_turn_id
@@ -1311,16 +1335,54 @@ async def _answer_stream(
                 decision_committed=decision_committed,
             )
             detail = _failure_detail(exc, ui_language, decision_committed=decision_committed)
+            interrupted_state, partial_failure = None, None
+            if decision_committed and answer_turn_id is not None and conversation_id is not None:
+                interrupted_state, partial_failure = await settle_failed_chat_turn(
+                    answer_turn_id,
+                    UUID(str(conversation_id)),
+                    detail if isinstance(detail, str) else None,
+                )
+                if partial_failure is not None and isinstance(detail, str):
+                    detail = partial_failure.content
+                await stamp_turn_failed(answer_turn_id)
             failed_steps = (
                 await mark_turn_steps_failed(answer_turn_id)
                 if decision_committed and answer_turn_id is not None
                 else None
             )
+            if (
+                partial_failure is None
+                and decision_committed
+                and answer_turn_id is not None
+                and isinstance(detail, str)
+                and interrupted_state not in {"cancelled", "retracted"}
+            ):
+                from app.chat.editor_recovery import (
+                    _recent_completed_activity_summary,
+                    compose_graceful_partial_reply,
+                )
+
+                async with AsyncSessionLocal() as close_db:
+                    opening_row = await close_db.get(Message, answer_turn_id)
+                    if opening_row is not None:
+                        done_tools = await _recent_completed_activity_summary(close_db, opening_row)
+                        if failed_steps or done_tools:
+                            graceful = await compose_graceful_partial_reply(
+                                close_db, opening_row, detail, allow_without_edits=True
+                            )
+                            if graceful:
+                                detail = graceful
             checkpoint = _build_failure_checkpoint(
                 exc, detail, run_id=run_id, decision_committed=decision_committed
             )
-            failed_row = None
-            if decision_committed and isinstance(detail, str) and conversation_id is not None:
+            failed_row = partial_failure
+            if (
+                partial_failure is None
+                and decision_committed
+                and isinstance(detail, str)
+                and conversation_id is not None
+                and interrupted_state not in {"cancelled", "retracted"}
+            ):
                 failed_row = await persist_turn_failed_line(
                     UUID(str(conversation_id)),
                     detail,
@@ -1433,7 +1495,7 @@ async def _resume_stream(
                 )
                 on_delta = _make_delta_hook(queue)
                 on_tool_call = _make_tool_call_hook(queue, projector)
-                on_loop_event = _make_loop_event_hook(queue, projector, append_open_read, mirror)
+                on_loop_event = _make_loop_event_hook(queue, projector, append_open_read, mirror, conversation_id)
                 on_activity = _make_activity_hook(queue, projector, mirror)
                 on_candidates = _make_candidates_hook(queue, candidate_events, turn_user_message_id)
 
@@ -1697,8 +1759,11 @@ async def list_chat_messages(
             item.feedback = feedback_by_msg[m.id]
         items.append(item)
     compact = (conversation.context or {}).get("compact_summary")
+    from app.chat.conversation_context import history_context_usage
+
     return MessageListResponse(
         items=items,
+        context_usage=await history_context_usage(db, conversation, messages),
         compact_summary=compact if isinstance(compact, dict) else None,
     )
 
@@ -1963,6 +2028,7 @@ async def read_video_storyboard(
     db: DBDep,
     current_user: User = Depends(get_current_user_required),
     scrub: str | None = None,
+    output_id: UUID | None = None,
 ) -> dict:
     """The canonical storyboard DTO behind a presenting message block.
     Tools use the complete facts; the visible reply is the LLM's grounded
@@ -1977,6 +2043,16 @@ async def read_video_storyboard(
         read = await video_version_read(
             db, owner_id=UUID(str(current_user.id)), version_id=version_id
         )
+        if output_id is not None:
+            from app.editing.output_transcript import output_words
+            from app.models.tables import Output, Project
+
+            output = await db.scalar(select(Output).join(Project, Project.id == Output.project_id).where(
+                Output.id == output_id, Output.composition_version_id == version_id, Project.user_id == current_user.id,
+            ))
+            if output is None:
+                raise HTTPException(404, "Output not found")
+            read["words"] = await output_words(db, current_user.id, output.render_spec)
         if scrub is None:
             return read
         try:

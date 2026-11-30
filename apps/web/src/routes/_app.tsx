@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router"
 import { createServerFn } from "@tanstack/react-start"
 
+import { useAuth } from "@/lib/auth-context"
 import { AppSidebar, SIDEBAR_COOKIE_NAME } from "@/components/app-sidebar"
 import { StudioHeader } from "@/components/StudioHeader"
 import { StudioHeaderProvider } from "@/components/StudioHeaderContext"
@@ -63,6 +64,7 @@ export const Route = createFileRoute("/_app")({
 })
 
 function AppLayout() {
+  const { user } = useAuth()
   const { sidebarOpen } = Route.useLoaderData()
   const { checkout, order_id: orderId, checkout_surface: checkoutSurface } = Route.useSearch()
   const location = useLocation()
@@ -93,41 +95,33 @@ function AppLayout() {
       replace: true,
     })
   }, [checkout, orderId, checkoutSurface, location.pathname, handleCheckoutReturn, navigate])
-  const shell = activeProjectId ? (
-    <div ref={appRef} className="ui-as-app" data-workspace-header="true">
-      <AppSidebar defaultOpen={sidebarOpen} />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <StudioHeader />
-        <div className="flex min-h-0 min-w-0 flex-1">
+  return (
+    <StudioHeaderProvider>
+      <div ref={appRef} className="ui-as-app" data-workspace-header={activeProjectId ? "true" : undefined}>
+        <AppSidebar key={user?.id ?? "guest"} defaultOpen={sidebarOpen} />
+        {activeProjectId ? (
+          <WorkbenchProvider key={activeProjectId} projectId={activeProjectId}>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <StudioHeader />
+              <div className="flex min-h-0 min-w-0 flex-1">
+                <main className="ui-as-main">
+                  <div className="min-h-0 flex-1 overflow-auto">
+                    <Outlet />
+                  </div>
+                </main>
+                <WorkbenchPane containerRef={appRef} tabsInHeader />
+              </div>
+            </div>
+          </WorkbenchProvider>
+        ) : (
           <main className="ui-as-main">
+            <StudioHeader />
             <div className="min-h-0 flex-1 overflow-auto">
               <Outlet />
             </div>
           </main>
-          <WorkbenchPane containerRef={appRef} tabsInHeader />
-        </div>
+        )}
       </div>
-    </div>
-  ) : (
-    <div ref={appRef} className="ui-as-app">
-      <AppSidebar defaultOpen={sidebarOpen} />
-      <main className="ui-as-main">
-        <StudioHeader />
-        <div className="min-h-0 flex-1 overflow-auto">
-          <Outlet />
-        </div>
-      </main>
-    </div>
-  )
-  return (
-    <StudioHeaderProvider>
-      {activeProjectId ? (
-        <WorkbenchProvider key={activeProjectId} projectId={activeProjectId}>
-          {shell}
-        </WorkbenchProvider>
-      ) : (
-        shell
-      )}
     </StudioHeaderProvider>
   )
 }

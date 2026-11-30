@@ -198,7 +198,7 @@ export function getConversationActivitySnapshot(): {
   }
 }
 
-export function notifyConversationsChanged(projectId: string) {
+export function notifyConversationsChanged(projectId?: string) {
   if (typeof window === "undefined") return
   window.dispatchEvent(
     new CustomEvent(CONVERSATIONS_CHANGED_EVENT, { detail: { projectId } }),

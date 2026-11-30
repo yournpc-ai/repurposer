@@ -56,8 +56,8 @@ afterEach(() => {
   cleanup()
 })
 
-describe("Full-radius composer and scroll-to-bottom controls", () => {
-  it("renders ComposerSendButton, ComposerIconButton, and ComposerPanelButton as rounded-full pills", () => {
+describe("Composer and scroll-to-bottom controls", () => {
+  it("uses flat tools and a filled primary send or stop action", () => {
     render(
       <div>
         <ComposerIconButton icon={Plus} label="Attach" />
@@ -76,15 +76,14 @@ describe("Full-radius composer and scroll-to-bottom controls", () => {
 
     for (const name of ["Attach", "Send", "Stop", "Assets"]) {
       const btn = screen.getByRole("button", { name })
-      expect(btn.className).toContain("rounded-full")
-      expect(btn.style.getPropertyValue("--radius")).toBe("9999px")
+      expect(btn.className).toContain("composer-control")
     }
     const stopBtn = screen.getByRole("button", { name: "Stop" })
-    expect(stopBtn.getAttribute("data-variant")).toBe("secondary")
-    expect(stopBtn.style.getPropertyValue("--ui-icbc-icon")).toBe("#ef4444")
+    expect(stopBtn.getAttribute("data-variant")).toBe("primary")
+    expect(screen.getByRole("button", { name: "Attach" }).getAttribute("data-variant")).toBe("ghost")
   })
 
-  it("renders HomeComposer shell with pill corners and circular + / ↑ buttons", () => {
+  it("renders HomeComposer shell with rounded corners and compact toolbar buttons", () => {
     const originalMatchMedia = window.matchMedia
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: false,
@@ -117,8 +116,9 @@ describe("Full-radius composer and scroll-to-bottom controls", () => {
 
       const assetsBtn = screen.getByRole("button", { name: "composer.assets" })
       const sendBtn = screen.getByRole("button", { name: "chat.send" })
-      expect(assetsBtn.className).toContain("rounded-full")
-      expect(sendBtn.className).toContain("rounded-full")
+      expect(screen.queryByRole("button", { name: "composer.contextRemaining" })).toBeNull()
+      expect(assetsBtn.className).toContain("composer-control")
+      expect(sendBtn.className).toContain("composer-control")
     } finally {
       window.matchMedia = originalMatchMedia
     }

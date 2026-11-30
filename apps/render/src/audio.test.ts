@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { InvalidAudioClock, verifyAudioWindow } from "./audio";
+import { buildSpeedAudioFilterChain, InvalidAudioClock, verifyAudioWindow } from "./audio";
 
 test("verifyAudioWindow fails closed with InvalidAudioClock on baseline probe/parse/clock faults", async () => {
   const expected = 48000 * 3;
@@ -81,4 +81,13 @@ test("verifyAudioWindow throws recoverable Error (not InvalidAudioClock) on loud
       (err: unknown) => err instanceof Error && !(err instanceof InvalidAudioClock),
     );
   }
+});
+
+test("buildSpeedAudioFilterChain cascades valid atempo stages for 0.25x..4.0x and supports pitch shift", () => {
+  assert.equal(buildSpeedAudioFilterChain(0.25, true), "atempo=0.5,atempo=0.5,aresample=48000");
+  assert.equal(buildSpeedAudioFilterChain(0.5, true), "atempo=0.5,aresample=48000");
+  assert.equal(buildSpeedAudioFilterChain(0.75, true), "atempo=0.75,aresample=48000");
+  assert.equal(buildSpeedAudioFilterChain(2.0, true), "atempo=2,aresample=48000");
+  assert.equal(buildSpeedAudioFilterChain(4.0, true), "atempo=2,atempo=2,aresample=48000");
+  assert.equal(buildSpeedAudioFilterChain(0.5, false), "aresample=48000,asetrate=24000,aresample=48000");
 });

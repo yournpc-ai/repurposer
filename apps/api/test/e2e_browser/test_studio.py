@@ -26,6 +26,149 @@ def create_draft(studio):
                   ]}), tool("answer", {}, READY))
 
 
+async def test_composer_context_usage_and_gallery_loading(studio):
+    from asyncio import Event
+    from dataclasses import replace
+
+    from app.models.tables import Conversation
+
+    page = studio.page
+    effort = page.get_by_role("button", name="XHigh", exact=True)
+    await expect(effort.locator("svg")).to_have_count(1)
+    attach = page.get_by_role("button", name="Attach files", exact=True)
+    await attach.hover()
+    await expect(page.get_by_role("tooltip")).to_have_text("Attach files")
+    studio.script(replace(tool("answer", {}, "Ready to edit."), prompt_tokens=30_000))
+    response = await studio.send("Say you're ready.")
+    frames = parse_sse_frames(await response.text())
+    usage = [data for name, data in frames if name == "conversation.context_usage"]
+    assert usage[0]["estimated"] and usage[-1]["input_tokens"] == 30_000
+    assert usage[-1]["capacity"] == 1_000_000 and not usage[-1]["estimated"]
+    ring = page.get_by_role("button", name="Context remaining 97%")
+    await ring.hover()
+    await expect(page.get_by_role("tooltip")).to_have_text("Context remaining 97%")
+    await page.reload()
+    await expect(ring).to_be_visible()
+
+    # Pre-meter conversations recover an explicitly estimated reading on open.
+    async with studio.database() as db:
+        conversation = await db.scalar(select(Conversation).where(Conversation.project_id == studio.project))
+        assert conversation.context["context_usage"]["input_tokens"] == 30_000
+        conversation.context = {k: v for k, v in conversation.context.items() if k != "context_usage"}
+        await db.commit()
+    await page.reload()
+    estimate = page.get_by_role("button", name=re.compile(r"^Context remaining ≈\d+%$"))
+    await estimate.hover()
+    await expect(page.get_by_role("tooltip")).to_have_text(await estimate.get_attribute("aria-label"))
+
+    loaded = Event()
+    async def delay_catalog(route):
+        await loaded.wait()
+        await route.continue_()
+    await page.route("**/catalog/blocks?**", delay_catalog)
+    try:
+        await page.goto(page.url.split("/projects/")[0] + "/presets", wait_until="domcontentloaded")
+        await expect(page.locator("[aria-busy=true] .ui-sklc").first).to_be_visible()
+    finally:
+        loaded.set()
+    await expect(page.locator("[aria-busy=true] .ui-sklc")).to_have_count(0)
+
+
+async def test_mobile_composer_send_and_stop_share_toolbar_geometry(studio):
+    from asyncio import Event
+
+    async with await studio.page.context.browser.new_context(
+        viewport={"width": 304, "height": 802}, has_touch=True, is_mobile=True,
+        storage_state=await studio.page.context.storage_state(), reduced_motion="reduce",
+    ) as context:
+        page = await context.new_page()
+        await page.goto(studio.page.url)
+        composer = page.locator('[data-slot="chat-composer"]')
+        buttons = composer.locator("button.composer-control")
+        await expect(buttons).to_have_count(4)
+        measure = """buttons => buttons.map(b => {
+            const {x, y, width, height} = b.getBoundingClientRect();
+            return [x, y, width, height, height - 2 * parseFloat(getComputedStyle(b).borderTopWidth)];
+        })"""
+        idle = await buttons.evaluate_all(measure)
+        assert all(row[1] == idle[0][1] and row[3:] == [44, 24] for row in idle), idle
+        await expect(composer.get_by_role("button", name="XHigh")).to_have_css("font-size", "12px")
+        await expect(buttons.first.locator("svg")).to_have_css("width", "14px")
+        assert all(a[0] + a[2] <= b[0] for a, b in zip(idle, idle[1:])), idle
+        assert idle[-1][0] + idle[-1][2] <= 304
+        release = Event()
+        async def hold_chat(route):
+            await release.wait()
+            await route.continue_()
+        await page.route("**/api/v1/chat", hold_chat)
+        studio.script(tool("answer", {}, "Ready to edit."))
+        await composer.get_by_role("textbox").fill("Start editing.")
+        await buttons.last.tap()
+        try:
+            stop = composer.locator("button[data-stop]")
+            await expect(stop).to_be_visible()
+            stop_box = await stop.bounding_box()
+            assert [stop_box[k] for k in ("x", "y", "width", "height")] == idle[-1][:4]
+            await composer.screenshot(path=studio.folder / "mobile-composer-actions.png")
+        finally:
+            release.set()
+        await expect(page.get_by_text("Ready to edit.", exact=True)).to_be_visible()
+
+
+async def test_compact_account_preferences_fit_beside_labels(studio):
+    page = studio.page
+    await page.locator('button.ui-as-side__item[aria-haspopup="dialog"]').click()
+    menu = page.get_by_role("dialog")
+    for label in ("Theme", "Language"):
+        group = menu.get_by_role("radiogroup", name=label)
+        button = group.get_by_role("radio").first
+        await expect(button).to_have_css("height", "22px")
+        caption = await menu.get_by_text(label, exact=True).bounding_box()
+        bounds = await group.bounding_box()
+        assert caption["x"] + caption["width"] + 4 <= bounds["x"]
+
+
+async def test_cite_timed_transcript_word_in_composer(studio):
+    page = studio.page
+    async def with_output(route):
+        response = await route.fetch()
+        data = await response.json()
+        data["outputs"] = [{"id": "quoted-output", "type": "video", "status": "completed",
+                            "files": {"video": "/test-output.mp4"}, "composition_version_id": "quoted-version"}]
+        await route.fulfill(response=response, json=data)
+
+    await page.route("**/workbench", with_output)
+    await page.route("**/quoted-version/storyboard?*", lambda route: route.fulfill(json={"words": [
+        {"text": "LegitEvi", "start": 12.475, "end": 13.520, "clip_id": "vo"},
+        {"text": "flips", "start": 13.520, "end": 13.900, "clip_id": "vo"},
+    ]}))
+    await page.route("**/test-output.mp4", lambda route: route.fulfill(status=204))
+    await page.reload()
+    studio.script(tool("answer", {}, "See [Preview](#workbench:output/quoted-output)."))
+    await studio.send("Show the delivered video.")
+    await page.get_by_role("button", name="Preview", exact=True).click()
+
+    composer = page.get_by_role("textbox")
+    await composer.fill("Change ")
+    word = page.get_by_role("button", name="LegitEvi · 00:12.475–00:13.520")
+    await word.hover()
+    cite = page.get_by_role("button", name="Cite in chat")
+    await cite.click()
+    await expect(composer).to_be_focused()
+    chip = composer.locator('[data-mention-id="quoted-output"][data-mention-quote="LegitEvi"]')
+    await expect(chip).to_contain_text("00:12.475–00:13.520")
+    for scheme, fill in [("dark", "rgba(255, 255, 255, 0.1)"), ("light", "rgba(0, 0, 0, 0.06)")]:
+        await page.emulate_media(color_scheme=scheme)
+        await expect(chip).to_have_css("background-color", fill)
+    await expect(composer).to_contain_text("Change")
+    second = page.get_by_role("button", name="flips · 00:13.520–00:13.900")
+    await second.focus()
+    await page.keyboard.press("Tab")
+    await expect(cite).to_be_focused()
+    await page.keyboard.press("Enter")
+    await expect(composer.locator("[data-mention-quote]")).to_have_count(2)
+
+
 async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -92,6 +235,174 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
             await player.hover()
             await player.get_by_role("button", name="Play video").click()
             await player.get_by_role("button", name="Pause video").click()
+
+
+async def test_sidebar_reopen_and_navigation_reuse_loaded_lists(studio):
+    from asyncio import Event
+
+    from app.models.tables import Conversation, Message
+
+    async with studio.database() as db:
+        first = await db.scalar(select(Conversation).where(Conversation.project_id == studio.project))
+        first.title = "Opening cut"
+        db.add(Message(conversation_id=first.id, seq=1, role="assistant", content="Ready to edit."))
+        second = Conversation(project_id=studio.project, user_id=first.user_id, title="Revised cut")
+        db.add(second)
+        await db.commit()
+    page = studio.page
+    requests = []
+    release = Event()
+    delay_refresh = False
+    async def hold_refresh(route):
+        requests.append(route.request.url)
+        if delay_refresh:
+            await release.wait()
+        await route.continue_()
+    await page.route("**/api/v1/projects?skip=0&limit=10&*", hold_refresh)
+    conversation_reads = []
+    page.on("request", lambda req: conversation_reads.append(req.url)
+            if req.method == "GET" and req.url.endswith(f"/projects/{studio.project}/conversations") else None)
+    await page.reload()
+    tree = page.locator('[data-slot="project-conversations-tree"]')
+    try:
+        await page.get_by_role("button", name="Open sidebar", exact=True).click()
+        await expect(tree.get_by_text("Opening cut", exact=True)).to_be_visible()
+        baseline = (len(requests), len(conversation_reads))
+        delay_refresh = True
+        for conv in (first, second):
+            await tree.get_by_role("button", name=re.compile(conv.title)).click()
+            await expect(page).to_have_url(re.compile(str(conv.id)))
+        await page.get_by_role("link", name="Home", exact=True).click()
+        await expect(page).to_have_url(re.compile(r"/home$"))
+        await page.get_by_role("dialog").get_by_role("button", name="Skip", exact=True).last.click()
+        await page.set_viewport_size({"width": 375, "height": 760})
+        opener = page.get_by_role("button", name="Open sidebar", exact=True)
+        for _ in range(2):
+            await opener.click()
+            await expect(tree.get_by_text("Revised cut", exact=True)).to_be_visible()
+            await page.get_by_role("dialog").get_by_role("button", name="Close", exact=True).click()
+            await expect(tree).not_to_be_attached()
+        assert (len(requests), len(conversation_reads)) == baseline
+        # Even while a real refresh is in flight the sheet shows the saved rows.
+        await page.evaluate("window.dispatchEvent(new Event('focus'))")
+        await opener.click()
+        await expect(tree.get_by_text("Revised cut", exact=True)).to_be_visible()
+        assert len(requests) == baseline[0] + 1
+    finally:
+        release.set()
+
+
+async def test_mobile_thread_stays_aligned_after_second_turn(studio):
+    page = studio.page
+    await page.set_viewport_size({"width": 304, "height": 802})
+    for reply in ("First reply.", "Second reply."):
+        studio.script(tool("answer", {}, reply))
+        await studio.send(f"Say '{reply}'")
+        await expect(page.get_by_text(reply, exact=True)).to_be_visible()
+
+    log = page.get_by_role("log")
+    rail = page.locator('[data-slot="turn-minimap"]')
+    await expect(log).to_have_attribute("data-has-minimap", "true")
+    for width in (304, 375, 767):
+        await page.set_viewport_size({"width": width, "height": 802})
+        await expect(rail).to_be_hidden()
+        await expect(log).to_have_css("padding-left", "16px")
+        await expect(log).to_have_css("padding-right", "16px")
+        reply_box = await page.get_by_text("Second reply.", exact=True).bounding_box()
+        composer_box = await page.locator('[data-slot="chat-composer"]').bounding_box()
+        assert abs(reply_box["x"] - composer_box["x"]) <= 1
+
+    await page.set_viewport_size({"width": 768, "height": 802})
+    await expect(rail).to_be_visible()
+    await expect(log).to_have_css("padding-left", "44px")
+
+
+async def test_mobile_sidebar_slides_from_bottom(studio):
+    page = studio.page
+    await page.emulate_media(reduced_motion="no-preference")
+    # Measure from the click, including the frame in which the native dialog moves focus.
+    sample_motion = """(button, opening) => new Promise((resolve, reject) => {
+        const frames = [];
+        const deadline = performance.now() + 1500;
+        function sample() {
+            const panel = document.querySelector('dialog[open] .ui-dlgc__panel');
+            if (panel) {
+                const {top, bottom} = panel.getBoundingClientRect();
+                frames.push([top, bottom]);
+            }
+            const done = opening ? panel && !panel.getAnimations().some(a => a.playState === 'running') : !panel;
+            if (done) resolve(frames);
+            else if (performance.now() > deadline) reject(new Error('Sidebar did not settle'));
+            else requestAnimationFrame(sample);
+        }
+        button.click();
+        requestAnimationFrame(sample);
+    })"""
+    for width, height in ((375, 740), (667, 375)):
+        await page.set_viewport_size({"width": width, "height": height})
+        opener = page.get_by_role("button", name="Open sidebar", exact=True)
+        await expect(opener).to_be_visible()
+        frames = await opener.evaluate(sample_motion, True)
+        tops = [round(top, 1) for top, _ in frames]
+        assert tops[0] > height - 40, (width, tops)
+        assert all(b <= a + 1 for a, b in zip(tops, tops[1:])), (width, tops)
+        assert abs(frames[-1][1] - height) < 1, (width, frames[-1])
+        close = page.get_by_role("dialog").get_by_role("button", name="Close", exact=True)
+        closing = [round(top, 1) for top, _ in await close.evaluate(sample_motion, False)]
+        assert closing[-1] > (tops[-1] + height) / 2, (width, closing)
+        assert all(b >= a - 1 for a, b in zip(closing, closing[1:])), (width, closing)
+
+
+async def test_mobile_question_dock_and_worked_spacing(studio):
+    from dataclasses import replace
+
+    from test.support.media_helpers import group_payload
+
+    async with await studio.page.context.browser.new_context(
+        viewport={"width": 375, "height": 740}, has_touch=True, is_mobile=True,
+        storage_state=await studio.page.context.storage_state(), reduced_motion="reduce",
+    ) as context:
+        page = await context.new_page()
+        await page.goto(studio.page.url)
+        items = [item.model_dump(mode="json") for item in group_payload().items[:2]]
+        for option in items[0]["options"]:
+            option["description"] = "使用官网的字体和颜色，让观众看到每条论断及其研究出处。" * 12
+        studio.script(tool("list_project_media", {}, "I checked the available footage."),
+                      tool("ask_user", {"question": "Choose the production settings", "items": items},
+                           "Choose the options below."))
+        await replace(studio, page=page).send("Help me choose the settings for my video.")
+        dock = page.locator('[data-slot="question-dock"]')
+        await expect(dock).to_be_visible()
+        choices = dock.get_by_role("listbox")
+        for width in (320, 375, 768, 1024, 1280):
+            await page.set_viewport_size({"width": width, "height": 740})
+            if width < 768:
+                await expect(choices).to_have_css("scrollbar-width", "none")
+                assert await choices.evaluate("el => el.scrollHeight > el.clientHeight")
+            size = await dock.evaluate("el => [el.scrollWidth, el.clientWidth]")
+            assert size[0] == size[1], (width, size)
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        await page.set_viewport_size({"width": 375, "height": 740})
+        fixed = [dock.locator(".ui-dcc__head"), dock.get_by_text(items[0]["question"], exact=True), dock.locator(".ui-dcc__foot")]
+        before = [await loc.bounding_box() for loc in fixed]
+        await choices.evaluate("el => el.scrollTop = el.scrollHeight")
+        assert await choices.evaluate("el => el.scrollTop > 0")
+        assert [await loc.bounding_box() for loc in fixed] == before
+        assert await dock.evaluate("el => el.scrollHeight === el.clientHeight")
+        await expect(dock.get_by_role("button", name="Next", exact=True).filter(has_text="Next")).to_be_in_viewport()
+        await dock.get_by_role("option").first.tap()
+        await expect(dock.get_by_text(items[1]["question"], exact=True)).to_be_visible()
+        await dock.get_by_role("option").first.tap()
+        studio.script(tool("answer", {}, "Settings saved."))
+        await dock.get_by_role("button", name="Submit", exact=True).tap()
+        await expect(page.get_by_text("Settings saved.", exact=True)).to_be_visible()
+        worked = page.get_by_role("button", name=re.compile("^Worked")).first
+        await expect(worked).to_be_attached()
+        item = worked.locator('xpath=ancestor::*[@data-slot="message-scroller-item"][1]')
+        for width, margin in [(375, "-6px"), (1024, "0px")]:
+            await page.set_viewport_size({"width": width, "height": 740})
+            await expect(item).to_have_css("margin-top", margin)
+            await expect(item).to_have_css("margin-bottom", margin)
 
 
 async def test_question_to_video(studio):

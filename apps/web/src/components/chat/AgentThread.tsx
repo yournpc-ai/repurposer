@@ -26,6 +26,8 @@ import {
   skillOptionForReference,
   type SkillOption,
 } from "@/lib/skills"
+import { rememberContextUsage } from "@/lib/contextUsage"
+import type { ContextUsage } from "@/lib/chatStreamFrames"
 import type { ActivityFramePayload } from "@/lib/chat-stream"
 import {
   reduceCandidateFrame,
@@ -67,6 +69,7 @@ import { AsyncJobStrip } from "@/components/workbench/AsyncJobStrip"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import {
   notifyConversationsChanged,
+  getConversationActivitySnapshot,
   setConversationBusy,
   setConversationPendingQuestion,
   type CompactSummary,
@@ -74,6 +77,8 @@ import {
   type StepPlanItem,
 } from "@/lib/workbench"
 import { createSpeechSegments, isSpeechSegmentRow } from "./timeline/speech"
+import { ContextRing } from "@/components/composer/ContextRing"
+import { Tooltip as ComposerTooltip } from "@/components/ui/tooltip-clean"
 import { ComposerIconButton } from "@/components/composer/ComposerIconButton"
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
 import { ReasoningEffortPill } from "@/components/composer/ReasoningEffortPill"
@@ -726,8 +731,9 @@ export function AgentThread({
       // Unmounting when navigating away (e.g. to /presets) must never stamp a
       // fake "Completed" badge; release the local override and let the sidebar
       // reflect the server's live has_active_job state.
+      const wasWorking = getConversationActivitySnapshot().busy.has(liveConversationKey || `${projectId}:__active__`)
       setConversationBusy(projectId, liveConversationKey, false, { markCompleted: false })
-      notifyConversationsChanged(projectId)
+      if (wasWorking) notifyConversationsChanged(projectId)
     }
   }, [projectId, liveConversationKey])
   const [stopPending, setStopPending] = useState(false)
@@ -962,12 +968,13 @@ export function AgentThread({
           toast: false,
         })
         if (!res.ok) throw new Error("History unavailable")
-        const data = (await res.json()) as { items?: HistoryRow[]; compact_summary?: CompactSummary | null }
+        const data = (await res.json()) as { items?: HistoryRow[]; compact_summary?: CompactSummary | null; context_usage?: ContextUsage }
         // The row→flow mapping is the extracted PURE seam (timeline/history.ts,
         // Phase 3 Batch A) — same branches, zero lifecycle derivation: a
         // refresh reads the archive, readiness comes from the stamp alone.
         if (!Array.isArray(data.items)) throw new Error("Invalid history")
         if (!cancelled) {
+          if (data.context_usage) rememberContextUsage(data.context_usage)
           setCompactSummary(data.compact_summary ?? null)
         }
         const rows = data.items
@@ -3062,19 +3069,28 @@ export function AgentThread({
       // detached backend answer task too so Stop truly halts server work.
       const answerStop = activeAnswerStopRef.current
       if (answerStop && answerStop.controller === controller) {
+        const resolvedTurnId = answerStop.turnId ?? adoptCurrentTurnId() ?? recoveredJobTurn
         answerStop.markStopped()
-        pauseInProgressSteps(answerStop.turnId)
-        appendLocalStoppedNotice(answerStop.turnId)
-        if (answerStop.turnId) {
-          void apiFetch(`/api/v1/chat/turns/${answerStop.turnId}/stop`, {
+        pauseInProgressSteps(resolvedTurnId)
+        appendLocalStoppedNotice(resolvedTurnId)
+        if (resolvedTurnId) {
+          const rollbackOptimisticStop = () => {
+            const localId = `local-stopped:${resolvedTurnId}`
+            setMessages((prev) => prev.filter((m) => m.id !== localId))
+          }
+          void apiFetch(`/api/v1/chat/turns/${resolvedTurnId}/stop`, {
             method: "POST",
-            body: stopFrontier(answerStop.turnId),
-            toast: false,
+            body: stopFrontier(resolvedTurnId),
           })
             .then((res) => {
-              if (res.ok) setHistoryAttempt((attempt) => attempt + 1)
+              if (!res.ok) rollbackOptimisticStop()
             })
-            .catch(() => {})
+            .catch(() => {
+              rollbackOptimisticStop()
+            })
+            .finally(() => {
+              setHistoryAttempt((attempt) => attempt + 1)
+            })
         }
       } else {
         pauseInProgressSteps()
@@ -3696,7 +3712,6 @@ export function AgentThread({
               : t("generationOverlay.chatPlaceholderAssets")
           }
           mentionContext={mentionContext}
-          mentionChipClassName="bg-card"
           selectedSkill={selectedSkill}
           onSkillChange={handleSkillChange}
           onChange={handleEditorChange}
@@ -3704,12 +3719,14 @@ export function AgentThread({
           className="block max-h-48 min-h-11 w-full px-1 py-1 text-sm thin-scroll"
         />
         <div className="mt-1 flex items-center gap-1">
-          <ComposerIconButton
-            icon={Plus}
-            label={t("generationOverlay.attachFiles")}
-            className="ml-[3px]"
-            onClick={() => fileInputRef.current?.click()}
-          />
+          <ComposerTooltip className="composer-tip" side="top" content={t("generationOverlay.attachFiles")}>
+            <ComposerIconButton
+              title=""
+              icon={Plus}
+              label={t("generationOverlay.attachFiles")}
+              onClick={() => fileInputRef.current?.click()}
+            />
+          </ComposerTooltip>
           <ReasoningEffortPill
             value={reasoningEffort}
             onChange={setReasoningEffort}
@@ -3717,10 +3734,8 @@ export function AgentThread({
             side="top"
           />
           <span className="min-w-0 flex-1" />
-          {/* The same 36px seat switches between send and the current
-              abortable stream's Stop action. */}
+          <ContextRing conversationId={liveConversationKey} newConversation={openingHistory === "empty" && messages.length === 0} />
           <ComposerSendButton
-            className="mr-[3px]"
             stop={canStop}
             disabled={
               canStop
@@ -3749,19 +3764,24 @@ export function AgentThread({
         )}
       </div>
       <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 md:px-6">
-          {pillDock && <div className="-mx-1 max-h-[55dvh] overflow-y-auto px-1 pt-1">{pillDock}</div>}
+          {pillQuestion && pillDock && (
+            <div data-slot="question-dock" className={cn("-mx-2 p-2", isMediaApproval(pillQuestion) && "max-h-[calc(55dvh+1rem)] overflow-y-auto overscroll-contain max-md:no-scrollbar")}>
+              {pillDock}
+            </div>
+          )}
           <AsyncJobStrip />
           <Card
             data-slot="chat-composer"
             aria-hidden={hideComposer || undefined}
             className={cn(
-              "relative w-full rounded-[22px] bg-card",
+              "relative w-full rounded-[22px] border border-subtle bg-card",
               fileDragging && "outline-2 outline-dashed outline-ring",
               hideComposer && "!hidden",
             )}
             style={{
               ...(hideComposer ? { display: "none" } : null),
               ["--ui-crdc-radius" as string]: "22px",
+              ["--ui-crdc-shadow" as string]: "none",
               ["--ui-crdc-pad" as string]: "12px 14px",
             }}
             {...fileDropProps}

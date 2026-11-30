@@ -6,21 +6,15 @@ import { cn } from "@/lib/utils"
 
 export function ComposerIconButton({
   icon: Icon,
-  variant = "secondary",
+  variant = "ghost",
   className,
-  style,
   ...props
 }: Omit<IconButtonProps, "icon"> & { icon: AppIcon }) {
   return (
     <IconButton
       variant={variant}
       {...props}
-      className={cn("rounded-full", className)}
-      style={{
-        ["--radius" as string]: "9999px",
-        ["--size" as string]: "32px",
-        ...style,
-      }}
+      className={cn("composer-control", className)}
       icon={<Icon className="size-4" />}
     />
   )

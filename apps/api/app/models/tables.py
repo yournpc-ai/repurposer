@@ -781,7 +781,7 @@ class VisualPreset(Base):
         CheckConstraint("scope IN ('platform', 'user')", name="ck_visual_presets_scope"),
         CheckConstraint("status IN ('curated', 'ready', 'archived')", name="ck_visual_presets_status"),
         CheckConstraint("energy IN ('subtle', 'medium', 'high', 'explosive')", name="ck_visual_presets_energy"),
-        CheckConstraint("asset_kind IN ('block', 'text_preset', 'transition')", name="ck_visual_presets_asset_kind"),
+        CheckConstraint("asset_kind IN ('block', 'text_preset', 'transition', 'color_grade')", name="ck_visual_presets_asset_kind"),
         UniqueConstraint("asset_kind", "preset_id", name="uq_visual_presets_kind_id"),
         Index("ix_vp_kind_scope_status_cat", "asset_kind", "scope", "status", "category"),
         Index("ix_vp_moods_gin", "moods", postgresql_using="gin"),

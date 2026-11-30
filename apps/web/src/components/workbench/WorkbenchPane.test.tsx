@@ -43,6 +43,9 @@ vi.mock("@/lib/api", () => ({
           composition_version_id: "ver-2",
           version: 2,
           content_digest: "d".repeat(64),
+          words: url.includes("output_id=newer") ? [
+            { text: "Billions", start: 0.325, end: 0.657, clip_id: "vo1" },
+          ] : [],
           scenes: [
             {
               scene_id: "scn-1",
@@ -262,6 +265,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
   })
 
   it("defaults to full rendered MP4 when available and switches outputs via chat link", async () => {
+    const onCite = vi.fn<(mention: ChatMention) => void>()
     const outputs = ["newer", "older"].map((id) => ({
       id,
       type: "video",
@@ -274,6 +278,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     render(
       <WorkbenchProvider
         projectId="proj-1"
+        onCiteMention={onCite}
         initialData={{ ...sampleWorkbench, outputs }}
         defaultOpen
       >
@@ -287,11 +292,23 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       screen.getByRole("link", { name: "workbench.player.download" }).getAttribute("href"),
     ).toBe("/newer.mp4")
 
+    const word = await screen.findByRole("button", { name: "Billions · 00:00.325–00:00.657" })
+    fireEvent.pointerEnter(word)
+    fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
+    expect(onCite).toHaveBeenCalledWith({
+      type: "output", id: "newer", label: expect.stringContaining("00:00.325–00:00.657"), quote: "Billions",
+    })
+    expect(document.querySelector("video")?.currentTime).toBe(0)
+    fireEvent.click(word)
+    expect(document.querySelector("video")?.currentTime).toBe(0.325)
+    expect(word.getAttribute("aria-current")).toBe("true")
+
     // Clicking the older output link opens it cleanly in a second artifact tab
     fireEvent.click(screen.getByRole("button", { name: "v1 成片" }))
     expect(
       screen.getByRole("link", { name: "workbench.player.download" }).getAttribute("href"),
     ).toBe("/older.mp4")
+    expect(screen.queryByRole("button", { name: /Billions ·/ })).toBeNull()
   })
 
   it("cites an asset, opens presets/Sound Lab only on demand via chat link, and has no dead + or close buttons", async () => {

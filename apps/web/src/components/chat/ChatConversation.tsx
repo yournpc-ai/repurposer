@@ -474,6 +474,7 @@ export function ChatConversation({
     unit: Exclude<ConversationUnit, { kind: "message" }>,
     recovered = false,
     attachedSteps?: StepPlanItem[],
+    stepsSuperseded = false,
   ) => {
     if (unit.kind === "activity") {
       return (
@@ -500,7 +501,7 @@ export function ChatConversation({
     // births its own host instead of leaving a struck-through failure row.
     if (unit.rows.length === 0 && !unit.failure && !live && !attachedSteps?.length) return null
     return (
-      <MessageScrollerItem key={unit.rowKey}>
+      <MessageScrollerItem key={unit.rowKey} className="max-md:-my-1.5">
         <WorkSegmentRow
           trail={unit.trail}
           startedAtMs={unit.startedAtMs}
@@ -512,6 +513,7 @@ export function ChatConversation({
           failure={unit.failure}
           recovered={recovered}
           attachedSteps={attachedSteps}
+          stepsSuperseded={stepsSuperseded}
         />
       </MessageScrollerItem>
     )
@@ -563,6 +565,13 @@ export function ChatConversation({
   const workbench = useOptionalWorkbench()
   const showMinimap = minimapTurns.length > 1 && !workbench?.isOpen
 
+  const latestTurnBlockKey = useMemo<string | null>(() => {
+    for (let i = conversationBlocks.length - 1; i >= 0; i -= 1) {
+      if (conversationBlocks[i].kind === "turn") return conversationBlocks[i].key
+    }
+    return null
+  }, [conversationBlocks])
+
   // Resolve persisted macro step plans per turnId so both mid-turn refreshes
   // (from opening user row) and settled refreshes (from assistant reply) mount
   // one clean StepsPlanCard on the turn's final execution block, without ever
@@ -589,7 +598,14 @@ export function ChatConversation({
     for (const [turnId, blockKey] of lastTurnBlockKeyByTurnId.entries()) {
       const persisted = settledStepsByTurnId.get(turnId) ?? openingStepsByTurnId.get(turnId)
       if (persisted && persisted.length >= 2) {
-        map.set(blockKey, persisted)
+        // A superseded historical turn can never still spin as in_progress.
+        const normalized =
+          blockKey !== latestTurnBlockKey
+            ? persisted.map((step) =>
+                step.status === "in_progress" ? { ...step, status: "stopped" as const } : step,
+              )
+            : persisted
+        map.set(blockKey, normalized)
       }
     }
 
@@ -598,7 +614,7 @@ export function ChatConversation({
     }
 
     return map
-  }, [activeRunId, bottomSeatBlockKey, chatBusy, conversationBlocks, liveSteps, liveWorkFoldKey])
+  }, [activeRunId, bottomSeatBlockKey, chatBusy, conversationBlocks, latestTurnBlockKey, liveSteps, liveWorkFoldKey])
 
   const lastActionableMessageKeys = useMemo<ReadonlySet<string>>(() => {
     const keys = new Set<string>()
@@ -743,7 +759,12 @@ export function ChatConversation({
                     isLastMessage: lastActionableMessageKeys.has(slot.message.birthKey ?? slot.message.id),
                   })
                 }
-                return renderActivityUnit(slot, hasLaterOutcome, slotIndex === stepsHostIndex ? blockSteps : undefined)
+                return renderActivityUnit(
+                  slot,
+                  hasLaterOutcome,
+                  slotIndex === stepsHostIndex ? blockSteps : undefined,
+                  block.kind === "turn" && block.key !== latestTurnBlockKey,
+                )
               })
               const divider =
                 compactSummary && blockIndex === compactAfterBlockIndex ? (
@@ -772,7 +793,7 @@ export function ChatConversation({
                     ) : null}
                     {slots}
                     {block.key === bottomSeatBlockKey && bottomStatusLabel !== null ? (
-                      <MessageScrollerItem key={`now:${block.key}`}>
+                      <MessageScrollerItem key={`now:${block.key}`} className="max-md:-my-1.5">
                         <WorkSegmentRow
                           liveLabel={bottomStatusLabel}
                           attachedSteps={attachToBottomSeat ? blockSteps : undefined}
@@ -791,7 +812,7 @@ export function ChatConversation({
                 SAME WorkSegmentRow covers both seats and both poses. */}
             {bottomStatusLabel !== null && bottomSeatBlockKey == null ? (
               <AssistantResponse>
-                <MessageScrollerItem>
+                <MessageScrollerItem className="max-md:-my-1.5">
                   <WorkSegmentRow liveLabel={bottomStatusLabel} />
                 </MessageScrollerItem>
               </AssistantResponse>

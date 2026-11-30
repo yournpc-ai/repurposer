@@ -51,6 +51,8 @@ TOOLS = {
     "get_blocks": ("block", DetailArgs),
     "search_text_presets": ("text_preset", SearchArgs),
     "get_text_presets": ("text_preset", DetailArgs),
+    "search_color_grades": ("color_grade", SearchArgs),
+    "get_color_grades": ("color_grade", DetailArgs),
     "search_sfx_library": ("sfx", SoundArgs),
     "get_sfx": ("sfx", DetailArgs),
 }
@@ -115,7 +117,7 @@ async def search_catalog(db, owner_id, kind, args, *, offset=0, gallery=False):
         stmt = stmt.where(or_(*matches))
     if gallery and kind == "sfx":
         stmt = stmt.add_columns(model.name_zh, model.engine_kind, model.recipe_id, model.storage_key, model.waveform_peaks)
-    elif gallery and kind in ("block", "text_preset"):
+    elif gallery and kind in ("block", "text_preset", "color_grade"):
         stmt = stmt.add_columns(model.name_zh, model.preview_spec, model.preview_duration_s)
         if kind == "block":
             stmt = stmt.add_columns(model.recommended_sfx)

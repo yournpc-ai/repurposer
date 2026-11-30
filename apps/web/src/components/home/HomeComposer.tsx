@@ -259,11 +259,12 @@ export function HomeComposer({
         data-slot="home-composer"
         className={
           dragging
-            ? "relative w-full rounded-[22px] bg-card outline-2 outline-dashed outline-ring"
-            : "relative w-full rounded-[22px] bg-card"
+            ? "relative w-full rounded-[22px] border border-subtle bg-card outline-2 outline-dashed outline-ring"
+            : "relative w-full rounded-[22px] border border-subtle bg-card"
         }
         style={{
           ["--ui-crdc-radius" as string]: "22px",
+          ["--ui-crdc-shadow" as string]: "none",
           ["--ui-crdc-pad" as string]: "14px 16px",
         }}
         {...dropProps}
@@ -344,6 +345,7 @@ export function HomeComposer({
             />
           </div>
           <ComposerSendButton
+            className="ml-auto"
             data-tour="composer-send"
             disabled={isGenerating}
             generating={isGenerating}

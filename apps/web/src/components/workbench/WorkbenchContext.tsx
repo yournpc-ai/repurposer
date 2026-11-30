@@ -26,7 +26,7 @@ export type WorkbenchTab =
   | "presets"
   | "sounds"
 
-export type WorkbenchPresetKind = "block" | "text_preset" | "music" | "voices" | "sounds"
+export type WorkbenchPresetKind = "block" | "text_preset" | "color_grade" | "music" | "voices" | "sounds"
 
 export type WorkbenchArtifact =
   | {

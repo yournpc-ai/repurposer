@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.catalog.builtin import BLOCK_SUMMARIES, BLOCKS, TRANSITIONS
 from app.catalog.preview import preview_spec
 from app.editing.catalog import MOTION_BLOCK_CATALOG, SOUND_ACOUSTICS, SOUND_RECIPE_CATALOG
+from app.editing.color_grades import COLOR_GRADE_CATALOG, COLOR_GRADE_PRESETS, ColorGrade
 from app.editing.schemas import MOTION_BLOCK_PROP_MODELS, Transition
 from app.editing.text_presets import (
     TEXT_STYLE_PRESET_CATALOG,
@@ -140,6 +141,32 @@ def builtin_rows():
                 },
                 director_notes=use,
                 preview_spec=preview_spec("transition", key, {}),
+            )
+        )
+    for key, meta in COLOR_GRADE_CATALOG.items():
+        visuals.append(
+            dict(
+                asset_kind="color_grade",
+                preset_id=key,
+                render_version=1,
+                domain="color",
+                category=meta["category"],
+                subcategory=key,
+                name=meta["name"],
+                name_zh=meta["name_zh"],
+                summary=meta["summary"],
+                moods=meta["moods"],
+                energy=meta["energy"],
+                use_for=meta["use_for"],
+                avoid=meta["avoid"],
+                tags=[meta["category"], key, *meta["moods"]],
+                compatible_styles=_styles(meta["energy"]),
+                recommended_sfx=[],
+                slot_summary={"needs_media": "none", "required": []},
+                props_schema=ColorGrade.model_json_schema(),
+                example_props={"preset_id": key, **COLOR_GRADE_PRESETS[key]},
+                director_notes=meta["summary"],
+                preview_spec=preview_spec("color_grade", key, {}),
             )
         )
     for key, meta in SOUND_RECIPE_CATALOG.items():

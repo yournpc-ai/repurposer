@@ -720,7 +720,7 @@ class MiniMaxClient:
                 finish_reason=finish_reason,
                 usage=data.get("usage"),
             )
-        return ToolGeneration(content=content, tool_calls=calls, assistant_message=message)
+        return ToolGeneration(content=content, tool_calls=calls, assistant_message=message, prompt_tokens=(data.get("usage") or {}).get("prompt_tokens"))
 
     async def generate_stream_with_tools(
         self,
@@ -958,7 +958,7 @@ class MiniMaxClient:
                  "function": {"name": item["name"], "arguments": item["arguments"]}}
                 for item in accumulator.raw_calls()
             ]
-        return ToolGeneration(content=content, tool_calls=calls, assistant_message=assistant_message)
+        return ToolGeneration(content=content, tool_calls=calls, assistant_message=assistant_message, prompt_tokens=(usage or {}).get("prompt_tokens"))
 
     def _clean_json(self, raw: str) -> str:
         """Strip reasoning blocks and markdown fences from JSON payload."""

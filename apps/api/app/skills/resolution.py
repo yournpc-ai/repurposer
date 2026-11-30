@@ -32,7 +32,8 @@ _BUILTIN_VIDEO_CAPABILITIES = {
         "remotion_project",
         "progressive_skill_package",
     ),
-    "talking-head-video": ("mixed_real_video", "timed_captions"),
+    "talking-head-video": ("mixed_real_video", "timed_captions", "advanced_editing"),
+    "vlog-editing": ("mixed_real_video", "timed_captions", "advanced_editing", "color_grading"),
     "text-animation": (
         "native_motion_graphics",
         "beat_led_typography",

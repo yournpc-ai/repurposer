@@ -1,0 +1,964 @@
+"""Phase B1 advanced editing op builders & source-frame inspection helpers.
+
+All timeline mutations return pure ``Op`` lists for the single write door
+(``apply_composition_edits``); ``extract_source_frames_with_grid`` is read-only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import io
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from app.editing.color_grades import ColorGrade, ColorGradePresetId, color_grade_from_preset
+from app.editing.edits import AddClip, AddTrack, BindSource, RemoveClip, SetSettings, SetTrackOrder, UpdateClip, UpdateScene
+from app.editing.schemas import (
+    Animation,
+    AudioObject,
+    BlendMode,
+    Clip,
+    ClipSource,
+    CompositionContent,
+    CropBox,
+    Easing,
+    GeneratorObject,
+    ImageObject,
+    Keyframe,
+    LayoutBox,
+    MaskShape,
+    SpeechObject,
+    TimeRange,
+    Track,
+    Transform,
+    VideoObject,
+    VisualFrame,
+    VisualMask,
+)
+from app.editing.timing import (
+    SOURCE_TIMEBASE,
+    frames_to_ticks,
+    output_ticks_to_source_ticks,
+    quantize_ticks,
+    seconds_to_ticks,
+    source_ticks_to_output_ticks,
+    ticks_to_frames,
+)
+
+EASING_PRESETS: dict[str, Easing] = {
+    "linear": Easing(kind="linear"),
+    "hold": Easing(kind="hold"),
+    "ease_out": Easing(kind="cubic_bezier", params=(0.16, 1.0, 0.3, 1.0)),
+    "ease_in_out": Easing(kind="cubic_bezier", params=(0.42, 0.0, 0.58, 1.0)),
+    "spring_soft": Easing(kind="cubic_bezier", params=(0.22, 1.25, 0.36, 1.0)),
+}
+
+
+def resolve_easing(spec: str | list[float] | tuple[float, float, float, float] | None) -> Easing:
+    if spec is None:
+        return Easing(kind="ease_out" if False else "linear")
+    if isinstance(spec, str):
+        preset = EASING_PRESETS.get(spec)
+        if preset is None:
+            raise ValueError(
+                f"Unsupported easing preset {spec!r}; choose from {sorted(EASING_PRESETS)} or a 4-number cubic bezier."
+            )
+        return preset
+    if isinstance(spec, (list, tuple)) and len(spec) == 4:
+        return Easing(kind="cubic_bezier", params=(float(spec[0]), float(spec[1]), float(spec[2]), float(spec[3])))
+    raise ValueError("Easing must be a named preset or [x1, y1, x2, y2].")
+
+
+def _snap_local_ticks(seconds: float, content: CompositionContent, max_ticks: int) -> int:
+    settings = content.settings
+    raw = seconds_to_ticks(seconds, settings.timebase)
+    clamped = max(0, min(max_ticks, raw))
+    frame = ticks_to_frames(clamped, settings.timebase, settings.fps.num, settings.fps.den)
+    snapped = frames_to_ticks(frame, settings.timebase, settings.fps.num, settings.fps.den)
+    return max(0, min(max_ticks, snapped))
+
+
+def resolve_visual_layout_box(
+    canvas_w: int,
+    canvas_h: int,
+    *,
+    layout_preset: str | None = None,
+    box: dict[str, float] | None = None,
+    position: str = "top_right",
+    width_ratio: float = 0.25,
+    media_width: float | None = None,
+    media_height: float | None = None,
+) -> LayoutBox:
+    if layout_preset == "custom" or (layout_preset is None and box is not None):
+        if not box:
+            raise ValueError("layout_preset='custom' requires box={x, y, width, height} in [0, 1].")
+        return LayoutBox(
+            x=round(box["x"] * canvas_w, 2),
+            y=round(box["y"] * canvas_h, 2),
+            width=max(16.0, round(box["width"] * canvas_w, 2)),
+            height=max(16.0, round(box["height"] * canvas_h, 2)),
+        )
+    if layout_preset == "fullscreen":
+        return LayoutBox(x=0.0, y=0.0, width=float(canvas_w), height=float(canvas_h))
+    if layout_preset == "split_left":
+        return LayoutBox(x=0.0, y=0.0, width=round(canvas_w / 2, 2), height=float(canvas_h))
+    if layout_preset == "split_right":
+        half = round(canvas_w / 2, 2)
+        return LayoutBox(x=half, y=0.0, width=float(canvas_w) - half, height=float(canvas_h))
+    if layout_preset == "split_top":
+        return LayoutBox(x=0.0, y=0.0, width=float(canvas_w), height=round(canvas_h / 2, 2))
+    if layout_preset == "split_bottom":
+        half = round(canvas_h / 2, 2)
+        return LayoutBox(x=0.0, y=half, width=float(canvas_w), height=float(canvas_h) - half)
+
+    corner = position
+    if layout_preset and layout_preset.startswith("pip_"):
+        corner = layout_preset[4:]
+    ratio = width_ratio
+    if layout_preset and layout_preset.startswith("pip_") and width_ratio == 0.25:
+        ratio = 0.32
+    w = round(canvas_w * ratio, 2)
+    aspect = (
+        media_width / media_height
+        if media_width and media_height and media_height > 0
+        else canvas_w / canvas_h
+    )
+    h = round(w / aspect, 2)
+    max_h = canvas_h * 0.88
+    if h > max_h:
+        h = round(max_h, 2)
+        w = round(h * aspect, 2)
+    margin = min(canvas_h * 0.04, max(0.0, canvas_w * (1 - w / canvas_w) / 2))
+    x = margin if "left" in corner else canvas_w - w - margin
+    y = margin if "top" in corner else canvas_h - h - margin
+    return LayoutBox(x=round(x, 2), y=round(y, 2), width=max(16.0, w), height=max(16.0, h))
+
+
+def _choose_visual_track_and_order(
+    content: CompositionContent,
+    *,
+    start: int,
+    end: int,
+    layer: str,
+    identity: str,
+) -> tuple[str, list[Any]]:
+    visual_tracks = sorted(
+        (t for t in content.timeline.tracks if t.kind == "visual"),
+        key=lambda t: t.order,
+    )
+    caption_tracks = [t for t in visual_tracks if t.role == "caption"]
+    lowest_caption_order = min((t.order for t in caption_tracks), default=None)
+
+    def _free(track: Track) -> bool:
+        return all(c.range.end <= start or end <= c.range.start for c in track.clips)
+
+    if layer == "top":
+        reusable = [
+            t for t in reversed(visual_tracks)
+            if t.role == "overlay" and (lowest_caption_order is None or t.order > lowest_caption_order) and _free(t)
+        ]
+        if reusable:
+            return reusable[0].track_id, []
+        new_order = (visual_tracks[-1].order + 1) if visual_tracks else 0
+        track_id = f"overlay_{identity[:8]}"
+        return track_id, [AddTrack(op="add_track", track=Track(track_id=track_id, kind="visual", role="overlay", order=new_order, clips=[]))]
+
+    # above_main or below_captions: place above main tracks, strictly below captions if captions exist.
+    main_max = max((t.order for t in visual_tracks if t.role == "main"), default=-1)
+    reusable = [
+        t for t in visual_tracks
+        if t.role == "overlay"
+        and t.order > main_max
+        and (lowest_caption_order is None or t.order < lowest_caption_order)
+        and _free(t)
+    ]
+    if reusable:
+        return reusable[-1].track_id, []
+
+    ops: list[Any] = []
+    if lowest_caption_order is not None:
+        insert_order = lowest_caption_order
+        # Shift caption & higher tracks up by 1 (in reverse order to avoid collisions).
+        to_shift = [t for t in visual_tracks if t.order >= insert_order]
+        for t in reversed(to_shift):
+            ops.append(SetTrackOrder(op="set_track_order", track_id=t.track_id, order=t.order + 1))
+    else:
+        insert_order = (visual_tracks[-1].order + 1) if visual_tracks else 0
+    track_id = f"overlay_{identity[:8]}"
+    ops.append(
+        AddTrack(
+            op="add_track",
+            track=Track(track_id=track_id, kind="visual", role="overlay", order=insert_order, clips=[]),
+        )
+    )
+    return track_id, ops
+
+
+def build_insert_visual_ops(
+    content: CompositionContent,
+    *,
+    source_id: UUID,
+    source_kind: str,
+    source_digest: str,
+    source_meta: dict[str, Any],
+    source_duration_ticks: int | None,
+    identity: str,
+    start_seconds: float,
+    end_seconds: float,
+    layout_preset: str | None = None,
+    box: dict[str, float] | None = None,
+    position: str = "top_right",
+    width_ratio: float = 0.25,
+    fit: str | None = None,
+    crop: dict[str, float] | None = None,
+    corner_radius: float | None = None,
+    border_color: str | None = None,
+    border_width: float | None = None,
+    shadow: str | None = None,
+    blend_mode: BlendMode = "normal",
+    flip_x: bool = False,
+    flip_y: bool = False,
+    opacity: float = 1.0,
+    layer: str = "below_captions",
+    source_start_seconds: float | None = None,
+    source_end_seconds: float | None = None,
+    muted: bool = True,
+    gain_db: float = 0.0,
+    playback_rate: float = 1.0,
+    preserve_pitch: bool = True,
+) -> tuple[list[Any], dict[str, Any]]:
+    settings = content.settings
+    rate = settings.timebase
+    start = _snap_local_ticks(start_seconds, content, max(seconds_to_ticks(start_seconds, rate), 0))
+    end = seconds_to_ticks(end_seconds, rate)
+    # Frame-align end cleanly
+    end = frames_to_ticks(
+        ticks_to_frames(end, rate, settings.fps.num, settings.fps.den),
+        rate,
+        settings.fps.num,
+        settings.fps.den,
+    )
+    if end <= start:
+        raise ValueError("end_seconds must be after start_seconds.")
+
+    is_video = source_kind == "video"
+    if not is_video and (source_start_seconds is not None or source_end_seconds is not None):
+        raise ValueError("Static image snapshots do not accept source_start_seconds or source_end_seconds.")
+
+    clip_source: ClipSource
+    if is_video:
+        if source_duration_ticks is None or source_duration_ticks <= 0:
+            raise ValueError("The selected video snapshot has no probed duration.")
+        if source_start_seconds is None or source_end_seconds is None:
+            raise ValueError("Video overlays require both source_start_seconds and source_end_seconds.")
+        if source_end_seconds <= source_start_seconds:
+            raise ValueError("source_end_seconds must exceed source_start_seconds.")
+        src_start = output_ticks_to_source_ticks(seconds_to_ticks(source_start_seconds, rate), rate)
+        src_end = output_ticks_to_source_ticks(seconds_to_ticks(source_end_seconds, rate), rate)
+        if src_end > source_duration_ticks:
+            raise ValueError(
+                f"source_end_seconds ({source_end_seconds}s) exceeds video duration ({source_duration_ticks / SOURCE_TIMEBASE:.2f}s)."
+            )
+        src_out_ticks = source_ticks_to_output_ticks(src_end - src_start, rate)
+        expected_out_ticks = quantize_ticks(Fraction(src_out_ticks) / Fraction(str(playback_rate)))
+        # Snap expected output duration to exact frame grid so validator & renderer agree.
+        out_frames = max(1, ticks_to_frames(expected_out_ticks, rate, settings.fps.num, settings.fps.den))
+        out_ticks = frames_to_ticks(out_frames, rate, settings.fps.num, settings.fps.den)
+        end = start + out_ticks
+        if playback_rate == 1.0:
+            src_end = src_start + output_ticks_to_source_ticks(out_ticks, rate)
+            if src_end > source_duration_ticks:
+                src_end = source_duration_ticks
+                out_ticks = source_ticks_to_output_ticks(src_end - src_start, rate)
+                end = start + out_ticks
+        clip_source = ClipSource(
+            snapshot_id=source_id,
+            snapshot_digest=source_digest,
+            source_range=TimeRange(start=src_start, end=src_end),
+        )
+    else:
+        clip_source = ClipSource(snapshot_id=source_id, snapshot_digest=source_digest)
+
+    layout = resolve_visual_layout_box(
+        settings.width,
+        settings.height,
+        layout_preset=layout_preset,
+        box=box,
+        position=position,
+        width_ratio=width_ratio,
+        media_width=source_meta.get("width"),
+        media_height=source_meta.get("height"),
+    )
+    frame_obj: VisualFrame | None = None
+    if any(v is not None for v in (corner_radius, border_color, border_width, shadow)):
+        frame_obj = VisualFrame(
+            corner_radius=corner_radius or 0.0,
+            border_color=border_color,
+            border_width=border_width or 0.0,
+            shadow=shadow or "none",
+        )
+    crop_obj = CropBox(**crop) if crop is not None else None
+    transform = Transform(flip_x=flip_x, flip_y=flip_y)
+    resolved_fit = fit or ("cover" if (layout_preset in {"fullscreen", "split_left", "split_right", "split_top", "split_bottom"} or frame_obj or crop_obj) else ("cover" if not is_video else "cover"))
+    clip_id = f"visual_{identity[:12]}"
+    object_id = f"obj_{identity[:12]}"
+    scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+
+    if is_video:
+        obj: ImageObject | VideoObject = VideoObject(
+            kind="video",
+            object_id=object_id,
+            layout=layout,
+            fit=resolved_fit,
+            transform=transform,
+            opacity=opacity,
+            gain_db=gain_db,
+            muted=muted,
+            crop=crop_obj,
+            frame=frame_obj,
+            blend_mode=blend_mode,
+        )
+    else:
+        obj = ImageObject(
+            kind="image",
+            object_id=object_id,
+            layout=layout,
+            fit=resolved_fit,
+            transform=transform,
+            opacity=opacity,
+            crop=crop_obj,
+            frame=frame_obj,
+            blend_mode=blend_mode,
+        )
+
+    clip = Clip(
+        clip_id=clip_id,
+        range=TimeRange(start=start, end=end),
+        scene_id=scene.scene_id if scene else None,
+        source=clip_source,
+        object=obj,
+        playback_rate=playback_rate,
+        preserve_pitch=preserve_pitch,
+    )
+
+    ops: list[Any] = []
+    if not any(b.snapshot_id == source_id for b in content.sources):
+        ops.append(BindSource(op="bind_source", snapshot_id=source_id))
+    track_id, track_ops = _choose_visual_track_and_order(
+        content, start=start, end=end, layer=layer, identity=identity
+    )
+    ops.extend(track_ops)
+    ops.append(AddClip(op="add_clip", track_id=track_id, clip=clip))
+    return ops, {
+        "clip_id": clip_id,
+        "object_id": object_id,
+        "kind": obj.kind,
+        "track_id": track_id,
+        "start_seconds": start / rate,
+        "end_seconds": end / rate,
+        "playback_rate": playback_rate,
+    }
+
+
+def build_update_visual_ops(
+    content: CompositionContent,
+    clip: Clip,
+    *,
+    layout_preset: str | None = None,
+    box: dict[str, float] | None = None,
+    fit: str | None = None,
+    crop: dict[str, float] | None = None,
+    clear_crop: bool = False,
+    corner_radius: float | None = None,
+    border_color: str | None = None,
+    border_width: float | None = None,
+    shadow: str | None = None,
+    clear_frame: bool = False,
+    blend_mode: BlendMode | None = None,
+    flip_x: bool | None = None,
+    flip_y: bool | None = None,
+    opacity: float | None = None,
+    muted: bool | None = None,
+    gain_db: float | None = None,
+) -> tuple[list[Any], dict[str, Any]]:
+    obj = copy.deepcopy(clip.object)
+    if isinstance(obj, (AudioObject, SpeechObject)):
+        raise ValueError("update_visual applies only to visual clips.")
+    changed: list[str] = []
+    if layout_preset is not None or box is not None:
+        obj.layout = resolve_visual_layout_box(
+            content.settings.width,
+            content.settings.height,
+            layout_preset=layout_preset,
+            box=box,
+            media_width=obj.layout.width,
+            media_height=obj.layout.height,
+        )
+        changed.append("layout")
+    if fit is not None and hasattr(obj, "fit"):
+        obj.fit = fit
+        changed.append("fit")
+    if opacity is not None:
+        obj.opacity = opacity
+        changed.append("opacity")
+    if blend_mode is not None:
+        obj.blend_mode = blend_mode
+        changed.append("blend_mode")
+    if flip_x is not None or flip_y is not None:
+        obj.transform = obj.transform.model_copy(
+            update={
+                **({"flip_x": flip_x} if flip_x is not None else {}),
+                **({"flip_y": flip_y} if flip_y is not None else {}),
+            }
+        )
+        changed.append("transform")
+    if clear_crop or crop is not None:
+        if not isinstance(obj, (VideoObject, ImageObject)):
+            raise ValueError("crop is supported only on video and image clips.")
+        obj.crop = None if clear_crop else CropBox(**crop)
+        changed.append("crop")
+    if clear_frame or any(v is not None for v in (corner_radius, border_color, border_width, shadow)):
+        if not isinstance(obj, (VideoObject, ImageObject)):
+            raise ValueError("frame (corner_radius/border/shadow) is supported only on video and image clips.")
+        if clear_frame:
+            obj.frame = None
+        else:
+            existing = obj.frame.model_dump() if obj.frame is not None else {}
+            if corner_radius is not None:
+                existing["corner_radius"] = corner_radius
+            if border_color is not None:
+                existing["border_color"] = border_color
+            if border_width is not None:
+                existing["border_width"] = border_width
+            if shadow is not None:
+                existing["shadow"] = shadow
+            obj.frame = VisualFrame(**existing)
+        changed.append("frame")
+    if muted is not None or gain_db is not None:
+        if not isinstance(obj, VideoObject):
+            raise ValueError("muted/gain_db in update_visual apply only to video clips.")
+        if muted is not None:
+            obj.muted = muted
+        if gain_db is not None:
+            obj.gain_db = gain_db
+        changed.append("audio")
+    if not changed:
+        raise ValueError("Specify at least one visual property to update.")
+    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj)], {
+        "clip_id": clip.clip_id,
+        "updated_fields": changed,
+    }
+
+
+def build_set_layer_order_ops(
+    content: CompositionContent,
+    *,
+    clip_id: str,
+    position: str,
+    reference_clip_id: str | None,
+    identity: str,
+) -> tuple[list[Any], dict[str, Any]]:
+    visual_tracks = sorted(
+        (t for t in content.timeline.tracks if t.kind == "visual"),
+        key=lambda t: t.order,
+    )
+    target_track = next((t for t in visual_tracks if any(c.clip_id == clip_id for c in t.clips)), None)
+    if target_track is None:
+        raise ValueError(f"Visual clip {clip_id!r} was not found.")
+    target_clip = next(c for c in target_track.clips if c.clip_id == clip_id)
+
+    ops: list[Any] = []
+    # Work with an ordered list of track_ids representing final bottom→top stack.
+    ordered_ids = [t.track_id for t in visual_tracks]
+    roles_by_id = {t.track_id: t.role for t in visual_tracks}
+
+    # If the target track holds multiple clips, peel this clip onto its own overlay track
+    # so siblings don't move unexpectedly.
+    if len(target_track.clips) > 1:
+        moved_track_id = f"layer_{identity[:8]}"
+        temp_order = (visual_tracks[-1].order + 1) if visual_tracks else 0
+        ops.append(RemoveClip(op="remove_clip", clip_id=clip_id))
+        ops.append(
+            AddTrack(
+                op="add_track",
+                track=Track(
+                    track_id=moved_track_id,
+                    kind="visual",
+                    role=target_track.role if target_track.role != "main" else "overlay",
+                    order=temp_order,
+                    clips=[copy.deepcopy(target_clip)],
+                ),
+            )
+        )
+        ordered_ids.append(moved_track_id)
+        roles_by_id[moved_track_id] = target_track.role if target_track.role != "main" else "overlay"
+        subject_track_id = moved_track_id
+    else:
+        subject_track_id = target_track.track_id
+
+    ordered_ids.remove(subject_track_id)
+
+    if position == "to_back":
+        insert_idx = 0
+    elif position == "below_captions":
+        caption_indices = [i for i, tid in enumerate(ordered_ids) if roles_by_id.get(tid) == "caption"]
+        insert_idx = caption_indices[0] if caption_indices else len(ordered_ids)
+    elif position in {"above", "below"}:
+        if not reference_clip_id:
+            raise ValueError(f"position={position!r} requires reference_clip_id.")
+        if reference_clip_id == clip_id:
+            raise ValueError("reference_clip_id must differ from clip_id.")
+        ref_track = next(
+            (t for t in visual_tracks if any(c.clip_id == reference_clip_id for c in t.clips)),
+            None,
+        )
+        if ref_track is None or ref_track.track_id not in ordered_ids:
+            raise ValueError(f"Reference visual clip {reference_clip_id!r} was not found.")
+        ref_idx = ordered_ids.index(ref_track.track_id)
+        insert_idx = ref_idx + 1 if position == "above" else ref_idx
+    else:
+        raise ValueError(f"Unsupported layer position {position!r}.")
+
+    ordered_ids.insert(insert_idx, subject_track_id)
+    for final_order, tid in enumerate(ordered_ids):
+        ops.append(SetTrackOrder(op="set_track_order", track_id=tid, order=final_order))
+
+    return ops, {
+        "clip_id": clip_id,
+        "track_id": subject_track_id,
+        "new_order": insert_idx,
+        "position": position,
+    }
+
+
+def build_animate_object_ops(
+    content: CompositionContent,
+    clip: Clip,
+    *,
+    prop: str,
+    mode: str,
+    keyframes: list[dict[str, Any]],
+) -> tuple[list[Any], dict[str, Any]]:
+    obj = clip.object
+    if prop == "audio.gain" and not isinstance(obj, (AudioObject, SpeechObject, VideoObject)):
+        raise ValueError("audio.gain can only animate audio, speech, or video clips.")
+    if prop != "audio.gain" and isinstance(obj, (AudioObject, SpeechObject)):
+        raise ValueError(f"{prop} cannot animate an audio clip.")
+    if prop.startswith("mask.") and getattr(obj, "mask", None) is None:
+        raise ValueError(f"{prop} requires a mask on the clip; call set_mask first.")
+    if prop.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject)):
+        raise ValueError(f"{prop} requires a video or image clip.")
+
+    kept_others = [
+        copy.deepcopy(a)
+        for a in clip.animations
+        if not (a.target_object_id == obj.object_id and a.text_part is None and a.property == prop)
+    ]
+    existing = next(
+        (a for a in clip.animations if a.target_object_id == obj.object_id and a.text_part is None and a.property == prop),
+        None,
+    )
+
+    if mode == "clear":
+        return [UpdateClip(op="update_clip", clip_id=clip.clip_id, animations=kept_others)], {
+            "clip_id": clip.clip_id,
+            "property": prop,
+            "mode": "clear",
+            "removed": existing is not None,
+        }
+
+    if not keyframes:
+        raise ValueError("Provide at least one keyframe when mode is 'replace' or 'upsert'.")
+
+    clip_ticks = clip.range.duration
+    vec2_props = {"transform.position", "mask.center", "mask.size"}
+    by_at: dict[int, Keyframe] = {}
+    if mode == "upsert" and existing is not None:
+        for kf in existing.keyframes:
+            by_at[kf.at] = copy.deepcopy(kf)
+
+    for raw in keyframes:
+        at_tick = _snap_local_ticks(float(raw["at_seconds"]), content, clip_ticks)
+        val = raw["value"]
+        if prop in vec2_props:
+            if not isinstance(val, (list, tuple)) or len(val) != 2:
+                raise ValueError(f"{prop} requires [x, y] pair values.")
+            parsed_val: Any = (float(val[0]), float(val[1]))
+        else:
+            if isinstance(val, (list, tuple, bool)):
+                raise ValueError(f"{prop} requires a numeric scalar value.")
+            parsed_val = float(val)
+        by_at[at_tick] = Keyframe(at=at_tick, value=parsed_val, easing=resolve_easing(raw.get("easing")))
+
+    sorted_kfs = [by_at[t] for t in sorted(by_at)]
+    anim_id = (
+        existing.animation_id
+        if existing is not None
+        else f"anim_{uuid5(NAMESPACE_URL, f'{clip.clip_id}:{prop}').hex[:12]}"
+    )
+    new_anim = Animation(
+        animation_id=anim_id,
+        target_object_id=obj.object_id,
+        property=prop,  # type: ignore[arg-type]
+        keyframes=sorted_kfs,
+    )
+    all_anims = [*kept_others, new_anim]
+    rate = content.settings.timebase
+    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, animations=all_anims)], {
+        "clip_id": clip.clip_id,
+        "animation_id": anim_id,
+        "property": prop,
+        "mode": mode,
+        "keyframe_count": len(sorted_kfs),
+        "keyframes_seconds": [
+            {"at_seconds": round(kf.at / rate, 4), "value": list(kf.value) if isinstance(kf.value, tuple) else kf.value}
+            for kf in sorted_kfs
+        ],
+        "semantics_note": (
+            "transform.position is an offset in canvas pixels relative to the object's static layout/transform."
+            if prop == "transform.position"
+            else f"{prop} evaluates as an absolute value."
+        ),
+    }
+
+
+def build_set_mask_ops(
+    content: CompositionContent,
+    clip: Clip,
+    *,
+    shape: str,
+    center: tuple[float, float] | None = None,
+    size: tuple[float, float] | None = None,
+    corner_radius: float | None = None,
+    angle_deg: float | None = None,
+    progress: float | None = None,
+    feather_px: float | None = None,
+    invert: bool | None = None,
+    points: list[tuple[float, float]] | None = None,
+    wipe_in_seconds: float | None = None,
+    wipe_out_seconds: float | None = None,
+) -> tuple[list[Any], dict[str, Any]]:
+    obj = copy.deepcopy(clip.object)
+    if isinstance(obj, (AudioObject, SpeechObject)):
+        raise ValueError("set_mask applies only to visual clips.")
+
+    if shape == "none":
+        obj.mask = None
+        kept_anims = [copy.deepcopy(a) for a in clip.animations if not a.property.startswith("mask.")]
+        return [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj, animations=kept_anims)], {
+            "clip_id": clip.clip_id,
+            "mask": None,
+        }
+
+    existing = obj.mask
+    mask_kwargs: dict[str, Any] = {
+        "shape": shape,
+        "center": center if center is not None else (existing.center if existing else (0.5, 0.5)),
+        "size": size if size is not None else (existing.size if existing else (1.0, 1.0)),
+    }
+    if corner_radius is not None:
+        mask_kwargs["corner_radius"] = corner_radius
+    elif existing is not None and existing.corner_radius:
+        mask_kwargs["corner_radius"] = existing.corner_radius
+    if angle_deg is not None:
+        mask_kwargs["angle_deg"] = angle_deg
+    elif existing is not None and existing.angle_deg:
+        mask_kwargs["angle_deg"] = existing.angle_deg
+    if progress is not None:
+        mask_kwargs["progress"] = progress
+    elif existing is not None and existing.progress != 1.0:
+        mask_kwargs["progress"] = existing.progress
+    if feather_px is not None:
+        mask_kwargs["feather_px"] = feather_px
+    elif existing is not None and existing.feather_px:
+        mask_kwargs["feather_px"] = existing.feather_px
+    if invert is not None:
+        mask_kwargs["invert"] = invert
+    elif existing is not None and existing.invert:
+        mask_kwargs["invert"] = existing.invert
+    if shape == "polygon":
+        mask_kwargs["points"] = points if points is not None else (existing.points if existing else None)
+
+    obj.mask = VisualMask(**mask_kwargs)
+    anims = [copy.deepcopy(a) for a in clip.animations]
+    compiled_wipe = False
+
+    if (wipe_in_seconds is not None and wipe_in_seconds > 0) or (
+        wipe_out_seconds is not None and wipe_out_seconds > 0
+    ):
+        clip_ticks = clip.range.duration
+        rate = content.settings.timebase
+        clip_dur_s = clip_ticks / rate
+        wi = float(wipe_in_seconds or 0.0)
+        wo = float(wipe_out_seconds or 0.0)
+        if wi < 0 or wo < 0 or wi + wo >= clip_dur_s:
+            raise ValueError(
+                f"wipe_in_seconds ({wi}s) + wipe_out_seconds ({wo}s) must be strictly less than clip duration ({clip_dur_s:.2f}s)."
+            )
+        kfs_by_at: dict[int, Keyframe] = {}
+        ease_out = EASING_PRESETS["ease_out"]
+        ease_io = EASING_PRESETS["ease_in_out"]
+        if wi > 0:
+            t_in = _snap_local_ticks(wi, content, clip_ticks)
+            if t_in <= 0:
+                raise ValueError("wipe_in_seconds is too short to span one frame.")
+            kfs_by_at[0] = Keyframe(at=0, value=0.0, easing=ease_out)
+            kfs_by_at[t_in] = Keyframe(at=t_in, value=1.0, easing=Easing(kind="linear"))
+        if wo > 0:
+            t_out_start = _snap_local_ticks(clip_dur_s - wo, content, clip_ticks)
+            if t_out_start >= clip_ticks:
+                raise ValueError("wipe_out_seconds is too short to span one frame.")
+            if 0 not in kfs_by_at:
+                kfs_by_at[0] = Keyframe(at=0, value=1.0, easing=Easing(kind="linear"))
+            kfs_by_at[t_out_start] = Keyframe(at=t_out_start, value=1.0, easing=ease_io)
+            kfs_by_at[clip_ticks] = Keyframe(at=clip_ticks, value=0.0, easing=Easing(kind="linear"))
+        anims = [a for a in anims if not (a.target_object_id == obj.object_id and a.property == "mask.progress")]
+        anims.append(
+            Animation(
+                animation_id=f"mask_wipe_{uuid5(NAMESPACE_URL, f'{clip.clip_id}:mask.progress').hex[:10]}",
+                target_object_id=obj.object_id,
+                property="mask.progress",
+                keyframes=[kfs_by_at[t] for t in sorted(kfs_by_at)],
+            )
+        )
+        compiled_wipe = True
+
+    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj, animations=anims)], {
+        "clip_id": clip.clip_id,
+        "mask": obj.mask.model_dump(mode="json"),
+        "compiled_wipe_keyframes": compiled_wipe,
+    }
+
+
+def build_set_clip_speed_ops(
+    content: CompositionContent,
+    clip: Clip,
+    *,
+    playback_rate: float,
+    preserve_pitch: bool | None = None,
+    ripple: bool = False,
+) -> tuple[list[Any], dict[str, Any]]:
+    if isinstance(clip.object, (SpeechObject, GeneratorObject)):
+        raise ValueError(f"{clip.object.kind} clips do not support set_clip_speed.")
+    settings = content.settings
+    rate_tb = settings.timebase
+    old_rate = Fraction(str(clip.playback_rate))
+    new_rate = Fraction(str(playback_rate))
+    ratio = old_rate / new_rate
+
+    if isinstance(clip.object, (VideoObject, AudioObject)) and clip.source and clip.source.source_range:
+        source_out_ticks = source_ticks_to_output_ticks(clip.source.source_range.duration, rate_tb)
+        raw_new_duration = quantize_ticks(Fraction(source_out_ticks) / new_rate)
+    else:
+        raw_new_duration = quantize_ticks(Fraction(clip.range.duration) * ratio)
+
+    new_frames = max(1, ticks_to_frames(raw_new_duration, rate_tb, settings.fps.num, settings.fps.den))
+    new_duration = frames_to_ticks(new_frames, rate_tb, settings.fps.num, settings.fps.den)
+    new_end = clip.range.start + new_duration
+    delta = new_end - clip.range.end
+
+    # Scale clip-local keyframes and text stagger proportionally.
+    new_anims: list[Animation] = []
+    for anim in clip.animations:
+        scaled_anim = copy.deepcopy(anim)
+        seen_frames: set[int] = set()
+        scaled_kfs: list[Keyframe] = []
+        for kf in anim.keyframes:
+            scaled_tick = quantize_ticks(Fraction(kf.at) * ratio)
+            frame = ticks_to_frames(
+                max(0, min(new_duration, scaled_tick)),
+                rate_tb,
+                settings.fps.num,
+                settings.fps.den,
+            )
+            if frame in seen_frames:
+                frame = min(new_frames, frame + 1)
+            seen_frames.add(frame)
+            snapped = min(new_duration, frames_to_ticks(frame, rate_tb, settings.fps.num, settings.fps.den))
+            scaled_kfs.append(Keyframe(at=snapped, value=kf.value, easing=kf.easing))
+        scaled_anim.keyframes = scaled_kfs
+        if scaled_anim.text_part is not None and scaled_anim.text_part.stagger:
+            scaled_anim.text_part.stagger = quantize_ticks(Fraction(scaled_anim.text_part.stagger) * ratio)
+        new_anims.append(scaled_anim)
+
+    final_preserve = clip.preserve_pitch if preserve_pitch is None else preserve_pitch
+    ops: list[Any] = [
+        UpdateClip(
+            op="update_clip",
+            clip_id=clip.clip_id,
+            range=TimeRange(start=clip.range.start, end=new_end),
+            animations=new_anims,
+            playback_rate=playback_rate,
+            preserve_pitch=final_preserve,
+        )
+    ]
+
+    owner_track = next(
+        (t for t in content.timeline.tracks if any(c.clip_id == clip.clip_id for c in t.clips)),
+        None,
+    )
+    if not ripple and delta > 0 and owner_track is not None:
+        blocking = next(
+            (
+                c
+                for c in sorted(owner_track.clips, key=lambda item: item.range.start)
+                if c.clip_id != clip.clip_id and c.range.start >= clip.range.end and c.range.start < new_end
+            ),
+            None,
+        )
+        if blocking is not None:
+            raise ValueError(
+                f"Slowing {clip.clip_id} extends its end to {new_end / rate_tb:.2f}s, overlapping {blocking.clip_id} "
+                f"(starts at {blocking.range.start / rate_tb:.2f}s). Pass ripple=true to shift downstream clips."
+            )
+
+    if ripple and delta != 0:
+        if owner_track is not None:
+            downstream = sorted(
+                (c for c in owner_track.clips if c.clip_id != clip.clip_id and c.range.start >= clip.range.end),
+                key=lambda c: c.range.start,
+                reverse=(delta > 0),
+            )
+            for other in downstream:
+                shifted_start = other.range.start + delta
+                shifted_end = other.range.end + delta
+                if shifted_start < 0:
+                    raise ValueError("Ripple shift would place a downstream clip before time zero.")
+                ops.append(
+                    UpdateClip(
+                        op="update_clip",
+                        clip_id=other.clip_id,
+                        range=TimeRange(start=shifted_start, end=shifted_end),
+                    )
+                )
+        for scene in content.scenes:
+            if scene.scene_id == clip.scene_id and scene.range.end == clip.range.end and new_end > scene.range.start:
+                ops.append(
+                    UpdateScene(
+                        op="update_scene",
+                        scene_id=scene.scene_id,
+                        range=TimeRange(start=scene.range.start, end=new_end),
+                    )
+                )
+            elif scene.range.start >= clip.range.end:
+                ops.append(
+                    UpdateScene(
+                        op="update_scene",
+                        scene_id=scene.scene_id,
+                        range=TimeRange(start=scene.range.start + delta, end=scene.range.end + delta),
+                    )
+                )
+
+    return ops, {
+        "clip_id": clip.clip_id,
+        "old_playback_rate": clip.playback_rate,
+        "playback_rate": playback_rate,
+        "preserve_pitch": final_preserve,
+        "old_duration_seconds": round(clip.range.duration / rate_tb, 4),
+        "new_duration_seconds": round(new_duration / rate_tb, 4),
+        "ripple": ripple,
+    }
+
+
+def build_set_color_grade_ops(
+    content: CompositionContent,
+    *,
+    scope: str,
+    clip: Clip | None = None,
+    preset_id: ColorGradePresetId | None = None,
+    clear: bool = False,
+    overrides: dict[str, float | None] | None = None,
+) -> tuple[list[Any], dict[str, Any]]:
+    overrides = {k: v for k, v in (overrides or {}).items() if v is not None}
+
+    def _resolve(existing: ColorGrade | None) -> ColorGrade | None:
+        if clear:
+            return None
+        if preset_id is not None:
+            return color_grade_from_preset(preset_id, **overrides)
+        base = existing.model_dump() if existing is not None else {}
+        base.update(overrides)
+        return ColorGrade(**base)
+
+    if scope == "composition":
+        new_grade = _resolve(content.settings.color_grade)
+        new_settings = content.settings.model_copy(update={"color_grade": new_grade})
+        return [SetSettings(op="set_settings", settings=new_settings)], {
+            "scope": "composition",
+            "color_grade": new_grade.model_dump(mode="json") if new_grade else None,
+        }
+
+    if clip is None:
+        raise ValueError("scope='clip' requires clip_id.")
+    obj = copy.deepcopy(clip.object)
+    if not isinstance(obj, (VideoObject, ImageObject)):
+        raise ValueError("Clip-level color_grade applies only to video or image clips.")
+    new_grade = _resolve(obj.color_grade)
+    obj.color_grade = new_grade
+    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj)], {
+        "scope": "clip",
+        "clip_id": clip.clip_id,
+        "color_grade": new_grade.model_dump(mode="json") if new_grade else None,
+    }
+
+
+def _extract_source_frames_sync(
+    video_path: Path,
+    timestamps: list[float],
+) -> list[tuple[float, bytes]]:
+    import av
+    from PIL import Image, ImageDraw
+
+    from app.tools.video.review import _decode_frame
+
+    results: list[tuple[float, bytes]] = []
+    with av.open(str(video_path), mode="r") as container:
+        stream = next((s for s in container.streams if s.type == "video"), None)
+        if stream is None:
+            raise ValueError("The selected source has no decodable video stream.")
+        fps = Fraction(stream.average_rate or 30)
+        for ts in timestamps:
+            target = Fraction(str(max(0.0, ts)))
+            decoded, actual = _decode_frame(container, stream, target, fps)
+            im = decoded.to_image().convert("RGB")
+            if im.width > 960:
+                new_h = max(2, int(round(im.height * (960 / im.width))))
+                im = im.resize((960, new_h), Image.Resampling.LANCZOS)
+            w, h = im.size
+            draw = ImageDraw.Draw(im)
+            # Subtle normalized coordinate grid at 0.25 / 0.50 / 0.75 for center alignment.
+            for frac in (0.25, 0.5, 0.75):
+                x = int(round(w * frac))
+                y = int(round(h * frac))
+                color = (255, 80, 80) if frac == 0.5 else (230, 230, 230)
+                draw.line([(x, 0), (x, h)], fill=color, width=1)
+                draw.line([(0, y), (w, y)], fill=color, width=1)
+            cx, cy = w // 2, h // 2
+            draw.ellipse([(cx - 5, cy - 5), (cx + 5, cy + 5)], outline=(255, 80, 80), width=2)
+            draw.rectangle([(8, 8), (176, 34)], fill=(0, 0, 0))
+            draw.text((14, 14), f"t={float(actual):.2f}s  (0.5,0.5)", fill=(255, 255, 255))
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=82)
+            results.append((round(float(actual), 3), buf.getvalue()))
+    return results
+
+
+async def extract_source_frames_with_grid(
+    video_path: Path,
+    duration_seconds: float,
+    timestamps_seconds: list[float] | None = None,
+) -> list[tuple[float, bytes]]:
+    if timestamps_seconds:
+        clamped = sorted({round(max(0.0, min(max(0.0, duration_seconds - 0.05), float(t))), 3) for t in timestamps_seconds})
+        targets = clamped[:6]
+    else:
+        count = 5 if duration_seconds >= 4.0 else 4
+        span = max(0.2, duration_seconds)
+        targets = [
+            round(span * (0.08 + 0.84 * (i / max(1, count - 1))), 3)
+            for i in range(count)
+        ]
+    return await asyncio.to_thread(_extract_source_frames_sync, video_path, targets)

@@ -657,6 +657,13 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   edit_text: "editText",
   set_transition: "setTransition",
   insert_visual: "insertVisual",
+  update_visual: "updateVisual",
+  set_layer_order: "setLayerOrder",
+  animate_object: "animateObject",
+  set_mask: "setMask",
+  set_clip_speed: "setClipSpeed",
+  set_color_grade: "setColorGrade",
+  inspect_source_frames: "inspectSourceFrames",
   insert_audio: "insertAudio",
   edit_audio_clip: "editAudioClip",
   remove_clip: "removeClip",
@@ -687,6 +694,8 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   get_blocks: "getBlocks",
   search_text_presets: "searchTextPresets",
   get_text_presets: "getTextPresets",
+  search_color_grades: "searchColorGrades",
+  get_color_grades: "getColorGrades",
   search_sfx_library: "searchSfxLibrary",
   get_sfx: "getSfx",
   get_music: "getMusic",
@@ -867,7 +876,7 @@ export function StepsPlanCard({ steps }: { steps: StepPlanItem[] }) {
 }
 
 export function WorkSegmentRow({
-  trail = [], elapsedMs, startedAtMs, liveLabel, postToolThinking, failure, recovered = false, onOpen, outputs, stepsPlan, attachedSteps,
+  trail = [], elapsedMs, startedAtMs, liveLabel, postToolThinking, failure, recovered = false, onOpen, outputs, stepsPlan, attachedSteps, stepsSuperseded = false,
 }: {
   trail?: WorkTrailEntry[]
   elapsedMs?: number | null
@@ -883,6 +892,9 @@ export function WorkSegmentRow({
   /** Standalone macro step plan paired with this work segment: open above while
    * live/in-progress, collapsed to a compact toggle pill beside "Worked for …" once settled. */
   attachedSteps?: StepPlanItem[]
+  /** True when a newer user turn follows this block (e.g. user clicked/typed "继续"):
+   * collapses the older turn's plan card into the compact pill so two giant plans never stack. */
+  stepsSuperseded?: boolean
 }) {
   const { t } = useTranslation()
   const live = liveLabel != null
@@ -985,9 +997,10 @@ export function WorkSegmentRow({
   const attachedStepsSettled =
     hasAttachedSteps &&
     !live &&
-    !attachedSteps!.some(
-      (s) => s.status === "in_progress" || s.status === "failed" || s.status === "stopped",
-    )
+    (stepsSuperseded ||
+      !attachedSteps!.some(
+        (s) => s.status === "in_progress" || s.status === "failed" || s.status === "stopped",
+      ))
   const doneStepsCount = stepsPlan?.filter((s) => s.status === "done").length ?? 0
   const stepsProgressLabel =
     stepsPlan && stepsPlan.length > 0

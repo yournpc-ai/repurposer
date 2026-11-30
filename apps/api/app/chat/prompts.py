@@ -288,24 +288,37 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     )
     if working := facts.get("working_context"):
         context["working_context"] = {k: working[k] for k in ("user_decisions", "active_goal", "latest_preview")}
+    resumed_from_interrupted = bool(facts.get("resumed_from_interrupted"))
     if (current_steps := facts.get("current_steps")) and not context["delivery_completed"]:
         context["current_roadmap"] = {
             "steps": [
                 {"step": idx + 1, "title": item["title"], "status": item["status"]}
                 for idx, item in enumerate(current_steps)
             ],
-            "rule": "Whenever a stage completes or you enter the next stage (e.g. create_video, preview_range, export_video), call set_step_status in parallel with your tool call to advance the checklist.",
+            **({"resumed_from_interrupted": True} if resumed_from_interrupted else {}),
+            "rule": (
+                "This turn resumes an interrupted roadmap. All prior materials, brand reads, skill loads, and confirmed "
+                "user decisions are ALREADY in conversation context—do NOT repeat completed discovery or call update_steps "
+                "to invent a brand-new plan from scratch. Pick up directly from the current in_progress step and advance "
+                "progress with set_step_status."
+                if resumed_from_interrupted
+                else "Whenever a stage completes or you enter the next stage (e.g. create_video, preview_range, export_video), "
+                "call set_step_status in parallel with your tool call to advance the checklist."
+            ),
         }
     if not context["delivery_completed"]:
+        has_user_decisions = bool((facts.get("working_context") or {}).get("user_decisions"))
         if (
             not context["has_composition"]
             and not facts.get("answered_this_opening")
-            and getattr(creative_state, "brand_profile", None) is not None
+            and not (resumed_from_interrupted and has_user_decisions)
             and not pending
         ):
             context["turn_rhythm"] = (
-                "Before calling ask_user, write 2-3 crisp sentences sharing your real editorial read of the brand "
-                "and proposed direction—never bare-call ask_user without framing prose."
+                "Read the user's materials first (website, uploaded docs/images/footage, or brief). "
+                "When key creative choices remain open and you decide to call ask_user, first write 2-3 crisp sentences "
+                "sharing your real editorial read and proposed direction—never bare-call ask_user. "
+                "When the direction is already clear, proceed directly to creation."
             )
         elif context.get("observed_preview"):
             context["turn_rhythm"] = (

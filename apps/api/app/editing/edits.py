@@ -163,6 +163,8 @@ class UpdateClip(BaseModel):
     source: ClipSource | None = None
     object: Object | None = None
     animations: list[Animation] | None = None
+    playback_rate: float | None = Field(default=None, ge=0.25, le=4.0, allow_inf_nan=False)
+    preserve_pitch: bool | None = None
 
 
 class RemoveClip(BaseModel):
@@ -685,7 +687,7 @@ def _apply_one(content: CompositionContent, op: Op, bound_digests: dict[UUID, st
                 or (isinstance(op.object, TextObject) and op.object.caption is not None)
             )
         )
-        if not audio_only and not caption_only and op.model_fields_set & {"range", "scene_id", "source", "object", "animations"}:
+        if not audio_only and not caption_only and op.model_fields_set & {"range", "scene_id", "source", "object", "animations", "playback_rate"}:
             _invalidate_visual_description(content, old_scene_id)
         if "range" in op.model_fields_set and op.range is not None:
             clip.range = op.range
@@ -697,6 +699,10 @@ def _apply_one(content: CompositionContent, op: Op, bound_digests: dict[UUID, st
             clip.object = op.object
         if "animations" in op.model_fields_set:
             clip.animations = list(op.animations or [])
+        if "playback_rate" in op.model_fields_set and op.playback_rate is not None:
+            clip.playback_rate = op.playback_rate
+        if "preserve_pitch" in op.model_fields_set and op.preserve_pitch is not None:
+            clip.preserve_pitch = op.preserve_pitch
         if "scene_id" in op.model_fields_set and clip.scene_id != old_scene_id:
             _invalidate_visual_description(content, clip.scene_id)
     elif isinstance(op, SetTransition):

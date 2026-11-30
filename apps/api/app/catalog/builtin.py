@@ -164,6 +164,21 @@ BLOCKS = {
         ("confirm_chime",),
         {"brand_name": "Studio", "tagline": "Start creating.", "cta_label": "Start free", "url_text": "rookie.ai"},
     ),
+    "editorial_grid_frame": (
+        "瑞士动态网格",
+        "galleries",
+        "editorial",
+        "high",
+        ("swoosh_cut", "select_tick"),
+        {
+            "headline": "HORIZON",
+            "subline": "Geometry in motion across the frame.",
+            "annotations": ["01 / GRID", "30 FPS", "SWISS"],
+            "mode": "swiss_grid",
+            "blur_backdrop": True,
+            "frosted_bar": True,
+        },
+    ),
 }
 
 BLOCK_SUMMARIES = {
@@ -185,6 +200,7 @@ BLOCK_SUMMARIES = {
     "product_showcase": "A captured interface fills a studio frame with timed cursor and callout cues.",
     "metric_grid": "Two to four metric cards settle in sequence and count up to their final values.",
     "closing_cta": "A brand lockup, final tagline and action close the sequence.",
+    "editorial_grid_frame": "A 3x3 hairline Swiss grid with accent dots morphs over blurred full-bleed footage and a crisp central viewport.",
 }
 
 TRANSITIONS = {

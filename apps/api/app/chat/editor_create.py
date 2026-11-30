@@ -1100,7 +1100,9 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
             target_ticks = seconds_to_ticks(required["target_seconds"])
             planned_ticks = (sum(seconds_to_ticks(shot.duration_seconds or 0) for shot in media_shots)
                              + sum(seconds_to_ticks(block.duration_seconds) for block in blocks))
-            if planned_ticks and abs(planned_ticks - target_ticks) > 3000:
+            # Allow ±15% (at least ±2.5s) beat/transition breathing room; 3000 ticks at 60000/s was only 0.05s!
+            tolerance_ticks = max(seconds_to_ticks(2.5), int(target_ticks * 0.15))
+            if planned_ticks and abs(planned_ticks - target_ticks) > tolerance_ticks:
                 raise ValueError(
                     f"The ordered shots do not match the user's target duration "
                     f"(got {planned_ticks / DEFAULT_TIMEBASE:g}s, expected ~{target_ticks / DEFAULT_TIMEBASE:g}s)."

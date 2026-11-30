@@ -179,15 +179,16 @@ async def export_quote(db, spec):
 async def bind_clip_source_ops(db, project, content, clip, source_id):
     from app.editing.edits import BindSource, UpdateClip
     from app.editing.schemas import ClipSource, ImageObject, NarrationAlignmentRef, TimeRange
+    from app.editing.sources import snapshot_accessible_in_project
     from app.editing.timing import source_ticks_to_output_ticks
     from app.models.tables import NarrationAlignment
 
     snapshot = await db.get(SourceSnapshot, source_id)
     if (
         clip is None
-        or snapshot is None
-        or snapshot.owner_id != project.user_id
-        or snapshot.origin_project_id != project.id
+        or not snapshot_accessible_in_project(
+            snapshot, owner_id=project.user_id, project_id=project.id
+        )
     ):
         raise ValueError("Select a pending clip and fixed source in this project.")
     obj = clip.object

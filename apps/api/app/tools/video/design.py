@@ -1423,9 +1423,11 @@ async def prepare_video_materials(
             if len(referenced_assets) != len(set(args.material_asset_ids)):
                 raise DesignError("every selected material asset must be accessible to this user")
             referenced_assets.sort(key=lambda item: args.material_asset_ids.index(item.id))
-        supported = {AssetType.WEB_PAGE, AssetType.IMAGE, AssetType.VIDEO, AssetType.AUDIO}
+        media_supported = {AssetType.WEB_PAGE, AssetType.IMAGE, AssetType.VIDEO, AssetType.AUDIO}
+        doc_supported = {AssetType.TRANSCRIPT, AssetType.SLIDES, AssetType.PAST_MATERIAL}
+        supported = media_supported | doc_supported
         if any(asset.type not in supported for asset in referenced_assets):
-            raise DesignError("video authoring accepts captured webpages, images, videos and audio")
+            raise DesignError("video authoring accepts captured webpages, images, videos, audio, and reference documents")
         pending = [
             asset for asset in referenced_assets
             if asset.type != AssetType.WEB_PAGE
@@ -1481,8 +1483,41 @@ async def prepare_video_materials(
             snapshots.extend(await snapshot_web_generator_resources(
                 db, owner_id=owner_id, web_snapshot=web_snapshot,
             ))
+        reference_documents: list[dict[str, Any]] = []
         for asset in referenced_assets:
             if asset.type == AssetType.WEB_PAGE:
+                continue
+            if asset.type in doc_supported:
+                meta = asset.meta or {}
+                raw_text = (
+                    asset.edited_transcript
+                    or asset.extracted_text
+                    or asset.transcript
+                    or meta.get("text")
+                    or meta.get("content")
+                    or meta.get("transcript")
+                    or meta.get("summary")
+                    or ""
+                )
+                slides_payload = asset.slide_pages if isinstance(asset.slide_pages, list) else meta.get("slides")
+                if not raw_text and isinstance(slides_payload, list):
+                    raw_text = "\n\n".join(
+                        str(slide.get("text") or slide.get("content") or slide)
+                        if isinstance(slide, dict)
+                        else str(slide)
+                        for slide in slides_payload
+                    )
+                if not raw_text and isinstance(meta.get("segments"), list):
+                    raw_text = " ".join(str(seg.get("text") or "") for seg in meta["segments"])
+                excerpt = str(raw_text).strip()
+                reference_documents.append({
+                    "asset_id": str(asset.id),
+                    "type": str(asset.type.value if hasattr(asset.type, "value") else asset.type),
+                    "name": asset.title or getattr(asset, "display_name", None) or str(asset.id),
+                    "role": "read_only_reference_document",
+                    "text": excerpt[:12000],
+                    "truncated": len(excerpt) > 12000,
+                })
                 continue
             await report_progress("prepare_media")
             snapshots.append(await (
@@ -1519,8 +1554,6 @@ async def prepare_video_materials(
             tracks.sort(key=lambda track: music_ids.index(track.id))
             for track in tracks:
                 snapshot = await snapshot_music_track(db, track, owner_id=owner_id)
-                if snapshot.origin_project_id is None:
-                    snapshot.origin_project_id = project_id
                 snapshots.append(snapshot)
         targets = list(getattr(args, "material_targets", None) or [])
         if targets:
@@ -1581,6 +1614,7 @@ async def prepare_video_materials(
         _label_web_view_resources(resources, views)
         return {
             "resources": resources,
+            **({"reference_documents": reference_documents} if reference_documents else {}),
             "context_keys": [f"snapshot:{snapshot.id}:{snapshot.digest}" for snapshot in snapshots],
             "media_files": len(images),
             "media_omitted": omitted,

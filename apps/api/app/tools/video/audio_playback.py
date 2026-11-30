@@ -7,6 +7,7 @@ import math
 from uuid import UUID
 
 
+from app.editing.sources import snapshot_accessible_in_project
 from app.models.tables import SourceSnapshot
 from app.providers import storage
 from app.tools.video.media_analysis import read_report
@@ -26,8 +27,9 @@ async def _measured_audio(db, project, result: dict):
         raise PlaybackUnavailable("missing audio snapshot") from exc
     snapshot = await db.get(SourceSnapshot, identity)
     if (
-        snapshot is None or snapshot.owner_id != project.user_id
-        or snapshot.origin_project_id != project.id or snapshot.kind != "audio"
+        not snapshot_accessible_in_project(
+            snapshot, owner_id=project.user_id, project_id=project.id, kind="audio"
+        )
         or snapshot.digest != digest
     ):
         raise PlaybackUnavailable("audio snapshot identity mismatch")

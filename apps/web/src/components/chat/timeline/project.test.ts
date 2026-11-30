@@ -1010,7 +1010,7 @@ describe("turn work trails", () => {
     const keys = new Set(["row-b"])
     const folds = (rows: OverlayMessage[]) => foldActivityUnits(buildConversationUnits(rows)).filter(u => u.kind === "activityFold")
     expect(folds(rows).map(f => [f.startedAtMs, f.endedAtMs, f.openTail])).toEqual([
-      [1000, 4000, false], [4500, 6000, false], [12000, null, true],
+      [1000, 4000, false], [4500, null, false], [12000, null, true],
     ])
     const reply = { ...speech("reply"), runId: "r2", clientVisibleAtMs: 14000 }
     const active = [...rows, reply]
@@ -1020,11 +1020,12 @@ describe("turn work trails", () => {
       ...running.activity!, status: "completed" as const, duration_ms: 4000,
     } }, reply]
     expect(folds(done).at(-1)).toMatchObject({ endedAtMs: 16000, openTail: false })
-    // Old history sometimes reused the pre-decision run ID.
+    // Stage 1 Mid-Run ask_user inherits the same run_id and deducts waiting time cleanly;
+    // when run_id matches across ask and b without a message boundary, they share one fold.
     expect(folds(done.map(row => ({ ...row, runId: "r1" }))).map(f => f.rowKey))
-      .toEqual(["row-a", "row-ask", "row-b"])
+      .toEqual(["row-a", "row-ask"])
     const sealed = closeWorkSegment(done, keys, 17000, undefined, "reply")
-    expect(folds(sealed).map(f => f.elapsedMs)).toEqual([3000, 1500, 5000])
+    expect(folds(sealed).map(f => f.elapsedMs)).toEqual([3000, null, 5000])
   })
 
   it("keeps a worker receipt after authorization and uses overlapping wall time on replay", () => {

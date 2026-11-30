@@ -8,6 +8,7 @@ this module never touches the DB.
 
 from __future__ import annotations
 
+from fractions import Fraction
 import re
 from uuid import UUID
 
@@ -31,7 +32,7 @@ from app.editing.schemas import (
     WebObject,
     speech_text_digest,
 )
-from app.editing.timing import source_ticks_to_output_ticks, ticks_to_frames
+from app.editing.timing import quantize_ticks, source_ticks_to_output_ticks, ticks_to_frames
 
 SnapshotFacts = dict[UUID, dict]
 
@@ -174,6 +175,8 @@ def _validate_clip_source(
     obj = clip.object
     src = clip.source
     if isinstance(obj, GeneratorObject):
+        if clip.playback_rate != 1.0:
+            _fail(problems, f"clip {clip.clip_id}: generator clips do not support playback_rate != 1.0")
         if src is not None:
             _fail(problems, f"clip {clip.clip_id}: generator sources are prepared, not bound media")
         if obj.producer == "draw-2d":
@@ -218,22 +221,23 @@ def _validate_clip_source(
         return
     if isinstance(obj, MotionBlockObject):
         if src is not None:
-            _fail(problems, f"clip {clip.clip_id}: motion_block objects bind images via resources, not clip.source")
+            _fail(problems, f"clip {clip.clip_id}: motion_block objects bind media via resources, not clip.source")
         for resource in obj.resources:
             binding = next(
                 (b for b in content.sources if b.snapshot_id == resource.snapshot_id), None
             )
             facts = snapshots.get(resource.snapshot_id)
+            expected_kind = "video" if resource.content_type.startswith("video/") else "image"
             if (
                 binding is None
                 or binding.snapshot_digest != resource.snapshot_digest
                 or facts is None
                 or facts.get("digest") != resource.snapshot_digest
-                or facts.get("kind") != "image"
+                or facts.get("kind") != expected_kind
             ):
                 _fail(
                     problems,
-                    f"clip {clip.clip_id}: motion_block resource {resource.path!r} lacks its exact bound image snapshot",
+                    f"clip {clip.clip_id}: motion_block resource {resource.path!r} lacks its exact bound {expected_kind} snapshot",
                 )
         return
     if isinstance(obj, (TextObject, ShapeObject)):
@@ -251,6 +255,8 @@ def _validate_clip_source(
             _fail(problems, f"clip {clip.clip_id}: {exc}")
         return
     if isinstance(obj, SpeechObject):
+        if clip.playback_rate != 1.0:
+            _fail(problems, f"clip {clip.clip_id}: speech clips do not support playback_rate != 1.0")
         if obj.alignment is None:
             if src is not None:
                 _fail(problems, f"clip {clip.clip_id}: pending speech has no bound media source")
@@ -333,6 +339,8 @@ def _validate_clip_source(
                 "invent source media",
             )
         if isinstance(obj, SpeechObject):
+            if clip.playback_rate != 1.0:
+                _fail(problems, f"clip {clip.clip_id}: speech clips do not support playback_rate != 1.0")
             # Aligned clips and their word anchors quantize absolute source
             # positions before subtracting; use that same Clip-local window.
             source_len = source_ticks_to_output_ticks(
@@ -344,13 +352,29 @@ def _validate_clip_source(
             source_len = source_ticks_to_output_ticks(
                 src.source_range.duration, content.settings.timebase
             )
-        if source_len != clip.range.duration:
-            _fail(
-                problems,
-                f"clip {clip.clip_id}: source window ({source_len} ticks) and output window "
-                f"({clip.range.duration} ticks) differ — only 1× mapping is supported; source uses SOURCE_TIMEBASE=90000 ticks/s",
-                entity={"clip_id": clip.clip_id}, field_path=["source", "source_range"],
+        if clip.playback_rate == 1.0:
+            if source_len != clip.range.duration:
+                _fail(
+                    problems,
+                    f"clip {clip.clip_id}: source window ({source_len} ticks) and output window "
+                    f"({clip.range.duration} ticks) differ — only 1× mapping is supported; source uses SOURCE_TIMEBASE=90000 ticks/s",
+                    entity={"clip_id": clip.clip_id}, field_path=["source", "source_range"],
+                )
+        else:
+            expected_ticks = quantize_ticks(Fraction(source_len) / Fraction(str(clip.playback_rate)))
+            one_frame_ticks = max(
+                1,
+                quantize_ticks(
+                    Fraction(content.settings.timebase * content.settings.fps.den, content.settings.fps.num)
+                ),
             )
+            if abs(expected_ticks - clip.range.duration) > one_frame_ticks:
+                _fail(
+                    problems,
+                    f"clip {clip.clip_id}: source window ({source_len} ticks) at {clip.playback_rate}x "
+                    f"expects ~{expected_ticks} output ticks, got {clip.range.duration} ticks",
+                    entity={"clip_id": clip.clip_id}, field_path=["source", "source_range"],
+                )
 
 
 def _quantized_keys_have_collisions(
@@ -394,12 +418,16 @@ def _validate_animation(
                 f"animation {anim.animation_id}: path.reveal accepts only whole-object targets",
             )
     if anim.property in {
-        "filter.blur", "text.letter_spacing", "text.color", "text.stroke_color",
+        "text.letter_spacing", "text.color", "text.stroke_color",
         "text.weight", "text.stroke_width",
     } and not isinstance(obj, TextObject):
         _fail(problems, f"animation {anim.animation_id}: {anim.property} on a non-text object")
     if anim.property != "audio.gain" and isinstance(obj, (AudioObject, SpeechObject)):
         _fail(problems, f"animation {anim.animation_id}: visual property on an audio object")
+    if anim.property.startswith("mask.") and getattr(obj, "mask", None) is None:
+        _fail(problems, f"animation {anim.animation_id}: {anim.property} requires a mask on the object")
+    if anim.property.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject)):
+        _fail(problems, f"animation {anim.animation_id}: {anim.property} requires a video or image object")
     if anim.narration_anchor is not None:
         anchor = anim.narration_anchor
         caption = obj.caption if isinstance(obj, TextObject) else None
@@ -441,6 +469,12 @@ def _validate_animation(
         if anim.property == "transform.position":
             if not isinstance(kf.value, tuple):
                 _fail(problems, f"animation {anim.animation_id}: transform.position needs [x, y]")
+        elif anim.property == "mask.center":
+            if not isinstance(kf.value, tuple) or not (-0.5 <= kf.value[0] <= 1.5 and -0.5 <= kf.value[1] <= 1.5):
+                _fail(problems, f"animation {anim.animation_id}: mask.center needs [x, y] in [-0.5, 1.5]")
+        elif anim.property == "mask.size":
+            if not isinstance(kf.value, tuple) or not (0.0 <= kf.value[0] <= 2.0 and 0.0 <= kf.value[1] <= 2.0):
+                _fail(problems, f"animation {anim.animation_id}: mask.size needs [w, h] in [0, 2]")
         elif anim.property in {"text.color", "text.stroke_color"}:
             if not isinstance(kf.value, str) or re.fullmatch(r"#[0-9a-fA-F]{6}", kf.value) is None:
                 _fail(problems, f"animation {anim.animation_id}: {anim.property} needs #RRGGBB")
@@ -457,6 +491,18 @@ def _validate_animation(
                 _fail(problems, f"animation {anim.animation_id}: gain out of [0, 4]")
             elif anim.property == "filter.blur" and not 0 <= kf.value <= 100:
                 _fail(problems, f"animation {anim.animation_id}: blur out of [0, 100] px")
+            elif anim.property == "filter.motion_blur" and not 0 <= kf.value <= 100:
+                _fail(problems, f"animation {anim.animation_id}: motion_blur out of [0, 100] px")
+            elif anim.property == "filter.bloom" and not 0 <= kf.value <= 2:
+                _fail(problems, f"animation {anim.animation_id}: bloom out of [0, 2]")
+            elif anim.property == "color_grade.intensity" and not 0 <= kf.value <= 1:
+                _fail(problems, f"animation {anim.animation_id}: color_grade.intensity out of [0, 1]")
+            elif anim.property == "color_grade.saturation" and not -1 <= kf.value <= 1:
+                _fail(problems, f"animation {anim.animation_id}: color_grade.saturation out of [-1, 1]")
+            elif anim.property == "mask.progress" and not 0 <= kf.value <= 1:
+                _fail(problems, f"animation {anim.animation_id}: mask.progress out of [0, 1]")
+            elif anim.property == "mask.feather" and not 0 <= kf.value <= 200:
+                _fail(problems, f"animation {anim.animation_id}: mask.feather out of [0, 200] px")
             elif anim.property == "text.letter_spacing" and not -0.2 <= kf.value <= 0.5:
                 _fail(
                     problems,

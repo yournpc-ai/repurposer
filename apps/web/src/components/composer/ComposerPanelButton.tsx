@@ -35,12 +35,11 @@ export function ComposerPanelButton({
   const panelId = useId()
   return (
     <span className="inline-flex">
-      <Tooltip content={label} side={tooltipSide} disabled={open}>
+      <Tooltip className="composer-tip" content={label} side={tooltipSide} disabled={open}>
         <ComposerIconButton
           label={label}
           icon={icon}
           title=""
-          className="rounded-full"
           tabIndex={tabIndex}
           data-tour={dataTour}
           aria-haspopup="dialog"

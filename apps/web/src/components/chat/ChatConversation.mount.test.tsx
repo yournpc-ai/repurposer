@@ -665,10 +665,9 @@ it("keeps hover ActionBar stable across Live QA, post-QA run_2 busy state, and r
     />,
   )
 
-  // Substantive question_framing keeps its hover ActionBar stably
+  // Per CHAT_ARCHITECTURE.md §4: question_framing never renders MessageActionBar
   const actionBar = container.querySelector("[data-slot='message-action-bar']")
-  expect(actionBar).toBeTruthy()
-  expect(actionBar?.getAttribute("data-reveal-mode")).toBe("hover")
+  expect(actionBar).toBeNull()
 
   // Failed StepsPlanCard stays open with the failed step marked red
   const stepsCard = container.querySelector("[data-testid='steps-plan-card']")

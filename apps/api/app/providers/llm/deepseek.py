@@ -496,7 +496,7 @@ class DeepSeekClient:
                 finish_reason=finish_reason,
                 usage=data.get("usage"),
             )
-        return ToolGeneration(content=content, tool_calls=calls)
+        return ToolGeneration(content=content, tool_calls=calls, prompt_tokens=(data.get("usage") or {}).get("prompt_tokens"))
 
     async def generate_stream_with_tools(
         self,
@@ -625,7 +625,7 @@ class DeepSeekClient:
                 finish_reason=finish_reason,
                 usage=usage,
             )
-        return ToolGeneration(content=content, tool_calls=calls)
+        return ToolGeneration(content=content, tool_calls=calls, prompt_tokens=(usage or {}).get("prompt_tokens"))
 
 
 deepseek_client = DeepSeekClient()

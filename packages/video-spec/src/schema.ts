@@ -28,8 +28,109 @@ const transformSchema = z
     scale: z.number().finite().positive(),
     rotation: z.number().finite(),
     origin: z.enum(["center", "top_left"]),
+    flip_x: z.boolean().optional(),
+    flip_y: z.boolean().optional(),
   })
   .strict();
+
+export const blendModes = ["normal", "screen", "multiply", "overlay", "lighten"] as const;
+export const maskShapes = ["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon"] as const;
+export const colorGradePresetIds = [
+  "fuji_classic",
+  "kodak_warm",
+  "cinema_teal_orange",
+  "soft_pastel",
+  "editorial_mono",
+  "moody_forest",
+  "clean_studio",
+  "golden_hour",
+  "vintage_vhs",
+  "cyber_neon",
+] as const;
+
+const cropBoxSchema = z
+  .object({
+    x: z.number().finite().min(0).max(1),
+    y: z.number().finite().min(0).max(1),
+    width: z.number().finite().positive().max(1),
+    height: z.number().finite().positive().max(1),
+  })
+  .strict()
+  .refine((c) => c.x + c.width <= 1.001 && c.y + c.height <= 1.001, {
+    message: "crop box must stay inside [0, 1] source coordinates",
+  });
+
+const visualFrameSchema = z
+  .object({
+    corner_radius: z.number().finite().min(0).max(500).default(0),
+    border_color: hexColor.optional(),
+    border_width: z.number().finite().min(0).max(32).optional(),
+    shadow: z.enum(["none", "soft", "elevated"]).optional(),
+  })
+  .strict();
+
+export const colorGradeSchema = z
+  .object({
+    preset_id: z.enum(colorGradePresetIds).optional(),
+    intensity: z.number().finite().min(0).max(1),
+    exposure: z.number().finite().min(-1).max(1),
+    contrast: z.number().finite().min(-1).max(1),
+    saturation: z.number().finite().min(-1).max(1),
+    temperature: z.number().finite().min(-1).max(1),
+    tint: z.number().finite().min(-1).max(1),
+    vignette: z.number().finite().min(0).max(1),
+    grain: z.number().finite().min(0).max(1),
+  })
+  .strict();
+
+export const visualMaskSchema = z
+  .object({
+    shape: z.enum(maskShapes),
+    center: z.tuple([
+      z.number().finite().min(-0.5).max(1.5),
+      z.number().finite().min(-0.5).max(1.5),
+    ]),
+    size: z.tuple([
+      z.number().finite().min(0).max(2),
+      z.number().finite().min(0).max(2),
+    ]),
+    corner_radius: z.number().finite().min(0).max(500).optional(),
+    angle_deg: z.number().finite().min(-360).max(360).optional(),
+    progress: z.number().finite().min(0).max(1).optional(),
+    feather_px: z.number().finite().min(0).max(200).optional(),
+    invert: z.boolean().optional(),
+    points: z
+      .array(
+        z.tuple([
+          z.number().finite().min(-0.5).max(1.5),
+          z.number().finite().min(-0.5).max(1.5),
+        ]),
+      )
+      .min(3)
+      .max(32)
+      .optional(),
+  })
+  .strict()
+  .superRefine((mask, ctx) => {
+    if (mask.shape === "polygon" && (!mask.points || mask.points.length < 3)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "polygon mask requires at least 3 points" });
+    }
+    if (mask.shape !== "polygon" && mask.points !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "only polygon masks carry points" });
+    }
+  });
+
+const visualCommonExtras = {
+  mask: visualMaskSchema.optional(),
+  blend_mode: z.enum(blendModes).optional(),
+};
+
+const mediaVisualExtras = {
+  crop: cropBoxSchema.optional(),
+  frame: visualFrameSchema.optional(),
+  color_grade: colorGradeSchema.optional(),
+  ...visualCommonExtras,
+};
 
 const fontRefSchema = z
   .object({ font_id: z.string().min(1), digest: z.string().length(64) })
@@ -140,6 +241,7 @@ const textObjectSchema = z
     segmentation_version: z.string().min(1),
     layout_version: z.string().min(1),
     parts: z.array(textPartSchema),
+    ...visualCommonExtras,
   })
   .strict();
 
@@ -151,6 +253,7 @@ const imageObjectSchema = z
     fit: z.enum(["cover", "contain"]),
     transform: transformSchema,
     opacity: z.number().min(0).max(1),
+    ...mediaVisualExtras,
   })
   .strict();
 
@@ -163,6 +266,7 @@ const webObjectSchema = z
     fit: z.enum(["cover", "contain"]),
     transform: transformSchema,
     opacity: z.number().min(0).max(1),
+    ...visualCommonExtras,
   })
   .strict();
 
@@ -176,6 +280,7 @@ const videoObjectSchema = z
     opacity: z.number().min(0).max(1),
     gain_db: z.number().finite().min(-60).max(12),
     muted: z.boolean(),
+    ...mediaVisualExtras,
   })
   .strict();
 
@@ -192,6 +297,7 @@ const shapeObjectSchema = z
     path: z.string().min(1).max(4096).nullable(),
     transform: transformSchema,
     opacity: z.number().min(0).max(1),
+    ...visualCommonExtras,
   })
   .strict();
 
@@ -201,7 +307,12 @@ const motionBlockResourceSchema = z
     storage_key: z.string().min(1).optional(),
     url: z.string().min(1),
     digest: z.string().length(64),
-    content_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
+    content_type: z.enum(["image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm"]),
+    source_start_frame: z.number().int().nonnegative().optional(),
+    source_end_frame: z.number().int().positive().optional(),
+    muted: z.boolean().optional(),
+    gain_db: z.number().finite().min(-60).max(12).optional(),
+    playback_rate: z.number().finite().min(0.25).max(4).optional(),
   })
   .strict();
 
@@ -322,7 +433,25 @@ export const motionBlockIds = [
   "quote_proof",
   "kinetic_beat",
   "ui_montage",
+  "editorial_grid_frame",
 ] as const;
+
+const editorialGridProps = z
+  .object({
+    ...studioProps,
+    headline: z.string().trim().min(1).max(64),
+    subline: z.string().trim().min(1).max(120).nullish(),
+    annotations: z.array(z.string().trim().min(1).max(64)).max(6).optional(),
+    mode: z.enum(["swiss_grid", "frosted_viewport", "split_editorial"]).optional(),
+    grid_beats_s: z
+      .array(cueSecond)
+      .max(12)
+      .refine((b) => b.every((t, i) => !i || t > b[i - 1]))
+      .optional(),
+    blur_backdrop: z.boolean().optional(),
+    frosted_bar: z.boolean().optional(),
+  })
+  .strict();
 
 const motionBlockObjectSchema = z
   .object({
@@ -336,6 +465,7 @@ const motionBlockObjectSchema = z
     fit: z.enum(["cover", "contain"]),
     transform: transformSchema,
     opacity: z.number().min(0).max(1),
+    ...visualCommonExtras,
   })
   .strict();
 
@@ -413,6 +543,8 @@ const holdOnlyTextProperties = new Set([
 ]);
 const stringTextProperties = new Set(["text.color", "text.stroke_color"]);
 
+const vec2Properties = new Set(["transform.position", "mask.center", "mask.size"]);
+
 const animationSchema = z
   .object({
     animation_id: z.string().min(1),
@@ -424,6 +556,14 @@ const animationSchema = z
       "transform.scale",
       "transform.rotation",
       "filter.blur",
+      "filter.motion_blur",
+      "filter.bloom",
+      "color_grade.intensity",
+      "color_grade.saturation",
+      "mask.center",
+      "mask.size",
+      "mask.progress",
+      "mask.feather",
       "text.letter_spacing",
       "text.color",
       "text.stroke_color",
@@ -438,10 +578,11 @@ const animationSchema = z
   .superRefine((animation, ctx) => {
     const holdOnly = holdOnlyTextProperties.has(animation.property);
     const expectsString = stringTextProperties.has(animation.property);
+    const expectsVec2 = vec2Properties.has(animation.property);
     animation.keyframes.forEach((keyframe, index) => {
       const validShape = expectsString
         ? typeof keyframe.value === "string"
-        : animation.property === "transform.position"
+        : expectsVec2
           ? Array.isArray(keyframe.value)
           : typeof keyframe.value === "number";
       if (!validShape) {
@@ -449,9 +590,43 @@ const animationSchema = z
           code: z.ZodIssueCode.custom,
           message: expectsString
             ? `${animation.property} requires color string values`
-            : `${animation.property} does not accept string values`,
+            : expectsVec2
+              ? `${animation.property} requires [x, y] tuple values`
+              : `${animation.property} requires scalar numeric values`,
           path: ["keyframes", index, "value"],
         });
+      }
+      if (animation.property === "filter.motion_blur" &&
+          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 100)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "filter.motion_blur must stay in [0, 100]", path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "filter.bloom" &&
+          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 2)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "filter.bloom must stay in [0, 2]", path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "color_grade.intensity" &&
+          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 1)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "color_grade.intensity must stay in [0, 1]", path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "color_grade.saturation" &&
+          (typeof keyframe.value !== "number" || keyframe.value < -1 || keyframe.value > 1)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "color_grade.saturation must stay in [-1, 1]", path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "mask.progress" &&
+          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 1)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "mask.progress must stay in [0, 1]", path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "mask.feather" &&
+          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 200)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "mask.feather must stay in [0, 200]", path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "mask.center" &&
+          (!Array.isArray(keyframe.value) || keyframe.value[0] < -0.5 || keyframe.value[0] > 1.5 || keyframe.value[1] < -0.5 || keyframe.value[1] > 1.5)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "mask.center must stay in [-0.5, 1.5]", path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "mask.size" &&
+          (!Array.isArray(keyframe.value) || keyframe.value[0] < 0 || keyframe.value[0] > 2 || keyframe.value[1] < 0 || keyframe.value[1] > 2)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "mask.size must stay in [0, 2]", path: ["keyframes", index, "value"] });
       }
       if (animation.property === "path.reveal" &&
           (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 1)) {
@@ -505,6 +680,17 @@ const clipSchema = z
     source: clipSourceSchema.nullable(),
     object: objectSchema,
     animations: z.array(animationSchema),
+    playback_rate: z.number().finite().min(0.25).max(4).optional(),
+    preserve_pitch: z.boolean().optional(),
+    audio_override: z
+      .object({
+        url: z.string().min(1),
+        digest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+        start_frame: z.number().int().nonnegative().optional(),
+        end_frame: z.number().int().positive().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
   .superRefine((clip, ctx) => {
@@ -552,6 +738,17 @@ const clipSchema = z
     }
     if (clip.object.kind === "motion_block" && clip.object.block_id === "ui_montage" && !clip.object.resources.length) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "ui_montage requires pinned images" });
+    }
+    if (clip.object.kind === "motion_block" && clip.object.block_id === "editorial_grid_frame") {
+      const parsed = editorialGridProps.safeParse(clip.object.props);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          ctx.addIssue({ ...issue, path: ["object", "props", ...issue.path] });
+        }
+      }
+      if (!clip.object.resources.length) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "editorial_grid_frame requires at least one pinned media resource" });
+      }
     }
     const hasWindow = clip.source?.start_frame !== undefined || clip.source?.end_frame !== undefined;
     if (["audio", "video"].includes(clip.object.kind) && !hasWindow) {
@@ -675,6 +872,7 @@ export const videoSpecSchema = z
     height: z.number().int().positive(),
     background: hexColor,
     style: videoStyleSchema.optional(),
+    color_grade: colorGradeSchema.optional(),
     sample_rate: z.number().int().positive(),
     duration_frames: z.number().int().positive(),
     fonts: z.array(fontResourceSchema),
@@ -701,6 +899,8 @@ export const videoSpecSchema = z
   .strict();
 
 export type VideoStyle = z.infer<typeof videoStyleSchema>;
+export type VideoColorGrade = z.infer<typeof colorGradeSchema>;
+export type VideoVisualMask = z.infer<typeof visualMaskSchema>;
 export type VideoSpec = z.infer<typeof videoSpecSchema>;
 export type VideoClip = VideoSpec["tracks"][number]["clips"][number];
 export type VideoAnimation = VideoClip["animations"][number];

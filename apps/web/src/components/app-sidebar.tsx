@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next"
 import { AccountConsole } from "@/components/account-console"
 import { CreditsPill } from "@/components/credits/CreditsPill"
 import { LogoMark } from "@/components/LogoMark"
-import { ProjectConversationsTree } from "@/components/project/ProjectConversationsTree"
+import { ProjectConversationsTree, useSidebarProjects } from "@/components/project/ProjectConversationsTree"
 import { Avatar } from "@/components/ui/avatar-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
@@ -70,6 +70,8 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
   const activeConversationId = (projectMatch?.search as { c?: string } | undefined)?.c
   const [expanded, setExpanded] = useState(defaultOpen)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const { isAuthenticated } = useAuth()
+  const tree = useSidebarProjects(activeProjectId, !mobile && !expanded, isAuthenticated)
   function toggle() {
     if (mobile) setMobileOpen(!mobileOpen)
     else {
@@ -128,13 +130,14 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
   if (mobile)
     return (
       <Dialog
+        className="ui-as-mobile-nav"
         open={mobileOpen}
         onOpenChange={setMobileOpen}
         title="Rookie"
         closeLabel={t("common.close")}
       >
         {nav}
-        <ProjectConversationsTree
+        <ProjectConversationsTree tree={tree}
           projectId={activeProjectId}
           activeConversationId={activeConversationId}
           onNavigate={() => setMobileOpen(false)}
@@ -175,7 +178,7 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
         </Tooltip>
       </div>
       {nav}
-      <ProjectConversationsTree
+      <ProjectConversationsTree tree={tree}
         projectId={activeProjectId}
         activeConversationId={activeConversationId}
         collapsed={!expanded}

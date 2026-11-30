@@ -834,9 +834,8 @@ async def test_multistep_video_edit_emits_sanitized_interim_prose_without_raw_cl
     )
     # on_delta stays disabled while editor_labels is non-empty so raw clip_ids never leak mid-stream
     assert deltas == []
-    # Sanitized interim prose emits before non-terminal tool execution with clip_id projected cleanly
-    assert interim == ["先检查 0–4 秒的片段 的参数，再同步调整动效和音效。"]
-    assert all("clp_intro_01" not in note for note in interim)
+    # inspect_clip is quiet_interim=True so routine micro-steps stay silent while final prose sanitizes clip_ids
+    assert interim == []
     assert executed == ["inspect_clip", "answer"]
     assert "0–4 秒的片段" in result.prose and "clp_intro_01" not in result.prose
 
@@ -1035,7 +1034,8 @@ async def test_stage_speech_precedes_activity_and_silent_calls_can_continue(monk
     )
     assert original in provider.wires[2]
     assert events[:5] == ["同时检查两项。", "read", "read", "analyze_brand", "analyze_brand"]
-    assert events[5:] == [entry for i in range(6) for entry in (f"查看素材 {i}。", "read")] + ["answer"]
+    # MAX_INTERIM_PROSES_PER_TURN = 1 suppresses subsequent mid-turn prose bursts while allowing all tool reads.
+    assert events[5:] == ["read"] * 6 + ["answer"]
     assert result.prose == "已完成。"
 
 

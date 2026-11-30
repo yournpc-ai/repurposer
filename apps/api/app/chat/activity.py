@@ -117,7 +117,9 @@ _INTERNAL_ID_RE = re.compile(
 _FILE_PATH_RE = re.compile(r"(?:(?:/[\w.-]+){2,}|(?:apps|packages|src)/[\w./-]+)")
 _SNAKE_TOOL_RE = re.compile(
     r"\b(?:update_focus|update_steps|set_step_status|set_composition_style|insert_motion_block|update_motion_block|"
-    r"insert_visual_component|update_visual_component|insert_text|edit_text|generate_sfx|edit_audio_clip|set_transition|create_video|"
+    r"insert_visual_component|update_visual_component|insert_visual|update_visual|set_layer_order|animate_object|"
+    r"set_mask|set_clip_speed|set_color_grade|inspect_source_frames|search_color_grades|get_color_grades|"
+    r"insert_text|edit_text|generate_sfx|edit_audio_clip|set_transition|create_video|"
     r"preview_range|inspect_timeline|inspect_clip)\b"
 )
 
@@ -249,6 +251,48 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
         if isinstance(preset, str) and preset:
             return {"kind": "style", "preset": preset}
         return None
+
+    if tool_name == "set_color_grade":
+        if getattr(params, "clear", False):
+            return {"kind": "color_grade", "action": "clear"}
+        preset = getattr(params, "preset_id", None)
+        scope = getattr(params, "scope", "composition")
+        return {
+            "kind": "color_grade",
+            "scope": scope,
+            **({"preset": preset} if isinstance(preset, str) and preset else {}),
+        }
+
+    if tool_name == "set_mask":
+        shape = getattr(params, "shape", None)
+        if isinstance(shape, str) and shape:
+            return {"kind": "mask", "shape": shape}
+        return None
+
+    if tool_name == "animate_object":
+        prop = getattr(params, "property", None)
+        mode = getattr(params, "mode", None)
+        if isinstance(prop, str) and prop:
+            return {"kind": "animate", "property": prop, **({"mode": mode} if isinstance(mode, str) else {})}
+        return None
+
+    if tool_name == "set_clip_speed":
+        rate = getattr(params, "playback_rate", None)
+        if isinstance(rate, (int, float)):
+            return {"kind": "speed", "rate": f"{rate:g}x"}
+        return None
+
+    if tool_name == "set_layer_order":
+        pos = getattr(params, "position", None)
+        if isinstance(pos, str) and pos:
+            return {"kind": "layer_order", "position": pos}
+        return None
+
+    if tool_name == "update_visual":
+        return {"kind": "visual_update"}
+
+    if tool_name == "inspect_source_frames":
+        return {"kind": "source_frames"}
 
     if tool_name == "insert_motion_block":
         block = getattr(params, "block_id", None)

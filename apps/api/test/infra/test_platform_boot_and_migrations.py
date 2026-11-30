@@ -49,7 +49,11 @@ def test_alembic_single_head_and_schema_matches_models(monkeypatch):
     check_engine = create_engine(f"{sync_server}/{db_name}", poolclass=NullPool)
     try:
         alembic_command.upgrade(cfg, "head")
+        # Verify latest migration (n1a04_color_grade_catalog) downgrades and re-upgrades cleanly,
+        # and also verify historical waveform_peaks backfill migration from n1a01 -> head.
         alembic_command.downgrade(cfg, "-1")
+        alembic_command.upgrade(cfg, "head")
+        alembic_command.downgrade(cfg, "n1a01_sound_domains")
         previous_columns = {c["name"] for c in inspect(check_engine).get_columns("sound_effects")}
         assert "domain" in previous_columns and "waveform_peaks" not in previous_columns
         from app.catalog.sfx_ingest import analyze_audio

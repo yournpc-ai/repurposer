@@ -5,7 +5,7 @@ import { cleanup, render, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ThinkingState } from "./thinking-state-clean"
-import { ProjectConversationsTree } from "@/components/project/ProjectConversationsTree"
+import { ProjectConversationsTree, useSidebarProjects } from "@/components/project/ProjectConversationsTree"
 
 const { listConversationsMock } = vi.hoisted(() => ({
   listConversationsMock: vi.fn(),
@@ -57,6 +57,11 @@ const FORBIDDEN_BLUE_GREEN_PATTERNS = [
   /\btext-emerald-\d+/,
 ]
 
+function TestProjectTree({ activeConversationId }: { activeConversationId: string }) {
+  const tree = useSidebarProjects("proj-1", false, true)
+  return <ProjectConversationsTree tree={tree} projectId="proj-1" activeConversationId={activeConversationId} />
+}
+
 describe("Studio monochrome UI contract", () => {
   it("keeps ThinkingState styles free of blue and green colors", () => {
     const { container } = render(
@@ -106,7 +111,7 @@ describe("Studio monochrome UI contract", () => {
     ])
 
     const { container } = render(
-      <ProjectConversationsTree projectId="proj-1" activeConversationId="conv-1" />,
+      <TestProjectTree activeConversationId="conv-1" />,
     )
 
     await waitFor(() => {
@@ -139,7 +144,7 @@ describe("Studio monochrome UI contract", () => {
     ])
 
     const { container } = render(
-      <ProjectConversationsTree projectId="proj-1" activeConversationId="conv-other" />,
+      <TestProjectTree activeConversationId="conv-other" />,
     )
 
     await waitFor(() => {

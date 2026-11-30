@@ -1,6 +1,8 @@
 # Home 示例与 Chat 首发
 
-Home 提供叠图、构图和裁剪三个普通剪辑示例。点击只预填可编辑文字，保留已有的显式 Skill 选择。草稿为空或仍是上次的预填原文时可替换；已有用户文字或 @ 引用时追加。Landing 带来的提示词与显式 Skill 可在登录后回填同一 Composer，用户点击发送才创建项目并提交附件。[Home 实现](../apps/web/src/routes/_app.home.tsx)
+Home 与画廊卡片按复用方式分为两类入口（详见 [advanced-editing-vlog-and-midrun-ask.md §5.2](tasks/advanced-editing-vlog-and-midrun-ask.md)）：
+1. **`Use prompt`（开放式制作类似的，当前全部 Demo 属此类）**：点击只预填可编辑的提示词到 Composer，保留已有的显式 Skill 选择。草稿为空或仍是上次的预填原文时可替换；已有用户文字或 @ 引用时追加。Landing 带来的提示词与显式 Skill 可在登录后回填同一 Composer，用户点击发送才创建项目并提交附件。[Home 实现](../apps/web/src/routes/_app.home.tsx)
+2. **`Use template`（确定性一模一样换料复刻）**：针对绑定 `slot_blueprint_v1` 蓝图的模板卡，点击**不向输入框填充提示词**，而是弹出**模板槽位填充弹窗**，引导用户上传并填入各编号槽位素材与文案，确认后直接按蓝图确定性换料成片。
 
 新 opening 只凭用户提交的 `request.skill` 绑定经权限核验的方法版本。示例不指定用户未要求的渠道、配音或画幅。工具活动、费用授权、预览与交付沿用项目 Chat。[创作合同](tasks/new-agent.md) · [费用与授权](BILLING.md)
 

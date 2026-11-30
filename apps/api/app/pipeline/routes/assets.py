@@ -668,13 +668,12 @@ async def get_audio_playback(
 
 
 async def _snapshot_playback(db, project_id, owner_id, snapshot_id, kind):
+    from app.editing.sources import snapshot_accessible_in_project
+
     await _get_user_project(project_id, owner_id, db)
     snapshot = await db.get(SourceSnapshot, snapshot_id)
-    if (
-        snapshot is None
-        or snapshot.owner_id != owner_id
-        or snapshot.origin_project_id != project_id
-        or snapshot.kind != kind
+    if not snapshot_accessible_in_project(
+        snapshot, owner_id=owner_id, project_id=project_id, kind=kind
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media not found")
     return {

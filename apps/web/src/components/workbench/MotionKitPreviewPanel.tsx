@@ -304,6 +304,7 @@ const KIT_ITEMS: KitPrimitiveItem[] = [
 
 export default function MotionKitPreviewPanel({
   view = "grid",
+  hideEmpty = false,
   query = "",
   category = "",
   onCategoriesChange,
@@ -311,6 +312,7 @@ export default function MotionKitPreviewPanel({
   onUsePreset,
 }: {
   view?: "grid" | "list"
+  hideEmpty?: boolean
   query?: string
   category?: string
   onCategoriesChange?: (categories: { value: string; label: string }[]) => void
@@ -423,6 +425,8 @@ export default function MotionKitPreviewPanel({
       </div>
     )
   }
+
+  if (hideEmpty && filtered.length === 0) return null
 
   if (view === "list") {
     return (

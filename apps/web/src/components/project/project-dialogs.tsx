@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 
+import { notifyConversationsChanged } from "@/lib/workbench"
 import { apiDelete, apiPost, apiPut } from "@/lib/api"
 import { Button } from "@/components/ui/button-clean"
 import { AlertDialog, Dialog } from "@/components/ui/dialog-clean"
@@ -48,6 +49,7 @@ export function RenameProjectDialog({
       const res = await apiPut(`/api/v1/projects/${projectId}`, { title: next })
       if (res.ok) {
         onOpenChange(false)
+        notifyConversationsChanged()
         onRenamed(next)
       }
     } finally {
@@ -115,6 +117,7 @@ export function DeleteProjectDialog({
       onConfirm={async () => {
         const response = await apiDelete(`/api/v1/projects/${projectId}`)
         if (!response.ok) throw new Error("Project deletion failed")
+        notifyConversationsChanged()
         onDeleted()
       }}
     />
@@ -149,6 +152,7 @@ export function DeleteProjectsDialog({
       onConfirm={async () => {
         const response = await apiPost("/api/v1/projects/bulk-delete", { ids: projectIds })
         if (!response.ok) throw new Error("Bulk project deletion failed")
+        notifyConversationsChanged()
         onDeleted()
       }}
     />

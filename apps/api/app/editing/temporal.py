@@ -107,11 +107,13 @@ def slice_clip(content: CompositionContent, clip: Clip, kept: TimeRange, *, exte
     result.range = kept
     if result.source and result.source.source_range:
         original = result.source.source_range
-        source_length = _source_ticks(kept.duration, settings.timebase)
-        first_frame = ticks_to_frames(original.start, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den) + offset
+        rate_frac = Fraction(str(clip.playback_rate))
+        source_length = quantize_ticks(Fraction(_source_ticks(kept.duration, settings.timebase)) * rate_frac)
+        offset_src_frames = round(offset * clip.playback_rate)
+        first_frame = ticks_to_frames(original.start, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den) + offset_src_frames
         first_tick = (original.start if kept.start == clip.range.start else
                       frames_to_ticks(first_frame, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den))
-        result.source.source_range = TimeRange(start=first_tick, end=first_tick+source_length)
+        result.source.source_range = TimeRange(start=first_tick, end=first_tick + max(1, source_length))
     result.animations = []
     for animation in clip.animations:
         parts = [None]

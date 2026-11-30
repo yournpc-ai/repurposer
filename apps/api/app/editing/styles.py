@@ -85,6 +85,7 @@ INHERITABLE_BLOCK_STYLE_KEYS: dict[str, tuple[str, ...]] = {
     "bento_features": ("theme", "accent_color", "backdrop_style"),
     "data_chart": ("theme", "accent_color", "backdrop_style"),
     "quote_proof": ("theme", "accent_color", "backdrop_style"),
+    "editorial_grid_frame": ("theme", "accent_color", "backdrop_style"),
 }
 
 

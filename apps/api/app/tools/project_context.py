@@ -295,6 +295,12 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             (Asset.project_id == project_id) & (Asset.user_id == owner_id),
             SourceSnapshot.origin_project_id == project_id,
             SourceSnapshot.id.in_(bound_snapshot_ids),
+            (
+                SourceSnapshot.asset_id.is_(None)
+                & (SourceSnapshot.kind == "audio")
+                & SourceSnapshot.origin_project_id.is_(None)
+                & SourceSnapshot.meta.has_key("music")
+            ),
         ))
         .order_by(SourceSnapshot.captured_at)
     )).all()

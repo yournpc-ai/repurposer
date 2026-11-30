@@ -2,13 +2,20 @@
 
 from uuid import NAMESPACE_URL, uuid5
 
+from app.editing.color_grades import color_grade_from_preset
 from app.editing.schemas import (
+    Animation,
     Clip,
+    ClipSource,
     CompositionContent,
+    Easing,
+    ImageObject,
+    Keyframe,
     MotionBlockObject,
     TextObject,
     Track,
     VersionSettings,
+    VisualMask,
 )
 from app.editing.text_presets import TEXT_STYLE_PRESETS, text_style_from_token
 from app.editing.video_spec import compile_video_spec
@@ -45,6 +52,71 @@ def preview_spec(kind, key, props, needs_media=False):
                 resources=resources,
             )
         ]
+    elif kind == "color_grade":
+        demo = build_motion_preview_spec("device_mockup:split_focus")
+        resource = demo["tracks"][0]["clips"][0]["object"]["resources"][0]
+        sid = uuid5(NAMESPACE_URL, resource["digest"])
+        snapshots[sid] = {"storage_key": resource["url"], "digest": resource["digest"], "kind": "image"}
+        src_ref = ClipSource(snapshot_id=sid, snapshot_digest=resource["digest"])
+        ticks = 3 * settings.timebase
+        base_clip = Clip(
+            clip_id="grade_base",
+            range={"start": 0, "end": ticks},
+            source=src_ref,
+            object=ImageObject(kind="image", object_id="base_img", layout=layout, fit="cover"),
+        )
+        graded_clip = Clip(
+            clip_id="grade_top",
+            range={"start": 0, "end": ticks},
+            source=src_ref,
+            object=ImageObject(
+                kind="image",
+                object_id="graded_img",
+                layout=layout,
+                fit="cover",
+                color_grade=color_grade_from_preset(key),
+                mask=VisualMask(
+                    shape="linear_wipe",
+                    center=(0.5, 0.5),
+                    size=(1.0, 1.0),
+                    progress=1.0,
+                    feather_px=4.0,
+                ),
+            ),
+            animations=[
+                Animation(
+                    animation_id="grade_wipe",
+                    target_object_id="graded_img",
+                    property="mask.progress",
+                    keyframes=[
+                        Keyframe(at=0, value=0.15, easing=Easing(kind="cubic_bezier", params=(0.22, 1.0, 0.36, 1.0))),
+                        Keyframe(at=round(ticks * 0.65), value=0.92, easing=Easing(kind="linear")),
+                        Keyframe(at=ticks, value=1.0, easing=Easing(kind="linear")),
+                    ],
+                )
+            ],
+        )
+        content = CompositionContent(
+            settings=settings,
+            sources=[{"snapshot_id": sid, "snapshot_digest": resource["digest"]}],
+            timeline={
+                "tracks": [
+                    Track(track_id="base", kind="visual", role="main", order=0, clips=[base_clip]),
+                    Track(track_id="graded", kind="visual", role="overlay", order=1, clips=[graded_clip]),
+                ],
+                "transitions": [],
+            },
+        )
+        digest = canonical_json_hash(content.model_dump(mode="json"))
+        spec = compile_video_spec(
+            content,
+            snapshots,
+            composition_id=uuid5(NAMESPACE_URL, f"color_grade:{key}"),
+            version_id=uuid5(NAMESPACE_URL, digest),
+            content_digest=digest,
+        )
+        spec["fonts"] = [dict(_preview_font())]
+        return spec
     elif kind == "transition":
         objects = [
             MotionBlockObject(

@@ -510,6 +510,12 @@ def _plan_act_slots(
         for key, zh, en in (("headline", "标题", "Headline"), ("badge", "徽标", "Badge")):
             if key in act.optional_slots:
                 replacement[key] = copy_slot(key, zh, en)
+    elif bid == "editorial_grid_frame":
+        add_image_slot("image_resource", "网格主画面", "Grid media frame",
+                       width=1280, height=720, aspect_ratio="16:9", res_index=0)
+        replacement["headline"] = copy_slot("headline", "杂志大字", "Editorial headline")
+        if "subline" in act.optional_slots:
+            replacement["subline"] = copy_slot("subline", "副标短句", "Supporting subline")
     elif bid == "statement_hook":
         hl_zh, hl_en = "一句话击中核心痛点", "Your Core Hook"
         s_head = allocator.next(

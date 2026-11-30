@@ -195,6 +195,7 @@ class LoopResult:
     # TerminalRefusal and budget exhaustion so the chat layer can close with
     # the truthful preservation/failure semantics.
     no_progress_tool: str | None = None
+    context_usage: "ContextUsage | None" = None
     observations: list[tuple[str, bool]] = field(default_factory=list)
     rejections: list["ToolRejected"] = field(default_factory=list)
 
@@ -487,6 +488,18 @@ class BatchDeclared:
 
 
 @dataclass(frozen=True)
+class ContextUsage:
+    input_tokens: int
+    estimated: bool
+    observed_at: float = field(default_factory=time.time)
+
+    def payload(self, conversation_id) -> dict:
+        return {"conversation_id": str(conversation_id), "capacity": 1_000_000,
+                "input_tokens": self.input_tokens, "estimated": self.estimated,
+                "observed_at": self.observed_at}
+
+
+@dataclass(frozen=True)
 class QuietProseSuppressed:
     """Background research/prep iteration suppressed interim chatter so the
     work rail stays unified without flushing buffered iter-0 preamble deltas."""
@@ -502,7 +515,7 @@ class LoopExhausted:
     iterations: int
 
 
-LoopEvent = ToolRejected | TerminalAccepted | ReadAccepted | ReadExecuting | ToolProgress | BatchDeclared | BatchMember | LoopExhausted
+LoopEvent = ContextUsage | ToolRejected | TerminalAccepted | ReadAccepted | ReadExecuting | ToolProgress | BatchDeclared | BatchMember | LoopExhausted
 
 # A synchronous, caller-owned stop decision. The kernel supplies the real
 # rejection and the preceding history; it never imports chat/Film policy.
@@ -770,7 +783,10 @@ class ToolLoopAgent:
         observation_results: list[tuple[str, bool]] = []
         version_saved = False
 
+        context_usage = None
+
         def _finish(result: LoopResult) -> LoopResult:
+            result.context_usage = context_usage
             result.observations = list(observation_results)
             result.version_saved = version_saved
             result.rejections = list(rejections)
@@ -1117,6 +1133,12 @@ class ToolLoopAgent:
                     project_resources=assembled.trace.get("project_resources", {}),
                     offered_tools=[tool.name for tool in round_tools],
                 )
+            report_context = self.name == "intent_router"
+            if report_context:
+                from app.chat.conversation_context import text_cost
+
+                context_usage = ContextUsage(text_cost(messages) + text_cost(round_specs), estimated=True)
+                await _emit(on_loop_event, context_usage)
             try:
                 with bind_model_prompt(assembly):
                     if streaming:
@@ -1138,6 +1160,9 @@ class ToolLoopAgent:
                         )
                         for tool_call in (() if self.service_per_call else result.tool_calls):
                             await _emit(on_tool_call, tool_call.name)
+                if report_context and result.prompt_tokens is not None:
+                    context_usage = ContextUsage(result.prompt_tokens, estimated=False)
+                    await _emit(on_loop_event, context_usage)
             except LLMSchemaError as e:
                 # The truncation signature (finish_reason=tool_calls but
                 # arguments hit EOF) — schema class: absorbed into the loop

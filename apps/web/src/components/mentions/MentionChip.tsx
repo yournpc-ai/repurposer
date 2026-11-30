@@ -7,7 +7,7 @@ import { formatMediaTimeMs } from "@/lib/mediaRegionSelection"
 import { cn } from "@/lib/utils"
 
 export const MENTION_CHIP_CLASS_NAME =
-  "mx-0.5 inline-flex items-baseline gap-0.5 rounded-md bg-muted px-1 text-foreground"
+  "mx-0.5 inline-flex max-w-full items-baseline gap-1 rounded-md bg-[var(--aui-info-soft)] px-1.5 py-0.5 text-[var(--aui-info)]"
 
 export const REGION_CHIP_CLASS_NAME =
   "mx-0.5 inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-md border border-dashed border-foreground/40 bg-[var(--aui-info-soft)] px-1.5 align-baseline text-[var(--aui-info)]"

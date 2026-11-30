@@ -92,7 +92,6 @@ export interface MentionEditorProps {
   /** Live surface data for registry candidate feeds (keep referentially
    * stable — e.g. useMemo — or the picker reloads every render). */
   mentionContext?: MentionContext
-  mentionChipClassName?: string
   /** Controlled, optional single Skill binding. The option supplies the exact
    * reference for POST /chat plus the DTO display name for the chip. */
   selectedSkill?: SkillOption | null
@@ -183,7 +182,6 @@ export function MentionEditor({
   onChange,
   onSubmit,
   mentionContext,
-  mentionChipClassName,
   selectedSkill,
   onSkillChange,
   className,
@@ -259,14 +257,12 @@ export function MentionEditor({
       chip.dataset.mentionLabel = mention.label
       if (mention.quote) chip.dataset.mentionQuote = mention.quote
       if (mention.region) chip.dataset.mentionRegion = JSON.stringify(mention.region)
-      chip.className = mention.region ? REGION_CHIP_CLASS_NAME : cn(MENTION_CHIP_CLASS_NAME, mentionChipClassName)
+      chip.className = mention.region ? REGION_CHIP_CLASS_NAME : MENTION_CHIP_CLASS_NAME
 
       const label = document.createElement("span")
       label.textContent = `@${mention.label}`
-      if (mention.region) {
-        label.className = "min-w-0 max-w-48 truncate"
-        label.title = mention.label
-      }
+      label.className = mention.region ? "min-w-0 max-w-48 truncate" : "min-w-0 truncate"
+      label.title = mention.label
       chip.appendChild(label)
 
       // 选区引用: the pinned passage shows as a muted snippet — the chip
@@ -292,7 +288,7 @@ export function MentionEditor({
 
       return chip
     },
-    [mentionChipClassName],
+    [],
   )
 
   /** Track the "@" and "/" triggers against the live selection: query = text
@@ -386,7 +382,12 @@ export function MentionEditor({
         const selector = def?.exclusive
           ? `[${MENTION_ATTR}="${mention.type}"]`
           : `[${MENTION_ATTR}="${mention.type}"][data-mention-id="${mention.id}"]`
-        el.querySelectorAll(selector).forEach((node) => node.remove())
+        el.querySelectorAll<HTMLElement>(selector).forEach((node) => {
+          // A second quoted passage from this output can refer to a different moment.
+          if (mention.type === "output" && mention.quote && node.dataset.mentionQuote &&
+              (node.dataset.mentionQuote !== mention.quote || node.dataset.mentionLabel !== mention.label)) return
+          node.remove()
+        })
       }
       range.deleteContents()
       const chip = buildChip(mention)

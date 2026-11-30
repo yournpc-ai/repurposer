@@ -69,6 +69,14 @@ const PRIMARY_LIVE_TOOLS = new Set([
   "update_motion_block",
   "insert_text",
   "edit_text",
+  "insert_visual",
+  "update_visual",
+  "set_layer_order",
+  "animate_object",
+  "set_mask",
+  "set_clip_speed",
+  "set_color_grade",
+  "inspect_source_frames",
 ])
 
 export function isAwaitingUser(row?: ActivityRowFrame): boolean {

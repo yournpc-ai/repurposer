@@ -301,8 +301,6 @@ async def prepare_minimax_music(
             instrumental=True,
         )
         snapshot = await snapshot_music_track(db, music, owner_id=project.user_id)
-        if snapshot.origin_project_id is None:
-            snapshot.origin_project_id = project.id
         report = await asyncio.to_thread(
             analyze_audio_bytes,
             generated.audio_bytes,

@@ -1,3 +1,4 @@
+import { PresetLoading } from "./PresetLoading"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -7,7 +8,6 @@ import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { Select } from "@/components/ui/select-clean"
-import { Spinner } from "@/components/ui/spinner-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { apiFetch } from "@/lib/api"
 import { useOptionalWorkbench } from "./WorkbenchContext"
@@ -258,14 +258,7 @@ export default function VoiceLibraryPanel({
     return t("voiceLibrary.sourceStock")
   }
 
-  if (state === "loading") {
-    return (
-      <div className="flex h-48 items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Spinner size={16} />
-        <span>{t("voiceLibrary.loading")}</span>
-      </div>
-    )
-  }
+  if (state === "loading") return <PresetLoading view={view} />
 
   if (state === "failed") {
     return (

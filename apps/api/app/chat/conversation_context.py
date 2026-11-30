@@ -9,6 +9,7 @@ import base64
 import hashlib
 import json
 from datetime import UTC, datetime
+from functools import cache
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
@@ -54,6 +55,45 @@ def conversation_context_tool():
         presentation=ToolPresentation(kind="read", active_key="chat.activity.readHistory", done_key="chat.activity.readHistoryDone"),
         params_model=ReadConversationContextArgs,
     )
+
+
+@cache
+def _chat_prefix_cost():
+    from app.agents.tool_loop import tool_spec
+    from app.chat.intent import intent_router
+
+    return text_cost(intent_router.system) + sum(
+        text_cost(tool_spec(tool)) for tool in [*intent_router.tools, conversation_context_tool()]
+    )
+
+
+async def history_context_usage(db, conversation, messages):
+    from app.agents.tool_loop import ContextUsage
+    from app.chat.context import conversation_messages
+
+    context = conversation.context or {}
+    if context.get("context_usage"):
+        return context["context_usage"]
+    compact = context.get("compact_summary") or {}
+    # An old conversation has no provider reading. Estimate its textual prompt
+    # from retained dialogue, the static prefix and budgeted tool history.
+    tokens = 0
+    if messages or compact:
+        tokens = _chat_prefix_cost() + text_cost(compact) + text_cost(
+            conversation_messages(messages, compact_summary=compact)
+        )
+        items = context_items(context)
+        if items:
+            budget = await get_config(db, "chat.context_budget_tokens")
+            room = max(0, budget - tokens - 3000)
+            for item in reversed(items):
+                if room <= 0:
+                    break
+                cost = min(room, text_cost(item.get("arguments")) + text_cost(item.get("text")))
+                tokens += cost
+                room -= cost
+    observed_at = datetime.fromisoformat(compact["compacted_at"]).timestamp() if compact.get("compacted_at") else 0
+    return ContextUsage(tokens, estimated=bool(messages or compact), observed_at=observed_at).payload(conversation.id)
 
 
 def context_items(context):

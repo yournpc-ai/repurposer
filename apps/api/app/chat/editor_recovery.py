@@ -29,7 +29,13 @@ EDIT_LABELS = {
     "edit_text": ("编辑文字与字幕", "edit text and captions"),
     "edit_audio_clip": ("调整音频片段", "edit audio clip"),
     "set_transition": ("设置转场", "set transition"),
-    "insert_visual": ("插入图片", "insert image"),
+    "insert_visual": ("插入画中画/视觉层", "insert visual overlay"),
+    "update_visual": ("调整画面外观", "update visual styling"),
+    "set_layer_order": ("调整图层顺序", "adjust layer order"),
+    "animate_object": ("调整关键帧动效", "animate object keyframes"),
+    "set_mask": ("设置几何蒙版", "apply geometric mask"),
+    "set_clip_speed": ("调整片段变速", "adjust clip speed"),
+    "set_color_grade": ("应用电影调色", "apply color grade"),
     "insert_audio": ("插入音频", "insert audio"),
     "bind_clip_source": ("绑定固定素材", "bind fixed source"),
     "split_clip": ("分割", "split"),
@@ -71,17 +77,121 @@ class _GracefulCloseNote(BaseModel):
     reply: str = Field(min_length=8, max_length=900)
 
 
-async def compose_graceful_partial_reply(db, opening, reason, *, edits=None) -> str | None:
-    """Compose a polite, natural genius-editor closing note when a turn pauses early with saved work."""
+def _freeze_opening_steps(opening: Message) -> list[dict[str, str]] | None:
+    """Freeze any in_progress step on the opening row to stopped so recovery never leaves a stuck spinner."""
+    from app.chat.activity import finalize_steps
+
+    intent = dict(opening.intent or {})
+    raw_steps = intent.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        return None
+    frozen = finalize_steps(raw_steps, completed=False, stopped=True)
+    if frozen:
+        intent["steps"] = frozen
+        opening.intent = intent
+    return frozen
+
+
+async def _recent_completed_activity_summary(db, opening: Message) -> list[str]:
+    """Summarize completed research/prep tool calls on an interrupted turn for the closing LLM."""
+    rows = list(
+        (
+            await db.scalars(
+                select(Message)
+                .where(
+                    Message.turn_id == opening.id,
+                    Message.intent["type"].astext == "activity",
+                    Message.intent["frame"]["status"].astext == "completed",
+                )
+                .order_by(Message.seq)
+            )
+        ).all()
+    )
+    seen: list[str] = []
+    for row in rows:
+        tool_name = ((row.intent or {}).get("frame") or {}).get("tool_name")
+        if isinstance(tool_name, str) and tool_name and tool_name not in seen:
+            seen.append(tool_name)
+    return seen
+
+
+async def compose_graceful_partial_reply(
+    db,
+    opening,
+    reason,
+    *,
+    edits=None,
+    allow_without_edits: bool = False,
+) -> str | None:
+    """Compose a polite, natural genius-editor closing note when a turn pauses or fails early."""
     from app.chat.service import _prefers_zh
     from app.editing.store import content_of
     from app.providers.llm import get_llm_client
 
     if edits is None:
         edits = await _committed_edits(db, opening)
-    if not edits:
-        return None
     zh = _prefers_zh(opening.content or reason)
+
+    if not edits:
+        if not allow_without_edits:
+            return None
+        steps = (opening.intent or {}).get("steps") or []
+        done_steps = [
+            str(s.get("title") or "").strip()
+            for s in steps
+            if isinstance(s, dict) and s.get("status") == "done" and s.get("title")
+        ]
+        active_steps = [
+            str(s.get("title") or "").strip()
+            for s in steps
+            if isinstance(s, dict) and s.get("status") in {"in_progress", "stopped"} and s.get("title")
+        ]
+        completed_tools = await _recent_completed_activity_summary(db, opening)
+        fallback = (
+            "刚刚在准备成片方案的中途遇到了服务中断，前面的素材调研和方向确认都还保留着，尚未生成这一版草稿。\n\n你可以直接点「重试」或回复「继续」，我会接着刚才的进度直接开始剪辑。"
+            if zh
+            else "The run was interrupted mid-preparation before saving a new draft, though all gathered materials and your confirmed direction are still intact.\n\nClick Retry or say 'continue' and I'll pick up right where we left off."
+        )
+        try:
+            client = get_llm_client()
+            lang_rule = (
+                "用自然、克制、有品位的中文回复（2 句短段）。"
+                if zh
+                else "Reply in crisp, warm, restrained English (2 short sentences)."
+            )
+            system = (
+                "你是 Rookie——一位审美顶级、礼貌从容的天才视频剪辑师。本轮在正式落轨生成草稿前被系统意外中断（例如服务重载或上游超时），但已读过的素材与用户确认过的方向都在上下文中完整保留。"
+                f"{lang_rule}"
+                "要求：\n"
+                "1. 真诚简短交代目前已经完成了哪些前期准备（如已读完官网/素材、确认好方向），当前还未写入新草稿，没有丢进度。\n"
+                "2. 绝不暴露任何内部工具名、报错堆栈、服务重启或技术参数。\n"
+                "3. 明确提示用户直接回复「继续」或点击重试，即可顺着当前方案立刻开剪。\n"
+                '4. 严格只输出一个合法 JSON 对象：{"reply": "你的回复正文"}，不要输出额外解释或 Markdown 代码块。'
+            )
+            facts = (
+                f"用户原始需求：{(opening.content or '')[:300]}\n"
+                f"已完成的计划步骤：{'、'.join(done_steps) or '已完成前期素材与方向准备'}\n"
+                f"中断时正在推进的步骤：{'、'.join(active_steps) or '准备初稿编排'}\n"
+                f"已完成的准备环节数：{len(completed_tools)}\n"
+                f"中断原因：{reason}"
+            )
+            note = await client.generate(
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": facts},
+                ],
+                response_model=_GracefulCloseNote,
+                temperature=0.4,
+                thinking=False,
+                timeout_s=12.0,
+            )
+            reply = (note.reply or "").strip()
+            if reply:
+                return reply
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("compose_graceful_partial_reply_no_edits_fallback", error=str(exc))
+        return fallback
+
     latest_marker, latest_version = edits[-1]
     comp = await db.get(Composition, latest_version.composition_id)
     comp_name = (comp.name if comp and comp.name else "")
@@ -124,7 +234,8 @@ async def compose_graceful_partial_reply(db, opening, reason, *, edits=None) -> 
             "要求：\n"
             "1. 像靠谱的剪辑搭档一样礼貌交代现状：说明当前最新稿里已经搭好了什么（整体结构、画面与文案/字幕等），绝不要机械罗列「已保存：第1版、第2版、第3版…」。\n"
             "2. 轻描淡写、真诚地说明最后一处微调暂且收住，没有继续空转，避免暴露任何内部工具名、报错、护栏或技术参数（如色号、LUFS、BPM）。\n"
-            "3. 顺手引导用户点开下方草稿卡片预览，并给出清晰下一步：满意可直接让导出正式 MP4，或指出哪一幕想继续微调。"
+            "3. 顺手引导用户点开下方草稿卡片预览，并给出清晰下一步：满意可直接让导出正式 MP4，或指出哪一幕想继续微调。\n"
+            '4. 严格只输出一个合法 JSON 对象：{"reply": "你的回复正文"}，不要输出额外解释或 Markdown 代码块。'
         )
         facts = (
             f"用户原始需求：{(opening.content or '')[:300]}\n"
@@ -152,13 +263,20 @@ async def compose_graceful_partial_reply(db, opening, reason, *, edits=None) -> 
     return fallback
 
 
-async def report_committed_edits(db, opening, *, failure_detail=None, user_stopped=False):
+async def report_committed_edits(
+    db,
+    opening,
+    *,
+    failure_detail=None,
+    user_stopped=False,
+    allow_without_edits: bool = False,
+):
     from app.chat.editor import EDITOR_TOOLS
     from app.chat.service import _create_message, _prefers_zh
 
     edits = await _committed_edits(db, opening)
-    if not edits and not user_stopped:
-        return
+    if not edits and not user_stopped and not allow_without_edits:
+        return None
     done = {}
     for marker, _ in edits:
         if marker.get("activity_row"):
@@ -183,20 +301,39 @@ async def report_committed_edits(db, opening, *, failure_detail=None, user_stopp
                 frame["call_state"] = "not_executed" if frame.get("call_state") == "queued" else frame["status"]
             frame["settled_at"] = datetime.now(UTC).isoformat()
             row.intent = {**row.intent, "frame": frame}
+    frozen_steps = _freeze_opening_steps(opening)
     if user_stopped:
         text = _stopped_turn_text(opening)
         intent_type = "turn_stopped"
     else:
         reason = failure_detail or ("本轮已中断。" if _prefers_zh(opening.content) else "This turn was interrupted.")
-        text = await compose_graceful_partial_reply(db, opening, reason, edits=edits)
+        text = await compose_graceful_partial_reply(
+            db,
+            opening,
+            reason,
+            edits=edits,
+            allow_without_edits=allow_without_edits,
+        )
+        if not text:
+            return None
         intent_type = "editor_recovery" if failure_detail is None else "turn_failed"
+    msg_intent: dict = {"type": intent_type}
+    if frozen_steps:
+        msg_intent["steps"] = frozen_steps
+    if not user_stopped and not edits:
+        msg_intent["checkpoint"] = {
+            "code": "turn_interrupted",
+            "retryable": True,
+            "decision_committed": True,
+            "user_message": text,
+        }
     return await _create_message(
         db,
         opening.conversation_id,
         "assistant",
         text,
         turn_id=opening.id,
-        intent={"type": intent_type},
+        intent=msg_intent,
     )
 
 
@@ -247,7 +384,19 @@ async def recover_interrupted_edits(db, conversation_id):
                 continue
             for receipt in media:
                 await settle_media_activity(db, receipt)
-            await report_committed_edits(db, row)
+            existing_close = await db.scalar(
+                select(Message.id)
+                .where(
+                    Message.turn_id == row.id,
+                    Message.conversation_id == conversation_id,
+                    Message.intent["type"].astext.in_(("editor_recovery", "turn_failed", "turn_stopped")),
+                )
+                .limit(1)
+            )
+            if existing_close is None:
+                await report_committed_edits(db, row, allow_without_edits=True)
+            else:
+                _freeze_opening_steps(row)
             await settle_interrupted_members(db, turn_id)
             row.turn_state = "failed"
             await db.flush()
