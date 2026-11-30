@@ -146,6 +146,17 @@
   .ui-as-start { width: min(576px, calc(100% - 32px)); padding: 40px 0 8px; }
 }
 
+.home-gallery-categories[data-size="lg"][data-variant="tray"] {
+  --ui-segc-fs: 14px;
+  --ui-segc-pad: 4px;
+  --ui-segc-px: 16px;
+  --ui-segc-h: 40px;
+}
+.home-gallery-categories .ui-segc__track { column-gap: var(--ui-segc-pad); }
+@media (pointer: coarse) {
+  .home-gallery-categories[data-size="lg"][data-variant="tray"] { --ui-segc-h: 52px; }
+}
+
 .demo-preview__overlay, .demo-preview__audio {
   opacity: 0;
   transition: opacity 150ms ease;
