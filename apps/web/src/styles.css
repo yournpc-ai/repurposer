@@ -1058,6 +1058,14 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   --icon: 14px;
   width: var(--composer-hit);
 }
+/* Align the composer toolbar's visible edges with the editor. The plus has
+   about 2px of whitespace on either side inside its 14px SVG. */
+.ui-icbc.composer-control[data-variant="ghost"] {
+  margin-inline-start: max(-16px, calc((var(--icon) - var(--composer-hit)) / 2 - 2px));
+}
+.ui-icbc.composer-control[data-variant="primary"] {
+  margin-inline-end: calc(0px - var(--composer-inset));
+}
 @media (pointer: coarse) {
   .composer-control, .ui-icbc.composer-control { --composer-hit: 44px; }
   .ui-icbc.composer-control::after { inset: 0; }

@@ -34,10 +34,10 @@ function Home() {
 
   const lastPrefillRef = useRef<string | null>(null)
   const handlePrefill = useCallback(
-    (prefillKey: string, skill: SkillOption | null, brief = false) => {
+    (prefillKeyOrText: string, skill: SkillOption | null, brief = false) => {
       const editor = editorRef.current
       if (!editor) return
-      const text = t(prefillKey)
+      const text = brief ? prefillKeyOrText : t(prefillKeyOrText)
       const draft = prompt.trim()
       const replaceable = brief || (mentions.length === 0 && (draft === "" || draft === lastPrefillRef.current))
       if (replaceable) editor.clear({ preserveSkill: true })

@@ -115,6 +115,36 @@ async def test_mobile_composer_send_and_stop_share_toolbar_geometry(studio):
         await expect(page.get_by_text("Ready to edit.", exact=True)).to_be_visible()
 
 
+@pytest.mark.parametrize("width,touch", [(1280, False), (304, True)])
+@pytest.mark.parametrize("surface", ["home", "chat"])
+async def test_composer_toolbar_aligns_with_text(studio, width, touch, surface):
+    async with await studio.page.context.browser.new_context(
+        viewport={"width": width, "height": 802}, has_touch=touch, is_mobile=touch,
+        color_scheme="dark", storage_state=await studio.page.context.storage_state(), reduced_motion="reduce",
+    ) as context:
+        page = await context.new_page()
+        if surface == "home":
+            await page.goto(studio.page.url.split("/projects/")[0] + "/home")
+            await page.get_by_role("dialog").get_by_role("button", name="Skip", exact=True).last.click()
+        else:
+            await page.goto(studio.page.url)
+        composer = page.locator(f'[data-slot="{surface}-composer"]')
+        await composer.get_by_role("textbox").fill("给 https://agent.oxvalue.ai/")
+        layout = await composer.evaluate("""el => {
+            const text = document.createRange();
+            text.selectNodeContents(el.querySelector('[contenteditable="true"]'));
+            const plus = el.querySelector('button.composer-control[data-variant="ghost"] path').getBoundingClientRect();
+            const send = el.querySelector('button.composer-control[data-variant="primary"]');
+            const {left, right} = el.getBoundingClientRect();
+            const faceRight = send.getBoundingClientRect().right - parseFloat(getComputedStyle(send).borderRightWidth);
+            return [text.getBoundingClientRect().left - left, plus.left - left, right - faceRight, send.offsetHeight];
+        }""")
+        text_inset, plus_inset, send_inset, hit = layout
+        assert max(layout[:3]) - min(text_inset, plus_inset, send_inset) <= 2, layout
+        assert hit == (44 if touch else 36)
+        await composer.screenshot(path=studio.folder / "toolbar.png")
+
+
 async def test_compact_account_preferences_fit_beside_labels(studio):
     page = studio.page
     await page.locator('button.ui-as-side__item[aria-haspopup="dialog"]').click()

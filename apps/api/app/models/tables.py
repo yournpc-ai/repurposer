@@ -1360,3 +1360,36 @@ class MediaJob(Base):
     lease_until = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     __table_args__ = (Index("ix_media_jobs_queue", "kind", "status", "created_at"),)
+
+
+class ShowcaseDemo(Base):
+    """Curated Home/Gallery showcase videos managed in PostgreSQL.
+
+    Drives the dynamic Home DemoGallery (Discover / Product Promo / Text Animation /
+    Knowledge Explainer / Talking Head / Templates) so adding, hiding, featuring, or
+    reordering showcase films requires only a DB row update — zero frontend deploys.
+    """
+
+    __tablename__ = "showcase_demos"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    slug = Column(String(120), unique=True, nullable=False)
+    section = Column(String(64), nullable=False, index=True)
+    aspect = Column(String(16), nullable=False, default="16:9", server_default="16:9")
+    video_url = Column(String(512), nullable=False)
+    poster_url = Column(String(512), nullable=True)
+    title = Column(String(160), nullable=False)
+    title_zh = Column(String(160), nullable=True)
+    prompt = Column(Text, nullable=False)
+    prompt_zh = Column(Text, nullable=True)
+    featured = Column(Boolean, nullable=False, default=True, server_default="true")
+    sort_order = Column(Integer, nullable=False, default=100, server_default="100")
+    published = Column(Boolean, nullable=False, default=True, server_default="true")
+    template_reference = Column(JSONB, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now_utc, server_default=text("now()"))
+    updated_at = Column(DateTime(timezone=True), nullable=True, onupdate=now_utc)
+
+    __table_args__ = (
+        CheckConstraint("aspect IN ('16:9', '9:16', '1:1', '4:5')", name="ck_showcase_demos_aspect"),
+        Index("ix_showcase_demos_published_order", "published", "sort_order"),
+    )

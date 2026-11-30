@@ -63,7 +63,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 from app.catalog.sync import sync_builtin_catalog  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.models.database import AsyncSessionLocal  # noqa: E402
-from app.models.tables import Base, Message  # noqa: E402 -- imports all current domain models
+from app.models.tables import Base, Composition, CompositionVersion, Message  # noqa: E402 -- imports all current domain models
 from app.pipeline.music import seed_default_music  # noqa: E402
 from app.platform.configs import reconcile_configs  # noqa: E402
 from app.providers.storage import _get_s3_client  # noqa: E402
@@ -201,8 +201,10 @@ async def main() -> None:
                 print(f"  {'TOTAL':24} {total}")
             else:
                 print("Wiping ALL database rows (nothing is preserved)...")
-                # Break self-referential FK (Message.turn_id -> messages.id) before deleting.
+                # Break self-referential and circular FKs before deleting.
                 await db.execute(update(Message).values(turn_id=None))
+                await db.execute(update(Composition).values(current_version_id=None))
+                await db.execute(update(CompositionVersion).values(base_version_id=None))
                 for label, table in steps:
                     result = await db.execute(delete(table))
                     print(f"  {label:24} deleted {result.rowcount}")

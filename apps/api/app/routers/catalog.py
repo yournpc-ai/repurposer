@@ -2,10 +2,11 @@
 
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 
 from app.catalog.search import SearchArgs, SoundArgs, search_catalog
+from app.catalog.showcase import list_showcase_demos
 from app.catalog.sync import ensure_builtin_catalog
 from app.dependencies import DBDep, get_current_user_required
 from app.editing.fonts import TOP_FONTS_CATALOG, font_file_for_id
@@ -61,3 +62,10 @@ async def get_font_file(font_id: str):
         media_type=media_type,
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )
+
+
+@router.get("/showcase-demos")
+async def get_showcase_demos(db: DBDep, response: Response):
+    """Return published Home showcase demos ordered by DB sort_order."""
+    response.headers["Cache-Control"] = "no-cache"
+    return {"items": await list_showcase_demos(db)}

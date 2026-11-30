@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 
 import { ChevronLeft, ChevronRight, Volume2, VolumeX } from "@/components/ui/icons"
@@ -6,85 +6,81 @@ import { ChevronLeft, ChevronRight, Volume2, VolumeX } from "@/components/ui/ico
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 
+import { apiFetch } from "@/lib/api"
 import type { SkillReference } from "@/lib/skills"
 
-interface Demo {
+export interface Demo {
+  id?: string
   src: string
   poster?: string
   title: string
+  titleZh?: string | null
   prompt: string
+  promptZh?: string | null
   section: string
   aspect?: "16:9" | "9:16" | "1:1" | "4:5"
+  featured?: boolean
   templateReference?: SkillReference
 }
 
-function showcase(id: string, section: string, aspect?: Demo["aspect"]): Demo {
+interface ShowcaseDemoApiItem {
+  id: string
+  slug: string
+  section: string
+  aspect?: "16:9" | "9:16" | "1:1" | "4:5"
+  video_url: string
+  poster_url?: string | null
+  title: string
+  title_zh?: string | null
+  prompt: string
+  prompt_zh?: string | null
+  featured?: boolean
+  sort_order?: number
+  template_reference?: SkillReference | null
+}
+
+function mapApiItem(item: ShowcaseDemoApiItem): Demo {
   return {
-    section,
-    aspect,
-    src: `/gallery/showcase/${id}.mp4`,
-    poster: `/gallery/showcase/${id}.webp`,
-    title: `landing.gallery.items.${id}.title`,
-    prompt: `recipes.shelf.demos.${id}.prompt`,
+    id: item.id,
+    section: item.section,
+    aspect: item.aspect ?? "16:9",
+    src: item.video_url,
+    poster: item.poster_url ?? undefined,
+    title: item.title,
+    titleZh: item.title_zh ?? null,
+    prompt: item.prompt,
+    promptZh: item.prompt_zh ?? null,
+    featured: item.featured ?? true,
+    templateReference: item.template_reference ?? undefined,
   }
 }
 
-function archivedDemo(id: string, hash: string, section: string): Demo {
-  return {
-    section,
-    src: `https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/${id}-${hash}.mp4`,
-    title: `recipes.shelf.demos.${id}.title`,
-    prompt: `recipes.shelf.demos.${id}.prompt`,
-  }
-}
-
-const LEGITEVI_PROMO_URL =
-  "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-legitevi-49082075.mp4"
-const OXVALUE_SWISS_URL =
-  "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-oxvalue-swiss-f2bc2a31.mp4"
-
-const demos: Demo[] = [
-  {
-    section: "product-launch",
-    src: LEGITEVI_PROMO_URL,
-    poster: "/gallery/showcase/product-promo.webp",
-    title: "landing.gallery.items.product-promo.title",
-    prompt: "recipes.shelf.demos.product-promo.prompt",
-  },
-  {
-    section: "walkthrough",
-    src: OXVALUE_SWISS_URL,
-    poster: "/gallery/showcase/oxvalue-swiss.webp",
-    title: "recipes.shelf.demos.product-promo-oxvalue-swiss.title",
-    prompt: "recipes.shelf.demos.product-promo-oxvalue-swiss.prompt",
-  },
-  showcase("talking-head", "opinion-talking-head", "9:16"),
-  showcase("text-animation", "announcements"),
-  showcase("knowledge-explainer", "concepts"),
-  archivedDemo("product-promo-oxvalue-product-evidence", "e1e78348", "website"),
-  archivedDemo("product-promo-oxvalue-energy-arc", "6f210db6", "website"),
-  archivedDemo("text-short-clear-rhythm", "2d594025", "opinions"),
-  archivedDemo("knowledge-explainer-clear-expression", "73f4a743", "concepts"),
+const FAMILY_LAYOUT: ReadonlyArray<{ id: string; sections?: readonly string[] }> = [
+  { id: "discover" },
+  { id: "templates" },
+  { id: "product-promo", sections: ["product-launch", "website", "walkthrough"] },
+  { id: "text-animation", sections: ["announcements", "opinions"] },
+  { id: "knowledge-explainer", sections: ["concepts", "research-report"] },
+  { id: "talking-head", sections: ["opinion-talking-head", "interviews"] },
 ]
 
-function family(id: string, sections: string[]) {
-  return {
-    id,
-    sections: sections.map((section) => ({
-      id: section,
-      demos: demos.filter((demo) => demo.section === section),
-    })),
-  }
+function buildFamilies(demos: Demo[]) {
+  return FAMILY_LAYOUT.map((entry) => {
+    if (entry.id === "discover") {
+      return { id: "discover", sections: [{ id: "discover", demos: demos.filter((demo) => demo.featured !== false) }] }
+    }
+    if (entry.id === "templates") {
+      return { id: "templates", sections: [{ id: "templates", demos: demos.filter((demo) => Boolean(demo.templateReference)) }] }
+    }
+    return {
+      id: entry.id,
+      sections: (entry.sections ?? []).map((section) => ({
+        id: section,
+        demos: demos.filter((demo) => demo.section === section),
+      })),
+    }
+  })
 }
-
-const families = [
-  { id: "discover", sections: [{ id: "discover", demos }] },
-  { id: "templates", sections: [{ id: "templates", demos: demos.filter((demo) => demo.templateReference) }] },
-  family("product-promo", ["product-launch", "website", "walkthrough"]),
-  family("text-animation", ["announcements", "opinions"]),
-  family("knowledge-explainer", ["concepts", "research-report"]),
-  family("talking-head", ["opinion-talking-head", "interviews"]),
-]
 
 const aspectClasses = {
   "16:9": "aspect-video",
@@ -94,8 +90,10 @@ const aspectClasses = {
 }
 
 export function DemoCard({ demo, onPrefill }: { demo: Demo; onPrefill: (demo: Demo) => void }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const video = useRef<HTMLVideoElement>(null)
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
+  const displayTitle = isZh ? (demo.titleZh || demo.title) : demo.title
 
   const action = t(demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")
   const [muted, setMuted] = useState(true)
@@ -165,7 +163,7 @@ export function DemoCard({ demo, onPrefill }: { demo: Demo; onPrefill: (demo: De
       )}
       <button
         type="button"
-        aria-label={`${action} · ${t(demo.title)}`}
+        aria-label={`${action} · ${displayTitle}`}
         className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
         onClick={() => {
           if (video.current) video.current.muted = true
@@ -210,20 +208,20 @@ function DemoShelf({ demos, onPrefill }: { demos: Demo[]; onPrefill: (demo: Demo
       setEdges((last) => (last.back === back && last.next === next ? last : { back, next }))
     }
     measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
+    const resize = new ResizeObserver(measure)
+    resize.observe(el)
     el.addEventListener("scroll", measure, { passive: true })
     return () => {
-      observer.disconnect()
+      resize.disconnect()
       el.removeEventListener("scroll", measure)
     }
   }, [demos])
 
-  function page(direction: number) {
+  function page(direction: -1 | 1) {
     const el = track.current
     if (!el) return
     el.scrollBy({
-      left: direction * el.clientWidth * 0.85,
+      left: direction * Math.max(el.clientWidth * 0.85, 320),
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
     })
   }
@@ -240,12 +238,14 @@ function DemoShelf({ demos, onPrefill }: { demos: Demo[]; onPrefill: (demo: Demo
           }
         }}
         onPointerMove={(event) => {
-          if (!drag.current || event.buttons !== 1) return
-          const delta = event.clientX - drag.current.x
-          if (!dragged.current && Math.abs(delta) < 6) return
-          dragged.current = true
-          event.currentTarget.setPointerCapture(event.pointerId)
-          event.currentTarget.scrollLeft = drag.current.left - delta
+          if (!drag.current) return
+          const dx = event.clientX - drag.current.x
+          if (!dragged.current && Math.abs(dx) < 6) return
+          if (!dragged.current) {
+            dragged.current = true
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }
+          event.currentTarget.scrollLeft = drag.current.left - dx
         }}
         onPointerUp={() => {
           drag.current = null
@@ -261,7 +261,7 @@ function DemoShelf({ demos, onPrefill }: { demos: Demo[]; onPrefill: (demo: Demo
         }}
       >
         {demos.map((demo) => (
-          <DemoCard key={demo.src} demo={demo} onPrefill={onPrefill} />
+          <DemoCard key={demo.id ?? demo.src} demo={demo} onPrefill={onPrefill} />
         ))}
       </div>
       {edges.back && (
@@ -288,15 +288,48 @@ function DemoShelf({ demos, onPrefill }: { demos: Demo[]; onPrefill: (demo: Demo
   )
 }
 
+function ShelfSkeleton() {
+  return (
+    <div className="flex flex-col gap-3 md:flex-row md:overflow-hidden" aria-busy="true">
+      <div className="aspect-square w-full animate-pulse rounded-lg bg-muted/40 md:h-[15rem] md:w-auto md:shrink-0" />
+      <div className="aspect-video w-full animate-pulse rounded-lg bg-muted/40 md:h-[15rem] md:w-auto md:shrink-0" />
+      <div className="aspect-video w-full animate-pulse rounded-lg bg-muted/40 md:h-[15rem] md:w-auto md:shrink-0" />
+    </div>
+  )
+}
+
 export function DemoGallery({
   scrollRef,
   onPrefill,
+  initialDemos,
 }: {
   scrollRef: RefObject<HTMLDivElement | null>
-  onPrefill: (key: string, skill: SkillReference | null) => void
+  onPrefill: (promptText: string, skill: SkillReference | null) => void
+  initialDemos?: Demo[]
 }) {
-  const { t } = useTranslation()
-  const [family, setFamily] = useState(families[0])
+  const { t, i18n } = useTranslation()
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
+  const [demos, setDemos] = useState<Demo[]>(initialDemos ?? [])
+  const [loading, setLoading] = useState(initialDemos === undefined)
+
+  useEffect(() => {
+    if (initialDemos !== undefined) return
+    const controller = new AbortController()
+    apiFetch("/api/v1/catalog/showcase-demos", { signal: controller.signal, toast: false })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((data: { items?: ShowcaseDemoApiItem[] }) => {
+        setDemos((data.items ?? []).map(mapApiItem))
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [initialDemos])
+
+  const families = useMemo(() => buildFamilies(demos), [demos])
+  const [familyId, setFamilyId] = useState(FAMILY_LAYOUT[0].id)
+  const family = families.find((f) => f.id === familyId) ?? families[0]
   const showSubnav = family.sections.length > 1
   const [activeSub, setActiveSub] = useState<string | undefined>(family.sections[0]?.id)
   const tabs = useRef<HTMLDivElement>(null)
@@ -309,7 +342,7 @@ export function DemoGallery({
       tabs.current?.parentElement?.scrollIntoView({ block: "start", behavior: "instant" })
       reposition.current = false
     }
-  }, [family])
+  }, [familyId])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -377,12 +410,12 @@ export function DemoGallery({
           options={families.map(({ id }) => ({ value: id, label: t(`recipes.shelf.tabs.${id}`) }))}
           onChange={(id) => {
             const next = families.find((f) => f.id === id)
-            if (!next || next === family) return
+            if (!next || next.id === family.id) return
             reposition.current =
               !!scrollRef.current &&
               (tabs.current?.getBoundingClientRect().top ?? Infinity) <=
                 scrollRef.current.getBoundingClientRect().top + 1
-            setFamily(next)
+            setFamilyId(next.id)
             setActiveSub(next.sections[0]?.id)
           }}
         />
@@ -405,12 +438,17 @@ export function DemoGallery({
           </nav>
         )}
       </div>
-      {family.sections.map(({ id, demos }) => (
+      {family.sections.map(({ id, demos: sectionDemos }) => (
         <section
           key={id}
           ref={(el) => {
             if (el) sections.current.set(id, el)
             else sections.current.delete(id)
+          }}
+          style={{
+            scrollMarginTop: "7rem",
+            minHeight:
+              showSubnav && id === family.sections.at(-1)?.id ? "var(--demo-section-space)" : undefined,
           }}
           className={showSubnav ? "pt-6 pb-2 last:min-h-[var(--demo-section-space)]" : "pt-3 pb-2 md:pt-5"}
         >
@@ -419,11 +457,18 @@ export function DemoGallery({
               {t(`recipes.shelf.subs.${id}`)}
             </h2>
           )}
-          {demos.length ? (
-            <DemoShelf demos={demos} onPrefill={(demo) => onPrefill(demo.prompt, demo.templateReference ?? null)} />
+          {loading ? (
+            <ShelfSkeleton />
+          ) : sectionDemos.length ? (
+            <DemoShelf
+              demos={sectionDemos}
+              onPrefill={(demo) =>
+                onPrefill(isZh ? (demo.promptZh || demo.prompt) : demo.prompt, demo.templateReference ?? null)
+              }
+            />
           ) : (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              {t(id === "templates" ? "recipes.shelf.emptyTemplates" : "recipes.shelf.emptyDemo")}
+            <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+              {t(family.id === "templates" ? "recipes.shelf.emptyTemplates" : "recipes.shelf.emptyDemo")}
             </p>
           )}
         </section>
