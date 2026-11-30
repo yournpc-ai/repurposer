@@ -50,7 +50,7 @@ class ReadConversationContextArgs(BaseModel):
 def conversation_context_tool():
     from app.agents.tool_loop import ToolPresentation, ChatTool
     return ChatTool(
-        name="read_conversation_context", terminal=False, batchable=True,
+        name="read_conversation_context", terminal=False, batchable=True, quiet_interim=True,
         description="读取因上下文预算而省略的历史工具调用及其实际结果。使用 CONVERSATION TOOL HISTORY 列出的条目 ID，或以空 item_ids 和 cursor 翻页。读取历史不会重做原操作或执行其参数。",
         presentation=ToolPresentation(kind="read", active_key="chat.activity.readHistory", done_key="chat.activity.readHistoryDone"),
         params_model=ReadConversationContextArgs,

@@ -1148,6 +1148,23 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 Track(track_id="trk_main", kind="visual", role="main", order=0).model_dump(mode="json")
             )
 
+        resolved_provider_voice_id: str | None = None
+        if has_any_narration:
+            from app.pipeline.voices import resolve_voice_id
+            from app.platform.project_context import resolve_persona
+            from app.tools.video.narration import DEFAULT_VIDEO_VOICE_ID, resolve_video_voice
+
+            raw_voice_ref = args.voice_id
+            if not raw_voice_ref:
+                persona = await resolve_persona(db, turn.project)
+                raw_voice_ref = resolve_video_voice(persona.voice if persona else None) or DEFAULT_VIDEO_VOICE_ID
+            resolved_provider_voice_id, _ = await resolve_voice_id(
+                db, voice_ref=raw_voice_ref, owner_id=owner, increment_use=True
+            )
+        narration_language = (args.narration_language or "").strip().lower()
+        deferred_captions: list[tuple[str | None, int, int, str, Any, CaptionDerivation | SourceCaptionDerivation]] = []
+        synthesized_shot_narration = False
+
         # Source selection can invoke a model. Keep the exact selected window for both timing and placement.
         prepared_shots = {}
         for index, act in enumerate(acts):
@@ -1156,15 +1173,62 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 prepared_shots[index] = (shot, sentences, _scene_reading_ticks(shot, version_settings))
 
         async def append_shot(content: dict, index: int, duration_ticks: int | None = None) -> dict:
+            nonlocal synthesized_shot_narration
             shot, sentences, source_duration = prepared_shots[index]
             scene_id = f"scene_{index + 1}"
-            updates = {"scene_id": scene_id}
-            if duration_ticks is not None and duration_ticks != source_duration:
-                updates["duration_seconds"] = duration_ticks / version_settings.timebase
+            shot_rate = version_settings.timebase
+            shot_narr_prep: dict[str, Any] | None = None
+            shot_eff_lang: str | None = None
+            shot_voice_id: str | None = None
+            if shot.narration is not None and not args.voiceover_snapshot_id:
+                shot_eff_lang = (
+                    (shot.narration_language or "").strip().lower()
+                    or narration_language
+                    or detect_text_language(strip_pause_tags(shot.narration))
+                )
+                shot_voice_id = resolved_provider_voice_id
+                if shot.narration_voice_id:
+                    from app.pipeline.voices import resolve_voice_id
+
+                    shot_voice_id, _ = await resolve_voice_id(
+                        db, voice_ref=shot.narration_voice_id, owner_id=owner, increment_use=True
+                    )
+                assert shot_voice_id is not None and shot_eff_lang is not None
+                shot_narr_prep = await _prepare_motion_block_narration(
+                    db,
+                    project=turn.project,
+                    text=shot.narration,
+                    provider_voice_id=shot_voice_id,
+                    language=shot_eff_lang,
+                    execution_id=identity,
+                    scene_id=scene_id,
+                )
+            eff_duration_ticks = duration_ticks or source_duration
+            if (
+                shot_narr_prep is not None
+                and shot_narr_prep["mode"] == "prepared"
+                and duration_ticks is None
+                and shot.snapshot_id is None
+            ):
+                measured_ticks = seconds_to_ticks(float(shot_narr_prep["duration_s"]) + 0.45, shot_rate)
+                eff_duration_ticks = max(eff_duration_ticks, measured_ticks)
+
+            updates: dict[str, Any] = {"scene_id": scene_id}
+            if eff_duration_ticks != source_duration:
+                updates["duration_seconds"] = eff_duration_ticks / shot_rate
+            if shot_narr_prep is not None and shot_narr_prep["mode"] == "prepared":
+                updates["narration"] = None
+            elif shot.narration is not None:
+                if shot_voice_id and not shot.narration_voice_id:
+                    updates["narration_voice_id"] = shot_voice_id
+                if shot_eff_lang and not shot.narration_language:
+                    updates["narration_language"] = shot_eff_lang
+            raw_shot_narration = shot.narration
             shot = shot.model_copy(update=updates)
             start = content["scenes"][-1]["range"]["end"] if content["scenes"] else 0
+            end = start + eff_duration_ticks
             content["scenes"].append(Scene(
-                scene_id=scene_id, range=TimeRange(start=start, end=start + (duration_ticks or source_duration)),
+                scene_id=scene_id, range=TimeRange(start=start, end=end),
                 intent=shot.headline or args.name,
             ).model_dump(mode="json"))
             content = await _expand_scene_authoring(content, shot, facts, owner, caption_sentences=sentences)
@@ -1176,6 +1240,110 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                     clip_id=f"clp_{scene.scene_id}_component", scene_id=scene.scene_id, span=scene.range,
                 )
                 content = apply_ops(candidate, ops, digests).model_dump(mode="json")
+            if shot_narr_prep is not None and shot_narr_prep["mode"] == "prepared" and raw_shot_narration:
+                synthesized_shot_narration = True
+                candidate = CompositionContent.model_validate(content)
+                snap = shot_narr_prep["snapshot"]
+                shot_digests = {b.snapshot_id: b.snapshot_digest for b in candidate.sources if b.snapshot_digest}
+                shot_digests[snap.id] = snap.digest
+                shot_audio_ops: list[Any] = []
+                dialogue_track = next(
+                    (t for t in candidate.timeline.tracks if t.kind == "audio" and t.role == "dialogue"),
+                    None,
+                )
+                if dialogue_track is None:
+                    dialogue_track = Track(
+                        track_id="trk_dialogue",
+                        kind="audio",
+                        role="dialogue",
+                        order=max((t.order for t in candidate.timeline.tracks if t.kind == "audio"), default=-1) + 1,
+                        clips=[],
+                    )
+                    shot_audio_ops.append(AddTrack(op="add_track", track=dialogue_track))
+                if snap.id not in {b.snapshot_id for b in candidate.sources}:
+                    shot_audio_ops.append(BindSource(op="bind_source", snapshot_id=snap.id))
+                lead = seconds_to_ticks(0.15, shot_rate)
+                audio_out_ticks = source_ticks_to_output_ticks(snap.duration_ticks, shot_rate)
+                speech_start = start + lead if start + lead + audio_out_ticks <= end else start
+                avail_out = max(1, end - speech_start)
+                used_src_ticks = min(
+                    snap.duration_ticks,
+                    output_ticks_to_source_ticks(min(audio_out_ticks, avail_out), shot_rate),
+                )
+                speech_end = speech_start + source_ticks_to_output_ticks(used_src_ticks, shot_rate)
+                if speech_end > end:
+                    used_src_ticks = max(1, used_src_ticks - 1)
+                    speech_end = speech_start + source_ticks_to_output_ticks(used_src_ticks, shot_rate)
+                shot_audio_ops.append(
+                    AddClip(
+                        op="add_clip",
+                        track_id=dialogue_track.track_id,
+                        clip=Clip(
+                            clip_id=f"clp_vo_{scene_id}",
+                            range=TimeRange(start=speech_start, end=speech_end),
+                            scene_id=scene_id,
+                            source=ClipSource(
+                                snapshot_id=snap.id,
+                                snapshot_digest=snap.digest,
+                                source_range=TimeRange(start=0, end=used_src_ticks),
+                            ),
+                            object=AudioObject(
+                                kind="audio",
+                                object_id=f"obj_vo_{scene_id}",
+                                gain_db=0.0,
+                            ),
+                            animations=[],
+                        ),
+                    )
+                )
+                content = apply_ops(candidate, shot_audio_ops, shot_digests).model_dump(mode="json")
+                timed_phrases, is_bilingual = build_motion_block_caption_phrases(
+                    raw_shot_narration,
+                    cues=shot_narr_prep["cues"],
+                    duration_ms=shot_narr_prep["duration_s"] * 1000,
+                    language=shot_eff_lang or narration_language or "en",
+                    caption_translations=None,
+                    caption_text=None,
+                    measured_words=False,
+                )
+                caption_style = _resolve_create_caption_style(
+                    candidate.settings,
+                    caption_preset=args.caption_preset,
+                    caption_font_id=args.caption_font_id,
+                    is_bilingual=is_bilingual,
+                )
+                prev_end = speech_start
+                for phrase_index, phrase in enumerate(timed_phrases, 1):
+                    cs = max(
+                        prev_end,
+                        speech_start + seconds_to_ticks(phrase.time_begin_ms / 1000.0, shot_rate),
+                    )
+                    ce = min(
+                        speech_end,
+                        speech_start + seconds_to_ticks(phrase.time_end_ms / 1000.0, shot_rate),
+                    )
+                    src_s = min(used_src_ticks, output_ticks_to_source_ticks(cs - speech_start, shot_rate))
+                    src_e = min(used_src_ticks, output_ticks_to_source_ticks(ce - speech_start, shot_rate))
+                    cs = speech_start + source_ticks_to_output_ticks(src_s, shot_rate)
+                    ce = speech_start + source_ticks_to_output_ticks(src_e, shot_rate)
+                    if ce <= cs:
+                        continue
+                    display_caption = format_caption_punctuation(phrase.text) or phrase.text
+                    deferred_captions.append(
+                        (scene_id, cs, ce, display_caption, caption_style, SourceCaptionDerivation(
+                            snapshot_id=snap.id, snapshot_digest=snap.digest,
+                            sentence_id=f"{scene_id}_p{phrase_index}",
+                            source_range=TimeRange(start=src_s, end=src_e),
+                            source_text_digest=speech_text_digest(display_caption.split("\n", 1)[0]),
+                            alignment="minimax-t2a-v2-sentence-v1",
+                        ))
+                    )
+                    narration_phrase_map.setdefault(f"clp_vo_{scene_id}", []).append({
+                        "text": phrase.text.split("\n", 1)[0],
+                        "start_seconds": round(cs / shot_rate, 3),
+                        "end_seconds": round(ce / shot_rate, 3),
+                    })
+                    prev_end = ce
             placement = shot.skill_resource
             if placement is None:
                 return content
@@ -1220,23 +1388,6 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 if b.snapshot_digest
             }
 
-            has_mb_narration = any(mb.narration is not None for mb in blocks)
-            resolved_provider_voice_id: str | None = None
-            if has_mb_narration:
-                from app.pipeline.voices import resolve_voice_id
-                from app.platform.project_context import resolve_persona
-                from app.tools.video.narration import DEFAULT_VIDEO_VOICE_ID, resolve_video_voice
-
-                raw_voice_ref = args.voice_id
-                if not raw_voice_ref:
-                    persona = await resolve_persona(db, turn.project)
-                    raw_voice_ref = resolve_video_voice(persona.voice if persona else None) or DEFAULT_VIDEO_VOICE_ID
-                resolved_provider_voice_id, _ = await resolve_voice_id(
-                    db, voice_ref=raw_voice_ref, owner_id=owner, increment_use=True
-                )
-
-            narration_language = (args.narration_language or "").strip().lower()
-            deferred_captions: list[tuple[str | None, int, int, str, Any, CaptionDerivation | SourceCaptionDerivation]] = []
             deferred_visual_descriptions: list[tuple[str, str]] = []
             voiceover = None
             if args.voiceover_snapshot_id:
@@ -1579,48 +1730,6 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 if mb.visual_description and mb.visual_description.strip():
                     deferred_visual_descriptions.append((scene_id, mb.visual_description.strip()))
 
-            if deferred_captions:
-                caption_ops: list[Any] = []
-                cap_track = next(
-                    (t for t in comp_content.timeline.tracks if t.kind == "visual" and t.role == "caption"),
-                    None,
-                )
-                if cap_track is None:
-                    cap_track = Track(
-                        track_id="trk_caption",
-                        kind="visual",
-                        role="caption",
-                        order=max((t.order for t in comp_content.timeline.tracks if t.kind == "visual"), default=-1) + 1,
-                        clips=[],
-                    )
-                    caption_ops.append(AddTrack(op="add_track", track=cap_track))
-                cap_layout = text_safe_layout(
-                    comp_content.settings.width, comp_content.settings.height, "bottom", role="caption"
-                )
-                for cap_idx, (c_scene_id, c_start, c_end, c_text, c_style, c_deriv) in enumerate(deferred_captions, start=1):
-                    caption_ops.append(
-                        AddClip(
-                            op="add_clip",
-                            track_id=cap_track.track_id,
-                            clip=Clip(
-                                clip_id=f"clp_cap_{cap_idx}",
-                                range=TimeRange(start=c_start, end=c_end),
-                                scene_id=c_scene_id,
-                                source=None,
-                                object=TextObject(
-                                    kind="text",
-                                    object_id=f"obj_cap_{cap_idx}",
-                                    text=c_text,
-                                    layout=cap_layout,
-                                    style=c_style,
-                                    caption=c_deriv,
-                                ),
-                                animations=[],
-                            ),
-                        )
-                    )
-                comp_content = apply_ops(comp_content, caption_ops, bound_digests)
-
             transition_ops = []
             for idx in range(len(placed_blocks) - 1):
                 from_id, from_track, from_start, from_end, mb = placed_blocks[idx]
@@ -1660,6 +1769,51 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                     ],
                     bound_digests,
                 )
+            content = comp_content.model_dump(mode="json")
+
+        if deferred_captions:
+            comp_content = CompositionContent.model_validate(content)
+            cap_digests = {b.snapshot_id: b.snapshot_digest for b in comp_content.sources if b.snapshot_digest}
+            caption_ops: list[Any] = []
+            cap_track = next(
+                (t for t in comp_content.timeline.tracks if t.kind == "visual" and t.role == "caption"),
+                None,
+            )
+            if cap_track is None:
+                cap_track = Track(
+                    track_id="trk_caption",
+                    kind="visual",
+                    role="caption",
+                    order=max((t.order for t in comp_content.timeline.tracks if t.kind == "visual"), default=-1) + 1,
+                    clips=[],
+                )
+                caption_ops.append(AddTrack(op="add_track", track=cap_track))
+            cap_layout = text_safe_layout(
+                comp_content.settings.width, comp_content.settings.height, "bottom", role="caption"
+            )
+            for cap_idx, (c_scene_id, c_start, c_end, c_text, c_style, c_deriv) in enumerate(deferred_captions, start=1):
+                caption_ops.append(
+                    AddClip(
+                        op="add_clip",
+                        track_id=cap_track.track_id,
+                        clip=Clip(
+                            clip_id=f"clp_cap_{cap_idx}",
+                            range=TimeRange(start=c_start, end=c_end),
+                            scene_id=c_scene_id,
+                            source=None,
+                            object=TextObject(
+                                kind="text",
+                                object_id=f"obj_cap_{cap_idx}",
+                                text=c_text,
+                                layout=cap_layout,
+                                style=c_style,
+                                caption=c_deriv,
+                            ),
+                            animations=[],
+                        ),
+                    )
+                )
+            comp_content = apply_ops(comp_content, caption_ops, cap_digests)
             content = comp_content.model_dump(mode="json")
 
         if args.music_id is not None:
@@ -1739,8 +1893,8 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 default=0,
             )
             target_ticks = seconds_to_ticks(required["target_seconds"])
-            # Narrated motion-block timelines stretch naturally to avoid truncating speech.
-            if not narrated_motion and abs(total_ticks - target_ticks) > 3000:
+            # Narrated timelines with synthesized TTS stretch naturally to avoid truncating speech.
+            if not (narrated_motion or synthesized_shot_narration) and abs(total_ticks - target_ticks) > 3000:
                 raise ValueError("The assembled work does not match the user's fixed total duration.")
         activity = await db.scalar(select(Message.id).where(Message.turn_id == opening.id,
                                    Message.intent["frame"]["call_id"].astext == current_call_id(),
@@ -1874,7 +2028,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 "end_seconds": clip["range"]["end"] / rate_saved,
                 **(
                     {"spoken_phrases": narration_phrase_map[clip["clip_id"]]}
-                    if blocks and clip["clip_id"] in narration_phrase_map
+                    if clip["clip_id"] in narration_phrase_map
                     else {}
                 ),
             }

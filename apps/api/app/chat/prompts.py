@@ -306,9 +306,24 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "call set_step_status in parallel with your tool call to advance the checklist."
             ),
         }
+    is_post_ask_kickoff = bool(
+        facts.get("resumed_from_ask_user")
+        and facts.get("iteration", 0) == 0
+        and not context["delivery_completed"]
+        and not pending
+        and not facts.get("authorized_media")
+    )
     if not context["delivery_completed"]:
         has_user_decisions = bool((facts.get("working_context") or {}).get("user_decisions"))
-        if (
+        if is_post_ask_kickoff:
+            context["turn_rhythm"] = (
+                "The user just settled their creative direction. Before calling your first production/editing tools, "
+                "write 1 short, natural sentence in a seasoned film editor's voice—showing you caught the exact feel "
+                "of what they picked and what you're jumping in to cut first. Talk like a real human creative partner; "
+                "never use robotic AI recaps or checklist summaries (e.g. '收到，你选择了以下三项' / 'Understood, here is what you chose'). "
+                "Keep all subsequent editing, preview, and SFX steps silent."
+            )
+        elif (
             not context["has_composition"]
             and not facts.get("answered_this_opening")
             and not (resumed_from_interrupted and has_user_decisions)
@@ -326,7 +341,13 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "If formal delivery is requested and you call export_video, write 1 crisp sentence summarizing what you verified before starting formal export."
             )
     if context["delivery_completed"]:
-        context["delivery_scope"] = "The exact exported version is attached and the checklist is already complete. Do not call any tools—write your brief director’s closing note now."
+        context["delivery_scope"] = (
+            "The exact exported version is attached and the checklist is already complete. "
+            "Do not call any tools—write your brief director’s closing note now, and weave both "
+            "[视频详情](#workbench:output/<output_id>) and [分镜表](#workbench:storyboard/<version_id>) "
+            "(localized to the user's language) naturally inside one conversational sentence—never dump "
+            "bare links on a standalone line separated by '|'."
+        )
     trace = {}
     if collector() is not None:
         files = []
@@ -363,4 +384,5 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         invitation_tool="ask_user",
         missing_tool_feedback=bare_production_feedback,
         allow_bare_reply=bare_production_feedback is None,
+        allow_opening_interim_prose=is_post_ask_kickoff,
     )

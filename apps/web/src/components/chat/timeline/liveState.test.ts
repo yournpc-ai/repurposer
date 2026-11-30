@@ -281,3 +281,31 @@ it("keeps a pending question's fold and clock live with an idle composer", () =>
     expect(state).toMatchObject({ mode: "live_working", liveWorkFoldKey: "q", nowRow: ask, bottomNowRow: null })
   }
 })
+
+it("transitions a standalone answered ask_user in-place to Thinking without spawning a second bottom row", () => {
+  const answeredAtMs = Date.parse("2026-11-30T10:00:35Z")
+  const messages: OverlayMessage[] = [
+    { id: "u1", role: "user", turnId: "t1", content: "Make a promo video" },
+    { id: "f1", role: "assistant", turnId: "t1", runId: "r1", displayRole: "question_framing", content: "三件事需要你拍板：" },
+    {
+      id: "q1", role: "assistant", turnId: "t1", runId: "r1", content: "",
+      workStartedAtMs: answeredAtMs,
+      activity: {
+        activity_id: "q1", tool_name: "ask_user", kind: "read", status: "completed", call_state: "completed",
+        key: "chat.activity.askUserDone", at: "2026-11-30T10:00:05Z", settled_at: "2026-11-30T10:00:35Z",
+        receipt: { kind: "ask_user", question: "风格？", decisions: [{ mode: "option", label: "白纸", question: "风格？", description: "" }] },
+      },
+    },
+  ]
+  const units = foldActivityUnits(buildConversationUnits(messages))
+  const state = selectChatLiveState(baseInput({
+    chatBusy: true,
+    messages,
+    conversationUnits: units,
+    currentActivityRowKeys: new Set(["q1"]),
+  }))
+  expect(state.mode).toBe("live_post_tool_thinking")
+  expect(state.liveWorkFoldKey).toBe("q1")
+  expect(state.bottomNowRow).toBeNull()
+  expect(state.postToolThinkingStartedAtMs).toBe(answeredAtMs)
+})

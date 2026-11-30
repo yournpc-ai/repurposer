@@ -23,7 +23,7 @@ import type {
   VideoReviewReceipt,
   VideoRevisionReceipt,
 } from "./timeline/types"
-import { activityCategoryKey, activityFailureKey, askUserWaitMs } from "./timeline/activity"
+import { activityCategoryKey, activityFailureKey, askUserWaitMs, isAskUserRow } from "./timeline/activity"
 import { formatElapsed } from "@/components/chat/workTiming"
 import { OutputPosterImage } from "@/components/chat/OutputDeliveryCard"
 import { useMessageScrollerViewportAnchor } from "@/components/chat/MessageScroller"
@@ -970,22 +970,11 @@ export function WorkSegmentRow({
     error = trailStep({ kind: "activity", activity: failure, rowKey: failure.activity_id }, false, t, onOpen)
     steps.push(error)
   }
-  const isDecisionOnly = !live && !error && filteredTrail.length > 0 &&
-    filteredTrail.every(entry => entry.activity.receipt?.kind === "ask_user")
-  const decisionSummary = isDecisionOnly
-    ? filteredTrail.flatMap(entry =>
-        entry.activity.receipt?.kind === "ask_user"
-          ? entry.activity.receipt.decisions.map(d => d.label).filter(Boolean)
-          : [],
-      )
-    : []
-  const decisionHeader = isDecisionOnly
-    ? (decisionSummary.length > 0
-      ? `${t("chat.activity.askUserDone")} · ${decisionSummary.slice(0, 3).join(" / ")}`
-      : t("chat.activity.askUserDone"))
-    : null
-  const elapsed = elapsedMs != null ? formatElapsed(elapsedMs) : null
-  const header = liveLabel ?? decisionHeader ?? (error && !recovered
+  const isStandaloneAsk =
+    filteredTrail.length > 0 &&
+    filteredTrail.every((entry) => isAskUserRow(entry.activity))
+  const elapsed = elapsedMs != null && elapsedMs > 0 ? formatElapsed(elapsedMs) : null
+  const header = liveLabel ?? (error && !recovered
     ? [error.label, error.meta].filter(Boolean).join(" · ")
     : elapsed ? t("chat.activityFold.worked", { elapsed }) : t("chat.activityFold.workedWithoutTime"))
   const [override, setOverride] = useState<{ live: boolean; open: boolean } | null>(null)
@@ -1022,51 +1011,17 @@ export function WorkSegmentRow({
       (entry) =>
         entry.activity.status === "active" && entry.activity.call_state === "awaiting_user",
     )
-  const askWaitMs = askUserWaitMs(filteredTrail.map((entry) => entry.activity))
+  const askWaitMs = isStandaloneAsk ? 0 : askUserWaitMs(filteredTrail.map((entry) => entry.activity))
   const rawStartedAtMs = startedAtMs ?? fallbackLiveStartMs
   const effectiveStartedAtMs = awaitingUser
     ? null
     : rawStartedAtMs != null
       ? Math.min(Date.now(), rawStartedAtMs + askWaitMs)
       : null
-  if (isDecisionOnly) {
-    const receipts = filteredTrail
-      .map((entry) => entry.activity.receipt)
-      .filter((r): r is AskUserReceipt => r?.kind === "ask_user")
-    const decisions = receipts.flatMap((r) => r.decisions)
-    const rootQuestion = receipts[0]?.question
-    return (
-      <div ref={rowRef} className="py-0.5">
-        {hasAttachedSteps && !attachedStepsSettled && attachedSteps ? (
-          <div className="mb-2.5">
-            <StepsPlanCard steps={attachedSteps} />
-          </div>
-        ) : null}
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOverride({ live: false, open: !open })}
-          className="inline-flex max-w-full items-center gap-1.5 text-left text-[13px] leading-5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-ring"
-        >
-          <span className="truncate">{decisionHeader}</span>
-          <ChevronRight
-            aria-hidden
-            className={cn(
-              "size-3.5 shrink-0 transition-transform duration-150",
-              open && "rotate-90",
-            )}
-          />
-        </button>
-        {open && decisions.length > 0 ? (
-          <DecisionQAList decisions={decisions} rootQuestion={rootQuestion} />
-        ) : null}
-      </div>
-    )
-  }
   return (
     <div ref={rowRef}>
       {hasAttachedSteps && !attachedStepsSettled && attachedSteps ? (
-        <div className="mb-2.5">
+        <div className="mt-2 mb-2.5 max-md:mt-4">
           <StepsPlanCard steps={attachedSteps} />
         </div>
       ) : null}

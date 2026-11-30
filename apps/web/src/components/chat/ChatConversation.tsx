@@ -702,16 +702,24 @@ export function ChatConversation({
                 slot.kind === "message" || !isIsolatedFailure(slot) ||
                 !checkpointRuns.some(run => !run || !slot.runId || slot.runId === run),
               ) : block.slots
+              let lastDecisionOnlyIndex = -1
+              for (let i = visibleSlots.length - 1; i >= 0; i -= 1) {
+                const slot = visibleSlots[i]
+                const isDecisionOnly =
+                  slot.kind === "activityFold" &&
+                  !slot.liveActivity &&
+                  slot.rows.length > 0 &&
+                  slot.rows.every((r) => r.receipt?.kind === "ask_user" || r.tool_name === "ask_user")
+                if (isDecisionOnly) {
+                  lastDecisionOnlyIndex = i
+                  break
+                }
+              }
               let stepsHostIndex = -1
               if (hasStepsCard) {
-                for (let i = visibleSlots.length - 1; i >= 0; i -= 1) {
+                for (let i = visibleSlots.length - 1; i > lastDecisionOnlyIndex; i -= 1) {
                   const slot = visibleSlots[i]
-                  const isDecisionOnly =
-                    slot.kind === "activityFold" &&
-                    !slot.liveActivity &&
-                    slot.rows.length > 0 &&
-                    slot.rows.every((r) => r.receipt?.kind === "ask_user")
-                  if (slot.kind === "activityFold" && !isDecisionOnly) {
+                  if (slot.kind === "activityFold") {
                     stepsHostIndex = i
                     break
                   }
@@ -722,6 +730,9 @@ export function ChatConversation({
                 stepsHostIndex < 0 &&
                 block.key === bottomSeatBlockKey &&
                 bottomStatusLabel !== null
+              const showFallbackSteps =
+                hasStepsCard && stepsHostIndex < 0 && !attachToBottomSeat && Boolean(blockSteps)
+              const fallbackStepsAfterSlots = showFallbackSteps && lastDecisionOnlyIndex >= 0
               const slots = visibleSlots.map((slot, slotIndex) => {
                 const laterSlots = visibleSlots.slice(slotIndex + 1)
                 const hasJobFailure =
@@ -786,12 +797,17 @@ export function ChatConversation({
                     turnMinimapId={block.user ? block.turnId : undefined}
                     user={block.user ? renderConversationMessage(block.user) : null}
                   >
-                    {hasStepsCard && stepsHostIndex < 0 && !attachToBottomSeat && blockSteps ? (
-                      <MessageScrollerItem key={`steps:${block.key}`}>
+                    {showFallbackSteps && !fallbackStepsAfterSlots && blockSteps ? (
+                      <MessageScrollerItem key={`steps:${block.key}`} className="mt-2 max-md:mt-2.5">
                         <StepsPlanCard steps={blockSteps} />
                       </MessageScrollerItem>
                     ) : null}
                     {slots}
+                    {fallbackStepsAfterSlots && blockSteps ? (
+                      <MessageScrollerItem key={`steps:${block.key}`} className="mt-2 max-md:mt-2.5">
+                        <StepsPlanCard steps={blockSteps} />
+                      </MessageScrollerItem>
+                    ) : null}
                     {block.key === bottomSeatBlockKey && bottomStatusLabel !== null ? (
                       <MessageScrollerItem key={`now:${block.key}`} className="max-md:-my-1.5">
                         <WorkSegmentRow

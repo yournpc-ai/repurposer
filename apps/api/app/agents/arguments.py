@@ -1,12 +1,17 @@
 """Schema-directed wire tolerance and error locations; no business writes."""
 from __future__ import annotations
 
+import json
 import math
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
+
+
+def _reject_nonfinite_json_constant(token: str) -> Any:
+    raise ValueError(f"non-finite JSON constant: {token}")
 
 
 def _ref(node: dict, root: dict) -> dict:
@@ -125,14 +130,38 @@ def unwrap_item_dialect(value: Any, schema: dict | None = None) -> Any:
     return visit(value, root)
 
 
-def normalize_numeric_arguments(value: Any, schema: dict) -> tuple[Any, list[dict]]:
-    """Convert finite numeric strings only at explicitly numeric schema nodes.
+def _object_target(node: dict, root: dict) -> tuple[dict | None, bool, bool]:
+    """Return ``(target_node, accepts_object, nullable)`` when ``node`` strictly expects
+    an object (optionally nullable) and never accepts strings or numbers.
+    """
+    resolved = _ref(node, root)
+    if resolved.get("type") == "object":
+        return resolved, True, False
+    branches = [_ref(branch, root) for branch in resolved.get("anyOf", resolved.get("oneOf", []))]
+    if not branches:
+        return None, False, False
+    if any(branch.get("type") in ("string", "integer", "number") for branch in branches):
+        return None, False, False
+    objects = [branch for branch in branches if branch.get("type") == "object"]
+    if not objects:
+        return None, False, False
+    nullable = any(branch.get("type") == "null" for branch in branches)
+    return (objects[0] if len(objects) == 1 else resolved), True, nullable
 
-    String branches win when a union accepts strings. No rounding, clamping,
-    bool conversion, source-copy rewriting or missing-field synthesis.
+
+def normalize_numeric_arguments(value: Any, schema: dict) -> tuple[Any, list[dict]]:
+    """Schema-directed wire tolerance for numeric strings and stringified JSON objects.
+
+    Converts finite numeric strings only at explicitly numeric schema nodes, and
+    parses JSON-encoded object strings (or empty strings for nullable/open dict
+    nodes) only at strictly object schema nodes. String branches always win when
+    a union accepts strings. No rounding, clamping, bool conversion, source-copy
+    rewriting or missing-field synthesis.
     """
     changes = []
+
     def visit(item, node, path):
+        raw_node = node
         node = _branch(node, item, schema)
         if isinstance(item, dict):
             properties = node.get("properties", {})
@@ -161,7 +190,27 @@ def normalize_numeric_arguments(value: Any, schema: dict) -> tuple[Any, list[dic
                 return item
             changes.append({"path": path, "before": item, "after": converted})
             return converted
+        if isinstance(item, str):
+            target, accepts_object, nullable = _object_target(raw_node, schema)
+            if accepts_object and target is not None:
+                text = item.strip()
+                if not text:
+                    if nullable:
+                        changes.append({"path": path, "before": item, "after": None})
+                        return None
+                    if target.get("type") == "object" and not target.get("required"):
+                        changes.append({"path": path, "before": item, "after": {}})
+                        return {}
+                elif text.startswith("{") and text.endswith("}"):
+                    try:
+                        parsed = json.loads(text, parse_constant=_reject_nonfinite_json_constant)
+                    except (json.JSONDecodeError, ValueError):
+                        return item
+                    if isinstance(parsed, dict):
+                        changes.append({"path": path, "before": item, "after": parsed})
+                        return visit(parsed, target, path)
         return item
+
     return visit(value, schema, []), changes
 
 

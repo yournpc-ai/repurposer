@@ -16,17 +16,18 @@ flowchart TD
     L1 --> D{"Agent 自主判断是否需要导演拍板?<br/>(不按官网/资料/Vlog写死 switch-case)"}
     D -- 有关键分叉 --> B1["第 ① 拍开口 (通用 Agentic turn_rhythm)<br/>2–3 句交代真实材料洞察与剪辑设想 (无 ActionBar)<br/>随后调用 ask_user → Fold 1 封口为「工作了 Xm Ys >」"]
     B1 --> W["等待用户在 QuestionDock 提交答案<br/>(POST /chat/messages/{id}/answer · 携带 reasoning_effort)"]
-    W --> C["后端继承原 opening 的 turn_id 与同一 run_id<br/>自动扣除用户等待耗时 · 无缝续接 Tool Loop<br/>(前端将 ask_user 吸收进 Fold 2，不分裂「已确认」行)"]
+    W --> C["后端继承原 opening 的 turn_id 与同一 run_id<br/>自动扣除用户等待耗时 · 无缝续接 Tool Loop<br/>(正文后独立 ask_user 原地切「思考中… Xs」，待承接语/Steps/首个工具到达再封口为「工作了 Xs >」独立问答折叠；真·中途轨内 ask_user 维持原折续跑)"]
 
     D -- 意图明确直剪 --> K
-    C -- 继续首作 --> K["规划与路由 (静默执行 · quiet_interim=True)<br/>load_skill (含 vlog-editing / 升级版 talking-head-video 等 7 大 Skill)<br/>+ update_steps / update_focus → 前端实时渲染 StepsPlanCard"]
+    C -- 继续首作 --> C1["拍板后开工承接 (iteration=0 · allow_opening_interim_prose=True)<br/>放行 1 句自然剪辑师口吻开工提示 (无 ActionBar · 不占导出前配额)"]
+    C1 --> K["规划与路由 (业务层白名单强制 quiet_interim=True)<br/>load_skill (含 vlog-editing / 升级版 talking-head-video 等 7 大 Skill)<br/>+ update_steps / update_focus → StepsPlanCard 紧接问答与开工提示下方渲染 (上边距对齐 Worked)"]
 
-    K --> M["双主时钟 + 高级剪辑统一编排 (唯一写口 apply_composition_edits)<br/>旁白驱动 / 节拍驱动 · search_blocks/color_grades/voices/text_presets<br/>→ create_video (shots 自由混编实拍/图文/19 原生块含 editorial_grid_frame/TSX)<br/>+ 画中画(insert_visual/update_visual) / 层序(set_layer_order) / 关键帧(animate_object)<br/>+ 蒙版(set_mask) / 变速(set_clip_speed+atempo) / 调色(set_color_grade)"]
-    M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾)<br/>preview_range (批量 2–3 个短窗) → 微调 + generate_sfx (Sound Engine v3)<br/>(全部非导出工具 quiet_interim=True，不发流水账气泡)"]
+    K --> M["双主时钟 + 高级剪辑统一编排 (唯一写口 apply_composition_edits · arguments.py Schema 容错)<br/>旁白驱动 / 节拍驱动 · search_blocks/color_grades/voices/text_presets<br/>→ create_video (FirstShot 与 MotionBlockShot 统一真实 TTS 合成/统一 voice_id/对齐字幕 + 19 原生块/TSX)<br/>+ 画中画(insert_visual/update_visual) / 层序(set_layer_order) / 关键帧(animate_object)<br/>+ 蒙版(set_mask) / 变速(set_clip_speed+atempo) / 调色(set_color_grade)"]
+    M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾 · 同批次 _batch_commit 读头前推)<br/>preview_range (批量 2–3 个短窗 · pending_media 精确点名 clip_id[kind]) → inspect_timeline/inspect_clip + generate_sfx<br/>(PLAN_READ_TOOLS 白名单与 read_conversation_context 全静默；MediaJob 过程回执不泄露气泡、不切碎 Worked)"]
 
     P --> B2["第 ② 拍开口 (唯一允许的 mid-turn interim prose)<br/>MAX_INTERIM_PROSES_PER_TURN = 1<br/>1 句利落交代审片通过/开导 → Fold 2 封口为「工作了 Xm Ys >」"]
     B2 -- 按现有导出费用授权 --> E["export_video (非静默里程碑 · 继承同一 run_id)<br/>创建 ExportJob → 宿主 staging(含 FFmpeg atempo 变速保调) → 单树隔离渲染 1080p MP4<br/>→ 核验 48 kHz 音频时钟 + 上传 TOS → 同事务写 Output + 账本 + 交付回执 + Steps 全标 done"]
-    E --> F["导演收尾回复 + 成片卡片<br/>(仅本 turnId 最后一条可见助手正文展示 MessageActionBar)"]
+    E --> F["导演收尾回复 (一句话自然串起「视频详情」与「分镜表」) + 成片卡片<br/>(仅本 turnId 最后一条可见助手正文展示 MessageActionBar)"]
 
     F -- 新的修改请求 --> U
     O -- 已有作品 --> R{"Agent 根据本次请求自主判断<br/>inspect_timeline / inspect_clip (含圆角/变速/蒙版/调色/全属性关键帧)"}
@@ -102,14 +103,17 @@ erDiagram
 1. **Fixed Tool Prefix（严禁破坏）**：同一轮迭代内发给模型的 `tools=facts["tools"]` 列表与静态 System Prompt 必须保持字节级恒定；所有随轮次变化的动态状态一律追加在尾部动态 `context`（`apps/api/app/chat/prompts.py`）。
 2. **动态尾部注入**：
    - `current_roadmap`：把当前已有步骤清单及状态喂回模型，保障 `set_step_status` 随阶段推进实时打勾。
-   - `turn_rhythm`：按真实上下文状态触发通用两拍开口时机（不按官网 `brand_profile` 写死场景特判）：
+   - `turn_rhythm`：按真实上下文状态触发通用开口时机（不按官网 `brand_profile` 写死场景特判）：
      - **第 ① 拍（通用创作摸底 → `ask_user` 前）**：尚无成品且尚未提问时，无论材料是官网、上传资料/图片/实拍还是纯创意，模型自主判断直接开工或先用 2–3 句简明交代真实洞察与剪辑设想，再调用 `ask_user`（绝不裸调）。
+     - **拍板后开工承接（`resumed_from_ask_user` 且 `iteration == 0`）**：用户刚回答完 `ask_user` 时，由 `RoundAssembly.allow_opening_interim_prose=True` 放行 1 句自然有品位的剪辑师人话（展示接住对方选定的调性与即将动工方向，禁 AI 机械复述，无 ActionBar，且不消耗导出前里程碑配额）。
      - **第 ② 拍（`export_video` 前）**：已出现 `observed_preview` 进入精修/交付阶段时，提示局部微调全程静默，只在准备调用 `export_video` 前说 1 句利落的「定稿开导」收口话术。
-3. **静默工具门控（代码硬锁）**：
-   - 除 `export_video` 外，全部剪辑、预览、音效及 `UPDATE_STEPS_TOOL` 均设为 `quiet_interim=True`（`apps/api/app/chat/editor.py`、`apps/api/app/chat/turn_tools.py`）。
-   - `apps/api/app/agents/tool_loop.py` 锁定 `MAX_INTERIM_PROSES_PER_TURN = 1`。
-   - **关键原因**：若模型在 `ask_user` 之后紧跟 `update_steps` 时开口插话，前端折叠器会把 `ask_user` 单独切在上面形成多余的「已确认 · …」行；将 `UPDATE_STEPS_TOOL.quiet_interim = True` 从代码层彻底根除该裂行。
-4. **幂等空操作容错**：`update_motion_block` 遇到参数与现状一致时返回 `ToolObservation(ok=True, status="unchanged")`，不抛出 `ValueError` 也不触发 `video_rejection_stop` 熔断。
+3. **静默工具白名单门控（业务层硬锁，内核默认不变）**：
+   - `ToolLoopAgent` 内核保持 `ChatTool.quiet_interim=False` 默认值以服务非 Chat 调用方；聊天业务层通过 `apps/api/app/chat/turn_tools.py`（`_enforce_domain_interim_whitelist`）与 `apps/api/app/chat/conversation_context.py`（`read_conversation_context`）在装配期强制执行白名单：仅 `_MILESTONE_SPEECH_EDITOR_TOOLS = {"export_video"}` 允许中途里程碑旁白，其余全部非终态工具（含新增工具、`align_recording`、`review_video`、候选/感知工具与 `update_steps`）自动静默，杜绝漏配打碎 `Worked` 折叠或提前耗尽配额。
+   - `apps/api/app/agents/tool_loop.py` 锁定常规中途 `MAX_INTERIM_PROSES_PER_TURN = 1`（专供 `export_video` 前交底），仅在 `resumed_from_ask_user` 的 `iteration == 0` 经 `allow_opening_interim_prose=True` 额外放行 1 句开工承接。
+4. **Schema 驱动参数容错、同批次读头前推与幂等保护**：
+   - `apps/api/app/agents/arguments.py` 在校验前统一执行 `unwrap_item_dialect` 与 `normalize_numeric_arguments`：除数值字符串外，对严格 `object` 节点（不含 `string`/数值分支的联合类型）将 JSON 对象字符串解析为 `dict` 并递归归一化（拒绝 `NaN`/`Infinity`），将可空对象 `""` 归一为 `None`（保留 `props_schema` 自动推导回退）、非空开放 `dict` `""` 归一为 `{}`，所有改写记入 `trace_argument_normalization` 审计。
+   - 同一原生调用组（`current_group_id()` 一致）内写后紧跟读取时，`apps/api/app/chat/editor.py` 将 `turn._batch_commit` 读头前推统一覆盖 `preview_range`、`inspect_timeline` 与 `inspect_clip`，避免同批尾部检查把 `turn._inspected_version` 倒退回旧版本；跨组/跨轮并发编辑保护不受影响。
+   - `preview_range` 遇到不可渲染的未就绪片段时保留 `"pending_media"` 前缀并精确列出 `clip_id[kind]`；`update_motion_block` 参数与现状一致时返回 `ToolObservation(ok=True, status="unchanged")`，不误触 `video_rejection_stop` 熔断。
 
 ---
 
@@ -121,10 +125,10 @@ erDiagram
 
 | 模块 | 职责 | 不可破坏的不变量 |
 | --- | --- | --- |
-| `apps/web/src/components/chat/timeline/activity.ts` | 将消息流与工具活动折叠为「工作了 Xm Ys >」分段 | **仅在可见助手正文边界（`isConversationBoundary`）切分工作折叠**；不得因为孤立 `ask_user` 切分出单独的「已确认 · …」行；自动扣除 `ask_user` 等待用户作答耗时；`export_video` 沿用同一 `run_id` 避免出现重复「已工作 >」 |
+| `apps/web/src/components/chat/timeline/activity.ts` | 将消息流与工具活动折叠为「工作了 Xm Ys >」分段 | **双形态 `ask_user` 拓扑不变量**：① 正文引导后的独立 `ask_user`（前置无其他工具）作答后**原地**从「正在向用户提问…」转为单行「思考中… Xs」（以提交时刻起算、不提前裂成两行），待开工承接正文或 `update_steps`/首个非 `ask_user` 工具到达时立即封口为独立的「工作了 Xs >」折叠（点开单独展示本次问答明细，避免超长选项溢出标题），后续承接语、`StepsPlanCard` 与制作工作轨顺位落于其下方，杜绝 `StepsPlanCard` 抢跑倒置；② 真·中途轨内 `ask_user`（同段前置已有其他工具）维持原折无感续跑并自动扣除 `askUserWaitMs`；`export_video` 沿用同一 `run_id` 避免出现重复「已工作 >」 |
 | `apps/web/src/components/chat/timeline/liveState.ts` | 驱动三段式思考/工作态（`live_working` → `live_post_tool_thinking` → `settled`） | 直播期优先展示 `liveFocus`；所有工具结算后、正文吐字前平滑展示 `Thinking Xs`；终态自动清除 `liveFocus` 并收拢为无框单行 |
-| `apps/web/src/components/chat/AgentThread.tsx` | SSE 订阅、QuestionDock、StepsPlanCard、Composer 与 0ms Stop 刹车 | 点 Stop 时立即调用 `pauseInProgressSteps` 将活跃步骤冻结为 `stopped` 并挂回 opening 用户行（防止卡片消失），同时本地 `appendLocalStoppedNotice` 0ms 封口工作折叠并显示固定文案，history 刷新时自动去重 |
-| `apps/web/src/components/chat/ChatConversation.tsx` | 渲染消息列表、StepsPlanCard、DeliveryCard 与 `MessageActionBar` | `MessageActionBar`（复制/👍/👎）**按 `turnId` 严格隔离**：仅在每个已结束大轮的**最后一条可见助手正文**下方渲染；提问引导语（`question_framing`）、过程播报、`turn_stopped` 通知永不展示操作栏 |
+| `apps/web/src/components/chat/AgentThread.tsx` | SSE 订阅、QuestionDock、StepsPlanCard、Composer 与 0ms Stop 刹车 | 点 Stop 时立即调用 `pauseInProgressSteps` 将活跃步骤冻结为 `stopped` 并挂回 opening 用户行（防止卡片消失），同时本地 `appendLocalStoppedNotice` 0ms 封口工作折叠并显示固定文案，history 刷新时自动去重；非交付类异步 `MediaJob`（旁白/配乐/生图）的 `jobReceipt` 原位更新并清空过时进度文案，经 `project.ts` 的 `redundantJobStatusText` 彻底防止「正在生成旁白。」类回执泄露为独立气泡或切碎 `Worked` 折叠 |
+| `apps/web/src/components/chat/ChatConversation.tsx` | 渲染消息列表、StepsPlanCard、DeliveryCard 与 `MessageActionBar` | `MessageActionBar`（复制/👍/👎）**按 `turnId` 严格隔离**：仅在每个已结束大轮的**最后一条可见助手正文**下方渲染；提问引导语（`question_framing`）、过程播报、`turn_stopped` 通知永不展示操作栏；`StepsPlanCard` 桌面与移动端上边距严格对齐 `Worked` |
 
 ### 4.1 SSE 事件协议
 
@@ -161,10 +165,10 @@ erDiagram
 
 - **路由与续行入口**：`apps/api/app/chat/routes.py`、`apps/api/app/chat/service.py`
 - **上下文装配与动态尾注**：`apps/api/app/chat/plan_turn.py`、`apps/api/app/chat/prompts.py`
-- **Tool Loop 与静默/停机控制**：`apps/api/app/agents/tool_loop.py`、`apps/api/app/chat/turn_tools.py`、`apps/api/app/chat/activity.py`、`apps/api/app/chat/editor_recovery.py`
+- **Tool Loop 与静默/停机控制**：`apps/api/app/agents/tool_loop.py`、`apps/api/app/agents/arguments.py`、`apps/api/app/chat/turn_tools.py`、`apps/api/app/chat/conversation_context.py`、`apps/api/app/chat/activity.py`、`apps/api/app/chat/editor_recovery.py`
 - **视频编辑与媒体工具**：`apps/api/app/chat/editor.py`、`apps/api/app/chat/editor_create.py`、`apps/api/app/chat/editor_media.py`、`apps/api/app/tools/video/brand.py`
 - **提示词与 Skill**：`apps/api/app/prompts/chat/video_editor.j2`、`apps/api/app/skills/*/SKILL.md`
-- **前端对话流与折叠**：`apps/web/src/components/chat/AgentThread.tsx`、`apps/web/src/components/chat/ChatConversation.tsx`、`apps/web/src/components/chat/timeline/activity.ts`、`apps/web/src/components/chat/timeline/liveState.ts`、`apps/web/src/components/chat/timeline/history.ts`
+- **前端对话流与折叠**：`apps/web/src/components/chat/AgentThread.tsx`、`apps/web/src/components/chat/ChatConversation.tsx`、`apps/web/src/components/chat/timeline/activity.ts`、`apps/web/src/components/chat/timeline/liveState.ts`、`apps/web/src/components/chat/timeline/project.ts`、`apps/web/src/components/chat/timeline/history.ts`
 - **Composer 与思考深度**：`apps/web/src/lib/reasoningEffort.ts`、`apps/web/src/components/composer/ReasoningEffortPill.tsx`、`apps/web/src/components/composer/AssetChips.tsx`
 
 作品对象模型、渲染协议与专业剪辑细节见 [Video Project](VIDEO_PROJECT.md) 与 [Rendering](RENDERING.md)。

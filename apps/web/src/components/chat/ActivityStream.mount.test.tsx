@@ -419,7 +419,13 @@ it("renders a standalone ask_user decision fold with confirmed picks instead of 
     },
   ]
   render(<WorkSegmentRow trail={decisionOnly} elapsedMs={0} />)
-  expect(screen.getByRole("button").textContent).toBe("chat.activity.askUserDone · 中文口播 / 16:9 横屏")
+  const toggle = screen.getByRole("button")
+  expect(toggle.textContent).toBe("chat.activityFold.workedWithoutTime")
+  expect(toggle.getAttribute("aria-expanded")).toBe("false")
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute("aria-expanded")).toBe("true")
+  expect(screen.getByText("中文口播")).toBeTruthy()
+  expect(screen.getByText("16:9 横屏")).toBeTruthy()
 })
 
 it("keeps stopped steps visible without the spinning dots indicator", () => {

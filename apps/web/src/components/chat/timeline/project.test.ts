@@ -1010,7 +1010,7 @@ describe("turn work trails", () => {
     const keys = new Set(["row-b"])
     const folds = (rows: OverlayMessage[]) => foldActivityUnits(buildConversationUnits(rows)).filter(u => u.kind === "activityFold")
     expect(folds(rows).map(f => [f.startedAtMs, f.endedAtMs, f.openTail])).toEqual([
-      [1000, 4000, false], [4500, null, false], [12000, null, true],
+      [1000, 4000, false], [null, 12000, false], [12000, null, true],
     ])
     const reply = { ...speech("reply"), runId: "r2", clientVisibleAtMs: 14000 }
     const active = [...rows, reply]
@@ -1020,12 +1020,62 @@ describe("turn work trails", () => {
       ...running.activity!, status: "completed" as const, duration_ms: 4000,
     } }, reply]
     expect(folds(done).at(-1)).toMatchObject({ endedAtMs: 16000, openTail: false })
-    // Stage 1 Mid-Run ask_user inherits the same run_id and deducts waiting time cleanly;
-    // when run_id matches across ask and b without a message boundary, they share one fold.
+    // Post-prose standalone ask_user seals into its own Worked fold (no elapsed, closed tail)
+    // so subsequent work & StepsPlanCard always open cleanly below the confirmed Q&A.
     expect(folds(done.map(row => ({ ...row, runId: "r1" }))).map(f => f.rowKey))
-      .toEqual(["row-a", "row-ask"])
+      .toEqual(["row-a", "row-ask", "row-b"])
+    // True mid-run ask_user (preceded directly by prior tool rows with no prose boundary)
+    // stays inside that ongoing work fold and deducts user waiting time cleanly.
+    const midRunRows = [
+      turn(msg("opening", "1970-01-01T00:00:01Z")),
+      { ...activity("a", { at: "1970-01-01T00:00:01Z", duration_ms: 3000 }), runId: "r1" },
+      { ...activity("ask", {
+        tool_name: "ask_user", at: "1970-01-01T00:00:04Z", settled_at: "1970-01-01T00:00:14Z",
+        receipt: { kind: "ask_user", question: "Go?", decisions: [] },
+      }), runId: "r1" },
+      { ...activity("b", { at: "1970-01-01T00:00:14Z", call_id: "b", status: "completed", duration_ms: 4000 }), runId: "r1" },
+      { ...speech("reply"), runId: "r1", clientVisibleAtMs: 18000 },
+    ]
+    const midRunFolds = folds(midRunRows)
+    expect(midRunFolds.map(f => f.rowKey)).toEqual(["row-a"])
+    expect(midRunFolds[0].elapsedMs).toBe(7000)
     const sealed = closeWorkSegment(done, keys, 17000, undefined, "reply")
     expect(folds(sealed).map(f => f.elapsedMs)).toEqual([3000, null, 5000])
+
+    // Post-prose standalone ask_user with settled_at measures AI post-answer thinking cleanly:
+    // 1) while still thinking (no prose/tool yet) it stays openTail=true so it turns into Thinking in-place;
+    // 2) once followed by prose OR a next tool (no prose), it seals with exact post-answer elapsedMs.
+    const askWithSettled: OverlayMessage = {
+      ...activity("ask-timed", {
+        tool_name: "ask_user",
+        at: "1970-01-01T00:00:05Z",
+        settled_at: "1970-01-01T00:00:35Z",
+        receipt: { kind: "ask_user", question: "Style?", decisions: [] },
+      }),
+      runId: "r1",
+    }
+    const thinkingFold = folds([turn(msg("opening", "1970-01-01T00:00:01Z")), { ...speech("framing"), runId: "r1" }, askWithSettled])
+    expect(thinkingFold).toHaveLength(1)
+    expect(thinkingFold[0]).toMatchObject({ startedAtMs: 35_000, endedAtMs: null, openTail: true })
+
+    const proseSealedFolds = folds([
+      turn(msg("opening", "1970-01-01T00:00:01Z")),
+      { ...speech("framing"), runId: "r1" },
+      askWithSettled,
+      { ...speech("kickoff"), runId: "r1", at: "1970-01-01T00:00:47Z" },
+    ])
+    expect(proseSealedFolds[0]).toMatchObject({ startedAtMs: 35_000, endedAtMs: 47_000, elapsedMs: 12_000, openTail: false })
+
+    const noProseFolds = folds([
+      turn(msg("opening", "1970-01-01T00:00:01Z")),
+      { ...speech("framing"), runId: "r1" },
+      askWithSettled,
+      { ...activity("next-tool", { at: "1970-01-01T00:00:47Z", call_id: "nt", status: "active" }), runId: "r1" },
+    ])
+    expect(noProseFolds.map(f => [f.rowKey, f.elapsedMs, f.openTail])).toEqual([
+      ["row-ask-timed", 12_000, false],
+      ["row-next-tool", null, true],
+    ])
   })
 
   it("keeps a worker receipt after authorization and uses overlapping wall time on replay", () => {

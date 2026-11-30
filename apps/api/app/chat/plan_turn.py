@@ -1427,6 +1427,7 @@ async def run_plan_turn(
     turn_id: UUID | None = None,
     run_id: str | None = None,
     creative_choice_submitted: bool = False,
+    resumed_from_ask_user: bool = False,
     authorized_media: Message | None = None,
 ) -> PlanTurnOutcome:
     """Assemble the opening and its receipts, execute native tools, and persist the reply."""
@@ -1627,6 +1628,7 @@ async def run_plan_turn(
             "working_context": turn.working,
             "guard_statements": turn.guard_statements,
             "answered_this_opening": answered_this_opening or creative_choice_submitted,
+            "resumed_from_ask_user": resumed_from_ask_user,
             "speech_language": speech_language or getattr(conversation, "ui_language", None),
             "mode": "plan",
             "skill": turn.skill,

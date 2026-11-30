@@ -1320,7 +1320,7 @@ async def _continue_chat_answer(
             db, user_id, conversation, project,
             ChatRequest(project_id=project.id, message=reply, mentions=mentions,
                         attachments=attachments, suggestion_ref=suggestion_ref),
-            creative_choice_submitted=data.kind != "bail", recent=recent, turn_id=turn_id, run_id=run_id,
+            creative_choice_submitted=data.kind != "bail", resumed_from_ask_user=True, recent=recent, turn_id=turn_id, run_id=run_id,
             on_delta=on_delta, on_phase=on_phase, on_tool_call=on_tool_call,
             on_tool_ready=on_tool_ready, on_interim_prose=on_interim_prose,
             on_loop_event=on_loop_event, on_activity=on_activity,
@@ -1610,6 +1610,7 @@ async def _plan_turn(
     turn_id: UUID | None = None,
     run_id: str | None = None,
     creative_choice_submitted: bool = False,
+    resumed_from_ask_user: bool = False,
     authorized_media: Message | None = None,
 ) -> tuple[Message | None, Message | None]:
     """Execute the native tool loop for an owned project opening."""
@@ -1635,6 +1636,7 @@ async def _plan_turn(
         skill=skill,
         recent=recent,
         creative_choice_submitted=creative_choice_submitted,
+        resumed_from_ask_user=resumed_from_ask_user,
         authorized_media=authorized_media,
         on_delta=on_delta,
         on_reasoning=on_reasoning,

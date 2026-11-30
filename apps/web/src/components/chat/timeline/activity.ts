@@ -83,6 +83,14 @@ export function isAwaitingUser(row?: ActivityRowFrame): boolean {
   return row?.tool_name === "ask_user" && row.status === "active" && row.call_state === "awaiting_user"
 }
 
+export function isAskUserRow(row?: ActivityRowFrame): boolean {
+  return Boolean(row && (row.tool_name === "ask_user" || row.receipt?.kind === "ask_user"))
+}
+
+export function isCompletedAskUserRow(row?: ActivityRowFrame): boolean {
+  return Boolean(row && row.status !== "active" && isAskUserRow(row))
+}
+
 function pickLiveActivity(active: ActivityRowFrame[]): ActivityRowFrame | undefined {
   const waitingAsk = active.find(isAwaitingUser)
   if (waitingAsk) return waitingAsk
@@ -138,7 +146,11 @@ export function foldActivityUnits(
   const out: ConversationUnit[] = []
   let run: ActivityUnit[] = []
 
-  const flush = (failure: ActivityRowFrame | null = null, following?: OverlayMessage) => {
+  const flush = (
+    failure: ActivityRowFrame | null = null,
+    following?: OverlayMessage,
+    nextActivityAtMs: number | null = null,
+  ) => {
     const first = run[0]
     if (first) {
       const rows = run.map(u => u.activity).filter(a => a.status !== "active" || a.call_id || a.group_id)
@@ -146,18 +158,30 @@ export function foldActivityUnits(
         ? ["accepted", "queued", "running", "active"].includes(a.jobReceipt.status)
         : a.status === "active")
       const liveActivity = pickLiveActivity(active)
-      const startedAtMs = workStart(out, first, defaultWorkStartedAtMs)
+      const isStandaloneAsk = rows.length > 0 && rows.every(isAskUserRow)
+      const standaloneAskDone = isStandaloneAsk && !liveActivity
+      const startedAtMs = isStandaloneAsk
+        ? (validMs(first.workStartedAtMs) ? first.workStartedAtMs : parseMs(rows.at(-1)?.settled_at))
+        : workStart(out, first, defaultWorkStartedAtMs)
       const displayEdge = following?.independentKind || following?.qa || liveActivity
         ? undefined : following?.clientVisibleAtMs
       const speechEdge = displayEdge == null ? null : rows.reduce(
         (end, row) => Math.max(end, activityEndMs(row) ?? end), displayEdge,
       )
-      const endedAtMs = activityEndMs(failure) ?? first.workEndedAtMs ?? speechEdge
+      const replayBoundaryMs = standaloneAskDone
+        ? (following && !following.independentKind && !following.qa ? parseMs(following.at) : null) ?? nextActivityAtMs
+        : null
+      const endedAtMs = activityEndMs(failure) ?? first.workEndedAtMs ?? speechEdge ?? replayBoundaryMs
+      const elapsedMs = standaloneAskDone
+        ? (startedAtMs != null && endedAtMs != null && endedAtMs > startedAtMs
+            ? endedAtMs - startedAtMs
+            : null)
+        : foldElapsedMs(rows, startedAtMs, endedAtMs, failure)
       const trail = run.map(u => ({ kind: "activity" as const, rowKey: u.rowKey, activity: u.activity }))
       out.push({
         kind: "activityFold", trail: orderTrail(trail), rows, failure, liveActivity,
         firstActivityAt: first.activity.at, startedAtMs, endedAtMs,
-        elapsedMs: foldElapsedMs(rows, startedAtMs, endedAtMs, failure),
+        elapsedMs,
         openTail: !failure && endedAtMs == null,
         rowKey: first.rowKey,
         turnId: first.turnId, runId: first.runId, independentKind: first.independentKind,
@@ -182,8 +206,17 @@ export function foldActivityUnits(
         continue
       }
       const differentRun = Boolean(first?.runId && unit.runId && first.runId !== unit.runId)
-      if (first && (first.turnId !== unit.turnId || differentRun || first.independentKind || unit.independentKind)) {
-        flush()
+      // A post-prose standalone ask_user settles into its own Worked fold so the
+      // confirmed Q&A stays anchored directly under its framing prose while
+      // subsequent StepsPlanCard & production work start cleanly below it.
+      // True mid-run ask_user (preceded by other tools in the same run) stays
+      // inside that ongoing fold without breaking the active work rail.
+      const standaloneAskDone =
+        run.length > 0 &&
+        run.every((entry) => isCompletedAskUserRow(entry.activity)) &&
+        !isAskUserRow(unit.activity)
+      if (first && (first.turnId !== unit.turnId || differentRun || first.independentKind || unit.independentKind || standaloneAskDone)) {
+        flush(null, undefined, standaloneAskDone ? parseMs(unit.activity.at) : null)
       }
       if (unit.activity.status === "failed" && !unit.activity.call_id && !unit.activity.group_id &&
         (!run.length || !unit.turnId)) {

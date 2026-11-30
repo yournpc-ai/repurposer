@@ -1,13 +1,14 @@
 """Native tools offered to the editor and transcript prose filtering."""
 
 import re
+from dataclasses import replace
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.tool_loop import ChatTool, NATIVE_PRESENTATION, ToolPresentation, ToolPresentationVariant, ToolRejected
 from app.catalog.search import TOOLS as CATALOG_TOOLS
-from app.chat.editor import EDITOR_TOOLS
+from app.chat.editor import EDITOR_TOOLS, _MILESTONE_SPEECH_EDITOR_TOOLS
 from app.chat.perception import perception_chat_tools
 from app.models.schemas import (
     AnalyzeBrandArgs,
@@ -475,7 +476,23 @@ SET_STEP_STATUS_TOOL = ChatTool(
 )
 
 
-PLAN_READ_TOOLS = [
+def _enforce_domain_interim_whitelist(tools: list[ChatTool]) -> list[ChatTool]:
+    """Enforce the chat domain's interim-prose whitelist across every non-terminal tool.
+
+    ``ToolLoopAgent`` keeps its generic default ``quiet_interim=False`` for non-chat
+    callers; in the video-editor chat domain only explicit milestone tools
+    (``export_video``) may emit mid-turn interim prose (plus iteration-0 post-ask_user
+    kickoff via ``RoundAssembly.allow_opening_interim_prose``). Applying the policy at
+    assembly time guarantees newly added tools cannot accidentally shatter the Worked
+    fold or burn ``MAX_INTERIM_PROSES_PER_TURN``.
+    """
+    return [
+        tool if tool.terminal else replace(tool, quiet_interim=tool.name not in _MILESTONE_SPEECH_EDITOR_TOOLS)
+        for tool in tools
+    ]
+
+
+PLAN_READ_TOOLS = _enforce_domain_interim_whitelist([
     UPDATE_FOCUS_TOOL,
     UPDATE_STEPS_TOOL,
     SET_STEP_STATUS_TOOL,
@@ -484,7 +501,7 @@ PLAN_READ_TOOLS = [
         "get_segment", "get_web_page", "search_web", "list_project_media",
     ),
     *_video_project_tools(),
-]
+])
 # ── 工具名回响 sanitizer (2026-09-30 用户拍板 — 彻底删掉) ──────────────────
 # The model sometimes echoes the tool it is calling as a BARE bracketed line
 # of prose ('[inspect_clip]'): the name saturates its prompt (it must — it is

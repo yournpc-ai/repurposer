@@ -2808,8 +2808,15 @@ async def execute_editor(turn, name, args, *, statements=()):
                 turn._video_presentation_pending = None
                 return ToolObservation(json.dumps(result), version_saved=True)
             # The round snapshot predates writes in this native call group.
+            # Keep same-batch inspection and preview aligned with the newly
+            # committed head so a trailing inspect_clip never rewinds
+            # turn._inspected_version back to the stale pre-batch version.
             batch_commit = getattr(turn, "_batch_commit", None)
-            if name == "preview_range" and batch_commit and batch_commit[0] == current_group_id():
+            if (
+                name in {"preview_range", "inspect_timeline", "inspect_clip"}
+                and batch_commit
+                and batch_commit[0] == current_group_id()
+            ):
                 base = batch_commit[1]
             composition, version = await get_video_version(
                 db,
@@ -2973,6 +2980,12 @@ async def execute_editor(turn, name, args, *, statements=()):
                         reason = pv.get("reason") or pv["status"]
                         if pv.get("detail"):
                             reason += f": {pv['detail']}"
+                        elif pv["status"] == "pending_media" and pv.get("pending"):
+                            items_desc = ", ".join(
+                                f"{item.get('clip_id')}[{item.get('kind')}]"
+                                for item in pv["pending"][:6]
+                            )
+                            reason += f": unready clips in this window ({items_desc}). Generate/bind or remove them before previewing this window."
                         raise ValueError(reason)
                     prepared_items.append((req_win, adj, r_win))
                 await db.close()
@@ -3054,6 +3067,12 @@ async def execute_editor(turn, name, args, *, statements=()):
                 reason = preview.get("reason") or preview["status"]
                 if preview.get("detail"):
                     reason += f": {preview['detail']}"
+                elif preview["status"] == "pending_media" and preview.get("pending"):
+                    items_desc = ", ".join(
+                        f"{item.get('clip_id')}[{item.get('kind')}]"
+                        for item in preview["pending"][:6]
+                    )
+                    reason += f": unready clips in this window ({items_desc}). Generate/bind or remove them before previewing this window."
                 raise ValueError(reason)
             # The renderer consumes the prepared immutable specification.
             await db.close()

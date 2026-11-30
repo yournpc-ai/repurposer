@@ -37,7 +37,7 @@ import {
   type RowAppendPayload,
 } from "@/lib/chatStreamFrames"
 import { buildConversationUnits, closeWorkSegment } from "./timeline/project"
-import { foldActivityUnits } from "./timeline/activity"
+import { foldActivityUnits, isAskUserRow, isCompletedAskUserRow } from "./timeline/activity"
 import { selectChatLiveState } from "./timeline/liveState"
 import {
   asCreditsInsufficient,
@@ -264,20 +264,25 @@ function placeRowBeforeTarget(
 }
 
 /** Collect the contiguous activity rowKeys of the active fold containing the
- * pending ask_user row so answering continues in-place without spawning a new row. */
+ * pending ask_user row so answering transitions in-place ("Waiting for your
+ * answer…" -> "Thinking... Xs") without splitting into two rows prematurely.
+ * Reports `standaloneAskRowId` when the ask_user sits directly under prose
+ * (no prior non-ask_user tools), so submit can anchor its post-answer thinking
+ * clock cleanly and later seal it into "Worked for XXs" once prose/steps/tools land. */
 function continuingWorkRowKeysForAsk(
   rows: readonly OverlayMessage[],
   askId: string | undefined,
-): { rowKeys: Set<string>; runId: string | null } {
+): { rowKeys: Set<string>; runId: string | null; standaloneAskRowId: string | null } {
   const rowKeys = new Set<string>()
-  if (!askId) return { rowKeys, runId: null }
+  if (!askId) return { rowKeys, runId: null, standaloneAskRowId: null }
   const askIdx = rows.findIndex(
     (m) => m.id === askId || m.serverMessageId === askId || m.activity?.activity_id === askId,
   )
-  if (askIdx < 0) return { rowKeys, runId: null }
+  if (askIdx < 0) return { rowKeys, runId: null, standaloneAskRowId: null }
   const anchor = rows[askIdx]
   const turnId = anchor.turnId
   const runId = anchor.runId ?? null
+  let hasPriorNonAskActivity = false
   for (let i = askIdx; i >= 0; i -= 1) {
     const m = rows[i]
     if (!m.activity) {
@@ -286,9 +291,46 @@ function continuingWorkRowKeysForAsk(
     }
     if (turnId && m.turnId && m.turnId !== turnId) break
     if (runId && m.runId && m.runId !== runId) break
+    if (!isAskUserRow(m.activity)) {
+      hasPriorNonAskActivity = true
+    }
     rowKeys.add(m.birthKey ?? m.id)
   }
-  return { rowKeys, runId }
+  return {
+    rowKeys,
+    runId,
+    standaloneAskRowId: hasPriorNonAskActivity ? null : anchor.id,
+  }
+}
+
+/** Seal a trailing live standalone ask_user fold into "Worked for XXs" the moment
+ * post-answer steps or a non-ask_user tool lands without intervening prose. */
+function sealStandaloneAskFold(
+  rows: OverlayMessage[],
+  currentRowKeys: Set<string>,
+  endedAtMs: number,
+): OverlayMessage[] {
+  if (currentRowKeys.size === 0 || !Number.isFinite(endedAtMs)) return rows
+  const units = foldActivityUnits(buildConversationUnits(rows))
+  let targetKey: string | null = null
+  for (let i = units.length - 1; i >= 0; i -= 1) {
+    const unit = units[i]
+    if (
+      unit.kind === "activityFold" &&
+      unit.openTail &&
+      !unit.liveActivity &&
+      unit.rows.length > 0 &&
+      unit.rows.every(isCompletedAskUserRow) &&
+      currentRowKeys.has(unit.rowKey)
+    ) {
+      targetKey = unit.rowKey
+      break
+    }
+  }
+  if (!targetKey) return rows
+  const next = closeWorkSegment(rows, currentRowKeys, endedAtMs)
+  currentRowKeys.delete(targetKey)
+  return next
 }
 
 interface AgentThreadProps {
@@ -425,6 +467,10 @@ export function AgentThread({
         setLiveFocus(null)
       }
       activeStepTitleRef.current = nextActiveTitle
+      if (nextSteps && nextSteps.length >= 2) {
+        const sealedAt = Date.now()
+        setMessages((prev) => sealStandaloneAskFold(prev, currentActivityRowKeysRef.current, sealedAt))
+      }
       setLiveSteps(nextSteps)
       return
     }
@@ -533,9 +579,26 @@ export function AgentThread({
           : activeRunIdRef.current ?? undefined
     const frame = activityRowFrame(row.intent)
     if (!frame) {
-      if (isNonRenderIntent(row.intent, row.blocks)) return
       const facts = messageReceiptFacts(row.intent)
       const { jobReceipt } = facts
+      if (isNonRenderIntent(row.intent, row.blocks)) {
+        // When an earlier in-flight MediaJob progress row (e.g. "正在生成旁白。")
+        // settles into a non-rendered completed receipt, update its jobReceipt
+        // status in-place and clear the stale progress string so the activity
+        // row settles cleanly without leaving orphan status text behind.
+        if (jobReceipt) {
+          setMessages((prev) =>
+            prev.some((m) => m.id === row.id || m.serverMessageId === row.id)
+              ? prev.map((m) =>
+                  m.id === row.id || m.serverMessageId === row.id
+                    ? { ...m, jobReceipt, content: "", blocks: undefined }
+                    : m,
+                )
+              : prev,
+          )
+        }
+        return
+      }
       const outputRefs = deliveryOutputRefs(row.intent)
       if (outputRefs?.length && row.steps?.length) {
         setLiveSteps(row.steps)
@@ -585,11 +648,15 @@ export function AgentThread({
       return
     }
     currentActivityRowKeysRef.current.add(row.id)
+    const appendedAtMs = Date.now()
     setMessages((prev) => {
       const reconciled = reconcileCurrentTurnRows(prev)
       if (reconciled.some((m) => m.id === row.id)) return reconciled
+      const base = isAskUserRow(frame)
+        ? reconciled
+        : sealStandaloneAskFold(reconciled, currentActivityRowKeysRef.current, appendedAtMs)
       return [
-        ...reconciled,
+        ...base,
         {
           id: row.id,
           serverMessageId: row.id,
@@ -2550,16 +2617,28 @@ export function AgentThread({
         answerUserStopped = true
       },
     }
+    const answerTurnStartMs = Date.now()
     setAnswering(true)
     setChatBusy(true)
     setProseActive(false)
     setThinkingPhase(null)
     setLiveFocus(null)
     resetInterimActivityGates()
-    const { rowKeys: workRowKeys, runId: inheritedRunId } = continuingWorkRowKeysForAsk(
+    const {
+      rowKeys: workRowKeys,
+      runId: inheritedRunId,
+      standaloneAskRowId,
+    } = continuingWorkRowKeysForAsk(
       messagesRef.current,
       askActivityId(question),
     )
+    if (standaloneAskRowId) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === standaloneAskRowId ? { ...m, workStartedAtMs: answerTurnStartMs } : m,
+        ),
+      )
+    }
     setActiveRunId(inheritedRunId)
     currentActivityRowKeysRef.current = workRowKeys
     let awaitingAnswer = false
@@ -2599,7 +2678,6 @@ export function AgentThread({
     const reconcileGen = ++reconcileGenRef.current
     deadStreamRef.current = false
     terminalReceivedRef.current = false
-    const answerTurnStartMs = Date.now()
     turnStartMsRef.current = answerTurnStartMs
     lastFrameAtRef.current = answerTurnStartMs
     const answerWatchdog = armAnswerWatchdog(
@@ -3718,7 +3796,7 @@ export function AgentThread({
           onSubmit={handleSend}
           className="block max-h-48 min-h-11 w-full px-1 py-1 text-sm thin-scroll"
         />
-        <div className="mt-1 flex items-center gap-1">
+        <div className="mt-1 flex items-center gap-1 px-1">
           <ComposerTooltip className="composer-tip" side="top" content={t("generationOverlay.attachFiles")}>
             <ComposerIconButton
               title=""

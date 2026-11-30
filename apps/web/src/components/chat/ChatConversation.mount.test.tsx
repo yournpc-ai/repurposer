@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { ChatConversation } from "./ChatConversation"
 import { buildConversationUnits } from "./timeline/project"
 import { foldActivityUnits } from "./timeline/activity"
-import type { OverlayMessage } from "./timeline/types"
+import type { OverlayMessage, StepPlanItem } from "./timeline/types"
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock("@/components/settings/settings-dialog-context", () => ({ useSettingsDialog: () => ({ openCreditTopup: vi.fn() }) }))
@@ -88,7 +88,7 @@ it("does not give an empty streaming speech row its own flex gap", () => {
   expect(items[3].textContent).toMatch(/^chat\.thinking\d+s$/)
 })
 
-it("opens the saved Q&A details directly inside the confirmed decision fold on one click", () => {
+it("opens the saved Q&A details directly inside a standalone Worked fold on one click", () => {
   const rows: OverlayMessage[] = [user, opening, {
     id: "ask", turnId: "turn", role: "assistant", content: "", activity: {
       activity_id: "q", tool_name: "ask_user", call_state: "completed", kind: "read", status: "completed",
@@ -98,13 +98,117 @@ it("opens the saved Q&A details directly inside the confirmed decision fold on o
     },
   }]
   render(<ChatConversation {...props(rows)} />)
-  const toggle = screen.getByRole("button", { name: "chat.activity.askUserDone · Track One" })
-  expect(screen.queryByText("Which track?")).toBeNull()
+  const toggle = screen.getByRole("button", { name: "chat.activityFold.workedWithoutTime" })
+  expect(toggle.getAttribute("aria-expanded")).toBe("false")
+  const body = document.getElementById(toggle.getAttribute("aria-controls")!)
+  expect(body?.getAttribute("data-open")).toBe("false")
   fireEvent.click(toggle)
   expect(toggle.getAttribute("aria-expanded")).toBe("true")
+  expect(body?.getAttribute("data-open")).toBe("true")
   expect(screen.getByText("Which track?")).toBeTruthy()
   expect(screen.getByText("Track One")).toBeTruthy()
   expect(screen.getByText("Quiet piano")).toBeTruthy()
+})
+
+it("orders framing prose -> standalone Q&A Worked fold -> optional director ack -> StepsPlanCard -> production work fold", () => {
+  const steps: StepPlanItem[] = [
+    { title: "排布整片节奏与分镜", status: "in_progress" },
+    { title: "定稿标题字效与荧光笔扫过", status: "pending" },
+  ]
+  const research: OverlayMessage = {
+    id: "a-research", turnId: "turn", runId: "r1", role: "assistant", content: "",
+    activity: { activity_id: "c1", call_id: "c1", tool_name: "analyze_brand", kind: "read", status: "completed", key: "chat.activity.brandAnalyzeDone", at: "2026-11-30T10:00:01Z", duration_ms: 4000 },
+  }
+  const framing: OverlayMessage = {
+    id: "q-framing", turnId: "turn", runId: "r1", role: "assistant", displayRole: "question_framing", questionEcho: true,
+    content: "下面三件事需要你拍板，其余我按默认值走。",
+  }
+  const askDone: OverlayMessage = {
+    id: "a-ask", turnId: "turn", runId: "r1", role: "assistant", content: "",
+    workStartedAtMs: Date.parse("2026-11-30T10:00:35Z"),
+    workEndedAtMs: Date.parse("2026-11-30T10:00:47Z"),
+    activity: {
+      activity_id: "q1", tool_name: "ask_user", call_state: "completed", kind: "read", status: "completed",
+      key: "chat.activity.askUserDone", at: "2026-11-30T10:00:05Z", settled_at: "2026-11-30T10:00:35Z",
+      receipt: { kind: "ask_user", question: "视觉基调走哪一条?", decisions: [
+        { question: "视觉基调走哪一条?", label: "新闻纸调查感", description: "暖白新闻纸与荧光笔", mode: "option" },
+      ] },
+    },
+  }
+  const directorAck: OverlayMessage = {
+    id: "ack-1", turnId: "turn", runId: "r1", role: "assistant", interim: true, displayRole: "stage_note",
+    clientVisibleAtMs: Date.parse("2026-11-30T10:00:47Z"),
+    content: "新闻纸调查感配无旁白纯节奏很对味，这就把节奏和荧光笔重点排出来。",
+  }
+  const production: OverlayMessage = {
+    id: "a-create", turnId: "turn", runId: "r1", role: "assistant", content: "",
+    activity: { activity_id: "c2", call_id: "c2", tool_name: "create_video", kind: "read", status: "active", call_state: "running", key: "chat.activity.createVideo", at: "2026-11-30T10:00:48Z" },
+  }
+
+  // 0. Right after submit (before prose/steps/tools arrive): single in-place Thinking row,
+  //    NEVER split prematurely into two rows ("Worked" + "Thinking").
+  const thinkingAsk: OverlayMessage = { ...askDone, workEndedAtMs: undefined }
+  const thinkingView = render(
+    <ChatConversation
+      {...props([user, research, framing, thinkingAsk], {
+        chatBusy: true, activeTurnId: "turn", activeRunId: "r1",
+        liveWorkFoldKey: "a-ask",
+        liveMode: "live_post_tool_thinking",
+        nowRow: { activity_id: "__now__", seq: 0, kind: "think", status: "active", key: null },
+        bottomNowRow: null,
+        postToolThinkingStartedAtMs: Date.parse("2026-11-30T10:00:35Z"),
+      })}
+    />,
+  )
+  const thinkingItems = Array.from(thinkingView.container.querySelectorAll('[data-slot="message-scroller-item"]'))
+  // [user, research fold, framing prose, single live Thinking ask fold] -> 4 items total, no extra bottom Thinking row
+  expect(thinkingItems).toHaveLength(4)
+  expect(within(thinkingItems[3] as HTMLElement).getByRole("button").textContent).toContain("chat.thinking")
+  thinkingView.unmount()
+
+  // 1. Even before the production tool row arrives (and with zero ack prose),
+  //    once steps arrive and seal the ask fold, StepsPlanCard renders BELOW the Worked for XXs fold.
+  const preToolView = render(
+    <ChatConversation
+      {...props([user, research, framing, askDone], {
+        chatBusy: true, activeTurnId: "turn", activeRunId: "r1", liveSteps: steps,
+      })}
+    />,
+  )
+  const preItems = Array.from(preToolView.container.querySelectorAll('[data-slot="message-scroller-item"]'))
+  const framingIdx0 = preItems.findIndex((el) => el.textContent?.includes("下面三件事需要你拍板"))
+  const qaIdx0 = preItems.findIndex((el) => el.textContent?.includes("视觉基调走哪一条?"))
+  const stepsIdx0 = preItems.findIndex((el) => el.querySelector('[data-testid="steps-plan-card"]'))
+  expect(framingIdx0).toBeGreaterThan(0)
+  expect(qaIdx0).toBeGreaterThan(framingIdx0)
+  expect(stepsIdx0).toBeGreaterThan(qaIdx0)
+  expect(within(preItems[qaIdx0] as HTMLElement).getByRole("button").textContent).toBe("chat.activityFold.worked")
+  preToolView.unmount()
+
+  // 2. With optional director ack prose + active production fold, exact top-to-bottom order holds:
+  //    research fold -> framing prose -> Q&A Worked for XXs fold -> director ack -> StepsPlanCard + production fold.
+  const fullView = render(
+    <ChatConversation
+      {...props([user, research, framing, askDone, directorAck, production], {
+        chatBusy: true, activeTurnId: "turn", activeRunId: "r1", liveSteps: steps,
+        liveWorkFoldKey: "a-create",
+        nowRow: production.activity!,
+      })}
+    />,
+  )
+  const fullItems = Array.from(fullView.container.querySelectorAll('[data-slot="message-scroller-item"]'))
+  const framingIdx = fullItems.findIndex((el) => el.textContent?.includes("下面三件事需要你拍板"))
+  const qaIdx = fullItems.findIndex((el) => el.textContent?.includes("视觉基调走哪一条?"))
+  const ackIdx = fullItems.findIndex((el) => el.textContent?.includes("新闻纸调查感配无旁白纯节奏很对味"))
+  const prodIdx = fullItems.findIndex((el) => el.querySelector('[data-testid="steps-plan-card"]'))
+  expect(qaIdx).toBeGreaterThan(framingIdx)
+  expect(ackIdx).toBeGreaterThan(qaIdx)
+  expect(prodIdx).toBeGreaterThan(ackIdx)
+  // Standalone Q&A fold settles as Worked for XXs (with exact post-answer elapsed) and keeps only the Q&A inside
+  expect(within(fullItems[qaIdx] as HTMLElement).getByRole("button").textContent).toBe("chat.activityFold.worked")
+  // Production fold owns StepsPlanCard above its own ThinkingState and does NOT mix in Q&A
+  expect(fullItems[prodIdx].textContent).toContain("排布整片节奏与分镜")
+  expect(fullItems[prodIdx].textContent).not.toContain("视觉基调走哪一条?")
 })
 
 it("skips brief standalone waits and shows only the latest status after a second", () => {
@@ -900,6 +1004,75 @@ it("suppresses running export boilerplate so active export never shatters the wo
   expect(folds).toHaveLength(1)
   expect(folds[0].openTail).toBe(true)
   expect(folds[0].liveActivity?.tool_name).toBe("export_video")
+
+  // Running MediaJob receipts ("正在生成旁白。" / "正在生成音乐。" / "正在生成图片。")
+  // must likewise NEVER leak as standalone prose or shatter the active work fold.
+  const runningVoiceRows: OverlayMessage[] = [
+    { id: "u1", role: "user", content: "制作宣传片", turnId: "u1" },
+    {
+      id: "act-voice-1",
+      role: "assistant",
+      content: "",
+      turnId: "u1",
+      runId: "run-1",
+      activity: {
+        activity_id: "cv1",
+        call_id: "cv1",
+        tool_name: "generate_voice",
+        kind: "read",
+        status: "active",
+        call_state: "running",
+        key: "chat.activity.recordVoice",
+      },
+    },
+    {
+      id: "job-voice-1",
+      role: "assistant",
+      content: "正在生成旁白。",
+      turnId: "u1",
+      runId: "run-1",
+      jobReceipt: {
+        callId: "cv1",
+        operation: "generate_voice",
+        role: "narration",
+        status: "running",
+      },
+    },
+    {
+      id: "act-voice-2",
+      role: "assistant",
+      content: "",
+      turnId: "u1",
+      runId: "run-1",
+      activity: {
+        activity_id: "cv2",
+        call_id: "cv2",
+        tool_name: "generate_voice",
+        kind: "read",
+        status: "active",
+        call_state: "running",
+        key: "chat.activity.recordVoice",
+      },
+    },
+    {
+      id: "job-voice-2",
+      role: "assistant",
+      content: "正在生成旁白。",
+      turnId: "u1",
+      runId: "run-1",
+      jobReceipt: {
+        callId: "cv2",
+        operation: "generate_voice",
+        role: "narration",
+        status: "running",
+      },
+    },
+  ]
+  const voiceUnits = foldActivityUnits(buildConversationUnits(runningVoiceRows))
+  expect(voiceUnits.some((u) => u.kind === "message" && u.message.content.includes("正在生成旁白"))).toBe(false)
+  const voiceFolds = voiceUnits.filter((u) => u.kind === "activityFold")
+  expect(voiceFolds).toHaveLength(1)
+  expect(voiceFolds[0].rows).toHaveLength(2)
 
   // The attachment has its own durable row, followed by the director’s closing note.
   const deliveredRows: OverlayMessage[] = [

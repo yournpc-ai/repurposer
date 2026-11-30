@@ -280,6 +280,10 @@ class RoundAssembly:
     project_reply: Callable[[str], str] | None = None
     # When true, non-empty prose with no tool calls settles cleanly as a direct reply.
     allow_bare_reply: bool = False
+    # Allow one brief opening interim prose on iteration 0 even before quiet_interim
+    # tools (e.g. a natural film-editor kickoff line right after ask_user settles),
+    # without consuming the pre-export MAX_INTERIM_PROSES_PER_TURN budget.
+    allow_opening_interim_prose: bool = False
     trace: dict = field(default_factory=dict)
 
 
@@ -775,6 +779,7 @@ class ToolLoopAgent:
         # ``last_read_name`` rides for the hit-rate log (评审 2026-09-17).
         last_read_name: str | None = None
         interim_proses_sent = 0
+        opening_interim_sent = False
         # Turn-summary observability (ADR-085 评审 2026-09-17 — 「不需要
         # dashboard，日志里能查就够」): ONE line per turn answers the
         # hit-rate questions — reads × interim_proses conversion (ADR-109:
@@ -1323,6 +1328,11 @@ class ToolLoopAgent:
                 (by_name.get(c.name) is not None and by_name[c.name].quiet_interim)
                 for c in result.tool_calls
             )
+            allow_opening_interim = (
+                iteration == 0
+                and assembled.allow_opening_interim_prose
+                and not opening_interim_sent
+            )
             if group_id:
                 for index, (request, wire) in enumerate(zip(result.tool_calls, wire_calls, strict=True)):
                     declared = by_name.get(request.name)
@@ -1359,7 +1369,16 @@ class ToolLoopAgent:
                     and on_interim_prose is not None
                 ):
                     prose_handled = True
-                    if all_quiet_interim:
+                    if allow_opening_interim and not (suppress_retry_interim or active_repair is not None):
+                        await _emit(on_interim_prose, response_prose.strip())
+                        opening_interim_sent = True
+                        logger.info(
+                            "tool_loop_opening_interim_prose",
+                            agent=self.name,
+                            iteration=iteration,
+                            predecessor=last_read_name,
+                        )
+                    elif all_quiet_interim:
                         await _emit(on_loop_event, QuietProseSuppressed(iteration=iteration))
                         logger.info(
                             "tool_loop_interim_prose_suppressed_quiet",
@@ -1708,7 +1727,20 @@ class ToolLoopAgent:
                     and bool(prose.strip())
                     and on_interim_prose is not None
                 )
-                if interim_prose_route and tool.quiet_interim:
+                if (
+                    interim_prose_route
+                    and allow_opening_interim
+                    and not (suppress_retry_interim or active_repair is not None or is_correction)
+                ):
+                    await _emit(on_interim_prose, prose.strip())
+                    opening_interim_sent = True
+                    logger.info(
+                        "tool_loop_opening_interim_prose",
+                        agent=self.name,
+                        iteration=iteration,
+                        predecessor=last_read_name,
+                    )
+                elif interim_prose_route and tool.quiet_interim:
                     await _emit(on_loop_event, QuietProseSuppressed(iteration=iteration))
                     logger.info(
                         "tool_loop_interim_prose_suppressed_quiet",

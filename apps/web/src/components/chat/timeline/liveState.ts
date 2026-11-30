@@ -2,7 +2,7 @@
  * Consolidates activity/thinking/fold/streaming ownership so AgentThread and
  * ChatConversation share one conflict-free source of truth. */
 
-import { isAwaitingUser } from "./activity"
+import { isAwaitingUser, isCompletedAskUserRow } from "./activity"
 import { activityAssetKey } from "./history"
 import type {
   ActivityFramePayload,
@@ -63,6 +63,9 @@ function makeThinkRow(
 }
 
 function latestSettledTimestampMs(fold: ActivityFoldUnit): number | null {
+  if (fold.rows.length > 0 && fold.rows.every(isCompletedAskUserRow) && fold.startedAtMs != null) {
+    return fold.startedAtMs
+  }
   let latest: number | null = null
   for (const row of fold.rows) {
     const settled = Date.parse(row.settled_at ?? "")

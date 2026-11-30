@@ -1194,3 +1194,121 @@ async def test_quiet_research_tools_suppress_chatter_while_creative_milestones_s
     assert sent_deltas == []
     assert interim_notes == ["方向定好了，开始搭初稿。"]
     assert result.prose == "初稿已就绪。"
+
+
+@pytest.mark.asyncio
+async def test_post_ask_user_allows_one_opening_kickoff_prose_without_consuming_export_budget(monkeypatch):
+    from app.agents.tool_loop import ChatTool, ContextSnapshot, QuietProseSuppressed, RoundAssembly
+    from app.chat.deferred_frames import DeferredFrames
+    from app.chat.prompts import assemble_video_round
+
+    # 1. assemble_video_round enables allow_opening_interim_prose ONLY on iteration 0 right after ask_user
+    snap = ContextSnapshot("empty", resources=())
+    round0 = assemble_video_round({
+        "tools": intent_router.tools,
+        "user_text": "帮我做个宣传片",
+        "snapshot": snap,
+        "answered_this_opening": True,
+        "resumed_from_ask_user": True,
+        "iteration": 0,
+    })
+    assert round0.allow_opening_interim_prose is True
+    assert "seasoned film editor" in json.loads(round0.context)["turn_rhythm"]
+
+    round1 = assemble_video_round({
+        "tools": intent_router.tools,
+        "user_text": "帮我做个宣传片",
+        "snapshot": snap,
+        "answered_this_opening": True,
+        "resumed_from_ask_user": True,
+        "iteration": 1,
+    })
+    assert round1.allow_opening_interim_prose is False
+
+    normal_round = assemble_video_round({
+        "tools": intent_router.tools,
+        "user_text": "帮我做个宣传片",
+        "snapshot": snap,
+        "iteration": 0,
+    })
+    assert normal_round.allow_opening_interim_prose is False
+
+    # 2. ToolLoop emits iteration-0 opening ack even before quiet_interim tools,
+    #    suppresses iteration-1 quiet_interim chatter, and preserves export_video's milestone prose.
+    class Provider:
+        capabilities = SimpleNamespace(supports_native_tools=True, supports_streaming=True)
+
+        def __init__(self, responses):
+            self._responses = list(responses)
+
+        async def generate_stream_with_tools(self, **kwargs):
+            gen = self._responses.pop(0)
+            if kwargs.get("on_delta") is not None and gen.content:
+                res = kwargs["on_delta"](gen.content)
+                if res is not None:
+                    await res
+            return gen
+
+        async def generate_with_tools(self, **kwargs):
+            return await self.generate_stream_with_tools(**kwargs)
+
+    responses = [
+        ToolGeneration("新闻纸调查感配无旁白节奏很对味，我这就起手排分镜。", [
+            ToolCall(id="c1", name="update_steps", arguments={}),
+            ToolCall(id="c2", name="load_skill", arguments={}),
+        ]),
+        ToolGeneration("正在微调第 3 幕字效。", [ToolCall(id="c3", name="create_video", arguments={})]),
+        ToolGeneration("三段实帧和重拍都校干净了，现在导出正式成片。", [ToolCall(id="c4", name="export_video", arguments={})]),
+        ToolGeneration("成片已交付。", [ToolCall(id="c5", name="answer", arguments={})]),
+    ]
+    monkeypatch.setattr(intent_router, "client", Provider(responses))
+
+    interim_notes: list[str] = []
+    sent_deltas: list[str] = []
+    suppressed_events: list[int] = []
+
+    async def on_delta(text: str):
+        sent_deltas.append(text)
+
+    deferred = DeferredFrames({"delta": on_delta})
+
+    async def on_loop_event(event):
+        if isinstance(event, QuietProseSuppressed):
+            suppressed_events.append(event.iteration)
+            deferred.clear_buffered()
+
+    async def on_interim(text: str):
+        if deferred.armed:
+            await deferred.flush()
+        interim_notes.append(text)
+
+    async def execute(name, _params, _speech):
+        return ToolObservation("ok") if name != "answer" else None
+
+    test_tools = [
+        ChatTool(name="update_steps", description="Steps", params_model=None, terminal=False, batchable=True, quiet_interim=True),
+        ChatTool(name="load_skill", description="Skill", params_model=None, terminal=False, batchable=True, quiet_interim=True),
+        ChatTool(name="create_video", description="Create", params_model=None, terminal=False, batchable=True, quiet_interim=True),
+        ChatTool(name="export_video", description="Export", params_model=None, terminal=False, batchable=False, quiet_interim=False),
+        ChatTool(name="answer", description="Reply", params_model=None),
+    ]
+
+    result = await intent_router.call_loop(
+        execute,
+        tools=test_tools,
+        message="做一个宣传片",
+        round_assembler=lambda **facts: RoundAssembly(
+            tools=test_tools,
+            system="sys",
+            allow_opening_interim_prose=facts.get("iteration", 0) == 0,
+        ),
+        on_delta=deferred.wrap("delta"),
+        on_interim_prose=on_interim,
+        on_loop_event=on_loop_event,
+    )
+    assert suppressed_events == [1]
+    assert interim_notes == [
+        "新闻纸调查感配无旁白节奏很对味，我这就起手排分镜。",
+        "三段实帧和重拍都校干净了，现在导出正式成片。",
+    ]
+    assert result.prose == "成片已交付。"
