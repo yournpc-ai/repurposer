@@ -413,9 +413,8 @@ export function DemoGallery({
         className="sticky top-0 z-10 flex min-w-0 flex-col items-center gap-3 bg-background py-3"
       >
         <SegmentedControl
-          variant="tray"
+          variant="buttons"
           size="lg"
-          className="home-gallery-categories"
           value={family.id}
           aria-label={t("landing.showcase.types")}
           options={families.map(({ id }) => ({ value: id, label: t(`recipes.shelf.tabs.${id}`) }))}

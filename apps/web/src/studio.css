@@ -146,17 +146,6 @@
   .ui-as-start { width: min(576px, calc(100% - 32px)); padding: 40px 0 8px; }
 }
 
-/* Give the gallery's category labels and sliding selection more breathing room. */
-.home-gallery-categories[data-size="lg"][data-variant="tray"] {
-  --ui-segc-fs: 14px;
-  --ui-segc-pad: 4px;
-  --ui-segc-px: 16px;
-  --ui-segc-h: 40px;
-}
-@media (pointer: coarse) {
-  .home-gallery-categories[data-size="lg"][data-variant="tray"] { --ui-segc-h: 52px; }
-}
-
 .demo-preview__overlay, .demo-preview__audio {
   opacity: 0;
   transition: opacity 150ms ease;
