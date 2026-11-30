@@ -31,6 +31,7 @@ import i18n from "@/lib/i18n"
 import { routeStreamFrame } from "@/lib/chatStreamFrames"
 import { normalizeStreamError } from "@/lib/streamTransport"
 import { sseProbe } from "@/lib/sse-probe" // TEMPORARY forensics — delete with the probe
+import type { TemplateSlots } from "@/lib/skills"
 import type { CandidateEventPayload } from "@/lib/chatStreamFrames"
 import type { ChatAttachment } from "@/lib/types"
 import type { ChatMention } from "@/lib/mentions"
@@ -58,6 +59,7 @@ import type {
 
 export interface ChatTurnBody {
   first_message?: boolean
+  template_slots?: TemplateSlots
   project_id: string
   conversation_id?: string
   message: string

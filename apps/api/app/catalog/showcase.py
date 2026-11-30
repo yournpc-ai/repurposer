@@ -15,6 +15,86 @@ from app.models.tables import ShowcaseDemo
 
 DEMO_TOS_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs"
 
+SHOWCASE_SECTIONS = {
+    "vlog": ("travel", "everyday", "places"),
+    "visual-craft": ("motion-design", "layered-masks", "split-match"),
+    "product-promo": ("website", "walkthrough", "product-launch"),
+    "explainers": ("visual-talks", "concepts"),
+}
+CATEGORY_FOR_SECTION = {section: family for family, sections in SHOWCASE_SECTIONS.items() for section in sections}
+
+
+SHOWCASE_PRESENTATION = {
+    "product-promo-kaggle-editorial": (
+        "Warm editorial", "暖纸社论",
+        "Use warm paper, an editorial grid and square framing. Cut headlines to the music without narration.",
+        "暖纸色方幅配社论网格，让标题跟随鼓点切换，全程只留配乐。",
+    ),
+    "vlog-sojourn-japan": (
+        "Film travel vlog", "胶片旅拍",
+        "Open with fast beat cuts and a clean title, slow down the scenic middle clip, float one centered rounded vertical inset over moving footage, and finish with Fuji film tones and soft bloom.",
+        "开场三连快切叠片名，中段景致局部慢放，用居中圆角竖屏画中画叠加行进画面，全片套用富士日系胶片调色与柔光收尾。",
+    ),
+    "visual-craft-swiss-grid": (
+        "Swiss dynamic grid", "瑞士动态网格",
+        "Frame the footage inside a warm paper 3x3 hairline grid with red accent dots that breathe on the beat, then cut to a blurred full-bleed backdrop with a crisp center viewport and frosted caption bar.",
+        "暖白纸面 3×3 细线红点网格随鼓点呼吸缩放视口，中段切入模糊满屏底片叠中央清晰视口与磨砂信息条，配克制律动鼓点。",
+    ),
+    "product-promo-legitevi": (
+        "Product launch", "产品发布",
+        "Open on the product, move into a short demo and land on one clear call to action.",
+        "从产品特写切入，接一段界面演示，结尾只留一个行动提示。",
+    ),
+    "product-promo-oxvalue-swiss": (
+        "Swiss walkthrough", "瑞士极简演示",
+        "Use a Swiss grid, generous margins and one screen detail per beat.",
+        "用瑞士网格留白排版，每一拍聚焦一个操作细节。",
+    ),
+    "talking-head": (
+        "Portrait interview", "竖屏访谈",
+        "Trim long pauses, keep the original voice and slide the topic title into the safe area.",
+        "剪短长停顿，保留原声，把主题标题滑入画面安全区。",
+    ),
+    "text-animation": (
+        "Kinetic type", "动态排印",
+        "Set the main phrase in large type and time each new line to a beat.",
+        "主句用大字排版，跟随鼓点逐行入场。",
+    ),
+    "knowledge-explainer": (
+        "Concept breakdown", "概念拆解",
+        "Pose the question first, explain it with a visual comparison, then hold the takeaway.",
+        "先抛问题，用两幅画面对照解释，在结论处稍作停留。",
+    ),
+    "product-promo-oxvalue-product-evidence": (
+        "Product evidence", "界面实证",
+        "Crop into the real interface and hold each verified metric long enough to read.",
+        "局部放大真实界面，在每个实测指标上留足阅读时间。",
+    ),
+    "product-promo-oxvalue-energy-arc": (
+        "Beat cuts", "鼓点切镜",
+        "Build from short product shots into faster beat cuts and finish on a held title.",
+        "先用短镜头介绍产品，再加快踩拍切镜，结尾停在片名。",
+    ),
+    "text-short-clear-rhythm": (
+        "Rhythmic type", "文字律动",
+        "Break the quote into short lines. Pause before the last line and emphasize one word.",
+        "把金句拆成短行，最后一行前留半拍，只强调一个关键词。",
+    ),
+    "knowledge-explainer-clear-expression": (
+        "Visual explanation", "图解观点",
+        "Use one familiar example per idea, with short captions aligned to the explanation.",
+        "每个观点配一个熟悉的例子，让短字幕跟随讲解入场。",
+    ),
+}
+
+# Published rows may still carry the original curation identifiers. Translate on read
+# so an upgrade or downgrade never rewrites an operator's section assignment.
+SECTION_ALIASES = {
+    "opinion-talking-head": "visual-talks", "interviews": "visual-talks",
+    "research-report": "concepts", "announcements": "motion-design", "opinions": "motion-design",
+}
+
+
 DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
     {
         "slug": "product-promo-kaggle-editorial",
@@ -34,6 +114,48 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         ),
         "featured": True,
         "sort_order": 10,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "vlog-sojourn-japan",
+        "section": "travel",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/vlog-sojourn-japan-61b2f97d.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/vlog-sojourn-japan-poster-603d7b8a.webp",
+        "title": "Sojourn in Japan",
+        "title_zh": "日本胶片旅拍",
+        "prompt": (
+            "Cut my travel clips into a film vlog titled [Trip title or destination]\n"
+            "Edit (optional): [optional:Fast opening cuts, slow-mo scenic bridge, centered vertical inset, Fuji film grade]"
+        ),
+        "prompt_zh": (
+            "把上传的实拍素材剪成一支胶片旅拍 Vlog，主题与片名：[旅程名称或目的地]\n"
+            "剪辑方式（可选）：[optional:开场三连快切、局部慢放、居中竖屏画中画、富士日系胶片调色]"
+        ),
+        "featured": True,
+        "sort_order": 12,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "visual-craft-swiss-grid",
+        "section": "layered-masks",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/visual-craft-swiss-grid-f59bdd6e.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/visual-craft-swiss-grid-poster-0e278bcd.webp",
+        "title": "Swiss Dynamic Grid",
+        "title_zh": "瑞士动态网格",
+        "prompt": (
+            "Turn my footage into a Swiss editorial grid film with titles [3 keywords and short lines]\n"
+            "Edit (optional): [optional:Warm paper 3x3 hairline grid with red dots, blurred backdrop and crisp center viewport]"
+        ),
+        "prompt_zh": (
+            "用上传的实拍镜头制作瑞士动态网格短片，关键词与短句：[3 个关键词及简短配文]\n"
+            "剪辑方式（可选）：[optional:暖白纸面 3×3 细线红点网格、模糊满屏底片叠中央清晰视口与磨砂条]"
+        ),
+        "featured": True,
+        "sort_order": 15,
         "published": True,
         "template_reference": None,
     },
@@ -229,6 +351,15 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
 )
 
 
+def showcase_seed_row(row: dict) -> dict:
+    tag, tag_zh, technique, technique_zh = SHOWCASE_PRESENTATION[row["slug"]]
+    return {
+        **row, "style_tag": tag, "style_tag_zh": tag_zh,
+        "prompt": row["prompt"].splitlines()[0] + "\nEdit (optional): [optional:" + technique + "]",
+        "prompt_zh": row["prompt_zh"].splitlines()[0] + "\n剪辑方式（可选）：[optional:" + technique_zh + "]",
+    }
+
+
 async def ensure_showcase_demos(db: AsyncSession) -> None:
     """Seed initial showcase rows ONLY when the table is completely empty.
 
@@ -239,7 +370,7 @@ async def ensure_showcase_demos(db: AsyncSession) -> None:
         return
     stmt = (
         pg_insert(ShowcaseDemo)
-        .values(list(DEFAULT_SHOWCASE_DEMOS))
+        .values([showcase_seed_row(row) for row in DEFAULT_SHOWCASE_DEMOS])
         .on_conflict_do_nothing(index_elements=["slug"])
     )
     await db.execute(stmt)
@@ -256,11 +387,16 @@ async def list_showcase_demos(db: AsyncSession) -> list[dict]:
             .order_by(ShowcaseDemo.sort_order.asc(), ShowcaseDemo.created_at.desc())
         )
     ).scalars().all()
-    return [
-        {
+    items = []
+    for row in rows:
+        section = SECTION_ALIASES.get(row.section, row.section)
+        items.append({
             "id": str(row.id),
             "slug": row.slug,
-            "section": row.section,
+            "section": section,
+            "category": CATEGORY_FOR_SECTION.get(section),
+            "style_tag": row.style_tag,
+            "style_tag_zh": row.style_tag_zh,
             "aspect": row.aspect,
             "video_url": row.video_url,
             "poster_url": row.poster_url,
@@ -271,6 +407,5 @@ async def list_showcase_demos(db: AsyncSession) -> list[dict]:
             "featured": bool(row.featured),
             "sort_order": row.sort_order,
             "template_reference": row.template_reference,
-        }
-        for row in rows
-    ]
+        })
+    return items

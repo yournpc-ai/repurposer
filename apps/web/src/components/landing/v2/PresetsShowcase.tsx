@@ -220,16 +220,16 @@ export function PresetsShowcase() {
         titleLine1: "不止会剪辑，",
         titleLine2: "自带整套影棚预设库。",
         subtitle:
-          "成片模板、可控动态图形块、精选字体与文字样式、7 维可调物理合成音效引擎——全部开箱即用，在对话里一句话调用。",
+          "用胶片调色统一实拍镜头，用几何蒙版和动态标题引导视线，让混音落在切点上。",
         templates: {
-          badge: "成片模板",
-          title: "看中节奏，一键套用结构",
-          desc: "涵盖产品发布、口播包装、动态文字与知识讲解，替换自己的素材和文案即可复刻节奏。",
+          badge: "剪辑示例",
+          title: "用自己的素材试一段节奏",
+          desc: "从样片取用可编辑的提示词，指定画中画的位置、蒙版转场的切点和标题的入场节奏。",
           tags: ["产品发布", "口播包装", "文字节奏", "知识讲解"],
         },
         blocks: {
           badge: "动态图形块",
-          title: "18 个参数化专业视觉组件",
+          title: "多层合成与动态设计",
           desc: "弹性数据滚字、路径描边、二维运镜与光标聚焦均为帧驱动原生组件，每一项文案、配色、时长与动效都可随时续改。",
         },
         typography: {
@@ -245,7 +245,7 @@ export function PresetsShowcase() {
           engineTitle: "Sound Engine v3 · 7 维 DSP 调音",
           engineMeta: "80 配方 · 24 分类 · 48kHz WAV",
           peakNote: "实测峰值自动对齐画面切点",
-          title: "物理合成音效 + 7 维 Tune 精调与混音",
+          title: "电影调色与影棚声效",
           desc: "覆盖影视与交互 24 类共 80 个确定性音效配方，支持音高、音色、时长、空间、冲击力、微扰与音量 7 维参数实时 Tune，48 kHz 立体声零积分合成并自动卡准切点。",
         },
       }
@@ -254,16 +254,16 @@ export function PresetsShowcase() {
         titleLine1: "More than a cut.",
         titleLine2: "A built-in studio library.",
         subtitle:
-          "Remixable templates, parameterized motion blocks, curated typography, and a 7-axis DSP sound engine — ready in one line of chat.",
+          "Shape footage with film color, geometric masks, editable type and sound mixed to the cut.",
         templates: {
-          badge: "Templates",
-          title: "Keep the pacing. Swap in your story.",
-          desc: "Start from proven rhythms for product launches, talking-head cuts, kinetic type, and explainers — no blank canvas.",
+          badge: "Editing examples",
+          title: "Start with a cut you like.",
+          desc: "Edit a sample brief to place an inset shot, time a mask transition or bring a title in on the beat.",
           tags: ["Product Launch", "Talking-head", "Kinetic Type", "Explainer"],
         },
         blocks: {
           badge: "Motion Blocks",
-          title: "18 parameterized visual building blocks",
+          title: "Layered shots and motion design",
           desc: "Spring counters, path reveals, 2D camera rigs, and cursor spotlights stay frame-driven and editable — revise copy, timing, or palette anytime.",
         },
         typography: {
@@ -279,7 +279,7 @@ export function PresetsShowcase() {
           engineTitle: "Sound Engine v3 · 7-Axis DSP Tune",
           engineMeta: "80 recipes · 24 categories · 48kHz WAV",
           peakNote: "Peak-aligned automatically to every scene cut",
-          title: "Deterministic DSP synthesis + 7-axis Tune",
+          title: "Film color and studio sound",
           desc: "80 procedural recipes across 24 cinematic & UI categories with live 7-axis tuning — Pitch, Tone, Length, Space, Punch, Variation, and Volume — synthesized at 48 kHz stereo and peak-locked to your cuts.",
         },
       }

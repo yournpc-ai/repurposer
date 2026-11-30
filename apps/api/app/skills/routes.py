@@ -31,7 +31,7 @@ from app.skills.slot_preview import (
     build_slot_preview_video_spec,
     format_slot_checklist,
 )
-from app.skills.store import SkillNotFoundError, get_skill_version
+from app.skills.store import SkillNotFoundError, get_published_blueprint_version, get_skill_version
 
 skills_router = APIRouter()
 
@@ -82,13 +82,16 @@ async def get_pinned_font(filename: str) -> FileResponse:
     )
 
 
-async def _load_owner_blueprint(
-    db: DBDep, *, owner_id: UUID, skill_version_id: UUID
+async def _load_blueprint(
+    db: DBDep, *, owner_id: UUID, skill_version_id: UUID, allow_showcase: bool = False
 ) -> tuple[str, SkillBlueprintV1]:
     try:
-        version = await get_skill_version(
-            db, owner_id=owner_id, skill_version_id=skill_version_id
-        )
+        try:
+            version = await get_skill_version(db, owner_id=owner_id, skill_version_id=skill_version_id)
+        except SkillNotFoundError:
+            if not allow_showcase:
+                raise
+            version = await get_published_blueprint_version(db, skill_version_id)
     except SkillNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -146,8 +149,8 @@ async def get_slot_preview(
                 detail="accent_color must be a 6-digit hex color like #14B8A6.",
             )
 
-    name, bp = await _load_owner_blueprint(
-        db, owner_id=current_user.id, skill_version_id=skill_version_id
+    name, bp = await _load_blueprint(
+        db, owner_id=current_user.id, skill_version_id=skill_version_id, allow_showcase=True
     )
     spec, slots, _, duration_s = build_slot_preview_video_spec(
         bp,
@@ -234,7 +237,7 @@ async def export_slot_preview_mp4(
     current_user: User = Depends(get_current_user_required),
 ) -> Response:
     """Render and return a 1080p MP4 numbered slot promo via the render service."""
-    name, bp = await _load_owner_blueprint(
+    name, bp = await _load_blueprint(
         db, owner_id=current_user.id, skill_version_id=skill_version_id
     )
     render_root = settings.render_url.removesuffix("/render").rstrip("/")

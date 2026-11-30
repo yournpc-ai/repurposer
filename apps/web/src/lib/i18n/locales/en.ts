@@ -511,28 +511,26 @@ const en = {
   // reserved cards render disabled with the Soon pill, never launchable.
   recipes: {
     soon: "Soon",
-    // Product names reuse skills.builtin; application labels mirror the Home
-    // registry. Empty video applications stay visible with an honest empty
-    // state. Sample prompts live at recipes.shelf.demos.<demoId>.prompt.
     shelf: {
       tabs: {
         "discover": "Discover",
-        "templates": "Templates",
-        "product-promo": "Product Promo",
-        "text-animation": "Text Animation",
-        "knowledge-explainer": "Knowledge Explainer",
-        "talking-head": "Talking Head",
+        "vlog": "Vlog",
+        "visual-craft": "Visual Craft",
+        "product-promo": "Product & Demo",
+        "explainers": "Explainers & Talks",
       },
       subs: {
+        "travel": "Travel & transitions",
+        "everyday": "Everyday & split screen",
+        "places": "Places & picture-in-picture",
+        "motion-design": "Motion graphics & code art",
+        "layered-masks": "Layers & mask transitions",
+        "split-match": "Split screens & match cuts",
+        "website": "Websites & brand films",
+        "walkthrough": "Picture-in-picture demos",
         "product-launch": "Product launches",
-        "website": "Website promos",
-        "walkthrough": "Walkthroughs",
-        "announcements": "Manifestos & announcements",
-        "opinions": "Ideas & quotes",
-        "concepts": "Concepts & principles",
-        "research-report": "Research & reports",
-        "opinion-talking-head": "Perspectives",
-        "interviews": "Interviews & lectures",
+        "visual-talks": "Visual talks",
+        "concepts": "Concepts & stories",
       },
       nextPage: "More",
       previousPage: "Previous",
@@ -541,8 +539,10 @@ const en = {
       makeSimilar: "Use prompt",
       playSound: "Play sound",
       mute: "Mute",
-      emptyDemo: "No samples in this section yet.",
-      emptyTemplates: "No templates available yet.",
+      slotValue: "Value",
+      slotDetail: "Description",
+      applyNamed: "Apply {{name}}",
+      createTemplate: "Create film",
       requiredSlot: "Add the highlighted detail to continue.",
       demos: {
         "product-promo": {

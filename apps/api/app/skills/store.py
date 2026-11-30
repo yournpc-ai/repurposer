@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.schemas import canonical_json_hash
-from app.models.tables import SkillVersion, UserSkill
+from app.models.tables import ShowcaseDemo, SkillVersion, UserSkill
 from app.providers import storage
 from app.skills.external import (
     ExternalSkillError,
@@ -145,3 +145,17 @@ async def get_skill_version(
     if skill is None or skill.owner_id != owner_id:
         raise SkillNotFoundError("SkillVersion is unavailable to this user")
     return row
+
+
+async def get_published_blueprint_version(db: AsyncSession, skill_version_id: UUID) -> SkillVersion:
+    """Showcase grants apply only to an exact, currently published external blueprint."""
+    from app.skills.blueprint import BLUEPRINT_CAPABILITY
+
+    reference = {"kind": "external", "skill_version_id": str(skill_version_id)}
+    grant = select(ShowcaseDemo.id).where(
+        ShowcaseDemo.published.is_(True), ShowcaseDemo.template_reference == reference,
+    ).with_for_update(read=True).exists()
+    version = await db.scalar(select(SkillVersion).where(SkillVersion.id == skill_version_id, grant))
+    if version is None or BLUEPRINT_CAPABILITY not in (version.capability_report or {}).get("supported", []):
+        raise SkillNotFoundError("Showcase template unavailable")
+    return version

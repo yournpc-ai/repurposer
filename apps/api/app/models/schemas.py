@@ -1769,6 +1769,17 @@ class ChatTurnStopRequest(BaseModel):
     structure_ids: list[UUID] = Field(default_factory=list, max_length=128)
 
 
+class TemplateTextSlot(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    text: str = Field(min_length=1, max_length=320)
+    value: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+class TemplateImageSlot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    asset_id: UUID
+
+
 class ChatRequest(BaseModel):
     """Send a message to the project's chat.
 
@@ -1785,6 +1796,7 @@ class ChatRequest(BaseModel):
     project_id: UUID
     conversation_id: UUID | None = None
     first_message: bool = False
+    template_slots: dict[str, TemplateTextSlot | TemplateImageSlot] | None = Field(default=None, min_length=1, max_length=1024)
     message: str
     attachments: list[ChatAttachment] = Field(default_factory=list)
     mentions: list[ChatMention] = Field(default_factory=list)

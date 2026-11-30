@@ -1445,6 +1445,25 @@ async def run_plan_turn(
         prepare_bound_skill_context,
         video_target_hint,
     )
+    opening = await db.get(Message, turn_id) if turn_id is not None else None
+    if opening and (bound_args := (opening.intent or {}).get("template_args")):
+        from app.skills.blueprint import InstantiateSkillBlueprintArgs, instantiate_skill_blueprint
+
+        from app.skills.store import SkillNotFoundError
+        from fastapi import HTTPException
+
+        try:
+            await instantiate_skill_blueprint(
+                turn=turn, args=InstantiateSkillBlueprintArgs.model_validate(bound_args),
+                call_id="showcase-template",
+            )
+        except SkillNotFoundError as exc:
+            raise HTTPException(404, "Showcase template unavailable") from exc
+        text = ("模板已套用，可以继续调整这部作品。" if (project.language or "").startswith("zh")
+                else "Your template is ready. You can keep editing this film.")
+        reply = await _create_message(db, conversation.id, "assistant", text, turn_id=turn_id)
+        await turn._stamp_video_presentation(reply)
+        return reply, None
     context_reader = await prepare_bound_skill_context(
         project=project, skill=skill, message=request.message,
         package_sessions=turn._skill_package_sessions,
@@ -1469,7 +1488,6 @@ async def run_plan_turn(
                 async with AsyncSessionLocal() as delivery_db:
                     await _attach_output_to_chat(delivery_db, turn, authorized_media.id)
     turn._editor_output_pin = mention_target
-    opening = await db.get(Message, turn_id) if turn_id is not None else None
     from app.chat.video_turn_seats import guard_statements
     turn.guard_statements = guard_statements(request.message, turn.working["user_decisions"], opening.created_at if opening else None)
     goal_request = turn.working["active_goal"].get("request")

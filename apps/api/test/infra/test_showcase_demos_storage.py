@@ -41,6 +41,9 @@ async def test_showcase_demos_api_respects_db_sort_order_and_published_flag(data
             .where(ShowcaseDemo.slug == "talking-head")
             .values(published=False)
         )
+        template = {"kind": "external", "skill_version_id": "af416bfb-2cce-4256-a9e6-c25ff913ce2c"}
+        await db.execute(update(ShowcaseDemo).where(ShowcaseDemo.slug == "product-promo-legitevi")
+                         .values(template_reference=template))
         await db.commit()
 
     async def _override_db():
@@ -55,6 +58,10 @@ async def test_showcase_demos_api_respects_db_sort_order_and_published_flag(data
         app.dependency_overrides.pop(get_db, None)
     assert res.status_code == 200
     assert res.headers.get("cache-control") == "no-cache"
+    first = res.json()["items"][0]
+    assert first["category"] == "product-promo"
+    assert first["style_tag"] and first["style_tag_zh"]
+    assert first["template_reference"] == template
     slugs = [item["slug"] for item in res.json()["items"]]
     assert slugs[0] == "product-promo-legitevi"
     assert slugs[1] == "product-promo-kaggle-editorial"

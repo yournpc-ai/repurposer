@@ -89,7 +89,7 @@ from app.skills.external import (
     SkillPolicy,
     SkillSource,
 )
-from app.skills.store import get_skill_version, import_external_skill
+from app.skills.store import get_published_blueprint_version, get_skill_version, import_external_skill
 
 BLUEPRINT_PATH = "references/blueprint.json"
 BLUEPRINT_CAPABILITY = "slot_blueprint_v1"
@@ -948,8 +948,14 @@ async def instantiate_skill_blueprint(
         if await db.scalar(select(Composition.id).where(Composition.origin_project_id == project).limit(1)):
             raise ValueError("Use editing tools to revise the existing composition.")
         text = getattr(turn, "text", "") or opening.content or ""
-        await check_creation_sources(db, turn, text)
-        skill_ver = await get_skill_version(db, owner_id=owner, skill_version_id=args.skill_version_id)
+        showcase = (opening.intent or {}).get("template_args")
+        if showcase is not None:
+            if args != InstantiateSkillBlueprintArgs.model_validate(showcase):
+                raise ValueError("Template arguments differ from the opening.")
+            skill_ver = await get_published_blueprint_version(db, args.skill_version_id)
+        else:
+            await check_creation_sources(db, turn, text)
+            skill_ver = await get_skill_version(db, owner_id=owner, skill_version_id=args.skill_version_id)
         bp = load_blueprint_from_skill_version(skill_ver)
         if bp.sfx_cues and media_generation_forbidden(text, statements=getattr(turn, "guard_statements", ())):
             raise ValueError("This template synthesizes sound effects. Use existing project sources instead.")
@@ -1317,7 +1323,7 @@ async def instantiate_skill_blueprint(
         "skill_reference": {"kind": "external", "skill_version_id": str(args.skill_version_id)},
         "slot_blueprint_v1": {
             "skill_version_id": str(args.skill_version_id),
-            "source_composition_uri": bp.source_composition_uri or skill_ver.source_uri,
+            **({"source_composition_uri": bp.source_composition_uri or skill_ver.source_uri} if not showcase else {}),
             "breathing_seconds": breathing_s,
         },
     }
@@ -1375,6 +1381,8 @@ async def instantiate_skill_blueprint(
                     },
                 ],
             }
+            if showcase is not None:
+                await get_published_blueprint_version(db, args.skill_version_id)
             _, saved, _ = await apply_composition_edits(
                 db,
                 owner_id=owner,

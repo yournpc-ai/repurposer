@@ -92,6 +92,7 @@ class SlotManifestItem(BaseModel):
     label_en: str = Field(min_length=1, max_length=120)
     example_value: str = Field(min_length=1, max_length=320)
     aspect_ratio: str | None = None
+    value_kind: Literal["metric", "number", "detail"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class PlaceholderImageAsset(BaseModel):
@@ -324,6 +325,7 @@ class _SlotAllocator:
         example_zh: str,
         example_en: str,
         aspect_ratio: str | None = None,
+        value_kind: Literal["metric", "number", "detail"] | None = None,
     ) -> SlotManifestItem:
         num = len(self.items) + 1
         code = f"[{num:02d}]"
@@ -331,6 +333,7 @@ class _SlotAllocator:
         example = raw_example.replace("{code}", code)
         item = SlotManifestItem(
             slot_number=num,
+            value_kind=value_kind,
             code=code,
             act_index=act_index,
             act_id=act_id,
@@ -795,7 +798,7 @@ def _plan_act_slots(
                 act_id=act.act_id,
                 block_id=bid,
                 slot_key=f"items[{i}]",
-                kind="metric",
+                kind="metric", value_kind="metric",
                 label_zh=f"数据指标 #{i + 1}（数值 + 标签）",
                 label_en=f"Metric Card #{i + 1} (Value + Label)",
                 example_zh=f"{{code}} 核心指标 #{i + 1}",
@@ -838,7 +841,7 @@ def _plan_act_slots(
                 act_id=act.act_id,
                 block_id=bid,
                 slot_key=f"cards[{i}]",
-                kind="text",
+                kind="text", value_kind="detail",
                 label_zh=f"核心卖点卡 #{i + 1}",
                 label_en=f"Feature Card #{i + 1}",
                 example_zh=f"{{code}} 核心卖点 #{i + 1}",
@@ -1058,7 +1061,7 @@ def _plan_act_slots(
                 act_id=act.act_id,
                 block_id=bid,
                 slot_key=f"points[{i}]",
-                kind="chart_point",
+                kind="chart_point", value_kind="number",
                 label_zh=f"图表维度 #{i + 1}（标签 + 数值）",
                 label_en=f"Chart Point #{i + 1} (Label + Value)",
                 example_zh=f"{{code}} 维度{i + 1}",
@@ -1158,23 +1161,22 @@ def _plan_act_slots(
     return merged_props, resources, generated_assets
 
 
-def count_blueprint_slots(blueprint: SkillBlueprintV1) -> int:
-    """Fast deterministic count of numbered replaceable slots across all blueprint acts."""
+def plan_blueprint_slots(blueprint: SkillBlueprintV1):
+    """Enumerate the same per-act slot layout as a preview, without rendering images."""
     style = blueprint.style or CompositionStyle(preset_id="institutional_dark")
     tokens = resolve_style_tokens(style)
-    allocator = _SlotAllocator("zh")
+    allocator = _SlotAllocator("en")
     for idx, act in enumerate(blueprint.acts):
-        _plan_act_slots(
-            act,
-            idx,
-            allocator,
-            tokens=tokens,
-            locale="zh",
-            override_style=False,
-            generate_png=False,
-            placeholder_resources=None,
+        start = len(allocator.items)
+        props, _, _ = _plan_act_slots(
+            act, idx, allocator, tokens=tokens, locale="en", override_style=False,
+            generate_png=False, placeholder_resources=None,
         )
-    return len(allocator.items)
+        yield act, props, allocator.items[start:]
+
+
+def count_blueprint_slots(blueprint: SkillBlueprintV1) -> int:
+    return sum(len(slots) for _, _, slots in plan_blueprint_slots(blueprint))
 
 
 def format_slot_checklist(

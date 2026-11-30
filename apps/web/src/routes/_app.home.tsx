@@ -39,11 +39,12 @@ function Home() {
       if (!editor) return
       const text = brief ? prefillKeyOrText : t(prefillKeyOrText)
       const draft = prompt.trim()
-      const replaceable = brief || (mentions.length === 0 && (draft === "" || draft === lastPrefillRef.current))
+      const replaceable = mentions.length === 0 && (draft === "" || draft === lastPrefillRef.current)
       if (replaceable) editor.clear({ preserveSkill: true })
       const insertion = replaceable ? text : `\n\n${text}`
       if (brief) {
-        lastPrefillRef.current = editor.insertBrief(text).trim()
+        const inserted = editor.insertBrief(insertion)
+        lastPrefillRef.current = replaceable ? inserted.trim() : null
       } else {
         editor.insertText(insertion)
         lastPrefillRef.current = replaceable ? text.trim() : null
@@ -135,8 +136,8 @@ function Home() {
       </section>
       <DemoGallery
         scrollRef={scrollRef}
-        onPrefill={(key, reference) => {
-          handlePrefill(key, reference ? skillOptionForReference(reference, skillOptions) : null, true)
+        onPrefill={(text) => {
+          handlePrefill(text, selectedSkill, true)
           scrollRef.current?.scrollTo({ top: 0, behavior: "instant" })
         }}
       />

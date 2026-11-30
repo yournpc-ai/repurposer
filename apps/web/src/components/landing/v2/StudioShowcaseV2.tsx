@@ -93,7 +93,7 @@ const LEGITEVI_PROMO_URL =
 const SCENARIOS_ZH: Scenario[] = [
   {
     id: "product-promo",
-    tabLabel: "产品宣传",
+    tabLabel: "产品与演示",
     projectName: "LegitEvi 品牌宣传片",
     aspect: "16:9",
     aspectLabel: "16:9 · 1080p",
@@ -153,7 +153,7 @@ const SCENARIOS_ZH: Scenario[] = [
   },
   {
     id: "talking-head",
-    tabLabel: "口播动效",
+    tabLabel: "观点与讲解 · 口播",
     projectName: "播客竖屏切片",
     aspect: "9:16",
     aspectLabel: "9:16 · 竖屏",
@@ -210,7 +210,7 @@ const SCENARIOS_ZH: Scenario[] = [
   },
   {
     id: "text-animation",
-    tabLabel: "文字动画",
+    tabLabel: "创意合成",
     projectName: "Light in Motion",
     aspect: "16:9",
     aspectLabel: "16:9 · 60fps",
@@ -267,7 +267,7 @@ const SCENARIOS_ZH: Scenario[] = [
   },
   {
     id: "knowledge-explainer",
-    tabLabel: "知识讲解",
+    tabLabel: "观点与讲解 · 图解",
     projectName: "月相为什么变化",
     aspect: "16:9",
     aspectLabel: "16:9 · 1080p",
@@ -330,7 +330,7 @@ const SCENARIOS_ZH: Scenario[] = [
 const SCENARIOS_EN: Scenario[] = [
   {
     id: "product-promo",
-    tabLabel: "Product Promo",
+    tabLabel: "Product & Demo",
     projectName: "LegitEvi Brand Film",
     aspect: "16:9",
     aspectLabel: "16:9 · 1080p",
@@ -390,7 +390,7 @@ const SCENARIOS_EN: Scenario[] = [
   },
   {
     id: "talking-head",
-    tabLabel: "Talking-head Motion",
+    tabLabel: "Explainers · Talks",
     projectName: "Podcast Vertical Clip",
     aspect: "9:16",
     aspectLabel: "9:16 · Vertical",
@@ -447,7 +447,7 @@ const SCENARIOS_EN: Scenario[] = [
   },
   {
     id: "text-animation",
-    tabLabel: "Text Animation",
+    tabLabel: "Visual Craft",
     projectName: "Light in Motion",
     aspect: "16:9",
     aspectLabel: "16:9 · 60fps",
@@ -504,7 +504,7 @@ const SCENARIOS_EN: Scenario[] = [
   },
   {
     id: "knowledge-explainer",
-    tabLabel: "Knowledge Explainer",
+    tabLabel: "Explainers · Concepts",
     projectName: "Why the Moon Changes",
     aspect: "16:9",
     aspectLabel: "16:9 · 1080p",

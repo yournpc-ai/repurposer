@@ -44,6 +44,8 @@ export interface ChatSkillsResponse {
   items: SkillOption[]
 }
 
+export type TemplateSlots = Record<string, { text: string; value?: string } | { asset_id: string }>
+
 export interface SlotManifestItem {
   slot_number: number
   code: string
@@ -55,6 +57,7 @@ export interface SlotManifestItem {
   label_zh: string
   label_en: string
   example_value: string
+  value_kind?: "metric" | "number" | "detail"
   aspect_ratio?: string | null
 }
 

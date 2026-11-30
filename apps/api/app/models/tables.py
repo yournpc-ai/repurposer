@@ -1365,9 +1365,7 @@ class MediaJob(Base):
 class ShowcaseDemo(Base):
     """Curated Home/Gallery showcase videos managed in PostgreSQL.
 
-    Drives the dynamic Home DemoGallery (Discover / Product Promo / Text Animation /
-    Knowledge Explainer / Talking Head / Templates) so adding, hiding, featuring, or
-    reordering showcase films requires only a DB row update — zero frontend deploys.
+    Published rows drive Home categories, display order and immutable template references.
     """
 
     __tablename__ = "showcase_demos"
@@ -1375,6 +1373,8 @@ class ShowcaseDemo(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     slug = Column(String(120), unique=True, nullable=False)
     section = Column(String(64), nullable=False, index=True)
+    style_tag = Column(String(80))
+    style_tag_zh = Column(String(80))
     aspect = Column(String(16), nullable=False, default="16:9", server_default="16:9")
     video_url = Column(String(512), nullable=False)
     poster_url = Column(String(512), nullable=True)

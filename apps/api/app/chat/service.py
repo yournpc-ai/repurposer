@@ -1625,6 +1625,7 @@ async def _plan_turn(
 
             skill = await resolve_chat_skill(
                 db, owner_id=user_id, reference=TypeAdapter(SkillReference).validate_python(reference),
+                showcase="template_args" in opening.intent,
             )
 
     return await run_plan_turn(
@@ -1729,12 +1730,32 @@ async def prepare_chat_turn(
 
     pending = await latest_pending_question(db, conversation_id)
     try:
-        skill = await resolve_chat_skill(db, owner_id=user_id, reference=request.skill)
+        skill = await resolve_chat_skill(db, owner_id=user_id, reference=request.skill,
+                                         showcase=request.template_slots is not None)
     except (SkillResolutionError, SkillNotFoundError) as exc:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
             detail={"code": "skill.unavailable", "message": str(exc)},
         ) from None
+
+    intent = {"skill": skill.model_dump(mode="json")} if skill else {}
+    if request.template_slots is not None:
+        from app.models.tables import SkillVersion
+        from app.skills.slot_fill import bind_template_slots
+
+        previous_opening = select(Message.id).join(Conversation).where(
+            Conversation.project_id == request.project_id, Message.role == "user",
+        ).exists()
+        existing_film = select(Composition.id).where(Composition.origin_project_id == request.project_id).exists()
+        if not request.first_message or await db.scalar(select(previous_opening | existing_film)):
+            raise HTTPException(422, "Templates require the first message in a new project.")
+        version = await db.get(SkillVersion, skill.skill_version_id)
+        try:
+            bound_args = await bind_template_slots(db, version, request.template_slots,
+                                                   owner_id=user_id, project_id=request.project_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        intent["template_args"] = bound_args.model_dump(mode="json")
 
     user_message = await _create_message(
         db,
@@ -1743,7 +1764,7 @@ async def prepare_chat_turn(
         request.message,
         attachments=[a.model_dump(mode="json") for a in request.attachments],
         mentions=[m.model_dump(mode="json") for m in request.mentions],
-        intent={"skill": skill.model_dump(mode="json")} if skill is not None else None,
+        intent=intent or None,
         suggestion_ref=(
             request.suggestion_ref.model_dump(mode="json")
             if request.suggestion_ref is not None

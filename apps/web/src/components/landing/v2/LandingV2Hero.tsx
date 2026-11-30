@@ -6,8 +6,8 @@ import { useAuth } from "@/lib/auth-context"
 import { LANDING_CONTAINER } from "../layout"
 
 const HERO_SUBTITLE = {
-  zh: "通过对话，轻松制作融合动态图形、\n丰富动画与精细剪辑的视频。",
-  en: "No complex timelines or keyframes.\nCreate animated promos and explainer videos—just by chatting.",
+  zh: "一起挑镜头、定节奏，再用电影调色、分层画面和声音完成精剪。",
+  en: "Choose the shots and pace together. Refine the cut with film color, layered visuals and studio sound.",
 } as const
 
 export function LandingV2Hero() {

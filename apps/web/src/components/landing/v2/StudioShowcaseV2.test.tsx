@@ -23,6 +23,14 @@ afterEach(() => {
 })
 
 describe("StudioShowcaseV2", () => {
+  it("fits the existing portrait talk to vertical frames in both layouts", () => {
+    const { container } = render(<I18nextProvider i18n={createI18n("zh")}><StudioShowcaseV2 /></I18nextProvider>)
+    fireEvent.click(screen.getByText("观点与讲解 · 口播"))
+    const frames = Array.from(container.querySelectorAll("video")).filter(v => v.src.endsWith("talking-head.mp4"))
+    expect(frames.length).toBeGreaterThan(0)
+    for (const video of frames) expect(video.closest('[class*="aspect-[9/16]"]')).toBeTruthy()
+  })
+
   it("renders modern right-side artifact tabs and opens a new v2 tab on targeted revision", () => {
     const { container } = render(
       <I18nextProvider i18n={createI18n("zh")}>
@@ -59,7 +67,7 @@ describe("PresetsShowcase", () => {
         <PresetsShowcase />
       </I18nextProvider>,
     )
-    expect(screen.getByText("Templates")).toBeTruthy()
+    expect(screen.getByText("Editing examples")).toBeTruthy()
     expect(screen.getByText("Motion Blocks")).toBeTruthy()
     expect(screen.getByText("Typography & Captions")).toBeTruthy()
     expect(screen.getByText("Sound Lab & Music")).toBeTruthy()

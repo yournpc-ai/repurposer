@@ -6,6 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { createI18n } from "@/lib/i18n"
 import { DemoCard, DemoGallery } from "./DemoGallery"
 
+const { launch, auth } = vi.hoisted(() => ({ launch: vi.fn(), auth: { isAuthenticated: true } }))
+vi.mock("@/lib/auth-context", () => ({ useAuth: () => auth }))
+vi.mock("@/lib/useProjectLaunch", () => ({ useProjectLaunch: () => ({ launch, launching: false }) }))
+
 const i18n = createI18n("en")
 const play = vi.fn().mockResolvedValue(undefined)
 
@@ -14,6 +18,7 @@ const SAMPLE_API_ITEMS = [
     id: "demo-1",
     slug: "product-promo-kaggle-editorial",
     section: "website",
+    category: "product-promo",
     aspect: "1:1",
     video_url: "https://example.com/kaggle.mp4",
     poster_url: "https://example.com/kaggle.webp",
@@ -29,6 +34,7 @@ const SAMPLE_API_ITEMS = [
     id: "demo-2",
     slug: "product-promo-legitevi",
     section: "product-launch",
+    category: "product-promo",
     aspect: "16:9",
     video_url: "https://example.com/legitevi.mp4",
     poster_url: "/gallery/showcase/product-promo.webp",
@@ -43,7 +49,8 @@ const SAMPLE_API_ITEMS = [
   {
     id: "demo-3",
     slug: "talking-head",
-    section: "opinion-talking-head",
+    section: "visual-talks",
+    category: "explainers",
     aspect: "9:16",
     video_url: "/gallery/showcase/talking-head.mp4",
     poster_url: "/gallery/showcase/talking-head.webp",
@@ -59,6 +66,7 @@ const SAMPLE_API_ITEMS = [
     id: "demo-4",
     slug: "product-promo-non-featured",
     section: "walkthrough",
+    category: "product-promo",
     aspect: "16:9",
     video_url: "https://example.com/walkthrough.mp4",
     poster_url: null,
@@ -73,6 +81,7 @@ const SAMPLE_API_ITEMS = [
 ]
 
 beforeEach(() => {
+  auth.isAuthenticated = true
   const observer = class { observe() {} disconnect() {} }
   vi.stubGlobal("ResizeObserver", observer)
   vi.stubGlobal("IntersectionObserver", observer)
@@ -101,9 +110,9 @@ function gallery(locale: "en" | "zh" = "en") {
 
 it("loads featured demos dynamically in API order, filters non-featured out of Discover, and selects templates cleanly", async () => {
   const onPrefill = gallery()
-  const tabs = screen.getAllByRole("radio")
+  const tabs = await screen.findAllByRole("radio")
   expect(tabs.map(tab => tab.textContent)).toEqual([
-    "Discover", "Templates", "Product Promo", "Text Animation", "Knowledge Explainer", "Talking Head",
+    "Discover", "Product & Demo", "Explainers & Talks",
   ])
   expect(tabs[0].getAttribute("aria-checked")).toBe("true")
   const cards = await screen.findAllByRole("article")
@@ -118,36 +127,31 @@ it("loads featured demos dynamically in API order, filters non-featured out of D
     expect(within(card).queryByText("Template")).toBeNull()
   }
   fireEvent.click(within(cards[0]).getByRole("button", { name: /Use prompt/ }))
-  expect(onPrefill).toHaveBeenCalledWith("Make a square promo film for [website URL]", null)
+  expect(onPrefill).toHaveBeenCalledWith("Make a square promo film for [website URL]")
 
   fireEvent.keyDown(tabs[0], { key: "ArrowRight" })
   expect(tabs[1].getAttribute("aria-checked")).toBe("true")
-  expect(screen.getByText("No templates available yet.")).toBeTruthy()
-  expect(screen.queryByRole("article")).toBeNull()
+  expect(screen.getAllByRole("article")).toHaveLength(3)
+  expect(screen.queryByRole("radio", { name: "Vlog" })).toBeNull()
 })
 
 it("shows Chinese localized title and prompt when locale is zh, and includes non-featured demos in their category shelf", async () => {
   const onPrefill = gallery("zh")
   const cards = await screen.findAllByRole("article")
-  expect(within(cards[0]).getByRole("button", { name: "使用提示词 · 方版社论风官网宣传" })).toBeTruthy()
-  fireEvent.click(within(cards[0]).getByRole("button", { name: "使用提示词 · 方版社论风官网宣传" }))
-  expect(onPrefill).toHaveBeenCalledWith("给 [网址] 做一部方版宣传片", null)
+  expect(within(cards[0]).getByRole("button", { name: "复用提示词 · 方版社论风官网宣传" })).toBeTruthy()
+  fireEvent.click(within(cards[0]).getByRole("button", { name: "复用提示词 · 方版社论风官网宣传" }))
+  expect(onPrefill).toHaveBeenCalledWith("给 [网址] 做一部方版宣传片")
 
-  fireEvent.click(screen.getByRole("radio", { name: "产品宣传" }))
+  fireEvent.click(screen.getByRole("radio", { name: "产品与演示" }))
   await waitFor(() => {
     expect(screen.getAllByRole("article")).toHaveLength(3)
   })
 })
 
-it.each([
-  ["Product Promo", ["Product launches", "Website promos", "Walkthroughs"]],
-  ["Text Animation", ["Manifestos & announcements", "Ideas & quotes"]],
-  ["Knowledge Explainer", ["Concepts & principles", "Research & reports"]],
-  ["Talking Head", ["Perspectives", "Interviews & lectures"]],
-] as const)("shows the %s subnavigation and its matching shelves", async (name, labels) => {
+it("shows only populated sections in catalog order", async () => {
   gallery()
-  await screen.findAllByRole("article")
-  fireEvent.click(screen.getByRole("radio", { name }))
+  fireEvent.click(await screen.findByRole("radio", { name: "Product & Demo" }))
+  const labels = ["Websites & brand films", "Product launches", "Picture-in-picture demos"]
   expect(within(screen.getByRole("navigation")).getAllByRole("button").map(el => el.textContent)).toEqual(labels)
   expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(labels)
 })
@@ -176,10 +180,52 @@ it.each([["1:1", "aspect-square"], ["4:5", "aspect-[4/5]"]] as const)(
       templateReference: { kind: "external" as const, skill_version_id: "test-only" },
     }
     const onPrefill = vi.fn()
-    render(<I18nextProvider i18n={i18n}><DemoCard demo={demo} onPrefill={onPrefill} /></I18nextProvider>)
+    render(<I18nextProvider i18n={i18n}><DemoCard demo={demo} onSelect={onPrefill} /></I18nextProvider>)
     expect(screen.getByRole("article").classList.contains(aspectClass)).toBe(true)
     expect(screen.getByText("Template")).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Use template · Sample" }))
     expect(onPrefill).toHaveBeenCalledWith(demo)
   },
 )
+
+it("opens numbered template inputs without prefilling the composer", async () => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  const onPrefill = vi.fn()
+  const preview = { skill_version_id: "blueprint", name: "Brand film", video_spec: { fonts: [] },
+    slots: [{ code: "[01]", kind: "text", label_en: "Headline", label_zh: "标题", slot_key: "headline" }] }
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(preview)))
+  auth.isAuthenticated = false
+  const galleryView = () => <I18nextProvider i18n={i18n}><DemoGallery scrollRef={createRef()} onPrefill={onPrefill}
+    initialDemos={[{ title: "Sample", section: "website", category: "product-promo", src: "/sample.mp4",
+      prompt: "Keep out of composer", templateReference: { kind: "external", skill_version_id: "blueprint" } }]} /></I18nextProvider>
+  const rendered = render(galleryView())
+  fireEvent.click(screen.getByRole("button", { name: "Use template · Sample" }))
+  expect(fetch).not.toHaveBeenCalled()
+  auth.isAuthenticated = true
+  rendered.rerender(galleryView())
+  const input = await screen.findByLabelText("[01] Headline")
+  fireEvent.change(input, { target: { value: "Launch day" } })
+  fireEvent.click(screen.getByRole("button", { name: "Create film" }))
+  expect(launch).toHaveBeenCalledWith(expect.objectContaining({
+    skill: { kind: "external", skill_version_id: "blueprint" },
+    templateSlots: { "[01]": { text: "Launch day" } },
+  }))
+  expect(onPrefill).not.toHaveBeenCalled()
+})
+
+it("reveals newly populated Vlog and Visual Craft families from the catalog response", async () => {
+  const items = [...SAMPLE_API_ITEMS,
+    { ...SAMPLE_API_ITEMS[1], id: "travel", category: "vlog", section: "travel", style_tag: "Film travel" },
+    { ...SAMPLE_API_ITEMS[1], id: "layers", category: "visual-craft", section: "layered-masks" }]
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ items })))
+  gallery()
+  await screen.findByRole("radio", { name: "Vlog" })
+  expect(screen.getAllByRole("radio").map(r => r.textContent)).toEqual([
+    "Discover", "Vlog", "Visual Craft", "Product & Demo", "Explainers & Talks",
+  ])
+  fireEvent.click(screen.getByRole("radio", { name: "Vlog" }))
+  expect(screen.getByRole("button", { name: "Use prompt · Product Promo" })).toBeTruthy()
+  expect(screen.queryByText(/Film travel/)).toBeNull()
+  expect(screen.queryByText("Places & picture-in-picture")).toBeNull()
+})

@@ -7,7 +7,9 @@ import { IconButton } from "@/components/ui/icon-button-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 
 import { apiFetch } from "@/lib/api"
-import type { SkillReference } from "@/lib/skills"
+import { useAuth } from "@/lib/auth-context"
+import { TemplateFillDialog } from "./TemplateFillDialog"
+import type { ExternalSkillReference } from "@/lib/skills"
 
 export interface Demo {
   id?: string
@@ -20,7 +22,8 @@ export interface Demo {
   section: string
   aspect?: "16:9" | "9:16" | "1:1" | "4:5"
   featured?: boolean
-  templateReference?: SkillReference
+  category?: string | null
+  templateReference?: ExternalSkillReference
 }
 
 interface ShowcaseDemoApiItem {
@@ -36,13 +39,15 @@ interface ShowcaseDemoApiItem {
   prompt_zh?: string | null
   featured?: boolean
   sort_order?: number
-  template_reference?: SkillReference | null
+  category?: string | null
+  template_reference?: ExternalSkillReference | null
 }
 
 function mapApiItem(item: ShowcaseDemoApiItem): Demo {
   return {
     id: item.id,
     section: item.section,
+    category: item.category,
     aspect: item.aspect ?? "16:9",
     src: item.video_url,
     poster: item.poster_url ?? undefined,
@@ -55,31 +60,20 @@ function mapApiItem(item: ShowcaseDemoApiItem): Demo {
   }
 }
 
-const FAMILY_LAYOUT: ReadonlyArray<{ id: string; sections?: readonly string[] }> = [
-  { id: "discover" },
-  { id: "templates" },
-  { id: "product-promo", sections: ["product-launch", "website", "walkthrough"] },
-  { id: "text-animation", sections: ["announcements", "opinions"] },
-  { id: "knowledge-explainer", sections: ["concepts", "research-report"] },
-  { id: "talking-head", sections: ["opinion-talking-head", "interviews"] },
-]
+const familiesInOrder = ["discover", "vlog", "visual-craft", "product-promo", "explainers"]
 
 function buildFamilies(demos: Demo[]) {
-  return FAMILY_LAYOUT.map((entry) => {
-    if (entry.id === "discover") {
-      return { id: "discover", sections: [{ id: "discover", demos: demos.filter((demo) => demo.featured !== false) }] }
+  return familiesInOrder.map((id) => {
+    const groups = new Map<string, Demo[]>()
+    for (const demo of demos) {
+      if (id === "discover" ? demo.featured === false : demo.category !== id) continue
+      const section = id === "discover" ? id : demo.section
+      const group = groups.get(section)
+      if (group) group.push(demo)
+      else groups.set(section, [demo])
     }
-    if (entry.id === "templates") {
-      return { id: "templates", sections: [{ id: "templates", demos: demos.filter((demo) => Boolean(demo.templateReference)) }] }
-    }
-    return {
-      id: entry.id,
-      sections: (entry.sections ?? []).map((section) => ({
-        id: section,
-        demos: demos.filter((demo) => demo.section === section),
-      })),
-    }
-  })
+    return { id, sections: Array.from(groups, ([id, demos]) => ({ id, demos })) }
+  }).filter((family) => family.sections.length)
 }
 
 const aspectClasses = {
@@ -89,7 +83,7 @@ const aspectClasses = {
   "4:5": "aspect-[4/5]",
 }
 
-export function DemoCard({ demo, onPrefill }: { demo: Demo; onPrefill: (demo: Demo) => void }) {
+export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo) => void }) {
   const { t, i18n } = useTranslation()
   const video = useRef<HTMLVideoElement>(null)
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
@@ -98,15 +92,25 @@ export function DemoCard({ demo, onPrefill }: { demo: Demo; onPrefill: (demo: De
   const action = t(demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")
   const [muted, setMuted] = useState(true)
 
+  function playMuted(el: HTMLVideoElement) {
+    void el.play().catch((error: unknown) => {
+      if (error instanceof DOMException && ["AbortError", "NotAllowedError"].includes(error.name)) return
+      console.error("Showcase preview playback failed", error)
+    })
+  }
+
   function previewWithSound() {
     const el = video.current
     if (!el) return
     el.muted = false
     void el.play().catch((error: unknown) => {
-      if (!(error instanceof DOMException) || error.name !== "NotAllowedError") return
+      if (!(error instanceof DOMException) || error.name !== "NotAllowedError") {
+        if (!(error instanceof DOMException && error.name === "AbortError")) console.error("Showcase preview playback failed", error)
+        return
+      }
       el.muted = true
       if (el.isConnected && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        void el.play().catch(() => {})
+        playMuted(el)
       }
     })
   }
@@ -121,7 +125,7 @@ export function DemoCard({ demo, onPrefill }: { demo: Demo; onPrefill: (demo: De
           el.pause()
           el.muted = true
         } else if (!reduced.matches) {
-          void el.play().catch(() => {})
+          playMuted(el)
         }
       },
       { threshold: 0.25 },
@@ -157,21 +161,21 @@ export function DemoCard({ demo, onPrefill }: { demo: Demo; onPrefill: (demo: De
         onVolumeChange={(event) => setMuted(event.currentTarget.muted)}
       />
       {demo.templateReference && (
-        <span className="pointer-events-none absolute top-2 right-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white">
+        <span className="pointer-events-none absolute top-2 right-2 rounded bg-background/90 px-2 py-0.5 text-xs text-foreground">
           {t("recipes.shelf.template")}
         </span>
       )}
       <button
         type="button"
         aria-label={`${action} · ${displayTitle}`}
-        className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
+        className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         onClick={() => {
           if (video.current) video.current.muted = true
-          onPrefill(demo)
+          onSelect(demo)
         }}
       >
-        <span className="demo-preview__overlay absolute inset-0 grid place-items-center bg-black/35">
-          <span className="rounded-md bg-white px-4 py-2 text-sm font-medium text-black">
+        <span className={`demo-preview__overlay absolute inset-0 grid bg-media-scrim/25 ${demo.templateReference ? "items-end justify-items-start p-3 pb-12" : ""}`}>
+          <span className={`rounded-md bg-background px-4 py-2 text-sm font-medium text-foreground ${demo.templateReference ? "" : "place-self-center"}`}>
             {action}
           </span>
         </span>
@@ -192,7 +196,7 @@ export function DemoCard({ demo, onPrefill }: { demo: Demo; onPrefill: (demo: De
   )
 }
 
-function DemoShelf({ demos, onPrefill }: { demos: Demo[]; onPrefill: (demo: Demo) => void }) {
+function DemoShelf({ demos, onSelect }: { demos: Demo[]; onSelect: (demo: Demo) => void }) {
   const { t } = useTranslation()
   const track = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; left: number } | null>(null)
@@ -261,7 +265,7 @@ function DemoShelf({ demos, onPrefill }: { demos: Demo[]; onPrefill: (demo: Demo
         }}
       >
         {demos.map((demo) => (
-          <DemoCard key={demo.id ?? demo.src} demo={demo} onPrefill={onPrefill} />
+          <DemoCard key={demo.id ?? demo.src} demo={demo} onSelect={onSelect} />
         ))}
       </div>
       {edges.back && (
@@ -304,12 +308,15 @@ export function DemoGallery({
   initialDemos,
 }: {
   scrollRef: RefObject<HTMLDivElement | null>
-  onPrefill: (promptText: string, skill: SkillReference | null) => void
+  onPrefill: (promptText: string) => void
   initialDemos?: Demo[]
 }) {
   const { t, i18n } = useTranslation()
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
   const [demos, setDemos] = useState<Demo[]>(initialDemos ?? [])
+  const { isAuthenticated } = useAuth()
+  const [template, setTemplate] = useState<ExternalSkillReference | null>(null)
+  const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(initialDemos === undefined)
 
   useEffect(() => {
@@ -317,10 +324,10 @@ export function DemoGallery({
     const controller = new AbortController()
     apiFetch("/api/v1/catalog/showcase-demos", { signal: controller.signal, toast: false })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
-      .then((data: { items?: ShowcaseDemoApiItem[] }) => {
-        setDemos((data.items ?? []).map(mapApiItem))
+      .then((data: { items: ShowcaseDemoApiItem[] }) => {
+        setDemos(data.items.map(mapApiItem))
       })
-      .catch(() => {})
+      .catch(() => { if (!controller.signal.aborted) setFailed(true) })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
       })
@@ -328,10 +335,10 @@ export function DemoGallery({
   }, [initialDemos])
 
   const families = useMemo(() => buildFamilies(demos), [demos])
-  const [familyId, setFamilyId] = useState(FAMILY_LAYOUT[0].id)
+  const [familyId, setFamilyId] = useState("discover")
   const family = families.find((f) => f.id === familyId) ?? families[0]
-  const showSubnav = family.sections.length > 1
-  const [activeSub, setActiveSub] = useState<string | undefined>(family.sections[0]?.id)
+  const showSubnav = !!family && family.sections.length > 1
+  const [activeSub, setActiveSub] = useState<string | undefined>()
   const tabs = useRef<HTMLDivElement>(null)
   const sections = useRef(new Map<string, HTMLElement>())
   const reposition = useRef(false)
@@ -384,6 +391,10 @@ export function DemoGallery({
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
     })
   }
+
+  if (loading) return <ShelfSkeleton />
+  if (failed) return <p role="alert" className="text-center text-muted-foreground">{t("common.requestFailed")}</p>
+  if (!family) return null
 
   return (
     <section
@@ -457,22 +468,13 @@ export function DemoGallery({
               {t(`recipes.shelf.subs.${id}`)}
             </h2>
           )}
-          {loading ? (
-            <ShelfSkeleton />
-          ) : sectionDemos.length ? (
-            <DemoShelf
-              demos={sectionDemos}
-              onPrefill={(demo) =>
-                onPrefill(isZh ? (demo.promptZh || demo.prompt) : demo.prompt, demo.templateReference ?? null)
-              }
-            />
-          ) : (
-            <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
-              {t(family.id === "templates" ? "recipes.shelf.emptyTemplates" : "recipes.shelf.emptyDemo")}
-            </p>
-          )}
+          <DemoShelf demos={sectionDemos} onSelect={(demo) => {
+            if (demo.templateReference) setTemplate(demo.templateReference)
+            else onPrefill(isZh ? (demo.promptZh || demo.prompt) : demo.prompt)
+          }} />
         </section>
       ))}
+      {template && isAuthenticated && <TemplateFillDialog key={template.skill_version_id} reference={template} onClose={() => setTemplate(null)} />}
     </section>
   )
 }

@@ -196,8 +196,15 @@ async def resolve_chat_skill(
     *,
     owner_id: UUID,
     reference: SkillReference | None,
+    showcase: bool = False,
 ) -> SkillReference | None:
     """Validate the immutable reference supplied by the picker."""
+    if showcase:
+        from app.skills.store import get_published_blueprint_version
+        if not isinstance(reference, ExternalSkillReference):
+            raise SkillResolutionError("Select a published template version")
+        await get_published_blueprint_version(db, reference.skill_version_id)
+        return reference
     if reference is None:
         return None
     if isinstance(reference, BuiltInSkillReference):

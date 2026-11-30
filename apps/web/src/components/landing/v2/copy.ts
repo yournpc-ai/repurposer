@@ -54,10 +54,10 @@ const DEMO_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs
 
 const ZH_COPY: LandingKeptCopy = {
   nav: {
-    showcase: "演示",
+    showcase: "对话式精剪",
     films: "成片",
     howItWorks: "流程",
-    skills: "模板与预设",
+    skills: "画面与声音",
     faq: "常见问题",
     cta: "开始对话",
     menu: "打开导航菜单",
@@ -161,7 +161,7 @@ const ZH_COPY: LandingKeptCopy = {
       {
         id: "experience",
         question: "怎么开始剪一支片子？",
-        answer: "把素材发到对话里，说说想剪给谁看。比如「这支新品短片，开头先放产品特写」。看完第一版，接着在这里提修改意见。",
+        answer: "把素材发到对话里，说说想剪给谁看。比如剪旅拍 Vlog 时说「火车进站跟着鼓点切，下一镜保留街头原声」。看完第一版，接着在这里提修改意见。",
       },
       {
         id: "material",
@@ -189,10 +189,10 @@ const ZH_COPY: LandingKeptCopy = {
 
 const EN_COPY: LandingKeptCopy = {
   nav: {
-    showcase: "Studio",
+    showcase: "Edit in chat",
     films: "Films",
     howItWorks: "How it works",
-    skills: "Presets",
+    skills: "Picture & sound",
     faq: "FAQ",
     cta: "Start a chat",
     menu: "Open navigation menu",
@@ -296,7 +296,7 @@ const EN_COPY: LandingKeptCopy = {
       {
         id: "experience",
         question: "How do I start an edit?",
-        answer: "Add your material to the chat and say who the video is for. A note like “Open with the product close-up” gives your editor a place to start. Watch the first cut and leave your next note in the same chat.",
+        answer: "Add your material to the chat and say who the video is for. For a travel vlog, try “Cut to the train on the downbeat, then keep the street sounds in the next shot.” Watch the first cut and leave your next note in the same chat.",
       },
       {
         id: "material",
