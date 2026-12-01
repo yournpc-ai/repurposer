@@ -42,6 +42,19 @@ from test.support.revision_fixtures import (
 pytestmark = pytest.mark.infra
 
 
+@pytest.fixture(autouse=True)
+def offline_editor_recovery(monkeypatch):
+    from app.config import settings
+
+    def unexpected_provider():
+        pytest.fail("Committed editor facts must settle without consulting a live LLM.")
+
+    monkeypatch.setenv("LLM_TRACE_PATH", "")
+    monkeypatch.setenv("MINIMAX_JOURNEY_TRACE", "")
+    monkeypatch.setattr(settings, "llm_trace_path", "")
+    monkeypatch.setattr("app.providers.llm.get_llm_client", unexpected_provider)
+
+
 async def test_split_recovery_and_isolation(database, monkeypatch):
     monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
     owner = await _user(database)
@@ -489,6 +502,47 @@ async def test_partial_edit_final_message(database, monkeypatch, exit_kind):
         assert [(m.id, m.content) for m in messages if not m.question] == [(row.id, row.content)]
         _, head = await get_video_version(replay, owner_id=owner, composition_id=work.id)
         assert str(head.id) == expected_head
+
+
+async def test_recovery_points_only_to_a_matching_visible_delivery(database):
+    from datetime import UTC, datetime
+
+    from app.chat.editor_recovery import compose_graceful_partial_reply
+    from app.models.schemas import RenderStatus
+    from app.models.tables import Output
+
+    owner = await _user(database)
+    pid = await _project(database, owner)
+    await _snapshots(database, owner)
+    request = str(uuid4())
+    work, version, _ = await _create(database, owner, pid, request_id=request)
+    ref = {"composition_id": str(work.id), "composition_version_id": str(version.id),
+           "content_digest": version.content_digest}
+    async with database() as db:
+        conversation = Conversation(user_id=owner, project_id=pid)
+        video = Output(project_id=pid, type="video", composition_id=work.id,
+                       composition_version_id=version.id, render_status=RenderStatus.COMPLETED,
+                       payload={"composition_digest": version.content_digest},
+                       render_spec={"family": "video", "provenance": ref}, files={"video": "film.mp4"})
+        db.add_all([video, conversation])
+        await db.flush()
+        delivery = Message(conversation_id=conversation.id, seq=1, role="assistant",
+                           intent={"output_refs": [str(video.id)], "delivered_version": ref})
+        opening = Message(conversation_id=conversation.id, seq=2, role="user", content="再调一下",
+                          intent={"editor_commits": [{"request": request, "tool": "create_video"}]})
+        db.add_all([delivery, opening])
+        await db.flush()
+
+        async def reply():
+            return await compose_graceful_partial_reply(db, opening, "复查未完成。")
+
+        assert "之前交付的成片" in await reply()
+        delivery.intent = {**delivery.intent, "delivered_version": {**ref, "content_digest": "0" * 64}}
+        assert "交付的成片" not in await reply()
+        delivery.intent = {"output_refs": [str(video.id)], "reviewed_version": ref}
+        assert "之前交付的成片" in await reply()
+        video.archived_at = datetime.now(UTC)
+        assert "交付的成片" not in await reply()
 
 
 async def _user(factory):

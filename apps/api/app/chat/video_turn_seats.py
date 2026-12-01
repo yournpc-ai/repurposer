@@ -1,5 +1,6 @@
 """Project video observations, scoped confirmations and delivery facts."""
 
+import base64
 import json
 import re
 import time
@@ -22,6 +23,7 @@ from app.chat.activity_receipts import (
 )
 from app.models.schemas import (
     BuiltInSkillReference,
+    DirectorLedger,
     ExternalSkillReference,
     ImportSfxArgs,
     ProjectBrief,
@@ -586,11 +588,9 @@ async def analyze_brand_seat(*, project: Project, args: Any, user_text: str) -> 
         if not latest.prompt:
             latest.prompt = source_text
         latest.brief = latest_brief
-        latest.creative_state = seal_creative_state(CreativeState(
-            brief=latest_brief,
-            brand_profile=profile,
-            source_refs=profile.source_refs,
-        ))
+        latest.creative_state = seal_creative_state(latest_state.model_copy(update={
+            "brief": latest_brief, "brand_profile": profile, "source_refs": profile.source_refs,
+        }))
         current_project.pending_brief = latest.model_dump(mode="json")
         await db.commit()
         committed_brief = current_project.pending_brief
@@ -605,6 +605,46 @@ async def analyze_brand_seat(*, project: Project, args: Any, user_text: str) -> 
     except Exception:
         project.pending_brief = committed_brief
     return ToolObservation(json.dumps(facts, ensure_ascii=False))
+
+
+async def freeze_director_ledger_seat(turn, ledger: DirectorLedger) -> ToolObservation:
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    from app.chat.readiness import creative_state_for_pending
+    from app.chat.service import _lock_turn_for_transcript_write
+    from app.models.database import AsyncSessionLocal
+    from app.models.schemas import seal_creative_state
+
+    async with AsyncSessionLocal() as db:
+        opening = await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
+        if opening.role != "user" or opening.conversation_id != turn.conversation_id:
+            return ToolObservation("Opening unavailable.", ok=False)
+        owned = await db.get(Project, turn.project.id, with_for_update=True)
+        if owned is None or owned.user_id != turn.user_id:
+            return ToolObservation("Project unavailable.", ok=False)
+        pending = ProjectBrief.model_validate(owned.pending_brief or {})
+        state = creative_state_for_pending(pending)
+        pending.creative_state = seal_creative_state(state.model_copy(update={"director_ledger": ledger}))
+        owned.pending_brief = pending.model_dump(mode="json")
+        committed = owned.pending_brief
+        await db.commit()
+    set_committed_value(turn.project, "pending_brief", committed)
+    return ToolObservation(json.dumps({"status": "frozen", "creative_state_digest": pending.creative_state.content_digest}))
+
+
+async def probe_reference_seat(db, project: Project, snapshot_id: UUID) -> ToolObservation:
+    from app.models.schemas import MediaInput
+    from app.tools.video.reference_probe import probe_reference_video
+
+    try:
+        summary, jpeg = await probe_reference_video(db, project=project, snapshot_id=snapshot_id)
+    except (ValueError, OSError, BotoCoreError, ClientError) as exc:
+        return ToolObservation(f"Reference video unavailable: {exc}", ok=False)
+    image = MediaInput(type="image", mime="image/jpeg", caption="Reference frames in chronological order",
+                       data_url="data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"))
+    text = json.dumps(summary, ensure_ascii=False)
+    return ToolObservation(text, images=(image,), context_lifetime="project",
+                           context_keys=(f"snapshot:{snapshot_id}:{summary['snapshot_digest']}",), project_text=text)
 
 
 async def capture_web_seat(*, project: Project, args: Any) -> ToolObservation:

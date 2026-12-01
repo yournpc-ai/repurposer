@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | 首稿与即时剪辑 | `create_video` 按 `shots` 数组原序混排媒体、标题、`visual_component` 定制 TSX 幕与 19 个原生块（含支持实拍视频的 `editorial_grid_frame`）；兼容字段 `motion_blocks` 追加在数组末尾。`FirstShot.narration` 与 `MotionBlockShot.narration` 统一走真实 TTS 旁白合成、统一 `voice_id`、按实测时长自扩幕长并挂载对齐字幕（离线回退亦透传统一音色）。支持资源绑定、正交 `style_preset` / `accent_color` 与相邻原生块间 `transition_after`，整稿原子提交 v1；同批次写后读取通过 `turn._batch_commit` 前推读头覆盖 `preview_range` / `inspect_timeline` / `inspect_clip`；`insert_motion_block` 支持平滑自动扩展画布总时长（上限 180s、间隔上限 2s）；`update_motion_block` 幂等空操作返回 `ok=True`（`status="unchanged"`）不误触熔断；`apply_composition_edits` 校验 head 和 digest，保存新的 `CompositionVersion` | 原生调用、版本、结果回执 |
 | 高级实拍剪辑与合成 | `insert_visual` / `update_visual`（画中画、分屏、裁剪、圆角/描边/阴影、`blend_mode` 混合模式、`flip_x/y` 镜像）、`set_layer_order`（单轨 `Track.order` 层序）、`set_mask`（6 种几何蒙版 + 羽化/反选/擦除入场关键帧）、`animate_object`（秒级全属性关键帧）、`set_clip_speed`（`0.25..4.0` 变速 + FFmpeg `atempo` 链保调）、`set_color_grade`（Top 10 电影/胶片级参数化调色 + 局部覆写）、`inspect_source_frames`（归一化坐标网格源帧取证）；全部由 `inspect_timeline` / `inspect_clip` 完整投影，支持「圆角改大、慢放调回 0.75x、滤镜淡一点」式自然语言微调 | 原生调用、版本、结果回执 |
+| 参考片与视觉空镜 | `probe_reference_video` 读取当前项目视频快照，返回节奏、采样构成、音轨与补料边界及一张联系表；`search_stock_media` 记录候选，`import_stock_media` 根据候选固定真实字节。Pexels 使用自身许可并需密钥，Commons 与 Internet Archive 仅接受可验证的 CC0、公版或 CC-BY | 快照、候选集与成员、许可、署名、SHA-256 |
 | 预览与视觉自检 | `preview_range` 读取指定版本和窗口（支持 `ranges` 批量 2–3 个 4–6s 关键短窗）的真实样帧、`audio_windows` 响度与 `masking_warnings`；遇未就绪媒体返回 `pending_media` 并精确点名阻塞窗口的 `clip_id[kind]` | 版本、范围、预览摘要 |
 | 图片、旁白、音乐 | `MediaJob` 复用媒体领域实现，固定 `SourceSnapshot`，结算已有钱包 | 项目、opening、call、Job、claim_token |
 | 音效合成 | `generate_sfx` 经 `apps/render` 调 `@repurposer/sound-engine` v3（24 类 80 配方）零积分确定性合成 48 kHz 立体声 WAV，固定为 `SourceSnapshot`；已有作品时支持传 `place_at_seconds` / `align_peak_at_seconds` / `gain_db` 原子一步落轨至 `effect` 音频轨 | owner、project、spec_sha256、wav_digest、可选版本回执 |
@@ -25,7 +26,7 @@
 - **模型推理分档与 Composer 实时切换（`app/providers/llm/base.py`、`minimax.py`、`ReasoningEffortPill.tsx`）**：
   - 视频编辑/导演轮默认开启 `thinking={"type": "adaptive"}`、`reasoning_effort="xhigh"`、`reasoning_split=True`；
   - Home 与 Chat 输入框均提供 Affect UI 风格的思考深度胶囊（`low` / `medium` / `high` / `xhigh` / `max`，默认 `xhigh`），通过 `ChatRequest.reasoning_effort` / `AnswerRequest.reasoning_effort` 透传并在服务层由 `contextvars`（`bind_reasoning_effort`）按轮生效（0 新 SQL 列）；
-  - 轻量路由、`app/chat/warmup.py` 启动预热与系统提前终止收尾总结（`compose_graceful_partial_reply`）保持 `thinking=False`（`reasoning_effort="low"`）。
+  - 轻量路由、`app/chat/warmup.py` 启动预热与尚未落稿的准备阶段收尾保持 `thinking=False`（`reasoning_effort="low"`）。
 - **四层正交风格解耦 + 7 大内置 Skill**：
   - `analyze_brand`（`app/tools/video/brand.py`）仅返回实测纯事实 `brand_palette_facts`（`website_bg`、`accent_color`、`primary_ink`、`heading_font`、`body_font`、`theme_polarity`），**彻底移除 `recommended_presets` 硬绑定**，避免同一官网永远落入同一视觉模板；
   - 品牌 `accent_color` 与字体可跨 4 套正交 `style_preset` 自由组合，`canvas_bg` 默认由所选风格预设决定；
@@ -35,17 +36,17 @@
   - 无论选哪种视觉风格，高级剪辑成片的底层骨架必须严格服从二选一主时钟：
     1. **旁白驱动型（产品宣传 / 知识讲解 / 口播）**：先定通顺完整的口播文稿并经 `create_video` 一次合成/对齐旁白，以实测毫秒级词轨与 `0.4–0.6s` 幕间气口作为全片切点骨架；
     2. **节拍/音乐驱动型（无旁白快剪 / 悬念预告 / 动态文字）**：先锁定配乐与关键节拍锚点（Beat Grid），画面切点与动效卡准音乐强拍，绝不强行注入旁白。
-  - 围绕主时钟按戏剧需要自由混编 **19 个原生 Motion Block**（含支持实拍视频的 `editorial_grid_frame`）、**8 个 `@repurposer/motion-kit` 原语** 与 **不设幕数上限的定制 TSX `visual_component`**，叠加 Top 10 参数化调色、6 种声明式蒙版、全属性关键帧、Clip 级变速、BGM 自主混音、Sound Engine v3 多轨音效与 5 种电影转场。
+  - 导演按节奏轴组织原生文字、蒙版、变速和关键帧。既有 Motion Block、Motion Kit 与受控 TSX 继续支持历史成片；新增动效依托 HTML 运行时与可组合的运动数学原语。人声、音乐、音效与拟音的四总线迁移及生产验收见[引擎与创作规划](tasks/nextgen-video-engine-and-creation-plan.md)。
 
 ---
 
 ## 3. 提示词组织、静默执行纪律与本地取证 Trace
 
-- **视频编辑系统提示词（`apps/api/app/prompts/chat/video_editor.j2`）**：`assemble_video_round` 复用 `_identity_menu.j2`、`_interaction_constitution.j2` 与 `_markdown_speech.j2`，只承载剪辑美学、通用多源开场与导演三支柱提问、代码画笔语法与制片红线；工具 Schema 与 4 套风格 / 10 套文字预设 / 10 套参数化调色 / 19 个 Block / 80 个音效归位到 `editor.py` 与 `creative_catalog`。尾部动态上下文注入 `current_roadmap` 与通用 Agentic `turn_rhythm`（不破坏静态前缀 KV Cache）。
+- **视频编辑系统提示词（`apps/api/app/prompts/chat/video_editor.j2`）**：`assemble_video_round` 复用 `_identity_menu.j2`、`_interaction_constitution.j2` 与 `_markdown_speech.j2`，只承载剪辑美学、通用多源开场与导演三支柱提问、代码画笔语法与制片红线；工具 Schema 与 4 套风格 / 10 套文字预设 / 10 套参数化调色 / 19 个 Block / 80 个音效归位到 `editor.py` 与 `creative_catalog`。动态尾部投影 `director_ledger`、`current_roadmap` 和 `turn_rhythm`；工具与系统前缀在本轮迭代保持字节一致。
 - **确定性开口节奏、静默白名单与 Schema 参数容错（硬门控）**：
   - 业务层白名单（`turn_tools.py:_enforce_domain_interim_whitelist` + `read_conversation_context`）统一强制除 `export_video` 外的全部非终态工具为 `quiet_interim=True`（`ToolLoopAgent` 内核默认 `quiet_interim=False` 保持不变），常规单轮 `MAX_INTERIM_PROSES_PER_TURN = 1`；
   - `app/agents/arguments.py` 在工具参数校验前执行 Schema 驱动容错（XML `<item>` 数组解包、数值字符串、严格 `object` 节点的 JSON 对象字符串解析与空串回退），保留联合类型字符串分支并记录审计轨迹；
-  - 第 ① 拍在 `ask_user` 前简明说明调研事实；用户作答续行 `iteration == 0` 经 `allow_opening_interim_prose=True` 放行 1 句自然剪辑师口吻开工承接（不占导出前配额）；中间制作/预览/音效全程静默并由 `StepsPlanCard` 实时打勾反馈进度；第 ② 拍在审片通过准备调用 `export_video` 前说 1 句定稿开导；交付收尾回复将 `[视频详情]` 与 `[分镜表]` 自然编织进一句人话；
+  - 第 ① 拍在 `ask_user` 前简明说明调研事实；首次定向答复且路线图尚无 `in_progress` 或 `done` 步骤时，续行首个迭代可说一句开工承接，独立于导出前配额。`freeze_director_ledger` 静默保存拍板结果。路线图已有进行中或已完成步骤时，补问作答后静默继续制作，进度由 `StepsPlanCard` 展示。第 ② 拍在审片通过准备调用 `export_video` 前说 1 句定稿开导；交付收尾回复将 `[视频详情]` 与 `[分镜表]` 自然编织进一句人话；
   - 服务端在存在 `editor_labels` 时关闭原始 `on_delta` 防止内部 ID 泄露，对外输出经 `project_editor_reply` 脱敏；高频编辑工具经 `project_tool_detail` 投影语义化步骤标签。
 - **多会话、上下文压缩与工作台投影**：
   - 同一 `Project` 支持多条独立 `Conversation`（`/projects/$id?c=<conversationId>`），支持 `POST /api/v1/chat/conversations/{id}/compact` 上下文压缩与 `message_feedback` 评估快照；

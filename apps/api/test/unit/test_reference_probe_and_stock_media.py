@@ -1,0 +1,179 @@
+"""Measured reference composition and immutable visual stock boundaries."""
+
+import hashlib
+import io
+from dataclasses import asdict
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import av
+import numpy as np
+import pytest
+from PIL import Image
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.models.tables import Project
+from app.providers import stock_media, storage
+from app.providers.stock_media import StockCandidate, StockMediaError
+from app.tools.video.reference_probe import _inspect
+from app.tools.video.stock_media import import_stock_candidate
+from test.support.media_helpers import encode_mp4
+
+
+def test_reference_probe_reports_sampled_cut_and_unidentified_material(tmp_path):
+    path = tmp_path / "cut.mp4"
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("h264", rate=10)
+        stream.width, stream.height, stream.pix_fmt = 90, 160, "yuv420p"
+        for i in range(20):
+            rgb = np.full((160, 90, 3), 225 if i >= 10 else 25, dtype=np.uint8)
+            for packet in stream.encode(av.VideoFrame.from_ndarray(rgb, format="rgb24")):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    report, sheet = _inspect(path, digest)
+    assert (report["aspect_ratio"], report["fps"], report["duration_seconds"]) == ("9:16", 10, 2)
+    assert (report["width"], report["height"]) == (90, 160)
+    (cut,) = report["rhythm"]["estimated_cut_windows"]
+    assert cut["after_s"] < 1 <= cut["by_s"]
+    assert report["rhythm"]["estimated_shot_seconds"]["median"] == pytest.approx(1, abs=0.1)
+    assert report["visual_mix"]["sample_shares"]["unknown"] == 1
+    assert report["audio_tracks"] == []
+    assert (
+        report["reproduction"]["native_or_procedural"] and report["reproduction"]["needs_material"]
+    )
+    assert hashlib.sha256(sheet).hexdigest() == report["contact_sheet"]["sha256"]
+    frames = report["contact_sheet"]["frames"]
+    assert 2 <= len(frames) <= 9 and frames[0]["seconds"] == 0
+    with Image.open(io.BytesIO(sheet)) as im:
+        assert im.format == "JPEG" and im.height > im.width
+    with pytest.raises(ValueError, match="digest"):
+        _inspect(path, "0" * 64)
+
+
+def test_reference_probe_measures_the_audio_stream(tmp_path):
+    path = encode_mp4(
+        tmp_path / "audio.mp4",
+        width=160,
+        height=90,
+        fps=10,
+        frames=20,
+        audio=True,
+        audio_rate=48000,
+        tone_hz=220,
+        fill_rgb=(40, 90, 150),
+    )
+    report, _ = _inspect(path, hashlib.sha256(path.read_bytes()).hexdigest())
+    (stream,) = report["audio_tracks"]
+    assert stream["codec"] == "aac" and stream["sample_rate_hz"] == 48000
+    assert stream["duration_seconds"] == pytest.approx(2, abs=0.1)
+    assert report["rhythm"]["estimated_cut_windows"] == []
+    assert report["visual_mix"]["confidence"] == "low"
+    assert set(report["visual_mix"]["sample_shares"]) == {
+        "live_action",
+        "graphic_text",
+        "motion_graphics_2d",
+        "render_like_3d",
+        "unknown",
+    }
+
+
+def _candidate():
+    return StockCandidate(
+        provider="wikimedia",
+        provider_id="234",
+        kind="image",
+        title="Mountain pass",
+        author="Photographer",
+        source_url="https://commons.wikimedia.org/wiki/File:Mountain_pass.jpg",
+        media_url="https://upload.wikimedia.org/wikipedia/commons/1/12/Mountain_pass.jpg",
+        license="CC-BY 4.0",
+        license_url="https://creativecommons.org/licenses/by/4.0/",
+    )
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"media_url": "https://169.254.169.254/latest/"},
+        {"media_url": "https://upload.wikimedia.org@127.0.0.1/private"},
+        {"license_url": "https://creativecommons.org/licenses/by-sa/4.0/"},
+        {"license": "CC0"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_import_rejects_persisted_unsafe_destination_or_license(override, monkeypatch):
+    member = _candidate()
+    archived = {**asdict(member), "member_index": 0, "attribution": member.attribution, **override}
+    set_id = uuid4()
+    db = AsyncMock(spec=AsyncSession)
+    db.scalar.return_value = {
+        "events": [{"kind": "stock_set", "candidate_set_id": str(set_id), "members": [archived]}]
+    }
+    fetch = AsyncMock()
+    monkeypatch.setattr(stock_media, "refresh_candidate", fetch)
+    with pytest.raises(StockMediaError):
+        await import_stock_candidate(
+            db,
+            project=Project(id=uuid4(), user_id=uuid4()),
+            conversation_id=uuid4(),
+            candidate_set_id=set_id,
+            member_index=0,
+        )
+    fetch.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_import_fixes_real_stock_bytes_provenance_and_rejects_damaged_replay(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
+    picture = io.BytesIO()
+    Image.new("RGB", (10, 12), "olive").save(picture, format="PNG")
+    data = picture.getvalue()
+    sha = hashlib.sha256(data).hexdigest()
+    member = _candidate()
+    monkeypatch.setattr(stock_media, "refresh_candidate", AsyncMock(return_value=member))
+    monkeypatch.setattr(stock_media, "download_candidate", AsyncMock(return_value=data))
+    set_id = uuid4()
+    project = Project(id=uuid4(), user_id=uuid4())
+    args = dict(project=project, conversation_id=uuid4(), candidate_set_id=set_id, member_index=0)
+    archive = {
+        "events": [
+            {
+                "kind": "stock_set",
+                "candidate_set_id": str(set_id),
+                "members": [
+                    {**asdict(member), "member_index": 0, "attribution": member.attribution}
+                ],
+            }
+        ]
+    }
+    db = AsyncMock(spec=AsyncSession)
+    db.get.return_value = None
+    db.scalar.return_value = archive
+    result = await import_stock_candidate(db, **args)
+    asset, snapshot = (call.args[0] for call in db.add.call_args_list)
+    assert snapshot.asset_id == asset.id and snapshot.origin_project_id == project.id
+    assert result["sha256"] == result["snapshot_digest"] == snapshot.digest == sha
+    assert result["origin"] == asset.meta["origin"] == snapshot.meta["origin"]
+    assert {
+        key: result["origin"][key]
+        for key in ("source_url", "license", "provider", "attribution", "sha256")
+    } == {
+        "provider": member.provider,
+        "source_url": member.source_url,
+        "license": member.license,
+        "attribution": member.attribution,
+        "sha256": sha,
+    }
+    assert await storage.read(snapshot.storage_key) == data
+    db.get.return_value = asset
+    db.scalar.side_effect = [archive, snapshot, archive, snapshot]
+    assert (await import_stock_candidate(db, **args)) == result
+    storage.local_storage_path(snapshot.storage_key).write_bytes(b"damaged")
+    with pytest.raises(StockMediaError, match="SHA-256"):
+        await import_stock_candidate(db, **args)
+    stock_media.download_candidate.assert_awaited_once()

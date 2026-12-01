@@ -12,6 +12,10 @@ from app.chat.editor import EDITOR_TOOLS, _MILESTONE_SPEECH_EDITOR_TOOLS
 from app.chat.perception import perception_chat_tools
 from app.models.schemas import (
     AnalyzeBrandArgs,
+    DirectorLedger,
+    ImportStockMediaArgs,
+    ProbeReferenceVideoArgs,
+    SearchStockMediaArgs,
     LoadSkillArgs,
     ImportSfxArgs,
     PlanAnswerArgs,
@@ -264,6 +268,27 @@ def _video_material_tools() -> list[ChatTool]:
         ))
 
     return [
+        ChatTool(
+            name="probe_reference_video", terminal=False, batchable=True,
+            params_model=ProbeReferenceVideoArgs,
+            description="Inspect a fixed reference video in this project. Returns measured timing and audio, inferred visual mix, contact sheet and limits on recreating it.",
+            presentation=ToolPresentation("read", "chat.activity.inspectSourceFrames", "chat.activity.inspectSourceFramesDone"),
+        ),
+        ChatTool(
+            name="freeze_director_ledger", terminal=False, batchable=True, params_model=DirectorLedger,
+            description="Save the agreed rhythm, visual anchor, scene material roles and reference findings in the project creative state before production.",
+            presentation=NATIVE_PRESENTATION,
+        ),
+        ChatTool(
+            name="search_stock_media", terminal=False, params_model=SearchStockMediaArgs,
+            description="Find licensed B-roll images or footage. Saves a candidate set and returns its ID and indexed members for immediate import.",
+            presentation=ToolPresentation("read", "chat.activity.videoMaterials", "chat.activity.videoMaterialsDone"),
+        ),
+        ChatTool(
+            name="import_stock_media", terminal=False, params_model=ImportStockMediaArgs,
+            description="Import one member of a saved B-roll set into this project. Returns the fixed source, verified license, attribution and digest.",
+            presentation=ToolPresentation("read", "chat.activity.videoMaterials", "chat.activity.videoMaterialsDone"),
+        ),
         ChatTool(
             name="prepare_video_materials",
             terminal=False,

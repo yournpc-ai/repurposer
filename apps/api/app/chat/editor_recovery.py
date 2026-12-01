@@ -1,10 +1,14 @@
 """Reconcile interrupted Chat replies from editor writes in the immutable store."""
 
+import asyncio
+from collections import Counter
 from datetime import UTC, datetime
+from json import JSONDecodeError
 from uuid import UUID
 
+import httpx
 import structlog
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import String, cast, func, or_, select
 
 from app.models.tables import Composition, CompositionVersion, Conversation, Message, Output, Project
@@ -74,6 +78,7 @@ def _stopped_turn_text(opening) -> str:
 
 
 class _GracefulCloseNote(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     reply: str = Field(min_length=8, max_length=900)
 
 
@@ -115,152 +120,125 @@ async def _recent_completed_activity_summary(db, opening: Message) -> list[str]:
     return seen
 
 
-async def compose_graceful_partial_reply(
-    db,
-    opening,
-    reason,
-    *,
-    edits=None,
-    allow_without_edits: bool = False,
-) -> str | None:
-    """Compose a polite, natural genius-editor closing note when a turn pauses or fails early."""
-    from app.chat.service import _prefers_zh
+def _saved_action(tool, version, base, zh):
     from app.editing.store import content_of
+
+    label = EDIT_LABELS.get(tool, ("调整剪辑", "edit the draft"))[0 if zh else 1]
+    if tool != "extend_still" or base is None:
+        return label
+
+    before = content_of(base)
+    after = content_of(version)
+    ends = {c.clip_id: c.range.end for t in before.timeline.tracks for c in t.clips}
+    for track in after.timeline.tracks:
+        for clip in track.clips:
+            previous = ends.get(clip.clip_id)
+            if previous is None or previous >= clip.range.end:
+                continue
+            seconds = (clip.range.end - previous) / after.settings.timebase
+            names = {"image": ("图片", "image"), "shape": ("图形", "shape"), "text": ("文字", "text")}
+            name = ("字幕", "caption") if track.role == "caption" else names.get(clip.object.kind, ("片段", "clip"))
+            action = f"{name[0]}延长了 {seconds:g} 秒" if zh else f"extended the {name[1]} by {seconds:g} seconds"
+            main_picture = [c for t in after.timeline.tracks if t.kind == "visual" and t.role == "main" for c in t.clips]
+            if main_picture and all(ends.get(c.clip_id) == c.range.end for c in main_picture):
+                action += "，没有延长主画面" if zh else ", without extending the main picture"
+            return action
+    return label
+
+
+async def _saved_edit_reply(db, opening, reason, edits, zh):
+    from app.pipeline.outputs import is_delivered_output
+
+    actions = Counter()
+    saved = {}
+    for marker, version in edits:
+        tool = marker["tool"]
+        base = await db.get(CompositionVersion, version.base_version_id) if tool == "extend_still" else None
+        action = _saved_action(tool, version, base, zh)
+        actions[action] += 1
+        saved[version.composition_id] = version.id
+
+    changes = ("、" if zh else ", ").join(
+        action if count == 1 else f"{action} ×{count}" for action, count in actions.items()
+    )
+    lines = [f"草稿已保存。{changes}。" if zh else f"I saved this edit pass ({changes}) to your draft.", reason]
+    heads = await db.execute(select(Composition.id, Composition.current_version_id).where(Composition.id.in_(saved)))
+    if any(head != saved[comp_id] for comp_id, head in heads):
+        lines.append("此后作品还有其他已保存的修改。" if zh else "The draft has also changed since these edits.")
+
+    # Only a delivery card in this chat whose Output still matches its provenance is usable.
+    deliveries = await db.execute(
+        select(Output, Message.turn_id)
+        .join(Message, Message.intent["output_refs"].has_key(cast(Output.id, String)))
+        .join(Conversation, Conversation.id == Message.conversation_id)
+        .where(
+            Message.conversation_id == opening.conversation_id, Message.role == "assistant",
+            or_(Message.seq < opening.seq, Message.turn_id == opening.id),
+            func.coalesce(Message.intent["delivered_version"], Message.intent["reviewed_version"])
+            == Output.render_spec["provenance"],
+            Output.project_id == Conversation.project_id,
+            Output.composition_id.in_(saved), Output.archived_at.is_(None),
+        ).order_by(Message.seq.desc())
+    )
+    delivered = next(((output.id, turn_id) for output, turn_id in deliveries if is_delivered_output(output)), None)
+    if delivered:
+        if delivered[1] == opening.id:
+            lines.append("这轮交付的成片可以从交付消息打开。" if zh else "You can open this turn’s film from its delivery message.")
+        else:
+            lines.append("之前交付的成片仍可从原消息打开。" if zh else "You can open the previously delivered film from its original message.")
+
+    receipts = await db.scalars(select(Message).where(
+        Message.turn_id == opening.id, Message.conversation_id == opening.conversation_id,
+        or_(Message.intent.has_key("ask_activity_id"), Message.intent.has_key("media_permission"),
+            Message.intent.has_key("media_job"), Message.intent.has_key("export_job")),
+    ).order_by(Message.seq))
+    for receipt in receipts:
+        intent = receipt.intent
+        if receipt.question and not receipt.answer:
+            if "media_permission" in intent:
+                lines.append("还有一项费用等待确认。" if zh else "A charge still awaits your approval.")
+            elif question := receipt.question.get("question"):
+                lines.append(question)
+        elif ("export_job" in intent or "media_job" in intent) and receipt.content:
+            if not delivered or (intent.get("media_result") or {}).get("output_id") != str(delivered[0]):
+                lines.append(receipt.content)
+    lines.append("可以从当前稿接着改。" if zh else "We can keep editing from the current draft.")
+    return ("" if zh else " ").join(lines)
+
+
+async def compose_graceful_partial_reply(db, opening, reason, *, edits=None, allow_without_edits=False) -> str | None:
+    """Committed edits speak for themselves. A preparation-only turn can use a short closing note."""
+    from app.chat.service import _prefers_zh
     from app.providers.llm import get_llm_client
+    from app.providers.llm.base import LLMError
 
     if edits is None:
         edits = await _committed_edits(db, opening)
     zh = _prefers_zh(opening.content or reason)
+    if edits:
+        return await _saved_edit_reply(db, opening, reason, edits, zh)
+    if not allow_without_edits:
+        return None
 
-    if not edits:
-        if not allow_without_edits:
-            return None
-        steps = (opening.intent or {}).get("steps") or []
-        done_steps = [
-            str(s.get("title") or "").strip()
-            for s in steps
-            if isinstance(s, dict) and s.get("status") == "done" and s.get("title")
-        ]
-        active_steps = [
-            str(s.get("title") or "").strip()
-            for s in steps
-            if isinstance(s, dict) and s.get("status") in {"in_progress", "stopped"} and s.get("title")
-        ]
-        completed_tools = await _recent_completed_activity_summary(db, opening)
-        fallback = (
-            "刚刚在准备成片方案的中途遇到了服务中断，前面的素材调研和方向确认都还保留着，尚未生成这一版草稿。\n\n你可以直接点「重试」或回复「继续」，我会接着刚才的进度直接开始剪辑。"
-            if zh
-            else "The run was interrupted mid-preparation before saving a new draft, though all gathered materials and your confirmed direction are still intact.\n\nClick Retry or say 'continue' and I'll pick up right where we left off."
-        )
-        try:
-            client = get_llm_client()
-            lang_rule = (
-                "用自然、克制、有品位的中文回复（2 句短段）。"
-                if zh
-                else "Reply in crisp, warm, restrained English (2 short sentences)."
-            )
-            system = (
-                "你是 Rookie——一位审美顶级、礼貌从容的天才视频剪辑师。本轮在正式落轨生成草稿前被系统意外中断（例如服务重载或上游超时），但已读过的素材与用户确认过的方向都在上下文中完整保留。"
-                f"{lang_rule}"
-                "要求：\n"
-                "1. 真诚简短交代目前已经完成了哪些前期准备（如已读完官网/素材、确认好方向），当前还未写入新草稿，没有丢进度。\n"
-                "2. 绝不暴露任何内部工具名、报错堆栈、服务重启或技术参数。\n"
-                "3. 明确提示用户直接回复「继续」或点击重试，即可顺着当前方案立刻开剪。\n"
-                '4. 严格只输出一个合法 JSON 对象：{"reply": "你的回复正文"}，不要输出额外解释或 Markdown 代码块。'
-            )
-            facts = (
-                f"用户原始需求：{(opening.content or '')[:300]}\n"
-                f"已完成的计划步骤：{'、'.join(done_steps) or '已完成前期素材与方向准备'}\n"
-                f"中断时正在推进的步骤：{'、'.join(active_steps) or '准备初稿编排'}\n"
-                f"已完成的准备环节数：{len(completed_tools)}\n"
-                f"中断原因：{reason}"
-            )
-            note = await client.generate(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": facts},
-                ],
-                response_model=_GracefulCloseNote,
-                temperature=0.4,
-                thinking=False,
-                timeout_s=12.0,
-            )
-            reply = (note.reply or "").strip()
-            if reply:
-                return reply
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("compose_graceful_partial_reply_no_edits_fallback", error=str(exc))
-        return fallback
-
-    latest_marker, latest_version = edits[-1]
-    comp = await db.get(Composition, latest_version.composition_id)
-    comp_name = (comp.name if comp and comp.name else "")
-    scene_count = 0
-    duration_s = 0.0
-    try:
-        comp_content = content_of(latest_version)
-        scene_count = len(comp_content.scenes)
-        rate = comp_content.settings.timebase or 30
-        max_end = max(
-            (c.range.end for tr in comp_content.timeline.tracks for c in tr.clips),
-            default=0,
-        )
-        duration_s = round(max_end / rate, 1)
-    except Exception:  # noqa: BLE001
-        pass
-
-    latest_ver = latest_version.version
-    action_summary = []
-    seen_tools: set[str] = set()
-    for marker, _ in edits:
-        tool = marker.get("tool") or ""
-        if tool and tool not in seen_tools:
-            seen_tools.add(tool)
-            label = EDIT_LABELS.get(tool)
-            if label:
-                action_summary.append(label[0 if zh else 1])
-
-    fallback = (
-        f"这一轮我在细节精修上先停在了当前最新稿（第 {latest_ver} 版{f'，约 {duration_s:g} 秒、{scene_count} 幕' if duration_s > 0 else ''}），已经把初稿结构、画面动效和文字都妥善保存下来了。\n\n你可以先点开下方卡片看一眼当前版本——如果整体节奏满意，告诉我直接导出正式 MP4；或者指明哪一幕想再打磨，我马上接着调。"
-        if zh
-        else f"I paused the final polish pass here so we wouldn't spin, and your latest editable draft (v{latest_ver}{f', ~{duration_s:g}s across {scene_count} scenes' if duration_s > 0 else ''}) is safely saved.\n\nTake a quick look at the draft card below—let me know if you'd like me to export it straight to MP4 or refine any specific beat."
+    steps = (opening.intent or {}).get("steps") or []
+    done = [s["title"] for s in steps if s.get("status") == "done" and s.get("title")]
+    tools = await _recent_completed_activity_summary(db, opening)
+    system = (
+        "用简短、自然的中文，从剪辑师的角度说明已经完成的准备、还没保存新草稿以及如何回复「继续」。"
+        if zh else "As the editor, briefly explain the completed preparation, that no new draft was saved, and how to continue."
     )
     try:
-        client = get_llm_client()
-        lang_rule = "用自然、克制、有品位的中文回复（2–3 句短段）。" if zh else "Reply in crisp, warm, restrained English (2–3 short sentences)."
-        system = (
-            "你是 Rookie——一位审美顶级、礼貌从容的天才视频剪辑师。本轮自动精修在正式导出前提前停下了，但最新可编辑草稿已经完整保存。"
-            f"{lang_rule}"
-            "要求：\n"
-            "1. 像靠谱的剪辑搭档一样礼貌交代现状：说明当前最新稿里已经搭好了什么（整体结构、画面与文案/字幕等），绝不要机械罗列「已保存：第1版、第2版、第3版…」。\n"
-            "2. 轻描淡写、真诚地说明最后一处微调暂且收住，没有继续空转，避免暴露任何内部工具名、报错、护栏或技术参数（如色号、LUFS、BPM）。\n"
-            "3. 顺手引导用户点开下方草稿卡片预览，并给出清晰下一步：满意可直接让导出正式 MP4，或指出哪一幕想继续微调。\n"
-            '4. 严格只输出一个合法 JSON 对象：{"reply": "你的回复正文"}，不要输出额外解释或 Markdown 代码块。'
-        )
-        facts = (
-            f"用户原始需求：{(opening.content or '')[:300]}\n"
-            f"作品名称：{comp_name or '未命名'}\n"
-            f"当前最新已保存版本：第 {latest_ver} 版"
-            + (f"（约 {duration_s:g} 秒，{scene_count} 幕）" if duration_s > 0 else "")
-            + f"\n本轮已完成的制作环节：{'、'.join(action_summary) or '初稿与细节调整'}\n"
-            f"提前收尾原因：{reason}"
-        )
-        note = await client.generate(
-            [
-                {"role": "system", "content": system},
-                {"role": "user", "content": facts},
-            ],
-            response_model=_GracefulCloseNote,
-            temperature=0.4,
-            thinking=False,
-            timeout_s=12.0,
-        )
-        reply = (note.reply or "").strip()
-        if reply:
-            return reply
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("compose_graceful_partial_reply_fallback", error=str(exc))
-    return fallback
+        async with asyncio.timeout(12):
+            note = await get_llm_client().generate(
+                [{"role": "system", "content": system + " State only the supplied facts. Omit internal tool names. Return JSON with a reply field."},
+                 {"role": "user", "content": f"Reason: {reason}\nCompleted steps: {done}\nCompleted tools: {tools}"}],
+                response_model=_GracefulCloseNote, temperature=0.4, thinking=False, timeout_s=12.0,
+            )
+        return note.reply
+    except (LLMError, httpx.HTTPError, JSONDecodeError, TimeoutError) as exc:
+        logger.warning("compose_graceful_partial_reply_no_edits_fallback", error=str(exc))
+        return (f"{reason}这轮还没有保存新草稿。回复「继续」，我会接着准备。"
+                if zh else f"{reason} No new draft was saved. Say ‘continue’ and I’ll pick up from here.")
 
 
 async def report_committed_edits(

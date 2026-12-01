@@ -1,62 +1,36 @@
 # PROGRESS — 进展、排期与需求池
 
-I6 有条件收官。通用文字动画与显式 Skill 的 OxValue 宣传片均已交付两个固定版本，Chrome 验证播放、刷新与下载。I7 第一批在隔离库完成两条真实 MiniMax 旅程。导出成功后强杀 API，恢复沿原 opening 审片及交付，只扣费一次。OxValue 第二镜头由模型修改两个已有位移点，保留缩放和六段旁白；新版预览和正式 MP4 已比对全部 270 帧。[I7 实测边界](tasks/agent-editor-evidence/iteration-7/README.md)。费用、恢复偏差及实测边界见[最终验收记录](tasks/agent-editor-evidence/iteration-6/final-closure.md)。
-
-**2026-11-22 成片存储策略更新**　正式导出与素材共用当前公开 TOS 桶。新成片写入 `exports/`，既有公开测试成片按原对象地址回放。成片预览使用公开直链，上传与带文件名的下载继续使用签名。项目、版本、导出费用和交付检查仍由原有接口负责。下方关于私有桶的记录属于此前的验收环境。
-
-> 更新至 2026-11-30。Agent Editor 的当前顺序见 §0，作品模型和验收标准以 [主合同](tasks/new-agent.md) 为准。下方历史官网项目的阶段和开放事项继续用于核对各自项目。
+> 更新于 2026-12-01。作品模型和验收标准见 [Agent 合同](tasks/new-agent.md)。
 
 ## 0. 当前里程碑与施工序列
 
-**当前进展（2026-12-01 · 前台 C 交付 + Stage 3A 真实标杆成片上架 + 旧任务文档大清理与新主规划合拢 `feat/next`）：** 跳过 AI 抠像（5 支北极星参考成片核验 0/5 需要抠像），完成 **前台 C**：首页 `DemoGallery.tsx` 与 Postgres `showcase_demos`（单头线性迁移 `n1a07_showcase_styles`）升级为 5-Tab 动态分类（`discover`/`vlog`/`visual-craft`/`product-promo`/`explainers`）+ 双模式 Hover 严格分流（开放式 `Use prompt` 原文进 `brief=true` vs 绑定蓝图 `Use template` 弹 `TemplateFillDialog` 槽位弹窗，附跨用户精确版本窄授权与首条 Chat 槽位校验）+ Landing V2 诚实同步；已将 Stage 3A 实测验收的两支真实 Rookie 成片（**《Sojourn in Japan》胶片旅拍 Vlog**、**《HORIZON / TIDE / QUIET》瑞士动态网格**）及 WebP 封面上传公有 TOS 并写入 `showcase_demos`。现已删除 `docs/tasks/` 下全部已完结/散落历史任务稿，并按严格依赖序（拒绝提前做临时占位与返工，冻结旧 Remotion MotionKit/积木扩张与提前量产样片）将全部待做项统一合拢至 [下一代视频引擎与创作主规划](tasks/nextgen-video-engine-and-creation-plan.md)（Phase 0 引擎 Spike → Phase 1 HTML/音频运行内核 → Phase 2 新风格体系与自检 → Phase 3 Live `iframe` 实时预览与框选 → Phase 4 一次性产出全品类标杆片与公开 `Use template` 模板卡）。
+Chat 支持多幕混合素材、局部编辑、可播放预览、固定版本交付和按槽换料。首页展示已发布的旅拍 Vlog 与动态网格样片；普通提示进入 Chat，模板按固定蓝图填写槽位。正式成片写入公开 TOS 的 `exports/`，旧成片使用原地址，下载带文件名的签名链接，项目权限和费用仍由交付接口核验。
 
-**前置基线（2026-11-30 · Mid-Run Ask + 单树隔离渲染 + Vlog 高级剪辑原语全套落盘）：** 已完成 Mid-Run & 修改轮 `ask_user` 同轨续跑与统一 `working_context`、`remotion-project` 单树隔离渲染、MotionKit L1/L2、Sound Engine v3、6 种声明式几何蒙版、全属性秒级关键帧（`animate_object`）、Clip 级通用变速、Top 10 参数化电影调色、支持视频源的 `editorial_grid_frame`、视频/图片画中画与外观微调、`set_layer_order`、`inspect_source_frames` 与 7 大内置 Skill。完整端到端流程图见 [Chat 架构](CHAT_ARCHITECTURE.md) 与 [Agent 执行架构](AGENT_ARCHITECTURE.md)。
+- **导演与素材。** 冻结参考视频后读取证据，一轮确认影响方向的决定，再记录节奏、视觉和逐幕用料。视觉空镜经候选检索和授权来源固定，历史版本沿原快照回放。
+- **渲染与声音。** 现役 Renderer 与 Web Player 共用作品规格，音效由 Sound Engine 输出 48 kHz 立体声 WAV。自研 HTML 薄帧核使用按幕视觉与音频双缓存；标准 FFmpeg 四总线分别处理 voice、music、sfx、foley。生产集成和目标机验收由内核泳道负责。渲染音频时钟切换仍待 Linux x86_64 验收与旧缓存排空。[渲染合同](RENDERING.md) · [声音合同](MUSIC_ARCHITECTURE.md)
+- **动效与后续交付。** 新增动效从几何蒙版、时间曲线、字体轴和空间坐标组合；旧原生块、既有蓝图和 Output 保持可读。新原语及 Style v2、对比审片、首次自动交付阻断和导演 Skills 各按依赖验收。实时预览及编号槽位脱敏模板就绪后再批量发布标杆。[引擎与创作主规划](tasks/nextgen-video-engine-and-creation-plan.md)
 
-**主仓声音与多幕基线：** 浏览器与 Renderer 共用 Sound Engine v3 确定性音效合成，输出 48 kHz 立体声 WAV。Studio Sound Lab 提供影视与交互两域、24 类共 80 个配方的试听和七维调音，可将所选声音及参数引用到对话。Agent 可调整时长、将实测峰值对齐切点，再把固定音源写入工程。旧版本沿原快照回放。声音合同与主观实听的验收边界见[声音架构](MUSIC_ARCHITECTURE.md)。
+### 0.1 仍需验证的边界
 
-多幕商业宣传片支持混合素材、转场、配乐包络与单幕续改。已交付作品可保存为 Skill，按槽位替换文案和素材进行复刻。Renderer 音频时钟的生产切换仍待 Linux x86_64 验收与旧缓存排空。真实模型验收使用 MiniMax；隔离 Gemini 适配器的实测仍需凭据，后续渲染与风格演进统一见 [下一代视频引擎与创作主规划](tasks/nextgen-video-engine-and-creation-plan.md)。
-
-### 0.1 里程碑状态
-
-- **Batch 2 · 多幕商业 MG 宣传片与 Skill + Slot 同款复刻（DONE · 已合入 `main@857d475a`）。** 0 新 SQL 表交付多幕商业 MG（`statement_hook` / `metric_grid` / `closing_cta` + `callout`/`pill_caption` + `crossfade` + BGM 淡入淡出/闪避 + `swoosh_cut` + `resources[0..N]` staging）与可复用蓝图闭环（`save_composition_as_skill` / `instantiate_skill_blueprint`，事务外合成 SFX + 实测旁白自适应幕长 + 相对切点重锚音效）；8,000 字符对话窗 128 次模型调用实测截断率 6.25%、0 约束丢失。证据范围注：Batch 2 真实旅程未复跑重复授权 `409` 与 Chrome 禁缓存硬刷新恢复（沿用 Batch 1 回归基线）；`batch2a-evidence/evidence.json` 为 v39 快照，最终交付成片为移除误框 `callout` 后的 v40。
-
-- **Batch 1 · OxValue 首个专业 MG 音画镜头（DONE · 已合入 `main@0171cfda`）。** 交付 `packages/sound-engine`（5 配方 `-2.0 dBFS` 归一化）、Path β 原生 `MotionBlockObject`（`kinetic_title` / `product_showcase`）、统一二级分类元数据、`generate_sfx`/`edit_audio_clip`/`insert_motion_block`/`update_motion_block`、曲库与 11 个活体验证 MiniMax 音色及 3-Round 真实 Chat 五面验收。
-
-- **I8 基础专业编辑切片已阶段封板。** 已有视频的固定图片插入、同对象续改、局部与整片回放、无预览诚实收尾、P0 部分写入结算、双图 QuestionDock 指定续行、授权交付与强杀恢复均有真实记录。跨素材开放方差与 Scenario C 留作后续回归样本。[P1 实测](tasks/agent-editor-evidence/iteration-8/final-acceptance/README.md#p1-普通编辑与结束--2026-11-23) · [P0 验收](tasks/agent-editor-evidence/iteration-8/final-acceptance/p0-partial-settlement.md)
-
-- **Renderer 音频时钟候选（已合入 `main@17b0e3dc`，待生产发布门禁）。** Remotion 4.0.484 候选已在 macOS/Linux ARM64 验证并补齐 `verifyAudioWindow` 基线探测失败闭与注错测试（`audio.test.ts`），生产切换尚待 Linux x86_64 目标架构验收与旧缓存排空。[采样与容器证据](experiments/renderer-aac/backport-4.0.484/REPORT.md) · [ARM64 日志](tasks/agent-editor-evidence/iteration-8/final-acceptance/arm64.txt) · [生产只读回执](tasks/agent-editor-evidence/iteration-8/final-acceptance/production.txt)
-
-- **冻结研究边界（不进入 Batch 1 主线）。** 自有薄渲染核心 C 的同场景跨视频 CSS 合成与受控 WAAPI 240 帧确定性研究已收官，暂不替换生产 Renderer；`remotion-project` 受控 TSX 已接普通 Chat 与无网 Linux Sidecar，生产目标机验收仍开放。原创 Whoosh/Impact/Click 声学研究已收官，产品正式升级为洁净室共享纯 TS 分层包 `packages/sound-engine`。[视觉合同](VIDEO_PROJECT.md) · [声音合同](MUSIC_ARCHITECTURE.md) · [渲染合同](RENDERING.md)
-
-- 6A 已在原验收库核对回归记录，并以真实认领函数复现跨时钟误回收。历史首个 token 与供应商最终账单未留证。详见 [执行审计](tasks/agent-editor-evidence/iteration-6/README.md)。6B 已在真实隔离栈完成原接缝、片尾卡、强杀恢复和十用户私有播放。TOS 建桶返回 403，云端上线待验。[6B 验收](tasks/agent-editor-evidence/iteration-6/export.md)。
-
-- 6C 隔离验收使用 PostgreSQL 5966。合成文字卡经原生导出处理函数、ExportJob 和 Renderer 写入现有 TOS；按不可变版本配置公开测试许可。对象匿名 GET 为 200，其他用户访问应用的 Output、签发与下载入口均为 403。事故旁白历史回放和原库删除盘点等待只读实例或一致性备份。[真实 TOS 导出记录](tasks/agent-editor-evidence/iteration-6/public-test-export.json)
-
-- 6C 在隔离库完成三类 MediaJob 的实际生成、跨项目图片隔离、原生多调用、进程强杀与恢复费用确认。事故原库仅供历史研究。[媒体验收及首错](tasks/agent-editor-evidence/iteration-6/media.md)
-
-- 6D 已从 Agent 主线删除 Workflow/Graph/Run/Step。隔离库从零安装、两次十用户窗口、同项目边生成或边导出边编辑及原 opening 交付均有实测记录。五个新项目的用户旅程、实际积分、首错及重试按样本登记。[6D 验收](tasks/agent-editor-evidence/iteration-6/6d-acceptance.md) · [Chat 文件交接](tasks/agent-editor-evidence/iteration-6/ui-handoff.md)
-
-- **I5 跨素材首次验收。** 六个独立素材原始首次验收仍为 3 完整、2 部分、1 失败，跨素材普遍稳定尚未证明。三条未完整通过任务已完成首错归因和最小闭环：开放演讲复测在 17 次请求内交付、字幕本轮目标完整，但开放与单人仍有视觉误述；两个新增独立素材主任务达成。接缝、片尾卡和媒体生成回归被 Worker fencing/固定音频恢复故障阻断，不能算作保持成功。主观音频、自然语言事实和开放任务稳定性仍开放。[主合同](tasks/new-agent.md) · [首错归因与最小闭环](tasks/agent-editor-evidence/iteration-5/closure/cross-material/first-error-repair/README.md)
-
-- **R1 — Core Product Beta：已封板**。实现与验收已闭环；baseline LLM 方差族 S1 / S6f / S10 仍是登记的开放观察项，不作为新的 release regression 自动放大范围。验收以当前合同与验证登记为准。
-- **既有 Chat-only Video Project 验收范围**：Project / Composition / CompositionVersion、Track/Clip/Object、Skill 和 video-spec 承重；创作、修订、授权、交付与观看在同一 Chat。P8/P9 已完成指定退役与真实验收，旧 Film、旧文案产品、旧 Clip/ClipSpec 和多 Output 画廊不再作为现役实现。剩余主观视听、许可、完整 live 矩阵、部署与发布统一按 `tasks/skill-package-promo-video.md` 及其创作循环合同推进。
-- **R1.1 — Commercial / Distribution：支付首批 ACTIVE，其余排期挂起**。Stripe 一次性积分充值已落码并通过本地真实付款主旅程，重放/并发等验收、公网 test 与 live 仍未完成，范围与合同见 §0.3；落码与本地主链通过不代表可 live 收款。
+- 多幕模板的重复授权与无缓存硬刷新、跨素材开放创作与 Scenario C、精确选区编辑、主观音画、成品事实陈述和完整 live 矩阵仍需验收。受控 TSX 的生产目标机、第三方许可、部署与公开发布分别核对。隔离 Gemini 适配器实测仍需凭据。
+- Worker 租约与固定音频恢复、并发私有播放、云端建桶权限保留上线验收；事故原库旁白回放与删除盘点需要只读实例或一致备份，供应商最终账单和首 token 时间缺原始凭据。模型方差 S1、S6f、S10 仍按验证登记观察。
+- 一次性积分充值的本地固定金额主旅程已有单笔入账证据。金额链、并发重放、公网回调与 live 配置的开放项见 §0.3。
 
 ### 0.2 Active batch 与开放事项
 
-“当前”表示本轮优先；“开放”表示仍有未实现、未验证或阻塞事项，但不等于已授权立即施工。Agent Editor 的当前优先级以本节和 [Batch 2 合同](tasks/batch2-multiscene-skill.md) 为准；唯一执行架构见 [主合同](tasks/new-agent.md)。其余项目按各自合同登记，旧官网批次与历史 Run 展示不构成本主线的开工条件。完成项从本表移除；长期约束归母文档，未验收项不得写成完成。
+“当前”表示本轮优先；“开放”表示尚有未实现、未验证或阻塞事项。施工优先级由本节和[主规划](tasks/nextgen-video-engine-and-creation-plan.md)确定。
 
 | 状态 | 工作 | 当前事实与下一步 | 状态 / 合同 |
 |---|---|---|---|
 | **当前（独立门禁）** | **Renderer 音频时钟候选生产切换** | `verifyAudioWindow` 基线探测失败闭与注错单测已合入 `main@17b0e3dc`；待执行 Linux x86_64 目标架构验收、旧缓存排空与生产切换。 | [渲染合同](RENDERING.md) / [I8 候选证据](tasks/agent-editor-evidence/iteration-8/final-acceptance/README.md) |
-| 历史验收 | **Agent Editor · 首错归因与最小闭环** | 六个独立素材原始首次仍为 3 完整、2 部分、1 失败，不回填分母。单人是最终视觉陈述过强，字幕是审阅已指出硬要求未满足后仍交付且漏报，开放演讲首错是已有作品上误用 `create_video`。本轮仅调整现有停止/未满足项 Prompt，并在固定源预览补源音频事实。原话复测中字幕本轮目标完整，开放 17 次请求交付但仍有留边误述，单人仍有手部误述；两个新增独立素材主任务达成。双人视觉编辑与 API 续改保持；接缝、片尾卡、媒体生成三项回归因 Worker fencing/固定音频恢复失控未通过。当前 API core 509、Web 44 文件/411、Renderer 28 通过，三份新 Output 实播/硬刷新、Stop 和 Studio 续发已核验。开放审美、主观音频、自然语言事实与 Worker 故障仍未关闭。 | [首错、五面、费用与开放项](tasks/agent-editor-evidence/iteration-5/closure/cross-material/first-error-repair/README.md) |
-| 历史项目 | **Chat-only 视频创作主链** | 已验证 URL 首稿/确认/钉版交付、真实上传选段/字幕/配音、重复确认幂等，以及缓存重传后同片刷新播放。保存版局部修订已改为直接 Op 批与当前目标投影，一次相关修改原子落一个版本；两次真实模型直接 Op 调用（单 Op 与双 Op 批）均通过 schema，但通用成功率未测量。剩余完整 live 矩阵、主观视听、样片、Remotion 许可、部署与公开发布归 P6+P7，精确编辑和 Output region 目标解算归 P10 | [统一视频合同](tasks/skill-package-promo-video.md) |
-| 历史验收 | **官网品牌宣传片批 1A：装配修复、集中澄清、品牌档案与创作状态继承** | Readiness 三阶段、真实 PNG analyze_brand、扩展 Brief/CreativeState、集中问题组前后端和版本/Run 继承已落码；fake provider golden wire 通过，`test/core` 437 项与 Web 410 项通过，TypeScript 通过。真实 LegitEvi BrandProfile 含实测 `#DC0000`、“接近 Inter”和原始宣言；数字 option_id 整组提交已验证标签回填、六项 user-stated、preview/正式 digest 一致、过期/重复 409 与刷新恢复，当时 readiness=design_video（现 create_video）。旧批 1A 验收止于集中作答与本批状态恢复；当前首稿与后续编辑由 Agent Editor v1 主线统一，真实网站行为与能力限制见续批证据。开发库已确认 h8e5a2c4d7f1，生产 migration/恢复和本批真实浏览器问题组仍未验证 | [当期合同与验收记录](tasks/website-promo-evidence-brief-workflow.md) |
-| 开放 | **网页采集批 1：通用协议、部分成功与集合采集** | `capture_web` 已改用 CaptureRequest；服务端自动 baseline/scale/血缘，逐 output/member/state 与写盘部分成功，有界 issues 进入 Asset/Snapshot 和即时结果；支持共同 blank plate、普通/透明纹理，单 Generator 固定资源上限 64 且既有字节预算不变。纯采集/Generator/app-boot focused 107 项已通过；digest 复用与结果投影两个 DB 用例断言均通过，但临时库 fixture 收尾未正常退出；数据库 focused、完整 core 与真实 Chat 素材采集/首稿仍待当前环境或用户验收。批 2 `page_script` 未实现，正式 Composition/Renderer 未改 | [采集合同](VIDEO_PROJECT.md#92-网页理解与镜头素材采集两阶段) / [统一视频合同](tasks/skill-package-promo-video.md) |
+| 开放 | 跨素材剪辑与恢复 | 六个独立素材首次验收为三完整、两部分和一失败。自然语言事实、留边和人物画面误述、字幕漏报、接缝、片尾卡及媒体生成的 Worker 恢复均需复核。 | [跨素材证据](tasks/agent-editor-evidence/iteration-5/closure/cross-material/first-error-repair/README.md) |
+| 开放 | 视频创作与修改 | 确切版本和原子编辑批承载保存与回放，真实模型的通用成功率、完整 live 矩阵、主观视听、样片、Remotion 许可和发布未验收。 | [作品模型](VIDEO_PROJECT.md) |
+| 开放 | 官网品牌与问题组 | 官网样本支持实测品牌事实、集中作答与创作状态继承。生产 migration 与恢复、真实浏览器下的问题组仍待验收。 | [作品模型](VIDEO_PROJECT.md) / [验证](VERIFICATION.md) |
+| 开放 | **网页采集批 1：通用协议、部分成功与集合采集** | `capture_web` 已改用 CaptureRequest；服务端自动 baseline/scale/血缘，逐 output/member/state 与写盘部分成功，有界 issues 进入 Asset/Snapshot 和即时结果；支持共同 blank plate、普通/透明纹理，单 Generator 固定资源上限 64 且既有字节预算不变。纯采集/Generator/app-boot focused 107 项已通过；digest 复用与结果投影两个 DB 用例断言均通过，但临时库 fixture 收尾未正常退出；数据库 focused、完整 core 与真实 Chat 素材采集/首稿仍待当前环境或用户验收。批 2 `page_script` 未实现，正式 Composition/Renderer 未改 | [采集合同](VIDEO_PROJECT.md#92-网页理解与镜头素材采集两阶段) |
 | **当前** | **Stripe 一次性积分充值** | €10/€20/€50 输入预设、自由金额 input、服务端统一 `price_data` 下单（无 Stripe Price 配置）、payment_orders/migration、Checkout/webhook/purchase、Settings 购买面与返回确认已落码；既有 €10 订单已验证本地 Checkout → webhook → paid/purchase → UI 且仅有一条 purchase 台账，migration 已由 dev 执行；`payment_webhook_events` 持久审计与 worker Resend 告警已落码，但新 migration、真实 DB 重放/并发/故障恢复与邮件投递未运行；统一金额链改动后的真实联调、€20/€50、取消/过期、pytest/web 检查、公网 test 仍未运行 | [支付架构](PAYMENTS.md) / [施工与验收](tasks/stripe-credit-topup.md) |
 | **当前** | **Landing 对话式视频叙事与内测商业面** | 暖白底三层 Hero（Rookie Cut 品牌与新主标题）、四类 Tab 自动演示/独立背景、340svh 固定滚动叙事、静态 Gallery（当前不挂载）、正文 FAQ、简洁 CTA 与参考三列 Footer 已落码。演示使用公开候选样片与交互投影，未验证为真实 Chat 回放或修改后成片；真实类别样片与多轮交付仍按 P6+P7 验收。既有 TypeScript 与 landingCreate 定向检查通过；最新 Header/Hero 视觉调整尚未复跑静态检查或浏览器验收，桌面首屏/Tab/FAQ/Footer、其余尺寸、双主题、reduced-motion、媒体播放与登录预填完整旅程均待复验。Footer 未配置项目仅保留文字座位，发布前需真实链接或移除；公开 1,000 开户赠额前核对数据库配置；支付与公开授权门未关闭 | [当前合同](LANDING.md) |
 | 历史项目 | Agent Tools 修复批验收尾项 | 代码批已完成并落 main；需活 API + dev worker 运行当前注册旅程矩阵，覆盖长程序经 `get_node` 修订、distilled `specific_instruction`、pending-plan/run-history 读面；另需抓真实 SSE 验证 reasoning/think 永不进入用户 wire。完成证据出现前不关闭 | [验证登记](VERIFICATION.md) |
-| 历史依赖核对 | 早期 Agent Working Loop 开放记录 | 当前真实 Chat 旅程、SSE、CJK 长素材检索及仍支持的候选和恢复路径待验收。旧探索存储的验收改为验证退役 migration、保留数据及回退条件 | [合同与验收](tasks/agent-working-loop-iter-3.md) |
+| 开放 | Chat、检索与恢复 | SSE、CJK 长素材检索、候选恢复以及存量数据的迁移和回退条件仍待验收。 | [验证登记](VERIFICATION.md) |
 | 历史项目 | 积分与视频交付修复验收 | 并发/幂等结算、失败交付判定已有定向回归；单次上传 10 分钟；chat `retry_upload` 已改为当前回合的独立上传工具与状态行，走 /upload 并保留原 Run/失败步骤；缓存 miss 不重渲染。定向 API 121 项、历史回放 44 项及 Web/render tsc 通过，新上传 UI 真实浏览器旅程尚未复验；历史预扣补偿尚未执行，Surge 大文件真实重传、upload-only 与浏览器端完整旅程仍待验收 | [账本](BILLING.md) / [渲染](RENDERING.md) |
 | 历史项目 | 旧画布确认迁移的未验项 | 当时缺少 rejected-turn 无残留、等待节点、相机 fit、采集前估价、刷新重建和跨轮防复读的完整浏览器证据。现役 Chat 的问题、报价和刷新按消息回执验证。 | CHAT §8；历史 ADR-099/111 |
 | 开放 | 消息回放与素材检视 | seq/首回合事务、interim_prose 五路、Candidate聚合例外裁决及live/replay，素材overlay/StageSkin/NLE轴和双主题仍待验证。新鲜数据重建不要求旧行回填，保留数据环境另守读容忍与迁移条件；re-cut等后续需求未取消 | [消息与UI验收](VERIFICATION.md#54-素材卡transcript-与精确编辑边界) |
@@ -69,9 +43,9 @@ Stripe 一次性积分充值首批已落码，migration 已由 dev 执行，既�
 
 | Batch | 范围 | 状态 | 依赖 | 合同 |
 |---|---|---|---|---|
-| B4b | hold GC：资格谓词与 claim 谓词语义镜像 | PLANNED | B4a | [合同](tasks/r1-1-batch-4b-hold-gc.md) |
+| B4b | hold GC：资格谓词与 claim 谓词语义镜像 | PLANNED | B4a | [计费合同](BILLING.md) |
 | B5a | Stripe 一次性积分充值：公司 test 账号、CLI/公网 webhook、固定/自定义金额 Checkout、支付订单、purchase 台账与 Settings 购买面 | ACTIVE | 固定档位本地真实付款主链已验证且仅一条 purchase 台账；自定义金额真实联调、剩余资金/权限验收、测试套件、公网 API origin/反代和 Dashboard endpoint 待完成；live 配置另行 | [支付架构](PAYMENTS.md) / [施工合同](tasks/stripe-credit-topup.md) |
-| B5 | 订阅/权益/计费中心/agent_calls、渠道联调与已发布产物删除边界 | PLANNED | R1 + B2 + B5a | [合同](tasks/r1-1-batch-5-commercial-distribution.md) |
+| B5 | 订阅/权益/计费中心/agent_calls、渠道联调与已发布产物删除边界 | PLANNED | R1 + B2 + B5a | [计费合同](BILLING.md) / [分发](DISTRIBUTION.md) |
 
 ### 0.4 新会话执行规则与启动 Checklist
 
@@ -100,7 +74,7 @@ Stripe 一次性积分充值首批已落码，migration 已由 dev 执行，既�
 
 ## 1. 后续能力、延期事项与上线条件
 
-当前编辑能力和开放验收归 §0 与 I8。
+当前编辑能力和开放验收归 §0 与[编辑合同](VIDEO_EDITOR.md)。
 
 ### 1.1 已撤销的运营规划
 

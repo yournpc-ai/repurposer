@@ -23,7 +23,7 @@ def _creative_state_projection(creative_state) -> dict:
             return [compact(item) for item in value]
         return value
 
-    return compact(creative_state.model_dump(mode="json"))
+    return compact(creative_state.model_dump(mode="json", exclude={"director_ledger"}))
 
 
 def _source_creation_facts(resources) -> list[dict]:
@@ -35,6 +35,8 @@ def _source_creation_facts(resources) -> list[dict]:
             key: value for key, value in resource.items()
             if key not in {"storage_key", "origin_project_id"}
         }
+        if isinstance(item.get("origin"), dict) and item["origin"].get("kind") == "stock_media":
+            item["origin"] = {key: value for key, value in item["origin"].items() if key != "media_url"}
         if item.get("kind") == "web":
             item["citable_lines"] = (item.get("citable_lines") or [])[:120]
             item["views"] = [
@@ -309,6 +311,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     is_post_ask_kickoff = bool(
         facts.get("resumed_from_ask_user")
         and facts.get("iteration", 0) == 0
+        and not any(step["status"] in {"in_progress", "done"} for step in facts.get("current_steps") or ())
         and not context["delivery_completed"]
         and not pending
         and not facts.get("authorized_media")
@@ -348,6 +351,8 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             "(localized to the user's language) naturally inside one conversational sentence—never dump "
             "bare links on a standalone line separated by '|'."
         )
+    if creative_state and creative_state.director_ledger:
+        context["director_ledger"] = creative_state.director_ledger.model_dump(mode="json", exclude_none=True)
     trace = {}
     if collector() is not None:
         files = []

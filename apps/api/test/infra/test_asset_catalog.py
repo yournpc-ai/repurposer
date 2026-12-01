@@ -33,7 +33,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
                     select(VisualPreset.asset_kind, func.count()).group_by(VisualPreset.asset_kind)
                 )
             ).all()
-        ) == {"block": len(MOTION_BLOCK_CATALOG), "transition": 5, "text_preset": 10}
+        ) == {"block": len(MOTION_BLOCK_CATALOG), "transition": 5, "text_preset": 10, "color_grade": 10}
         assert await db.scalar(select(func.count()).select_from(SoundEffect)) == 80
         assert not await db.scalar(select(func.count()).select_from(SoundEffect).where(
             SoundEffect.engine_kind == "dsp_recipe", func.jsonb_array_length(SoundEffect.waveform_peaks) != 0))
