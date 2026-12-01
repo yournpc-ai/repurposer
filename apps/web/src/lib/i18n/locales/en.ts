@@ -785,6 +785,7 @@ const en = {
     regionChip: "Region · {{time}} · {{width}}×{{height}}px",
     regionText: "[selected region: x={{x}}, y={{y}}, width={{width}}px, height={{height}}px; source={{sourceWidth}}×{{sourceHeight}}px; media_time={{time}}]",
     types: {
+      runtime_object: "On-screen object",
       asset: "Asset",
       output: "Output",
       workflow_step: "Step",
@@ -2787,6 +2788,18 @@ const en = {
       slots: "Slot Promo",
     },
     player: {
+      live: {
+        title: "Live draft preview",
+        play: "Play draft",
+        pause: "Pause draft",
+        seek: "Draft frame",
+        point: "Select an object",
+        box: "Select a region",
+        cite: "Reference {{object}} in chat",
+        noHit: "No object at this selection",
+        citeError: "Open a chat to reference this object",
+        audioError: "Couldn’t play the audio for this draft",
+      },
       transcript: "Narration transcript",
       draftMode: "Draft",
       outputMode: "Rendered MP4",

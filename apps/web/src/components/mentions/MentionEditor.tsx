@@ -14,8 +14,11 @@ import {
 } from "react"
 
 import {
+  makeRuntimeObjectMention,
   mentionTypeDef,
   type ChatMention,
+  type EntityMention,
+  type RuntimeObjectTarget,
   type MentionContext,
 } from "@/lib/mentions"
 import i18n from "@/lib/i18n"
@@ -124,10 +127,10 @@ function normalizeEmpty(el: HTMLElement) {
   }
 }
 
-function readMentionRegion(raw: string | undefined): MediaRegionSelection | undefined {
+function readChipData<T>(raw: string | undefined): T | undefined {
   if (!raw) return undefined
   try {
-    return JSON.parse(raw) as MediaRegionSelection
+    return JSON.parse(raw) as T
   } catch {
     return undefined
   }
@@ -144,7 +147,7 @@ function serializeNode(node: Node, forSubmit: boolean): string {
   if (node.dataset.mentionType) {
     const base = `@${node.dataset.mentionLabel ?? ""}`
     const quote = node.dataset.mentionQuote
-    const region = readMentionRegion(node.dataset.mentionRegion)
+    const region = readChipData<MediaRegionSelection>(node.dataset.mentionRegion)
     const regionText = region ? ` ${i18n.t("mentions.regionText", {
       x: region.sourceRect.x,
       y: region.sourceRect.y,
@@ -219,17 +222,21 @@ export function MentionEditor({
     const text = readEditorText(el)
     const mentions: ChatMention[] = Array.from(
       el.querySelectorAll<HTMLElement>(`[${MENTION_ATTR}]`),
-    ).map((node) => {
-      const region = readMentionRegion(node.dataset.mentionRegion)
-      return {
-        type: node.dataset.mentionType as ChatMention["type"],
+    ).flatMap<ChatMention>((node) => {
+      if (node.dataset.mentionType === "runtime_object") {
+        const target = readChipData<RuntimeObjectTarget>(node.dataset.mentionTarget)
+        return target ? [makeRuntimeObjectMention(target)] : []
+      }
+      const region = readChipData<MediaRegionSelection>(node.dataset.mentionRegion)
+      return [{
+        type: node.dataset.mentionType as EntityMention["type"],
         id: node.dataset.mentionId ?? "",
         label: node.dataset.mentionLabel ?? "",
         // Quote and region live only on their chip: deleting the chip removes
         // the serialized text and every structured field in the same sync.
         ...(node.dataset.mentionQuote ? { quote: node.dataset.mentionQuote } : {}),
         ...(region ? { region } : {}),
-      }
+      }]
     })
     onChange(text, mentions)
     if (selectedSkill && !el.querySelector(`[${SKILL_ATTR}]`)) {
@@ -255,6 +262,7 @@ export function MentionEditor({
       chip.dataset.mentionType = mention.type
       chip.dataset.mentionId = mention.id
       chip.dataset.mentionLabel = mention.label
+      if (mention.type === "runtime_object") chip.dataset.mentionTarget = JSON.stringify(mention.target)
       if (mention.quote) chip.dataset.mentionQuote = mention.quote
       if (mention.region) chip.dataset.mentionRegion = JSON.stringify(mention.region)
       chip.className = mention.region ? REGION_CHIP_CLASS_NAME : MENTION_CHIP_CLASS_NAME
@@ -379,10 +387,9 @@ export function MentionEditor({
       if (el) {
         // Registry rules, DOM edition: dedupe same type+id; an exclusive
         // type replaces its previous chip (v1: one recipe per message).
-        const selector = def?.exclusive
-          ? `[${MENTION_ATTR}="${mention.type}"]`
-          : `[${MENTION_ATTR}="${mention.type}"][data-mention-id="${mention.id}"]`
-        el.querySelectorAll<HTMLElement>(selector).forEach((node) => {
+        el.querySelectorAll<HTMLElement>(`[${MENTION_ATTR}]`).forEach((node) => {
+          if (node.dataset.mentionType !== mention.type) return
+          if (!def?.exclusive && node.dataset.mentionId !== mention.id) return
           // A second quoted passage from this output can refer to a different moment.
           if (mention.type === "output" && mention.quote && node.dataset.mentionQuote &&
               (node.dataset.mentionQuote !== mention.quote || node.dataset.mentionLabel !== mention.label)) return

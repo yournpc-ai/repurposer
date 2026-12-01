@@ -21,13 +21,17 @@ import {
   useWorkbench,
 } from "@/components/workbench/WorkbenchContext"
 import { WorkbenchPane } from "@/components/workbench/WorkbenchPane"
+import { apiFetch } from "@/lib/api"
 import type { ChatMention } from "@/lib/mentions"
-import type { WorkbenchData } from "@/lib/workbench"
+import type { HtmlRuntimePreview, WorkbenchData } from "@/lib/workbench"
 
 vi.mock("./VisualPresetGalleryPanel", () => ({
   default: ({ kind }: { kind: string }) => <div>{kind}</div>,
 }))
 vi.mock("./SoundLabPanel", () => ({ default: () => <div>Sound Lab</div> }))
+vi.mock("./WorkbenchDraftPlayer", () => ({
+  WorkbenchDraftPlayer: ({ rawSpec }: { rawSpec: { name: string } }) => <div>{rawSpec.name}</div>,
+}))
 
 vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: () => false,
@@ -77,8 +81,8 @@ vi.mock("@/lib/api", () => ({
   }),
 }))
 
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
+vi.mock("react-i18next", () => {
+  const translation = {
     t: (key: string, opts?: Record<string, unknown>) =>
       opts?.version != null
         ? `${key}:v${opts.version}`
@@ -90,8 +94,9 @@ vi.mock("react-i18next", () => ({
               ? `${key}:${opts.count}`
               : key,
     i18n: { language: "zh" },
-  }),
-}))
+  }
+  return { useTranslation: () => translation }
+})
 
 vi.mock("sonner", () => ({
   toast: {
@@ -434,5 +439,81 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(video).toBeTruthy()
     expect(video?.parentElement?.className).toContain("shrink-0")
     expect(await screen.findByText("0:00–0:05")).toBeTruthy()
+  })
+})
+
+describe("HTML and legacy version previews", () => {
+  const versionId = "00000000-0000-4000-8000-000000000002"
+  const compositionId = "00000000-0000-4000-8000-000000000001"
+  const digest = "b".repeat(64)
+  const entryUrl = "http://localhost/runtime/packages/preview/index.html"
+  const manifest = {
+    contract_version: 1 as const,
+    mode: "preview_live" as const,
+    entry: "index.html",
+    provenance: { composition_id: compositionId, version_id: versionId, content_digest: digest, runtime_digest: "c".repeat(64) },
+    output: { width: 320, height: 180, timebase: 90000, fps: { num: 30, den: 1 } },
+    duration_frames: 90,
+    assets: [{ path: "index.html", sha256: "d".repeat(64) }],
+    scenes: [{ scene_id: "intro", start_frame: 0, end_frame: 90, heavy_3d: false, scene_digest: "e".repeat(64) }],
+    audio_buses: ["voice", "music", "sfx", "foley"].map(bus => ({ bus, fx_chain: { version: 1, nodes: [] } })),
+  }
+
+  function openPreview(preview: HtmlRuntimePreview) {
+    const composition = sampleWorkbench.compositions[0]
+    const data: WorkbenchData = {
+      ...sampleWorkbench,
+      active_jobs: [],
+      compositions: [{
+        ...composition,
+        composition_id: compositionId,
+        current_version_id: versionId,
+        versions: [
+          { ...composition.versions[0], version_id: versionId, content_digest: digest, html_runtime: preview },
+          composition.versions[1],
+        ],
+      }],
+    }
+    vi.mocked(apiFetch).mockClear()
+    const result = render(
+      <WorkbenchProvider projectId="proj-1" initialData={data}>
+        <AssistantText text={`[HTML draft](#workbench:version/${versionId}) · [Archived draft](#workbench:version/ver-1)`} hydrated />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "HTML draft" }))
+    return result.container
+  }
+
+  it("mounts the HTML entry on selection and fetches a Remotion scrub only when the archived version opens", async () => {
+    const container = openPreview({ entry_url: entryUrl, manifest })
+    const iframe = container.querySelector("iframe")
+    expect(iframe?.getAttribute("src")).toBe(entryUrl)
+    expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts")
+    expect(apiFetch).not.toHaveBeenCalled()
+
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
+      composition_id: compositionId, composition_version_id: "ver-1", version: 1, content_digest: "a".repeat(64),
+      video_preview: { status: "ready", video_spec: { name: "Archived Remotion preview" } },
+    }))
+    fireEvent.click(screen.getByRole("button", { name: "Archived draft" }))
+    expect(container.querySelector("iframe")).toBeNull()
+    expect(await screen.findByText("Archived Remotion preview")).toBeTruthy()
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).toMatch(/^\/api\/v1\/chat\/video\/versions\/ver-1\/storyboard\?scrub=/)
+  })
+
+  it.each([
+    ["foreign origin", { entry_url: "https://untrusted.example/index.html", manifest }],
+    ["another version", { entry_url: entryUrl, manifest: {
+      ...manifest, provenance: { ...manifest.provenance, version_id: "00000000-0000-4000-8000-000000000007" },
+    } }],
+    ["another digest", { entry_url: entryUrl, manifest: {
+      ...manifest, provenance: { ...manifest.provenance, content_digest: "a".repeat(64) },
+    } }],
+  ] as const)("declines %s without mounting or falling back to a scrub", (_reason, preview) => {
+    const container = openPreview(preview)
+    expect(screen.getByRole("alert").textContent).toBe("workbench.player.loadError")
+    expect(container.querySelector("iframe")).toBeNull()
+    expect(apiFetch).not.toHaveBeenCalled()
   })
 })

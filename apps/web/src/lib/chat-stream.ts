@@ -561,9 +561,18 @@ export function streamChat<T>(
   body: ChatTurnBody,
   { signal, onTurnStarted, onDelta, onThinking, onInterimProse, onActivity, onCandidates, onRowAppend, onRowUpdate }: StreamChatOptions,
 ): Promise<T> {
+  // The API accepts entity mentions. Draft-only objects travel as pinned targets
+  // in the prompt, leaving the editor's structured chips available for retry.
+  const objects = body.mentions?.filter((mention) => mention.type === "runtime_object")
+  const request = objects?.length ? {
+    ...body,
+    message: `${body.message}\n\n${JSON.stringify({ runtime_objects: objects.map((mention) => mention.target) })}`,
+    mentions: body.mentions?.filter((mention) => mention.type !== "runtime_object"),
+  } : body
+
   return streamTurn(
     `${API_URL}/api/v1/chat`,
-    body,
+    request,
     { completed: "turn.completed", failed: "turn.failed" },
     { signal, onTurnStarted, onDelta, onThinking, onInterimProse, onActivity, onCandidates, onRowAppend, onRowUpdate },
   )

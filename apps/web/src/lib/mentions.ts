@@ -22,12 +22,14 @@ import {
   Clapperboard,
   Layers,
   Paperclip,
+  Scan,
   Workflow,
   type AppIcon,
 } from "@/components/ui/icons"
 
 import i18n from "@/lib/i18n"
 import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
+import type { RuntimeHit, RuntimeIdentity } from "@/lib/rookieRuntimeBridge"
 
 /** An @ entity reference pinned to a definite id — same name, same shape as
  * the backend `ChatMention` schema (NAMING §1). `"recipe"` is a render
@@ -35,13 +37,33 @@ import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
  * `quote` (2026-09-11 — 选区引用): an output mention may pin the exact
  * PASSAGE the user selected on the card face (段落级指认 — the agent never
  * guesses which sentence "改这段" means). */
-export interface ChatMention {
+export interface EntityMention {
   type: "asset" | "output" | "transcript_segment" | "workflow_step" | "recipe"
   id: string
   label: string
   quote?: string
   /** A user-drawn spatial region on one exact video frame. */
   region?: MediaRegionSelection
+}
+
+export type RuntimeObjectTarget = RuntimeIdentity & RuntimeHit & { frame: number }
+
+interface RuntimeObjectMention extends Omit<EntityMention, "type"> {
+  type: "runtime_object"
+  target: RuntimeObjectTarget
+}
+
+export type ChatMention = EntityMention | RuntimeObjectMention
+
+/** A draft object has an immutable version and frame even before an output exists. */
+export function makeRuntimeObjectMention(target: RuntimeObjectTarget): RuntimeObjectMention {
+  return {
+    type: "runtime_object",
+    id: JSON.stringify([target.version_id, target.content_digest, target.frame,
+      target.scene_id, target.clip_id, target.object_id]),
+    label: target.object_id,
+    target,
+  }
 }
 
 /** One picker row. `hint` is the muted subtitle (asset: the file kind);
@@ -112,18 +134,17 @@ export interface MentionContext {
   outputs?: { id: string; label: string; kind: string; chipLabel?: string; hint?: string }[]
 }
 
-export interface MentionTypeDef {
-  type: ChatMention["type"]
+export type MentionTypeDef = {
   icon: AppIcon
   /** i18n key root for the type's display name: mentions.types.<type>. */
   i18nKey: string
-  /** Candidate supply for the picker (asset: the surface's files/assets via
-   * the context; output: the project's outputs). */
-  source: (ctx: MentionContext) => Promise<MentionCandidate[]>
   /** Exclusive types allow at most one chip per message — inserting
    * replaces the previous chip of the same type. */
   exclusive?: boolean
-}
+} & (
+  | { type: EntityMention["type"]; source: (ctx: MentionContext) => Promise<MentionCandidate[]> }
+  | { type: "runtime_object"; source?: never }
+)
 
 /** Asset candidates = the surface's files (composer) + settled project
  * assets (chat surfaces). Effect family: context enrichment — the chip
@@ -154,6 +175,11 @@ async function outputSource(ctx: MentionContext): Promise<MentionCandidate[]> {
 }
 
 export const MENTION_REGISTRY: MentionTypeDef[] = [
+  {
+    type: "runtime_object",
+    icon: Scan,
+    i18nKey: "mentions.types.runtime_object",
+  },
   {
     type: "asset",
     icon: Paperclip,

@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next"
 import {
   MENTION_REGISTRY,
   mentionTypeDef,
-  type ChatMention,
+  type EntityMention,
   type MentionCandidate,
   type MentionContext,
 } from "@/lib/mentions"
@@ -44,12 +44,12 @@ export function MentionPicker({
   position: { left: number; top: number; bottom: number }
   /** Live surface data handed to registry sources (e.g. attached files). */
   context: MentionContext
-  onSelect: (mention: ChatMention) => void
+  onSelect: (mention: EntityMention) => void
   onClose: () => void
 }) {
   const { t } = useTranslation()
   const [candidates, setCandidates] = useState<
-    { type: ChatMention["type"]; candidate: MentionCandidate }[]
+    { type: EntityMention["type"]; candidate: MentionCandidate }[]
   >([])
 
   // Load candidates from every registered type on open (and when the live
@@ -58,7 +58,7 @@ export function MentionPicker({
   useEffect(() => {
     let cancelled = false
     Promise.all(
-      MENTION_REGISTRY.map(async (def) =>
+      MENTION_REGISTRY.filter((def) => def.source !== undefined).map(async (def) =>
         (await def.source(context)).map((candidate) => ({
           type: def.type,
           candidate,

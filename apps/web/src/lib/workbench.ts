@@ -52,7 +52,33 @@ export interface ProjectConversationSummary {
   compacted_at: string | null
 }
 
+/** Immutable preview projection published with a version by the package service. */
+export interface HtmlRuntimePreview {
+  entry_url: string
+  manifest: {
+    contract_version: 1
+    mode: "preview_live"
+    entry: string
+    provenance: { composition_id: string; version_id: string; content_digest: string; runtime_digest: string }
+    output: { width: number; height: number; timebase: number; fps: { num: number; den: number } }
+    duration_frames: number
+    assets: { path: string; sha256: string }[]
+    scenes: {
+      scene_id: string
+      scene_digest: string
+      start_frame: number
+      end_frame: number
+      heavy_3d: boolean
+      program?: { asset_path: string; sha256: string; kind: "canvas2d" | "svg" | "webgl"; params: Record<string, unknown> }
+    }[]
+    audio_buses: unknown
+  }
+  audio_events?: unknown
+}
+
 export interface WorkbenchVersion {
+  html_runtime?: HtmlRuntimePreview | null
+  content_digest?: string
   version_id: string
   version: number
   duration_seconds: number

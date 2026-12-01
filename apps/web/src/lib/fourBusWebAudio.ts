@@ -1,0 +1,322 @@
+import { SAMPLE_RATE } from "@repurposer/sound-engine"
+import { evaluateKeyframes, type VideoKeyframe } from "@repurposer/video-spec"
+
+const buses = ["voice", "music", "sfx", "foley"] as const
+type Bus = (typeof buses)[number]
+type RecordValue = Record<string, unknown>
+type Effect = { type: string; enabled?: boolean; params?: Record<string, number> }
+type BusGroup = { bus: Bus; fx_chain: { version: 1; nodes: Effect[] } }
+type GainKey = { sample: number; gain: number; easing: VideoKeyframe["easing"] }
+type AudioEvent = {
+  bus: Bus; source_sha256: string; start_sample: number; duration_samples: number
+  source_in_sample: number; source_out_sample: number; gain_db: number
+  fade_in_samples: number; fade_out_samples: number; ducking: boolean
+  playback_rate?: number; preserve_pitch?: boolean; gain_automation?: GainKey[]
+}
+type LoadSource = (digest: string, signal: AbortSignal) => Promise<ArrayBuffer>
+export interface FourBusWebAudio {
+  prepare(): Promise<void>
+  play(seconds: number): void
+  pause(): void
+  seek(seconds: number): void
+  dispose(): Promise<void>
+}
+
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message)
+}
+function fields(value: unknown, allowed: readonly string[]): value is RecordValue {
+  return !!value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).every(key => allowed.includes(key))
+}
+const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n)
+const sample = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n) && n >= 0
+const digest = (s: unknown): s is string => typeof s === "string" && /^[a-f0-9]{64}$/.test(s)
+const busName = (s: unknown): s is Bus => buses.includes(s as Bus)
+const dbGain = (db: number) => 10 ** (db / 20)
+const assetPath = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/
+
+// Numeric FFmpeg bus controls shared with the offline mixer. Compressor times are ms,
+// threshold and makeup are amplitude ratios, and the default equalizer width unit is Q.
+const controls: Record<string, Record<string, [number, number]>> = {
+  highpass: { frequency: [0, SAMPLE_RATE / 2] }, lowpass: { frequency: [0, SAMPLE_RATE / 2] },
+  equalizer: { frequency: [0, SAMPLE_RATE / 2], width: [Number.MIN_VALUE, Infinity], gain: [-900, 900] },
+  acompressor: { threshold: [0.00097563, 1], ratio: [1, 20], attack: [0.01, 1000], release: [0.01, 1000], makeup: [1, 64], mix: [0, 1] },
+  volume: { volume: [0, Number.MAX_VALUE] },
+}
+function checkEffect(node: unknown) {
+  const strings = ["id", "fromPreset", "label", "fromEq"]
+  const flags = ["enabled", "fromCarve", "fromLeveller"]
+  check(fields(node, ["type", "params", "presetAmount", ...strings, ...flags]) &&
+    typeof node.type === "string" && node.type.length &&
+    strings.every(k => node[k] === undefined || typeof node[k] === "string" && node[k].length) &&
+    flags.every(k => node[k] === undefined || typeof node[k] === "boolean") &&
+    (node.presetAmount === undefined || finite(node.presetAmount) && node.presetAmount >= 0 && node.presetAmount <= 1),
+  "Invalid audio FX node")
+  const params = node.params ?? {}
+  check(typeof params === "object" && !Array.isArray(params) && node.params !== null &&
+    Object.values(params).every(v => typeof v === "string" || finite(v)), "Invalid audio FX parameters")
+  if (node.enabled === false) return
+  check(Object.hasOwn(controls, node.type), "Unsupported audio FX: " + node.type)
+  const limits = controls[node.type]
+  for (const [name, value] of Object.entries(params)) {
+    check(Object.hasOwn(limits, name) && finite(value) && Number.isFinite(Math.fround(value)) &&
+      value >= limits[name][0] && value <= limits[name][1], "Invalid audio FX control: " + name)
+  }
+}
+
+export function validateAudioBuses(input: unknown): asserts input is BusGroup[] {
+  check(Array.isArray(input) && input.length === 4, "Expected four audio buses")
+  const names = new Set<Bus>()
+  for (const group of input) {
+    check(fields(group, ["bus", "fx_chain"]) && busName(group.bus) && !names.has(group.bus) &&
+      fields(group.fx_chain, ["version", "nodes"]) && group.fx_chain.version === 1 &&
+      Array.isArray(group.fx_chain.nodes), "Invalid audio bus")
+    group.fx_chain.nodes.forEach(checkEffect)
+    names.add(group.bus)
+  }
+}
+
+function validGainKey(key: unknown): key is GainKey {
+  if (!fields(key, ["sample", "gain", "easing"]) || !sample(key.sample) ||
+      !finite(key.gain) || key.gain < 0 || !fields(key.easing, ["kind", "params"])) return false
+  const { kind, params } = key.easing
+  if (kind === "hold" || kind === "linear") return params === undefined
+  return kind === "cubic_bezier" && Array.isArray(params) && params.length === 4 && params.every(finite) &&
+    params[0] >= 0 && params[0] <= 1 && params[2] >= 0 && params[2] <= 1
+}
+export function validateAudioEvents(input: unknown): asserts input is AudioEvent[] {
+  check(Array.isArray(input), "Invalid audio events")
+  for (const event of input) {
+    check(fields(event, ["bus", "source_sha256", "start_sample", "duration_samples", "source_in_sample", "source_out_sample",
+      "gain_db", "fade_in_samples", "fade_out_samples", "ducking", "playback_rate", "preserve_pitch", "gain_automation", "source_time_curve"]) &&
+      busName(event.bus) && digest(event.source_sha256) && sample(event.start_sample) &&
+      sample(event.duration_samples) && event.duration_samples > 0 && sample(event.start_sample + event.duration_samples) &&
+      sample(event.source_in_sample) && sample(event.source_out_sample) && event.source_out_sample > event.source_in_sample &&
+      finite(event.gain_db) && Number.isFinite(Math.fround(dbGain(event.gain_db))) &&
+      sample(event.fade_in_samples) && event.fade_in_samples <= event.duration_samples &&
+      sample(event.fade_out_samples) && event.fade_out_samples <= event.duration_samples &&
+      typeof event.ducking === "boolean", "Invalid audio event")
+    check(event.preserve_pitch === undefined || typeof event.preserve_pitch === "boolean", "Invalid pitch setting")
+    check(event.playback_rate === undefined || finite(event.playback_rate) && event.playback_rate > 0, "Invalid playback rate")
+    // A buffer source changes pitch with rate. Time-stretched sources must arrive as baked audio.
+    check(event.source_time_curve === undefined && ((event.playback_rate ?? 1) === 1 || event.preserve_pitch === false),
+      "Time-stretched audio requires a prepared preview source")
+    const keys = event.gain_automation
+    check(keys === undefined || Array.isArray(keys) && keys.length > 0 &&
+      keys.every((key, i) => validGainKey(key) && (!i || key.sample > keys[i - 1].sample)), "Invalid gain automation")
+  }
+  const voice = input.some(e => e.bus === "voice")
+  check(!voice || !input.some(e => e.bus === "music" && e.ducking), "Sidechain ducking requires a prepared preview source")
+}
+
+// entryUrl has already passed the host's controlled-entry check. Asset paths are
+// package-relative even when the HTML entry lives several directories below the manifest.
+export function packageAudioSourceLoader(entryUrl: string, assets: unknown, entryPath: string): LoadSource {
+  const entry = new URL(entryUrl)
+  check((entry.protocol === "https:" || entry.protocol === "http:") &&
+    !entry.username && !entry.password && typeof entryPath === "string" && assetPath.test(entryPath),
+    "Invalid audio package entry")
+  const root = new URL("../".repeat(entryPath.split("/").length - 1) || "./", entry)
+  check(Array.isArray(assets), "Invalid audio package assets")
+  const byDigest = new Map<string, URL>()
+  const paths = new Set<string>()
+  for (const asset of assets) {
+    check(fields(asset, ["path", "sha256"]) && typeof asset.path === "string" && assetPath.test(asset.path) &&
+      !paths.has(asset.path) && digest(asset.sha256), "Invalid audio package asset")
+    paths.add(asset.path)
+    byDigest.set(asset.sha256, new URL(asset.path, root))
+  }
+  check(paths.has(entryPath), "Audio package has no registered entry")
+  return async (sha, signal) => {
+    const url = byDigest.get(sha)
+    check(url, "Missing audio package asset")
+    const response = await fetch(url, { signal, credentials: "omit", redirect: "error" })
+    check(response.ok, "Could not load audio asset")
+    return response.arrayBuffer()
+  }
+}
+
+function appendEffect(ctx: AudioContext, input: AudioNode, { type, params: p = {} }: Effect): AudioNode {
+  if (type === "volume") {
+    const gain = ctx.createGain()
+    gain.gain.value = p.volume ?? 1
+    return input.connect(gain)
+  }
+  if (type === "acompressor") {
+    const compressor = ctx.createDynamicsCompressor()
+    compressor.threshold.value = 20 * Math.log10(p.threshold ?? 0.125)
+    compressor.ratio.value = p.ratio ?? 2
+    compressor.attack.value = (p.attack ?? 20) / 1000
+    compressor.release.value = (p.release ?? 250) / 1000
+    compressor.knee.value = 6
+    const mix = p.mix ?? 1
+    const wet = ctx.createGain(), dry = ctx.createGain(), sum = ctx.createGain()
+    wet.gain.value = mix * (p.makeup ?? 1)
+    dry.gain.value = 1 - mix
+    input.connect(compressor).connect(wet).connect(sum)
+    input.connect(dry).connect(sum)
+    return sum
+  }
+  const filter = ctx.createBiquadFilter()
+  filter.type = type === "equalizer" ? "peaking" : type as "highpass" | "lowpass"
+  filter.frequency.value = p.frequency ?? (type === "highpass" ? 3000 : type === "lowpass" ? 500 : 0)
+  // Web Audio expresses low/high-pass resonance in dB; peaking filters take linear Q.
+  filter.Q.value = type === "equalizer" ? p.width ?? 1 : 20 * Math.log10(Math.SQRT1_2)
+  filter.gain.value = p.gain ?? 0
+  return input.connect(filter)
+}
+
+function outputLimiter(ctx: AudioContext) {
+  const limiter = ctx.createWaveShaper()
+  const knee = dbGain(-2), ceiling = dbGain(-0.52)
+  // Same soft knee and ceiling as the sound engine's stereo master.
+  limiter.curve = Float32Array.from({ length: 4097 }, (_, i) => {
+    const x = i / 2048 - 1, magnitude = Math.abs(x)
+    return magnitude <= knee ? x : Math.sign(x) * (knee + (ceiling - knee) * Math.tanh((magnitude - knee) / (ceiling - knee)))
+  })
+  return limiter
+}
+
+function applyAutomation(param: AudioParam, keys: GainKey[], at: number, end: number, when: number) {
+  const frames = keys.map(k => ({ at: k.sample, easing: k.easing, value: k.gain }))
+  const value = (s: number) => Number(evaluateKeyframes(frames, s))
+  param.setValueAtTime(value(at), when)
+  for (let i = 0; i + 1 < keys.length; i++) {
+    const from = Math.max(at, keys[i].sample), to = Math.min(end, keys[i + 1].sample)
+    if (to <= from) continue
+    const start = when + (from - at) / SAMPLE_RATE, length = (to - from) / SAMPLE_RATE
+    const kind = keys[i].easing.kind
+    if (kind === "hold") {
+      param.setValueAtTime(value(to), start + length)
+    } else {
+      param.setValueAtTime(value(from), start)
+      const steps = kind === "cubic_bezier" ? 64 : 1
+      for (let step = 1; step <= steps; step++) {
+        const fraction = step / steps
+        param.linearRampToValueAtTime(value(from + (to - from) * fraction), start + length * fraction)
+      }
+    }
+  }
+}
+
+/** Create on the initiating playback gesture; prepare() unlocks the context before decoding. */
+export function createFourBusWebAudio(audioBuses: unknown, events: unknown, loadSource: LoadSource): FourBusWebAudio {
+  validateAudioBuses(audioBuses)
+  validateAudioEvents(events)
+  const groups = audioBuses, timeline = events
+  const ctx = new AudioContext({ sampleRate: SAMPLE_RATE })
+  const abort = new AbortController()
+  const inputs = new Map<Bus, GainNode>()
+  const buffers = new Map<string, AudioBuffer>()
+  const active = new Map<AudioBufferSourceNode, GainNode[]>()
+  let limiter: WaveShaperNode
+  let preparing: Promise<void> | undefined, closing: Promise<void> | undefined
+  let playing = false, ready = false
+
+  function pause() {
+    for (const [source, gains] of active) {
+      source.onended = null
+      source.stop()
+      source.disconnect()
+      gains.forEach(gain => gain.disconnect())
+    }
+    active.clear()
+    if (playing) limiter.disconnect()
+    playing = false
+  }
+  function dispose() {
+    if (!closing) {
+      abort.abort()
+      pause()
+      inputs.forEach(gain => gain.disconnect())
+      buffers.clear()
+      closing = ctx.close()
+    }
+    return closing
+  }
+  async function prepare() {
+    abort.signal.throwIfAborted()
+    try {
+      const unlocked = ctx.resume()
+      limiter = outputLimiter(ctx)
+      for (const group of groups) {
+        const input = ctx.createGain()
+        inputs.set(group.bus, input)
+        let tail: AudioNode = input
+        for (const fx of group.fx_chain.nodes) if (fx.enabled !== false) tail = appendEffect(ctx, tail, fx)
+        tail.connect(limiter)
+      }
+      const loads = [...new Set(timeline.map(e => e.source_sha256))].map(async sha => {
+        const bytes = await loadSource(sha, abort.signal)
+        abort.signal.throwIfAborted()
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+        check(Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("") === sha, "Audio source digest mismatch")
+        abort.signal.throwIfAborted()
+        const buffer = await ctx.decodeAudioData(bytes.slice(0))
+        abort.signal.throwIfAborted()
+        check(buffer.length > 0 && buffer.numberOfChannels > 0, "Empty decoded audio")
+        buffers.set(sha, buffer)
+      })
+      await Promise.all([unlocked, ...loads])
+      abort.signal.throwIfAborted()
+      for (const e of timeline) {
+        check(e.source_out_sample <= Math.round(buffers.get(e.source_sha256)!.duration * SAMPLE_RATE),
+          "Audio source window exceeds decoded duration")
+      }
+      ready = true
+    } catch (error) {
+      await dispose()
+      throw error
+    }
+  }
+  function play(seconds: number) {
+    check(ready && !abort.signal.aborted && finite(seconds) && seconds >= 0, "Audio preview is not ready")
+    pause()
+    const position = Math.round(seconds * SAMPLE_RATE), now = ctx.currentTime
+    try {
+      limiter.connect(ctx.destination)
+      playing = true
+      for (const e of timeline) {
+        const rate = e.playback_rate ?? 1, at = Math.max(0, position - e.start_sample)
+        const end = Math.min(e.duration_samples, (e.source_out_sample - e.source_in_sample) / rate)
+        if (at >= end) continue
+        const when = now + Math.max(0, e.start_sample - position) / SAMPLE_RATE
+        const length = (end - at) / SAMPLE_RATE
+        const source = ctx.createBufferSource()
+        source.buffer = buffers.get(e.source_sha256)!
+        source.playbackRate.value = rate
+        const trim = ctx.createGain(), fadeIn = ctx.createGain(), fadeOut = ctx.createGain()
+        const gains = [trim, fadeIn, fadeOut]
+        trim.gain.value = dbGain(e.gain_db)
+        fadeIn.gain.setValueAtTime(e.fade_in_samples ? Math.min(1, at / e.fade_in_samples) : 1, when)
+        if (at < e.fade_in_samples) fadeIn.gain.linearRampToValueAtTime(1, when + (e.fade_in_samples - at) / SAMPLE_RATE)
+        if (e.fade_out_samples) {
+          const start = e.duration_samples - e.fade_out_samples
+          fadeOut.gain.setValueAtTime(Math.min(1, (e.duration_samples - at) / e.fade_out_samples), when + Math.max(0, start - at) / SAMPLE_RATE)
+          fadeOut.gain.linearRampToValueAtTime(0, when + (e.duration_samples - at) / SAMPLE_RATE)
+        }
+        if (e.gain_automation) {
+          const automation = ctx.createGain()
+          applyAutomation(automation.gain, e.gain_automation, at, end, when)
+          gains.push(automation)
+        }
+        let tail: AudioNode = source
+        for (const gain of gains) tail = tail.connect(gain)
+        tail.connect(inputs.get(e.bus)!)
+        source.onended = () => {
+          source.disconnect()
+          gains.forEach(gain => gain.disconnect())
+          active.delete(source)
+        }
+        source.start(when, (e.source_in_sample + at * rate) / SAMPLE_RATE)
+        active.set(source, gains)
+        source.stop(when + length)
+      }
+    } catch (error) {
+      pause()
+      throw error
+    }
+  }
+  return { prepare: () => preparing ??= prepare(), play, pause, seek(seconds) { if (playing) play(seconds) }, dispose }
+}

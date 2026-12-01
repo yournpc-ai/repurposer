@@ -767,6 +767,7 @@ const zh: Resources = {
     regionChip: "选区 · {{time}} · {{width}}×{{height}}px",
     regionText: "[框选区域：x={{x}}，y={{y}}，宽={{width}}px，高={{height}}px；源画面={{sourceWidth}}×{{sourceHeight}}px；媒体时间={{time}}]",
     types: {
+      runtime_object: "画面对象",
       asset: "素材",
       output: "产物",
       workflow_step: "步骤",
@@ -2704,6 +2705,18 @@ const zh: Resources = {
       slots: "槽位宣传片",
     },
     player: {
+      live: {
+        title: "实时草稿预览",
+        play: "播放草稿",
+        pause: "暂停草稿",
+        seek: "草稿帧",
+        point: "点选对象",
+        box: "框选对象",
+        cite: "将 {{object}} 引用到对话",
+        noHit: "选区内未命中对象",
+        citeError: "请先打开对话以引用此对象",
+        audioError: "无法播放此草稿的音频",
+      },
       transcript: "旁白逐词稿",
       draftMode: "草稿预览",
       outputMode: "成片 MP4",
