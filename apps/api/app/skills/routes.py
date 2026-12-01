@@ -32,7 +32,9 @@ from app.skills.slot_preview import (
     format_slot_checklist,
 )
 from app.skills.store import SkillNotFoundError, get_published_blueprint_version, get_skill_version
-from app.skills.templatize import run_templatize
+from app.skills.templatize import (
+    COMPOSITION_TEMPLATE_CAPABILITY, load_composition_template, resolve_template_media, run_templatize,
+)
 
 skills_router = APIRouter()
 
@@ -45,7 +47,7 @@ class SlotPreviewResponse(BaseModel):
     skill_version_id: UUID
     name: str
     duration_s: float
-    style_preset: StylePresetId
+    style_preset: StylePresetId | None
     locale: Literal["zh", "en"]
     video_spec: dict[str, Any]
     slots: list[SlotManifestItem]
@@ -85,7 +87,7 @@ async def get_pinned_font(filename: str) -> FileResponse:
 
 async def _load_blueprint(
     db: DBDep, *, owner_id: UUID, skill_version_id: UUID, allow_showcase: bool = False
-) -> tuple[str, SkillBlueprintV1]:
+) -> tuple[str, SkillBlueprintV1 | tuple[dict, dict]]:
     try:
         try:
             version = await get_skill_version(db, owner_id=owner_id, skill_version_id=skill_version_id)
@@ -100,22 +102,15 @@ async def _load_blueprint(
         ) from exc
 
     supported = (version.capability_report or {}).get("supported") or []
-    if BLUEPRINT_CAPABILITY not in supported:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This Skill version is not a slot_blueprint_v1 template and cannot generate a slot preview.",
-        )
-    try:
-        bp = load_blueprint_from_skill_version(version)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
-
     skill = await db.get(UserSkill, version.skill_id)
-    name = skill.name if skill is not None else "template"
-    return name, bp
+    try:
+        if COMPOSITION_TEMPLATE_CAPABILITY in supported:
+            return skill.name, load_composition_template(version)
+        if BLUEPRINT_CAPABILITY in supported:
+            return skill.name, load_blueprint_from_skill_version(version)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="This Skill version cannot generate a slot preview.")
 
 
 def _effective_preset_id(
@@ -153,21 +148,37 @@ async def get_slot_preview(
     name, bp = await _load_blueprint(
         db, owner_id=current_user.id, skill_version_id=skill_version_id, allow_showcase=True
     )
-    spec, slots, _, duration_s = build_slot_preview_video_spec(
-        bp,
-        skill_version_id=skill_version_id,
-        style_preset=style_preset,
-        accent_color=clean_accent,
-        locale=locale,
-        font_url_prefix="/api/v1/skills/fonts",
-        inline_placeholders=True,
-    )
+    if isinstance(bp, SkillBlueprintV1):
+        spec, slots, _, duration_s = build_slot_preview_video_spec(
+            bp, skill_version_id=skill_version_id, style_preset=style_preset, accent_color=clean_accent,
+            locale=locale, font_url_prefix="/api/v1/skills/fonts", inline_placeholders=True,
+        )
+        preset = _effective_preset_id(bp, style_preset)
+    else:
+        package, demo = bp
+        spec = resolve_template_media(demo, package["assets"])
+        duration_s = spec["duration_frames"] * spec["fps"]["den"] / spec["fps"]["num"]
+        preset = spec["style"]["preset_id"] if "style" in spec else None
+        objects = {c["clip_id"]: c["object"] for t in spec["tracks"] for c in t["clips"]}
+        for cid, obj in tuple(objects.items()):
+            if ":cue:" in cid:
+                objects.setdefault(cid.rsplit(":cue:", 1)[0], obj)
+        scenes = {scene["scene_id"]: index for index, scene in enumerate(package["edit_timing"]["scenes"])}
+        slots = []
+        for item in package["slots"]:
+            obj = objects[item["clip_id"]]
+            group = item["scene_id"] or item["clip_id"]
+            slots.append(SlotManifestItem(
+                **{k: item[k] for k in ("slot_number", "code", "kind", "label_zh", "label_en", "aspect_ratio", "example_value")},
+                act_index=scenes.setdefault(group, len(scenes)), act_id=group,
+                block_id=obj.get("block_id", obj["kind"]), slot_key=item["slot_path"],
+            ))
     checklist = format_slot_checklist(slots, locale=locale, template_name=name)
     return SlotPreviewResponse(
         skill_version_id=skill_version_id,
         name=name,
         duration_s=duration_s,
-        style_preset=_effective_preset_id(bp, style_preset),
+        style_preset=preset,
         locale=locale,
         video_spec=spec,
         slots=slots,
@@ -243,23 +254,29 @@ async def export_slot_preview_mp4(
     )
     render_root = settings.render_url.removesuffix("/render").rstrip("/")
 
-    sfx_snapshots: dict[str, tuple[UUID, str, int, str]] | None = None
-    if body.include_sfx and bp.sfx_cues:
-        sfx_snapshots = await _synthesize_blueprint_sfx_inline(
-            bp, render_root=render_root
-        )
+    if isinstance(bp, SkillBlueprintV1):
+        sfx_snapshots: dict[str, tuple[UUID, str, int, str]] | None = None
+        if body.include_sfx and bp.sfx_cues:
+            sfx_snapshots = await _synthesize_blueprint_sfx_inline(
+                bp, render_root=render_root
+            )
 
-    api_base = str(request.base_url).rstrip("/")
-    spec, _, _, _ = build_slot_preview_video_spec(
-        bp,
-        skill_version_id=skill_version_id,
-        style_preset=body.style_preset,
-        accent_color=body.accent_color,
-        locale=body.locale,
-        font_url_prefix=f"{api_base}/api/v1/skills/fonts",
-        inline_placeholders=True,
-        sfx_snapshots=sfx_snapshots,
-    )
+        api_base = str(request.base_url).rstrip("/")
+        spec, _, _, _ = build_slot_preview_video_spec(
+            bp,
+            skill_version_id=skill_version_id,
+            style_preset=body.style_preset,
+            accent_color=body.accent_color,
+            locale=body.locale,
+            font_url_prefix=f"{api_base}/api/v1/skills/fonts",
+            inline_placeholders=True,
+            sfx_snapshots=sfx_snapshots,
+        )
+        preset_id = _effective_preset_id(bp, body.style_preset)
+    else:
+        package, demo = bp
+        spec = resolve_template_media(demo, package["assets"])
+        preset_id = "composition"
 
     endpoint = f"{render_root}/render-mp4"
     try:
@@ -288,7 +305,6 @@ async def export_slot_preview_mp4(
         )
 
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-") or "template"
-    preset_id = _effective_preset_id(bp, body.style_preset)
     filename = f"{safe_slug}-{preset_id}-{body.locale}-slot-promo.mp4"
     return Response(
         content=resp.content,

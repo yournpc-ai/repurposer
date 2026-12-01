@@ -9,10 +9,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildRuntimeCsp, iframeToHostMessageSchema, runtimeManifestSchema } from "@repurposer/html-runtime-contract";
+import { buildRuntimeCsp, iframeToHostMessageSchema, runtimeManifestSchema, type AudioBusGroup } from "@repurposer/html-runtime-contract";
 import { synthesizeWav } from "@repurposer/sound-engine";
 import type { VideoSpec } from "@repurposer/video-spec";
 import { prepareHtmlBundle, resolveVideoEngine } from "../video";
+import { defaultAudioBuses } from "../video/audio-plan";
 import { createPage, launchChrome } from "./cdp";
 
 const spec: VideoSpec = {
@@ -62,8 +63,8 @@ test("published preview serves the export entry bytes and answers a real sandbox
   let service = startService();
   t.after(() => service.close());
   await service.ready;
-  const post = (route: string, body = spec, engine = "auto") => fetch(base + route, { method: "POST",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spec: body, engine }) });
+  const post = (route: string, body = spec, engine = "auto", audio_buses?: AudioBusGroup[]) => fetch(base + route, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spec: body, engine, audio_buses }) });
   const published = await post("/runtime-bundle");
   assert.equal(published.status, 201, await published.clone().text() + stderr);
   assert.equal(published.headers.get("cache-control"), "no-store");
@@ -101,6 +102,70 @@ test("published preview serves the export entry bytes and answers a real sandbox
   const soundBytes = await fetch(new URL(soundAsset.path, base + soundedBundle.entry_url));
   assert.equal(soundBytes.headers.get("content-type"), "audio/wav");
   assert.equal(sha(Buffer.from(await soundBytes.arrayBuffer())), digest);
+  const fxBuses: AudioBusGroup[] = defaultAudioBuses.map(({bus}) => ({
+    bus, fx_chain: {version: 1, nodes: [{type: "volume", params: {volume: 0.8}}]},
+  }));
+  const cache = path.join(dir, "repurposer-four-bus-audio");
+  await t.test("pitch-changing rate stays live with its source and bus effects", async () => {
+    const live = structuredClone(withSound);
+    const clip = live.tracks[1].clips[0];
+    clip.playback_rate = 2;
+    clip.preserve_pitch = false;
+    clip.source!.end_frame = 6;
+    const res = await post("/runtime-bundle", live, "html", fxBuses);
+    assert.equal(res.status, 201, await res.clone().text());
+    const preview = await res.json();
+    assert.deepEqual(preview.audio_events, [{ ...soundedBundle.audio_events[0], source_out_sample: 9600,
+      playback_rate: 2, preserve_pitch: false }]);
+    assert.deepEqual(preview.manifest.audio_buses, fxBuses);
+    await assert.rejects(fs.stat(cache), {code: "ENOENT"});
+  });
+  for (const name of ["time curve", "pitch-preserving rate", "sidechain ducking"] as const) {
+    await t.test(name + " publishes one dry full-length mix with verified bytes", async () => {
+      const complex = structuredClone(withSound);
+      const soundTrack = complex.tracks[1], clip = soundTrack.clips[0];
+      if (name === "time curve") {
+        clip.source_time_curve = [{out_frame: 0, source_ticks: 0}, {out_frame: 1, source_ticks: 1500},
+          {out_frame: 3, source_ticks: 9000}];
+      } else if (name === "pitch-preserving rate") {
+        clip.playback_rate = 2;
+        clip.source!.end_frame = 6;
+      } else {
+        soundTrack.role = "voice";
+        complex.tracks.push({...soundTrack, track_id: "music", role: "music", order: 2, clips: [{
+          ...clip, clip_id: "bed", object: {...clip.object, object_id: "bed"},
+        }]});
+      }
+      const res = await post("/runtime-bundle", complex, "html", fxBuses);
+      assert.equal(res.status, 201, await res.clone().text() + stderr);
+      const preview = await res.json();
+      const mixed = runtimeManifestSchema.parse(preview.manifest);
+      assert.deepEqual(mixed.audio_buses, defaultAudioBuses);
+      const [event] = preview.audio_events;
+      assert.deepEqual(preview.audio_events, [{bus: "sfx", source_sha256: event.source_sha256, start_sample: 0,
+        duration_samples: 6400, source_in_sample: 0, source_out_sample: 6400, gain_db: 0,
+        fade_in_samples: 0, fade_out_samples: 0, ducking: false}]);
+      assert.notEqual(event.source_sha256, digest);
+      const asset = mixed.assets.find(a => a.sha256 === event.source_sha256);
+      assert.ok(asset);
+      const resAudio = await fetch(new URL(asset.path, base + preview.entry_url));
+      assert.equal(resAudio.headers.get("content-type"), "audio/mp4");
+      assert.equal(sha(Buffer.from(await resAudio.arrayBuffer())), event.source_sha256);
+      const file = path.join(dir, "repurposer-runtime-bundles", preview.manifest_url.split("/")[2], "manifest.json");
+      assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), mixed);
+      assert.deepEqual(await (await fetch(base + preview.manifest_url)).json(), mixed);
+      if (name === "time curve") {
+        const [key] = await fs.readdir(cache);
+        const cacheFile = path.join(cache, key, "audio.m4a");
+        const cold = await fs.stat(cacheFile);
+        const repeat = await post("/runtime-bundle", complex, "html", fxBuses);
+        assert.equal(repeat.status, 201, await repeat.clone().text());
+        assert.deepEqual((await repeat.json()).audio_events, preview.audio_events);
+        const warm = await fs.stat(cacheFile);
+        assert.deepEqual([warm.ino, warm.mtimeMs], [cold.ino, cold.mtimeMs]);
+      }
+    });
+  }
   await service.close();
   service = startService();
   await service.ready;

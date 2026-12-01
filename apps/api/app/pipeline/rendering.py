@@ -39,9 +39,9 @@ def absolutize_video(spec: dict[str, Any]) -> dict[str, Any]:
             font["url"] = _resolve_url(font["url"])
     for track in spec.get("tracks") or []:
         for clip in track.get("clips") or []:
-            source = clip.get("source")
-            if isinstance(source, dict) and isinstance(source.get("url"), str):
-                source["url"] = _resolve_url(source["url"])
+            for source in (clip.get("source"), clip.get("audio_override")):
+                if isinstance(source, dict) and isinstance(source.get("url"), str):
+                    source["url"] = _resolve_url(source["url"])
             obj = clip.get("object")
             if isinstance(obj, dict) and obj.get("kind") in {"motion_block", "custom_component"}:
                 for resource in obj.get("resources") or []:

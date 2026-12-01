@@ -448,6 +448,7 @@ def _compile_derived_caption(
             "source": None,
             "object": _compile_object(clip.model_copy(update={"object": cue_object})),
             "animations": [],
+            **clip.model_dump(mode="json", include={"primitives"}),
         })
         previous_end = end
     if not compiled:
@@ -475,6 +476,7 @@ def _compile_clip(
         "source": None,
         "object": _compile_object(clip),
         "animations": _compile_animations(clip, content),
+        **clip.model_dump(mode="json", include={"primitives", "source_time_curve"}),
         **(
             {
                 "playback_rate": clip.playback_rate,
@@ -484,6 +486,16 @@ def _compile_clip(
             else {}
         ),
     }
+    if override := clip.audio_override:
+        facts = snapshots.get(override.snapshot_id)
+        if facts is None or facts["kind"] != "audio" or facts["digest"] != override.snapshot_digest:
+            raise CompileError(f"clip {clip.clip_id}: audio override snapshot is unresolved")
+        out["audio_override"] = {
+            "url": facts["storage_key"], "digest": facts["digest"],
+            **override.model_dump(include={"start_frame", "end_frame"}, exclude_none=True),
+        }
+    if clip.source_time_curve is not None and not clip.preserve_pitch:
+        out["preserve_pitch"] = False
     custom = out["object"]["kind"] == "custom_component"
     if custom or isinstance(clip.object, MotionBlockObject):
         resources = (clip.object.project.resources if clip.object.project else []) if custom else clip.object.resources
@@ -559,7 +571,7 @@ def _compile_clip(
                 settings.fps.den,
             )
             source["start_frame"] = source_start
-            if isinstance(clip.object, (VideoObject, AudioObject)):
+            if isinstance(clip.object, (VideoObject, AudioObject)) and clip.source_time_curve is None:
                 if clip.playback_rate == 1.0:
                     # Quantize once, then preserve the exact 1× output duration.
                     # Independently rounding source start/end can otherwise add or
@@ -706,6 +718,7 @@ def compile_video_spec(
         "duration_frames": total_frames,
         "fonts": _compile_fonts(content),
         "tracks": tracks,
+        **content.timeline.model_dump(mode="json", include={"scene_programs"}),
         **({"transitions": transitions} if transitions else {}),
         "provenance": {
             "composition_id": str(composition_id),

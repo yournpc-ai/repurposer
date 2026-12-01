@@ -24,7 +24,8 @@ import re
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, StrictFloat, StrictInt, ValidationError, field_validator, model_validator
+from typing_extensions import NotRequired, TypedDict
 
 from app.editing.catalog import MotionBlockId
 from app.editing.color_grades import ColorGrade
@@ -107,6 +108,18 @@ class SourceBinding(BaseModel):
 
     snapshot_id: UUID
     snapshot_digest: str = Field(min_length=64, max_length=64)
+
+
+class AudioOverride(SourceBinding):
+    """Fixed replacement audio. Its trimmed frames play at 1× independently of the primary source."""
+    start_frame: StrictInt | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
+    end_frame: StrictInt | None = Field(default=None, gt=0, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _ordered_frames(self):
+        if self.end_frame is not None and self.end_frame <= (self.start_frame or 0):
+            raise ValueError("audio override end_frame must follow start_frame")
+        return self
 
 
 class ClipSource(BaseModel):
@@ -1673,6 +1686,134 @@ class Animation(BaseModel):
         return {**value, "keyframes": copied}
 
 
+class _SpecRecord(TypedDict):
+    """Closed JSON records shared with packages/video-spec/src/schema.ts."""
+
+    __pydantic_config__ = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+_Unit = Annotated[StrictFloat, Field(ge=0, le=1)]
+_Vector = tuple[StrictFloat, StrictFloat]
+_Nonnegative = Annotated[StrictFloat, Field(ge=0)]
+_Positive = Annotated[StrictFloat, Field(gt=0)]
+_CurveTick = Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
+_SvgPath = Annotated[str, Field(min_length=1, max_length=16384)]
+_Samples = Annotated[StrictInt, Field(ge=1, le=64)]
+
+
+class SourceTimePoint(_SpecRecord):
+    out_frame: _CurveTick
+    source_ticks: _CurveTick
+    easing: NotRequired[Literal["linear", "ease_in", "ease_out", "ease_in_out"] | tuple[_Unit, _Unit, _Unit, _Unit]]
+
+
+class IrisCircle(_SpecRecord):
+    kind: Literal["iris_circle"]
+    center: tuple[_Unit, _Unit]
+
+
+class DiagonalWipe(_SpecRecord):
+    kind: Literal["diagonal_wipe"]
+    angle_deg: StrictFloat
+
+
+class SteppedBlinds(_SpecRecord):
+    kind: Literal["stepped_blinds"]
+    bands: Annotated[StrictInt, Field(ge=1, le=256)]
+    stagger: Annotated[StrictFloat, Field(ge=0, lt=1)]
+
+
+class InsetPill(_SpecRecord):
+    kind: Literal["inset_pill"]
+    radius_px: _Nonnegative
+
+
+class SvgPathMask(_SpecRecord):
+    kind: Literal["svg_path_mask"]
+    from_path: _SvgPath
+    to_path: _SvgPath
+
+
+class DirectionalBlur(_SpecRecord):
+    kind: Literal["directional"]
+    samples: _Samples
+    velocity_px: _Vector
+    shutter_angle_deg: Annotated[StrictFloat, Field(ge=0, le=360)]
+
+
+class RadialBlur(_SpecRecord):
+    kind: Literal["radial"]
+    samples: _Samples
+    center_px: _Vector
+    strength: _Unit
+
+
+class MirrorTile(_SpecRecord):
+    translation_px: _Vector
+    rotation_deg: StrictFloat
+    scale: tuple[Annotated[StrictFloat, Field(ge=0.1)], Annotated[StrictFloat, Field(ge=0.1)]]
+    expansion: Annotated[StrictFloat, Field(ge=1, le=4)]
+
+
+class WordWindow(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    start_s: _Nonnegative
+    end_s: _Positive
+
+    @model_validator(mode="after")
+    def _positive_window(self):
+        if self.end_s <= self.start_s:
+            raise ValueError("word window end must exceed its start")
+        return self
+
+
+class Typography(_SpecRecord):
+    position_px: tuple[_Vector, _Vector]
+    wght: tuple[Annotated[StrictFloat, Field(ge=1, le=1000)], Annotated[StrictFloat, Field(ge=1, le=1000)]]
+    letter_spacing_px: _Vector
+    line_height: tuple[_Positive, _Positive]
+    reveal: tuple[_Unit, _Unit]
+    stroke_length_px: _Nonnegative
+    word_windows: list[WordWindow]
+
+
+class ParticleTransition(_SpecRecord):
+    kind: Literal["particle_transition"]
+    from_path: _SvgPath
+    to_path: _SvgPath
+    count: Annotated[StrictInt, Field(ge=1, le=65536)]
+    seed: Annotated[StrictInt, Field(ge=0, le=4294967295)]
+    turns: StrictFloat
+    spread: _Nonnegative
+    depth: _Nonnegative
+    radius: _Positive
+    focus_z: StrictFloat
+    aperture: _Nonnegative
+    color: NotRequired[Annotated[str, _HEX_COLOR]]
+
+
+class ClipPrimitives(_SpecRecord, total=False):
+    mask: Annotated[IrisCircle | DiagonalWipe | SteppedBlinds | InsetPill | SvgPathMask, Field(discriminator="kind")]
+    mirror_tile: MirrorTile
+    motion_blur: Annotated[DirectionalBlur | RadialBlur, Field(discriminator="kind")]
+    typography: Typography
+    particles: ParticleTransition
+
+
+class SceneProgram(_SpecRecord):
+    scene_id: Annotated[str, Field(min_length=1)]
+    module: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
+    sha256: NotRequired[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]]
+    params: dict[str, JsonValue]
+
+    @field_validator("params")
+    @classmethod
+    def _finite_parameters(cls, value):
+        _validate_json_numbers(value)
+        return value
+
+
 class Clip(BaseModel):
     """轨道上的统一剪辑单元，包括时间、来源和对象（§4.2）。"""
 
@@ -1683,8 +1824,11 @@ class Clip(BaseModel):
     scene_id: str | None = None
     linked_group_id: str | None = None
     source: ClipSource | None = None
+    audio_override: AudioOverride | None = Field(default=None, exclude_if=lambda v: v is None)
     object: Object
     animations: list[Animation] = Field(default_factory=list, description="动画放在这个完整 Clip 内。每个 target_object_id 都指向本 Clip 自身的对象。")
+    primitives: ClipPrimitives | None = Field(default=None, exclude_if=lambda v: v is None)
+    source_time_curve: list[SourceTimePoint] | None = Field(default=None, min_length=2, exclude_if=lambda v: v is None)
     playback_rate: float = Field(
         default=1.0, ge=0.25, le=4.0, allow_inf_nan=False,
         exclude_if=lambda v: v == 1.0,
@@ -1701,9 +1845,30 @@ class Clip(BaseModel):
     def _animations_wire(cls, value: Any) -> Any:
         return _list_wire(value)
 
+    @model_validator(mode="after")
+    def _render_fields_match_object(self):
+        kind = self.object.kind
+        if self.audio_override is not None and kind not in {"audio", "video"}:
+            raise ValueError("audio override requires an audio or video clip")
+        if self.primitives is not None:
+            if (kind not in {"video", "image", "web", "text", "shape"}
+                    or "typography" in self.primitives and kind != "text"
+                    or "particles" in self.primitives and kind != "shape"
+                    or {"mirror_tile", "motion_blur"} & self.primitives.keys() and kind not in {"video", "image", "web"}):
+                raise ValueError("visual primitives must match the target object kind")
+        if self.source_time_curve is not None:
+            if kind not in {"audio", "video"} or "playback_rate" in self.model_fields_set:
+                raise ValueError("source curves require an audio or video clip without a playback rate")
+            if self.source_time_curve[0]["out_frame"] != 0:
+                raise ValueError("a source curve must begin at local frame zero")
+            for previous, following in zip(self.source_time_curve, self.source_time_curve[1:]):
+                if following["out_frame"] <= previous["out_frame"] or following["source_ticks"] < previous["source_ticks"]:
+                    raise ValueError("source curve frames must strictly increase and source ticks must never decrease")
+        return self
+
 
 TrackKind = Literal["visual", "audio"]
-TrackRole = Literal["main", "overlay", "title", "caption", "dialogue", "music", "effect"]
+TrackRole = Literal["main", "overlay", "title", "caption", "dialogue", "music", "effect", "voice", "sfx", "foley"]
 
 
 class Track(BaseModel):
@@ -1758,6 +1923,7 @@ class Timeline(BaseModel):
 
     tracks: list[Track] = []
     transitions: list[Transition] = []
+    scene_programs: list[SceneProgram] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("transitions", mode="before")
     @classmethod

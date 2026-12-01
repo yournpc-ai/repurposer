@@ -31,6 +31,7 @@ from app.editing.schemas import (
     ImageObject,
     ShapeObject,
     TextObject,
+    VersionSettings,
     VideoObject,
     WebObject,
     validate_motion_block_props,
@@ -46,6 +47,8 @@ from app.skills.blueprint import _CONTENT_PROP_KEYS
 from app.skills.external import SkillCapabilityReport, SkillDraft, SkillSource
 from app.skills.slot_preview import FONT_BOLD_PATH, FONTS_DIR
 from app.skills.store import import_external_skill
+
+COMPOSITION_TEMPLATE_CAPABILITY = "composition_template_v1"
 
 # Each plate uses its own paired ink so the corner legend remains legible.
 _MORANDI = (
@@ -375,6 +378,8 @@ def edit_timing(version) -> dict:
             item = fields(clip, "clip_id", "scene_id", "linked_group_id", "playback_rate", "preserve_pitch",
                           "source_time_curve")
             item["object_id"] = clip["object"]["object_id"]
+            if clip["object"]["kind"] == "video":
+                item["muted"] = clip["object"].get("muted", False)
             item["range"] = fields(clip["range"], "start", "end")
             source_range = (clip.get("source") or {}).get("source_range")
             if source_range:
@@ -390,6 +395,7 @@ def edit_timing(version) -> dict:
             clips.append(item)
         tracks.append({**fields(track, "track_id", "kind", "role", "order"), "clips": clips})
     return {
+        "settings": VersionSettings.model_validate(version.settings).model_dump(mode="json"),
         "timebase": version.settings.get("timebase", DEFAULT_TIMEBASE),
         "fps": version.settings.get("fps", {"num": 30, "den": 1}),
         "scenes": [{"scene_id": scene["scene_id"], "range": fields(scene["range"], "start", "end")}
@@ -765,8 +771,100 @@ def _draft_for_template(version, blueprint, spec):
         instructions="Use the numbered slots and the fixed demo video specification in references/.",
         references=refs, source_hash=canonical_json_hash([r.digest for r in refs]),
         source_uri=f"composition://{version.composition_id}", source_revision=str(version.id),
-        capability_report=SkillCapabilityReport(supported=["composition_template_v1"]),
+        capability_report=SkillCapabilityReport(supported=[COMPOSITION_TEMPLATE_CAPABILITY]),
     )
+
+
+def load_composition_template(version) -> tuple[dict, dict]:
+    """Read the two immutable references and bind every media URL to its reviewed package entry."""
+    try:
+        refs = {ref["path"]: ref for ref in version.references}
+        names = ("references/blueprint.json", "references/demo_video_spec.json")
+        if len(version.references) != 2 or canonical_json_hash([refs[name]["digest"] for name in names]) != version.source_hash:
+            raise ValueError("Composition package references do not match its saved source hash")
+        package = []
+        for name in names:
+            ref = refs[name]
+            if hashlib.sha256(ref["text"].encode()).hexdigest() != ref["digest"]:
+                raise ValueError(f"Template reference digest mismatch: {name}")
+            package.append(json.loads(ref["text"]))
+        blueprint, spec = package
+        if (blueprint["format"] != "slot_blueprint_v1" or blueprint["variant"] != "composition"
+                or blueprint["demo_video_spec"] != "demo_video_spec.json" or blueprint["public_eligible"] is not True
+                or spec["family"] != "video" or spec["format"] != 1):
+            raise ValueError("Composition template has no eligible fixed video specification")
+
+        assets = {}
+        for asset in blueprint["assets"]:
+            path, digest = asset["path"], asset["sha256"]
+            match = re.fullmatch(r"assets/([0-9a-f]{64})(?:\.[a-z0-9]+)?", path)
+            if (not match or match[1] != digest or path in assets or type(asset["byte_size"]) is not int
+                    or asset["byte_size"] <= 0 or not re.fullmatch(r"[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+", asset["mime_type"])
+                    or asset["storage_key"] != f"template-media/{path.removeprefix('assets/')}"):
+                raise ValueError("Invalid content-addressed template asset")
+            assets[path] = asset
+        slots = {}
+        for index, slot in enumerate(blueprint["slots"], 1):
+            target = (slot["clip_id"], slot["slot_path"])
+            if (slot["code"] != f"[{index:02d}]" or slot["slot_number"] != index
+                    or target in slots or slot["kind"] not in _ROLES):
+                raise ValueError("Invalid numbered template slot")
+            if slot["kind"] != "text":
+                for key, sha in (("preview_key", "png_sha256"), ("media_key", "media_sha256")):
+                    if assets[slot[key]]["sha256"] != slot[sha]:
+                        raise ValueError(f"{slot['code']}: invalid placeholder asset")
+            slots[target] = slot
+        credits = {item["sha256"] for item in blueprint["attributions"]}
+        placeholder_paths = {s[key] for s in slots.values() if s["kind"] != "text" for key in ("media_key", "preview_key")}
+        used_paths = set(placeholder_paths)
+        for location, ref in _media_refs(spec):
+            path = ref["url"]
+            if path not in assets or ref["digest"] != assets[path]["sha256"] or ref.get("storage_key", path) != path:
+                raise ValueError("Template media reference does not match the asset manifest")
+            if location == "@fonts":
+                if ref["digest"] not in _FONTS:
+                    raise ValueError("Template uses an unregistered font")
+            elif path not in placeholder_paths and ref["digest"] not in credits:
+                raise ValueError("Retained template media has no public attribution")
+            used_paths.add(path)
+        if used_paths != assets.keys():
+            raise ValueError("Template manifest includes unreferenced media")
+        found = set()
+        for track in spec["tracks"]:
+            for clip in track["clips"]:
+                cid = clip["clip_id"]
+                for path, kind in _slot_paths(clip):
+                    target = (cid, ".".join(map(str, path)))
+                    if target not in slots and ":cue:" in cid:
+                        target = (cid.rsplit(":cue:", 1)[0], target[1])
+                    value = clip
+                    for key in path:
+                        value = value[key]
+                    if target not in slots and kind != "text" and value["digest"] in credits:
+                        continue
+                    slot = slots[target]
+                    if slot["kind"] != kind or slot["scene_id"] != clip["scene_id"]:
+                        raise ValueError(f"{slot['code']}: mismatched template slot")
+                    if kind == "text":
+                        if hashlib.sha256(str(value).encode()).hexdigest() != slot["replacement_sha256"][cid]:
+                            raise ValueError(f"{slot['code']}: mismatched example text")
+                    elif value["url"] != slot["media_key"]:
+                        raise ValueError(f"{slot['code']}: mismatched placeholder")
+                    found.add(target)
+        if slots.keys() != found:
+            raise ValueError("Template contains unused slot targets")
+        return blueprint, spec
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ValueError("Incomplete composition template package") from exc
+
+
+def resolve_template_media(spec, assets):
+    """Resolve transport URLs on a copy; the editing package always retains relative keys."""
+    resolved = deepcopy(spec)
+    urls = {asset["path"]: storage.public_url(asset["storage_key"]) for asset in assets}
+    for _, ref in _media_refs(resolved):
+        ref["url"] = urls[ref["url"]]
+    return resolved
 
 
 async def run_templatize(db, *, owner_id: UUID, composition_version_id: UUID,
@@ -813,9 +911,6 @@ async def run_templatize(db, *, owner_id: UUID, composition_version_id: UUID,
         version_id = str(saved.id)
         await db.commit()
     if resolve_asset_urls and eligible:
-        demo = deepcopy(package_spec)
-        urls = {a["path"]: storage.public_url(a["storage_key"]) for a in assets}
-        for _, ref in _media_refs(demo):
-            ref["url"] = urls[ref["url"]]
+        demo = resolve_template_media(package_spec, assets)
     return {"demo_video_spec": demo, "blueprint": blueprint, "slots": slots, "assets": assets, "attributions": credits,
             "public_eligible": eligible, "blocking_issues": issues, "skill_version_id": version_id}, files

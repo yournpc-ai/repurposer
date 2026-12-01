@@ -53,7 +53,7 @@ export interface SlotManifestItem {
   act_id: string
   block_id: string
   slot_key: string
-  kind: "text" | "image" | "metric" | "chart_point" | "message" | "callout"
+  kind: "text" | "image" | "video" | "metric" | "chart_point" | "message" | "callout"
   label_zh: string
   label_en: string
   example_value: string
@@ -65,7 +65,7 @@ export interface SlotPreviewResponse {
   skill_version_id: string
   name: string
   duration_s: number
-  style_preset: StylePresetId
+  style_preset: StylePresetId | null
   locale: "zh" | "en"
   video_spec: VideoSpec
   slots: SlotManifestItem[]
@@ -228,7 +228,7 @@ export async function fetchSlotPreview(
 export async function exportSlotPreviewMp4(
   skillVersionId: string,
   body: {
-    style_preset?: StylePresetId
+    style_preset?: StylePresetId | null
     accent_color?: string
     locale: "zh" | "en"
     include_sfx?: boolean
