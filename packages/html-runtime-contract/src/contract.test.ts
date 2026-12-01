@@ -105,13 +105,21 @@ test("each of seven visual inputs changes SHA-256; cache ignores notes, key orde
 test("CSP restricts network by mode and canonical HTTPS origin", () => {
   const offline = buildRuntimeCsp("export_offline");
   assert.match(offline, /connect-src 'none'/);
-  assert.doesNotMatch(offline, /https?:|'self'|\*/);
+  assert.doesNotMatch(offline, /https?:|\*/);
+  assert.match(offline, /script-src 'unsafe-inline';/);
+  for (const mode of ["export_offline", "preview_live"] as const) {
+    const directives = buildRuntimeCsp(mode).split("; ");
+    for (const name of ["default", "connect", "frame", "worker", "object"])
+      assert.ok(directives.includes(name + "-src 'none'"));
+    for (const name of ["img", "media", "font"])
+      assert.ok(directives.some(d => d.startsWith(name + "-src 'self' ")));
+  }
   assert.throws(() => buildRuntimeCsp("export_offline", ["https://media.example"]));
   for (const bad of ["https://*.example", "http://media.example", "https://media.example/path",
     "https://user@media.example", "https://media.example;foo", "blob:", "*"])
     assert.throws(() => buildRuntimeCsp("preview_live", [bad]));
   const live = buildRuntimeCsp("preview_live", ["https://media.example", "https://media.example"]);
-  assert.match(live, /media-src data: blob: https:\/\/media\.example$/);
+  assert.match(live, /media-src 'self' data: blob: https:\/\/media\.example$/);
   assert.match(live, /script-src 'self' 'unsafe-inline';/);
 });
 

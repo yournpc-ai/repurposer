@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import fs from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { buildRuntimeCsp, iframeToHostMessageSchema, runtimeManifestSchema } from "@repurposer/html-runtime-contract";
+import type { VideoSpec } from "@repurposer/video-spec";
+import { prepareHtmlBundle, resolveVideoEngine } from "../video";
+import { createPage, launchChrome } from "./cdp";
+
+const spec: VideoSpec = {
+  family: "video", format: 1, width: 96, height: 64, background: "#111111", sample_rate: 48000,
+  fps: { num: 30, den: 1 }, duration_frames: 4, fonts: [],
+  tracks: [{ track_id: "main", kind: "visual", role: "main", order: 0, clips: [{
+    scene_id: "opening", clip_id: "subject", start_frame: 0, end_frame: 4, source: null, animations: [],
+    object: { object_id: "badge", kind: "shape", shape: "rect", layout: { x: 8, y: 8, width: 72, height: 48 },
+      fill: "#22ff22", opacity: 1, stroke: null, stroke_width: 0, corner_radius: 0, path: null,
+      transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" } },
+  }] }],
+  provenance: { composition_id: randomUUID(), composition_version_id: randomUUID(), content_digest: "a".repeat(64) },
+};
+
+test("engine selection preserves historical components and rejects mixed renderer programs", () => {
+  const legacy = structuredClone(spec);
+  // Historical variant fixtures are covered by the Remotion worker integration test.
+  Object.assign(legacy.tracks[0].clips[0].object, { kind: "motion_block" });
+  assert.equal(resolveVideoEngine(legacy), "remotion");
+  assert.throws(() => resolveVideoEngine(legacy, "html"), /historical/i);
+  legacy.scene_programs = [{ scene_id: "opening", module: "svg", params: {} }];
+  assert.throws(() => resolveVideoEngine(legacy), /require the HTML renderer/);
+  assert.equal(resolveVideoEngine(spec), "html");
+  assert.equal(resolveVideoEngine(spec, "remotion"), "remotion");
+});
+
+test("published preview serves the export entry bytes and answers a real sandboxed iframe; /preview still sends MP4", { timeout: 120_000 }, async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-live-http-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const portProbe = createServer().listen(0, "127.0.0.1");
+  await once(portProbe, "listening");
+  const port = (portProbe.address() as AddressInfo).port;
+  await new Promise<void>(resolve => portProbe.close(() => resolve()));
+  const base = "http://127.0.0.1:" + port;
+  let stderr = "";
+  const startService = () => {
+    const server = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], {
+      cwd: fileURLToPath(new URL("../../", import.meta.url)),
+      env: { ...process.env, TMPDIR: dir, RENDER_PORT: String(port), ROOKIE_PREVIEW_MEDIA_ORIGINS: "", ROOKIE_PREVIEW_PARENT_ORIGIN: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const exited = once(server, "close");
+    server.stderr.setEncoding("utf8").on("data", data => { stderr += data; });
+    const ready = Promise.race([once(server.stdout, "data"), exited.then(() => { throw new Error("Preview service exited: " + stderr); })]);
+    return { ready, async close() { server.kill(); await exited; } };
+  };
+  let service = startService();
+  t.after(() => service.close());
+  await service.ready;
+  const post = (route: string, body = spec, engine = "auto") => fetch(base + route, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spec: body, engine }) });
+  const published = await post("/runtime-bundle");
+  assert.equal(published.status, 201, await published.clone().text() + stderr);
+  const { entry_url, manifest_url } = await published.json() as { entry_url: string; manifest_url: string };
+  const manifest = runtimeManifestSchema.parse(await (await fetch(base + manifest_url)).json());
+  assert.equal(manifest.mode, "preview_live");
+  const entry = await fetch(base + entry_url);
+  const bytes = Buffer.from(await entry.arrayBuffer());
+  assert.equal(entry.headers.get("Content-Security-Policy"), buildRuntimeCsp("preview_live"));
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), manifest.assets.find(a => a.path === manifest.entry)?.sha256);
+  const output = path.join(dir, "export");
+  await prepareHtmlBundle(spec, output, { mode: "export_offline", parentOrigin: "" });
+  const sha = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+  assert.equal(sha(bytes), sha(await fs.readFile(path.join(output, "index.html"))), "live and offline entry bytes");
+  await service.close();
+  service = startService();
+  await service.ready;
+  assert.equal((await fetch(base + entry_url)).status, 200, "published URL survives a service restart");
+  const prefix = entry_url.slice(0, -manifest.entry.length);
+  assert.equal((await fetch(base + prefix + "assets/absent.js")).status, 404);
+  assert.equal((await fetch(base + prefix + "ready")).status, 404);
+  assert.equal((await fetch(base + entry_url, { method: "POST" })).status, 405);
+  const unsafe = structuredClone(spec);
+  unsafe.fonts = [{ font_id: "unsafe", digest: "a".repeat(64), font_set_digest: "b".repeat(64),
+    family: "Unsafe", weight: 400, format: "opentype", url: "https://not-authorized.invalid/font.woff2" }];
+  const denied = await post("/runtime-bundle", unsafe);
+  assert.equal(denied.status, 422, await denied.clone().text());
+  assert.equal((await denied.json() as { code: string }).code, "DISALLOWED_PREVIEW_SOURCE");
+  // A single-origin frontend reverse proxy leaves the sandboxed child with an opaque origin.
+  const host = createServer(async (req, res) => {
+    if (req.url !== "/") {
+      const resource = await fetch(base + req.url);
+      res.writeHead(resource.status, Object.fromEntries(resource.headers)).end(Buffer.from(await resource.arrayBuffer()));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><script>
+      const messages = [];
+      const ready = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("No ready/seeked/box_result from the iframe: " + JSON.stringify(messages))), 15000);
+        addEventListener("message", e => {
+          const iframe = document.querySelector("iframe"), m = e.data;
+          if (e.source !== iframe.contentWindow || e.origin !== "null" || m.channel !== "rookie-runtime-v1") return;
+          messages.push(m);
+          const ask = data => iframe.contentWindow.postMessage({channel:m.channel,version_id:m.version_id,content_digest:m.content_digest,...data},"*");
+          if (m.type === "ready") ask({type:"seek",request_id:"jump",frame:2});
+          if (m.type === "seeked") ask({type:"hit_test_box",request_id:"selection",box:{x:0,y:0,width:1,height:1}});
+          if (m.type === "box_result") { clearTimeout(timer); resolve(); }
+        });
+      });
+      window.__ROOKIE_RUNTIME__ = {ready};
+      window.readReplies = () => messages;
+    </script><iframe sandbox="allow-scripts" src="${entry_url}"></iframe>`);
+  }).listen(0, "127.0.0.1");
+  await once(host, "listening");
+  t.after(() => new Promise<void>(resolve => host.close(() => resolve())));
+  const chrome = await launchChrome(path.join(dir, "profile"));
+  try {
+    const page = await createPage(chrome.endpoint, "http://127.0.0.1:" + (host.address() as AddressInfo).port + "/", 320, 240, "");
+    try {
+      const replies = (await page.evaluate<unknown[]>("readReplies()")).map(m => iframeToHostMessageSchema.parse(m));
+      assert.deepEqual(replies.map(m => m.type), ["ready", "seeked", "box_result"]);
+      for (const msg of replies) assert.equal(msg.version_id, spec.provenance.composition_version_id);
+      assert.ok(replies[1].type === "seeked" && replies[1].request_id === "jump" && replies[1].frame === 2);
+      assert.ok(replies[2].type === "box_result" && replies[2].request_id === "selection");
+      assert.deepEqual(replies[2].hits.map(h => [h.scene_id, h.clip_id, h.object_id]), [["opening", "subject", "badge"]]);
+    } finally { await page.close(); }
+  } finally { await chrome.close(); }
+  const preview = await post("/preview");
+  assert.equal(preview.status, 200, preview.ok ? undefined : await preview.text() + stderr);
+  assert.equal(preview.headers.get("Content-Type"), "video/mp4");
+  assert.equal(Buffer.from(await preview.arrayBuffer()).toString("ascii", 4, 8), "ftyp");
+  t.diagnostic(`/runtime-bundle 201, sandbox origin=null, ready → seeked(2) → box_result(opening/subject/badge); /preview 200 video/mp4. Entry SHA-256 ${createHash("sha256").update(bytes).digest("hex")}`);
+});
+
+test("only the entry and reviewed programs receive active document or script MIME types", async t => {
+  const { bundleHandler } = await import("./bundle-server");
+  const { programs } = await import("./programs/registry");
+  const approved = programs[0];
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-asset-types-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.mkdir(path.join(dir, "assets/programs"), { recursive: true });
+  const contents = new Map([
+    ["index.html", Buffer.from("<!doctype html><title>Entry</title>")],
+    ["assets/from-upload.html", Buffer.from("HTML file from a source")],
+    ["assets/from-upload.js", Buffer.from("JavaScript file from a source")],
+    ["assets/image.svg", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle r="3"/></svg>')],
+    [approved.asset_path, approved.source],
+  ]);
+  const assets = [];
+  for (const [name, bytes] of contents) {
+    await fs.writeFile(path.join(dir, name), bytes);
+    assets.push({ path: name, sha256: createHash("sha256").update(bytes).digest("hex") });
+  }
+  const manifest = runtimeManifestSchema.parse({ contract_version: 1, mode: "preview_live", entry: "index.html",
+    provenance: { composition_id: randomUUID(), version_id: randomUUID(), content_digest: "a".repeat(64), runtime_digest: "b".repeat(64) },
+    output: { width: 8, height: 8, fps: { num: 30, den: 1 }, timebase: 90000 }, duration_frames: 1, assets,
+    scenes: [{ start_frame: 0, end_frame: 1, scene_id: "one", scene_digest: "c".repeat(64), heavy_3d: false,
+      program: { kind: approved.kind, asset_path: approved.asset_path, sha256: approved.sha256, params: {} } }],
+    audio_buses: ["voice", "music", "sfx", "foley"].map(bus => ({ bus, fx_chain: { nodes: [], version: 1 } })),
+  });
+  const service = createServer(await bundleHandler(dir, manifest)).listen(0, "127.0.0.1");
+  await once(service, "listening");
+  t.after(() => new Promise<void>(resolve => { service.close(() => resolve()); service.closeAllConnections(); }));
+  const origin = "http://127.0.0.1:" + (service.address() as AddressInfo).port;
+  for (const [name, type] of [["index.html", "text/html; charset=utf-8"], [approved.asset_path, "text/javascript"],
+    ["assets/from-upload.html", "application/octet-stream"], ["assets/from-upload.js", "application/octet-stream"],
+    ["assets/image.svg", "image/svg+xml"]]) {
+    const response = await fetch(origin + "/" + name, { method: "HEAD" });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), type);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("access-control-allow-origin"), "*");
+    assert.equal(response.headers.get("content-security-policy"), buildRuntimeCsp("preview_live") + (name === "index.html" ? "" : "; sandbox"));
+  }
+  const ordinary = assets.find(a => a.path === "assets/from-upload.js")!;
+  manifest.scenes[0].program = { asset_path: ordinary.path, sha256: ordinary.sha256, kind: approved.kind, params: {} };
+  await assert.rejects(bundleHandler(dir, manifest), /Unregistered scene program/);
+});

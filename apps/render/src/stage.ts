@@ -90,6 +90,14 @@ function cachePathFor(url: string, cacheKey?: string): string {
   return path.join(CACHE_DIR, hash + ext);
 }
 
+/** Resolve only opaque names produced by this service's staging cache. */
+export function stagedFile(url: string): string {
+  const name = url.slice(url.lastIndexOf("/") + 1);
+  if (!/^[a-f0-9]{40}(?:\.[a-z0-9]{1,8})?$/i.test(name) || url !== toLoopbackUrl(name))
+    throw new Error("Expected a pinned local staging URL");
+  return path.join(CACHE_DIR, name);
+}
+
 function toLoopbackUrl(filePath: string): string {
   return `http://127.0.0.1:${RENDER_PORT}/cache/${path.basename(filePath)}`;
 }
@@ -110,6 +118,9 @@ function transientStageFailure(error: unknown): boolean {
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const DATA_URL_MIME_EXT: Record<string, string> = {
+  "video/mp4": ".mp4",
+  "font/woff2": ".woff2",
+  "font/woff": ".woff",
   "image/png": ".png",
   "image/jpeg": ".jpg",
   "image/webp": ".webp",
@@ -142,6 +153,8 @@ async function stageDataUrl(url: string, expectedSha256?: string): Promise<strin
   return toLoopbackUrl(dest);
 }
 
+export class DisallowedPreviewSource extends Error {}
+
 /**
  * Stage a remote source URL (or inline base64 data: URL) into the local cache;
  * returns its loopback URL. Other non-http(s) inputs are returned unchanged.
@@ -153,16 +166,24 @@ export async function stageRemoteSource(
   url: string,
   cacheKey?: string,
   expectedSha256?: string,
+  allowedOrigins?: readonly string[],
 ): Promise<string> {
   if (/^data:/i.test(url)) return stageDataUrl(url, expectedSha256);
+  if (url.startsWith(`http://127.0.0.1:${RENDER_PORT}/cache/`)) {
+    const file = stagedFile(url);
+    await verifyDigest(file, expectedSha256);
+    return url;
+  }
+  if (allowedOrigins && (!URL.canParse(url) || !allowedOrigins.includes(new URL(url).origin)))
+    throw new DisallowedPreviewSource("Source origin is outside the preview media allowlist");
   if (!/^https?:\/\//i.test(url)) return url;
-  const requestKey = `${cacheKey ?? url}:${expectedSha256 ?? ""}`;
+  const requestKey = JSON.stringify([cacheKey ?? url, expectedSha256, Boolean(allowedOrigins)]);
   const pending = inflight.get(requestKey);
   if (pending) return pending;
   const p = (async () => {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await doStage(url, cacheKey, expectedSha256);
+        return await doStage(url, cacheKey, expectedSha256, Boolean(allowedOrigins));
       } catch (error) {
         // A source is downloaded once per render. A transient connect/stall
         // must not kill the whole paid production on its first attempt;
@@ -185,7 +206,7 @@ export async function verifyDigest(filePath: string, expectedSha256?: string): P
   }
 }
 
-async function doStage(url: string, cacheKey?: string, expectedSha256?: string): Promise<string> {
+async function doStage(url: string, cacheKey?: string, expectedSha256?: string, forbidRedirects = false): Promise<string> {
   await fs.mkdir(CACHE_DIR, { recursive: true });
   const dest = cachePathFor(url, cacheKey);
   const existing = await fs.stat(dest).catch(() => null);
@@ -196,10 +217,11 @@ async function doStage(url: string, cacheKey?: string, expectedSha256?: string):
     return toLoopbackUrl(dest);
   }
 
-  const tmp = `${dest}.part-${process.pid}`;
+  const tmp = `${dest}.part-${randomUUID()}`;
   try {
     const resp = await fetch(url, {
       signal: AbortSignal.timeout(HARD_TIMEOUT_MS),
+      redirect: forbidRedirects ? "error" : "follow",
       dispatcher: dispatcherFor(url),
     });
     if (!resp.ok || !resp.body) {
@@ -209,11 +231,10 @@ async function doStage(url: string, cacheKey?: string, expectedSha256?: string):
       Readable.fromWeb(resp.body as unknown as WebReadableStream),
       createWriteStream(tmp),
     );
+    await verifyDigest(tmp, expectedSha256);
     await fs.rename(tmp, dest);
-    await verifyDigest(dest, expectedSha256);
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => {});
-    if (expectedSha256) await fs.rm(dest, { force: true }).catch(() => {});
     throw err;
   }
 

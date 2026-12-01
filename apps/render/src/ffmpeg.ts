@@ -37,7 +37,7 @@ async function inspectBinaries() {
 // Each host configuration is probed once. Failed checks must be retryable after installation.
 let lastConfig: string;
 let checked: ReturnType<typeof inspectBinaries> | undefined;
-function binaries() {
+export function mediaBinaries() {
   const config = JSON.stringify([process.env.ROOKIE_FFMPEG, process.env.ROOKIE_FFPROBE, process.env.FFMPEG_PATH, process.env.PATH]);
   if (!checked || config !== lastConfig) {
     lastConfig = config;
@@ -49,11 +49,11 @@ function binaries() {
 }
 
 export async function runFfmpeg(args: string[], cwd?: string) {
-  return exec((await binaries()).ffmpeg, ["-nostdin", "-hide_banner", ...args], { ...opts, cwd });
+  return exec((await mediaBinaries()).ffmpeg, ["-nostdin", "-hide_banner", ...args], { ...opts, cwd });
 }
 
 export async function runFfprobe(args: string[]) {
-  return exec((await binaries()).ffprobe, args, opts);
+  return exec((await mediaBinaries()).ffprobe, args, opts);
 }
 
 export const aacOutput = ["-c:a", "aac", "-aac_coder", "fast", "-b:a", "256k", "-ar", "48000", "-ac", "2"];

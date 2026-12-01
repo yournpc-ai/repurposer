@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 import {
   TUNE_SCHEMA,
   canonicalSoundSpecJson,
@@ -8,13 +9,16 @@ import { videoSpecSchema, type VideoSpec } from "@repurposer/video-spec";
 import express from "express";
 import { MAX_ACTIVE_BAKES, MAX_QUEUED_BAKES } from "./component-runtime/platform";
 import { z } from "zod";
-import { audioBusesSchema } from "@repurposer/html-runtime-contract";
+import { audioBusesSchema, buildRuntimeCsp } from "@repurposer/html-runtime-contract";
 
-import { CACHE_DIR } from "./stage";
+import { CACHE_DIR, DisallowedPreviewSource } from "./stage";
 import { renderArtifacts, cachedArtifacts, ArtifactCacheMiss } from "./artifacts";
 import type { Artifacts } from "./artifacts";
 import { uploadFile, UploadError } from "./upload";
-import { renderVideo } from "./video";
+import { renderVideo, prepareHtmlBundle, resolveVideoEngine, IncompatibleVideoEngine, type VideoEngine } from "./video";
+import { passiveAssetType } from "./html-runtime/bundle-server";
+import { previewHandler, publishPreview } from "./html-runtime/preview-store";
+import { htmlScenePlan } from "./html-runtime/prepare";
 import {
   renderSidecarJob, auditedSources,
   componentIsolation,
@@ -39,7 +43,11 @@ app.use(
     res.setHeader("access-control-allow-origin", "*");
     next();
   },
-  express.static(CACHE_DIR),
+  express.static(CACHE_DIR, { setHeaders(res, file) {
+    res.setHeader("Content-Type", passiveAssetType(file));
+    res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+  } }),
 );
 
 const PORT = Number(process.env.RENDER_PORT ?? 3001);
@@ -47,7 +55,14 @@ const PORT = Number(process.env.RENDER_PORT ?? 3001);
 // Video family resource cap (same role, separate dial): the spec carries its
 // own fps, so this is a pure frame budget, not a seconds claim.
 const VIDEO_MAX_FRAMES = Number(process.env.VIDEO_MAX_FRAMES ?? 3600);
-const renderInput = z.object({ spec: videoSpecSchema, audio_buses: audioBusesSchema.optional() });
+const renderInput = z.object({
+  spec: videoSpecSchema, audio_buses: audioBusesSchema.optional(), engine: z.enum(["auto", "html", "remotion"]).optional(),
+});
+
+async function artifactInput({ engine, ...input }: z.infer<typeof renderInput>) {
+  if (resolveVideoEngine(input.spec, engine) === "remotion") return input;
+  return { ...input, engine: "html", scene_digests: (await htmlScenePlan(input.spec)).scenes.map(s => s.scene_digest) };
+}
 
 async function artifactsForRequest(
   identity: unknown,
@@ -61,6 +76,10 @@ async function artifactsForRequest(
 }
 
 function failureBody(err: unknown) {
+  if (err instanceof DisallowedPreviewSource)
+    return { status: 422, body: { error: err.message, code: "DISALLOWED_PREVIEW_SOURCE" } };
+  if (err instanceof IncompatibleVideoEngine)
+    return { status: 422, body: { error: err.message, code: "INCOMPATIBLE_RENDER_ENGINE" } };
   if (err instanceof ComponentRenderError) {
     return { status: err.sourceRepairable ? 422 : 503,
       body: { error: err.message, code: err.sourceRepairable ? "COMPONENT_RENDER_FAILED" : "COMPONENT_RUNNER_UNAVAILABLE",
@@ -119,7 +138,7 @@ if (process.env.COMPONENT_LISTEN_SOCKET) {
       const sources = auditedSources(spec.data, req.body.component_sources);
       await renderSidecarJob(req.body.job, { spec: spec.data, component_sources: sources, frameRange: range.data }, raw =>
         new Promise<void>((resolve, reject) =>
-          res.type("application/octet-stream").sendFile(raw, err => err ? reject(err) : resolve())));
+          res.type("application/octet-stream").sendFile(path.basename(raw), { root: path.dirname(raw) }, err => err ? reject(err) : resolve())));
     } catch (err) {
       const failure = failureBody(err);
       if (!res.headersSent) res.status(failure.status).json(failure.body);
@@ -127,7 +146,8 @@ if (process.env.COMPONENT_LISTEN_SOCKET) {
   });
 }
 
-async function checkComponentRequest(spec: VideoSpec, sources: Record<string, unknown>) {
+async function checkComponentRequest(spec: VideoSpec, sources: Record<string, unknown>, engine?: VideoEngine) {
+  if (resolveVideoEngine(spec, engine) === "html") return;
   if (spec.tracks.some(t => t.clips.some(c => c.object.kind === "custom_component"))) {
     auditedSources(spec, sources);
     if (await componentIsolation() === "disabled") throw new ComponentRenderError("no verified isolated component runner", false);
@@ -149,17 +169,51 @@ app.post("/render-mp4", express.json({ limit: "32mb" }), async (req, res) => {
     return;
   }
   try {
-    await checkComponentRequest(parsed.data.spec, req.body.component_sources);
+    await checkComponentRequest(parsed.data.spec, req.body.component_sources, parsed.data.engine);
     const { videoPath } = await renderArtifacts(
-      { direct: parsed.data },
-      (outDir) => renderVideo(parsed.data.spec, outDir, "video", req.body.component_sources, parsed.data.audio_buses),
+      { direct: await artifactInput(parsed.data) },
+      (outDir) => renderVideo(parsed.data.spec, outDir, "video", req.body.component_sources, parsed.data.audio_buses, { engine: parsed.data.engine }),
     );
-    res.type("video/mp4").sendFile(videoPath);
+    res.type("video/mp4").sendFile(path.basename(videoPath), { root: path.dirname(videoPath) });
   } catch (err) {
     console.error("video_render_mp4_failed", { error: err });
     const failure = failureBody(err);
     res.status(failure.status).json(failure.body);
   }
+});
+
+const previewOrigins = (process.env.ROOKIE_PREVIEW_MEDIA_ORIGINS ?? "").split(",").map(v => v.trim()).filter(Boolean);
+const previewCsp = buildRuntimeCsp("preview_live", previewOrigins);
+
+app.post("/runtime-bundle", express.json({ limit: "32mb" }), async (req, res) => {
+  const parsed = renderInput.safeParse(req.body);
+  if (!parsed.success || parsed.data.spec.duration_frames > VIDEO_MAX_FRAMES) {
+    res.status(400).json({ error: "Expected a video-spec within the render frame budget" });
+    return;
+  }
+  try {
+    const { spec, engine, audio_buses } = parsed.data;
+    if (resolveVideoEngine(spec, engine) !== "html")
+      throw new IncompatibleVideoEngine("A runtime bundle requires an HTML composition");
+    const { token, manifest } = await publishPreview(async directory => (await prepareHtmlBundle(spec, directory, {
+      mode: "preview_live", audioBuses: audio_buses, allowedMediaOrigins: previewOrigins,
+      parentOrigin: process.env.ROOKIE_PREVIEW_PARENT_ORIGIN,
+    })).manifest, previewOrigins);
+    const prefix = "/runtime-bundle/" + token + "/";
+    res.set({ "Content-Security-Policy": previewCsp, "Cache-Control": "no-store" }).status(201).json({
+      entry_url: prefix + manifest.entry, manifest_url: prefix + "manifest.json", ...manifest.provenance,
+    });
+  } catch (error) {
+    console.error("runtime_bundle_failed", { error });
+    const failure = failureBody(error);
+    res.status(failure.status).json(failure.body);
+  }
+});
+
+app.use("/runtime-bundle/:token", async (req, res) => {
+  const serve = await previewHandler(req.params.token, previewOrigins);
+  if (!serve) { res.sendStatus(404); return; }
+  return serve(req, res);
 });
 
 app.use(express.json({ limit: "8mb" }));
@@ -222,12 +276,12 @@ app.post("/preview", async (req, res) => {
     return;
   }
   try {
-    await checkComponentRequest(parsed.data.spec, req.body.component_sources);
+    await checkComponentRequest(parsed.data.spec, req.body.component_sources, parsed.data.engine);
     const { videoPath } = await renderArtifacts(
-      { preview: parsed.data },
-      (outDir) => renderVideo(parsed.data.spec, outDir, "video", req.body.component_sources, parsed.data.audio_buses),
+      { preview: await artifactInput(parsed.data) },
+      (outDir) => renderVideo(parsed.data.spec, outDir, "video", req.body.component_sources, parsed.data.audio_buses, { engine: parsed.data.engine }),
     );
-    res.type("video/mp4").sendFile(videoPath);
+    res.type("video/mp4").sendFile(path.basename(videoPath), { root: path.dirname(videoPath) });
   } catch (err) {
     console.error("video_preview_failed", { error: err });
     const failure = failureBody(err);
@@ -262,11 +316,11 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
     return;
   }
   try {
-    if (!upload_only) await checkComponentRequest(parsed.data.spec, req.body.component_sources);
+    if (!upload_only) await checkComponentRequest(parsed.data.spec, req.body.component_sources, parsed.data.engine);
     const { videoPath } = await artifactsForRequest(
-      { id: render_id ?? outputs!.video!.key, ...parsed.data },
+      { id: render_id ?? outputs!.video!.key, ...await artifactInput(parsed.data) },
       upload_only === true,
-      (outDir) => renderVideo(parsed.data.spec, outDir, "video", req.body.component_sources, parsed.data.audio_buses),
+      (outDir) => renderVideo(parsed.data.spec, outDir, "video", req.body.component_sources, parsed.data.audio_buses, { engine: parsed.data.engine }),
     );
     if (prepareOnly) {
       res.json({ ready: true, single_put: true, upload_identity: true });
@@ -285,5 +339,5 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
 const endpoint = process.env.COMPONENT_LISTEN_SOCKET ?? PORT;
 app.listen(endpoint, (error?: Error) => {
   if (error) throw error;
-  console.log(`[render] Remotion render service on ${endpoint}`);
+  console.log(`[render] video render service on ${endpoint}`);
 });

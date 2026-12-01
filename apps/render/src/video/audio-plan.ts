@@ -1,16 +1,15 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import path from "node:path";
 import type { AudioBusGroup, AudioDigestInput, AudioEvent } from "@repurposer/html-runtime-contract";
 import { resolveAudioBus, SOURCE_TICKS_PER_SECOND, type VideoSpec } from "@repurposer/video-spec";
 import { runFfprobe } from "../ffmpeg";
-import { CACHE_DIR } from "../stage";
+import { stagedFile } from "../stage";
 
-const buses: AudioBusGroup[] = (["voice", "music", "sfx", "foley"] as const)
+export const defaultAudioBuses: AudioBusGroup[] = (["voice", "music", "sfx", "foley"] as const)
   .map(bus => ({ bus, fx_chain: { version: 1, nodes: [] } }));
 
 /** Project staged, pinned media into the sample-domain contract used by the offline mixer. */
-export async function videoAudioPlan(spec: VideoSpec, audioBuses = buses) {
+export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioBuses) {
   const sample = (frame: number) => Math.round(frame * 48000 * spec.fps.den / spec.fps.num);
   const events: AudioEvent[] = [];
   const sources = new Map<string, string>();
@@ -20,11 +19,7 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = buses) {
     if (object.kind !== "audio" && (object.kind !== "video" || object.muted)) continue;
     const source = clip.audio_override ?? clip.source;
     if (!source) throw new Error(`Missing audio source for ${clip.clip_id}`);
-    const name = source.url.split("/").at(-1)!;
-    if (!/^[a-f0-9]{40}(?:\.[a-z0-9]{1,8})?$/i.test(name) ||
-        source.url !== `http://127.0.0.1:${process.env.RENDER_PORT ?? 3001}/cache/${name}`)
-      throw new Error(`Expected staged audio for ${clip.clip_id}`);
-    const file = path.join(CACHE_DIR, name);
+    const file = stagedFile(source.url);
     let sha = source.digest;
     if (!sha) { // Historical explicit audio overrides may omit the byte digest.
       const hash = createHash("sha256");

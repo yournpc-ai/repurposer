@@ -16,7 +16,7 @@ const stereoFormat = "aformat=sample_fmts=fltp:channel_layouts=stereo";
 const cacheDirectory = path.join(os.tmpdir(), "repurposer-four-bus-audio");
 const inFlight = new Map<string, Promise<void>>();
 
-function busFilters({ fx_chain }: AudioBusGroup): string[] {
+export function busFilters({ fx_chain }: AudioBusGroup): string[] {
   return fx_chain.nodes.filter(n => n.enabled !== false).map(({ type, params = {} }) => {
     // Only numeric, named FFmpeg controls may cross the manifest boundary.
     const fields: Record<string, string[]> = {

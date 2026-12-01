@@ -270,8 +270,14 @@ test("pinned Chrome: offline pixels, opaque iframe protocol, CSP media and four 
       const contract = await build({ entryPoints: [file("../src/index.ts")], bundle: true, format: "iife",
         globalName: "Contract", write: false, target: "es2022" });
       const live = runtimeManifestSchema.parse({ ...manifest, mode: "preview_live" });
+      const fontRequests: { origin?: string; cookie?: string }[] = [];
+      const font = readFileSync(file("../../../apps/api/assets/fonts/MotionPreviewLatin.otf"));
       const host = await serve((req, res) => {
         switch (req.url) {
+          case "/assets/font.otf":
+            fontRequests.push({ origin: req.headers.origin, cookie: req.headers.cookie });
+            res.writeHead(200, { "Content-Type": "font/otf", "Access-Control-Allow-Origin": "*" }).end(font);
+            break;
           case "/fixture": res.writeHead(200, { "Content-Type": "text/html", "Content-Security-Policy": buildRuntimeCsp(live.mode, [media]) }).end(html); break;
           case "/contract.js": res.writeHead(200, { "Content-Type": "text/javascript" }).end(contract.outputFiles[0].contents); break;
           case "/local.js": localScripts++; res.writeHead(200, { "Content-Type": "text/javascript" }).end("window.localScriptExecuted = true"); break;
@@ -287,6 +293,14 @@ test("pinned Chrome: offline pixels, opaque iframe protocol, CSP media and four 
       assert.ok(ctx, "opaque iframe has its own default JS context");
       assert.equal(await p.evaluate("self.origin", ctx), "null");
       assert.equal(await p.evaluate("child.getAttribute('sandbox')"), "allow-scripts");
+      const fontStatus = await p.evaluate<string>(`(async () => {
+        const face = new FontFace("Pinned fixture", "url(./assets/font.otf)");
+        document.fonts.add(await face.load());
+        return face.status;
+      })()`, ctx);
+      assert.equal(fontStatus, "loaded");
+      assert.deepEqual(fontRequests, [{ origin: "null", cookie: undefined }]);
+      t.diagnostic("sandbox relative font loaded; CORS Origin=null, credentials absent");
       const buses = await p.evaluate<unknown[]>(readBuses, ctx);
       assert.deepEqual(buses.map(b => audioBusGroupSchema.parse(b)), manifest.audio_buses);
 

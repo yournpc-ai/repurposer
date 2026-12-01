@@ -1,0 +1,183 @@
+/// <reference lib="dom.iterable" />
+import {
+  hostToIframeMessageSchema, type AudioBusGroup, type FrameOverrides, type HitResult, type IframeToHostMessage,
+  type RookieRuntime, type RuntimeManifest,
+} from "@repurposer/html-runtime-contract";
+import type { VideoSpec } from "@repurposer/video-spec";
+import { gradeLayer } from "./grade";
+import { browserAudio } from "./browser-audio";
+import { canvasOf, svg } from "./media";
+import { createLayer, particles, px } from "./visuals";
+
+type Scene = RuntimeManifest["scenes"][number];
+type Surface = SVGSVGElement | HTMLCanvasElement;
+type Draw = (surface: Surface, frame: number, params: NonNullable<Scene["program"]>["params"]) => void | Promise<void>;
+declare global {
+  interface Window {
+    __ROOKIE_EXPORT__?: boolean;
+    __ROOKIE_FRAME_INDEX__?: Record<string,FrameOverrides>;
+    __ROOKIE_PROGRAMS__: Record<string,Draw>;
+  }
+}
+const { spec, scenes, audioBuses, version, parentOrigin } = JSON.parse(document.getElementById("config")!.textContent!) as {
+  spec: VideoSpec; scenes: Scene[]; audioBuses:AudioBusGroup[]; version: RuntimeManifest["provenance"]; parentOrigin?:string;
+};
+const offline = window.__ROOKIE_EXPORT__ === true;
+const root = document.querySelector("main")!;
+const stage = document.createElement("section");
+root.append(stage);
+Object.assign(root.style,{width:px(spec.width),height:px(spec.height),background:spec.style?.canvas_bg ?? spec.background});
+const globalGrade=spec.color_grade && gradeLayer(root,spec.color_grade);
+function resize() {
+  const ratio = Math.min(innerWidth/spec.width,innerHeight/spec.height);
+  root.style.transform=ratio===1 ? "" : "scale("+ratio+")";
+  root.style.left=px((innerWidth-ratio*spec.width)/2); root.style.top=px((innerHeight-ratio*spec.height)/2);
+}
+resize(); addEventListener("resize",resize);
+const fonts = Promise.all(spec.fonts.map(async f => {
+  const face = new FontFace(f.family,"url("+JSON.stringify(f.url)+")",{weight:String(f.weight),...(f.unicode_range && {unicodeRange:f.unicode_range})});
+  document.fonts.add(await face.load());
+}));
+const sound=browserAudio(spec,audioBuses,offline);
+const clips=spec.tracks.filter(t=>t.kind==="visual").sort((a,b)=>a.order-b.order).flatMap(t=>t.clips.filter(c=>c.object.kind!=="audio"));
+const layers=new Map<string,ReturnType<typeof createLayer>>();
+let mounted: Scene | undefined;
+let program: {element:Surface; draw(frame:number):Promise<void>; dispose():void} | undefined;
+function mount(scene:Scene) {
+  if (mounted?.scene_id===scene.scene_id) return;
+  for (const layer of layers.values()) layer.dispose();
+  layers.clear();
+  program?.dispose(); program=undefined;
+  stage.dataset.sceneId=scene.scene_id;
+  if (scene.program) {
+    const decl=scene.program, element=decl.kind === "svg" ? svg("svg") : canvasOf(spec.width,spec.height);
+    element.setAttribute("width",String(spec.width)); element.setAttribute("height",String(spec.height));
+    Object.assign(element.style,{position:"absolute",inset:"0"});
+    if (element instanceof SVGSVGElement) element.setAttribute("viewBox","0 0 "+spec.width+" "+spec.height);
+    const cloud = decl.kind==="webgl" && particles(element as HTMLCanvasElement);
+    if (cloud) Object.assign(element,{drawParticles:cloud.draw});
+    // Each program has a semantic surface even when no native clip is underneath its pixels.
+    Object.assign(element.dataset,{clipId:scene.scene_id+":program",objectId:scene.scene_id+":program",objectKind:"program"});
+    stage.append(element);
+    program={element, async draw(frame){ await window.__ROOKIE_PROGRAMS__[decl.asset_path](element,frame,decl.params); },
+      dispose(){ if(cloud) cloud.dispose(); element.remove(); }};
+  }
+  mounted=scene;
+}
+const sameOverrides=(a:FrameOverrides,b:FrameOverrides) => a.length===b.length &&
+  a.every(x=>b.some(y=>x.clip_id===y.clip_id && x.asset_path===y.asset_path)) &&
+  new Set(a.map(x=>x.clip_id)).size===a.length;
+
+let current = 0, playing=false, generation=0;
+let queued: Promise<unknown> = Promise.resolve();
+function queue<T>(action:()=>Promise<T>) {
+  const result=queued.then(action);
+  // Keep independent future requests runnable, while returning this failure to its caller.
+  queued=result.then(()=>undefined,()=>undefined);
+  return result;
+}
+async function paint(frame:number, supplied?:FrameOverrides) {
+  if (!Number.isSafeInteger(frame) || frame<0 || frame>=spec.duration_frames) throw new RangeError("invalid_frame");
+  const allowed = offline ? window.__ROOKIE_FRAME_INDEX__?.[frame] ?? [] : [];
+  if (supplied !== undefined && (!Array.isArray(supplied) || !sameOverrides(supplied,allowed)))
+    throw new RangeError("invalid_override");
+  const overrides = new Map((supplied ?? allowed).map(x=>[x.clip_id,x.asset_path]));
+  await fonts;
+  const scene=scenes.find(s=>s.start_frame<=frame && frame<s.end_frame)!;
+  mount(scene);
+  const visible=clips.filter(c=>c.start_frame<=frame && frame<c.end_frame);
+  const ids=new Set(visible.map(c=>c.clip_id));
+  for(const [id,layer] of layers) if(!ids.has(id)){ layer.dispose(); layers.delete(id); }
+  const work: Promise<void>[]=[];
+  if(program) work.push(program.draw(frame));
+  for(const clip of visible) {
+    let layer=layers.get(clip.clip_id);
+    if(!layer) {
+      layer=createLayer(clip,spec,stage,offline); layers.set(clip.clip_id,layer);
+      layer.root.style.zIndex=String(clips.indexOf(clip)+1);
+    }
+    work.push(layer.draw(frame,overrides.get(clip.clip_id)));
+  }
+  globalGrade?.draw(frame);
+  await Promise.all(work);
+  await document.fonts.ready;
+  root.getBoundingClientRect();
+  current=frame;
+}
+function hits(): HitResult[] {
+  const view=root.getBoundingClientRect();
+  const els=Array.from(stage.querySelectorAll<HTMLElement>("[data-object-id]")).sort((a,b)=>Number(b.style.zIndex)-Number(a.style.zIndex));
+  return els.flatMap(el=>{
+    if(el.style.opacity==="0") return [];
+    const r=el.getBoundingClientRect(), left=Math.max(view.left,r.left),top=Math.max(view.top,r.top),
+      width=Math.min(view.right,r.right)-left,height=Math.min(view.bottom,r.bottom)-top;
+    return width>0 && height>0 ? [{scene_id:mounted!.scene_id,clip_id:el.dataset.clipId!,object_id:el.dataset.objectId!,
+      object_kind:el.dataset.objectKind!,bbox:{x:(left-view.left)/view.width,y:(top-view.top)/view.height,
+        width:width/view.width,height:height/view.height}}] : [];
+  });
+}
+function pause(){ playing=false; generation++; sound.pause(); }
+async function start() {
+  if(playing) return;
+  const token=++generation;
+  playing=true;
+  try {
+    await sound.start();
+    if(token!==generation) return;
+    const began=performance.now(), first=current;
+    const tick=async() => {
+      if(token!==generation) return;
+      try {
+        const target=first+Math.floor((performance.now()-began)*spec.fps.num/(1000*spec.fps.den));
+        if(target>=spec.duration_frames) { await queue(()=>paint(spec.duration_frames-1)); pause(); return; }
+        await queue(async()=>{ if(token!==generation) return; await paint(target); await sound.sync(target,playing); });
+        if(token===generation) requestAnimationFrame(()=>void tick());
+      } catch(error) { pause(); reportError(error); }
+    };
+    await sound.sync(first,playing);
+    requestAnimationFrame(()=>void tick());
+  } catch(error){ pause(); throw error; }
+}
+const runtime: RookieRuntime = window.__ROOKIE_RUNTIME__={
+  ready:queue(()=>paint(0)), seek(frame,overrides){ pause(); return queue(()=>paint(frame,overrides)); },
+  play(){ void start().catch(reportError); }, pause,
+  hitTest({x,y}) {
+    const view=root.getBoundingClientRect();
+    const pointed=document.elementsFromPoint(view.x+x*view.width,view.y+y*view.height)
+      .map(e=>e.closest<HTMLElement>("[data-object-id]")).filter(Boolean);
+    const visible=hits();
+    for(const e of pointed) { const hit=visible.find(h=>h.clip_id===e!.dataset.clipId); if(hit)return hit; }
+    return null;
+  },
+  hitTestBox(b){ return hits().filter(({bbox:a}) => a.x<b.x+b.width && b.x<a.x+a.width && a.y<b.y+b.height && b.y<a.y+a.height); },
+};
+if (parent!==window && document.referrer) {
+  const origin=new URL(document.referrer).origin;
+  if(parentOrigin && parentOrigin!==origin) throw new Error("Unexpected runtime host origin");
+  const envelope={channel:"rookie-runtime-v1" as const,version_id:version.version_id,content_digest:version.content_digest};
+  type Response = IframeToHostMessage extends infer T ? T extends {} ? Omit<T,keyof typeof envelope> : never : never;
+  const send=(body:Response) => parent.postMessage({...envelope,...body},origin);
+  let messages=runtime.ready.then(()=>send({type:"ready"}));
+  addEventListener("message",e=>{
+    if(e.source!==parent || e.origin!==origin) return;
+    const valid=hostToIframeMessageSchema.safeParse(e.data);
+    if(!valid.success) return;
+    const m=valid.data;
+    if(m.version_id!==version.version_id || m.content_digest!==version.content_digest) return;
+    messages=messages.then(async()=>{
+      const request_id=m.request_id;
+      try {
+        switch(m.type) {
+          case "seek": await runtime.seek(m.frame,m.frame_overrides); return send({type:"seeked",request_id,frame:m.frame});
+          case "play": await start(); return send({type:"playing",request_id});
+          case "pause": pause(); return send({type:"paused",request_id});
+          case "hit_test": return send({type:"hit_result",request_id,hit:runtime.hitTest(m.point)});
+          case "hit_test_box": return send({type:"box_result",request_id,hits:runtime.hitTestBox(m.box)});
+        }
+      } catch(error) {
+        const code=error instanceof RangeError && (error.message==="invalid_frame" || error.message==="invalid_override") ? error.message : "runtime_error";
+        send({type:"error",request_id,code});
+      }
+    });
+  });
+}

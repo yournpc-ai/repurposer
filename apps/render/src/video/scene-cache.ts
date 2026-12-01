@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { computeSceneDigest, type SceneDigestInput } from "@repurposer/html-runtime-contract";
+import { computeSceneDigest, type RuntimeManifest, type SceneDigestInput } from "@repurposer/html-runtime-contract";
 import { SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec } from "@repurposer/video-spec";
 import { browserExecutable } from "../component-runtime/platform";
 import { runFfmpeg, runFfprobe } from "../ffmpeg";
@@ -84,7 +84,7 @@ function windows(spec: VideoSpec) {
   }));
 }
 
-async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"], engine: SceneDigestInput["runtime"]) {
+export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"], engine: SceneDigestInput["runtime"]) {
   const intersects = (w: { start_frame: number; end_frame: number }) =>
     w.start_frame < scene.end_frame && w.end_frame > scene.start_frame;
   const transitions = spec.transitions ?? [];
@@ -106,7 +106,10 @@ async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"], engin
   }
   return computeSceneDigest({
     runtime: engine, output: { width: spec.width, height: spec.height, fps: spec.fps, timebase: SOURCE_TICKS_PER_SECOND },
-    scene, visuals, assets: [...digests].map(d => ({ path: "assets/" + d, sha256: d })),
+    scene, visuals, assets: [
+      ...[...digests].map(d => ({ path: "assets/" + d, sha256: d })),
+      ...(scene.program ? [{ path: scene.program.asset_path, sha256: scene.program.sha256 }] : []),
+    ],
     transitions: active.map(t => ({ id: t.transition_id, start_frame: t.start_frame, end_frame: t.end_frame, properties: t })),
     global_visual_windows: [{ id: "composition", start_frame: scene.start_frame, end_frame: scene.end_frame,
       properties: JSON.parse(JSON.stringify({ background: spec.background, style: spec.style, color_grade: spec.color_grade,
@@ -125,10 +128,10 @@ async function checkFrames(file: string, count: number, fps: VideoSpec["fps"], e
 }
 
 async function cachedRange(file: string, start: number, end: number, fps: VideoSpec["fps"], render: RangeRenderer) {
-  try { await fs.access(file); return; }
+  try { await fs.access(file); return true; }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   const pending = running.get(file);
-  if (pending) return pending;
+  if (pending) { await pending; return true; }
   const job = (async () => {
     const dir = await fs.mkdtemp(path.join(path.dirname(file), ".scene-"));
     try {
@@ -142,20 +145,34 @@ async function cachedRange(file: string, start: number, end: number, fps: VideoS
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   })();
   running.set(file, job);
-  try { await job; } finally { running.delete(file); }
+  try { await job; return false; } finally { running.delete(file); }
 }
 
-/** Render half-open ranges on the original composition clock. Only complete silent fragments are published. */
-export async function renderCachedScenes(spec: VideoSpec, outputPath: string, renderRange: RangeRenderer, cacheRoot = defaultCache) {
-  await fs.mkdir(cacheRoot, { recursive: true });
+export type SceneCacheResult = { scene_id: string; scene_digest: string; hit: boolean };
+
+async function legacyScenes(spec: VideoSpec) {
   const engine = await engineFor(spec);
-  const scenes = windows(spec);
-  const keys = await Promise.all(scenes.map(s => sceneKey(spec, s, engine)));
-  // Two independent browser jobs fit the render service's default worker pool.
-  for (let i = 0; i < scenes.length; i += 2) {
-    const jobs = await Promise.allSettled(scenes.slice(i, i + 2).map((s, j) =>
-      cachedRange(path.join(cacheRoot, keys[i + j] + ".mp4"), s.start_frame, s.end_frame, spec.fps, renderRange)));
-    for (const job of jobs) if (job.status === "rejected") throw job.reason;
+  return Promise.all(windows(spec).map(async scene => ({ ...scene, scene_digest: await sceneKey(spec, scene, engine) })));
+}
+
+/** Half-open composition ranges. Only complete, normalized fragments become visible. */
+export async function renderCachedScenes(spec: VideoSpec, outputPath: string, renderRange: RangeRenderer,
+  cacheRoot = defaultCache, compiledScenes?: RuntimeManifest["scenes"]) {
+  await fs.mkdir(cacheRoot, { recursive: true });
+  const scenes = compiledScenes ?? await legacyScenes(spec);
+  const results: SceneCacheResult[] = [];
+  // The CDP renderer spends the page budget within each scene; historical jobs run two scenes at a time.
+  const parallel = compiledScenes ? 1 : 2;
+  for (let i = 0; i < scenes.length; i += parallel) {
+    const jobs = await Promise.allSettled(scenes.slice(i, i + parallel).map(async scene => {
+      const { scene_id, scene_digest, start_frame, end_frame } = scene;
+      const hit = await cachedRange(path.join(cacheRoot, scene_digest + ".mp4"), start_frame, end_frame, spec.fps, renderRange);
+      return { scene_id, scene_digest, hit };
+    }));
+    for (const job of jobs) {
+      if (job.status === "rejected") throw job.reason;
+      results.push(job.value);
+    }
   }
 
   const { num, den } = spec.fps;
@@ -164,7 +181,7 @@ export async function renderCachedScenes(spec: VideoSpec, outputPath: string, re
   const out = outputPath + "." + randomUUID() + ".mp4";
   try {
     // Differences of rounded absolute boundaries keep ffconcat's microsecond offsets from accumulating.
-    const lines = scenes.map((s, i) => `file ${keys[i]}.mp4\nduration ${(us(s.end_frame) - us(s.start_frame)) / 1e6}`);
+    const lines = scenes.map(s => `file ${s.scene_digest}.mp4\nduration ${(us(s.end_frame) - us(s.start_frame)) / 1e6}`);
     await fs.writeFile(list, ["ffconcat version 1.0", ...lines].join("\n") + "\n");
     // Preserve B-frame ordering while snapping the encoder's decimal fps timestamps to the rational grid.
     const grid = `setts=pts=round(PTS/${den})*${den}:dts=round(DTS/${den})*${den}:duration=${den}`;
@@ -173,4 +190,5 @@ export async function renderCachedScenes(spec: VideoSpec, outputPath: string, re
     await checkFrames(out, spec.duration_frames, spec.fps, true);
     await fs.rename(out, outputPath);
   } finally { await Promise.all([fs.rm(list, { force: true }), fs.rm(out, { force: true })]); }
+  return results;
 }

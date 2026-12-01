@@ -693,6 +693,45 @@ export const sourceTimeCurveSchema = z.array(z.object({
 
 export type SourceTimeCurve = z.infer<typeof sourceTimeCurveSchema>;
 
+// Clip-local geometry uses pixels and absolute project time for word anchors.
+const finite = z.number().finite();
+const vec2 = z.tuple([finite, finite]);
+const unit = finite.min(0).max(1);
+const svgPath = z.string().min(1).max(16384);
+const primitiveMask = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("iris_circle"), center: z.tuple([unit, unit]) }).strict(),
+  z.object({ kind: z.literal("diagonal_wipe"), angle_deg: finite }).strict(),
+  z.object({ kind: z.literal("stepped_blinds"), bands: finite.int().min(1).max(256), stagger: unit.lt(1) }).strict(),
+  z.object({ kind: z.literal("inset_pill"), radius_px: finite.nonnegative() }).strict(),
+  z.object({ kind: z.literal("svg_path_mask"), from_path: svgPath, to_path: svgPath }).strict(),
+]);
+const primitiveBlur = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("directional"), samples: finite.int().min(1).max(64), velocity_px: vec2,
+    shutter_angle_deg: finite.min(0).max(360) }).strict(),
+  z.object({ kind: z.literal("radial"), samples: finite.int().min(1).max(64), center_px: vec2, strength: finite.min(0).max(1) }).strict(),
+]);
+const primitives = z.object({
+  mask: primitiveMask.optional(),
+  mirror_tile: z.object({ translation_px: vec2, rotation_deg: finite, scale: z.tuple([finite.min(0.1), finite.min(0.1)]),
+    expansion: finite.min(1).max(4) }).strict().optional(),
+  motion_blur: primitiveBlur.optional(),
+  typography: z.object({
+    position_px: z.tuple([vec2, vec2]), wght: z.tuple([finite.min(1).max(1000), finite.min(1).max(1000)]),
+    letter_spacing_px: vec2, line_height: z.tuple([finite.positive(), finite.positive()]),
+    reveal: z.tuple([unit, unit]), stroke_length_px: finite.nonnegative(),
+    word_windows: z.array(z.object({ start_s: finite.nonnegative(), end_s: finite.positive() }).strict().refine(w => w.end_s > w.start_s)),
+  }).strict().optional(),
+  particles: z.object({ kind: z.literal("particle_transition"), from_path: svgPath, to_path: svgPath,
+    count: finite.int().min(1).max(65536), seed: finite.int().min(0).max(4294967295), turns: finite,
+    spread: finite.nonnegative(), depth: finite.nonnegative(), radius: finite.positive(), focus_z: finite,
+    aperture: finite.nonnegative(), color: hexColor.optional() }).strict().optional(),
+}).strict();
+
+const sceneProgramInput = z.object({
+  scene_id: z.string().min(1), module: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(), params: z.record(jsonValue),
+}).strict();
+
 const clipSchema = z
   .object({
     clip_id: z.string().min(1),
@@ -701,6 +740,7 @@ const clipSchema = z
     scene_id: z.string().min(1).nullable(),
     source: clipSourceSchema.nullable(),
     object: objectSchema,
+    primitives: primitives.optional(),
     animations: z.array(animationSchema),
     source_time_curve: sourceTimeCurveSchema.optional(),
     playback_rate: z.number().finite().min(0.25).max(4).optional(),
@@ -717,6 +757,14 @@ const clipSchema = z
   })
   .strict()
   .superRefine((clip, ctx) => {
+    if (clip.primitives) {
+      const { typography, particles, mirror_tile, motion_blur } = clip.primitives;
+      const kind = clip.object.kind;
+      if (["audio", "custom_component", "motion_block"].includes(kind) ||
+          typography && kind !== "text" || particles && kind !== "shape" ||
+          (mirror_tile || motion_blur) && !["image", "video", "web"].includes(kind))
+        ctx.addIssue({ code: "custom", path: ["primitives"], message: "Visual primitives must match the target object kind" });
+    }
     if (clip.source_time_curve) {
       if (clip.playback_rate !== undefined || !["audio", "video"].includes(clip.object.kind)) {
         ctx.addIssue({ code: "custom", path: ["source_time_curve"], message: "curves require a time-based clip and exclude playback_rate" });
@@ -913,6 +961,7 @@ export const videoSpecSchema = z
     duration_frames: z.number().int().positive(),
     fonts: z.array(fontResourceSchema),
     tracks: z.array(trackSchema).min(1),
+    scene_programs: z.array(sceneProgramInput).optional(),
     transitions: z.array(z.object({
       transition_id: z.string().min(1),
       kind: z.enum(transitionKinds).default("crossfade"),
@@ -933,6 +982,11 @@ export const videoSpecSchema = z
       .strict(),
   })
   .strict().superRefine((spec, ctx) => {
+    const sceneIds = new Set(spec.tracks.filter(t => t.kind === "visual" && t.role === "main").flatMap(t => t.clips.map(c => c.scene_id)));
+    const programs = spec.scene_programs ?? [];
+    if (new Set(programs.map(p => p.scene_id)).size !== programs.length ||
+        programs.some(p => !sceneIds.has(p.scene_id)))
+      ctx.addIssue({ code: "custom", path: ["scene_programs"], message: "Declare at most one program per named main scene" });
     const sourceFrame = (tick: number) => ticksToFrames(tick, SOURCE_TICKS_PER_SECOND, spec.fps.num, spec.fps.den);
     spec.tracks.forEach((track, ti) => track.clips.forEach((clip, ci) => {
       const curve = clip.source_time_curve;

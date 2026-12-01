@@ -1,0 +1,241 @@
+import { maskAt, subpathMorph, typographyAt, type Vec2 } from "@repurposer/motion-math";
+import { deriveTextParts, evaluateProperty, type VideoClip, type VideoSpec, type VideoTextObject } from "@repurposer/video-spec";
+import { canvasOf, createMedia, svg } from "./media";
+import { gradeLayer } from "./grade";
+import type { particleLayer } from "./particles";
+
+declare const ROOKIE_HEAVY: boolean;
+export function particles(canvas: HTMLCanvasElement): ReturnType<typeof particleLayer> {
+  if (ROOKIE_HEAVY) return (require("./particles") as typeof import("./particles")).particleLayer(canvas);
+  throw new Error("Missing heavy_3d declaration");
+}
+export const px = (n: number) => n + "px";
+const unit = (n: number) => Math.max(0, Math.min(1, n));
+const number = (v: unknown, fallback: number) => typeof v === "number" ? v : fallback;
+type Prop = Parameters<typeof evaluateProperty>[2];
+const prop = (clip: VideoClip, p: Prop, f: number, part: string | null = null) =>
+  evaluateProperty(clip.animations, clip.object.object_id, p, f, part);
+let nextId = 0;
+
+function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"], font: string) {
+  const el = document.createElement("div");
+  const s = obj.style;
+  if (!font) throw new Error("No verified font for "+obj.object_id);
+  Object.assign(el.style, { width: "100%", height: "100%", position: "relative", overflow: "hidden", whiteSpace: "pre-wrap",
+    fontFamily: font, fontSize: px(s.font_size), fontWeight: String(s.weight), textAlign: s.align, lineHeight: String(s.line_height),
+    letterSpacing: s.letter_spacing + "em", color: s.color, textTransform: s.text_transform,
+    padding: [...s.background_padding].reverse().map(px).join(" "), borderRadius: px(s.background_mode === "pill" ? 999 : s.background_radius),
+    backgroundColor: s.background ? s.background + Math.round(s.background_opacity * 255).toString(16).padStart(2, "0") : "",
+    border: s.border ? px(s.border.width) + " solid " + s.border.color : "",
+    webkitTextStroke: s.stroke ? px(s.stroke.width) + " " + s.stroke.color : "",
+    textShadow: s.shadow ? [...s.shadow.offset.map(px), px(s.shadow.blur), s.shadow.color].join(" ") : "" });
+  if (s.finish === "chrome" || s.finish === "split_ink") {
+    el.style.backgroundImage = s.finish === "chrome" ? "linear-gradient(#fff 8%,#dce6ed 44%,#80909d 50%,#e9f3fb 80%)" : "linear-gradient(100deg,#fff2dc 53%,#ff9e87 53%)";
+    el.style.backgroundClip="text"; el.style.webkitTextFillColor="transparent";
+  }
+  if (s.finish === "outline") el.style.webkitTextFillColor="transparent";
+  if (s.finish === "gradient_pill") el.style.backgroundImage="linear-gradient(110deg,#e2e9fd,#ebdaf5 60%,#f8e7ef)";
+  const animatedIds = new Set(clip.animations.map(a => a.target_text_part_id).filter(Boolean));
+  const wordAnchors = clip.primitives?.typography?.word_windows ?? [];
+  const sourceParts = wordAnchors.length && !obj.parts.some(p => p.kind === "word")
+    ? [...obj.parts,...deriveTextParts(obj.text,"word")] : obj.parts;
+  if (wordAnchors.length && sourceParts.filter(p => p.kind === "word").length !== wordAnchors.length)
+    throw new Error("Word windows must match text word parts");
+  const parts = sourceParts.filter(p => animatedIds.has(p.part_id) || p.kind === "line" || wordAnchors.length && p.kind === "word")
+    .sort((a,b) => a.text_range.start-b.text_range.start || b.text_range.end-a.text_range.end ||
+      ["line","word","grapheme"].indexOf(a.kind)-["line","word","grapheme"].indexOf(b.kind));
+  const chars = Array.from(obj.text);
+  const spans: {el: HTMLSpanElement; id: string; word: number; line: number}[] = [];
+  let index = 0, word = 0, line = 0;
+  function populate(node: HTMLElement, start: number, end: number) {
+    let cursor = start;
+    while (index < parts.length) {
+      const p = parts[index], range = p.text_range;
+      if (range.start >= end || range.end > end) break;
+      if (range.start < cursor || range.end <= range.start) { index++; continue; }
+      node.append(chars.slice(cursor, range.start).join(""));
+      const span = document.createElement("span");
+      span.dataset.partId = p.part_id;
+      Object.assign(span.style, { position: "relative", display: "inline-block" });
+      const lineIndex=p.kind === "line" ? line++ : -1;
+      if(lineIndex>0) span.style.fontSize=px(Math.round(s.font_size*s.secondary_line_scale));
+      if(lineIndex>=0 && s.background_mode==="line"){
+        Object.assign(span.style,{backgroundColor:el.style.backgroundColor,borderRadius:el.style.borderRadius,border:el.style.border});
+      }
+      spans.push({el:span, id:p.part_id, word:p.kind === "word" ? word++ : -1,line:lineIndex});
+      index++;
+      populate(span, range.start, range.end);
+      node.append(span);
+      cursor = range.end;
+    }
+    node.append(chars.slice(cursor, end).join(""));
+  }
+  populate(el, 0, chars.length);
+  if (s.background_mode==="line"){ el.style.backgroundColor=""; el.style.border=""; }
+  return { element: el, draw(frame:number, local:number, progress:number) {
+    if(s.finish==="neon") el.style.textShadow="0 0 "+px(8+4*Math.cos(local*0.13))+" #13c9c0";
+    const typo = clip.primitives?.typography;
+    const typ = typo && typographyAt(frame * fps.den / fps.num, progress, typo);
+    if (typ) Object.assign(el.style, { left:px(typ.left_px), top:px(typ.top_px), fontWeight:String(typ.wght),
+      fontVariationSettings:'"wght" ' + typ.wght, letterSpacing:px(typ.letter_spacing_px), lineHeight:String(typ.line_height), clipPath:typ.clip_path });
+    for (const [p, css, suffix] of [
+      ["text.color","color",""],["text.stroke_color","webkitTextStrokeColor",""],["text.stroke_width","webkitTextStrokeWidth","px"],
+      ["text.weight","fontWeight",""],["text.letter_spacing","letterSpacing","em"],
+    ] as const) {
+      const v = prop(clip,p,local);
+      if (v !== undefined) el.style[css] = v + suffix;
+      for (const part of spans) {
+        const value = prop(clip,p,local,part.id);
+        if (value !== undefined) part.el.style[css] = value + suffix;
+      }
+    }
+    for (const part of spans) {
+      const at = prop(clip,"transform.position",local,part.id) as Vec2 | undefined;
+      if (at) { part.el.style.left=px(Math.round(at[0])); part.el.style.top=px(Math.round(at[1])); }
+      const scale = number(prop(clip,"transform.scale",local,part.id),1), angle = number(prop(clip,"transform.rotation",local,part.id),0);
+      part.el.style.transform = (scale !== 1 ? "scale("+scale+")" : "") + (angle ? " rotate("+angle+"deg)" : "");
+      part.el.style.opacity=String(number(prop(clip,"opacity",local,part.id),1)*(part.line>0?s.secondary_line_opacity:1));
+      const blur=number(prop(clip,"filter.blur",local,part.id),0);
+      part.el.style.filter=blur?"blur("+px(blur)+")":"";
+      if (part.word >= 0 && wordAnchors[part.word]) {
+        const seconds = frame * fps.den / fps.num;
+        const w = wordAnchors[part.word];
+        const reveal = Math.round(part.el.offsetWidth * (1-unit((seconds-w.start_s)/(w.end_s-w.start_s))));
+        part.el.style.clipPath = "inset(0 " + px(reveal) + " 0 0)";
+      }
+    }
+  }};
+}
+
+function maskLayer(clip: VideoClip, root: HTMLElement, nativeOnly = false) {
+  const obj = clip.object;
+  if (obj.kind === "audio" || obj.kind === "custom_component" || obj.kind === "motion_block") return;
+  const mask = obj.mask;
+  const primitive = nativeOnly ? undefined : clip.primitives?.mask;
+  if (!mask && !primitive) return;
+  const { width, height } = obj.layout;
+  const id = "mask" + nextId++;
+  const host = svg("svg"), defs = svg("defs"), m = svg("mask"), bg = svg("rect"), path = svg("path");
+  const filter = svg("filter"), blur = svg("feGaussianBlur");
+  Object.assign(host.style,{ width:"0", height:"0", position:"absolute" });
+  m.id = id; m.style.maskType = "luminance"; m.setAttribute("x","0"); m.setAttribute("y","0"); m.setAttribute("maskUnits","userSpaceOnUse"); m.setAttribute("width",String(width)); m.setAttribute("height",String(height));
+  bg.setAttribute("width",String(width)); bg.setAttribute("height",String(height));
+  bg.setAttribute("fill",mask?.invert ? "white" : "black"); path.setAttribute("fill",mask?.invert ? "black" : "white");
+  path.setAttribute("fill-rule","evenodd"); filter.id = id+"-blur"; filter.append(blur);
+  m.append(bg,path); defs.append(filter,m); host.append(defs);
+  root.style.maskImage="url(#"+id+")";
+  const geometry = primitive && (primitive.kind === "svg_path_mask" ? primitive :
+    { ...primitive, canvas: [Math.max(1, Math.round(width)), Math.max(1, Math.round(height))] as Vec2 });
+  const morph = geometry?.kind === "svg_path_mask" && subpathMorph(geometry.from_path, geometry.to_path);
+  return { host, draw(local:number,p:number) {
+    if (geometry) {
+      const progress = unit(number(prop(clip,"mask.progress",local),p));
+      path.setAttribute("d", morph ? morph(progress) : maskAt(progress, geometry));
+      return;
+    }
+    const k = mask!;
+    const center = (prop(clip,"mask.center",local) ?? k.center) as Vec2;
+    const size = (prop(clip,"mask.size",local) ?? k.size) as Vec2;
+    const progress = number(prop(clip,"mask.progress",local), k.progress ?? 1);
+    const cx=center[0]*width, cy=center[1]*height, rx=size[0]*width*progress/2, ry=size[1]*height*progress/2;
+    const feather = number(prop(clip,"mask.feather",local),k.feather_px ?? 0);
+    blur.setAttribute("stdDeviation",String(feather/2));
+    path.setAttribute("filter",feather ? "url(#"+filter.id+")" : "none");
+    path.setAttribute("transform","rotate("+(k.angle_deg ?? 0)+" "+cx+" "+cy+")");
+    let d: string;
+    if (k.shape === "ellipse" || k.shape === "circle") {
+      const x = k.shape === "circle" ? Math.min(rx,ry) : rx, y = k.shape === "circle" ? x : ry;
+      d = "M"+(cx-x)+" "+cy+"a"+x+" "+y+" 0 1 0 "+(2*x)+" 0a"+x+" "+y+" 0 1 0 "+(-2*x)+" 0Z";
+    } else if (k.shape === "polygon") d="M"+k.points!.map(([x,y]) => (cx+(x*width-cx)*progress)+" "+(cy+(y*height-cy)*progress)).join("L")+"Z";
+    else {
+      const diag = Math.hypot(width,height)*1.25, wipe=k.shape === "linear_wipe";
+      const l=wipe?cx-diag/2:cx-rx,t=wipe?cy-diag/2:cy-ry,w=wipe?diag*progress:2*rx,h=wipe?diag:2*ry;
+      const r=Math.min(w/2,h/2,k.shape === "pill" ? Math.min(rx,ry) : k.corner_radius ?? 0);
+      d="M"+(l+r)+" "+t+"h"+(w-2*r)+"q"+r+" 0 "+r+" "+r+"v"+(h-2*r)+"q0 "+r+" "+(-r)+" "+r+"h"+(2*r-w)+"q"+(-r)+" 0 "+(-r)+" "+(-r)+"v"+(2*r-h)+"q0 "+(-r)+" "+r+" "+(-r)+"Z";
+    }
+    path.setAttribute("d",d);
+  }};
+}
+
+export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElement, offline: boolean) {
+  const obj = clip.object;
+  if (obj.kind === "audio" || obj.kind === "custom_component" || obj.kind === "motion_block") throw new Error("Invalid visual layer");
+  const root = document.createElement("div");
+  Object.assign(root.dataset,{clipId:clip.clip_id,objectId:obj.object_id,objectKind:obj.kind});
+  Object.assign(root.style,{position:"absolute",width:px(obj.layout.width),height:px(obj.layout.height),
+    transformOrigin:obj.transform.origin === "center" ? "center" : "top left",mixBlendMode:obj.blend_mode ?? "normal"});
+  const combinedMask = obj.mask && clip.primitives?.mask;
+  const mask = maskLayer(clip,root, Boolean(combinedMask));
+  if (mask) parent.append(mask.host);
+  parent.append(root);
+  const text = obj.kind === "text" && textLayer(obj,clip,spec.fps,spec.fonts
+    .filter(f => f.font_id === obj.style.font.font_id && f.font_set_digest === obj.style.font.digest)
+    .map(f => JSON.stringify(f.family)).join(","));
+  const media = ["image","web","video"].includes(obj.kind) && createMedia(clip,spec,offline);
+  const particle = clip.primitives?.particles;
+  const canvas = particle && canvasOf(obj.layout.width,obj.layout.height);
+  const cloud = canvas && particles(canvas);
+  let path: SVGGeometryElement | undefined;
+  if (canvas) root.append(canvas);
+  else if (text) root.append(text.element);
+  else if (media) root.append(media.element);
+  else if (obj.kind === "shape") {
+    const layer = svg("svg"); layer.setAttribute("width","100%"); layer.setAttribute("height","100%");
+    const { width:w,height:h }=obj.layout;
+    layer.setAttribute("viewBox","0 0 "+w+" "+h);
+    if (obj.shape === "path") { const e=svg("path"); e.setAttribute("d",obj.path!); path=e; }
+    else if (obj.shape === "ellipse") { const e=svg("ellipse"); for (const [k,v] of Object.entries({cx:w/2,cy:h/2,rx:w/2,ry:h/2})) e.setAttribute(k,String(v)); path=e; }
+    else { const e=svg("rect"); e.setAttribute("width","100%"); e.setAttribute("height","100%"); e.setAttribute("rx",String(obj.corner_radius)); path=e; }
+    path.setAttribute("fill",obj.fill ?? "none"); path.setAttribute("stroke",obj.stroke ?? "none");
+    path.setAttribute("stroke-width",String(obj.stroke_width)); path.setAttribute("pathLength","1");
+    layer.append(path); root.append(layer);
+  }
+  if ("frame" in obj && obj.frame) {
+    const f=obj.frame; Object.assign(root.style,{borderRadius:px(f.corner_radius), overflow:"hidden",
+      border:f.border_width ? px(f.border_width)+" solid "+f.border_color : "",
+      boxShadow:f.shadow && f.shadow!=="none" ? "0 6px 16px #0005" : ""});
+  }
+  let innerMask: ReturnType<typeof maskLayer>;
+  if(combinedMask) {
+    const content = document.createElement("div");
+    Object.assign(content.style,{width:"100%",height:"100%"});
+    content.append(...Array.from(root.childNodes));
+    innerMask=maskLayer(clip,content);
+    root.append(innerMask!.host,content);
+  }
+  const grade="color_grade" in obj ? obj.color_grade : undefined;
+  const effects=(grade || clip.animations.some(a=>a.property.startsWith("color_grade.") || a.property.startsWith("filter."))) &&
+    gradeLayer(root,grade);
+  return { root, async draw(frame:number,override?:string) {
+    const local=frame-clip.start_frame, progress=unit(local/Math.max(1,clip.end_frame-clip.start_frame-1));
+    const offset=(prop(clip,"transform.position",local) ?? [0,0]) as Vec2;
+    let left=obj.layout.x+obj.transform.x+offset[0], top=obj.layout.y+obj.transform.y+offset[1];
+    let opacity=number(prop(clip,"opacity",local),obj.opacity);
+    let scale=number(prop(clip,"transform.scale",local),obj.transform.scale);
+    const rot=number(prop(clip,"transform.rotation",local),obj.transform.rotation);
+    root.style.clipPath="";
+    for (const t of spec.transitions ?? []) {
+      if (t.start_frame>frame || frame>=t.end_frame || (t.to_clip_id!==clip.clip_id && t.from_clip_id!==clip.clip_id)) continue;
+      const incoming=clip.clip_id===t.to_clip_id, p=unit((frame-t.start_frame)/(t.end_frame-t.start_frame)), fade=incoming ? p : 1-p;
+      switch(t.kind) {
+        case "crossfade": opacity*=fade; break;
+        case "whip_pan": left += (incoming ? 1-p : -p)*spec.width; break;
+        case "zoom_through": scale*=incoming ? 0.8+0.2*p : 1+0.25*p; opacity*=fade; break;
+        case "wipe_reveal": if(incoming) root.style.clipPath="inset(0 "+(100*(1-p))+"% 0 0)"; break;
+        case "iris_focus": if(incoming) root.style.clipPath="circle("+px(Math.hypot(obj.layout.width,obj.layout.height)/2*p)+" at center)"; break;
+      }
+    }
+    root.style.left=px(Math.round(left)); root.style.top=px(Math.round(top)); root.style.opacity=String(opacity);
+    const sx=scale*(obj.transform.flip_x?-1:1), sy=scale*(obj.transform.flip_y?-1:1);
+    root.style.transform=(sx!==1 || sy!==1 ? "scale("+sx+","+sy+")" : "")+(rot ? " rotate("+rot+"deg)" : "");
+    if(effects) effects.draw(frame,number(prop(clip,"color_grade.intensity",local),grade?.intensity ?? 1),
+      number(prop(clip,"color_grade.saturation",local),grade?.saturation??0),number(prop(clip,"filter.blur",local),0),
+      number(prop(clip,"filter.motion_blur",local),0), number(prop(clip,"filter.bloom",local),0));
+    mask?.draw(local,progress); innerMask?.draw(local,progress);
+    if (text) text.draw(frame,local,progress);
+    if (media) await media.draw(frame,override);
+    if (cloud && particle) cloud.draw(particle,progress);
+    const reveal=prop(clip,"path.reveal",local);
+    if (path && typeof reveal==="number") { path.style.strokeDasharray="1"; path.style.strokeDashoffset=String(1-reveal); }
+  }, dispose(){ if(media) media.dispose(); if(effects) effects.dispose(); cloud?.dispose(); mask?.host.remove(); root.remove(); }};
+}

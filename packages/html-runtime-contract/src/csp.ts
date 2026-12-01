@@ -9,11 +9,11 @@ export function buildRuntimeCsp(mode: RuntimeMode, allowedMediaOrigins: readonly
       throw new Error("Expected a canonical HTTPS media origin");
     return url.origin;
   });
-  const media = ["data:", "blob:", ...new Set(origins.sort())].join(" ");
+  const media = ["'self'", "data:", "blob:", ...new Set(origins.sort())].join(" ");
   const scripts = mode === "preview_live" ? "'self' 'unsafe-inline'" : "'unsafe-inline'";
   return [
     "default-src 'none'", "base-uri 'none'", "object-src 'none'", "form-action 'none'",
-    "connect-src 'none'", "frame-src 'none'", "worker-src 'none'", "font-src data:",
+    "connect-src 'none'", "frame-src 'none'", "worker-src 'none'", "font-src 'self' data:",
     "script-src " + scripts, "style-src 'unsafe-inline'", "img-src " + media, "media-src " + media,
   ].join("; ");
 }
