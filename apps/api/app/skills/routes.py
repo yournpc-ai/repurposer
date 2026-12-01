@@ -32,6 +32,7 @@ from app.skills.slot_preview import (
     format_slot_checklist,
 )
 from app.skills.store import SkillNotFoundError, get_published_blueprint_version, get_skill_version
+from app.skills.templatize import run_templatize
 
 skills_router = APIRouter()
 
@@ -297,3 +298,18 @@ async def export_slot_preview_mp4(
             "Cache-Control": "no-store",
         },
     )
+
+
+class TemplatizeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    composition_version_id: UUID
+    publish_ready_check: bool = True
+    save: bool = False
+
+
+@skills_router.post("/templatize")
+async def templatize_version(body: TemplatizeRequest, db: DBDep,
+                             current_user: User = Depends(get_current_user_required)):
+    result, _ = await run_templatize(db, owner_id=current_user.id, **body.model_dump())
+    return result
