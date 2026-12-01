@@ -52,9 +52,9 @@
 
 ## 5. 整片音频
 
-`voice`、`music`、`sfx`、`foley` 各对应一个 `<hf-audio-group id="…">`。成员用 `data-audio-group` 指向总线 ID，`data-fx-chain` 序列化同一份 `fx_chain`。空链为 `{"version":1,"nodes":[]}`。节点依次执行，效果类型和参数由 Apache-2.0 的 `@hyperframes/core` 效果表解释。清单与 DOM 的总线和链须逐一一致。[HyperFrames Core 0.10.4](https://www.npmjs.com/package/@hyperframes/core/v/0.10.4)
+`voice`、`music`、`sfx`、`foley` 各对应一个 `<hf-audio-group id="…">`（v1 契约样例沿用该标签名，后续可按不破不立原则统一为自有标签）。成员用 `data-audio-group` 指向总线 ID，`data-fx-chain` 序列化同一份 `fx_chain`。空链为 `{"version":1,"nodes":[]}`。节点顺序与参数由自有契约包 `@repurposer/html-runtime-contract` 统一定义，**生产不引入任何 `@hyperframes/*` 运行时依赖**。清单与 DOM 的总线和链须逐一一致。
 
-画面可按 `scene_digest` 缓存后 concat。音频按全片时间尺，将四条总线一次送入预览与导出共享的 Web Audio Graph，保留跨幕人声、闪避和效果尾音。导出由 `@hyperframes/engine` 与标准 FFmpeg 完成整片混音并经 `encodeBaselineMp4`、`verifyAudioWindow` 封装。三秒样例验证音频声明的消费；它的四条总线为空。
+画面可按 `scene_digest` 缓存后 concat；音频按 `audio_digest` 缓存已编码 48 kHz M4A，视觉局改在音轨未变时直接 `-c:v copy -c:a copy` 复用。音频变动时按全片时间尺保留跨幕人声、闪避和效果尾音：离线导出直接走标准 FFmpeg 四总线滤镜图（`adelay=<samples>S` 采样级对齐 + 高通/压缩/频段避让/响度与真峰值保护）并经原生 AAC 256k 与 `verifyAudioWindow` 封装；浏览器预览走自研极薄 Web Audio Graph 消费同一份四总线声明。三秒样例验证音频声明的消费；它的四条总线为空。
 
 ## 6. 幕级缓存键
 

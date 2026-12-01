@@ -6,7 +6,8 @@
 
 1. **零历史包袱清理原则**：增量开发中，凡发现既有流程图环节不合理、Tool 命名或拆分低效、模块抽象冗余拖慢迭代，**直接重构、改名、合并或删除旧实现**。禁止为了迎合旧错误设计堆叠“双轨兼容胶水”导致系统臃肿。
 2. **唯一需要守住的兼容边界**：已交付历史数据资产的只读可回放性（历史 `Output` 可播、既有 `slot_blueprint_v1` 可读、既有费用与版本账本血缘不断裂）。代码架构与交互路径不受旧实现绑架。
-3. **三条防返工红线**：
+3. **反“预设惨案”原则（大师剪辑新秀，而非预设调用家）**：严禁再次堆砌几十个死板黑盒的 `preset_id`（旧 Remotion `MotionBlock` / `text-presets` 的覆辙）。丝滑文字动画与电影级转场来自**极少量可自由组合的正交底层原语**（可变字体轴、通用几何/SVG 蒙版、统一运动数学、方向动态模糊、空间坐标接力与词级标尺）＋**大师级导演心法（Skills）**，让 Agent 像真正剪辑师一样按剧情自由编排，绝不做机械挑预设的工具人。
+4. **三条防返工红线**：
    - 冻结旧 Remotion `MotionBlock`、`motion-kit` 与 `@remotion/three` 扩建；新能力全部建在 HTML 运行时薄契约与新内核之上。
    - 不向旧预设追加临时 `style_dna` 补丁；画风统一收敛到 Style System v2。
    - 60 秒全要素压测门禁、渲染核、混音、词尺、Style v2、自检、实时 `iframe` 精修与编号色块脱敏模板工具共同验收后，才批量生产 Phase 4 标杆片与公开 `Use template` 卡片。
@@ -26,9 +27,9 @@
 
 ```mermaid
 flowchart TD
-    B0["已合流基线 · FCP 词尺 + 审片 v5 + HTML 薄契约 v1 + 60s 双盲压测收官"] --> R["泳道一 · 生产 Render 内核、双缓存(画面+音频)与高效整片混音"]
+    B0["已合流基线 · FCP 词尺 + 审片 v5 + HTML 薄契约 v1 + 60s 双盲压测收官"] --> R["泳道一 · 生产 Render 内核、双缓存(画面+音频)与零 HyperFrames 原生混音"]
     B0 --> W["泳道二 · Web Live iframe 与归一化对象反查"]
-    B0 --> S["泳道三 · Style v2、文字动效/丝滑转场/蒙版卡点预设库与 @repurposer/motion-math"]
+    B0 --> S["泳道三 · Style v2、可组合视觉/排印/转场底层原语与 @repurposer/motion-math"]
     B0 --> D["Phase 2B · 导演总账本、Reference Probe、CC0 B-Roll、交付前阻断门与 7 大 Skills"]
     S --> D
     R --> T["Phase 4 前置 · Composition 级编号莫兰迪色块脱敏模板工具"]
@@ -44,7 +45,10 @@ flowchart TD
 两支独立 60 秒（1,800 帧 @ 30fps，1920×1080）全 API 商业旗舰片（`spike/pk60-codex`《一滴光》与 `spike/pk60-neon`《ROOKIE NEON // 2027》）在同机完成冷渲、单幕 120 帧热改、20 帧冷启乱序与 MIT vs GSAP 对照实测，核心选型全部一锤定音：
 
 - **画面内核（彻底锁定自研极薄帧核，正式放弃 `@hyperframes/producer`）**：自研路线 A 在 60s 冷渲中比路线 B 快 **2.2×–3.49×**（`127.8s / 224.5s` vs `281.3s / 784.5s`），支持按幕 `scene_digest` 缓存复用（`12/13` 与 `13/14` 幕实测零重渲）与 0 帧源视频 PTS。路线 B 暴露 5 项生产死穴：macOS `auto` GPU + 4w 死锁 300s、无按幕缓存导致改 1 幕需重等 5–13 分钟、源视频提前 `-1` 帧、非 3 倍帧 SFX 系统性偏 `-16 samples`、AAC 窗长溢出 `+480 samples (+10 ms)`。
-- **混音内核（保留四总线语义，必须解耦 `@hyperframes/engine` 的串行混音瓶颈）**：60s 压测暴露 `@hyperframes/engine` 的 `processCompositionAudio` 串行拉起 5 轮 `OfflineAudioContext` 单音频就吃掉 **11.5–14.3 秒**，直接击穿 5–10 秒热改目标。生产架构保留 Apache-2.0 `@hyperframes/core` 的四总线（`voice`/`music`/`sfx`/`foley`）与 FX 链契约及采样级 `adelay=<samples>S` 对齐，并通过**双缓存键（`audio_digest` M4A 复用）**与**原生 FFmpeg 标准滤镜直编 / 并行总线**压低重混耗时，最终经统一原生 AAC 256k 与 `verifyAudioWindow` 锁死精确采样窗。生产环境统一 **Node.js 22 LTS** 与**完整标准可再分发 FFmpeg**。
+- **混音内核（彻底甩掉全部 `@hyperframes/*` 生产依赖，零外部包）**：60s 压测暴露 `@hyperframes/engine` 的 `processCompositionAudio` 串行拉起 5 轮 `OfflineAudioContext` 单音频就吃掉 **11.5–14.3 秒**，直接击穿 5–10 秒热改目标。生产环境**不引入任何 `@hyperframes/*` 包（`producer` / `engine` / `core` 全部清零）**：
+  - **四总线语义契约已内生**：`voice` / `music` / `sfx` / `foley` 四总线与 `fx_chain` 节点 Schema 已定义在自有 `@repurposer/html-runtime-contract`（无需再装 `@hyperframes/core`，后续可将 DOM 标签从 `<hf-audio-group>` 统一整理为自有命名）；
+  - **离线导出**：直接用**标准 FFmpeg 滤镜图**执行四总线整片混音（`adelay=<samples>S` 采样级对齐 + 高通/压缩 + 人声闪避/频段避让 + 响度/真峰值保护，60s 混音耗时压至 **`< 1.5s`**，零额外 Chromium 进程），经原生 AAC 256k 与 `verifyAudioWindow` 锁死精确采样窗；
+  - **浏览器预览**：用自研极薄 Web Audio Graph 消费同一份四总线 JSON 声明（共享 `@repurposer/sound-engine` 既有的 Audio EQ Cookbook 滤波与零前瞻限幅数学）。生产环境统一 **Node.js 22 LTS** 与**完整标准可再分发 FFmpeg**。
 - **动效与 3D 栈（100% MIT/ISC 纯净闭环，不引入 GSAP）**：`Motion 14` (MIT) + `D3 7` (ISC) + `Three.js` (MIT) + `@repurposer/motion-math`（含 83 行纯 MIT `subpathMorph`，60s 压测连续 270 帧 **7 孔 270/270 全保孔**、视觉上限与 GSAP 3.15 无代差、单幕体积小 `1.6×–11.5×`，彻底规避 Webflow 非 OSI 许可对多租户收费视频编辑 SaaS 的法务红线）。
 
 ### Phase 1–3 必须遵守的四条 60 秒生产铁律
@@ -97,13 +101,14 @@ flowchart TD
 
 ## 6. 薄契约冻结后的三条并行泳道
 
-- **泳道一 · Render 内核、双缓存与高效整片混音**：将 `video-spec` 编译为符合 [HTML 运行时薄契约 v1](../HTML_RUNTIME_CONTRACT.md) 的受控包（资产走包内相对路径，禁 base64 内联）；导出走隔离 Chromium + 完整标准 FFmpeg；按 **`scene_digest` + `audio_digest` 双缓存**实现幕级分片并行重渲与 `-c:v copy -c:a copy` 瞬时组装（60s 单幕热改目标 **5–8 秒**）；音频保留四总线语义与采样级 `adelay=<samples>S` 对齐，并通过原生 FFmpeg 标准滤镜直编或并发总线解除 `@hyperframes/engine` 串行 14 秒瓶颈。历史 Remotion 版本继续按固定引擎回放。
+- **泳道一 · Render 内核、双缓存与零 HyperFrames 原生混音**：将 `video-spec` 编译为符合 [HTML 运行时薄契约 v1](../HTML_RUNTIME_CONTRACT.md) 的受控包（资产走包内相对路径，禁 base64 内联）；导出走隔离 Chromium + 完整标准 FFmpeg；按 **`scene_digest` + `audio_digest` 双缓存**实现幕级分片并行重渲与 `-c:v copy -c:a copy` 瞬时组装（60s 单幕热改目标 **5–8 秒**）；离线混音走自研标准 FFmpeg 四总线滤镜图（`< 1.5s`、`adelay=<samples>S`、零 `@hyperframes/*` 依赖），实时预览走同声明自研极薄 Web Audio Graph。历史 Remotion 版本继续按固定引擎回放。
 - **泳道二 · Web Live `iframe` 与对象反查**：以 `<iframe sandbox="allow-scripts">`、严格 CSP 与带版本身份的 `postMessage` 挂载同一运行时包；实现 0 秒实时预览与归一化框选/点选反查（返回 `scene_id / clip_id / object_id` 注入 Chat），零传统多轨时间轴 UI。
-- **泳道三 · Style v2、新一代文字动效/丝滑转场/蒙版卡点预设库与 `@repurposer/motion-math`**：
-  - **Style v2 美术指导包**：映射到字体、生图媒介、调色、光影与动效手感（`Auto` / `Add style`）；
-  - **新一代文字动效预设库 v2（全可编辑、整数布局防亚像素漂移）**：① Apple 级可变字重/字距呼吸揭露（`Inter-Variable` `wght` + `letter-spacing` + `clip-path` 遮罩滑出）；② 双语撞色分层错峰排印（主标张力 + 副标 `followDelay` 弹入）；③ SVG 路径描边与光束擦除字标显影；④ 绑定 Word Ruler 的逐词踩拍弹性排印（`overshoot` / `speedGraph`）；
-  - **电影级丝滑转场原语库 v2**：① **Match-Cut 几何/光学接力**（圆点→地球、孔洞→3D 镜头核心、门框缩放穿越）；② **方向性动态模糊甩镜（Directional Whip Pan）**（速度曲线牵引整画幅高速甩出+弹性刹车）；③ **多原语动态蒙版擦除**（圆形虹膜、对角斜切、阶梯百叶格栅 `Stepped Shutter`、曲面 SVG 路径擦除）；④ **3D 相机轴向穿越（Axial Fly-Through）**；⑤ **标尺/幕帘横扫（Caliper / Editorial Curtain Wipe）**；
-  - **蒙版卡点原语与 `@repurposer/motion-math`**：落地 D1 级 5 原语蒙版卡点、AE 表达式、曲线升级版 `subpathMorph`（支持多孔与曲线）、方向运动模糊与确定性 Bento/文字扰动。AI 抠像 `extract_subject` 暂缓。
+- **泳道三 · Style v2、可组合底层原语与 `@repurposer/motion-math`（严禁堆砌死板黑盒预设）**：
+  - **Style v2 美术指导包**：只定义视觉世界观（字体族、生图媒介、调色、光影与运动手感，`Auto` / `Add style`），不锁死构图、转场或节奏；
+  - **可自由组合的底层排印与转场原语**（不封装成死板的 `preset_id`，由导演按剧情参数自由组合）：
+    - **排印原语**：可变字体连续参数轴（`wght` / `tracking` / `line-height`）、整数像素布局与 `clip-path` 遮罩揭露、SVG 路径描边/擦除、以及绑定 Word Ruler 的逐词时间锚定（全部保持可编辑与点击反查）；
+    - **转场与蒙版原语**：通用几何/SVG 动态蒙版（圆形虹膜、对角斜切、阶梯百叶、SVG 路径裁剪，可挂任意图层）、方向性动态模糊（支撑甩镜与速度感）、同一坐标原点接力（支撑 Match-Cut）与 3D 相机轴向穿越；
+    - **数学与卡点底座（`@repurposer/motion-math`）**：AE 确定性纯函数（`wiggle`/`overshoot`/`followDelay`/`speedGraph`）、曲线升级版 `subpathMorph`（支持多孔与曲线）、D1 级 5 原语蒙版卡点与确定性 Bento 布局插值。具体艺术用法沉淀为 Skills 中的导演心法与精简示例，而非黑盒预设清单。AI 抠像 `extract_subject` 暂缓。
 
 ## 7. Phase 4 · 一键编号色块脱敏模板工具与标杆发布
 
