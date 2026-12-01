@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { videoSpecSchema } from "./schema";
+import { resolveAudioBus, videoSpecSchema } from "./schema";
 
 function textSpec() {
   return {
@@ -245,4 +245,38 @@ test("text style closed primitives default cleanly for legacy specs and validate
   const badMode = textSpec();
   Object.assign(badMode.tracks[0].clips[0].object.style, { background_mode: "floating" });
   assert.throws(() => videoSpecSchema.parse(badMode));
+});
+
+test("audio tracks resolve to four buses including historical dialogue and effect", () => {
+  for (const [role, bus] of [["voice", "voice"], ["dialogue", "voice"], ["music", "music"],
+    ["sfx", "sfx"], ["effect", "sfx"], ["foley", "foley"]] as const) {
+    const spec = textSpec();
+    const parsed = videoSpecSchema.parse({ ...spec, tracks: [{ ...spec.tracks[0], kind: "audio", role, clips: [] }] });
+    assert.equal(parsed.tracks[0].role, role);
+    assert.equal(resolveAudioBus(role), bus);
+  }
+});
+
+test("source-time curves cover both output boundaries and quantize to the declared source trims", () => {
+  const spec = textSpec();
+  const original = spec.tracks[0].clips[0];
+  const clip = {
+    ...original, start_frame: 10, end_frame: 100, object: { kind: "audio", object_id: "voice", gain_db: 0 },
+    animations: [], source: { url: "audio.wav", digest: "a".repeat(64), start_frame: 2, end_frame: 32 },
+  };
+  const first = { out_frame: 0, source_ticks: 6000 };
+  const last = { out_frame: 90, source_ticks: 96000 };
+  const parse = (source_time_curve: unknown, fields: Record<string, unknown> = {}) => videoSpecSchema.safeParse({
+    ...spec, tracks: [{ ...spec.tracks[0], clips: [{ ...clip, source_time_curve, ...fields }] }],
+  }).success;
+  assert.equal(parse([first, { out_frame: 40, source_ticks: 6000 }, last]), true);
+  assert.equal(parse([{ ...first, source_ticks: 5999 }, { ...last, source_ticks: 96001 }]), true);
+  assert.equal(parse([first, last], { playback_rate: 1 }), false);
+  assert.equal(parse([first, last], { object: original.object, source: null }), false);
+  for (const curve of [[], [first], [{ ...first, out_frame: 1 }, last], [first, { ...last, out_frame: 89 }],
+    [first, { ...first }, last], [first, { out_frame: 8, source_ticks: 5000 }, last],
+    [{ ...first, source_ticks: 9000 }, last], [first, { ...last, source_ticks: 93000 }],
+    [{ ...first, easing: [0, -1, 1, 1] }, last], [{ ...first, easing: "unknown" }, last]]) {
+    assert.equal(parse(curve), false, JSON.stringify(curve));
+  }
 });

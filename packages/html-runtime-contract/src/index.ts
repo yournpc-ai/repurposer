@@ -1,3 +1,3 @@
 export * from "./schema";
-export { computeSceneDigest } from "./digest";
+export { computeAudioDigest, computeSceneDigest } from "./digest";
 export { buildRuntimeCsp } from "./csp";

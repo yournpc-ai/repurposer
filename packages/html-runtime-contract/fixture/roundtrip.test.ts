@@ -15,12 +15,23 @@ import { build } from "esbuild";
 import { audioBusGroupSchema, buildRuntimeCsp, hitResultSchema, runtimeManifestSchema } from "../src/index";
 
 const file = (p: string) => fileURLToPath(new URL(p, import.meta.url));
-const html = readFileSync(file("index.html"), "utf8");
 const manifest = runtimeManifestSchema.parse(JSON.parse(readFileSync(file("manifest.json"), "utf8")));
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+// Resolve the fixture's compiled import from verified package bytes before mounting
+// either document. Offline script execution needs no URL, fetch or relaxed CSP.
+const assets = new Map(manifest.assets.map(a => {
+  const bytes = readFileSync(file(a.path));
+  assert.equal(sha(bytes), a.sha256, a.path);
+  return [a.path, bytes.toString("utf8")];
+}));
+const program = manifest.scenes[1].program!;
+const entry = assets.get(manifest.entry)!;
+const binding = 'import { draw } from "./' + program.asset_path + '";';
+assert.ok(entry.includes(binding), "compiled scene imports its declared program");
+const html = entry.replace(binding, () => assets.get(program.asset_path)!);
 const pin = JSON.parse(readFileSync(file("../../../docs/experiments/mg-render/boundary/evidence/manifest.json"), "utf8")).binary_sha256.chromium;
 const chrome = process.env.ROOKIE_CHROME || file("../../../scratch/html-contract-verification/chrome-headless-shell-mac-arm64/chrome-headless-shell");
-const readBuses = `Array.from(document.querySelectorAll("hf-audio-group"), el => ({
+const readBuses = `Array.from(document.querySelectorAll("rookie-audio-group"), el => ({
   bus: el.id, fx_chain: JSON.parse(el.getAttribute("data-fx-chain"))
 }))`;
 const deadline = 12_000;
@@ -122,7 +133,17 @@ async function captureRgb(p: Page) {
   assert.equal(bytes.length, manifest.output.width * manifest.output.height * 3);
   return bytes;
 }
+async function programPixels(p: Page, contextId?: number) {
+  const rgba = await p.evaluate<string>(`(() => {
+    const c = document.getElementById("tile");
+    const pixels = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    return btoa(String.fromCharCode(...pixels));
+  })()`, contextId);
+  return sha(Buffer.from(rgba, "base64"));
+}
+
 async function offline(t: TestContext, endpoint: string) {
+  const surfaces = new Map<number, string>();
   const sample = [89, 0, 44, 45, 13];
   const expected = new Map<number, Buffer>();
   for (const sequential of [true, false]) {
@@ -133,11 +154,17 @@ async function offline(t: TestContext, endpoint: string) {
     await p.navigate("data:text/html;base64," + Buffer.from(html.replace("<head>", "<head>" + tag)).toString("base64"));
     await p.evaluate("window.__ROOKIE_RUNTIME__.ready");
     const buses = await p.evaluate<unknown[]>(readBuses);
+    assert.deepEqual(await p.evaluate("JSON.parse(document.querySelector('[data-scene-id=motion]').dataset.programParams)"), program.params);
     assert.deepEqual(buses.map(b => audioBusGroupSchema.parse(b)), manifest.audio_buses);
     const order = sequential ? Array.from({ length: manifest.duration_frames }, (_, i) => i) : sample;
     for (const frame of order) {
       await p.evaluate("window.__ROOKIE_RUNTIME__.seek(" + frame + ")");
       if (!sample.includes(frame)) continue;
+      if (frame >= manifest.scenes[1].start_frame) {
+        const surface = await programPixels(p);
+        if (sequential) surfaces.set(frame, surface);
+        else assert.equal(surface, surfaces.get(frame));
+      }
       const pixels = await captureRgb(p);
       if (sequential) { expected.set(frame, pixels); continue }
       const reference = expected.get(frame)!;
@@ -149,7 +176,9 @@ async function offline(t: TestContext, endpoint: string) {
     assert.deepEqual(p.requests.filter(url => /^(https?|wss?):/.test(url)), []);
   }
   assert.equal(new Set([...expected.values()].map(sha)).size, sample.length);
+  assert.equal(new Set(surfaces.values()).size, 2);
   t.diagnostic("offline: 90 sequential seeks / 5 random seeks; network requests=0");
+  return surfaces;
 }
 
 function wav() {
@@ -210,7 +239,7 @@ test("pinned Chrome: offline pixels, opaque iframe protocol, CSP media and four 
       const spki = createPublicKey(tls.cert).export({ type: "spki", format: "der" });
       const endpoint = await browser(t, dir, createHash("sha256").update(spki).digest("base64"));
       t.diagnostic("chrome-headless-shell " + execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim() + " sha256=" + pin);
-      await offline(t, endpoint);
+      const surfaces = await offline(t, endpoint);
 
       async function serve(handler: RequestListener) {
         const server = createServer(tls, handler);
@@ -261,8 +290,14 @@ test("pinned Chrome: offline pixels, opaque iframe protocol, CSP media and four 
       const buses = await p.evaluate<unknown[]>(readBuses, ctx);
       assert.deepEqual(buses.map(b => audioBusGroupSchema.parse(b)), manifest.audio_buses);
 
-      const seeked = await p.evaluate<EventBody>("command({type:'seek', frame:45})");
-      assert.equal(seeked.type, "seeked"); assert.equal(seeked.frame, 45);
+      for (const frame of [89, 0, 45, 44, 89, 45]) {
+        const seeked = await p.evaluate<EventBody>("command({type:'seek',frame:" + frame + "})");
+        assert.equal(seeked.type, "seeked"); assert.equal(seeked.frame, frame);
+        if (surfaces.has(frame)) assert.equal(await programPixels(p, ctx), surfaces.get(frame));
+      }
+      assert.deepEqual(await p.evaluate("Array.from(document.getElementById('tile').getContext('2d').getImageData(55,0,1,1).data)", ctx),
+        [255, 188, 128, 255]);
+      t.diagnostic("canvas2d program: verified bytes; opaque iframe and offline RGBA match after cross-scene seeks");
       const target = { scene_id: "motion", clip_id: "tile-clip", object_id: "tile", object_kind: "shape",
         bbox: { x: 0.25, y: 0.25, width: 0.25, height: 0.5 } };
       // The valid hit request is a causal barrier for the two previous (stale) seeks.

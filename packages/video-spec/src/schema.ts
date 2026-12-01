@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SOURCE_TICKS_PER_SECOND, ticksToFrames } from "./timing";
 
 /**
  * video-spec — renderer-neutral compiled CompositionVersion. Every time is
@@ -671,6 +672,27 @@ const clipSourceSchema = z
   })
   .strict();
 
+const bezierCoordinate = z.number().finite().min(0).max(1);
+export const sourceTimeCurveSchema = z.array(z.object({
+  out_frame: z.number().int().safe().nonnegative(),
+  source_ticks: z.number().int().safe().nonnegative(),
+  easing: z.union([
+    z.enum(["linear", "ease_in", "ease_out", "ease_in_out"]),
+    z.tuple([bezierCoordinate, bezierCoordinate, bezierCoordinate, bezierCoordinate]),
+  ]).optional(),
+}).strict()).min(2).superRefine((points, ctx) => {
+  if (points[0]?.out_frame !== 0) {
+    ctx.addIssue({ code: "custom", path: [0, "out_frame"], message: "a source curve must begin at local frame zero" });
+  }
+  for (let i = 1; i < points.length; i++) {
+    if (points[i].out_frame <= points[i - 1].out_frame || points[i].source_ticks < points[i - 1].source_ticks) {
+      ctx.addIssue({ code: "custom", path: [i], message: "frames must strictly increase and source ticks must never decrease" });
+    }
+  }
+});
+
+export type SourceTimeCurve = z.infer<typeof sourceTimeCurveSchema>;
+
 const clipSchema = z
   .object({
     clip_id: z.string().min(1),
@@ -680,6 +702,7 @@ const clipSchema = z
     source: clipSourceSchema.nullable(),
     object: objectSchema,
     animations: z.array(animationSchema),
+    source_time_curve: sourceTimeCurveSchema.optional(),
     playback_rate: z.number().finite().min(0.25).max(4).optional(),
     preserve_pitch: z.boolean().optional(),
     audio_override: z
@@ -694,6 +717,14 @@ const clipSchema = z
   })
   .strict()
   .superRefine((clip, ctx) => {
+    if (clip.source_time_curve) {
+      if (clip.playback_rate !== undefined || !["audio", "video"].includes(clip.object.kind)) {
+        ctx.addIssue({ code: "custom", path: ["source_time_curve"], message: "curves require a time-based clip and exclude playback_rate" });
+      }
+      if (clip.source_time_curve.at(-1)?.out_frame !== clip.end_frame - clip.start_frame) {
+        ctx.addIssue({ code: "custom", path: ["source_time_curve"], message: "a source curve must end at the clip's exclusive duration" });
+      }
+    }
     if (clip.start_frame < 0 && clip.object.kind !== "custom_component") {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "only a projected component may begin before the window" });
     }
@@ -783,11 +814,16 @@ const trackSchema = z
   .object({
     track_id: z.string().min(1),
     kind: z.enum(["visual", "audio"]),
-    role: z.enum(["main", "overlay", "title", "caption", "dialogue", "music", "effect"]),
+    role: z.enum(["main", "overlay", "title", "caption", "dialogue", "music", "effect", "voice", "sfx", "foley"]),
     order: z.number().int().nonnegative(),
     clips: z.array(clipSchema),
   })
   .strict();
+
+export type AudioBus = "voice" | "music" | "sfx" | "foley";
+export function resolveAudioBus(role: AudioBus | "dialogue" | "effect"): AudioBus {
+  return role === "dialogue" ? "voice" : role === "effect" ? "sfx" : role;
+}
 
 export const transitionKinds = ["crossfade", "whip_pan", "wipe_reveal", "zoom_through", "iris_focus"] as const;
 
@@ -896,7 +932,19 @@ export const videoSpecSchema = z
       })
       .strict(),
   })
-  .strict();
+  .strict().superRefine((spec, ctx) => {
+    const sourceFrame = (tick: number) => ticksToFrames(tick, SOURCE_TICKS_PER_SECOND, spec.fps.num, spec.fps.den);
+    spec.tracks.forEach((track, ti) => track.clips.forEach((clip, ci) => {
+      const curve = clip.source_time_curve;
+      if (!curve?.length || !clip.source) return;
+      const { start_frame, end_frame } = clip.source;
+      if ((start_frame !== undefined && sourceFrame(curve[0].source_ticks) !== start_frame) ||
+          (end_frame !== undefined && sourceFrame(curve[curve.length - 1].source_ticks) !== end_frame)) {
+        ctx.addIssue({ code: "custom", path: ["tracks", ti, "clips", ci, "source_time_curve"],
+          message: "curve endpoints must quantize to the clip's declared source trim frames" });
+      }
+    }));
+  });
 
 export type VideoStyle = z.infer<typeof videoStyleSchema>;
 export type VideoColorGrade = z.infer<typeof colorGradeSchema>;

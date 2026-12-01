@@ -11,12 +11,14 @@
 | `contract_version`、`mode` | 版本为 `1`。宿主选择 `export_offline` 或 `preview_live` 并施加对应 CSP。两种投放方式可共用相同入口字节。 |
 | `provenance` | `composition_id`、`version_id`、上游作品的 `content_digest`、执行资源的 `runtime_digest`。每次挂载固定这一份身份。 |
 | `output`、`duration_frames` | 画面宽高为像素，`timebase` 为 ticks/s，`fps` 为正整数分数 `{num,den}`，作品帧号从 0 开始。 |
-| `scenes[]` | 按时间排列。唯一 `scene_id`、`[start_frame,end_frame)`、`scene_digest`、`heavy_3d`。所有窗口无缝覆盖作品。重度 3D 标记供宿主按幕安排资源。 |
+| `scenes[]` | 按时间排列。唯一 `scene_id`、`[start_frame,end_frame)`、`scene_digest`、`heavy_3d`。窗口连续覆盖作品。可选 `program` 声明本幕绘制模块。 |
 | `audio_buses` | 四个唯一总线及有序效果链，见 §5。 |
 
 `buildRuntimeCsp(mode, allowedMediaOrigins?)` 生成入口响应头。无响应头的离线文档由宿主在第一个可执行或加载资源的元素前注入等价 CSP meta。导出只执行已验证并内联的程序与样式，媒体与字体从包内解析为内嵌数据或允许的本地对象 URL。脚本、图片、媒体、字体以及 `connect-src` 均无网络来源。生产导出同时使用无网 Sidecar。
 
-预览通过 HTTPS 文档响应与 `<iframe sandbox="allow-scripts">` 挂载。只给 `img-src` 和 `media-src` 加入显式 HTTPS origin（含非默认端口），保持 `connect-src 'none'`。媒体服务负责校验每个 URL 的签名、对象范围和过期时间。脚本仅限编译器内联代码和入口服务的本地脚本，脚本服务只提供受控包文件。
+预览通过 HTTPS 文档响应与 `<iframe sandbox="allow-scripts">` 挂载。只给 `img-src` 和 `media-src` 加入显式 HTTPS origin（含非默认端口），保持 `connect-src 'none'`。媒体服务负责校验每个 URL 的签名、对象范围和过期时间。脚本限于已验证的内联代码与入口服务提供的受控包文件。
+
+每幕可声明 `program: {asset_path, sha256, kind, params}`。`kind` 取 `canvas2d`、`webgl` 或 `svg`，`params` 为 JSON 对象。`asset_path` 和 SHA-256 须与清单中的同一项匹配。宿主先核验程序原始字节，再将受控的绘制模块绑定到本幕画布或 SVG 根节点；离线将已核验的代码编入入口。模块提供 `draw(surface, frame, params)`，返回 `void` 或本次绘制的 Promise。它逐次根据绝对帧号与参数完整绘制，禁用墙钟、私有 ticker、上一帧累积量和跨幕可变状态。两态各自遵循离线或预览 CSP，`seek` 等待模块提交后应答。样例的 [Canvas 2D 模块](../packages/html-runtime-contract/fixture/motion.js) 在锁定 Chrome 中实际运行。
 
 **锁定 Chrome 的行为**。在实际 iframe 文档响应上设置 CSP 时，内联脚本以及 `script-src 'self'` 下的相对路径 classic script 均能执行，子页 `self.origin` 与宿主收到的 `event.origin` 均为 `"null"`。独立 HTTPS 媒体源收到匿名 CORS 请求的 `Origin: null`，返回 `Access-Control-Allow-Origin: *` 后，带有效签名的 WAV 解码得到 0.100 秒。错误签名收到 403。未列入白名单的源触发 `media-src` 违规，服务器收到 0 个请求。这项验证使用有 URL 的 iframe、classic script 和无凭据媒体；模块脚本加载另受 CORS 约束。
 
@@ -27,7 +29,7 @@
 1. **绝对时间**。从作品帧直接求值，展示秒数为 `frame × fps.den / fps.num`。ticks 转帧遵循 video-spec 的有理数 round-half-up，两端点采用半开区间。随机访问、倒放和按幕并行都以同一作品原点计算。
 2. **单一时钟**。挂起自走的 CSS/WAAPI、库 ticker、视频播放及物理模拟时钟。墙钟与上一帧累积量不得参与画面求值。随机量由稳定种子和绝对时间决定。
 3. **显式提交**。Motion 14 使用 `on("change")` 将当前值同步写入画面。Three.js 使用 `preserveDrawingBuffer: true` 并显式 render。AE 风格 `wiggle`、`overshoot`、`followDelay`、`speedGraph` 采用 `@repurposer/motion-math` 的确定性纯数学求值。
-4. **统一实拍 PTS**。两态按同一 clip 源入点、变速与 PTS 映射取帧。预览暂停原视频、定位并等待目标解码帧。导出可传 `frameOverrides`，每个 `clip_id` 仅对应一个已验证的包内 `asset_path`，替换该次 seek 的画面。后一次 seek 从自身输入重新取值。
+4. **统一实拍 PTS**。两态的源 PTS 契约由 video-spec 的 `evaluateSourceTicksAtFrame(mapping, outFrame)` 定义，现役播放器由泳道 1B / 二接入。片段第 0 帧落在源入点；恒速按有理帧率换算，`source_time_curve` 按相邻控制点之间的 easing 插值。预览暂停原视频、定位并等待目标解码帧。导出可传 `frameOverrides`，每个 `clip_id` 仅对应一个已验证的包内 `asset_path`，替换该次 seek 的画面。后一次 seek 从自身输入重新取值。
 5. **完成屏障**。`ready` 等待初始依赖与首帧，`seek` 等待本次字体、媒体解码、布局与绘制提交；宿主在 promise 完成后抓帧或查询对象。固定毫秒等待与 `setTimeout` 均不能充当渲染完成信号。
 
 ## 3. 可命中的语义对象
@@ -52,9 +54,11 @@
 
 ## 5. 整片音频
 
-`voice`、`music`、`sfx`、`foley` 各对应一个 `<hf-audio-group id="…">`（v1 契约样例沿用该标签名，后续可按不破不立原则统一为自有标签）。成员用 `data-audio-group` 指向总线 ID，`data-fx-chain` 序列化同一份 `fx_chain`。空链为 `{"version":1,"nodes":[]}`。节点顺序与参数由自有契约包 `@repurposer/html-runtime-contract` 统一定义，**生产不引入任何 `@hyperframes/*` 运行时依赖**。清单与 DOM 的总线和链须逐一一致。
+`voice`、`music`、`sfx`、`foley` 各有一个 `<rookie-audio-group id="…">`。成员用 `data-audio-group` 指向总线 ID，`data-fx-chain` 序列化同一份有序效果链。空链为 `{"version":1,"nodes":[]}`。清单、离线 DOM 和预览 DOM 的四条总线逐一对应。 离线混音器按顺序执行启用的 `highpass`、`lowpass`、`equalizer`、`acompressor` 和 `volume` 节点，校验每项命名数值参数；遇到未知节点或参数即报错。
 
-画面可按 `scene_digest` 缓存后 concat；音频按 `audio_digest` 缓存已编码 48 kHz M4A，视觉局改在音轨未变时直接 `-c:v copy -c:a copy` 复用。音频变动时按全片时间尺保留跨幕人声、闪避和效果尾音：离线导出直接走标准 FFmpeg 四总线滤镜图（`adelay=<samples>S` 采样级对齐 + 高通/压缩/频段避让/响度与真峰值保护）并经原生 AAC 256k 与 `verifyAudioWindow` 封装；浏览器预览走自研极薄 Web Audio Graph 消费同一份四总线声明。三秒样例验证音频声明的消费；它的四条总线为空。
+`computeAudioDigest(input)` 对严格校验后的音频输入取规范 SHA-256。顶层含 `engine_version`、固定 `sample_rate: 48000`、`duration_samples`、四条唯一的 `audio_buses` 和有序 `events`。每个事件记录总线、源字节 SHA-256、输出起点和长度、源入出点、基础 dB 增益、采样级淡入淡出与音乐闪避开关。可选输入包括音调保持、线性倍率的增益关键帧，以及恒速或映射到 48 kHz 采样坐标的变速曲线。总线按名称排序，效果节点、事件及关键点保持原顺序。签名 URL、版本 UUID 和视觉参数位于音频投影之外。
+
+整片混音保留跨幕人声、音乐闪避与效果尾音。标准 FFmpeg 按采样延迟事件，编码为原生 AAC 256k 的 48 kHz 双声道 M4A，并以 `audio_digest` 缓存。单幕视觉修改可单独更新 `scene_digest` 分片并复用已编码音轨。通过 `-c:v copy -c:a copy -movflags +faststart` 合成后，`verifyAudioWindow` 复查音轨的零起点与精确采样长度。
 
 ## 6. 幕级缓存键
 
@@ -64,7 +68,7 @@
 | --- | --- |
 | `runtime` | 契约版本、编译器、执行程序及渲染环境摘要。像素相关的浏览器、字体环境、图形后端与选项由生产者折入环境摘要。 |
 | `output` | 像素尺寸、时基、有理帧率。 |
-| `scene` | 幕 ID、绝对起止帧、重度 3D 标记、稳定种子。 |
+| `scene` | 幕 ID、绝对起止帧、重度 3D 标记、稳定种子，以及可选程序的路径、字节摘要、渲染类型和完整参数。 |
 | `visuals` | 有序 clip / object、类型及完整视觉属性，含文字、层级、蒙版、关键帧、局部时钟与实拍源帧映射。 |
 | `assets` | 本幕引用的包内视觉资源路径与字节 SHA-256，含依赖字体。 |
 | `transitions` | 影响本幕的有序转场、窗口、两侧相关内容或其摘要及参数。 |

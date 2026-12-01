@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
         libxrandr2 libgbm1 libxshmfence1 libasound2 libpango-1.0-0 \
         libcairo2 libatspi2.0-0 fonts-liberation fonts-noto-color-emoji \
-        fontconfig ca-certificates \
+        ffmpeg fontconfig ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # Pin pnpm to the repo's version (matches local; lockfile is v9.0). Without a
@@ -27,6 +27,7 @@ WORKDIR /repo
 # graph, even though --filter only installs the render branch.
 COPY pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY patches/ patches/
+COPY packages/html-runtime-contract/package.json packages/html-runtime-contract/package.json
 COPY packages/sound-engine/package.json packages/sound-engine/package.json
 COPY packages/video-spec/package.json packages/video-spec/package.json
 COPY packages/video-remotion/package.json packages/video-remotion/package.json
@@ -35,6 +36,7 @@ COPY apps/web/package.json apps/web/package.json
 RUN pnpm install --filter @repurposer/render... --frozen-lockfile
 
 # Source for the render branch only.
+COPY packages/html-runtime-contract packages/html-runtime-contract
 COPY packages/sound-engine packages/sound-engine
 COPY packages/video-spec packages/video-spec
 COPY packages/video-remotion packages/video-remotion

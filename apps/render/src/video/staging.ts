@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import type { VideoSpec } from "@repurposer/video-spec";
-import { renderSpeedAudioWav } from "../audio";
+import {
+  evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec,
+} from "@repurposer/video-spec";
+import { renderSpeedAudioWav } from "../speed-audio";
 import { CACHE_DIR, stageRemoteSource } from "../stage";
 
 export type StageSourceFn = (
@@ -12,50 +14,36 @@ export type StageSourceFn = (
   expectedSha256?: string,
 ) => Promise<string>;
 
-async function sha256File(filePath: string): Promise<string> {
-  const bytes = await fs.readFile(filePath);
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
 async function ensureSpeedAudioOverride(
-  stagedSourceUrl: string,
-  sourceDigest: string,
-  fps: number,
-  startFrame: number,
-  endFrame: number,
-  outputFrames: number,
-  playbackRate: number,
-  preservePitch: boolean,
-): Promise<{ url: string; digest: string; start_frame: number; end_frame: number } | undefined> {
-  const port = Number(process.env.RENDER_PORT ?? 3001);
-  const prefix = `http://127.0.0.1:${port}/cache/`;
-  if (!stagedSourceUrl.startsWith(prefix)) return undefined;
-  const inputPath = path.join(CACHE_DIR, stagedSourceUrl.slice(prefix.length));
-  const key = createHash("sha1")
-    .update(
-      `speed-v1:${sourceDigest}:${startFrame}:${endFrame}:${outputFrames}:${playbackRate.toFixed(6)}:${preservePitch ? 1 : 0}`,
-    )
-    .digest("hex");
+  source: NonNullable<VideoClip["source"]>,
+  clip: VideoClip,
+  fps: VideoSpec["fps"],
+): Promise<VideoClip["audio_override"]> {
+  const prefix = `http://127.0.0.1:${Number(process.env.RENDER_PORT ?? 3001)}/cache/`;
+  if (!source.url.startsWith(prefix)) throw new Error("speed audio requires a staged cache source");
+  const inputPath = path.join(CACHE_DIR, source.url.slice(prefix.length));
+  const sourceFrameTicks = (frame: number) => Math.round(frame * SOURCE_TICKS_PER_SECOND * fps.den / fps.num);
+  const outputFrames = clip.end_frame - clip.start_frame;
+  const mapping = {
+    fps,
+    source_start_ticks: sourceFrameTicks(source.start_frame ?? 0),
+    playback_rate: clip.playback_rate,
+    source_time_curve: clip.source_time_curve,
+  };
+  const sourceEndTicks = clip.source_time_curve || source.end_frame === undefined
+    ? evaluateSourceTicksAtFrame(mapping, outputFrames)
+    : sourceFrameTicks(source.end_frame);
+  const options = { mapping, outputFrames, sourceEndTicks, preservePitch: clip.preserve_pitch ?? true };
+  const key = createHash("sha1").update(JSON.stringify(["speed-v2", source.digest, options])).digest("hex");
   const outName = `${key}.wav`;
   const outPath = path.join(CACHE_DIR, outName);
   try {
-    const stat = await fs.stat(outPath);
-    if (stat.size > 44) {
-      const digest = await sha256File(outPath);
-      return { url: `${prefix}${outName}`, digest, start_frame: 0, end_frame: outputFrames };
-    }
-  } catch {
-    // Generate deterministically on cache miss.
+    await fs.access(outPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!await renderSpeedAudioWav(inputPath, outPath, options)) return undefined;
   }
-  const ok = await renderSpeedAudioWav(inputPath, outPath, {
-    startSeconds: startFrame / fps,
-    sourceDurationSeconds: Math.max(1, endFrame - startFrame) / fps,
-    playbackRate,
-    preservePitch,
-    outputDurationSeconds: outputFrames / fps,
-  });
-  if (!ok) return undefined;
-  const digest = await sha256File(outPath);
+  const digest = createHash("sha256").update(await fs.readFile(outPath)).digest("hex");
   return { url: `${prefix}${outName}`, digest, start_frame: 0, end_frame: outputFrames };
 }
 
@@ -67,8 +55,8 @@ async function ensureSpeedAudioOverride(
 export async function stageVideoSpecSources(
   spec: VideoSpec,
   stageFn: StageSourceFn = stageRemoteSource,
+  { prepareSpeedAudio = true }: { prepareSpeedAudio?: boolean } = {},
 ): Promise<VideoSpec> {
-  const fps = spec.fps.num / spec.fps.den;
   const isHostStaging = stageFn === stageRemoteSource;
   return {
     ...spec,
@@ -97,24 +85,12 @@ export async function stageVideoSpecSources(
                 url: await stageFn(audioOverride.url, undefined, audioOverride.digest),
               };
             } else if (
-              isHostStaging &&
+              prepareSpeedAudio && isHostStaging &&
               stagedSource &&
-              clip.playback_rate !== undefined &&
-              Math.abs(clip.playback_rate - 1) > 1e-4 &&
+              (clip.source_time_curve || (clip.playback_rate ?? 1) !== 1) &&
               (clip.object.kind === "audio" || (clip.object.kind === "video" && !clip.object.muted))
             ) {
-              const srcStart = stagedSource.start_frame ?? 0;
-              const srcEnd = stagedSource.end_frame ?? srcStart + (clip.end_frame - clip.start_frame);
-              audioOverride = await ensureSpeedAudioOverride(
-                stagedSource.url,
-                stagedSource.digest,
-                fps,
-                srcStart,
-                srcEnd,
-                clip.end_frame - clip.start_frame,
-                clip.playback_rate,
-                clip.preserve_pitch ?? true,
-              );
+              audioOverride = await ensureSpeedAudioOverride(stagedSource, clip, spec.fps);
             }
 
             if (

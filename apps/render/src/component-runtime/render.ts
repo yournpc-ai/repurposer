@@ -3,7 +3,6 @@ import { createServer } from "node:net";
 import type { VideoSpec } from "@repurposer/video-spec";
 import { CACHE_DIR, verifyDigest } from "../stage";
 import { stageVideoSpecSources } from "../video/staging";
-import { hasAudio } from "../video/raw";
 import { sourcesForSpec } from "./policy";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs/promises";
@@ -133,7 +132,7 @@ async function stageJob(work: string, spec: VideoSpec) {
   return local;
 }
 
-export async function renderIsolatedVideo(spec: VideoSpec, input: Record<string, unknown> | undefined, destination: string) {
+export async function renderIsolatedVideo(spec: VideoSpec, input: Record<string, unknown> | undefined, destination: string, frameRange?: [number, number]) {
   const sources = auditedSources(spec, input);
   await withRenderSlot(async () => {
     const isolation = await componentIsolation();
@@ -150,14 +149,14 @@ export async function renderIsolatedVideo(spec: VideoSpec, input: Record<string,
         const job = randomUUID(), work = path.join(sharedStage, job);
         await fs.mkdir(work);
         try {
-          await forwardRender({ spec: await stageJob(work, spec), component_sources: sources, job }, destination);
+          await forwardRender({ spec: await stageJob(work, spec), component_sources: sources, frameRange, job }, destination);
         } finally { await removeJob(work); }
       });
       return;
     }
     if (isolation === CONTAINER) throw new ComponentRenderError("container renders require a sidecar job", false);
     const work = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "isolated-video-")));
-    try { await runWorker({ spec: await stageJob(work, spec), component_sources: sources }, work, isolation, destination); }
+    try { await runWorker({ spec: await stageJob(work, spec), component_sources: sources, frameRange }, work, isolation, destination); }
     finally { await fs.rm(work, { recursive: true, force: true }); }
   });
 }
@@ -194,7 +193,7 @@ export async function renderSidecarJob(job: string, request: IsolatedRequest, se
 async function runWorker(request: IsolatedRequest, realWork: string, isolation: string, destination: string,
                          publicDir = path.join(realWork, "public")) {
   const requestPath = path.join(realWork, "request.json");
-  const resultPath = path.join(realWork, hasAudio(request.spec) ? "mix.mov" : "raw.mp4");
+  const resultPath = path.join(realWork, "raw.mp4");
   const profilePath = path.join(realWork, "runner.sb");
   const temp = path.join(realWork, "tmp");
   await fs.mkdir(temp);

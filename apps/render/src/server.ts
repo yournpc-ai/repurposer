@@ -8,6 +8,7 @@ import { videoSpecSchema, type VideoSpec } from "@repurposer/video-spec";
 import express from "express";
 import { MAX_ACTIVE_BAKES, MAX_QUEUED_BAKES } from "./component-runtime/platform";
 import { z } from "zod";
+import { audioBusesSchema } from "@repurposer/html-runtime-contract";
 
 import { CACHE_DIR } from "./stage";
 import { renderArtifacts, cachedArtifacts, ArtifactCacheMiss } from "./artifacts";
@@ -46,6 +47,7 @@ const PORT = Number(process.env.RENDER_PORT ?? 3001);
 // Video family resource cap (same role, separate dial): the spec carries its
 // own fps, so this is a pure frame budget, not a seconds claim.
 const VIDEO_MAX_FRAMES = Number(process.env.VIDEO_MAX_FRAMES ?? 3600);
+const renderInput = z.object({ spec: videoSpecSchema, audio_buses: audioBusesSchema.optional() });
 
 async function artifactsForRequest(
   identity: unknown,
@@ -110,9 +112,12 @@ if (process.env.COMPONENT_LISTEN_SOCKET) {
   app.post("/render-isolated", express.json({ limit: "8mb" }), async (req, res) => {
     const spec = videoSpecSchema.safeParse(req.body.spec);
     if (!spec.success || spec.data.duration_frames > VIDEO_MAX_FRAMES) { res.sendStatus(400); return; }
+    const range = z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])
+      .refine(([start, end]) => start <= end && end < spec.data.duration_frames).optional().safeParse(req.body.frameRange);
+    if (!range.success) { res.sendStatus(400); return; }
     try {
       const sources = auditedSources(spec.data, req.body.component_sources);
-      await renderSidecarJob(req.body.job, { spec: spec.data, component_sources: sources }, raw =>
+      await renderSidecarJob(req.body.job, { spec: spec.data, component_sources: sources, frameRange: range.data }, raw =>
         new Promise<void>((resolve, reject) =>
           res.type("application/octet-stream").sendFile(raw, err => err ? reject(err) : resolve())));
     } catch (err) {
@@ -132,22 +137,22 @@ async function checkComponentRequest(spec: VideoSpec, sources: Record<string, un
 // Direct MP4 render for self-contained slot-promo exports (bounded by VIDEO_MAX_FRAMES).
 // Mounted before the 8mb default JSON parser so inline wireframe PNGs + WAVs fit comfortably.
 app.post("/render-mp4", express.json({ limit: "32mb" }), async (req, res) => {
-  const parsed = videoSpecSchema.safeParse(req.body?.spec);
-  if (!parsed.success || parsed.data.family !== "video") {
+  const parsed = renderInput.safeParse(req.body);
+  if (!parsed.success) {
     res.status(400).json({ error: "a valid video-spec is required" });
     return;
   }
-  if (parsed.data.duration_frames > VIDEO_MAX_FRAMES) {
+  if (parsed.data.spec.duration_frames > VIDEO_MAX_FRAMES) {
     res.status(400).json({
-      error: `video spec ${parsed.data.duration_frames} frames exceeds cap ${VIDEO_MAX_FRAMES}`,
+      error: `video spec ${parsed.data.spec.duration_frames} frames exceeds cap ${VIDEO_MAX_FRAMES}`,
     });
     return;
   }
   try {
-    await checkComponentRequest(parsed.data, req.body.component_sources);
+    await checkComponentRequest(parsed.data.spec, req.body.component_sources);
     const { videoPath } = await renderArtifacts(
       { direct: parsed.data },
-      (outDir) => renderVideo(parsed.data, outDir, "video", req.body.component_sources),
+      (outDir) => renderVideo(parsed.data.spec, outDir, "video", req.body.component_sources, parsed.data.audio_buses),
     );
     res.type("video/mp4").sendFile(videoPath);
   } catch (err) {
@@ -207,20 +212,20 @@ app.post("/synthesize-sfx", (req, res) => {
 // Bounded working-draft evidence only: the API has already sliced and pinned
 // the spec. This path neither uploads nor creates an Output or saved version.
 app.post("/preview", async (req, res) => {
-  const parsed = videoSpecSchema.safeParse(req.body?.spec);
+  const parsed = renderInput.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "invalid preview video spec" });
     return;
   }
-  if (parsed.data.family !== "video" || parsed.data.duration_frames > 720) {
+  if (parsed.data.spec.duration_frames > 720) {
     res.status(422).json({ error: "a working-draft preview is limited to 720 frames" });
     return;
   }
   try {
-    await checkComponentRequest(parsed.data, req.body.component_sources);
+    await checkComponentRequest(parsed.data.spec, req.body.component_sources);
     const { videoPath } = await renderArtifacts(
       { preview: parsed.data },
-      (outDir) => renderVideo(parsed.data, outDir, "video", req.body.component_sources),
+      (outDir) => renderVideo(parsed.data.spec, outDir, "video", req.body.component_sources, parsed.data.audio_buses),
     );
     res.type("video/mp4").sendFile(videoPath);
   } catch (err) {
@@ -233,14 +238,13 @@ app.post("/preview", async (req, res) => {
 // The only render contract is video-spec. Upload-only recovery never renders on cache miss.
 app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
   if (req.path === "/upload") req.body.upload_only = true;
-  const { spec, outputs, render_id, upload_only } = req.body as {
+  const { outputs, render_id, upload_only } = req.body as {
     render_id?: string;
     upload_only?: boolean;
-    spec?: VideoSpec;
     outputs?: { video?: { key: string; put_url: string; content_type?: string; create_only?: boolean; upload_id?: string } };
   };
-  const parsed = videoSpecSchema.safeParse(spec);
-  if (!parsed.success || parsed.data.family !== "video") {
+  const parsed = renderInput.safeParse(req.body);
+  if (!parsed.success) {
     res.status(400).json({ error: "a valid video-spec is required" });
     return;
   }
@@ -253,16 +257,16 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
     res.status(400).json({ error: "outputs.video.put_url is required" });
     return;
   }
-  if (parsed.data.duration_frames > VIDEO_MAX_FRAMES) {
-    res.status(400).json({ error: `video spec ${parsed.data.duration_frames} frames exceeds cap ${VIDEO_MAX_FRAMES}` });
+  if (parsed.data.spec.duration_frames > VIDEO_MAX_FRAMES) {
+    res.status(400).json({ error: `video spec ${parsed.data.spec.duration_frames} frames exceeds cap ${VIDEO_MAX_FRAMES}` });
     return;
   }
   try {
-    if (!upload_only) await checkComponentRequest(parsed.data, req.body.component_sources);
+    if (!upload_only) await checkComponentRequest(parsed.data.spec, req.body.component_sources);
     const { videoPath } = await artifactsForRequest(
-      { id: render_id ?? outputs!.video!.key, spec: parsed.data },
+      { id: render_id ?? outputs!.video!.key, ...parsed.data },
       upload_only === true,
-      (outDir) => renderVideo(parsed.data, outDir, "video", req.body.component_sources),
+      (outDir) => renderVideo(parsed.data.spec, outDir, "video", req.body.component_sources, parsed.data.audio_buses),
     );
     if (prepareOnly) {
       res.json({ ready: true, single_put: true, upload_identity: true });

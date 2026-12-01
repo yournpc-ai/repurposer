@@ -34,6 +34,9 @@ importers:
       '@remotion/shapes':
         specifier: 4.0.484
         version: 4.0.484(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@repurposer/html-runtime-contract':
+        specifier: workspace:*
+        version: link:../../packages/html-runtime-contract
       '@repurposer/sound-engine':
         specifier: workspace:*
         version: link:../../packages/sound-engine

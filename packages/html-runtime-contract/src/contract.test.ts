@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { ticksToFrames } from "../../video-spec/src/timing";
-import { assertRuntimeMessageMatchesVersion, audioBusGroupSchema, buildRuntimeCsp, computeSceneDigest,
+import { assertRuntimeMessageMatchesVersion, audioBusGroupSchema, audioDigestInputSchema, buildRuntimeCsp, computeAudioDigest, computeSceneDigest,
   hitResultSchema, hostToIframeMessageSchema, iframeToHostMessageSchema, runtimeManifestSchema, sceneDigestInputSchema,
-  type SceneDigestInput } from "./index";
+  type AudioDigestInput, type SceneDigestInput } from "./index";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -21,14 +21,14 @@ function sceneInput(i: number): SceneDigestInput {
       runtime_digest: manifest.provenance.runtime_digest, renderer_digest: chrome },
     output: manifest.output, scene: { ...scene, seed: 0 }, visuals: [{ clip_id: attr("clip-id"),
       object_id: attr("object-id"), object_kind: attr("object-kind"), properties: { markup } }],
-    assets: [], transitions: [], global_visual_windows: [],
+    assets: manifest.assets.filter(a => a.path === scene.program?.asset_path), transitions: [], global_visual_windows: [],
   };
 }
 test("fixture entry, runtime, upstream content and both visual cache keys verify from bytes", async () => {
-  assert.equal(sha(html), manifest.assets[0].sha256);
-  assert.equal(sha(html.match(/<style>([\s\S]+?)<\/style>/)![1] + html.match(/<script>([\s\S]+?)<\/script>/)![1]),
+  for (const a of manifest.assets) assert.equal(sha(read("../fixture/" + a.path)), a.sha256);
+  assert.equal(sha(html.match(/<style>([\s\S]+?)<\/style>/)![1] + html.match(/<script type="module">([\s\S]+?)<\/script>/)![1]),
     manifest.provenance.runtime_digest);
-  assert.equal(sha(html.split("<main>")[1].split("<script>")[0]), manifest.provenance.content_digest);
+  assert.equal(sha(html.split("<main>")[1].split('<script type="module">')[0] + manifest.scenes[1].program!.sha256), manifest.provenance.content_digest);
   for (const [i, scene] of manifest.scenes.entries()) assert.equal(await computeSceneDigest(sceneInput(i)), scene.scene_digest);
 });
 
@@ -113,4 +113,78 @@ test("CSP restricts network by mode and canonical HTTPS origin", () => {
   const live = buildRuntimeCsp("preview_live", ["https://media.example", "https://media.example"]);
   assert.match(live, /media-src data: blob: https:\/\/media\.example$/);
   assert.match(live, /script-src 'self' 'unsafe-inline';/);
+});
+
+test("scene program binds a verified local asset and its parameters to this scene", async () => {
+  const input = sceneInput(1);
+  const program = input.scene.program!;
+  const base = await computeSceneDigest(input);
+  const changed = structuredClone(input);
+  changed.scene.program!.params.step = 4;
+  assert.notEqual(await computeSceneDigest(changed), base);
+  changed.scene.program!.params = program.params;
+  changed.scene.program!.sha256 = changed.assets[0].sha256 = sha("new program bytes");
+  assert.notEqual(await computeSceneDigest(changed), base);
+  for (const patch of [{ asset_path: "../motion.js" }, { sha256: sha("wrong") }, { kind: "remote" },
+    { params: { x: Infinity } }, { source: "script" }]) {
+    const altered = { ...program, ...patch };
+    assert.throws(() => runtimeManifestSchema.parse({ ...manifest,
+      scenes: [manifest.scenes[0], { ...manifest.scenes[1], program: altered }] }));
+    assert.throws(() => sceneDigestInputSchema.parse({ ...input, scene: { ...input.scene, program: altered } }));
+  }
+});
+
+test("audio digest hashes acoustic inputs, preserving event, FX and curve order", async () => {
+  const event = {
+    bus: "music" as const, source_sha256: sha("source"), start_sample: 0, duration_samples: 24000,
+    source_in_sample: 100, source_out_sample: 24100, gain_db: -3, fade_in_samples: 8, fade_out_samples: 20,
+    ducking: true, preserve_pitch: true, playback_rate: 1,
+  };
+  const input: AudioDigestInput = { engine_version: "rookie-mix-v1", sample_rate: 48000,
+    duration_samples: 48000, audio_buses: structuredClone(manifest.audio_buses),
+    events: [event, { ...event, source_sha256: sha("second"), bus: "sfx", ducking: false }] };
+  input.audio_buses[1].fx_chain.nodes.push({ type: "highpass" }, { type: "volume" });
+  const base = await computeAudioDigest(input);
+  assert.match(base, /^[0-9a-f]{64}$/);
+  for (const mutate of [
+    (i: AudioDigestInput) => { i.engine_version += "b" },
+    (i: AudioDigestInput) => { i.duration_samples++ },
+    (i: AudioDigestInput) => { i.audio_buses[1].fx_chain.nodes.reverse() },
+    (i: AudioDigestInput) => { i.events.reverse() },
+    (i: AudioDigestInput) => { i.events[0].bus = "foley" },
+    (i: AudioDigestInput) => { i.events[0].source_sha256 = sha("changed") },
+    (i: AudioDigestInput) => { i.events[0].start_sample++ },
+    (i: AudioDigestInput) => { i.events[0].source_in_sample++ },
+    (i: AudioDigestInput) => { i.events[0].source_out_sample++ },
+    (i: AudioDigestInput) => { i.events[0].duration_samples-- },
+    (i: AudioDigestInput) => { i.events[0].gain_db++ },
+    (i: AudioDigestInput) => { i.events[0].fade_in_samples++ },
+    (i: AudioDigestInput) => { i.events[0].fade_out_samples++ },
+    (i: AudioDigestInput) => { i.events[0].ducking = false },
+    (i: AudioDigestInput) => { i.events[0].playback_rate = 2 },
+    (i: AudioDigestInput) => { i.events[0].preserve_pitch = false },
+    (i: AudioDigestInput) => { i.events[0].gain_automation = [{ sample: 200, gain: 0, easing: { kind: "hold" } }] },
+  ]) {
+    const next = structuredClone(input); mutate(next);
+    assert.notEqual(await computeAudioDigest(next), base);
+  }
+  const curved = structuredClone(input);
+  delete curved.events[0].playback_rate;
+  curved.events[0].source_time_curve = [{ out_sample: 0, source_sample: 100, easing: "ease_in" },
+    { out_sample: 8000, source_sample: 500 }, { out_sample: 24000, source_sample: 24100 }];
+  const ramp = await computeAudioDigest(curved);
+  assert.notEqual(ramp, base);
+  curved.events[0].source_time_curve[0].easing = [0.3, 0.2, 0.7, 0.8];
+  assert.notEqual(await computeAudioDigest(curved), ramp);
+  assert.equal(audioDigestInputSchema.safeParse({ ...curved,
+    events: [{ ...curved.events[0], source_time_curve: [] }] }).success, false);
+  const shuffled = { ...input, audio_buses: [...input.audio_buses].reverse() };
+  assert.equal(await computeAudioDigest(shuffled), base);
+  assert.equal(shuffled.audio_buses[0].bus, "foley");
+  for (const fields of [{ version_id: manifest.provenance.version_id }, { visuals: [] },
+    { sample_rate: 44100 }, { audio_buses: Array(4).fill(input.audio_buses[0]) }])
+    await assert.rejects(computeAudioDigest(Object.assign({}, input, fields)));
+  for (const fields of [{ url: "https://example.invalid/signed" }, { source_in_sample: -1 },
+    { start_sample: 48000 }, { source_sha256: "missing" }, { source_time_curve: curved.events[0].source_time_curve }])
+    await assert.rejects(computeAudioDigest({ ...input, events: [Object.assign({}, event, fields)] }));
 });

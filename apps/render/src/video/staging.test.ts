@@ -155,3 +155,20 @@ test("stageVideoSpecSources preserves and passes audio_override.digest for isola
     ),
   );
 });
+
+test("four-bus staging leaves speed curves on the original pinned source for the audio digest", async () => {
+  const spec: VideoSpec = {
+    family: "video", format: 1, fps: { num: 30, den: 1 }, width: 800, height: 600, background: "#000000",
+    sample_rate: 48000, duration_frames: 30, fonts: [],
+    provenance: { composition_id: "test", composition_version_id: "v1", content_digest: "e".repeat(64) },
+    tracks: [{ track_id: "fx", kind: "audio", role: "foley", order: 0, clips: [{
+      clip_id: "fx1", start_frame: 0, end_frame: 30, scene_id: null,
+      source: { url: "staged/audio.wav", digest: "f".repeat(64), start_frame: 0, end_frame: 30 },
+      source_time_curve: [{ out_frame: 0, source_ticks: 0, easing: "ease_out" }, { out_frame: 30, source_ticks: 90000 }],
+      object: { kind: "audio", object_id: "fx", gain_db: 0 }, animations: [],
+    }] }],
+  };
+  const staged = await stageVideoSpecSources(spec, undefined, { prepareSpeedAudio: false });
+  assert.deepEqual(staged.tracks[0].clips[0], spec.tracks[0].clips[0]);
+  assert.equal(staged.tracks[0].clips[0].audio_override, undefined);
+});

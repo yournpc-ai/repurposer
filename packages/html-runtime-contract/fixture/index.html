@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="version_id" content="00000000-0000-4000-8000-000000000002">
-<meta name="content_digest" content="f18ce09dc9f55936fdcc90f857e4d7e623b077aeeb01d2f2e62fb24320b18c23">
+<meta name="content_digest" content="3f34560bec62f046debac456832bc4640f88c39c24811a393d8d80468ff1867f">
 <title>Rookie runtime fixture</title>
 <style>
 * { box-sizing: border-box }
@@ -14,24 +14,25 @@ main, section { position: relative }
 [data-scene-id="intro"] { background: #162d38; color: #f6e8c6 }
 h1 { position: absolute; left: 10%; top: 25%; margin: 0; font: bold 32px/1.2 Arial, sans-serif }
 [data-scene-id="motion"] { background: #ebdfcb }
-#tile { position: absolute; top: 25%; width: 25%; height: 50%; background: #256966 }
+#tile { position: absolute; top: 25%; width: 25%; height: 50% }
 </style>
 </head>
 <body>
 <main>
   <section data-scene-id="intro"><h1 data-clip-id="title-clip" data-object-id="title" data-object-kind="text">Frame study</h1></section>
-  <section data-scene-id="motion" hidden><div id="tile" data-clip-id="tile-clip" data-object-id="tile" data-object-kind="shape"></div></section>
+  <section data-scene-id="motion" data-program-params='{"fill":"#256966","accent":"#ffbc80","step":3}' hidden><canvas id="tile" width="80" height="90" data-clip-id="tile-clip" data-object-id="tile" data-object-kind="shape"></canvas></section>
 </main>
-<hf-audio-group id="voice" data-fx-chain='{"version":1,"nodes":[]}'></hf-audio-group>
-<hf-audio-group id="music" data-fx-chain='{"version":1,"nodes":[]}'></hf-audio-group>
-<hf-audio-group id="sfx" data-fx-chain='{"version":1,"nodes":[]}'></hf-audio-group>
-<hf-audio-group id="foley" data-fx-chain='{"version":1,"nodes":[]}'></hf-audio-group>
-<script>
-"use strict";
+<rookie-audio-group id="voice" data-fx-chain='{"version":1,"nodes":[]}'></rookie-audio-group>
+<rookie-audio-group id="music" data-fx-chain='{"version":1,"nodes":[]}'></rookie-audio-group>
+<rookie-audio-group id="sfx" data-fx-chain='{"version":1,"nodes":[]}'></rookie-audio-group>
+<rookie-audio-group id="foley" data-fx-chain='{"version":1,"nodes":[]}'></rookie-audio-group>
+<script type="module">
+import { draw } from "./motion.js";
 const stage = document.querySelector("main");
 const [intro, motion] = stage.querySelectorAll("section");
 const title = intro.querySelector("h1");
 const tile = motion.querySelector("#tile");
+const params = JSON.parse(motion.dataset.programParams);
 async function seek(frame, overrides = []) {
   if (!Number.isSafeInteger(frame) || frame < 0 || frame >= 90) throw new RangeError("invalid_frame");
   if (!Array.isArray(overrides) || overrides.length) throw new RangeError("invalid_override");
@@ -39,6 +40,7 @@ async function seek(frame, overrides = []) {
   motion.hidden = frame < 45;
   title.style.transform = "translateX(" + frame + "px)";
   tile.style.left = (25 + (frame - 45) / 2) + "%";
+  if (!motion.hidden) await draw(tile, frame, params);
   await document.fonts.ready;
   stage.getBoundingClientRect();
 }

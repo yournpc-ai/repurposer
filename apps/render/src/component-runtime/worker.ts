@@ -90,7 +90,7 @@ async function main() {
     if (installed !== version) throw new Error("Unexpected dependency version: " + name);
   }
   const [requestPath, resultPath, publicDir] = process.argv.slice(2);
-  const { spec, component_sources }: IsolatedRequest = JSON.parse(await fs.readFile(requestPath, "utf8"));
+  const { spec, component_sources, frameRange }: IsolatedRequest = JSON.parse(await fs.readFile(requestPath, "utf8"));
   const work = path.dirname(requestPath);
   const imports = [], registry = [];
   const resources = new Map<string, VideoMotionBlockObject["resources"]>();
@@ -128,7 +128,7 @@ registerRoot(() => <Composition id="Video" component={Movie} width={${spec.width
   });
   const browser = browserExecutable();
   if (!browser) throw new Error("Isolated browser unavailable");
-  await renderRawVideo(spec, serveUrl, resultPath, browser);
+  await renderRawVideo(spec, serveUrl, resultPath, browser, frameRange);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

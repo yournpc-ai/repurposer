@@ -23,7 +23,7 @@ function isVec2(v: AnimValue): v is Vec2 {
   return Array.isArray(v);
 }
 
-function cubicBezierY(x: number, [x1, y1, x2, y2]: [number, number, number, number]): number {
+export function cubicBezierY(x: number, [x1, y1, x2, y2]: [number, number, number, number]): number {
   // Solve x(t) = x by bisection (x(t) is monotone for legal params), then
   // evaluate y(t). 24 iterations pin t well below frame precision.
   let lo = 0;

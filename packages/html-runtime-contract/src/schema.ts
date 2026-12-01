@@ -14,13 +14,31 @@ const output = z.object({
 const span = { start_frame: uint, end_frame: positive };
 const ordered = (s: { start_frame: number; end_frame: number }) => s.start_frame < s.end_frame;
 const unique = (items: readonly string[]) => new Set(items).size === items.length;
-const scene = z.object({ scene_id: id, ...span, heavy_3d: z.boolean() }).strict();
+// Open property values belong only to visual programs and material parameters.
+// Protocol envelopes and all named records remain strict.
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+const json: z.ZodType<Json> = z.lazy(() => z.union([
+  z.null(), z.boolean(), z.number().finite(), z.string(), z.array(json), z.record(json),
+]));
+// Hash the supplied JSON keys verbatim, including keys omitted when Zod clones a record.
+const record = z.record(json);
+const properties = z.custom<Record<string, Json>>(value => record.safeParse(value).success, "Expected JSON properties.");
+const sceneProgramSchema = z.object({
+  asset_path: path, sha256: digest, kind: z.enum(["canvas2d", "webgl", "svg"]), params: properties,
+}).strict();
+export type SceneProgram = z.infer<typeof sceneProgramSchema>;
+
+const scene = z.object({ scene_id: id, ...span, heavy_3d: z.boolean(), program: sceneProgramSchema.optional() }).strict();
+function programIsListed(program: SceneProgram, assets: z.infer<typeof asset>[]) {
+  return assets.some(a => a.path === program.asset_path && a.sha256 === program.sha256);
+}
 const version = { version_id: z.string().uuid(), content_digest: digest };
 export const runtimeModeSchema = z.enum(["export_offline", "preview_live"]);
 export type RuntimeMode = z.infer<typeof runtimeModeSchema>;
 
+const audioBus = z.enum(["voice", "music", "sfx", "foley"]);
 export const audioBusGroupSchema = z.object({
-  bus: z.enum(["voice", "music", "sfx", "foley"]),
+  bus: audioBus,
   fx_chain: z.object({
     version: z.literal(1),
     nodes: z.array(z.object({
@@ -33,17 +51,65 @@ export const audioBusGroupSchema = z.object({
 }).strict();
 export type AudioBusGroup = z.infer<typeof audioBusGroupSchema>;
 
+export const audioBusesSchema = z.array(audioBusGroupSchema).length(4)
+  .refine(buses => unique(buses.map(b => b.bus)), "Declare each of the four buses once.");
+
+const speedEasing = z.union([z.enum(["linear", "ease_in", "ease_out", "ease_in_out"]),
+  z.tuple([unit, unit, unit, unit])]);
+const gainEasing = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("linear") }).strict(),
+  z.object({ kind: z.literal("hold") }).strict(),
+  z.object({ kind: z.literal("cubic_bezier"), params: z.tuple([unit, z.number().finite(), unit, z.number().finite()]) }).strict(),
+]);
+const audioEvent = z.object({
+  bus: audioBus, source_sha256: digest, start_sample: uint, duration_samples: positive,
+  source_in_sample: uint, source_out_sample: uint, gain_db: z.number().finite(),
+  fade_in_samples: uint, fade_out_samples: uint, ducking: z.boolean(),
+  preserve_pitch: z.boolean().optional(), playback_rate: z.number().finite().positive().optional(),
+  source_time_curve: z.array(z.object({
+    out_sample: uint, source_sample: uint, easing: speedEasing.optional(),
+  }).strict()).min(2).optional(),
+  gain_automation: z.array(z.object({
+    sample: uint, gain: z.number().finite().nonnegative(), easing: gainEasing,
+  }).strict()).min(1).optional(),
+}).strict().superRefine((event, ctx) => {
+  const issue = (field: string, message: string) => ctx.addIssue({ code: "custom", path: [field], message });
+  const curve = event.source_time_curve;
+  if (event.source_out_sample < event.source_in_sample || (!curve && event.source_out_sample === event.source_in_sample))
+    issue("source_out_sample", "Invalid source window.");
+  if (event.fade_in_samples > event.duration_samples || event.fade_out_samples > event.duration_samples)
+    issue("duration_samples", "Each fade must fit the event window.");
+  if (curve) {
+    if (event.playback_rate !== undefined) issue("playback_rate", "Choose a curve or a constant rate.");
+    const first = curve[0], last = curve.at(-1);
+    if (first?.out_sample !== 0 || first.source_sample !== event.source_in_sample ||
+        last?.out_sample !== event.duration_samples || last.source_sample !== event.source_out_sample ||
+        curve.some((p, i) => i > 0 && (p.out_sample <= curve[i - 1].out_sample || p.source_sample < curve[i - 1].source_sample)))
+      issue("source_time_curve", "Curve must monotonically cover the event and source windows.");
+  }
+  if (event.gain_automation?.some((p, i, a) => i > 0 && p.sample <= a[i - 1].sample))
+    issue("gain_automation", "Gain automation samples must strictly increase.");
+});
+export type AudioEvent = z.infer<typeof audioEvent>;
+export const audioDigestInputSchema = z.object({
+  engine_version: id, sample_rate: z.literal(48000), duration_samples: positive,
+  audio_buses: audioBusesSchema, events: z.array(audioEvent),
+}).strict().refine(input => input.events.every(e => e.duration_samples <= input.duration_samples - e.start_sample),
+  { path: ["events"], message: "Audio events must fit the output window." });
+export type AudioDigestInput = z.infer<typeof audioDigestInputSchema>;
+
 export const runtimeManifestSchema = z.object({
   contract_version: z.literal(1),
   provenance: z.object({ composition_id: z.string().uuid(), ...version, runtime_digest: digest }).strict(),
   mode: runtimeModeSchema, entry: path, output, duration_frames: positive,
   assets: z.array(asset), scenes: z.array(scene.extend({ scene_digest: digest })).nonempty(),
-  audio_buses: z.array(audioBusGroupSchema).length(4),
+  audio_buses: audioBusesSchema,
 }).strict().superRefine((m, ctx) => {
   const issue = (key: string, message: string) => ctx.addIssue({ code: "custom", path: [key], message });
   if (!unique(m.assets.map(a => a.path)) || !m.assets.some(a => a.path === m.entry))
     issue("assets", "Asset paths must be unique and include the entry.");
-  if (!unique(m.audio_buses.map(g => g.bus))) issue("audio_buses", "Declare each of the four buses once.");
+  if (m.scenes.some(s => s.program && !programIsListed(s.program, m.assets)))
+    issue("scenes", "Scene program path and SHA-256 must match a listed asset.");
   if (!unique(m.scenes.map(s => s.scene_id)) || m.scenes.some((s, i) =>
     !ordered(s) || s.start_frame !== (i ? m.scenes[i - 1].end_frame : 0)) ||
     m.scenes.at(-1)!.end_frame !== m.duration_frames)
@@ -102,15 +168,6 @@ export function assertRuntimeMessageMatchesVersion(
     throw new Error("Runtime version mismatch");
 }
 
-// Open property values belong only to visual programs and material parameters.
-// Protocol envelopes and all named records remain strict.
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-const json: z.ZodType<Json> = z.lazy(() => z.union([
-  z.null(), z.boolean(), z.number().finite(), z.string(), z.array(json), z.record(json),
-]));
-// Hash the supplied JSON keys verbatim, including keys omitted when Zod clones a record.
-const record = z.record(json);
-const properties = z.custom<Record<string, Json>>(value => record.safeParse(value).success, "Expected JSON properties.");
 const visual = z.object({ clip_id: id, object_id: id, object_kind: id, properties }).strict();
 const influence = z.object({ id, ...span, properties }).strict().refine(ordered);
 export const sceneDigestInputSchema = z.object({
@@ -122,5 +179,6 @@ export const sceneDigestInputSchema = z.object({
   assets: z.array(asset).refine(a => unique(a.map(i => i.path)), "Duplicate asset path."),
   transitions: z.array(influence),
   global_visual_windows: z.array(influence),
-}).strict();
+}).strict().refine(input => !input.scene.program || programIsListed(input.scene.program, input.assets),
+  { path: ["scene", "program"], message: "Scene program path and SHA-256 must match a listed scene asset." });
 export type SceneDigestInput = z.infer<typeof sceneDigestInputSchema>;

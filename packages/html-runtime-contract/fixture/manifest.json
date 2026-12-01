@@ -3,8 +3,8 @@
   "provenance": {
     "composition_id": "00000000-0000-4000-8000-000000000001",
     "version_id": "00000000-0000-4000-8000-000000000002",
-    "content_digest": "f18ce09dc9f55936fdcc90f857e4d7e623b077aeeb01d2f2e62fb24320b18c23",
-    "runtime_digest": "fca9c4733a1d12db1f6d7b5a06ee51505cc507d829e6bff3b36a15e64485de03"
+    "content_digest": "3f34560bec62f046debac456832bc4640f88c39c24811a393d8d80468ff1867f",
+    "runtime_digest": "51dc3e284f4ef39787758074ca57a6f2c59f191f8ef6761d5eaf5510ed4b27e4"
   },
   "mode": "export_offline",
   "entry": "index.html",
@@ -21,7 +21,11 @@
   "assets": [
     {
       "path": "index.html",
-      "sha256": "c30e5df2a1fb35cbb4ba587c6820802e7de7a4565b4e1e32facac7000602d332"
+      "sha256": "7637216de7d13b7c2360c993896c9014178d7ba3330ea72923333edb8f6f8d12"
+    },
+    {
+      "path": "motion.js",
+      "sha256": "c376be7c06656eb479d44dd4c0c45879f27895df15986955db3cb58a48596770"
     }
   ],
   "scenes": [
@@ -30,14 +34,24 @@
       "start_frame": 0,
       "end_frame": 45,
       "heavy_3d": false,
-      "scene_digest": "56fbc2b37cbc211509ea328c2800f49985309866007eecf0fbca7243be7b68b8"
+      "scene_digest": "566016a2e3df62c535a3493737004bf3462e88290c24034f6f58f8e939c1b0d3"
     },
     {
       "scene_id": "motion",
       "start_frame": 45,
       "end_frame": 90,
       "heavy_3d": false,
-      "scene_digest": "a59792c6f4ac3d7bb2a5fb8ed6ff95881396fa0f6aa773d659839099072e6602"
+      "scene_digest": "f275e26ba348bb9d268bc607882c0249a57ebb6e6f7655c0897cf4985af15b1a",
+      "program": {
+        "asset_path": "motion.js",
+        "sha256": "c376be7c06656eb479d44dd4c0c45879f27895df15986955db3cb58a48596770",
+        "kind": "canvas2d",
+        "params": {
+          "fill": "#256966",
+          "accent": "#ffbc80",
+          "step": 3
+        }
+      }
     }
   ],
   "audio_buses": [

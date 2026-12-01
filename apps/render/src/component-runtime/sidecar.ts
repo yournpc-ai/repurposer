@@ -8,6 +8,7 @@ import type { ComponentSourceBundle } from "./contract";
 
 export interface IsolatedRequest {
   spec: VideoSpec;
+  frameRange?: [number, number];
   component_sources: Record<string, ComponentSourceBundle>;
 }
 

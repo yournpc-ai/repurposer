@@ -17,8 +17,12 @@ export {
   visualMaskSchema,
   videoStyleSchema,
   videoSpecSchema,
+  resolveAudioBus,
+  sourceTimeCurveSchema,
 } from "./schema";
 export type {
+  SourceTimeCurve,
+  AudioBus,
   VideoStyle,
   VideoColorGrade,
   VideoVisualMask,
@@ -31,7 +35,8 @@ export type {
   VideoTextPart,
   VideoMotionBlockObject,
 } from "./schema";
-export { ticksToFrames, secondsToTicks, ticksToSeconds } from "./timing";
+export { ticksToFrames, secondsToTicks, ticksToSeconds, evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND } from "./timing";
+export type { SourceTimeMapping } from "./timing";
 export { evaluateKeyframes, evaluateProperty } from "./animation";
 export type { AnimValue } from "./animation";
 export { deriveTextParts, deriveTextPartFamilies, SEGMENTATION_VERSION, LAYOUT_VERSION } from "./text";
