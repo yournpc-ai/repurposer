@@ -63,7 +63,7 @@ def _language_of(text: str) -> str | None:
 def conversation_speech_language(rows: Sequence[Message]) -> str | None:
     """Return the most recent confident ISO 639-1 hint from durable human turns."""
     for row in reversed(rows):
-        if row.role != "user" or getattr(row, "suggestion_ref", None):
+        if row.role != "user":
             continue
         intent = getattr(row, "intent", None) or {}
         if intent.get("answered_question_id") or intent.get("video_confirmation"):

@@ -15,7 +15,7 @@ const defaultCache = path.join(os.tmpdir(), "repurposer-scene-cache");
 const running = new Map<string, Promise<void>>();
 
 async function runtimeIdentity(backend: string, browser: string | undefined) {
-  const modules = ["apps/render/src/video/remotion", "packages/video-remotion/src", "packages/video-spec/src"];
+  const modules = ["packages/video-remotion/src", "packages/video-spec/src"];
   const files = ["apps/render/src/video/raw.ts", "apps/render/src/video/tailwindWebpack.ts",
     "apps/render/src/component-runtime/worker.ts"];
   for (const dir of modules) {
@@ -36,17 +36,16 @@ async function runtimeIdentity(backend: string, browser: string | undefined) {
 }
 const engines = new Map<string, ReturnType<typeof runtimeIdentity>>();
 
-async function engineFor(spec: VideoSpec) {
-  const isolated = spec.tracks.some(t => t.clips.some(c => c.object.kind === "custom_component"));
-  const sidecar = isolated && process.platform === "linux" && process.env.COMPONENT_ISOLATION_MODE === "sidecar-no-net";
-  const browser = sidecar ? undefined : isolated ? browserExecutable() : process.env.ROOKIE_CHROME;
+async function componentEngine() {
+  const sidecar = process.platform === "linux" && process.env.COMPONENT_ISOLATION_MODE === "sidecar-no-net";
+  const browser = sidecar ? undefined : browserExecutable();
   const deploy = process.env.ROOKIE_RENDERER_DIGEST;
   // A remote sidecar has its own Chrome and system fonts. Without an image pin,
   // scope reuse to the live Unix socket; a restarted sidecar gets a new identity.
   const file = sidecar && !deploy ? new URL(process.env.COMPONENT_SIDECAR_URL!).pathname : browser;
   const st = file && await fs.stat(file, { bigint: true });
   const instance = st && [st.dev, st.ino, st.size, st.ctimeNs].join("/");
-  const key = JSON.stringify([sidecar ? "sidecar" : isolated ? "local-isolation" : "remotion",
+  const key = JSON.stringify([sidecar ? "sidecar" : "local-isolation",
     deploy, file, instance, process.env.ROOKIE_FFMPEG, process.env.FFMPEG_PATH]);
   let engine = engines.get(key);
   if (!engine) {
@@ -63,8 +62,8 @@ function visualClip(clip: VideoClip) {
     const { gain_db, muted, ...visual } = object;
     painted = visual;
   }
-  if (object.kind === "motion_block" || object.kind === "custom_component") {
-    painted = { ...object, resources: object.resources.map(({ url, storage_key, gain_db, muted, ...resource }) => resource) };
+  if (object.kind === "custom_component") {
+    painted = { ...object, resources: object.resources.map(({ url, storage_key, ...resource }) => resource) };
   }
   const pinned = source && { digest: source.digest, start_frame: source.start_frame, end_frame: source.end_frame };
   return { ...timing, source: pinned, object: painted, animations: animations.filter(a => a.property !== "audio.gain") };
@@ -96,9 +95,8 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
     for (const clip of track.clips) {
       if (clip.object.kind === "audio" || (!intersects(clip) && !neighbors.has(clip.clip_id))) continue;
       if (clip.source) digests.add(clip.source.digest);
-      if (clip.object.kind === "motion_block" || clip.object.kind === "custom_component")
+      if (clip.object.kind === "custom_component")
         for (const asset of clip.object.resources) digests.add(asset.digest);
-      // Cue offsets and tails also affect motion blocks outside the blend itself.
       const linked = transitions.filter(t => t.from_clip_id === clip.clip_id || t.to_clip_id === clip.clip_id);
       visuals.push({ clip_id: clip.clip_id, object_id: clip.object.object_id, object_kind: clip.object.kind,
         properties: JSON.parse(JSON.stringify({ track_id: track.track_id, role: track.role, clip: visualClip(clip), linked })) });
@@ -150,8 +148,8 @@ async function cachedRange(file: string, start: number, end: number, fps: VideoS
 
 export type SceneCacheResult = { scene_id: string; scene_digest: string; hit: boolean };
 
-async function legacyScenes(spec: VideoSpec) {
-  const engine = await engineFor(spec);
+async function componentScenes(spec: VideoSpec) {
+  const engine = await componentEngine();
   return Promise.all(windows(spec).map(async scene => ({ ...scene, scene_digest: await sceneKey(spec, scene, engine) })));
 }
 
@@ -159,9 +157,9 @@ async function legacyScenes(spec: VideoSpec) {
 export async function renderCachedScenes(spec: VideoSpec, outputPath: string, renderRange: RangeRenderer,
   cacheRoot = defaultCache, compiledScenes?: RuntimeManifest["scenes"]) {
   await fs.mkdir(cacheRoot, { recursive: true });
-  const scenes = compiledScenes ?? await legacyScenes(spec);
+  const scenes = compiledScenes ?? await componentScenes(spec);
   const results: SceneCacheResult[] = [];
-  // The CDP renderer spends the page budget within each scene; historical jobs run two scenes at a time.
+  // The CDP renderer spends the page budget within each scene; component jobs run two scenes at a time.
   const parallel = compiledScenes ? 1 : 2;
   for (let i = 0; i < scenes.length; i += parallel) {
     const jobs = await Promise.allSettled(scenes.slice(i, i + parallel).map(async scene => {

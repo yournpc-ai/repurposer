@@ -8,9 +8,6 @@
  * Members: `asset` (request family — context enrichment, the effect lives
  * server-side in `_build_context`) and `output` (reference family — the
  * pinned id resolves `target_output_id` deterministically server-side).
- * `recipe` is retired (MENTIONS §3 — a recipe is just a prompt: the card's
- * prefilled template IS the launch payload); its type member stays on
- * `ChatMention` so historical messages still render their chips.
  *
  * Surfaces: one MentionEditor family serves the composer AND the persistent
  * chat surfaces (the generation overlay / results dock) — the registry's
@@ -32,13 +29,12 @@ import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import type { RuntimeHit, RuntimeIdentity } from "@/lib/rookieRuntimeBridge"
 
 /** An @ entity reference pinned to a definite id — same name, same shape as
- * the backend `ChatMention` schema (NAMING §1). `"recipe"` is a render
- * residue for historical messages — unregistered, never creatable.
+ * the backend `ChatMention` schema (NAMING §1).
  * `quote` (2026-09-11 — 选区引用): an output mention may pin the exact
  * PASSAGE the user selected on the card face (段落级指认 — the agent never
  * guesses which sentence "改这段" means). */
 export interface EntityMention {
-  type: "asset" | "output" | "transcript_segment" | "workflow_step" | "recipe"
+  type: "asset" | "output" | "transcript_segment" | "workflow_step"
   id: string
   label: string
   quote?: string

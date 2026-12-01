@@ -69,8 +69,8 @@ def _put(brief: Brief, slot: str, value: Any) -> None:
     setattr(brief, slot, BriefSlot(value=value, source=BriefSlotSource.USER_STATED))
 
 
-def resolve_legacy_direction(brief: Brief) -> None:
-    """Promote a complete legacy choice only on an active authoring Brief."""
+def set_direction_from_brief(brief: Brief) -> None:
+    """Combine the stated purpose and narrative mode into a production direction."""
     if brief.production_direction.value or not (brief.purpose.value and brief.narrative_mode.value):
         return
     sources = {brief.purpose.source, brief.narrative_mode.source}
@@ -86,7 +86,7 @@ def resolve_legacy_direction(brief: Brief) -> None:
 
 
 def direction_with_known_details(brief: Brief, direction: str) -> str:
-    """Preserve the known half when a custom answer completes a partial legacy Brief."""
+    """Preserve the known half when a custom answer completes a partial Brief."""
     details = stated_direction_inputs(brief)
     if brief.production_direction.value or len(details) != 1:
         return direction
@@ -106,7 +106,6 @@ def brief_with_user_constraints(user_text: str, stored: Brief | None = None) -> 
     brief = (stored or Brief()).model_copy(deep=True)
     text = _URL_RE.sub(" ", user_text or "").strip()
     if not _PROMO_RE.search(text):
-        resolve_legacy_direction(brief)
         return brief
     if re.search(
         r"官网(?:首页|首屏|宣传片|片)|(?:发布在|放在|用在|用于|投放在)\s*(?:品牌)?官网"
@@ -151,7 +150,7 @@ def brief_with_user_constraints(user_text: str, stored: Brief | None = None) -> 
             brief.constraints.append(BriefSlot(value=user_text, source=BriefSlotSource.USER_STATED))
     if subtitle_languages:
         _put(brief, "subtitle_languages", subtitle_languages)
-    resolve_legacy_direction(brief)
+    set_direction_from_brief(brief)
     return brief
 
 

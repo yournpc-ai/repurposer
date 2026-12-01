@@ -27,7 +27,7 @@ import { Agent, fetch, ProxyAgent } from "undici";
  * `source_key` envelope field names the object key, and both sides hash it
  * with the same sha1 law, so a source the processing chain already pulled
  * (ASR / source preparation) is a zero-network hit here. Without the key
- * the cache falls back to URL hashing (legacy payloads, non-asset sources).
+ * sources without an object key use a URL-based cache key.
  */
 
 export const CACHE_DIR = path.join(os.tmpdir(), "repurposer-source-cache");

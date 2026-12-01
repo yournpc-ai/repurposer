@@ -9,97 +9,27 @@ from collections import defaultdict
 from copy import deepcopy
 from datetime import UTC, datetime
 from fractions import Fraction
-from itertools import combinations
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid5
 
 import av
 from botocore.exceptions import BotoCoreError, ClientError
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from app.editing.animation import derive_text_parts
-from app.editing.schemas import CompositionContent, headline_tokens, validate_motion_block_props
+from app.editing.schemas import CompositionContent
 from app.editing.sources import register_snapshot
-from app.editing.store import RequestMismatch, apply_composition_edits
-from app.editing.styles import CompositionStyle, resolve_style_tokens
+from app.editing.store import RequestMismatch, apply_composition_edits, content_of
 from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, output_ticks_to_source_ticks, quantize_ticks
 from app.editing.validators import validate_content
 from app.models.schemas import TemplateImageSlot, TemplateTextSlot, canonical_json_hash
-from app.models.tables import Asset, Composition, CompositionVersion, Message, Project, SourceSnapshot, UserSkill
+from app.models.tables import Asset, Composition, CompositionVersion, Project, SourceSnapshot, UserSkill
 from app.providers import storage
-from app.skills.blueprint import BlueprintActSlotInput, InstantiateSkillBlueprintArgs, load_blueprint_from_skill_version
-from app.skills.slot_preview import plan_blueprint_slots
 from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY, load_composition_template
 from app.tools.video.preparation import snapshot_image_asset, snapshot_video_asset, store_source_bytes
-
-
-def _bind_text(props, layout, slot, field):
-    key, _, index_tail = slot.slot_key.partition("[")
-    needs_value = slot.value_kind is not None
-    if not isinstance(field, TemplateTextSlot) or needs_value != (field.value is not None):
-        raise ValueError(f"{slot.code}: invalid text fields")
-    if not index_tail:
-        props[key] = {"title": field.text} if key == "result_card" else field.text
-        return
-    index = int(index_tail.partition("]")[0])
-    item_layout = layout[key][index]
-    if isinstance(item_layout, str):
-        item = field.text
-    else:
-        # Carry only structural fields from the preview, never its example copy or figures.
-        item = {k: v for k, v in item_layout.items() if k in {
-            "role", "icon", "resource_index", "x", "y", "width", "height", "start_s", "end_s",
-        }}
-        if slot.kind == "metric":
-            item.update(label=field.text, value=field.value)
-        elif slot.kind == "chart_point":
-            item.update(label=field.text, value=float(field.value))
-        elif key == "cards":
-            item.update(title=field.text, detail=field.value)
-        else:
-            label_field = next(k for k in ("text", "title", "label") if k in item_layout)
-            item[label_field] = field.text
-    props.setdefault(key, []).append(item)
-
-
-async def bind_template_slots(db, version, values, *, owner_id, project_id):
-    if COMPOSITION_TEMPLATE_CAPABILITY in version.capability_report["supported"]:
-        return await _bind_composition(db, version, values, owner_id, project_id)
-    bp = load_blueprint_from_skill_version(version)
-    plan = list(plan_blueprint_slots(bp))
-    if values.keys() != {slot.code for _, _, slots in plan for slot in slots}:
-        raise ValueError("Slot numbers must match the selected template")
-    acts = []
-    snapshot_ids = {}
-    for act, layout, slots in plan:
-        props = {k: layout[k] for k in ("cursor", "target_x", "target_y", "chart_type") if k in layout}
-        resources = []
-        for slot in slots:
-            field = values.get(slot.code)
-            if slot.kind != "image":
-                _bind_text(props, layout, slot, field)
-                continue
-            if not isinstance(field, TemplateImageSlot):
-                raise ValueError(f"{slot.code}: an uploaded image is required")
-            if field.asset_id not in snapshot_ids:
-                asset = await db.scalar(select(Asset).where(
-                    Asset.id == field.asset_id, Asset.user_id == owner_id,
-                    Asset.project_id == project_id, Asset.type == "image",
-                ))
-                if asset is None:
-                    raise ValueError(f"{slot.code}: image unavailable in this project")
-                try:
-                    snapshot = await snapshot_image_asset(db, asset, owner_id=owner_id)
-                except UnidentifiedImageError as exc:
-                    raise ValueError(f"{slot.code}: upload a PNG, JPEG or WebP image") from exc
-                snapshot_ids[field.asset_id] = snapshot.id
-            resources.append(snapshot_ids[field.asset_id])
-        validate_motion_block_props(act.block_id, act.bind_props(props))
-        acts.append(BlueprintActSlotInput(act_id=act.act_id, props=props, resources=resources))
-    skill = await db.get(UserSkill, version.skill_id)
-    return InstantiateSkillBlueprintArgs(skill_version_id=version.id, name=skill.name, acts=acts)
 
 
 class CompositionFill(BaseModel):
@@ -166,7 +96,7 @@ def _package_media_kinds(spec):
     for track in spec["tracks"]:
         for clip in track["clips"]:
             obj = clip["object"]
-            if clip["source"] and obj["kind"] != "motion_block":
+            if clip["source"]:
                 kinds[clip["source"]["url"]] = "image" if obj["kind"] == "web" else obj["kind"]
             if clip.get("audio_override"):
                 kinds[clip["audio_override"]["url"]] = "audio"
@@ -192,7 +122,7 @@ def _decode_upload(data, kind):
             raise ValueError("Video contains no decodable frames")
 
 
-async def _bind_composition(db, version, values, owner_id, project_id):
+async def bind_template_slots(db, version, values, *, owner_id, project_id):
     bp, spec = load_composition_template(version)
     if values.keys() != {slot["code"] for slot in bp["slots"]}:
         raise ValueError("Slot numbers must match the selected template")
@@ -332,15 +262,6 @@ def _editable_resource(code, resource, snap, fps, clip_frames):
             "content_type": formats[suffix], "snapshot_id": snap.id, "snapshot_digest": snap.digest}
 
 
-def _replace_prop(obj, slot_path, text):
-    keys = slot_path.split(".")[2:]
-    parent = obj["props"]
-    for key in keys[:-1]:
-        parent = parent[int(key)] if isinstance(parent, list) else parent[key]
-    key = int(keys[-1]) if isinstance(parent, list) else keys[-1]
-    parent[key] = float(text) if isinstance(parent[key], (int, float)) else text
-
-
 def _word_windows(windows, text):
     count = len(derive_text_parts(text, "word"))
     if not count:
@@ -391,8 +312,6 @@ def _editable_clip(timing, demo, slots, texts, snapshots, handles, settings):
             source_slot, source = code, snapshots[code]
         elif path == "object.text":
             obj["text"] = texts[code]
-        elif path.startswith("object.props."):
-            _replace_prop(obj, path, texts[code])
         else:
             index = int(path.rsplit(".", 1)[1])
             resource_slots[index] = code
@@ -404,11 +323,7 @@ def _editable_clip(timing, demo, slots, texts, snapshots, handles, settings):
         code = resource_slots.get(index)
         obj["resources"][index] = _editable_resource(code, resource, snapshots[code or resource["url"]],
                                                      fps, demo["end_frame"] - demo["start_frame"])
-    if obj["kind"] == "motion_block" and obj["block_id"] == "statement_hook" and obj["props"].get("word_reveals_s"):
-        times = obj["props"]["word_reveals_s"]
-        count = len(headline_tokens(obj["props"]["headline"]))
-        obj["props"]["word_reveals_s"] = [times[round(i * (len(times) - 1) / max(count - 1, 1))] for i in range(count)]
-    if source is None and demo["source"] and obj["kind"] != "motion_block":
+    if source is None and demo["source"]:
         source = snapshots[demo["source"]["url"]]
     if source is not None:
         binding = {"snapshot_id": source.id, "snapshot_digest": source.digest}
@@ -466,32 +381,9 @@ def _render_clocks(demo, handles, settings):
     return timing
 
 
-def _style_from_tokens(tokens):
-    """Older packages retain resolved colors only. Find their minimal exact declaration."""
-    preset = CompositionStyle(preset_id=tokens["preset_id"])
-    base = resolve_style_tokens(preset)
-    if tokens["backdrop_style"] != base["backdrop_style"]:
-        preset.backdrop_style = tokens["backdrop_style"]
-    # A canvas override can change the final theme; the declared theme can
-    # only have had an effect if it originally differed from the preset.
-    other_theme = "light" if base["theme"] == "dark" else "dark"
-    candidates = (("theme", other_theme), ("canvas_bg", tokens["canvas_bg"]), ("accent_color", tokens["accent"]))
-    for size in range(len(candidates) + 1):
-        for overrides in combinations(candidates, size):
-            style = CompositionStyle(**{**preset.model_dump(exclude_none=True), **dict(overrides)})
-            if resolve_style_tokens(style) == tokens:
-                return style
-    raise ValueError("Template style tokens do not match a supported composition style")
-
-
 def _composition_content(bp, spec, texts, snapshots):
     timing = bp["edit_timing"]
-    settings = timing.get("settings")
-    if settings is None:  # Packages created before editable settings were recorded.
-        settings = {k: spec[k] for k in ("width", "height", "fps", "background", "sample_rate", "color_grade") if k in spec}
-        settings["timebase"] = timing["timebase"]
-        if style := spec.get("style"):
-            settings["style"] = _style_from_tokens(style)
+    settings = timing["settings"]
     slots = defaultdict(list)
     for slot in bp["slots"]:
         slots[slot["clip_id"]].append(slot)
@@ -524,12 +416,62 @@ def _composition_content(bp, spec, texts, snapshots):
     return CompositionContent(settings=settings, scenes=timing["scenes"], timeline=timeline, sources=list(sources.values()))
 
 
+def _instantiate_result_from_version(
+    *,
+    turn: Any,
+    saved: CompositionVersion,
+    read: dict[str, Any],
+) -> dict[str, Any]:
+    saved_content = content_of(saved)
+    tb = saved_content.settings.timebase
+    main_clips = sorted(
+        (
+            c
+            for t in saved_content.timeline.tracks
+            if t.kind == "visual" and t.role == "main"
+            for c in t.clips
+        ),
+        key=lambda c: c.range.start,
+    )
+    total_ticks = max((c.range.end for c in main_clips), default=0)
+    sfx_count = sum(
+        len(t.clips)
+        for t in saved_content.timeline.tracks
+        if t.kind == "audio" and t.role == "effect"
+    )
+    turn._video_presentation_pending = read
+    from app.chat.editor import _remember_labels
+
+    _remember_labels(
+        turn, [], saved.id, saved.content_digest, saved.version, composition_id=saved.composition_id
+    )
+    return {
+        "composition_id": str(saved.composition_id),
+        "version_id": str(saved.id),
+        "version": saved.version,
+        "content_digest": saved.content_digest,
+        "saved": True,
+        "duration_seconds": round(total_ticks / tb, 3),
+        "acts": [
+            {
+                "act_id": f"act_{i + 1}",
+                "clip_id": c.clip_id,
+                "block_id": c.object.kind,
+                "start_seconds": round(c.range.start / tb, 3),
+                "end_seconds": round(c.range.end / tb, 3),
+            }
+            for i, c in enumerate(main_clips)
+        ],
+        "transitions_count": len(saved_content.timeline.transitions),
+        "sfx_clips_count": sfx_count,
+    }
+
+
 async def instantiate_composition_template(*, turn, args, call_id):
     from app.chat.editor_recovery import editor_lock_key
     from app.chat.service import TurnStopped, _lock_turn_for_transcript_write
     from app.editing.service import video_version_read
     from app.models.database import AsyncSessionLocal
-    from app.skills.blueprint import _instantiate_result_from_version
     from app.skills.store import get_fill_template_version
 
     owner, project = turn.project.user_id, turn.project.id
@@ -570,7 +512,7 @@ async def instantiate_composition_template(*, turn, args, call_id):
                 raise ValueError("Bound template media unavailable in this project")
             content = _composition_content(bp, spec, args.texts, {key: by_id[sid] for key, sid in args.media.items()})
             opening.intent = {**intent, "editor_commits": [*markers, {
-                "request": identity, "fingerprint": fingerprint, "tool": "instantiate_skill_blueprint", "activity_row": None,
+                "request": identity, "fingerprint": fingerprint, "tool": "instantiate_composition_template", "activity_row": None,
             }]}
             ref = {"kind": "external", "skill_version_id": str(version.id)}
             _, saved, _ = await apply_composition_edits(

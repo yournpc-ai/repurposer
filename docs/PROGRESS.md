@@ -1,14 +1,15 @@
 # PROGRESS — 进展、排期与需求池
 
-> 更新于 2026-12-01。作品模型和验收标准见 [Agent 合同](tasks/new-agent.md)。
+> 更新于 2026-12-02，视频引擎基线为 `feat/next@23413712`。作品模型和验收标准见 [Agent 合同](tasks/new-agent.md)。
 
 ## 0. 当前里程碑与施工序列
 
-Chat 支持多幕混合素材、局部编辑、可播放预览、固定版本交付和按槽换料。首页展示已发布的旅拍 Vlog 与动态网格样片；普通提示进入 Chat，模板按固定蓝图填写槽位。正式成片写入公开 TOS 的 `exports/`，旧成片使用原地址，下载带文件名的签名链接，项目权限和费用仍由交付接口核验。
+Chat 支持多幕混合素材、局部编辑、可播放预览、固定版本交付和按槽换料。首页的普通样片用 `Use prompt` 预填提示词。有已发布模板时，独立 `Templates` 标签提供 `Use template`，按所选版本回填编号槽位。正式成片写入公开 TOS 的 `exports/`，旧成片使用原地址，下载带文件名的签名链接，项目权限和费用仍由交付接口核验。
 
 - **导演与素材。** 冻结参考视频后读取证据，一轮确认影响方向的决定，再记录节奏、视觉和逐幕用料。视觉空镜经候选检索和授权来源固定，历史版本沿原快照回放。
-- **渲染与声音。** 现役 Renderer 与 Web Player 共用作品规格，音效由 Sound Engine 输出 48 kHz 立体声 WAV。自研 HTML 薄帧核使用按幕视觉与音频双缓存；标准 FFmpeg 四总线分别处理 voice、music、sfx、foley。生产集成和目标机验收由内核泳道负责。渲染音频时钟切换仍待 Linux x86_64 验收与旧缓存排空。[渲染合同](RENDERING.md) · [声音合同](MUSIC_ARCHITECTURE.md)
-- **动效与后续交付。** 新增动效从几何蒙版、时间曲线、字体轴和空间坐标组合；旧原生块、既有蓝图和 Output 保持可读。新原语及 Style v2、对比审片、首次自动交付阻断和导演 Skills 各按依赖验收。实时预览及编号槽位脱敏模板就绪后再批量发布标杆。[引擎与创作主规划](tasks/nextgen-video-engine-and-creation-plan.md)
+- **渲染与声音。** 原生作品走 HTML+CDP，完整自定义 TSX 工程经隔离 Remotion runner 渲染。标准 FFmpeg 分别汇合 voice、music、sfx、foley，按幕复用画面分片，整片复用已编码音轨。Sound Engine 输出 48 kHz 立体声 WAV。Linux x86_64 部署验收与旧缓存排空仍见 §0.2。[渲染合同](RENDERING.md) · [声音合同](MUSIC_ARCHITECTURE.md)
+- **Phase 1–4C 已合流并通过对应阶段验收。** Motion Math 与 Style v2 已接入原生渲染。导演总账本、对比审片和首次自动交付阻断已接入 Chat。Live Workbench 加载固定版本的 iframe，通用模板支持脱敏、槽位预览和视频／图片／文本回填。
+- **Phase 4D。** 首页标签分流与 [标杆上架脚本](../apps/api/scripts/produce_flagship_showcase.py) 已落盘。商业旗舰内容由 Founder 真人制作后替换上线。 [引擎与创作主规划](tasks/nextgen-video-engine-and-creation-plan.md)
 
 ### 0.1 仍需验证的边界
 

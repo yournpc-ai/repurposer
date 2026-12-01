@@ -757,26 +757,22 @@ def align_translations_to_phrases(
     return parts + [""] * (count - len(parts))
 
 
-def build_motion_block_caption_phrases(
+def build_shot_caption_phrases(
     narration: str,
     *,
     cues: list[dict[str, Any]] | None,
     duration_ms: float,
     language: str,
     caption_translations: list[str] | None = None,
-    caption_text: str | None = None,
     measured_words: bool = False,
 ) -> tuple[list[TimedPhrase], bool]:
-    """Build verbatim millisecond-locked caption phrases for one narrated motion block act.
+    """Build verbatim millisecond-locked caption phrases for one narrated shot.
 
     Invariant:
     - Line 1 of every returned phrase is ALWAYS derived 100% verbatim from the spoken TTS
       ``cues`` (or ``narration`` when cues are absent) passed through
       ``split_cue_into_timed_phrases``.
-    - Same-language paraphrased ``caption_text`` is ignored so spoken voice and captions
-      never desync.
-    - Bilingual translations (``caption_translations``, or second line / foreign-language
-      ``caption_text``) align onto Line 2 across the exact same timed phrase windows.
+    - Each supplied translation uses the corresponding spoken phrase window.
     """
     narr_lang = detect_text_language(strip_pause_tags(narration), hint=language)
     primary_phrases: list[TimedPhrase] = []
@@ -805,33 +801,8 @@ def build_motion_block_caption_phrases(
     if not primary_phrases:
         return [], False
 
-    raw_translations: list[str] = []
-    is_bilingual = False
-
-    if caption_translations:
-        cleaned_trans = [str(item).strip() for item in caption_translations if item and str(item).strip()]
-        if cleaned_trans:
-            raw_translations = cleaned_trans
-            is_bilingual = True
-    elif caption_text and caption_text.strip():
-        lines = [ln.strip() for ln in caption_text.splitlines() if ln.strip()]
-        if len(lines) >= 2:
-            # Never replace Line 1 with paraphrased primary text; keep Line 2+ as translation.
-            secondary = lines[1:]
-            raw_translations = (
-                secondary
-                if len(secondary) == len(primary_phrases)
-                else [" ".join(secondary)]
-            )
-            is_bilingual = True
-        elif len(lines) == 1:
-            cap_lang = detect_text_language(lines[0])
-            if cap_lang != narr_lang:
-                raw_translations = [lines[0]]
-                is_bilingual = True
-            # Same-language single-line caption_text is treated as a paraphrase and ignored.
-
-    if not is_bilingual or not raw_translations:
+    raw_translations = [line.strip() for line in (caption_translations or []) if line.strip()]
+    if not raw_translations:
         return primary_phrases, False
 
     aligned = align_translations_to_phrases(raw_translations, primary_phrases)
@@ -852,7 +823,7 @@ __all__ = [
     "chunk_timed_words",
     "is_cjk_char",
     "align_translations_to_phrases",
-    "build_motion_block_caption_phrases",
+    "build_shot_caption_phrases",
     "detect_text_language",
     "format_caption_punctuation",
     "resolve_cue_phrase_window_s",

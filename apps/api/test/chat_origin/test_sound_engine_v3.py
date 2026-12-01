@@ -61,8 +61,8 @@ async def test_peak_placement_through_chat(database, monkeypatch, tmp_path, soun
         user = await db.get(User, owner)
         await sync_builtin_catalog(db)
     llm = ScriptedToolClient([
-        tool("create_video", {"name": "Shutter cut", "motion_blocks": [
-            {"block_id": "code_terminal", "duration_seconds": 3, "props": {"lines": ["$ build"]}}]}),
+        tool("create_video", {"name": "Shutter cut", "shots": [
+            {"headline": 'Code Terminal', "duration_seconds": 3}]}),
         tool("answer", {}, "Draft ready."),
         tool("search_sfx_library", {"domain": "video", "category": "transitions"}),
         tool("get_sfx", {"ids": ["dsp_trans_vinyl_pull"]}),

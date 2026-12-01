@@ -9,14 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.schemas import (
     BuiltInSkillReference,
     ExternalSkillReference,
-    SkillBlueprintSummary,
     SkillOption,
     SkillReference,
 )
 from app.models.tables import SkillVersion, UserSkill
 from app.skills import SKILL_REGISTRY, SkillValidationError, _parse_skill_md
-from app.skills.blueprint import BLUEPRINT_CAPABILITY, load_blueprint_from_skill_version
-from app.skills.slot_preview import count_blueprint_slots
 from app.skills.store import get_fill_template_version, get_skill_version
 from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
 
@@ -82,23 +79,6 @@ def get_builtin_skill_option(skill_id: str, *, version: str | None = None) -> Sk
     )
 
 
-def _blueprint_summary_for_version(
-    version: SkillVersion, capabilities: list[str]
-) -> SkillBlueprintSummary | None:
-    if BLUEPRINT_CAPABILITY not in capabilities:
-        return None
-    try:
-        bp = load_blueprint_from_skill_version(version)
-        return SkillBlueprintSummary(
-            act_count=len(bp.acts),
-            slot_count=count_blueprint_slots(bp),
-            duration_s=round(sum(act.target_duration_s for act in bp.acts), 2),
-            style_preset=bp.style.preset_id if bp.style is not None else None,
-        )
-    except Exception:  # noqa: BLE001 - fault-tolerant picker metadata
-        return None
-
-
 def _external_option(skill: UserSkill, version: SkillVersion) -> SkillOption:
     from app.tools.video.components import component_bake_supported
 
@@ -117,7 +97,6 @@ def _external_option(skill: UserSkill, version: SkillVersion) -> SkillOption:
         description=skill.description,
         capabilities=resolved_caps,
         version_number=version.version,
-        blueprint_summary=_blueprint_summary_for_version(version, resolved_caps),
     )
 
 
@@ -133,7 +112,6 @@ def _latest_methods(owner_id: UUID):
         select(UserSkill, latest.c.id.label("method_version_id"), latest.c.version)
         .join(latest, latest.c.skill_id == UserSkill.id)
         .where(UserSkill.owner_id == owner_id,
-               ~latest.c.capability_report.contains({"supported": [BLUEPRINT_CAPABILITY]}),
                ~latest.c.capability_report.contains({"supported": [COMPOSITION_TEMPLATE_CAPABILITY]}))
         .order_by(UserSkill.name)
     )

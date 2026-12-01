@@ -144,8 +144,8 @@ async def test_fold_aggregates_the_turn_into_one_priced_row() -> None:
     db = _DbStub()
     user_id, project_id = uuid.uuid4(), uuid.uuid4()
     with bind_conversation_turn() as bound:
-        await record_usage(_usage(100, 40, prompt_cache_hit_tokens=70))
-        await record_usage(_usage(60, 10))
+        await record_usage(_usage(100, 40, prompt_cache_hit_tokens=70), provider="minimax", model=settings.minimax_model)
+        await record_usage(_usage(60, 10), provider="minimax", model=settings.minimax_model)
         await fold_conversation_usage(
             db, user_id=user_id, project_id=project_id, accrued=bound.accrued
         )
@@ -181,7 +181,7 @@ async def test_pricing_failure_never_breaks_the_fold() -> None:
     minimax.price_tokens = None  # type: ignore[assignment]
     try:
         with bind_conversation_turn() as bound:
-            await record_usage(_usage(100, 40))
+            await record_usage(_usage(100, 40), provider="minimax", model=settings.minimax_model)
             await fold_conversation_usage(
                 db, user_id=uuid.uuid4(), project_id=None, accrued=bound.accrued
             )

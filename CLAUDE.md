@@ -59,7 +59,7 @@ Use Hugeicons (`@/components/ui/icons` or `@hugeicons/core-free-icons` for affec
 
 Repurposer 是通过自然语言操作持久视频工程的专业 AI 剪辑师。用户提供目标与素材，Agent 定位对象、执行编辑、观察并续改。保留 MentionEditor、附件、显式 Skill、原问题、费用授权、Stop 和按版本回放。仅在必要决定阻塞时提问。分镜按需展示，历史交付始终钉住原 Output。通用 UI 用 Clean，布局用 Tailwind，过渡用 Motion。
 
-正式产品能力按 Chat-Origin End-to-End 验收：同一真实 Chat 从 Provider 工具调用追到不可变版本、实际播放或交付，再验证续改与恢复。隔离测试只证明测到的边界。施工先按 [Agent 总合同](docs/tasks/new-agent.md) 扩展现有 ToolLoop。视觉来源与原生 `MotionBlockObject` 边界见 [作品模型](docs/VIDEO_PROJECT.md)，共享纯 TS 音效引擎与声音合同见 [声音合同](docs/MUSIC_ARCHITECTURE.md)，当前视频引擎与全品类创作主规划见 [下一代视频引擎与创作主规划](docs/tasks/nextgen-video-engine-and-creation-plan.md)。禁止恢复 Plan、DAG 或 Graph 创作协议，也不为动效和音效另建执行、播放或交付链。
+正式产品能力按 Chat-Origin End-to-End 验收：同一真实 Chat 从 Provider 工具调用追到不可变版本、实际播放或交付，再验证续改与恢复。隔离测试只证明测到的边界。施工先按 [Agent 总合同](docs/tasks/new-agent.md) 扩展现有 ToolLoop。视觉来源与原生图层 边界见 [作品模型](docs/VIDEO_PROJECT.md)，共享纯 TS 音效引擎与声音合同见 [声音合同](docs/MUSIC_ARCHITECTURE.md)，当前视频引擎与全品类创作主规划见 [下一代视频引擎与创作主规划](docs/tasks/nextgen-video-engine-and-creation-plan.md)。禁止恢复 Plan、DAG 或 Graph 创作协议，也不为动效和音效另建执行、播放或交付链。
 
 ## Internationalization (i18n)
 
@@ -123,7 +123,9 @@ t("home.allProjects", { count: projects.length })
 
 ## Video Editor & Rendering
 
-`video-spec` 是现役在线渲染入口。Remotion Renderer 与 Web Player 共用作品规格，`GeneratorObject` 通过 `draw-2d`、`image-generation` 或隔离的 `remotion-project` 提前固定媒体。历史 Output 固定原版本与字节；原生文字、字幕、声音可独立修改。新内核采用自研可寻帧 HTML、按幕视觉缓存与独立音频缓存。四条总线分别承载人声（voice）、音乐（music）、设计音效（sfx）和实录拟音（foley）；FFmpeg 混音与新的正交动效原语按各自泳道验收后接入生产。旧 MotionBlock 和 Motion Kit 停止扩建。Agent 从参考片与许可明确的视觉素材取证，按导演总账本组合镜头。[渲染合同](docs/RENDERING.md) · [当前规划](docs/tasks/nextgen-video-engine-and-creation-plan.md)
+原生作品从 `video-spec` 编译为可寻帧 HTML。CDP 逐帧导出，Live Workbench 按版本和摘要挂载沙箱 iframe。画面按幕缓存，标准 FFmpeg 将人声（voice）、音乐（music）、设计音效（sfx）与实录拟音（foley）混合后独立缓存。生产链路使用 `@repurposer/motion-math` 的蒙版、排印与运动曲线。含完整自定义 TSX 工程的版本在隔离 Remotion runner 中逐帧渲染。`GeneratorObject` 通过 `draw-2d`、`image-generation` 或隔离的 `remotion-project` 提前固定媒体。历史 Output 固定原版本与字节，原生文字、字幕、声音可独立修改。[渲染合同](docs/RENDERING.md)
+
+Agent 从参考片与许可明确的视觉素材取证，按导演总账本组合镜头。通用模板经 `templatize` 脱敏并校验授权。首页 `Templates` 标签的 `Use template` 打开编号槽位，其他标签用 `Use prompt` 预填提示词。[当前规划](docs/tasks/nextgen-video-engine-and-creation-plan.md)
 
 
 ## Error Handling & Toasts
@@ -151,10 +153,10 @@ t("home.allProjects", { count: projects.length })
 
 **部署前检查**（统一经根目录 `Makefile` 运行，按改动面全绿才可部署）：
 
-1. 快速纯合同门禁：`make test-fast`（Layer 0 API `unit` + `video-spec` + `sound-engine` + Web `tsc`）。
+1. `make test-fast` 快速门禁（API `unit`、四个共享 TS 包 `video-spec` / `sound-engine` / `html-runtime-contract` / `motion-math`，以及 Web `tsc`）。
 2. Chat-Origin 与全量 API 确定性测试：`make test-chat` / `make test-api`（不调用真实模型、不执行付费制作；会话级一次性 PostgreSQL + 每测毫秒级表清理）。
 3. Web 与 Render：`make test-web`（`tsc` + Vitest 含 i18n parity）、`make test-render`（`tsc` + Node 测试）；整仓确定性总门禁 `make test-all`。
-4. 真实视听评测（按需授权）：`make eval-chat SCENARIO=motion_block_promo`（独立临时 PostgreSQL + `local://` 存储，产出 `eval_scorecard.json` 与 `EVAL_REPORT.md`）。
+4. 真实视听评测（按需授权）：`make eval-chat SCENARIO=native_scene_promo`（独立临时 PostgreSQL + `local://` 存储，产出 `eval_scorecard.json` 与 `EVAL_REPORT.md`）。
 
 真实浏览器交互、最终动态视听、生产环境与公开发布仍需对应人工验收；确定性测试或评测脚本通过不能替代这些证据。失败先归因机制，禁止为放行削弱断言。运行与故障处置细则归 `docs/TESTING.md` 与 `docs/VERIFICATION.md`。
 

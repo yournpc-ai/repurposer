@@ -42,7 +42,7 @@ function props(rows: OverlayMessage[], extra: Partial<ComponentProps<typeof Chat
     conversationUnits: foldActivityUnits(buildConversationUnits(rows)),
     chatOutputs: [], skillOptions: [],
     openOutputViewer: vi.fn(), chatBusy: false,
-    onSuggestionClick: vi.fn(), onStructureVisible: vi.fn(),
+    onStructureVisible: vi.fn(),
     presentationRecovery: null,
     currentActivityRowKeysRef: { current: new Set() }, liveWorkFoldKey: null,
     nowRow: null, bottomNowRow: null, activeTurnId: null,
@@ -366,7 +366,6 @@ it("keeps interim prose visible in the main narrative flow between tool folds (z
       skillOptions={[]}
       openOutputViewer={vi.fn()}
       chatBusy
-      onSuggestionClick={vi.fn()}
       onStructureVisible={vi.fn()}
       presentationRecovery={null}
       currentActivityRowKeysRef={{ current: new Set(["a1", "a2"]) }}
@@ -411,7 +410,6 @@ it("keeps interim prose visible in the main narrative flow between tool folds (z
       skillOptions={[]}
       openOutputViewer={vi.fn()}
       chatBusy={false}
-      onSuggestionClick={vi.fn()}
       onStructureVisible={vi.fn()}
       presentationRecovery={null}
       currentActivityRowKeysRef={{ current: new Set() }}
@@ -461,7 +459,6 @@ it("renders standalone StepsPlanCard above collapsed ThinkingState live and surv
       skillOptions={[]}
       openOutputViewer={vi.fn()}
       chatBusy
-      onSuggestionClick={vi.fn()}
       onStructureVisible={vi.fn()}
       presentationRecovery={null}
       currentActivityRowKeysRef={{ current: new Set(["act1"]) }}
@@ -491,7 +488,6 @@ it("renders standalone StepsPlanCard above collapsed ThinkingState live and surv
       skillOptions={[]}
       openOutputViewer={vi.fn()}
       chatBusy={false}
-      onSuggestionClick={vi.fn()}
       onStructureVisible={vi.fn()}
       presentationRecovery={null}
       currentActivityRowKeysRef={{ current: new Set() }}
@@ -530,7 +526,6 @@ it("renders standalone StepsPlanCard above collapsed ThinkingState live and surv
       skillOptions={[]}
       openOutputViewer={vi.fn()}
       chatBusy={false}
-      onSuggestionClick={vi.fn()}
       onStructureVisible={vi.fn()}
       presentationRecovery={null}
       currentActivityRowKeysRef={{ current: new Set() }}
@@ -635,7 +630,6 @@ it("keeps orphan asset-reading rows folded with their tool batch, preserves stag
       skillOptions={[]}
       openOutputViewer={vi.fn()}
       chatBusy={false}
-      onSuggestionClick={vi.fn()}
       onStructureVisible={vi.fn()}
       presentationRecovery={null}
       currentActivityRowKeysRef={{ current: new Set() }}
@@ -755,7 +749,6 @@ it("keeps hover ActionBar stable across Live QA, post-QA run_2 busy state, and r
       skillOptions={[]}
       openOutputViewer={vi.fn()}
       chatBusy={false}
-      onSuggestionClick={vi.fn()}
       onStructureVisible={vi.fn()}
       onRetryCheckpoint={onRetry}
       presentationRecovery={null}
@@ -1113,7 +1106,6 @@ it("suppresses running export boilerplate so active export never shatters the wo
       skillOptions={[]}
       openOutputViewer={vi.fn()}
       chatBusy={false}
-      onSuggestionClick={vi.fn()}
       onStructureVisible={vi.fn()}
       presentationRecovery={null}
       currentActivityRowKeysRef={{ current: new Set() }}
@@ -1154,7 +1146,6 @@ it("shows Thinking honestly during live_post_tool_thinking instead of snapping b
       skillOptions={[]}
       openOutputViewer={vi.fn()}
       chatBusy
-      onSuggestionClick={vi.fn()}
       onStructureVisible={vi.fn()}
       presentationRecovery={null}
       currentActivityRowKeysRef={{ current: new Set(["act1"]) }}

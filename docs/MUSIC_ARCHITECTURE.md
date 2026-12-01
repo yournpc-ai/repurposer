@@ -33,13 +33,13 @@ ReactBits Sound Lab 仅作交互、分类与分层参数设计参考。其 MIT +
 
 - 平台策展曲使用公开的 Music 行和 `music/` 对象。Agent 的程序化配乐按 owner 和项目准备，新曲默认私有。版本引用 SourceSnapshot 与实际音频摘要，Renderer 按编译后的 video-spec 播放。
 - 历史 Persona 深链仍能试听曲库、保存皮肤默认值和显式调用 `POST /api/v1/music/generate`。该路由在请求内生成并上传，创建默认公开的 Music 行，尚无项目报价、配额或 prompt 去重。此行为仅适用于该曲库入口。项目内的 `generate_music` 走 MediaJob 和现役授权机制。[曲库路由](../apps/api/app/pipeline/routes/music.py) · [项目媒体作业](../apps/api/app/pipeline/media_jobs.py)
-- 曲库删除保护仍检查历史 Output 中的 `render_spec.music` 引用。保存版本中的快照、用户曲目、Persona、历史 Output 与许可记录均须保护；新作品使用 Composition 写口。[曲库与引用检查](../apps/api/app/pipeline/music.py)
+- `Output.render_spec.music.music_id` 引用的曲目受删除保护。作品将配乐固定为 `SourceSnapshot`，快照按内容摘要独立保存音频字节，已保存的版本通过该快照回放。[曲库引用检查](../apps/api/app/pipeline/music.py) · [配乐快照](../apps/api/app/tools/video/preparation.py)
 
 ## 策展曲库与启动对账
 
-`CURATED_MUSIC_CATALOG`（`MUSIC3_CURATED_CATALOG`）面向四大片种（`vlog` / `visual_craft` / `product_promo` / `explainer`）规划 **16 首 MiniMax Music 3.0 纯器乐旗舰曲库**（12 首 ~90 秒四段式结构化母曲 `arc_90s` + 4 首 15–22 秒高能成套短曲 `short_hook`），并在 Studio `/presets` 预设库页与 `WorkbenchPane` 直接提供波形试听、分段点击跳转（`Intro / Groove / Drop / Outro` 或 `Hook / Peak / Sting`）及一键引用创作。旧版 Mixkit/Shotcraft 与 Drumprints 共 10 首历史 BGM 已全面淘汰：启动对账 `_retire_deprecated_platform_music` 自动删除未被引用的历史平台曲目及对象，已被旧 `Output` 引用的行自动归档隐藏（`status="archived", is_public=False`）以保护历史成片回放。
+`CURATED_MUSIC_CATALOG`（`MUSIC3_CURATED_CATALOG`）面向四大片种（`vlog` / `visual_craft` / `product_promo` / `explainer`）规划 **16 首 MiniMax Music 3.0 纯器乐旗舰曲库**（12 首 ~90 秒四段式结构化母曲 `arc_90s` + 4 首 15–22 秒高能成套短曲 `short_hook`），并在 Studio `/presets` 预设库页与 `WorkbenchPane` 直接提供波形试听、分段点击跳转（`Intro / Groove / Drop / Outro` 或 `Hook / Peak / Sting`）及一键引用创作。
 
-- `app/pipeline/music.py:seed_default_music` 在应用启动时 reconcile：按 `mood` 核对对象存储中的新曲，自动解码时长、计算 SHA-256、门控响度 LUFS、48 段 `waveform_peaks`、BeatGrid 与按实测时长展开的 `sections` 段落时间窗。
+- `app/pipeline/music.py:seed_default_music` 在应用启动时 reconcile：按 `mood` 核对对象存储中的新曲，自动解码时长、计算 SHA-256、门控响度 LUFS、72 段 `waveform_peaks`、BeatGrid 与按实测时长展开的 `sections` 段落时间窗。
 - 启动 reconcile **不调用 MiniMax、不生成音频、不花配额**；尚未导入音频字节的曲目保持等待态并记录明确日志。
 - 16 首 Music 3.0 生成提示词位于 `apps/api/assets/music/README.md` 与 `music3_prompts.json`（可经 `uv run python scripts/import_library_music.py --export-prompts assets/music` 随时重新导出）；音频就绪后执行 `uv run python scripts/import_library_music.py assets/music --reconcile` 即可一键校验、上传并入库（若有已开通 Music API 的付费 Key，亦可传 `--generate` 直接调用 `music-3.0` 生成）。
 - 常驻实录 Foley 共 36 条。双语动作标签、作者和许可位于 `apps/api/assets/sfx/manifest.json`。用 `scripts/seed_sfx_library.py --dry-run` 测量，再在目标环境显式导入。

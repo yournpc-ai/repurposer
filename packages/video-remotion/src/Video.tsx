@@ -18,7 +18,6 @@ import {
   evaluateProperty,
   type AnimValue,
   type VideoClip,
-  type VideoMotionBlockObject,
   type VideoSpec,
   type VideoTextObject,
   type VideoTextPart,
@@ -37,7 +36,6 @@ import {
 import { evaluateTransition } from "./engine/transitions";
 import { CustomComponentScopeContext } from "./kit/scope";
 import { MotionKitThemeContext, resolveMotionKitTokens, themeCssVars } from "./kit/tokens";
-import { MotionBlockView } from "./MotionBlocks";
 
 export { CustomComponentScopeContext } from "./kit/scope";
 
@@ -621,13 +619,10 @@ const VisualObjectView: React.FC<{
   clip: VideoClip;
   fonts: VideoSpec["fonts"];
   customComponents?: CustomComponents;
-  compositionStyle?: VideoSpec["style"];
   fps: number;
   gain: number;
-  cueOffsetFrames: number;
-  tailFrames: number;
   idScope: string;
-}> = ({ clip, fonts, compositionStyle, fps, gain, cueOffsetFrames, tailFrames, customComponents, idScope }) => {
+}> = ({ clip, fonts, fps, gain, customComponents, idScope }) => {
   const frame = useCurrentFrame();
   const obj = clip.object;
   if (obj.kind === "audio") return null;
@@ -667,23 +662,6 @@ const VisualObjectView: React.FC<{
             </CustomComponentScopeContext.Provider>
           )}
         </div>
-      </>
-    );
-  }
-  if (obj.kind === "motion_block") {
-    return (
-      <>
-        {fx.svgDefs}
-        <MotionBlockView
-          clip={clip as VideoClip & { object: VideoMotionBlockObject }}
-          fonts={fonts}
-          compositionStyle={compositionStyle}
-          fps={fps}
-          frame={frame}
-          tailFrames={tailFrames}
-          cueOffsetFrames={cueOffsetFrames}
-          containerStyle={wholeObjectStyle(clip, frame, fx)}
-        />
       </>
     );
   }
@@ -759,8 +737,6 @@ export const Video: React.FC<{
   const frame = useCurrentFrame();
   const idScope = sanitizeSvgId(React.useId());
   const compGradeFilterId = `${idScope}_comp_grade_wb`;
-  const cueOffsets = new Map((spec.transitions ?? []).map(t => [t.to_clip_id, t.cut_frame - t.start_frame]));
-  const tailFrames = new Map((spec.transitions ?? []).map(t => [t.from_clip_id, t.end_frame - t.cut_frame]));
   const transitionAt = (clipId: string) => {
     for (const transition of spec.transitions ?? []) {
       if (frame < transition.start_frame || frame >= transition.end_frame) continue;
@@ -806,10 +782,7 @@ export const Video: React.FC<{
               clip={clip}
               fonts={spec.fonts}
               customComponents={customComponents}
-              compositionStyle={spec.style}
               fps={spec.fps.num / spec.fps.den}
-              tailFrames={tailFrames.get(clip.clip_id) ?? 0}
-              cueOffsetFrames={cueOffsets.get(clip.clip_id) ?? 0}
               gain={gain}
               idScope={idScope}
             />

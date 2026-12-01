@@ -46,7 +46,7 @@ export interface ThinkingPayload {
  * surface. */
 export type CandidateEventPayload =
   | {
-      kind: "set" | "sfx_set" | "music_set" | "video_preset_set" | "voice_set"
+      kind: "set" | "sfx_set" | "music_set" | "voice_set"
       candidate_set_id: string
       topic: string
       asset_id?: string | null
@@ -182,7 +182,6 @@ export function reduceCandidateFrame(
     : []
   const surface: CandidateSurface = {
     kind:
-      event.kind === "video_preset_set" ||
       event.kind === "music_set" ||
       event.kind === "voice_set"
         ? event.kind

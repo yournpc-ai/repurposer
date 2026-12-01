@@ -14,7 +14,7 @@ from app.editing.schemas import (
     RemotionResource, RemotionSourceFile, TimeRange, Track,
 )
 from app.editing.timing import seconds_to_ticks, ticks_to_frames
-from app.models.tables import Asset, SourceSnapshot
+from app.models.tables import SourceSnapshot
 from app.tools.video import components
 
 
@@ -150,11 +150,9 @@ async def _resources(db, owner_id, project_id, inputs):
     ids = {item.source_id for item in inputs}
     if not ids:
         return [], {}
-    legacy = select(Asset.id).where(Asset.project_id == project_id, Asset.user_id == owner_id)
     rows = await db.scalars(select(SourceSnapshot).where(
         SourceSnapshot.id.in_(ids), SourceSnapshot.owner_id == owner_id, SourceSnapshot.kind == "image",
-        (SourceSnapshot.origin_project_id == project_id)
-        | (SourceSnapshot.origin_project_id.is_(None) & SourceSnapshot.asset_id.in_(legacy))))
+        SourceSnapshot.origin_project_id == project_id))
     images = {row.id: row for row in rows}
     if images.keys() != ids:
         raise ValueError("Choose fixed image snapshots available in this project.")
@@ -170,11 +168,11 @@ async def _resources(db, owner_id, project_id, inputs):
 def _project(args, old, resources, output):
     previous = old.project if old else None
     if isinstance(args, UpdateVisualComponentArgs):
-        props = {**(previous.props if previous else old.parameters), **(args.props_patch or {})}
+        props = {**previous.props, **(args.props_patch or {})}
         schema = args.props_schema
-        if schema is None and previous is not None:
+        if schema is None:
             schema = previous.props_schema
-        entry, cid = (previous.entry, previous.composition_id) if previous else ("src/Root.tsx", "Scene")
+        entry, cid = previous.entry, previous.composition_id
     else:
         props, schema, entry, cid = args.props, args.props_schema, args.entry, args.composition_id
 
@@ -200,7 +198,7 @@ def _project(args, old, resources, output):
         files = _scene_files(args.code, cid, output)
     elif args.files is not None:
         files = args.files
-    elif previous is not None:
+    else:
         files = previous.files
         if output != old.output:
             # Only retime the host-owned registration. Custom roots retain their
@@ -210,12 +208,6 @@ def _project(args, old, resources, output):
                 RemotionSourceFile(path=f.path, content=_registration_header(output) + f.content[len(old_header):])
                 if f.path == entry and f.content.startswith(old_header) else f for f in files
             ]
-    else:
-        # Historical components received a parameters object and implicit imports.
-        files = _scene_files('import React from "react";\nimport Original from "./Original";\n'
-                             'export default props => <Original parameters={props} />;', cid, output)
-        files.append(RemotionSourceFile(path="src/Original.tsx", content='import React from "react";\n'
-                     'import { AbsoluteFill, Sequence, Series, useCurrentFrame, useVideoConfig, interpolate, spring, Easing, random } from "remotion";\n' + old.code))
     return RemotionProjectSource(entry=entry, composition_id=cid, files=files, props=props,
                                  props_schema=schema, resources=resources)
 
@@ -300,13 +292,13 @@ async def visual_component_ops(db, *, owner_id, project_id, content, args, clip_
     track, track_ops = _visual_track(content, span, clip_id, target, getattr(args, "track_id", None), output.background == "transparent")
     inputs = args.resources
     if inputs is None:
-        inputs = [ImageResource(path=r.path, source_id=r.snapshot_id) for r in old.project.resources] if old.project else []
+        inputs = [ImageResource(path=r.path, source_id=r.snapshot_id) for r in old.project.resources]
     resources, snapshots = await _resources(db, owner_id, project_id, inputs)
-    if old and args.resources is None and old.project and old.project.resources != resources:
+    if old and args.resources is None and old.project.resources != resources:
         raise ValueError("The pinned image resource differs from the saved project.")
     project = _project(args, old, resources, output)
     if old:
-        obj = old.model_copy(update={"code": None, "parameters": {}, "project": project, "output": output})
+        obj = old.model_copy(update={"project": project, "output": output})
         clip = target.model_copy(update={"object": obj, "range": span})
         write = UpdateClip(op="update_clip", clip_id=clip_id, object=obj, range=span)
     else:

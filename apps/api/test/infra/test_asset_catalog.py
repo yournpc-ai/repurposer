@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from app.catalog.search import BlockArgs, SearchArgs, catalog_details, search_catalog
+from app.catalog.search import SearchArgs, catalog_details, search_catalog
 from app.catalog.sfx_ingest import Recording, ingest_recording
 from app.config import settings
 from app.catalog.sync import ensure_builtin_catalog, sync_builtin_catalog
-from app.editing.catalog import MOTION_BLOCK_CATALOG, SOUND_ACOUSTICS
+from app.editing.catalog import SOUND_ACOUSTICS
 from app.models.tables import SoundEffect, User, VisualPreset
 from test.support.db_helpers import _user, full_api_client
 
@@ -21,7 +21,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
     owner, outsider = await _user(database), await _user(database)
     async with database.begin() as db:
         await sync_builtin_catalog(db)
-        row = await db.scalar(select(VisualPreset).where(VisualPreset.preset_id == "logo_wall"))
+        row = await db.scalar(select(VisualPreset).where(VisualPreset.preset_id == "cinema_clean"))
         row.use_count = 42
         await db.flush()
         await sync_builtin_catalog(db)
@@ -33,7 +33,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
                     select(VisualPreset.asset_kind, func.count()).group_by(VisualPreset.asset_kind)
                 )
             ).all()
-        ) == {"block": len(MOTION_BLOCK_CATALOG), "transition": 5, "text_preset": 10, "color_grade": 10}
+        ) == {"text_preset": 10, "color_grade": 10}
         assert await db.scalar(select(func.count()).select_from(SoundEffect)) == 80
         assert not await db.scalar(select(func.count()).select_from(SoundEffect).where(
             SoundEffect.engine_kind == "dsp_recipe", func.jsonb_array_length(SoundEffect.waveform_peaks) != 0))
@@ -41,7 +41,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
             [
                 VisualPreset(
                     preset_id=slug,
-                    asset_kind="block",
+                    asset_kind="text_preset",
                     domain="product",
                     category="private",
                     scope="user",
@@ -54,11 +54,11 @@ async def test_catalog_sync_visibility_and_gallery(database):
             ]
         )
         await db.flush()
-        assert (await catalog_details(db, owner, "block", ["own", "hidden"]))["items"][0][
+        assert (await catalog_details(db, owner, "text_preset", ["own", "hidden"]))["items"][0][
             "id"
         ] == "own"
-        assert not (await catalog_details(db, outsider, "block", ["own", "hidden"]))["items"]
-        assert not (await search_catalog(db, outsider, "block", BlockArgs(category="private")))[
+        assert not (await catalog_details(db, outsider, "text_preset", ["own", "hidden"]))["items"]
+        assert not (await search_catalog(db, outsider, "text_preset", SearchArgs(category="private")))[
             "items"
         ]
         hidden = SoundEffect(
@@ -81,14 +81,14 @@ async def test_catalog_sync_visibility_and_gallery(database):
         assert (await catalog_details(db, owner, "sfx", [hidden.slug]))["items"][0][
             "storage_ready"
         ] is False
-        for kind, args in (("block", BlockArgs(query="logo_wall")), ("text_preset", SearchArgs(query="cinema_clean"))):
+        for kind, args in (("color_grade", SearchArgs(query="kodak_warm")), ("text_preset", SearchArgs(query="cinema_clean"))):
             outline = (await search_catalog(db, owner, kind, args, gallery=False))["items"][0]
             assert outline["id"] == args.query
             assert {"preview_spec", "props_schema", "example_props"}.isdisjoint(outline)
         user = await db.get(User, owner)
     async with full_api_client(database, user) as client:
         for path, key in (
-            ("blocks", "logo_wall"),
+            ("color-grades", "kodak_warm"),
             ("text-presets", "cinema_clean"),
             ("sfx", "dsp_deep_hit"),
         ):
@@ -100,17 +100,9 @@ async def test_catalog_sync_visibility_and_gallery(database):
                 assert "preview_spec" not in item
                 assert item["waveform_peaks"] == SOUND_ACOUSTICS[item["recipe_id"]]["waveform_peaks"]
             else:
-                spec = item["preview_spec"]
-                assert item["name_zh"] and spec["width"] > 0 and spec["height"] > 0
-                assert spec["duration_frames"] * spec["fps"]["den"] / spec["fps"]["num"] == item["preview_duration_s"] > 0
-                obj = spec["tracks"][0]["clips"][0]["object"]
-                if path == "blocks":
-                    assert obj["kind"] == "motion_block" and obj["block_id"] == key
-                    assert item["recommended_sfx"] == ["dsp_velvet_pass"]
-                else:
-                    assert obj["kind"] == "text" and obj["text"] and spec["fonts"]
-                    assert "recommended_sfx" not in item
-        r = await client.get("/api/v1/catalog/blocks", params={"category": "private"})
+                assert item["name_zh"] and "preview_spec" not in item
+        assert (await client.get("/api/v1/catalog/blocks")).status_code == 404
+        r = await client.get("/api/v1/catalog/text-presets", params={"category": "private"})
         assert [row["id"] for row in r.json()["items"]] == ["own"]
         fonts_resp = await client.get("/api/v1/catalog/fonts")
         assert fonts_resp.status_code == 200
@@ -147,7 +139,7 @@ async def test_first_catalog_read_removes_retired_builtins_including_archives(da
     async with database() as db:
         await sync_builtin_catalog(db)
         db.add_all([VisualPreset(
-            asset_kind="block", preset_id=slug, name=slug, summary="Retired", domain="video",
+            asset_kind="text_preset", preset_id=slug, name=slug, summary="Retired", domain="video",
             category="test", scope=scope, owner_id=owner if scope == "user" else None,
             status="archived", is_builtin=builtin,
         ) for slug, scope, builtin in [
@@ -203,8 +195,12 @@ def _write_test_mp3(path: Path, seconds: int = 3) -> bytes:
 
 
 async def test_selective_music_import_reconciles_searchable_recording(database, monkeypatch, tmp_path):
-    from app.pipeline.music import search_music_library, seed_default_music
+    from app.models.tables import Output
+    from app.pipeline.music import MusicInUseError, delete_music, search_music_library, seed_default_music
+    from app.providers import storage
+    from app.tools.video.preparation import snapshot_music_track
     from scripts.import_library_music import _main
+    from test.support.db_helpers import _project
 
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path / 'storage'}")
     music_dir = tmp_path / "music_src"
@@ -224,13 +220,33 @@ async def test_selective_music_import_reconciles_searchable_recording(database, 
         assert len(track.meta["waveform_peaks"]) == 72
         assert track.meta["origin"] == "estimated" and track.meta["beats"]
 
+        owner = await _user(database)
+        project = await _project(database, owner)
+        snapshot = await snapshot_music_track(db, track, owner_id=owner)
+        assert snapshot.meta["music"]["music_id"] == str(track.id)
+        assert snapshot.storage_key != track.file_path
+
+        output = Output(project_id=project, type="clip", render_spec={"music": {"music_id": str(track.id)}})
+        db.add(output)
+        await db.commit()
+        with pytest.raises(MusicInUseError) as blocked:
+            await delete_music(db, track.id)
+        assert blocked.value.count == 1
+        assert await storage.read(track.file_path) == sample_bytes
+
+        await db.delete(output)
+        await db.flush()
+        await delete_music(db, track.id)
+        assert not await storage.exists(track.file_path)
+        assert await storage.read(snapshot.storage_key) == sample_bytes
+
 
 async def test_music_clips_for_window_source_start_offset_and_wrap():
     from uuid import uuid4
 
     from app.editing.schemas import VersionSettings
     from app.editing.timing import SOURCE_TIMEBASE
-    from app.skills.blueprint import music_clips_for_window
+    from app.editing.revisions import music_clips_for_window
 
     settings_obj = VersionSettings(width=1920, height=1080, timebase=3000)
     src_id = uuid4()

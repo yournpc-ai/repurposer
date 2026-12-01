@@ -10,7 +10,6 @@ Covers:
 
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -266,7 +265,7 @@ async def test_tool_loop_clears_active_rejections_after_tool_succeeds_and_redire
         ok: bool = True
 
     create_tool = ChatTool(name="create_video", terminal=False, description="create", params_model=CreateArgs)
-    edit_tool = ChatTool(name="update_motion_block", terminal=False, description="edit", params_model=EditArgs)
+    edit_tool = ChatTool(name="edit_text", terminal=False, description="edit", params_model=EditArgs)
     answer_tool = ChatTool(name="answer", terminal=True, description="answer", params_model=AnswerArgs)
 
     scripted = [
@@ -277,8 +276,8 @@ async def test_tool_loop_clears_active_rejections_after_tool_succeeds_and_redire
         ToolGeneration(content="", tool_calls=[ToolCall(id="c2", name="create_video", arguments={"valid": True})]),
         # Iter 3: model accidentally calls retired create_video after v1 exists
         ToolGeneration(content="", tool_calls=[ToolCall(id="c3", name="create_video", arguments={"valid": True})]),
-        # Iter 4: model follows actionable redirect to update_motion_block
-        ToolGeneration(content="", tool_calls=[ToolCall(id="c4", name="update_motion_block", arguments={"note": "fix"})]),
+        # Iter 4: model follows actionable redirect to edit_text
+        ToolGeneration(content="", tool_calls=[ToolCall(id="c4", name="edit_text", arguments={"note": "fix"})]),
         # Iter 5: finishes cleanly
         ToolGeneration(content="已基于初稿 v1 完成修订。", tool_calls=[ToolCall(id="c5", name="answer", arguments={"ok": True})]),
     ]
@@ -315,7 +314,7 @@ async def test_tool_loop_clears_active_rejections_after_tool_succeeds_and_redire
                 fail_count += 1
                 return f"duration mismatch #{fail_count}"
             return ToolObservation("saved v1", ok=True, version_saved=True)
-        if name == "update_motion_block":
+        if name == "edit_text":
             return ToolObservation("edited v2", ok=True, version_saved=True)
         return None
 
@@ -333,7 +332,7 @@ async def test_tool_loop_clears_active_rejections_after_tool_succeeds_and_redire
         AGENTS.pop(agent_name, None)
     assert result.no_progress_tool is None
     assert result.tool_name == "answer"
-    assert "update_motion_block" in result.calls
+    assert "edit_text" in result.calls
     assert seen_feedback, "expected actionable redirect telling model to use edit tools instead of create_video"
     # Full forensic log still records all 3 rejections
     assert len(result.rejections) == 3
@@ -361,7 +360,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
 
     sfx_tool = ChatTool(name="generate_sfx", description="sfx", params_model=EmptyArgs, terminal=False)
     preview_tool = ChatTool(name="preview_range", description="preview", params_model=EmptyArgs, terminal=False)
-    edit_tool = ChatTool(name="update_motion_block", description="edit", params_model=EmptyArgs, terminal=False)
+    edit_tool = ChatTool(name="edit_text", description="edit", params_model=EmptyArgs, terminal=False)
     answer_tool = ChatTool(name="answer", description="done", params_model=AnswerArgs, terminal=True)
 
     observed_requests: list[list[dict]] = []
@@ -380,7 +379,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
             if self.step == 2:
                 return ToolGeneration(content="", tool_calls=[ToolCall(id="c2", name="preview_range", arguments={})])
             if self.step == 3:
-                return ToolGeneration(content="", tool_calls=[ToolCall(id="c3", name="update_motion_block", arguments={})])
+                return ToolGeneration(content="", tool_calls=[ToolCall(id="c3", name="edit_text", arguments={})])
             return ToolGeneration(content="ok", tool_calls=[ToolCall(id="c4", name="answer", arguments={"text": "ok"})])
 
     current_version = ["composition:v1:d1"]
@@ -405,7 +404,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
                 valid_for_key="composition:v2:d2",
                 project_text='{"window_seconds": [0, 12], "frames_omitted": true}',
             )
-        if name == "update_motion_block":
+        if name == "edit_text":
             current_version[0] = "composition:v3:d3"
             return ToolObservation('{"edited": "clp_mg_14"}', ok=True, version_saved=True)
         return None
@@ -455,29 +454,6 @@ def test_search_voices_uses_voices_activity_key():
     assert tools["search_music"].presentation.active_key == "chat.inspecting.music"
 
 
-def test_coerce_motion_block_props_covers_zoom_follows_click_and_int_fields():
-    from app.editing.revisions import coerce_motion_block_props
-    from app.editing.schemas import validate_motion_block_props
-
-    coerced = coerce_motion_block_props(
-        "zoom_follows_click",
-        {
-            "theme": "dark",
-            "headline": "Every figure keeps its evidence",
-            "target_x": "0.84",
-            "target_y": "0.45",
-            "zoom_scale": "1.7",
-            "click_at_ratio": "0.4",
-            "show_backdrop": "true",
-        },
-    )
-    validated = validate_motion_block_props("zoom_follows_click", coerced)
-    assert validated.target_x == 0.84
-    assert validated.target_y == 0.45
-    assert validated.click_at_ratio == 0.4
-    assert validated.show_backdrop is True
-
-
 def test_project_editor_reply_preserves_workbench_deep_links():
     from app.chat.editor import project_editor_reply
 
@@ -500,7 +476,7 @@ def test_project_editor_reply_preserves_workbench_deep_links():
 
 def test_pause_tags_strip_from_captions_and_parse_minimax_cues():
     from app.editing.caption_timing import (
-        build_motion_block_caption_phrases,
+        build_shot_caption_phrases,
         strip_pause_tags,
     )
     from app.providers.voice import _parse_subtitle_cues
@@ -524,178 +500,12 @@ def test_pause_tags_strip_from_captions_and_parse_minimax_cues():
     assert len(cues) == 1
     assert "<#" not in cues[0]["text"]
 
-    phrases, bilingual = build_motion_block_caption_phrases(
+    phrases, bilingual = build_shot_caption_phrases(
         raw, cues=None, duration_ms=3400.0, language="en"
     )
     assert bilingual is False
     assert phrases
     assert all("<#" not in p.text for p in phrases)
-
-
-def test_resolve_motion_block_cue_phrases_maps_words_to_numeric_props():
-    from app.chat.editor_create import resolve_motion_block_cue_phrases
-    from app.editing.revisions import coerce_motion_block_props
-    from app.editing.schemas import validate_motion_block_props
-
-    narration = "Live valuation shows £18.7m enterprise value <#0.3#> backed by 94% evidence coverage."
-    cues = [{"text": "Live valuation shows £18.7m enterprise value backed by 94% evidence coverage.", "time_begin": 0.0, "time_end": 4200.0}]
-
-    resolved_metrics = resolve_motion_block_cue_phrases(
-        "metric_grid",
-        {
-            "title": "Live Valuation",
-            "items": [
-                {"value": "£18.7m", "label": "Enterprise Value", "cue_phrase": "£18.7m"},
-                {"value": "94%", "label": "Evidence Coverage", "cue_phrase": "94%"},
-            ],
-        },
-        narration=narration,
-        cues=cues,
-        duration_s=4.8,
-        speech_lead_s=0.15,
-        language="en",
-    )
-    validated_metrics = validate_motion_block_props(
-        "metric_grid", coerce_motion_block_props("metric_grid", resolved_metrics)
-    )
-    assert validated_metrics.items[0].reveal_at_s is not None
-    assert validated_metrics.items[1].reveal_at_s is not None
-    assert validated_metrics.items[0].reveal_at_s < validated_metrics.items[1].reveal_at_s
-
-    resolved_showcase = resolve_motion_block_cue_phrases(
-        "product_showcase",
-        {
-            "cursor": {"x": 0.5, "y": 0.4, "cue_phrase": "£18.7m"},
-            "callout_steps": [
-                {"x": 0.3, "y": 0.3, "width": 0.25, "height": 0.15, "label": "Value", "cue_phrase": "£18.7m"},
-                {"x": 0.6, "y": 0.3, "width": 0.25, "height": 0.15, "label": "Coverage", "cue_phrase": "94%"},
-            ],
-        },
-        narration=narration,
-        cues=cues,
-        duration_s=4.8,
-        speech_lead_s=0.15,
-        language="en",
-    )
-    validated_showcase = validate_motion_block_props(
-        "product_showcase", coerce_motion_block_props("product_showcase", resolved_showcase)
-    )
-    assert validated_showcase.cursor is not None
-    assert validated_showcase.cursor.click_at_s > 0.5
-    assert len(validated_showcase.callout_steps) == 2
-    assert validated_showcase.callout_steps[0].end_s <= validated_showcase.callout_steps[1].start_s
-
-
-@pytest.mark.parametrize(("block", "props", "times"), [
-    ("zoom_follows_click", {"target_x": 0.5, "target_y": 0.6, "click_at_ratio": 0.3,
-                            "cue_phrase": "Launch"}, {"click_at_s": 1.55}),
-    ("browser_url_load", {"url_text": "example.org", "type_cue_phrase": "Prepare", "load_cue_phrase": "Launch"},
-     {"type_at_s": 0.35, "load_at_s": 1.55}),
-    ("browser_url_load", {"url_text": "example.org", "cue_phrase": "Launch"}, {"load_at_s": 1.55}),
-    ("kinetic_beat", {"mode": "typewriter_swap", "words": ["Prepare", "Launch"]}, {"word_reveals_s": [0.35, 1.55]}),
-    ("kinetic_beat", {"mode": "slot_flip", "words": ["Ready", "Go"], "word_cues": ["Prepare", "Launch"]},
-     {"word_reveals_s": [0.35, 1.55]}),
-    ("statement_hook", {"headline": "Prepare Launch", "highlight_phrase": "Launch"},
-     {"word_reveals_s": [0.35, 1.55], "highlight_at_s": 1.47}),
-])
-def test_interaction_uses_acoustic_onsets_and_serializes_only_numeric_cues(block, props, times):
-    from app.chat.editor_create import resolve_motion_block_cue_phrases
-    from app.editing.schemas import validate_motion_block_props
-
-    words = [{"word": "Prepare", "time_begin": 200, "time_end": 650},
-             {"word": "Launch", "time_begin": 1400, "time_end": 2000}]
-    def resolve(narration):
-        result = resolve_motion_block_cue_phrases(block, props, narration=narration,
-            cues=[{"text": "Prepare Launch", "time_begin": 0, "time_end": 2000, "words": words}], duration_s=4)
-        return validate_motion_block_props(block, result).model_dump(mode="json")
-
-    saved = resolve("Prepare Launch")
-    for key, value in times.items():
-        assert saved[key] == value
-        assert key not in resolve(None)
-    assert not {"cue_phrase", "type_cue_phrase", "load_cue_phrase", "word_cues"} & saved.keys()
-
-
-def test_unmatched_statement_hook_is_not_artificially_stretched():
-    from app.chat.editor_create import resolve_motion_block_cue_phrases
-
-    words = [{"word": "Prepare", "time_begin": 200, "time_end": 650},
-             {"word": "Launch", "time_begin": 1400, "time_end": 2000}]
-    result = resolve_motion_block_cue_phrases(
-        "statement_hook",
-        {"headline": "另一句"},
-        narration="Prepare Launch",
-        cues=[{"text": "Prepare Launch", "time_begin": 0, "time_end": 2000, "words": words}],
-        duration_s=4,
-    )
-    assert "word_reveals_s" not in result
-
-
-@pytest.mark.parametrize("spoken", ["一千八百万", "eighteen million", "18m", "十八"])
-def test_metric_sync_warnings_distinguish_precision_density_and_unmatched_cues(spoken):
-    from app.chat.editor_create import resolve_motion_block_cue_phrases
-
-    props = {"items": [{"value": "£18.7m", "label": "估值"}, {"value": "94%", "label": "覆盖率"},
-                       {"value": "03", "label": "待审阅", "cue_phrase": "拼写错误"}]}
-    warnings = []
-    resolve_motion_block_cue_phrases("metric_grid", props, narration=f"估值{spoken}，覆盖率百分之九十四。",
-                                     cues=None, duration_s=3.1, spoken_seconds=2.5, warnings=warnings)
-    assert {w["kind"] for w in warnings} == {"numeric_parity", "density", "unmatched_cue"}
-    assert [(w["item_index"], w["visual"], w["spoken"]) for w in warnings if w["kind"] == "numeric_parity"] == [
-        (0, "18.7m", spoken)]
-
-    for precise in ("一千八百七十万", "eighteen point seven million", "18.7m"):
-        warnings.clear()
-        resolve_motion_block_cue_phrases("metric_grid", {"items": props["items"][:2]},
-            narration=f"{precise}，九十四。", cues=None, duration_s=3.1, warnings=warnings)
-        assert warnings == []
-
-
-def test_visual_click_uses_the_whole_spoken_number_after_a_similar_number():
-    from app.chat.editor_create import resolve_motion_block_cue_phrases
-
-    words = [{"word": "194", "time_begin": 0, "time_end": 300},
-             {"word": ", then ", "time_begin": 330, "time_end": 550},
-             {"word": "94", "time_begin": 1200, "time_end": 1600}]
-    warnings = []
-    result = resolve_motion_block_cue_phrases("zoom_follows_click", {"cue_phrase": "ninety-four"},
-        narration="194, then 94", cues=[{"words": words, "time_begin": 0, "time_end": 1600}],
-        duration_s=2.1, warnings=warnings)
-    assert result["click_at_s"] == 1.35
-    assert warnings == []
-
-
-def test_unmatched_final_callout_has_a_valid_window_and_nonblocking_warning():
-    from app.chat.editor_create import resolve_motion_block_cue_phrases
-    from app.editing.schemas import validate_motion_block_props
-
-    box = dict(x=0.1, y=0.2, width=0.3, height=0.2)
-    warnings = []
-    result = resolve_motion_block_cue_phrases("product_showcase", {"callout_steps": [
-        {**box, "label": "Open", "cue_phrase": "Open", "zoom_scale": 2.2},
-        {**box, "label": "Detail", "cue_phrase": "Missing"},
-    ]}, narration="Open", cues=[{"text": "Open", "time_begin": 1600, "time_end": 1800}],
-        duration_s=2.0, warnings=warnings)
-    first, last = validate_motion_block_props("product_showcase", result).callout_steps
-    assert first.start_s < first.end_s <= last.start_s < last.end_s <= 2
-    assert [w["kind"] for w in warnings] == ["unmatched_cue"]
-
-
-def test_closed_timing_props_check_zoom_and_token_shape():
-    from app.editing.schemas import validate_motion_block_props
-
-    step = dict(x=0.1, y=0.2, width=0.3, height=0.4, label="Data", start_s=0, end_s=2)
-    for zoom in (1, 2.2):
-        props = validate_motion_block_props("product_showcase", {"callout_steps": [{**step, "zoom_scale": zoom}]})
-        assert props.callout_steps[0].zoom_scale == zoom
-    for patch in ({"zoom_scale": 2.21}, {"zoom_scale": 0.99}, {"cue_phrase": "Data"}):
-        with pytest.raises(ValueError):
-            validate_motion_block_props("product_showcase", {"callout_steps": [{**step, **patch}]})
-    for block, props in [("statement_hook", {"headline": "One two"}),
-                         ("kinetic_beat", {"mode": "slot_flip", "words": ["One", "two"]})]:
-        for times in ([1], [1, 0], [0, float("inf")], [-1, 0]):
-            with pytest.raises(ValueError):
-                validate_motion_block_props(block, {**props, "word_reveals_s": times})
 
 
 def test_narration_synth_config_distinguishes_speed_and_emotion():

@@ -164,7 +164,6 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     statements = facts.get("guard_statements", ())
     context["capabilities"] = {
         "visual_components": any(t.name == "insert_visual_component" for t in facts["tools"]),
-        "bound_external_skill": any(t.name == "instantiate_skill_blueprint" for t in facts["tools"]),
     }
     context["available_skills"] = facts.get("available_skills", [])
     context["creative_catalog"] = {"style_presets": editor_catalog_guidance()["style_presets"]}

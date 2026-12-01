@@ -8,10 +8,9 @@ from uuid import UUID
 import pytest
 
 from app.agents.tool_loop import BatchDeclared, ContextSnapshot, ReadExecuting
-from app.chat.editor import InsertMotionBlockArgs, _remember_labels, project_editor_reply
+from app.chat.editor import _remember_labels, project_editor_reply
 from app.chat.intent import intent_router
 from app.chat.prompts import assemble_video_round
-from app.editing.catalog import MOTION_BLOCK_CATALOG
 from app.providers.llm.base import ToolCall, ToolGeneration
 
 pytestmark = pytest.mark.unit
@@ -42,9 +41,6 @@ def test_h4_h5_redaction_catalog_guidance_and_local_storage(tmp_path, monkeypatc
     assert assembly.project_reply is not None
     assert "27c839ec" not in assembly.project_reply("组合 27c839ec 已保存")
 
-    # H5: metric_grid unit guidance in catalog & schema
-    assert "items[].value" in MOTION_BLOCK_CATALOG["metric_grid"]["desc"]
-    assert "items[].value" in InsertMotionBlockArgs.model_fields["props"].description
 
 
 class _PendingSideScriptedClient:

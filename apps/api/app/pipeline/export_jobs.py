@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, select, text
 
 from app.config import settings
 from app.editing.store import content_of
@@ -22,14 +22,13 @@ from app.pipeline.outputs import export_file_referenced
 from app.pipeline.rendering import _absolutize, _probe_artifacts
 from app.platform.project_context import lock_project_for_job
 from app.platform.billing import hold_export, settle_export
+from app.providers import storage
 from app.providers.storage import (
-    delete_file,
     exists,
     matches_export_location,
     object_head,
     presign_upload,
     export_root,
-    LEGACY_EXPORT_PREFIX,
 )
 
 LEASE = timedelta(seconds=45)
@@ -69,10 +68,7 @@ async def enqueue_export(db, project, receipt, spec, credits):
             .where(
                 Output.project_id == project.id,
                 Output.composition_version_id == UUID(ref["composition_version_id"]),
-                or_(
-                    Output.files["video"].as_string().startswith(export_root()),
-                    Output.files["video"].as_string().startswith(export_root(LEGACY_EXPORT_PREFIX)),
-                ),
+                Output.files["video"].as_string().startswith(export_root()),
                 ExportJob.status == "succeeded",
                 ExportJob.render_spec == spec,
             )
@@ -497,7 +493,7 @@ async def execute_export(job_id, token):
                         try:
                             head = await object_head(location)
                             if head and head.get("Metadata", {}).get("export-upload") == receipt.intent["upload_started_by"]:
-                                await delete_file(location)
+                                await storage.delete(location)
                         except (BotoCoreError, ClientError, OSError):
                             await _defer_upload_check(db, job, receipt, project)
                             return

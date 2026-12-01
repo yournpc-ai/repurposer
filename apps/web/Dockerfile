@@ -16,6 +16,8 @@ WORKDIR /repo
 # Workspace descriptors first for a cached install layer.
 COPY pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY patches/ patches/
+COPY packages/html-runtime-contract/package.json packages/html-runtime-contract/package.json
+COPY packages/motion-math/package.json packages/motion-math/package.json
 COPY packages/sound-engine/package.json packages/sound-engine/package.json
 COPY packages/video-spec/package.json packages/video-spec/package.json
 COPY packages/video-remotion/package.json packages/video-remotion/package.json
@@ -24,6 +26,8 @@ COPY apps/web/package.json apps/web/package.json
 RUN pnpm install --filter web... --frozen-lockfile
 
 # Source + build.
+COPY packages/html-runtime-contract packages/html-runtime-contract
+COPY packages/motion-math packages/motion-math
 COPY packages/sound-engine packages/sound-engine
 COPY packages/video-spec packages/video-spec
 COPY packages/video-remotion packages/video-remotion

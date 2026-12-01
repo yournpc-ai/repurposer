@@ -16,8 +16,7 @@ from app.editing.primitives import (
     ParticleTransitionPrimitive,
     TypographyPrimitive,
 )
-from app.editing.style_v2 import StyleGuideV2, upgrade_legacy_composition_style
-from app.editing.styles import STYLE_PRESETS, CompositionStyle, resolve_style_tokens
+from app.editing.style_v2 import StyleGuideV2
 
 PACKAGE = Path(__file__).resolve().parents[4] / "packages" / "motion-math"
 SOURCE = "M 0 0 H 20 V 12 H 0 Z"
@@ -53,46 +52,8 @@ PARTICLE = {
 }
 
 
-@pytest.mark.parametrize("preset", STYLE_PRESETS)
-def test_lossless_upgrade_reads_all_legacy_overrides(preset):
-    raw = {
-        "preset_id": preset,
-        "canvas_bg": "#0f1829",
-        "accent_color": "#9cadbf",
-        "theme": "light",
-        "backdrop_style": "clean",
-    }
-    legacy = CompositionStyle.model_validate(raw)
-    tokens = resolve_style_tokens(legacy)
-    guide = upgrade_legacy_composition_style(legacy)
-    assert guide == upgrade_legacy_composition_style(raw)
-    assert guide.theme == tokens["theme"]
-    assert guide.palette == {
-        role: tokens[role]
-        for role in (
-            "canvas_bg",
-            "surface_bg",
-            "ink",
-            "secondary_ink",
-            "line_color",
-            "accent",
-            "accent_secondary",
-            "accent_ink",
-            "accent_text",
-        )
-    }
-    assert guide.texture == "clean"
-    assert guide.mode == "custom"
-    assert guide.legacy_source.model_dump() == raw
-    assert guide.legacy_source is not legacy
-    assert StyleGuideV2.model_validate_json(guide.model_dump_json()) == guide
-    assert "preset_id" not in guide.model_dump()
-    assert "default_transition" not in guide.model_dump()
-
-
 def test_auto_and_reference_guidance_serialize_independently_of_composition():
     assert StyleGuideV2().mode == "auto"
-    assert upgrade_legacy_composition_style(None) == StyleGuideV2()
     assert "preset_id" not in json.dumps(StyleGuideV2.model_json_schema())
     reference_id = "37d00118-a51c-4081-ab14-bb23233450b1"
     raw = {

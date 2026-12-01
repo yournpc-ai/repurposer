@@ -92,13 +92,8 @@ def cut():
                        style={"font_size": 12, "color": "#FDF2EA", "weight": 800},
                        animations=[animation("title", "opacity")])
     shape = scene_clip("ellipse", 0, 6, "shape", shape="ellipse", fill="#D2DCBC")
-    grid = scene_clip("grid", 8, 15, "motion_block", block_id="editorial_grid_frame",
-                      props={"headline": "Private approval", "annotations": ["Private label"],
-                             "grid_beats_s": [0.1], "mode": "swiss_grid"},
-                      resources=[{"path": "private/meeting.mp4", "snapshot_id": footage[0],
-                                  "snapshot_digest": footage[1]["digest"], "content_type": "video/mp4",
-                                  "source_start_frame": 2, "source_end_frame": 17, "muted": False,
-                                  "playback_rate": 1.5}])
+    grid = scene_clip("grid", 8, 18, "video", source=footage, trim=(2, 17), muted=False)
+    grid.playback_rate = 1.5
     tracks = [
         track("captions", "title", 4, title), track("decoration", "overlay", 2, shape),
         track("grid_track", "overlay", 3, grid),
@@ -185,10 +180,8 @@ def test_multitrack_slots_match_original_cuts_and_zod(cut):
     assert after["title"]["object"]["style"] == before["title"]["object"]["style"]
     assert after["title"]["animations"] == before["title"]["animations"]
     assert next(s["code"] for s in slots if s["clip_id"] == "title") in after["title"]["object"]["text"]
-    assert after["grid"]["object"]["props"]["grid_beats_s"] == [0.1]
-    res = after["grid"]["object"]["resources"][0]
-    assert (res["muted"], res["source_start_frame"], res["source_end_frame"], res["playback_rate"]) == (True, 2, 17, 1.5)
-    assert after["grid"]["source"]["url"] == res["url"]
+    assert after["grid"]["object"]["muted"] is True
+    assert (after["grid"]["source"]["start_frame"], after["grid"]["source"]["end_frame"]) == (2, 17)
     for role in ("voice", "music", "sfx", "foley"):
         assert after[role] == before[role]
     zod(demo)

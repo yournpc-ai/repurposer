@@ -32,14 +32,11 @@ from app.models.schemas import (
     CompareVideoFramesArgs,
     SearchSfxArgs,
     SelectMusicArgs,
-    SelectVideoPresetArgs,
     SelectVoiceArgs,
     ShowMusicCandidatesArgs,
-    ShowVideoPresetsArgs,
     LoadSkillArgs,
     ShowVoiceCandidatesArgs,
     SkillReference,
-    VideoPresetChoice,
 )
 from app.models.tables import Message, Project
 
@@ -181,10 +178,8 @@ async def video_context_lines(
         )
         .order_by(Message.seq)
     )).scalars())
-    from app.tools.video.presets import video_preset_candidate_context_lines
     lines = [
         *audio_candidate_context_lines(candidate_logs),
-        *video_preset_candidate_context_lines(candidate_logs),
     ]
     if skill is not None:
         lines.append(
@@ -701,88 +696,6 @@ async def catalog_seat(project, name, args):
         else:
             result = await search_catalog(db, project.user_id, kind, args)
     return ToolObservation(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
-
-
-async def show_video_presets_seat(
-    *,
-    project: Project,
-    args: ShowVideoPresetsArgs,
-    on_candidates,
-    composition_style=None,
-) -> ToolObservation:
-    """Present real dynamic native Presets through the existing candidate channel."""
-
-    from app.tools.video.presets import VideoPresetError, show_video_preset_candidates
-
-    try:
-        from app.editing.styles import CompositionStyle
-
-        style = CompositionStyle.model_validate(composition_style) if composition_style else None
-        payload = show_video_preset_candidates(args.preset_ids, composition_style=style)
-    except VideoPresetError as exc:
-        return ToolObservation(f"show_video_presets rejected: {exc}", ok=False)
-    await on_candidates(payload)
-    facts = {
-        "candidate_set_id": payload["candidate_set_id"],
-        "members": [
-            {
-                "member_index": index,
-                "ordinal": index + 1,
-                "preset_id": member["preset_id"],
-                "duration_seconds": member["duration_seconds"],
-            }
-            for index, member in enumerate(payload["members"])
-        ],
-    }
-    return ToolObservation(
-        "事实：已展示 2–4 个真实的原生 Preset 预览。未创建 CompositionVersion 或 Run，用户尚未选择或表示制作意图。可在卡片播放。简要比较并请用户按序号选择，然后结束本轮。\n"
-        + json.dumps(facts, ensure_ascii=False)
-    )
-
-
-async def select_video_preset_seat(
-    *,
-    project: Project,
-    args: SelectVideoPresetArgs,
-    on_candidates,
-) -> ToolObservation:
-    """Validate and repaint one original candidate; this is never an edit or Run."""
-
-    from app.models.database import AsyncSessionLocal
-    from app.tools.video.presets import (
-        VideoPresetError,
-        resolve_video_preset_choice,
-    )
-
-    try:
-        async with AsyncSessionLocal() as candidate_db:
-            preset_id = await resolve_video_preset_choice(
-                candidate_db,
-                project=project,
-                choice=VideoPresetChoice(
-                    candidate_set_id=args.candidate_set_id,
-                    member_index=args.member_index,
-                ),
-            )
-    except (VideoPresetError, ValueError) as exc:
-        return ToolObservation(
-            f"select_video_preset rejected: {exc}; no selection or version was written",
-            ok=False,
-        )
-    await on_candidates({
-        "kind": "selection",
-        "candidate_set_id": str(args.candidate_set_id),
-        "selected": [args.member_index],
-    })
-    return ToolObservation(json.dumps({
-        "candidate_set_id": str(args.candidate_set_id),
-        "member_index": args.member_index,
-        "ordinal": args.member_index + 1,
-        "preset_id": preset_id,
-        "selection_only": True,
-        "version_written": False,
-        "run_created": False,
-    }, ensure_ascii=False))
 
 
 async def search_sfx_seat(

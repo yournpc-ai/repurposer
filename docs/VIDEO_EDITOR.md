@@ -22,7 +22,7 @@ Agent 组织原生文字、可调整的图层、时间与几何原语。首稿�
 
 ### 2.1 HTML 草稿点选与框选
 
-Workbench 列出每个版本的 `content_digest` 与 `supports_html_runtime`。打开支持 HTML 的草稿时，已有 `html_runtime` 可直接挂载，否则向该项目和版本的 `runtime-bundle` 发布端点发起 POST，一次取得 API 入口、v1 清单与音频事件。API 校验所有者并从不可变版本编译，Render 校验包内字节。历史 `motion_block` 和 `custom_component` 草稿继续按窗口读取 Remotion spec。
+Workbench 列出每个版本的 `content_digest` 与 `supports_html_runtime`。打开支持 HTML 的草稿时，向该项目和版本的 `runtime-bundle` 发布端点发起 POST，一次取得 API 入口、v1 清单与音频事件。API 校验所有者并从不可变版本编译，Render 校验包内字节。含 `custom_component` 的草稿按窗口读取 Remotion spec。
 
 浏览器凭限路径 HttpOnly Cookie 打开 API 代理入口。沙箱内的字体、媒体与宿主音频加载器凭短期票据读取包内资产。票据绑定登录会话和版本，最长有效 15 分钟，退出登录即失效。Render 通过 `ROOKIE_PREVIEW_MEDIA_ORIGINS` 配置远程素材的 HTTPS 源。代理透传入口的 CSP，沙箱 iframe 发出 `ready` 时即可在第 0 帧引用对象。[HTML 运行时契约](HTML_RUNTIME_CONTRACT.md#1-包入口身份与加载策略)
 

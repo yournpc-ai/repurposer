@@ -179,40 +179,13 @@ def _candidate_errors(exc: Exception) -> list[dict]:
 
 
 def content_of(version: CompositionVersion) -> CompositionContent:
-    """Reassemble typed content, mapping only legacy persisted Generator names.
-
-    The compatibility copy never writes the version row or recomputes its stored
-    content_digest; every newly saved version serializes ``producer`` only.
-    """
-    timeline = deepcopy(version.timeline)
-    if isinstance(timeline, dict):
-        for track in timeline.get("tracks") or []:
-            if not isinstance(track, dict):
-                continue
-            for clip in track.get("clips") or []:
-                if not isinstance(clip, dict):
-                    continue
-                obj = clip.get("object")
-                if not isinstance(obj, dict) or obj.get("kind") != "generator":
-                    continue
-                legacy_runtime = obj.get("runtime")
-                if not isinstance(legacy_runtime, str):
-                    continue
-                producer = {
-                    "drawing-v1": "draw-2d",
-                    "component-v1": "remotion-project",
-                    "image-v1": "image-generation",
-                }.get(legacy_runtime)
-                if producer is not None and "producer" not in obj:
-                    obj.pop("runtime")
-                    obj["producer"] = producer
     return CompositionContent(
         schema_version=version.schema_version,
         settings=version.settings,
         creative_state=version.creative_state,
         sources=version.sources,
         scenes=version.scenes,
-        timeline=timeline,
+        timeline=version.timeline,
     )
 
 

@@ -126,8 +126,8 @@ uv run python scripts/inspect_model_trace.py --id <project/conversation/turn/mod
 |:---|:---|:---|
 | 应用组合根与 Alembic 迁移一致 | `test/infra/test_platform_boot_and_migrations.py` | 活 API 健康检查与迁移实测 |
 | 支付、积分、计量与报价 | `test/unit/test_billing_and_payments.py` | 真实 webhook、费用确认与钱包台账 |
-| 风格、字幕、动效块、音效与 video-spec Py↔TS 一致性 | `test/unit/test_composition_style_parity.py` / `test_text_style_parity.py` / `test_motion_blocks_and_sound.py` / `test/unit/test_video_spec_and_generator.py` | `packages/video-spec`、`packages/sound-engine` 与浏览器渲染 |
-| Chat-Origin 创作、编辑、音效、观察、侧聊、多会话与工作台 | `test/chat_origin/test_chat_creation_and_motion_blocks.py` / `test_chat_editing_and_audio.py` / `test_chat_observation_and_side_chat.py` / `test_chat_multiconv_compact_eval_workbench.py` | `make eval-chat` 真实 SSE 与视听流校验 |
+| 风格、字幕、音效与 video-spec Py↔TS 一致性 | `test/unit/test_composition_style_parity.py` / `test_text_style_parity.py` / `test_sound_and_editing_contracts.py` / `test/unit/test_video_spec_and_generator.py` | `packages/video-spec`、`packages/sound-engine` 与浏览器渲染 |
+| Chat-Origin 创作、编辑、音效、观察、侧聊、多会话与工作台 | `test/chat_origin/test_chat_creation.py` / `test_chat_editing_and_audio.py` / `test_chat_observation_and_side_chat.py` / `test_chat_multiconv_compact_eval_workbench.py` | `make eval-chat` 真实 SSE 与视听流校验 |
 | Skill 蓝图、槽位预览、包安全与内置技能 | `test/unit/test_skills_and_packages.py` / `test/chat_origin/test_chat_blueprints_and_slot_promo.py` | 真实多幕复用与浏览器槽位预览 |
 | 付费授权、导出/停止竞态、交付与产物探针 | `test/chat_origin/test_chat_delivery_and_media_races.py` / `test/chat_origin/test_export_stop_races.py` / `test/unit/test_previews_and_probes.py` | 明确授权的制作与 worker 恢复 |
 | Composition CAS 写口、存储与作业删锁 | `test/infra/test_compositions_store.py` / `test/infra/test_storage_and_exports.py` / `test/infra/test_projects_and_jobs.py` / `test/infra/test_account_settings.py` | 真实并发写入、对象存储与发布回执 |

@@ -26,7 +26,7 @@ def price_text_tokens(
     provider: str | None = None,
     model: str | None = None,
 ) -> float:
-    """Price an estimate or a legacy aggregate against its owning provider."""
+    """Price an estimate or aggregate token usage against its owning provider."""
     selected = provider or (
         "deepseek" if model and model.startswith("deepseek-")
         else "gemini" if model and model.startswith("gemini-")

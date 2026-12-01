@@ -2,7 +2,7 @@ import React from "react";
 import { useVideoConfig } from "remotion";
 
 import {
-  resolveBlockStyle,
+  resolveComponentStyle,
   type BackdropStyle,
   type CardTreatment,
   type ResolvedStyleTokens,
@@ -30,17 +30,12 @@ export function resolveMotionKitTokens(
   compositionStyle?: ResolvedStyleTokens,
   override?: { theme?: "dark" | "light" | null; accent?: string | null; backdropStyle?: BackdropStyle | null },
 ): MotionKitTokens {
-  const resolved = resolveBlockStyle(
+  const resolved = resolveComponentStyle(
     compositionStyle,
     {
       theme: override?.theme ?? null,
       accent_color: override?.accent ?? null,
       backdrop_style: override?.backdropStyle ?? null,
-    },
-    {
-      theme: "dark",
-      accent: "#14B8A6",
-      backdrop_style: "ambient_mesh",
     },
   );
   return {

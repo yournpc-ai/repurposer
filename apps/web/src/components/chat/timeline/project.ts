@@ -79,7 +79,7 @@ function appendUnits(messages: OverlayMessage[], units: ConversationUnit[]) {
         })
       }
       const hasStructuredContent = Boolean(
-        m.blocks?.length || m.qa || m.outputRefs?.length || m.candidates || m.suggestions?.length || m.meta,
+        m.blocks?.length || m.qa || m.outputRefs?.length || m.candidates || m.meta,
       )
       // Background job execution status ("正在渲染 MP4。" / "正在生成旁白。" /
       // "正在生成音乐。" / "正在生成图片。" / "Generating narration.") belongs
@@ -167,7 +167,6 @@ export function buildConversationBlocks(units: ConversationUnit[]): Conversation
         unit.kind !== "message" ||
         unit.message.role !== "user" ||
         (unit.message.assets?.length ?? 0) > 0 ||
-        unit.message.focus != null ||
         !unit.message.answeredQuestionId ||
         !optionQuestionIds.has(unit.message.answeredQuestionId),
     )

@@ -62,8 +62,6 @@ _EMOJI = {
     "unicode_range": _EMOJI_UNICODE_RANGE,
 }
 
-LEGACY_FONT_SET_DIGEST = "11c92f6b5efd1a6b91ed87e04d82ddbf961fd40a6d5d6be2e36d33b2e0d272b3"
-_LEGACY_FONT_FILES = (_REGULAR, _BOLD, _EMOJI)
 FONT_FILES = (_REGULAR, _BOLD, _BLACK, _EMOJI)
 
 
@@ -145,20 +143,13 @@ DISPLAY_FONTS: dict[str, dict[str, Any]] = {
         "format": "truetype",
         "digest": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda",
     },
-    # Legacy read-only faces kept intact so historical CompositionVersion digests never break.
+    # The flagship showcase authors this face explicitly.
     "editorial-serif": {
         "filename": "DejaVuSerif.ttf",
         "family": "DejaVu Serif",
         "weight": 400,
         "format": "truetype",
         "digest": "107244956e9962b9e96faccdc551825e0ae0898ae13737133e1b921a2fd35ffa",
-    },
-    "terminal-mono": {
-        "filename": "DejaVuSansMono.ttf",
-        "family": "DejaVu Sans Mono",
-        "weight": 400,
-        "format": "truetype",
-        "digest": "602ec86b8948cfcd956482fe64f94c36c867770149ef2f791d4613f443bcecb3",
     },
 }
 
@@ -279,10 +270,6 @@ def _font_set_digest(files: tuple[dict[str, Any], ...], font_id: str = FONT_ID) 
 
 FONT_SET_DIGEST = _font_set_digest(FONT_FILES)
 DISPLAY_DIGESTS = {key: _font_set_digest((face, *FONT_FILES), key) for key, face in DISPLAY_FONTS.items()}
-_FONT_SETS = {
-    LEGACY_FONT_SET_DIGEST: _LEGACY_FONT_FILES,
-    FONT_SET_DIGEST: FONT_FILES,
-}
 
 
 def font_storage_key(filename: str, digest: str) -> str:
@@ -293,15 +280,13 @@ def font_storage_key(filename: str, digest: str) -> str:
 def font_resources(font_id: str, set_digest: str, weights: set[int]) -> list[dict[str, Any]]:
     """Resolve the immutable files needed by the requested CSS weights.
 
-    Chromium's established matching law is explicit: 400/500 use Regular,
-    600/700/800 use Bold, and 900 uses the pinned Black face. Historical
-    font-set digests retain their original files and cannot silently acquire
-    a face that did not exist when their versions were saved.
+    The bundled Chinese faces map 400/500 to Regular, 600/700/800 to Bold,
+    and 900 to Black. The emoji fallback accompanies every family.
     """
     if font_id in DISPLAY_FONTS and set_digest == DISPLAY_DIGESTS[font_id]:
         files = (DISPLAY_FONTS[font_id], *FONT_FILES)
-    elif font_id == FONT_ID and set_digest in _FONT_SETS:
-        files = _FONT_SETS[set_digest]
+    elif font_id == FONT_ID and set_digest == FONT_SET_DIGEST:
+        files = FONT_FILES
     else:
         raise ValueError(f"unsupported font resource {font_id}:{set_digest}")
     if not weights <= {400, 500, 600, 700, 800, 900}:
@@ -338,7 +323,7 @@ def font_resources(font_id: str, set_digest: str, weights: set[int]) -> list[dic
 
 
 def font_ref_for_id(font_id: str) -> dict[str, str]:
-    """Return FontRef fields (font_id, digest) for a known curated or legacy font id."""
+    """Return FontRef fields (font_id, digest) for a bundled font."""
     if font_id == FONT_ID:
         return {"font_id": FONT_ID, "digest": FONT_SET_DIGEST}
     if font_id in DISPLAY_DIGESTS:

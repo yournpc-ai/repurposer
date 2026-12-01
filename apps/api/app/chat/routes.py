@@ -224,7 +224,7 @@ def _row_payload(message: Message) -> dict:
 _INTERNAL_TOOL_ERROR_RE = re.compile(
     r"Invalid\s+\w+\s+props|Check\s+get_\w+|Field\s+required|Extra\s+inputs\s+are\s+not\s+permitted|"
     r"Input\s+should\s+be|String\s+should\s+have|ValidationError|Include\s+the\s+complete\s+transition|"
-    r"Unknown\s+block_id|candidate_id|content_digest|base_version_id",
+    r"candidate_id|content_digest|base_version_id",
     re.I,
 )
 

@@ -104,7 +104,7 @@ async def record_usage(
     """Accumulate one LLM call's token usage and optional actual token cost.
 
     Providers with cache- or time-dependent prices pass their per-call cost;
-    legacy callers retain the aggregate MiniMax pricing path. Pure ledger
+    aggregated calls are priced by their text provider. Pure ledger
     mutation — metering must never break generation.
     """
     if not usage:
@@ -268,7 +268,6 @@ async def fold_conversation_usage(
         accrued.get("prompt_tokens") or accrued.get("completion_tokens")
     ):
         return
-    from app.config import settings
     from app.models.tables import ConversationUsage  # deferred: model edge
     from app.providers.llm import get_llm_client, price_text_tokens
 
@@ -276,11 +275,6 @@ async def fold_conversation_usage(
     completion = int(accrued.get("completion_tokens") or 0)
     provider = accrued.get("provider")
     model = accrued.get("model")
-    if provider is None and model is None:
-        # Bare legacy records belong to MiniMax even after the deployment's
-        # default text provider changes.
-        provider = "minimax"
-        model = settings.minimax_model
     model = model or get_llm_client().model
     if accrued.get("cost_usd") is not None:
         cost = float(accrued["cost_usd"])

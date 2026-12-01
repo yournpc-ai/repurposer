@@ -110,7 +110,7 @@ def score_cut(version, snapshots, asset_ids):
     }
 
 
-def score_delivery(exchanges, preview_status, preview, media):
+def score_delivery(exchanges, template_id, preview_status, preview, media):
     opening = exchanges[0] if exchanges else []
     slots = preview.get("slots") or []
     numbered = [f"[{i:02d}]" for i in range(1, len(slots) + 1)]
@@ -121,13 +121,11 @@ def score_delivery(exchanges, preview_status, preview, media):
             and e["arguments"].get("skill_id") == "kinetic-launch"
             for e in opening
         ),
-        "saved_as_skill_in_followup": any(
-            e["tool"] == "save_composition_as_skill" and e["ok"]
-            for turn in exchanges[1:]
-            for e in turn
-        ),
-        "slot_blueprint_v1_numbered_preview": (
-            preview_status == 200
+        "saved_composition_template": bool(template_id),
+        "composition_template_numbered_preview": (
+            bool(template_id)
+            and preview.get("skill_version_id") == template_id
+            and preview_status == 200
             and bool(slots)
             and [s["code"] for s in slots] == numbered
             and all(code in preview.get("copyable_checklist", "") for code in numbered)
@@ -145,7 +143,7 @@ def score_delivery(exchanges, preview_status, preview, media):
 async def inspect_delivery(
     client, db, user_id, project_id, storage_dir, asset_ids, exchanges, out_dir, probe
 ):
-    from app.models.tables import CompositionVersion, Output, SkillVersion, SourceSnapshot
+    from app.models.tables import CompositionVersion, Output, SourceSnapshot
     from app.providers.storage import matches_export_location
 
     output = await db.scalar(
@@ -160,6 +158,7 @@ async def inspect_delivery(
     )
     version = await db.get(CompositionVersion, output.composition_version_id) if output else None
     media = None
+    template_id = None
     preview_status = None
     preview = {}
     snapshots = {}
@@ -177,24 +176,19 @@ async def inspect_delivery(
                 frame_out_dir=out_dir / "frames",
                 sample_seconds=mid_act_seconds(version.scenes, version.settings["timebase"]),
             )
-        template = await db.scalar(
-            select(SkillVersion)
-            .where(
-                SkillVersion.owner_id == user_id,
-                SkillVersion.source_uri
-                == f"composition://{version.composition_id}@v{version.version}",
-                SkillVersion.capability_report["supported"].contains(["slot_blueprint_v1"]),
-            )
-            .order_by(SkillVersion.created_at.desc())
-            .limit(1)
+        saved = await client.post(
+            "/api/v1/skills/templatize",
+            json={"composition_version_id": str(version.id), "save": True},
         )
-        if template:
-            resp = await client.get(f"/api/v1/skills/{template.id}/slot-preview")
+        if saved.is_success:
+            template_id = saved.json()["skill_version_id"]
+        if template_id:
+            resp = await client.get(f"/api/v1/skills/{template_id}/slot-preview")
             preview_status = resp.status_code
             if resp.is_success:
                 preview = resp.json()
     checks = score_cut(version, snapshots, asset_ids)
-    checks.update(score_delivery(exchanges, preview_status, preview, media))
+    checks.update(score_delivery(exchanges, template_id, preview_status, preview, media))
     evidence = {
         "output_id": str(output.id) if output else None,
         "version_id": str(version.id) if version else None,

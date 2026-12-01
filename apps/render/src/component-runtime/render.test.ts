@@ -113,7 +113,7 @@ export default ({frames,file,name}) => {
 };`],
     ].map(([path, content]) => ({ path, content, digest: sha(content) }));
     const source: ComponentSourceBundle = { producer: "remotion-project", program_digest: "", dependencies: COMPONENT_DEPENDENCIES,
-      parameters: {}, output: { width:160, height:96, fps:30, duration_frames: props.frames, background },
+      output: { width:160, height:96, fps:30, duration_frames: props.frames, background },
       project: { schema_version: 1, entry: "src/Root.tsx", composition_id: "Demo", files, props, dependencies: COMPONENT_DEPENDENCIES,
         props_schema: { type: "object", additionalProperties: false, properties: { frames: {type:"integer"}, file: {type:"string"}, name: {type:"string"} } },
         resources: [{ path: "logo.png", snapshot_id: "557d61e1-a073-4946-b042-4743acc9c122", snapshot_digest: sha(png), content_type: "image/png" }] } };
@@ -124,9 +124,6 @@ export default ({frames,file,name}) => {
       resources: [{ path: "logo.png", digest: sha(png), url: "data:image/png;base64," + png.toString("base64"), content_type: "image/png" }],
     }, i ? 5 : 0)] };
   });
-  tracks.push({track_id:"motion", kind:"visual", role:"overlay", order:2, clips:[clip("block", {
-    ...common, kind:"motion_block", block_id:"code_terminal", block_version:1, props:{lines:["Play"]}, resources:[],
-  })]});
   tracks.push({track_id:"title",kind:"visual",role:"title",order:3,clips:[clip("title",{
     layout, transform, opacity:1, kind:"text", text:"A", style:{font_size:12,color:"#FFFFFF",background:null,weight:400,
       align:"left",line_height:1,font:{font_id:"font",digest:"f".repeat(64)}},
@@ -136,7 +133,7 @@ export default ({frames,file,name}) => {
   return { sources, tracks };
 }
 
-test("isolated single tree renders native text, motion, solid and transparent components", {
+test("isolated single tree renders native text, solid and transparent components", {
   skip: process.platform !== "darwin",
 }, async t => {
   const {sources, tracks} = fixture();
@@ -165,10 +162,10 @@ test("isolated single tree renders native text, motion, solid and transparent co
     const object = spec.tracks[0].clips[0].object;
     assert.ok(object.kind === "custom_component");
     const broken = structuredClone(sources[object.program_digest]);
-    broken.project!.props.frames = 99;
+    broken.project.props.frames = 99;
     broken.program_digest = programDigest(broken);
     object.program_digest = broken.program_digest;
-    object.props = broken.project!.props;
+    object.props = broken.project.props;
     await assert.rejects(renderVideo(spec, dir, "broken", {...sources, [broken.program_digest]:broken}),
       (error: ComponentRenderError) => error.sourceRepairable && /wrong clip scope/.test(error.message));
   } finally {

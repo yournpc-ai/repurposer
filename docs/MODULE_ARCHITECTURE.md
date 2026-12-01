@@ -11,11 +11,12 @@ Studio 经项目会话向 Agent 提交用户意图。Agent 通过原生 Tool Cal
 | 模型 | 统一 ToolLoop 与 Provider 请求，按调用身份记录参数和结果 | app/agents/tool_loop.py、app/providers/llm |
 | 媒体生成 | MediaJob 的报价、预占、领取、原音或图片固定及结算；旁白占位与 Unknown 防重发由 narration_store 管理 | app/pipeline/media_jobs.py、app/tools/video/narration_store.py |
 | 正式导出 | ExportJob 固定已观察的版本；使用 Renderer 的条件 PUT，核对结果后提交 Output、费用和原回执 | app/pipeline/export_jobs.py、app/pipeline/rendering.py |
-| 渲染 | 预览和正式输出共享编译语义；渲染器消费固定的 video-spec | app/editing/video_spec.py、packages/video-spec、packages/video-remotion、apps/render |
+| 渲染 | 原生作品从固定规格编译 HTML 包，由 CDP 逐帧渲染。FFmpeg 处理四总线，含自定义 TSX 的版本交给隔离 Remotion runner | app/editing/video_spec.py、packages/video-spec、apps/render/src/html-runtime/*、apps/render/src/audio.ts、packages/video-remotion |
+| HTML 运行时与动效 | 预览与导出共用清单、来源、消息协议、音频总线及确定性运动、几何和排印函数 | packages/html-runtime-contract、packages/motion-math |
 | 独立后台业务 | 上传素材处理、旁白对齐、社交发布、发布异常邮件、支付告警及 staging 清理 | app/worker.py、app/pipeline、app/distribution、app/platform |
 | 资金与账户 | 账户、LoginSession、用户设置、权限、配置、Wallet 与 CreditTransaction；钱包写入使用原生 Job 幂等键 | app/platform/billing.py、app/platform/routes.py |
-| Skill 与创作参考 | 固定版本和权限、受控的创作资料和候选；结果进入普通素材、作品或消息 | app/skills、app/tools/video |
-| Studio | 按持久消息和领域 ID 呈现工具、授权、历史作品和成片 | apps/web/src/components/chat |
+| Skill 与创作参考 | 外部 Skill 固定版本和权限。通用模板脱敏并审核保留资产，按编号换料后生成可编辑作品 | apps/api/app/skills/templatize.py、app/skills/slot_fill.py、app/skills、app/tools/video |
+| Studio | 按持久消息与领域 ID 呈现工具、授权和成片。Live Workbench 按版本挂载沙箱 iframe | apps/web/src/components/chat、apps/web/src/components/workbench |
 
 ## 执行权与事务
 
@@ -30,7 +31,7 @@ Worker 分别领取 Asset、NarrationAlignment、MediaJob、ExportJob、Publicat
 
 `app/catalog` 将代码注册表同步到 PostgreSQL 的 `visual_presets` 与 `sound_effects`。
 `music` 与 `voices` 保存各自的导演语义、使用频次和检索文本。Studio 的只读目录和 Chat 共用可见性、状态与排序规则。
-`search_blocks`、`search_text_presets`、`search_sfx_library` 返回轻量大纲。对应的 `get_*` 一次读取 1–8 个 ID 的参数。
+`search_color_grades`、`search_text_presets`、`search_sfx_library` 返回轻量大纲。对应的 `get_*` 一次读取 1–8 个 ID 的参数。
 目录元数据只参与检索。作品内容只记录展开的渲染参数以及经所有者校验的不可变素材引用。
 
 常驻音效包通过 API 目录下的 `uv run python scripts/seed_sfx_library.py manifest.json` 导入。

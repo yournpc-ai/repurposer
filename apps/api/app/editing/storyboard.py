@@ -26,7 +26,6 @@ from app.editing.schemas import (
     CompositionContent,
     GeneratorObject,
     ImageObject,
-    MotionBlockObject,
     ShapeObject,
     SpeechObject,
     TextObject,
@@ -50,64 +49,6 @@ def _join_caption_lines(lines: list[str]) -> str | None:
     cjk_count = sum(1 for ch in sample if is_cjk_char(ch))
     sep = "" if cjk_count * 2 >= max(1, len(sample)) else " "
     return sep.join(cleaned)
-
-
-def _motion_block_metadata(block: MotionBlockObject) -> tuple[str | None, list[str]]:
-    props = block.props if isinstance(block.props, dict) else {}
-    highlights: list[str] = []
-
-    def _add(text: Any) -> None:
-        s = _clean_str(text)
-        if s and s not in highlights and len(highlights) < 4:
-            highlights.append(s)
-
-    for key in ("callout_steps", "cards", "steps", "nodes", "items", "points"):
-        raw_list = props.get(key)
-        if not isinstance(raw_list, list):
-            continue
-        for item in raw_list:
-            if not isinstance(item, dict):
-                continue
-            val = _clean_str(item.get("value"))
-            lbl = _clean_str(item.get("label") or item.get("title") or item.get("text"))
-            if val and lbl:
-                _add(f"{val} · {lbl}")
-            elif lbl:
-                _add(lbl)
-            elif val:
-                _add(val)
-
-    _add(props.get("url_text"))
-    _add(props.get("callout_label"))
-    _add(props.get("cta_label"))
-    _add(props.get("tagline"))
-
-    title: str | None = None
-    for key in ("headline", "title"):
-        if candidate := _clean_str(props.get(key)):
-            title = candidate
-            break
-    if not title and (quote := _clean_str(props.get("quote"))):
-        title = quote[:48].rstrip() + ("…" if len(quote) > 48 else "")
-    if not title and _clean_str(props.get("left_heading")) and _clean_str(props.get("right_heading")):
-        title = f"{_clean_str(props.get('left_heading'))} vs {_clean_str(props.get('right_heading'))}"
-    if not title and _clean_str(props.get("left_text")) and _clean_str(props.get("right_text")):
-        title = f"{_clean_str(props.get('left_text'))} {_clean_str(props.get('right_text'))}"
-    if not title and (url_text := _clean_str(props.get("url_text"))):
-        title = url_text
-    if not title and highlights:
-        title = highlights[0]
-    if not title and isinstance(props.get("words"), list):
-        words = [_clean_str(w) for w in props["words"] if _clean_str(w)]
-        if words:
-            title = " · ".join(words[:3])
-    if not title:
-        for key in ("brand_name", "badge", "eyebrow"):
-            if candidate := _clean_str(props.get(key)):
-                title = candidate
-                break
-
-    return title, highlights
 
 
 def _kf_summary(kf: Any, timebase: int, fps_num: int, fps_den: int) -> dict[str, Any]:
@@ -206,14 +147,6 @@ def _clip_summary(
         summary["fit"] = obj.fit
         summary["gain_db"] = obj.gain_db
         summary["muted"] = obj.muted
-    elif isinstance(obj, MotionBlockObject):
-        summary["block_id"] = obj.block_id
-        summary["block_version"] = obj.block_version
-        summary["props"] = obj.props
-        summary["resources"] = [r.model_dump(mode="json") for r in obj.resources]
-        summary["layout"] = obj.layout.model_dump(mode="json")
-        summary["fit"] = obj.fit
-        summary["opacity"] = obj.opacity
     elif isinstance(obj, GeneratorObject):
         summary["producer"] = obj.producer
         summary["code"] = obj.code
@@ -319,14 +252,6 @@ def storyboard_payload(
             narration = _join_caption_lines(
                 [c.object.text.split("\n", 1)[0] for c in caption_clips]
             )
-        motion_block = next(
-            (c.object for c in scene_clips if isinstance(c.object, MotionBlockObject)),
-            None,
-        )
-        block_label: str | None = None
-        visual_highlights: list[str] = []
-        if motion_block is not None:
-            block_label, visual_highlights = _motion_block_metadata(motion_block)
         transition_after = next(
             (transitions_by_from[cid] for cid in by_id if cid in transitions_by_from),
             None,
@@ -347,12 +272,10 @@ def storyboard_payload(
                 "start": ticks_to_frames(scene.range.start, timebase, fps_num, fps_den),
                 "end": ticks_to_frames(scene.range.end, timebase, fps_num, fps_den),
             },
-            "label": block_label or scene.intent,
+            "label": scene.intent,
             "intent": scene.intent,
             "visual_description": scene.visual_description,
             "narration": narration,
-            "block_id": motion_block.block_id if motion_block is not None else None,
-            "visual_highlights": visual_highlights,
             "transition_after": transition_after,
             "sfx_count": sfx_count,
             "clips": [

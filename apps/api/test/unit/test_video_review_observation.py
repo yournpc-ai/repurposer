@@ -82,8 +82,7 @@ def track(role, clips):
 
 
 def test_executed_scene_ownership_dialogue_and_visual_distribution():
-    main = [clip("a", "A", 0, 33, "video", muted=True), clip("b", "B", 27, 60, "motion_block",
-            block_id="ui_montage", props={"layout_mode": "cascade_3d"}, mask={"shape": "circle"}),
+    main = [clip("a", "A", 0, 33, "video", muted=True), clip("b", "B", 27, 60, "image", mask={"shape": "circle"}),
             clip("c", "C", 60, 90, "shape"), clip("d", "D", 90, 120, "shape"),
             clip("e", "E", 120, 150, "shape")]
     inset = clip("inset", "B", 35, 58, "image", layout={"width": 80, "height": 40}, color_grade={"intensity": .4})
@@ -106,7 +105,7 @@ def test_executed_scene_ownership_dialogue_and_visual_distribution():
                                    "one_to_one_scenes": 1, "named_scenes": 5,
                                    "one_to_one_ratio": .2, "cross_scene_clip_ids": ["jcut"]}
     layers = rhythm["visual_layer_scene_counts"]
-    assert all(layers[key] == 1 for key in ("video", "object_grade", "mask", "motion_block", "explicit_3d",
+    assert all(layers[key] == 1 for key in ("video", "object_grade", "mask", "image",
                                             "inset_overlay", "overlay", "animated"))
     assert rhythm["transition_counts"] == {"wipe_reveal": 1} and rhythm["global_grade"]
 

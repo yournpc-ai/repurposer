@@ -5,7 +5,7 @@ import type { WebpackOverrideFn } from "@remotion/bundler";
 
 const require = createRequire(import.meta.url);
 const REPO_ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
-export const RENDER_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const RENDER_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 export const VIDEO_REMOTION_SRC = path.join(REPO_ROOT, "packages/video-remotion/src");
 export const MOTION_KIT_ENTRY = path.join(VIDEO_REMOTION_SRC, "kit/index.ts");
 export const TAILWIND_CSS_ENTRY = require.resolve("tailwindcss/index.css");
@@ -24,8 +24,7 @@ function isCssRule(rule: unknown): rule is { test?: RegExp; use?: unknown } {
 }
 
 /**
- * Shared offline Tailwind v4 + @repurposer/motion-kit webpack override used by
- * both regular renderVideo() and the isolated component sandbox worker.
+ * Offline Tailwind v4 and @repurposer/motion-kit support for the isolated TSX worker.
  *
  * Passing `base` explicitly avoids `@tailwindcss/postcss` calling `process.cwd()`,
  * which is blocked under macOS Seatbelt when the parent dirs of `work` are unreadable.

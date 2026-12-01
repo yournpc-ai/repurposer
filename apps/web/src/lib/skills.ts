@@ -23,13 +23,6 @@ export type StylePresetId =
   | "vox_editorial"
   | "kinetic_anime"
 
-export interface SkillBlueprintSummary {
-  act_count: number
-  slot_count: number
-  duration_s: number
-  style_preset?: StylePresetId | string | null
-}
-
 export interface SkillOption {
   reference: SkillReference
   skill_id: string
@@ -37,7 +30,6 @@ export interface SkillOption {
   description: string
   capabilities: string[]
   version_number?: number | null
-  blueprint_summary?: SkillBlueprintSummary | null
 }
 
 export interface ChatSkillsResponse {
@@ -193,15 +185,11 @@ function absolutizeFontUrls(spec: VideoSpec): VideoSpec {
 export async function fetchSlotPreview(
   skillVersionId: string,
   params: {
-    stylePreset?: StylePresetId
-    accentColor?: string
     locale?: "zh" | "en"
   } = {},
   signal?: AbortSignal,
 ): Promise<SlotPreviewResponse> {
   const search = new URLSearchParams()
-  if (params.stylePreset) search.set("style_preset", params.stylePreset)
-  if (params.accentColor) search.set("accent_color", params.accentColor)
   if (params.locale) search.set("locale", params.locale)
   const qs = search.toString()
   const res = await apiFetch(
@@ -223,33 +211,4 @@ export async function fetchSlotPreview(
     ...data,
     video_spec: absolutizeFontUrls(data.video_spec),
   }
-}
-
-export async function exportSlotPreviewMp4(
-  skillVersionId: string,
-  body: {
-    style_preset?: StylePresetId | null
-    accent_color?: string
-    locale: "zh" | "en"
-    include_sfx?: boolean
-  },
-): Promise<{ blob: Blob; filename: string }> {
-  const res = await apiFetch(
-    `/api/v1/skills/${encodeURIComponent(skillVersionId)}/slot-preview/export`,
-    {
-      method: "POST",
-      body,
-    },
-  )
-  if (!res.ok) {
-    const err = await res.json().catch(() => null)
-    const detail =
-      err && typeof err.detail === "string" ? err.detail : `HTTP ${res.status}`
-    throw new Error(detail)
-  }
-  const disposition = res.headers.get("content-disposition") || ""
-  const match = /filename="([^"]+)"/.exec(disposition)
-  const filename = match?.[1] || `slot-promo-${body.locale}.mp4`
-  const blob = await res.blob()
-  return { blob, filename }
 }

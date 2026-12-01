@@ -11,7 +11,7 @@ writes ``eval_scorecard.json`` + ``EVAL_REPORT.md``.
 Usage:
     cd apps/api && uv run python scripts/eval_chat_e2e.py --list-scenarios
     cd apps/api && uv run python scripts/eval_chat_e2e.py --scenario rookie_flagship_launch --assets-dir ./screenshots
-    cd apps/api && uv run python scripts/eval_chat_e2e.py --scenario motion_block_promo --out-dir ../../scratch/eval-run
+    cd apps/api && uv run python scripts/eval_chat_e2e.py --scenario native_scene_promo --out-dir ../../scratch/eval-run
 """
 
 from __future__ import annotations
@@ -67,15 +67,14 @@ SCENARIOS: dict[str, EvalScenario] = {
         turns=(
             "Rookie，用我上传的真实产品截图剪一条 25–30 秒、16:9 的旗舰发布片。"
             "全程零旁白，用强鼓点器乐推进，把操作音效的峰值贴到重拍和关键切点，最后定格产品名。",
-            "把这版保存成可复用的发布片模板，让我下次可以按编号替换截图和文案。",
             "预览确认这版后，请导出 1080p MP4 成片。",
         ),
-        expected_tools=("load_skill", "create_video", "save_composition_as_skill", "export_video"),
+        expected_tools=("load_skill", "create_video", "export_video"),
         max_iterations_per_turn=20,
     ),
-    "motion_block_promo": EvalScenario(
-        name="motion_block_promo",
-        title="Direct Motion-Block Promo Creation & Style Refinement",
+    "native_scene_promo": EvalScenario(
+        name="native_scene_promo",
+        title="Native Scene Creation and Style Refinement",
         turns=(
             "做一个 15 秒、16:9 的三幕产品发布动效短片，主题是 AI 剪辑工作台 Rookie Cut，使用深色专业风格，包含开场主张、核心数据指标和结尾标语。",
             "把整体视觉风格切换成 vox_editorial，并在第 5 秒转场处加一个清脆的提示音效。",
@@ -639,7 +638,7 @@ async def _run_live_scenario(scenario: EvalScenario, out_dir: Path, keep_db: boo
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Rookie Cut Layer 3 Chat-Origin Audiovisual Eval Harness")
     parser.add_argument("--list-scenarios", action="store_true", help="Print registered eval scenarios and exit.")
-    parser.add_argument("--scenario", default="motion_block_promo", help="Scenario key to execute.")
+    parser.add_argument("--scenario", default="native_scene_promo", help="Scenario key to execute.")
     parser.add_argument("--out-dir", default="scratch/eval-chat", help="Directory for scorecard, report, and traces.")
     parser.add_argument("--probe-mp4", default=None, help="Offline mode: probe an existing rendered MP4 and write report.")
     parser.add_argument("--assets-dir", type=Path, help="Directory of PNG/JPG product screenshots for the flagship launch.")

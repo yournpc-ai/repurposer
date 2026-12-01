@@ -21,8 +21,8 @@ from app.models.schemas import (
 )
 from app.models.tables import Asset, Persona, User
 from app.pipeline.extraction import extract_text
+from app.providers import storage
 from app.providers.storage import (
-    delete_file,
     delete_persona_files,
 )
 
@@ -172,7 +172,7 @@ async def delete_persona(
     result = await db.execute(select(Asset).where(Asset.persona_id == persona_id))
     assets = list(result.scalars().all())
     for asset in assets:
-        delete_file(asset.file_url)
+        await storage.delete(asset.file_url)
         await db.delete(asset)
 
     await db.delete(persona)

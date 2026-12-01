@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { Player } from "@remotion/player"
 import { Video } from "@repurposer/video-remotion"
 import type { VideoSpec } from "@repurposer/video-spec"
-import { Check, Copy, Download, Film, RefreshCw } from "@/components/ui/icons"
+import { Check, Copy, Film, RefreshCw } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
@@ -15,24 +15,11 @@ import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
 import {
-  exportSlotPreviewMp4,
   fetchSlotPreview,
   type SlotManifestItem,
   type SlotPreviewResponse,
-  type StylePresetId,
 } from "@/lib/skills"
 import { cn } from "@/lib/utils"
-
-const STYLE_PRESETS: readonly StylePresetId[] = [
-  "institutional_dark",
-  "swiss_paper",
-  "vox_editorial",
-  "kinetic_anime",
-]
-
-function isStylePresetId(value: string | null | undefined): value is StylePresetId {
-  return Boolean(value && (STYLE_PRESETS as readonly string[]).includes(value))
-}
 
 function SlotPreviewComposition({ spec }: { spec: VideoSpec }) {
   return <Video key={spec.provenance.content_digest} spec={spec} />
@@ -40,7 +27,6 @@ function SlotPreviewComposition({ spec }: { spec: VideoSpec }) {
 
 export interface SlotPreviewContentProps {
   skillVersionId: string | null
-  defaultStylePreset?: string | null
   active?: boolean
   /** Compact vertical stack for narrow split-pane workbench embedding. */
   embedded?: boolean
@@ -50,7 +36,6 @@ export interface SlotPreviewContentProps {
 
 export function SlotPreviewContent({
   skillVersionId,
-  defaultStylePreset,
   active = true,
   embedded = false,
   onDataChange,
@@ -58,16 +43,12 @@ export function SlotPreviewContent({
 }: SlotPreviewContentProps) {
   const { t, i18n } = useTranslation()
   const [mounted, setMounted] = useState(false)
-  const [stylePreset, setStylePreset] = useState<StylePresetId>(
-    isStylePresetId(defaultStylePreset) ? defaultStylePreset : "vox_editorial",
-  )
   const [locale, setLocale] = useState<"zh" | "en">("zh")
   const [data, setData] = useState<SlotPreviewResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [copied, setCopied] = useState(false)
-  const [exporting, setExporting] = useState(false)
 
   useEffect(() => {
     setMounted(true)
@@ -76,10 +57,7 @@ export function SlotPreviewContent({
   useEffect(() => {
     if (!active) return
     setLocale(i18n.language?.toLowerCase().startsWith("en") ? "en" : "zh")
-    if (isStylePresetId(defaultStylePreset)) {
-      setStylePreset(defaultStylePreset)
-    }
-  }, [active, skillVersionId, defaultStylePreset, i18n.language])
+  }, [active, skillVersionId, i18n.language])
 
   useEffect(() => {
     if (!active || !skillVersionId) return
@@ -89,7 +67,7 @@ export function SlotPreviewContent({
     setError(null)
     fetchSlotPreview(
       skillVersionId,
-      { stylePreset, locale },
+      { locale },
       controller.signal,
     )
       .then((response) => {
@@ -105,7 +83,7 @@ export function SlotPreviewContent({
         onLoadingChange?.(false)
       })
     return () => controller.abort()
-  }, [active, skillVersionId, stylePreset, locale, reloadNonce, t, onDataChange, onLoadingChange])
+  }, [active, skillVersionId, locale, reloadNonce, t, onDataChange, onLoadingChange])
 
   const groupedByAct = useMemo(() => {
     const groups = new Map<number, { actIndex: number; blockId: string; items: SlotManifestItem[] }>()
@@ -136,48 +114,12 @@ export function SlotPreviewContent({
     }
   }, [data, t])
 
-  const handleExport = useCallback(async () => {
-    if (!skillVersionId || exporting) return
-    setExporting(true)
-    try {
-      const { blob, filename } = await exportSlotPreviewMp4(skillVersionId, {
-        style_preset: stylePreset,
-        locale,
-        include_sfx: true,
-      })
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement("a")
-      anchor.href = url
-      anchor.download = filename
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000)
-      toast.success(t("skills.slotPreview.exportSuccess"))
-    } catch {
-      // apiFetch already displayed the structured server toast
-    } finally {
-      setExporting(false)
-    }
-  }, [skillVersionId, stylePreset, locale, exporting, t])
 
   const spec = data?.video_spec ?? null
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Controls Bar: 4-Style switcher + ZH/EN toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl<StylePresetId>
-          variant="tray"
-          size="sm"
-          aria-label={t("skills.slotPreview.styleLabel")}
-          value={stylePreset}
-          onChange={(next) => setStylePreset(next)}
-          options={STYLE_PRESETS.map((preset) => ({
-            value: preset,
-            label: t(`skills.picker.styles.${preset}`),
-          }))}
-        />
         <SegmentedControl<"zh" | "en">
           variant="tray"
           size="sm"
@@ -209,7 +151,7 @@ export function SlotPreviewContent({
               </div>
             ) : mounted && spec ? (
               <Player
-                key={`${spec.provenance.content_digest}-${stylePreset}-${locale}`}
+                key={`${spec.provenance.content_digest}-${locale}`}
                 component={SlotPreviewComposition}
                 inputProps={{ spec }}
                 durationInFrames={spec.duration_frames}
@@ -247,7 +189,7 @@ export function SlotPreviewContent({
                 count: data?.slots.length ?? 0,
               })}
             </span>
-            {data ? (
+            {data?.style_preset ? (
               <Badge tone="info" size="sm">
                 {t(`skills.picker.styles.${data.style_preset}`)}
               </Badge>
@@ -319,18 +261,6 @@ export function SlotPreviewContent({
             >
               {t("skills.slotPreview.copyChecklist")}
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!data || loading}
-              loading={exporting}
-              icon={<Download className="size-3.5" />}
-              onClick={handleExport}
-            >
-              {exporting
-                ? t("skills.slotPreview.exportingMp4")
-                : t("skills.slotPreview.exportMp4")}
-            </Button>
           </div>
         </div>
       ) : null}
@@ -343,7 +273,6 @@ export interface SlotPreviewDialogProps {
   onOpenChange: (open: boolean) => void
   skillVersionId: string | null
   skillName?: string
-  defaultStylePreset?: string | null
 }
 
 export function SlotPreviewDialog({
@@ -351,13 +280,11 @@ export function SlotPreviewDialog({
   onOpenChange,
   skillVersionId,
   skillName,
-  defaultStylePreset,
 }: SlotPreviewDialogProps) {
   const { t } = useTranslation()
   const [data, setData] = useState<SlotPreviewResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [exporting, setExporting] = useState(false)
 
   const handleCopyChecklist = useCallback(async () => {
     if (!data?.copyable_checklist) return
@@ -371,30 +298,6 @@ export function SlotPreviewDialog({
     }
   }, [data, t])
 
-  const handleExport = useCallback(async () => {
-    if (!skillVersionId || !data || exporting) return
-    setExporting(true)
-    try {
-      const { blob, filename } = await exportSlotPreviewMp4(skillVersionId, {
-        style_preset: data.style_preset,
-        locale: data.locale,
-        include_sfx: true,
-      })
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement("a")
-      anchor.href = url
-      anchor.download = filename
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000)
-      toast.success(t("skills.slotPreview.exportSuccess"))
-    } catch {
-      // apiFetch already displayed the structured server toast
-    } finally {
-      setExporting(false)
-    }
-  }, [skillVersionId, data, exporting, t])
 
   const displayName = data?.name || skillName || t("skills.slotPreview.title")
 
@@ -434,25 +337,12 @@ export function SlotPreviewDialog({
             >
               {t("skills.slotPreview.copyChecklist")}
             </Button>
-            <Button
-              variant="primary"
-              size="md"
-              disabled={!data || loading}
-              loading={exporting}
-              icon={<Download className="size-3.5" />}
-              onClick={handleExport}
-            >
-              {exporting
-                ? t("skills.slotPreview.exportingMp4")
-                : t("skills.slotPreview.exportMp4")}
-            </Button>
           </div>
         </div>
       }
     >
       <SlotPreviewContent
         skillVersionId={skillVersionId}
-        defaultStylePreset={defaultStylePreset}
         active={open}
         onDataChange={setData}
         onLoadingChange={setLoading}

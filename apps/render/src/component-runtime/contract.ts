@@ -2,16 +2,12 @@ import { z } from "zod";
 
 // Keep this lock in sync with editing.schemas.COMPONENT_DEPENDENCIES. The
 // request carries it across the API/runner boundary and the digest covers it.
-export const LEGACY_COMPONENT_DEPENDENCIES = {
+export const COMPONENT_DEPENDENCIES = {
   react: "19.2.7",
   "react-dom": "19.2.7",
   remotion: "4.0.484",
   "@remotion/bundler": "4.0.484",
   "@remotion/renderer": "4.0.484",
-} as const;
-
-export const COMPONENT_DEPENDENCIES = {
-  ...LEGACY_COMPONENT_DEPENDENCIES,
   "@remotion/paths": "4.0.484",
   "@remotion/shapes": "4.0.484",
   "@remotion/noise": "4.0.484",
@@ -23,12 +19,6 @@ export const COMPONENT_DEPENDENCIES = {
   tailwindcss: "4.3.1",
   "@tailwindcss/postcss": "4.3.5",
 } as const;
-
-const scalarParameter = z.union([
-  z.string().max(128),
-  z.number().finite(),
-  z.boolean(),
-]);
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
@@ -56,15 +46,7 @@ export const projectFileSchema = z.object({
   digest: sha256,
 }).strict();
 
-const legacyDependencyLock = z.object({
-  react: z.literal(LEGACY_COMPONENT_DEPENDENCIES.react),
-  "react-dom": z.literal(LEGACY_COMPONENT_DEPENDENCIES["react-dom"]),
-  remotion: z.literal(LEGACY_COMPONENT_DEPENDENCIES.remotion),
-  "@remotion/bundler": z.literal(LEGACY_COMPONENT_DEPENDENCIES["@remotion/bundler"]),
-  "@remotion/renderer": z.literal(LEGACY_COMPONENT_DEPENDENCIES["@remotion/renderer"]),
-}).strict();
-
-const currentDependencyLock = z.object({
+const dependencyLock = z.object({
   react: z.literal(COMPONENT_DEPENDENCIES.react),
   "react-dom": z.literal(COMPONENT_DEPENDENCIES["react-dom"]),
   remotion: z.literal(COMPONENT_DEPENDENCIES.remotion),
@@ -81,8 +63,6 @@ const currentDependencyLock = z.object({
   tailwindcss: z.literal(COMPONENT_DEPENDENCIES.tailwindcss),
   "@tailwindcss/postcss": z.literal(COMPONENT_DEPENDENCIES["@tailwindcss/postcss"]),
 }).strict();
-
-const dependencyLock = z.union([currentDependencyLock, legacyDependencyLock]);
 
 export const resourceSchema = z.object({
   path: projectPath,
@@ -149,35 +129,14 @@ export const componentValidateRequestSchema = z.object({
   producer: z.literal("remotion-project"),
   program_digest: sha256,
   dependencies: dependencyLock,
-  code: z.string().min(1).max(24000).optional(),
-  project: remotionProjectSchema.optional(),
-  parameters: z.record(scalarParameter).superRefine((parameters, ctx) => {
-    const entries = Object.entries(parameters);
-    if (entries.length > 24) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "at most 24 parameters" });
-    }
-    for (const [key, value] of entries) {
-      if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(key)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `invalid parameter key: ${key}` });
-      }
-      if (typeof value === "string" && /https?:\/\/|\bdata:/i.test(value)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${key} is not a fixed resource` });
-      }
-    }
-  }).default({}),
+  project: remotionProjectSchema,
   resources: z.array(z.object({
     path: projectPath, digest: sha256, content_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
   }).strict()).max(64).optional(),
   props_json: z.string().max(32768).optional(),
   output: componentOutputSchema,
 }).strict().superRefine((request, ctx) => {
-  if ((request.code === undefined) === (request.project === undefined)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "exactly one complete project or historical code source is required" });
-  }
-  if (request.project && Object.keys(request.parameters).length > 0) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "complete projects carry values in project.props" });
-  }
-  const paths = (request.resources ?? request.project?.resources ?? []).map(r => r.path);
+  const paths = (request.resources ?? request.project.resources).map(r => r.path);
   if (new Set(paths).size !== paths.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "resource paths must be unique" });
   }

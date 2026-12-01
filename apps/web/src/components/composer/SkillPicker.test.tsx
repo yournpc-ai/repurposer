@@ -7,10 +7,7 @@ import { SkillPicker } from "./SkillPicker"
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, params?: Record<string, unknown>) => {
-      if (key === "skills.picker.blueprintMeta" && params) {
-        return `${params.acts} acts · ${params.slots} slots`
-      }
+    t: (key: string) => {
       return (
         {
           "skills.builtin.promo-video.name": "Promotional video",
@@ -20,7 +17,7 @@ vi.mock("react-i18next", () => ({
           "skills.picker.creationModes": "Creation Modes",
           "skills.picker.templates": "Templates",
           "skills.picker.styles.vox_editorial": "Vox",
-          "skills.slotPreview.openAction": "Preview numbered slot promo",
+          "skills.slotPreview.openAction": "Preview template slots",
         }[key] ?? key
       )
     },
@@ -55,15 +52,9 @@ const templateOption: SkillOption = {
   },
   skill_id: "saas-launch-template",
   name: "SaaS Launch Template",
-  description: "6-act product launch blueprint",
-  capabilities: ["slot_blueprint_v1"],
+  description: "Reusable product launch template",
+  capabilities: ["composition_template_v1"],
   version_number: 2,
-  blueprint_summary: {
-    act_count: 6,
-    slot_count: 14,
-    duration_s: 32.5,
-    style_preset: "vox_editorial",
-  },
 }
 
 afterEach(() => {
@@ -116,7 +107,7 @@ it("opens upward only when the space below cannot fit the picker", async () => {
   expect(popup.style.transform).toBe("translateY(calc(-100% - 4px))")
 })
 
-it("renders two sections with metadata, flat keyboard navigation, and non-bubbling slot preview trigger", async () => {
+it("renders two sections with versioned templates, flat keyboard navigation, and non-bubbling slot preview trigger", async () => {
   Object.defineProperty(window, "innerHeight", { configurable: true, value: 1000 })
   const onSelect = vi.fn()
   const onPreviewSlotPromo = vi.fn()
@@ -128,11 +119,11 @@ it("renders two sections with metadata, flat keyboard navigation, and non-bubbli
 
   expect(screen.getByText("Creation Modes")).toBeTruthy()
   expect(screen.getByText("Templates")).toBeTruthy()
-  expect(screen.getByText("6 acts · 14 slots")).toBeTruthy()
-  expect(screen.getByText("Vox")).toBeTruthy()
+  expect(screen.getByText(`${templateOption.name} v2`)).toBeTruthy()
+  expect(screen.getByText(templateOption.description)).toBeTruthy()
 
   // Clicking the Film button triggers slot preview without selecting the skill
-  const previewBtn = screen.getByRole("button", { name: "Preview numbered slot promo" })
+  const previewBtn = screen.getByRole("button", { name: "Preview template slots" })
   fireEvent.click(previewBtn)
   expect(onPreviewSlotPromo).toHaveBeenCalledTimes(1)
   expect(onPreviewSlotPromo).toHaveBeenCalledWith(templateOption)

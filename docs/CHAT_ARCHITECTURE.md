@@ -24,7 +24,7 @@ flowchart TD
     J --> M
     C1 --> K["规划与路由 (业务层白名单强制 quiet_interim=True)<br/>load_skill (含 vlog-editing / 升级版 talking-head-video 等 7 大 Skill)<br/>+ freeze_director_ledger → update_steps / update_focus → StepsPlanCard"]
 
-    K --> M["双主时钟 + 素材编排 (需要空镜时 search_stock_media → import_stock_media；唯一内容写口 apply_composition_edits)<br/>旁白驱动 / 节拍驱动 · search_blocks/color_grades/voices/text_presets<br/>→ create_video (FirstShot 与 MotionBlockShot 统一真实 TTS 合成/统一 voice_id/对齐字幕 + 19 原生块/TSX)<br/>+ 画中画(insert_visual/update_visual) / 层序(set_layer_order) / 关键帧(animate_object)<br/>+ 蒙版(set_mask) / 变速(set_clip_speed+atempo) / 调色(set_color_grade)"]
+    K --> M["双主时钟 + 素材编排 (需要空镜时 search_stock_media → import_stock_media；唯一内容写口 apply_composition_edits)<br/>旁白驱动 / 节拍驱动 · search_color_grades / search_voices / search_text_presets<br/>→ create_video (shots → 媒体、标题、对齐旁白与自定义 TSX)<br/>+ 画中画(insert_visual/update_visual) / 层序(set_layer_order) / 关键帧(animate_object)<br/>+ 蒙版(set_mask) / 变速(set_clip_speed+atempo) / 调色(set_color_grade)"]
     M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾 · 同批次 _batch_commit 读头前推)<br/>preview_range (批量 2–3 个短窗 · pending_media 精确点名 clip_id[kind]) → inspect_timeline/inspect_clip + generate_sfx；已交付版本可用 compare_video_frames 并排取证<br/>(PLAN_READ_TOOLS 白名单与 read_conversation_context 全静默；MediaJob 过程回执不泄露气泡、不切碎 Worked)"]
 
     P --> B2["第 ② 拍开口 (唯一允许的 mid-turn interim prose)<br/>MAX_INTERIM_PROSES_PER_TURN = 1<br/>1 句利落交代审片通过/开导 → Fold 2 封口为「工作了 Xm Ys >」"]
@@ -119,7 +119,7 @@ erDiagram
 4. **Schema 驱动参数容错、同批次读头前推与幂等保护**：
    - `apps/api/app/agents/arguments.py` 在校验前统一执行 `unwrap_item_dialect` 与 `normalize_numeric_arguments`：除数值字符串外，对严格 `object` 节点（不含 `string`/数值分支的联合类型）将 JSON 对象字符串解析为 `dict` 并递归归一化（拒绝 `NaN`/`Infinity`），将可空对象 `""` 归一为 `None`（保留 `props_schema` 自动推导回退）、非空开放 `dict` `""` 归一为 `{}`，所有改写记入 `trace_argument_normalization` 审计。
    - 同一原生调用组（`current_group_id()` 一致）内写后紧跟读取时，`apps/api/app/chat/editor.py` 将 `turn._batch_commit` 读头前推统一覆盖 `preview_range`、`inspect_timeline` 与 `inspect_clip`，避免同批尾部检查把 `turn._inspected_version` 倒退回旧版本；跨组/跨轮并发编辑保护不受影响。
-   - `preview_range` 遇到不可渲染的未就绪片段时保留 `"pending_media"` 前缀并精确列出 `clip_id[kind]`；`update_motion_block` 参数与现状一致时返回 `ToolObservation(ok=True, status="unchanged")`，不误触 `video_rejection_stop` 熔断。
+   - `preview_range` 遇到尚未就绪的媒体，返回 `pending_media` 与具体的 `clip_id[kind]`。
 
 ---
 

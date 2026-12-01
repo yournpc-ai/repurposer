@@ -60,7 +60,8 @@ from app.platform.conversation_context import (
     visible_conversation_message_filter,
 )
 from app.platform.project_context import get_project_for_user
-from app.providers.storage import delete_file, delete_project_files, is_export_location, matches_export_location, resolve_stored_url
+from app.providers import storage
+from app.providers.storage import delete_project_files, is_export_location, matches_export_location, resolve_stored_url
 from app.ui_locale import current_ui_language
 
 router = APIRouter()
@@ -321,7 +322,7 @@ async def _delete_projects(db: AsyncSession, ids: list[UUID], user_id: UUID) -> 
     await db.execute(delete(Project).where(Project.id.in_(ids)))
     await db.commit()
     for key in files:
-        await delete_file(key)
+        await storage.delete(key)
     for project_id in ids:
         await delete_project_files(project_id, user_id)
 
@@ -557,15 +558,10 @@ async def create_project_conversation(
 
 
 def _supports_html_runtime(version: CompositionVersion) -> bool:
-    # Historical component generators compile into custom_component.
     for track in version.timeline.get("tracks", []):
         for clip in track.get("clips", []):
             obj = clip.get("object") or {}
-            if obj.get("kind") in {"motion_block", "custom_component"}:
-                return False
-            if obj.get("kind") == "generator" and (
-                obj.get("producer") == "remotion-project" or obj.get("runtime") == "component-v1"
-            ):
+            if obj.get("kind") == "generator" and obj.get("producer") == "remotion-project":
                 return False
     return True
 
@@ -596,6 +592,7 @@ async def get_project_workbench(
     """Project workbench projection: compositions/versions, outputs, assets, active jobs, and reusable skills."""
     from app.pipeline.outputs import visible_outputs_stmt
     from app.skills.resolution import list_available_skills
+    from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
 
     owner_id = UUID(str(current_user.id))
     project = await get_project_for_user(db, project_id, owner_id)
@@ -783,13 +780,6 @@ async def get_project_workbench(
                 }
             )
 
-    available_skills = await list_available_skills(db, owner_id=owner_id)
-    blueprint_skills = [
-        opt.model_dump(mode="json")
-        for opt in available_skills
-        if getattr(opt, "blueprint_summary", None) is not None
-    ]
-
     return {
         "project": {
             "id": str(project.id),
@@ -802,7 +792,8 @@ async def get_project_workbench(
         "outputs": outputs_payload,
         "assets": assets_payload,
         "active_jobs": active_jobs,
-        "skills": blueprint_skills,
+        "skills": [option.model_dump(mode="json") for option in await list_available_skills(db, owner_id=owner_id)
+                   if COMPOSITION_TEMPLATE_CAPABILITY in option.capabilities],
     }
 
 

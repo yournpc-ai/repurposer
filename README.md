@@ -5,15 +5,23 @@ Repurposer is a professional AI video editor operated through natural language. 
 Complex edits should grow from a few composable actions. Four capabilities serve this editing loop:
 
 - **Native Tools** inspect sources, edit tracks, clips, objects and audio, preview a version and deliver it. Composition edits use `apply_composition_edits` to save an immutable `CompositionVersion`.
-- **Motion Blocks & Custom TSX** provide 18 native parameterized Motion Blocks, 8 `@repurposer/motion-kit` primitives, 4 orthogonal style presets (`institutional_dark` / `swiss_paper` / `vox_editorial` / `kinetic_anime`), 10 typography presets, and sandboxed custom TSX `visual_component` scenes — all editable through Chat and rendered via shared `@repurposer/video-remotion`. [Rendering contract](docs/RENDERING.md)
+- **Motion and playback** use HTML and frame-addressable Chromium (CDP) for native compositions. Motion Math drives typography, masks and transitions. Versions containing a custom TSX project render through the isolated Remotion runner. [Rendering contract](docs/RENDERING.md)
 - **Sound Engine v3** runs pure-TS deterministic audio synthesis (`@repurposer/sound-engine`, 24 categories / 80 recipes, 48 kHz stereo WAV) shared across browser Studio Sound Lab and server-side Renderer, controllable directly in Chat via `generate_sfx` and `edit_audio_clip`. [Sound contract](docs/MUSIC_ARCHITECTURE.md)
-- **Skills & Dual Master-Clock** dynamically route across 6 built-in skills (`brand-promo`, `kinetic-launch`, `text-animation`, `generative-motion`, `knowledge-explainer`, `talking-head-video`) anchored to either a narration-driven or beat-driven master clock.
+- **Skills & Dual Master-Clock** dynamically route across 7 built-in skills (`brand-promo`, `kinetic-launch`, `text-animation`, `generative-motion`, `knowledge-explainer`, `talking-head-video`, `vlog-editing`) anchored to either a narration-driven or beat-driven master clock.
 
 Chat shows actual tool activity, live roadmap steps, director `ask_user` cards, previews and auto-delivered MP4 outputs, with a per-turn reasoning effort pill (`low`–`max`, default `xhigh`) in the composer. See the end-to-end Turn / Chat / Tool-Loop architecture and Mermaid flowcharts in [Chat Architecture](docs/CHAT_ARCHITECTURE.md) and [Agent Architecture](docs/AGENT_ARCHITECTURE.md).
 
-The API and worker live in `apps/api`, the web client in `apps/web`, and the renderer in `apps/render`. The player and renderer share `packages/video-spec` and `packages/video-remotion`.
+The API and worker live in `apps/api`, Studio in `apps/web`, and the renderer in `apps/render`. The shared packages are:
 
-In a project Chat, attach a video and a photo and ask, “Show this photo from seconds 2 to 4 and play that part.” After watching, ask to move the same photo. When ready, request an export and review the quote in Chat. The earlier preview stays attached to its version. [Tested journey and limits](docs/tasks/i8.md)
+| Directory | Responsibility |
+| --- | --- |
+| `packages/video-spec` | Compiled composition schema and frame timing |
+| `packages/html-runtime-contract` | HTML bundle manifest, four audio buses and Live iframe messages |
+| `packages/motion-math` | Deterministic motion, geometry and typography |
+| `packages/sound-engine` | Audio synthesis shared by Studio and Render |
+| `packages/video-remotion` | Shared composition player for custom TSX projects and template previews |
+
+In a project Chat, attach a video and a photo and ask, “Show this photo from seconds 2 to 4 and play that part.” After watching, ask to move the same photo. When ready, request an export and review the quote in Chat. The earlier preview stays attached to its version. [Tested journey and limits](docs/tasks/agent-editor-evidence/iteration-8/final-acceptance/README.md)
 
 ## Quick Start
 
@@ -34,7 +42,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # macOS via Homebrew: brew install uv
 # Windows (PowerShell): powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
 
-# Install pnpm (requires Node.js 18+)
+# Install pnpm (the workspace uses Node.js 22)
 npm install -g pnpm
 # Or standalone install script: curl -fsSL https://get.pnpm.io/install.sh | sh -
 # macOS via Homebrew: brew install pnpm
@@ -53,7 +61,7 @@ pnpm install
 ```
 
 > `pnpm install` run from the root installs the web and render apps and shared video packages in one go.
-> On first startup, the render service will download a headless Chromium (a few hundred MB); this is normal.
+> Native rendering requires Chromium, FFmpeg and ffprobe. For a local installation, set `ROOKIE_CHROME`, `ROOKIE_FFMPEG` and `ROOKIE_FFPROBE` to their executable paths.
 
 ### 2. Configure Environment Variables
 
@@ -71,7 +79,7 @@ Fill in the two required groups in `.env`:
 The project uses PostgreSQL; running it via Docker is recommended to avoid local installation.
 
 ```bash
-# Start only the database container (postgres:18-alpine, port 5432, database name repurposer)
+# Start only the database container (postgres:18-alpine, port 5432, database name rookie)
 docker compose up -d db
 
 # Common commands
@@ -81,7 +89,7 @@ docker compose stop db     # Stop
 ```
 
 - Default connection string (already in `.env.example`):
-  `postgresql+asyncpg://postgres:postgres@localhost:5432/repurposer`
+  `postgresql+asyncpg://postgres:postgres@localhost:5432/rookie`
 - Data is persisted in the Docker volume `postgres_data`; `docker compose stop` does not delete data.
 - Note: `./scripts/dev.sh` will automatically launch a `repurposer-db` container via Docker when port 5432 is free;
   if you already started it with `docker compose up -d db` above, the script will skip it automatically and not start a duplicate.
@@ -106,7 +114,7 @@ Once started, open **http://localhost:3000** in your browser.
 | Frontend (Web App) | http://localhost:3000 |
 | Backend (API) | http://localhost:8000 |
 | API Docs (Swagger) | http://localhost:8000/docs |
-| Render Service (Remotion) | http://localhost:3001 |
+| Render Service (HTML + CDP, isolated TSX) | http://localhost:3001 |
 
 > The render service (`apps/render`) is a black box called by the API worker (video-spec → media); formal export uses the saved version and its fixed sources.
 
@@ -128,14 +136,15 @@ Service orchestration details:
 | `db` | postgres:18-alpine | Database; data persisted in volume `postgres_data` |
 | `api` | `apps/api/Dockerfile` (uv) | FastAPI, :8000 |
 | `worker` | Same api image, `command: python -m app.worker` | Queue consumer; calls render service |
-| `render` | `apps/render/Dockerfile` (build context = repo root) | Remotion render service, :3001, includes Chromium |
+| `render` | `apps/render/Dockerfile` (build context = repo root) | HTML + CDP renderer, :3001, with system Chromium and FFmpeg for four-bus audio |
+| `component-runner` | `apps/render/Dockerfile` (target `component-runner`) | Offline sidecar for custom TSX projects |
 | `web` | `apps/web/Dockerfile` (build context = repo root) | TanStack Start SSR, :3000 |
 
 Notes:
 
-- Both `render` and `web` depend on the workspace package `@repurposer/video-remotion`; the build context is the **repo root** (not their individual subdirectories).
-- Inter-container hostnames: `API_PUBLIC_URL=http://api:8000`, `RENDER_URL=http://render:3001/render`. All media flows through object storage: render pulls source video over HTTP and uploads MP4/SRT results via presigned PUT URLs — there are no shared file volumes between containers.
-- The `render` image includes system libraries for headless Chromium; the Chromium binary (~90MB) is downloaded **lazily on first render** (no external network dependency at build time, better for CI / restricted networks).
+- Build both `render` and `web` from the **repo root** so pnpm can resolve the workspace packages.
+- Inter-container hostnames: `API_PUBLIC_URL=http://api:8000`, `RENDER_URL=http://render:3001/render`. All media flows through object storage: render pulls source video over HTTP and uploads MP4/SRT results via presigned PUT URLs. The offline component runner reads staged files from a shared volume.
+- The `render` image ships `/usr/bin/chromium`, `ffmpeg` and `ffprobe`. Compose gives Chromium 1 GiB of shared memory.
 - `web` currently uses `vite preview` for SSR, suitable for MVP / staging; for high-traffic deployments, switch to a lightweight Node adapter around the exported fetch handler (see ADR-018).
 
 ### 7. Production Reverse Proxy (nginx)
@@ -156,12 +165,13 @@ location /api/ {
 
 ## Tests, Local Hygiene & Database Reset
 
-Run the applicable `Makefile` gates before deployment (see `docs/TESTING.md` & `CLAUDE.md`):
+The shared HTML contract fixture requires the pinned Chrome headless shell. Set the binary paths before running the gates. [Test setup](docs/TESTING.md)
 
 ```bash
-make test-fast     # Layer 0: API unit + video-spec + sound-engine + Web tsc
+make test-fast     # API unit, video-spec, sound-engine, html-runtime-contract, motion-math and Web tsc
 make test-chat     # Layer 1A: Chat-Origin deterministic integration (disposable PG)
-make test-all      # Full monorepo deterministic gate (zero live LLM / paid media)
+make test-all      # API unit/integration, the four shared packages, Render and Web suites
+make test-e2e      # Separate full-stack browser gate
 ```
 
 ### Clean Local LLM Traces & Dev Logs

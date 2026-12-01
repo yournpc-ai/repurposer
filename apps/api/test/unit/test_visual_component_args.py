@@ -84,7 +84,11 @@ async def test_replace_clip_between_two_transitions_with_fractional_frame_durati
     monkeypatch.setattr(components, "validate_component_project", AsyncMock())
     # Mirrors real TTS-driven timelines: clip 1 spans 1.500s–7.383s (529,470 ticks, non-multiple of 3000)
     # with centered transitions on BOTH cuts.
+    sid, digest = uuid4(), "e" * 64
+    binding = {"snapshot_id": sid, "snapshot_digest": digest}
+    facts = {sid: {"kind": "image", "digest": digest, "storage_key": "still.png", "meta": {}}}
     content = CompositionContent.model_validate({
+        "sources": [binding],
         "settings": {"width": 1920, "height": 1080},
         "scenes": [
             {"scene_id": "s0", "range": {"start": 0, "end": 135000}},
@@ -96,16 +100,13 @@ async def test_replace_clip_between_two_transitions_with_fractional_frame_durati
                 "track_id": "trk_main", "kind": "visual", "role": "main", "order": 0,
                 "clips": [
                     {"clip_id": "c0", "range": {"start": 0, "end": 135000}, "scene_id": "s0",
-                     "object": {"kind": "motion_block", "object_id": "o0", "block_id": "statement_hook",
-                                "props": {"headline": "A", "show_backdrop": True}, "fit": "cover",
+                     "source": binding, "object": {"kind": "image", "object_id": "o0", "fit": "cover",
                                 "layout": {"x": 0, "y": 0, "width": 1920, "height": 1080}}},
                     {"clip_id": "c1", "range": {"start": 135000, "end": 664470}, "scene_id": "s1",
-                     "object": {"kind": "motion_block", "object_id": "o1", "block_id": "statement_hook",
-                                "props": {"headline": "B", "show_backdrop": True}, "fit": "cover",
+                     "source": binding, "object": {"kind": "image", "object_id": "o1", "fit": "cover",
                                 "layout": {"x": 0, "y": 0, "width": 1920, "height": 1080}}},
                     {"clip_id": "c2", "range": {"start": 664470, "end": 1211760}, "scene_id": "s2",
-                     "object": {"kind": "motion_block", "object_id": "o2", "block_id": "statement_hook",
-                                "props": {"headline": "C", "show_backdrop": True}, "fit": "cover",
+                     "source": binding, "object": {"kind": "image", "object_id": "o2", "fit": "cover",
                                 "layout": {"x": 0, "y": 0, "width": 1920, "height": 1080}}},
                 ],
             }],
@@ -121,10 +122,10 @@ async def test_replace_clip_between_two_transitions_with_fractional_frame_durati
         None, owner_id=None, project_id=None, content=content, args=args, clip_id="c1", target=target,
     )
     updated = apply_ops(content, ops, digests)
-    validate_content(updated, {})
+    validate_content(updated, facts)
     assert len(updated.timeline.transitions) == 2
     assert updated.timeline.tracks[0].clips[1].range == target.range
-    spec = compile_video_spec(updated, {}, composition_id=uuid4(), version_id=uuid4(), content_digest="a" * 64)
+    spec = compile_video_spec(updated, facts, composition_id=uuid4(), version_id=uuid4(), content_digest="a" * 64)
     c1_spec = spec["tracks"][0]["clips"][1]
     assert c1_spec["object"]["kind"] == "custom_component"
     assert len(spec["transitions"]) == 2

@@ -65,32 +65,8 @@ StyleTransitionKind = Literal[
     "iris_focus",
 ]
 
-# Motion block prop keys inherited from CompositionStyle unless explicitly overridden per block.
-INHERITABLE_BLOCK_STYLE_KEYS: dict[str, tuple[str, ...]] = {
-    "product_showcase": ("theme", "accent_color", "backdrop_style"),
-    "statement_hook": ("theme", "accent_color", "backdrop_style"),
-    "metric_grid": ("theme", "accent_color", "backdrop_style"),
-    "closing_cta": ("theme", "accent_color", "backdrop_style"),
-    "chat_demo": ("theme", "accent_color", "backdrop_style"),
-    "kinetic_beat": ("theme", "backdrop_style", "accent_color", "show_backdrop"),
-    "ui_montage": ("theme", "backdrop_style", "accent_color", "show_backdrop"),
-    "zoom_follows_click": ("theme", "backdrop_style"),
-    "browser_url_load": ("theme", "backdrop_style"),
-    "code_terminal": ("theme", "accent_color", "backdrop_style"),
-    "logo_wall": ("theme", "accent_color", "backdrop_style"),
-    "device_mockup": ("theme", "accent_color", "backdrop_style"),
-    "flow_diagram": ("theme", "accent_color", "backdrop_style"),
-    "split_compare": ("theme", "accent_color", "backdrop_style"),
-    "step_timeline": ("theme", "accent_color", "backdrop_style"),
-    "bento_features": ("theme", "accent_color", "backdrop_style"),
-    "data_chart": ("theme", "accent_color", "backdrop_style"),
-    "quote_proof": ("theme", "accent_color", "backdrop_style"),
-    "editorial_grid_frame": ("theme", "accent_color", "backdrop_style"),
-}
-
-
 class CompositionStyle(BaseModel):
-    """Minimal serializable style declaration stored on VersionSettings & SkillBlueprintV1."""
+    """Minimal serializable style declaration stored on VersionSettings."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 

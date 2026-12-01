@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from importlib import import_module
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -89,7 +90,7 @@ def installed_promo(tmp_path, monkeypatch):
 def cleanup_calls(monkeypatch):
     projects = import_module("app.pipeline.routes.projects")
     unlink, prefix = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(projects, "delete_file", unlink)
+    monkeypatch.setattr(projects, "storage", SimpleNamespace(delete=unlink))
     monkeypatch.setattr(projects, "delete_project_files", prefix)
     return unlink, prefix
 

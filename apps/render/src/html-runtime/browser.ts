@@ -28,12 +28,41 @@ const stage = document.createElement("section");
 root.append(stage);
 Object.assign(root.style,{width:px(spec.width),height:px(spec.height),background:spec.style?.canvas_bg ?? spec.background});
 const globalGrade=spec.color_grade && gradeLayer(root,spec.color_grade);
-function resize() {
-  const ratio = Math.min(innerWidth/spec.width,innerHeight/spec.height);
-  root.style.transform=ratio===1 ? "" : "scale("+ratio+")";
-  root.style.left=px((innerWidth-ratio*spec.width)/2); root.style.top=px((innerHeight-ratio*spec.height)/2);
+let announceReady: (() => void) | undefined;
+function fitViewport(): DOMRect | null {
+  const { clientWidth: width, clientHeight: height } = document.documentElement;
+  if (!width || !height) return null;
+  const ratio = Math.min(width / spec.width, height / spec.height);
+  root.style.transform = ratio === 1 ? "" : "scale(" + ratio + ")";
+  root.style.left = px((width - ratio * spec.width) / 2);
+  root.style.top = px((height - ratio * spec.height) / 2);
+  const bounds = root.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return null;
+  if (announceReady) {
+    announceReady();
+    announceReady = undefined;
+  }
+  return bounds;
 }
-resize(); addEventListener("resize",resize);
+// The embedding page may lay out a sandboxed iframe after its script has loaded.
+fitViewport();
+new ResizeObserver(fitViewport).observe(document.documentElement);
+function waitForLayout() {
+  if (fitViewport()) return;
+  return new Promise<void>((resolve, reject) => {
+    const observer = new ResizeObserver(() => {
+      if (!fitViewport()) return;
+      clearTimeout(timeout);
+      observer.disconnect();
+      resolve();
+    });
+    const timeout = setTimeout(() => {
+      observer.disconnect();
+      reject(new Error("Runtime viewport has no measurable layout"));
+    }, 3000);
+    observer.observe(document.documentElement);
+  });
+}
 const fonts = Promise.all(spec.fonts.map(async f => {
   const face = new FontFace(f.family,"url("+JSON.stringify(f.url)+")",{weight:String(f.weight),...(f.unicode_range && {unicodeRange:f.unicode_range})});
   document.fonts.add(await face.load());
@@ -104,8 +133,8 @@ async function paint(frame:number, supplied?:FrameOverrides) {
   root.getBoundingClientRect();
   current=frame;
 }
-function hits(): HitResult[] {
-  const view=root.getBoundingClientRect();
+function hits(view = fitViewport()): HitResult[] {
+  if (!view) return [];
   const els=Array.from(stage.querySelectorAll<HTMLElement>("[data-object-id]")).sort((a,b)=>Number(b.style.zIndex)-Number(a.style.zIndex));
   return els.flatMap(el=>{
     if(el.style.opacity==="0") return [];
@@ -138,14 +167,17 @@ async function start() {
     requestAnimationFrame(()=>void tick());
   } catch(error){ pause(); throw error; }
 }
+const firstFrame = queue(() => paint(0));
 const runtime: RookieRuntime = window.__ROOKIE_RUNTIME__={
-  ready:queue(()=>paint(0)), seek(frame,overrides){ pause(); return queue(()=>paint(frame,overrides)); },
+  get ready() { return offline ? firstFrame : firstFrame.then(waitForLayout); },
+  seek(frame,overrides){ pause(); return queue(()=>paint(frame,overrides)); },
   play(){ void start().catch(reportError); }, pause,
   hitTest({x,y}) {
-    const view=root.getBoundingClientRect();
+    const view=fitViewport();
+    if (!view) return null;
     const pointed=document.elementsFromPoint(view.x+x*view.width,view.y+y*view.height)
       .map(e=>e.closest<HTMLElement>("[data-object-id]")).filter(Boolean);
-    const visible=hits();
+    const visible=hits(view);
     for(const e of pointed) { const hit=visible.find(h=>h.clip_id===e!.dataset.clipId); if(hit)return hit; }
     return null;
   },
@@ -157,7 +189,11 @@ if (parent!==window && document.referrer) {
   const envelope={channel:"rookie-runtime-v1" as const,version_id:version.version_id,content_digest:version.content_digest};
   type Response = IframeToHostMessage extends infer T ? T extends {} ? Omit<T,keyof typeof envelope> : never : never;
   const send=(body:Response) => parent.postMessage({...envelope,...body},origin);
-  let messages=runtime.ready.then(()=>send({type:"ready"}));
+  firstFrame.then(() => {
+    announceReady = () => send({type:"ready"});
+    fitViewport();
+  }, reportError);
+  let messages = Promise.resolve();
   addEventListener("message",e=>{
     if(e.source!==parent || e.origin!==origin) return;
     const valid=hostToIframeMessageSchema.safeParse(e.data);
@@ -167,6 +203,10 @@ if (parent!==window && document.referrer) {
     messages=messages.then(async()=>{
       const request_id=m.request_id;
       try {
+        if (m.type !== "pause") {
+          await firstFrame;
+          if (!fitViewport()) return send({type:"error",request_id,code:"runtime_error"});
+        }
         switch(m.type) {
           case "seek": await runtime.seek(m.frame,m.frame_overrides); return send({type:"seeked",request_id,frame:m.frame});
           case "play": await start(); return send({type:"playing",request_id});

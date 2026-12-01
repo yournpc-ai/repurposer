@@ -24,13 +24,12 @@ import re
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, StrictFloat, StrictInt, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictFloat, StrictInt, field_validator, model_validator
 from typing_extensions import NotRequired, TypedDict
 
-from app.editing.catalog import MotionBlockId
 from app.editing.color_grades import ColorGrade
 from app.editing.fonts import FONT_ID, FONT_SET_DIGEST, LAYOUT_VERSION, SEGMENTATION_VERSION
-from app.editing.styles import BackdropStyle, CompositionStyle
+from app.editing.styles import CompositionStyle
 from app.editing.timing import DEFAULT_TIMEBASE
 
 if TYPE_CHECKING:
@@ -506,16 +505,13 @@ class GeneratedImageOutput(BaseModel):
 
 # These exact locked versions are part of the project's content identity and
 # checked again by the upstream runner. No runtime dependency installation.
-LEGACY_COMPONENT_DEPENDENCIES = {
+COMPONENT_DEPENDENCIES = {
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "remotion": "4.0.484",
     "@remotion/bundler": "4.0.484",
     "@remotion/renderer": "4.0.484",
-}
 
-COMPONENT_DEPENDENCIES = {
-    **LEGACY_COMPONENT_DEPENDENCIES,
     "@remotion/paths": "4.0.484",
     "@remotion/shapes": "4.0.484",
     "@remotion/noise": "4.0.484",
@@ -527,12 +523,6 @@ COMPONENT_DEPENDENCIES = {
     "tailwindcss": "4.3.1",
     "@tailwindcss/postcss": "4.3.5",
 }
-
-APPROVED_COMPONENT_DEPENDENCY_LOCKS = (
-    COMPONENT_DEPENDENCIES,
-    LEGACY_COMPONENT_DEPENDENCIES,
-)
-
 
 _PROJECT_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,119}$")
 _COMPOSITION_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
@@ -767,7 +757,7 @@ class RemotionProjectSource(BaseModel):
         resource_paths = [item.path for item in self.resources]
         if len(resource_paths) != len(set(resource_paths)) or set(resource_paths) & set(paths):
             raise ValueError("project resource paths must be unique and outside source files")
-        if self.dependencies not in APPROVED_COMPONENT_DEPENDENCY_LOCKS:
+        if self.dependencies != COMPONENT_DEPENDENCIES:
             raise ValueError("Remotion project dependencies differ from the approved lock")
         if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", key) for key in self.props):
             raise ValueError("project prop keys use letters, digits and underscores")
@@ -784,611 +774,6 @@ def captured_element_box(element: dict) -> list[float] | None:
     w, h = element["w"], element["h"]
     box = (element["x"] - w / 2, element["y"] - h / 2, w, h)
     return [round(min(1.0, max(0.0, coordinate)), 12) for coordinate in box]
-
-
-class ProductShowcaseCallout(BaseModel):
-    """Normalized [0..1] viewport highlight region for `product_showcase`."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    x: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
-    y: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
-    width: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
-    height: float = Field(gt=0.0, le=1.0, allow_inf_nan=False)
-    label: str | None = Field(default=None, max_length=64)
-
-    @model_validator(mode="after")
-    def _in_viewport(self) -> ProductShowcaseCallout:
-        if self.x + self.width > 1.001 or self.y + self.height > 1.001:
-            raise ValueError("callout box must stay inside [0, 1] viewport coordinates")
-        return self
-
-
-CueSecond = Annotated[float, Field(ge=0, allow_inf_nan=False)]
-UnitCoordinate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
-
-
-class ShowcaseStep(ProductShowcaseCallout):
-    zoom_scale: float | None = Field(default=None, ge=1, le=2.2, allow_inf_nan=False, exclude_if=lambda v: v is None)
-    start_s: CueSecond
-    end_s: CueSecond
-    label: str = Field(min_length=1, max_length=64)
-
-    @model_validator(mode="after")
-    def _positive_window(self):
-        if self.end_s <= self.start_s:
-            raise ValueError("Each callout step needs end_s > start_s.")
-        return self
-
-
-class ShowcaseCursor(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    x: UnitCoordinate
-    y: UnitCoordinate
-    click_at_s: CueSecond
-    start_x: UnitCoordinate | None = None
-    start_y: UnitCoordinate | None = None
-
-
-class ProductShowcaseProps(BaseModel):
-    """Closed, pure-JSON props for native `product_showcase` MotionBlockObject."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    url_bar: str | None = Field(default=None, max_length=80)
-    badge: str | None = Field(default=None, max_length=48)
-    theme: Literal["dark", "light"] | None = Field(default=None, exclude_if=lambda v: v is None)
-    chrome_mode: Literal["browser", "frameless"] = "browser"
-    camera_motion: Literal["subtle_push", "settle_tilt", "drift_focus", "static"] = "settle_tilt"
-    entrance_duration_s: float = Field(default=0.9, ge=0.2, le=3.5, allow_inf_nan=False)
-    zoom_scale: float = Field(default=1.05, ge=1.0, le=1.35, allow_inf_nan=False)
-    focus_x: float = Field(default=0.5, ge=0.1, le=0.9, allow_inf_nan=False)
-    focus_y: float = Field(default=0.35, ge=0.1, le=0.9, allow_inf_nan=False)
-    # Omit implicit engine defaults to preserve the serialized identity of older drafts.
-    camera_preset: Literal["flat", "tilt_left", "tilt_right", "dolly_zoom", "scroll_reveal"] = Field(
-        default="flat", exclude_if=lambda value: value == "flat",
-    )
-    scroll_from_y: UnitCoordinate = Field(default=0, exclude_if=lambda value: value == 0)
-    scroll_to_y: UnitCoordinate = Field(default=1, exclude_if=lambda value: value == 1)
-    cursor: ShowcaseCursor | None = Field(default=None, exclude_if=lambda value: value is None)
-    callout_steps: list[ShowcaseStep] = Field(default_factory=list, max_length=4, exclude_if=lambda steps: not steps)
-    callout: ProductShowcaseCallout | None = None
-    accent_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
-    backdrop_style: BackdropStyle | None = Field(default=None, exclude_if=lambda v: v is None)
-    show_backdrop: bool = True
-
-    @field_validator("callout_steps")
-    @classmethod
-    def _ordered_steps(cls, steps: list[ShowcaseStep]) -> list[ShowcaseStep]:
-        if any(a.end_s > b.start_s for a, b in zip(steps, steps[1:])):
-            raise ValueError("Callout steps must be ordered and must not overlap.")
-        return steps
-
-    @staticmethod
-    def resolve_props(props: dict, views: list[dict], view_id: str) -> dict:
-        """Resolve authoring targets once, against the selected capture only."""
-        view = next((v for v in views if v["view_id"] == view_id), None)
-        if view is None:
-            raise ValueError(f"No captured view {view_id!r}.")
-
-        def resolve(target, *, cursor=False):
-            if not isinstance(target, dict) or "element_id" not in target:
-                return target
-            if {"x", "y", "width", "height"} & target.keys():
-                raise ValueError("Choose either element_id or explicit coordinates.")
-            element_id = target["element_id"]
-            matches = [e for e in view.get("elements", []) if e["id"] == element_id]
-            if len(matches) != 1:
-                raise ValueError(f"No unique element {element_id!r} in view {view_id!r}.")
-            box = captured_element_box(matches[0])
-            if box is None:
-                raise ValueError(f"Element {element_id!r} in view {view_id!r} has no captured box.")
-            x, y, width, height = box
-            region = ProductShowcaseCallout(x=x, y=y, width=width, height=height)
-            geometry = ({"x": x + width / 2, "y": y + height / 2} if cursor
-                        else region.model_dump(exclude_none=True))
-            return {**{k: v for k, v in target.items() if k != "element_id"}, **geometry}
-
-        result = dict(props)
-        for key in ("callout", "cursor"):
-            if key in result:
-                result[key] = resolve(result[key], cursor=key == "cursor")
-        if isinstance(result.get("callout_steps"), list):
-            result["callout_steps"] = [resolve(step) for step in result["callout_steps"]]
-        return result
-
-    @model_validator(mode="before")
-    @classmethod
-    def _defaults(cls, data: Any) -> Any:
-        if isinstance(data, dict):
-            out = dict(data)
-            raw_callout = out.get("callout")
-            if raw_callout in ("", "null", "none", "None", {}):
-                out["callout"] = None
-            return out
-        return data
-
-
-def headline_tokens(headline: str) -> list[str]:
-    """Match the Remotion line breaks and reveal units, including unspaced CJK."""
-    tokens = []
-    for line in map(str.strip, headline.split("\n")):
-        if len(line.split()) > 1:
-            tokens.extend(line.split())
-        else:
-            size = 1 if len(line) <= 8 else 2
-            tokens.extend(line[i:i + size] for i in range(0, len(line), size))
-    return tokens
-
-
-def _validate_word_reveals(times: list[float] | None, count: int) -> None:
-    if times is not None and (len(times) != count or any(a > b for a, b in zip(times, times[1:]))):
-        raise ValueError("word_reveals_s must have one nondecreasing time per reveal token")
-
-
-class StatementHookProps(BaseModel):
-    """Closed, pure-JSON props for native `statement_hook` MotionBlockObject."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    headline: str = Field(min_length=1, max_length=160)
-    eyebrow: str | None = Field(default=None, max_length=60)
-    word_reveals_s: list[CueSecond] | None = Field(default=None, exclude_if=lambda v: not v)
-    highlight_at_s: CueSecond | None = Field(default=None, exclude_if=lambda value: value is None)
-    highlight_phrase: str | None = Field(default=None, max_length=80)
-    subheadline: str | None = Field(default=None, max_length=200)
-    theme: Literal["light", "dark"] | None = Field(default=None, exclude_if=lambda v: v is None)
-    layout_variant: Literal["centered", "editorial_left"] = "centered"
-    accent_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
-    entrance_duration_s: float = Field(default=0.9, ge=0.25, le=3.0, allow_inf_nan=False)
-    exit_duration_s: float = Field(default=0.35, ge=0.0, le=1.5, allow_inf_nan=False)
-    backdrop_style: BackdropStyle | None = Field(default=None, exclude_if=lambda v: v is None)
-    show_backdrop: bool = True
-
-    @model_validator(mode="after")
-    def _timed_headline(self):
-        _validate_word_reveals(self.word_reveals_s, len(headline_tokens(self.headline)))
-        return self
-
-    @model_validator(mode="before")
-    @classmethod
-    def _defaults(cls, data: Any) -> Any:
-        if isinstance(data, dict):
-            out = dict(data)
-            for k in ("eyebrow", "highlight_phrase", "subheadline"):
-                if out.get(k) in ("", "null", "none", "None"):
-                    out[k] = None
-            return out
-        return data
-
-
-class MetricGridItem(BaseModel):
-    """One KPI/capability card in `metric_grid`."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    reveal_at_s: CueSecond | None = Field(default=None, exclude_if=lambda s: s is None)
-    value: str = Field(min_length=1, max_length=24)
-    label: str = Field(min_length=1, max_length=48)
-    detail: str | None = Field(default=None, max_length=110)
-    badge: str | None = Field(default=None, max_length=32)
-
-
-class MetricGridProps(BaseModel):
-    """Closed, pure-JSON props for native `metric_grid` MotionBlockObject."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    eyebrow: str | None = Field(default=None, max_length=60)
-    title: str | None = Field(default=None, max_length=120)
-    items: list[MetricGridItem] = Field(min_length=2, max_length=4)
-    columns: Literal[2, 3] = 3
-    theme: Literal["light", "dark"] | None = Field(default=None, exclude_if=lambda v: v is None)
-    accent_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
-    stagger_s: float = Field(default=0.14, ge=0.04, le=0.6, allow_inf_nan=False)
-    count_up: bool = True
-    backdrop_style: BackdropStyle | None = Field(default=None, exclude_if=lambda v: v is None)
-    show_backdrop: bool = True
-
-    @model_validator(mode="before")
-    @classmethod
-    def _defaults(cls, data: Any) -> Any:
-        if isinstance(data, dict):
-            out = dict(data)
-            for k in ("eyebrow", "title"):
-                if out.get(k) in ("", "null", "none", "None"):
-                    out[k] = None
-            return out
-        return data
-
-
-class ClosingCtaProps(BaseModel):
-    """Closed, pure-JSON props for native `closing_cta` MotionBlockObject."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    brand_name: str = Field(min_length=1, max_length=80)
-    tagline: str = Field(min_length=1, max_length=160)
-    cta_label: str | None = Field(default=None, max_length=48)
-    url_text: str | None = Field(default=None, max_length=80)
-    theme: Literal["light", "dark"] | None = Field(default=None, exclude_if=lambda v: v is None)
-    accent_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
-    entrance_duration_s: float = Field(default=0.9, ge=0.25, le=3.0, allow_inf_nan=False)
-    logo_surface: Literal["light_pill", "raw"] = "light_pill"
-    backdrop_style: BackdropStyle | None = Field(default=None, exclude_if=lambda v: v is None)
-    show_backdrop: bool = True
-
-
-ShortLabel = Annotated[str, Field(min_length=1, max_length=32)]
-BlockHeading = Annotated[str, Field(min_length=1, max_length=80)]
-BlockDetail = Annotated[str, Field(min_length=1, max_length=120)]
-
-
-class NarrativeFields(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
-
-
-class StudioFields(NarrativeFields):
-    theme: Literal["light", "dark"] | None = Field(default=None, exclude_if=lambda v: v is None)
-    backdrop_style: BackdropStyle | None = Field(default=None, exclude_if=lambda v: v is None)
-    show_backdrop: bool = True
-
-
-class NarrativeStyle(StudioFields):
-    accent_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
-
-
-class ZoomFollowsClickProps(StudioFields):
-    click_at_s: CueSecond | None = Field(default=None, exclude_if=lambda v: v is None)
-    headline: BlockHeading | None = None
-    callout_label: ShortLabel | None = None
-    target_x: float = Field(ge=0.1, le=0.9)
-    target_y: float = Field(ge=0.1, le=0.9)
-    zoom_scale: float = Field(default=1.85, ge=1.3, le=2.6)
-    click_at_ratio: float = Field(default=0.4, ge=0.25, le=0.65)
-
-
-class BrowserUrlLoadProps(StudioFields):
-    type_at_s: CueSecond | None = Field(default=None, exclude_if=lambda v: v is None)
-    load_at_s: CueSecond | None = Field(default=None, exclude_if=lambda v: v is None)
-    url_text: BlockDetail
-    headline: BlockHeading | None = None
-    badge: ShortLabel | None = None
-
-
-class TitledNarrative(NarrativeStyle):
-    eyebrow: ShortLabel | None = None
-    title: BlockHeading | None = None
-
-
-class ChatMessage(NarrativeFields):
-    role: Literal["user", "assistant"]
-    text: BlockDetail
-    at_s: CueSecond | None = None
-
-
-class WorkStep(NarrativeFields):
-    label: BlockHeading
-    at_s: CueSecond | None = None
-
-
-class ChatResult(NarrativeFields):
-    title: BlockHeading
-    subtitle: BlockHeading | None = None
-    badge: ShortLabel | None = None
-
-
-class ChatDemoProps(NarrativeStyle):
-    title: BlockHeading | None = None
-    messages: list[ChatMessage] = Field(min_length=2, max_length=4)
-    work_steps: list[WorkStep] | None = Field(default=None, min_length=1, max_length=4)
-    result_card: ChatResult | None = None
-
-    @field_validator("messages")
-    @classmethod
-    def _conversation_order(cls, messages: list[ChatMessage]) -> list[ChatMessage]:
-        for index, message in enumerate(messages):
-            if message.role != ("user" if index % 2 == 0 else "assistant"):
-                raise ValueError("Chat turns must alternate starting with the user.")
-        return messages
-
-
-class CodeTerminalProps(NarrativeStyle):
-    mode: Literal["typing_cli", "diff_highlight", "command_palette"] = Field(default="typing_cli", validation_alias=AliasChoices("mode", "layout_mode"))
-    title: BlockHeading | None = None
-    lines: list[BlockDetail] = Field(min_length=1, max_length=8)
-    prompt_prefix: ShortLabel = "$"
-    highlight_line: int | None = Field(default=None, ge=1)
-
-    @model_validator(mode="after")
-    def valid_highlight(self):
-        if self.highlight_line and self.highlight_line > len(self.lines):
-            raise ValueError("highlight_line must identify a line")
-        return self
-
-
-class LogoItem(NarrativeFields):
-    text: ShortLabel
-    resource_index: int | None = Field(default=None, ge=0, le=15)
-
-
-class LogoWallProps(NarrativeStyle):
-    mode: Literal["marquee_strip", "grid_stagger", "spotlight_lockup"] = Field(default="marquee_strip", validation_alias=AliasChoices("mode", "layout_mode"))
-    eyebrow: ShortLabel | None = None
-    headline: BlockHeading | None = None
-    items: list[LogoItem] = Field(min_length=1, max_length=12)
-
-
-class DeviceMockupProps(NarrativeStyle):
-    eyebrow: ShortLabel | None = None
-    headline: BlockHeading | None = None
-    caption: BlockDetail | None = None
-    layout: Literal["dual", "desktop", "mobile", "split_focus", "hero_bleed"] = Field(default="dual", validation_alias=AliasChoices("layout", "layout_mode"))
-    reveal_at_s: CueSecond | None = None
-
-
-class TimedItem(NarrativeFields):
-    reveal_at_s: CueSecond | None = None
-
-
-class FlowNode(TimedItem):
-    step_label: ShortLabel | None = None
-    title: BlockHeading
-    detail: BlockDetail | None = None
-    badge: ShortLabel | None = None
-
-
-class FlowDiagramProps(TitledNarrative):
-    nodes: list[FlowNode] = Field(min_length=3, max_length=5)
-
-
-class CompareItem(TimedItem):
-    text: BlockDetail
-
-
-class SplitCompareProps(TitledNarrative):
-    left_heading: BlockHeading
-    left_items: list[CompareItem] = Field(min_length=2, max_length=4)
-    right_heading: BlockHeading
-    right_items: list[CompareItem] = Field(min_length=2, max_length=4)
-    dim_left: bool = True
-
-
-class TimelineStep(TimedItem):
-    number: ShortLabel | int | None = None
-    title: BlockHeading
-    detail: BlockDetail | None = None
-
-
-class StepTimelineProps(TitledNarrative):
-    steps: list[TimelineStep] = Field(min_length=3, max_length=4)
-    active_step: int | None = Field(default=None, ge=1)
-
-    @model_validator(mode="after")
-    def _valid_step(self):
-        if self.active_step is not None and self.active_step > len(self.steps):
-            raise ValueError("active_step exceeds the number of steps")
-        return self
-
-
-class FeatureCard(TimedItem):
-    tag: ShortLabel | None = None
-    title: BlockHeading
-    detail: BlockDetail
-
-
-class BentoFeaturesProps(TitledNarrative):
-    cards: list[FeatureCard] = Field(min_length=3, max_length=4)
-    highlight_index: int | None = Field(default=None, ge=0)
-
-    @model_validator(mode="after")
-    def _valid_highlight(self):
-        if self.highlight_index is not None and self.highlight_index >= len(self.cards):
-            raise ValueError("highlight_index exceeds the card index range")
-        return self
-
-
-class ChartPoint(TimedItem):
-    label: ShortLabel
-    value: float = Field(allow_inf_nan=False)
-    display_value: ShortLabel | None = None
-
-
-class DataChartProps(TitledNarrative):
-    title: BlockHeading
-    subtitle: BlockDetail | None = None
-    chart_type: Literal["bar", "line"]
-    unit: Annotated[str, Field(min_length=1, max_length=12)] | None = None
-    points: list[ChartPoint] = Field(min_length=3, max_length=8)
-    highlight_index: int | None = Field(default=None, ge=0)
-
-    @model_validator(mode="after")
-    def _valid_highlight(self):
-        if self.highlight_index is not None and self.highlight_index >= len(self.points):
-            raise ValueError("highlight_index exceeds the point index range")
-        return self
-
-
-class QuoteProofProps(NarrativeStyle):
-    quote: Annotated[str, Field(min_length=1, max_length=320)]
-    author: BlockHeading
-    role_or_source: BlockDetail | None = None
-    verification_badge: ShortLabel | None = None
-    highlight_phrase: BlockHeading | None = None
-    highlight_at_s: CueSecond | None = None
-
-
-class KineticMarqueeItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    text: str = Field(min_length=1, max_length=28)
-    icon: Literal["sparkle", "bolt", "cursor", "play", "code", "layers", "globe", "wand"] | None = None
-
-
-class KineticBeatProps(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    mode: Literal[
-        "impact_cut",
-        "typewriter_swap",
-        "slot_flip",
-        "inline_badge_split",
-        "marquee_wall",
-    ] = "impact_cut"
-    headline: str | None = Field(default=None, min_length=1, max_length=120)
-    highlight_phrase: str | None = Field(default=None, min_length=1, max_length=60)
-    prefix: str | None = Field(default=None, min_length=1, max_length=60)
-    word_reveals_s: list[CueSecond] | None = Field(default=None, exclude_if=lambda v: not v)
-    words: list[str] = Field(default_factory=list, max_length=6)
-    left_text: str | None = Field(default=None, min_length=1, max_length=40)
-    right_text: str | None = Field(default=None, min_length=1, max_length=40)
-    badge_text: str | None = Field(default=None, min_length=1, max_length=20)
-    badge_icon: Literal["sparkle", "bolt", "cursor", "play", "code", "layers", "globe", "wand"] | None = None
-    items: list[KineticMarqueeItem] = Field(default_factory=list, max_length=12)
-    rows: int = Field(default=3, ge=2, le=4)
-    scale_emphasis: Literal["normal", "oversized"] = "normal"
-    theme: Literal["dark", "light"] | None = None
-    accent_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
-    backdrop_style: BackdropStyle | None = None
-    show_backdrop: bool = False
-    entrance_duration_s: float = Field(default=0.25, gt=0.05, le=2.0, allow_inf_nan=False)
-
-    @model_validator(mode="after")
-    def validate_copy(self) -> KineticBeatProps:
-        _validate_word_reveals(self.word_reveals_s, len(self.words))
-        if any(not word.strip() or len(word) > 48 for word in self.words):
-            raise ValueError("Each kinetic word must contain 1–48 characters")
-        if self.mode == "impact_cut" and not self.headline:
-            raise ValueError("impact_cut requires a headline")
-        if self.mode in {"typewriter_swap", "slot_flip"} and len(self.words) < 2:
-            raise ValueError(f"{self.mode} requires at least two words")
-        if self.mode == "inline_badge_split":
-            if not self.left_text or not self.right_text:
-                raise ValueError("inline_badge_split requires both text halves")
-            if not self.badge_text and not self.badge_icon:
-                self.badge_icon = "sparkle"
-        if self.mode == "marquee_wall" and len(self.items) < 3:
-            raise ValueError("marquee_wall requires at least three items")
-        return self
-
-
-class UiMontageProps(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    layout_mode: Literal["rapid_cut", "fan_slide", "cascade_3d"] = "fan_slide"
-    headline: str | None = Field(default=None, min_length=1, max_length=64)
-    badge: str | None = Field(default=None, min_length=1, max_length=32)
-    cut_interval_s: float | None = Field(default=None, ge=0.18, le=3.0, allow_inf_nan=False)
-    theme: Literal["dark", "light"] | None = None
-    accent_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
-    backdrop_style: BackdropStyle | None = None
-    show_backdrop: bool = True
-    entrance_duration_s: float = Field(default=0.35, gt=0.05, le=2.0, allow_inf_nan=False)
-
-
-class EditorialGridFrameProps(BaseModel):
-    """Swiss dynamic 3x3 hairline grid with beat-driven viewport morph over image or live video."""
-
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    headline: str = Field(min_length=1, max_length=64)
-    subline: str | None = Field(default=None, max_length=120)
-    annotations: list[str] = Field(default_factory=list, max_length=6)
-    mode: Literal["swiss_grid", "frosted_viewport", "split_editorial"] = "swiss_grid"
-    grid_beats_s: list[CueSecond] | None = Field(default=None, max_length=12, exclude_if=lambda v: not v)
-    blur_backdrop: bool = True
-    frosted_bar: bool = True
-    theme: Literal["light", "dark"] | None = Field(default=None, exclude_if=lambda v: v is None)
-    accent_color: Annotated[str, _HEX_COLOR] | None = Field(default=None, exclude_if=lambda v: v is None)
-    backdrop_style: BackdropStyle | None = Field(default=None, exclude_if=lambda v: v is None)
-    show_backdrop: bool = True
-
-    @field_validator("grid_beats_s")
-    @classmethod
-    def _ordered_beats(cls, beats: list[float] | None) -> list[float] | None:
-        if beats is not None and any(a >= b for a, b in zip(beats, beats[1:])):
-            raise ValueError("grid_beats_s must be strictly increasing")
-        return beats
-
-
-MOTION_BLOCK_PROP_MODELS: dict[str, type[BaseModel]] = {
-    "product_showcase": ProductShowcaseProps,
-    "statement_hook": StatementHookProps,
-    "metric_grid": MetricGridProps,
-    "closing_cta": ClosingCtaProps,
-    "chat_demo": ChatDemoProps,
-    "code_terminal": CodeTerminalProps,
-    "logo_wall": LogoWallProps,
-    "zoom_follows_click": ZoomFollowsClickProps,
-    "browser_url_load": BrowserUrlLoadProps,
-    "device_mockup": DeviceMockupProps,
-    "flow_diagram": FlowDiagramProps,
-    "split_compare": SplitCompareProps,
-    "step_timeline": StepTimelineProps,
-    "bento_features": BentoFeaturesProps,
-    "data_chart": DataChartProps,
-    "quote_proof": QuoteProofProps,
-    "kinetic_beat": KineticBeatProps,
-    "ui_montage": UiMontageProps,
-    "editorial_grid_frame": EditorialGridFrameProps,
-}
-
-
-def validate_motion_block_props(block_id: MotionBlockId, props: dict[str, Any]) -> BaseModel:
-    try:
-        return MOTION_BLOCK_PROP_MODELS[block_id].model_validate(props)
-    except ValidationError as exc:
-        issues = [
-            f"{'.'.join(map(str, error['loc'])) or 'props'}: {error['msg']}"
-            for error in exc.errors(include_input=False, include_url=False)
-        ]
-        raise ValueError(f"Invalid {block_id} props. Check get_blocks for its schema. " + "; ".join(issues)) from exc
-
-
-class MotionBlockObject(BaseModel):
-    """Path β native declarative MG component (peer of TextObject/ShapeObject).
-
-    Pure serializable JSON props + explicit pinned image resources; zero
-    executable code in CompositionVersion or video-spec.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["motion_block"]
-    object_id: str = _ID
-    block_id: MotionBlockId
-    block_version: Literal[1] = 1
-    props: dict[str, JsonValue]
-    resources: list[RemotionResource] = Field(default_factory=list, max_length=16)
-    layout: LayoutBox
-    fit: Literal["cover", "contain"] = "contain"
-    transform: Transform = Transform()
-    opacity: float = _OPACITY
-    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
-    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
-
-    @property
-    def opaque_backdrop(self) -> bool:
-        return self.block_id == "kinetic_beat" or bool(self.props.get("show_backdrop"))
-
-    @model_validator(mode="after")
-    def _validate_block_props_and_resources(self) -> MotionBlockObject:
-        validated = validate_motion_block_props(self.block_id, self.props)
-        self.props = validated.model_dump(mode="json")
-        paths = [r.path for r in self.resources]
-        if len(paths) != len(set(paths)):
-            raise ValueError("motion_block resource paths must be unique")
-        if isinstance(validated, LogoWallProps) and any(
-            item.resource_index is not None and item.resource_index >= len(self.resources)
-            for item in validated.items
-        ):
-            raise ValueError("logo item must reference a pinned image")
-        if self.block_id == "device_mockup" and not int(validated.layout != "split_focus") <= len(self.resources) <= 2:
-            raise ValueError("device_mockup requires one or two pinned image resources")
-        if self.block_id == "chat_demo" and len(self.resources) > 1:
-            raise ValueError("chat_demo accepts one result preview image")
-        if self.block_id in {"product_showcase", "ui_montage", "zoom_follows_click", "browser_url_load"} and not self.resources:
-            raise ValueError(f"{self.block_id} requires at least one pinned image resource")
-        if self.block_id == "editorial_grid_frame" and not self.resources:
-            raise ValueError("editorial_grid_frame requires at least one pinned media resource")
-        return self
 
 
 class GeneratorObject(BaseModel):
@@ -1426,10 +811,8 @@ class GeneratorObject(BaseModel):
             if self.prompt is not None or self.provider is not None or self.model is not None:
                 raise ValueError("draw-2d does not take model-generation fields")
         elif self.producer == "remotion-project":
-            if (self.code is None) == (self.project is None) or not isinstance(self.output, ProgramOutput):
-                raise ValueError("remotion-project needs exactly one complete project or historical code source")
-            if self.project is not None and self.parameters:
-                raise ValueError("complete Remotion projects keep values in project.props")
+            if self.project is None or self.code is not None or self.parameters or not isinstance(self.output, ProgramOutput):
+                raise ValueError("remotion-project requires a complete project with its values in project.props")
             if self.prompt is not None or self.provider is not None or self.model is not None:
                 raise ValueError("remotion-project does not take model-generation fields")
         else:
@@ -1451,18 +834,12 @@ class GeneratorObject(BaseModel):
                 "project": self.project.model_dump(mode="json"),
                 "output": self.output.model_dump(mode="json"),
             }
-        elif self.producer in {"draw-2d", "remotion-project"}:
-            # Historical single-component versions retain their original digest.
+        elif self.producer == "draw-2d":
             payload = {
                 "producer": self.producer,
                 "code": self.code,
                 "parameters": self.parameters,
                 "output": self.output.model_dump(mode="json"),
-                **(
-                    {"dependencies": COMPONENT_DEPENDENCIES}
-                    if self.producer == "remotion-project"
-                    else {}
-                ),
             }
         else:
             payload = {
@@ -1546,7 +923,7 @@ class SpeechObject(BaseModel):
 
 Object = Annotated[
     TextObject | ShapeObject | ImageObject | WebObject | VideoObject
-    | MotionBlockObject | GeneratorObject | AudioObject | SpeechObject,
+    | GeneratorObject | AudioObject | SpeechObject,
     Field(discriminator="kind"),
 ]
 

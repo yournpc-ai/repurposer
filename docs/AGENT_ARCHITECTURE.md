@@ -8,16 +8,16 @@
 
 | 操作 | 写入或读取 | 恢复身份 |
 | --- | --- | --- |
-| 首稿与即时剪辑 | `create_video` 按 `shots` 数组原序混排媒体、标题、`visual_component` 定制 TSX 幕与 19 个原生块（含支持实拍视频的 `editorial_grid_frame`）；兼容字段 `motion_blocks` 追加在数组末尾。`FirstShot.narration` 与 `MotionBlockShot.narration` 统一走真实 TTS 旁白合成、统一 `voice_id`、按实测时长自扩幕长并挂载对齐字幕（离线回退亦透传统一音色）。支持资源绑定、正交 `style_preset` / `accent_color` 与相邻原生块间 `transition_after`，整稿原子提交 v1；同批次写后读取通过 `turn._batch_commit` 前推读头覆盖 `preview_range` / `inspect_timeline` / `inspect_clip`；`insert_motion_block` 支持平滑自动扩展画布总时长（上限 180s、间隔上限 2s）；`update_motion_block` 幂等空操作返回 `ok=True`（`status="unchanged"`）不误触熔断；`apply_composition_edits` 校验 head 和 digest，保存新的 `CompositionVersion` | 原生调用、版本、结果回执 |
+| 首稿与即时剪辑 | `create_video.shots` 按给定顺序保存原生标题、媒体或完整 `visual_component` 工程。旁白使用真实 TTS 与音频时间窗。 | project、CompositionVersion、固定素材 |
 | 高级实拍剪辑与合成 | `insert_visual` / `update_visual`（画中画、分屏、裁剪、圆角/描边/阴影、`blend_mode` 混合模式、`flip_x/y` 镜像）、`set_layer_order`（单轨 `Track.order` 层序）、`set_mask`（6 种几何蒙版 + 羽化/反选/擦除入场关键帧）、`animate_object`（秒级全属性关键帧）、`set_clip_speed`（`0.25..4.0` 变速 + FFmpeg `atempo` 链保调）、`set_color_grade`（Top 10 电影/胶片级参数化调色 + 局部覆写）、`inspect_source_frames`（归一化坐标网格源帧取证）；全部由 `inspect_timeline` / `inspect_clip` 完整投影，支持「圆角改大、慢放调回 0.75x、滤镜淡一点」式自然语言微调 | 原生调用、版本、结果回执 |
 | 参考片与视觉空镜 | `probe_reference_video` 读取当前项目视频快照，返回节奏、采样构成、音轨与补料边界及一张联系表；`search_stock_media` 记录候选，`import_stock_media` 根据候选固定真实字节。Pexels 使用自身许可并需密钥，Commons 与 Internet Archive 仅接受可验证的 CC0、公版或 CC-BY | 快照、候选集与成员、许可、署名、SHA-256 |
 | 预览与视觉自检 | `preview_range` 读取指定版本和窗口（支持 `ranges` 批量 2–3 个 4–6s 关键短窗）的真实样帧、`audio_windows` 响度与 `masking_warnings`；遇未就绪媒体返回 `pending_media` 并精确点名阻塞窗口的 `clip_id[kind]` | 版本、范围、预览摘要 |
 | 成片逐帧对比 | `compare_video_frames` 对两个已交付 Output 的对应时刻，或同片两个时刻，按请求顺序并排抽帧。工具逐侧核验 owner、项目和钉版，由 v5 解码与 Contact Sheet 共用的无裁切单元生成带时间和身份标牌的 JPEG，静默返回实际画面 | 两侧 Output、版本、实际帧时间、页摘要 |
 | 图片、旁白、音乐 | `MediaJob` 复用媒体领域实现，固定 `SourceSnapshot`，结算已有钱包 | 项目、opening、call、Job、claim_token |
 | 音效合成 | `generate_sfx` 经 `apps/render` 调 `@repurposer/sound-engine` v3（24 类 80 配方）零积分确定性合成 48 kHz 立体声 WAV，固定为 `SourceSnapshot`；已有作品时支持传 `place_at_seconds` / `align_peak_at_seconds` / `gain_db` 原子一步落轨至 `effect` 音频轨 | owner、project、spec_sha256、wav_digest、可选版本回执 |
-| 整片风格换装 | `set_composition_style` 经 `apply_composition_edits` 原子切换 `settings.style`（4 套正交风格预设：`institutional_dark` / `swiss_paper` / `vox_editorial` / `kinetic_anime`）、画布底色、Motion Block 继承与派生字幕（保护 `independent` 字幕与全部音频轨不动） | 原生调用、版本、风格回执 |
+| 整片风格换装 | `set_composition_style` 经 `apply_composition_edits` 原子切换 `settings.style`（4 套正交风格预设：`institutional_dark` / `swiss_paper` / `vox_editorial` / `kinetic_anime`）、画布底色与派生字幕（保护 `independent` 字幕与全部音频轨不动） | 原生调用、版本、风格回执 |
 | 文字与字幕增改 | `insert_text`（直写花字/角标/双语字幕或由已对齐音频/ASR 生成派生字幕轨）与 `edit_text`（按 `clip`/`track`/`all_derived_captions` 原子编辑文案、安全区位置与 10 套行业预设，含 `karaoke_focus` 逐词动画自动重建与 `independent` 字幕/音频轨保护） | 原生调用、版本、文字回执 |
-| 模板固化与换料 | `save_composition_as_skill` 脱敏提取 `slot_blueprint_v1`（含 `blueprint.style`，并下发 `skill_saved` 回执提供「编号槽位宣传片」快捷预览入口）；`instantiate_skill_blueprint` 按槽位与可选 `style_preset`/`accent_color` 跨风格换料并原子提交新版本；独立 Slot 宣传片工具（`app/skills/slot_preview.py`、`/api/v1/skills/*`、`scripts/render_slot_preview.py`、`SlotPreviewDialog.tsx`）支持全 18 块 `[01]..[N]` 预览、4 风格切换与 1080p MP4 导出 | SkillVersion、blueprint digest、CompositionVersion |
+| 模板固化与换料 | `POST /api/v1/skills/templatize` 审核、脱敏并保存通用模板。首页按编号替换图片、视频与文本，提交后得到可编辑版本。 | SkillVersion、资产摘要、CompositionVersion |
 | 正式导出与自动交付 | `ExportJob` 锁定版本，上传后用实物探针和确定性视听检查核验同一份 MP4。通过后提交 Output 并结算，Chat 依回执自动附卡。硬缺陷拦在成功结算前，原回执记录原因与关键帧，释放全部预占。修复后的付费重导需重新授权。历史成片可用 `review_video` 定向审阅 | 原 opening、版本、ExportJob、实际字节摘要、回执与费用流水 |
 
 ---
@@ -34,7 +34,7 @@
   - 无论选哪种视觉风格，高级剪辑成片的底层骨架必须严格服从二选一主时钟：
     1. **旁白驱动型（产品宣传 / 知识讲解 / 口播）**：先定通顺完整的口播文稿并经 `create_video` 一次合成/对齐旁白，以实测词轨与自然气口定切点，完整语句可跨镜头连读；
     2. **节拍/音乐驱动型（无旁白快剪 / 悬念预告 / 动态文字）**：先锁定配乐与关键节拍锚点（Beat Grid），画面切点与动效卡准音乐强拍，绝不强行注入旁白。
-  - 导演按节奏轴组织原生文字、蒙版、变速和关键帧。既有 Motion Block、Motion Kit 与受控 TSX 继续支持历史成片；新增动效依托 HTML 运行时与可组合的运动数学原语。人声、音乐、音效与拟音的四总线迁移及生产验收见[引擎与创作规划](tasks/nextgen-video-engine-and-creation-plan.md)。
+  - 导演按节奏轴组织原生文字、蒙版、变速和关键帧。完整自定义 TSX 通过隔离 runner 合成；新增动效依托 HTML 运行时与可组合的运动数学原语。人声、音乐、音效与拟音的四总线迁移及生产验收见[引擎与创作规划](tasks/nextgen-video-engine-and-creation-plan.md)。
 
 ---
 
@@ -48,7 +48,7 @@
   - 服务端在存在 `editor_labels` 时关闭原始 `on_delta` 防止内部 ID 泄露，对外输出经 `project_editor_reply` 脱敏；高频编辑工具经 `project_tool_detail` 投影语义化步骤标签。
 - **多会话、上下文压缩与工作台投影**：
   - 同一 `Project` 支持多条独立 `Conversation`（`/projects/$id?c=<conversationId>`），支持 `POST /api/v1/chat/conversations/{id}/compact` 上下文压缩与 `message_feedback` 评估快照；
-  - `GET /api/v1/projects/{id}/workbench` 聚合草稿版本、成片 `Output`、项目 `Asset`、活跃后台任务与已保存 `slot_blueprint_v1`；
+  - `GET /api/v1/projects/{id}/workbench` 聚合草稿版本、成片 `Output`、项目 `Asset`、活跃后台任务与通用模板；
   - Home 与 Chat 共用紧凑 `AssetChips`；分镜草稿卡与产物工作台去除空间方位词（兼容移动端），成片详情页聚焦「框选区域 / 分镜表 / 下载 MP4」；`MessageActionBar` 仅展示在每个已结束用户大轮（`turnId`）的最后一条可见助手正文底部。
 - **本地全链路 Trace（`LLM_TRACE_PATH`）**：
   - 本地开发设置 `LLM_TRACE_PATH` 后，完整 Provider 交换写入配置 JSONL，同级 `turns/<conversation_id>/<turn_id>.jsonl` 与 `<turn_id>.summary.md` 按轮记录模板来源、上下文字节、缓存命中与工具回执（生产环境保持留空）；

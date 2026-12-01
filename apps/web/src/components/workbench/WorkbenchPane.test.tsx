@@ -24,13 +24,10 @@ import {
 import { WorkbenchPane } from "@/components/workbench/WorkbenchPane"
 import { apiFetch } from "@/lib/api"
 import type { ChatMention } from "@/lib/mentions"
-import type { HtmlRuntimePreview, WorkbenchData } from "@/lib/workbench"
+import type { WorkbenchData } from "@/lib/workbench"
 import * as staging from "@/lib/stagingUploads"
 import * as launcher from "@/lib/useProjectLaunch"
 
-vi.mock("./VisualPresetGalleryPanel", () => ({
-  default: ({ kind }: { kind: string }) => <div>{kind}</div>,
-}))
 vi.mock("./SoundLabPanel", () => ({ default: () => <div>Sound Lab</div> }))
 vi.mock("./WorkbenchDraftPlayer", () => ({
   WorkbenchDraftPlayer: ({ rawSpec }: { rawSpec: { name: string } }) => <div>{rawSpec.name}</div>,
@@ -130,6 +127,8 @@ const sampleWorkbench: WorkbenchData = {
       versions: [
         {
           version_id: "ver-2",
+          supports_html_runtime: false,
+          content_digest: "d".repeat(64),
           version: 2,
           duration_seconds: 15,
           style_preset: "vox_editorial",
@@ -138,6 +137,8 @@ const sampleWorkbench: WorkbenchData = {
         },
         {
           version_id: "ver-1",
+          supports_html_runtime: false,
+          content_digest: "a".repeat(64),
           version: 1,
           duration_seconds: 12,
           style_preset: "institutional_dark",
@@ -217,10 +218,6 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(parseWorkbenchHref("#workbench:skill/skv-1")).toEqual({
       tab: "slots",
       skillVersionId: "skv-1",
-    })
-    expect(parseWorkbenchHref("#workbench:presets")).toEqual({
-      tab: "presets",
-      presetTab: "block",
     })
     expect(parseWorkbenchHref("#workbench:sounds")).toEqual({
       tab: "sounds",
@@ -332,7 +329,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       >
         <WorkbenchStateProbe />
         <AssistantText
-          text="查看 [首页截图](#workbench:asset/asset-img-1)，或在 [挑选动效与音效](#workbench:presets) 中预览。"
+          text="查看 [首页截图](#workbench:asset/asset-img-1)，或在 [挑选音效](#workbench:sounds) 中预览。"
           hydrated
         />
         <WorkbenchPane />
@@ -358,11 +355,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     )
 
     // Open Presets temporarily on demand via chat Markdown link
-    fireEvent.click(screen.getByRole("button", { name: "挑选动效与音效" }))
-    expect(await screen.findByText("block")).toBeTruthy()
-    fireEvent.click(screen.getByRole("radio", { name: "visualGallery.text" }))
-    expect(screen.getByText("text_preset")).toBeTruthy()
-    fireEvent.click(screen.getByRole("radio", { name: "visualGallery.sounds" }))
+    fireEvent.click(screen.getByRole("button", { name: "挑选音效" }))
     expect(await screen.findByText("Sound Lab")).toBeTruthy()
     expect(screen.getByTestId("wb-probe").getAttribute("data-tab")).toBe("sounds")
 
@@ -472,11 +465,10 @@ it("submits a completed video upload as the template slot asset", async () => {
   }))
 })
 
-describe("HTML and legacy version previews", () => {
+describe("HTML and custom component version previews", () => {
   const versionId = "00000000-0000-4000-8000-000000000002"
   const compositionId = "00000000-0000-4000-8000-000000000001"
   const digest = "b".repeat(64)
-  const entryUrl = "http://localhost/runtime/packages/preview/index.html"
   const manifest = {
     contract_version: 1 as const,
     mode: "preview_live" as const,
@@ -492,7 +484,7 @@ describe("HTML and legacy version previews", () => {
   const bundlePath = `/api/v1/projects/proj-1/compositions/${versionId}/runtime-bundle`
   const proxyEntry = bundlePath + "/test-lease/index.html"
 
-  function openPreview(preview?: HtmlRuntimePreview) {
+  function openPreview() {
     const composition = sampleWorkbench.compositions[0]
     const data: WorkbenchData = {
       ...sampleWorkbench,
@@ -502,7 +494,7 @@ describe("HTML and legacy version previews", () => {
         composition_id: compositionId,
         current_version_id: versionId,
         versions: [
-          { ...composition.versions[0], version_id: versionId, content_digest: digest, supports_html_runtime: true, html_runtime: preview },
+          { ...composition.versions[0], version_id: versionId, content_digest: digest, supports_html_runtime: true },
           { ...composition.versions[1], supports_html_runtime: false },
         ],
       }],
@@ -510,7 +502,7 @@ describe("HTML and legacy version previews", () => {
     vi.mocked(apiFetch).mockClear()
     const viewer = (snapshot: WorkbenchData) => (
       <WorkbenchProvider projectId="proj-1" initialData={snapshot}>
-        <AssistantText text={`[HTML draft](#workbench:version/${versionId}) · [Archived draft](#workbench:version/ver-1)`} hydrated />
+        <AssistantText text={`[HTML draft](#workbench:version/${versionId}) · [Custom component draft](#workbench:version/ver-1)`} hydrated />
         <WorkbenchPane />
       </WorkbenchProvider>
     )
@@ -533,7 +525,7 @@ describe("HTML and legacy version previews", () => {
     await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy())
     const composition = data.compositions[0]
     const selected = composition.versions[0]
-    refresh({ ...data, compositions: [{ ...composition, versions: [{ ...selected, content_digest: undefined }, composition.versions[1]] }] })
+    refresh({ ...data, compositions: [{ ...composition, versions: [{ ...selected, content_digest: "" }, composition.versions[1]] }] })
     expect(await screen.findByText("workbench.player.loadError")).toBeTruthy()
     expect(container.querySelector("iframe")).toBeNull()
     refresh({ ...data, compositions: [{ ...composition, versions: [composition.versions[1]] }] })
@@ -541,36 +533,38 @@ describe("HTML and legacy version previews", () => {
     expect(apiFetch).toHaveBeenCalledTimes(1)
   })
 
-  it("honors the listed digest and historical renderer even if a preview is already embedded", async () => {
-    const { container, data, refresh } = openPreview({ entry_url: entryUrl, manifest })
+  it("uses the listed digest and renderer when version capabilities change", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
+    const { container, data, refresh } = openPreview()
+    await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy())
     const composition = data.compositions[0]
     const version = composition.versions[0]
-    refresh({ ...data, compositions: [{ ...composition, versions: [{ ...version, content_digest: undefined }] }] })
+    refresh({ ...data, compositions: [{ ...composition, versions: [{ ...version, content_digest: "" }] }] })
     expect(await screen.findByText("workbench.player.loadError")).toBeTruthy()
     expect(container.querySelector("iframe")).toBeNull()
-    expect(apiFetch).not.toHaveBeenCalled()
+    expect(apiFetch).toHaveBeenCalledTimes(1)
     vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
-      video_preview: { status: "ready", video_spec: { name: "Historical scrub" } },
+      video_preview: { status: "ready", video_spec: { name: "Custom component scrub" } },
     }))
     refresh({ ...data, compositions: [{ ...composition, versions: [{ ...version, supports_html_runtime: false }] }] })
-    expect(await screen.findByText("Historical scrub")).toBeTruthy()
+    expect(await screen.findByText("Custom component scrub")).toBeTruthy()
     expect(container.querySelector("iframe")).toBeNull()
   })
 
-  it("discards a pending bundle when the user switches to a historical version", async () => {
+  it("discards a pending bundle when the user switches to a custom component version", async () => {
     let deliver!: (response: Response) => void
     vi.mocked(apiFetch).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve }))
     const { container } = openPreview()
     const signal = vi.mocked(apiFetch).mock.calls[0][1]?.signal
     vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
-      video_preview: { status: "ready", video_spec: { name: "Historical scrub" } },
+      video_preview: { status: "ready", video_spec: { name: "Custom component scrub" } },
     }))
-    fireEvent.click(screen.getByRole("button", { name: "Archived draft" }))
+    fireEvent.click(screen.getByRole("button", { name: "Custom component draft" }))
     expect(signal?.aborted).toBe(true)
-    expect(await screen.findByText("Historical scrub")).toBeTruthy()
+    expect(await screen.findByText("Custom component scrub")).toBeTruthy()
     await act(async () => { deliver(Response.json({ entry_url: proxyEntry, manifest })) })
     expect(container.querySelector("iframe")).toBeNull()
-    expect(screen.getByText("Historical scrub")).toBeTruthy()
+    expect(screen.getByText("Custom component scrub")).toBeTruthy()
   })
 
   it("keeps a failed live preview on the live path for retry", async () => {
@@ -583,35 +577,38 @@ describe("HTML and legacy version previews", () => {
     expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual([bundlePath, bundlePath])
   })
 
-  it("mounts the HTML entry on selection and fetches a Remotion scrub only when the archived version opens", async () => {
-    const { container } = openPreview({ entry_url: entryUrl, manifest })
+  it("mounts the HTML entry on selection and fetches a Remotion scrub only when the custom component version opens", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
+    const { container } = openPreview()
+    await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("src"))
+      .toBe("http://localhost:8000" + proxyEntry))
     const iframe = container.querySelector("iframe")
-    expect(iframe?.getAttribute("src")).toBe(entryUrl)
     expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts")
-    expect(apiFetch).not.toHaveBeenCalled()
+    expect(apiFetch).toHaveBeenCalledTimes(1)
 
     vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
       composition_id: compositionId, composition_version_id: "ver-1", version: 1, content_digest: "a".repeat(64),
-      video_preview: { status: "ready", video_spec: { name: "Archived Remotion preview" } },
+      video_preview: { status: "ready", video_spec: { name: "Custom component preview" } },
     }))
-    fireEvent.click(screen.getByRole("button", { name: "Archived draft" }))
+    fireEvent.click(screen.getByRole("button", { name: "Custom component draft" }))
     expect(container.querySelector("iframe")).toBeNull()
-    expect(await screen.findByText("Archived Remotion preview")).toBeTruthy()
-    expect(vi.mocked(apiFetch).mock.calls[0][0]).toMatch(/^\/api\/v1\/chat\/video\/versions\/ver-1\/storyboard\?scrub=/)
+    expect(await screen.findByText("Custom component preview")).toBeTruthy()
+    expect(vi.mocked(apiFetch).mock.calls[1][0]).toMatch(/^\/api\/v1\/chat\/video\/versions\/ver-1\/storyboard\?scrub=/)
   })
 
   it.each([
     ["foreign origin", { entry_url: "https://untrusted.example/index.html", manifest }],
-    ["another version", { entry_url: entryUrl, manifest: {
+    ["another version", { entry_url: proxyEntry, manifest: {
       ...manifest, provenance: { ...manifest.provenance, version_id: "00000000-0000-4000-8000-000000000007" },
     } }],
-    ["another digest", { entry_url: entryUrl, manifest: {
+    ["another digest", { entry_url: proxyEntry, manifest: {
       ...manifest, provenance: { ...manifest.provenance, content_digest: "a".repeat(64) },
     } }],
-  ] as const)("declines %s without mounting or falling back to a scrub", (_reason, preview) => {
-    const { container } = openPreview(preview)
-    expect(screen.getByRole("alert").textContent).toBe("workbench.player.loadError")
+  ] as const)("declines %s without mounting or falling back to a scrub", async (reason, preview) => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json(preview))
+    const { container } = openPreview()
+    await screen.findByText(reason === "foreign origin" ? "Invalid runtime bundle entry" : "workbench.player.loadError")
     expect(container.querySelector("iframe")).toBeNull()
-    expect(apiFetch).not.toHaveBeenCalled()
+    expect(apiFetch).toHaveBeenCalledTimes(1)
   })
 })

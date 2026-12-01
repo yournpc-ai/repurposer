@@ -15,8 +15,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.dependencies import get_current_user_required
 from app.models.schemas import AssetUploadUrlResponse, StagingUploadUrlRequest
 from app.models.tables import User
+from app.providers import storage
 from app.providers.storage import (
-    delete_file,
     get_staging_upload_path,
     get_staging_upload_prefix,
     presign_upload,
@@ -60,4 +60,4 @@ async def delete_staging_object(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid staging key",
         )
-    await delete_file(key)
+    await storage.delete(key)

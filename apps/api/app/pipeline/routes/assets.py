@@ -21,8 +21,8 @@ from app.models.schemas import (
     PersonaMediaCreateRequest,
 )
 from app.models.tables import Asset, Conversation, ExportJob, Message, Persona, Project, SourceSnapshot, User
+from app.providers import storage
 from app.providers.storage import (
-    delete_file,
     exists,
     get_project_upload_dir,
     get_persona_upload_dir,
@@ -33,7 +33,7 @@ from app.providers.storage import (
     presign_upload,
     save_persona_upload,
     save_upload,
-    stream_url,
+    public_url,
 )
 
 router = APIRouter()
@@ -423,7 +423,7 @@ async def delete_asset(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Asset not found",
         )
-    await delete_file(asset.file_url)
+    await storage.delete(asset.file_url)
     await db.delete(asset)
     await db.commit()
 
@@ -596,7 +596,7 @@ async def create_persona_media_from_key(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file not found in storage; upload it first",
         )
-    return {"url": stream_url(request.key)}
+    return {"url": public_url(request.key)}
 
 
 @persona_assets_router.put("/{persona_id}/assets/{asset_id}", response_model=AssetResponse)
@@ -645,7 +645,7 @@ async def delete_persona_asset(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Asset not found",
         )
-    await delete_file(asset.file_url)
+    await storage.delete(asset.file_url)
     await db.delete(asset)
     await db.commit()
 

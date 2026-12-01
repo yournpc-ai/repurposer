@@ -7,11 +7,8 @@ from pydantic import TypeAdapter
 from sqlalchemy import delete, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
-from app.catalog.builtin import BLOCK_SUMMARIES, BLOCKS, TRANSITIONS
-from app.catalog.preview import preview_spec
-from app.editing.catalog import MOTION_BLOCK_CATALOG, SOUND_ACOUSTICS, SOUND_RECIPE_CATALOG
+from app.editing.catalog import SOUND_ACOUSTICS, SOUND_RECIPE_CATALOG
 from app.editing.color_grades import COLOR_GRADE_CATALOG, COLOR_GRADE_PRESETS, ColorGrade
-from app.editing.schemas import MOTION_BLOCK_PROP_MODELS, Transition
 from app.editing.text_presets import (
     TEXT_STYLE_PRESET_CATALOG,
     TEXT_STYLE_PRESETS,
@@ -51,40 +48,6 @@ def _styles(energy):
 @lru_cache(maxsize=1)
 def builtin_rows():
     visuals, sounds = [], []
-    for key, meta in MOTION_BLOCK_CATALOG.items():
-        zh, category, mood, energy, recipes, props = BLOCKS[key]
-        model = MOTION_BLOCK_PROP_MODELS[key]
-        model.model_validate(props)
-        required = "image_resource" in meta["required_slots"]
-        visuals.append(
-            dict(
-                asset_kind="block",
-                preset_id=key,
-                render_version=meta["version"],
-                domain=meta["domain"],
-                category=category,
-                subcategory=meta["category"],
-                name=meta["name"],
-                name_zh=zh,
-                summary=BLOCK_SUMMARIES[key],
-                moods=[mood],
-                energy=energy,
-                use_for=meta["use_for"],
-                avoid=meta["avoid"],
-                tags=[category, mood],
-                compatible_styles=_styles(energy),
-                recommended_sfx=["dsp_" + recipe for recipe in recipes],
-                slot_summary={
-                    "needs_media": "image_or_video" if required else "none",
-                    "required": meta["required_slots"],
-                    "ideal_dur_s": meta["suggested_duration_s"],
-                },
-                props_schema=model.model_json_schema(),
-                example_props=props,
-                director_notes=" ".join([meta["desc"], *meta["use_for"], *meta["avoid"]]),
-                preview_spec=preview_spec("block", key, props, required),
-            )
-        )
     for key, meta in TEXT_STYLE_PRESET_CATALOG.items():
         visuals.append(
             dict(
@@ -108,39 +71,6 @@ def builtin_rows():
                 props_schema=TypeAdapter(TextStylePresetToken).json_schema(),
                 example_props=TEXT_STYLE_PRESETS[key],
                 director_notes=meta["visual_signature"],
-                preview_spec=preview_spec("text_preset", key, {}),
-            )
-        )
-    for key, (zh, mood, energy, summary, use, avoid) in TRANSITIONS.items():
-        visuals.append(
-            dict(
-                asset_kind="transition",
-                preset_id=key,
-                render_version=1,
-                domain="transition",
-                category="transition",
-                subcategory=key,
-                name=key.replace("_", " ").title(),
-                name_zh=zh,
-                summary=summary,
-                moods=[mood],
-                energy=energy,
-                use_for=[use],
-                avoid=[avoid],
-                tags=[key],
-                compatible_styles=_styles(energy),
-                recommended_sfx=["dsp_velvet_pass"],
-                slot_summary={"required": ["from_clip_id", "to_clip_id"]},
-                props_schema=Transition.model_json_schema(),
-                example_props={
-                    "transition_id": "cut",
-                    "from_clip_id": "clip0",
-                    "to_clip_id": "clip1",
-                    "kind": key,
-                    "duration": 30000,
-                },
-                director_notes=use,
-                preview_spec=preview_spec("transition", key, {}),
             )
         )
     for key, meta in COLOR_GRADE_CATALOG.items():
@@ -166,7 +96,6 @@ def builtin_rows():
                 props_schema=ColorGrade.model_json_schema(),
                 example_props={"preset_id": key, **COLOR_GRADE_PRESETS[key]},
                 director_notes=meta["summary"],
-                preview_spec=preview_spec("color_grade", key, {}),
             )
         )
     for key, meta in SOUND_RECIPE_CATALOG.items():

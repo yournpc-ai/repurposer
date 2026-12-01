@@ -1,14 +1,20 @@
-.PHONY: test-fast test-chat test-infra test-api test-web test-render test-all test-e2e eval-chat eval-list clean-logs
+.PHONY: test-fast test-shared test-chat test-infra test-api test-web test-render test-all test-e2e eval-chat eval-list clean-logs
 
 PYTEST_RUN = cd apps/api && uv run --extra dev python scripts/run_pytest.py
 
 # Layer 0: Pure API unit/parity contracts + shared TS packages + Web typecheck
-test-fast:
+test-fast: test-shared
 	@cd apps/api && uv run --extra dev ruff check --select F823,F811 app/
 	@$(PYTEST_RUN) test/unit -m unit -q
+	@pnpm --dir apps/web exec tsc --noEmit
+
+test-shared:
 	@pnpm --dir packages/video-spec test
 	@pnpm --dir packages/sound-engine test
-	@pnpm --dir apps/web exec tsc --noEmit
+	@pnpm --dir packages/html-runtime-contract typecheck
+	@pnpm --dir packages/html-runtime-contract test
+	@pnpm --dir packages/motion-math typecheck
+	@pnpm --dir packages/motion-math test
 
 # Layer 1A: Flagship Chat-Origin deterministic integration suite (real PG + ASGI /api/v1/chat)
 test-chat:
@@ -28,6 +34,8 @@ test-web:
 	@pnpm --dir apps/web test
 
 # Layer 2: Render service typecheck + Node test suite
+# For test-render and test-all, set ROOKIE_FFMPEG, ROOKIE_FFPROBE and ROOKIE_CHROME
+# to absolute executable paths when the binaries are outside the default search paths.
 test-render:
 	@pnpm --dir apps/render typecheck
 	@pnpm --dir apps/render test
@@ -37,17 +45,10 @@ test-e2e:
 	@$(PYTEST_RUN) test/e2e_browser -m e2e_browser -v
 
 # Full monorepo deterministic gate (zero live LLM calls, zero paid media IO)
-test-all:
-	@$(PYTEST_RUN) test/unit test/chat_origin test/infra -q
-	@pnpm --dir packages/video-spec test
-	@pnpm --dir packages/sound-engine test
-	@pnpm --dir apps/render typecheck
-	@pnpm --dir apps/render test
-	@pnpm --dir apps/web exec tsc --noEmit
-	@pnpm --dir apps/web test
+test-all: test-api test-shared test-render test-web
 
 # Layer 3: Reusable Live Chat-Origin Audiovisual Eval Harness (real LLM, disposable PG + local:// storage)
-SCENARIO ?= motion_block_promo
+SCENARIO ?= native_scene_promo
 OUT_DIR ?= scratch/eval-chat/$(SCENARIO)
 
 eval-list:

@@ -44,7 +44,6 @@ import {
   type CreditsInsufficientDetail,
 } from "@/lib/credits"
 import { createTypewriter } from "@/lib/typewriter"
-import { downloadOutput } from "@/components/results/downloadOutput"
 import { cn } from "@/lib/utils"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import {
@@ -101,7 +100,6 @@ import type {
   OverlayMessage,
   ProjectAsset,
   QuestionMessage,
-  SuggestionPill,
 } from "./timeline/types"
 import type { VideoPresentationRecoveryFact } from "./timeline/reveal"
 import {
@@ -732,7 +730,6 @@ export function AgentThread({
       event.kind === "set" ||
       event.kind === "sfx_set" ||
       event.kind === "music_set" ||
-      event.kind === "video_preset_set" ||
       event.kind === "voice_set"
     ) {
       liveCandidateRowsRef.current.add(`live-cand-${event.candidate_set_id}`)
@@ -900,10 +897,8 @@ export function AgentThread({
         seq?: number | null
       },
       {
-        suggestions,
         fresh = true,
       }: {
-        suggestions?: SuggestionPill[]
         fresh?: boolean
       } = {},
     ) => {
@@ -947,7 +942,6 @@ export function AgentThread({
                 ...m,
                 streaming: false,
                 proseDrainedAtMs: m.proseDrainedAtMs ?? Date.now(),
-                ...(suggestions === undefined ? {} : { suggestions }),
               }
             : m,
         ),
@@ -3351,27 +3345,6 @@ export function AgentThread({
   })
   const { nowRow, liveWorkFoldKey, bottomNowRow } = liveState
 
-  /** 点值改 (B3): an inferred slot's inline-edit commit IS a normal chat
-   * send — the composed statement (「受众：X」 / "Audience: X") rides the one
-   * and only revision channel; the router merges it user-stated and the
-   * re-docked plan carries the fresh brief. No slot-update endpoint —
-   * prohibited-behavior: 禁第二修订通道. */
-  /** Suggestion-pill clicks (T3 触发回合): "send" fires the pill's text as
-   * the user's next message — verbatim, through the same sendChat every
-   * typed turn takes (the chat surface stays the single intent door);
-   * "download" one-taps the landed output via the cards' own channel. The
-   * pills never carry a turn of their own. */
-  const handleSuggestionClick = (s: SuggestionPill) => {
-    if (s.action === "download") {
-      const output = chatOutputs.find((o) => o.id === s.output_id)
-      if (output) downloadOutput(output)
-      return
-    }
-    const text = (s.text ?? "").trim()
-    if (!text || chatBusy) return
-    void sendChat(text)
-  }
-
   /* The message flow — one JSX block, one host: the stage region (the
       fullscreen chat stage in full, the panel body in panel). The message
       machine itself is untouched — only the shell changes. */
@@ -3678,7 +3651,6 @@ export function AgentThread({
       skillOptions={skillOptions}
       openOutputViewer={openOutputViewer}
       chatBusy={chatBusy}
-      onSuggestionClick={handleSuggestionClick}
       onSelectCandidate={handleSelectCandidate}
       onStructureVisible={registerStructureVisibility}
       presentationRecovery={presentationRecovery}

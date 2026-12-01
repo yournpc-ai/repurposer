@@ -1,5 +1,3 @@
-import type { CSSProperties } from "react";
-import { hexToRgba } from "./math";
 import {
   TEXT_STYLE_PRESETS,
   cloneTextStylePresetToken,
@@ -346,21 +344,13 @@ export function resolveStyleTokens(style: CompositionStyleInput): ResolvedStyleT
   return tokens;
 }
 
-export interface LegacyBlockFallback {
-  theme: "dark" | "light";
-  accent: string;
-  backdrop_style: BackdropStyle;
-}
-
-export interface BlockStyleOverrides {
+export interface ComponentStyleOverrides {
   theme?: "dark" | "light" | null;
   accent_color?: string | null;
   backdrop_style?: BackdropStyle | null;
 }
 
-export interface ResolvedBlockStyle {
-  hasCompositionStyle: boolean;
-  presetId: StylePresetId | null;
+export interface ResolvedComponentStyle {
   theme: "dark" | "light";
   isDark: boolean;
   backdropStyle: BackdropStyle;
@@ -373,32 +363,26 @@ export interface ResolvedBlockStyle {
   accentSecondary: string;
   accentInk: string;
   accentText: string;
-  tint: string;
   cardTreatment: CardTreatment;
-  headlineTreatment: HeadlineTreatment;
   headingWeight: 700 | 900;
 }
 
 /**
- * Resolve effective block tokens from optional composition-level style + per-block overrides.
- * When specStyle is absent, preserves legacy per-block defaults without altering legacy drafts.
+ * Resolve Motion Kit tokens with the composition style and optional component overrides.
  */
-export function resolveBlockStyle(
+export function resolveComponentStyle(
   specStyle: ResolvedStyleTokens | undefined,
-  props: BlockStyleOverrides,
-  legacyFallback: LegacyBlockFallback,
-): ResolvedBlockStyle {
+  props: ComponentStyleOverrides,
+): ResolvedComponentStyle {
   if (!specStyle) {
-    const theme = props.theme ?? legacyFallback.theme;
+    const theme = props.theme ?? "dark";
     const isDark = theme === "dark";
-    const accent = (props.accent_color ?? legacyFallback.accent).toUpperCase();
-    const backdropStyle = props.backdrop_style ?? legacyFallback.backdrop_style;
+    const accent = (props.accent_color ?? "#14B8A6").toUpperCase();
+    const backdropStyle = props.backdrop_style ?? "ambient_mesh";
     const paper = backdropStyle === "editorial_paper";
     const canvasBg = isDark ? (paper ? "#161716" : "#0B1016") : (paper ? "#F5F2E9" : "#F4F6F8");
     const surfaceBg = isDark ? "#172129" : "#FFFFFF";
     return {
-      hasCompositionStyle: false,
-      presetId: null,
       theme,
       isDark,
       backdropStyle,
@@ -411,9 +395,7 @@ export function resolveBlockStyle(
       accentSecondary: accent,
       accentInk: pickContrastInk(accent),
       accentText: ensureContrastText(accent, canvasBg, surfaceBg, isDark, 4.5),
-      tint: `color-mix(in srgb, ${accent} 12%, ${surfaceBg})`,
       cardTreatment: "glass_soft",
-      headlineTreatment: "clean",
       headingWeight: 700,
     };
   }
@@ -441,18 +423,7 @@ export function resolveBlockStyle(
       ? ensureContrastText(accent, baseSurface.canvas_bg, baseSurface.surface_bg, isDark, 4.5)
       : specStyle.accent_text;
 
-  const tintAlpha =
-    specStyle.card_treatment === "editorial_rule"
-      ? 0.22
-      : specStyle.card_treatment === "brutal_offset"
-        ? 0.16
-        : isDark
-          ? 0.14
-          : 0.10;
-
   return {
-    hasCompositionStyle: true,
-    presetId: specStyle.preset_id,
     theme,
     isDark,
     backdropStyle,
@@ -465,81 +436,7 @@ export function resolveBlockStyle(
     accentSecondary: specStyle.accent_secondary,
     accentInk,
     accentText,
-    tint: mixHex(baseSurface.surface_bg, accent, tintAlpha),
     cardTreatment: specStyle.card_treatment,
-    headlineTreatment: specStyle.headline_treatment,
     headingWeight: specStyle.heading_weight,
-  };
-}
-
-export interface CardSurfaceOptions {
-  scaleUnit?: number;
-  selected?: boolean;
-  elevated?: boolean;
-}
-
-export function cardSurfaceStyle(
-  tokens: ResolvedBlockStyle,
-  options: CardSurfaceOptions = {},
-): CSSProperties {
-  const s = options.scaleUnit ?? 1;
-  const selected = options.selected ?? false;
-  return {
-    background: selected ? tokens.tint : tokens.surfaceBg,
-    border: `1px solid ${selected ? tokens.accent : tokens.lineColor}`,
-    borderTopWidth: tokens.cardTreatment === "editorial_rule" ? 2 : 1,
-    borderLeft: tokens.cardTreatment === "brutal_offset" ? `3px solid ${tokens.accent}` : undefined,
-    borderRadius: (tokens.cardTreatment === "glass_soft" ? 16 : tokens.cardTreatment === "minimal_hairline" ? 10 : 4) * s,
-    boxShadow: options.elevated ? "0 12px 30px rgba(15,23,42,.09)" : undefined,
-    boxSizing: "border-box",
-  };
-}
-
-export function highlightTapeStyle(
-  tokens: ResolvedBlockStyle,
-  progress: number,
-  scaleUnit = 1,
-): CSSProperties {
-  const clamped = Math.max(0, Math.min(1, progress));
-  if (tokens.headlineTreatment === "highlight_tape") {
-    return {
-      position: "absolute",
-      left: -Math.round(6 * scaleUnit),
-      right: -Math.round(6 * scaleUnit),
-      top: Math.round(2 * scaleUnit),
-      bottom: Math.round(2 * scaleUnit),
-      background: tokens.accent,
-      borderRadius: Math.round(3 * scaleUnit),
-      transformOrigin: "left center",
-      transform: `scaleX(${clamped})`,
-      pointerEvents: "none",
-    };
-  }
-  if (tokens.headlineTreatment === "outlined_impact") {
-    return {
-      position: "absolute",
-      left: -Math.round(8 * scaleUnit),
-      right: -Math.round(8 * scaleUnit),
-      top: Math.round(1 * scaleUnit),
-      bottom: Math.round(1 * scaleUnit),
-      background: tokens.accent,
-      borderRadius: Math.round(2 * scaleUnit),
-      transformOrigin: "left center",
-      transform: `skewX(-8deg) scaleX(${clamped})`,
-      boxShadow: `${Math.round(4 * scaleUnit)}px ${Math.round(4 * scaleUnit)}px 0px ${tokens.accentSecondary}`,
-      pointerEvents: "none",
-    };
-  }
-  return {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: Math.round(6 * scaleUnit),
-    height: "36%",
-    borderRadius: Math.round(8 * scaleUnit),
-    background: hexToRgba(tokens.accent, tokens.isDark ? 0.16 : 0.14),
-    transformOrigin: "left center",
-    transform: `scaleX(${clamped})`,
-    pointerEvents: "none",
   };
 }

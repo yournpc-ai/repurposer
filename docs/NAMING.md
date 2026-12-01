@@ -83,7 +83,6 @@
 | 建议源态 | source_state | 检查引用素材、后续素材理解和已提交的作品版本 | 过期事实进入下一轮上下文 |
 
 
-
 ### 2.1 Video Project 目标词汇（ADR-145）
 
 以下名称是代码落地时的全栈同词标准。A 批 1 已落地：`Composition`/`CompositionVersion`/`SourceSnapshot` 表与 `app/editing`、`app/tools/video`、`packages/video-spec`、video-spec 家族（`family="video"`）；Skill/VideoTemplate/Preset、TextPart、Scene 完整职责仍 TARGET。
@@ -115,7 +114,6 @@
 | 分镜采集计划 | `CapturePlan` | 由选定网页镜头产生的有界路由、状态、元素、动作与制品要求，经现有 WEB_PAGE Asset 队列生成新快照 | 不是任意浏览器脚本、登录/表单提交权限、全站爬虫或第二意图入口 |
 | 视频模板 | `VideoTemplate` | 可确定性展开为 CompositionVersion 的结构、槽位、有界 repeat/variant | 不是 PromptTemplate、assistant 文案或执行脚本 |
 | 预设 | `Preset` | Animation/Caption/TextStyle/Audio 等局部参数组合，实例化后展开 | 不是整部 VideoTemplate，不是 Renderer 运行时查询依赖 |
-| 视频预设候选面 | `VideoPresetCandidateSurface` | Chat 内展示 2–4 个注册 Preset 的真实动态预览，经 `video_preset_set` 持久化并由普通语言选择 | 不是外部 Gallery、直接改作品按钮、mention、第二意图面或模板编辑器 |
 | 提示词模板 | `PromptTemplate` | composer 可见预填；当前 Recipe 的目标语义 | 不携带隐藏执行参数，不叫 VideoTemplate，不要求 UI 出现“配方” |
 | 视频渲染契约 | `video-spec` | CompositionVersion 编译出的 renderer-neutral 自足渲染输入 | 不含 React/Remotion/DOM/任意 CSS，不是 CompositionVersion 本身 |
 

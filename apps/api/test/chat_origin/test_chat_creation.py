@@ -1,17 +1,16 @@
-"""Layer 1A Chat-Origin: creation via POST /api/v1/chat, native motion_blocks, style_preset, /text-animation, and brand seats."""
+"""Chat creation, native shots, styles and brand direction."""
 
 from __future__ import annotations
 import pytest
 
 pytestmark = pytest.mark.chat_origin
 
-from datetime import UTC, datetime
 
 
 from types import SimpleNamespace
 
 
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 
 import httpx
@@ -20,43 +19,25 @@ import httpx
 import pytest
 
 
-from pydantic import ValidationError
 
 
 from sqlalchemy import func, select
 
 
-from app.agents.tool_loop import BatchDeclared, BatchMember, ContextSnapshot, ReadExecuting
 
 
 from app.agents.tool_progress import bind_progress
 
 
-from app.chat.activity import (
-    KIND_STEPS,
-    ActivityProjector,
-    finalize_steps,
-    frame_persistence,
-    sanitize_steps,
-)
 
 
-from app.chat.context import conversation_messages
 
 
-from app.chat.editor import (
-    GenerateSfxArgs,
-    InsertMotionBlockArgs,
-    _remember_labels,
-    edit_clip,
-    project_editor_reply,
-)
 
 
 from app.chat.editor_create import CreateVideoArgs, create_video
 
 
-from app.chat.editor_media import execute_generate_sfx
 
 
 from app.chat.intent import intent_router
@@ -64,53 +45,39 @@ from app.chat.intent import intent_router
 
 
 
-from app.chat.prompts import assemble_video_round
 
 
-from app.chat.service import _create_message, prepare_chat_turn
+from app.chat.service import _create_message
 
 
-from app.config import settings
 
 
 from app.dependencies import get_current_user_required, get_db
 
 
-from app.editing.catalog import MOTION_BLOCK_CATALOG
 
 
-from app.editing.store import content_of
 
 
 from app.main import app
 
 
-from app.models import database as database_module
 
 
-from app.models.schemas import AssetStatus, AssetType, ChatMessageResponse, ChatRequest
 
 
 from app.models.tables import (
-    Asset,
     Composition,
     CompositionVersion,
     Conversation,
-    ExportJob,
-    MediaJob,
     Message,
-    MessageFeedback,
-    Output,
     Project,
-    SourceSnapshot,
     User,
 )
 
 
-from app.platform.conversation_context import find_conversation
 
 
-from app.providers import storage
 
 
 from app.providers.llm.base import ToolCall, ToolGeneration
@@ -149,92 +116,6 @@ def _api_client(database, user: User):
     )
 
 
-@pytest.mark.asyncio
-async def test_h1_create_video_native_motion_blocks_with_style_and_transitions(database, monkeypatch):
-    monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
-    owner = await _user(database)
-    project_id = await _project(database, owner)
-
-    with pytest.raises(ValidationError):
-        CreateVideoArgs(name="Empty work")
-
-    async with database() as db:
-        project = await db.get(Project, project_id)
-        conv = Conversation(user_id=owner, project_id=project_id, title="Project chat")
-        db.add(conv)
-        await db.commit()
-        opening = await _create_message(db, conv.id, "user", "做一个 3 幕 15 秒动效短片")
-        opening.turn_state = "in_flight"
-        await db.commit()
-        turn = SimpleNamespace(
-            project=project,
-            conversation_id=conv.id,
-            turn_id=opening.id,
-            text=opening.content,
-        )
-
-    args = CreateVideoArgs(
-        name="Rookie Cut Kinetic Promo",
-        style_preset="vox_editorial",
-        motion_blocks=[
-            {
-                "block_id": "statement_hook",
-                "duration_seconds": 5.0,
-                "props": {"headline": "Cut Videos by Chat", "subheadline": "Zero timeline friction"},
-                "transition_after": "whip_pan",
-                "transition_duration_seconds": 0.5,
-            },
-            {
-                "block_id": "metric_grid",
-                "duration_seconds": 5.0,
-                "props": {
-                    "title": "Real Speed",
-                    "items": [
-                        {"label": "Draft Time", "value": "3s"},
-                        {"label": "Edit Time Saved", "value": "85%"},
-                    ],
-                },
-                "transition_after": "crossfade",
-                "transition_duration_seconds": 0.4,
-            },
-            {
-                "block_id": "closing_cta",
-                "duration_seconds": 5.0,
-                "props": {"brand_name": "Rookie Cut", "tagline": "Ship faster today"},
-            },
-        ],
-    )
-
-    async with database() as db:
-        with bind_progress("create-mg-1", None):
-            result = await create_video(db, turn, args)
-
-    assert result["saved"] is True
-    assert result["version"] == 1
-    assert result["duration_seconds"] == pytest.approx(15.0)
-    assert len(result["motion_blocks"]) == 3
-    assert [b["block_id"] for b in result["motion_blocks"]] == [
-        "statement_hook",
-        "metric_grid",
-        "closing_cta",
-    ]
-    # H4 check: composition_id full + prefixes registered immediately after create_video
-    cid = result["composition_id"]
-    assert cid in turn._editor_labels
-    assert cid[:8] in turn._editor_labels
-    assert cid[:12] in turn._editor_labels
-
-    async with database() as db:
-        saved = await db.get(CompositionVersion, UUID(result["version_id"]))
-        content = content_of(saved)
-        assert content.settings.style is not None
-        assert content.settings.style.preset_id == "vox_editorial"
-        assert len(content.scenes) == 3
-        assert len(content.timeline.transitions) == 2
-        assert content.timeline.transitions[0].kind == "whip_pan"
-        assert content.timeline.transitions[1].kind == "crossfade"
-
-
 # --- Native create_video concurrency, external skill & forbidden speech ---
 
 import asyncio
@@ -267,10 +148,10 @@ from app.chat.service import _create_message
 from app.editing.store import RequestMismatch
 
 
-from app.models.tables import Composition, CompositionVersion, Conversation, Message, MessageSeqCounter, Project
+from app.models.tables import Composition, CompositionVersion, Conversation, Message, Project
 
 
-from test.support.db_helpers import _project, _snapshots, _user
+from test.support.db_helpers import _project, _user
 
 
 @pytest.mark.asyncio
@@ -493,7 +374,6 @@ async def db_scalar_count(factory, entity):
 
 # --- Website analyze_brand seat persistence ---
 
-import json
 
 
 from uuid import uuid4
@@ -502,10 +382,6 @@ from uuid import uuid4
 import pytest
 
 
-from app.chat.readiness import (
-    brief_with_user_constraints,
-    compute_source_readiness,
-)
 
 
 from app.models import tables as _tables  # noqa: F401 — register metadata for the disposable DB
@@ -517,7 +393,6 @@ from app.models.schemas import (
     Brief,
     BriefSlot,
     BriefSlotSource,
-    CreativeState,
 )
 
 
@@ -830,11 +705,11 @@ async def test_analyze_brand_seat_recovers_source_and_brief_from_pending_prompt(
 
 
 @pytest.mark.asyncio
-async def test_chat_endpoint_sse_creates_motion_block_video_with_focus_steps_and_zero_id_leaks(
+async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_id_leaks(
     database, monkeypatch
 ):
     """Real user door: POST /api/v1/chat (Accept: text/event-stream) -> update_focus +
-    update_steps + create_video(motion_blocks, style_preset) -> SSE telemetry + DB + /workbench."""
+    update_steps + create_video(shots, style_preset) -> SSE telemetry + DB + /workbench."""
     from scripts.eval_chat_e2e import collect_sse_telemetry, parse_sse_frames, score_chat_turn
     from test.support.db_helpers import ScriptedToolClient, bind_test_database, full_api_client
 
@@ -871,32 +746,10 @@ async def test_chat_endpoint_sse_creates_motion_block_video_with_focus_steps_and
                         arguments={
                             "name": "Rookie Cut Launch",
                             "style_preset": "institutional_dark",
-                            "motion_blocks": [
-                                {
-                                    "block_id": "statement_hook",
-                                    "duration_seconds": 4.0,
-                                    "props": {"headline": "写一句话，直接成片"},
-                                },
-                                {
-                                    "block_id": "metric_grid",
-                                    "duration_seconds": 5.0,
-                                    "props": {
-                                        "columns": 2,
-                                        "items": [
-                                            {"value": "10x", "label": "剪辑效率"},
-                                            {"value": "1080p", "label": "成片直出"},
-                                        ],
-                                    },
-                                },
-                                {
-                                    "block_id": "closing_cta",
-                                    "duration_seconds": 4.0,
-                                    "props": {
-                                        "brand_name": "Rookie Cut",
-                                        "tagline": "AI 视频工作台",
-                                        "cta_label": "立即体验",
-                                    },
-                                },
+                            "shots": [
+                                {"headline": "写一句话，直接成片", "duration_seconds": 4.0},
+                                {"headline": 'Metric Grid', "duration_seconds": 5.0},
+                                {"headline": "Rookie Cut", "duration_seconds": 4.0},
                             ],
                         },
                     ),

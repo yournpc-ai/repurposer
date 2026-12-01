@@ -1,20 +1,36 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import test from "node:test";
 import { COMPONENT_DEPENDENCIES, type ComponentSourceBundle } from "./contract";
 import { programDigest, validateComponent } from "./policy";
 
-test("validates historical code and its exact Python numeric identity", () => {
-  const source: ComponentSourceBundle = { producer:"remotion-project", program_digest:"", dependencies:COMPONENT_DEPENDENCIES,
-    code:"export default () => null", parameters:{scale:1}, props_json:'{"scale":1.0}',
-    output:{width:64,height:64,fps:30,duration_frames:15,background:"transparent"} };
+function projectSource(scene: string): ComponentSourceBundle {
+  const files = [
+    { path: "src/Root.tsx", content: 'import {Composition,registerRoot} from "remotion"; import Scene from "./Scene"; registerRoot(() => <Composition id="Scene" component={Scene}/>);' },
+    { path: "src/Scene.tsx", content: scene },
+  ].map(file => ({ ...file, digest: createHash("sha256").update(file.content).digest("hex") }));
+  const source: ComponentSourceBundle = {
+    producer: "remotion-project", program_digest: "", dependencies: COMPONENT_DEPENDENCIES,
+    output: { width: 64, height: 64, fps: 30, duration_frames: 15, background: "transparent" },
+    props_json: '{"scale":1.0}',
+    project: {
+      schema_version: 1, entry: files[0].path, composition_id: "Scene",
+      dependencies: COMPONENT_DEPENDENCIES, files, resources: [], props: { scale: 1 },
+      props_schema: { type: "object", additionalProperties: false, properties: { scale: { type: "number" } } },
+    },
+  };
   source.program_digest = programDigest(source);
-  assert.deepEqual(validateComponent(source),source);
-  assert.throws(() => validateComponent({...source,props_json:undefined}), /digest/);
-  assert.throws(() => validateComponent({...source,code:"export default () => fetch('x')"}), /not available/);
-  assert.throws(() => validateComponent({...source,code:"export default () => <"}), /syntax error/);
+  return source;
+}
+
+test("validates complete projects with their exact Python numeric identity", () => {
+  const source = projectSource("export default () => null");
+  assert.deepEqual(validateComponent(source), source);
+  assert.throws(() => validateComponent({ ...source, props_json: undefined }), /digest/);
+  assert.throws(() => validateComponent({ ...source, project: undefined }));
 });
 
 test("/component-validate returns repairable TSX diagnostics without a browser", async t => {
@@ -33,8 +49,7 @@ test("/component-validate returns repairable TSX diagnostics without a browser",
       ["export default ()=>fetch('x')",422],["export default () => <",422]] as const) {
       const start = performance.now();
       const response = await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-        producer:"remotion-project",program_digest:"a".repeat(64),dependencies:COMPONENT_DEPENDENCIES,code,
-        resources:[],output:{width:64,height:64,fps:30,duration_frames:15,background:"transparent"},
+        ...projectSource(code), program_digest:"a".repeat(64), resources:[],
       })});
       const payload = await response.json();
       assert.equal(response.status,expected);

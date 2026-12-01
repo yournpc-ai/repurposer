@@ -84,7 +84,7 @@ test("video-spec accepts the blur-slide text properties", () => {
   );
 });
 
-test("legacy text styles read with zero letter spacing", () => {
+test("text styles default to zero letter spacing", () => {
   const parsed = videoSpecSchema.parse(textSpec());
   const object = parsed.tracks[0].clips[0].object;
   assert.equal(object.kind, "text");
@@ -104,66 +104,9 @@ test("centered transitions preserve cinematic kinds and default to crossfade", (
   assert.throws(() => parse({ end_frame: transition.cut_frame }));
 });
 
-test("the serialized native block library accepts all twenty IDs and validates interactive props", () => {
-  const base = textSpec();
-  const image = { path: "media/desktop.png", url: "asset.png", content_type: "image/png", digest: "a".repeat(64) };
-  const parse = (block_id: string, resources = [image], props: Record<string, unknown> = {}) => {
-    const clip = base.tracks[0].clips[0];
-    const object = { kind: "motion_block", block_id, block_version: 1, props, resources,
-      object_id: "block", layout: clip.object.layout, fit: "cover", transform: clip.object.transform, opacity: 1 };
-    return videoSpecSchema.parse({ ...base, tracks: [{ ...base.tracks[0], clips: [{ ...clip, object, animations: [] }] }] });
-  };
-  for (const id of ["statement_hook", "product_showcase", "metric_grid", "closing_cta",
-    "chat_demo", "device_mockup", "flow_diagram", "split_compare", "step_timeline", "bento_features", "data_chart", "quote_proof", "kinetic_beat", "ui_montage"]) {
-    parse(id);
-  }
-  parse("code_terminal", [], { lines: ["make"] });
-  parse("logo_wall", [], { items: [{ text: "Forma" }] });
-  for (const target of [0.1, 0.9]) {
-    parse("zoom_follows_click", [image], { target_x: target, target_y: target });
-  }
-  const target = { target_x: 0.5, target_y: 0.5 };
-  for (const patch of [{ target_x: 0.09 }, { target_y: 0.91 }, { zoom_scale: 2.61 },
-    { click_at_ratio: 0.24 }, { accent_color: "#ffcc99" }, { extra: true }]) {
-    assert.throws(() => parse("zoom_follows_click", [image], { ...target, ...patch }));
-  }
-  assert.throws(() => parse("zoom_follows_click", [], target));
-  parse("browser_url_load", [image], { url_text: "example.com" });
-  assert.throws(() => parse("browser_url_load", [], { url_text: "example.com" }));
-  assert.throws(() => parse("browser_url_load", [image], { url_text: "" }));
-  const step = { x: 0, y: 0, width: 0.3, height: 0.3, label: "View", start_s: 0, end_s: 1 };
-  parse("product_showcase", [image], { callout_steps: [{ ...step, zoom_scale: 2.2 }] });
-  for (const patch of [{ zoom_scale: 2.21 }, { zoom_scale: 0.99 }, { cue_phrase: "Open" }]) {
-    assert.throws(() => parse("product_showcase", [image], { callout_steps: [{ ...step, ...patch }] }));
-  }
-  for (const [id, props, key] of [
-    ["browser_url_load", { url_text: "example.org" }, "type_at_s"],
-    ["browser_url_load", { url_text: "example.org" }, "load_at_s"],
-    ["zoom_follows_click", target, "click_at_s"],
-  ] as const) {
-    parse(id, [image], { ...props, [key]: 0 });
-    for (const bad of [-0.01, Infinity, "1"]) assert.throws(() => parse(id, [image], { ...props, [key]: bad }));
-    assert.throws(() => parse(id, [image], { ...props, cue_phrase: "Open" }));
-  }
-  for (const [id, props] of [
-    ["kinetic_beat", { mode: "slot_flip", words: ["A", "B"] }],
-    ["statement_hook", { headline: "One two" }],
-  ] as const) {
-    parse(id, [], { ...props, word_reveals_s: [0, 0] });
-    for (const times of [[1], [1, 0], [-1, 0], [0, Infinity]]) {
-      assert.throws(() => parse(id, [], { ...props, word_reveals_s: times }));
-    }
-    assert.throws(() => parse(id, [], { ...props, word_cues: ["A", "B"] }));
-  }
-  assert.throws(() => parse("unknown"));
-  assert.throws(() => parse("ui_montage", []));
-  assert.throws(() => parse("device_mockup", []));
-  assert.throws(() => parse("device_mockup", [image, image, image]));
-});
-
-test("video-spec accepts optional closed style tokens and keeps legacy specs style-free", () => {
-  const legacy = videoSpecSchema.parse(textSpec());
-  assert.equal(legacy.style, undefined);
+test("video-spec accepts optional closed style tokens", () => {
+  const defaults = videoSpecSchema.parse(textSpec());
+  assert.equal(defaults.style, undefined);
 
   const styled = videoSpecSchema.parse({
     ...textSpec(),
@@ -204,19 +147,19 @@ test("video-spec accepts optional closed style tokens and keeps legacy specs sty
   );
 });
 
-test("text style closed primitives default cleanly for legacy specs and validate pill/line/bilingual fields", () => {
-  const legacy = videoSpecSchema.parse(textSpec());
-  const legacyObj = legacy.tracks[0].clips[0].object;
-  assert.equal(legacyObj.kind, "text");
-  if (legacyObj.kind === "text") {
-    assert.equal(legacyObj.style.background_mode, "box");
-    assert.equal(legacyObj.style.background_opacity, 1);
-    assert.deepEqual(legacyObj.style.background_padding, [0, 0]);
-    assert.equal(legacyObj.style.background_radius, 0);
-    assert.equal(legacyObj.style.border, null);
-    assert.equal(legacyObj.style.text_transform, "none");
-    assert.equal(legacyObj.style.secondary_line_scale, 1);
-    assert.equal(legacyObj.style.secondary_line_opacity, 1);
+test("text styles supply defaults and validate pill, line and bilingual fields", () => {
+  const defaults = videoSpecSchema.parse(textSpec());
+  const defaultObject = defaults.tracks[0].clips[0].object;
+  assert.equal(defaultObject.kind, "text");
+  if (defaultObject.kind === "text") {
+    assert.equal(defaultObject.style.background_mode, "box");
+    assert.equal(defaultObject.style.background_opacity, 1);
+    assert.deepEqual(defaultObject.style.background_padding, [0, 0]);
+    assert.equal(defaultObject.style.background_radius, 0);
+    assert.equal(defaultObject.style.border, null);
+    assert.equal(defaultObject.style.text_transform, "none");
+    assert.equal(defaultObject.style.secondary_line_scale, 1);
+    assert.equal(defaultObject.style.secondary_line_opacity, 1);
   }
 
   const rich = textSpec();
@@ -247,7 +190,7 @@ test("text style closed primitives default cleanly for legacy specs and validate
   assert.throws(() => videoSpecSchema.parse(badMode));
 });
 
-test("audio tracks resolve to four buses including historical dialogue and effect", () => {
+test("audio tracks resolve to four buses including dialogue and effect tracks", () => {
   for (const [role, bus] of [["voice", "voice"], ["dialogue", "voice"], ["music", "music"],
     ["sfx", "sfx"], ["effect", "sfx"], ["foley", "foley"]] as const) {
     const spec = textSpec();

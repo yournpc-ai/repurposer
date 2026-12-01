@@ -7,22 +7,19 @@ from playwright.async_api import expect
 import pytest
 from sqlalchemy import select
 
-from app.editing.catalog import MOTION_BLOCK_CATALOG
 from app.models.tables import Composition, CompositionVersion, SkillVersion
 from test.support.chat_http import tool
 from scripts.eval_chat_e2e import parse_sse_frames
 
 pytestmark = [pytest.mark.e2e_browser, pytest.mark.asyncio]
 
-PRESETS = ["kinetic_beat:typewriter_swap", "kinetic_beat:marquee_wall", "ui_montage:fan_slide"]
 READY = "Your launch draft is ready."
 
 
 def create_draft(studio):
-    studio.script(tool("load_skill", {"skill_id": "kinetic-launch"}),
-                  tool("create_video", {"name": "Launch film", "motion_blocks": [
-                      {"block_id": "kinetic_beat", "duration_seconds": 3,
-                       "props": {"mode": "typewriter_swap", "words": ["Imagine", "Design", "Launch"]}},
+    studio.script(tool("load_skill", {"skill_id": "text-animation"}),
+                  tool("create_video", {"name": "Launch film", "shots": [
+                      {"headline": "Imagine, design, launch", "duration_seconds": 3},
                   ]}), tool("answer", {}, READY))
 
 
@@ -65,7 +62,7 @@ async def test_composer_context_usage_and_gallery_loading(studio):
     async def delay_catalog(route):
         await loaded.wait()
         await route.continue_()
-    await page.route("**/catalog/blocks?**", delay_catalog)
+    await page.route("**/catalog/fonts", delay_catalog)
     try:
         await page.goto(page.url.split("/projects/")[0] + "/presets", wait_until="domcontentloaded")
         await expect(page.locator("[aria-busy=true] .ui-sklc").first).to_be_visible()
@@ -212,8 +209,8 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
         {"mp4_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
     )))
     page = studio.page
-    studio.script(tool("create_video", {"name": "Bookends", "motion_blocks": [
-        {"block_id": "statement_hook", "duration_seconds": 3, "props": {"headline": title}}
+    studio.script(tool("create_video", {"name": "Bookends", "shots": [
+        {"duration_seconds": 3, "headline": title}
         for title in ("Opening", "Ending")
     ]}), tool("answer", {}, READY))
     await studio.send("Make an editable silent draft with two title scenes.")
@@ -231,10 +228,8 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
     summary = "Both titles are in the cut."
     studio.script(
         tool("preview_range", {"start_seconds": 1, "end_seconds": 2}),
-        tool("update_motion_block", {"patches": [
-            {"clip_id": "clp_mg_1", "props_patch": {"headline": "First light"}},
-            {"clip_id": "clp_mg_2", "props_patch": {"headline": "After dark"}},
-        ]}),
+        tool("edit_text", {"scope": "clip", "clip_id": "clip_scene_1_title", "text": "First light"}),
+        tool("edit_text", {"scope": "clip", "clip_id": "clip_scene_2_title", "text": "After dark"}),
         tool("preview_range", {"start_seconds": 2, "end_seconds": 3}),
         tool("preview_range", {"ranges": ranges}),
         tool("answer", {}, summary),
@@ -245,7 +240,7 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
     assert final["run_id"] == question["run_id"]
     assert final["turn_id"] == question["turn_id"] == envelope["user_message"]["id"]
     async with studio.database() as db:
-        version = (await db.scalars(select(CompositionVersion).where(CompositionVersion.version == 2))).one()
+        version = (await db.scalars(select(CompositionVersion).where(CompositionVersion.version == 3))).one()
         assert [(b["composition_version_id"], b["content_digest"], b["scrub"]) for b in final["blocks"]] == [
             (str(version.id), version.content_digest, {"kind": "range", **window}) for window in ranges
         ]
@@ -445,27 +440,44 @@ async def test_question_to_video(studio):
     page = studio.page
     question = "Which direction should the launch take?"
     intro = "Let's choose a direction."
+    framing = "Pick a direction below."
     ask = tool("ask_user", {"question": question, "options": [
         {"id": "bold", "label": "Bold typography"}, {"id": "quiet", "label": "Quiet editorial"},
-    ]}, "Pick a direction below.")
+    ]}, framing)
     ask.tool_calls.extend(tool("update_steps", {"steps": [
         {"title": "Choose a direction", "status": "in_progress"}, {"title": "Edit the film", "status": "pending"},
     ]}).tool_calls)
     studio.script(tool("list_project_media", {}, intro), ask)
     response = await studio.send("Create a launch film. Ask me about its direction first.")
     frames = parse_sse_frames(await response.text())
-    assert any(intro in str(payload) for event, payload in frames if event in {"assistant.interim_prose", "assistant.delta"}), frames
+    reads = [payload for event, payload in frames if event == "assistant.activity" and payload["kind"] == "read"]
+    assert [(read["status"], read["key"]) for read in reads] == [
+        ("active", "chat.inspecting.projectMedia"), ("completed", "chat.inspectingDone.projectMedia"),
+    ]
+    assert reads[0]["activity_id"] == reads[1]["activity_id"]
+    assert not any(intro in str(payload) for event, payload in frames if event in {"assistant.interim_prose", "assistant.delta"})
+    event, envelope = frames[-1]
+    assert event == "turn.completed"
+    receipt = envelope["assistant_message"]
+    assert receipt["content"] == framing and receipt["question"]["question"] == question
+    assert [(option["id"], option["label"]) for option in receipt["question"]["options"]] == [
+        ("bold", "Bold typography"), ("quiet", "Quiet editorial"),
+    ]
     choice = page.get_by_role("option", name="Bold typography")
-    waiting = page.get_by_role("button", name=re.compile(r"Waiting for your answer… .+"))
+    waiting = page.get_by_role("button", name="Waiting for your answer…", exact=True)
     steps = page.get_by_test_id("steps-plan-card")
     await expect(steps.get_by_text("Choose a direction")).to_be_visible()
-    await studio.capture("01-question", page.get_by_text(re.compile("Let.s choose a direction")), choice, waiting)
+    await studio.capture("01-question", page.get_by_text(framing, exact=True),
+                         page.get_by_text(question, exact=True), choice, waiting)
     await page.reload()
     await expect(choice).to_be_visible()
     await expect(steps.get_by_text("Choose a direction")).to_be_visible()
     await expect(waiting).to_be_visible()
-    worked = page.get_by_role("button", name=re.compile("^Worked for"))
-    await expect(worked).to_have_count(0)
+    worked = page.get_by_role("button", name=re.compile(r"^Worked(?: for |$)"))
+    await expect(worked).to_have_count(1)
+    await worked.click()
+    await expect(page.get_by_text("Listed project media", exact=True)).to_be_visible()
+    await worked.click()
     await expect(page.locator('[data-slot="chat-composer"] [contenteditable="true"]')).to_be_editable()
     create_draft(studio)
     await choice.click()
@@ -476,7 +488,8 @@ async def test_question_to_video(studio):
         assert len(compositions) == 1
         versions = list(await db.scalars(select(CompositionVersion).where(
             CompositionVersion.composition_id == compositions[0].id)))
-        assert len(versions) == 1 and versions[0].skill_provenance["skill_reference"]["skill_id"] == "kinetic-launch"
+        assert len(versions) == 1 and versions[0].skill_provenance["skill_reference"]["skill_id"] == "text-animation"
+        assert len(versions[0].scenes) == 1
         studio.report["pg"].update(compositions=len(compositions), composition_versions=len(versions))
     rows = await studio.messages()
     assert any(row.answer and row.answer.get("option_id") == "bold" for row in rows)
@@ -492,91 +505,74 @@ async def test_question_to_video(studio):
         if await opener.is_visible():
             await opener.click()
         player = page.get_by_role("tabpanel")
-        await expect(player.get_by_role("button", name="Play video")).to_be_attached()
-        await expect(worked).to_have_count(1)
+        live_frame = player.get_by_title("Live draft preview")
+        await expect(live_frame).to_have_attribute("sandbox", "allow-scripts")
+        await expect(player.get_by_role("button", name="Play draft")).to_be_enabled()
+        await expect(player.get_by_role("slider", name="Draft frame")).to_be_enabled()
+        await player.get_by_role("button", name="Play draft").click()
+        await player.get_by_role("button", name="Pause draft").click()
+        # The completed read, decision and draft have separate activity disclosures.
+        await expect(worked).to_have_count(3)
         await expect(steps).to_have_count(0)
-        chip = page.get_by_role("button", name="Bold typography", exact=True)
-        if not await chip.is_visible():
-            await worked.click()
-        await chip.focus()
-        await expect(page.get_by_text(question, exact=True)).to_be_visible()
-        await studio.capture(step, reply, chip,
-                             player.get_by_text("Launch film", exact=True), player.get_by_text("Scenes (1)", exact=True))
-
-
-async def test_preset_selection(studio):
-    page = studio.page
-    studio.script(tool("show_video_presets", {"preset_ids": PRESETS}),
-                  tool("answer", {}, "Choose a motion study."))
-    response = await studio.send("Show me three motion presets.")
-    frames = parse_sse_frames(await response.text())
-    birth = next(p for e, p in frames if e == "assistant.candidates")
-    assert [m["preset_id"] for m in birth["members"]] == PRESETS
-    plays = page.get_by_role("button", name=re.compile("^Play "))
-    use = page.get_by_role("button", name="Use", exact=True)
-    ordinals = [page.get_by_text(n, exact=True) for n in ("01", "02", "03")]
-    await expect(plays).to_have_count(3)
-    titles = await plays.evaluate_all("buttons => buttons.map(b => b.getAttribute('aria-label'))")
-    await expect(use).to_have_count(3)
-    await studio.capture("01-candidates", *ordinals)
-    studio.script(tool("select_video_preset", {"candidate_set_id": birth["candidate_set_id"], "member_index": 1}),
-                  tool("answer", {}, "The second motion study is selected."))
-    await use.nth(1).click()
-    selected = page.get_by_role("button", name="Selected", exact=True)
-    await expect(page.get_by_text("The second motion study is selected.", exact=True)).to_be_visible()
-    for step in ("02-selection", "03-reload"):
-        if step.endswith("reload"):
-            await page.reload()
-        await expect(plays).to_have_count(3)
-        assert await plays.evaluate_all("buttons => buttons.map(b => b.getAttribute('aria-label'))") == titles
-        buttons = page.get_by_role("button", name=re.compile("^(Use|Selected)$"))
-        await expect(buttons.nth(1)).to_have_attribute("aria-pressed", "true")
-        await expect(use).to_have_count(2)
-        await studio.capture(step, *ordinals, selected)
-    logs = [r.intent for r in await studio.messages() if (r.intent or {}).get("type") == "candidates_log"]
-    assert any(e.get("selected") == [1] and e["candidate_set_id"] == birth["candidate_set_id"]
-               for log in logs for e in log["events"])
-    studio.report["pg"]["candidates_log"] = len(logs)
+        decision = page.locator('[data-slot="message-scroller-item"]').filter(
+            has=page.get_by_text(question, exact=True))
+        disclosure = decision.get_by_role("button", name=re.compile(r"^Worked(?: for |$)"))
+        await expect(disclosure).to_have_attribute("aria-expanded", "false")
+        await disclosure.press("Enter")
+        await expect(disclosure).to_be_focused()
+        await expect(disclosure).to_have_attribute("aria-expanded", "true")
+        await studio.capture(step, reply, decision.get_by_text(question, exact=True),
+                             decision.get_by_text("Bold typography", exact=True),
+                             page.get_by_role("tab", name="Launch film", exact=True), live_frame)
 
 
 async def test_template_slot_preview(studio):
     page = studio.page
     create_draft(studio)
-    await studio.send("Create a launch film with kinetic typography.")
+    await studio.send("Create a launch film with a title I can replace.")
     reply = page.get_by_text(READY, exact=True)
     await studio.capture("01-draft", reply)
-    studio.script(tool("save_composition_as_skill", {"name": "launch-template", "description": "Reusable launch film."}),
-                  tool("answer", {}, "The template is saved."))
-    await studio.send("Save the current film as a template.")
-    receipt = page.get_by_role("button", name="Slot Promo", exact=True)
+    async with studio.database() as db:
+        version = await db.scalar(select(CompositionVersion)
+                                  .join(Composition, Composition.id == CompositionVersion.composition_id)
+                                  .where(Composition.origin_project_id == studio.project))
+        version_id = str(version.id)
+    saved = await page.evaluate("""async versionId => {
+        const response = await fetch('/api/v1/skills/templatize', {
+            method: 'POST', headers: {'Content-Type': 'application/json',
+                Authorization: 'Bearer ' + localStorage.getItem('repurposer-token')},
+            body: JSON.stringify({composition_version_id: versionId, save: true}),
+        });
+        return {status: response.status, body: await response.json()};
+    }""", version_id)
+    assert saved["status"] == 200, saved["body"]
+    skill_id = saved["body"]["skill_version_id"]
+    async with studio.database() as db:
+        skills = list(await db.scalars(select(SkillVersion)))
+        assert len(skills) == 1 and str(skills[0].id) == skill_id
+        assert "composition_template_v1" in skills[0].capability_report["supported"]
+        studio.report["pg"]["skill_versions"] = len(skills)
+    studio.script(tool("answer", {}, f"Open [Launch template](#workbench:skill/{skill_id})."))
+    await studio.send("Show the saved template's numbered slots.")
+    receipt = page.get_by_role("button", name="Launch template", exact=True)
     for step in ("02-saved", "03-reload"):
         if step.endswith("reload"):
             await page.reload()
-        await expect(page.get_by_text("The template is saved.", exact=True)).to_be_visible()
-        await page.get_by_role("button", name=re.compile("^Worked for")).last.click()
-        await studio.capture(step, receipt, reply, page.get_by_text("The template is saved.", exact=True))
-    async with studio.database() as db:
-        versions = list(await db.scalars(select(SkillVersion)))
-        assert len(versions) == 1 and "slot_blueprint_v1" in versions[0].capability_report["supported"]
-        studio.report["pg"]["skill_versions"] = len(versions)
-    assert any(row.content == "The template is saved." for row in await studio.messages())
-    async with page.expect_response(lambda r: r.url.endswith(f"/skills/{versions[0].id}/slot-preview")
-                                    or f"/skills/{versions[0].id}/slot-preview?" in r.url) as pending:
+        await studio.capture(step, receipt, reply)
+    async with page.expect_response(lambda r: f"/skills/{skill_id}/slot-preview" in r.url) as pending:
         await receipt.click()
     response = await pending.value
-    assert response.status == 200 and "[01]" in (await response.json())["copyable_checklist"]
-    await studio.capture("04-slot-preview", page.get_by_role("dialog"))
-
-
-async def open_preset_library(page):
-    presets_btn = page.get_by_role("button", name="Presets", exact=True)
-    await presets_btn.click()
+    assert response.status == 200
+    preview = await response.json()
+    assert "[01]" in preview["copyable_checklist"] and preview["slots"][0]["code"] == "[01]"
+    await studio.capture("04-slot-preview", page.get_by_role("tabpanel").get_by_text(preview["slots"][0]["label_en"], exact=True))
 
 
 async def test_sound_lab_preview_and_citation(studio):
     page = studio.page
-    await open_preset_library(page)
-    await page.get_by_role("radio", name="Sounds", exact=True).click()
+    studio.script(tool("answer", {}, "Open [Sound Lab](#workbench:sounds)."))
+    await studio.send("Show me the sound library.")
+    await page.get_by_role("button", name="Sound Lab", exact=True).click()
     search = page.get_by_role("searchbox", name="Search sounds")
     await page.evaluate("""() => {
         const start = AudioBufferSourceNode.prototype.start;
@@ -618,52 +614,3 @@ async def test_sound_lab_preview_and_citation(studio):
     await studio.capture("05-sound-lab", page)
     await page.get_by_role("button", name="Cite in chat").click()
     await expect(page.get_by_role("textbox")).to_contain_text('"pitch_st":0.5')
-
-
-async def test_visual_preset_galleries_and_citation(studio):
-    page = studio.page
-    await page.set_viewport_size({"width": 1440, "height": 900})
-    await page.emulate_media(reduced_motion="no-preference")
-    await open_preset_library(page)
-    for kind, label, name, alternate, count, citation in (
-        ("blocks", "Blocks", "Logo Wall", "标志墙", len(MOTION_BLOCK_CATALOG), "block_id: logo_wall"),
-        ("text", "Text", "Neon Pulse", "霓虹辉光", 24, "text_preset: neon_pulse"),
-    ):
-        if kind == "text":
-            await page.emulate_media(reduced_motion="reduce")
-        await page.get_by_role("radio", name=label, exact=True).click()
-        gallery = page.get_by_role("region", name=label, exact=True)
-        await expect(gallery.get_by_role("article")).to_have_count(count)
-        card = gallery.get_by_role("article", name=name, exact=True)
-        await expect(card.get_by_text(alternate, exact=True)).to_be_visible()
-        await card.evaluate("(el) => el.scrollIntoView({block: 'start'})")
-        await card.hover()
-        if kind == "text":
-            await card.get_by_role("button", name=f"Play {name}").click()
-        await expect(card.get_by_role("button", name=f"Pause {name}")).to_be_visible()
-        await expect(gallery.locator(".__remotion-player")).to_have_count(1)
-        await card.get_by_role("button", name="Cite in chat").click()
-        composer = page.get_by_role("textbox")
-        await expect(composer).to_contain_text(citation)
-        await studio.capture(f"workbench-{kind}-gallery", card, composer)
-
-
-async def test_interactive_blocks_in_chinese_gallery(studio):
-    page = studio.page
-    await page.evaluate("document.cookie = 'repurposer-lang=zh;path=/'")
-    await page.reload()
-    await page.emulate_media(reduced_motion="no-preference")
-    await page.get_by_role("button", name="预设库", exact=True).click()
-    await page.get_by_role("radio", name="动效块", exact=True).click()
-    gallery = page.get_by_role("region", name="动效块", exact=True)
-    for block_id, title, category in (
-        ("zoom_follows_click", "点击推焦", "光标动效"),
-        ("browser_url_load", "浏览器载入", "界面"),
-    ):
-        card = gallery.get_by_role("article", name=title, exact=True)
-        await expect(card.get_by_text(category, exact=True)).to_be_visible()
-        await expect(card.locator("p").last).to_contain_text(re.compile(r"[\u4e00-\u9fff]"))
-        await card.hover()
-        await expect(card.get_by_role("button", name=f"暂停{title}")).to_be_visible()
-        await card.get_by_role("button", name="引用到对话").click()
-        await expect(page.get_by_role("textbox")).to_contain_text(f"block_id: {block_id}")

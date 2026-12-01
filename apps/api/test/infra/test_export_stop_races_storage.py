@@ -101,7 +101,7 @@ def renderer(monkeypatch):
     wire.remove = AsyncMock(side_effect=remove)
     monkeypatch.setattr(export_jobs, "httpx", SimpleNamespace(AsyncClient=Client))
     monkeypatch.setattr(export_jobs, "exists", probe)
-    monkeypatch.setattr(export_jobs, "delete_file", wire.remove)
+    monkeypatch.setattr(export_jobs.storage, "delete", wire.remove)
     monkeypatch.setattr(export_jobs, "presign_upload", AsyncMock(return_value="https://fixture.invalid/put"))
     monkeypatch.setattr(export_jobs, "_probe_artifacts", AsyncMock(return_value=([], "a" * 64, {"status": "passed", "video_sha256": "a" * 64})))
     return wire

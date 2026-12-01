@@ -43,7 +43,6 @@ export function LandingV2Header() {
   const links = [
     { href: "#showcase", label: copy.nav.showcase },
     { href: "#films", label: copy.nav.films },
-    { href: "#presets", label: copy.nav.skills },
     { href: "#faq", label: copy.nav.faq },
   ]
 

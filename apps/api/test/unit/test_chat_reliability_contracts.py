@@ -18,7 +18,6 @@
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -169,7 +168,7 @@ async def test_create_video_first_shot_narration_synthesizes_real_audio_and_capt
     monkeypatch.setattr("app.pipeline.voices.resolve_voice_id", fake_resolve_voice_id)
     monkeypatch.setattr("app.tools.video.components.component_bake_supported", lambda: True)
     monkeypatch.setattr("app.tools.video.components.validate_component_project", AsyncMock())
-    monkeypatch.setattr(editor_create, "_prepare_motion_block_narration", fake_prepare_narration)
+    monkeypatch.setattr(editor_create, "_prepare_shot_narration", fake_prepare_narration)
     monkeypatch.setattr(editor_create, "apply_composition_edits", fake_apply_edits)
     monkeypatch.setattr("app.chat.service._lock_turn_for_transcript_write", AsyncMock(return_value=opening))
     monkeypatch.setattr(editor_create, "check_creation_sources", AsyncMock())
@@ -272,7 +271,7 @@ async def test_create_video_first_shot_narration_pending_fallback_propagates_uni
     monkeypatch.setattr("app.pipeline.voices.resolve_voice_id", fake_resolve_voice_id)
     monkeypatch.setattr("app.tools.video.components.component_bake_supported", lambda: True)
     monkeypatch.setattr("app.tools.video.components.validate_component_project", AsyncMock())
-    monkeypatch.setattr(editor_create, "_prepare_motion_block_narration", fake_prepare_pending)
+    monkeypatch.setattr(editor_create, "_prepare_shot_narration", fake_prepare_pending)
     monkeypatch.setattr(editor_create, "apply_composition_edits", fake_apply_edits)
     monkeypatch.setattr("app.chat.service._lock_turn_for_transcript_write", AsyncMock(return_value=opening))
     monkeypatch.setattr(editor_create, "check_creation_sources", AsyncMock())
@@ -523,8 +522,6 @@ def test_plan_read_tools_and_conversation_context_enforce_quiet_interim_whitelis
         "select_music",
         "show_voice_candidates",
         "select_voice",
-        "show_video_presets",
-        "select_video_preset",
         "get_understanding",
         "get_asset",
         "list_project_media",

@@ -750,9 +750,6 @@ describe("activityCategoryKey — the settled surface's category form (归档归
     expect(activityCategoryKey("chat.explore.candidatesReady")).toBe(
       "chat.explore.candidatesReady",
     )
-    expect(activityCategoryKey("chat.material.understandingDone")).toBe(
-      "chat.material.understandingDone",
-    )
     expect(activityCategoryKey(null)).toBeNull()
   })
 })
@@ -895,15 +892,6 @@ describe("buildConversationBlocks — explicit turn ownership, stable block iden
     const blocks = buildConversationBlocks(buildConversationUnits(rows))
     expect(blockUnits(blocks[1]).map(unitId)).toEqual(["u1", "reply"])
     expect(rows[1].assets?.map((asset) => asset.id)).toEqual(["asset-1"])
-  })
-
-  it("keeps an option answer's complete user bubble when it carries focus", () => {
-    const rows = linkedOptionRows({
-      focus: { id: "output-1", label: "Exact output" },
-    })
-    const blocks = buildConversationBlocks(buildConversationUnits(rows))
-    expect(blockUnits(blocks[1]).map(unitId)).toEqual(["u1", "reply"])
-    expect(rows[1].focus).toEqual({ id: "output-1", label: "Exact output" })
   })
 
   it("keeps an associated user bubble until its option QA exists in the same projection", () => {

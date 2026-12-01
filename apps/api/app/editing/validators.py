@@ -22,13 +22,11 @@ from app.editing.schemas import (
     CompositionContent,
     GeneratorObject,
     ImageObject,
-    MotionBlockObject,
     ShapeObject,
     CaptionDerivation,
     SourceCaptionDerivation,
     SpeechObject,
     TextObject,
-    TimeRange,
     VideoObject,
     WebObject,
     speech_text_digest,
@@ -152,24 +150,6 @@ def _validate_capture_snapshot(snapshot_id: UUID, facts: dict, problems: list[st
                     _fail(problems, f"web view {view_id}: plate/cutout coordinates differ from the populated view")
 
 
-def _validate_component_source(obj: GeneratorObject, clip_id: str, problems: list[str]) -> None:
-    # Python owns source size/schema, declared parameters, output and basic
-    # structure only. TSX syntax/capability diagnostics belong to the single
-    # controlled runner; matching words across JSX text or comments here is
-    # neither correct validation nor a security boundary.
-    if obj.project is not None:
-        # The complete schema, file digests, imports and resource identities are
-        # pinned before this whole-candidate check; TS capability diagnostics
-        # remain owned by the controlled runner.
-        return
-    code = obj.code or ""
-    if not re.search(r"\bexport\s+default\b", code):
-        _fail(problems, f"clip {clip_id}: remotion-project needs a default component export")
-    for key, value in obj.parameters.items():
-        if isinstance(value, str) and re.search(r"https?://|\bdata:", value, re.IGNORECASE):
-            _fail(problems, f"clip {clip_id}: component parameter {key!r} is not a fixed resource")
-
-
 def _validate_clip_source(
     clip: Clip, content: CompositionContent, snapshots: SnapshotFacts, problems: list[str]
 ) -> None:
@@ -201,7 +181,6 @@ def _validate_clip_source(
                     problems,
                     f"clip {clip.clip_id}: program output frames must match its quantized output window",
                 )
-            _validate_component_source(obj, clip.clip_id, problems)
             if obj.project is not None:
                 for resource in obj.project.resources:
                     binding = next(
@@ -219,27 +198,6 @@ def _validate_clip_source(
                             problems,
                             f"clip {clip.clip_id}: resource {resource.path!r} lacks its exact bound image snapshot",
                         )
-        return
-    if isinstance(obj, MotionBlockObject):
-        if src is not None:
-            _fail(problems, f"clip {clip.clip_id}: motion_block objects bind media via resources, not clip.source")
-        for resource in obj.resources:
-            binding = next(
-                (b for b in content.sources if b.snapshot_id == resource.snapshot_id), None
-            )
-            facts = snapshots.get(resource.snapshot_id)
-            expected_kind = "video" if resource.content_type.startswith("video/") else "image"
-            if (
-                binding is None
-                or binding.snapshot_digest != resource.snapshot_digest
-                or facts is None
-                or facts.get("digest") != resource.snapshot_digest
-                or facts.get("kind") != expected_kind
-            ):
-                _fail(
-                    problems,
-                    f"clip {clip.clip_id}: motion_block resource {resource.path!r} lacks its exact bound {expected_kind} snapshot",
-                )
         return
     if isinstance(obj, (TextObject, ShapeObject)):
         if src is not None:

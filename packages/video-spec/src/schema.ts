@@ -302,18 +302,13 @@ const shapeObjectSchema = z
   })
   .strict();
 
-const motionBlockResourceSchema = z
+const componentResourceSchema = z
   .object({
     path: z.string().min(1).max(120),
     storage_key: z.string().min(1).optional(),
     url: z.string().min(1),
     digest: z.string().length(64),
-    content_type: z.enum(["image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm"]),
-    source_start_frame: z.number().int().nonnegative().optional(),
-    source_end_frame: z.number().int().positive().optional(),
-    muted: z.boolean().optional(),
-    gain_db: z.number().finite().min(-60).max(12).optional(),
-    playback_rate: z.number().finite().min(0.25).max(4).optional(),
+    content_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
   })
   .strict();
 
@@ -328,159 +323,23 @@ export const backdropStyles = [
   "clean",
 ] as const;
 
-const studioProps = {
-  theme: z.enum(["light","dark"]).nullish(), backdrop_style: z.enum(backdropStyles).nullish(),
-  accent_color: hexColor.nullish(), show_backdrop: z.boolean().optional(),
-};
-const shortLabel = z.string().trim().min(1).max(32);
-const heading = z.string().trim().min(1).max(80).nullish();
-const terminalProps = z.object({
-  ...studioProps, mode:z.enum(["typing_cli","diff_highlight","command_palette"]).optional(),
-  title:heading, lines:z.array(z.string().trim().min(1).max(120)).min(1).max(8),
-  prompt_prefix:shortLabel.optional(), highlight_line:z.number().int().positive().nullish(),
-}).strict().refine(p=>p.highlight_line==null || p.highlight_line <= p.lines.length, "highlight_line exceeds line count");
-const logoProps = z.object({
-  ...studioProps, mode:z.enum(["marquee_strip","grid_stagger","spotlight_lockup"]).optional(),
-  eyebrow:shortLabel.nullish(), headline:heading,
-  items:z.array(z.object({text:shortLabel, resource_index:z.number().int().min(0).max(15).nullish()}).strict()).min(1).max(12),
-}).strict();
-
-const screenStyleProps = {
-  theme: studioProps.theme,
-  backdrop_style: studioProps.backdrop_style,
-  show_backdrop: studioProps.show_backdrop,
-};
-const headline = z.string().trim().min(1).max(80);
-const detail = z.string().trim().min(1).max(120);
-const targetCoordinate = z.number().min(0.1).max(0.9);
-/** Split a headline line into reveal tokens (Latin words or CJK chunks). */
-export function tokenizeLine(line: string): string[] {
-  if (/\s/.test(line)) {
-    return line.split(/(\s+)/).filter((part) => part.length > 0 && !/^\s+$/.test(part));
-  }
-  const chars = Array.from(line);
-  if (chars.length <= 8) return chars;
-  const chunks: string[] = [];
-  for (let i = 0; i < chars.length; i += 2) {
-    chunks.push(chars.slice(i, i + 2).join(""));
-  }
-  return chunks;
-}
-
-const cueSecond = z.number().finite().nonnegative();
-const interactiveProps = {
-  zoom_follows_click: z.object({
-    ...screenStyleProps, headline: headline.nullish(), callout_label: shortLabel.nullish(),
-    target_x: targetCoordinate, target_y: targetCoordinate,
-    zoom_scale: z.number().min(1.3).max(2.6).optional(),
-    click_at_s: cueSecond.optional(),
-    click_at_ratio: z.number().min(0.25).max(0.65).optional(),
-  }).strict(),
-  browser_url_load: z.object({
-    ...screenStyleProps, type_at_s: cueSecond.optional(), load_at_s: cueSecond.optional(),
-    url_text: detail, headline: headline.nullish(), badge: shortLabel.nullish(),
-  }).strict(),
-};
-const wordReveals = z.array(cueSecond).refine(times => times.every((t, i) => !i || t >= times[i - 1]));
-const callout = z.object({
-  x: z.number().min(0).max(1), y: z.number().min(0).max(1),
-  width: z.number().positive().max(1), height: z.number().positive().max(1), label: z.string().nullish(),
-}).strict();
-const calloutStep = callout.extend({
-  label: z.string().min(1).max(64), start_s: cueSecond, end_s: cueSecond,
-  zoom_scale: z.number().finite().min(1).max(2.2).optional(),
-}).refine(s => s.end_s > s.start_s && s.x + s.width <= 1.001 && s.y + s.height <= 1.001);
-const showcaseProps = z.object({
-  ...studioProps, url_bar: z.string().nullish(), badge: z.string().nullish(), chrome_mode: z.string().optional(),
-  camera_motion: z.string().optional(), camera_preset: z.string().optional(), entrance_duration_s: z.number().optional(),
-  zoom_scale: z.number().min(1).max(1.35).optional(), focus_x: targetCoordinate.optional(), focus_y: targetCoordinate.optional(),
-  scroll_from_y: z.number().optional(), scroll_to_y: z.number().optional(), callout: callout.nullish(),
-  cursor: z.object({ x: z.number(), y: z.number(), click_at_s: cueSecond,
-    start_x: z.number().nullish(), start_y: z.number().nullish() }).strict().nullish(),
-  callout_steps: z.array(calloutStep).max(4).refine(steps => steps.every((s, i) => !i || s.start_s >= steps[i-1].end_s)).optional(),
-}).strict();
-const statementProps = z.object({
-  ...studioProps, headline: z.string().optional(), eyebrow: z.string().nullish(), subheadline: z.string().nullish(),
-  highlight_phrase: z.string().nullish(), highlight_at_s: cueSecond.optional(), layout_variant: z.string().optional(),
-  entrance_duration_s: z.number().optional(), exit_duration_s: z.number().optional(), word_reveals_s: wordReveals.optional(),
-}).strict().refine(p => !p.word_reveals_s || p.word_reveals_s.length ===
-  (p.headline ?? "").split("\n").flatMap(line => tokenizeLine(line.trim())).length);
-const kineticProps = z.object({
-  ...studioProps, mode: z.string().optional(), headline: z.string().nullish(), highlight_phrase: z.string().nullish(),
-  prefix: z.string().nullish(), words: z.array(z.string()).max(6).optional(), word_reveals_s: wordReveals.optional(),
-  left_text: z.string().nullish(), right_text: z.string().nullish(), badge_text: z.string().nullish(),
-  badge_icon: z.string().nullish(), rows: z.number().optional(), scale_emphasis: z.string().optional(),
-  entrance_duration_s: z.number().optional(), items: z.array(z.object({text: z.string(), icon: z.string().nullish()}).strict()).optional(),
-}).strict().refine(p => !p.word_reveals_s || p.word_reveals_s.length === (p.words?.length ?? 0));
-
-export type InteractiveBlockProps = {
-  [K in keyof typeof interactiveProps]: z.infer<(typeof interactiveProps)[K]>;
-};
-
-export const motionBlockIds = [
-  "product_showcase",
-  "statement_hook",
-  "metric_grid",
-  "closing_cta",
-  "chat_demo",
-  "code_terminal", "logo_wall",
-  "zoom_follows_click", "browser_url_load",
-  "device_mockup",
-  "flow_diagram",
-  "split_compare",
-  "step_timeline",
-  "bento_features",
-  "data_chart",
-  "quote_proof",
-  "kinetic_beat",
-  "ui_montage",
-  "editorial_grid_frame",
-] as const;
-
-const editorialGridProps = z
-  .object({
-    ...studioProps,
-    headline: z.string().trim().min(1).max(64),
-    subline: z.string().trim().min(1).max(120).nullish(),
-    annotations: z.array(z.string().trim().min(1).max(64)).max(6).optional(),
-    mode: z.enum(["swiss_grid", "frosted_viewport", "split_editorial"]).optional(),
-    grid_beats_s: z
-      .array(cueSecond)
-      .max(12)
-      .refine((b) => b.every((t, i) => !i || t > b[i - 1]))
-      .optional(),
-    blur_backdrop: z.boolean().optional(),
-    frosted_bar: z.boolean().optional(),
-  })
-  .strict();
-
-const motionBlockObjectSchema = z
-  .object({
-    kind: z.literal("motion_block"),
-    object_id: z.string().min(1),
-    block_id: z.enum(motionBlockIds),
-    block_version: z.literal(1),
-    props: z.record(z.string(), z.unknown()),
-    resources: z.array(motionBlockResourceSchema).max(16),
-    layout: layoutBoxSchema,
-    fit: z.enum(["cover", "contain"]),
-    transform: transformSchema,
-    opacity: z.number().min(0).max(1),
-    ...visualCommonExtras,
-  })
-  .strict();
-
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
   z.string(), z.number().finite(), z.boolean(), z.null(), z.array(jsonValue), z.record(jsonValue),
 ]));
-const customComponentObjectSchema = motionBlockObjectSchema.omit({ block_id: true, block_version: true }).extend({
+const customComponentObjectSchema = z.object({
+  object_id: z.string().min(1),
+  layout: layoutBoxSchema,
+  fit: z.enum(["cover", "contain"]),
+  transform: transformSchema,
+  opacity: z.number().min(0).max(1),
+  ...visualCommonExtras,
   kind: z.literal("custom_component"),
   program_digest: z.string().regex(/^[0-9a-f]{64}$/),
   props: z.record(jsonValue),
-  resources: z.array(motionBlockResourceSchema).max(64),
+  resources: z.array(componentResourceSchema).max(64),
   background: z.union([z.literal("transparent"), hexColor]),
-});
+}).strict();
 
 const audioObjectSchema = z
   .object({
@@ -496,7 +355,6 @@ const objectSchema = z.discriminatedUnion("kind", [
   webObjectSchema,
   videoObjectSchema,
   shapeObjectSchema,
-  motionBlockObjectSchema,
   customComponentObjectSchema,
   audioObjectSchema,
 ]);
@@ -760,7 +618,7 @@ const clipSchema = z
     if (clip.primitives) {
       const { typography, particles, mirror_tile, motion_blur } = clip.primitives;
       const kind = clip.object.kind;
-      if (["audio", "custom_component", "motion_block"].includes(kind) ||
+      if (["audio", "custom_component"].includes(kind) ||
           typography && kind !== "text" || particles && kind !== "shape" ||
           (mirror_tile || motion_blur) && !["image", "video", "web"].includes(kind))
         ctx.addIssue({ code: "custom", path: ["primitives"], message: "Visual primitives must match the target object kind" });
@@ -779,61 +637,11 @@ const clipSchema = z
     if (clip.end_frame <= clip.start_frame) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "end_frame must exceed start_frame" });
     }
-    if (clip.object.kind === "motion_block") {
-      const block = clip.object;
-      const timedProps = block.block_id === "product_showcase" ? showcaseProps
-        : block.block_id === "statement_hook" ? statementProps : block.block_id === "kinetic_beat" ? kineticProps : null;
-      if (timedProps) {
-        const parsed = timedProps.safeParse(block.props);
-        if (!parsed.success) for (const issue of parsed.error.issues) {
-          ctx.addIssue({ ...issue, path: ["object", "props", ...issue.path] });
-        }
-      }
-      if (block.block_id in interactiveProps) {
-        const schema = interactiveProps[block.block_id as keyof typeof interactiveProps];
-        const parsed = schema.safeParse(block.props);
-        if (!parsed.success) {
-          for (const issue of parsed.error.issues) {
-            ctx.addIssue({ ...issue, path: ["object", "props", ...issue.path] });
-          }
-        }
-        if (!block.resources.length) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${block.block_id} requires a pinned image` });
-        }
-      }
-      if (block.block_id === "code_terminal" && !terminalProps.safeParse(block.props).success) {
-        ctx.addIssue({code:z.ZodIssueCode.custom, message:"Invalid code_terminal props"});
-      }
-      if (block.block_id === "logo_wall") {
-        const result = logoProps.safeParse(block.props);
-        if (!result.success || result.data.items.some(i=>i.resource_index!=null && i.resource_index>=block.resources.length)) {
-          ctx.addIssue({code:z.ZodIssueCode.custom, message:"Invalid logo_wall items or pinned image references"});
-        }
-      }
-    }
-    if (clip.object.kind === "motion_block" && clip.object.block_id === "device_mockup" &&
-        ((!clip.object.resources.length && clip.object.props.layout !== "split_focus") || clip.object.resources.length > 2)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "device_mockup requires one or two pinned images" });
-    }
-    if (clip.object.kind === "motion_block" && clip.object.block_id === "ui_montage" && !clip.object.resources.length) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "ui_montage requires pinned images" });
-    }
-    if (clip.object.kind === "motion_block" && clip.object.block_id === "editorial_grid_frame") {
-      const parsed = editorialGridProps.safeParse(clip.object.props);
-      if (!parsed.success) {
-        for (const issue of parsed.error.issues) {
-          ctx.addIssue({ ...issue, path: ["object", "props", ...issue.path] });
-        }
-      }
-      if (!clip.object.resources.length) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "editorial_grid_frame requires at least one pinned media resource" });
-      }
-    }
     const hasWindow = clip.source?.start_frame !== undefined || clip.source?.end_frame !== undefined;
     if (["audio", "video"].includes(clip.object.kind) && !hasWindow) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "time-based clips need a source window" });
     }
-    if (["image", "web", "motion_block"].includes(clip.object.kind) && hasWindow) {
+    if (["image", "web"].includes(clip.object.kind) && hasWindow) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "static sources carry no source window" });
     }
     if (["text", "shape", "custom_component"].includes(clip.object.kind) && clip.source) {
@@ -1009,4 +817,4 @@ export type VideoAnimation = VideoClip["animations"][number];
 export type VideoKeyframe = VideoAnimation["keyframes"][number];
 export type VideoTextObject = Extract<VideoClip["object"], { kind: "text" }>;
 export type VideoTextPart = VideoTextObject["parts"][number];
-export type VideoMotionBlockObject = Extract<VideoClip["object"], { kind: "motion_block" }>;
+export type VideoCustomComponentObject = Extract<VideoClip["object"], { kind: "custom_component" }>;

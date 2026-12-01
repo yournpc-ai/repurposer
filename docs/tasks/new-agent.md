@@ -61,7 +61,7 @@ Observed Results
 
 ### 新能力如何进入现有剪辑循环
 
-Skills 按需提供构图、运动、节奏、声音与审片方法。Agent 自主选择 Native Tools 检查素材、操作作品、预览和交付。Agent 可组合 Motion Blocks，或按需要创作、修改受控 React/TSX/CSS。自有薄渲染核心 C 是候选实现，正式 Chat-Origin Motion Block 集成尚未完成。Sound Recipes 的独立合成与用户听评已通过；产品接入时，固定音频作为普通 Audio Clip 使用。采用哪种来源都沿用同一 ToolLoop、CompositionVersion 写口、权限、费用与恢复合同。每项扩展须用真实任务核对 Tool、Prompt/Context、Chat、Execution 和 Recovery。
+Skills 按需提供构图、运动、节奏、声音与审片方法。Agent 自主选择 Native Tools 检查素材、操作作品、预览和交付。Agent 使用原生文字、图形、蒙版与转场，或编写受控 TSX 工程。Sound Engine 生成的固定音频作为普通 Audio Clip 落轨。采用哪种来源都沿用同一 ToolLoop、CompositionVersion 写口、权限、费用与恢复合同。每项扩展须用真实任务核对 Tool、Prompt/Context、Chat、Execution 和 Recovery。
 
 视觉来源与可编辑边界见 [作品模型 §4.3.2](../VIDEO_PROJECT.md)，声音的现状与目标见 [声音合同](../MUSIC_ARCHITECTURE.md)。
 
@@ -1325,7 +1325,7 @@ Agent 可以连续剪辑后再看、先看再改，也可以只读结构或只�
 
 Agent 决定何时结束普通编辑回合，可直接答复或调用 `answer`。“图片已向左移动”可以由保存回执支持。要说“我看过，图片没有挡住人”，须实际收到对应画面；仅有写入时，可以说明位置已改、遮挡效果尚未确认。要说听过则须实际收到可听声音。按需继续编辑或预览由同一 Agent 决定。用户明确要求的播放、正式交付所需的授权和文件审阅各自履行。
 
-部分完成、重复拒绝、出错或预算耗尽时，按原 opening 的持久回执说明实际修改、当前作品、仍欠的目标、旧成片和可继续之处。保留已提交的中间状态。待授权或 Job 按原身份续行，Stop 按可证明的提交边界结算。当前差距见 [I8 §15](i8.md#15-现行处置与交付)。
+部分完成、重复拒绝、出错或预算耗尽时，按原 opening 的持久回执说明实际修改、当前作品、仍欠的目标、旧成片和可继续之处。保留已提交的中间状态。待授权或 Job 按原身份续行，Stop 按可证明的提交边界结算。当前差距见[进度与待验项](../PROGRESS.md)。
 
 ---
 
@@ -2087,7 +2087,7 @@ Iteration 6 关闭条件：
 
 # 16. 施工入口
 
-开工先读 [PROGRESS §0](../PROGRESS.md)，再读 [I8 范围与首错](i8.md) 及本合同命中的章节。6A–6D 的结果保存在各切片记录。
+开工先读 [PROGRESS §0](../PROGRESS.md)，再读本合同对应章节。6A–6D 的结果保存在各切片记录。
 
 不因旧函数名称存在就认为它必须保留。
 

@@ -164,11 +164,9 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
         EditAudioClipArgs,
         EditTextArgs,
         GenerateSfxArgs,
-        InsertMotionBlockArgs,
         InsertTextArgs,
         SetCompositionStyleArgs,
         SetTransitionArgs,
-        UpdateMotionBlockArgs,
     )
 
     leaked_id = str(uuid4())
@@ -177,24 +175,6 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
             "set_composition_style",
             SetCompositionStyleArgs(preset_id="vox_editorial"),
             {"kind": "style", "preset": "vox_editorial"},
-        ),
-        (
-            "insert_motion_block",
-            InsertMotionBlockArgs(
-                block_id="data_chart",
-                start_seconds=12.0,
-                end_seconds=17.0,
-                props={"title": "Growth", "bars": [{"label": "Q1", "value": 10}]},
-            ),
-            {"kind": "motion_block_insert", "block": "data_chart", "window": "12–17s"},
-        ),
-        (
-            "update_motion_block",
-            UpdateMotionBlockArgs(
-                clip_id="clp_motion_99",
-                props_patch={"camera_preset": "dolly_zoom", "callout_steps": []},
-            ),
-            {"kind": "motion_block_update", "aspects": ["camera", "callout"]},
         ),
         (
             "insert_text",
@@ -466,13 +446,13 @@ def test_autonomous_promo_export_and_internal_error_filters():
     assert asks_for_export("给oxvalue制作一条宣传片，只要草稿不用导出") is False
 
     assert _is_internal_tool_error(
-        "Invalid bento_features props. Check get_blocks for its schema. eyebrow: String should have at most 32 characters"
+        "ValidationError: Field required for text input"
     ) is True
     assert _is_internal_tool_error("Include the complete transition at 23.75–24.05 seconds.") is True
     assert _is_internal_tool_error("Source unavailable") is False
 
     by_name = {t.name: t for t in PLAN_READ_TOOLS}
-    for name in ("search_blocks", "get_blocks", "search_sfx_library", "get_music"):
+    for name in ("search_text_presets", "get_text_presets", "search_sfx_library", "get_music"):
         pres = by_name[name].presentation
         assert pres is not None and pres.kind == "read" and pres.active_key and pres.done_key
 

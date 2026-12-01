@@ -144,7 +144,7 @@ def _normalize_key(key: str | None) -> str:
     value = (key or "").lstrip("/")
     if is_export_location(value):
         bucket, _, path = value.removeprefix("tos://").partition("/")
-        if bucket != settings.s3_bucket_name or not path.startswith((EXPORT_PREFIX, LEGACY_EXPORT_PREFIX)):
+        if bucket != settings.s3_bucket_name or not path.startswith(EXPORT_PREFIX):
             raise ValueError("Unknown export object location.")
         return path
     return value
@@ -228,20 +228,19 @@ async def get_output_path(project_id: UUID, user_id: UUID | str, filename: str) 
 
 
 EXPORT_PREFIX = "exports/"
-LEGACY_EXPORT_PREFIX = "public-test-exports/"
 
 
 def is_export_location(key: str | None) -> bool:
     return bool(key and key.startswith("tos://"))
 
 
-def export_root(prefix: str = EXPORT_PREFIX) -> str:
-    return f"tos://{settings.s3_bucket_name}/{prefix}"
+def export_root() -> str:
+    return f"tos://{settings.s3_bucket_name}/{EXPORT_PREFIX}"
 
 
 def matches_export_location(key: str | None, owner: UUID, project: UUID, output: UUID) -> bool:
     suffix = f"{owner}/{project}/{output}.mp4"
-    return key in (export_root() + suffix, export_root(LEGACY_EXPORT_PREFIX) + suffix)
+    return key == export_root() + suffix
 
 
 def _bucket(key: str) -> str:
@@ -254,49 +253,19 @@ def public_url(key: str | None) -> str | None:
     """Return the public read URL for an object key."""
     if not key:
         return None
-    if is_export_location(key) and not key.startswith((export_root(), export_root(LEGACY_EXPORT_PREFIX))):
+    if is_export_location(key) and not key.startswith(export_root()):
         return None
     base = settings.s3_public_url.rstrip("/")
     return f"{base}/{_normalize_key(key)}"
 
 
 def resolve_stored_url(value: str | None) -> str | None:
-    """Resolve a stored URL-or-key value to a browser-usable URL.
-
-    DB columns hold bare object keys (new data) or legacy ``/api/v1/...`` paths
-    (rows from before the object-storage migration). Bare keys are joined with
-    the public URL base; absolute URLs and legacy API paths pass through
-    unchanged so old rows keep working through the redirect endpoints.
-    """
+    """Resolve an object key or an absolute media URL for playback."""
     if not value:
         return value
-    if value.startswith(("http://", "https://", "/")):
+    if value.startswith(("http://", "https://")):
         return value
     return public_url(value)
-
-
-def stream_url(key: str | None) -> str | None:
-    """Browser-playable URL for an uploaded source file."""
-    return public_url(key)
-
-
-def output_url(key: str | None) -> str | None:
-    """Browser-playable URL for a rendered output."""
-    return public_url(key)
-
-
-def music_url(mood: str | None) -> str | None:
-    """Legacy mood-track endpoint URL (still served by /api/v1/music/{mood})."""
-    if not mood:
-        return None
-    return f"/api/v1/music/{mood}"
-
-
-def music_stream_url(music_id: UUID | str | None) -> str | None:
-    """Stream URL for a Music row (served by /api/v1/music/{music_id}/stream)."""
-    if music_id is None or str(music_id) == "":
-        return None
-    return f"/api/v1/music/{music_id}/stream"
 
 
 # ---------------------------------------------------------------------------
@@ -622,11 +591,6 @@ async def delete(key: str | None) -> None:
     )
 
 
-async def delete_file(key: str | None) -> None:
-    """Alias for delete(), matching the legacy storage API."""
-    await delete(key)
-
-
 async def _list_keys(prefix: str) -> list[str]:
     """List all object keys under a prefix."""
     if is_local_storage():
@@ -712,8 +676,7 @@ async def delete_project_files(project_id: UUID, user_id: UUID | str) -> None:
     """Delete all files for a project."""
     await delete_prefix(get_project_upload_dir(project_id, user_id))
     await delete_prefix(get_project_output_dir(project_id, user_id))
-    for prefix in (EXPORT_PREFIX, LEGACY_EXPORT_PREFIX):
-        await delete_prefix(f"{export_root(prefix)}{user_id}/{project_id}/")
+    await delete_prefix(f"{export_root()}{user_id}/{project_id}/")
 
 
 async def delete_persona_files(persona_id: UUID, user_id: UUID | str) -> None:
@@ -722,7 +685,7 @@ async def delete_persona_files(persona_id: UUID, user_id: UUID | str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Compatibility helpers
+# Object metadata
 # ---------------------------------------------------------------------------
 
 
@@ -774,57 +737,15 @@ async def size(key: str | None) -> int | None:
     return int(head["ContentLength"]) if head is not None else None
 
 
-def resolve_file_path(key: str | None) -> Path | None:
-    """Compatibility alias: download an object to a temp file.
-
-    Legacy callers expected a local Path under asset_dir. Under S3-only storage
-    we download to a temp file and return that path. The caller must delete it.
-    """
-    # download_to_temp is async; this synchronous wrapper is intentionally
-    # limited. Callers should migrate to await download_to_temp(key).
-    if not key:
+def file_to_data_url(path: Path | None) -> str | None:
+    """Encode a local file for a multimodal request."""
+    if path is None or not path.is_file():
         return None
-
     try:
-        return asyncio.run(download_to_temp(key))
-    except RuntimeError:
+        raw = path.read_bytes()
+    except OSError:
         return None
-
-
-def file_to_data_url(path_or_key: str | Path | None) -> str | None:
-    """Return a base64 data URL for a local file or an object key.
-
-    Accepts either a legacy Path or an object key. For object keys, the bytes
-    are fetched from storage synchronously (best-effort for legacy sync callers).
-    """
-    if path_or_key is None:
+    if not raw:
         return None
-
-    raw: bytes | None = None
-    mime = "application/octet-stream"
-
-    if isinstance(path_or_key, Path):
-        path = path_or_key
-        if not path.is_file():
-            return None
-        try:
-            raw = path.read_bytes()
-        except OSError:
-            return None
-        guessed, _ = mimetypes.guess_type(str(path))
-        if guessed:
-            mime = guessed
-    else:
-        key = str(path_or_key)
-        try:
-            raw = asyncio.run(read(key))
-        except Exception:
-            return None
-        guessed, _ = mimetypes.guess_type(key)
-        if guessed:
-            mime = guessed
-
-    if raw is None:
-        return None
-    encoded = base64.b64encode(raw).decode("ascii")
-    return f"data:{mime};base64,{encoded}"
+    mime = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"

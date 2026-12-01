@@ -1,4 +1,3 @@
-import type { VideoSpec } from "@repurposer/video-spec"
 import type { Output } from "@/lib/types"
 import type { CreditTopupRequest } from "@/lib/credits"
 import type { SkillReference } from "@/lib/skills"
@@ -30,8 +29,6 @@ export type {
  * reasoning; accepted typed work receipts are the sole exception. */
 export type ActivitySemanticDetailKind =
   | "style"
-  | "motion_block_insert"
-  | "motion_block_update"
   | "text_insert"
   | "text_caption_from_audio"
   | "text_edit"
@@ -42,7 +39,6 @@ export type ActivitySemanticDetailKind =
 export interface ActivitySemanticDetail {
   kind: ActivitySemanticDetailKind
   preset?: string
-  block?: string
   recipe?: string
   position?: string
   role?: string
@@ -198,16 +194,6 @@ export interface MusicSelectionReceipt {
   duration_seconds: number
 }
 
-export interface SkillSavedReceipt {
-  kind: "skill_saved"
-  skill_id: string
-  skill_version_id: string
-  name: string
-  version: number
-  acts_count: number
-  sfx_cues_count: number
-}
-
 export interface AskUserReceipt {
   kind: "ask_user"
   question: string
@@ -223,7 +209,6 @@ export type ActivityReceipt =
   | SfxImportReceipt
   | MusicSearchReceipt
   | MusicSelectionReceipt
-  | SkillSavedReceipt
 
 /** Candidate Surface (Workspace 合同 v4.2 C8-c, 2026-09-26) — one candidate
  * member: the source range + the source-faithful excerpt (C4 锚链) + the
@@ -247,14 +232,6 @@ export interface CandidateMemberPayload {
   license?: string | null
   attribution?: string | null
   query?: string | null
-  /** Complete native-Preset facts on video_preset_set members. */
-  preset_id?: string | null
-  preview_spec?: VideoSpec
-  category?: string
-  preview_digest?: string | null
-  aspect?: string | null
-  width?: number | null
-  height?: number | null
   /** Permanent Voice library facts on voice_set members. */
   voice_id?: string | null
   description?: string | null
@@ -311,8 +288,7 @@ export interface NativeJobReceipt {
   reservedCredits?: number
 }
 
-/** One persisted activity row's render frame (ADR-108 数组行). Current
- * activity rows and normalized legacy rows share this single shape. Array
+/** One persisted activity row's render frame (ADR-108 数组行). Array
  * position IS the order, so live-channel `seq` bookkeeping is optional;
  * `name`/`total` ride the activity's interpolation fields. */
 export type ActivityRowFrame = Omit<ActivityFramePayload, "seq" | "kind" | "focus" | "steps"> & {
@@ -519,11 +495,6 @@ export interface OverlayMessage {
     answerKind?: QuestionAnswer["kind"]
     items?: { question: string; answer: string; muted?: boolean }[]
   }
-  /** The canvas product this turn was pointed at (ADR-041 D8, WRITE-RETIRED
-   * ADR-058 — pointing is an @mention chip now): old server rows still carry
-   * messages.focus_output, and the rebuilt history keeps rendering their gray
-   * focus prefix row (read tolerance, never written again). */
-  focus?: { id: string; label: string }
   /** A turn-failure system row (turn.failed / transport error): renders as
    * the gray MetaRow, never a toast. Local-only — the server commits nothing
    * on a failed turn, so a refresh drops it (the conversation stays honest:
@@ -534,17 +505,9 @@ export interface OverlayMessage {
   /** Local insufficient-credit action attached to a failed-turn gray row.
    * Never persisted; the row and its purchase context disappear on refresh. */
   creditTopup?: CreditTopupRequest
-  /** Trigger-turn suggestion pills — LEGACY REPLAY ONLY (ADR-081,
-   * 2026-09-17): rows docked before the option-grammar unification carry
-   * pill-shaped suggestions in the intent dump and replay as chips; new
-   * rows dock a REAL numbered options question (messages.question payload)
-   * instead and this stays undefined/empty. Set only after the row's prose
-   * has drained (散文永远在先、提问随后). */
-  suggestions?: SuggestionPill[]
   /** Activity 数组行回放 (ADR-108): a persisted activity entry replays as
    * a SETTLED (or honestly open) activity row IN ITS ARRAY POSITION — never
-   * a bubble, never re-sorted. Legacy material_beat rows are normalized into
-   * this same frame before reaching the shared timeline projection. */
+   * a bubble, never re-sorted. */
   activity?: ActivityRowFrame
   /** Live-only display barrier: persist and update this row normally, but keep
    * it out of the visible projection until the preceding interim prose drains. */
@@ -576,22 +539,12 @@ export interface OverlayMessage {
  * payload carries every rendered fact, so a deleted source asset leaves
  * nothing dangling (读面容忍: an off-shape dump simply renders no card). */
 export interface CandidateSurface {
-  kind?: "video_preset_set" | "music_set" | "voice_set"
+  kind?: "music_set" | "voice_set"
   candidateSetId: string
   topic: string
   assetId: string | null
   members: CandidateMemberPayload[]
   selected: number[]
-}
-
-/** A legacy trigger row's suggestion pill (pre-ADR-081 rows only): "send"
- * fires the text verbatim as the user's next message; "download" one-taps
- * a landed output. New trigger rows never produce this shape. */
-export interface SuggestionPill {
-  label: string
-  action: "send" | "download"
-  text?: string | null
-  output_id?: string | null
 }
 
 /** The typed question payload mirrored from the API (messages.question). */
@@ -632,9 +585,6 @@ export interface QuestionMessage {
   run_id?: string | null
   /** Server-adjudicated presentation role shared by Live & Replay. */
   display_role?: DisplayRole | null
-  /** 建议谱系交互块 (ADR-099 §4): the row's persisted non-blocking
-   * suggestion records (empty on every older row — 读容忍). */
-  suggestions?: unknown
   /** Server-stamped system notices and domain component references. */
   blocks?: MessageBlock[]
   /** Per-conversation transcript position; null only on legacy rows. */

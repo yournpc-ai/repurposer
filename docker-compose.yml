@@ -4,13 +4,13 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: repurposer
+      POSTGRES_DB: rookie
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d repurposer"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d rookie"]
       interval: 2s
       timeout: 3s
       retries: 15
@@ -23,7 +23,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/repurposer
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/rookie
       - LLM_PROVIDER=${LLM_PROVIDER:-minimax}
       - LLM_TRACE_PATH=${LLM_TRACE_PATH:-}
       - MINIMAX_API_KEY=${MINIMAX_API_KEY}
@@ -32,6 +32,7 @@ services:
       - MINIMAX_REASONING_EFFORT=${MINIMAX_REASONING_EFFORT:-xhigh}
       - MINIMAX_WARMUP_ENABLED=${MINIMAX_WARMUP_ENABLED:-true}
       - FREESOUND_API_KEY=${FREESOUND_API_KEY:-}
+      - PEXELS_API_KEY=${PEXELS_API_KEY:-}
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
       - DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-flash}
       - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
@@ -73,7 +74,7 @@ services:
       dockerfile: Dockerfile
     command: python -m app.worker
     environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/repurposer
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/rookie
       - LLM_PROVIDER=${LLM_PROVIDER:-minimax}
       - LLM_TRACE_PATH=${LLM_TRACE_PATH:-}
       - MINIMAX_API_KEY=${MINIMAX_API_KEY}
@@ -82,6 +83,7 @@ services:
       - MINIMAX_REASONING_EFFORT=${MINIMAX_REASONING_EFFORT:-xhigh}
       - MINIMAX_WARMUP_ENABLED=${MINIMAX_WARMUP_ENABLED:-true}
       - FREESOUND_API_KEY=${FREESOUND_API_KEY:-}
+      - PEXELS_API_KEY=${PEXELS_API_KEY:-}
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
       - DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-flash}
       - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
@@ -125,11 +127,16 @@ services:
       context: .
       dockerfile: apps/render/Dockerfile
       target: render
+    shm_size: 1g
     depends_on:
       component-runner:
         condition: service_healthy
     environment:
       - RENDER_PORT=3001
+      - ROOKIE_CHROME=/usr/bin/chromium
+      - CHROME_NO_SANDBOX=true
+      - ROOKIE_PREVIEW_PARENT_ORIGIN=${WEB_PUBLIC_URL:-https://repurposer.yournpc.ai}
+      - ROOKIE_PREVIEW_MEDIA_ORIGINS=${S3_PUBLIC_URL}
       - RENDER_PROXY=${RENDER_PROXY:-}
       - COMPONENT_MAX_ACTIVE_BAKES=${COMPONENT_MAX_ACTIVE_BAKES:-1}
       - COMPONENT_ISOLATION_MODE=sidecar-no-net

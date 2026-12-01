@@ -79,14 +79,11 @@ async def assert_component_bake_available() -> None:
 
 
 def _source_bundle(obj):
-    props = obj.project.props if obj.project else obj.parameters
     return {
         "producer": obj.producer, "program_digest": obj.program_digest(),
         "dependencies": COMPONENT_DEPENDENCIES, "output": obj.output.model_dump(mode="json"),
-        **({"project": obj.project.model_dump(mode="json")} if obj.project else
-           {"code": obj.code, "parameters": obj.parameters}),
-        # Preserve Python's numeric spelling (1.0, 1e-07) in historical digests.
-        "props_json": json.dumps(props, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        "project": obj.project.model_dump(mode="json"),
+        "props_json": json.dumps(obj.project.props, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
     }
 
 
@@ -115,14 +112,13 @@ async def validate_component_project(clip: Clip, *, snapshots):
     try:
         assert_component_bake_enabled()
         resources = []
-        for resource in obj.project.resources if obj.project else []:
+        for resource in obj.project.resources:
             facts = snapshots.get(resource.snapshot_id, {})
             if facts.get("digest") != resource.snapshot_digest or facts.get("kind") != "image":
                 raise ComponentError(f"Unresolved fixed resource {resource.path}")
             resources.append({"path":resource.path, "digest":resource.snapshot_digest, "content_type":resource.content_type})
-        if obj.project:
-            bundle["project"].pop("resources")
-            bundle["project"].pop("dependencies")
+        bundle["project"].pop("resources")
+        bundle["project"].pop("dependencies")
         bundle["resources"] = resources
         async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             response = await client.post(settings.render_url.removesuffix("/render") + "/component-validate", json=bundle)

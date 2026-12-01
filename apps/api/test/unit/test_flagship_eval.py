@@ -13,7 +13,7 @@ def test_flagship_registration_and_screenshots(tmp_path):
     scenario = SCENARIOS["rookie_flagship_launch"]
     assert len(scenario.turns) >= 2
     assert "/" not in scenario.turns[0] and "kinetic-launch" not in scenario.turns[0]
-    assert {"load_skill", "save_composition_as_skill", "export_video"} <= set(
+    assert {"load_skill", "create_video", "export_video"} <= set(
         scenario.expected_tools
     )
     with pytest.raises(ValueError, match="--assets-dir"):
@@ -42,7 +42,8 @@ def test_flagship_cut_requires_used_screens_no_speech_and_a_timed_recipe():
     }
     visual = {
         "range": ranges[0],
-        "object": {"kind": "motion_block", "resources": [{"snapshot_id": "screen"}]},
+        "object": {"kind": "image"},
+        "source": {"snapshot_id": "screen"},
     }
     tracks = [{"role": "main", "clips": [visual]}, {"role": "effect", "clips": [clip]}]
     version = SimpleNamespace(
@@ -69,6 +70,7 @@ def test_flagship_cut_requires_used_screens_no_speech_and_a_timed_recipe():
     origin["engine_version"] = 2
     assert not checks()["sound_engine_peak_on_beat_or_cut"]
     visual["object"] = {"kind": "speech"}
+    visual.pop("source")
     assert not checks()["zero_narration"] and not checks()["uploaded_screenshot_in_cut"]
     tracks[1]["clips"] = []
     assert not checks()["effect_track_nonempty"]
@@ -77,9 +79,8 @@ def test_flagship_cut_requires_used_screens_no_speech_and_a_timed_recipe():
 
 def test_flagship_delivery_requires_opening_call_numbered_slots_and_actual_media():
     load = {"tool": "load_skill", "ok": True, "arguments": {"skill_id": "kinetic-launch"}}
-    save = {"tool": "save_composition_as_skill", "ok": True, "arguments": {}}
-    turns = [[load], [save]]
-    preview = {"slots": [{"code": "[01]"}], "copyable_checklist": "[01] product"}
+    turns = [[load], []]
+    preview = {"skill_version_id": "template", "slots": [{"code": "[01]"}], "copyable_checklist": "[01] product"}
     media = MediaProbeReport(
         path="export.mp4",
         exists=True,
@@ -88,15 +89,16 @@ def test_flagship_delivery_requires_opening_call_numbered_slots_and_actual_media
         extracted_pngs=["one", "two", "three"],
         non_black_frames=3,
     )
-    assert all(score_delivery(turns, 200, preview, media).values())
-    assert not score_delivery([[save], [load]], 200, preview, media)["autonomous_kinetic_launch"]
+    assert all(score_delivery(turns, "template", 200, preview, media).values())
+    assert not score_delivery([[], [load]], "template", 200, preview, media)["autonomous_kinetic_launch"]
+    assert not score_delivery(turns, "different-version", 200, preview, media)["composition_template_numbered_preview"]
     load["arguments"]["skill_id"] = "other"
-    assert not score_delivery(turns, 200, preview, media)["autonomous_kinetic_launch"]
-    assert not score_delivery(turns, 404, preview, media)["slot_blueprint_v1_numbered_preview"]
+    assert not score_delivery(turns, "template", 200, preview, media)["autonomous_kinetic_launch"]
+    assert not score_delivery(turns, "template", 404, preview, media)["composition_template_numbered_preview"]
     preview["slots"][0]["code"] = "[02]"
-    assert not score_delivery(turns, 200, preview, media)["slot_blueprint_v1_numbered_preview"]
+    assert not score_delivery(turns, "template", 200, preview, media)["composition_template_numbered_preview"]
     media.duration_seconds, media.extracted_pngs, media.passed = 15, [], False
-    checks = score_delivery(turns, 200, preview, media)
+    checks = score_delivery(turns, "template", 200, preview, media)
     assert not checks["launch_duration_25_to_30_seconds"]
     assert not checks["cross_act_midpoint_pngs"] and not checks["export_media_probe"]
-    assert not any(score_delivery([], None, {}, None).values())
+    assert not any(score_delivery([], None, None, {}, None).values())

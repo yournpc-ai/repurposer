@@ -17,7 +17,6 @@ from pydantic import (
     ValidationInfo,
     computed_field,
     field_validator,
-    model_serializer,
     model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
@@ -414,7 +413,7 @@ class ChatMention(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["asset", "output", "transcript_segment", "recipe"]
+    type: Literal["asset", "output", "transcript_segment"]
     id: str
     label: str
     # 段落级指认 (2026-09-11 — 选区引用): an output mention may pin the exact
@@ -457,17 +456,6 @@ SkillReference = Annotated[
 ]
 
 
-class SkillBlueprintSummary(BaseModel):
-    """Lightweight read-only blueprint metadata attached to slot_blueprint_v1 SkillOptions."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    act_count: int = Field(ge=1)
-    slot_count: int = Field(ge=0)
-    duration_s: float = Field(gt=0)
-    style_preset: str | None = None
-
-
 class SkillOption(BaseModel):
     """Picker metadata around the exact reference sent by composer/Home."""
 
@@ -479,22 +467,6 @@ class SkillOption(BaseModel):
     description: str = ""
     capabilities: list[str] = Field(default_factory=list)
     version_number: int | None = None
-    blueprint_summary: SkillBlueprintSummary | None = None
-
-
-class FocusRef(BaseModel):
-    """The canvas product a turn was pointed at (ADR-041 D8 焦点注入).
-
-    WRITE-RETIRED (ADR-058): pointing is an @-mention chip now — the mention
-    registry is the one definite-reference channel. The shape stays so old
-    message rows still validate on READ (messages.focus_output → the rebuilt
-    history's gray focus prefix row); nothing writes it anymore.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    id: UUID
-    label: str
 
 
 class Option(BaseModel):
@@ -748,36 +720,6 @@ AnswerRequest = Annotated[
 ]
 
 
-class SuggestionRef(BaseModel):
-    """The structured provenance of a suggestion pick (ADR-099 §4): a pick
-    is a control event, not fresh user input — the visible message text
-    stays the option's label, the ref rides structured alongside (the
-    mentions pattern: visible text + structured reference). ``source_turn``
-    is the assistant row that carried the suggestion; ``suggestion_id`` the
-    option's id on that row."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    source_turn: UUID
-    suggestion_id: str
-
-
-class SuggestionRecord(BaseModel):
-    """One persisted suggestion on an assistant row (messages.suggestions —
-    the 消息 JSONB 交互块): the option plus its code-stamped provenance.
-    ``source_turn`` = the carrying row's own id (the ref's lookup anchor);
-    ``source_state`` = the stale-check snapshot at stamp time (the asset
-    ids the suggestion was grounded against — ADR-099 §4, zero counters).
-    All-default fields = wire read tolerance."""
-
-    id: str = ""
-    label: str = ""
-    description: str = ""
-    recommended: bool = False
-    source_turn: str = ""
-    source_state: dict = Field(default_factory=dict)
-
-
 class ChatMessageResponse(BaseModel):
     """A single chat message returned by the API."""
 
@@ -799,16 +741,6 @@ class ChatMessageResponse(BaseModel):
                 return {**getattr(data, "__dict__", {}), "skill": skill}
         return data
 
-    @field_validator("question", mode="before")
-    @classmethod
-    def _normalize_question_kind(cls, q: Any) -> Any:
-        """API-boundary read tolerance (never written): rows stored before
-        the kind convergence spell ``choice`` — the wire speaks the current
-        spelling (``question``)."""
-        if isinstance(q, dict) and q.get("kind") == "choice":
-            return {**q, "kind": "question"}
-        return q
-
     id: UUID
     conversation_id: UUID
     role: MessageRole
@@ -816,7 +748,6 @@ class ChatMessageResponse(BaseModel):
     attachments: list[ChatAttachment] = Field(default_factory=list)
     mentions: list[ChatMention] = Field(default_factory=list)
     skill: SkillReference | None = None
-    focus_output: FocusRef | None = None
     # Opening user-message identity for rows born in that turn; NULL on old
     # rows and independent world facts.
     turn_id: UUID | None = None
@@ -837,16 +768,9 @@ class ChatMessageResponse(BaseModel):
     intent: dict | None = None
     question: dict | None = None
     answer: dict | None = None
-    # 建议谱系交互块 (ADR-099 §4): non-blocking next-step options this
-    # assistant row offered, provenance included — the OptionDock renders
-    # them under the prose; a pick rides back as suggestion_ref.
-    suggestions: list[SuggestionRecord] = Field(default_factory=list)
     # Server-stamped structured additions: domain component references and
     # system notices. Assistant prose stays in content; absent/[] on legacy rows.
     blocks: list[dict] = Field(default_factory=list)
-    # 点选引用 (ADR-099 §4): a user row that IS a suggestion pick carries
-    # its structured ref — the visible content stays the picked label.
-    suggestion_ref: SuggestionRef | None = None
     # Transcript 数组位置 (ADR-108): per-conversation monotonic; the client
     # renders in seq order and never re-derives interleaving from clocks.
     seq: int | None = None
@@ -938,18 +862,10 @@ class QuestionProposal(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _drop_legacy_kind(cls, data: Any) -> Any:
-        """The pre-convergence schema carried a ``kind`` field ('choice' was
-        the only value the LLM ever produced) and the LLM keeps the habit —
-        the field is gone (every agent question is a plain question), so the
-        key drops on read. Loose nulls read as their empty defaults (读容忍):
-        the model writes ``"prose": null`` / ``"options": null`` when it
-        means to skip them, and a schema rejection there costs the funnel's
-        repair round — which never streams (打字机律 2026-09-08: the prose
-        would pop in as one blob at the envelope)."""
+    def _normalize_optional_fields(cls, data: Any) -> Any:
+        """Normalize optional fields omitted by the question generator."""
         if isinstance(data, dict):
             data = dict(data)
-            data.pop("kind", None)
             for nullable in ("prose", "default_path"):
                 if data.get(nullable) is None:
                     data[nullable] = ""
@@ -1657,42 +1573,6 @@ class GetVideoVersionParams(BaseModel):
 # docks as a real question, the message flow carries zero options). The
 # class body stays byte-identical to its pre-move form (零 diff 律 — the
 # docstring is model-facing wire text).
-class SuggestionItem(BaseModel):
-    """One next-step option on the trigger dock (一问拍一体化 2026-09-27 —
-    the pre-integration wire shape was a bare label string, read in as
-    ``label``): the label is the dock row AND the words that ride into the
-    conversation on a pick; ``description`` is the one-line reason under it;
-    ``recommended`` marks the agent's ONE lean (at most one survives)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _upgrade_bare_label(cls, data: Any) -> Any:
-        # 读容忍: the model's old habit emits a bare string per option — it
-        # reads in as the label, never a repair round for a cosmetic upgrade.
-        # A null description means "no reason line" (打字机律牙①) — pop the
-        # key so the "" default applies instead of rejecting the call.
-        if isinstance(data, str):
-            return {"label": data}
-        if isinstance(data, dict) and data.get("description") is None:
-            data = dict(data)
-            data.pop("description", None)
-        return data
-
-    label: str = Field(
-        description="选项行的文字。以用户口吻和界面语言写成对方可能输入的完整短指令，最多 40 个字符。",
-    )
-    description: str = Field(
-        default="",
-        description="用一行说明选择该项的理由，给出用户可以判断的结论，不展示推理过程。",
-    )
-    recommended: bool = Field(
-        default=False,
-        description="仅对唯一推荐项填 true（全表最多一项），与正文表达的倾向一致。",
-    )
-
-
 class PlanAnswerArgs(BaseModel):
     """方案阶段的 answer 参数，只提供信息。答复本身在消息正文中，相关附带数据随本次调用提交。"""
 
@@ -1829,12 +1709,8 @@ class TemplateImageSlot(BaseModel):
 class ChatRequest(BaseModel):
     """Send a message to the project's chat.
 
-    The backend locates or creates the project conversation, builds the
-    context, and dispatches any background work. Asset-scoped conversations
-    are retired (ADR-041 D8 — 产物对话归 dock); pointing at a product is an
-    @-mention chip on the message (ADR-058 — focus_output write-retired, old
-    rows still read back on the history response), never a separate
-    conversation scope.
+    The backend locates or creates the project conversation. An @mention
+    on the message identifies the product the user is referring to.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1849,11 +1725,6 @@ class ChatRequest(BaseModel):
     # One explicit first-design Skill binding. It rides the same intent
     # surface as the prompt; revision and production tools never accept it.
     skill: SkillReference | None = None
-    # 建议点选 provenance (ADR-099 §4): present only when this message IS a
-    # suggestion pick — persisted on the user row, resolved at the turn's
-    # assembly (the stale check + the provenance note; a pick is never
-    # silently adopted nor silently dropped).
-    suggestion_ref: SuggestionRef | None = None
     # The composer's persona choice rides the first message; written into the
     # project brief. Later turns may omit it to keep the stored choice.
     persona_id: UUID | None = None
@@ -2105,15 +1976,6 @@ class Brief(BaseModel):
     # reads it from the LLM's proposal (禁 LLM 簿记); code stamps it when the
     # question docks.
     asked: list[str] = Field(default_factory=list)
-
-    @model_serializer(mode="wrap")
-    def _preserve_legacy_shape(self, handler):
-        # An untouched old Brief must still produce its original question,
-        # CreativeState and composition hashes, including in nested dumps.
-        payload = handler(self)
-        if self.production_direction.value is None:
-            payload.pop("production_direction", None)
-        return payload
 
 
 class BrandSourceRef(BaseModel):
@@ -2418,9 +2280,9 @@ class AssetResponse(BaseModel):
     @property
     def stream_url(self) -> str | None:
         """Browser-playable URL for this asset, resolved through the storage seam."""
-        from app.providers.storage import stream_url
+        from app.providers.storage import public_url
 
-        return stream_url(self.file_url)
+        return public_url(self.file_url)
 
 
 class AssetUploadUrlRequest(BaseModel):

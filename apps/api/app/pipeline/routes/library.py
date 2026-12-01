@@ -40,9 +40,10 @@ from app.providers.storage import (
     matches_export_location,
     presign_download,
     resolve_stored_url,
-    stream_url,
+    public_url,
 )
-from app.skills.resolution import _blueprint_summary_for_version
+
+from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY, load_composition_template
 
 router = APIRouter()
 
@@ -319,7 +320,7 @@ async def get_asset_library(
                 type=asset_type,
                 project_id=asset.project_id,
                 project_title=project_titles.get(asset.project_id) if asset.project_id else None,
-                stream_url=stream_url(asset.file_url),
+                stream_url=public_url(asset.file_url),
                 duration_seconds=asset.duration_seconds,
                 size_bytes=_safe_int(meta.get("size_bytes") or meta.get("file_size")),
                 width=_safe_int(meta.get("width")),
@@ -442,12 +443,19 @@ async def get_asset_library(
             ver = latest_by_skill.get(skill.id)
             if ver is None:
                 continue
-            caps = [
-                str(item)
-                for item in ((ver.capability_report or {}).get("supported") or [])
-                if isinstance(item, str) and item
-            ]
-            bp_summary = _blueprint_summary_for_version(ver, caps)
+            summary = {}
+            if COMPOSITION_TEMPLATE_CAPABILITY in (ver.capability_report or {}).get("supported", []):
+                try:
+                    template, spec = load_composition_template(ver)
+                except ValueError:
+                    pass  # Other owned skills remain available when one package is invalid.
+                else:
+                    summary = {
+                        "act_count": len(template["edit_timing"]["scenes"]),
+                        "slot_count": len(template["slots"]),
+                        "duration_s": spec["duration_frames"] * spec["fps"]["den"] / spec["fps"]["num"],
+                        "style_preset": (spec.get("style") or {}).get("preset_id"),
+                    }
             skills.append(
                 LibrarySkillItem(
                     skill_id=skill.id,
@@ -455,10 +463,7 @@ async def get_asset_library(
                     name=skill.name,
                     description=skill.description,
                     version_number=ver.version,
-                    act_count=bp_summary.act_count if bp_summary else None,
-                    slot_count=bp_summary.slot_count if bp_summary else None,
-                    duration_s=bp_summary.duration_s if bp_summary else None,
-                    style_preset=bp_summary.style_preset if bp_summary else None,
+                    **summary,
                     created_at=ver.created_at or skill.created_at,
                 )
             )

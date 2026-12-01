@@ -22,7 +22,7 @@ from app.dependencies import get_current_user, get_current_user_required, get_db
 from app.editing.store import content_of
 from app.main import app
 from app.models import database as database_module
-from app.models.tables import Composition, CompositionVersion, Conversation, Message, Project, User, Voice
+from app.models.tables import Composition, CompositionVersion, Message, Project, User, Voice
 from app.pipeline.music import GeneratedMusic, create_music_from_generation
 from app.pipeline.voices import voice_reference_key
 from app.providers import storage
@@ -498,25 +498,12 @@ async def test_chat_origin_create_video_verbatim_lockstep_and_bilingual_translat
                         arguments={
                             "name": "Lockstep Sync Proof",
                             "style_preset": "institutional_dark",
-                            "motion_blocks": [
-                                {
-                                    "block_id": "statement_hook",
-                                    "duration_seconds": 6.0,
-                                    "props": {"headline": "Audited Valuation"},
-                                    "narration": en_narration,
-                                    # Same-language paraphrase MUST be ignored in favor of verbatim MiniMax cues!
-                                    "caption_text": "Private IP Models Need Better Data",
-                                },
-                                {
-                                    "block_id": "closing_cta",
-                                    "duration_seconds": 5.8,
-                                    "props": {"brand_name": "Rookie Cut", "tagline": "Direct by chat"},
-                                    "narration": zh_narration,
-                                    "caption_translations": [
+                            "shots": [
+                                {"headline": "Audited Valuation", "duration_seconds": 6.0, "narration": en_narration},
+                                {"headline": "Rookie Cut", "duration_seconds": 5.8, "narration": zh_narration, "caption_translations": [
                                         "Editing a product film used to take hours,",
                                         "aligning audio and visuals on a timeline.",
-                                    ],
-                                },
+                                    ]},
                             ],
                         },
                     )

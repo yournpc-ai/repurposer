@@ -1,4 +1,4 @@
-"""Chat creation, package discovery and motion candidate playback contracts."""
+"""Chat creation, package discovery and templating native shots."""
 import json
 from uuid import uuid4
 
@@ -6,12 +6,11 @@ import pytest
 from sqlalchemy import select
 
 from app.chat.intent import intent_router
-from app.models.tables import CompositionVersion, SkillVersion, SourceSnapshot, User
+from app.models.tables import CompositionVersion, SourceSnapshot, User
 from app.providers.llm.base import ToolCall, ToolGeneration
 from app.skills import SKILL_REGISTRY
 from app.skills.external import build_skill_draft
 from app.skills.store import import_external_skill
-from app.tools.video.presets import MOTION_PREVIEW_CATALOG
 from scripts.eval_chat_e2e import parse_sse_frames
 from test.support.db_helpers import ScriptedToolClient, _project, _user, bind_test_database, full_api_client
 
@@ -39,7 +38,7 @@ def methods(client, index):
     return {tool["function"]["name"] for tool in client.calls[index]["tools"]}
 
 
-async def test_launch_from_free_text_through_saved_template_and_candidate_stream(database, monkeypatch):
+async def test_launch_from_free_text_through_saved_template(database, monkeypatch):
     bind_test_database(monkeypatch, database)
     uid = await _user(database)
     pid = await _project(database, uid)
@@ -51,24 +50,11 @@ async def test_launch_from_free_text_through_saved_template_and_candidate_stream
                                   storage_key=f"screens/{i}.png", digest=str(i + 1) * 64))
         await db.commit()
 
-    ids = list(MOTION_PREVIEW_CATALOG)
-    blocks = []
-    for i in range(30):
-        key = ids[i % len(ids)]
-        block, mode = key.split(":")
-        props = {**MOTION_PREVIEW_CATALOG[key], "theme": "light" if i % 2 else "dark"}
-        props["mode" if block == "kinetic_beat" else "layout_mode"] = mode
-        blocks.append({"block_id": block, "duration_seconds": 0.35 if i % 2 else 1.25, "props": props,
-                       "resources": [str(s) for s in screens] if block == "ui_montage" else []})
-    previews = ["kinetic_beat:typewriter_swap", "kinetic_beat:marquee_wall", "ui_montage:fan_slide"]
+    shots = [{"headline": f"Beat {i}", "duration_seconds": 0.35 if i % 2 else 1.25} for i in range(30)]
     llm = ScriptedToolClient([
         call("load_skill", {"skill_id": "kinetic-launch"}),
-        call("create_video", {"name": "Beat launch", "motion_blocks": blocks, "style_preset": "swiss_paper"}),
+        call("create_video", {"name": "Beat launch", "shots": shots, "style_preset": "swiss_paper"}),
         call("answer", {}, "初稿已保存。"),
-        call("save_composition_as_skill", {"name": "launch-template", "description": "Reusable launch template"}),
-        call("answer", {}, "模板已保存。"),
-        call("show_video_presets", {"preset_ids": previews}),
-        call("answer", {}, "选一款动效。"),
     ], streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
@@ -86,32 +72,16 @@ async def test_launch_from_free_text_through_saved_template_and_candidate_stream
             version = (await db.scalars(select(CompositionVersion))).one()
             assert version.skill_provenance["skill_reference"]["skill_id"] == "kinetic-launch"
             assert len(version.scenes) == 30
-            assert {track["role"] for track in version.timeline["tracks"]} == {"main"}
-            clips = version.timeline["tracks"][0]["clips"]
-            assert [clip["object"]["props"]["theme"] for clip in clips] == [b["props"]["theme"] for b in blocks]
+            tracks = [t for t in version.timeline["tracks"] if t["role"] == "title"]
+            clips = [c for t in tracks for c in t["clips"]]
+            assert [c["object"]["text"] for c in clips] == [shot["headline"] for shot in shots]
             assert clips[1]["range"]["end"] - clips[1]["range"]["start"] == round(0.35 * version.settings["timebase"])
-        await post(client, pid, "保存成可复用模板")
-        async with database() as db:
-            template = (await db.scalars(select(SkillVersion))).one()
-            assert "slot_blueprint_v1" in template.capability_report["supported"]
-        response = await client.get(f"/api/v1/skills/{template.id}/slot-preview")
+        response = await client.post("/api/v1/skills/templatize", json={"composition_version_id": str(version.id), "save": True})
         assert response.status_code == 200, response.text
-        assert "[01]" in response.json()["copyable_checklist"]
-        frames = await post(client, pid, "展示三个动效候选")
-        candidates = next(p for kind, p in frames if kind == "assistant.candidates" and p["kind"] == "video_preset_set")
-        assert [m["preset_id"] for m in candidates["members"]] == previews
-        from app.editing.styles import CompositionStyle, resolve_style_tokens
-        assert all(m["preview_spec"]["style"] == resolve_style_tokens(CompositionStyle(preset_id="swiss_paper"))
-                   for m in candidates["members"])
-        llm._generations.extend([
-            call("select_video_preset", {"candidate_set_id": candidates["candidate_set_id"], "member_index": 1}),
-            call("answer", {}, "已选用第二款。"),
-        ])
-        selection_round = len(llm.calls)
-        selection = await post(client, pid, "选用动效 02（交错跑马灯）")
-        assert candidates["candidate_set_id"] in wire(llm, selection_round)
-        assert any(p.get("selected") == [1] and p.get("candidate_set_id") == candidates["candidate_set_id"]
-                   for kind, p in selection if kind == "assistant.candidates")
+        template_id = response.json()["skill_version_id"]
+        preview = await client.get(f"/api/v1/skills/{template_id}/slot-preview")
+        assert preview.status_code == 200
+        assert len(preview.json()["slots"]) == len(shots)
 
 
 async def test_external_package_reads_require_binding_at_opening(database, monkeypatch):
