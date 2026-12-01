@@ -502,6 +502,7 @@ const zh: Resources = {
     shelf: {
       tabs: {
         "discover": "精选",
+        "templates": "模板",
         "vlog": "Vlog 剪辑",
         "visual-craft": "创意合成",
         "product-promo": "产品与演示",

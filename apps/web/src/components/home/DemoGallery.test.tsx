@@ -108,7 +108,7 @@ function gallery(locale: "en" | "zh" = "en") {
   return onPrefill
 }
 
-it("loads featured demos dynamically in API order, filters non-featured out of Discover, and selects templates cleanly", async () => {
+it("loads featured prompts in API order and hides the empty Templates tab", async () => {
   const onPrefill = gallery()
   const tabs = await screen.findAllByRole("radio")
   expect(tabs.map(tab => tab.textContent)).toEqual([
@@ -228,4 +228,37 @@ it("reveals newly populated Vlog and Visual Craft families from the catalog resp
   expect(screen.getByRole("button", { name: "Use prompt · Product Promo" })).toBeTruthy()
   expect(screen.queryByText(/Film travel/)).toBeNull()
   expect(screen.queryByText("Places & picture-in-picture")).toBeNull()
+})
+
+it.each([
+  ["en", "Templates", "Use template", "Use prompt"],
+  ["zh", "模板", "套用模板", "复用提示词"],
+] as const)("keeps templates on a single dedicated shelf in %s", async (locale, label, useTemplate, usePrompt) => {
+  const prompts = [
+    ["vlog", "travel"], ["visual-craft", "layered-masks"],
+    ["product-promo", "website"], ["explainers", "visual-talks"],
+  ].map(([category, section]) => ({ ...SAMPLE_API_ITEMS[0], id: category, category, section }))
+  const templates = prompts.map((prompt, index) => ({
+    ...prompt, id: `template-${prompt.id}`, title: prompt.category, title_zh: prompt.category,
+    featured: index === 0,
+    template_reference: { kind: "external", skill_version_id: `version-${prompt.id}` },
+  }))
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ items: [...prompts, ...templates] }))
+  gallery(locale)
+
+  const tabs = await screen.findAllByRole("radio")
+  expect(tabs).toHaveLength(6)
+  const templateTab = screen.getByRole("radio", { name: label })
+  expect(tabs[1]).toBe(templateTab)
+  for (const tab of tabs.filter(tab => tab !== templateTab)) {
+    fireEvent.click(tab)
+    expect(screen.getAllByRole("button", { name: new RegExp(`^${usePrompt} ·`) })).toHaveLength(tab === tabs[0] ? 4 : 1)
+    expect(screen.queryByRole("button", { name: new RegExp(`^${useTemplate} ·`) })).toBeNull()
+  }
+  fireEvent.click(templateTab)
+  expect(screen.queryByRole("navigation")).toBeNull()
+  expect(screen.getAllByRole("article")).toHaveLength(templates.length)
+  for (const template of templates) {
+    expect(screen.getByRole("button", { name: `${useTemplate} · ${template.title}` })).toBeTruthy()
+  }
 })

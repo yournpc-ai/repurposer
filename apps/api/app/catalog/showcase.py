@@ -25,6 +25,31 @@ CATEGORY_FOR_SECTION = {section: family for family, sections in SHOWCASE_SECTION
 
 
 SHOWCASE_PRESENTATION = {
+    "visual-craft-motion-showreel": (
+        "Motion study", "动态字形实验",
+        "Reveal the opening title over architecture, cut light and shadow against a moving grid, then open the frame onto Earth.",
+        "让大标题在建筑光影中逐字显现，用动态网格编排第二幕，沿对角线切入地球远景。",
+    ),
+    "visual-craft-split-match": (
+        "Circular match cuts", "圆形匹配剪辑",
+        "Match two round details across the cut. Ramp the footage into the shutter click and open the next shot in strips.",
+        "用两处圆形细节衔接镜头，沿快门声加速推进，再用百叶窗式条带展现下一幕。",
+    ),
+    "vlog-cafe-split": (
+        "Café film diary", "咖啡馆胶片日记",
+        "Pair the moving café detail with a still life in a split frame. Slow the movement under a bilingual title.",
+        "把咖啡馆的动作细节与静物照片并置在竖屏里，慢放一个动作，配上双语小标题。",
+    ),
+    "explainers-visual-talk": (
+        "Illustrated talk", "原声图解",
+        "Keep the speaker's own voice clear. Bring in one keyword and an illustrated cutaway exactly when the idea is mentioned.",
+        "保留讲解者原声并压低配乐，在提到核心概念时同步亮出关键词和配图。",
+    ),
+    "product-promo-flagship-launch": (
+        "Hardware editorial", "硬件发布特写",
+        "Open on the turntable, follow the stylus into the groove, then show the record size and the piece printed on its label.",
+        "从唱盘硬件切入，跟随唱针进入音槽，收尾呈现唱片规格与盘标曲目。",
+    ),
     "product-promo-kaggle-editorial": (
         "Warm editorial", "暖纸社论",
         "Use warm paper, an editorial grid and square framing. Cut headlines to the music without narration.",
