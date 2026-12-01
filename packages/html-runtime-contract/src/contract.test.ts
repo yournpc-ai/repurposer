@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { ticksToFrames } from "../../video-spec/src/timing";
+import { assertRuntimeMessageMatchesVersion, audioBusGroupSchema, buildRuntimeCsp, computeSceneDigest,
+  hitResultSchema, hostToIframeMessageSchema, iframeToHostMessageSchema, runtimeManifestSchema, sceneDigestInputSchema,
+  type SceneDigestInput } from "./index";
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const manifest = runtimeManifestSchema.parse(JSON.parse(read("../fixture/manifest.json")));
+const html = read("../fixture/index.html");
+const chrome = JSON.parse(read("../../../docs/experiments/mg-render/boundary/evidence/manifest.json")).binary_sha256.chromium;
+function sceneInput(i: number): SceneDigestInput {
+  const { scene_digest, ...scene } = manifest.scenes[i];
+  const markup = html.match(new RegExp('<section data-scene-id="' + scene.scene_id + '".*?</section>'))![0];
+  const attr = (name: string) => markup.match(new RegExp('data-' + name + '="([^"]+)"'))![1];
+  return {
+    runtime: { contract_version: 1, compiler_digest: sha("rookie-fixture-v1"),
+      runtime_digest: manifest.provenance.runtime_digest, renderer_digest: chrome },
+    output: manifest.output, scene: { ...scene, seed: 0 }, visuals: [{ clip_id: attr("clip-id"),
+      object_id: attr("object-id"), object_kind: attr("object-kind"), properties: { markup } }],
+    assets: [], transitions: [], global_visual_windows: [],
+  };
+}
+test("fixture entry, runtime, upstream content and both visual cache keys verify from bytes", async () => {
+  assert.equal(sha(html), manifest.assets[0].sha256);
+  assert.equal(sha(html.match(/<style>([\s\S]+?)<\/style>/)![1] + html.match(/<script>([\s\S]+?)<\/script>/)![1]),
+    manifest.provenance.runtime_digest);
+  assert.equal(sha(html.split("<main>")[1].split("<script>")[0]), manifest.provenance.content_digest);
+  for (const [i, scene] of manifest.scenes.entries()) assert.equal(await computeSceneDigest(sceneInput(i)), scene.scene_digest);
+});
+
+test("frame boundaries use video-spec tick quantization, including half frames and NTSC", () => {
+  const golden = JSON.parse(read("../../video-spec/fixtures/timing_golden.json"));
+  for (const g of golden.ticks_to_frames) {
+    const output = { ...manifest.output, timebase: g.rate, fps: { num: g.fps_num, den: g.fps_den } };
+    const frame = ticksToFrames(g.ticks, output.timebase, output.fps.num, output.fps.den);
+    assert.equal(frame, g.frames);
+    const normalized = sceneDigestInputSchema.parse({ ...sceneInput(0), output, scene: { ...sceneInput(0).scene,
+      start_frame: frame, end_frame: frame + 1 } });
+    assert.equal(normalized.scene.start_frame, g.frames);
+  }
+  const { timebase, fps } = manifest.output;
+  assert.deepEqual([0, 135000, 270000].map(t => ticksToFrames(t, timebase, fps.num, fps.den)),
+    [...manifest.scenes.map(s => s.start_frame), manifest.duration_frames]);
+});
+
+test("strict envelopes, normalized boxes, four unique buses and contiguous scene windows", () => {
+  const ready = { channel: "rookie-runtime-v1", type: "ready", version_id: manifest.provenance.version_id,
+    content_digest: manifest.provenance.content_digest };
+  const seek = { ...ready, type: "seek", frame: 45, request_id: "r1" };
+  assertRuntimeMessageMatchesVersion(iframeToHostMessageSchema.parse(ready), manifest.provenance);
+  assertRuntimeMessageMatchesVersion(hostToIframeMessageSchema.parse(seek), manifest.provenance);
+  assert.throws(() => assertRuntimeMessageMatchesVersion(iframeToHostMessageSchema.parse({ ...ready,
+    version_id: manifest.provenance.composition_id }), manifest.provenance));
+  assert.throws(() => assertRuntimeMessageMatchesVersion(hostToIframeMessageSchema.parse({ ...seek,
+    content_digest: sha("old") }), manifest.provenance));
+  assert.throws(() => iframeToHostMessageSchema.parse({ ...ready, extra: 1 }));
+  assert.throws(() => hostToIframeMessageSchema.parse({ ...seek, frame: -1 }));
+  const hit = { scene_id: "s", clip_id: "c", object_id: "o", object_kind: "text",
+    bbox: { x: 0.9, y: 0, width: 0.2, height: 1 } };
+  assert.throws(() => hitResultSchema.parse(hit));
+  assert.throws(() => runtimeManifestSchema.parse({ ...manifest, provenance: { ...manifest.provenance, typo: 2 } }));
+  assert.throws(() => runtimeManifestSchema.parse({ ...manifest, scenes: [...manifest.scenes].reverse() }));
+  assert.throws(() => runtimeManifestSchema.parse({ ...manifest, audio_buses: Array(4).fill(manifest.audio_buses[0]) }));
+  assert.throws(() => runtimeManifestSchema.parse({ ...manifest, entry: "../escape.html" }));
+  assert.throws(() => audioBusGroupSchema.parse({ bus: "voice", fx_chain: [] }));
+  assert.throws(() => hostToIframeMessageSchema.parse({ ...seek, frame_overrides: [
+    { clip_id: "c", asset_path: "foo.png" }, { clip_id: "c", asset_path: "bar.png" }] }));
+});
+
+test("each of seven visual inputs changes SHA-256; cache ignores notes, key order and asset set order", async () => {
+  const original = sceneInput(0);
+  original.assets.push({ path: "z.png", sha256: sha("z") }, { path: "a.png", sha256: sha("a") });
+  const influence = { id: "fade", start_frame: 0, end_frame: 4, properties: { opacity: 0.5 } };
+  const baseline = await computeSceneDigest(original);
+  const mutations: Array<(input: SceneDigestInput) => void> = [
+    i => { i.runtime.compiler_digest = sha("new") }, i => { i.output.fps.den = 1001 },
+    i => { i.scene.seed++ }, i => { i.visuals[0].properties.markup = "new" },
+    i => { i.assets[0].sha256 = sha("bytes") }, i => { i.transitions.push(influence) },
+    i => { i.global_visual_windows.push(influence) },
+  ];
+  for (const mutate of mutations) {
+    const next = structuredClone(original); mutate(next);
+    assert.notEqual(await computeSceneDigest(next), baseline);
+  }
+  assert.equal(original.assets[0].path, "z.png");
+  const reordered = structuredClone(original);
+  reordered.assets.reverse();
+  reordered.scene.editorial_note = "new project label";
+  assert.equal(await computeSceneDigest(reordered), baseline);
+  original.visuals[0].properties = { "10": 1, "2": 2, z: "蓝", a: [false, null] };
+  reordered.visuals[0].properties = { a: [false, null], z: "蓝", "2": 2, "10": 1 };
+  assert.equal(await computeSceneDigest(original), await computeSceneDigest(reordered));
+  reordered.visuals[0].properties = JSON.parse('{"nested":{"__proto__":"ink"}}');
+  original.visuals[0].properties = { nested: {} };
+  assert.notEqual(await computeSceneDigest(original), await computeSceneDigest(reordered));
+  original.visuals.push({ ...original.visuals[0], object_id: "front" });
+  assert.notEqual(await computeSceneDigest(original), await computeSceneDigest({ ...original, visuals: [...original.visuals].reverse() }));
+  await assert.rejects(computeSceneDigest({ ...original, assets: [original.assets[0], original.assets[0]] }));
+});
+
+test("CSP restricts network by mode and canonical HTTPS origin", () => {
+  const offline = buildRuntimeCsp("export_offline");
+  assert.match(offline, /connect-src 'none'/);
+  assert.doesNotMatch(offline, /https?:|'self'|\*/);
+  assert.throws(() => buildRuntimeCsp("export_offline", ["https://media.example"]));
+  for (const bad of ["https://*.example", "http://media.example", "https://media.example/path",
+    "https://user@media.example", "https://media.example;foo", "blob:", "*"])
+    assert.throws(() => buildRuntimeCsp("preview_live", [bad]));
+  const live = buildRuntimeCsp("preview_live", ["https://media.example", "https://media.example"]);
+  assert.match(live, /media-src data: blob: https:\/\/media\.example$/);
+  assert.match(live, /script-src 'self' 'unsafe-inline';/);
+});
