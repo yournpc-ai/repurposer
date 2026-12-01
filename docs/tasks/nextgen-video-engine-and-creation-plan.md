@@ -7,7 +7,8 @@
 1. **零历史包袱清理原则**：增量开发中，凡发现既有流程图环节不合理、Tool 命名或拆分低效、模块抽象冗余拖慢迭代，**直接重构、改名、合并或删除旧实现**。禁止为了迎合旧错误设计堆叠“双轨兼容胶水”导致系统臃肿。
 2. **唯一需要守住的兼容边界**：已交付历史数据资产的只读可回放性（历史 `Output` 可播、既有 `slot_blueprint_v1` 可读、既有费用与版本账本血缘不断裂）。代码架构与交互路径不受旧实现绑架。
 3. **反“预设惨案”原则（大师剪辑新秀，而非预设调用家）**：严禁再次堆砌几十个死板黑盒的 `preset_id`（旧 Remotion `MotionBlock` / `text-presets` 的覆辙）。丝滑文字动画与电影级转场来自**极少量可自由组合的正交底层原语**（可变字体轴、通用几何/SVG 蒙版、统一运动数学、方向动态模糊、空间坐标接力与词级标尺）＋**大师级导演心法（Skills）**，让 Agent 像真正剪辑师一样按剧情自由编排，绝不做机械挑预设的工具人。
-4. **三条防返工红线**：
+4. **模型无关的 Agent Harness 原则**：系统能力长在**强校验契约 + 结构化观察闭环（词尺、3×3 Contact Sheet、节奏诊断、`cmp` 对比）+ 轻量《总账本》+ 正交原语与清晰导演心法**上，不绑定单一模型厂商的隐性癖好，确保接入任意主流 LLM Provider（Claude / OpenAI / Gemini 等）都能稳定产出大师级商业成片。
+5. **三条防返工红线**：
    - 冻结旧 Remotion `MotionBlock`、`motion-kit` 与 `@remotion/three` 扩建；新能力全部建在 HTML 运行时薄契约与新内核之上。
    - 不向旧预设追加临时 `style_dna` 补丁；画风统一收敛到 Style System v2。
    - 60 秒全要素压测门禁、渲染核、混音、词尺、Style v2、自检、实时 `iframe` 精修与编号色块脱敏模板工具共同验收后，才批量生产 Phase 4 标杆片与公开 `Use template` 卡片。
@@ -46,9 +47,8 @@ flowchart TD
 
 - **画面内核（彻底锁定自研极薄帧核，正式放弃 `@hyperframes/producer`）**：自研路线 A 在 60s 冷渲中比路线 B 快 **2.2×–3.49×**（`127.8s / 224.5s` vs `281.3s / 784.5s`），支持按幕 `scene_digest` 缓存复用（`12/13` 与 `13/14` 幕实测零重渲）与 0 帧源视频 PTS。路线 B 暴露 5 项生产死穴：macOS `auto` GPU + 4w 死锁 300s、无按幕缓存导致改 1 幕需重等 5–13 分钟、源视频提前 `-1` 帧、非 3 倍帧 SFX 系统性偏 `-16 samples`、AAC 窗长溢出 `+480 samples (+10 ms)`。
 - **混音内核（彻底甩掉全部 `@hyperframes/*` 生产依赖，零外部包）**：60s 压测暴露 `@hyperframes/engine` 的 `processCompositionAudio` 串行拉起 5 轮 `OfflineAudioContext` 单音频就吃掉 **11.5–14.3 秒**，直接击穿 5–10 秒热改目标。生产环境**不引入任何 `@hyperframes/*` 包（`producer` / `engine` / `core` 全部清零）**：
-  - **四总线语义契约已内生**：`voice` / `music` / `sfx` / `foley` 四总线与 `fx_chain` 节点 Schema 已定义在自有 `@repurposer/html-runtime-contract`（无需再装 `@hyperframes/core`，后续可将 DOM 标签从 `<hf-audio-group>` 统一整理为自有命名）；
-  - **离线导出**：直接用**标准 FFmpeg 滤镜图**执行四总线整片混音（`adelay=<samples>S` 采样级对齐 + 高通/压缩 + 人声闪避/频段避让 + 响度/真峰值保护，60s 混音耗时压至 **`< 1.5s`**，零额外 Chromium 进程），经原生 AAC 256k 与 `verifyAudioWindow` 锁死精确采样窗；
-  - **浏览器预览**：用自研极薄 Web Audio Graph 消费同一份四总线 JSON 声明（共享 `@repurposer/sound-engine` 既有的 Audio EQ Cookbook 滤波与零前瞻限幅数学）。生产环境统一 **Node.js 22 LTS** 与**完整标准可再分发 FFmpeg**。
+  - **四总线分工与存量迁移路径（不破不立）**：电影级混音按职责分为四条汇流总线——**`voice`**（旁白与实拍口播原声：高通去轰鸣 + 人声压缩，并输出包络触发音乐避让）、**`music`**（BGM 铺底：受 `voice` 触发自动闪避 `-5~-6 dB` 与 `870–1450 Hz` 人声频段挖坑）、**`sfx`**（转场 Whoosh/Hit/Riser/UI 提示音：保留高瞬态冲击力、`adelay=<samples>S` 精准踩切点）、**`foley`**（36 条实录拟音与近场环境声：独立空间质感，不与 `sfx` 轰鸣打架），最终四总线汇入 Master（`-16 LUFS` / `≤ -1.5 dBTP`）。
+  - **既有代码切换落点**：① `packages/html-runtime-contract` 已自持四总线 Schema，泳道一按不破不立原则将 DOM 标签 `<hf-audio-group>` 统一更名为自有 `<rookie-audio-group>`；② `packages/video-spec`（现役轨道角色为 `dialogue / music / effect`）扩展/对齐四总线（新版本支持 `foley`，历史版本的 `dialogue → voice`、`effect → sfx` 在编译入口 2 行映射，兼容既有成片回放）；③ 重构 `apps/render/src/audio.ts`，剥离旧 `@remotion/compositor` 二进制查找与 `libfdk_aac` 硬编码，切换为**标准 FFmpeg 四总线滤镜图混音器**（60s `< 1.5s`、`adelay=<samples>S`、`audio_digest` M4A 缓存、原生 AAC 256k + 保留 `verifyAudioWindow`）；④ 浏览器实时预览用自研极薄 Web Audio Graph 消费同一份四总线 JSON（复用 `@repurposer/sound-engine` 既有 Audio EQ Cookbook 与零前瞻限幅数学）。生产环境统一 **Node.js 22 LTS** 与**完整标准可再分发 FFmpeg**。
 - **动效与 3D 栈（100% MIT/ISC 纯净闭环，不引入 GSAP）**：`Motion 14` (MIT) + `D3 7` (ISC) + `Three.js` (MIT) + `@repurposer/motion-math`（含 83 行纯 MIT `subpathMorph`，60s 压测连续 270 帧 **7 孔 270/270 全保孔**、视觉上限与 GSAP 3.15 无代差、单幕体积小 `1.6×–11.5×`，彻底规避 Webflow 非 OSI 许可对多租户收费视频编辑 SaaS 的法务红线）。
 
 ### Phase 1–3 必须遵守的四条 60 秒生产铁律
