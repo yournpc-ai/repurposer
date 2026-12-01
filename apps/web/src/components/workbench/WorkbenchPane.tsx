@@ -47,13 +47,15 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { apiFetch } from "@/lib/api"
 import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import { cn, formatDuration, formatTimestamp } from "@/lib/utils"
-import type { WorkbenchAsset, WorkbenchOutput } from "@/lib/workbench"
+import type { WorkbenchAsset, WorkbenchOutput, WorkbenchVersion } from "@/lib/workbench"
 import {
   useOptionalWorkbench,
   useWorkbench,
   type WorkbenchArtifact,
   type WorkbenchPresetKind,
 } from "./WorkbenchContext"
+
+import { LiveRuntimeIframePlayer } from "./LiveRuntimeIframePlayer"
 
 const LazyWorkbenchDraftPlayer = lazy(() =>
   import("./WorkbenchDraftPlayer").then((m) => ({
@@ -709,19 +711,11 @@ function VersionArtifactView({
   initialEndSeconds?: number
 }) {
   const { t } = useTranslation()
-  const { workbench, setSelectedVersionId, openArtifact, citeText } =
+  const { workbench, setSelectedVersionId, openArtifact, citeText, citeMention } =
     useWorkbench()
 
   const allVersions = useMemo(() => {
-    const list: {
-      compositionId: string
-      compositionName: string
-      version_id: string
-      version: number
-      duration_seconds: number
-      style_preset: string | null
-      is_head: boolean
-    }[] = []
+    const list: (WorkbenchVersion & { compositionId: string; compositionName: string })[] = []
     for (const comp of workbench?.compositions ?? []) {
       for (const ver of comp.versions) {
         list.push({
@@ -793,7 +787,7 @@ function VersionArtifactView({
   const [playheadSeconds, setPlayheadSeconds] = useState(0)
 
   useEffect(() => {
-    if (!activeVersion) {
+    if (!activeVersion || activeVersion.html_runtime != null) {
       setStoryboard(null)
       setError(null)
       return
@@ -964,7 +958,16 @@ function VersionArtifactView({
 
       {/* Main Live Draft Stage */}
       <div className="shrink-0">
-        {loading ? (
+        {activeVersion.html_runtime != null ? (
+          <LiveRuntimeIframePlayer
+            preview={activeVersion.html_runtime}
+            versionId={activeVersion.version_id}
+            compositionId={activeVersion.compositionId}
+            contentDigest={activeVersion.content_digest}
+            startSeconds={initialStartSeconds}
+            onCite={citeMention}
+          />
+        ) : loading ? (
           <Loading label={t("common.loading")} className="aspect-video w-full">
             <Skeleton width="100%" height="100%" radius={10} />
           </Loading>
@@ -1005,7 +1008,7 @@ function VersionArtifactView({
 
       {/* Window Hint + Quick Actions */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
-        {isPartialWindow ? (
+        {activeVersion.html_runtime == null && isPartialWindow ? (
           <span className="font-mono text-[11px] text-muted-foreground">
             {t("workbench.player.previewWindowHint", {
               range: formatTimeRange(windowRange.start, windowRange.end),
@@ -1051,12 +1054,14 @@ function VersionArtifactView({
         </div>
       </div>
 
-      <DirectorSceneList
-        scenes={scenes}
-        activeSceneId={activeSceneId}
-        onSelectScene={handleSelectScene}
-        onCiteScene={handleCiteScene}
-      />
+      {activeVersion.html_runtime == null && (
+        <DirectorSceneList
+          scenes={scenes}
+          activeSceneId={activeSceneId}
+          onSelectScene={handleSelectScene}
+          onCiteScene={handleCiteScene}
+        />
+      )}
     </div>
   )
 }

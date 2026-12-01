@@ -21,6 +21,7 @@ vi.mock("@/lib/sse-probe", () => ({
 }))
 
 import { streamChat } from "@/lib/chat-stream"
+import { makeRuntimeObjectMention } from "@/lib/mentions"
 
 describe("chat stream Stop transport", () => {
   it("rejects when the dependency resolves after an external abort", async () => {
@@ -41,5 +42,28 @@ describe("chat stream Stop transport", () => {
     controller.abort()
 
     await rejection
+  })
+})
+
+it("sends a draft object's identity and normalized region in the chat message alongside valid entity mentions", async () => {
+  const target = {
+    version_id: "5f669fec-d39f-4c42-a554-9ca1891864d1", content_digest: "b".repeat(64),
+    frame: 14, scene_id: "s1", clip_id: "title1", object_id: "heading", object_kind: "title",
+    bbox: { x: 0.2, y: 0.1, width: 0.6, height: 0.3 },
+  }
+  const asset = { type: "asset" as const, id: "logo", label: "Logo" }
+  const message = "@heading 把这个标题改大一点 @Logo"
+  const capture = vi.fn((_url: string, options: { body: string }) => JSON.parse(options.body))
+  fetchEventSourceMock.mockImplementation(async (url, options) => {
+    capture(url, options)
+    throw new Error("request captured")
+  })
+  await expect(streamChat({
+    project_id: "project", message, mentions: [makeRuntimeObjectMention(target), asset],
+  }, { signal: new AbortController().signal })).rejects.toThrow("request captured")
+  expect(capture.mock.results[0].value).toEqual({
+    project_id: "project",
+    message: `${message}\n\n${JSON.stringify({ runtime_objects: [target] })}`,
+    mentions: [asset],
   })
 })
