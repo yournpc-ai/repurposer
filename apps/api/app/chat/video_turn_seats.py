@@ -285,7 +285,7 @@ async def review_video_seat(
     from app.chat.activity_receipts import video_review_receipt
 
     return ToolObservation(
-        "内容审阅结果已保存在本次审阅的确切 Output 上。以下为已保存的报告事实，仅基于静帧给出建议，不决定能否交付：\n"
+        "内容审阅结果已保存在本次审阅的确切 Output 上。硬缺陷须优先修复重出，审美建议由用户选择。本次审片不阻断历史或首次自动交付。报告如下：\n"
         + json.dumps(report, ensure_ascii=False),
         receipt=video_review_receipt(report),
     )

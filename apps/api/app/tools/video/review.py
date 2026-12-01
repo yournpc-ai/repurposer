@@ -8,28 +8,37 @@ that Output's existing quality read face.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
 import json
 import math
+import re
+from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fractions import Fraction
+from statistics import median
+from time import perf_counter_ns
 from typing import Any, Literal
 from uuid import UUID
 
 import av
+from botocore.exceptions import BotoCoreError, ClientError
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import case, cast, func, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.editing.service import format_storyboard_text, video_version_read
+from app.editing.service import video_version_read
 from app.models.schemas import MediaInput, MediaInputType, ReviewVideoArgs
 from app.models.tables import CompositionVersion, Conversation, Message, Output, Project
 from app.providers import storage
 from app.providers.llm.base import LLMError
+from app.tools.video.contact_sheet import SheetPage, build_contact_sheets, sheet_sample
 from app.tools.video.output_checks import (
     OUTPUT_CHECKER_VERSION,
     FrameSample,
@@ -40,7 +49,7 @@ from app.tools.video.output_checks import (
 _MAX_SCENE_FRAMES = 16
 _MOTION_SAMPLES_PER_SECOND = 2
 _FRAME_LONG_EDGE = 1280
-_REVIEW_SCHEMA_VERSION = 4
+_REVIEW_SCHEMA_VERSION = 5
 
 
 class ReviewError(ValueError):
@@ -118,7 +127,7 @@ class ReviewFrame:
     scene_id: str | None
     jpeg: bytes
     digest: str
-    storage_key: str
+    storage_key: str | None
 
 
 def _fps(spec: dict[str, Any]) -> Fraction:
@@ -192,6 +201,177 @@ def _visual_targets(spec: dict[str, Any]) -> list[tuple[Fraction, str | None]]:
         scenes = {c.get("scene_id") for c in clips if c["start_frame"] <= frame < c["end_frame"]}
         targets.append((frame, scenes.pop() if len(scenes) == 1 else None))
     return targets
+
+
+@dataclass
+class SceneWindow:
+    scene_id: str | None
+    spans: list[tuple[int, int]]
+
+
+def _picture_windows(spec: dict) -> Iterator[tuple[dict, dict, int, int]]:
+    """Yield nominal visual clip windows before transition handles were extended."""
+    cuts_in = {t["to_clip_id"]: t["cut_frame"] for t in spec.get("transitions", [])}
+    cuts_out = {t["from_clip_id"]: t["cut_frame"] for t in spec.get("transitions", [])}
+    for track in spec["tracks"]:
+        if track["kind"] == "visual":
+            for clip in track["clips"]:
+                start = max(0, cuts_in.get(clip["clip_id"], clip["start_frame"]))
+                stop = min(spec["duration_frames"], cuts_out.get(clip["clip_id"], clip["end_frame"]))
+                if start < stop:
+                    yield track, clip, start, stop
+
+
+def _scene_windows(spec: dict[str, Any]) -> list[SceneWindow]:
+    """Partition executed picture time, undoing transition handles at their actual cut."""
+    end = int(spec["duration_frames"])
+    events: dict[int, list[tuple[bool, str, bool, str | None]]] = defaultdict(list)
+    for track, clip, start, stop in _picture_windows(spec):
+        identity = (clip["clip_id"], track.get("role") == "main", clip.get("scene_id"))
+        events[start].append((True, *identity))
+        events[stop].append((False, *identity))
+
+    windows: list[SceneWindow] = []
+    named: dict[str, SceneWindow] = {}
+    active: dict[str, tuple[bool, str | None]] = {}
+    previous = None
+    previous_key = None
+    ordered = sorted({0, end, *events})
+    for start, stop in zip(ordered, ordered[1:]):
+        for entering, clip_id, main, scene_id in events[start]:
+            if entering:
+                active[clip_id] = (main, scene_id)
+            else:
+                del active[clip_id]
+        primary = {cid: sid for cid, (main, sid) in active.items() if main}
+        candidates = {s for s in primary.values() if s} or {s for _, s in active.values() if s}
+        scene = next(iter(candidates)) if len(candidates) == 1 else None
+        # Without a provable Scene, preserve distinct primary picture cuts as unnamed samples.
+        key = scene if scene is not None else frozenset(primary or active)
+        if previous is not None and key == previous_key:
+            previous.spans[-1] = (previous.spans[-1][0], stop)
+            continue
+        window = named.get(scene) if scene is not None else None
+        if window is None:
+            window = SceneWindow(scene, [])
+            windows.append(window)
+            if scene is not None:
+                named[scene] = window
+        window.spans.append((start, stop))
+        previous, previous_key = window, key
+    return windows
+
+
+def _scene_targets(spec: dict[str, Any], windows: list[SceneWindow]) -> list[tuple[Fraction, str | None]]:
+    transitions = [(t["start_frame"], t["end_frame"]) for t in spec.get("transitions", [])]
+    targets = []
+    for window in windows:
+        settled = [span for start, stop in window.spans
+                   if (span := _settled_subinterval(start, stop, transitions)) is not None]
+        start, stop = max(settled or window.spans, key=lambda span: span[1] - span[0])
+        targets.append((Fraction(start + stop, 2), window.scene_id))
+    return targets
+
+
+def _covered_frames(spans: list[tuple[int, int]]) -> int:
+    """Length of a union, so simultaneous dialogue clips count only once."""
+    total = end = 0
+    for lo, hi in sorted(spans):
+        total += max(0, hi - max(lo, end))
+        end = max(end, hi)
+    return total
+
+
+def _visual_layers(clip: dict, role: str) -> set[str]:
+    obj = clip["object"]
+    kind = obj["kind"]
+    layers = {kind}
+    if obj.get("mask"):
+        layers.add("mask")
+    if obj.get("color_grade"):
+        layers.add("object_grade")
+    if clip.get("animations"):
+        layers.add("animated")
+    if obj.get("block_id") == "ui_montage" and obj.get("props", {}).get("layout_mode") == "cascade_3d":
+        layers.add("explicit_3d")
+    if role == "overlay":
+        layers.add("overlay")
+    return layers
+
+
+def _editorial_rhythm(spec: dict[str, Any], windows: list[SceneWindow]) -> dict[str, Any]:
+    rows = []
+    layer_counts: Counter[str] = Counter()
+    dialogue_scenes: dict[str, set[str]] = defaultdict(set)
+    exact_count = 0
+    clips = list(_picture_windows(spec))
+    clips.extend((t, c, c["start_frame"], c["end_frame"])
+                 for t in spec["tracks"] if t["kind"] == "audio" for c in t["clips"])
+    for window in windows:
+        duration = sum(hi - lo for lo, hi in window.spans)
+        voices = []
+        speech_spans = []
+        picture_spans = []
+        inset_spans = []
+        sound = set()
+        layers = set()
+        for track, clip, lo, hi in clips:
+            spans = [(max(lo, a), min(hi, b)) for a, b in window.spans if lo < b and a < hi]
+            if not spans:
+                continue
+            obj = clip["object"]
+            role = track.get("role", "")
+            if track["kind"] == "audio":
+                sound.add(role or "audio")
+                if role == "dialogue":
+                    speech_spans.extend(spans)
+                    voices.append((lo, hi))
+                    if window.scene_id:
+                        dialogue_scenes[clip["clip_id"]].add(window.scene_id)
+                continue
+            if obj.get("opacity") != 0 or clip.get("animations"):
+                layers.update(_visual_layers(clip, role))
+                if role == "main":
+                    picture_spans.extend(spans)
+                box = obj.get("layout") or {}
+                if role == "overlay" and obj["kind"] in {"image", "video", "web", "motion_block", "custom_component"}:
+                    if 0 < box.get("width", 0) < spec["width"] and 0 < box.get("height", 0) < spec["height"]:
+                        inset_spans.extend(spans)
+            if obj["kind"] == "video" and not obj.get("muted", False):
+                sound.add("source_audio")
+            for resource in obj.get("resources", []):
+                media_type = resource.get("content_type", "")
+                if obj["kind"] == "motion_block":
+                    # Native video slots default to muted; a block can also force mute.
+                    if media_type.startswith("video/") and resource.get("muted") is False:
+                        sound.add("resource_audio_possible")
+                elif obj["kind"] == "custom_component" and media_type.startswith(("audio/", "video/")):
+                    sound.add("resource_audio_possible")
+        if any(a < d and c < b for a, b in picture_spans for c, d in inset_spans):
+            layers.add("inset_overlay")
+        row = {"scene_id": window.scene_id, "duration_frames": duration,
+               "dialogue_free_frames": duration - _covered_frames(speech_spans),
+               "sound_roles": sorted(sound), "visual_layers": sorted(layers)}
+        rows.append(row)
+        if window.scene_id is not None:
+            layer_counts.update(layers)
+            if len(voices) == 1 and voices == window.spans:
+                exact_count += 1
+    named_rows = [r for r in rows if r["scene_id"] is not None]
+    durations = [r["duration_frames"] for r in named_rows]
+    return {
+        "fps": str(_fps(spec)), "scenes": rows,
+        "duration_frames": ({"min": min(durations), "median": median(durations), "max": max(durations)}
+                            if durations else None),
+        "dialogue": {"no_dialogue_scenes": sum(r["dialogue_free_frames"] == r["duration_frames"] for r in named_rows),
+                     "no_declared_sound_scenes": sum(not r["sound_roles"] for r in named_rows),
+                     "one_to_one_scenes": exact_count, "named_scenes": len(durations),
+                     "one_to_one_ratio": round(exact_count / len(durations), 4) if durations else None,
+                     "cross_scene_clip_ids": sorted(k for k, scenes in dialogue_scenes.items() if len(scenes) > 1)},
+        "visual_layer_scene_counts": dict(layer_counts),
+        "transition_counts": dict(Counter(t["kind"] for t in spec.get("transitions", []))),
+        "global_grade": bool(spec.get("color_grade")),
+    }
 
 
 def _scene_window(spec: dict[str, Any], scene_id: str) -> tuple[int, int]:
@@ -341,19 +521,23 @@ def representative_source_frames(
 async def _store_frame(data: bytes) -> tuple[str, str]:
     digest = hashlib.sha256(data).hexdigest()
     key = f"video-review/{digest}.jpg"
-    if await storage.exists(key):
-        if hashlib.sha256(await storage.read(key)).hexdigest() != digest:
-            raise ReviewError("an immutable review frame does not match its digest")
-    else:
-        await storage.save(key, data, content_type="image/jpeg")
+    try:
+        if await storage.exists(key):
+            if hashlib.sha256(await storage.read(key)).hexdigest() != digest:
+                raise ReviewError("immutable review evidence does not match its digest")
+        else:
+            await storage.save(key, data, content_type="image/jpeg")
+    except (BotoCoreError, ClientError, OSError) as exc:
+        raise ReviewError("The review evidence could not be stored or verified.") from exc
     return key, digest
 
 
-async def _extract_frames(
+def _extract_frames(
     video: bytes,
     spec: dict[str, Any],
     at_seconds: list[float] | None,
     motion_scene_id: str | None = None,
+    *, windows: list[SceneWindow] | None = None,
 ) -> list[ReviewFrame]:
     fps = _fps(spec)
     duration_frames = int(spec.get("duration_frames") or 0)
@@ -378,17 +562,17 @@ async def _extract_frames(
             if seconds < 0 or seconds * float(fps) >= duration_frames:
                 raise ReviewError(f"requested review time {seconds:g}s is outside this Output")
             targets.append((Fraction(str(seconds)) * fps, None))
-    else:
+    elif at_seconds is not None:  # Explicit [] retains the individual-frame interval sample.
         targets.extend(_visual_targets(spec))
+    else:
+        targets.extend(_scene_targets(spec, windows if windows is not None else _scene_windows(spec)))
 
     # Exact requested times take priority; duplicate targets decode only once.
     unique: dict[int, tuple[Fraction, str | None]] = {}
     for target, scene_id in targets:
         frame_number = max(0, min(duration_frames - 1, int(target)))
         unique.setdefault(frame_number, (target, scene_id))
-    if len(unique) > _MAX_SCENE_FRAMES + 4 or (
-        motion_scene_id is not None and len(unique) > _MAX_SCENE_FRAMES
-    ):
+    if (motion_scene_id is not None or at_seconds is not None) and len(unique) > _MAX_SCENE_FRAMES:
         raise ReviewError("the review frame budget is exhausted")
 
     frames: list[ReviewFrame] = []
@@ -398,13 +582,20 @@ async def _extract_frames(
             raise ReviewError("the Output has no decodable video stream")
         for frame_number, (target, scene_id) in sorted(unique.items()):
             decoded, actual = _decode_frame(container, stream, Fraction(frame_number) / fps, fps)
+            if at_seconds is None and motion_scene_id is None:
+                decoded = sheet_sample(decoded)
             jpeg = _jpeg(decoded)
-            key, digest = await _store_frame(jpeg)
             actual_frame = max(0, min(duration_frames - 1, int(actual * fps)))
             if motion_window is not None and not (
                 motion_window[0] <= actual_frame < motion_window[1]
             ):
                 raise ReviewError("a decoded motion sample fell outside the requested Scene")
+            if windows is not None and motion_window is None and at_seconds != []:
+                actual_scene = next((w.scene_id for w in windows
+                                     if any(lo <= actual_frame < hi for lo, hi in w.spans)), None)
+                if at_seconds is None and scene_id != actual_scene:
+                    raise ReviewError("a decoded whole-film sample fell outside its planned Scene")
+                scene_id = actual_scene
             frames.append(
                 ReviewFrame(
                     frame_id="",
@@ -412,8 +603,8 @@ async def _extract_frames(
                     time_seconds=float(actual),
                     scene_id=scene_id,
                     jpeg=jpeg,
-                    digest=digest,
-                    storage_key=key,
+                    digest=hashlib.sha256(jpeg).hexdigest(),
+                    storage_key=None,
                 )
             )
     frames.sort(key=lambda item: (item.time_seconds, item.digest))
@@ -422,6 +613,25 @@ async def _extract_frames(
     if not frames:
         raise ReviewError("no actual video frames could be decoded")
     return frames
+
+
+def _presentation_mode(args: ReviewVideoArgs) -> str:
+    if args.at_seconds is None and args.motion_scene_id is None:
+        return "contact_sheet_3x3"
+    return "individual_frames"
+
+
+def _observe(
+    video: bytes, spec: dict, args: ReviewVideoArgs,
+) -> tuple[list[ReviewFrame], list[SheetPage], list[SceneWindow], float]:
+    started = perf_counter_ns()
+    windows = _scene_windows(spec)
+    frames = _extract_frames(video, spec, args.at_seconds, args.motion_scene_id, windows=windows)
+    pages = []
+    if _presentation_mode(args) == "contact_sheet_3x3":
+        pages = build_contact_sheets(frames, width=spec["width"], height=spec["height"])
+    elapsed_ms = round((perf_counter_ns() - started) / 1_000_000, 3)
+    return frames, pages, windows, elapsed_ms
 
 
 def _motion_sampling_facts(
@@ -496,7 +706,13 @@ def _report_findings(
     return findings
 
 
-def _media_inputs(frames: list[ReviewFrame]) -> list[MediaInput]:
+def _media_inputs(frames: list[ReviewFrame], pages: list[SheetPage]) -> list[MediaInput]:
+    if pages:
+        return [MediaInput(
+            type=MediaInputType.IMAGE, mime="image/jpeg",
+            data_url="data:image/jpeg;base64," + base64.b64encode(page.jpeg).decode("ascii"),
+            caption=f"3×3 page {page.page_index} · row-major: {', '.join(page.frame_ids)}",
+        ) for page in pages]
     return [
         MediaInput(
             type=MediaInputType.IMAGE,
@@ -520,6 +736,9 @@ def _build_review_report(
     frames: list[ReviewFrame],
     spec: dict[str, Any],
     inspection: OutputInspection,
+    contact_sheets: list[dict],
+    extract_and_sheet_ms: float,
+    editorial_rhythm: dict,
     motion_sampling: dict[str, Any] | None,
 ) -> dict[str, Any]:
     motion_scene_id = motion_sampling.get("scene_id") if motion_sampling else None
@@ -547,6 +766,10 @@ def _build_review_report(
     ])
     return {
         "schema_version": _REVIEW_SCHEMA_VERSION,
+        "presentation_mode": _presentation_mode(args),
+        "contact_sheets": contact_sheets,
+        "extract_and_sheet_ms": extract_and_sheet_ms,
+        "editorial_rhythm": editorial_rhythm,
         "output_id": output_facts["output_id"],
         "composition_id": output_facts["composition_id"],
         "composition_version_id": output_facts["composition_version_id"],
@@ -581,6 +804,7 @@ def _build_review_report(
                 "time_seconds": frame.time_seconds,
                 "frame": frame.frame,
                 "scene_id": frame.scene_id,
+                **({"in_transition": True} if _active_transitions(spec, frame.frame) else {}),
                 "storage_key": frame.storage_key,
                 "digest": frame.digest,
             }
@@ -590,9 +814,40 @@ def _build_review_report(
     }
 
 
+def _complete_presentation(report: dict, mode: str) -> bool:
+    if report.get("presentation_mode") != mode:
+        return False
+    timing = report.get("extract_and_sheet_ms")
+    rhythm = report.get("editorial_rhythm")
+    pages = report.get("contact_sheets")
+    frames = report.get("frames")
+    if (type(timing) not in (int, float) or not math.isfinite(timing) or timing < 0
+            or not isinstance(rhythm, dict) or not isinstance(rhythm.get("scenes"), list)
+            or not {"fps", "duration_frames", "dialogue", "visual_layer_scene_counts",
+                    "transition_counts", "global_grade"} <= rhythm.keys()
+            or not isinstance(pages, list) or not isinstance(frames, list) or not frames):
+        return False
+    frame_ids = [f"F{i:02d}" for i in range(1, len(frames) + 1)]
+    for frame, expected in zip(frames, frame_ids, strict=True):
+        if not isinstance(frame, dict) or frame.get("frame_id") != expected:
+            return False
+    artifacts = frames if mode == "individual_frames" else pages
+    if any(not isinstance(item, dict) or not isinstance(item.get("digest"), str)
+           or not re.fullmatch(r"[0-9a-f]{64}", item["digest"])
+           or item.get("storage_key") != f"video-review/{item['digest']}.jpg" for item in artifacts):
+        return False
+    if mode == "individual_frames":
+        return not pages
+    return len(pages) == (len(frames) + 8) // 9 and all(
+        p.get("page_index") == i + 1 and p.get("frame_ids") == frame_ids[i * 9:(i + 1) * 9]
+        for i, p in enumerate(pages)
+    )
+
+
 def _reusable_report(
     quality: dict[str, Any] | None,
     output_id: UUID,
+    execution_digest: str | None,
     video_sha256: str,
     args: ReviewVideoArgs,
     requirements: str,
@@ -605,7 +860,10 @@ def _reusable_report(
         or saved.get("video_sha256") != video_sha256
         or saved.get("requirements") != requirements
         or saved.get("schema_version") != _REVIEW_SCHEMA_VERSION
-        or (saved.get("media_inspection") or {}).get("checker_version")
+        or "execution_digest" not in saved or saved["execution_digest"] != execution_digest
+        or not _complete_presentation(saved, _presentation_mode(args))
+        or not isinstance(saved.get("media_inspection"), dict)
+        or saved["media_inspection"].get("checker_version")
         != OUTPUT_CHECKER_VERSION
         # Older reports have no sampling metadata: they cannot prove that
         # they cover this request, so they are never reused by implication.
@@ -650,20 +908,21 @@ def _previous_review_facts(report: dict[str, Any] | None) -> dict[str, Any] | No
     """Carry earlier world facts forward without recycling prose as evidence."""
     if report is None:
         return None
+    inspection = report.get("media_inspection")
+    issues = inspection.get("issues") if isinstance(inspection, dict) else None
     return {
-        "requirements": report.get("requirements"),
+        "schema_version": report.get("schema_version"),
         "at_seconds": report.get("at_seconds"),
         "motion_scene_id": report.get("motion_scene_id"),
         "motion_sampling": report.get("motion_sampling"),
         "reviewed_at": report.get("reviewed_at"),
         "scope": report.get("scope"),
-        "media_inspection": report.get("media_inspection"),
+        "issue_codes": [issue.get("code") for issue in issues if isinstance(issue, dict)]
+                       if isinstance(issues, list) else [],
     }
 
 
 async def read_output_video(key: str) -> bytes:
-    from botocore.exceptions import BotoCoreError, ClientError
-
     try:
         return await storage.read(key)
     except (BotoCoreError, ClientError, OSError) as exc:
@@ -749,10 +1008,18 @@ async def review_video(
     video = await read_output_video(video_key)
     video_sha256 = hashlib.sha256(video).hexdigest()
     requirements = await _user_review_requirements(db, opening_id=opening_id, output=output, owner_id=owner_id)
-    saved = _reusable_report(output.quality, output.id, video_sha256, args, requirements)
+    execution_digest = (output.payload or {}).get("execution_digest")
+    saved = _reusable_report(output.quality, output.id, execution_digest, video_sha256, args, requirements)
     if (saved is not None and saved.get("file") and
             all(saved.get(k) == v for k, v in pinned.items())):
-        return saved
+        try:
+            for page in saved["contact_sheets"]:
+                if not await storage.exists(page["storage_key"]):
+                    break
+            else:
+                return saved
+        except (BotoCoreError, ClientError, OSError) as exc:
+            raise ReviewError("Cached review evidence could not be verified.") from exc
     try:
         with av.open(io.BytesIO(video)) as container:
             stream = container.streams.video[0]
@@ -769,23 +1036,34 @@ async def review_video(
 
     # This read resolves the Output's exact version, including when it is old.
     read = await video_version_read(db, owner_id=owner_id, output_id=output.id)
-    frames = await _extract_frames(
-        video, spec, args.at_seconds, motion_scene_id=args.motion_scene_id
-    )
+    try:
+        frames, pages, windows, elapsed_ms = await asyncio.to_thread(_observe, video, spec, args)
+    except (av.FFmpegError, OSError) as exc:
+        raise ReviewError("The Output could not be decoded into review evidence.") from exc
+    rhythm = _editorial_rhythm(spec, windows)
+    contact_sheets = []
+    if pages:
+        for page in pages:
+            key, digest = await _store_frame(page.jpeg)
+            contact_sheets.append({"page_index": page.page_index, "frame_ids": page.frame_ids,
+                                   "storage_key": key, "digest": digest})
+    else:
+        for frame in frames:
+            frame.storage_key, frame.digest = await _store_frame(frame.jpeg)
     motion_sampling = (
         _motion_sampling_facts(frames, spec, args.motion_scene_id)
         if args.motion_scene_id is not None
         else None
     )
-    inspection = inspect_output_media(
-        video,
+    inspection = await asyncio.to_thread(
+        inspect_output_media, video,
         spec,
         [FrameSample(frame.frame, frame.time_seconds, frame.jpeg) for frame in frames],
     )
     output_facts = {
         "output_id": str(output.id),
         **pinned,
-        "execution_digest": (output.payload or {}).get("execution_digest"),
+        "execution_digest": execution_digest,
         "video_sha256": video_sha256, "file": file_facts,
         "duration_frames": spec.get("duration_frames"),
         "fps": str(_fps(spec)),
@@ -797,6 +1075,8 @@ async def review_video(
         saved_report
         if isinstance(saved_report, dict)
         and saved_report.get("output_id") == str(output.id)
+        and all(saved_report.get(k) == v for k, v in pinned.items())
+        and saved_report.get("execution_digest") == execution_digest
         and saved_report.get("requirements") == requirements
         and saved_report.get("video_sha256") == output_facts["video_sha256"]
         else None
@@ -804,15 +1084,19 @@ async def review_video(
     try:
         answer = await video_reviewer.call(
             requirements=requirements,
-            output_facts=json.dumps(output_facts, ensure_ascii=False),
-            storyboard=format_storyboard_text(read),
+            output_facts=json.dumps({k: output_facts[k] for k in ("output_id", "composition_version_id",
+                                                                 "duration_frames", "fps")}),
+            storyboard=json.dumps([{k: scene[k] for k in ("scene_id", "intent", "visual_description")
+                                    if scene.get(k)} for scene in read["storyboard"]["scenes"]], ensure_ascii=False),
+            presentation_mode=_presentation_mode(args),
+            editorial_rhythm=json.dumps(rhythm, ensure_ascii=False, separators=(",", ":")),
             frame_facts=_frame_facts(frames, spec),
             deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
             motion_review=json.dumps(motion_sampling, ensure_ascii=False),
             previous_review_facts=json.dumps(
                 _previous_review_facts(previous_report), ensure_ascii=False
             ),
-            frames=_media_inputs(frames),
+            frames=_media_inputs(frames, pages),
         )
     except LLMError as exc:
         # A failed focused recheck must not erase or inherit the earlier report's
@@ -826,11 +1110,17 @@ async def review_video(
         frames=frames,
         spec=spec,
         inspection=inspection,
+        contact_sheets=contact_sheets,
+        extract_and_sheet_ms=elapsed_ms,
+        editorial_rhythm=rhythm,
         motion_sampling=motion_sampling,
     )
     report["file"] = file_facts
-    quality = dict(output.quality or {})
-    quality["content_review"] = report
-    output.quality = quality
+    # Merge on the database row so a concurrent writer of another quality key survives.
+    existing_quality = case((func.jsonb_typeof(Output.quality) == "object", Output.quality),
+                            else_=cast({}, JSONB))
+    await db.execute(update(Output).where(Output.id == output.id).values(
+        quality=existing_quality.op("||")(cast({"content_review": report}, JSONB))
+    ).execution_options(synchronize_session=False))
     await db.commit()
     return report
