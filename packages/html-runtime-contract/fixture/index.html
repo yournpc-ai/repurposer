@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="version_id" content="00000000-0000-4000-8000-000000000002">
+<meta name="content_digest" content="f18ce09dc9f55936fdcc90f857e4d7e623b077aeeb01d2f2e62fb24320b18c23">
+<title>Rookie runtime fixture</title>
+<style>
+* { box-sizing: border-box }
+html, body, main, section { margin: 0; width: 100%; height: 100%; overflow: hidden }
+main, section { position: relative }
+[hidden] { display: none }
+[data-scene-id="intro"] { background: #162d38; color: #f6e8c6 }
+h1 { position: absolute; left: 10%; top: 25%; margin: 0; font: bold 32px/1.2 Arial, sans-serif }
+[data-scene-id="motion"] { background: #ebdfcb }
+#tile { position: absolute; top: 25%; width: 25%; height: 50%; background: #256966 }
+</style>
+</head>
+<body>
+<main>
+  <section data-scene-id="intro"><h1 data-clip-id="title-clip" data-object-id="title" data-object-kind="text">Frame study</h1></section>
+  <section data-scene-id="motion" hidden><div id="tile" data-clip-id="tile-clip" data-object-id="tile" data-object-kind="shape"></div></section>
+</main>
+<hf-audio-group id="voice" data-fx-chain='{"version":1,"nodes":[]}'></hf-audio-group>
+<hf-audio-group id="music" data-fx-chain='{"version":1,"nodes":[]}'></hf-audio-group>
+<hf-audio-group id="sfx" data-fx-chain='{"version":1,"nodes":[]}'></hf-audio-group>
+<hf-audio-group id="foley" data-fx-chain='{"version":1,"nodes":[]}'></hf-audio-group>
+<script>
+"use strict";
+const stage = document.querySelector("main");
+const [intro, motion] = stage.querySelectorAll("section");
+const title = intro.querySelector("h1");
+const tile = motion.querySelector("#tile");
+async function seek(frame, overrides = []) {
+  if (!Number.isSafeInteger(frame) || frame < 0 || frame >= 90) throw new RangeError("invalid_frame");
+  if (!Array.isArray(overrides) || overrides.length) throw new RangeError("invalid_override");
+  intro.hidden = frame >= 45;
+  motion.hidden = frame < 45;
+  title.style.transform = "translateX(" + frame + "px)";
+  tile.style.left = (25 + (frame - 45) / 2) + "%";
+  await document.fonts.ready;
+  stage.getBoundingClientRect();
+}
+function visibleHits() {
+  const view = stage.getBoundingClientRect();
+  return Array.from(stage.querySelectorAll("section:not([hidden]) [data-object-id]"), el => {
+    const r = el.getBoundingClientRect();
+    const left = Math.max(r.left, view.left), top = Math.max(r.top, view.top);
+    const width = Math.min(r.right, view.right) - left, height = Math.min(r.bottom, view.bottom) - top;
+    if (width <= 0 || height <= 0) return null;
+    return { scene_id: el.closest("section").dataset.sceneId, clip_id: el.dataset.clipId,
+      object_id: el.dataset.objectId, object_kind: el.dataset.objectKind,
+      bbox: { x: (left-view.left)/view.width, y: (top-view.top)/view.height,
+        width: width/view.width, height: height/view.height } };
+  }).filter(Boolean).reverse();
+}
+const runtime = window.__ROOKIE_RUNTIME__ = {
+  ready: seek(0), seek,
+  play() { stage.dataset.playing = "true" },
+  pause() { stage.dataset.playing = "false" },
+  hitTest({x, y}) {
+    return visibleHits().find(({bbox: b}) => x >= b.x && x < b.x+b.width && y >= b.y && y < b.y+b.height) ?? null;
+  },
+  hitTestBox(box) {
+    return visibleHits().filter(({bbox: b}) => b.x < box.x+box.width && box.x < b.x+b.width &&
+      b.y < box.y+box.height && box.y < b.y+b.height);
+  }
+};
+if (parent !== window && document.referrer) {
+  const hostOrigin = new URL(document.referrer).origin;
+  const envelope = { channel: "rookie-runtime-v1", ...Object.fromEntries(
+    ["version_id", "content_digest"].map(k => [k, document.querySelector('meta[name="' + k + '"]').content])) };
+  const send = response => parent.postMessage({ ...envelope, ...response }, hostOrigin);
+  let queue = runtime.ready.then(() => send({ type: "ready" }));
+  const unit = n => Number.isFinite(n) && n >= 0 && n <= 1;
+  const keys = (o, allowed) => o && typeof o === "object" && !Array.isArray(o) &&
+    Object.keys(o).every(k => allowed.includes(k));
+  addEventListener("message", event => {
+    const m = event.data;
+    if (event.source !== parent || event.origin !== hostOrigin || !m ||
+        Object.keys(envelope).some(k => m[k] !== envelope[k]) || typeof m.request_id !== "string" || !m.request_id) return;
+    const fields = { seek: ["frame", "frame_overrides"], play: [], pause: [], hit_test: ["point"], hit_test_box: ["box"] };
+    if (!Object.hasOwn(fields, m.type) || !keys(m, [...Object.keys(envelope), "request_id", "type", ...fields[m.type]])) return;
+    if (m.type === "hit_test" && !(keys(m.point, ["x", "y"]) && unit(m.point.x) && unit(m.point.y))) return;
+    if (m.type === "hit_test_box" && !(keys(m.box, ["x","y","width","height"]) && unit(m.box.x) && unit(m.box.y) &&
+        unit(m.box.width) && unit(m.box.height) && m.box.width > 0 && m.box.height > 0 &&
+        m.box.x+m.box.width <= 1+Number.EPSILON && m.box.y+m.box.height <= 1+Number.EPSILON)) return;
+    queue = queue.then(async () => {
+      const reply = payload => send({ request_id: m.request_id, ...payload });
+      try {
+        switch (m.type) {
+          case "seek": await seek(m.frame, m.frame_overrides); return reply({ type: "seeked", frame: m.frame });
+          case "play": runtime.play(); return reply({ type: "playing" });
+          case "pause": runtime.pause(); return reply({ type: "paused" });
+          case "hit_test": return reply({ type: "hit_result", hit: runtime.hitTest(m.point) });
+          case "hit_test_box": return reply({ type: "box_result", hits: runtime.hitTestBox(m.box) });
+        }
+      } catch (error) {
+        reply({ type: "error", code: error instanceof RangeError ? error.message : "runtime_error" });
+      }
+    });
+  });
+}
+</script>
+</body>
+</html>
