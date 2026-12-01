@@ -607,7 +607,7 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
     unaligned_id = uuid4()
     unaligned_digest = "2" * 64
     alignment_id = uuid4()
-    alignment_digest = "3" * 64
+    from app.tools.video.alignment_store import _digests
 
     payload = NarrationPayload(
         source_timebase=90000,
@@ -669,11 +669,10 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
             provider="faster-whisper",
             model="large-v3",
             source_timebase=90000,
-            timing_digest="4" * 64,
-            content_digest=alignment_digest,
             payload=payload.model_dump(mode="json"),
             status="READY",
         )
+        alignment_row.timing_digest, alignment_row.content_digest = _digests(alignment_row, payload)
         chat = Conversation(user_id=owner, project_id=project_id)
         db.add_all([vo_snap, unaligned_snap, chat])
         await db.flush()
@@ -1853,3 +1852,195 @@ async def test_audio_edit_preview_replays_the_saved_gain_without_export(database
         audio, = [clip for track in preview["video_spec"]["tracks"] for clip in track["clips"]
                   if clip["clip_id"] == "voice_two"]
         assert audio["object"]["gain_db"] == -10
+
+
+@pytest.mark.asyncio
+async def test_chat_global_dialogue_word_ruler_survives_visual_replacement_and_removal(database, monkeypatch):
+    from app.models.tables import Composition, CompositionVersion
+    from app.tools.video.alignment_store import _digests
+    from app.tools.video.narration_alignment import align_narration
+    from test.chat_origin.test_visual_components import CODE, validation_endpoint
+    from test.support.chat_http import scripted_chat, tool, tool_result
+
+    owner = await _user(database)
+    project = await _project(database, owner)
+    foreign_owner = await _user(database)
+    foreign_project = await _project(database, foreign_owner)
+    validation_endpoint(monkeypatch)
+    text = "Hear this now."
+    words = [{"word": token, "start": start, "end": end} for token, start, end in [
+        ("Hear", 0, 0.5), (" this", .725, 1.5), (" now.", 1.8, 3.0),
+    ]]
+    payload = align_narration(text=text, asr={"words": words}, duration_ticks=270000)
+    async with database() as db:
+        def recording(user_id, project_id, digest, status):
+            snapshot = SourceSnapshot(id=uuid4(), owner_id=user_id, origin_project_id=project_id,
+                                      kind="audio", duration_ticks=270000, digest=digest * 64, storage_key=f"{digest}.wav")
+            row = NarrationAlignment(id=uuid4(), owner_id=user_id, audio_snapshot_id=snapshot.id,
+                                     text=text, text_digest=speech_text_digest(text), audio_digest=snapshot.digest,
+                                     algorithm="faster-whisper-script-v1", normalization_version="v1",
+                                     provider="test", model="test", source_timebase=90000, status=status,
+                                     payload=payload.model_dump(mode="json"))
+            row.timing_digest, row.content_digest = _digests(row, payload)
+            return snapshot, row
+        source, aligned = recording(owner, project, "a", "READY")
+        pending, unaligned = recording(owner, project, "b", "PENDING")
+        other, foreign = recording(foreign_owner, foreign_project, "c", "ALIGNED")
+        db.add_all([source, pending, other])
+        await db.flush()
+        db.add_all([aligned, unaligned, foreign])
+        await db.commit()
+
+    _, frames = await scripted_chat(database, monkeypatch, owner, project, "Create a sequence of silent visual beats.", [
+        tool("create_video", {"name": "Breathing room", "shots": [
+            {"block_id": "statement_hook", "duration_seconds": duration, "props": {"headline": title}}
+            for duration, title in [(3, "Hook"), (1.25, "In"), (1.75, "Out"), (2.5, "Hold"), (3.5, "End")]
+        ]}), tool("answer", {}, "Draft saved.")])
+    chat = {"conversation_id": frames[-1][1]["conversation_id"]}
+
+    async def head():
+        async with database() as db:
+            work = (await db.scalars(select(Composition).where(Composition.origin_project_id == project))).one()
+            return await db.get(CompositionVersion, work.current_version_id)
+
+    async def edit(message, name, args):
+        result, _ = await tool_result(database, monkeypatch, owner, project, message, name, args,
+                                      operation="app.chat.editor.edit_clip", **chat)
+        return result
+
+    async def read_or_reject(message, name, args):
+        llm, _ = await scripted_chat(database, monkeypatch, owner, project, message, [
+            tool(name, args), tool("answer", {}, "Checked.")], **chat)
+        return next(m["content"] for m in reversed(llm.calls[-1]["messages"])
+                    if m.get("role") == "tool" and m.get("name") == name)
+
+    base = content_of(await head())
+    assert len(base.scenes) == 5 and not any(t.clips for t in base.timeline.tracks if t.kind == "audio")
+    visual = next(c for t in base.timeline.tracks for c in t.clips if c.scene_id == base.scenes[1].scene_id)
+    args = {"source_id": str(source.id), "narration_alignment_id": str(aligned.id), "captions": True}
+    await edit("Start speaking at three seconds.", "insert_audio", {**args, "start_seconds": 3})
+    await edit("Repeat the recording after the pause.", "insert_audio", {**args, "start_seconds": 8.5})
+    placed = await head()
+
+    async with database() as db:
+        snapshots = await snapshot_facts(db, {source.id})
+    spec = compile_video_spec(content_of(placed), snapshots, composition_id=placed.composition_id,
+                              version_id=placed.id, content_digest=placed.content_digest)
+    parsed = _node_eval_ts("""
+import { readFileSync } from "node:fs";
+import { videoSpecSchema } from "./src/schema.ts";
+const spec = videoSpecSchema.parse(JSON.parse(readFileSync(0, "utf8")));
+process.stdout.write(JSON.stringify(spec.tracks.find(t => t.track_id === "trk_dialogue").clips));
+""", spec)
+    assert [clip["start_frame"] for clip in parsed] == [90, 255]
+    assert all(set(clip["object"]) == {"kind", "object_id", "gain_db"} for clip in parsed)
+
+    def global_tracks(version):
+        return {t.track_id: t.model_dump(mode="json") for t in content_of(version).timeline.tracks
+                if t.role in {"dialogue", "caption"}}
+
+    tracks = global_tracks(placed)
+    audio = tracks["trk_dialogue"]["clips"]
+    assert len(audio) == 2 and audio[0]["range"] == {"start": 270000, "end": 540000}
+    assert audio[1]["range"] == {"start": 765000, "end": 1035000}
+    captions = [c for t in tracks.values() if t["role"] == "caption" for c in t["clips"]]
+    assert len(captions) >= 2 and all(c["scene_id"] is None for c in [*audio, *captions])
+    assert {c["object"]["caption"]["narration_alignment_id"] for c in captions} == {str(aligned.id)}
+    assert all(c["animations"] for c in captions)
+
+    async def read_clocks():
+        clocks = []
+        for clip in audio:
+            raw = await read_or_reject("Read the words on this recording.", "inspect_clip",
+                                       {"clip_id": clip["clip_id"], "include_word_timings": True})
+            clocks.append(json.loads(raw)["word_timings"])
+        return clocks
+
+    clocks = await read_clocks()
+    for at, ruler in zip([3, 8.5], clocks, strict=True):
+        measured = [w for s in ruler["sentences"] for w in s["words"]]
+        assert [w["start_s"] for w in measured] == pytest.approx([at, at + .725, at + 1.8])
+        assert [w["end_s"] for w in measured] == pytest.approx([at + .5, at + 1.5, at + 3])
+        assert [w["gap_before_s"] for w in measured[1:]] == pytest.approx([.225, .3])
+
+    for message, tool_name, tool_args in [
+        ("Replace this visual.", "insert_visual_component", {"replace_clip_id": visual.clip_id, "code": CODE,
+                                                             "props": {"color": "green"}}),
+        ("Remove this visual clip.", "remove_clip", {"clip_id": visual.clip_id}),
+    ]:
+        await edit(message, tool_name, tool_args)
+        version = await head()
+        actual = [c for t in content_of(version).timeline.tracks for c in t.clips if c.clip_id == visual.clip_id]
+        assert [c.object.kind for c in actual] == (["generator"] if tool_name == "insert_visual_component" else [])
+        assert global_tracks(version) == tracks
+        assert await read_clocks() == clocks
+        assert (await head()).id == version.id
+
+    assert version.version == 5
+    for overrides, reason in [
+        ({"source_id": str(other.id), "narration_alignment_id": str(foreign.id)}, "current project"),
+        ({"narration_alignment_id": str(foreign.id)}, "owner"),
+        ({"source_id": str(pending.id), "narration_alignment_id": str(unaligned.id)}, "fixed narration alignment"),
+        ({"source_start_seconds": 3.25}, "within the audio recording"),
+        ({"start_seconds": 11}, "current composition duration"),
+        ({"start_seconds": 4}, "overlap"),
+    ]:
+        rejection = await read_or_reject("Place this recording.", "insert_audio",
+                                         {**args, "start_seconds": 0, **overrides})
+        assert reason.lower() in rejection.lower(), rejection
+        assert (await head()).id == version.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["audio", "video", "speech"])
+async def test_inspect_word_ruler_for_trimmed_asr_and_aligned_speech(database, monkeypatch, kind):
+    from app.editing.schemas import SpeechObject, VideoObject
+    from app.tools.video.alignment_store import _digests
+    from app.tools.video.narration_alignment import align_narration
+    from test.support.chat_http import scripted_chat, tool
+
+    owner = await _user(database)
+    project = await _project(database, owner)
+    words = [{"word": "Opening.", "start": 0, "end": .5},
+             {"word": " Into", "start": .9, "end": 1.5}, {"word": " focus.", "start": 2, "end": 3.5}]
+    async with database() as db:
+        snap = SourceSnapshot(id=uuid4(), owner_id=owner, origin_project_id=project,
+                              kind="video" if kind == "video" else "audio", digest="a" * 64, duration_ticks=360000,
+                              storage_key="recording", meta={"words": words} if kind != "speech" else {})
+        db.add(snap)
+        await db.flush()
+        if kind == "speech":
+            script = "Opening. Into focus."
+            payload = align_narration(text=script, asr={"words": words}, duration_ticks=360000)
+            row = NarrationAlignment(id=uuid4(), owner_id=owner, audio_snapshot_id=snap.id,
+                                     text=script, text_digest=speech_text_digest(script), audio_digest=snap.digest,
+                                     algorithm="faster-whisper-script-v1", normalization_version="v1",
+                                     provider="test", model="test", source_timebase=90000, status="ALIGNED",
+                                     payload=payload.model_dump(mode="json"))
+            row.timing_digest, row.content_digest = _digests(row, payload)
+            db.add(row)
+            obj = SpeechObject(kind=kind, object_id="speaker", text=script, provider=None, model=None,
+                               alignment=dict(alignment_id=row.id, audio_snapshot_id=snap.id,
+                                              audio_digest=snap.digest, content_digest=row.content_digest))
+        elif kind == "video":
+            obj = VideoObject(kind=kind, object_id="speaker", layout=BOX)
+        else:
+            obj = AudioObject(kind=kind, object_id="speaker")
+        rate = 1 if kind == "speech" else 2
+        clip = Clip(clip_id="podcast", object=obj, playback_rate=rate, range=TimeRange(start=5000, end=5000 + 2000 // rate),
+                    source=dict(snapshot_id=snap.id, snapshot_digest=snap.digest, source_range=dict(start=90000, end=270000)))
+        content = CompositionContent(settings={"width": 1920, "height": 1080, "timebase": 1000},
+            sources=[SourceBinding(snapshot_id=snap.id, snapshot_digest=snap.digest)],
+            timeline={"tracks": [Track(track_id="pod", kind="visual" if kind == "video" else "audio",
+                                       role="main" if kind == "video" else "dialogue", order=0, clips=[clip])]})
+        await apply_composition_edits(db, owner_id=owner, origin_project_id=project, content=content)
+        await db.commit()
+    llm, _ = await scripted_chat(database, monkeypatch, owner, project, "Read the podcast word timings.", [
+        tool("inspect_clip", {"clip_id": "podcast", "include_word_timings": True}), tool("answer", {}, "Read.")])
+    raw = next(m["content"] for m in llm.calls[-1]["messages"] if m.get("role") == "tool" and m.get("name") == "inspect_clip")
+    ruler = json.loads(raw)["word_timings"]
+    visible = [w for sentence in ruler["sentences"] for w in sentence["words"]]
+    assert [w["text"].strip() for w in visible] == ["Into", "focus."]
+    assert [(w["start_s"], w["end_s"], w["gap_before_s"]) for w in visible] == [
+        (5, 5 + .5 / rate, None), (5 + 1 / rate, 5 + 2 / rate, .5 / rate),
+    ]

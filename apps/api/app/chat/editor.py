@@ -23,19 +23,16 @@ from app.editing.schemas import (
     Animation,
     AudioObject,
     BlendMode,
-    CaptionDerivation,
     ClipSource,
     EditTarget,
     MotionBlockObject,
     ProductShowcaseProps,
-    SourceCaptionDerivation,
     SpeechObject,
     TimeRange,
     Transition,
     TransitionKind,
     VideoObject,
     VoiceEmotion,
-    speech_text_digest,
 )
 from app.editing.fonts import FontId
 from app.editing.styles import BackdropStyle, StylePresetId, resolve_style_tokens
@@ -64,10 +61,19 @@ class InsertAudioArgs(BaseModel):
     source_id: UUID | None = Field(default=None, description="Owned fixed audio snapshot.")
     sfx_slug: str | None = Field(default=None, min_length=1, max_length=120, description="Permanent sample slug from get_sfx.")
 
+    narration_alignment_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description="Pin this fixed READY/ALIGNED word axis and place its recording on the global dialogue track.")
+    captions: bool = Field(default=False, exclude_if=lambda value: not value,
+        description="Add word-synced captions for this aligned dialogue placement.")
+
     @model_validator(mode="after")
     def one_audio_source(self):
         if (self.source_id is None) == (self.sfx_slug is None):
             raise ValueError("Specify exactly one source_id or sfx_slug")
+        if self.narration_alignment_id and (not self.source_id or self.fade_in_seconds is not None or self.fade_out_seconds is not None):
+            raise ValueError("Aligned dialogue requires a fixed source_id and does not support music insertion fades.")
+        if self.captions and not self.narration_alignment_id:
+            raise ValueError("captions requires narration_alignment_id")
         return self
 
     start_seconds: float = Field(ge=0, allow_inf_nan=False, description="Start on the composition timeline.")
@@ -755,6 +761,11 @@ class ClipArgs(BaseModel):
     clip_id: str = Field(min_length=1, max_length=64)
 
 
+class InspectClipArgs(ClipArgs):
+    include_word_timings: bool = Field(default=False,
+        description="Read absolute composition seconds for every audible ASR or aligned narration word, gaps and speaking intervals.")
+
+
 class ExtendStillArgs(ClipArgs):
     seconds: float = Field(gt=0, allow_inf_nan=False, description="Additional seconds of the final still.")
 
@@ -892,7 +903,7 @@ EDITOR_TOOLS = (
                  UpdateVisualComponentArgs, "updateVisualComponent"),
     _editor_tool(
         "create_video",
-        "Create the first editable draft. In shots, arrange custom TSX (visual_component), fixed media, titles and native blocks (block_id + props) in playback order. Native blocks support narration, resources and transitions to an adjacent native block.",
+        "Create the first editable draft. In shots, arrange custom TSX (visual_component), fixed media, titles and native blocks (block_id + props) in playback order. Any shot may be silent. Add one aligned dialogue track across shots with insert_audio. Native blocks also support per-shot narration, resources and transitions.",
         CreateVideoArgs, "createVideo",
     ),
     _editor_tool(
@@ -957,7 +968,7 @@ EDITOR_TOOLS = (
         InspectSourceFramesArgs, "inspectSourceFrames",
     ),
     _editor_tool(
-        "insert_audio", "Place fixed audio on the current timeline at original speed. Set the level using gain_db.",
+        "insert_audio", "Place fixed audio on the current timeline at original speed. Use narration_alignment_id for cross-scene dialogue, optionally with synced captions.",
         InsertAudioArgs, "insertAudio",
     ),
     _editor_tool(
@@ -1010,7 +1021,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "generate_voice",
-        "Record one standalone narration clip using a permanent library voice_id (from search_voices/design_voice). For new promos, let create_video synthesize scene voiceovers in one call instead of calling generate_voice first; use generate_voice only for re-recording an existing clip or when the user explicitly requests one continuous unsegmented voice track.",
+        "Record one standalone narration clip using a permanent library voice_id (from search_voices/design_voice). Use one continuous recording for cross-scene speech, or synthesize individual spoken shots with create_video.",
         GenerateVoiceArgs,
         "recordVoice",
     ),
@@ -1035,7 +1046,7 @@ EDITOR_TOOLS = (
     _editor_tool(
         "inspect_clip",
         "Inspect one clip, its layout, transform, whole-object scale and position keyframes (clip-local ticks) and same-track neighbors on the current version.",
-        ClipArgs,
+        InspectClipArgs,
         "inspectClip",
     ),
     _editor_tool(
@@ -1183,150 +1194,76 @@ def _composition_style_summary(content) -> dict[str, Any] | None:
     }
 
 
-async def _resolve_aligned_caption_cues(db, project, content, audio_clip) -> list[dict[str, Any]]:
-    """Resolve aligned sentence/word cues for insert_text(from_audio_clip_id=...)."""
-    from app.editing.alignment import NarrationPayload, narration_words
-    from app.editing.caption_timing import chunk_timed_words, words_in_window
+async def _recording_accessible(db, project, snapshot) -> bool:
+    from app.editing.sources import snapshot_accessible_in_project
+    from app.models.tables import Asset
+
+    if snapshot_accessible_in_project(snapshot, owner_id=project.user_id, project_id=project.id):
+        return True
+    if (snapshot is None or snapshot.owner_id != project.user_id or snapshot.origin_project_id is not None
+            or snapshot.asset_id is None):
+        return False
+    # Older uploads carry project provenance through their owning Asset.
+    return await db.scalar(select(Asset.id).where(
+        Asset.id == snapshot.asset_id, Asset.project_id == project.id, Asset.user_id == project.user_id,
+    )) is not None
+
+
+async def _clip_word_ruler(db, project, content, clip):
+    from app.editing.alignment import project_word_timings
     from app.editing.source_selection import source_sentences
-    from app.editing.timing import seconds_to_ticks, source_ticks_to_output_ticks
+    from app.editing.validators import source_caption_matches_clip
     from app.models.tables import NarrationAlignment, SourceSnapshot
+    from app.tools.video.alignment_store import ready_alignment
 
-    obj = audio_clip.object
-    if not isinstance(obj, (AudioObject, SpeechObject, VideoObject)):
-        raise ValueError(
-            f"Clip {audio_clip.clip_id!r} is not an audio, speech, or video clip."
-        )
-    if audio_clip.source is None or audio_clip.source.source_range is None:
-        raise ValueError(
-            f"Clip {audio_clip.clip_id!r} has no bound source media window. "
-            "Align the recording first or pass direct text with start_seconds/end_seconds."
-        )
-    src = audio_clip.source
-    sr = src.source_range
-    timebase = content.settings.timebase
-
-    def sentence_cues(sentence_id, words, *, alignment=None, script_offset=0):
-        start_s, end_s = sr.start / SOURCE_TIMEBASE, sr.end / SOURCE_TIMEBASE
-        script_offset += sum(len(w["text"]) for w in words if w["end_s"] <= start_s and w["start_s"] < start_s)
-        visible = words_in_window(words, start_s, end_s)
-        cues = []
-        index = 0
-        for phrase in chunk_timed_words(visible, verbatim=True):
-            assert phrase.word_timings is not None
-            tokens = visible[index:index + len(phrase.word_timings)]
-            raw_text = "".join(w["text"] for w in tokens)
-            leading = len(raw_text) - len(raw_text.lstrip())
-            text_start = script_offset + leading
-            source_start = seconds_to_ticks(phrase.time_begin_ms / 1000)
-            source_end = seconds_to_ticks(phrase.time_end_ms / 1000)
-            out_start = audio_clip.range.start + source_ticks_to_output_ticks(source_start - sr.start, timebase)
-            out_end = audio_clip.range.start + source_ticks_to_output_ticks(source_end - sr.start, timebase)
-            script_offset += len(raw_text)
-            index += len(tokens)
-            if out_end <= out_start:
-                continue
-            if isinstance(obj, SpeechObject):
-                whole = phrase.text == obj.text and (out_start, out_end) == (audio_clip.range.start, audio_clip.range.end)
-                caption = CaptionDerivation(
-                    speech_object_id=obj.object_id, source_text_digest=speech_text_digest(obj.text),
-                    alignment=alignment.algorithm, narration_alignment_id=alignment.id,
-                    narration_content_digest=alignment.content_digest, sentence_id=sentence_id,
-                    text_start=None if whole else text_start, text_end=None if whole else text_start + len(phrase.text),
-                )
-            else:
-                caption = SourceCaptionDerivation(
-                    snapshot_id=src.snapshot_id, snapshot_digest=src.snapshot_digest, sentence_id=sentence_id,
-                    source_range=TimeRange(start=source_start, end=source_end),
-                    source_text_digest=speech_text_digest(phrase.text),
-                    alignment=alignment.algorithm if alignment else "faster-whisper-source-v1",
-                    narration_alignment_id=alignment.id if alignment else None,
-                    narration_content_digest=alignment.content_digest if alignment else None,
-                )
-            timings = []
-            offset = -leading
-            for word, (begin, end) in zip(tokens, phrase.word_timings, strict=True):
-                token = word["text"]
-                timings.append({
-                    "start_s": begin, "end_s": end,
-                    "text_start": offset + len(token) - len(token.lstrip()),
-                    "text_end": offset + len(token.rstrip()),
-                })
-                offset += len(token)
-            cues.append({
-                "sentence_id": sentence_id, "text": phrase.text, "output_start": out_start,
-                "output_end": out_end, "caption": caption, "word_timings": timings,
-            })
-        return cues
-
-    def narration_cues(row):
-        payload = NarrationPayload.model_validate(row.payload)
-        return [
-            cue for sentence in payload.sentences
-            for cue in sentence_cues(
-                sentence.sentence_id, narration_words(sentence), alignment=row,
-                script_offset=0 if isinstance(obj, SpeechObject) and obj.text == sentence.text else sentence.text_start,
-            )
-        ]
-
-    # 1. SpeechObject with explicit NarrationAlignmentRef
-    if isinstance(obj, SpeechObject):
-        if obj.alignment is None:
-            raise ValueError(
-                f"Speech clip {audio_clip.clip_id!r} has no narration alignment yet. "
-                "Call align_recording first or pass direct text with start_seconds/end_seconds."
-            )
-        alignment_row = await db.scalar(
-            select(NarrationAlignment).where(
-                NarrationAlignment.id == obj.alignment.alignment_id,
-                NarrationAlignment.owner_id == project.user_id,
+    if not isinstance(clip.object, (AudioObject, SpeechObject, VideoObject)):
+        raise ValueError("Choose an audio, speech, or video clip.")
+    src = clip.source
+    if src is None or src.source_range is None:
+        raise ValueError("Clip has no bound source window. Call align_recording first.")
+    snapshot = await db.get(SourceSnapshot, src.snapshot_id)
+    if not await _recording_accessible(db, project, snapshot) or snapshot.digest != src.snapshot_digest:
+        raise ValueError("The clip recording is unavailable in this project.")
+    ref = getattr(clip.object, "alignment", None)
+    alignment_id = ref.alignment_id if ref else None
+    digest = ref.content_digest if ref else None
+    if isinstance(clip.object, SpeechObject) and ref is None:
+        raise ValueError("Speech has no fixed word axis. Call align_recording first.")
+    if not ref and snapshot.kind == "audio":
+        # Old ordinary dialogue clips can already pin a specific word axis through their subtitles.
+        pins = {(c.object.caption.narration_alignment_id, c.object.caption.narration_content_digest)
+                for track in content.timeline.tracks if track.role == "caption" for c in track.clips
+                if source_caption_matches_clip(clip, c, content.settings.timebase)
+                and c.object.caption.narration_alignment_id}
+        if len(pins) > 1:
+            raise ValueError("This recording references multiple word axes. Select a pinned dialogue placement.")
+        if pins:
+            alignment_id, digest = pins.pop()
+        elif not (snapshot.meta or {}).get("words"):
+            alignment_id = await db.scalar(select(NarrationAlignment.id).where(
+                NarrationAlignment.owner_id == project.user_id, NarrationAlignment.audio_snapshot_id == snapshot.id,
                 NarrationAlignment.status.in_(("READY", "ALIGNED")),
-            )
-        )
-        if alignment_row is None or not alignment_row.payload:
-            raise ValueError(
-                f"Narration alignment for speech clip {audio_clip.clip_id!r} is not READY/ALIGNED yet."
-            )
-        return narration_cues(alignment_row)
+            ).order_by((NarrationAlignment.status == "READY").desc(), NarrationAlignment.created_at.desc(),
+                       NarrationAlignment.id).limit(1))
+    row = None
+    if alignment_id:
+        row, audio, payload = await ready_alignment(db, owner_id=project.user_id, alignment_id=alignment_id)
+        if audio.id != snapshot.id or (digest and digest != row.content_digest) or payload.source_timebase != SOURCE_TIMEBASE:
+            raise ValueError("The pinned word axis does not match the saved recording.")
+        sentences = payload.sentences
+    else:
+        words = (snapshot.meta or {}).get("words")
+        if not words or not snapshot.duration_ticks:
+            raise ValueError("Clip has no READY/ALIGNED word axis or ASR transcript. Call align_recording first.")
+        sentences = source_sentences(words, duration_ticks=snapshot.duration_ticks)
+    return project_word_timings(clip, sentences, timebase=content.settings.timebase), row
 
-    # 2. Audio/Video clip with a READY or ALIGNED NarrationAlignment row for its snapshot
-    alignment_rows = list(
-        await db.scalars(
-            select(NarrationAlignment)
-            .where(
-                NarrationAlignment.owner_id == project.user_id,
-                NarrationAlignment.audio_snapshot_id == src.snapshot_id,
-                NarrationAlignment.status.in_(("READY", "ALIGNED")),
-            )
-            .order_by(NarrationAlignment.created_at.desc())
-        )
-    )
-    alignment_row = next(
-        (r for r in alignment_rows if r.status == "READY"),
-        alignment_rows[0] if alignment_rows else None,
-    )
-    if alignment_row is not None and alignment_row.payload:
-        cues = narration_cues(alignment_row)
-        if cues:
-            return cues
 
-    # 3. Fallback: SourceSnapshot.meta ASR words (uploaded video/audio ASR)
-    snapshot = await db.scalar(
-        select(SourceSnapshot).where(
-            SourceSnapshot.id == src.snapshot_id,
-            SourceSnapshot.owner_id == project.user_id,
-        )
-    )
-    raw_words = ((snapshot.meta or {}).get("words") if snapshot is not None else None) or []
-    if snapshot is not None and raw_words and snapshot.duration_ticks:
-        sentences = source_sentences(raw_words, duration_ticks=int(snapshot.duration_ticks))
-        cues = [cue for sentence in sentences for cue in sentence_cues(sentence.sentence_id, sentence.words)]
-        if cues:
-            return cues
+async def _resolve_aligned_caption_cues(db, project, content, audio_clip) -> list[dict[str, Any]]:
+    from app.editing.narration_audio import aligned_caption_cues
 
-    raise ValueError(
-        f"Clip {audio_clip.clip_id!r} has no READY/ALIGNED narration alignment or ASR word transcript. "
-        "Call align_recording first, or call insert_text with direct text and start_seconds/end_seconds."
-    )
+    ruler, row = await _clip_word_ruler(db, project, content, audio_clip)
+    return aligned_caption_cues(audio_clip, ruler, timebase=content.settings.timebase, alignment=row)
 
 
 def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any]] | None = None):
@@ -1693,26 +1630,17 @@ async def edit_clip(
         extra.update(grade_extra)
     elif isinstance(args, InsertAudioArgs):
         from app.editing.revisions import fixed_audio_ops
-        from app.editing.sources import snapshot_accessible_in_project
         from app.editing.timing import output_ticks_to_source_ticks, source_ticks_to_output_ticks
         from app.models.tables import SourceSnapshot
 
         from app.tools.video.library_sfx import freeze_library_sfx
         snapshot = (await freeze_library_sfx(db, project, args.sfx_slug) if args.sfx_slug
                     else await db.get(SourceSnapshot, args.source_id))
-        if (
-            not snapshot_accessible_in_project(
-                snapshot, owner_id=project.user_id, project_id=project.id, kind="audio"
-            )
-            or not snapshot.duration_ticks
-        ):
+        if not await _recording_accessible(db, project, snapshot) or snapshot.kind != "audio" or not snapshot.duration_ticks:
             raise ValueError("Select a fixed audio source from the current project.")
         start = _ticks(args.start_seconds, rate)
-        source_start = (
-            output_ticks_to_source_ticks(_ticks(args.source_start_seconds, rate), rate)
-            if args.source_start_seconds > 0
-            else 0
-        )
+        source_start = (seconds_to_ticks(args.source_start_seconds) if args.narration_alignment_id
+                        else output_ticks_to_source_ticks(_ticks(args.source_start_seconds, rate), rate))
         if source_start >= snapshot.duration_ticks:
             raise ValueError("source_start_seconds must be within the audio recording duration.")
         remaining_source_ticks = snapshot.duration_ticks - source_start
@@ -1727,7 +1655,7 @@ async def edit_clip(
         if not start < end <= limit:
             raise ValueError("The audio must fit the source and the current composition duration.")
         meta = snapshot.meta or {}
-        origin = meta.get("origin") or {}
+        origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
         is_music = (
             origin.get("kind") in {"programmatic_score", "library_music"}
             or bool(meta.get("music"))
@@ -1735,6 +1663,8 @@ async def edit_clip(
         role = "music" if is_music else (
             "dialogue" if origin.get("video_narration_hash") else "effect"
         )
+        if args.narration_alignment_id:
+            role = "dialogue"
         if role != "music" and (source_end > snapshot.duration_ticks or args.fade_in_seconds is not None
                                 or args.fade_out_seconds is not None):
             raise ValueError("Only music can loop or use insertion fades.")
@@ -1756,12 +1686,22 @@ async def edit_clip(
                 while track_id in used_ids:
                     track_id = f"trk_editor_effect_{idx}"
                     idx += 1
-        else:
+        elif not args.narration_alignment_id:
             track_id = f"trk_editor_{role}"
             track = next((t for t in content.timeline.tracks if t.track_id == track_id), None)
             if track and (track.kind != "audio" or track.role != role):
                 raise ValueError("The destination track has a different role.")
-        if role == "music":
+        if args.narration_alignment_id:
+            from app.editing.narration_audio import aligned_dialogue_ops
+            from app.tools.video.alignment_store import ready_alignment
+
+            row, _, _ = await ready_alignment(db, owner_id=project.user_id, alignment_id=args.narration_alignment_id)
+            ops = aligned_dialogue_ops(
+                content, clip_id=f"clp_{identity.hex}", snapshot_id=snapshot.id, snapshot_digest=snapshot.digest,
+                alignment=row, start_ticks=start, end_ticks=end, source_start_ticks=source_start,
+                gain_db=args.gain_db, captions=args.captions,
+            )
+        elif role == "music":
             music = music_clips_for_window(
                 settings=content.settings, start=start, end=end, source_id=snapshot.id, digest=snapshot.digest,
                 source_ticks=snapshot.duration_ticks, id_stem=identity.hex, gain_db=args.gain_db,
@@ -1921,7 +1861,6 @@ async def edit_clip(
         from app.editing.edits import AddScene
         from app.editing.revisions import motion_block_ops
         from app.editing.schemas import Scene
-        from app.editing.timing import seconds_to_ticks
 
         start = _ticks(args.start_seconds, rate)
         end = _ticks(args.end_seconds, rate)
@@ -2868,6 +2807,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                         "transform_animations": _transform_animations(target[1].animations),
                         "object_animations": _object_animations(target[1].animations, content.settings.timebase),
                     }
+                    if getattr(args, "include_word_timings", False):
+                        scope["word_timings"], _ = await _clip_word_ruler(db, turn.project, content, target[1])
                 else:
                     page = clips[args.offset : args.offset + 24]
                     next_offset = args.offset + len(page)

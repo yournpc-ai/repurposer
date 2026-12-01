@@ -12,6 +12,7 @@ from fractions import Fraction
 import re
 from uuid import UUID
 
+from app.editing.alignment import clip_time_at_source_tick
 from app.editing.animation import derive_text_parts
 from app.editing.fonts import LAYOUT_VERSION, SEGMENTATION_VERSION, font_resources
 from app.editing.schemas import (
@@ -254,6 +255,11 @@ def _validate_clip_source(
         except ValueError as exc:
             _fail(problems, f"clip {clip.clip_id}: {exc}")
         return
+    if isinstance(obj, AudioObject) and obj.alignment is not None and (
+        src is None or src.snapshot_id != obj.alignment.audio_snapshot_id
+        or src.snapshot_digest != obj.alignment.audio_digest
+    ):
+        _fail(problems, f"clip {clip.clip_id}: audio alignment and snapshot differ")
     if isinstance(obj, SpeechObject):
         if clip.playback_rate != 1.0:
             _fail(problems, f"clip {clip.clip_id}: speech clips do not support playback_rate != 1.0")
@@ -557,6 +563,25 @@ def _validate_animation(
             )
 
 
+def source_caption_matches_clip(source: Clip, caption: Clip, timebase: int) -> bool:
+    derivation = getattr(caption.object, "caption", None)
+    if not isinstance(derivation, SourceCaptionDerivation) or not isinstance(source.object, (AudioObject, VideoObject)):
+        return False
+    src = source.source
+    if (source.scene_id != caption.scene_id or src is None or src.source_range is None
+            or src.snapshot_id != derivation.snapshot_id or src.snapshot_digest != derivation.snapshot_digest):
+        return False
+    ref = getattr(source.object, "alignment", None)
+    if ref and (ref.alignment_id != derivation.narration_alignment_id or ref.content_digest != derivation.narration_content_digest):
+        return False
+    window = derivation.source_range
+    return (
+        src.source_range.start <= window.start < window.end <= src.source_range.end
+        and caption.range.start == clip_time_at_source_tick(source, window.start, timebase)
+        and caption.range.end == clip_time_at_source_tick(source, window.end, timebase)
+    )
+
+
 def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> None:
     """Validate the COMPLETE candidate; raise ContentValidationError listing
     every violation found (one honest report, not the first failure)."""
@@ -669,35 +694,11 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
             if fact.get("kind") not in {"video", "audio"} or fact.get("digest") != derivation.snapshot_digest:
                 _fail(problems, f"clip {clip.clip_id}: source caption identity is invalid")
                 continue
-            source_clip = next(
-                (
-                    candidate for candidate in clips_by_id.values()
-                    if candidate.scene_id == clip.scene_id
-                    and isinstance(candidate.object, (VideoObject, AudioObject))
-                    and candidate.source is not None
-                    and candidate.source.snapshot_id == derivation.snapshot_id
-                ),
-                None,
-            )
-            if source_clip is None or source_clip.source.source_range is None:
-                _fail(problems, f"clip {clip.clip_id}: ASR caption has no source video window")
-                continue
-            source_range = source_clip.source.source_range
-            if (
-                derivation.source_range.start < source_range.start
-                or derivation.source_range.end > source_range.end
+            if not any(
+                source_caption_matches_clip(candidate, clip, content.settings.timebase)
+                for candidate in clips_by_id.values()
             ):
-                _fail(problems, f"clip {clip.clip_id}: ASR caption escapes its source video window")
-            expected_start = source_clip.range.start + source_ticks_to_output_ticks(
-                derivation.source_range.start - source_range.start,
-                content.settings.timebase,
-            )
-            expected_end = source_clip.range.start + source_ticks_to_output_ticks(
-                derivation.source_range.end - source_range.start,
-                content.settings.timebase,
-            )
-            if clip.range != TimeRange(start=expected_start, end=expected_end):
-                _fail(problems, f"clip {clip.clip_id}: ASR caption output time differs from its source window")
+                _fail(problems, f"clip {clip.clip_id}: ASR caption has no matching source and output window")
             if derivation.state == "derived" and derivation.source_text_digest not in {
                 speech_text_digest(clip.object.text), speech_text_digest(clip.object.text.split("\n", 1)[0]),
             }:

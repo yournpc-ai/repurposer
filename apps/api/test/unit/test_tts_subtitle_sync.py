@@ -286,26 +286,35 @@ async def test_insert_captions_slice_the_bound_word_axis_and_keep_local_offsets(
     words = [{"word": " " + token, "start": i + 0.125, "end": i + 0.625} for i, token in enumerate(tokens)]
     script = " ".join(tokens)
     source_id, alignment_id = uuid4(), uuid4()
+    from app.editing.schemas import speech_text_digest
+    from app.models.tables import NarrationAlignment, SourceSnapshot
+    from app.tools.video.alignment_store import _digests
+
+    project = SimpleNamespace(id=uuid4(), user_id=uuid4())
+    snapshot = SourceSnapshot(id=source_id, origin_project_id=project.id, owner_id=project.user_id,
+                              kind="audio", digest="a" * 64, duration_ticks=1080000, meta={"words": words})
+    rows = {(SourceSnapshot, source_id): snapshot}
     db = AsyncMock()
+    db.get.side_effect = lambda model, key: rows[(model, key)]
     if source == "speech":
-        obj = SpeechObject(kind="speech", object_id="obj_speech", text=script, provider=None, model=None, alignment={
-            "alignment_id": alignment_id, "content_digest": "b" * 64,
-            "audio_snapshot_id": source_id, "audio_digest": "a" * 64,
-        })
         payload = align_narration(text=script, asr={"words": words}, duration_ticks=1080000)
-        db.scalar.return_value = SimpleNamespace(
-            id=alignment_id, algorithm="faster-whisper-script-v1", content_digest="b" * 64,
-            payload=payload.model_dump(mode="json"),
-        )
+        row = NarrationAlignment(id=alignment_id, owner_id=project.user_id, audio_snapshot_id=source_id,
+                                 audio_digest=snapshot.digest, text_digest=speech_text_digest(script),
+                                 algorithm="faster-whisper-script-v1", normalization_version="v1",
+                                 provider="test", model="test", status="READY", payload=payload.model_dump(mode="json"))
+        row.timing_digest, row.content_digest = _digests(row, payload)
+        rows[NarrationAlignment, alignment_id] = row
+        obj = SpeechObject(kind="speech", object_id="obj_speech", text=script, provider=None, model=None, alignment={
+            "alignment_id": alignment_id, "content_digest": row.content_digest,
+            "audio_snapshot_id": source_id, "audio_digest": snapshot.digest,
+        })
     else:
         obj = AudioObject(kind="audio", object_id="obj_audio")
-        db.scalars.return_value = []
-        db.scalar.return_value = SimpleNamespace(meta={"words": words}, duration_ticks=1080000)
     clip = Clip(clip_id="clp_vo", range=TimeRange(start=2000, end=13000), source={
         "snapshot_id": source_id, "snapshot_digest": "a" * 64, "source_range": {"start": 90000, "end": 1080000},
     }, object=obj)
     content = CompositionContent(settings={"width": 1280, "height": 720, "timebase": 1000})
-    cues = await _resolve_aligned_caption_cues(db, SimpleNamespace(user_id=uuid4()), content, clip)
+    cues = await _resolve_aligned_caption_cues(db, project, content, clip)
     assert len(cues) >= 2
     assert " ".join(c["text"] for c in cues) == " ".join(tokens[1:])
     for cue in cues:

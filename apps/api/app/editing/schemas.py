@@ -1466,16 +1466,8 @@ class GeneratorObject(BaseModel):
         return hashlib.sha256(encoded).hexdigest()
 
 
-class AudioObject(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["audio"]
-    object_id: str = _ID
-    gain_db: float = Field(default=0.0, ge=-60, le=12)
-
-
 class NarrationAlignmentRef(BaseModel):
-    """源音频对齐的 Speech 所引用的 READY 对齐结果及不可变音频字节。"""
+    """固定词轨及音频字节身份，供已对齐的 speech 和 audio 共用。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1483,6 +1475,15 @@ class NarrationAlignmentRef(BaseModel):
     content_digest: str = Field(min_length=64, max_length=64)
     audio_snapshot_id: UUID
     audio_digest: str = Field(min_length=64, max_length=64)
+
+
+class AudioObject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["audio"]
+    object_id: str = _ID
+    gain_db: float = Field(default=0.0, ge=-60, le=12)
+    alignment: NarrationAlignmentRef | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 VoiceEmotion = Literal[

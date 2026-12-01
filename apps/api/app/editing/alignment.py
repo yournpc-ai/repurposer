@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -15,6 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.editing.animation import derive_text_parts
 from app.editing.schemas import (
     Animation,
+    Clip,
+    SpeechObject,
     Easing,
     Keyframe,
     NarrationAlignmentRef,
@@ -22,7 +26,8 @@ from app.editing.schemas import (
     TextPartTarget,
 )
 from app.editing.caption_timing import TimedWord
-from app.editing.timing import SOURCE_TIMEBASE, source_ticks_to_output_ticks
+from app.editing.source_selection import SourceSentence
+from app.editing.timing import SOURCE_TIMEBASE, quantize_ticks, seconds_to_ticks, source_ticks_to_output_ticks
 
 NARRATION_ALGORITHM = "faster-whisper-script-v1"
 NARRATION_NORMALIZATION = "nfkc-casefold-script-tokens-v1"
@@ -113,6 +118,76 @@ def narration_words(sentence: NarrationSentence) -> list[TimedWord]:
             start_s=word.start_tick / SOURCE_TIMEBASE, end_s=word.end_tick / SOURCE_TIMEBASE,
         ))
     return words
+
+
+def clip_time_at_source_tick(clip: Clip, tick: int, timebase: int) -> int:
+    """Map a source edge to the same absolute output tick for reads and captions."""
+    window = clip.source.source_range
+    if not window.start <= tick <= window.end:
+        raise ValueError("word timing escapes the clip source window")
+    if isinstance(clip.object, SpeechObject):
+        delta = source_ticks_to_output_ticks(tick, timebase) - source_ticks_to_output_ticks(window.start, timebase)
+    else:
+        delta = quantize_ticks(Fraction((tick - window.start) * timebase, SOURCE_TIMEBASE)
+                               / Fraction(str(clip.playback_rate)))
+    return min(clip.range.end, clip.range.start + delta)
+
+
+def project_word_timings(
+    clip: Clip, sentences: Sequence[NarrationSentence | SourceSentence], *, timebase: int,
+) -> dict:
+    """Project only audible source words, preserving script offsets and half-open windows."""
+    if clip.source is None or clip.source.source_range is None:
+        raise ValueError(f"Clip {clip.clip_id!r} has no bound source media window.")
+    window = clip.source.source_range
+    projected = []
+    speaking = []
+    previous_end = None
+    for sentence in sentences:
+        scripted = isinstance(sentence, NarrationSentence)
+        tokens = narration_words(sentence) if scripted else sentence.words
+        offset = sentence.text_start if scripted else 0
+        if isinstance(clip.object, SpeechObject) and clip.object.text == sentence.text:
+            offset = 0
+        words = []
+        for index, token in enumerate(tokens):
+            text = token["text"]
+            text_offset = offset
+            offset += len(text)
+            if scripted:
+                word = sentence.words[index]
+                start, end = word.start_tick, word.end_tick
+                word_id, timing = word.word_id, word.timing
+            else:
+                start, end = seconds_to_ticks(token["start_s"]), seconds_to_ticks(token["end_s"])
+                word_id, timing = f"{sentence.sentence_id}_w{index + 1}", "asr"
+            if start >= window.end or (end <= window.start and start < window.start):
+                continue
+            start, end = max(window.start, start), min(window.end, end)
+            first = clip_time_at_source_tick(clip, start, timebase)
+            last = clip_time_at_source_tick(clip, end, timebase)
+            gap = None if previous_end is None else max(0, first - previous_end) / timebase
+            words.append({
+                "word_id": word_id,
+                "text": text, "text_offset": text_offset,
+                "timing": timing,
+                "source_start_tick": start, "source_end_tick": end,
+                "start_s": first / timebase, "end_s": last / timebase, "gap_before_s": gap,
+            })
+            previous_end = last
+            if timing != "interpolated" and last > first:
+                if speaking and first <= speaking[-1][1]:
+                    speaking[-1][1] = max(last, speaking[-1][1])
+                else:
+                    speaking.append([first, last])
+        if words:
+            projected.append({
+                "sentence_id": sentence.sentence_id, "text": "".join(w["text"] for w in words).strip(),
+                "start_s": words[0]["start_s"], "end_s": max(w["end_s"] for w in words), "words": words,
+            })
+    return {"sentences": projected, "speaking_intervals": [
+        {"start_s": start / timebase, "end_s": end / timebase} for start, end in speaking
+    ]}
 
 
 class NarrationPayload(BaseModel):

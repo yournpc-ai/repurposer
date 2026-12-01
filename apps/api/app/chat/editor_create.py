@@ -678,8 +678,8 @@ class FirstMotionBlock(SelectedMotionBlock):
         min_length=1,
         max_length=2000,
         description=(
-            "Spoken voiceover for this act (default primary path; omit only on silent punch-cut beats or when using "
-            "voiceover_snapshot_id). Write natural complete sentences that read aloud as one cohesive, elegant essay "
+            "Optional spoken voiceover for this act. Omit on any visual-only beat, for later dialogue placement, or when using "
+            "voiceover_snapshot_id. Write natural complete sentences that read aloud as one cohesive, elegant essay "
             "across acts—never telegraphic noun lists or literal UI-label recitation. Supports '<#0.3#>' pause tags "
             "and restrained '(breath)'."
         ),
@@ -727,8 +727,8 @@ class CreateVideoArgs(BaseModel):
         default=None,
         exclude_if=lambda v: v is None,
         description=(
-            "Optional fixed continuous narration from generate_voice (use only when mid-sentence cross-act cuts with "
-            "zero inter-act pauses are explicitly needed). Its word timeline drives start_cue_phrase / end_cue_phrase."
+            "Optional fixed continuous narration from generate_voice for phrase-driven native blocks (when "
+            "continuous speech drives the cuts). For arbitrary shot windows use insert_audio after creation. Its word timeline drives start_cue_phrase / end_cue_phrase."
         ),
     )
     motion_blocks: list[FirstMotionBlock] = Field(

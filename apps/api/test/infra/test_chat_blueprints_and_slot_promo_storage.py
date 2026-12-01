@@ -416,6 +416,7 @@ async def test_skills_api_endpoints_owner_isolation_and_fonts(database, installe
             "talking-head-video",
             "text-animation",
             "knowledge-explainer",
+            "vlog-editing",
         }
         ext_bp = next(
             o for o in available
