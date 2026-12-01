@@ -201,3 +201,178 @@ async def test_private_voice_blocks_publish_before_saving(database):
         assert report.json()["blocking_issues"] == detail["blocking_issues"]
     async with database() as db:
         assert await db.scalar(select(func.count()).select_from(SkillVersion)) == 0
+
+
+@pytest.mark.parametrize(("targets", "timed_words"), [
+    (("word",), False), (("line",), False), ((), True), (("word", "line"), True),
+    (("grapheme", "line"), True),
+])
+@pytest.mark.asyncio
+async def test_numbered_text_keeps_its_public_word_and_animation_clocks(database, targets, timed_words):
+    from app.editing.animation import derive_text_parts
+    from app.skills.slot_fill import _composition_content
+    from app.skills.templatize import load_composition_template, run_templatize
+
+    original = "  Source\tco-op!\r\n\nWord  👩‍💻"
+    words = derive_text_parts(original, "word")
+    windows = [{"start_s": i / 10, "end_s": (i + 1) / 10} for i in range(len(words))]
+    animations = [{
+        "animation_id": kind, "target_object_id": "title", "property": prop,
+        "text_part": {"kind": kind, "part_ids": [p.part_id for p in derive_text_parts(original, kind)],
+                      "stagger": 3000},
+        "keyframes": [{"at": 0, "value": values[0]}, {"at": 3000, "value": values[1]}],
+    } for kind, prop, values in (
+        ("word", "opacity", (0.3, 1)), ("line", "transform.position", ([0, 4], [0, 0])),
+        ("grapheme", "text.color", ("#001122", "#334455")),
+    ) if kind in targets]
+    clip = {"clip_id": "title", "range": {"start": 0, "end": 180000}, "animations": animations,
+            "object": {"kind": "text", "object_id": "title", "text": original,
+                       "layout": {"x": 0, "y": 0, "width": 320, "height": 180},
+                       "style": {"color": "#223344", "font_size": 20}}}
+    if timed_words:
+        clip["primitives"] = {"typography": {
+            "word_windows": windows, "position_px": [[0, 0], [0, 0]], "wght": [400, 700],
+            "letter_spacing_px": [0, 0], "line_height": [1, 1], "reveal": [0, 1], "stroke_length_px": 0,
+        }}
+    content = CompositionContent(settings={"width": 320, "height": 180}, timeline={"tracks": [
+        {"kind": "visual", "track_id": "type", "role": "title", "order": 0, "clips": [clip]},
+    ]})
+    owner = await _user(database)
+    project = await _project(database, owner)
+    async with database() as db:
+        comp, version, _ = await apply_composition_edits(
+            db, owner_id=owner, origin_project_id=project, name="numbered edit", content=content,
+        )
+        source = compile_video_spec(content, {}, composition_id=comp.id, version_id=version.id,
+                                    content_digest=version.content_digest)["tracks"][0]["clips"][0]
+        result, _ = await run_templatize(db, owner_id=owner, composition_version_id=version.id,
+                                         save=True, publish_ready_check=True, resolve_asset_urls=False)
+        skill = await db.get(SkillVersion, UUID(result["skill_version_id"]))
+        bp, spec = load_composition_template(skill)
+    assert result["public_eligible"] and result["blocking_issues"] == []
+    redacted = spec["tracks"][0]["clips"][0]
+    obj = redacted["object"]
+    if "grapheme" in targets:
+        assert "·" in obj["text"] and "[" not in obj["text"] and "]" not in obj["text"]
+        assert len(derive_text_parts(obj["text"], "grapheme")) == len(derive_text_parts(original, "grapheme"))
+        assert obj["text"].startswith("  ") and "\t" in obj["text"] and "\r\n\n" in obj["text"]
+    else:
+        marker = "\u2060" if timed_words else ""
+        assert obj["text"] == f"  [01]\t[01]{marker}\r\n\n[01]  [01]"
+    for animation, updated in zip(source["animations"], redacted["animations"], strict=True):
+        old_part = next(p for p in source["object"]["parts"] if p["part_id"] == animation["target_text_part_id"])
+        new_part = next(p for p in obj["parts"] if p["part_id"] == updated["target_text_part_id"])
+        assert old_part["kind"] == new_part["kind"] and updated["keyframes"] == animation["keyframes"]
+        before = [p for p in source["object"]["parts"] if p["kind"] == old_part["kind"]]
+        after = [p for p in obj["parts"] if p["kind"] == new_part["kind"]]
+        assert before.index(old_part) == after.index(new_part)
+        if old_part["kind"] == "grapheme" and old_part["text"] in {"!", "👩‍💻"}:
+            assert new_part["text"] == "·"
+        assert updated["animation_id"].endswith(":" + new_part["part_id"])
+        start, end = new_part["text_range"]["start"], new_part["text_range"]["end"]
+        assert obj["text"][start:end] == new_part["text"]
+    if timed_words:
+        parts = [p for p in obj["parts"] if p["kind"] == "word"]
+        assert len(parts) == len(windows)
+        if "grapheme" not in targets:
+            assert [p["text"] for p in parts] == ["[01]", "[01]", "\u2060", "[01]", "[01]"]
+        assert redacted["primitives"]["typography"]["word_windows"] == windows
+
+    refill = _composition_content(bp, spec, {"[01]": "Fresh words\nAnother line"}, {})
+    filled = refill.timeline.tracks[0].clips[0]
+    for animation in filled.animations:
+        expected = derive_text_parts(filled.object.text, animation.text_part.kind)
+        assert animation.text_part.part_ids == [p.part_id for p in expected]
+    if timed_words:
+        remapped = filled.primitives["typography"]["word_windows"]
+        assert len(remapped) == len(derive_text_parts(filled.object.text, "word"))
+        assert remapped[0].start_s == windows[0]["start_s"] and remapped[-1].end_s == windows[-1]["end_s"]
+
+
+@pytest.mark.parametrize(("family", "timed"), [("line", False), ("word", False), (None, True), ("word", True)])
+def test_two_visible_numbers_preserve_punctuation_targets_and_windows(family, timed):
+    from app.editing.animation import derive_text_part_families, derive_text_parts
+    from app.skills.slot_fill import _editable_animations, _word_windows
+    from app.skills.templatize import _numbered_text
+
+    original = "Hello, world!"
+    kinds = {"line"} | ({family} if family else set())
+    old_parts = derive_text_part_families(original, kinds)
+    selected = []
+    if family == "word":
+        selected = derive_text_parts(original, "word")[1:3]  # comma and "world"
+    elif family == "line":
+        selected = derive_text_parts(original, "line")
+    keys = [{"at": 0, "value": 0.0}, {"at": 3000, "value": 1.0}]
+    animations = [{"animation_id": "reveal:" + part.part_id, "property": "opacity",
+                   "keyframes": keys, "target_text_part_id": part.part_id} for part in selected]
+    clip = {"object": {"text": original, "parts": [part.model_dump() for part in old_parts]},
+            "animations": animations}
+    windows = [{"start_s": i / 4, "end_s": (i + 1) / 4} for i in range(4)]
+    if timed:
+        clip["primitives"] = {"typography": {"word_windows": windows}}
+    _numbered_text(clip, 3, "[03]")
+    assert clip["object"]["text"] == "[03] [03]"
+    words = [p for p in clip["object"]["parts"] if p["kind"] == "word"]
+    if family == "word" or timed:
+        assert [p["text"] for p in words] == ["[03]", " " if timed else "", "[03]", ""]
+        assert len({part["part_id"] for part in words}) == 4
+    if timed:
+        assert clip["primitives"]["typography"]["word_windows"] == windows
+        assert _word_windows(windows, "Nice, planet!") == windows
+    if family:
+        exact = {"range": {"start": 0, "end": 180000}, "animations": [{
+            "animation_id": "reveal", "property": "opacity", "keyframes": [{"at": 0}, {"at": 3000}],
+            "text_part": {"kind": family, "stagger": 0},
+        }]}
+        [refill] = _editable_animations(exact, clip, {"object_id": "title", "text": "Nice, planet!"})
+        expected = derive_text_parts("Nice, planet!", family)
+        if family == "word":
+            expected = expected[1:3]
+        assert refill["text_part"]["part_ids"] == [part.part_id for part in expected]
+        assert refill["keyframes"] == keys
+
+
+def test_repeated_punctuation_and_standalone_emoji_keep_distinct_clocks():
+    from app.skills.templatize import _numbered_words
+
+    text, parts = _numbered_words("Hi!!! 👩‍💻?", "[03]", {"line", "word"}, timed=True)
+    words = [p for p in parts if p.kind == "word"]
+    assert text.replace("\u2060", "") == "[03] [03]"
+    assert len(words) == len({p.part_id for p in words}) == 6
+    assert [p.text for p in words if p.text == "[03]"] == ["[03]", "[03]"]
+    assert all(p.text_range.end > p.text_range.start for p in words[:-1])
+
+
+@pytest.mark.parametrize(("size", "label"), [
+    ((319, 180), "16:9"), ((181, 320), "9:16"), ((403, 301), "4:3"), ((301, 401), "3:4"),
+    ((301, 200), "3:2"), ((201, 300), "2:3"), ((159, 201), "4:5"), ((253, 200), "5:4"),
+    ((103, 101), "1:1"), ((463, 200), "21:9"), ((193, 101), "21:11"),
+    ((328, 180), "16:9"),  # inclusive 2.5% boundary
+])
+def test_only_printed_plate_ratio_is_normalized(size, label, monkeypatch):
+    from PIL import Image, ImageDraw
+
+    from app.skills.templatize import _plate, _plate_size
+
+    labels = []
+    paint = ImageDraw.ImageDraw.text
+
+    def capture(draw, position, text, *args, **kwargs):
+        labels.append(text)
+        return paint(draw, position, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", capture)
+    assert _plate_size(*size) == size
+    with Image.open(io.BytesIO(_plate(3, "image", *size))) as plate:
+        plate.load()
+        assert plate.size == size
+    assert labels == ["03", "IMAGE   /   " + label]
+
+
+def test_numbered_text_gate_rejects_stray_closing_bracket():
+    from app.skills.templatize import _is_numbered_text
+
+    assert _is_numbered_text("[03] [03]", "[03]")
+    assert _is_numbered_text("0303· 0303·", "[03]")
+    assert not _is_numbered_text("0303] 0303]", "[03]")

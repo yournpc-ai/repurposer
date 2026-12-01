@@ -514,6 +514,7 @@ const en = {
     shelf: {
       tabs: {
         "discover": "Discover",
+        "templates": "Templates",
         "vlog": "Vlog",
         "visual-craft": "Visual Craft",
         "product-promo": "Product & Demo",

@@ -60,14 +60,17 @@ function mapApiItem(item: ShowcaseDemoApiItem): Demo {
   }
 }
 
-const familiesInOrder = ["discover", "vlog", "visual-craft", "product-promo", "explainers"]
+const familiesInOrder = ["discover", "templates", "vlog", "visual-craft", "product-promo", "explainers"]
 
 function buildFamilies(demos: Demo[]) {
   return familiesInOrder.map((id) => {
     const groups = new Map<string, Demo[]>()
+    const groupBySection = id !== "discover" && id !== "templates"
     for (const demo of demos) {
-      if (id === "discover" ? demo.featured === false : demo.category !== id) continue
-      const section = id === "discover" ? id : demo.section
+      if (Boolean(demo.templateReference) !== (id === "templates")) continue
+      if (id === "discover" && demo.featured === false) continue
+      if (groupBySection && demo.category !== id) continue
+      const section = groupBySection ? demo.section : id
       const group = groups.get(section)
       if (group) group.push(demo)
       else groups.set(section, [demo])

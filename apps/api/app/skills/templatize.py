@@ -22,7 +22,7 @@ from fastapi import HTTPException
 from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import func, select
 
-from app.editing.animation import derive_text_part_families, derive_text_parts
+from app.editing.animation import _part, derive_text_part_families, derive_text_parts
 from app.editing.catalog import build_sound_spec, sound_spec_digest
 from app.editing.fonts import DISPLAY_FONTS, FONT_FILES, font_resources, font_storage_key
 from app.editing.schemas import (
@@ -79,6 +79,15 @@ def _plate_size(width, height) -> tuple[int, int]:
     return w * scale, h * scale
 
 
+def _plate_aspect_label(width, height):
+    ratio = Fraction(width, height)
+    for w, h in ((16, 9), (9, 16), (4, 3), (3, 4), (3, 2), (2, 3), (4, 5), (5, 4), (1, 1), (21, 9)):
+        if abs(ratio / Fraction(w, h) - 1) <= Fraction(1, 40):
+            return f"{w}:{h}"
+    approximate = ratio.limit_denominator(16) or ratio
+    return f"{approximate.numerator}:{approximate.denominator}"
+
+
 def _plate(number: int, kind: str, width: int, height: int, *, color_index: int | None = None) -> bytes:
     bg, ink = _MORANDI[(number - 1 if color_index is None else color_index) % len(_MORANDI)]
     image = Image.new("RGB", (width, height), bg)
@@ -95,8 +104,7 @@ def _plate(number: int, kind: str, width: int, height: int, *, color_index: int 
         box = font.getbbox(code)
     draw.text(((width - box[0] - box[2]) / 2, (height - box[1] - box[3]) / 2),
               code, font=font, fill=ink)
-    ratio = Fraction(width, height)
-    corner = f"{_ROLES[kind][1].upper()}   /   {ratio.numerator}:{ratio.denominator}"
+    corner = f"{_ROLES[kind][1].upper()}   /   {_plate_aspect_label(width, height)}"
     small = font.font_variant(size=max(1, round(short * .032)))
     draw.text((2 * inset, height - 2 * inset), corner, font=small, fill=ink, anchor="ls")
     stream = io.BytesIO()
@@ -180,51 +188,117 @@ def _slot_paths(clip):
                 yield from _motion_copy(obj["props"][key], ("object", "props", key))
 
 
+def _numbered_words(original, code, kinds, *, timed=False):
+    words = derive_text_parts(original, "word")
+    visible = [not all(unicodedata.category(c).startswith("P") for c in word.text) for word in words]
+    if words and not any(visible):
+        visible[0] = True
+    last_visible = max((i for i, show in enumerate(visible) if show), default=-1)
+    keep_words = "word" in kinds
+    pieces, spans, empty_positions = [], [], set()
+    cursor = length = 0
+    previous_code = False
+    for i, word in enumerate(words):
+        start, end = word.text_range.start, word.text_range.end
+        gap = original[cursor:start]
+        pieces.append(gap)
+        length += len(gap)
+        if gap:
+            previous_code = False
+        cursor = end
+        replacement = ""
+        if visible[i]:
+            if previous_code:
+                pieces.append(" ")
+                length += 1
+            replacement = code
+            previous_code = True
+        elif keep_words:
+            # HTML increments its word-window cursor only for a nonempty span.
+            # Reuse a separator if one follows the punctuation, leaving the
+            # printed string exactly "[03] [03]" for "Hello, world!".
+            if timed and i < last_visible:
+                following = original[end:end + 1]
+                if following.isspace() and following not in {"\r", "\n"}:
+                    replacement = following
+                    cursor += 1
+                    previous_code = False
+                elif previous_code and visible[i + 1] and not following.isspace():
+                    replacement = " "
+                    previous_code = False
+                else:
+                    replacement = "\u2060"
+            # An empty target preserves the original ordinal and its keyframes.
+            # Consecutive empty ranges need distinct, content-derived part IDs.
+            if not replacement:
+                if length in empty_positions:
+                    replacement = "\u2060"
+                else:
+                    empty_positions.add(length)
+        pieces.append(replacement)
+        spans.append((length, length + len(replacement)))
+        length += len(replacement)
+    pieces.append(original[cursor:])
+    text = "".join(pieces)
+    parts = derive_text_part_families(text, kinds - {"word"})
+    if keep_words:
+        chars = list(text)
+        lines = {old.text_range.start: new.text_range for old, new in zip(
+            derive_text_parts(original, "line"), derive_text_parts(text, "line"), strict=True)}
+        parts.extend(_part("word", chars, start, end, lines[word.layout_range.start])
+                     for word, (start, end) in zip(words, spans, strict=True))
+    return text, parts
+
+
 def _numbered_text(clip, number, code):
     obj = clip["object"]
     old = obj["parts"]
-    targeted = any(a.get("target_text_part_id") for a in clip["animations"])
-    typography = (clip.get("primitives") or {}).get("typography") or {}
-    new_text = code
-    if targeted or typography.get("word_windows"):
-        # Mirror the original word/grapheme/line topology with public digits. A
-        # ZWJ emoji maps to one neutral bracket, and a word-internal hyphen to a
-        # digit so it remains inside that word. This keeps every stagger target.
-        original = obj["text"]
-        graphemes = derive_text_parts(original, "grapheme")
+    old_kinds = {part["part_id"]: part["kind"] for part in old}
+    targeted = {old_kinds[a["target_text_part_id"]] for a in clip["animations"] if a.get("target_text_part_id")}
+    kinds = set(old_kinds.values())
+    windows = (clip.get("primitives") or {}).get("typography", {}).get("word_windows")
+    if windows:
+        kinds.add("word")
+    original = obj["text"]
+    if "grapheme" in targeted:
+        # Preserve every grapheme as well as any simultaneous word/line targets.
+        # Replacing an internal hyphen with a digit keeps its enclosing word whole.
         words = derive_text_parts(original, "word")
-        joiners = {"'", "’", "-", "‐", "‑"}
-        digits = f"{number:02d}"
-        chars, cursor, wi = [], 0, 0
-        for i, g in enumerate(graphemes):
-            start, end = g.text_range.start, g.text_range.end
-            chars.append(original[cursor:start])  # only explicit line breaks
+        digits, pieces, cursor, wi = f"{number:02d}", [], 0, 0
+        for i, grapheme in enumerate(derive_text_parts(original, "grapheme")):
+            start, end = grapheme.text_range.start, grapheme.text_range.end
+            pieces.append(original[cursor:start])
             while wi < len(words) and words[wi].text_range.end <= start:
                 wi += 1
             inside = wi < len(words) and words[wi].text_range.start < start < words[wi].text_range.end
-            if g.text.isspace():
-                replacement = " "
-            elif all(unicodedata.category(c)[0] in "LNM" for c in g.text) or g.text in joiners and inside:
+            if grapheme.text.isspace():
+                replacement = grapheme.text
+            elif inside or all(unicodedata.category(c)[0] in "LNM" for c in grapheme.text):
                 replacement = digits[i % len(digits)]
             else:
-                replacement = "]"
-            chars.append(replacement)
+                replacement = "·"
+            pieces.append(replacement)
             cursor = end
-        chars.append(original[cursor:])
-        new_text = "".join(chars)
-    new = [part.model_dump(mode="json") for part in
-           derive_text_part_families(new_text, {part["kind"] for part in old})]
-    if targeted:
-        remap = {}
-        for kind in {part["kind"] for part in old}:
-            before = [p["part_id"] for p in old if p["kind"] == kind]
-            after = [p["part_id"] for p in new if p["kind"] == kind]
-            remap.update(zip(before, after, strict=True))
-        for animation in clip["animations"]:
-            target = animation.get("target_text_part_id")
-            if target:
-                animation["target_text_part_id"] = remap[target]
-    obj.update(text=new_text, parts=new)
+        pieces.append(original[cursor:])
+        text = "".join(pieces)
+        parts = derive_text_part_families(text, kinds)
+    elif targeted or windows:
+        text, parts = _numbered_words(original, code, kinds, timed=bool(windows))
+    else:
+        text = code
+        parts = derive_text_part_families(text, kinds)
+    remap = {}
+    for kind in targeted:
+        before = [part["part_id"] for part in old if part["kind"] == kind]
+        after = [part.part_id for part in parts if part.kind == kind]
+        remap.update(zip(before, after, strict=True))
+    for animation in clip["animations"]:
+        if target := animation.get("target_text_part_id"):
+            animation["target_text_part_id"] = remap[target]
+            suffix = ":" + target
+            if animation["animation_id"].endswith(suffix):
+                animation["animation_id"] = animation["animation_id"][:-len(suffix)] + ":" + remap[target]
+    obj.update(text=text, parts=[part.model_dump(mode="json") for part in parts])
 
 
 def build_template(content: CompositionContent | dict, spec: dict, facts: dict, *, source_digest=None):
@@ -621,8 +695,9 @@ def audit_template(spec, slots, files, facts):
 
 
 def _is_numbered_text(value, code):
-    return bool(code and isinstance(value, str) and value.strip()
-                and re.fullmatch(r"[\d\s\[\]]+", value))
+    return bool(code and isinstance(value, str) and value.replace("\u2060", "").strip()
+                and re.fullmatch(r"[\d\s\[\]·\u2060]+", value)
+                and "]" not in re.sub(r"\[\d+\]", "", value))
 
 
 async def _owned_facts(db, owner_id, version):
