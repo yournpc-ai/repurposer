@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.candidate_correction import CandidateRejected, CandidateScope
 from app.agents.tool_loop import (
+    BatchDeclared,
     QuietProseSuppressed,
     ReadExecuting,
     TerminalRefusal,
@@ -143,6 +144,7 @@ class PlanTurn:
         # request_id (a repair-loop retry of the SAME call replays; distinct
         # calls mint distinct ids).
         self._video_call_counter: int = 0
+        self._freeze_group: str | None = None
         # Turn state (filled by the assembly below and the executions):
         from app.chat.conversation_context import working_context
         self.working = working_context(conversation)
@@ -685,6 +687,7 @@ class PlanTurn:
         PERCEPTION call short-circuits the seats above: reads are dispatched
         to the family registry and ride back as a ToolObservation (the loop
         iterates — 终态工具一调即停 covers the terminal tools only)."""
+        from app.agents.tool_progress import current_group_id
         from app.chat.editor import EDITOR_NAMES, execute_editor
 
         delivered = bool((getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"))
@@ -695,6 +698,9 @@ class PlanTurn:
             return ToolObservation("Report the confirmation status before taking another action.", ok=False)
         if name in {"create_video", "instantiate_skill_blueprint"} and self.pending_q and (self.pending_q.question or {}).get("items"):
             return ToolObservation("Resolve the pending creative choices before saving the first version.", ok=False)
+        if (name in {"create_video", "instantiate_skill_blueprint"} and self._freeze_group
+                and self._freeze_group == current_group_id()):
+            return ToolObservation("Submit the first draft after the director ledger freeze completes.", ok=False)
         if name == "update_focus":
             return ToolObservation("Focus updated.", ok=True, context_lifetime="call", persist=False)
         if name == "set_step_status":
@@ -761,6 +767,43 @@ class PlanTurn:
         return result
 
     async def _dispatch(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal | CandidateRejected:
+        if name == "probe_reference_video":
+            from app.chat.video_turn_seats import probe_reference_seat
+            return await probe_reference_seat(self.db, self.project, params.snapshot_id)
+        if name == "freeze_director_ledger":
+            from app.chat.video_turn_seats import freeze_director_ledger_seat
+            if self.pending_q is not None:
+                return ToolObservation("Resolve the open question before freezing the director ledger.", ok=False)
+            frozen = await freeze_director_ledger_seat(self, params)
+            if frozen.ok:
+                self._freeze_group = None
+            return frozen
+        if name in {"search_stock_media", "import_stock_media"}:
+            from app.models.database import AsyncSessionLocal
+            from app.tools.video.stock_media import StockMediaError, import_stock_candidate, search_stock_candidates
+
+            try:
+                async with AsyncSessionLocal() as db:
+                    if name == "search_stock_media":
+                        result = await search_stock_candidates(
+                            db, project=self.project, conversation_id=self.conversation_id,
+                            query=params.query, media_type=params.media_type, turn_id=self.turn_id,
+                        )
+                        result = {**result, "members": [
+                            {key: value for key, value in member.items() if key != "media_url"}
+                            for member in result["members"]
+                        ]}
+                    else:
+                        result = await import_stock_candidate(
+                            db, project=self.project, conversation_id=self.conversation_id,
+                            candidate_set_id=params.candidate_set_id, member_index=params.member_index, turn_id=self.turn_id,
+                        )
+                        result = {**result, "origin": {
+                            key: value for key, value in result["origin"].items() if key != "media_url"
+                        }}
+            except StockMediaError as exc:
+                return ToolObservation(str(exc), ok=False)
+            return ToolObservation(json.dumps(result, ensure_ascii=False), context_lifetime="project")
         if name == "load_skill":
             from app.chat.video_turn_seats import load_skill_seat
             return await load_skill_seat(self.db, self.project, self, params)
@@ -1254,13 +1297,6 @@ class PlanTurn:
         # flushes (the queued prose IS the reply), a rejection-marked queue
         # drops (every queued word was rejected speech).
         await self._resolve_deferred()
-        if getattr(self, "_editor_delivery", None) and (not normal_completion or not result.prose.strip()):
-            message = await _create_message(
-                self.db, self.conversation_id, "assistant",
-                _design_no_progress_text(self.text, version_saved=True, delivered=True), turn_id=self.turn_id,
-            )
-            await self._stamp_turn_metadata(message, completed=True)
-            return message, self.settled_pending
         if self.turn_id and (result.no_progress_tool or result.exhausted or result.ended_by):
             from app.chat.editor_recovery import compose_graceful_partial_reply
             from app.chat.service import _lock_turn_for_transcript_write, _prefers_zh
@@ -1287,6 +1323,13 @@ class PlanTurn:
                 await self._stamp_video_presentation(message)
                 await self._stamp_turn_metadata(message, completed=False)
                 return message, self.settled_pending
+        if getattr(self, "_editor_delivery", None) and (not normal_completion or not result.prose.strip()):
+            message = await _create_message(
+                self.db, self.conversation_id, "assistant",
+                _design_no_progress_text(self.text, version_saved=True, delivered=True), turn_id=self.turn_id,
+            )
+            await self._stamp_turn_metadata(message, completed=True)
+            return message, self.settled_pending
         if result.no_progress_tool is not None:
             video_read = self._video_presentation_pending
             assistant_message = await _create_message(
@@ -1707,6 +1750,14 @@ async def run_plan_turn(
         return opening_history
 
     available_tools = [*intent_router.tools, *context_tools]
+
+    async def observe_batch(event):
+        if isinstance(event, BatchDeclared):
+            turn._freeze_group = next((member.group_id for member in event.members
+                                       if member.tool_name == "freeze_director_ledger"), None)
+        if on_loop_event is not None:
+            await on_loop_event(event)
+
     result = await intent_router.call_loop(
         turn.execute,
         dialogue=dialogue,
@@ -1718,7 +1769,7 @@ async def run_plan_turn(
         on_tool_call=on_tool_call,
         on_tool_ready=on_tool_ready,
         on_interim_prose=interim_prose_hook,
-        on_loop_event=on_loop_event,
+        on_loop_event=observe_batch,
         should_stop_rejection=video_rejection_stop,
         refresh_context=context_reader,
         restore_context=restore_opening_history if conversation_context else None,

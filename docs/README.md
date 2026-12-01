@@ -8,9 +8,9 @@
 | 产品目标、用户如何创作与修订 | [产品要求](PRD.md)、[用户旅程](JOURNEYS.md) |
 | Agent 与 Native Tools 长期产品合同 | [总合同](tasks/new-agent.md) |
 | 当前里程碑、排期与开放项 | [进度 §0](PROGRESS.md) |
-| 作品版本、编辑与渲染 | [Video Project](VIDEO_PROJECT.md)、[Video Editor](VIDEO_EDITOR.md)、[Renderer](RENDERING.md) |
+| 作品版本、编辑与渲染 | [Video Project](VIDEO_PROJECT.md)、[Video Editor](VIDEO_EDITOR.md)、[Renderer](RENDERING.md)、[引擎与创作规划](tasks/nextgen-video-engine-and-creation-plan.md) |
 | BGM、旁白、音效来源与落轨 | [声音合同](MUSIC_ARCHITECTURE.md) |
-| Chat 与媒体界面的通用设计系统 | [UI 规范](UI_GUIDELINES.md)、[Clean 合同](tasks/affectui-migration.md) |
+| Chat 与媒体界面的通用设计系统 | [UI 规范](UI_GUIDELINES.md) |
 | 权限、费用、支付与数据库迁移 | [Billing](BILLING.md)、[支付](PAYMENTS.md)、[迁移](DATABASE_MIGRATIONS.md) |
 | 生产排障与部署验收 | [生产排障](PRODUCTION_DEBUGGING.md) |
 | 测试体系、验收纪律与复测 | [测试体系](TESTING.md)、[验证](VERIFICATION.md) |

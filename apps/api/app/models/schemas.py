@@ -1487,6 +1487,26 @@ class ImportSfxArgs(BaseModel):
         return tolerate_null_keys(data, "pending_disposition")
 
 
+class ProbeReferenceVideoArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_id: UUID = Field(description="A fixed video source in this project.")
+
+
+class SearchStockMediaArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    query: str = Field(min_length=1, max_length=200)
+    media_type: Literal["any", "video", "image"] = "any"
+
+
+class ImportStockMediaArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_set_id: UUID
+    member_index: int = Field(ge=0, strict=True, description="Zero-based index in the saved set.")
+
+
 class ShowMusicCandidatesArgs(BaseModel):
     """展示本地曲库的可播放候选，不创建 Asset 或版本。"""
 
@@ -2153,6 +2173,24 @@ class BrandProfile(BaseModel):
     content_digest: str
 
 
+class SceneMaterialPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    scene: str = Field(min_length=1, max_length=160, description="Scene and its editorial purpose.")
+    materials: str = Field(min_length=1, max_length=480, description="Role and source of picture and sound.")
+    transition: str | None = Field(default=None, max_length=240, description="Key transition if needed.")
+
+
+class DirectorLedger(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    rhythm_axis: str = Field(min_length=1, max_length=480, description="Emotional arc and sound-picture timing.")
+    style_anchor: str = Field(min_length=1, max_length=480, description="Visual decisions that hold across scenes.")
+    scene_material_plan: list[SceneMaterialPlan] = Field(min_length=1, max_length=64)
+    reference_probe_summary: str | None = Field(default=None, max_length=800,
+        description="Observed reference findings, including what needs additional footage. Omit without a probe.")
+
+
 class CreativeState(BaseModel):
     """The single authoring-state payload shared by plans and saved versions."""
 
@@ -2161,6 +2199,7 @@ class CreativeState(BaseModel):
     schema_version: int = 1
     brief: Brief = Field(default_factory=Brief)
     brand_profile: BrandProfile | None = None
+    director_ledger: DirectorLedger | None = Field(default=None, exclude_if=lambda value: value is None)
     source_refs: list[BrandSourceRef] = Field(default_factory=list)
     content_digest: str | None = None
 

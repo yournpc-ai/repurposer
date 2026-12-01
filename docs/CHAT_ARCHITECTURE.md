@@ -11,7 +11,7 @@
 ```mermaid
 flowchart TD
     U["用户发送消息 / 官网 / 上传资料与实拍<br/>(POST /api/v1/chat · 携带 reasoning_effort)"] --> O["落库 opening User Message<br/>生成 turn_id & run_id · 绑定 bind_reasoning_effort"]
-    O -- 首次创作 --> L1["通用多源摸底 (五面一体 · Fixed Tool Prefix)<br/>prepare_video_materials (媒体→SourceSnapshot / 文档→只读参考文本)<br/>+ search_music / inspect_source_frames (实拍看帧与坐标网格)<br/>+ 按需 analyze_brand (仅官网提炼纯事实 brand_palette_facts)"]
+    O -- 首次创作 --> L1["通用多源摸底 (五面一体 · Fixed Tool Prefix)<br/>prepare_video_materials (媒体→SourceSnapshot / 文档→只读参考文本)<br/>+ search_music / inspect_source_frames (实拍看帧与坐标网格)<br/>+ 按需 analyze_brand / probe_reference_video (官网事实或参考视频采样证据)"]
 
     L1 --> D{"Agent 自主判断是否需要导演拍板?<br/>(不按官网/资料/Vlog写死 switch-case)"}
     D -- 有关键分叉 --> B1["第 ① 拍开口 (通用 Agentic turn_rhythm)<br/>2–3 句交代真实材料洞察与剪辑设想 (无 ActionBar)<br/>随后调用 ask_user → Fold 1 封口为「工作了 Xm Ys >」"]
@@ -19,10 +19,12 @@ flowchart TD
     W --> C["后端继承原 opening 的 turn_id 与同一 run_id<br/>自动扣除用户等待耗时 · 无缝续接 Tool Loop<br/>(正文后独立 ask_user 原地切「思考中… Xs」，待承接语/Steps/首个工具到达再封口为「工作了 Xs >」独立问答折叠；真·中途轨内 ask_user 维持原折续跑)"]
 
     D -- 意图明确直剪 --> K
-    C -- 继续首作 --> C1["拍板后开工承接 (iteration=0 · allow_opening_interim_prose=True)<br/>放行 1 句自然剪辑师口吻开工提示 (无 ActionBar · 不占导出前配额)"]
-    C1 --> K["规划与路由 (业务层白名单强制 quiet_interim=True)<br/>load_skill (含 vlog-editing / 升级版 talking-head-video 等 7 大 Skill)<br/>+ update_steps / update_focus → StepsPlanCard 紧接问答与开工提示下方渲染 (上边距对齐 Worked)"]
+    C -- 首次定向且路线图尚无进行中或已完成步骤 --> C1["拍板后开工承接 (iteration=0 · allow_opening_interim_prose=True)<br/>放行 1 句自然剪辑师口吻开工提示 (无 ActionBar · 不占导出前配额)"]
+    C -- 路线图已有进行中或已完成步骤 --> J["中途补问作答，沿原步骤静默续行"]
+    J --> M
+    C1 --> K["规划与路由 (业务层白名单强制 quiet_interim=True)<br/>load_skill (含 vlog-editing / 升级版 talking-head-video 等 7 大 Skill)<br/>+ freeze_director_ledger → update_steps / update_focus → StepsPlanCard"]
 
-    K --> M["双主时钟 + 高级剪辑统一编排 (唯一写口 apply_composition_edits · arguments.py Schema 容错)<br/>旁白驱动 / 节拍驱动 · search_blocks/color_grades/voices/text_presets<br/>→ create_video (FirstShot 与 MotionBlockShot 统一真实 TTS 合成/统一 voice_id/对齐字幕 + 19 原生块/TSX)<br/>+ 画中画(insert_visual/update_visual) / 层序(set_layer_order) / 关键帧(animate_object)<br/>+ 蒙版(set_mask) / 变速(set_clip_speed+atempo) / 调色(set_color_grade)"]
+    K --> M["双主时钟 + 素材编排 (需要空镜时 search_stock_media → import_stock_media；唯一内容写口 apply_composition_edits)<br/>旁白驱动 / 节拍驱动 · search_blocks/color_grades/voices/text_presets<br/>→ create_video (FirstShot 与 MotionBlockShot 统一真实 TTS 合成/统一 voice_id/对齐字幕 + 19 原生块/TSX)<br/>+ 画中画(insert_visual/update_visual) / 层序(set_layer_order) / 关键帧(animate_object)<br/>+ 蒙版(set_mask) / 变速(set_clip_speed+atempo) / 调色(set_color_grade)"]
     M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾 · 同批次 _batch_commit 读头前推)<br/>preview_range (批量 2–3 个短窗 · pending_media 精确点名 clip_id[kind]) → inspect_timeline/inspect_clip + generate_sfx<br/>(PLAN_READ_TOOLS 白名单与 read_conversation_context 全静默；MediaJob 过程回执不泄露气泡、不切碎 Worked)"]
 
     P --> B2["第 ② 拍开口 (唯一允许的 mid-turn interim prose)<br/>MAX_INTERIM_PROSES_PER_TURN = 1<br/>1 句利落交代审片通过/开导 → Fold 2 封口为「工作了 Xm Ys >」"]
@@ -44,7 +46,7 @@ flowchart TD
     H -- 本轮已要求正式交付 --> B2
 
     M -. "用户点击 Stop (0ms 刹车)" .-> S1["前端 0ms 即时冻结 in_progress Step → stopped 并挂回用户行<br/>封口工作折叠 + 显示固定「本轮对话已终止」(无 ActionBar)<br/>后端 POST /turns/{id}/stop 置 turn_state=cancelled · 零 LLM 调用"]
-    P -. "系统触发轮次上限 / 无进展 / 异常 / 服务重启" .-> S2["后端冻结遗留 Step → stopped (含尚未落轨草稿时)<br/>统一走 compose_graceful_partial_reply (thinking=False, 12s 超时)<br/>落库 editor_recovery / turn_failed 自然收尾回复 + 可重试 checkpoint"]
+    P -. "系统触发轮次上限 / 无进展 / 异常 / 服务重启" .-> S2["后端冻结遗留 Step → stopped (含尚未落轨草稿时)<br/>已落稿按版本与回执说明已做/待做、旧成片与续改入口<br/>仅准备阶段按实际调研收尾；保存恢复状态"]
     S1 -. "用户发「继续 / continue」" .-> S3["前端自动收拢旧轮 StepsPlanCard 进 Worked 胶囊(停转圈)<br/>后端 0.1s 继承上一轮未完成 Roadmap 与 active_goal.wants_delivery (不覆写项目标题)<br/>保留已完成调研与拍板决定，按原 confirm_credits 策略从中断步骤续跑"]
     S2 -. "用户发「继续 / 重试」" .-> S3
     S3 --> M
@@ -102,14 +104,15 @@ erDiagram
 
 1. **Fixed Tool Prefix（严禁破坏）**：同一轮迭代内发给模型的 `tools=facts["tools"]` 列表与静态 System Prompt 必须保持字节级恒定；所有随轮次变化的动态状态一律追加在尾部动态 `context`（`apps/api/app/chat/prompts.py`）。
 2. **动态尾部注入**：
+   - `director_ledger` 读取已冻结的节奏轴、视觉锚点、逐幕用料与转场、参考片摘要；旧会话可以没有总账本。
    - `current_roadmap`：把当前已有步骤清单及状态喂回模型，保障 `set_step_status` 随阶段推进实时打勾。
    - `turn_rhythm`：按真实上下文状态触发通用开口时机（不按官网 `brand_profile` 写死场景特判）：
      - **第 ① 拍（通用创作摸底 → `ask_user` 前）**：尚无成品且尚未提问时，无论材料是官网、上传资料/图片/实拍还是纯创意，模型自主判断直接开工或先用 2–3 句简明交代真实洞察与剪辑设想，再调用 `ask_user`（绝不裸调）。
-     - **拍板后开工承接（`resumed_from_ask_user` 且 `iteration == 0`）**：用户刚回答完 `ask_user` 时，由 `RoundAssembly.allow_opening_interim_prose=True` 放行 1 句自然有品位的剪辑师人话（展示接住对方选定的调性与即将动工方向，禁 AI 机械复述，无 ActionBar，且不消耗导出前里程碑配额）。
+     - **首次拍板后的开工承接**。答复 `ask_user` 后，若路线图尚无 `in_progress` 或 `done` 步骤，且无需处理待决问题、媒体授权或已完成交付，首个迭代可以用一句话说明选定的调性和开工方向。该句无 ActionBar，独立于导出前配额。已有进行中或已完成步骤时，补问作答沿原路线图静默续行。
      - **第 ② 拍（`export_video` 前）**：已出现 `observed_preview` 进入精修/交付阶段时，提示局部微调全程静默，只在准备调用 `export_video` 前说 1 句利落的「定稿开导」收口话术。
 3. **静默工具白名单门控（业务层硬锁，内核默认不变）**：
    - `ToolLoopAgent` 内核保持 `ChatTool.quiet_interim=False` 默认值以服务非 Chat 调用方；聊天业务层通过 `apps/api/app/chat/turn_tools.py`（`_enforce_domain_interim_whitelist`）与 `apps/api/app/chat/conversation_context.py`（`read_conversation_context`）在装配期强制执行白名单：仅 `_MILESTONE_SPEECH_EDITOR_TOOLS = {"export_video"}` 允许中途里程碑旁白，其余全部非终态工具（含新增工具、`align_recording`、`review_video`、候选/感知工具与 `update_steps`）自动静默，杜绝漏配打碎 `Worked` 折叠或提前耗尽配额。
-   - `apps/api/app/agents/tool_loop.py` 锁定常规中途 `MAX_INTERIM_PROSES_PER_TURN = 1`（专供 `export_video` 前交底），仅在 `resumed_from_ask_user` 的 `iteration == 0` 经 `allow_opening_interim_prose=True` 额外放行 1 句开工承接。
+   - `apps/api/app/agents/tool_loop.py` 锁定常规中途 `MAX_INTERIM_PROSES_PER_TURN = 1`（专供 `export_video` 前交底），符合首次拍板条件的续行仅在 `iteration == 0` 经 `allow_opening_interim_prose=True` 额外放行一句开工承接。
 4. **Schema 驱动参数容错、同批次读头前推与幂等保护**：
    - `apps/api/app/agents/arguments.py` 在校验前统一执行 `unwrap_item_dialect` 与 `normalize_numeric_arguments`：除数值字符串外，对严格 `object` 节点（不含 `string`/数值分支的联合类型）将 JSON 对象字符串解析为 `dict` 并递归归一化（拒绝 `NaN`/`Infinity`），将可空对象 `""` 归一为 `None`（保留 `props_schema` 自动推导回退）、非空开放 `dict` `""` 归一为 `{}`，所有改写记入 `trace_argument_normalization` 审计。
    - 同一原生调用组（`current_group_id()` 一致）内写后紧跟读取时，`apps/api/app/chat/editor.py` 将 `turn._batch_commit` 读头前推统一覆盖 `preview_range`、`inspect_timeline` 与 `inspect_clip`，避免同批尾部检查把 `turn._inspected_version` 倒退回旧版本；跨组/跨轮并发编辑保护不受影响。
@@ -147,7 +150,7 @@ erDiagram
 | 场景 | 触发路径 | Step 清单状态 | 回复生成方式 | 前端表现 |
 | --- | --- | --- | --- | --- |
 | **手动 Stop** | 用户点停止按钮 → `POST /turns/{id}/stop` | 所有 `in_progress` 冻结为静态 `stopped` 图标（不丢失卡片） | **零 LLM 调用**；后端直接写固定 `intent.type = "turn_stopped"`（中：「本轮对话已终止」 / 英：`"This turn has been stopped."`）；若可见前沿为空则撤回 opening | **0ms 即时刹车**，立即封口折叠并显示固定文案，无 `MessageActionBar` |
-| **系统提前终止** | `no_progress` / `exhausted` / 拒绝收尾 / 崩溃恢复 | 遗留 `in_progress` 冻结为 `stopped` | 走 `compose_graceful_partial_reply`（`thinking=False`，12s 超时兜底）由 LLM 以剪辑师口吻自然说明当前已保存草稿与下一步（已彻底删除旧版 `partial_edit_text` 流水账） | 正常作为该大轮最后一条助手消息呈现 |
+| **系统提前终止** | `no_progress` / `exhausted` / 拒绝收尾 / 崩溃恢复 | 遗留 `in_progress` 冻结为 `stopped` | 有已提交编辑时按版本及回执说明修改明细、未完成边界、已有成片和续改入口。尚处准备阶段时依据取证记录生成简短收尾，超时或失败则使用确定性说明 | 正常作为该大轮最后一条助手消息呈现 |
 
 ---
 

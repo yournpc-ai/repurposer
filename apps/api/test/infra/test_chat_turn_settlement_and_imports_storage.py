@@ -23,6 +23,12 @@ from app.tools.video import sfx
 pytestmark = pytest.mark.infra
 
 
+@pytest.fixture(autouse=True)
+def bind_turn_writers(database, monkeypatch):
+    # Stop's terminal message allocates a sequence using its own short transaction.
+    monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
+
+
 async def owner(factory):
     async with factory() as db:
         user = User(email=f"{uuid4()}@example.test", name="test")
@@ -207,7 +213,9 @@ async def test_stop_keeps_visible_prefix_and_facts_only(database, monkeypatch):
         rows = list((await db.scalars(select(Message).where(
             Message.conversation_id == conversation_id
         ))).all())
-        assert {row.id for row in rows} == {turn_id, partial_id, activity_id}
+        stopped, = [row for row in rows if (row.intent or {}).get("type") == "turn_stopped"]
+        assert stopped.content == "This turn has been stopped." and stopped.turn_id == turn_id
+        assert {row.id for row in rows} == {turn_id, partial_id, activity_id, stopped.id}
         assert (await db.get(Message, partial_id)).content == "ab😀"
         activity = await db.get(Message, activity_id)
         assert activity.intent["frame"]["status"] == "cancelled"

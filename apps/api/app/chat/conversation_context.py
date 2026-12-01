@@ -190,7 +190,7 @@ def select_items(items, *, current_turn, valid_turns, keys, skill_reference, bud
 async def discard_turn_context(db, conversation_id, turn_id):
     """Stop holds the opening row first, then this same conversation lock."""
     conversation = await db.scalar(select(Conversation).where(Conversation.id == conversation_id)
-                                   .with_for_update().execution_options(populate_existing=True))
+                                   .with_for_update(key_share=True).execution_options(populate_existing=True))
     if conversation is not None:
         items = context_items(conversation.context)
         stopped_candidate_ids = {
