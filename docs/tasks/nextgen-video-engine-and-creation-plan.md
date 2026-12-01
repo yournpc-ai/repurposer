@@ -61,6 +61,8 @@ flowchart TD
    - `heavy_3d` 幕严格单页共享 1 个 `WebGLRenderer({ preserveDrawingBuffer: true })` 并显式 `render()`，确保 1,800 帧 0 次 WebGL Context Lost。
 4. **封装编码器与精确窗长兜底**：生产标准 FFmpeg 封装统一明确采用可用可再分发 AAC 编码器（如原生 AAC 256k，避免依赖缺失的 `libfdk_aac`），出口强制过 `verifyAudioWindow` 校验零溢出采样与零削波。
 
+> **实验样板回收时机**：泳道一（生产 Render 内核与双缓存）和泳道三（`@repurposer/motion-math` 含纯 MIT `subpathMorph`）合入 `feat/next` 并通过生产验收后，直接移除本地保留的 `spike/pk60-codex`、`spike/pk60-neon` 两个 60s 压测 worktree/分支，以及本地忽略的 `docs/experiments/engine-spike-p0/`，释放磁盘不留历史实验包袱。
+
 ## 4. 已合流能力明细与单列基线问题
 
 ### 时间轴与统一词尺（已合流）
