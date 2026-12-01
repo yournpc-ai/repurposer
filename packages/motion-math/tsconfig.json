@@ -1,0 +1,8 @@
+{
+  "extends": "../sound-engine/tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "typeRoots": ["./node_modules/@types", "../sound-engine/node_modules/@types"]
+  },
+  "include": ["src"]
+}

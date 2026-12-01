@@ -294,33 +294,20 @@ Scene 只组织叙事范围，不限定为“文字幕/网页幕/视频幕”，
 
 视觉布局与时间编辑继续落到 Clip/Object；已有原声关联、字幕对齐等上游事实保留来源。原生对象可由后续 Inspector 编辑；生成或程序媒体只能编辑对外暴露的参数及布局/裁切等外部属性，不虚构内部元素可编辑性。
 
-### 4.3.2 三层合流视觉架构：`engine/` 底座、`MotionBlockObject`（Layer 1）与 `GeneratorObject → Skill`（Layer 2）
+### 4.3.2 四层正交架构
 
-Rookie Cut 的视觉与模板体系采取**三层正交合流架构**，同时兼顾“99% 商业稳定性 / 零漂移单实例修改 / 一键换料传播”与“自由代码无限创意上限”：
+| 层 | 职责与数据边界 |
+| --- | --- |
+| HTML/WebGL 渲染与动效内核 | 宿主按作品绝对帧定位。渲染器用 `@repurposer/motion-math` 求几何与排印参数，同步提交 DOM/SVG 或显式绘制 WebGL 后完成 seek。对象身份与时间窗归属 `CompositionVersion`。 |
+| FCP 多轨原子时间轴与 Word Ruler | 视觉、人声、字幕、音乐和音效独立落位。逐词激活读取作品时间的半开窗 `[start_s, end_s)`。 |
+| Style System v2 | `StyleGuideV2` 记录调色、主题极性、字体轴、生图媒介、光影质感和运动曲线。`auto` 接受自动选风，`custom` 可通过 Add style 的 `reference_asset_ids` 引用素材。 |
+| 导演总账本、Skills 与视觉自检 | 导演结合剧情逐段决定构图、切点和字幕密度，编排时间轴与原语。总账本记录决策，Contact Sheet 与版本对照用于审片。 |
 
-0. **Layer 0 · 渲染器中立的共享引擎底座（已完成）**：
-   - `packages/video-remotion/src/engine/`（仅 ~225 行，**零 Remotion 运行时依赖、零实时时钟与随机数**）提供全系共享的帧确定性数学曲线（`math.ts`）、4 种舞台氛围背景（`backdrop.tsx`：`ambient_mesh` / `architectural_grid` / `editorial_paper` / `clean`）、5 种 3D 透视与滚屏虚拟镜头（`camera.ts`：`flat` / `tilt_left` / `tilt_right` / `dolly_zoom` / `scroll_reveal`）、同平面 DOM 像素级虚拟光标与点击涟漪（`cursor.tsx`，误差 `< 1 px`）以及 5 种电影级转场（`transitions.ts`：`crossfade` / `whip_pan` / `wipe_reveal` / `zoom_through` / `iris_focus`）。
-   - 与 `video-spec` 多轨时间轴（支持并行 B-Roll `image`/`video` 轨、独立字幕 `TextPart` 轨与 `sound-engine` v2 多轨堆叠混音）解耦，未来更换底层渲染器无需重写动效与块层。
-1. **Layer 1 · 17 个原生参数化 `MotionBlockObject` + `slot_blueprint_v1`（现役主力，基础原语已封顶）**：
-   - 高频高完成度 MG 作为第一方审计组件模块化存放于 `packages/video-remotion/src/blocks/`（同样零 Remotion 运行时依赖，由 `MotionBlocks.tsx` 统一路由），通过 `MotionBlockObject` 随 `CompositionVersion` 保存，扛起 85% 商业产品/知识讲解刚需与零漂移单实例修订。
-   - 原生库共 17 块：`code_terminal`、`logo_wall`、`kinetic_beat`、`ui_montage`、`statement_hook`、`kinetic_title`、`product_showcase`（支持 3D 镜头、长页滚屏、虚拟光标与多步 DOM `callout_steps`）、`metric_grid`、`closing_cta`、`chat_demo`、`device_mockup`（桌面+手机双端截屏）、`flow_diagram`、`split_compare`、`step_timeline`、`bento_features`、`data_chart`、`quote_proof`。所有块均支持幕内时间节拍点（`reveal_at_s` / `at_s` / `highlight_at_s`）随旁白逐拍响应。
-   - **商业 Slot 模板闭环与“编号 Slot 预览生成工具”**：`save_composition_as_skill` 剥离全部源站品牌文案、数值、网址与 DOM 坐标，仅保留样式、转场、镜头、多轨声效与逐项节拍（支持最多 48 幕 / 96 音效 / 60 秒模板）；`instantiate_skill_blueprint` 按位置继承节拍并接受新项目素材、DOM `element_id` 与显式时间覆盖。**首页 Tabs Demo 仅展示最高质感成品大片 + hover `Use Prompt`**，不展示编号占位图；**数字编号 Slot 预览片（`[01]..[N]`）是面向 Template / Skill 的独立生成工具**，供创作者或官方将自己的模板渲染成带槽位编号的演示片发到社媒引流传播。
-   - **统一二级分类 Catalog 元数据**（0 新 SQL 表，静态注册表承载）：`domain` / `category` / `name` / `desc` / `use_for` / `avoid` / `supports_alpha` / `suggested_duration_s` / `required_slots` / `optional_slots`。**发现与决策元数据绝不进入 `content_digest` 或缓存哈希**，优化文案不破坏历史缓存。
-   - 外部 21st.dev Video Blocks 仅作设计范式、动效曲线与分类体系参考；实际引入外部组件源码须逐件核对商业授权与依赖合规，不得将第一方原创组件冒充已集成 21st 源码。
-2. **Layer 2 · 自由代码创意幕 `GeneratorObject` → 固化为可传播 Skill（创意天花板突破口）**：
-   - 复杂定制创意奇观（如聚光灯扫图揭秘、粒子爆发、定制 SVG/Canvas 视觉叙事）继续通过受控沙箱的 `GeneratorObject`（`draw-2d` / `image-generation` / `remotion-project`）生产，作为普通 Clip 接入 Layer 0 多轨时间轴，与原生文字、旁白、B-Roll 和多轨音效混编。
-   - **核心战略飞轮（Skill = 自由代码到稳定 Block 的编译器）**：自由代码单次生成受模型随机性与渲染环境影响（必须强制经过抽帧视觉 Eval 闭环自查修复）；一旦创作者或官方工作室在 Chat 中将其打磨验证通过，通过 `Skill` 将其源码摘要与 typed `props_schema` 冻结参数化为可换料 Slot，下游用户点击 `Use Prompt` 即可获得与 Layer 1 原生 Block 同等的 99% 确定性复现体验。
-   - 自有薄渲染核心 C 保留研究结论，暂不替换生产 Renderer；现役写口、`video-spec` 和 Generator 隔离继续生效。候选证据与替换条件见 [Rendering §7](RENDERING.md#7-渲染器替换)。
+### 4.3.3 原语组合与历史回放
 
-### 4.3.3 产品层与代码层概念边界（正交四层，禁止混用）
+一次文字接力可以用 Word Ruler 定入点、用字体轴与整数像素揭露排印、用共同原点衔接下一幕。任意图层均可组合几何或 SVG 蒙版、镜像平铺、方向或径向模糊。文字与 Logo 轮廓也可按弧长采成点云，通过解析 3D 粒子轨迹汇聚或消散。每个参数都从当前帧、固定输入和种子求值。
 
-| 层级 / 对外术语 | 代码层真实载体 | 面向用户的含义与职责 |
-|---|---|---|
-| **Workflow Skill（制片工种 / 创作方法论）** | 内置 `SKILL.md` 技能包（`promo-video`、`talking-head-video`、`knowledge-explainer`、`text-animation`） | 定义**这一品类如何从零制作**（如口播必须保留真人原声、宣传片先采集真实官网证据），不锁死固定幕数；在 `/` 菜单中作为「创作模式」存在 |
-| **Template / Blueprint（具象复刻模板）** | `UserSkill` + `SkillVersion`（含 `SKILL.md` + 脱敏 `references/blueprint.json`，`slot_blueprint_v1`） | 由一条打磨完毕的标杆作品固化的**可一键换料结构母版**（锁定幕数、节拍、转场与可替换槽位）；可由独立工具渲染**编号 Slot 宣传片**用于社媒分发，首页 Tabs 则只展示成品示范片 + hover `Use Prompt` |
-| **Style（一等公民视觉与声音风格包）** | `CompositionStyle`（`app/editing/styles.py` ↔ `video-remotion/src/engine/styles.ts` 同构注册表，持久化于 `CompositionContent.settings.style` 与 `SkillBlueprintV1.style`，**0 新 SQL 表**；`style=None` 时序列化与 `video-spec` 零漂移省略该键） | **正交独立于叙事模板的美学属性**（`institutional_dark` / `swiss_paper` / `vox_editorial` / `kinetic_anime`）：确定性展开为对比度自保的 `ResolvedStyleTokens`（含调色、`accent`/`accent_ink`/`accent_text`、底纹、`card_treatment`、`headline_treatment`、`heading_weight` 700/900、与 `TEXT_STYLE_PRESETS` 同源的派生字幕样式与默认转场，另附创作指导 `bgm_mood` / `sfx_palette`）；15 个 Motion Block 默认继承整片 Style，单幕可局部覆写。支持 `Template × Style` 跨风格实例化与 `set_composition_style` 一键原子换装（保护 `independent` 字幕与全部音频轨不动） |
-| **Text & Caption Presets（24 套行业文字与字幕预设）** | `TextStyle` 封闭原语（`background_mode` `box`/`pill`/`line`、`background_opacity`、`background_padding`、`background_radius`、`border`、`text_transform`、`secondary_line_scale`、`secondary_line_opacity`，均设默认值 `exclude_if` 保持历史 `content_digest` 零漂移）+ `app/editing/text_presets.py` ↔ `video-remotion/src/engine/textPresets.ts` 同构注册表（**0 新 SQL 表**） | 24 套行业标准文字/字幕预设（`clean_broadcast`、`cinema_glass`、`minimal_light`、`vox_label`、`vox_highlighter`、`creator_pop`、`kinetic_impact`、`editorial_callout`、`lower_third_tag`、`karaoke_focus`、`bilingual_cinema`）；支持单 Clip `\n` 双语主副行独立字号与透明度渲染、基于既有 `TextPart` 动画轨的 `karaoke_focus` 逐词高亮弹跳，以及对称双工具 `insert_text`（直写文字/角标或由已对齐音频/ASR 一键生成派生字幕轨）与 `edit_text`（按 `clip`/`track`/`all_derived_captions` 原子编辑文案、安全区位置与样式，严格保护 `independent` 字幕、非字幕文字与音频轨） |
-| **Block（原生镜头积木，系统内部原语）** | `MotionBlockObject`（17 个原生块）+ 未来固化后的自由代码 Skill 块 | 组成单个场景/幕的**最小可编辑画面单元**；普通用户无需学习 Block 名字，只通过自然语言修改具体一幕 |
+历史 `MotionBlockObject` 由原版本引擎只读回放。`upgrade_legacy_composition_style` 可从旧样式读取美术参数，并保留原始声明。导演可在同一画风下独立调整各幕布局与转场。
 
 ### 4.3.4 主时钟双管线（Beat Sheet）与视觉自检闭环（Eval Layer）
 
