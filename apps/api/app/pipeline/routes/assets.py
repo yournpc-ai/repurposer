@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 
 from app.dependencies import DBDep, get_current_user, get_current_user_required
@@ -20,7 +20,7 @@ from app.models.schemas import (
     PersonaAssetUpdateRequest,
     PersonaMediaCreateRequest,
 )
-from app.models.tables import Asset, Persona, Project, SourceSnapshot, User
+from app.models.tables import Asset, Conversation, ExportJob, Message, Persona, Project, SourceSnapshot, User
 from app.providers.storage import (
     delete_file,
     exists,
@@ -648,6 +648,35 @@ async def delete_persona_asset(
     await delete_file(asset.file_url)
     await db.delete(asset)
     await db.commit()
+
+
+@router.get("/{project_id}/image/{receipt_id}.{page_index}/preview")
+async def get_delivery_evidence_preview(
+    project_id: UUID, receipt_id: UUID, page_index: int, db: DBDep, response: Response,
+    current_user: User = Depends(get_current_user_required),
+):
+    """The existing image preview surface can read a page pinned to a failed export receipt."""
+    from app.tools.video.review import ReviewError, delivery_evidence_image
+
+    gate = await db.scalar(
+        select(Message.intent["media_result"]["pre_delivery"]).select_from(Message)
+        .join(ExportJob, ExportJob.receipt_id == Message.id)
+        .join(Conversation, Conversation.id == Message.conversation_id)
+        .join(Project, Project.id == Conversation.project_id)
+        .where(Message.id == receipt_id, ExportJob.status == "failed", ExportJob.project_id == project_id,
+               Project.id == project_id, Project.user_id == current_user.id, Conversation.user_id == current_user.id,
+               Message.intent["media_result"]["status"].astext == "quality_blocked")
+    )
+    pages = gate["contact_sheets"] if gate and gate.get("status") == "blocked" else []
+    page = next((p for p in pages if p["page_index"] == page_index), None)
+    if page is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media not found")
+    try:
+        image = await delivery_evidence_image(page)
+    except ReviewError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"snapshot_id": f"{receipt_id}.{page_index}", "digest": page["digest"], "url": image.data_url}
 
 
 @router.get("/{project_id}/image/{snapshot_id}/preview")

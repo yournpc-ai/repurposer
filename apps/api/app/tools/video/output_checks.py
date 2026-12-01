@@ -1,15 +1,14 @@
 """Deterministic signal checks for one exact Output's decoded media.
 
-The render probe remains the delivery hard gate. These advisory observations
-augment content review with facts an LLM cannot see reliably: sampled flat or
-repeated pixels and full-stream audio levels. RMS/peak are not BS.1770 LUFS,
-and neither sampled frames nor signal levels prove motion quality or AV sync.
+Delivered reviews report advisory samples. First delivery confirms full-film signal
+defects against the executed specification before the export can settle.
 """
 from __future__ import annotations
 
 import io
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 import av
@@ -145,13 +144,13 @@ def _unavailable_audio(*, expected: bool, present: bool | None) -> AudioInspecti
 
 
 def inspect_output_audio(
-    video: bytes, spec: dict[str, Any]
+    video: bytes | Path, spec: dict[str, Any], *, sample_rate: int | None = _AUDIO_RATE,
 ) -> tuple[AudioInspection, list[OutputCheckIssue]]:
     """Measure full-stream PCM without retaining the whole soundtrack in memory."""
     expected = probe_expectation_for(spec).audio is True
     issues: list[OutputCheckIssue] = []
     try:
-        container = av.open(io.BytesIO(video), mode="r")
+        container = av.open(str(video) if isinstance(video, Path) else io.BytesIO(video), mode="r")
     except Exception as exc:  # noqa: BLE001 — decoder diagnostics stay bounded
         issues.append(OutputCheckIssue(
             code="AUDIO_DECODE_FAILED",
@@ -174,9 +173,11 @@ def inspect_output_audio(
         # Measure the delivered channels directly. A stereo→mono resample uses
         # FFmpeg's 1/sqrt(2) per-channel matrix, which adds up to +3 dB for
         # correlated channels and can invent clipping that the Output lacks.
-        resampler = av.AudioResampler(
-            format="fltp", layout=stream.codec_context.layout, rate=_AUDIO_RATE
-        )
+        rate = sample_rate if sample_rate is not None else stream.codec_context.sample_rate
+        if not rate:
+            issues.append(OutputCheckIssue(code="AUDIO_DECODE_FAILED", observed="The audio sample rate is unknown."))
+            return _unavailable_audio(expected=expected, present=True), issues
+        resampler = av.AudioResampler(format="fltp", layout=stream.codec_context.layout, rate=rate)
         sample_count = 0
         value_count = 0
         square_sum = 0.0
@@ -227,9 +228,9 @@ def inspect_output_audio(
         present=True,
         decode_ok=True,
         scope="full_stream",
-        sample_rate=_AUDIO_RATE,
+        sample_rate=rate,
         samples=sample_count,
-        duration_seconds=round(sample_count / _AUDIO_RATE, 6),
+        duration_seconds=round(sample_count / rate, 6),
         rms_dbfs=round(rms_dbfs, 3),
         peak_dbfs=round(peak_dbfs, 3),
         clipped_sample_ratio=round(clipped_ratio, 8),
@@ -270,3 +271,48 @@ def inspect_output_media(
         audio=audio,
         issues=issues,
     )
+
+def inspect_delivery_signals(path: Path, spec: dict[str, Any]) -> list[dict[str, str]]:
+    """Check the complete soundtrack and prove a visual failure over the whole film."""
+    # Measure delivered PCM at its native rate. Downsampling can discard clipped high frequencies.
+    audio, observations = inspect_output_audio(path, spec, sample_rate=None)
+    # Short transients near full scale are worth reporting in review. A hard gate
+    # requires substantial clipping across the decoded soundtrack.
+    issues = [issue.model_dump() for issue in observations
+              if issue.code != "AUDIO_QUIET" and
+              (issue.code != "AUDIO_CLIPPED" or audio.clipped_sample_ratio >= 0.01)]
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        first = None
+        all_black = True
+        identical = True
+        count = 0
+        for frame in container.decode(stream):
+            # Area scaling limits decode work on a long freeze and suppresses single-pixel
+            # coding noise. Compare to the first picture to retain a slow fade or slide.
+            scale = min(1.0, 640 / max(frame.width, frame.height))
+            rgb = frame.reformat(width=max(1, round(frame.width * scale)),
+                                 height=max(1, round(frame.height * scale)), format="rgb24",
+                                 interpolation="AREA").to_ndarray()
+            count += 1
+            if all_black:
+                all_black = int(np.max(rgb)) <= 8
+            if first is None:
+                first = rgb.astype(np.int16)
+            elif identical:
+                delta = np.abs(first - rgb)
+                # A tiny high-contrast action matters even when the frame mean barely
+                # changes. A change of one or two levels near an H.264 edge does not.
+                identical = (delta.max() < 24 and np.count_nonzero(delta > 10) < 12
+                             and delta.mean() < 0.7)
+            # A visible frame and a change anywhere disprove both whole-film defects.
+            if not all_black and not identical:
+                break
+        else:
+            if not count or count + 1 < int(spec["duration_frames"]):
+                issues.append({"code": "VIDEO_DECODE_FAILED", "observed": f"Only {count} frames decoded."})
+            elif all_black:
+                issues.append({"code": "VIDEO_BLACK", "observed": f"All {count} decoded frames are black."})
+            elif identical and count > 1:
+                issues.append({"code": "VIDEO_FROZEN", "observed": f"No visible picture change in {count} decoded frames."})
+    return issues

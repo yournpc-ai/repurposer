@@ -53,31 +53,53 @@ def sheet_sample(frame: av.VideoFrame) -> av.VideoFrame:
                           format="rgb24", interpolation="AREA")
 
 
-def build_contact_sheets(frames: list[ReviewFrame], *, width: int, height: int) -> list[SheetPage]:
-    cell_width, cell_height = _cell_size(width, height)
+def _labelled_page(
+    cells: list[tuple[ReviewFrame, str]], *, cell_size: tuple[int, int],
+    columns: int, rows: int, page_index: int,
+) -> SheetPage:
+    cell_width, cell_height = cell_size
     font = _label_font()
+    labels = [_label_lines(label, cell_width - 16, font) for _, label in cells]
+    band = 12 + 28 * max(map(len, labels))
+    if band >= cell_height:
+        raise ValueError("the label exceeds the contact sheet cell height")
+    page = Image.new("RGB", (columns * cell_width, rows * cell_height), "#17191d")
+    draw = ImageDraw.Draw(page)
+    for index, ((frame, _), lines) in enumerate(zip(cells, labels, strict=True)):
+        x = (index % columns) * cell_width
+        y = (index // columns) * cell_height
+        with Image.open(io.BytesIO(frame.jpeg)) as original:
+            picture = ImageOps.contain(original, (cell_width, cell_height - band),
+                                       Image.Resampling.LANCZOS)
+            page.paste(picture, (x + (cell_width - picture.width) // 2,
+                                 y + band + (cell_height - band - picture.height) // 2))
+        for row, line in enumerate(lines):
+            draw.text((x + 8, y + 5 + 28 * row), line, font=font, fill="white", anchor="lt")
+    encoded = io.BytesIO()
+    page.save(encoded, "JPEG", quality=90)
+    return SheetPage(page_index, [frame.frame_id for frame, _ in cells], encoded.getvalue())
+
+
+def build_contact_sheets(frames: list[ReviewFrame], *, width: int, height: int) -> list[SheetPage]:
     pages = []
     for start in range(0, len(frames), 9):
-        group = frames[start:start + 9]
-        labels = [_label_lines(
-            f"{f.frame_id} · {f.scene_id or '—'} · {f.time_seconds:.2f}s", cell_width - 16, font,
-        ) for f in group]
-        band = 12 + 28 * max(map(len, labels))
-        if band >= cell_height:
-            raise ValueError("the Scene label exceeds the contact sheet cell height")
-        page = Image.new("RGB", (3 * cell_width, 3 * cell_height), "#17191d")
-        draw = ImageDraw.Draw(page)
-        for index, (frame, lines) in enumerate(zip(group, labels, strict=True)):
-            x = (index % 3) * cell_width
-            y = (index // 3) * cell_height
-            with Image.open(io.BytesIO(frame.jpeg)) as original:
-                picture = ImageOps.contain(original, (cell_width, cell_height - band),
-                                           Image.Resampling.LANCZOS)
-                page.paste(picture, (x + (cell_width - picture.width) // 2,
-                                     y + band + (cell_height - band - picture.height) // 2))
-            for row, line in enumerate(lines):
-                draw.text((x + 8, y + 5 + 28 * row), line, font=font, fill="white", anchor="lt")
-        encoded = io.BytesIO()
-        page.save(encoded, "JPEG", quality=90)
-        pages.append(SheetPage(len(pages) + 1, [f.frame_id for f in group], encoded.getvalue()))
+        cells = [(f, f"{f.frame_id} · {f.scene_id or '—'} · {f.time_seconds:.2f}s")
+                 for f in frames[start:start + 9]]
+        pages.append(_labelled_page(cells, cell_size=_cell_size(width, height), columns=3,
+                                    rows=3, page_index=len(pages) + 1))
+    return pages
+
+
+def build_comparison_sheet(
+    pairs: list[tuple[ReviewFrame, ReviewFrame]], *, width: int, height: int,
+    labels: tuple[str, str] = ("Before", "After"),
+) -> list[SheetPage]:
+    """Keep both sides of each comparison on the same row and page."""
+    pages = []
+    for start in range(0, len(pairs), 3):
+        rows = pairs[start:start + 3]
+        cells = [(frame, f"{label} · {frame.frame_id} · {frame.time_seconds:.3f}s")
+                 for pair in rows for label, frame in zip(labels, pair, strict=True)]
+        pages.append(_labelled_page(cells, cell_size=_cell_size(width, height), columns=2,
+                                    rows=len(rows), page_index=len(pages) + 1))
     return pages

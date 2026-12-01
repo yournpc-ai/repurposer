@@ -103,7 +103,7 @@ def renderer(monkeypatch):
     monkeypatch.setattr(export_jobs, "exists", probe)
     monkeypatch.setattr(export_jobs, "delete_file", wire.remove)
     monkeypatch.setattr(export_jobs, "presign_upload", AsyncMock(return_value="https://fixture.invalid/put"))
-    monkeypatch.setattr(export_jobs, "_probe_artifacts", AsyncMock(return_value=([], "a" * 64)))
+    monkeypatch.setattr(export_jobs, "_probe_artifacts", AsyncMock(return_value=([], "a" * 64, {"status": "passed", "video_sha256": "a" * 64})))
     return wire
 
 
@@ -417,3 +417,48 @@ async def test_output_review_uses_user_words_on_the_exported_lineage(database, e
         }
         with pytest.raises(ReviewError):
             await _user_review_requirements(db, opening_id=opening.id, output=output, owner_id=uuid4())
+
+
+@pytest.mark.asyncio
+async def test_worker_recovery_returns_blocked_evidence_to_editor_once(database, export, renderer, monkeypatch, tmp_path):
+    from app.chat.intent import intent_router
+    from app.config import settings
+    from app.pipeline.rendering import _probe_artifacts
+    from app.providers import storage
+    from test.support.chat_http import tool
+    from test.support.db_helpers import ScriptedToolClient, bind_test_database
+    from test.support.media_helpers import encode_mp4
+
+    bind_test_database(monkeypatch, database)
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}/objects")
+    # The original API process is absent. Only the worker and its durable receipt survive.
+    frozen = encode_mp4(tmp_path / "frozen.mp4", width=320, height=180, frames=30,
+                        fps=30, fill_rgb=(90, 50, 20), motion_stripe=False)
+    await storage.save(export.key, frozen.read_bytes(), content_type="video/mp4")
+    monkeypatch.setattr(export_jobs, "_probe_artifacts", _probe_artifacts)
+    async with database() as db:
+        receipt = await db.get(Message, export.rid)
+        job = await db.get(ExportJob, export.job)
+        receipt.intent = {**receipt.intent, "composition_id": job.render_spec["provenance"]["composition_id"],
+                          "version_id": str(job.version_id)}
+        await db.commit()
+    for event in (renderer.allow_prepare, renderer.allow_put, renderer.allow_reply):
+        event.set()
+    await export_jobs.execute_export(*await claim(database))
+    client = ScriptedToolClient([tool("answer", {}, "The picture is frozen. I can repair the draft.")])
+    client.capabilities.supports_tool_result_images = True
+    monkeypatch.setattr(intent_router, "client", client)
+    monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: client)
+    async with database() as db:
+        receipt = await db.get(Message, export.rid)
+        assert receipt.intent["media_result"]["status"] == "quality_blocked"
+        project = await db.get(Project, export.pid)
+        await editor_media.continue_media_turn(db, project, receipt)
+        assert await editor_media.continue_media_turn(db, project, receipt) is None
+        assert (await db.get(Message, export.turn)).turn_state == "settled"
+        assert len(client.calls) == 1
+        prompt = str(client.calls[0]["messages"])
+        assert "VIDEO_FROZEN" in prompt and "data:image/jpeg;base64," in prompt
+        assert await db.scalar(select(func.count()).select_from(ExportJob)) == 1
+        assert await db.get(Output, export.job) is None
+        assert (await db.get(Wallet, export.owner)).balance == 100

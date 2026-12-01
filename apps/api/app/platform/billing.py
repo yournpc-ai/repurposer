@@ -439,7 +439,10 @@ def settled_job_amounts(job, result, *, export):
     if job.status not in {"succeeded", "failed", "cancelled"}:
         return None
     succeeded = job.status == "succeeded"
-    if result.get("status") != ("available" if succeeded else job.status):
+    expected = "available" if succeeded else job.status
+    if export and job.status == "failed" and (result.get("pre_delivery") or {}).get("status") == "blocked":
+        expected = "quality_blocked"
+    if result.get("status") != expected:
         return None
     charged = result.get("charged_credits")
     reserved = job.authorized_credits

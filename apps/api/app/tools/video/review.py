@@ -17,7 +17,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from fractions import Fraction
 from statistics import median
@@ -34,11 +34,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.editing.service import video_version_read
-from app.models.schemas import MediaInput, MediaInputType, ReviewVideoArgs
-from app.models.tables import CompositionVersion, Conversation, Message, Output, Project
+from app.models.schemas import CompareVideoFramesArgs, MediaInput, MediaInputType, ReviewVideoArgs
+from app.models.tables import Composition, CompositionVersion, Conversation, Message, Output, Project
 from app.providers import storage
 from app.providers.llm.base import LLMError
-from app.tools.video.contact_sheet import SheetPage, build_contact_sheets, sheet_sample
+from app.tools.video.contact_sheet import SheetPage, build_comparison_sheet, build_contact_sheets, sheet_sample
 from app.tools.video.output_checks import (
     OUTPUT_CHECKER_VERSION,
     FrameSample,
@@ -532,12 +532,28 @@ async def _store_frame(data: bytes) -> tuple[str, str]:
     return key, digest
 
 
+async def delivery_evidence_image(page: dict) -> MediaInput:
+    """Resolve an immutable evidence page for the director or its owning Chat."""
+    digest = page["digest"]
+    if not re.fullmatch(r"[a-f0-9]{64}", digest) or page["storage_key"] != f"video-review/{digest}.jpg":
+        raise ReviewError("Unexpected delivery evidence location.")
+    try:
+        data = await storage.read(page["storage_key"])
+    except (BotoCoreError, ClientError, OSError) as exc:
+        raise ReviewError("The delivery evidence could not be read.") from exc
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ReviewError("Delivery evidence does not match its recorded bytes.")
+    return MediaInput(type=MediaInputType.IMAGE, mime="image/jpeg",
+                      data_url="data:image/jpeg;base64," + base64.b64encode(data).decode("ascii"),
+                      caption=f"Delivery check · frames {', '.join(page['frame_ids'])}")
+
+
 def _extract_frames(
     video: bytes,
     spec: dict[str, Any],
     at_seconds: list[float] | None,
     motion_scene_id: str | None = None,
-    *, windows: list[SceneWindow] | None = None,
+    *, windows: list[SceneWindow] | None = None, in_request_order: bool = False,
 ) -> list[ReviewFrame]:
     fps = _fps(spec)
     duration_frames = int(spec.get("duration_frames") or 0)
@@ -580,6 +596,8 @@ def _extract_frames(
         stream = next((s for s in container.streams if s.type == "video"), None)
         if stream is None:
             raise ReviewError("the Output has no decodable video stream")
+        if in_request_order and (stream.width, stream.height) != (spec.get("width"), spec.get("height")):
+            raise ReviewError("The decoded Output size differs from its executed spec.")
         for frame_number, (target, scene_id) in sorted(unique.items()):
             decoded, actual = _decode_frame(container, stream, Fraction(frame_number) / fps, fps)
             if at_seconds is None and motion_scene_id is None:
@@ -607,6 +625,9 @@ def _extract_frames(
                     storage_key=None,
                 )
             )
+    if in_request_order:
+        by_target = dict(zip(sorted(unique), frames, strict=True))
+        return [by_target[int(target)] for target, _ in targets]
     frames.sort(key=lambda item: (item.time_seconds, item.digest))
     for index, frame in enumerate(frames, start=1):
         frame.frame_id = f"F{index:02d}"
@@ -706,12 +727,14 @@ def _report_findings(
     return findings
 
 
-def _media_inputs(frames: list[ReviewFrame], pages: list[SheetPage]) -> list[MediaInput]:
+def _media_inputs(
+    frames: list[ReviewFrame], pages: list[SheetPage], *, layout: str = "3×3",
+) -> list[MediaInput]:
     if pages:
         return [MediaInput(
             type=MediaInputType.IMAGE, mime="image/jpeg",
             data_url="data:image/jpeg;base64," + base64.b64encode(page.jpeg).decode("ascii"),
-            caption=f"3×3 page {page.page_index} · row-major: {', '.join(page.frame_ids)}",
+            caption=f"{layout} page {page.page_index} · row-major: {', '.join(page.frame_ids)}",
         ) for page in pages]
     return [
         MediaInput(
@@ -972,18 +995,17 @@ async def _user_review_requirements(db, *, opening_id: UUID, output: Output, own
     }, ensure_ascii=False)
 
 
-async def review_video(
-    db: AsyncSession,
-    *,
-    owner_id: UUID,
-    project_id: UUID,
-    opening_id: UUID,
-    args: ReviewVideoArgs,
-) -> dict[str, Any]:
+async def _delivered_output(
+    db: AsyncSession, *, owner_id: UUID, project_id: UUID, output_id: UUID,
+) -> Output:
     output = await db.scalar(
         select(Output)
         .join(Project, Output.project_id == Project.id)
-        .where(Output.id == args.output_id, Output.project_id == project_id, Project.user_id == owner_id)
+        .join(Composition, Composition.id == Output.composition_id)
+        .join(CompositionVersion, CompositionVersion.id == Output.composition_version_id)
+        .where(Output.id == output_id, Output.project_id == project_id, Project.user_id == owner_id,
+               Composition.owner_id == owner_id, CompositionVersion.composition_id == Composition.id,
+               CompositionVersion.content_digest == Output.payload["composition_digest"].as_string())
     )
     if output is None or output.type != "video":
         raise ReviewError("no accessible delivered video Output at this exact id")
@@ -991,6 +1013,16 @@ async def review_video(
     render_status = getattr(output.render_status, "value", output.render_status)
     if render_status != "completed" or not isinstance(video_key, str) or not video_key:
         raise ReviewError("this Output has no completed delivered video file")
+    location = video_key.lstrip("/")
+    if location.startswith((storage.EXPORT_PREFIX, storage.LEGACY_EXPORT_PREFIX)):
+        location = storage.export_root("") + location
+    if storage.is_export_location(location) and not storage.matches_export_location(location, owner_id, project_id, output.id):
+        raise ReviewError("This export location does not belong to the selected Output.")
+    if ".." in location.split("/") or (
+        "/outputs/projects/" in location
+        and not location.startswith(storage.get_project_output_dir(project_id, owner_id) + "/")
+    ):
+        raise ReviewError("This file location does not belong to the selected project.")
     spec = output.render_spec or {}
     pinned = {
         "composition_id": str(output.composition_id or ""),
@@ -1003,6 +1035,77 @@ async def review_video(
         or spec.get("provenance") != pinned
     ):
         raise ReviewError("the Output's executed spec does not match its pinned content version")
+
+    return output
+
+
+def _compare_decoded_frames(
+    videos: dict[UUID, bytes], outputs: dict[UUID, Output], args: CompareVideoFramesArgs,
+) -> tuple[dict, tuple[MediaInput, ...]]:
+    left_id = args.left_output_id
+    right_id = args.right_output_id or left_id
+    sources = {}
+    for output_id, output in outputs.items():
+        digest = hashlib.sha256(videos[output_id]).hexdigest()
+        if "video_sha256" in output.files and output.files["video_sha256"] != digest:
+            raise ReviewError("Delivered MP4 bytes do not match the selected Output digest.")
+        sources[output_id] = {**output.render_spec["provenance"], "video_sha256": digest}
+    left_times = [pair.left_seconds for pair in args.pairs]
+    right_times = [pair.right_seconds if pair.right_seconds is not None else pair.left_seconds
+                   for pair in args.pairs]
+    if left_id == right_id:
+        frames = _extract_frames(videos[left_id], outputs[left_id].render_spec, left_times + right_times,
+                                 in_request_order=True)
+        left, right = frames[:len(left_times)], frames[len(left_times):]
+    else:
+        left = _extract_frames(videos[left_id], outputs[left_id].render_spec, left_times, in_request_order=True)
+        right = _extract_frames(videos[right_id], outputs[right_id].render_spec, right_times, in_request_order=True)
+    pairs = []
+    for index, (a, b) in enumerate(zip(left, right, strict=True), start=1):
+        if left_id == right_id and a.time_seconds == b.time_seconds:
+            raise ReviewError("Both times select the same decoded frame in this Output.")
+        pairs.append((replace(a, frame_id=f"L{index:02d}"), replace(b, frame_id=f"R{index:02d}")))
+    labels = ("Before", "After") if args.labels == "before_after" else ("Option A", "Option B")
+    spec = outputs[left_id].render_spec
+    pages = build_comparison_sheet(pairs, width=spec["width"], height=spec["height"], labels=labels)
+    facts = {
+        "left_output_id": str(left_id), "right_output_id": str(right_id), "labels": list(labels),
+        "left_source": sources[left_id], "right_source": sources[right_id],
+        "pairs": [{"left_seconds": a.time_seconds, "right_seconds": b.time_seconds,
+                   "left_frame": a.frame, "right_frame": b.frame} for a, b in pairs],
+        "pages": [{"page_index": p.page_index, "frame_ids": p.frame_ids,
+                   "sha256": hashlib.sha256(p.jpeg).hexdigest()} for p in pages],
+    }
+    return facts, tuple(_media_inputs([], pages, layout=" | ".join(labels)))
+
+
+async def compare_video_frames(
+    db: AsyncSession, *, owner_id: UUID, project_id: UUID, args: CompareVideoFramesArgs,
+) -> tuple[dict, tuple[MediaInput, ...]]:
+    """Authorize both delivered files before reading either. Decode the exact pinned bytes."""
+    outputs = {}
+    for output_id in dict.fromkeys((args.left_output_id, args.right_output_id or args.left_output_id)):
+        outputs[output_id] = await _delivered_output(db, owner_id=owner_id, project_id=project_id,
+                                                     output_id=output_id)
+    videos = {key: await read_output_video(output.files["video"]) for key, output in outputs.items()}
+    try:
+        return await asyncio.to_thread(_compare_decoded_frames, videos, outputs, args)
+    except (av.FFmpegError, OSError) as exc:
+        raise ReviewError("The delivered MP4 could not be decoded for comparison.") from exc
+
+
+async def review_video(
+    db: AsyncSession,
+    *,
+    owner_id: UUID,
+    project_id: UUID,
+    opening_id: UUID,
+    args: ReviewVideoArgs,
+) -> dict[str, Any]:
+    output = await _delivered_output(db, owner_id=owner_id, project_id=project_id, output_id=args.output_id)
+    video_key = output.files["video"]
+    spec = output.render_spec
+    pinned = spec["provenance"]
 
     # Cache identity includes the actual delivered bytes, not just the Output id.
     video = await read_output_video(video_key)

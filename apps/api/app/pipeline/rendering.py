@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+import av
 import structlog
 
 from app.config import settings
@@ -71,7 +72,7 @@ def _absolutize(spec: dict[str, Any]) -> dict[str, Any]:
     raise ValueError("Only a video-spec can be rendered")
 
 
-async def _probe_artifacts(spec: dict[str, Any], video_key: str) -> tuple[list[ProbeViolation], str | None]:
+async def _probe_artifacts(spec: dict[str, Any], video_key: str, *, check_delivery: bool = True):
     """放行闸③ (MG D4 / 禁止事项 10 — 禁无文件校验的成功态): download the fresh
     artifacts and probe them BEFORE the row may settle COMPLETED. ONE seat for
     both spec families; the check items dispatch on ``spec.family``
@@ -83,27 +84,56 @@ async def _probe_artifacts(spec: dict[str, Any], video_key: str) -> tuple[list[P
     forensic record, its key rides the failure detail), so the temp copy has
     no retention value.
     """
+    from app.tools.video.contact_sheet import build_contact_sheets
+    from app.tools.video.output_checks import inspect_delivery_signals
+    from app.tools.video.review import _store_frame, representative_source_frames
+
     expect = probe_expectation_for(spec)
     video_path: Path | None = None
     try:
         try:
             video_path = await download_to_temp(video_key)
-        except Exception as e:  # noqa: BLE001 — an unreadable store read is
-            # indistinguishable from a missing object at this seat; the render
-            # fails either way and the attempt cap bounds the re-render.
-            return [
-                ProbeViolation(
-                    PROBE_OUTPUT_MISSING,
-                    f"video object unreadable from storage: {type(e).__name__}: {e}",
-                )
-            ], None
+        except Exception as exc:
+            violation = ProbeViolation(PROBE_OUTPUT_MISSING, f"Video object unreadable: {type(exc).__name__}.")
+            return [violation], None, {"status": "blocked", "issues": [
+                {"code": violation.code, "observed": violation.detail}], "contact_sheets": []}
+
         def inspect():
             with video_path.open("rb") as media:
                 digest = hashlib.file_digest(media, "sha256").hexdigest()
-            return probe_rendered_video(video_path, expect), digest
+            violations = probe_rendered_video(video_path, expect)
+            if not check_delivery:
+                return violations, digest, None, []
+            issues = [{"code": item.code, "observed": item.detail} for item in violations]
+            # Missing expected audio still leaves a measurable video and evidence.
+            if all(item.code == "PROBE_AUDIO_MISSING" for item in violations):
+                try:
+                    issues = inspect_delivery_signals(video_path, spec)
+                except (av.FFmpegError, OSError, IndexError, ValueError) as exc:
+                    issues = [{"code": "VIDEO_DECODE_FAILED", "observed": f"Inspection failed: {type(exc).__name__}."}]
+            report = {"status": "blocked" if issues else "passed", "video_sha256": digest,
+                      "issues": issues, "contact_sheets": []}
+            pages = []
+            if issues and expect.frames and expect.fps:
+                try:
+                    frames = representative_source_frames(
+                        video_path, duration_seconds=expect.frames / expect.fps, max_frames=3,
+                    )
+                    pages = build_contact_sheets(frames, width=expect.width, height=expect.height)
+                except (av.FFmpegError, IndexError, OSError, ValueError) as exc:
+                    report["evidence_error"] = f"Could not decode evidence: {type(exc).__name__}."
+            return violations, digest, report, pages
 
-        return await asyncio.to_thread(inspect)
+        violations, digest, report, pages = await asyncio.to_thread(inspect)
+        for page in pages:
+            try:
+                key, page_digest = await _store_frame(page.jpeg)
+            except ValueError as exc:
+                report["evidence_error"] = str(exc)
+                break
+            report["contact_sheets"].append({"page_index": page.page_index, "frame_ids": page.frame_ids,
+                                              "storage_key": key, "digest": page_digest})
+        return violations, digest, report
     finally:
-        for p in (video_path,):
-            if p is not None:
-                p.unlink(missing_ok=True)
+        if video_path is not None:
+            video_path.unlink(missing_ok=True)

@@ -123,7 +123,9 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
     async def finish_render(receipt, **kwargs):
         async with database() as db:
             job = await db.get(ExportJob, UUID(receipt.intent["export_job"]))
-            await _finish(db, job, await db.get(Project, project), "succeeded", files={"video": "local://export.mp4"})
+            await _finish(db, job, await db.get(Project, project), "succeeded",
+                          files={"video": "local://export.mp4", "video_sha256": "b" * 64},
+                          gate={"status": "passed", "video_sha256": "b" * 64})
             await db.commit()
             return await db.get(Message, receipt.id, populate_existing=True)
 
@@ -171,7 +173,9 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
     async def render(receipt, **kwargs):
         async with database() as db:
             job = await db.get(ExportJob, UUID(receipt.intent["export_job"]))
-            await _finish(db, job, await db.get(Project, project), "succeeded", files={"video": "local://export.mp4"})
+            await _finish(db, job, await db.get(Project, project), "succeeded",
+                          files={"video": "local://export.mp4", "video_sha256": "b" * 64},
+                          gate={"status": "passed", "video_sha256": "b" * 64})
             await db.commit()
             return await db.get(Message, receipt.id, populate_existing=True)
 

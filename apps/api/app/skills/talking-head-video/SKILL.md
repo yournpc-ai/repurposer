@@ -1,36 +1,17 @@
 ---
 name: talking-head-video
-description: "High-craft visual talking-head editing from real footage: tight speech cuts, subtle breathing keyframe push-ins, rounded PiP reference overlays, split-screen mask comparisons, studio color polish, and word-highlighted karaoke captions."
+description: Edit real speech by ASR word timing, breath and gaze, preserving meaning under evidence cutaways.
 license: Proprietary
-compatibility: Repurposer create_video, inspect_source_frames, insert_visual, update_visual, animate_object, set_mask, set_color_grade, insert_text, edit_text, and current Editor.
 metadata:
   version: "2.0.0"
   author: repurposer
-  tags:
-    - talking-head
-    - vertical-video
-    - captions
-    - pip
-    - keyframes
+  tags: [talking-head, asr, captions, dialogue]
 ---
 
-## 视觉化口播视频的创作方法
+从真实口播视频或已保存的口播作品开始。用 `inspect_source_frames` 检查眼线、面部和字幕安全区，有参考片时用 `probe_reference_video` 确认它怎样从人脸切到证据。让用户在一轮内拍板 1–3 个真正影响表达的取舍，如是否保留犹豫或哪段原话最重要。用 `freeze_director_ledger` 记下必须完整保留的句子、盖切点的素材和声音重心。Style System v2 的 Auto 沿用人物光线，Add style 记录字体、肤色参考或对比度。
 
-用用户的真实 VIDEO 口播录像创作具备专业频道质感的视觉化口播成片（竖屏 9:16 或按用户指定画幅）。保留讲者主体与原声表达，用克制的镜头呼吸感、参考浮窗与高可读动态字幕显著提升完播率。
+**按词意和呼吸动刀。** 调 `inspect_clip(include_word_timings=true)` 读真实 ASR 的 Word Ruler，回听否定词、数字、句尾和下一句吸气。删重说时保留语义及合理气口。可用讲者手中物件作 Zero-Voice Hook，再让原声以 J-Cut 先入，把原句连续铺过资料镜头，以 L-Cut 回到脸。镜头盖在声轨上，字幕仍在独立原生文字轨。缺片时用 `search_stock_media` 寻找 CC0 B-roll，通过 `import_stock_media` 核实许可并固定素材，资料画面与讲者亲历要交代清楚。
 
-### 1. 去气口与精准选段
-- 结合转写文本与 `inspect_source_frames` 检查讲者画面构图与眼神位置，剔除明显冷场、重复口误与长停顿，保持说话节奏自然利落，不剪碎完整观点。
-- 画面文案严格忠实于录音和用户要求，绝不编造引语、数据或未提及的主张。
+**每次切出都给观众看证据。** 说到图上数值时按实际词出示局部，整数像素定位小窗，必要时以 `inset_pill` 留出字幕和眼睛。例证结束在呼吸或目光回落处切回。按 voice、music、sfx、foley 四总线混音，voice 保住轻辅音，music 在讲话时让位，原声空间用 foley 衔接跳切处，sfx 落在明确的视觉动作上。
 
-### 2. 镜头呼吸感与视觉节奏
-- **轻推镜呼吸感**：在长口播段落每 4–6 秒通过 `animate_object` 给主视频做轻微且顺滑的 `transform.scale` 缓动推镜（例如 `1.0 → 1.06`，`ease_in_out`），或配合切点做克制的微景别切换，消除长时间固定机位的呆板感。
-- **圆角画中画浮窗**：讲到具体案例、数据、产品界面或对比素材时，用 `insert_visual` 叠加用户上传的图片/录屏/补充视频（`pip_top_right` / 居中上方浮窗，`corner_radius: 20–28`，`shadow: "elevated"`），配合 `set_mask` 柔和拉帘入场或 `animate_object` 轻弹入，讲完利落退场；用 `set_layer_order` 确保字幕轨始终不被遮挡。
-- **画面清洁度**：按需用 `set_color_grade(preset_id="clean_studio", intensity=0.55)` 提亮通透肤色与对比度（原片已很干净时保持零滤镜）。
-
-### 3. 高可读动态字幕与声画平衡
-- 优先使用 `insert_text(from_audio_clip_id=..., preset_id="karaoke_focus")` 生成逐词高亮动态字幕（或按气质选 `cinema_glass` / `editorial_callout`），将字幕拆为简洁易读短语并避开底部安全区。
-- 若叠加轻背景音乐，用 `edit_audio_clip` 压低至 `-26 ~ -24 dB` 并加首尾淡入淡出，绝不盖过人声清晰度。
-
-### 输入与边界
-- 至少需要一份处理完成且可读取的真实 VIDEO 素材，或一部正在修订的已有口播作品。
-- 保留原声；新增旁白、生图或付费生成须经显式授权。没有真实录像时明确说明缺少输入，不得用虚拟人或无关宣传片替代。
+用 `preview_range` 从前半句跨切点回听，再用 `compare_video_frames`（cmp）对已交付版本检查同一处嘴型、字幕与证据位置。收口请用户判断一个真实剪点，例如「这句『我当时很犹豫』保留了吸气。回『留这口气』或『这一句剪紧些』就行。」

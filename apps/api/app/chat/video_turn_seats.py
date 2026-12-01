@@ -29,6 +29,7 @@ from app.models.schemas import (
     ProjectBrief,
     AlignRecordingArgs,
     ReviewVideoArgs,
+    CompareVideoFramesArgs,
     SearchSfxArgs,
     SelectMusicArgs,
     SelectVideoPresetArgs,
@@ -151,7 +152,9 @@ async def _owned_video_output(db, project, mention):
 async def video_target_hint(db, project, mentions=()):
     pins = [m for m in mentions or [] if m.type == "output"]
     if pins:
-        row = await _owned_video_output(db, project, pins[0]) if len(pins) == 1 else None
+        if len(pins) > 1:
+            return {"unavailable": True, "multiple_outputs": True}
+        row = await _owned_video_output(db, project, pins[0])
         if row is None or not row.composition_id or not row.composition_version_id:
             return {"unavailable": True}
         return {"output_id": str(row.id), "output_version_id": str(row.composition_version_id), "composition_id": str(row.composition_id), "version_id": str(row.composition_version_id),
@@ -253,6 +256,19 @@ async def read_video_for_presentation(db, project, params):
     )
 
 
+async def compare_video_frames_seat(*, turn, args: CompareVideoFramesArgs) -> ToolObservation:
+    from app.models.database import AsyncSessionLocal
+    from app.tools.video.review import ReviewError, compare_video_frames
+
+    try:
+        async with AsyncSessionLocal() as db:
+            facts, images = await compare_video_frames(db, owner_id=turn.project.user_id,
+                                                        project_id=turn.project.id, args=args)
+    except (ReviewError, ValueError) as exc:
+        return ToolObservation(str(exc), ok=False, user_error=str(exc))
+    return ToolObservation(json.dumps(facts), images=images)
+
+
 async def review_video_seat(
     *,
     turn, args: ReviewVideoArgs,
@@ -287,7 +303,7 @@ async def review_video_seat(
     from app.chat.activity_receipts import video_review_receipt
 
     return ToolObservation(
-        "内容审阅结果已保存在本次审阅的确切 Output 上。硬缺陷须优先修复重出，审美建议由用户选择。本次审片不阻断历史或首次自动交付。报告如下：\n"
+        "内容审阅结果已保存在本次审阅的确切 Output 上。硬缺陷须优先修复重出，审美建议由用户选择。报告如下：\n"
         + json.dumps(report, ensure_ascii=False),
         receipt=video_review_receipt(report),
     )

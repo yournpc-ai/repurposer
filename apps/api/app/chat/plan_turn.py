@@ -63,6 +63,7 @@ from app.models.schemas import (
     QuestionPayload,
     QuestionProposal,
     ReviewVideoArgs,
+    CompareVideoFramesArgs,
     SearchSfxArgs,
     SelectMusicArgs,
     SelectVideoPresetArgs,
@@ -827,6 +828,10 @@ class PlanTurn:
         if name == "capture_web":
             from app.chat.video_turn_seats import capture_web_seat
             return await capture_web_seat(project=self.project, args=params)
+        if name == "compare_video_frames":
+            assert isinstance(params, CompareVideoFramesArgs)
+            from app.chat.video_turn_seats import compare_video_frames_seat
+            return await compare_video_frames_seat(turn=self, args=params)
         if name == "review_video":
             assert isinstance(params, ReviewVideoArgs)
             from app.chat.video_turn_seats import review_video_seat
@@ -1514,6 +1519,7 @@ async def run_plan_turn(
     await turn.assemble(recent)
     mention_target = await video_target_hint(db, project, request.mentions)
     completed_media = []
+    recovered_gate_images = ()
     if authorized_media is not None:
         completed_media = list(await db.scalars(select(Message.intent["media_result"]).where(
             Message.turn_id == turn_id, Message.conversation_id == conversation.id,
@@ -1523,13 +1529,17 @@ async def run_plan_turn(
             mention_target = {"composition_id": authorized_media.intent["composition_id"]}
             turn._inspected_version = authorized_media.intent["version_id"]
         if authorized_media.intent["media_result"].get("role") == "export":
-            turn._editor_export = authorized_media.intent["media_result"]
+            turn._editor_export = dict(authorized_media.intent["media_result"])
             mention_target["version_id"] = authorized_media.intent["version_id"]
             if turn._editor_export.get("status") == "available":
                 from app.chat.editor_media import _attach_output_to_chat
                 from app.models.database import AsyncSessionLocal
                 async with AsyncSessionLocal() as delivery_db:
                     await _attach_output_to_chat(delivery_db, turn, authorized_media.id)
+            if turn._editor_export.get("status") == "quality_blocked":
+                from app.chat.editor_media import blocked_export_images
+
+                recovered_gate_images = tuple(await blocked_export_images(turn._editor_export))
     turn._editor_output_pin = mention_target
     from app.chat.video_turn_seats import guard_statements
     turn.guard_statements = guard_statements(request.message, turn.working["user_decisions"], opening.created_at if opening else None)
@@ -1715,6 +1725,8 @@ async def run_plan_turn(
             "current_steps": turn._latest_steps or turn._resumed_roadmap_steps,
             "resumed_from_interrupted": turn._resumed_from_interrupted,
         })
+        if recovered_gate_images and facts.get("iteration", 0) == 0:
+            assembly = replace(assembly, media=(*assembly.media, *recovered_gate_images))
         target = (assembly.caller_state or {}).get("video_target") or {}
         turn._video_preview_style = target.get("composition_style_input")
         turn._video_base_ref = target.get("base_ref")

@@ -12,6 +12,7 @@ from app.config import settings
 from app.editing.store import content_of
 from app.models.tables import CompositionVersion, SourceSnapshot
 from app.providers import storage
+from app.skills import SKILL_REGISTRY
 from app.tools.video import components
 from test.support.chat_http import scripted_chat, tool, tool_result
 from test.support.db_helpers import _project, _user
@@ -19,6 +20,11 @@ from test.support.db_helpers import _project, _user
 pytestmark = pytest.mark.chat_origin
 
 CODE = 'import React from "react";\nimport {useCurrentFrame} from "remotion";\nexport default ({color}) => <svg><circle cx={useCurrentFrame()} cy={20} r={10} fill={color}/></svg>;'
+
+
+@pytest.fixture(autouse=True)
+def offline_narration(monkeypatch):
+    monkeypatch.setattr(settings, "minimax_api_key", "")
 
 
 def validation_endpoint(monkeypatch):
@@ -78,7 +84,10 @@ async def test_create_insert_patch_and_repair(database, monkeypatch, tmp_path):
         tool("answer", {}, "初稿已保存。"),
     ])
     assert "generative-motion" in str(llm.calls[0]["messages"])
-    assert "先定一条能被观众看懂的运动线索" in str(llm.calls[1]["messages"])
+    loaded = json.loads(next(m["content"] for m in llm.calls[1]["messages"] if m["role"] == "tool"))
+    pack = SKILL_REGISTRY["generative-motion"]
+    assert loaded["skill_id"] == pack.name and loaded["version"] == pack.metadata["version"]
+    assert loaded["source"] == "builtin" and loaded["instructions"] == pack.body
     create_wire = next(t for t in llm.calls[0]["tools"] if t["function"]["name"] == "create_video")
     props = create_wire["function"]["parameters"]["$defs"]["FirstShot"]["properties"]
     assert {"visual_component", "skill_resource"} <= props.keys()
@@ -182,12 +191,11 @@ async def test_pinned_project_images_and_capability_gating(database, monkeypatch
 
 
 async def test_component_preview_and_export_dispatch_pinned_sources(database, monkeypatch, tmp_path):
-    import io
-    import av
     from app.chat import editor_media
     from app.models.tables import ExportJob, Message, Output
     from app.pipeline import export_jobs
     from test.support.db_helpers import ScriptedToolClient
+    from test.support.media_helpers import encode_mp4
 
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
     owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
@@ -199,15 +207,9 @@ async def test_component_preview_and_export_dispatch_pinned_sources(database, mo
     digest = validations[0]["program_digest"]
     conversation = frames[-1][1]["conversation_id"]
 
-    # External renderer/storage boundaries. Use a decodable stream so the
-    # normal preview_range evidence path samples the exact requested window.
-    mp4 = io.BytesIO()
-    with av.open(mp4, "w", format="mp4") as mux:
-        stream = mux.add_stream("mpeg4", rate=30)
-        stream.width, stream.height = 64, 64
-        for _ in range(30):
-            mux.mux(stream.encode(av.VideoFrame(64, 64, "yuv420p")))
-        mux.mux(stream.encode())
+    preview_bytes = encode_mp4(
+        tmp_path / "preview.mp4", width=64, height=64, frames=30, fill_rgb=(25, 65, 100)
+    ).read_bytes()
     original_init = ScriptedToolClient.__init__
     def init(client, *args, **kwargs):
         original_init(client, *args, **kwargs)
@@ -227,19 +229,25 @@ async def test_component_preview_and_export_dispatch_pinned_sources(database, mo
         request = httpx.Request("POST",url)
         if route == "upload":
             assert "component_sources" not in payload
-            return httpx.Response(200, request=request, json={"video":payload["outputs"]["video"]["key"]})
+            key = payload["outputs"]["video"]["key"]
+            spec = payload["spec"]
+            export_bytes = encode_mp4(
+                tmp_path / "export.mp4", width=spec["width"], height=spec["height"],
+                frames=spec["duration_frames"], fps=spec["fps"]["num"] // spec["fps"]["den"],
+                fill_rgb=(25, 65, 100),
+            ).read_bytes()
+            await storage.save(key, export_bytes, content_type="video/mp4", create_only=True)
+            return httpx.Response(200, request=request, json={"video": key})
         bundle, = payload["component_sources"].values()
         assert bundle["program_digest"] == digest and CODE in [f["content"] for f in bundle["project"]["files"]]
         clip = next(c for t in payload["spec"]["tracks"] for c in t["clips"] if c["object"]["kind"] == "custom_component")
         assert clip["object"]["program_digest"] == digest
         if route == "preview":
             assert clip["start_frame"] == -15 and clip["end_frame"] == 45
-            return httpx.Response(200, request=request, content=mp4.getvalue())
+            return httpx.Response(200, request=request, content=preview_bytes)
         return httpx.Response(200, request=request, json={"ready":True,"upload_identity":True})
     monkeypatch.setattr(httpx.AsyncClient,"post",dispatch)
-    monkeypatch.setattr(export_jobs,"exists",AsyncMock(return_value=False))
     monkeypatch.setattr(export_jobs,"presign_upload",AsyncMock(return_value="https://example.test/upload"))
-    monkeypatch.setattr(export_jobs,"_probe_artifacts",AsyncMock(return_value=([], "f"*64)))
     async def wait(receipt, **kwargs):
         async with database() as db:
             identity = await export_jobs.claim_export(db)
@@ -251,10 +259,10 @@ async def test_component_preview_and_export_dispatch_pinned_sources(database, mo
         tool("preview_range", {"start_seconds":0.5,"end_seconds":1.5}),
         tool("answer", {}, "看看这一秒。")], conversation_id=conversation)
     block, = preview[-1][1]["assistant_message"]["blocks"]
-    playback_digest = hashlib.sha256(mp4.getvalue()).hexdigest()
+    playback_digest = hashlib.sha256(preview_bytes).hexdigest()
     key = f"{storage.get_project_upload_dir(project, owner)}/previews/{block['composition_version_id']}/{playback_digest}.mp4"
     assert block["playback_url"] == storage.public_url(key)
-    assert await storage.read(key) == mp4.getvalue()
+    assert await storage.read(key) == preview_bytes
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, "导出这版。", [
         tool("export_video", {}), tool("answer", {}, "已导出。")], conversation_id=conversation)
     assert calls == ["preview","prepare-export","upload"], llm.calls[-1]["messages"][-1]
