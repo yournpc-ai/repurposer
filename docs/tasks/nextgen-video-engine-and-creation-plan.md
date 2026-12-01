@@ -1,91 +1,111 @@
 # 下一代视频引擎与创作主规划 · 四维正交架构与并发泳道
 
-> 当前施工合同 · 更新于 2026-12-01。排期入口见 [PROGRESS §0](../PROGRESS.md)。作品与工具的长期约束见[作品模型](../VIDEO_PROJECT.md)、[渲染合同](../RENDERING.md)、[Agent 合同](new-agent.md)与 [Chat 架构](../CHAT_ARCHITECTURE.md)。
+> 当前施工合同 · 更新于 2026-12-01（基线已合入 `feat/next`）。排期入口见 [PROGRESS §0](../PROGRESS.md)。长期约束见[作品模型](../VIDEO_PROJECT.md)、[渲染合同](../RENDERING.md)、[HTML 运行时薄契约 v1](../HTML_RUNTIME_CONTRACT.md)、[Agent 合同](new-agent.md)、[声音架构](../MUSIC_ARCHITECTURE.md)与 [Chat 架构](../CHAT_ARCHITECTURE.md)。
 
-## 四层职责
+## 0. 核心指导方针 · 不破不立，一通百通
 
-| 层 | 导演可以控制什么 | 独立变化的边界 |
-| --- | --- | --- |
-| HTML/WebGL 渲染与动效内核 | 将结构化场景、固定素材和逐帧参数编译成可随机定位的画面与声音 | HTML 是编译产物。作品身份、对象、时间窗和撤改留在不可变的 `CompositionVersion` |
-| FCP 多轨原子时间轴与 Word Ruler | 在视觉、人声、字幕、音乐、音效轨上独立落位。可用 Zero-Voice Hook 开场、用 Show-Don't-Tell 留白，做 J-Cut/L-Cut、跨幕连读，也可让一幕或一个文字对象精确踩词 | Scene 标记叙事范围。作品时间用版本 timebase，源时间用 90 kHz 整数 tick，帧号在编译时量化 |
-| Style System v2 | 借鉴 Opus Agent 的美术指导包。`Auto` 依据素材和创作意图选画风，`Add style` 让用户补充参考。包内记录生图媒介、字体、调色、光影和运动质感 | 同一画风可以做不同构图、声画节奏和字幕密度。布局、切点、配乐及是否说话由导演逐段决定 |
-| 导演总账本、Skills 与视觉自检 | 在既有 `creative_state` 保存创作意图、用户决策、素材证据、待修对象与审片结果。7 个 Skill 经原生工具执行，现役审片读取所选历史 Output 的 3×3 Contact Sheet | 现有 Chat、版本、费用授权和导出作业各自保有身份。所有内容变更经 `apply_composition_edits`，不引入 Workflow/Graph/Run 表 |
+1. **零历史包袱清理原则**：增量开发中，凡发现既有流程图环节不合理、Tool 命名或拆分低效、模块抽象冗余拖慢迭代，**直接重构、改名、合并或删除旧实现**。禁止为了迎合旧错误设计堆叠“双轨兼容胶水”导致系统臃肿。
+2. **唯一需要守住的兼容边界**：已交付历史数据资产的只读可回放性（历史 `Output` 可播、既有 `slot_blueprint_v1` 可读、既有费用与版本账本血缘不断裂）。代码架构与交互路径不受旧实现绑架。
+3. **三条防返工红线**：
+   - 冻结旧 Remotion `MotionBlock`、`motion-kit` 与 `@remotion/three` 扩建；新能力全部建在 HTML 运行时薄契约与新内核之上。
+   - 不向旧预设追加临时 `style_dna` 补丁；画风统一收敛到 Style System v2。
+   - 60 秒全要素压测门禁、渲染核、混音、词尺、Style v2、自检、实时 `iframe` 精修与编号色块脱敏模板工具共同验收后，才批量生产 Phase 4 标杆片与公开 `Use template` 卡片。
 
-用户在对话中定方向，在画面上框选对象，通过中途拍板卡与版本对照精修。多轨时间轴供工具操作，Workbench 保持直接操作画面的入口。
+## 1. 四层正交架构与已合流基线
 
-## 依赖与并发
+| 层 | 导演可以控制什么 | 独立变化的边界 | 当前基线状态 |
+| --- | --- | --- | --- |
+| **HTML/WebGL 渲染与动效内核** | 将结构化场景、固定素材与逐帧参数编译为可随机定位的画面与整片音频 | HTML 是编译产物；作品身份、对象、时间窗与撤改留在不可变 `CompositionVersion` | **已落盘**：Phase 0 实测闭环 + [HTML 薄契约 v1](../HTML_RUNTIME_CONTRACT.md) + `@repurposer/html-runtime-contract`（真 Chrome 双态往返 `MAE=0`） |
+| **FCP 多轨原子时间轴与 Word Ruler** | 视觉、人声、字幕、音乐、音效独立落位；支持 Zero-Voice Hook、Show-Don't-Tell 留白、J/L-Cut、跨幕连读与单词级踩点 | Scene 标记叙事范围；作品时间用版本 timebase，源时间用 90 kHz 整数 tick，帧号编译时量化 | **已落盘**：无旁白幕、跨幕 `insert_audio`、`inspect_clip(include_word_timings=true)`（配音 + 上传 ASR） |
+| **Style System v2** | 轻量美术指导包（`Auto` 自动选风 + `Add style` 补充参考），记录生图媒介、字体、调色、光影与运动质感 | 同一画风不锁死布局、声画节奏或字幕密度；构图与切点由导演逐段决定 | **待施工（泳道三）** |
+| **导演总账本、Skills 与视觉自检** | 模糊指令/参考片拆解 → 1 轮大师引导 → 冻结轻量《总账本》（`creative_state`）→ 原生工具执行 → 3×3 Contact Sheet 与 `cmp` 对比自检 | Chat、版本、费用授权与导出作业各守身份；唯一内容写口为 `apply_composition_edits`，绝不恢复重型 Workflow/Graph/Run 多表 | **审片内核已落盘（v5）**；导演总账本、Reference Probe、CC0 B-Roll Tool、交付前阻断门与 7 大 Skill 排入 Phase 2B |
+
+用户在对话中定方向，在画面上框选对象，通过中途拍板卡与版本对照精修。多轨时间轴供工具与编排引擎操作，Workbench 保持零传统多轨时间轴的直觉入口。
+
+## 2. 依赖与并发泳道
 
 ```mermaid
 flowchart TD
-    A["Phase 0A · Motion 14 / D3 7 / Three.js"] --> B["Step 0B 已定 · 自研画面内核 + HyperFrames 混音核"]
-    A --> F["支线 · FCP 原子落位与统一词尺"]
-    A --> Q["支线 · 现有输出抽帧与 Contact Sheet"]
-    B --> K["0.5 天闸口 · 冻结 HTML 运行时薄契约及样例"]
-    K --> R["泳道一 · Render 内核与音频"]
-    K --> W["泳道二 · Web Live iframe 与对象反查"]
-    K --> S["泳道三 · Style v2 与蒙版卡点原语"]
-    F --> D["导演账本与 7 大 Skills 联调"]
-    Q --> D
+    B0["已合流基线 · FCP 词尺 + 审片 v5 + HTML 薄契约 v1"] --> PK["Phase 1 硬门禁 · 60 秒 1800 帧全要素炫技与双引擎压测 PK"]
+    PK --> R["泳道一 · 生产 Render 内核、按幕缓存与整片混音"]
+    PK --> W["泳道二 · Web Live iframe 与归一化对象反查"]
+    PK --> S["泳道三 · Style v2、蒙版卡点原语与 @repurposer/motion-math"]
+    B0 --> D["Phase 2B · 导演总账本、Reference Probe、CC0 B-Roll、交付前阻断门与 7 大 Skills"]
     S --> D
-    R --> T["Composition 级编号色块模板工具"]
-    F --> T
+    R --> T["Phase 4 前置 · Composition 级编号莫兰迪色块脱敏模板工具"]
     S --> T
-    T --> P["Phase 4 · 标杆片与公开模板"]
+    T --> P["Phase 4 · 5-Tab 标杆成片与公开 Use template 卡片"]
     D --> P
     W --> P
     R --> P
 ```
 
-FCP 支线以现有 Composition 和编译器验收。自检支线从已有可播放输出取样。两条支线均独立于渲染和混音底座。Step 0B 选型已定，下一道闸口用半天锁定运行时包入口、资源清单与 digest、对象/幕 ID、统一时钟与 `seek(t)`、音频总线及 iframe 消息的版本和错误语义。用同一最小样例验证时间、对象与资源可在三个消费者之间往返。
+## 3. Phase 0 选型定论与 Phase 1 硬门禁（60 秒 / 1,800 帧商业级压测 PK）
 
-**三条防返工红线**
+### Phase 0 已验证结论
 
-1. 生产 Render 接口与 Web Live 播放桥须等薄契约冻结后开工。冻结期间停止扩建旧 Remotion MotionBlock、motion-kit 和 `@remotion/three`。
-2. 薄契约冻结后，Style v2、蒙版与卡点原语才绑定运行时能力。保留既有风格版本回放，不向旧预设追加临时 `style_dna`。
-3. 新内核、混音、词尺、风格、自检、实时精修和编号模板工具共同验收后，才批量生产标杆片及公开 `Use template` 卡。Phase 0 仅做一支技术验证片。
+- **画面内核**：自研极薄 Node/CDP 帧核（PTS 实测 0 帧偏差 + 滑窗帧回收 GC + 多页面并行抓帧 + 按 `scene_digest` 幕级缓存）。不依赖 `@hyperframes/producer` 及其 `studio-server`（规避 `-1` 源帧偏移与端口补丁）。
+- **混音内核**：复用 Apache-2.0 的 `@hyperframes/core` + `@hyperframes/engine`（`processCompositionAudio` + 零前瞻 `worklet-compressor`，预览与导出共享 Web Audio Graph），修正 `adelay` 为按采样数对齐（`adelay=<samples>S`），保留 `encodeBaselineMp4` 与 `verifyAudioWindow`。生产 Linux Sidecar 与本地均使用**完整标准可再分发 FFmpeg**（禁用缺滤镜的精简 FFmpeg）与 **Node.js 22 LTS**（不引入 Bun）。
+- **动效与 3D 栈**：**100% MIT/ISC 纯净主栈已补齐**——`Motion 14` (MIT) 负责通用编排与抢占、`D3 7` (ISC) 负责地图/力导向/层级/Voronoi/数据动效、`Three.js` (MIT) 负责 3D、内置 `@repurposer/motion-math`（含 AE 表达式 `wiggle`/`overshoot`/`followDelay`/`speedGraph`/`pathLoop` 与 **83 行 0 依赖纯 MIT `subpathMorph`**，实测 R7 带孔图标 `120/120` 保孔、`12/12` `MAE=0`）。`Anime.js v4`（R3/R4/R5/R7 失效）与 `Babylon.js`（9.3× 包体）正式淘汰；`GSAP` 不作生产核心依赖，但纳入下方 60 秒极限压测作为视觉与工程上限对照。
 
-## Phase 0 · 渲染、混音与动效选型
+### Phase 1 前置硬门禁：60 秒（1,800 帧）全 API 商业级压测 PK
 
-**画面采用自研极薄内核。** 宿主按 PTS 定位，实测偏差为 0 帧。分段滑窗在窗口移过后回收帧资源（GC），多个 Chromium 页面并行抓帧。缓存以幕为单位，按 `scene_digest` 复用未变片段。生产依赖排除 `@hyperframes/producer` 及其 `studio-server`。
+既有 4 秒与 18 秒样本不足以暴露真实 60 秒商业成片的长跑瓶颈。正式落地生产 Render 内核前，必须用**同一条 60 秒（1,800 帧 @ 30 fps，1920×1080）满配旗舰级炫技片**完成真实同口径压测 PK：
 
-**混音直接复用 Apache-2.0 的 `@hyperframes/core` 与 `@hyperframes/engine`。** 预览与导出共享 Web Audio Graph 和零前瞻 `worklet-compressor`。`adelay` 用一行修正按采样数对齐延迟。宿主保留 `encodeBaselineMp4` 和 `verifyAudioWindow` 封装，在 macOS Seatbelt 或 Linux 无网 Sidecar 中使用完整标准 FFmpeg。TTS、ASR、`@repurposer/sound-engine` 和 36 条 CC0 Foley 继续提供固定声源。
+- **影片复杂度（最大 API 深度融合，禁止玩具 Demo）**：12–15 幕完整商业片，必须原生融合 **D3 7**（复杂地理/拓扑/数据变形与动态坐标）、**Motion 14**（嵌套时间线、Spring/布局平滑过渡、可变字体排印）、**Three.js**（真实 PBR/透射/发光相机运镜 `heavy_3d` 幕）、**GSAP**（全高级插件上限对照 vs 纯 MIT/ISC 等价实现，含商业许可边界记录）、**多原语蒙版与画中画（PiP）**、**复杂关键帧速度曲线与跨幕高级转场**、以及 **60 秒四总线整片混音**（旁白 + 音乐动态闪避 + 多层 SFX + Foley）。
+- **双引擎同台对比**：
+  1. **路线 A（自研薄帧核）**：遵循 [HTML 运行时薄契约 v1](../HTML_RUNTIME_CONTRACT.md)，多页并行抓帧 + 滑窗 GC + `scene_digest` 按幕缓存 `concat` + `@hyperframes/engine` 整片混音（含采样级 `adelay` 修复）；
+  2. **路线 B（HyperFrames 全套）**：`@hyperframes/core` + `@hyperframes/engine` + `@hyperframes/producer` 同片全流程渲染。
+- **必须交付的量化证据**：
+  1. **60s 整片冷渲对比**：总耗时、逐幕 `ms/f`（区分普通幕与 `heavy_3d` 幕）、峰值 RSS、临时磁盘峰值、PTS 偏移帧数、进程/句柄泄漏数、包体大小；
+  2. **单幕局部热重渲对比**：仅修改中间 1 幕（4 秒 / 120 帧）文字或动效后重出全片，验证路线 A 的 `scene_digest` 缓存 + `concat` + 整片混音能否稳定打进 **5–10 秒级**，并对比路线 B 重渲耗时；
+  3. **1,800 帧确定性与播放验真**：冷启乱序抽样 20 帧（覆盖首尾、3D、D3、蒙版、画中画、转场边缘）`RGB8 SHA-256` 一致且 `MAE = 0`；0 次 OOM / WebGL Context Lost / 公网请求；AVPlayer 与 Chrome 60 秒 1× 完播 0 丢帧；音画同步与窗口验证误差 `≤ 1 ms`。
 
-**动效与 3D 主栈全部采用 MIT/ISC 许可。** Motion 14 负责通用动效与嵌套时间线抢占，D3 7 负责地图、力导向图、层级布局和 Voronoi 图，Three.js 负责 3D。宿主为内置 AE 纯数学函数 `wiggle`、`overshoot`、`followDelay`、`speedGraph` 提供时钟和所需随机种子，使同一帧可重复求值。Anime.js v4 在 R3/R4/R5/R7 高阶用例失效，退出主栈。Babylon.js 因 9.3× 包体开销退出 3D 选型。WAAPI 仅用于宿主可暂停和定位的局部 CSS 动画。`GSAP MorphSVG` 仅列为带孔复杂图标变形的候选，是否启用取决于 R7-MIT 子路径补测及法务结论。
+## 4. 已合流能力明细与单列基线问题
 
-**生产验收**沿用同一支 15–20 秒验证片，深测所用完整 API。九帧乱序 seek 须与顺序导出像素一致，并核对音频窗口、内存与磁盘上界、资源白名单和断网隔离。重度 3D 透射幕单测显存与每帧成本，常规 CPU 幕单测文字、图表和合成的帧时与并发量，两类分别预算。[自研画面内核实验](../experiments/mg-render/native-css/REPORT.md)
+### 时间轴与统一词尺（已合流）
 
-## 时间轴与导演支线
+- `create_video.shots[]` 任一幕可省略旁白；`insert_audio` 支持将固定配音/录音（`scene_id=None`）落入 `trk_dialogue` 并同次生成全局词级字幕；局部替换/删除视觉 Clip 保留全局音轨与字幕坐标。
+- `inspect_clip(clip_id, include_word_timings=true)` 统一换算 READY/ALIGNED 配音与上传视频/播客 ASR 的绝对词时间、相邻词间隙及 BGM 闪避区间（`duck_windows`）。
 
-`create_video.shots[]` 的任一幕可省略旁白。单幕旁白和 `slot_blueprint_v1` 的原有填槽仍有效。自由落位时，`insert_audio` 接收项目内固定快照、`narration_alignment_id`、作品起点和可选源裁剪窗，将一次连续录音放在 `trk_dialogue`，其 `scene_id=None`。需要时用 `captions=true` 同次建立全局词级同步字幕。未占用的人声时间窗自然留白，局部视觉替换与删除保留全局音轨和字幕坐标。
+### 视觉自检与审片内核 v5（已合流）
 
-`inspect_clip(clip_id, include_word_timings=true)` 在所选版本返回句词的作品绝对秒数、相邻词间隙及可供 BGM 闪避的说话区间。源可来自固定的 READY/ALIGNED 配音词轨，也可来自上传播客音频、口播视频的 ASR。以裁剪后的源窗、播放速率和实际落点统一换算。导演可以取单词起点落文字、按全片词轨铺字幕，或把画面提前/延后若干毫秒。字幕与读尺共用同一组词边界。对齐记录中插值的词保留标记，闪避区间只取有声学边界的词。需要压低配乐时，将区间的绝对起止秒数传给 BGM Clip 的 `edit_audio_clip.duck_windows`。历史版本可依原数据回放。
+- 现役 `review_video` 面向用户显式 `@output` 选定的历史成片。默认用 PyAV 按 `cut_frame` 剥离转场重叠、抽每幕稳态中点，生成 3×3 无裁切带顶部角标 Contact Sheet（>9 幕分页）；`at_seconds` / `motion_scene_id` 保留单帧高清细查；确定性检查始终运行在未加角标的原单帧上。
+- v5 报告持久化页摘要、帧映射、抽帧拼图耗时与 `_editorial_rhythm`（幕长分布、无旁白帧、1:1 幻灯片率、跨幕人声与视觉层次）。Apple M2 实测 16 幕抽帧拼图冷/热 p95 均 `< 200 ms`（横 187.1 / 140.3 ms，竖 176.2 / 153.5 ms），冷存证 PUT 从 16 次降至 2 次。
 
-现役 `review_video` 由用户显式 `@output` 选定已交付文件。默认以 PyAV 抽每幕稳态中点，3×3 图格标记实际幕与时间，多于九幕分页；定点和单幕动作审阅使用单帧高清图。审片员结合执行时间轴的幕长、人声覆盖和视觉层次评估，硬缺陷建议优先修复重出，审美建议由用户选择。导出成功仍在同一事务结算并自动交付。交付前自动阻断门独立排在 Phase 2B，待新渲染内核、按幕缓存及重渲授权和计费边界就绪后复用同一观察与审片内核。**0.2 秒是抽帧拼图性能目标**，需记录输入大小、冷热缓存与实测耗时。导演看图检查黑屏、文字溢出、对比度与画中画遮挡，命中问题回到指定版本和对象修正。转场、词同步与听感用短窗回放核实。
+### 单列待修的 6 项既有基线失败（Phase 2B 顺手清理）
 
-本地基准使用 Apple M2、PyAV 17.1、H.264 30 fps / GOP 30，每幕 1 秒。横屏 1920×1080 和竖屏 1080×1920 各测 9、16 幕。最终一轮每组各 10 次新进程首跑和 10 次同进程强制重算，抽帧拼图冷 / 热 p95（ms）分别为横 9 幕 102.2 / 75.8、横 16 幕 187.1 / 140.3、竖 9 幕 99.6 / 86.0、竖 16 幕 176.2 / 153.5。9 幕冷存证从 9 次写入降至 1 次，16 幕从 16 次降至 2 次。对象 I/O、PCM 检查和模型调用另计；200 ms 仍是样本性能目标。
+基线 `6071ef4b` 及合并后的 `feat/next` 在 `apps/api/test/chat_origin/test_editing_splits_and_authoring_storage.py` 存在 6 项既有的 `editor_recovery` 通用收尾失败（`test_edit_sequence_replay_and_safe_boundaries` 及 5 组 `test_partial_edit_final_message[...]` 恢复摘要缺失已提交细节），须在 Phase 2B 专项修复，不与引擎施工混淆。
+
+## 5. Phase 2B · 大师级导演收敛（模糊指令 → 总账本 → 开工）
+
+真实用户与老板 90% 的开场是**模糊指令**（“这样的视频你能做吗？”、“做一个 Apple 风格的文字动画”）。导演层与工具层统一收敛到 4 步大师级服务闭环：
+
+1. **轻量化 Reference Probe（借鉴 `rea-video` 思路）**：用户上传参考视频时，复用 `SourceSnapshot` + Contact Sheet + 音画信号分析，快速输出紧凑的制作构成摘要（实拍 / 2D MG / 3D / 图解占比、镜头节奏、可原生还原 vs 需用户补料/配图的边界），绝不盲目答应或靠猜开工。
+2. **1 轮大师收敛引导 → 轻量《总账本》**：先读官网或参考片摸底，再用一次 `ask_user` 只确认 **1–3 个真正决定方向的拍板点**（每题附推荐默认值并允许一键跳过）；拍板后将情绪与声画节奏主轴、Style v2 视觉锚点、逐幕素材分工与关键转场写入既有 `creative_state`《总账本》（0 新重表），随后调 `update_steps` 开工。
+3. **开源/CC0 视觉 B-Roll 工具对（0 新 SQL 表）**：完全复用 `search_sfx` / `import_sfx` 的“候选检索 → 服务端验权下载固定为 `SourceSnapshot`”范式，新增 `search_stock_media` + `import_stock_media`，接入商业许可清晰的 **Pexels**、**Wikimedia Commons**（CC0 / Public Domain / CC-BY）与 **Internet Archive**，补齐访谈、科普、Vlog 的真实空镜与历史素材缺口，同时记录来源、许可与 SHA-256。
+4. **`cmp` 对比审片、交付前阻断门与 7 大 Skill 重写**：
+   - 复用 Contact Sheet 拼图内核，支持 `Before | After` 与 `Option A | B` 同帧对比图（`cmp`），提升精修与选方案效率；
+   - 将首次自动交付前阻断门独立接入（待新渲染内核、按幕缓存及重渲授权/计费边界就绪后，复用同一 v5 观察与审片内核）；
+   - 按 FCP/AE 导演工法重写 7 个内置 Skill：
 
 | Skill | FCP / AE 导演要点 |
 | --- | --- |
-| generative-motion | 用可 seek 的曲线、延迟与镜头层次组织视觉运动 |
-| brand-promo | 用静默开场、产品特写与独立旁白建立品牌节奏 |
-| kinetic-launch | 让蒙版、音乐强拍、速度曲线和剪切点分别可调 |
-| text-animation | 将原生文本片段落到词边界，保留可编辑文字与字形动效 |
-| knowledge-explainer | 允许一句跨图解与证据镜头，为阅读留白 |
-| vlog-editing | 用原声 J/L-Cut、环境声与跨幕旁白衔接现场 |
-| talking-head-video | 按实拍 ASR 读词剪停顿，让 B-roll 盖在连贯口播上 |
+| `generative-motion` | 用可 seek 的曲线、延迟与镜头层次组织视觉运动 |
+| `brand-promo` | 用静默开场、产品特写与独立旁白建立品牌节奏 |
+| `kinetic-launch` | 让蒙版、音乐强拍、速度曲线和剪切点分别可调 |
+| `text-animation` | 将原生文本片段落到词边界，保留可编辑文字与字形动效 |
+| `knowledge-explainer` | 允许一句跨图解与证据镜头，结合 CC0 资料图与阅读留白 |
+| `vlog-editing` | 用原声 J/L-Cut、环境声与跨幕旁白衔接现场 |
+| `talking-head-video` | 按实拍 ASR 读词剪停顿，让 B-roll（含 CC0 检索）盖在连贯口播上 |
 
-## 薄契约冻结后的三条泳道
+## 6. 薄契约冻结后的三条并行泳道
 
-- **Render** 将 `video-spec` 编译为受控 HTML 资源包，正式导出走服务端隔离 Chromium 与 FFmpeg。2–8 秒模块可按幕缓存，`scene_digest` 纳入影响该幕输出的全局音画窗口、转场、资源、运行时版本。验收比较局部重编与全片重编。局改导出的性能目标为 5–8 秒。历史 Remotion 版本继续按固定引擎回放。
-- **Web Live** 以 `sandbox="allow-scripts"`、断网 CSP 与受控 `postMessage` 接入同一运行时包。播放、暂停、seek 与画面框选均带版本身份。反查返回幕与语义 `object_id`。验收同一帧在预览与导出的时钟、坐标和层序一致，编辑预览无需等待正式导出。
-- **Style v2 与蒙版卡点** 将美术指导包映射为字体、生成媒介、色彩、光影与动效参数。布局由画面内容决定。蒙版、关键帧、节拍锚与词锚可独立编排。同一时间轴换风格须保留剪点和人声。同一风格须可创作播客、静默快剪与混合编排。AI 抠像 `extract_subject` 暂缓，当前五支参考片均未要求。
+- **泳道一 · Render 内核与整片混音**：将 `video-spec` 编译为符合 [HTML 运行时薄契约 v1](../HTML_RUNTIME_CONTRACT.md) 的受控包；导出走隔离 Chromium + 完整标准 FFmpeg；按 `scene_digest` 实现 2–8 秒幕级缓存与 `concat`（局改导出目标 5–10 秒），音频始终整片混音。历史 Remotion 版本继续按固定引擎回放。
+- **泳道二 · Web Live `iframe` 与对象反查**：以 `<iframe sandbox="allow-scripts">`、严格 CSP 与带版本身份的 `postMessage` 挂载同一运行时包；实现 0 秒实时预览与归一化框选/点选反查（返回 `scene_id / clip_id / object_id` 注入 Chat），零传统多轨时间轴 UI。
+- **泳道三 · Style v2、蒙版卡点原语与 `@repurposer/motion-math`**：美术指导包映射到字体、生图媒介、调色、光影与动效手感；落地 D1 级 5 原语蒙版卡点与纯数学动效库（AE 表达式 + 曲线升级版 `subpathMorph` + 方向运动模糊 + 确定性 Bento/文字扰动）。AI 抠像 `extract_subject` 暂缓。
 
-## Phase 4 前置 · Composition 级一键数字色块脱敏模板
+## 7. Phase 4 · 一键编号色块脱敏模板工具与标杆发布
 
-输入为任意已授权的固定 `CompositionVersion`。按作品时间、轨道层序、稳定对象与槽位路径确定性编号 `1..N`，包含嵌套布局、画中画、蒙版内素材及重复引用。生成与槽位纵横比匹配的编号莫兰迪色块底图，按槽位替换可换视觉媒体。保留 **100% 原时间线、层序、蒙版、裁剪、变速、关键帧、转场及各音轨编排**。同版本重跑的编号、映射与蓝图摘要一致。
-
-一个操作从同一份已脱敏映射生成模板演示片与可公开的 `slot_blueprint_v1`。验收以源版本对照导出帧、轨道与音轨时间窗，并用新用户填槽重建。公开包只包含许可公开的字节与参数，移除私有快照 ID、位置、URL 和私有嵌入内容。色块只覆盖视觉槽位。保留的录音、配乐、文字与内嵌图像亦须具备公开资格。有隐私、许可缺口或不可展开的私有媒体时给出具体槽位与原因，保留私有预览，待替换或取得授权后再公开两项产物。既有蓝图和模板实例化继续按 v1 合同读取。
-
-## Phase 4 · 标杆成片与公开卡
-
-五个首页 Tab 的样片按同一套导出、自检和脱敏门禁交付。优先制作 motion-design 动态设计师 Showreel、split-match 圆形蒙版快剪、9:16 探店双屏 Vlog（A-roll、画中画、kodak_warm、胶囊字幕）、9:16 视觉化口播（ASR 去停顿、karaoke_focus 与轻推镜），按需刷新 product-promo、vlog 和 swiss-grid。商业宣传、社论方版和动态文字宣言可保存为公开模板，卡片经 `showcase_demos.template_reference` 与 `TemplateFillDialog` 指向确切版本，跨用户访问限于该公开版本。`Use prompt` 继承可覆盖的风格起点。实拍类卡标明素材数量，提供可随卡使用的免版权体验素材。
+- **前置工具（`templatize_composition`）**：输入任意已授权固定 `CompositionVersion`，按作品时间、轨道层序与槽位路径确定性编号 `1..N`，生成纵横比匹配的编号莫兰迪色块底图替换可换视觉媒体，**100% 保留时间线、蒙版、裁剪、变速、关键帧、转场与音轨编排**；一次产出脱敏演示片与可公开 `slot_blueprint_v1`，同步校核保留音文/内嵌图的公开授权资格，缺权则阻断公开并指出具体槽位。
+- **标杆成片与公开卡**：5 个首页 Tab 样片统一过导出、自检与脱敏门禁。优先落地 `motion-design` 动态设计师 Showreel、`split-match` 圆形蒙版快剪、9:16 探店双屏 Vlog（`kodak_warm` + 画中画 + 胶囊字幕）、9:16 视觉化口播（ASR 去停顿 + B-Roll 切出 + `karaoke_focus`），再刷新 `product-promo`、`vlog` 与 `swiss-grid`，彻底替换官网旧 Demo。
