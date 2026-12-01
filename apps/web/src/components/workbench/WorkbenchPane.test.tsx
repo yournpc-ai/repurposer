@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 beforeAll(() => {
@@ -14,6 +14,7 @@ beforeAll(() => {
 })
 
 import { AssistantText } from "@/components/chat/rows/AssistantText"
+import { TemplateFillDialog } from "@/components/home/TemplateFillDialog"
 import { AsyncJobStrip } from "@/components/workbench/AsyncJobStrip"
 import {
   parseWorkbenchHref,
@@ -24,6 +25,8 @@ import { WorkbenchPane } from "@/components/workbench/WorkbenchPane"
 import { apiFetch } from "@/lib/api"
 import type { ChatMention } from "@/lib/mentions"
 import type { HtmlRuntimePreview, WorkbenchData } from "@/lib/workbench"
+import * as staging from "@/lib/stagingUploads"
+import * as launcher from "@/lib/useProjectLaunch"
 
 vi.mock("./VisualPresetGalleryPanel", () => ({
   default: ({ kind }: { kind: string }) => <div>{kind}</div>,
@@ -38,6 +41,7 @@ vi.mock("@/hooks/use-mobile", () => ({
 }))
 
 vi.mock("@/lib/api", () => ({
+  API_URL: "http://localhost:8000",
   apiFetch: vi.fn(async (url: string) => {
     if (url.includes("/storyboard")) {
       return {
@@ -107,6 +111,7 @@ vi.mock("sonner", () => ({
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
 })
 
 const sampleWorkbench: WorkbenchData = {
@@ -442,6 +447,31 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
   })
 })
 
+it("submits a completed video upload as the template slot asset", async () => {
+  const file = new File(["clip"], "scene.mov", { type: "video/quicktime" })
+  const upload: staging.StagingUpload = { file, localId: "upload-1", key: "staged/scene.mov", status: "done", progress: 1 }
+  const addFiles = vi.fn()
+  const launch = vi.fn()
+  vi.spyOn(staging, "useStagingUploads").mockReturnValue({
+    staged: [upload], addFiles, removeStaged: vi.fn(), retryStaged: vi.fn(), clearStaged: vi.fn(),
+  })
+  vi.spyOn(launcher, "useProjectLaunch").mockReturnValue({ launching: false, launch })
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
+    name: "Demo", video_spec: { fonts: [] }, slots: [{ code: "[01]", kind: "video", label_zh: "实拍" }],
+  }))
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  render(<TemplateFillDialog reference={{ kind: "external", skill_version_id: "demo" }} onClose={() => {}} />)
+  const input = await screen.findByLabelText("[01] 实拍")
+  expect(input.getAttribute("accept")).toBe("video/mp4,video/quicktime,video/webm")
+  fireEvent.change(input, { target: { files: [file] } })
+  expect(addFiles).toHaveBeenCalledWith([file])
+  fireEvent.submit(input.closest("form")!)
+  expect(launch).toHaveBeenCalledWith(expect.objectContaining({
+    staged: [upload], templateSlots: { "[01]": { uploadId: "upload-1" } },
+  }))
+})
+
 describe("HTML and legacy version previews", () => {
   const versionId = "00000000-0000-4000-8000-000000000002"
   const compositionId = "00000000-0000-4000-8000-000000000001"
@@ -459,7 +489,10 @@ describe("HTML and legacy version previews", () => {
     audio_buses: ["voice", "music", "sfx", "foley"].map(bus => ({ bus, fx_chain: { version: 1, nodes: [] } })),
   }
 
-  function openPreview(preview: HtmlRuntimePreview) {
+  const bundlePath = `/api/v1/projects/proj-1/compositions/${versionId}/runtime-bundle`
+  const proxyEntry = bundlePath + "/test-lease/index.html"
+
+  function openPreview(preview?: HtmlRuntimePreview) {
     const composition = sampleWorkbench.compositions[0]
     const data: WorkbenchData = {
       ...sampleWorkbench,
@@ -469,24 +502,89 @@ describe("HTML and legacy version previews", () => {
         composition_id: compositionId,
         current_version_id: versionId,
         versions: [
-          { ...composition.versions[0], version_id: versionId, content_digest: digest, html_runtime: preview },
-          composition.versions[1],
+          { ...composition.versions[0], version_id: versionId, content_digest: digest, supports_html_runtime: true, html_runtime: preview },
+          { ...composition.versions[1], supports_html_runtime: false },
         ],
       }],
     }
     vi.mocked(apiFetch).mockClear()
-    const result = render(
-      <WorkbenchProvider projectId="proj-1" initialData={data}>
+    const viewer = (snapshot: WorkbenchData) => (
+      <WorkbenchProvider projectId="proj-1" initialData={snapshot}>
         <AssistantText text={`[HTML draft](#workbench:version/${versionId}) · [Archived draft](#workbench:version/ver-1)`} hydrated />
         <WorkbenchPane />
-      </WorkbenchProvider>,
+      </WorkbenchProvider>
     )
+    const result = render(viewer(data))
     fireEvent.click(screen.getByRole("button", { name: "HTML draft" }))
-    return result.container
+    return { container: result.container, data, refresh: (snapshot: WorkbenchData) => result.rerender(viewer(snapshot)) }
   }
 
+  it("requests the selected live bundle with credentials and mounts the API origin immediately", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest, audio_events: [] }))
+    const { container } = openPreview()
+    await waitFor(() => expect(container.querySelector("iframe")?.src).toBe("http://localhost:8000" + proxyEntry))
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+    expect(apiFetch).toHaveBeenCalledWith(bundlePath, expect.objectContaining({ method: "POST", credentials: "include" }))
+  })
+
+  it("removes the iframe if the selected digest or version disappears on refresh", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
+    const { container, data, refresh } = openPreview()
+    await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy())
+    const composition = data.compositions[0]
+    const selected = composition.versions[0]
+    refresh({ ...data, compositions: [{ ...composition, versions: [{ ...selected, content_digest: undefined }, composition.versions[1]] }] })
+    expect(await screen.findByText("workbench.player.loadError")).toBeTruthy()
+    expect(container.querySelector("iframe")).toBeNull()
+    refresh({ ...data, compositions: [{ ...composition, versions: [composition.versions[1]] }] })
+    expect(await screen.findByText("workbench.player.emptyTitle")).toBeTruthy()
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it("honors the listed digest and historical renderer even if a preview is already embedded", async () => {
+    const { container, data, refresh } = openPreview({ entry_url: entryUrl, manifest })
+    const composition = data.compositions[0]
+    const version = composition.versions[0]
+    refresh({ ...data, compositions: [{ ...composition, versions: [{ ...version, content_digest: undefined }] }] })
+    expect(await screen.findByText("workbench.player.loadError")).toBeTruthy()
+    expect(container.querySelector("iframe")).toBeNull()
+    expect(apiFetch).not.toHaveBeenCalled()
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
+      video_preview: { status: "ready", video_spec: { name: "Historical scrub" } },
+    }))
+    refresh({ ...data, compositions: [{ ...composition, versions: [{ ...version, supports_html_runtime: false }] }] })
+    expect(await screen.findByText("Historical scrub")).toBeTruthy()
+    expect(container.querySelector("iframe")).toBeNull()
+  })
+
+  it("discards a pending bundle when the user switches to a historical version", async () => {
+    let deliver!: (response: Response) => void
+    vi.mocked(apiFetch).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve }))
+    const { container } = openPreview()
+    const signal = vi.mocked(apiFetch).mock.calls[0][1]?.signal
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
+      video_preview: { status: "ready", video_spec: { name: "Historical scrub" } },
+    }))
+    fireEvent.click(screen.getByRole("button", { name: "Archived draft" }))
+    expect(signal?.aborted).toBe(true)
+    expect(await screen.findByText("Historical scrub")).toBeTruthy()
+    await act(async () => { deliver(Response.json({ entry_url: proxyEntry, manifest })) })
+    expect(container.querySelector("iframe")).toBeNull()
+    expect(screen.getByText("Historical scrub")).toBeTruthy()
+  })
+
+  it("keeps a failed live preview on the live path for retry", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 503 }))
+    const { container } = openPreview()
+    const retry = await screen.findByRole("button", { name: "workbench.player.retry" })
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
+    fireEvent.click(retry)
+    await waitFor(() => expect(container.querySelector("iframe")?.src).toBe("http://localhost:8000" + proxyEntry))
+    expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual([bundlePath, bundlePath])
+  })
+
   it("mounts the HTML entry on selection and fetches a Remotion scrub only when the archived version opens", async () => {
-    const container = openPreview({ entry_url: entryUrl, manifest })
+    const { container } = openPreview({ entry_url: entryUrl, manifest })
     const iframe = container.querySelector("iframe")
     expect(iframe?.getAttribute("src")).toBe(entryUrl)
     expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts")
@@ -511,7 +609,7 @@ describe("HTML and legacy version previews", () => {
       ...manifest, provenance: { ...manifest.provenance, content_digest: "a".repeat(64) },
     } }],
   ] as const)("declines %s without mounting or falling back to a scrub", (_reason, preview) => {
-    const container = openPreview(preview)
+    const { container } = openPreview(preview)
     expect(screen.getByRole("alert").textContent).toBe("workbench.player.loadError")
     expect(container.querySelector("iframe")).toBeNull()
     expect(apiFetch).not.toHaveBeenCalled()

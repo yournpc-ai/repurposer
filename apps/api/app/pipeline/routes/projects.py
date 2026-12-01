@@ -1,12 +1,20 @@
 """Project router."""
 
+import hashlib
+import hmac
+import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import httpx
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from sqlalchemy import Float, Integer, String, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.dependencies import DBDep, get_current_user, get_current_user_required
 from app.models.schemas import (
     AssetStatus,
@@ -28,6 +36,7 @@ from app.models.tables import (
     ConversationUsage,
     CreditTransaction,
     ExportJob,
+    LoginSession,
     MediaJob,
     NarrationAlignment,
     SourceSnapshot,
@@ -43,6 +52,8 @@ from app.pipeline.outputs import (
     is_delivered_output,
     output_to_response,
 )
+from app.pipeline.rendering import absolutize_video
+from app.platform.auth import session_claims
 from app.platform.billing import settled_job_amounts
 from app.platform.conversation_context import (
     get_project_prompt,
@@ -545,6 +556,20 @@ async def create_project_conversation(
     )
 
 
+def _supports_html_runtime(version: CompositionVersion) -> bool:
+    # Historical component generators compile into custom_component.
+    for track in version.timeline.get("tracks", []):
+        for clip in track.get("clips", []):
+            obj = clip.get("object") or {}
+            if obj.get("kind") in {"motion_block", "custom_component"}:
+                return False
+            if obj.get("kind") == "generator" and (
+                obj.get("producer") == "remotion-project" or obj.get("runtime") == "component-v1"
+            ):
+                return False
+    return True
+
+
 def _version_duration_seconds(version: CompositionVersion) -> float:
     settings_dict = version.settings or {}
     timebase = int(settings_dict.get("timebase") or 90000)
@@ -607,6 +632,8 @@ async def get_project_workbench(
                 {
                     "version_id": str(v.id),
                     "version": v.version,
+                    "content_digest": v.content_digest,
+                    "supports_html_runtime": _supports_html_runtime(v),
                     "duration_seconds": _version_duration_seconds(v),
                     "style_preset": ((v.settings or {}).get("style") or {}).get("preset_id"),
                     "is_head": v.id == comp.current_version_id,
@@ -777,3 +804,164 @@ async def get_project_workbench(
         "active_jobs": active_jobs,
         "skills": blueprint_skills,
     }
+
+
+# The path grammar is shared with RuntimeManifest v1. Render registers only verified
+# files and enforces manifest membership, including when reopening a published bundle.
+_RUNTIME_PATH = re.compile(r"(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*")
+_RUNTIME_PREVIEW_CSP = re.compile(
+    r"default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; "
+    r"connect-src 'none'; frame-src 'none'; worker-src 'none'; font-src 'self' data:; "
+    r"script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
+    r"img-src (?P<media>'self' data: blob:(?: https://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]+)?)*)"
+    r"; media-src (?P=media)"
+)
+_RUNTIME_TTL = 900
+_RUNTIME_AUDIENCE = "runtime-bundle-v1"
+
+
+async def _runtime_render_client():
+    async with httpx.AsyncClient(base_url=settings.render_url.removesuffix("/render"), timeout=120) as client:
+        yield client
+
+
+def _runtime_version_query(project_id: UUID, version_id: UUID, owner_id: UUID):
+    return (
+        select(Project, Composition, CompositionVersion)
+        .select_from(Project)
+        .join(Composition, Composition.origin_project_id == Project.id)
+        .join(CompositionVersion, CompositionVersion.composition_id == Composition.id)
+        .where(Project.id == project_id, Project.user_id == owner_id, Composition.owner_id == owner_id,
+               CompositionVersion.id == version_id)
+    )
+
+
+def _runtime_entry_cookie(ticket: str) -> str:
+    return hmac.digest(settings.jwt_secret_key.encode(), b"runtime-entry:" + ticket.encode(), "sha256").hex()
+
+
+@router.post("/{project_id}/compositions/{version_id}/runtime-bundle", status_code=201)
+async def publish_runtime_bundle(
+    project_id: UUID, version_id: UUID, request: Request, response: Response, db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+    render: httpx.AsyncClient = Depends(_runtime_render_client),
+):
+    from app.tools.video.export import fixed_export_spec
+
+    login = session_claims(request.headers.get("authorization", "").partition(" ")[2])
+    if login is None or login[0] != current_user.id:
+        raise HTTPException(401, "A valid login session is required")
+    row = (await db.execute(_runtime_version_query(project_id, version_id, current_user.id))).one_or_none()
+    if row is None:
+        raise HTTPException(404, "Version not found")
+    project, composition, version = row
+    if not _supports_html_runtime(version):
+        raise HTTPException(422, "This version requires Remotion")
+    try:
+        spec, missing = await fixed_export_spec(db, project, composition, version)
+    except ValueError as exc:
+        raise HTTPException(422, "Version cannot be compiled") from exc
+    if missing:
+        raise HTTPException(422, "Version requires fixed media")
+    try:
+        upstream = await render.post("/runtime-bundle", json={"spec": absolutize_video(spec), "engine": "html"})
+    except httpx.RequestError as exc:
+        raise HTTPException(502, "Preview service unavailable") from exc
+    if upstream.status_code != 201:
+        raise HTTPException(422 if upstream.status_code in {400, 422} else 502, "Preview compilation failed")
+
+    policy = upstream.headers.get("Content-Security-Policy", "")
+    try:
+        payload = upstream.json()
+        manifest = payload["manifest"]
+        identity, entry = manifest["provenance"], manifest["entry"]
+        _, _, bundle, _ = payload["entry_url"].split("/", 3)
+        valid = (
+            manifest["contract_version"] == 1 and manifest["mode"] == "preview_live"
+            and identity["composition_id"] == str(composition.id) and identity["version_id"] == str(version_id)
+            and identity["content_digest"] == version.content_digest
+            and re.fullmatch(r"[a-f0-9]{64}", identity["content_digest"]) and re.fullmatch(r"[a-f0-9]{64}", identity["runtime_digest"])
+            and str(UUID(bundle, version=4)) == bundle
+            and payload["entry_url"] == f"/runtime-bundle/{bundle}/{entry}"
+            and _RUNTIME_PATH.fullmatch(entry) and any(a["path"] == entry for a in manifest["assets"])
+            and isinstance(payload["audio_events"], list) and _RUNTIME_PREVIEW_CSP.fullmatch(policy)
+        )
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(502, "Invalid preview publication") from exc
+    if not valid:
+        raise HTTPException(502, "Invalid preview publication")
+
+    # Stateless credentials work across API workers. The URL permits declared assets;
+    # navigating to the entry additionally requires this browser's HttpOnly proof.
+    ticket = jwt.encode({
+        "aud": _RUNTIME_AUDIENCE, "exp": min(login[2], datetime.now(UTC) + timedelta(seconds=_RUNTIME_TTL)),
+        "session": str(login[1]),
+        "owner": str(current_user.id), "project": str(project_id), "version": str(version_id),
+        "digest": version.content_digest, "bundle": bundle, "entry": entry,
+        "csp": hashlib.sha256(policy.encode()).hexdigest(),
+    }, settings.jwt_secret_key, algorithm="HS256")
+    path = f"/api/v1/projects/{project_id}/compositions/{version_id}/runtime-bundle/{ticket}/{entry}"
+    secure = request.url.scheme == "https" or settings.api_public_url.startswith("https://")
+    response.set_cookie("runtime_entry", _runtime_entry_cookie(ticket), max_age=_RUNTIME_TTL,
+                        path=path, httponly=True, secure=secure, samesite="none" if secure else "lax")
+    response.headers.update({"Cache-Control": "no-store", "Content-Security-Policy": policy})
+    return {"entry_url": path, "manifest": manifest, "audio_events": payload["audio_events"]}
+
+
+@router.get("/{project_id}/compositions/{version_id}/runtime-bundle/{token}/{asset_path:path}")
+async def read_runtime_bundle(
+    project_id: UUID, version_id: UUID, token: str, asset_path: str, request: Request, db: DBDep,
+    current_user: User | None = Depends(get_current_user),
+    render: httpx.AsyncClient = Depends(_runtime_render_client),
+):
+    if not _RUNTIME_PATH.fullmatch(asset_path) or b"%" in request.scope["raw_path"]:
+        raise HTTPException(404, "Bundle asset not found")
+    try:
+        grant = jwt.decode(token, settings.jwt_secret_key, algorithms=["HS256"], audience=_RUNTIME_AUDIENCE,
+                           options={"require": ["exp", "owner", "session", "project", "version", "digest", "entry", "bundle", "csp"]})
+        owner_id, session_id = UUID(grant["owner"]), UUID(grant["session"])
+    except (jwt.PyJWTError, ValueError, TypeError) as exc:
+        raise HTTPException(404, "Bundle not found") from exc
+    if (grant["project"] != str(project_id) or grant["version"] != str(version_id)
+            or ("authorization" in request.headers and current_user is None)
+            or (current_user and current_user.id != owner_id)):
+        raise HTTPException(404, "Bundle not found")
+    entry = asset_path == grant["entry"]
+    if entry:
+        cookie = request.cookies.get("runtime_entry", "")
+        if not hmac.compare_digest(cookie.encode(), _runtime_entry_cookie(token).encode()):
+            raise HTTPException(404, "Bundle not found")
+    if not entry and not asset_path.startswith("assets/"):
+        raise HTTPException(404, "Bundle asset not found")
+    query = (_runtime_version_query(project_id, version_id, owner_id)
+             .join(LoginSession, LoginSession.user_id == Project.user_id)
+             .where(LoginSession.id == session_id, LoginSession.revoked_at.is_(None), LoginSession.expires_at > func.now()))
+    if await db.scalar(query.with_only_columns(CompositionVersion.content_digest)) != grant["digest"]:
+        raise HTTPException(404, "Bundle not found")
+
+    headers = {"Accept-Encoding": "identity"}
+    if "range" in request.headers:
+        headers["Range"] = request.headers["range"]
+    target = f"/runtime-bundle/{grant['bundle']}/{asset_path}"
+    try:
+        upstream = await render.send(render.build_request("GET", target, headers=headers), stream=True)
+    except httpx.RequestError as exc:
+        raise HTTPException(502, "Preview service unavailable") from exc
+    if upstream.status_code not in {200, 206}:
+        await upstream.aclose()
+        if upstream.status_code == 416:
+            return Response(status_code=416, headers={k: v for k, v in upstream.headers.items() if k == "content-range"})
+        raise HTTPException(404 if upstream.status_code == 404 else 502, "Bundle asset unavailable")
+    policy = upstream.headers.get("content-security-policy", "")
+    base_policy = policy if entry else policy.removesuffix("; sandbox")
+    if (not upstream.headers.get("content-type") or (not entry and base_policy == policy)
+            or hashlib.sha256(base_policy.encode()).hexdigest() != grant["csp"]):
+        await upstream.aclose()
+        raise HTTPException(502, "Invalid preview resource headers")
+    headers = {name: upstream.headers[name] for name in (
+        "content-security-policy", "content-type", "access-control-allow-origin", "x-content-type-options",
+        "content-range", "accept-ranges", "content-length", "content-encoding",
+    ) if name in upstream.headers}
+    headers["cache-control"] = "no-store"
+    return StreamingResponse(upstream.aiter_raw(), status_code=upstream.status_code, headers=headers,
+                             background=BackgroundTask(upstream.aclose))

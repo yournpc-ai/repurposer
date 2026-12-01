@@ -3,10 +3,13 @@
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from sys import float_info
 from typing import Any
 from uuid import UUID
 
 import structlog
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +55,7 @@ from app.models.schemas import (
     Brief,
     BriefSlot,
     BriefSlotSource,
+    ChatMentionNormalizedRect,
     ChatRequest,
     CreativeState,
     ImportSfxArgs,
@@ -76,7 +80,7 @@ from app.models.schemas import (
     question_group_digest,
     resolve_recommended_id,
 )
-from app.models.tables import Asset, Message, Persona, Project, User
+from app.models.tables import Asset, Composition, CompositionVersion, Message, Persona, Project, User
 from app.pipeline.asset_processing import has_any_text_material
 from app.pipeline.assets import (
     asset_text_content,
@@ -94,6 +98,105 @@ logger = structlog.get_logger()
 # cascade-bailed run ids). The assistant message is None when the turn
 # closes without a row (the degrade paths land their own shape).
 PlanTurnOutcome = tuple[Message | None, Message | None]
+
+
+class _RuntimeObject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version_id: UUID
+    content_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    frame: int = Field(ge=0)
+    scene_id: str
+    clip_id: str
+    object_id: str
+    object_kind: str
+    bbox: ChatMentionNormalizedRect
+
+
+class _RuntimeSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    runtime_objects: list[_RuntimeObject] = Field(min_length=1)
+
+
+def _runtime_scene_starts(spec: dict) -> list[tuple[int, str]]:
+    # The mounted scene owns the hit, including overlays spanning a cut.
+    # Mirror describeRuntimeScenes: a centered transition switches at its editorial cut.
+    cuts = {t["to_clip_id"]: t["cut_frame"] for t in spec.get("transitions", [])}
+    starts = {}
+    for track in spec["tracks"]:
+        if track["kind"] == "visual" and track["role"] == "main":
+            for clip in track["clips"]:
+                if (scene := clip["scene_id"]) and clip["start_frame"] < spec["duration_frames"]:
+                    start = max(0, cuts.get(clip["clip_id"], clip["start_frame"]))
+                    starts[scene] = min(start, starts.get(scene, start))
+    if 0 not in starts.values():
+        scene = "timeline"
+        while scene in starts:
+            scene += "-"
+        starts[scene] = 0
+    return sorted((start, scene) for scene, start in starts.items())
+
+
+async def resolve_runtime_selection(
+    db: AsyncSession, project: Project, message: str,
+) -> tuple[str, list[dict]]:
+    """Split the Workbench wire suffix and resolve hits against the same immutable spec as preview."""
+    prose, sep, suffix = message.rpartition("\n\n")
+    if not sep or not suffix.startswith('{"runtime_objects"'):
+        return message, []
+    from app.tools.video.export import fixed_export_spec
+
+    try:
+        targets = _RuntimeSelection.model_validate_json(suffix, strict=True).runtime_objects
+    except ValidationError as exc:
+        raise HTTPException(422, "Invalid preview selection.") from exc
+
+    versions = {target.version_id for target in targets}
+    query = (
+        select(Composition, CompositionVersion)
+        .join(CompositionVersion, CompositionVersion.composition_id == Composition.id)
+        .where(Composition.owner_id == project.user_id, Composition.origin_project_id == project.id,
+               CompositionVersion.id.in_(versions))
+    )
+    rows = (await db.execute(query)).all()
+    if len(rows) != len(versions):
+        raise HTTPException(404, "Preview selection unavailable.")
+    compositions = {}
+    for comp, version in rows:
+        selected = [target for target in targets if target.version_id == version.id]
+        if any(target.content_digest != version.content_digest for target in selected):
+            raise HTTPException(422, "Preview version digest mismatch.")
+        try:
+            spec, _ = await fixed_export_spec(db, project, comp, version)
+        except ValueError as exc:
+            raise HTTPException(422, "Preview version unavailable.") from exc
+        if spec is None:
+            raise HTTPException(422, "Preview version unavailable.")
+        clips = {
+            clip["clip_id"]: clip for track in spec["tracks"] if track["kind"] == "visual"
+            for clip in track["clips"] if clip["object"]["kind"] != "audio"
+        }
+        if any(c["object"]["kind"] in {"motion_block", "custom_component"} for c in clips.values()):
+            raise HTTPException(422, "Preview version unavailable.")
+        scene_starts = _runtime_scene_starts(spec)
+        for target in selected:
+            clip = clips.get(target.clip_id)
+            scene = next(scene for start, scene in reversed(scene_starts) if start <= target.frame)
+            box = target.bbox
+            if (box.width > 1 - box.x + float_info.epsilon
+                    or box.height > 1 - box.y + float_info.epsilon):
+                raise HTTPException(422, "Selection exceeds the preview viewport.")
+            if (not clip or scene != target.scene_id or target.frame >= spec["duration_frames"]
+                    or not clip["start_frame"] <= target.frame < clip["end_frame"]
+                    or clip["object"]["object_id"] != target.object_id
+                    or clip["object"]["kind"] != target.object_kind):
+                raise HTTPException(422, "Object does not match the selected preview frame.")
+        compositions[version.id] = str(comp.id)
+    return prose, [
+        {**target.model_dump(mode="json"), "composition_id": compositions[target.version_id]}
+        for target in targets
+    ]
 
 
 class PlanTurn:
@@ -1498,7 +1601,6 @@ async def run_plan_turn(
         from app.skills.blueprint import InstantiateSkillBlueprintArgs, instantiate_skill_blueprint
 
         from app.skills.store import SkillNotFoundError
-        from fastapi import HTTPException
 
         try:
             await instantiate_skill_blueprint(
@@ -1518,6 +1620,14 @@ async def run_plan_turn(
     )
     await turn.assemble(recent)
     mention_target = await video_target_hint(db, project, request.mentions)
+    runtime_objects = (opening.intent or {}).get("runtime_objects", []) if opening else []
+    if runtime_objects:
+        versions = {(hit["composition_id"], hit["version_id"]) for hit in runtime_objects}
+        if len(versions) == 1 and not mention_target:
+            composition_id, version_id = next(iter(versions))
+            mention_target = {"composition_id": composition_id, "version_id": version_id}
+        elif len(versions) != 1 or (mention_target.get("composition_id"), mention_target.get("version_id")) not in versions:
+            mention_target = {"unavailable": True}
     completed_media = []
     recovered_gate_images = ()
     if authorized_media is not None:
@@ -1720,6 +1830,7 @@ async def run_plan_turn(
             "recent_edit": getattr(turn, "_editor_recent", None),
             "editor_labels": turn.__dict__.setdefault("_editor_labels", {}),
             "target_hint": target_hint,
+            "runtime_objects": runtime_objects,
             "creative_state": creative_state_for_pending(current_pending),
             "compact_summary": compact_summary,
             "current_steps": turn._latest_steps or turn._resumed_roadmap_steps,

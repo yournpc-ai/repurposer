@@ -9,7 +9,7 @@ import { videoSpecSchema, type VideoSpec } from "@repurposer/video-spec";
 import express from "express";
 import { MAX_ACTIVE_BAKES, MAX_QUEUED_BAKES } from "./component-runtime/platform";
 import { z } from "zod";
-import { audioBusesSchema, buildRuntimeCsp } from "@repurposer/html-runtime-contract";
+import { audioBusesSchema, audioDigestInputSchema, buildRuntimeCsp, type AudioEvent } from "@repurposer/html-runtime-contract";
 
 import { CACHE_DIR, DisallowedPreviewSource } from "./stage";
 import { renderArtifacts, cachedArtifacts, ArtifactCacheMiss } from "./artifacts";
@@ -19,6 +19,7 @@ import { renderVideo, prepareHtmlBundle, resolveVideoEngine, IncompatibleVideoEn
 import { passiveAssetType } from "./html-runtime/bundle-server";
 import { previewHandler, publishPreview } from "./html-runtime/preview-store";
 import { htmlScenePlan } from "./html-runtime/prepare";
+import { videoAudioPlan } from "./video/audio-plan";
 import {
   renderSidecarJob, auditedSources,
   componentIsolation,
@@ -195,13 +196,20 @@ app.post("/runtime-bundle", express.json({ limit: "32mb" }), async (req, res) =>
     const { spec, engine, audio_buses } = parsed.data;
     if (resolveVideoEngine(spec, engine) !== "html")
       throw new IncompatibleVideoEngine("A runtime bundle requires an HTML composition");
-    const { token, manifest } = await publishPreview(async directory => (await prepareHtmlBundle(spec, directory, {
-      mode: "preview_live", audioBuses: audio_buses, allowedMediaOrigins: previewOrigins,
-      parentOrigin: process.env.ROOKIE_PREVIEW_PARENT_ORIGIN,
-    })).manifest, previewOrigins);
+    let audioEvents: AudioEvent[] = [];
+    const { token, manifest } = await publishPreview(async directory => {
+      const bundle = await prepareHtmlBundle(spec, directory, {
+        mode: "preview_live", audioBuses: audio_buses, allowedMediaOrigins: previewOrigins,
+        parentOrigin: process.env.ROOKIE_PREVIEW_PARENT_ORIGIN,
+      });
+      const { input } = await videoAudioPlan(bundle.staged, bundle.manifest.audio_buses);
+      audioEvents = audioDigestInputSchema.parse(input).events;
+      return bundle.manifest;
+    }, previewOrigins);
     const prefix = "/runtime-bundle/" + token + "/";
     res.set({ "Content-Security-Policy": previewCsp, "Cache-Control": "no-store" }).status(201).json({
       entry_url: prefix + manifest.entry, manifest_url: prefix + "manifest.json", ...manifest.provenance,
+      manifest, audio_events: audioEvents,
     });
   } catch (error) {
     console.error("runtime_bundle_failed", { error });

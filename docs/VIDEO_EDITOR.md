@@ -22,9 +22,11 @@ Agent 组织原生文字、可调整的图层、时间与几何原语。首稿�
 
 ### 2.1 HTML 草稿点选与框选
 
-Workbench 通过版本上的可选 `html_runtime` 读取 `entry_url`、v1 `manifest` 与可选 `audio_events`。入口服务负责校验不可变包的清单、资产字节和版本身份，并在入口响应上施加 [preview_live CSP](HTML_RUNTIME_CONTRACT.md#1-包入口身份与加载策略)。音频资产按清单中的相对路径从包根解析。Web 在生产接受网页或配置 API 源的 HTTPS 入口，开发另接受同源相对路径及 localhost、127.0.0.1 回环 HTTP。具有包描述的草稿直接挂载 `sandbox="allow-scripts"` 的 iframe，`ready` 确认第 0 帧已提交。历史草稿继续按窗口读取 Remotion spec。
+Workbench 列出每个版本的 `content_digest` 与 `supports_html_runtime`。打开支持 HTML 的草稿时，已有 `html_runtime` 可直接挂载，否则向该项目和版本的 `runtime-bundle` 发布端点发起 POST，一次取得 API 入口、v1 清单与音频事件。API 校验所有者并从不可变版本编译，Render 校验包内字节。历史 `motion_block` 和 `custom_component` 草稿继续按窗口读取 Remotion spec。
 
-播放、暂停与进度滑杆共用宿主帧时钟。点选或框选时暂停画面，命中框相对已提交帧的作品可视区。点击命中对象将其加入当前 Chat 草稿。引用携带 `version_id`、`content_digest`、帧号、`scene_id / clip_id / object_id / object_kind` 与归一化 `bbox`。删除 chip 会移除引用，发送时正文中的 `runtime_objects` 将这些字段送入本轮。切换版本清除待决请求、选区与播放状态。
+浏览器凭限路径 HttpOnly Cookie 打开 API 代理入口。沙箱内的字体、媒体与宿主音频加载器凭短期票据读取包内资产。票据绑定登录会话和版本，最长有效 15 分钟，退出登录即失效。Render 通过 `ROOKIE_PREVIEW_MEDIA_ORIGINS` 配置远程素材的 HTTPS 源。代理透传入口的 CSP，沙箱 iframe 发出 `ready` 时即可在第 0 帧引用对象。[HTML 运行时契约](HTML_RUNTIME_CONTRACT.md#1-包入口身份与加载策略)
+
+宿主播放音频，并按同一时钟逐帧 seek。点选或框选时暂停画面，命中框相对已提交帧的作品可视区。点击命中对象将其加入当前 Chat 草稿，删除 chip 即撤销引用。服务端依据所属项目及不可变版本核验摘要、帧、场景、clip 与对象，并检查选框的归一化边界。可信引用存入 opening 的 `intent`，仅在模型动态上下文中投影。气泡和刷新历史显示用户原文。切换版本清除待决请求、选区与播放状态。
 
 预览按清单的四组 `audio_buses` 接线，与包内四个 `<rookie-audio-group>` 对应。宿主按采样事件的 `source_sha256` 读取包内资产，验摘要再解码。空事件保持静音。人声侧链闪避、保音高变速和时间曲线需要包提供已处理的预览音源。音轨无法按声明播放时，播放器提示音频错误，画面仍可定位和引用。
 
