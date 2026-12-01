@@ -103,8 +103,8 @@ def test_mp4_audiovisual_probe_validates_1080p_h264_48khz_aac_and_extracts_frame
     # Markdown report renderer works cleanly
     md = render_eval_report(
         {
-            "scenario": "motion_block_promo",
-            "title": SCENARIOS["motion_block_promo"].title,
+            "scenario": "native_scene_promo",
+            "title": SCENARIOS["native_scene_promo"].title,
             "total_elapsed_seconds": 12.5,
             "turns": [],
             "feedback_snapshot_verified": True,

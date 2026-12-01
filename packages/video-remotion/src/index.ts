@@ -1,4 +1,3 @@
-export { clickCameraScale } from "./engine/cursor";
 export { Video, CustomComponentScopeContext } from "./Video";
 export * from "./kit";
 export {
@@ -9,9 +8,6 @@ export {
 export {
   STYLE_PRESETS,
   resolveStyleTokens,
-  resolveBlockStyle,
-  cardSurfaceStyle,
-  highlightTapeStyle,
   contrastRatio,
   relativeLuminance,
   pickContrastInk,
@@ -22,7 +18,6 @@ export {
   type HeadlineTreatment,
   type CompositionStyleInput,
   type ResolvedStyleTokens,
-  type ResolvedBlockStyle,
 } from "./engine/styles";
 export {
   TEXT_STYLE_PRESETS,

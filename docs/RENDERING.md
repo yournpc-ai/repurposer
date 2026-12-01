@@ -2,7 +2,7 @@
 
 正式成片上传至当前公开 TOS 桶的 exports/ 路径。交付消息绑定已审阅的 Output 和不可变版本。
 
-> 作品与预览见 [VIDEO_PROJECT](VIDEO_PROJECT.md)，现行施工与视听验收见 [I8](tasks/i8.md) 和 [进度 §0](PROGRESS.md)。
+> 作品与预览见 [VIDEO_PROJECT](VIDEO_PROJECT.md)，现行施工与视听验收见 [测试门禁](TESTING.md) 和 [进度 §0](PROGRESS.md)。
 
 ## 1. 一条链
 
@@ -19,7 +19,7 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 | `apps/api/app/tools/video/export.py` | 固定版本的规格与报价 |
 | `apps/api/app/editing/video_spec.py` / `packages/video-spec` | Python 编译与共享 TS schema、定时/动画契约 |
 | `apps/render/src/html-runtime/` | 原生 HTML 编译、浏览器运行时、实拍 PTS 索引及 Node/CDP 帧核 |
-| `packages/video-remotion` | 历史版本回放画笔 |
+| `packages/video-remotion` | 模板播放器与完整自定义 TSX 工程的合成组件 |
 | `apps/render/src/server.ts` / `video/` | `/render`、`/preview`、`/component-validate` 与 `/upload`、单树渲染、上传与缓存 |
 | `apps/render/src/component-runtime/` | 受控 TSX 组件校验与单棵 React 树隔离渲染 |
 | `apps/api/app/pipeline/rendering.py` / `render_probe.py` / `export_jobs.py` | 编排、探测、围栏、缓存重传与结果落库 |
@@ -29,7 +29,7 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 普通 Chat 可用 `create_video.shots[].visual_component` 创作首幕，或用 `insert_visual_component`（支持 `replace_clip_id` 原地替换并保留相邻转场、自动帧对齐、`items` 批量写入及 `background: "transparent"` 透明叠加）在视觉轨创作 0.5–15 秒的独立镜头；`update_visual_component` 支持 `props_patch` 参数化微调或替换源码。
 
 - **编辑态零预烘焙**：写入版本前只调用 `POST /component-validate` 做 Zod 契约、TypeScript AST 安全审计与语法/导入校验（不启动 Chromium、不生成中间 MP4/PNG），校验通过即保存不可变版本；错误以 `source_repairable=true` 秒级返回模型修复。
-- **预览/导出态单棵 React 树一次渲染**：`remotion-project` 在 `video-spec` 中编译为声明式 `kind: "custom_component"`（只含 `program_digest`、`props`、`resources` 与 `background`，不含原始 TSX 源码）。含任意 `custom_component` 时，API 随请求附带按 `program_digest` 校验一致的 `component_sources`（导出链路从 `ExportJob.composition_version_id` 读取不可变版本源码，0 新 SQL 列）。宿主 `render` 先经 `stageVideoSpecSources` 下载全部远程字体/音视频/图片/组件资源，再仅将该次任务的已 staging 文件只读暴露给断网隔离渲染器，与原生 Block、字幕、转场在同一棵 React 树中按绝对帧绘制静音画面，透明前景在该次绘制中完成合成。整片音轨独立混音，最终流复制封装。每个自定义组件在沙箱内获得按 Clip 作用域隔离的 `useVideoConfig()`（返回该 Clip 精确画幅与帧数）与 `staticFile()` 白名单。
+- **预览/导出态单棵 React 树一次渲染**：`remotion-project` 在 `video-spec` 中编译为声明式 `kind: "custom_component"`（只含 `program_digest`、`props`、`resources` 与 `background`，不含原始 TSX 源码）。含任意 `custom_component` 时，API 随请求附带按 `program_digest` 校验一致的 `component_sources`（导出链路从 `ExportJob.composition_version_id` 读取不可变版本源码，0 新 SQL 列）。宿主 `render` 先经 `stageVideoSpecSources` 下载全部远程字体/音视频/图片/组件资源，再仅将该次任务的已 staging 文件只读暴露给断网隔离渲染器，与原生图层、字幕、转场在同一棵 React 树中按绝对帧绘制静音画面，透明前景在该次绘制中完成合成。整片音轨独立混音，最终流复制封装。每个自定义组件在沙箱内获得按 Clip 作用域隔离的 `useVideoConfig()`（返回该 Clip 精确画幅与帧数）与 `staticFile()` 白名单。
 - **隔离配置（自动探测、fail-closed）**：无需额外开关，`apps/render` 自动探测已验证的隔离后端（仅显式设 `COMPONENT_BAKE_ENABLED=false` 时强制关闭）。macOS 自动使用 Seatbelt；Linux 由主 `docker-compose.yml` 内置无网、只读、非 root 的 `component-runner` Sidecar（共享 Unix socket + 只读 per-job staged 卷，更新依赖锁时旋转 `COMPONENT_DEPS_REVISION`）；裸机可选 `COMPONENT_ISOLATION_MODE=bwrap`；`COMPONENT_BROWSER_EXECUTABLE` 指定浏览器路径。`/health.component_bake` 报告实际隔离后端、并发和排队上限（`COMPONENT_MAX_ACTIVE_BAKES` 默认 2，上限 4，FIFO 排队 8 项）。
 
 ## 3. video-spec 字段契约
@@ -38,7 +38,6 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 
 **网页状态仍是 WebObject**：CapturePlan 的 populated/full/cutout/blank_plate/hero 制品冻结为同一 web SourceSnapshot 下的独立 `view_id`；普通网页层仍由 `WebObject + view_id` 引用。受控 Generator 的显式派生 image Snapshot 资源由上游准备层校验 owner、原 web/view 与精确 digest，不能直接将 web 清单当 image 使用。共享相机的 RGBA cutout 按配对目标盒无缩放补齐透明全画布，保存原裁切与配对 digest；renderer 只消费固定 Generator 视频与独立原生文字，不拼采集坐标。selected 特写使用冻结元素盒与既有相机数学，before/after 使用普通 centered crossfade，原生 plate/cutout 使用普通 opacity/transform 动画；video-spec 不新增网页状态或 renderer 字段。
 
-Motion Block 的节拍按幕内秒数声明。居中转场扩展的入幕预卷参与镜头入场，旁白高光、卡片揭示、光标点击和多步框选以原切点为零。截图、光标和框选共用一个原尺寸比例平面，镜头对整个平面求值。Skill 蓝图保存镜头、舞台、转场和节拍时间，实例化时用新视图的元素重新解算坐标。每个蓝图最多 48 幕、96 条音效提示，短拍下限为 0.2 秒。`kinetic_beat` 和 `ui_montage` 在服务端与 Player 共用逐帧渲染器。Chat 的八种动效预览沿用 `video_preset_set`，2.8 秒内联规范固定示范字形和界面线框，并继承选中作品的风格。
 
 ## 4. 预览
 
@@ -61,7 +60,9 @@ Motion Block 的节拍按幕内秒数声明。居中转场扩展的入幕预卷�
 
 ## 7. 画面分片与整片音频
 
-新原生作品默认走 HTML。渲染请求可带 `engine`（`auto`、`html` 或 `remotion`）。含旧 `motion_block`、`custom_component` 的版本沿用原 Remotion 回放及组件隔离，新原语或程序需要 HTML。不兼容的显式选择会报错。HTML 的编译器、受信程序、像素相关代码、Chrome 与 FFmpeg 身份参与画面缓存。
+原生作品走 HTML。渲染请求可带 `engine`（`auto`、`html` 或 `remotion`）。含 `custom_component` 的版本通过隔离 Remotion runner 合成；原生排印、蒙版和程序按 HTML 契约渲染。不兼容的显式选择会报错。HTML 的编译器、受信程序、像素相关代码、Chrome 与 FFmpeg 身份参与画面缓存。
+
+Live iframe 完成首帧绘制且舞台存在可测量的宽高后才向宿主发送 `ready`。视口为零时，定位和框选请求返回带请求 ID 的错误；视口恢复后可继续握手和框选。
 
 CDP 宿主使用 `ROOKIE_CHROME` 或平台探测，独占回环挂载白名单包。macOS 默认使用 ANGLE Metal，Linux 默认使用 SwiftShader。可用 `ROOKIE_ANGLE_BACKEND` 显式选择，后端进入渲染摘要。按幕内连续区间切分工作，全进程最多四个活动页。页内按作品绝对帧 await seek，将无损截图流式写入有背压的 H.264 编码管道。分片结束关闭页并按时序流复制拼接。60 秒验收用例通过正常的 `renderVideo` 入口计时，另以新浏览器复访乱序帧、独立解码源帧和逐包哈希检验流复制。
 
@@ -75,7 +76,7 @@ CDP 宿主使用 `ROOKIE_CHROME` 或平台探测，独占回环挂载白名单�
 
 部署机复验可运行 `pnpm --dir apps/render test`。环境变量 `ROOKIE_ACCEPTANCE_DIR` 可保留两次导出、采样 PNG、`measurements.json` 与 FFprobe 原始输出；`ROOKIE_TEST_FOOTAGE` 可指定本地实拍源，`ROOKIE_HOT_MAX_SECONDS=8` 将端到端热改时限作为断言。
 
-本机锁定 Chrome / FFmpeg 的 15 幕验收中，1920×1080、30 fps、1,800 帧冷渲 56.220 秒，单幕 120 帧热改 4.597 秒。热改复用了其余 14 幕和整片 M4A。20 次乱序 seek 的 RGB MAE 均为零，单页顺播只创建一个 WebGL context，120 次实拍覆盖全部命中预期源帧。[完整 Render 命令输出](../apps/render/evidence/lane-1b/03-render.txt) · [原始测量](../apps/render/evidence/lane-1b/measurements.json)
+本机锁定 Chrome / FFmpeg 的 15 幕验收中，1920×1080、30 fps、1,800 帧冷渲 56.220 秒，单幕 120 帧热改 4.597 秒。热改复用了其余 14 幕和整片 M4A。20 次乱序 seek 的 RGB MAE 均为零，单页顺播只创建一个 WebGL context，120 次实拍覆盖全部命中预期源帧。[本地复验步骤](TESTING.md)
 
 ## 8. 轨道模型
 

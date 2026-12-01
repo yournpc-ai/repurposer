@@ -20,8 +20,8 @@ from sqlalchemy import select
 
 from app.models.database import AsyncSessionLocal
 from app.models.tables import Asset, User
+from app.providers import storage
 from app.providers.storage import (
-    delete_file,
     get_staging_upload_prefix,
     list_objects_with_age,
 )
@@ -79,7 +79,7 @@ async def reap_stale_staging_uploads(ttl_seconds: int = STAGING_TTL_SECONDS) -> 
             if key in referenced:
                 continue
             try:
-                await delete_file(key)
+                await storage.delete(key)
                 reaped += 1
             except Exception as e:  # noqa: BLE001 — skip, retry next pass
                 logger.warning("staging_reap_delete_failed", key=key, error=str(e))

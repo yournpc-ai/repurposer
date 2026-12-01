@@ -12,18 +12,13 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
-from app.chat.suggestions import (
-    build_suggestion_records,
-    compose_suggestion_note,
-    suggestion_stale_reasons,
-)
+
 from app.chat.turn_tools import strip_tool_echoes
 from app.metering import bind_conversation_turn, fold_conversation_usage
 from app.models.schemas import (
     BRIEF_QUESTION_SLOTS,
     AnswerPayload,
     AnswerRequest,
-    AssetStatus,
     AssetType,
     Brief,
     BriefSlot,
@@ -38,7 +33,6 @@ from app.models.schemas import (
     QuestionPayload,
     QuestionProposal,
     SkillReference,
-    SuggestionRef,
 )
 from app.models.tables import (
     Asset,
@@ -46,7 +40,6 @@ from app.models.tables import (
     Message,
     MessageFeedback,
     MessageSeqCounter,
-    Output,
     Project,
     User,
     Composition,
@@ -165,7 +158,6 @@ def _reminder_block(
 
 
 from app.chat.titles import (
-    DEFAULT_CONVERSATION_TITLES as _DEFAULT_CONVERSATION_TITLES,
     derive_conversation_title,
     derive_project_title,
     should_auto_upgrade_title,
@@ -322,11 +314,8 @@ async def _create_message(
     *,
     attachments: list[dict[str, Any]] | None = None,
     mentions: list[dict[str, Any]] | None = None,
-    focus_output: dict[str, Any] | None = None,
     intent: dict[str, Any] | None = None,
     question: dict[str, Any] | None = None,
-    suggestions: list[dict[str, Any]] | None = None,
-    suggestion_ref: dict[str, Any] | None = None,
     turn_id: UUID | None = None,
     blocks: list[dict[str, Any]] | None = None,
 ) -> Message:
@@ -346,11 +335,8 @@ async def _create_message(
         content=content,
         attachments=attachments or [],
         mentions=mentions or [],
-        focus_output=focus_output,
         intent=intent,
         question=question,
-        suggestions=suggestions or [],
-        suggestion_ref=suggestion_ref,
         turn_id=turn_id,
         blocks=blocks or [],
         seq=await alloc_message_seq(conversation_id, db),
@@ -637,12 +623,12 @@ def _backfill_brief_group(project: Project, question: QuestionPayload, answers: 
         ))
         stored.brief = merge_brief(update, stored.brief)
     from app.chat.readiness import (
-        creative_state_for_pending, creative_state_with_brief, infer_task_kind, resolve_legacy_direction,
+        creative_state_for_pending, creative_state_with_brief, infer_task_kind, set_direction_from_brief,
     )
     from app.models.schemas import CreativeState
 
     if infer_task_kind(stored.prompt or "") == "website_promo":
-        resolve_legacy_direction(stored.brief)
+        set_direction_from_brief(stored.brief)
     stored.creative_state = creative_state_with_brief(
         creative_state_for_pending(stored) or CreativeState(), stored.brief
     )
@@ -785,7 +771,7 @@ def _loop_incomplete_text(text: str, result) -> str:
     rejections = getattr(result, "rejections", [])
     from app.chat.editor import WRITE_TOOLS
 
-    video_tools = {"create_video", "instantiate_skill_blueprint", *WRITE_TOOLS}
+    video_tools = {"create_video", *WRITE_TOOLS}
     saved = bool(getattr(result, "version_saved", False))
     prepared = any(name in {"prepare_video_materials", "capture_web"} and ok for name, ok in observations)
     rejected = any(r.tool_name in video_tools for r in rejections) or any(name in video_tools and not ok for name, ok in observations)
@@ -1187,20 +1173,6 @@ async def _dock_question(
     return message
 
 
-def _suggestion_ref_for(message: Message, data: AnswerRequest) -> SuggestionRef | None:
-    """The trigger suggestion pick's provenance, code-reconstructed at the
-    answer endpoint (ADR-099 §4): the answered row IS the source turn and
-    the picked option id IS the suggestion id, so no wire change is needed
-    on this path — the ref exists only when the row carries suggestion
-    records and the answer is an option pick. Freeform / record-less rows
-    ride ref-less, exactly as before."""
-    if data.kind != "option" or not (message.suggestions or []):
-        return None
-    return SuggestionRef(
-        source_turn=UUID(str(message.id)), suggestion_id=data.option_id
-    )
-
-
 async def settle_creative_reply(db, message, answer, *, cancelled=False):
     """A typed reply or pivot can race a click on the same dock."""
     opening = await _lock_turn_for_transcript_write(db, message.turn_id) if message.turn_id else None
@@ -1279,7 +1251,6 @@ async def _continue_chat_answer(
     *,
     answered_message: Message | None = None,
     answered_activity: Message | None = None, on_row_update=None,
-    suggestion_ref: SuggestionRef | None = None,
     on_delta=None,
     on_phase=None,
     on_tool_call=None,
@@ -1319,7 +1290,7 @@ async def _continue_chat_answer(
         follow_up, _ = await _plan_turn(
             db, user_id, conversation, project,
             ChatRequest(project_id=project.id, message=reply, mentions=mentions,
-                        attachments=attachments, suggestion_ref=suggestion_ref),
+                        attachments=attachments),
             creative_choice_submitted=data.kind != "bail", resumed_from_ask_user=True, recent=recent, turn_id=turn_id, run_id=run_id,
             on_delta=on_delta, on_phase=on_phase, on_tool_call=on_tool_call,
             on_tool_ready=on_tool_ready, on_interim_prose=on_interim_prose,
@@ -1536,7 +1507,6 @@ async def answer_question(
                     data,
                     answered_message=message,
                     answered_activity=activity, on_row_update=on_row_update,
-                    suggestion_ref=_suggestion_ref_for(message, data),
                     on_delta=on_delta,
                     on_phase=on_phase,
                     on_tool_call=on_tool_call,
@@ -1625,7 +1595,7 @@ async def _plan_turn(
 
             skill = await resolve_chat_skill(
                 db, owner_id=user_id, reference=TypeAdapter(SkillReference).validate_python(reference),
-                showcase="template_args" in opening.intent or "composition_fill" in opening.intent,
+                showcase="composition_fill" in opening.intent,
             )
 
     return await run_plan_turn(
@@ -1749,7 +1719,7 @@ async def prepare_chat_turn(
         intent["runtime_objects"] = runtime_objects
     if request.template_slots is not None:
         from app.models.tables import SkillVersion
-        from app.skills.slot_fill import CompositionFill, bind_template_slots
+        from app.skills.slot_fill import bind_template_slots
 
         previous_opening = select(Message.id).join(Conversation).where(
             Conversation.project_id == request.project_id, Message.role == "user",
@@ -1763,8 +1733,7 @@ async def prepare_chat_turn(
                                                    owner_id=user_id, project_id=request.project_id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        key = "composition_fill" if isinstance(bound_args, CompositionFill) else "template_args"
-        intent[key] = bound_args.model_dump(mode="json")
+        intent["composition_fill"] = bound_args.model_dump(mode="json")
 
     user_message = await _create_message(
         db,
@@ -1774,14 +1743,6 @@ async def prepare_chat_turn(
         attachments=[a.model_dump(mode="json") for a in request.attachments],
         mentions=[m.model_dump(mode="json") for m in request.mentions],
         intent=intent or None,
-        suggestion_ref=(
-            request.suggestion_ref.model_dump(mode="json")
-            if request.suggestion_ref is not None
-            else None
-        ),
-        # focus_output 写退役 (ADR-058): pointing at a product is an @mention
-        # now; old rows keep their stored focus_output (读容忍 — the history
-        # replay still renders their gray prefix row), new rows never write it.
     )
     # Turn identity, first beat (交互完整性批 A): the user row owns the
     # turn's in-flight marker from HERE, and prepare's own commit below makes
@@ -2217,7 +2178,6 @@ async def stop_turn_at_visible_frontier(
             message.blocks = []
             message.question = None
             message.answer = None
-            message.suggestions = []
         if message_id in visible_activity or message_id in members:
             frame = dict((message.intent or {}).get("frame") or {})
             if frame.get("status") == "active":
@@ -2595,103 +2555,6 @@ async def record_asset_activity(
     return await append_activity_row(db, conversation.id, frame)
 
 
-# ---- 建议谱系 (ADR-099 §4): 点选 provenance 落地解算 -----------------------
-
-
-async def _project_asset_ids(db: AsyncSession, project_id: UUID) -> list[str]:
-    """The suggestion record's world snapshot (source_state.asset_ids): the
-    project's current file assets — the material any suggestion born this
-    turn was grounded against. The directed stale check re-reads these ids
-    at pick time (deleted = the row is gone; failed = status says so)."""
-    rows = (
-        await db.execute(
-            select(Asset.id).where(
-                Asset.project_id == project_id,
-                Asset.file_url.isnot(None),
-            )
-        )
-    ).scalars().all()
-    return [str(a) for a in rows]
-
-
-async def stamp_suggestions(
-    db: AsyncSession,
-    message: Message,
-    items,
-    project_id: UUID | None,
-) -> None:
-    """Code-stamp an accepted terminal call's options onto its row (ADR-099
-    §3/§4): the SAME commit point as the prose — the records land in the
-    row's interaction block within the turn's one transaction, so a
-    rejected iteration's options never existed and a suppressed answer
-    drops them with its row. No-op on empty items (零 diff 律)."""
-    if not items:
-        return
-    message.suggestions = build_suggestion_records(
-        items,
-        str(message.id),
-        await _project_asset_ids(db, project_id) if project_id is not None else [],
-    )
-    await db.flush()
-
-
-async def resolve_suggestion_note(
-    db: AsyncSession,
-    conversation_id: UUID,
-    project_id: UUID | None,
-    ref: SuggestionRef,
-) -> str | None:
-    """建议点选的落地解算 (ADR-099 §4): locate the source row's record,
-    run the DIRECTED stale check (zero counters — every predicate reads
-    already-persisted fields), and compose the LLM-facing provenance note.
-    An unresolvable ref (a foreign/stale source_turn, a record that isn't
-    there) reads as no note at all — the message processes as plain text,
-    never an error and never a silent drop."""
-    source = await db.get(Message, ref.source_turn)
-    if source is None or UUID(str(source.conversation_id)) != conversation_id:
-        return None
-    record = next(
-        (r for r in (source.suggestions or []) if r.get("id") == ref.suggestion_id),
-        None,
-    )
-    if record is None:
-        return None
-    state = record.get("source_state") or {}
-    asset_ids = [a for a in (state.get("asset_ids") or []) if isinstance(a, str)]
-    assets_missing = assets_failed = False
-    if asset_ids:
-        parsed_ids = []
-        for a in asset_ids:
-            try:
-                parsed_ids.append(UUID(a))
-            except ValueError:
-                continue
-        rows = (
-            await db.execute(select(Asset).where(Asset.id.in_(parsed_ids)))
-        ).scalars().all()
-        found = {str(a.id): a for a in rows}
-        assets_missing = any(a not in found for a in asset_ids)
-        assets_failed = any(
-            found[a].processing_status == AssetStatus.FAILED
-            for a in asset_ids
-            if a in found
-        )
-    new_understanding = project_id is not None and await db.scalar(
-        select(Output.id).where(Output.project_id == project_id, Output.type == "material_understanding",
-                                Output.created_at > source.created_at).limit(1)
-    ) is not None
-    edited_since = project_id is not None and await db.scalar(
-        select(CompositionVersion.id).join(Composition, Composition.id == CompositionVersion.composition_id)
-        .where(Composition.origin_project_id == project_id, CompositionVersion.created_at > source.created_at)
-        .limit(1)
-    ) is not None
-    reasons = suggestion_stale_reasons(
-        assets_missing=assets_missing,
-        assets_failed=assets_failed,
-        new_understanding=new_understanding,
-        edited_since=edited_since,
-    )
-    return compose_suggestion_note(record.get("label") or "", reasons)
 
 
 # ---- Activity row persistence (ADR-108 §2/§5 — transcript 数组化) ----------

@@ -10,7 +10,6 @@ from uuid import uuid4
 
 import pytest
 
-from app.catalog.sync import builtin_rows
 from app.chat.activity import project_tool_detail
 from app.chat.editor import (
     AnimateObjectArgs,
@@ -30,33 +29,23 @@ from app.editing.advanced_ops import (
     build_set_mask_ops,
     build_update_visual_ops,
 )
-from app.editing.color_grades import COLOR_GRADE_CATALOG, COLOR_GRADE_PRESETS, ColorGrade, color_grade_from_preset
+from app.editing.color_grades import COLOR_GRADE_CATALOG, COLOR_GRADE_PRESETS
 from app.editing.edits import apply_ops
 from app.editing.schemas import (
-    Animation,
     Clip,
     ClipSource,
     CompositionContent,
-    CropBox,
-    Easing,
-    ImageObject,
-    Keyframe,
     LayoutBox,
-    MotionBlockObject,
-    RemotionResource,
     SourceBinding,
     TextObject,
     TextStyle,
     TimeRange,
     Track,
-    Transform,
     VersionSettings,
     VideoObject,
-    VisualFrame,
-    VisualMask,
 )
 from app.editing.timing import SOURCE_TIMEBASE
-from app.editing.validators import ContentValidationError, validate_content
+from app.editing.validators import validate_content
 from app.editing.video_spec import compile_video_spec
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -144,20 +133,9 @@ def test_legacy_content_serialization_omits_default_phase_b1_fields():
     assert "blend_mode" not in compiled_clip["object"]
 
 
-def test_all_top_10_color_grades_and_editorial_grid_in_builtin_catalog():
+def test_all_color_grades_have_catalog_metadata():
     assert len(COLOR_GRADE_PRESETS) == 10
     assert set(COLOR_GRADE_PRESETS) == set(COLOR_GRADE_CATALOG)
-    visuals, _ = builtin_rows()
-    grade_rows = [row for row in visuals if row["asset_kind"] == "color_grade"]
-    assert len(grade_rows) == 10
-    for row in grade_rows:
-        spec = row["preview_spec"]
-        assert spec["family"] == "video"
-        assert len(spec["tracks"]) == 2
-        assert spec["tracks"][1]["clips"][0]["object"]["color_grade"]["preset_id"] == row["preset_id"]
-        assert spec["tracks"][1]["clips"][0]["object"]["mask"]["shape"] == "linear_wipe"
-    grid_row = next(row for row in visuals if row["asset_kind"] == "block" and row["preset_id"] == "editorial_grid_frame")
-    assert grid_row["preview_spec"]["tracks"][0]["clips"][0]["object"]["block_id"] == "editorial_grid_frame"
 
 
 def test_advanced_editing_ops_validate_compile_and_pass_ts_zod():
@@ -280,55 +258,6 @@ def test_advanced_editing_ops_validate_compile_and_pass_ts_zod():
         check=False,
     )
     assert proc.returncode == 0, f"TS Zod rejected compiled spec: {proc.stderr}"
-
-
-def test_editorial_grid_frame_accepts_video_resource():
-    vid_sid = uuid4()
-    tb = 60000
-    grid_clip = Clip(
-        clip_id="grid1",
-        range=TimeRange(start=0, end=4 * tb),
-        object=MotionBlockObject(
-            kind="motion_block",
-            object_id="grid1_obj",
-            block_id="editorial_grid_frame",
-            props={
-                "headline": "HORIZON",
-                "subline": "Swiss dynamic grid",
-                "grid_beats_s": [0.8, 1.6, 2.4],
-                "mode": "swiss_grid",
-            },
-            resources=[
-                RemotionResource(
-                    path="media/broll.mp4",
-                    snapshot_id=vid_sid,
-                    snapshot_digest=HEX_DIGEST,
-                    content_type="video/mp4",
-                    source_start_frame=15,
-                    source_end_frame=135,
-                    muted=True,
-                    playback_rate=1.0,
-                )
-            ],
-            layout=LayoutBox(x=0, y=0, width=1920, height=1080),
-        ),
-    )
-    content = CompositionContent(
-        settings=VersionSettings(width=1920, height=1080, timebase=tb),
-        sources=[SourceBinding(snapshot_id=vid_sid, snapshot_digest=HEX_DIGEST)],
-        timeline={"tracks": [Track(track_id="main", kind="visual", role="main", order=0, clips=[grid_clip])]},
-    )
-    snapshots = {
-        vid_sid: {"kind": "video", "digest": HEX_DIGEST, "storage_key": "uploads/broll.mp4", "duration_ticks": 10 * SOURCE_TIMEBASE}
-    }
-    validate_content(content, snapshots)
-    spec = compile_video_spec(
-        content, snapshots, composition_id=uuid4(), version_id=uuid4(), content_digest=HEX_DIGEST
-    )
-    res = spec["tracks"][0]["clips"][0]["object"]["resources"][0]
-    assert res["content_type"] == "video/mp4"
-    assert res["source_start_frame"] == 15
-    assert res["source_end_frame"] == 135
 
 
 def test_agentic_turn_rhythm_fires_without_brand_profile():

@@ -222,14 +222,14 @@ def test_saved_and_ambiguous_work_use_editor_without_legacy_draft_review():
         for pos, id_ in [(1, "second"), (3, "first")]
     ]
     assert edited.caller_state["video_target"] == saved
-    assert (EDITOR_NAMES - {"create_video", "instantiate_skill_blueprint"}) <= {tool.name for tool in edited.tools}
+    assert (EDITOR_NAMES - {"create_video"}) <= {tool.name for tool in edited.tools}
     assert not {"design_video", "review_working_draft"} & {tool.name for tool in edited.tools}
     assert "complete project and an unrelated asset" not in edited.context
     assert "title-second" not in edited.context
     presenting = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True,
                               user_text="Review the draft and deliver the MP4")
     assert presenting.caller_state["video_target"] == saved
-    assert (EDITOR_NAMES - {"create_video", "instantiate_skill_blueprint"}) <= {tool.name for tool in presenting.tools}
+    assert (EDITOR_NAMES - {"create_video"}) <= {tool.name for tool in presenting.tools}
     draft_only = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True,
                              user_text="请保存初稿给我看。")
     assert draft_only.tools == presenting.tools
@@ -240,7 +240,7 @@ def test_saved_and_ambiguous_work_use_editor_without_legacy_draft_review():
         snapshot=ContextSnapshot("two", resources=(("one", saved), ("two", other))),
     )
     assert ambiguous.caller_state["video_target"] is None
-    assert (EDITOR_NAMES - {"create_video", "instantiate_skill_blueprint", "save_composition_as_skill"}) <= {tool.name for tool in ambiguous.tools}
+    assert (EDITOR_NAMES - {"create_video"}) <= {tool.name for tool in ambiguous.tools}
     assert "ask_user" in {tool.name for tool in ambiguous.tools}
 
 
@@ -366,7 +366,7 @@ def test_editor_tools_do_not_depend_on_requested_action():
     first = _video_round(intent_router.tools, snapshot=snapshot, user_text="Split the second clip")
     second = _video_round(intent_router.tools, snapshot=snapshot, user_text="Change the title")
     assert {t.name for t in first.tools} == {t.name for t in second.tools}
-    assert (EDITOR_NAMES - {"create_video", "instantiate_skill_blueprint"}) <= {t.name for t in second.tools}
+    assert (EDITOR_NAMES - {"create_video"}) <= {t.name for t in second.tools}
     assert not {"start_run", "revise_video", "design_video"} & {t.name for t in second.tools}
     assert "clip_targets" not in second.context and "title-second" not in second.context
 
@@ -972,13 +972,13 @@ class BrandFakeClient:
         )
 
 
-async def test_url_and_suggestion_preserve_speech_language_until_user_writes_in_english():
+async def test_url_and_option_answer_preserve_speech_language_until_user_writes_in_english():
     source_turn = uuid4()
     rows = [
         Message(role="user", content=f"给 {URL} 做一只宣传片"),
         Message(id=source_turn, role="assistant", content="Which voiceover would you like?"),
         Message(role="user", content="Use the English voiceover for this film.",
-                suggestion_ref={"source_turn": str(source_turn), "suggestion_id": "en"}),
+                intent={"answered_question_id": str(source_turn)}),
         Message(role="user", content=URL),
     ]
     chinese = conversation_speech_language(rows)

@@ -258,6 +258,7 @@ async def test_edit_sequence_replay_and_safe_boundaries(database, monkeypatch):
         db.add(asset)
         await db.flush()
         source.asset_id = asset.id
+        source.origin_project_id = pid
         source.meta = {"width": 220, "height": 120}
         await db.commit()
     pictures = [await save("insert_visual", **placement) for _ in range(2)]

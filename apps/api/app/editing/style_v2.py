@@ -4,9 +4,7 @@ from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from pydantic.json_schema import SkipJsonSchema
 
-from app.editing.styles import CompositionStyle, resolve_style_tokens
 
 Text = Annotated[str, Field(min_length=1)]
 HexColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
@@ -51,46 +49,3 @@ class StyleGuideV2(_StyleFields):
     texture: Text | None = None
     motion_curve: MotionCurve | None = None
     reference_asset_ids: list[Annotated[UUID, Field(strict=False)]] = Field(default_factory=list)
-    # Preserve the replay declaration without advertising historical presets to the director.
-    legacy_source: SkipJsonSchema[CompositionStyle | None] = Field(
-        default=None,
-        frozen=True,
-        exclude_if=lambda value: value is None,
-    )
-
-
-def upgrade_legacy_composition_style(
-    legacy: CompositionStyle | dict[str, object] | None,
-) -> StyleGuideV2:
-    if legacy is None:
-        return StyleGuideV2()
-    source = CompositionStyle.model_validate(legacy).model_copy(deep=True)
-    tokens = resolve_style_tokens(source)
-    caption_weight = tokens["caption_style"]["weight"]
-    heading_weight = tokens["heading_weight"]
-    return StyleGuideV2(
-        mode="custom",
-        palette={
-            name: tokens[name]
-            for name in (
-                "canvas_bg",
-                "surface_bg",
-                "ink",
-                "secondary_ink",
-                "line_color",
-                "accent",
-                "accent_secondary",
-                "accent_ink",
-                "accent_text",
-            )
-        },
-        theme=tokens["theme"],
-        texture=tokens["backdrop_style"],
-        axis_ranges={
-            "wght": AxisRange(
-                minimum=min(caption_weight, heading_weight),
-                maximum=max(caption_weight, heading_weight),
-            )
-        },
-        legacy_source=source,
-    )

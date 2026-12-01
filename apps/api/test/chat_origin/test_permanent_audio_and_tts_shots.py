@@ -1,4 +1,4 @@
-"""Layer 1A Chat-Origin: permanent voice/music library + FirstMotionBlock narration + synced tight captions + ducked BGM."""
+"""Chat authoring with saved voices, music, shot narration and timed captions."""
 
 from __future__ import annotations
 
@@ -219,7 +219,7 @@ async def test_rest_voices_and_upgraded_music_library_with_duplicate_moods_and_i
 
 
 @pytest.mark.asyncio
-async def test_chat_origin_permanent_audio_flywheel_and_tts_motion_blocks(
+async def test_chat_origin_permanent_audio_library_and_narrated_shots(
     database, tmp_path, monkeypatch
 ):
     """End-to-end ASGI POST /api/v1/chat: search_voices -> design_voice -> search_music -> create_video(narration + music_id)."""
@@ -308,7 +308,7 @@ async def test_chat_origin_permanent_audio_flywheel_and_tts_motion_blocks(
     # Scripted agent calls:
     # Turn iter 1: search_voices + search_music (reuse-first!)
     # Turn iter 2: design_voice (creates permanent voiceprint)
-    # Turn iter 3: create_video(motion_blocks with narration + bilingual caption_text, voice_id=designed, music_id=bgm_id)
+    # Turn iter 3: create_video(shots with narration and translations, voice_id=designed, music_id=bgm_id)
     # Turn iter 4: answer
     designed_voice_id_box: list[str] = []
 
@@ -363,21 +363,19 @@ async def test_chat_origin_permanent_audio_flywheel_and_tts_motion_blocks(
                                 "voice_id": designed_voice_id_box[0],
                                 "narration_language": "en",
                                 "music_id": str(bgm_id),
-                                "caption_preset": "bilingual_cinema",
-                                "motion_blocks": [
+                                "caption_preset": "cinema_glass",
+                                "shots": [
                                     {
-                                        "block_id": "statement_hook",
-                                        "duration_seconds": 10.0,  # deliberately long -> should tighten to [2.6+0.45, 2.6+1.5] = 4.1s!
-                                        "props": {"headline": "Cut by Chat", "subheadline": "Zero timeline grind"},
+                                        "duration_seconds": 4.0,
+                                        "headline": "Cut by Chat",
+                                        "narration_language": "en",
                                         "narration": "Cut flagship product videos in seconds by chatting.",
-                                        "caption_text": "Cut flagship product videos in seconds.\n用对话几秒剪出旗舰产品宣传片。",
-                                        "transition_after": "whip_pan",
-                                        "transition_duration_seconds": 0.4,
+                                        "caption_translations": ["用对话几秒剪出旗舰产品宣传片。"],
                                     },
                                     {
-                                        "block_id": "closing_cta",
-                                        "duration_seconds": 2.0,  # shorter than 2.2s TTS -> should expand to 2.2+0.45 = 2.65s!
-                                        "props": {"brand_name": "Rookie Cut", "tagline": "Direct by chat"},
+                                        "duration_seconds": 2.0,
+                                        "headline": "Rookie Cut",
+                                        "narration_language": "en",
                                         "narration": "Try Rookie Cut today.",
                                     },
                                 ],
@@ -426,13 +424,10 @@ async def test_chat_origin_permanent_audio_flywheel_and_tts_motion_blocks(
         content = content_of(version)
         tb = content.settings.timebase
 
-        # Motion block pacing adapted to measured TTS duration (no 4+s dead air, no clipped speech!)
-        mg_clips = [c for t in content.timeline.tracks for c in t.clips if c.object.kind == "motion_block"]
-        assert len(mg_clips) == 2
-        act1_s = mg_clips[0].range.duration / tb
-        act2_s = mg_clips[1].range.duration / tb
-        assert 3.0 <= act1_s <= 4.2  # tightened from 10.0s to measured 2.6s + 1.5s = 4.1s!
-        assert 2.6 <= act2_s <= 3.0  # expanded from 2.0s to measured 2.2s + 0.45s = 2.65s!
+        titles = [c for t in content.timeline.tracks if t.role == "title" for c in t.clips]
+        assert [c.object.text for c in titles] == ["Cut by Chat", "Rookie Cut"]
+        assert titles[0].range.duration / tb == 4.0
+        assert titles[1].range.duration / tb == pytest.approx(2.65)
 
         # Dialogue track has 2 bound voiceover audio clips synthesized with the designed voice
         dialogue_tracks = [t for t in content.timeline.tracks if t.kind == "audio" and t.role == "dialogue"]
@@ -453,7 +448,7 @@ async def test_chat_origin_permanent_audio_flywheel_and_tts_motion_blocks(
             assert cap.object.style.background_padding == tuple(caption_style["background_padding"])
             assert cap.object.style.background_radius == caption_style["background_radius"]
             assert cap.object.style.secondary_line_scale == caption_style["secondary_line_scale"]
-        from app.chat.editor import EditTextArgs, SetCompositionStyleArgs, UpdateMotionBlockArgs, edit_clip
+        from app.chat.editor import EditTextArgs, SetCompositionStyleArgs, edit_clip
         from app.editing.schemas import SourceCaptionDerivation, speech_text_digest
         from app.editing.timing import source_ticks_to_output_ticks
 
@@ -490,17 +485,13 @@ async def test_chat_origin_permanent_audio_flywheel_and_tts_motion_blocks(
             version = await db.get(CompositionVersion, UUID(result["version_id"]))
             return result
 
-        await edit("update_motion_block", "retime-headline", UpdateMotionBlockArgs(
-            clip_id=mg_clips[0].clip_id, props_patch={"headline": "Cut videos", "cue_phrase": "videos"},
-        ))
-        revised = next(c.object.props for t in content_of(version).timeline.tracks for c in t.clips
-                       if c.clip_id == mg_clips[0].clip_id)
-        first, second = revised["word_reveals_s"]
-        assert first < second
-        assert revised["highlight_at_s"] == pytest.approx(second - 0.08)
+        await edit("edit_text", "revise-headline", EditTextArgs(scope="clip", clip_id=titles[0].clip_id, text="Cut videos"))
+        revised = next(c for t in content_of(version).timeline.tracks for c in t.clips if c.clip_id == titles[0].clip_id)
+        assert revised.object.text == "Cut videos"
+        assert revised.range == titles[0].range
         style = await edit("set_composition_style", "restyle", SetCompositionStyleArgs(preset_id="swiss_paper"))
         assert style["style_summary"]["captions_updated"] == len(caps)
-        batch = await edit("edit_text", "preset", EditTextArgs(scope="all_derived_captions", preset_id="bilingual_cinema"))
+        batch = await edit("edit_text", "preset", EditTextArgs(scope="all_derived_captions", preset_id="cinema_glass"))
         assert set(batch["text_summary"]["updated_clip_ids"]) == {c.clip_id for c in caps}
         await edit("edit_text", "review", EditTextArgs(scope="clip", clip_id=caps[0].clip_id, text="Reviewed wording"))
         final = await edit("edit_text", "resize", EditTextArgs(scope="all_derived_captions", font_size=47))
@@ -517,10 +508,10 @@ async def test_chat_origin_permanent_audio_flywheel_and_tts_motion_blocks(
 
 
 @pytest.mark.asyncio
-async def test_create_video_motion_block_pending_speech_and_voice_forbidden_guard(
+async def test_create_video_native_shots_pending_speech_and_voice_forbidden_guard(
     database, monkeypatch
 ):
-    """When MiniMax is unconfigured, FirstMotionBlock.narration builds pending SpeechObject + derived tight captions; forbidden voiceover raises ValueError."""
+    """When MiniMax is unconfigured, Shot narration builds pending SpeechObject + derived tight captions; forbidden voiceover raises ValueError."""
     monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
     monkeypatch.setattr(settings, "minimax_api_key", "")
 
@@ -532,7 +523,7 @@ async def test_create_video_motion_block_pending_speech_and_voice_forbidden_guar
         conv = Conversation(user_id=owner_id, project_id=project_id, title="Pending speech test")
         db.add(conv)
         await db.commit()
-        opening = await _create_message(db, conv.id, "user", "Create a narrated 6-second motion promo")
+        opening = await _create_message(db, conv.id, "user", "Create a narrated 14-second promo")
         opening.turn_state = "in_flight"
         await db.commit()
 
@@ -545,30 +536,29 @@ async def test_create_video_motion_block_pending_speech_and_voice_forbidden_guar
         args = CreateVideoArgs(
             name="Offline Narrated Promo",
             style_preset="institutional_dark",
-            caption_preset="bilingual_cinema",
-            motion_blocks=[
+            caption_preset="cinema_glass",
+            shots=[
                 {
-                    "block_id": "statement_hook",
                     "duration_seconds": 5.0,
-                    "props": {"headline": "Fast Cuts"},
+                    "headline": "Fast Cuts",
+                    "narration_language": "zh",
                     "narration": "过去剪一支产品宣传片，你要在时间线上反复对齐音频和画面。",
                     "caption_translations": ["Editing a product film took hours, aligning audio with each frame."],
                 },
                 {
-                    "block_id": "closing_cta",
                     "duration_seconds": 4.0,
-                    "props": {"brand_name": "Rookie Cut", "tagline": "Direct by chat"},
+                    "headline": "Rookie Cut",
+                    "narration_language": "en",
                     "narration": "Start creating now.",
                 },
                 {
-                    "block_id": "metric_grid", "duration_seconds": 5,
-                    "props": {"items": [{"label": "Speed", "value": "2×", "reveal_at_s": 0},
-                                        {"label": "Coverage", "value": "94%", "reveal_at_s": 1}]},
+                    "headline": "Speed and coverage", "duration_seconds": 5,
                 },
             ],
         )
-        silent = args.model_copy(update={"motion_blocks": [
-            block.model_copy(update={"narration": None, "caption_translations": []}) for block in args.motion_blocks
+        silent = args.model_copy(update={"shots": [
+            shot.model_copy(update={"narration": None, "narration_language": None, "caption_translations": [], "duration_seconds": 1})
+            for shot in args.shots
         ]})
         with bind_progress("silent-duration", None), pytest.raises(ValueError, match="target duration"):
             await create_video(db, turn, silent)
@@ -576,14 +566,9 @@ async def test_create_video_motion_block_pending_speech_and_voice_forbidden_guar
             result = await create_video(db, turn, args)
 
         assert result["saved"] is True
-        visual_cues = result["resolved_visual_cues"]
-        assert visual_cues == sorted(visual_cues, key=lambda event: event["at_seconds"])
-        start = result["motion_blocks"][2]["start_seconds"]
-        assert [c for c in visual_cues if c["act_index"] == 3] == [
-            {"act_index": 3, "clip_id": "clp_mg_3", "block_id": "metric_grid", "kind": "reveal",
-             "label": label, "at_seconds": at} for label, at in [("Speed", start), ("Coverage", start + 1)]
+        assert [s["text"] for s in result["shots"] if s["text"] in {"Fast Cuts", "Rookie Cut", "Speed and coverage"}] == [
+            "Fast Cuts", "Rookie Cut", "Speed and coverage",
         ]
-        assert not any(w["kind"] == "dead_hold" for w in result["sync_warnings"])
         with bind_progress("create-pending-vo-1", None):
             replay = await create_video(db, turn, args)
         assert replay == result
@@ -760,9 +745,9 @@ async def test_uploaded_audio_freezes_asr_words_for_caption_insertion(database, 
 
 
 @pytest.mark.asyncio
-async def test_continuous_voice_job_cuts_captions_and_local_edits(database, tmp_path, monkeypatch):
+async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settings(database, tmp_path, monkeypatch):
     from app.chat import editor_media
-    from app.chat.editor import GenerateVoiceArgs, UpdateMotionBlockArgs, edit_clip
+    from app.chat.editor import GenerateVoiceArgs
     from app.models.tables import MediaJob, Message
     from app.pipeline import media_jobs
     from app.platform.billing import get_or_create_wallet
@@ -842,93 +827,6 @@ async def test_continuous_voice_job_cuts_captions_and_local_edits(database, tmp_
             quote = await media_jobs.media_quote(db, "generate_voice", params, project=project)
             assert (quote.total[1] == 0) is cached
 
-        args = CreateVideoArgs(name="Continuous", voiceover_snapshot_id=facts["snapshot_id"], motion_blocks=[
-            {"block_id": "statement_hook", "props": {"headline": "Intro"}, "duration_seconds": 1},
-            {"block_id": "statement_hook", "props": {"headline": "Go repeat"}, "start_cue_phrase": "Go",
-             "duration_seconds": 2, "caption_translations": ["出发再重复，十八次获胜。"]},
-            {"block_id": "metric_grid", "props": {"items": [{"value": "18.7", "label": "wins", "cue_phrase": "18"},
-                {"value": "3", "label": "repeat"}, {"value": "4", "label": "later"}]},
-             "start_cue_phrase": "18", "end_cue_phrase": "wins", "duration_seconds": 2},
-            {"block_id": "statement_hook", "props": {"headline": "Interlude"}, "duration_seconds": 2},
-            {"block_id": "kinetic_beat", "props": {"mode": "slot_flip", "words": ["Go", "again"]},
-             "start_cue_phrase": "Go", "duration_seconds": 1, "caption_translations": ["再次出发。"]},
-        ])
-        with bind_progress("create-continuous", None):
-            result = await create_video(db, turn, args)
-            assert await create_video(db, turn, args) == result
-        blocks = result["motion_blocks"]
-        assert [b["start_seconds"] for b in blocks] == [0, 0.55, 1.75, 2.27, 5.15]
-        assert [b["end_seconds"] for b in blocks[:-1]] == [b["start_seconds"] for b in blocks[1:]]
-        audio, = result["narration_clips"]
-        assert (audio["kind"], audio["start_seconds"], audio["end_seconds"]) == ("audio", 0.15, 6.15)
-        assert [(e["act_index"], e["label"], e["at_seconds"]) for e in result["resolved_visual_cues"]
-                if e["act_index"] in (1, 2, 4, 5)] == [
-            (2, "Go", 0.55), (2, "repeat", 1.25), (5, "Go", 5.15), (5, "again", 5.63),
-        ]
-        warnings = result["sync_warnings"]
-        assert {w["kind"] for w in warnings if w["act_index"] == 3} >= {"numeric_parity", "density"}
-        assert next(w for w in warnings if w["kind"] == "density")["spoken_seconds"] == 0.52
-        assert not any(w["kind"] in {"orphan_item", "dead_hold"} for w in warnings)
-        version = await db.get(CompositionVersion, UUID(result["version_id"]))
-        content = content_of(version)
-        caps = next(t.clips for t in content.timeline.tracks if t.track_id == "trk_caption")
-        assert [(c.range.start / 90000, c.range.end / 90000, c.object.text) for c in caps] == [
-            (0.55, 2.27, "Go then repeat, 18 wins\n出发再重复 十八次获胜"), (5.15, 5.95, "Go again\n再次出发")]
-        assert all(c.scene_id is None and str(c.object.caption.snapshot_id) == facts["snapshot_id"] for c in caps)
-        for i, patch, field, expected in [
-            (2, {"headline": "then repeat"}, "word_reveals_s", [0.3, 0.7]),
-            (3, {"items": [{"value": "18", "label": "wins", "cue_phrase": "wins"},
-                           {"value": "3", "label": "Go", "cue_phrase": "Go"}]}, "items", None),
-            (5, {"word_cues": ["Go", "again"], "words": ["Launch", "Repeat"]}, "word_reveals_s", [0, 0.48]),
-        ]:
-            revision = await edit_clip(db, name="update_motion_block", project=project, opening_id=opening.id,
-                conversation_id=conv.id, call_id=f"revise-{i}", args=UpdateMotionBlockArgs(
-                    clip_id=blocks[i - 1]["clip_id"], props_patch=patch),
-                base={"composition_id": result["composition_id"], "composition_version_id": str(version.id),
-                      "content_digest": version.content_digest})
-            version = await db.get(CompositionVersion, UUID(revision["version_id"]))
-            revised = next(c.object.props[field] for t in content_of(version).timeline.tracks for c in t.clips
-                           if c.clip_id == blocks[i - 1]["clip_id"])
-            if field == "items":
-                assert revised[0]["reveal_at_s"] == 0.37 and "reveal_at_s" not in revised[1]
-            else:
-                assert revised == expected
-
-
-
-@pytest.mark.asyncio
-async def test_continuous_voice_requires_owned_project_audio_with_complete_word_timings(database, monkeypatch):
-    from app.models.tables import SourceSnapshot
-
-    monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
-    owner = await _user(database)
-    project_id = await _project(database, owner)
-    other_project = await _project(database, owner)
-    other_owner = await _user(database)
-    async with database() as db:
-        project = await db.get(Project, project_id)
-        conv = Conversation(user_id=owner, project_id=project_id)
-        db.add(conv)
-        await db.commit()
-        opening = await _create_message(db, conv.id, "user", "Make a promo")
-        opening.turn_state = "in_flight"
-        turn = SimpleNamespace(project=project, conversation_id=conv.id, turn_id=opening.id, text=opening.content)
-        block = {"block_id": "statement_hook", "props": {"headline": "Go"}, "duration_seconds": 1}
-        cases = [(uuid4(), "unavailable")]
-        for uid, pid, error in [(owner, other_project, "unavailable"), (other_owner, project_id, "unavailable"),
-                                (owner, project_id, "word timings")]:
-            snap = SourceSnapshot(id=uuid4(), owner_id=uid, origin_project_id=pid, kind="audio",
-                                  storage_key="voice.mp3", digest="c" * 64, duration_ticks=90000,
-                                  meta={"text": "Go", "cues": [{"text": "Go"}]})
-            db.add(snap)
-            cases.append((snap.id, error))
-        await db.commit()
-        for sid, error in cases:
-            args = CreateVideoArgs(name="Promo", voiceover_snapshot_id=sid, motion_blocks=[block])
-            with bind_progress("invalid-voice", None), pytest.raises(ValueError, match=error):
-                await create_video(db, turn, args)
-
-
 @pytest.mark.asyncio
 async def test_music_only_keeps_planned_beats_and_unvoiced_mix(database, tmp_path, monkeypatch):
     monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
@@ -948,11 +846,12 @@ async def test_music_only_keeps_planned_beats_and_unvoiced_mix(database, tmp_pat
             audio_bytes=wav, ext="wav", duration_seconds=2, size_bytes=len(wav),
             model="music-2.6-free", generation_id="music-only"), mood="bright", title="Instrumental",
             user_id=owner, is_public=False)
-        args = CreateVideoArgs(name="Music only", music_id=music.id, motion_blocks=[
-            {"block_id": "kinetic_beat", "duration_seconds": 1.25, "props": {"mode": "slot_flip", "words": ["On", "Air"]}}
+        args = CreateVideoArgs(name="Music only", music_id=music.id, shots=[
+            {"headline": "On Air", "duration_seconds": 1.25}
         ])
         with bind_progress("music-only", None):
             result = await create_video(db, turn, args)
-        assert result["narration_clips"] == [] and result["shots"] == []
+        assert result["narration_clips"] == []
+        assert [(s["text"], s["seconds"]) for s in result["shots"]] == [("On Air", 1.25)]
         assert result["duration_seconds"] == 1.25
         assert [clip["gain_db"] for clip in result["bgm_clips"]] == [0.0]

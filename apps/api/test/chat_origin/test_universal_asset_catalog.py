@@ -88,16 +88,14 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
         assert real_sample.content_sha256 == digest
         assert (real_sample.duration_ms, real_sample.peak_offset_ms) == (385, 17)
         assert real_sample.lufs == pytest.approx(-20.849, abs=0.01)
-        from app.catalog.search import BlockArgs, search_catalog
+        from app.catalog.search import SearchArgs, search_catalog
 
-        mixed = await search_catalog(db, owner_id, "block", BlockArgs(query="终端，code_terminal；标志墙 unmatched"))
-        assert [r["id"] for r in mixed["items"]] == ["code_terminal", "logo_wall"]
-        empty = await search_catalog(db, owner_id, "block", BlockArgs(category="missing"))
-        assert empty["items"] == [] and "charts_numbers" in empty["hint"]
+        empty = await search_catalog(db, owner_id, "text_preset", SearchArgs(category="missing"))
+        assert empty["items"] == [] and empty["hint"]
     llm = ScriptedToolClient(
         [
-            call("search_blocks", category="code_terminal"),
-            call("get_blocks", ids=["code_terminal", "logo_wall"]),
+            call("search_color_grades", query="kodak_warm", limit=1),
+            call("get_color_grades", ids=["kodak_warm"]),
             call("search_text_presets", query="karaoke"),
             call("get_text_presets", ids=["karaoke_focus", "bold_impact"]),
             call("search_sfx_library", query="foley_switch"),
@@ -105,13 +103,7 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
             call(
                 "create_video",
                 name="Console",
-                motion_blocks=[
-                    {
-                        "block_id": "code_terminal",
-                        "duration_seconds": 3,
-                        "props": {"lines": ["$ studio build", "+ Ready"]},
-                    }
-                ],
+                shots=[{"headline": "Console", "duration_seconds": 3}],
             ),
             call("answer"),
             call("insert_audio", sfx_slug="foley_switch", start_seconds=0.5, gain_db=-10),
@@ -122,24 +114,24 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
     async with full_api_client(database, owner) as client:
-        await post(client, project, "查常驻动效、字效、音效目录，制作一个三秒终端演示，无旁白。")
+        await post(client, project, "查调色、字效、音效目录，制作一个三秒标题，无旁白。")
         await post(client, project, "将刚才的 foley_switch 音效在 0.5 秒加入时间线。")
     payloads = []
     seen_calls = set()
     for iteration in llm.calls:
         for msg in iteration["messages"]:
-            if msg.get("role") != "tool" or msg.get("name") not in ('search_blocks', 'get_blocks', 'search_text_presets', 'get_text_presets', 'search_sfx_library', 'get_sfx'):
+            if msg.get("role") != "tool" or msg.get("name") not in ('search_color_grades', 'get_color_grades', 'search_text_presets', 'get_text_presets', 'search_sfx_library', 'get_sfx'):
                 continue
             call_id = msg["tool_call_id"]
             if call_id not in seen_calls and not call_id.startswith("history_"):
                 payloads.append(json.loads(msg["content"])["items"])
                 seen_calls.add(call_id)
-    assert [len(rows) for rows in payloads[:6]] == [1, 2, 1, 2, 1, 2]
+    assert [len(rows) for rows in payloads[:6]] == [1, 1, 1, 2, 1, 2]
     for rows in payloads[:6:2]:
         assert not (
             {"props_schema", "example_props", "preview_spec", "params_schema"} & rows[0].keys()
         )
-    assert payloads[1][1]["id"] == "logo_wall" and payloads[1][1]["props_schema"]
+    assert payloads[1][0]["id"] == "kodak_warm" and payloads[1][0]["props_schema"]
     assert payloads[3][0]["example_props"]["color"] == "#FFFFFF"
     assert payloads[5][0]["storage_ready"] and payloads[5][1]["params_schema"]
     async with database() as db:

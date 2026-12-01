@@ -3,14 +3,11 @@ import { createFileRoute } from "@tanstack/react-router"
 import {
   AudioLines,
   Languages,
-  Layers,
   LayoutGrid,
   List,
   Mic,
   Music2,
-  Palette,
   Search,
-  Type,
 } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
@@ -18,14 +15,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select } from "@/components/ui/select-clean"
 import { PresetLoading } from "@/components/workbench/PresetLoading"
 import { TextField } from "@/components/ui/text-field-clean"
-import { useAuth } from "@/lib/auth-context"
 
-const MotionPresetsPanel = lazy(
-  () => import("@/components/workbench/MotionPresetsPanel"),
-)
-const VisualPresetGalleryPanel = lazy(
-  () => import("@/components/workbench/VisualPresetGalleryPanel"),
-)
 const FontLibraryPanel = lazy(
   () => import("@/components/workbench/FontLibraryPanel"),
 )
@@ -39,7 +29,7 @@ const SoundLabPanel = lazy(
   () => import("@/components/workbench/SoundLabPanel"),
 )
 
-type PresetSection = "motion" | "text_preset" | "color_grade" | "fonts" | "music" | "voices" | "sounds"
+type PresetSection = "fonts" | "music" | "voices" | "sounds"
 type PresetView = "list" | "grid"
 
 export const Route = createFileRoute("/_app/presets")({
@@ -48,8 +38,7 @@ export const Route = createFileRoute("/_app/presets")({
 
 function PresetsPage() {
   const { t } = useTranslation()
-  const { user } = useAuth()
-  const [section, setSection] = useState<PresetSection>("motion")
+  const [section, setSection] = useState<PresetSection>("fonts")
   const [view, setView] = useState<PresetView>("list")
   const [query, setQuery] = useState("")
   const [category, setCategory] = useState("")
@@ -86,26 +75,12 @@ function PresetsPage() {
               value={section}
               onChange={(next) => {
                 setSection(next)
+                setCategories([])
                 setCategory("")
                 setQuery("")
               }}
               variant="underline"
               options={[
-                {
-                  value: "motion",
-                  label: t("visualGallery.motion"),
-                  icon: <Layers size={15} />,
-                },
-                {
-                  value: "text_preset",
-                  label: t("visualGallery.text"),
-                  icon: <Type size={15} />,
-                },
-                {
-                  value: "color_grade",
-                  label: t("visualGallery.colorGrades"),
-                  icon: <Palette size={15} />,
-                },
                 {
                   value: "fonts",
                   label: t("visualGallery.fonts"),
@@ -130,7 +105,7 @@ function PresetsPage() {
             />
           </div>
 
-          {section !== "sounds" && section !== "motion" ? (
+          {section !== "sounds" ? (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {categories.length > 0 ? (
                 <Select
@@ -195,19 +170,6 @@ function PresetsPage() {
           >
             {section === "sounds" ? (
               <SoundLabPanel standalone />
-            ) : section === "motion" ? (
-              <MotionPresetsPanel
-                view={view}
-                onViewChange={(next) => {
-                  setView(next)
-                  try {
-                    localStorage.setItem("presets-view", next)
-                  } catch {
-                    // Keep session choice
-                  }
-                }}
-                cacheScope={user?.id ?? "guest"}
-              />
             ) : section === "fonts" ? (
               <FontLibraryPanel
                 view={view}
@@ -224,18 +186,8 @@ function PresetsPage() {
                 category={category}
                 onCategoriesChange={setCategories}
               />
-            ) : section === "voices" ? (
-              <VoiceLibraryPanel
-                view={view}
-                hideToolbar
-                query={query}
-                category={category}
-                onCategoriesChange={setCategories}
-              />
             ) : (
-              <VisualPresetGalleryPanel
-                key={`${section}:${user?.id ?? "guest"}`}
-                kind={section}
+              <VoiceLibraryPanel
                 view={view}
                 hideToolbar
                 query={query}

@@ -2,8 +2,7 @@
 
 Typography is orthogonal to fonts: styles define fill, weight, backing, stroke,
 shadow, and bilingual line hierarchy, while fonts (`font_id`) are chosen
-independently. Retired legacy preset IDs resolve read-only via aliases so
-historical callers and tests continue working cleanly.
+independently.
 """
 
 from __future__ import annotations
@@ -33,29 +32,6 @@ TextTransform = Literal["none", "uppercase"]
 KARAOKE_DEFAULT_HIGHLIGHT_COLOR = "#FACC15"
 KARAOKE_ACTIVE_SCALE = 1.08
 
-# Read-only compatibility map for retired preset IDs (kept out of catalog discovery).
-LEGACY_TEXT_PRESET_ALIASES: dict[str, TextStylePresetId] = {
-    "clean_broadcast": "cinema_clean",
-    "subtitle_netflix_clean": "cinema_clean",
-    "apple_minimal_light": "minimal_ink",
-    "apple_minimal_dark": "minimal_ivory",
-    "bilingual_cinema": "cinema_glass",
-    "minimal_light": "editorial_callout",
-    "frosted_badge": "editorial_callout",
-    "soft_gradient_pill": "editorial_callout",
-    "creator_pop": "karaoke_focus",
-    "neon_pulse": "karaoke_focus",
-    "kinetic_impact": "bold_impact",
-    "split_accent_hook": "bold_impact",
-    "brutal_stamp": "bold_impact",
-    "chrome_cinema": "bold_impact",
-    "editorial_serif": "minimal_ink",
-    "terminal_mono": "vox_label",
-    "outline_ghost": "cinema_clean",
-    "news_ticker_bar": "vox_label",
-}
-
-
 class TextBorderToken(TypedDict):
     color: str
     width: float
@@ -73,7 +49,6 @@ class TextShadowToken(TypedDict):
 
 
 class TextStylePresetToken(TypedDict):
-    typeface: NotRequired[Literal["editorial-serif", "terminal-mono"]]
     finish: NotRequired[Literal["chrome", "outline", "gradient_pill", "split_ink", "neon"]]
     color: str
     weight: Literal[400, 500, 600, 700, 800, 900]
@@ -362,11 +337,9 @@ TEXT_STYLE_PRESET_CATALOG: dict[TextStylePresetId, dict[str, Any]] = {
 
 
 def canonical_text_preset_id(preset_id: str) -> TextStylePresetId:
-    """Resolve active or legacy preset IDs to one of the curated Top 10 IDs."""
+    """Resolve a preset ID against the curated Top 10 IDs."""
     if preset_id in TEXT_STYLE_PRESETS:
         return preset_id  # type: ignore[return-value]
-    if preset_id in LEGACY_TEXT_PRESET_ALIASES:
-        return LEGACY_TEXT_PRESET_ALIASES[preset_id]
     raise ValueError(f"unsupported text preset: {preset_id!r}")
 
 
@@ -402,7 +375,7 @@ def resolve_text_preset_token(
     preset_id: str,
     style_tokens: dict[str, Any] | None = None,
 ) -> TextStylePresetToken:
-    """Expand a static text preset (accepting legacy aliases) with optional accent awareness."""
+    """Expand a static text preset with optional accent awareness."""
     canonical = canonical_text_preset_id(preset_id)
     token = copy_text_preset_token(TEXT_STYLE_PRESETS[canonical])
     if style_tokens is None:
@@ -413,16 +386,10 @@ def resolve_text_preset_token(
 
 
 def text_style_updates_from_token(token: TextStylePresetToken) -> dict[str, Any]:
-    """Convert a closed preset/caption token into TextStyle field updates.
+    """Convert a style token to updates while preserving the independently chosen font."""
+    from app.editing.schemas import TextBorder, TextShadow, TextStroke
 
-    Fonts are orthogonal to style presets: `font` is only included when a token
-    explicitly pins a legacy `typeface`, so switching `preset_id` on an existing
-    TextObject preserves any independently chosen `font_id`.
-    """
-    from app.editing.fonts import DISPLAY_DIGESTS
-    from app.editing.schemas import FontRef, TextBorder, TextShadow, TextStroke
-
-    updates: dict[str, Any] = {
+    return {
         "finish": token.get("finish"),
         "color": token["color"],
         "weight": token["weight"],
@@ -454,10 +421,6 @@ def text_style_updates_from_token(token: TextStylePresetToken) -> dict[str, Any]
         "secondary_line_scale": float(token["secondary_line_scale"]),
         "secondary_line_opacity": float(token["secondary_line_opacity"]),
     }
-    face = token.get("typeface")
-    if face:
-        updates["font"] = FontRef(font_id=face, digest=DISPLAY_DIGESTS[face])
-    return updates
 
 
 def text_style_from_token(

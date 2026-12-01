@@ -151,10 +151,8 @@ if (process.env.COMPONENT_LISTEN_SOCKET) {
 
 async function checkComponentRequest(spec: VideoSpec, sources: Record<string, unknown>, engine?: VideoEngine) {
   if (resolveVideoEngine(spec, engine) === "html") return;
-  if (spec.tracks.some(t => t.clips.some(c => c.object.kind === "custom_component"))) {
-    auditedSources(spec, sources);
-    if (await componentIsolation() === "disabled") throw new ComponentRenderError("no verified isolated component runner", false);
-  }
+  auditedSources(spec, sources);
+  if (await componentIsolation() === "disabled") throw new ComponentRenderError("no verified isolated component runner", false);
 }
 
 // Direct MP4 render for self-contained slot-promo exports (bounded by VIDEO_MAX_FRAMES).

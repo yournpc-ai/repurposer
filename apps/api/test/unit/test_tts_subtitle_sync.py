@@ -8,7 +8,7 @@ from app.editing.caption_timing import (
     TimedPhrase,
     chunk_timed_words,
     align_translations_to_phrases,
-    build_motion_block_caption_phrases,
+    build_shot_caption_phrases,
     format_caption_punctuation,
     split_cue_into_timed_phrases,
 )
@@ -103,17 +103,16 @@ def test_split_zh_absorbs_tiny_leading_clause_instead_of_flashing_orphan():
     _assert_contiguous_bounds(phrases, 0.0, 5800.0)
 
 
-def test_build_caption_phrases_ignores_same_language_paraphrase():
+def test_build_caption_phrases_preserves_spoken_words():
     narration = "Every valuation model breaks down, when private IP data stays locked in silos."
     cues = [
         {"text": narration, "time_begin": 0.0, "time_end": 5400.0},
     ]
-    phrases, is_bilingual = build_motion_block_caption_phrases(
+    phrases, is_bilingual = build_shot_caption_phrases(
         narration,
         cues=cues,
         duration_ms=5400.0,
         language="en",
-        caption_text="Private IP Valuations Need Data",  # same-language paraphrase -> MUST BE IGNORED!
     )
 
     assert is_bilingual is False
@@ -132,7 +131,7 @@ def test_build_caption_phrases_bilingual_1_to_1_caption_translations_lockstep():
         "Editing a product film used to take hours,",
         "aligning audio and frames on a timeline.",
     ]
-    phrases, is_bilingual = build_motion_block_caption_phrases(
+    phrases, is_bilingual = build_shot_caption_phrases(
         narration,
         cues=cues,
         duration_ms=5400.0,
@@ -149,18 +148,17 @@ def test_build_caption_phrases_bilingual_1_to_1_caption_translations_lockstep():
     _assert_contiguous_bounds(phrases, 0.0, 5400.0)
 
 
-def test_build_caption_phrases_bilingual_caption_text_never_replaces_line1_verbatim():
+def test_translations_keep_the_spoken_first_line_verbatim():
     narration = "过去剪一支产品宣传片，你要在时间线上反复对齐音频和画面。"
     cues = [
         {"text": narration, "time_begin": 0.0, "time_end": 5200.0},
     ]
-    # Caller passed paraphrased Chinese on Line 1 + English on Line 2 in legacy caption_text
-    phrases, is_bilingual = build_motion_block_caption_phrases(
+    phrases, is_bilingual = build_shot_caption_phrases(
         narration,
         cues=cues,
         duration_ms=5200.0,
         language="zh",
-        caption_text="剪片告别繁琐时间线\nSay goodbye to tedious timelines, cut films by chat.",
+        caption_translations=["Say goodbye to tedious timelines, cut films by chat."],
     )
 
     assert is_bilingual is True
@@ -172,15 +170,15 @@ def test_build_caption_phrases_bilingual_caption_text_never_replaces_line1_verba
     assert phrases[1].text.split("\n", 1)[1] == "cut films by chat."
 
 
-def test_build_caption_phrases_foreign_single_line_caption_text_becomes_line2():
+def test_single_translation_uses_the_second_caption_line():
     narration = "一句对话，从零生成带配音与配乐的商业宣传片。"
     cues = [{"text": narration, "time_begin": 0.0, "time_end": 4600.0}]
-    phrases, is_bilingual = build_motion_block_caption_phrases(
+    phrases, is_bilingual = build_shot_caption_phrases(
         narration,
         cues=cues,
         duration_ms=4600.0,
         language="zh",
-        caption_text="One prompt, generating a voiced commercial from scratch.",
+        caption_translations=["One prompt, generating a voiced commercial from scratch."],
     )
 
     assert is_bilingual is True
@@ -379,7 +377,7 @@ def test_continuous_captions_and_local_cues_keep_measured_subword_edges():
     assert resolve_cue_phrase_window_s(local, "up", cues=visible, duration_s=0.42,
                                       speech_lead_s=lead, acoustic_edges=True) == (0.34, 0.42)
     assert resolve_cue_phrase_window_s(local, "下一幕", cues=visible, duration_s=0.42) is None
-    phrases, bilingual = build_motion_block_caption_phrases(text, cues=cues, duration_ms=1500, language="zh",
+    phrases, bilingual = build_shot_caption_phrases(text, cues=cues, duration_ms=1500, language="zh",
         measured_words=True, caption_translations=["Switch scenes and light up."])
     assert bilingual
     assert phrases == [TimedPhrase(text + "\nSwitch scenes and light up.", 45, 1450)]
@@ -394,27 +392,6 @@ def test_voice_settings_preserve_default_request_identity_and_split_originals():
     assert narration_original_request_key(**old) == narration_original_request_key(**old, speed=1, emotion=None)
     assert len({narration_original_request_key(**old, speed=speed, emotion=emotion)
                 for speed, emotion in [(1, None), (1.15, None), (1.15, "calm")]}) == 3
-
-
-def test_neighboring_cut_phrases_hold_the_outgoing_picture_through_a_breath():
-    from app.chat.editor_create import FirstMotionBlock, _voiceover_block_ranges
-    from app.editing.caption_timing import measured_narration_cues, resolve_cue_phrase_window_s
-
-    text = "Go again, then go."
-    cues = measured_narration_cues([{"text": text, "words": [
-        {"word": t, "time_begin": a, "time_end": b}
-        for t, a, b in [("Go", 40, 130), ("again", 160, 300), ("then", 810, 910), ("go", 980, 1050)]
-    ]}], 1.2)
-    block = FirstMotionBlock(block_id="statement_hook", props={"headline": "Go"}, duration_seconds=1)
-    first = block.model_copy(update={"end_cue_phrase": "again"})
-    second = block.model_copy(update={"start_cue_phrase": "then"})
-    assert _voiceover_block_ranges([first, second], text, cues, 1.2, 0, 1000) == [(0, 960), (960, 1960)]
-    with pytest.raises(ValueError, match="leave spoken words"):
-        _voiceover_block_ranges([first, second.model_copy(update={"start_cue_phrase": "go"})], text, cues, 1.2, 0, 1000)
-    with pytest.raises(ValueError, match="not found in order"):
-        _voiceover_block_ranges([first, second.model_copy(update={"start_cue_phrase": "absent"})], text, cues, 1.2, 0, 1000)
-    assert resolve_cue_phrase_window_s(text, "go", cues=cues, duration_s=0.1, speech_lead_s=-0.96) == (0.02, 0.09)
-    assert resolve_cue_phrase_window_s(text, "go", cues=cues, duration_s=0.1, speech_lead_s=-0.4) is None
 
 
 def test_global_caption_leaves_mid_sentence_music_break_clear():

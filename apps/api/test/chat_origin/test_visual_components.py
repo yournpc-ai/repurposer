@@ -49,9 +49,9 @@ async def test_create_video_preserves_mixed_shot_order(database, monkeypatch):
     validations = validation_endpoint(monkeypatch)
     await scripted_chat(database, monkeypatch, owner, project, "做一支短片，静音。", [
         tool("create_video", {"name": "Mixed", "shots": [
-            {"block_id": "statement_hook", "props": {"headline": "Start"}, "duration_seconds": 2},
+            {"headline": "Start", "duration_seconds": 2},
             {"visual_component": {"code": CODE, "props": {"color": "red"}}, "duration_seconds": 3},
-            {"block_id": "closing_cta", "props": {"brand_name": "Rookie", "tagline": "Make the cut"}, "duration_seconds": 2},
+            {"headline": "Rookie", "supporting_text": "Make the cut", "duration_seconds": 2},
             {"headline": "Credits", "duration_seconds": 1},
         ]}),
         tool("answer", {}, "初稿已保存。"),
@@ -63,7 +63,7 @@ async def test_create_video_preserves_mixed_shot_order(database, monkeypatch):
     clips = sorted((c for t in saved.timeline.tracks for c in t.clips), key=lambda c: c.range.start)
     assert [(c.scene_id, c.object.kind, c.range) for c in clips] == [
         (s.scene_id, kind, s.range)
-        for s, kind in zip(saved.scenes, ["motion_block", "generator", "motion_block", "text"], strict=True)
+        for s, kind in zip(saved.scenes, ["text", "generator", "text", "text"], strict=True)
     ]
     assert len(validations) == 1
 

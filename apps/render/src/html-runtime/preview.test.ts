@@ -28,16 +28,16 @@ const spec: VideoSpec = {
   provenance: { composition_id: randomUUID(), composition_version_id: randomUUID(), content_digest: "a".repeat(64) },
 };
 
-test("engine selection preserves historical components and rejects mixed renderer programs", () => {
-  const legacy = structuredClone(spec);
-  // Historical variant fixtures are covered by the Remotion worker integration test.
-  Object.assign(legacy.tracks[0].clips[0].object, { kind: "motion_block" });
-  assert.equal(resolveVideoEngine(legacy), "remotion");
-  assert.throws(() => resolveVideoEngine(legacy, "html"), /historical/i);
-  legacy.scene_programs = [{ scene_id: "opening", module: "svg", params: {} }];
-  assert.throws(() => resolveVideoEngine(legacy), /require the HTML renderer/);
+test("custom TSX uses isolation and rejects mixed renderer programs", () => {
+  const custom = structuredClone(spec);
+  // The isolated worker integration test exercises complete component projects.
+  Object.assign(custom.tracks[0].clips[0].object, { kind: "custom_component" });
+  assert.equal(resolveVideoEngine(custom), "remotion");
+  assert.throws(() => resolveVideoEngine(custom, "html"), /custom/i);
+  custom.scene_programs = [{ scene_id: "opening", module: "svg", params: {} }];
+  assert.throws(() => resolveVideoEngine(custom), /require the HTML renderer/);
   assert.equal(resolveVideoEngine(spec), "html");
-  assert.equal(resolveVideoEngine(spec, "remotion"), "remotion");
+  assert.throws(() => resolveVideoEngine(spec, "remotion"), /custom/i);
 });
 
 test("published preview serves the export entry bytes and answers a real sandboxed iframe; /preview still sends MP4", { timeout: 120_000 }, async t => {
@@ -182,20 +182,52 @@ test("published preview serves the export entry bytes and answers a real sandbox
   assert.equal((await denied.json() as { code: string }).code, "DISALLOWED_PREVIEW_SOURCE");
   // A single-origin frontend reverse proxy leaves the sandboxed child with an opaque origin.
   const host = createServer(async (req, res) => {
-    if (req.url !== "/") {
+    if (req.url === "/layout-timeout") {
+      res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><script>
+        const messages = [];
+        const handshake = new Promise(resolve => {
+          addEventListener("message", e => {
+            if (e.source !== document.querySelector("iframe").contentWindow || e.origin !== location.origin || e.data.type !== "ready") return;
+            messages.push(e.data);
+            resolve();
+          });
+        });
+        const load = new Promise(resolve => window.frameLoaded = resolve);
+        window.__ROOKIE_RUNTIME__ = {ready: load.then(async () => {
+          const frame = document.querySelector("iframe"), runtime = frame.contentWindow.__ROOKIE_RUNTIME__;
+          window.firstAttempt = await runtime.ready.then(() => "ready", error => error.message);
+          window.messagesWhileCollapsed = messages.length;
+          frame.style.width = "144px";
+          frame.style.height = "96px";
+          await Promise.all([runtime.ready, handshake]);
+          await runtime.seek(2);
+          window.recoveredHit = runtime.hitTest({x:.5, y:.5});
+          window.readyCount = () => messages.length;
+        })};
+      </script><iframe style="width:0;height:0;border:0" onload="frameLoaded()" src="${entry_url}"></iframe>`);
+      return;
+    }
+    const collapsed = req.url === "/collapsed";
+    if (req.url !== "/" && !collapsed) {
       const resource = await fetch(base + req.url);
       res.writeHead(resource.status, Object.fromEntries(resource.headers)).end(Buffer.from(await resource.arrayBuffer()));
       return;
     }
     res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><script>
-      const messages = [];
+      const messages = [], sizes = [];
+      const version = {channel:"rookie-runtime-v1",version_id:${JSON.stringify(spec.provenance.composition_version_id)},content_digest:${JSON.stringify(spec.provenance.content_digest)}};
+      const ask = data => document.querySelector("iframe").contentWindow.postMessage({...version,...data}, "*");
       const ready = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("No ready/seeked/box_result from the iframe: " + JSON.stringify(messages))), 15000);
         addEventListener("message", e => {
           const iframe = document.querySelector("iframe"), m = e.data;
           if (e.source !== iframe.contentWindow || e.origin !== "null" || m.channel !== "rookie-runtime-v1") return;
           messages.push(m);
-          const ask = data => iframe.contentWindow.postMessage({channel:m.channel,version_id:m.version_id,content_digest:m.content_digest,...data},"*");
+          sizes.push([iframe.clientWidth, iframe.clientHeight]);
+          if (m.type === "error" && m.request_id === "collapsed") {
+            iframe.style.width = "192px";
+            iframe.style.height = "128px";
+          }
           if (m.type === "ready") ask({type:"seek",request_id:"jump",frame:2});
           if (m.type === "seeked") ask({type:"hit_test_box",request_id:"selection",box:{x:0,y:0,width:1,height:1}});
           if (m.type === "box_result") { clearTimeout(timer); resolve(); }
@@ -203,7 +235,9 @@ test("published preview serves the export entry bytes and answers a real sandbox
       });
       window.__ROOKIE_RUNTIME__ = {ready};
       window.readReplies = () => messages;
-    </script><iframe sandbox="allow-scripts" src="${entry_url}"></iframe>`);
+      window.readSizes = () => sizes;
+      window.probeCollapsed = () => ask({type:"hit_test_box",request_id:"collapsed",box:{x:0,y:0,width:1,height:1}});
+    </script><iframe ${collapsed ? 'style="width:0;height:0;border:0" onload="probeCollapsed()"' : ''} sandbox="allow-scripts" src="${entry_url}"></iframe>`);
   }).listen(0, "127.0.0.1");
   await once(host, "listening");
   t.after(() => new Promise<void>(resolve => host.close(() => resolve())));
@@ -218,6 +252,32 @@ test("published preview serves the export entry bytes and answers a real sandbox
       assert.ok(replies[2].type === "box_result" && replies[2].request_id === "selection");
       assert.deepEqual(replies[2].hits.map(h => [h.scene_id, h.clip_id, h.object_id]), [["opening", "subject", "badge"]]);
     } finally { await page.close(); }
+    await t.test("a zero-size iframe waits for layout and answers the next seek and selection", async () => {
+      const url = "http://127.0.0.1:" + (host.address() as AddressInfo).port + "/collapsed";
+      const page = await createPage(chrome.endpoint, url, 320, 240, "");
+      try {
+        const messages = (await page.evaluate<unknown[]>("readReplies()")).map(m => iframeToHostMessageSchema.parse(m));
+        assert.deepEqual(messages.map(m => m.type), ["error", "ready", "seeked", "box_result"]);
+        assert.ok(messages[0].type === "error" && messages[0].request_id === "collapsed" && messages[0].code === "runtime_error");
+        assert.deepEqual(await page.evaluate("readSizes()"), [[0, 0], [192, 128], [192, 128], [192, 128]]);
+        assert.ok(messages[2].type === "seeked" && messages[2].frame === 2);
+        assert.ok(messages[3].type === "box_result" && messages[3].request_id === "selection");
+        const [hit] = messages[3].hits;
+        assert.equal(hit.clip_id, "subject");
+        assert.equal(hit.object_id, "badge");
+        assert.deepEqual(hit.bbox, {x: 8 / 96, y: 8 / 64, width: 72 / 96, height: 48 / 64});
+      } finally { await page.close(); }
+    });
+    await t.test("a persistent zero-size preview rejects its readiness promise and recovers on a later read", async () => {
+      const url = "http://127.0.0.1:" + (host.address() as AddressInfo).port + "/layout-timeout";
+      const page = await createPage(chrome.endpoint, url, 320, 240, "");
+      try {
+        assert.equal(await page.evaluate("firstAttempt"), "Runtime viewport has no measurable layout");
+        assert.equal(await page.evaluate("messagesWhileCollapsed"), 0);
+        assert.equal(await page.evaluate("recoveredHit.object_id"), "badge");
+        assert.equal(await page.evaluate("readyCount()"), 1);
+      } finally { await page.close(); }
+    });
   } finally { await chrome.close(); }
   const preview = await post("/preview");
   assert.equal(preview.status, 200, preview.ok ? undefined : await preview.text() + stderr);

@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { browserExecutable } from "../component-runtime/platform";
 
 export function resolveChrome() {
   const file = browserExecutable(process.platform, process.arch, process.env.ROOKIE_CHROME);
-  if (!file) throw new Error("No executable Chromium. Set ROOKIE_CHROME to a pinned headless shell.");
+  if (!file) throw new Error("No executable Chromium. Set ROOKIE_CHROME to a Chromium or headless shell executable.");
   return file;
 }
 
@@ -17,7 +18,11 @@ export function angleBackend(): "metal" | "swiftshader" {
 
 export async function launchChrome(profile: string) {
   const backend = angleBackend();
-  const child = spawn(resolveChrome(), ["--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
+  const chrome = resolveChrome();
+  const headlessShell = ["chrome-headless-shell", "headless_shell"].includes(basename(chrome));
+  const child = spawn(chrome, [...(headlessShell ? [] : ["--headless=new"]),
+    ...(process.env.CHROME_NO_SANDBOX === "true" ? ["--no-sandbox"] : []),
+    "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
     "--user-data-dir=" + profile, "--disable-background-networking", "--disable-extensions", "--no-first-run",
     "--force-device-scale-factor=1", "--force-color-profile=srgb", "--disable-lcd-text", "--disable-partial-raster",
     "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",

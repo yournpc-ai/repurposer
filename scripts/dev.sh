@@ -128,7 +128,7 @@ elif with_timeout 5 docker ps >/dev/null 2>&1; then
     docker run -d --name repurposer-db \
       -e POSTGRES_USER=postgres \
       -e POSTGRES_PASSWORD=postgres \
-      -e POSTGRES_DB=repurposer \
+      -e POSTGRES_DB=rookie \
       -p 5432:5432 \
       postgres:18-alpine 2>/dev/null \
       || docker start repurposer-db 2>/dev/null \

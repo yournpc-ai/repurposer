@@ -19,7 +19,7 @@ from av.stream import Disposition
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.tables import Asset, Project, SourceSnapshot
+from app.models.tables import Project, SourceSnapshot
 from app.providers import storage
 from app.tools.video.contact_sheet import build_contact_sheets, sheet_sample
 from app.tools.video.review import ReviewFrame
@@ -227,19 +227,12 @@ async def probe_reference_video(
     project: Project,
     snapshot_id: UUID,
 ) -> tuple[dict[str, Any], bytes]:
-    legacy_assets = select(Asset.id).where(
-        Asset.project_id == project.id, Asset.user_id == project.user_id
-    )
     snap = await db.scalar(
         select(SourceSnapshot).where(
             SourceSnapshot.id == snapshot_id,
             SourceSnapshot.owner_id == project.user_id,
             SourceSnapshot.kind == "video",
-            (SourceSnapshot.origin_project_id == project.id)
-            | (
-                SourceSnapshot.origin_project_id.is_(None)
-                & SourceSnapshot.asset_id.in_(legacy_assets)
-            ),
+            SourceSnapshot.origin_project_id == project.id,
         )
     )
     if snap is None:

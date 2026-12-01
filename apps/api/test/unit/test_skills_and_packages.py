@@ -1,4 +1,4 @@
-"""Layer 0 pure contracts: external skill archive safety, progressive catalog reads, /text-animation & blueprint_summary."""
+"""Layer 0 pure contracts: external skill archive safety, progressive catalog reads, /text-animation."""
 
 from __future__ import annotations
 import pytest
@@ -339,7 +339,6 @@ async def test_loader_bounds_progressive_reads_and_rejects_source_drift(monkeypa
 
 @pytest.mark.asyncio
 async def test_shared_package_budget_survives_repairs_and_preflights_media():
-    import time
 
     from app.skills.package_session import (
         SkillPackageBudgetError,
@@ -413,18 +412,9 @@ def test_original_scale_packages_do_not_need_reference_pruning_to_import():
     assert draft.name == "generic-pack"
 
 
-# --- Built-in /text-animation & blueprint summary ---
+# --- Built-in /text-animation ---
 
 import hashlib
-
-
-import io
-
-
-import json
-
-
-import subprocess
 
 
 from pathlib import Path
@@ -433,282 +423,26 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-from uuid import UUID, uuid4
-
-
-import httpx
+from uuid import uuid4
 
 
 import pytest
 
 
-from httpx import ASGITransport, AsyncClient
-
-
-from PIL import Image
-
-
-from app.chat.activity_receipts import skill_saved_receipt
-
-
-from app.dependencies import get_current_user_required, get_db
-
-
-from app.editing.catalog import MOTION_BLOCK_CATALOG
-
-
-from app.editing.styles import CompositionStyle, STYLE_PRESETS
-
-
-from app.editing.timing import SOURCE_TIMEBASE, seconds_to_ticks
-
-
-from app.main import app
-
-
-from app.models.tables import User
-
-
 from app.skills import SKILL_REGISTRY
 
 
-from app.skills.blueprint import (
-    BLUEPRINT_CAPABILITY,
-    BLUEPRINT_PATH,
-    BlueprintAct,
-    BlueprintAudioProfile,
-    BlueprintSfxCue,
-    BlueprintTransition,
-    SkillBlueprintV1,
-)
-
-
 from app.skills.external import (
-    SkillCapabilityReport,
-    SkillDraft,
-    SkillPolicy,
     SkillSource,
 )
 
 
 from app.skills.resolution import (
-    _external_option,
     get_builtin_skill_option,
-    list_available_skills,
 )
-
-
-from app.skills.slot_preview import (
-    ALLOWED_FONT_FILENAMES,
-    build_slot_preview_video_spec,
-    compile_blueprint_slot_preview,
-    count_blueprint_slots,
-    format_slot_checklist,
-)
-
-
-from app.skills.store import import_external_skill
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-
-
-def _make_foundation_blocks_blueprint() -> SkillBlueprintV1:
-    acts = [
-        BlueprintAct(
-            act_id="act_1",
-            block_id="statement_hook",
-            role="opener",
-            target_duration_s=4.0,
-            min_duration_s=2.5,
-            required_slots=["headline"],
-            optional_slots=["subheadline"],
-            transition_after=BlueprintTransition(kind="wipe_reveal", duration_s=0.5),
-        ),
-        BlueprintAct(
-            act_id="act_3",
-            block_id="product_showcase",
-            role="showcase",
-            target_duration_s=6.0,
-            min_duration_s=3.5,
-            style_defaults={"camera_preset": "tilt_left", "chrome_mode": "browser"},
-            required_slots=["image_resource"],
-            optional_slots=["url_bar", "callout_steps"],
-            callout_windows_s=[(1.0, 2.8), (3.1, 5.2)],
-            cursor_click_at_s=2.0,
-            transition_after=BlueprintTransition(kind="crossfade", duration_s=0.5),
-        ),
-        BlueprintAct(
-            act_id="act_4",
-            block_id="device_mockup",
-            role="showcase",
-            target_duration_s=5.0,
-            min_duration_s=3.0,
-            style_defaults={"layout": "dual", "reveal_at_s": 1.2},
-            required_slots=["image_resource", "mobile_image_resource"],
-            transition_after=BlueprintTransition(kind="whip_pan", duration_s=0.4),
-        ),
-        BlueprintAct(
-            act_id="act_5",
-            block_id="chat_demo",
-            role="demo",
-            target_duration_s=6.0,
-            min_duration_s=3.5,
-            required_slots=["messages", "preview_resource"],
-            optional_slots=["work_steps", "result_card"],
-            item_reveals_s=[0.4, 1.4, 2.6, 3.6],
-            secondary_reveals_s=[1.8, 2.2],
-            transition_after=BlueprintTransition(kind="zoom_through", duration_s=0.4),
-        ),
-        BlueprintAct(
-            act_id="act_6",
-            block_id="metric_grid",
-            role="metrics",
-            target_duration_s=5.0,
-            min_duration_s=3.0,
-            required_slots=["items"],
-            metric_reveals_s=[0.5, 1.1, 1.7],
-            transition_after=BlueprintTransition(kind="iris_focus", duration_s=0.5),
-        ),
-        BlueprintAct(
-            act_id="act_7",
-            block_id="bento_features",
-            role="features",
-            target_duration_s=5.0,
-            min_duration_s=3.0,
-            style_defaults={"highlight_index": 1},
-            required_slots=["cards"],
-            item_reveals_s=[0.4, 1.0, 1.6, 2.2],
-            transition_after=BlueprintTransition(kind="crossfade", duration_s=0.5),
-        ),
-        BlueprintAct(
-            act_id="act_8",
-            block_id="flow_diagram",
-            role="workflow",
-            target_duration_s=5.0,
-            min_duration_s=3.0,
-            required_slots=["nodes"],
-            item_reveals_s=[0.4, 1.1, 1.8, 2.5],
-            transition_after=BlueprintTransition(kind="wipe_reveal", duration_s=0.5),
-        ),
-        BlueprintAct(
-            act_id="act_9",
-            block_id="step_timeline",
-            role="roadmap",
-            target_duration_s=5.0,
-            min_duration_s=3.0,
-            style_defaults={"active_step": 2},
-            required_slots=["steps"],
-            item_reveals_s=[0.5, 1.3, 2.1],
-            transition_after=BlueprintTransition(kind="crossfade", duration_s=0.5),
-        ),
-        BlueprintAct(
-            act_id="act_10",
-            block_id="split_compare",
-            role="compare",
-            target_duration_s=5.0,
-            min_duration_s=3.0,
-            style_defaults={"dim_left": True},
-            required_slots=["left_heading", "left_items", "right_heading", "right_items"],
-            item_reveals_s=[0.4, 1.0, 1.6],
-            secondary_reveals_s=[0.8, 1.4, 2.0],
-            transition_after=BlueprintTransition(kind="crossfade", duration_s=0.5),
-        ),
-        BlueprintAct(
-            act_id="act_11",
-            block_id="data_chart",
-            role="data",
-            target_duration_s=5.0,
-            min_duration_s=3.0,
-            style_defaults={"chart_type": "bar", "highlight_index": 3},
-            required_slots=["title", "points"],
-            item_reveals_s=[0.5, 1.0, 1.5, 2.0],
-            transition_after=BlueprintTransition(kind="crossfade", duration_s=0.5),
-        ),
-        BlueprintAct(
-            act_id="act_12",
-            block_id="quote_proof",
-            role="proof",
-            target_duration_s=4.5,
-            min_duration_s=3.0,
-            style_defaults={"highlight_at_s": 1.2},
-            required_slots=["quote", "author"],
-            transition_after=BlueprintTransition(kind="crossfade", duration_s=0.5),
-        ),
-        BlueprintAct(
-            act_id="act_13",
-            block_id="closing_cta",
-            role="closing",
-            target_duration_s=4.5,
-            min_duration_s=3.0,
-            required_slots=["brand_name", "tagline"],
-        ),
-    ]
-    sfx_cues = [
-        BlueprintSfxCue(cue_id="sfx_1", recipe_id="sub_swell", act_index=0, anchor="act_start", offset_s=0.0, gain_db=-12.0),
-        BlueprintSfxCue(cue_id="sfx_2", recipe_id="callout_ping", act_index=1, anchor="act_start", offset_s=1.0, gain_db=-11.0),
-        BlueprintSfxCue(cue_id="sfx_3", recipe_id="swoosh_cut", act_index=4, anchor="cut_after", offset_s=-0.15, gain_db=-12.0),
-        BlueprintSfxCue(cue_id="sfx_4", recipe_id="stinger", act_index=11, anchor="act_start", offset_s=0.2, gain_db=-11.0),
-    ]
-    return SkillBlueprintV1(
-        canvas={"width": 1920, "height": 1080, "fps_num": 30, "fps_den": 1, "background": "#0A0F16"},
-        style=CompositionStyle(preset_id="vox_editorial"),
-        acts=acts,
-        audio_profile=BlueprintAudioProfile(has_bgm=False),
-        sfx_cues=sfx_cues,
-    )
-
-
-def _make_6_act_blueprint() -> SkillBlueprintV1:
-    full = _make_foundation_blocks_blueprint()
-    picked_ids = {
-        "product_showcase",
-        "metric_grid",
-        "bento_features",
-        "data_chart",
-        "quote_proof",
-        "closing_cta",
-    }
-    acts = [a for a in full.acts if a.block_id in picked_ids]
-    return SkillBlueprintV1(
-        canvas=full.canvas,
-        style=CompositionStyle(preset_id="vox_editorial"),
-        acts=acts,
-        audio_profile=BlueprintAudioProfile(),
-        sfx_cues=[
-            BlueprintSfxCue(cue_id="sfx_open", recipe_id="title_bloom", act_index=0, anchor="act_start", offset_s=0.0),
-            BlueprintSfxCue(cue_id="sfx_cut", recipe_id="velvet_pass", act_index=1, anchor="cut_after", offset_s=-0.1),
-            BlueprintSfxCue(cue_id="sfx_close", recipe_id="stinger", act_index=5, anchor="act_start", offset_s=0.2),
-        ],
-    )
-
-
-def _skill_draft_for_blueprint(name: str, bp: SkillBlueprintV1) -> SkillDraft:
-    bp_json = bp.model_dump_json(indent=2)
-    bp_digest = hashlib.sha256(bp_json.encode("utf-8")).hexdigest()
-    skill_md = f"---\nname: {name}\ndescription: Test blueprint\n---\nUse this template.\n"
-    return SkillDraft(
-        name=name,
-        description="Test slot blueprint template",
-        instructions=skill_md,
-        references=[
-            SkillSource(
-                path=BLUEPRINT_PATH,
-                role="reference",
-                digest=bp_digest,
-                text=bp_json,
-            )
-        ],
-        media=[],
-        declared_inputs=[],
-        capability_report=SkillCapabilityReport(
-            supported=[BLUEPRINT_CAPABILITY, "native_motion_graphics"]
-        ),
-        policy=SkillPolicy(),
-        source_uri=f"composition://test-{name}@v1",
-        source_revision="v1",
-        source_hash=bp_digest,
-    )
 
 
 @pytest.mark.parametrize(("skill_id", "version", "capability"), [
@@ -736,74 +470,3 @@ def test_builtin_director_skill_loaded_and_registered(monkeypatch, skill_id, ver
     if "insert_visual_component" in option.capabilities:
         monkeypatch.setattr(components, "component_bake_supported", lambda: False)
         assert "insert_visual_component" not in get_builtin_skill_option(skill_id).capabilities
-
-
-def test_blueprint_summary_attached_and_fault_tolerant():
-    bp = _make_6_act_blueprint()
-    bp_json = bp.model_dump_json()
-    skill = SimpleNamespace(id=uuid4(), name="saas-promo", description="SaaS promo")
-    good_ver = SimpleNamespace(
-        id=uuid4(),
-        version=2,
-        capability_report={"supported": [BLUEPRINT_CAPABILITY]},
-        references=[{"path": BLUEPRINT_PATH, "text": bp_json}],
-    )
-    opt = _external_option(skill, good_ver)
-    assert opt.blueprint_summary is not None
-    assert opt.blueprint_summary.act_count == 6
-    assert opt.blueprint_summary.slot_count == count_blueprint_slots(bp)
-    assert opt.blueprint_summary.slot_count > 10
-    assert opt.blueprint_summary.style_preset == "vox_editorial"
-    assert opt.blueprint_summary.duration_s == pytest.approx(sum(a.target_duration_s for a in bp.acts))
-
-    # Malformed JSON must never crash /chat/skills — gracefully yields None
-    bad_ver = SimpleNamespace(
-        id=uuid4(),
-        version=1,
-        capability_report={"supported": [BLUEPRINT_CAPABILITY]},
-        references=[{"path": BLUEPRINT_PATH, "text": "{not valid json"}],
-    )
-    bad_opt = _external_option(skill, bad_ver)
-    assert bad_opt.blueprint_summary is None
-
-
-
-def test_kinetic_launch_method_and_short_beat_capacity():
-    from app.skills import _parse_skill_md
-    from app.tools.video.presets import MOTION_PREVIEW_CATALOG, build_motion_preview_spec
-    from app.skills.blueprint import extract_skill_draft_from_composition
-
-    pack = _parse_skill_md(REPO_ROOT / "apps/api/app/skills/kinetic-launch/SKILL.md")
-    assert pack.name == "kinetic-launch" and pack.metadata["version"] == "1.0.0"
-    assert len(MOTION_PREVIEW_CATALOG) == 11
-    acts = []
-    for key in MOTION_PREVIEW_CATALOG:
-        spec = build_motion_preview_spec(key)
-        assert spec == build_motion_preview_spec(key)
-        assert (spec["width"], spec["height"], spec["fps"]["num"], spec["duration_frames"]) == (1280, 720, 30, 84)
-        assert all(f["url"].startswith("data:font/") for f in spec["fonts"])
-        block, mode = key.split(":")
-        obj = spec["tracks"][0]["clips"][0]["object"]
-        assert obj["block_id"] == block
-        assert all(r["url"].startswith("data:image/png;base64,") for r in obj["resources"])
-        if block not in {"kinetic_beat", "ui_montage"}:
-            continue
-        acts.append(BlueprintAct(act_id=mode, block_id=block, role="beat",
-                                 target_duration_s=0.25, min_duration_s=0.2,
-                                 style_defaults={("mode" if block == "kinetic_beat" else "layout_mode"): mode},
-                                 resource_count=2 if block == "ui_montage" else None,
-                                 required_slots=[f"items[{i}]" for i in range(12)] if mode == "marquee_wall" else []))
-    bp = SkillBlueprintV1(canvas={"fps_num": 60}, acts=[
-        acts[i % 8].model_copy(update={"act_id": f"beat_{i}"}) for i in range(48)
-    ], sfx_cues=[BlueprintSfxCue(cue_id=f"tick_{i}", recipe_id="select_tick", act_index=i // 2)
-                 for i in range(96)])
-    content, slots = compile_blueprint_slot_preview(bp)
-    assert len(content.scenes) == 48 and all(s.range.duration == content.settings.timebase // 4 for s in content.scenes)
-    assert [s.slot_number for s in slots] == list(range(1, len(slots) + 1))
-    assert sum(s.kind == "image" for s in slots) == 36
-    draft, extracted = extract_skill_draft_from_composition(composition_id=uuid4(), version_number=1, content=content,
-        snapshot_origins={}, name="beat-copy", description="A short-beat production template")
-    assert all(len(act.required_slots) == 12 for act in extracted.acts if act.style_defaults.get("mode") == "marquee_wall")
-    assert len(draft.declared_inputs) == 49
-    assert len(extracted.acts) == 48 and all(a.target_duration_s == 0.25 for a in extracted.acts)
-    assert all(a.resource_count == 2 for a in extracted.acts if a.block_id == "ui_montage")

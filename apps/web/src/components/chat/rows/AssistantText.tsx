@@ -26,7 +26,7 @@ function chipIcon(target: WorkbenchOpenTarget) {
   if (target.tab === "slots") return <Sparkles className="size-3 shrink-0" />
   if (target.tab === "storyboard") return <FileText className="size-3 shrink-0" />
   if (target.tab === "inspector") return <ImageIcon className="size-3 shrink-0" />
-  if (target.tab === "presets" || target.tab === "sounds") {
+  if (target.tab === "sounds") {
     return <SlidersHorizontal className="size-3 shrink-0" />
   }
   if (target.outputId) return <Play className="size-3 shrink-0" />

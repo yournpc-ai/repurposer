@@ -77,9 +77,8 @@ export interface HtmlRuntimePreview {
 }
 
 export interface WorkbenchVersion {
-  html_runtime?: HtmlRuntimePreview | null
-  supports_html_runtime?: boolean
-  content_digest?: string
+  supports_html_runtime: boolean
+  content_digest: string
   version_id: string
   version: number
   duration_seconds: number
@@ -345,6 +344,9 @@ export async function fetchRuntimeBundle(
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const preview: HtmlRuntimePreview = await res.json()
   const base = new URL(API_URL + path + "/", window.location.href)
+  if (typeof preview.entry_url !== "string" || !preview.entry_url.startsWith(path + "/")) {
+    throw new Error("Invalid runtime bundle entry")
+  }
   const entry = new URL(API_URL + preview.entry_url, window.location.href)
   if (!entry.href.startsWith(base.href)) {
     throw new Error("Invalid runtime bundle entry")

@@ -69,10 +69,9 @@ function resolveProjectImport(from: string, specifier: string, paths: ReadonlySe
   }
 }
 
-function assertImports(source: ts.SourceFile, paths: ReadonlySet<string> | null): void {
+function assertImports(source: ts.SourceFile, paths: ReadonlySet<string>): void {
   for (const statement of source.statements) {
     if (ts.isImportDeclaration(statement)) {
-      if (paths === null) throw new ComponentPolicyError("imports and re-exports are not available");
       if (!ts.isStringLiteral(statement.moduleSpecifier)) {
         throw new ComponentPolicyError("import module specifiers must be fixed strings");
       }
@@ -122,11 +121,8 @@ function assertImports(source: ts.SourceFile, paths: ReadonlySet<string> | null)
 
 function assertStaticFileCall(
   node: ts.CallExpression,
-  resourcePaths: ReadonlySet<string> | null,
+  resourcePaths: ReadonlySet<string>,
 ): void {
-  if (resourcePaths === null) {
-    throw new ComponentPolicyError("staticFile is not available without declared resources");
-  }
   const argument = node.arguments.length === 1 ? node.arguments[0] : undefined;
   if (!argument || ts.isSpreadElement(argument)) {
     throw new ComponentPolicyError("staticFile requires exactly one resource path");
@@ -162,7 +158,7 @@ function containsExternalResourceText(text: string): boolean {
   return /url\s*\(|@import\b|\bdata:|https?:\/\//i.test(withoutLocalFragments);
 }
 
-function assertNodes(source: ts.SourceFile, resourcePaths: ReadonlySet<string> | null): void {
+function assertNodes(source: ts.SourceFile, resourcePaths: ReadonlySet<string>): void {
   const visit = (node: ts.Node): void => {
     if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) {
       throw new ComponentPolicyError("import.meta is not available");
@@ -223,21 +219,6 @@ function assertNodes(source: ts.SourceFile, resourcePaths: ReadonlySet<string> |
     ts.forEachChild(node, visit);
   };
   visit(source);
-}
-
-/** Validate historical single-component source with its implicit imports. */
-export function assertComponentSource(code: string): void {
-  const file = { path: "generated.tsx", content: code, digest: "" };
-  const source = parseSource(file);
-  assertImports(source, null);
-  assertNodes(source, null);
-  const hasDefaultExport = source.statements.some((statement) =>
-    ts.isExportAssignment(statement) && !statement.isExportEquals ||
-    (ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some(
-      (modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword,
-    )),
-  );
-  if (!hasDefaultExport) throw new ComponentPolicyError("remotion-project needs a default export");
 }
 
 function assertProps(project: RemotionProject): void {
@@ -324,20 +305,19 @@ function canonical(value: unknown, props?: object, spelling?: string): string {
 }
 
 export function programDigest(source: ComponentSourceBundle): string {
-  const { project, producer, code, parameters, dependencies, output, props_json } = source;
-  const props = project?.props ?? parameters;
+  const { project, producer, output, props_json } = source;
+  const props = project.props;
   if (props_json !== undefined && !isDeepStrictEqual(JSON.parse(props_json), props)) {
     throw new ComponentPolicyError("serialized props differ from program props");
   }
-  const identity = project ? { producer, project, output } : { producer, code, parameters, dependencies, output };
+  const identity = { producer, project, output };
   return createHash("sha256").update(canonical(identity, props, props_json)).digest("hex");
 }
 
 export function validateComponent(input: unknown, editing = false): ComponentSourceBundle {
   const source = componentValidateRequestSchema.parse(input);
   if (source.resources && !editing) throw new ComponentPolicyError("rendering requires pinned project resources");
-  if (source.project) assertRemotionProject(source.project, source.resources ?? source.project.resources);
-  else assertComponentSource(source.code!);
+  assertRemotionProject(source.project, source.resources ?? source.project.resources);
   if (!source.resources && source.program_digest !== programDigest(source)) throw new ComponentPolicyError("program digest mismatch");
   return source;
 }
@@ -349,9 +329,9 @@ export function sourcesForSpec(spec: VideoSpec, input: Record<string, unknown> =
     const key = object.program_digest;
     if (!input?.[key]) throw new ComponentPolicyError(`missing component source ${key}`);
     const source = sources[key] ??= validateComponent(input[key]);
-    const resources = source.project?.resources ?? [];
+    const resources = source.project.resources;
     if (source.program_digest !== key || source.output.background !== object.background ||
-        !isDeepStrictEqual(object.props, source.project?.props ?? { parameters: source.parameters }) ||
+        !isDeepStrictEqual(object.props, source.project.props) ||
         resources.length !== object.resources.length || resources.some((r, i) => {
           const pinned = object.resources[i];
           return r.path !== pinned.path || r.snapshot_digest !== pinned.digest || r.content_type !== pinned.content_type;

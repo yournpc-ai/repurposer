@@ -4,20 +4,17 @@ import { LogoMark } from "@/components/LogoMark"
 import {
   ArrowRight,
   ArrowUp,
-  AudioLines,
   CheckCircle2,
   ChevronDown,
   FileText,
   Film,
   Image as ImageIcon,
-  Layers,
   PanelLeft,
   PanelRight,
   Pause,
   Play,
   Plus,
   Sparkles,
-  Type,
   Volume2,
   VolumeX,
   X,
@@ -48,12 +45,6 @@ interface SceneBeat {
   revisedNote?: string
 }
 
-interface AppliedPreset {
-  kind: "motion" | "type" | "sound"
-  name: string
-  detail: string
-}
-
 interface Scenario {
   id: LandingGalleryItem["id"]
   tabLabel: string
@@ -82,10 +73,9 @@ interface Scenario {
   v2Badge: string
   scenes: SceneBeat[]
   v2Scenes: SceneBeat[]
-  presets: AppliedPreset[]
 }
 
-type RightTabKey = "v1" | "v2" | "storyboard" | "presets"
+type RightTabKey = "v1" | "v2" | "storyboard"
 
 const LEGITEVI_PROMO_URL =
   "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-legitevi-49082075.mp4"
@@ -110,7 +100,7 @@ const SCENARIOS_ZH: Scenario[] = [
     v1ReceiptElapsed: "1m 23s",
     v1Tools: [
       { label: "采集官网三页正文与品牌色（#DC0000）", meta: "品牌档案" },
-      { label: "旁白驱动主时钟编排 11 幕分镜与对比分栏", meta: "18 原生 Block" },
+      { label: "旁白驱动主时钟编排 11 幕分镜与对比分栏", meta: "分镜" },
       { label: "混入器乐配乐与多轨转场音效", meta: "-16 LUFS" },
     ],
     v1Reply: "第一版做好了：前 20 秒立住“短视频缺少引用来源”的冲突并左右对照，中段切入官网实测画面与逐句标注，结尾定格品牌宣言。",
@@ -144,11 +134,6 @@ const SCENARIOS_ZH: Scenario[] = [
         revised: true,
         revisedNote: "胶囊字幕 · 对齐",
       },
-    ],
-    presets: [
-      { kind: "motion", name: "Statement Hook + 对比分栏", detail: "动态图形块 · 品牌红 #DC0000 点缀" },
-      { kind: "type", name: "Institutional Dark 胶囊字幕", detail: "文字样式 · Inter + 深色对比托底" },
-      { kind: "sound", name: "Sound Lab 音效 + -16 LUFS 混音", detail: "Sound Engine v3 · 人声清晰无遮蔽" },
     ],
   },
   {
@@ -202,11 +187,6 @@ const SCENARIOS_ZH: Scenario[] = [
       },
       { id: "s3", label: "03 原声金句", note: "原声无损直出，词级字幕跟随", startSec: 4.2, durationText: "4.8s" },
     ],
-    presets: [
-      { kind: "type", name: "Podcast Opener 标题", detail: "文字样式 · 底部轻滑入场" },
-      { kind: "type", name: "词级同步字幕", detail: "自动识别气口与安全边距" },
-      { kind: "sound", name: "原声无损直通", detail: "保留人物声线 · 零重采样" },
-    ],
   },
   {
     id: "text-animation",
@@ -258,11 +238,6 @@ const SCENARIOS_ZH: Scenario[] = [
         revisedNote: "紧节拍 · Impact",
       },
       { id: "s3", label: "03 落版定格", note: "微光回落收束，留出记忆停顿", startSec: 4.0, durationText: "2.6s" },
-    ],
-    presets: [
-      { kind: "motion", name: "Kinetic Beat 动态字块", detail: "动态图形块 · 60fps 缓动" },
-      { kind: "type", name: "High-Contrast Display", detail: "Top 10 字体 · 粗细对比" },
-      { kind: "sound", name: "Low Impact 重音", detail: "Sound Lab · 物理合成" },
     ],
   },
   {
@@ -319,11 +294,6 @@ const SCENARIOS_ZH: Scenario[] = [
       },
       { id: "s3", label: "03 总结收束", note: "三步回顾收尾，清晰好懂", startSec: 5.0, durationText: "3.0s" },
     ],
-    presets: [
-      { kind: "motion", name: "Split Explainer 分屏", detail: "动态图形块 · 图文留白比例" },
-      { kind: "type", name: "Clean Note 屏幕注释", detail: "文字样式 · 高可读层级" },
-      { kind: "sound", name: "Soft Transition 轻过渡", detail: "Sound Lab · 讲解氛围感" },
-    ],
   },
 ]
 
@@ -347,7 +317,7 @@ const SCENARIOS_EN: Scenario[] = [
     v1ReceiptElapsed: "1m 23s",
     v1Tools: [
       { label: "Captured 3 site pages & measured accent (#DC0000)", meta: "Brand profile" },
-      { label: "Arranged 11 voice-clocked scenes & split contrast", meta: "18 Motion Blocks" },
+      { label: "Arranged 11 voice-clocked scenes & split contrast", meta: "Storyboard" },
       { label: "Mixed instrumental score & transition cues", meta: "-16 LUFS" },
     ],
     v1Reply: "First cut is ready — opens with the short-video credibility hook and split contrast, then moves into annotated captures of legitevi.com before closing on the manifesto.",
@@ -381,11 +351,6 @@ const SCENARIOS_EN: Scenario[] = [
         revised: true,
         revisedNote: "Pill captions · Sync",
       },
-    ],
-    presets: [
-      { kind: "motion", name: "Statement Hook + Split Contrast", detail: "Motion blocks · Brand red #DC0000 accent" },
-      { kind: "type", name: "Institutional Dark Pill Captions", detail: "Typography · Inter + dark contrast pill" },
-      { kind: "sound", name: "Sound Lab Cues + -16 LUFS Mix", detail: "Sound Engine v3 · Clean vocal ducking" },
     ],
   },
   {
@@ -439,11 +404,6 @@ const SCENARIOS_EN: Scenario[] = [
       },
       { id: "s3", label: "03 Key quote", note: "Original voice preserved with synced captions", startSec: 4.2, durationText: "4.8s" },
     ],
-    presets: [
-      { kind: "type", name: "Podcast Opener Title", detail: "Text style · Crisp bottom slide-in" },
-      { kind: "type", name: "Word-synced Captions", detail: "Safe-area aware typography" },
-      { kind: "sound", name: "Lossless Voice Pass-through", detail: "Original vocal clarity intact" },
-    ],
   },
   {
     id: "text-animation",
@@ -460,7 +420,7 @@ const SCENARIOS_EN: Scenario[] = [
     v1ReceiptSummary: "3 motion steps completed · v1 saved",
     v1ReceiptElapsed: "3.1s",
     v1Tools: [
-      { label: "Split copy into 3 semantic type beats", meta: "Motion block" },
+      { label: "Split copy into 3 semantic type beats", meta: "Typography" },
       { label: "Styled high-contrast glow & weight motion", meta: "Typography" },
       { label: "Synced accents to audio pulse", meta: "60fps" },
     ],
@@ -495,11 +455,6 @@ const SCENARIOS_EN: Scenario[] = [
         revisedNote: "Snappy · Impact",
       },
       { id: "s3", label: "03 End lockup", note: "Clean hold on final composition", startSec: 4.0, durationText: "2.6s" },
-    ],
-    presets: [
-      { kind: "motion", name: "Kinetic Beat Block", detail: "Motion block · 60fps easing" },
-      { kind: "type", name: "High-Contrast Display", detail: "Top 10 fonts · Weight rhythm" },
-      { kind: "sound", name: "Low Impact Hit", detail: "Sound Lab · Synthesized cue" },
     ],
   },
   {
@@ -555,11 +510,6 @@ const SCENARIOS_EN: Scenario[] = [
         revisedNote: "Shorter · 62% frame",
       },
       { id: "s3", label: "03 Takeaway", note: "Clean three-beat summary to close", startSec: 5.0, durationText: "3.0s" },
-    ],
-    presets: [
-      { kind: "motion", name: "Split Explainer Layout", detail: "Motion block · Editorial balance" },
-      { kind: "type", name: "Clean Note Captions", detail: "Text style · Readable hierarchy" },
-      { kind: "sound", name: "Soft Transition Cues", detail: "Sound Lab · Quiet pacing" },
     ],
   },
 ]
@@ -686,7 +636,6 @@ export function StudioShowcaseV2() {
         sectionLabel: "Rookie Agent 工作区演示",
         breadcrumbRoot: "我的项目",
         storyboardTab: "分镜方案",
-        presetsTab: "所用预设",
         tryRevision: "点一下试试局部精修",
         placeholder: "告诉 Rookie 想改哪一秒…",
         attach: "添加素材",
@@ -699,7 +648,6 @@ export function StudioShowcaseV2() {
         readyStatus: "已交付预览",
         versionSaved: "版本已保存",
         storyboardHint: "点击任意一幕跳回视频对应时间点",
-        presetsHint: "本支成片自动调用的影棚预设，对话里随时可换",
         v1Short: "v1 初剪",
         v2Short: "v2 精修",
       }
@@ -707,7 +655,6 @@ export function StudioShowcaseV2() {
         sectionLabel: "Rookie Agent workspace preview",
         breadcrumbRoot: "My projects",
         storyboardTab: "Storyboard",
-        presetsTab: "Presets",
         tryRevision: "Try a targeted revision",
         placeholder: "Tell Rookie which second to adjust…",
         attach: "Add material",
@@ -720,18 +667,16 @@ export function StudioShowcaseV2() {
         readyStatus: "Ready for review",
         versionSaved: "Version saved",
         storyboardHint: "Click any scene to jump to that moment in video",
-        presetsHint: "Studio presets applied to this cut — swap any in chat",
         v1Short: "v1 First cut",
         v2Short: "v2 Revised",
       }
 
-  const rightTabs: { key: RightTabKey; label: string; icon: "film" | "storyboard" | "presets" }[] = [
+  const rightTabs: { key: RightTabKey; label: string; icon: "film" | "storyboard" }[] = [
     ...(hasRevised
       ? [{ key: "v2" as const, label: scenario.v2TabTitle, icon: "film" as const }]
       : []),
     { key: "v1", label: scenario.v1TabTitle, icon: "film" },
     { key: "storyboard", label: ui.storyboardTab, icon: "storyboard" },
-    { key: "presets", label: ui.presetsTab, icon: "presets" },
   ]
 
   useEffect(() => {
@@ -869,10 +814,8 @@ export function StudioShowcaseV2() {
                       >
                         {tab.icon === "film" ? (
                           <Film className="size-3.5 shrink-0 opacity-75" />
-                        ) : tab.icon === "storyboard" ? (
-                          <FileText className="size-3.5 shrink-0 opacity-75" />
                         ) : (
-                          <Sparkles className="size-3.5 shrink-0 opacity-75" />
+                          <FileText className="size-3.5 shrink-0 opacity-75" />
                         )}
                         <span className="truncate">{tab.label}</span>
                       </button>
@@ -1217,57 +1160,7 @@ export function StudioShowcaseV2() {
                 </div>
               )}
 
-              {/* TAB VIEW 4: Real Applied Presets Artifact */}
-              {activeTab === "presets" && (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <div className="thin-scroll flex-1 space-y-3 overflow-y-auto p-6">
-                    <div className="mb-4">
-                      <h3 className="text-base font-medium text-foreground">
-                        {ui.presetsTab}
-                      </h3>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {ui.presetsHint}
-                      </p>
-                    </div>
-                    {scenario.presets.map((preset) => {
-                      const Icon =
-                        preset.kind === "motion"
-                          ? Layers
-                          : preset.kind === "type"
-                            ? Type
-                            : AudioLines
-                      return (
-                        <div
-                          key={preset.name}
-                          className="flex items-center gap-3.5 rounded-xl border border-subtle bg-background p-4"
-                        >
-                          <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-subtle bg-card text-foreground">
-                            <Icon className="size-4" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-foreground">
-                              {preset.name}
-                            </p>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                              {preset.detail}
-                            </p>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                  <div className="flex items-center justify-end border-t border-subtle px-5 py-3 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => create(galleryItem)}
-                      className="inline-flex items-center gap-1.5 font-medium text-foreground transition-opacity hover:opacity-75"
-                    >
-                      <span>{ui.remix}</span>
-                      <ArrowRight className="size-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
+
             </div>
           </div>
         </div>

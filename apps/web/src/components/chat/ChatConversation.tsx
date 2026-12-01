@@ -4,7 +4,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
-import { Download, Minimize2 } from "@/components/ui/icons"
+import { Minimize2 } from "@/components/ui/icons"
 
 import { ActivityRow, activityText, isSyntheticRepair, StepsPlanCard, WorkSegmentRow, type NowRowPayload } from "@/components/chat/ActivityStream"
 import { CandidateSurfaceCard } from "@/components/chat/CandidateSurface"
@@ -30,7 +30,7 @@ import type { Output } from "@/lib/types"
 import { skillOptionForReference, type SkillOption } from "@/lib/skills"
 import { AssistantText } from "./rows/AssistantText"
 import { MessageActionBar } from "./rows/MessageActionBar"
-import { FailureCheckpointCard, FocusRow, TurnErrorRow } from "./rows/MetaRow"
+import { FailureCheckpointCard, TurnErrorRow } from "./rows/MetaRow"
 import { UserBubble } from "./rows/UserMessage"
 import type {
   CandidateSurface,
@@ -40,7 +40,6 @@ import type {
   MessageFeedbackSummary,
   OverlayMessage,
   StepPlanItem,
-  SuggestionPill,
 } from "./timeline/types"
 import { buildConversationBlocks } from "./timeline/project"
 import type { ChatLiveMode } from "./timeline/liveState"
@@ -148,7 +147,6 @@ interface ChatConversationProps {
   skillOptions: SkillOption[]
   openOutputViewer: (outputId: string) => void
   chatBusy: boolean
-  onSuggestionClick: (suggestion: SuggestionPill) => void
   onSelectCandidate?: (message: string, memberIndex: number, surface: CandidateSurface) => void
   onStructureVisible: RegisterStructureVisibility
   presentationRecovery: VideoPresentationRecoveryFact | null
@@ -212,7 +210,6 @@ export function ChatConversation({
   skillOptions,
   openOutputViewer,
   chatBusy,
-  onSuggestionClick,
   onSelectCandidate,
   onStructureVisible,
   presentationRecovery,
@@ -293,7 +290,6 @@ export function ChatConversation({
       m.meta == null &&
       !m.content.trim() &&
       deliveryOutputSlot == null &&
-      (m.suggestions?.length ?? 0) === 0 &&
       !m.candidates &&
       (m.blocks?.length ?? 0) === 0
     ) return null
@@ -337,7 +333,6 @@ export function ChatConversation({
           <div className="flex w-full flex-col gap-2">
             {/* The turn's persisted focus rides as a gray prefix row (D8
                 修订 — 焦点入流): system fact first, the bubble below it. */}
-            {m.focus ? <FocusRow label={m.focus.label} /> : null}
             <UserBubble
               text={m.content}
               assets={m.assets}
@@ -434,32 +429,6 @@ export function ChatConversation({
                   )
                 })()
               : null}
-            {/* 建议 pills (T3 触发回合): the closing review's next steps —
-                quiet outline buttons under the review's own speech, landing
-                only after the prose drains. send = speaks the pill's text
-                as the user's next message; download = the output cards'
-                own channel. Never a second intent surface. */}
-            {m.suggestions && m.suggestions.length > 0 ? (
-              <div className="ui-th-message">
-                <div className="mt-1 flex flex-wrap gap-2">
-                  {m.suggestions.map((s, index) => (
-                    <Button
-                      key={`${m.id}-s${index}`}
-                      variant="secondary"
-                      size="sm"
-                      className="gap-1.5 rounded-md"
-                      disabled={s.action === "send" && chatBusy}
-                      onClick={() => onSuggestionClick(s)}
-                    >
-                      {s.action === "download" ? (
-                        <Download className="size-3.5" />
-                      ) : null}
-                      {s.label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
           </div>
         )}
       </MessageScrollerItem>
@@ -631,7 +600,6 @@ export function ChatConversation({
         m.meta != null ||
         Boolean(m.content.trim()) ||
         hasMessageOutputs(m) ||
-        (m.suggestions?.length ?? 0) > 0 ||
         Boolean(m.candidates) ||
         (m.blocks?.length ?? 0) > 0
       )

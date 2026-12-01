@@ -12,16 +12,14 @@ import subprocess
 from pathlib import Path
 
 
-from types import SimpleNamespace
 
 
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 
 import pytest
 
 
-from app.chat.editor import SetCompositionStyleArgs, edit_clip
 
 
 from app.editing.catalog import catalog_prompt_index
@@ -36,28 +34,20 @@ from app.editing.schemas import (
     ClipSource,
     CompositionContent,
     LayoutBox,
-    MotionBlockObject,
     SourceBinding,
     SourceCaptionDerivation,
     TextObject,
-    TextShadow,
-    TextStroke,
     TextStyle,
     TimeRange,
     Timeline,
     Track,
-    Transition,
     VersionSettings,
     speech_text_digest,
 )
 
 
 from app.editing.store import (
-    apply_composition_edits,
     content_digest_of,
-    content_of,
-    get_video_version,
-    snapshot_facts,
 )
 
 
@@ -72,18 +62,10 @@ from app.editing.styles import (
 from app.editing.video_spec import compile_video_spec
 
 
-from app.models.tables import Conversation, Message, Project, SkillVersion, SourceSnapshot
 
 
-from app.skills.blueprint import (
-    InstantiateSkillBlueprintArgs,
-    SkillBlueprintV1,
-    instantiate_skill_blueprint,
-    save_composition_as_skill,
-)
 
 
-from test.support.db_helpers import _project, _user
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -165,7 +147,7 @@ process.stdout.write(JSON.stringify({ presets: STYLE_PRESETS, results }));
     assert STYLE_PRESETS["vox_editorial"]["caption_style"]["color"] == "#FFFDF7"
 
 
-def test_legacy_style_none_preserves_zero_digest_drift_and_loads_900_font():
+def test_optional_composition_style_round_trips_and_loads_title_weight():
     settings_legacy = VersionSettings(width=1920, height=1080, background="#000000")
     dumped = settings_legacy.model_dump(mode="json")
     assert "style" not in dumped
@@ -183,14 +165,8 @@ def test_legacy_style_none_preserves_zero_digest_drift_and_loads_900_font():
                         Clip(
                             clip_id="clp_hook",
                             range=TimeRange(start=0, end=270000),
-                            object=MotionBlockObject(
-                                kind="motion_block",
-                                object_id="obj_hook",
-                                block_id="statement_hook",
-                                props={"headline": "Legacy draft stays byte-identical"},
-                                layout=BOX,
-                                fit="cover",
-                            ),
+                            object=TextObject(kind="text", object_id="obj_hook", text="Opening",
+                                              style=TextStyle(font_size=42, color="#ffffff", weight=900), layout=BOX),
                         )
                     ],
                 )
@@ -211,9 +187,9 @@ def test_legacy_style_none_preserves_zero_digest_drift_and_loads_900_font():
         content_digest=digest_before,
     )
     assert "style" not in spec
-    # Motion blocks load weights 400, 700, and 900 (NotoSansSC-Black.otf)
+    # The title loads its declared black weight.
     noto_weights = {f["weight"] for f in spec["fonts"] if f["family"] == "Noto Sans SC"}
-    assert noto_weights == {400, 700, 900}
+    assert noto_weights == {900}
 
     # Validate compiled video-spec against Zod schema in @repurposer/video-spec
     styled_content, _ = apply_composition_style(content, preset_id="vox_editorial")

@@ -85,8 +85,8 @@ async function hashFile(file: string) {
 export async function compileRuntimeBundle(input: VideoSpec, directory: string, options: Options): Promise<RuntimeManifest> {
   const spec = videoSpecSchema.parse(input);
   for (const bus of options.audioBuses) busFilters(bus);
-  if (spec.tracks.some(t => t.clips.some(c => ["motion_block", "custom_component"].includes(c.object.kind))))
-    throw new Error("Legacy visual requires its original renderer");
+  if (spec.tracks.some(t => t.clips.some(c => c.object.kind === "custom_component")))
+    throw new Error("Custom TSX components require their isolated renderer");
   const clips = spec.tracks.flatMap(t => t.clips);
   if (new Set(clips.map(c => c.clip_id)).size !== clips.length) throw new Error("Duplicate runtime clip ID");
   for (const c of clips) {

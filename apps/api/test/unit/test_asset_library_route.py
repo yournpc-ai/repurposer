@@ -132,7 +132,7 @@ async def test_get_asset_library_aggregates_owned_entities_and_filters_undeliver
             side_effect=lambda val: f"https://cdn.example/{val}",
         ),
         patch(
-            "app.pipeline.routes.library.stream_url",
+            "app.pipeline.routes.library.public_url",
             side_effect=lambda val: f"https://cdn.example/{val}",
         ),
     ):

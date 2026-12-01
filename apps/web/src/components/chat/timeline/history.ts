@@ -4,14 +4,13 @@
  *
  * The mapping is a PRESENTATION projection of persisted message rows: it
  * rebuilds what the live flow showed (echo prose, QA archives, attachment
- * chips, legacy trigger pills) and nothing more — it NEVER derives
+ * chips) and nothing more — it NEVER derives
  * lifecycle (恢复不推导 lifecycle, ADR-087 原则 2: readiness comes from the
  * server-named stamp, never from which rows exist).
  *
  * Shared wire and overlay types live in `./types`; this module only adapts
  * persisted rows and never owns layout. */
 
-import { videoSpecSchema } from "@repurposer/video-spec"
 import { messageAssetsFromAttachments, type MessageAttachment } from "@/lib/chatAttachments"
 import type { SkillReference } from "@/lib/skills"
 import type {
@@ -421,27 +420,6 @@ export function parseActivityReceipt(value: unknown): ActivityReceipt | undefine
         }
       : undefined
   }
-  if (root.kind === "skill_saved") {
-    const skillId = receiptString(root.skill_id)
-    const skillVersionId = receiptString(root.skill_version_id)
-    const name = receiptString(root.name)
-    const version = receiptNumber(root.version, true)
-    const actsCount = receiptNumber(root.acts_count, true)
-    const sfxCuesCount = receiptNumber(root.sfx_cues_count)
-    return skillId && skillVersionId && name && version !== undefined && Number.isInteger(version) &&
-      actsCount !== undefined && Number.isInteger(actsCount) &&
-      sfxCuesCount !== undefined && Number.isInteger(sfxCuesCount)
-      ? {
-          kind: "skill_saved",
-          skill_id: skillId,
-          skill_version_id: skillVersionId,
-          name,
-          version,
-          acts_count: actsCount,
-          sfx_cues_count: sfxCuesCount,
-        }
-      : undefined
-  }
   return undefined
 }
 
@@ -454,8 +432,6 @@ export function parseActivityReceipt(value: unknown): ActivityReceipt | undefine
  * bubble). */
 const SEMANTIC_DETAIL_KINDS = new Set<ActivitySemanticDetailKind>([
   "style",
-  "motion_block_insert",
-  "motion_block_update",
   "text_insert",
   "text_caption_from_audio",
   "text_edit",
@@ -473,7 +449,6 @@ export function parseActivitySemanticDetail(value: unknown): ActivitySemanticDet
   return {
     kind: root.kind as ActivitySemanticDetailKind,
     preset: receiptString(root.preset),
-    block: receiptString(root.block),
     recipe: receiptString(root.recipe),
     position: receiptString(root.position),
     role: receiptString(root.role),
@@ -585,56 +560,7 @@ export function candidatesLog(intent: unknown): CandidatesLogEvent[] | undefined
     const d = (e ?? {}) as Record<string, unknown>
     const setId = typeof d.candidate_set_id === "string" ? d.candidate_set_id : null
     if (setId === null) continue
-    if (d.kind === "video_preset_set") {
-      const rawMembers = Array.isArray(d.members) ? d.members : []
-      const members: CandidateMemberPayload[] = []
-      for (const value of rawMembers) {
-        const md = (value ?? {}) as Record<string, unknown>
-        const spec = md.preview_spec ? videoSpecSchema.safeParse(md.preview_spec).data : undefined
-        if (
-          typeof md.preset_id !== "string" ||
-          (!spec && typeof md.preview_url !== "string") ||
-          typeof md.preview_digest !== "string" ||
-          typeof md.duration_seconds !== "number" ||
-          !Number.isFinite(md.duration_seconds) || md.duration_seconds <= 0 ||
-          typeof md.aspect !== "string" ||
-          typeof md.width !== "number" || md.width <= 0 ||
-          typeof md.height !== "number" || md.height <= 0
-        ) {
-          members.length = 0
-          break
-        }
-        members.push({
-          start: 0,
-          end: md.duration_seconds,
-          excerpt: md.preset_id,
-          speaker: null,
-          provider: "native",
-          preset_id: md.preset_id,
-          title: typeof md.title === "string" ? md.title : md.preset_id,
-          preview_url: typeof md.preview_url === "string" ? md.preview_url : undefined,
-          preview_spec: spec,
-          category: typeof md.category === "string" ? md.category : undefined,
-          preview_digest: md.preview_digest,
-          duration_seconds: md.duration_seconds,
-          aspect: md.aspect,
-          width: md.width,
-          height: md.height,
-        })
-      }
-      if (members.length < 2 || members.length > 4 || members.length !== rawMembers.length) continue
-      events.push({
-        kind: "set",
-        surface: {
-          kind: "video_preset_set",
-          candidateSetId: setId,
-          topic: typeof d.topic === "string" ? d.topic : "",
-          assetId: null,
-          members,
-          selected: [],
-        },
-      })
-    } else if (d.kind === "voice_set") {
+    if (d.kind === "voice_set") {
       const members: CandidateMemberPayload[] = []
       for (const m of Array.isArray(d.members) ? d.members : []) {
         const md = (m ?? {}) as Record<string, unknown>
@@ -795,7 +721,6 @@ export interface HistoryRow extends QuestionMessage {
   turn_state?: string | null
   updated_at?: string | null
   role: "user" | "assistant"
-  focus_output?: { id: string; label: string } | null
   attachments?: MessageAttachment[]
   skill?: SkillReference | null
 }
@@ -859,7 +784,6 @@ export function mapHistoryRows(
         skill: m.skill ?? undefined,
         answeredQuestionId: answeredQuestionIdFromIntent(m.intent),
         at: m.created_at,
-        focus: m.focus_output ?? undefined,
         // Sent attachments persist on the message row — re-render the
         // chips so a refresh / another device keeps the record.
         assets: messageAssetsFromAttachments(m.attachments ?? []),
@@ -871,10 +795,10 @@ export function mapHistoryRows(
       const outputRefs = deliveryOutputRefs(m.intent)
       const echo = questionEcho(m)
       const isTextOnlyQuestion = !(m.question.options?.length || m.question.items?.length)
-      const hasLegacyStandaloneActivity = Boolean(m.answer && !intentRecord?.native_call_id && !askActivityId(m))
+      const hasStandaloneDecision = Boolean(m.answer && !intentRecord?.native_call_id && !askActivityId(m))
       if (echo) {
         pushRow({
-          id: hasLegacyStandaloneActivity ? `${m.id}-echo` : m.id,
+          id: hasStandaloneDecision ? `${m.id}-echo` : m.id,
           role: "assistant",
           content: echo,
           questionEcho: !isTextOnlyQuestion,

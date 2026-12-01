@@ -32,21 +32,18 @@ from app.chat.perception import PERCEPTION_TOOLS, run_perception_tool
 from app.chat.perception.executes import speaker_form_lines, understanding_digest_lines
 from app.chat.service import (
     _ask_content,
-    _bare_question,
     _cannot_do_text,
     _create_message,
     _design_no_progress_text,
     _dock_question,
     _interim_prose_callback,
     _loop_incomplete_text,
-    _reminder_block,
     _sfx_import_failure_text,
     _topic_gate_question,
     _video_capability_text,
     _video_review_failure_text,
     latest_pending_question,
     merge_brief,
-    resolve_suggestion_note,
 )
 from app.models.schemas import (
     AnswerPayload,
@@ -70,10 +67,8 @@ from app.models.schemas import (
     CompareVideoFramesArgs,
     SearchSfxArgs,
     SelectMusicArgs,
-    SelectVideoPresetArgs,
     SelectVoiceArgs,
     ShowMusicCandidatesArgs,
-    ShowVideoPresetsArgs,
     ShowVoiceCandidatesArgs,
     SkillReference,
     missing_brief_question_items,
@@ -177,7 +172,7 @@ async def resolve_runtime_selection(
             clip["clip_id"]: clip for track in spec["tracks"] if track["kind"] == "visual"
             for clip in track["clips"] if clip["object"]["kind"] != "audio"
         }
-        if any(c["object"]["kind"] in {"motion_block", "custom_component"} for c in clips.values()):
+        if any(c["object"]["kind"] == "custom_component" for c in clips.values()):
             raise HTTPException(422, "Preview version unavailable.")
         scene_starts = _runtime_scene_starts(spec)
         for target in selected:
@@ -271,10 +266,6 @@ class PlanTurn:
         self.echo_override: str | None = None
         self.deferred: DeferredFrames | None = None
         # 建议点选 provenance (ADR-099 §4): this turn's message IS a
-        # suggestion pick → the resolution note rides into the router's
-        # message (never into self.text — the gates and keyword detectors
-        # read the user's own words only).
-        self.suggestion_note: str | None = None
         # Latest sanitized checklist steps from update_steps + lightweight eval metadata.
         self._can_refine_steps = False
         self._latest_steps: list[dict[str, str]] | None = None
@@ -373,18 +364,6 @@ class PlanTurn:
                         if is_continuation_utterance(text or ""):
                             self._latest_steps = resumed
                             await self._persist_live_steps(resumed)
-
-        # 建议点选落地解算 (ADR-099 §4): a pick-carrying request resolves
-        # its provenance NOW — the note (fresh = the control event named;
-        # stale = WHAT moved + re-grounding advice) rides the router-facing
-        # message below; an unresolvable ref simply yields no note.
-        if request.suggestion_ref is not None:
-            self.suggestion_note = await resolve_suggestion_note(
-                db,
-                self.conversation_id,
-                UUID(str(project.id)),
-                request.suggestion_ref,
-            )
 
         stored = self._current_pending()
         # ADR-052 B2 D2-C2: the accumulated prompt narrative is retired — the
@@ -594,7 +573,7 @@ class PlanTurn:
             user_row.settings if user_row is not None else None
         )
         self.infer_kwargs = dict(
-            message=self.suggestion_note or "",
+            message="",
             brief=brief_in,
             persona=persona,
             pending_question=pending_q,
@@ -800,9 +779,9 @@ class PlanTurn:
         confirmation = getattr(self, "video_confirmation", None) or {}
         if not delivered and confirmation.get("action") in {"wait", "stale", "existing_export"} and name not in {"ask_user", "answer"}:
             return ToolObservation("Report the confirmation status before taking another action.", ok=False)
-        if name in {"create_video", "instantiate_skill_blueprint"} and self.pending_q and (self.pending_q.question or {}).get("items"):
+        if name == "create_video" and self.pending_q and (self.pending_q.question or {}).get("items"):
             return ToolObservation("Resolve the pending creative choices before saving the first version.", ok=False)
-        if (name in {"create_video", "instantiate_skill_blueprint"} and self._freeze_group
+        if (name == "create_video" and self._freeze_group
                 and self._freeze_group == current_group_id()):
             return ToolObservation("Submit the first draft after the director ledger freeze completes.", ok=False)
         if name == "update_focus":
@@ -943,19 +922,6 @@ class PlanTurn:
         if name in catalog_tools:
             from app.chat.video_turn_seats import catalog_seat
             return await catalog_seat(self.project, name, params)
-        if name == "show_video_presets":
-            assert isinstance(params, ShowVideoPresetsArgs)
-            from app.chat.video_turn_seats import show_video_presets_seat
-            return await show_video_presets_seat(
-                project=self.project, args=params, on_candidates=self._emit_candidates,
-                composition_style=getattr(self, "_video_preview_style", None),
-            )
-        if name == "select_video_preset":
-            assert isinstance(params, SelectVideoPresetArgs)
-            from app.chat.video_turn_seats import select_video_preset_seat
-            return await select_video_preset_seat(
-                project=self.project, args=params, on_candidates=self._emit_candidates
-            )
         if name == "search_sfx":
             assert isinstance(params, SearchSfxArgs)
             from app.chat.video_turn_seats import search_sfx_seat
@@ -1598,23 +1564,15 @@ async def run_plan_turn(
     )
     opening = await db.get(Message, turn_id) if turn_id is not None else None
     intent = (opening.intent or {}) if opening else {}
-    if "composition_fill" in intent or "template_args" in intent:
+    if "composition_fill" in intent:
         from app.skills.store import SkillNotFoundError
 
         try:
-            if "composition_fill" in intent:
-                from app.skills.slot_fill import CompositionFill, instantiate_composition_template
+            from app.skills.slot_fill import CompositionFill, instantiate_composition_template
 
-                await instantiate_composition_template(
-                    turn=turn, args=CompositionFill.model_validate(intent["composition_fill"]), call_id="showcase-template",
-                )
-            else:
-                from app.skills.blueprint import InstantiateSkillBlueprintArgs, instantiate_skill_blueprint
-
-                await instantiate_skill_blueprint(
-                    turn=turn, args=InstantiateSkillBlueprintArgs.model_validate(intent["template_args"]),
-                    call_id="showcase-template",
-                )
+            await instantiate_composition_template(
+                turn=turn, args=CompositionFill.model_validate(intent["composition_fill"]), call_id="showcase-template",
+            )
         except SkillNotFoundError as exc:
             raise HTTPException(404, "Showcase template unavailable") from exc
         text = ("模板已套用，可以继续调整这部作品。" if (project.language or "").startswith("zh")

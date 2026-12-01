@@ -237,7 +237,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
     from app.pipeline.music import GeneratedMusic, create_music_from_generation
     from app.skills import SKILL_REGISTRY
     from scripts.eval_chat_e2e import parse_sse_frames
-    from test.chat_origin.test_permanent_audio_and_tts_motion_blocks import _wav_bytes
+    from test.chat_origin.test_permanent_audio_and_tts_shots import _wav_bytes
     from test.support.db_helpers import _project, _user
 
     owner = await _user(database, settings={"confirm_credits": "auto"})
@@ -295,8 +295,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
             replayed_observations.extend(m for m in wire if m["role"] == "tool")
             assert shared["active_goal"]["wants_delivery"]
             return tool("create_video", {"name": "Piano launch", "music_id": pick["value"],
-                "motion_blocks": [{"block_id": "statement_hook", "duration_seconds": 3,
-                                   "props": {"headline": "Listen"}}]}, "开头留给钢琴，标题随后出现。")
+                "shots": [{"headline": "Listen", "duration_seconds": 3}]}, "开头留给钢琴，标题随后出现。")
         return tool("answer", {"awaiting_approval": len(continued) == 2}, "Please review the opening script.")
 
     monkeypatch.setattr(intent_router.client, "generate_with_tools", choose_from_context)

@@ -1,4 +1,4 @@
-"""Layer 1A Chat-Origin: style switching, symmetric text/caption editing, motion-block auto-extend, and atomic SFX placement."""
+"""Chat-origin tests for composition styles, native text and captions, audio edits and atomic SFX placement."""
 
 from __future__ import annotations
 import pytest
@@ -26,7 +26,6 @@ import pytest
 from app.chat.editor import SetCompositionStyleArgs, edit_clip
 
 
-from app.editing.catalog import catalog_prompt_index
 
 
 from app.editing.revisions import apply_composition_style
@@ -38,7 +37,7 @@ from app.editing.schemas import (
     ClipSource,
     CompositionContent,
     LayoutBox,
-    MotionBlockObject,
+    ImageObject,
     SourceBinding,
     SourceCaptionDerivation,
     TextObject,
@@ -77,12 +76,6 @@ from app.editing.video_spec import compile_video_spec
 from app.models.tables import Conversation, Message, Project, SkillVersion, SourceSnapshot
 
 
-from app.skills.blueprint import (
-    InstantiateSkillBlueprintArgs,
-    SkillBlueprintV1,
-    instantiate_skill_blueprint,
-    save_composition_as_skill,
-)
 
 
 from test.support.db_helpers import _project, _user
@@ -124,7 +117,11 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
             duration_ticks=540000,
         )
         chat = Conversation(user_id=owner, project_id=project_id)
-        db.add_all([audio_snap, chat])
+        image = SourceSnapshot(
+            id=uuid4(), owner_id=owner, origin_project_id=project_id, kind="image",
+            digest="b" * 64, storage_key="artwork.png",
+        )
+        db.add_all([audio_snap, image, chat])
         await db.flush()
         opening = Message(conversation_id=chat.id, role="user", content="Switch style", turn_state="in_flight")
         db.add(opening)
@@ -201,11 +198,14 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
 
         initial = CompositionContent(
             settings=VersionSettings(width=1920, height=1080, background="#000000"),
-            sources=[SourceBinding(snapshot_id=audio_id, snapshot_digest=audio_digest)],
+            sources=[
+                SourceBinding(snapshot_id=audio_id, snapshot_digest=audio_digest),
+                SourceBinding(snapshot_id=image.id, snapshot_digest=image.digest),
+            ],
             timeline=Timeline(
                 tracks=[
                     Track(
-                        track_id="trk_mg_main",
+                        track_id="trk_main",
                         kind="visual",
                         role="main",
                         order=0,
@@ -213,36 +213,14 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
                             Clip(
                                 clip_id="clp_1",
                                 range=TimeRange(start=0, end=270000),
-                                object=MotionBlockObject(
-                                    kind="motion_block",
-                                    object_id="obj_1",
-                                    block_id="statement_hook",
-                                    props={
-                                        "headline": "Orthogonal Style System",
-                                        "theme": "dark",
-                                        "accent_color": "#0D9488",
-                                        "backdrop_style": "ambient_mesh",
-                                    },
-                                    layout=BOX,
-                                    fit="cover",
-                                ),
+                                source=ClipSource(snapshot_id=image.id, snapshot_digest=image.digest),
+                                object=ImageObject(kind="image", object_id="obj_1", layout=BOX),
                             ),
                             Clip(
                                 clip_id="clp_2",
                                 range=TimeRange(start=270000, end=540000),
-                                object=MotionBlockObject(
-                                    kind="motion_block",
-                                    object_id="obj_2",
-                                    block_id="closing_cta",
-                                    props={
-                                        "brand_name": "Rookie Cut",
-                                        "tagline": "Template x Style",
-                                        "theme": "dark",
-                                        "accent_color": "#14B8A6",
-                                    },
-                                    layout=BOX,
-                                    fit="cover",
-                                ),
+                                source=ClipSource(snapshot_id=image.id, snapshot_digest=image.digest),
+                                object=ImageObject(kind="image", object_id="obj_2", layout=BOX),
                             ),
                         ],
                     ),
@@ -289,7 +267,6 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
             "content_digest": v1.content_digest,
         }
 
-        # 1. Switch to vox_editorial (override_block_styles=True, update_captions=True, update_transitions=False)
         res_vox = await edit_clip(
             db,
             name="set_composition_style",
@@ -300,7 +277,6 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
             base=base_ref,
             args=SetCompositionStyleArgs(preset_id="vox_editorial"),
         )
-        assert res_vox["style_summary"]["blocks_updated"] == 2
         assert res_vox["style_summary"]["captions_updated"] == 1
         assert res_vox["style_summary"]["independent_captions_preserved"] == 1
         assert res_vox["style_summary"]["transitions_updated"] == 0
@@ -309,13 +285,9 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
         c2 = content_of(v2)
         assert c2.settings.style == CompositionStyle(preset_id="vox_editorial")
         assert c2.settings.background == "#F7F0E6"
-        clips_v2 = {c.clip_id: c for t in c2.timeline.tracks for c in t.clips}
-        # Local overrides stripped from both motion blocks
-        for cid, forbidden in (
-            ("clp_1", {"theme", "accent_color", "backdrop_style"}),
-            ("clp_2", {"theme", "accent_color", "backdrop_style"}),
-        ):
-            assert not (forbidden & set(clips_v2[cid].object.props))
+        clips_v2 = {clip.clip_id: clip for track in c2.timeline.tracks for clip in track.clips}
+        for clip in initial.timeline.tracks[0].clips:
+            assert clips_v2[clip.clip_id].object == clip.object
         # Derived caption got Vox compact dark pill; independent caption & plain text untouched!
         assert clips_v2["clp_cap_derived"].object.style.background == "#141413"
         assert clips_v2["clp_cap_derived"].object.style.color == "#FFFDF7"
@@ -352,124 +324,12 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
         assert clips_v3["clp_vo"].model_dump(mode="json") == audio_clip.model_dump(mode="json")
         assert c3.timeline.transitions[0].kind == "whip_pan"
 
-        # 3. Verify override_block_styles=False preserves explicit per-block override
-        c_with_local, _ = apply_composition_style(
-            initial, preset_id="swiss_paper", override_block_styles=False
-        )
+        c_with_local, _ = apply_composition_style(initial, preset_id="swiss_paper")
         local_clips = {c.clip_id: c for t in c_with_local.timeline.tracks for c in t.clips}
-        assert local_clips["clp_1"].object.props["theme"] == "dark"
+        assert local_clips["clp_1"].object == initial.timeline.tracks[0].clips[0].object
         assert c_with_local.settings.style == CompositionStyle(preset_id="swiss_paper")
         assert local_clips["clp_cap_derived"].object.style.background == "#FFFFFF"
         assert local_clips["clp_cap_derived"].object.style.color == "#111820"
-
-
-@pytest.mark.asyncio
-async def test_template_x_style_orthogonal_skill_blueprint(database, monkeypatch):
-    owner = await _user(database)
-    master_id = await _project(database, owner, title="Master Styled")
-    remake_id = await _project(database, owner, title="Cross-Style Remake")
-
-    async with database() as db:
-        chat = Conversation(user_id=owner, project_id=remake_id)
-        db.add(chat)
-        await db.flush()
-        opening = Message(conversation_id=chat.id, role="user", content="Remake in Vox style", turn_state="in_flight")
-        db.add(opening)
-        await db.flush()
-        remake_project = await db.get(Project, remake_id)
-        turn = SimpleNamespace(project=remake_project, conversation_id=chat.id, turn_id=opening.id)
-
-        master = CompositionContent(
-            settings=VersionSettings(
-                width=1920,
-                height=1080,
-                background="#0A0F16",
-                style=CompositionStyle(preset_id="institutional_dark"),
-            ),
-            timeline=Timeline(
-                tracks=[
-                    Track(
-                        track_id="trk_mg_main",
-                        kind="visual",
-                        role="main",
-                        order=0,
-                        clips=[
-                            Clip(
-                                clip_id="clp_1",
-                                range=TimeRange(start=0, end=270000),
-                                object=MotionBlockObject(
-                                    kind="motion_block",
-                                    object_id="obj_1",
-                                    block_id="statement_hook",
-                                    props={"headline": "Master headline", "highlight_phrase": "Master"},
-                                    layout=BOX,
-                                    fit="cover",
-                                ),
-                            ),
-                            Clip(
-                                clip_id="clp_2",
-                                range=TimeRange(start=270000, end=540000),
-                                object=MotionBlockObject(
-                                    kind="motion_block",
-                                    object_id="obj_2",
-                                    block_id="closing_cta",
-                                    props={"brand_name": "MasterCo", "tagline": "Original tagline"},
-                                    layout=BOX,
-                                    fit="cover",
-                                ),
-                            ),
-                        ],
-                    )
-                ]
-            ),
-        )
-        comp, version, _ = await apply_composition_edits(
-            db, owner_id=owner, origin_project_id=master_id, content=master
-        )
-        saved = await save_composition_as_skill(
-            db,
-            owner_id=owner,
-            project_id=master_id,
-            composition_id=comp.id,
-            version_id=version.id,
-            name="orthogonal-style-template",
-            description="Reusable template with first-class style.",
-        )
-        skill = await db.get(SkillVersion, UUID(saved["skill_version_id"]))
-        bp = SkillBlueprintV1.model_validate_json(skill.references[0]["text"])
-        assert bp.style == CompositionStyle(preset_id="institutional_dark")
-        assert "theme" not in bp.acts[0].style_defaults
-        assert "accent_color" not in bp.acts[0].style_defaults
-        assert "backdrop_style" not in bp.acts[0].style_defaults
-
-    monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
-    result = await instantiate_skill_blueprint(
-        turn=turn,
-        call_id="cross_style",
-        args=InstantiateSkillBlueprintArgs(
-            skill_version_id=skill.id,
-            name="Vox Remake",
-            style_preset="vox_editorial",
-            acts=[
-                {"props": {"headline": "Fresh Vox Headline", "highlight_phrase": "Vox"}},
-                {"props": {"brand_name": "NewBrand", "tagline": "Bold editorial explainer"}},
-            ],
-        ),
-    )
-    async with database() as db:
-        _, remake_ver = await get_video_version(db, owner_id=owner, version_id=UUID(result["version_id"]))
-        remake_content = content_of(remake_ver)
-        assert remake_content.settings.style == CompositionStyle(preset_id="vox_editorial")
-        assert remake_content.settings.background == "#F7F0E6"
-        spec = compile_video_spec(
-            remake_content,
-            await snapshot_facts(db, {s.snapshot_id for s in remake_content.sources}),
-            composition_id=remake_ver.composition_id,
-            version_id=remake_ver.id,
-            content_digest=remake_ver.content_digest,
-        )
-        assert spec["style"]["preset_id"] == "vox_editorial"
-        assert spec["style"]["headline_treatment"] == "highlight_tape"
 
 
 # --- Symmetric insert_text & edit_text contracts ---
@@ -507,7 +367,6 @@ from app.chat.prompts import assemble_video_round
 from app.editing.alignment import NarrationPayload, NarrationSentence, NarrationWord
 
 
-from app.editing.catalog import catalog_prompt_index
 
 
 from app.editing.narration_audio import narration_audio_ops
@@ -768,7 +627,7 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
             args=InsertTextArgs(
                 text="让每一帧都干净\nMake every frame clean",
                 start_seconds=0.0, end_seconds=1.5,
-                role="caption", preset_id="bilingual_cinema",
+                role="caption", preset_id="cinema_glass",
             ),
         )
         _, v3 = await get_video_version(db, owner_id=owner, version_id=UUID(res2["version_id"]))
@@ -1041,7 +900,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
                 scope="clip",
                 clip_id="clp_cap_zh",
                 text="一行指令搞定全片\nOne prompt edits the whole film",
-                preset_id="bilingual_cinema",
+                preset_id="cinema_glass",
             ),
         )
         assert res_txt_ind["text_summary"]["promoted_independent"] == 1
@@ -1152,7 +1011,6 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
     assert focused_title["karaoke_active"] is False
 
 
-# --- Motion block auto-extend & atomic SFX placement ---
 
 from datetime import UTC, datetime
 
@@ -1195,7 +1053,6 @@ from app.chat.context import conversation_messages
 
 from app.chat.editor import (
     GenerateSfxArgs,
-    InsertMotionBlockArgs,
     _remember_labels,
     edit_clip,
     project_editor_reply,
@@ -1225,7 +1082,6 @@ from app.config import settings
 from app.dependencies import get_current_user_required, get_db
 
 
-from app.editing.catalog import MOTION_BLOCK_CATALOG
 
 
 from app.editing.store import content_of
@@ -1296,94 +1152,6 @@ def _api_client(database, user: User):
         transport=httpx.ASGITransport(app=app),
         base_url="http://testserver",
     )
-
-
-@pytest.mark.asyncio
-async def test_h2_insert_motion_block_auto_extends_timeline_and_rejects_large_gap(database, monkeypatch):
-    monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
-    owner = await _user(database)
-    project_id = await _project(database, owner)
-
-    async with database() as db:
-        project = await db.get(Project, project_id)
-        conv = Conversation(user_id=owner, project_id=project_id)
-        db.add(conv)
-        await db.commit()
-        opening = await _create_message(db, conv.id, "user", "Create and extend")
-        opening.turn_state = "in_flight"
-        await db.commit()
-        turn = SimpleNamespace(
-            project=project,
-            conversation_id=conv.id,
-            turn_id=opening.id,
-            text=opening.content,
-        )
-        with bind_progress("create-base", None):
-            created = await create_video(
-                db,
-                turn,
-                CreateVideoArgs(
-                    name="Base 5s",
-                    motion_blocks=[
-                        {
-                            "block_id": "statement_hook",
-                            "duration_seconds": 5.0,
-                            "props": {"headline": "Act 1"},
-                        }
-                    ],
-                ),
-            )
-        base = {
-            "composition_id": created["composition_id"],
-            "composition_version_id": created["version_id"],
-            "content_digest": created["content_digest"],
-        }
-
-        # Reject disconnected empty gap > 2s past end (5s + 2s = 7s; 10s fails)
-        with pytest.raises(ValueError, match="2 seconds"):
-            await edit_clip(
-                db,
-                name="insert_motion_block",
-                project=project,
-                opening_id=opening.id,
-                conversation_id=conv.id,
-                call_id="insert-gap-bad",
-                base=base,
-                args=InsertMotionBlockArgs(
-                    block_id="closing_cta",
-                    start_seconds=10.0,
-                    end_seconds=15.0,
-                    props={"brand_name": "Rookie Cut", "tagline": "Too far"},
-                ),
-                inspected_version=created["version_id"],
-            )
-
-        # Seamlessly append 5s..10s past original 5s duration
-        extended = await edit_clip(
-            db,
-            name="insert_motion_block",
-            project=project,
-            opening_id=opening.id,
-            conversation_id=conv.id,
-            call_id="insert-extend-ok",
-            base=base,
-            args=InsertMotionBlockArgs(
-                block_id="closing_cta",
-                start_seconds=5.0,
-                end_seconds=10.0,
-                props={"brand_name": "Rookie Cut", "tagline": "Extended cleanly"},
-            ),
-            inspected_version=created["version_id"],
-        )
-
-    assert extended["version"] == 2
-    assert extended["timeline_duration_seconds"] == pytest.approx(10.0)
-    assert extended["extended_timeline"] is True
-    async with database() as db:
-        v2 = await db.get(CompositionVersion, UUID(extended["version_id"]))
-        content = content_of(v2)
-        assert len(content.scenes) == 2
-        assert max(s.range.end for s in content.scenes) == 10 * content.settings.timebase
 
 
 @pytest.mark.asyncio
@@ -1474,13 +1242,7 @@ async def test_h3_generate_sfx_atomic_placement_and_unplaced_next_step(database,
                 turn,
                 CreateVideoArgs(
                     name="SFX Base",
-                    motion_blocks=[
-                        {
-                            "block_id": "statement_hook",
-                            "duration_seconds": 6.0,
-                            "props": {"headline": "Hello"},
-                        }
-                    ],
+                    shots=[{"headline": "Hello", "duration_seconds": 6.0}],
                 ),
             )
         comp = await db.get(Composition, UUID(created["composition_id"]))
@@ -1550,25 +1312,15 @@ import pytest
 import app.models.schemas  # noqa: F401 - rebuilds CompositionContent forward refs
 
 
-from app.editing.catalog import (
-    MOTION_BLOCK_CATALOG,
-    SOUND_RECIPE_CATALOG,
-    VERIFIED_VOICE_IDS,
-    SoundRecipeId,
-    build_sound_spec,
-    sound_spec_digest,
-)
 
 
 from app.editing.edits import apply_ops
 
 
-from app.editing.revisions import motion_block_ops
 
 
 from app.editing.schemas import (
     CompositionContent,
-    MotionBlockObject,
     Scene,
     TimeRange,
     Track,
@@ -1699,13 +1451,7 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
                         arguments={
                             "name": "Style Edit Cut",
                             "style_preset": "institutional_dark",
-                            "motion_blocks": [
-                                {
-                                    "block_id": "statement_hook",
-                                    "duration_seconds": 5.0,
-                                    "props": {"headline": "初稿标题"},
-                                }
-                            ],
+                            "shots": [{"headline": "初稿标题", "duration_seconds": 5.0}],
                         },
                     )
                 ],
@@ -1893,7 +1639,7 @@ async def test_chat_global_dialogue_word_ruler_survives_visual_replacement_and_r
 
     _, frames = await scripted_chat(database, monkeypatch, owner, project, "Create a sequence of silent visual beats.", [
         tool("create_video", {"name": "Breathing room", "shots": [
-            {"block_id": "statement_hook", "duration_seconds": duration, "props": {"headline": title}}
+            {"duration_seconds": duration, "headline": title}
             for duration, title in [(3, "Hook"), (1.25, "In"), (1.75, "Out"), (2.5, "Hold"), (3.5, "End")]
         ]}), tool("answer", {}, "Draft saved.")])
     chat = {"conversation_id": frames[-1][1]["conversation_id"]}

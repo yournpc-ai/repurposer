@@ -76,7 +76,7 @@ async def register_snapshot(
             # Asset-less library media may be reused in another Chat by the
             # same owner. Birth provenance is not an access boundary; bytes,
             # metadata and owner still have to match exactly.
-            and (asset is None or existing.origin_project_id in {None, project_id})
+            and (asset is None or existing.origin_project_id == project_id)
             and existing.kind == kind
             and existing.storage_key == storage_key
             and existing.digest == digest

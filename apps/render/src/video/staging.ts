@@ -48,7 +48,7 @@ async function ensureSpeedAudioOverride(
 }
 
 /**
- * Stage all remote fonts, clip sources, MotionBlock resources, and speed-adjusted
+ * Stage all remote fonts, clip sources, custom component resources, and speed-adjusted
  * audio overrides into the shared local loopback cache so Chromium/Remotion never
  * hits external URLs directly inside delayRender.
  */
@@ -94,7 +94,7 @@ export async function stageVideoSpecSources(
             }
 
             if (
-              (clip.object.kind === "motion_block" || clip.object.kind === "custom_component") &&
+              clip.object.kind === "custom_component" &&
               clip.object.resources.length > 0
             ) {
               const stagedResources = await Promise.all(

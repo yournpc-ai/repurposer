@@ -453,22 +453,6 @@ def build_music_sections(
 _MUSIC3_URL = "https://www.minimax.cn/blog/minimax-music-3-0-cn"
 _MUSIC3_LICENSE = "MiniMax Music 3.0 — Rookie Studio Curated (verify commercial terms before public release)"
 
-# Legacy Mixkit/Shotcraft/Drumprints moods retired in favor of the Music 3.0 curated library.
-DEPRECATED_PLATFORM_MOODS: tuple[str, ...] = (
-    "calm",
-    "uplifting",
-    "corporate",
-    "mixkit-tech-house",
-    "mixkit-cat-walk",
-    "mixkit-g-eazy-nba-type",
-    "mixkit-house-vibez",
-    "mixkit-tonight-hiphop",
-    "pocket-proof",
-    "relay-glass",
-    "open-window",
-    "contact-sheet-101-a",
-)
-
 
 def _m3_entry(
     *,
@@ -1149,8 +1133,7 @@ async def is_music_in_use(db: AsyncSession, music_id: UUID) -> int:
         music = spec.get("music")
         if not isinstance(music, dict):
             continue
-        # New contract: music_id; legacy: track_id (both carry the piece id).
-        if music.get("music_id") == target or music.get("track_id") == target:
+        if music.get("music_id") == target:
             count += 1
     return count
 
@@ -1174,8 +1157,8 @@ async def delete_music(db: AsyncSession, music_id: UUID) -> Music | None:
     return music
 
 
-async def _reconcile_curated_music(db: AsyncSession) -> list[Music]:
-    """Reconcile imported local objects into complete, non-generated Music rows."""
+async def seed_default_music(db: AsyncSession) -> list[Music]:
+    """Reconcile imported Music 3.0 catalog recordings with their database rows."""
     from app.tools.music.beats import analyze_beat_grid  # deferred: import cycle
 
     created: list[Music] = []
@@ -1346,42 +1329,6 @@ async def _reconcile_curated_music(db: AsyncSession) -> list[Music]:
     return created
 
 
-async def _retire_deprecated_platform_music(db: AsyncSession) -> None:
-    """Remove retired platform music rows without touching user-owned music.
-
-    A legacy Output may still name a retired platform row in its render spec.
-    Preserve that historical reference by archiving/hiding the row so it never
-    re-enters the candidate library; unreferenced rows and their objects are
-    deleted cleanly.
-    """
-    rows = list((await db.scalars(
-        select(Music).where(
-            Music.generated_by_user_id.is_(None),
-            Music.mood.in_(DEPRECATED_PLATFORM_MOODS),
-        )
-    )).all())
-    for row in rows:
-        try:
-            await delete_music(db, row.id)
-        except MusicInUseError:
-            if row.is_public or row.status != "archived":
-                row.is_public = False
-                row.status = "archived"
-                await db.commit()
-            logger.info("legacy_platform_music_hidden_in_use", music_id=str(row.id), mood=row.mood)
-
-
-async def seed_default_music(db: AsyncSession) -> list[Music]:
-    """Reconcile curated Music 3.0 platform tracks already imported to storage.
-
-    Startup never calls a model or creates audio objects. Missing objects remain
-    an explicit warning; deprecated legacy platform tracks are retired without
-    touching user-owned music or immutable SourceSnapshots used by saved works.
-    """
-    await _retire_deprecated_platform_music(db)
-    return await _reconcile_curated_music(db)
-
-
 def _default_title(prompt: str, mood: str) -> str:
     """Best-effort title for a generated piece from its prompt/mood."""
     stripped = prompt.strip().splitlines()[0] if prompt.strip() else mood
@@ -1391,7 +1338,6 @@ def _default_title(prompt: str, mood: str) -> str:
 __all__ = [
     "AUDIO_EXT",
     "CURATED_MUSIC_CATALOG",
-    "DEPRECATED_PLATFORM_MOODS",
     "MUSIC3_CURATED_CATALOG",
     "CuratedMusicAudio",
     "CuratedMusicEntry",

@@ -238,17 +238,16 @@ async def test_owned_runtime_publication_and_scoped_resource_proxy(database, mon
         assert (await first.post(base, headers=bearer)).status_code == 502
 
         async with database() as db:
-            kinds = [{"kind": "motion_block"}, {"kind": "generator", "producer": "remotion-project"},
-                     {"kind": "generator", "runtime": "component-v1"}, {"kind": "custom_component"}]
+            kinds = [{"kind": "generator", "producer": "remotion-project"}]
             for number, obj in enumerate(kinds, 2):
                 db.add(CompositionVersion(composition_id=composition.id, version=number, content_digest="f" * 64,
                     timeline={"tracks": [{"clips": [{"object": obj}]}]}))
             await db.commit()
         listed = (await first.get(f"/api/v1/projects/{project_id}/workbench", headers=bearer)).json()
-        historical = [v for v in listed["compositions"][0]["versions"] if v["version"] > 1]
-        assert len(historical) == len(kinds) and all(v["supports_html_runtime"] is False for v in historical)
+        custom_versions = [v for v in listed["compositions"][0]["versions"] if v["version"] > 1]
+        assert len(custom_versions) == len(kinds) and all(v["supports_html_runtime"] is False for v in custom_versions)
         count = len(requests)
-        for item in historical:
+        for item in custom_versions:
             assert (await first.post(base.replace(str(version.id), item["version_id"]), headers=bearer)).status_code == 422
         assert (await first.post("/api/v1/auth/logout", headers=bearer)).status_code == 204
         assert (await second.get(path)).status_code == 404

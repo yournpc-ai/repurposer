@@ -21,18 +21,6 @@ class SearchArgs(BaseModel):
     limit: int = Field(default=10, ge=1, le=20)
 
 
-BLOCK_CATEGORIES = ("agents_flows, charts_numbers, code_terminal, cursors, devices, endings_cta, "
-                    "galleries, interfaces, logos_partners, testimonials, titles")
-
-
-class BlockArgs(SearchArgs):
-    category: str | None = Field(default=None, max_length=48, description=(
-        f"可用类目包括 {BLOCK_CATEGORIES}。全库约 20 块，传入 {{limit: 20}} 可一次浏览。"
-    ))
-    style_preset: str | None = Field(default=None, max_length=64)
-    needs_media: Literal["any", "none", "image_or_video"] = "any"
-
-
 class SoundArgs(SearchArgs):
     domain: Literal["interface", "video"] | None = None
     sync_cue: Literal["onset", "energy_peak", "end_peak"] | None = None
@@ -47,8 +35,6 @@ class DetailArgs(BaseModel):
 TOOLS = {
     "get_music": ("music", DetailArgs),
     "get_voices": ("voice", DetailArgs),
-    "search_blocks": ("block", BlockArgs),
-    "get_blocks": ("block", DetailArgs),
     "search_text_presets": ("text_preset", SearchArgs),
     "get_text_presets": ("text_preset", DetailArgs),
     "search_color_grades": ("color_grade", SearchArgs),
@@ -90,8 +76,6 @@ async def search_catalog(db, owner_id, kind, args, *, offset=0, gallery=False):
     for field in ("category", "energy", "sync_cue", "domain"):
         if value := getattr(args, field, None):
             stmt = stmt.where(getattr(model, field) == value)
-    if isinstance(args, BlockArgs) and args.needs_media != "any":
-        stmt = stmt.where(model.slot_summary["needs_media"].astext == args.needs_media)
     if isinstance(args, SoundArgs) and args.max_duration_ms:
         stmt = stmt.where(model.duration_ms <= args.max_duration_ms)
     score = 0.3 * func.ln(1 + model.use_count)
@@ -99,8 +83,6 @@ async def search_catalog(db, owner_id, kind, args, *, offset=0, gallery=False):
         match = or_(model.moods.contains([args.mood]), model.tags.contains([args.mood]))
         stmt = stmt.where(match)
         score += case((match, 4.0), else_=0.0)
-    if style := getattr(args, "style_preset", None):
-        score += case((model.compatible_styles.contains([style]), 3.0), else_=0.0)
     tokens = list(dict.fromkeys(re.findall(r"\w+", (args.query or "").lower())))[:12]
     if tokens:
         text = model.search_text
@@ -117,25 +99,22 @@ async def search_catalog(db, owner_id, kind, args, *, offset=0, gallery=False):
         stmt = stmt.where(or_(*matches))
     if gallery and kind == "sfx":
         stmt = stmt.add_columns(model.name_zh, model.engine_kind, model.recipe_id, model.storage_key, model.waveform_peaks)
-    elif gallery and kind in ("block", "text_preset", "color_grade"):
-        stmt = stmt.add_columns(model.name_zh, model.preview_spec, model.preview_duration_s)
-        if kind == "block":
-            stmt = stmt.add_columns(model.recommended_sfx)
+    elif gallery:
+        stmt = stmt.add_columns(model.name_zh)
     rows = await db.execute(
         stmt.order_by(score.desc(), model.id.asc()).offset(offset).limit(args.limit)
     )
     items = [dict(row) for row in rows.mappings()]
     if gallery and kind == "sfx":
-        from app.providers.storage import stream_url
+        from app.providers.storage import public_url
 
         for item in items:
             key = item.pop("storage_key")
-            item["audio_url"] = stream_url(key) if key else None
+            item["audio_url"] = public_url(key) if key else None
             if item["engine_kind"] == "dsp_recipe":
                 item["waveform_peaks"] = SOUND_ACOUSTICS.get(item["recipe_id"], {}).get("waveform_peaks", [])
     if not items:
-        hint = f"可用类目包括 {BLOCK_CATEGORIES}。" if kind == "block" else ""
-        return {"items": [], "hint": hint + "请放宽关键词或移除筛选条件。"}
+        return {"items": [], "hint": "请放宽关键词或移除筛选条件。"}
     return {"items": items}
 
 

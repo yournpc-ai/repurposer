@@ -392,17 +392,6 @@ describe("pending questions", () => {
 
 })
 
-describe("plain assistant rows + legacy trigger pills", () => {
-
-  it("off-shape intent → suggestions undefined (read tolerance, never a crash)", () => {
-    const out = mapHistoryRows(
-      [row({ content: "hi", intent: { type: "something_else" } })],
-      ctx,
-    )
-    expect(out[0].suggestions).toBeUndefined()
-  })
-})
-
 describe("no lifecycle derivation (恢复不推导 lifecycle)", () => {
   it("the output vocabulary carries no readiness/plan fields at all", () => {
     // The mapper's result type is the flow's display row — if a readiness
@@ -446,10 +435,7 @@ describe("no lifecycle derivation (恢复不推导 lifecycle)", () => {
       "assets",
       "streaming",
       "qa",
-      "focus",
       "meta",
-      "suggestions",
-      "beat",
       "milestones",
       "blocks",
       "questionEcho",
@@ -702,9 +688,9 @@ describe("question groups", () => {
             activity_id: "a-sem",
             kind: "read",
             status: "completed",
-            tool_name: "insert_motion_block",
-            key: "chat.activity.insertMotionBlockDone",
-            detail: { kind: "motion_block_insert", block: "data_chart", window: "12–17s" },
+            tool_name: "insert_text",
+            key: "chat.activity.insertTextDone",
+            detail: { kind: "text_insert", preset: "lower_third_tag", window: "12–17s" },
           },
         },
       }),
@@ -717,8 +703,8 @@ describe("question groups", () => {
             activity_id: "a-bad",
             kind: "read",
             status: "completed",
-            tool_name: "insert_motion_block",
-            key: "chat.activity.insertMotionBlockDone",
+            tool_name: "insert_text",
+            key: "chat.activity.insertTextDone",
             detail: { kind: "unknown_future_kind", foo: 123 },
           },
         },
@@ -727,8 +713,8 @@ describe("question groups", () => {
 
     expect(messages).toHaveLength(2)
     expect(messages[0].activity?.detail).toEqual({
-      kind: "motion_block_insert",
-      block: "data_chart",
+      kind: "text_insert",
+      preset: "lower_third_tag",
       window: "12–17s",
     })
     expect(messages[1].activity?.detail).toBeUndefined()

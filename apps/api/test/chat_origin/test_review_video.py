@@ -130,7 +130,7 @@ async def test_pages_reach_reviewer_and_receipts_replay(database, film, monkeypa
         patch.setattr(review, "_observe", forbidden)
         await chat(database, patch, film)
     assert await report(database, film) == saved and film.model.await_count == 1
-    await storage.delete_file(saved["contact_sheets"][1]["storage_key"])
+    await storage.delete(saved["contact_sheets"][1]["storage_key"])
     await chat(database, monkeypatch, film)
     assert film.model.await_count == 2 and saves.await_count == 3
     assert await storage.exists(saved["contact_sheets"][1]["storage_key"])

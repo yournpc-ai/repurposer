@@ -27,21 +27,19 @@ from app.editing.edits import (
 from app.editing.schemas import (
     Animation,
     AudioObject,
-    CaptionDerivation,
     Clip,
+    ClipSource,
+    VersionSettings,
     CompositionContent,
     Easing,
     EditTarget,
     ImageObject,
     Keyframe,
     LayoutBox,
-    MotionBlockObject,
     SourceCaptionDerivation,
     SpeechObject,
     TextObject,
     TextPartTarget,
-    TextShadow,
-    TextStroke,
     TextStyle,
     TimeRange,
     Track,
@@ -49,7 +47,6 @@ from app.editing.schemas import (
     speech_text_digest,
 )
 from app.editing.styles import (
-    INHERITABLE_BLOCK_STYLE_KEYS,
     BackdropStyle,
     CompositionStyle,
     StylePresetId,
@@ -74,6 +71,7 @@ from app.editing.text_presets import (
 from app.editing.timing import (
     frames_to_ticks,
     output_ticks_to_source_ticks,
+    source_ticks_to_output_ticks,
     seconds_to_ticks,
     ticks_to_frames,
 )
@@ -495,256 +493,67 @@ def _add_audio_effect(
     )
 
 
-_MOTION_FLOAT_KEYS = frozenset({
-    "cut_interval_s",
-    "start_s",
-    "end_s",
-    "at_s",
-    "reveal_at_s",
-    "click_at_s",
-    "highlight_at_s",
-    "type_at_s",
-    "load_at_s",
-    "x",
-    "y",
-    "width",
-    "height",
-    "start_x",
-    "start_y",
-    "zoom_scale",
-    "focus_x",
-    "focus_y",
-    "target_x",
-    "target_y",
-    "click_at_ratio",
-    "entrance_duration_s",
-    "exit_duration_s",
-    "stagger_s",
-    "scroll_from_y",
-    "scroll_to_y",
-})
-_MOTION_INT_KEYS = frozenset({
-    "active_step",
-    "highlight_index",
-    "highlight_line",
-    "points",
-    "resource_index",
-    "columns",
-    "rows",
-})
-_MOTION_STR_KEYS = frozenset({"step_label", "badge", "tag", "number"})
-_SHORT_LABEL_MAX_LEN: dict[str, int] = {
-    "eyebrow": 32,
-    "badge": 32,
-    "tag": 32,
-    "step_label": 32,
-    "badge_text": 20,
-}
-_ITEM_KEY_ALIASES: dict[str, str] = {
-    "details": "detail",
-    "sub_title": "subtitle",
-}
+def music_clips_for_window(
+    *, settings: VersionSettings, start: int, end: int, source_id: UUID, digest: str,
+    source_ticks: int, id_stem: str, gain_db: float,
+    fade_in_seconds: float | None, fade_out_seconds: float | None,
+    source_start_ticks: int = 0,
+) -> list[Clip]:
+    rate = settings.timebase
+    frame_clock = (rate, settings.fps.num, settings.fps.den)
+    frame_ticks = frames_to_ticks(1, *frame_clock)
+    if source_start_ticks < 0 or source_start_ticks >= source_ticks:
+        raise ValueError("source_start_seconds must be within the music recording duration.")
+    loop_ticks = source_ticks_to_output_ticks(source_ticks, rate)
+    if loop_ticks < max(1, frame_ticks):
+        raise ValueError("Music duration must span at least one output frame.")
+    first_source_ticks = source_ticks - source_start_ticks
+    first_out_ticks = source_ticks_to_output_ticks(first_source_ticks, rate)
+    if first_out_ticks < max(1, frame_ticks):
+        raise ValueError("Remaining music duration after source_start_seconds must span at least one output frame.")
 
+    # Build slice boundaries: first slice starts at source_start_ticks; any wrapped tail restarts at 0.
+    cuts: list[int] = [start]
+    cursor = start + first_out_ticks
+    while cursor < end:
+        cuts.append(cursor)
+        cursor += loop_ticks
+    cuts.append(end)
+    # Leave the tail a visible frame if an almost-exact multiple collapses its last cut.
+    if len(cuts) > 2 and ticks_to_frames(cuts[-2], *frame_clock) == ticks_to_frames(end, *frame_clock):
+        min_prev = cuts[-3] + frame_ticks if len(cuts) >= 3 else start + frame_ticks
+        cuts[-2] = max(min_prev, cuts[-2] - frame_ticks)
 
-def _clamp_short_label(value: str, limit: int) -> str:
-    text = value.strip()
-    if len(text) <= limit:
-        return value
-    cut = text[:limit].rstrip()
-    if " " in cut and len(cut) < len(text) and text[limit] != " ":
-        head = cut.rsplit(" ", 1)[0].rstrip(" ,;:-—–/|")
-        if len(head) >= limit // 2:
-            return head
-    return cut
-
-
-def _normalize_motion_dict(block_id: str, obj: dict[str, Any]) -> dict[str, Any]:
-    normalized: dict[str, Any] = {}
-    for k, v in obj.items():
-        target_key = _ITEM_KEY_ALIASES.get(k, k)
-        if target_key != k and target_key in obj:
-            continue
-        normalized[target_key] = _coerce_motion_value(block_id, target_key, v)
-    return normalized
-
-
-def _coerce_motion_value(block_id: str, key: str, value: Any) -> Any:
-    if isinstance(value, dict):
-        return _normalize_motion_dict(block_id, value)
-    if isinstance(value, list):
-        return [
-            _normalize_motion_dict(block_id, item)
-            if isinstance(item, dict)
-            else item
-            for item in value
-        ]
-    if key in _SHORT_LABEL_MAX_LEN and isinstance(value, str):
-        limit = 60 if (key == "eyebrow" and block_id in {"statement_hook", "metric_grid"}) else (
-            48 if (key == "badge" and block_id == "product_showcase") else _SHORT_LABEL_MAX_LEN[key]
+    clips = []
+    for index, (left, right) in enumerate(zip(cuts, cuts[1:])):
+        if ticks_to_frames(left, *frame_clock) >= ticks_to_frames(right, *frame_clock):
+            raise ValueError("Each music slice must span an output frame.")
+        slice_src_start = source_start_ticks if index == 0 else 0
+        slice_cap = first_source_ticks if index == 0 else source_ticks
+        slice_out_cap = first_out_ticks if index == 0 else loop_ticks
+        used_src = (
+            slice_cap
+            if right - left == slice_out_cap
+            else min(slice_cap, output_ticks_to_source_ticks(right - left, rate))
         )
-        if len(value) > limit:
-            return _clamp_short_label(value, limit)
-    if key in _MOTION_FLOAT_KEYS and isinstance(value, str):
-        try:
-            num = float(value.strip())
-            if num == num and abs(num) != float("inf"):
-                return num
-        except ValueError:
-            pass
-    if key == "value" and block_id == "data_chart" and isinstance(value, str):
-        try:
-            num = float(value.strip())
-            if num == num and abs(num) != float("inf"):
-                return num
-        except ValueError:
-            pass
-    if key == "value" and block_id == "metric_grid" and isinstance(value, (int, float)) and not isinstance(value, bool):
-        return str(value)
-    if key in _MOTION_INT_KEYS and isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError:
-            pass
-    if key in _MOTION_STR_KEYS and isinstance(value, int) and not isinstance(value, bool):
-        return str(value)
-    if key in {"dim_left", "count_up", "show_backdrop"} and isinstance(value, str):
-        low = value.strip().lower()
-        if low == "true":
-            return True
-        if low == "false":
-            return False
-    return value
-
-
-def coerce_motion_block_props(block_id: str, props: dict[str, Any]) -> dict[str, Any]:
-    """Coerce benign LLM JSON-typing artifacts (e.g. '1.5' -> 1.5, step_label=1 -> '1') inside untyped props dicts."""
-    if not isinstance(props, dict):
-        return props
-    return _normalize_motion_dict(block_id, props)
-
-
-def motion_block_ops(
-    content: CompositionContent,
-    *,
-    block_id: str,
-    props: dict[str, Any],
-    resources: list[dict[str, Any]],
-    clip_id: str,
-    object_id: str,
-    scene_id: str | None,
-    start: int,
-    end: int,
-) -> list[Op]:
-    """Place a native MotionBlockObject on a non-colliding visual track below captions."""
-    from app.editing.edits import SetTrackOrder
-    from app.editing.schemas import LayoutBox, MotionBlockObject, RemotionResource
-
-    props = coerce_motion_block_props(block_id, props)
-
-    role = "main"
-    prefix = f"trk_mg_{role}"
-
-    def overlaps(track) -> bool:
-        return any(c.range.start < end and start < c.range.end for c in track.clips)
-
-    visual_tracks = [t for t in content.timeline.tracks if t.kind == "visual"]
-    candidate_tracks = sorted(
-        (t for t in visual_tracks if t.role == role and t.track_id.startswith(prefix)),
-        key=lambda t: t.order,
-    )
-    target_track = next((t for t in candidate_tracks if not overlaps(t)), None)
-
-    ops: list[Op] = []
-    bound = {binding.snapshot_id for binding in content.sources}
-    typed_resources = [RemotionResource.model_validate(r) for r in resources]
-    for r in typed_resources:
-        if r.snapshot_id not in bound:
-            ops.append(BindSource(op="bind_source", snapshot_id=r.snapshot_id))
-            bound.add(r.snapshot_id)
-
-    if target_track is not None:
-        track_id = target_track.track_id
-    else:
-        existing_ids = {t.track_id for t in content.timeline.tracks}
-        track_id = prefix
-        suffix = 2
-        while track_id in existing_ids:
-            track_id = f"{prefix}_{suffix}"
-            suffix += 1
-
-        # Keep Z-order deterministic: main < title < caption.
-        above_roles = {"title", "caption"}
-        below = [t for t in visual_tracks if t.role not in above_roles]
-        above = sorted((t for t in visual_tracks if t.role in above_roles), key=lambda t: t.order)
-        desired_order = max((t.order for t in below), default=-1) + 1
-        # Bump any visual tracks at or above desired_order that belong above this layer
-        # (including title/caption tracks) so track orders stay strictly unique.
-        to_bump = sorted(
-            (t for t in visual_tracks if t.order >= desired_order),
-            key=lambda t: t.order,
-            reverse=True,
+        stem = id_stem if index == 0 else f"{id_stem}_{index + 1}"
+        gain = build_audio_gain_animation(
+            object_id=f"obj_{stem}", clip_start_ticks=left, clip_end_ticks=right,
+            timebase=rate, fps_num=settings.fps.num, fps_den=settings.fps.den,
+            fade_in_seconds=fade_in_seconds if left == start else None,
+            fade_out_seconds=fade_out_seconds if right == end else None,
         )
-        # Only bump tracks that belong in above_roles; if another same/lower track already
-        # sits at desired_order, step past it.
-        if any(t.role not in above_roles for t in to_bump):
-            if above:
-                min_above = min(t.order for t in above)
-                non_above_below_min = [t for t in visual_tracks if t.role not in above_roles and t.order < min_above]
-                desired_order = max((t.order for t in non_above_below_min), default=-1) + 1
-                to_bump = sorted(
-                    (t for t in visual_tracks if t.order >= desired_order),
-                    key=lambda t: t.order,
-                    reverse=True,
-                )
-            else:
-                desired_order = max((t.order for t in visual_tracks), default=-1) + 1
-                to_bump = []
-        for t in to_bump:
-            ops.append(SetTrackOrder(op="set_track_order", track_id=t.track_id, order=t.order + 1))
-
-        ops.append(
-            AddTrack(
-                op="add_track",
-                track={
-                    "track_id": track_id,
-                    "kind": "visual",
-                    "role": role,
-                    "order": desired_order,
-                    "clips": [],
-                },
-            )
-        )
-
-    obj = MotionBlockObject(
-        kind="motion_block",
-        object_id=object_id,
-        block_id=block_id,
-        block_version=1,
-        props=props,
-        resources=typed_resources,
-        layout=LayoutBox(
-            x=0,
-            y=0,
-            width=content.settings.width,
-            height=content.settings.height,
-        ),
-        fit="cover",
-    )
-    ops.append(
-        AddClip(
-            op="add_clip",
-            track_id=track_id,
-            clip={
-                "clip_id": clip_id,
-                "range": {"start": start, "end": end},
-                "scene_id": scene_id,
-                "source": None,
-                "object": obj.model_dump(mode="json"),
-                "animations": [],
-            },
-        )
-    )
-    return ops
+        clips.append(Clip(
+            clip_id=f"clp_{stem}", range=TimeRange(start=left, end=right),
+            source=ClipSource(
+                snapshot_id=source_id,
+                snapshot_digest=digest,
+                source_range=TimeRange(start=slice_src_start, end=slice_src_start + used_src),
+            ),
+            object=AudioObject(kind="audio", object_id=f"obj_{stem}", gain_db=gain_db),
+            animations=[Animation.model_validate(gain)] if gain else [],
+        ))
+    return clips
 
 
 def build_audio_gain_animation(
@@ -1014,7 +823,6 @@ def set_composition_style_ops(
     canvas_bg: str | None = None,
     backdrop_style: BackdropStyle | None = None,
     theme: Literal["dark", "light"] | None = None,
-    override_block_styles: bool = True,
     update_captions: bool = True,
     update_transitions: bool = False,
 ) -> tuple[list[Op], dict[str, Any]]:
@@ -1024,8 +832,6 @@ def set_composition_style_ops(
     - Never touches any audio track (``track.kind == "audio"``).
     - Never mutates ``independent`` captions or non-caption TextObjects; only
       updates ``derived`` captions when ``update_captions=True``.
-    - When ``override_block_styles=True``, strips inheritable style overrides on
-      MotionBlockObjects so all acts inherit ``settings.style`` uniformly.
     """
     new_style = CompositionStyle(
         preset_id=preset_id,
@@ -1043,8 +849,6 @@ def set_composition_style_ops(
     if new_settings != content.settings:
         ops.append(SetSettings(op="set_settings", settings=new_settings))
 
-    blocks_updated = 0
-    blocks_preserved = 0
     captions_updated = 0
     independent_captions_preserved = 0
     title_texts_contrast_adapted = 0
@@ -1059,20 +863,7 @@ def set_composition_style_ops(
             continue
         for clip in track.clips:
             obj = clip.object
-            if isinstance(obj, MotionBlockObject):
-                strip_keys = INHERITABLE_BLOCK_STYLE_KEYS.get(obj.block_id, ())
-                has_local = any(k in obj.props for k in strip_keys)
-                if override_block_styles and has_local:
-                    cleaned_props = {k: v for k, v in obj.props.items() if k not in strip_keys}
-                    updated_obj = MotionBlockObject.model_validate(
-                        {**obj.model_dump(mode="json"), "props": cleaned_props}
-                    )
-                    if updated_obj != obj:
-                        ops.append(UpdateClip(op="update_clip", clip_id=clip.clip_id, object=updated_obj))
-                        blocks_updated += 1
-                elif not override_block_styles and has_local:
-                    blocks_preserved += 1
-            elif isinstance(obj, TextObject):
+            if isinstance(obj, TextObject):
                 if obj.caption is None:
                     # Preserve readable or surface-backed titles; adapt only unbacked low-contrast titles.
                     if (
@@ -1119,8 +910,6 @@ def set_composition_style_ops(
         "theme": tokens["theme"],
         "backdrop_style": tokens["backdrop_style"],
         "accent": tokens["accent"],
-        "blocks_updated": blocks_updated,
-        "blocks_preserved": blocks_preserved,
         "captions_updated": captions_updated,
         "independent_captions_preserved": independent_captions_preserved,
         "title_texts_contrast_adapted": title_texts_contrast_adapted,
@@ -1137,7 +926,6 @@ def apply_composition_style(
     canvas_bg: str | None = None,
     backdrop_style: BackdropStyle | None = None,
     theme: Literal["dark", "light"] | None = None,
-    override_block_styles: bool = True,
     update_captions: bool = True,
     update_transitions: bool = False,
 ) -> tuple[CompositionContent, dict[str, Any]]:
@@ -1149,7 +937,6 @@ def apply_composition_style(
         canvas_bg=canvas_bg,
         backdrop_style=backdrop_style,
         theme=theme,
-        override_block_styles=override_block_styles,
         update_captions=update_captions,
         update_transitions=update_transitions,
     )

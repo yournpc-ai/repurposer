@@ -34,7 +34,6 @@ from app.editing.schemas import (
     VersionSettings,
     VideoObject,
     WebObject,
-    validate_motion_block_props,
 )
 from app.editing.store import CompositionNotFound, PermissionDenied, content_of, get_video_version
 from app.editing.timing import DEFAULT_TIMEBASE, SOURCE_TIMEBASE
@@ -43,7 +42,6 @@ from app.models.schemas import RenderStatus, canonical_json_hash
 from app.models.tables import Asset, Music, Output, Project, SoundEffect, SourceSnapshot
 from app.providers import storage
 from app.providers.stock_media import StockCandidate, StockMediaError
-from app.skills.blueprint import _CONTENT_PROP_KEYS
 from app.skills.external import SkillCapabilityReport, SkillDraft, SkillSource
 from app.skills.slot_preview import FONT_BOLD_PATH, FONTS_DIR
 from app.skills.store import import_external_skill
@@ -156,19 +154,6 @@ def _movie_frames(clip, source, fps):
                start + math.ceil(duration * Fraction(str(rate))))
 
 
-def _motion_copy(value, path):
-    """Only documented content props become slots; geometry, enums and cues stay fixed."""
-    if isinstance(value, list):
-        for index, item in enumerate(value):
-            yield from _motion_copy(item, (*path, index))
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            if key not in {"role", "icon"}:
-                yield from _motion_copy(item, (*path, key))
-    elif isinstance(value, str) or path[-1] in {"value", "number"} and type(value) in (int, float):
-        yield path, "text"
-
-
 def _slot_paths(clip):
     obj = clip["object"]
     kind = obj["kind"]
@@ -176,16 +161,11 @@ def _slot_paths(clip):
         yield ("source",), "video" if kind == "video" else "image"
     elif kind == "text":
         yield ("object", "text"), "text"
-    elif kind in {"motion_block", "custom_component"}:
+    elif kind == "custom_component":
         for index, resource in enumerate(obj["resources"]):
             yield ("object", "resources", index), (
                 "video" if resource["content_type"].startswith("video/") else "image"
             )
-        if kind == "custom_component":
-            return  # arbitrary component props are audited together with its program
-        for key in _CONTENT_PROP_KEYS[obj["block_id"]]:
-            if key in obj["props"]:
-                yield from _motion_copy(obj["props"][key], ("object", "props", key))
 
 
 def _numbered_words(original, code, kinds, *, timed=False):
@@ -323,7 +303,6 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
     demo = deepcopy(spec)
     fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
     grouped = {}
-    highlights = []
     for track in demo["tracks"]:
         for clip in track["clips"]:
             clip_id = clip["clip_id"]
@@ -333,12 +312,6 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
             start = (original["range"]["start"] if original else
                      Fraction(clip["start_frame"] * raw["settings"].get("timebase", DEFAULT_TIMEBASE), fps))
             obj = clip["object"]
-            if obj["kind"] == "motion_block" and obj["props"].get("highlight_phrase"):
-                props = obj["props"]
-                field = "quote" if obj["block_id"] == "quote_proof" else "headline"
-                if props.get(field):
-                    highlights.append((props, field, props[field], props["highlight_phrase"],
-                                       obj["block_id"] == "statement_hook"))
             for path, kind in _slot_paths(clip):
                 key = (start, order, clip_id, ".".join(map(str, path)))
                 grouped.setdefault(key, []).append((clip, path, kind, original))
@@ -407,10 +380,6 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
                 media["storage_key"] = key
             if kind == "video":
                 media["muted"] = True
-            if clip["object"]["kind"] == "motion_block":
-                media["path"] = f"slot-{number:02d}.{key.rsplit('.', 1)[1]}"
-                if path[-1] == 0:
-                    clip["source"] = {"url": key, "digest": digest}
             # Custom programs resolve resource.path by name; their code, props,
             # and preserved paths require separate publication review.
         else:
@@ -420,20 +389,6 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
                 clip["object"]["muted"] = True
             elif clip["object"]["kind"] == "web":
                 clip["object"]["view_id"] = f"view-{number:02d}"
-    for props, field, title, phrase, caseless in highlights:
-        # A highlight is a substring selector. Give the redacted selector an
-        # unambiguous opening marker and preserve its location and token widths.
-        pattern = re.compile(re.escape(phrase), re.IGNORECASE if caseless else 0)
-        if not pattern.search(title):
-            continue
-        digits = "".join(c for c in props[field] if c.isdigit())
-        redacted = [c if c.isspace() else digits[i % len(digits)] for i, c in enumerate(title)]
-        phrase_digits = props["highlight_phrase"].strip("[]")
-        marker = "[" + "".join(c if c.isspace() else phrase_digits[i % len(phrase_digits)]
-                               for i, c in enumerate(phrase[1:]))
-        for match in pattern.finditer(title):
-            redacted[match.start():match.end()] = marker
-        props[field], props["highlight_phrase"] = "".join(redacted), marker
     for slot, compiled_id, parent, key in text_targets:
         digest = hashlib.sha256(str(parent[key]).encode()).hexdigest()
         slot.setdefault("replacement_sha256", {})[compiled_id] = digest
@@ -547,13 +502,6 @@ def _media_refs(spec):
 
 
 _FONTS = {f["digest"]: f for f in (*FONT_FILES, *DISPLAY_FONTS.values())}
-_BLOCK_STYLE_KEYS = {
-    "theme", "chrome_mode", "camera_motion", "camera_preset", "backdrop_style", "layout_variant",
-    "logo_surface", "mode", "layout_mode", "layout", "role", "chart_type", "badge_icon", "icon",
-    "scale_emphasis", "accent_color",
-}
-
-
 def _strings(value, path=""):
     if isinstance(value, str):
         yield path, value
@@ -645,7 +593,7 @@ def audit_template(spec, slots, files, facts):
                     issues.append(_issue(cid, "unreviewed_object", "The native object contains unreviewed properties."))
                 if kind == "text" and "caption" in obj:
                     issues.append(_issue(cid, "private_text", "Compiled text retains a private caption binding."))
-            elif kind not in {"custom_component", "motion_block"}:
+            elif kind != "custom_component":
                 issues.append(_issue(cid, "unreviewed_object", "This object kind has no public review policy."))
             for path, value in _strings(clip.get("primitives") or {}):
                 key = path.rsplit(".", 1)[-1]
@@ -674,18 +622,6 @@ def audit_template(spec, slots, files, facts):
                         or any(p["text"] not in text for p in obj.get("parts", []))):
                     issues.append(_issue(cid, "private_text", "Retained text or text parts are missing a numbered replacement.",
                                          slot_code=codes.get("object.text")))
-            elif obj["kind"] == "motion_block":
-                try:
-                    validate_motion_block_props(obj["block_id"], obj["props"])
-                except (ValueError, KeyError):
-                    issues.append(_issue(cid, "unverified_props", "Motion block properties do not match a reviewed schema."))
-                    continue
-                for path, value in _strings(obj["props"], "object.props"):
-                    if path.rsplit(".", 1)[-1] in _BLOCK_STYLE_KEYS:
-                        continue
-                    if not _is_numbered_text(value, codes.get(path)):
-                        issues.append(_issue(cid, "private_text", f"Motion block text at {path} lacks its numbered replacement.",
-                                             slot_code=codes.get(path)))
     for program in spec.get("scene_programs", []):
         if not _scene_program_allowed(program):
             ids = [c["clip_id"] for t in spec["tracks"] for c in t["clips"] if c["scene_id"] == program["scene_id"]]
@@ -864,7 +800,7 @@ def load_composition_template(version) -> tuple[dict, dict]:
                 raise ValueError(f"Template reference digest mismatch: {name}")
             package.append(json.loads(ref["text"]))
         blueprint, spec = package
-        if (blueprint["format"] != "slot_blueprint_v1" or blueprint["variant"] != "composition"
+        if (blueprint["format"] != COMPOSITION_TEMPLATE_CAPABILITY
                 or blueprint["demo_video_spec"] != "demo_video_spec.json" or blueprint["public_eligible"] is not True
                 or spec["family"] != "video" or spec["format"] != 1):
             raise ValueError("Composition template has no eligible fixed video specification")
@@ -970,7 +906,7 @@ async def run_templatize(db, *, owner_id: UUID, composition_version_id: UUID,
     assets = [{"path": p, "sha256": hashlib.sha256(data).hexdigest(), "byte_size": len(data),
                "mime_type": mimetypes.guess_type(p)[0] or "application/octet-stream",
                "storage_key": f"template-media/{Path(p).name}"} for p, data in sorted(files.items())]
-    blueprint = {"format": "slot_blueprint_v1", "variant": "composition", "demo_video_spec": "demo_video_spec.json",
+    blueprint = {"format": COMPOSITION_TEMPLATE_CAPABILITY, "demo_video_spec": "demo_video_spec.json",
                  "edit_timing": edit_timing(version), "slots": slots, "assets": assets,
                  "attributions": credits, "public_eligible": eligible}
     package_spec = demo

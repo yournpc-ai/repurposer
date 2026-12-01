@@ -1,11 +1,11 @@
 /** MetaRow — the gray system-layer row (一切入流, the Claude Code anatomy):
- * system facts (step ticks, the run recap, focus events) render IN the
+ * system facts (step ticks and the run recap) render IN the
  * message flow as muted meta text — never as separate chrome anywhere.
  * Over-long text clamps (`lines`) and toggles on click (ctrl+o, translated). */
 
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Crosshair, RotateCcw, TriangleAlert } from "@/components/ui/icons"
+import { RotateCcw, TriangleAlert } from "@/components/ui/icons"
 
 import { Button } from "@/components/ui/button-clean"
 import type { FailureCheckpoint } from "@/components/chat/timeline/types"
@@ -40,18 +40,6 @@ export function MetaRow({
         {children}
       </Text>
     </div>
-  )
-}
-
-/** A canvas focus event (D8 修订 — 焦点入流): the tail row = the PENDING
- * focus (consumed on send); the same row rides a user message as its
- * persisted prefix. */
-export function FocusRow({ label }: { label: string }) {
-  const { t } = useTranslation()
-  return (
-    <MetaRow icon={<Crosshair />}>
-      {t("results.dock.focus", { name: label })}
-    </MetaRow>
   )
 }
 

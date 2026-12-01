@@ -93,7 +93,6 @@ from app.chat.activity_receipts import (
     SfxImportReceipt,
     SfxSearchReceipt,
     SkillReadReceipt,
-    SkillSavedReceipt,
     VideoReviewReceipt,
     VideoRevisionReceipt,
     VoiceSearchReceipt,
@@ -116,7 +115,7 @@ _INTERNAL_ID_RE = re.compile(
 )
 _FILE_PATH_RE = re.compile(r"(?:(?:/[\w.-]+){2,}|(?:apps|packages|src)/[\w./-]+)")
 _SNAKE_TOOL_RE = re.compile(
-    r"\b(?:update_focus|update_steps|set_step_status|set_composition_style|insert_motion_block|update_motion_block|"
+    r"\b(?:update_focus|update_steps|set_step_status|set_composition_style|"
     r"insert_visual_component|update_visual_component|insert_visual|update_visual|set_layer_order|animate_object|"
     r"set_mask|set_clip_speed|set_color_grade|inspect_source_frames|search_color_grades|get_color_grades|"
     r"insert_text|edit_text|generate_sfx|edit_audio_clip|set_transition|create_video|"
@@ -294,33 +293,7 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
     if tool_name == "inspect_source_frames":
         return {"kind": "source_frames"}
 
-    if tool_name == "insert_motion_block":
-        block = getattr(params, "block_id", None)
-        if isinstance(block, str) and block:
-            detail: dict[str, Any] = {"kind": "motion_block_insert", "block": block}
-            window = _format_window(
-                getattr(params, "start_seconds", None),
-                getattr(params, "end_seconds", None),
-            )
-            if window:
-                detail["window"] = window
-            return detail
-        return None
 
-    if tool_name == "update_motion_block":
-        patch = getattr(params, "props_patch", None)
-        aspects: list[str] = []
-        if isinstance(patch, dict):
-            keys = set(patch.keys())
-            for candidate_keys, aspect in _MOTION_ASPECT_MAP:
-                if keys & candidate_keys:
-                    aspects.append(aspect)
-                if len(aspects) >= 2:
-                    break
-        detail = {"kind": "motion_block_update"}
-        if aspects:
-            detail["aspects"] = aspects
-        return detail
 
     if tool_name == "insert_text":
         from_audio = getattr(params, "from_audio_clip_id", None)
@@ -449,7 +422,6 @@ _RECEIPT_TYPES = {
     "voice_search": VoiceSearchReceipt,
     "voice_selection": VoiceSelectionReceipt,
     "skill_read": SkillReadReceipt,
-    "skill_saved": SkillSavedReceipt,
 }
 
 

@@ -4,7 +4,6 @@ import { I18nextProvider } from "react-i18next"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createI18n } from "@/lib/i18n"
-import { PresetsShowcase } from "./PresetsShowcase"
 import { StudioShowcaseV2 } from "./StudioShowcaseV2"
 
 vi.mock("../motion", () => ({ useReducedMotion: () => false }))
@@ -42,11 +41,8 @@ describe("StudioShowcaseV2", () => {
     expect(videos.length).toBeGreaterThanOrEqual(1)
     expect(videos[0].autoplay).toBe(true)
 
-    // Switch right artifact tabs (Storyboard & Presets)
     fireEvent.click(screen.getByRole("tab", { name: "分镜方案" }))
     expect(screen.getByText(/点击任意一幕跳回视频/)).toBeTruthy()
-    fireEvent.click(screen.getByRole("tab", { name: "所用预设" }))
-    expect(screen.getByText(/Statement Hook \+ 对比分栏/)).toBeTruthy()
 
     // Trigger 1-click revision -> opens new "精修 · v2" tab
     const revBtns = screen.getAllByRole("button", { name: /白底加字幕胶囊/ })
@@ -57,21 +53,5 @@ describe("StudioShowcaseV2", () => {
 
     expect(screen.getByRole("tab", { name: "精修 · v2" }).getAttribute("aria-selected")).toBe("true")
     expect(screen.getAllByText(/抽检通过并精修字幕与标注/).length).toBeGreaterThan(0)
-  })
-})
-
-describe("PresetsShowcase", () => {
-  it("renders templates and studio presets without slash-skill syntax", () => {
-    const { container } = render(
-      <I18nextProvider i18n={createI18n("en")}>
-        <PresetsShowcase />
-      </I18nextProvider>,
-    )
-    expect(screen.getByText("Editing examples")).toBeTruthy()
-    expect(screen.getByText("Motion Blocks")).toBeTruthy()
-    expect(screen.getByText("Typography & Captions")).toBeTruthy()
-    expect(screen.getByText("Sound Lab & Music")).toBeTruthy()
-    expect(container.textContent).not.toContain("/promo-video")
-    expect(container.textContent).not.toContain("/Promotional")
   })
 })

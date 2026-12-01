@@ -5,7 +5,6 @@ import { createPortal } from "react-dom"
 import { Clapperboard, Film, Layers } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
-import { Badge } from "@/components/ui/badge-clean"
 import { Card } from "@/components/ui/card-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import {
@@ -107,16 +106,8 @@ export function SkillPicker({
 
   const renderRow = (option: SkillOption, flatIndex: number) => {
     const isExternal = option.reference.kind === "external"
-    const isBlueprint =
-      isExternal && option.capabilities.includes("slot_blueprint_v1")
-    const summary = option.blueprint_summary
-    const stylePresetKey = summary?.style_preset
-      ? `skills.picker.styles.${summary.style_preset}`
-      : null
-    const styleLabel = stylePresetKey
-      ? t(stylePresetKey, { defaultValue: summary?.style_preset ?? "" })
-      : null
-
+    const isTemplate =
+      isExternal && option.capabilities.includes("composition_template_v1")
     return (
       <div
         key={optionKey(option)}
@@ -144,19 +135,6 @@ export function SkillPicker({
                 {skillDisplayName(option, t)}
                 {option.version_number != null ? ` v${option.version_number}` : ""}
               </span>
-              {summary ? (
-                <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
-                  {t("skills.picker.blueprintMeta", {
-                    acts: summary.act_count,
-                    slots: summary.slot_count,
-                  })}
-                </span>
-              ) : null}
-              {styleLabel ? (
-                <Badge tone="neutral" size="sm" className="shrink-0">
-                  {styleLabel}
-                </Badge>
-              ) : null}
             </span>
             {option.description ? (
               <span className="block truncate text-[10px] text-muted-foreground">
@@ -169,7 +147,7 @@ export function SkillPicker({
             ) : null}
           </span>
         </button>
-        {isBlueprint && onPreviewSlotPromo ? (
+        {isTemplate && onPreviewSlotPromo ? (
           <button
             type="button"
             aria-label={t("skills.slotPreview.openAction")}

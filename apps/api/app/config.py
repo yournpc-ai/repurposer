@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     deepseek_cny_per_usd: float = Field(default=7.2, gt=0)
 
     # Database
-    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/repurposer"
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/rookie"
 
     # S3-compatible object storage (Volcengine TOS, AWS S3, MinIO, etc.)
     s3_endpoint_url: str

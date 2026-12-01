@@ -154,14 +154,10 @@ it("covers 100% of high-frequency video tools in TOOL_ACTIONS, en.ts, and zh.ts 
     "edit_audio_clip",
     "insert_visual_component",
     "update_visual_component",
-    "insert_motion_block",
-    "update_motion_block",
     "set_composition_style",
     "insert_text",
     "edit_text",
     "set_transition",
-    "save_composition_as_skill",
-    "instantiate_skill_blueprint",
     "prepare_video_materials",
     "capture_web",
     "analyze_brand",
@@ -211,7 +207,7 @@ function makeLocaleT(dict: Record<string, unknown>): TFunction {
   }) as unknown as TFunction
 }
 
-it("renders deterministic semantic parameter labels in both ZH and EN for all 8 high-frequency tools", () => {
+it("renders deterministic semantic parameter labels in both ZH and EN for high-frequency tools", () => {
   const tZh = makeLocaleT(zh as unknown as Record<string, unknown>)
   const tEn = makeLocaleT(en as unknown as Record<string, unknown>)
 
@@ -222,20 +218,6 @@ it("renders deterministic semantic parameter labels in both ZH and EN for all 8 
       zhDone: "已切换整片为Vox 报刊风格",
       enActive: "Switching style to Vox Editorial",
       enDone: "Switched style to Vox Editorial",
-    },
-    {
-      detail: { kind: "motion_block_insert", block: "data_chart", window: "12–17s" },
-      zhActive: "加入数据图表幕（12–17s）",
-      zhDone: "已加入数据图表幕（12–17s）",
-      enActive: "Adding Data Chart act (12–17s)",
-      enDone: "Added Data Chart act (12–17s)",
-    },
-    {
-      detail: { kind: "motion_block_update", aspects: ["camera", "callout"] },
-      zhActive: "调整动效幕 · 镜头运镜 / 焦点标注",
-      zhDone: "已调整动效幕 · 镜头运镜 / 焦点标注",
-      enActive: "Updating motion block · camera / callouts",
-      enDone: "Updated motion block · camera / callouts",
     },
     {
       detail: { kind: "text_insert", preset: "lower_third_tag", position: "bottom_left", snippet: "SARAH LIN" },

@@ -292,8 +292,6 @@ def _visual_layers(clip: dict, role: str) -> set[str]:
         layers.add("object_grade")
     if clip.get("animations"):
         layers.add("animated")
-    if obj.get("block_id") == "ui_montage" and obj.get("props", {}).get("layout_mode") == "cascade_3d":
-        layers.add("explicit_3d")
     if role == "overlay":
         layers.add("overlay")
     return layers
@@ -334,18 +332,14 @@ def _editorial_rhythm(spec: dict[str, Any], windows: list[SceneWindow]) -> dict[
                 if role == "main":
                     picture_spans.extend(spans)
                 box = obj.get("layout") or {}
-                if role == "overlay" and obj["kind"] in {"image", "video", "web", "motion_block", "custom_component"}:
+                if role == "overlay" and obj["kind"] in {"image", "video", "web", "custom_component"}:
                     if 0 < box.get("width", 0) < spec["width"] and 0 < box.get("height", 0) < spec["height"]:
                         inset_spans.extend(spans)
             if obj["kind"] == "video" and not obj.get("muted", False):
                 sound.add("source_audio")
             for resource in obj.get("resources", []):
                 media_type = resource.get("content_type", "")
-                if obj["kind"] == "motion_block":
-                    # Native video slots default to muted; a block can also force mute.
-                    if media_type.startswith("video/") and resource.get("muted") is False:
-                        sound.add("resource_audio_possible")
-                elif obj["kind"] == "custom_component" and media_type.startswith(("audio/", "video/")):
+                if obj["kind"] == "custom_component" and media_type.startswith(("audio/", "video/")):
                     sound.add("resource_audio_possible")
         if any(a < d and c < b for a, b in picture_spans for c, d in inset_spans):
             layers.add("inset_overlay")
@@ -1014,8 +1008,8 @@ async def _delivered_output(
     if render_status != "completed" or not isinstance(video_key, str) or not video_key:
         raise ReviewError("this Output has no completed delivered video file")
     location = video_key.lstrip("/")
-    if location.startswith((storage.EXPORT_PREFIX, storage.LEGACY_EXPORT_PREFIX)):
-        location = storage.export_root("") + location
+    if location.startswith(storage.EXPORT_PREFIX):
+        location = storage.export_root() + location.removeprefix(storage.EXPORT_PREFIX)
     if storage.is_export_location(location) and not storage.matches_export_location(location, owner_id, project_id, output.id):
         raise ReviewError("This export location does not belong to the selected Output.")
     if ".." in location.split("/") or (

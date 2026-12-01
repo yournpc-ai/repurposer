@@ -5,7 +5,7 @@ import { bundle } from "@remotion/bundler";
 import { COMPONENT_DEPENDENCIES, type ComponentSourceBundle } from "./contract";
 import { scopedImports } from "./policy";
 import { browserExecutable, renderRoot } from "./platform";
-import type { VideoMotionBlockObject } from "@repurposer/video-spec";
+import type { VideoCustomComponentObject } from "@repurposer/video-spec";
 import type { IsolatedRequest } from "./sidecar";
 import { renderRawVideo } from "../video/raw";
 import { createMotionKitWebpack, TAILWIND_CSS_ENTRY, VIDEO_REMOTION_SRC } from "../video/tailwindWebpack";
@@ -48,18 +48,13 @@ export function RegisteredScene(props) {
   return <Props.Provider value={{props, selected}}><Root/></Props.Provider>;
 }`;
 
-async function writeComponent(work: string, source: ComponentSourceBundle, resources: VideoMotionBlockObject["resources"]) {
+async function writeComponent(work: string, source: ComponentSourceBundle, resources: VideoCustomComponentObject["resources"]) {
   const dir = path.join(work, source.program_digest);
   await fs.mkdir(dir);
   const shimPath = path.join(dir, "shim.tsx");
   const project = source.project;
-  await fs.writeFile(shimPath, shim + "\nconst compositionId = " + JSON.stringify(project?.composition_id ?? "Scene")
+  await fs.writeFile(shimPath, shim + "\nconst compositionId = " + JSON.stringify(project.composition_id)
     + ";\nlet resources = " + JSON.stringify(resources.map(({path, url}) => ({path, url}))) + ";");
-  if (!project) {
-    const generated = path.join(dir, "scene.tsx");
-    await fs.writeFile(generated, 'import React from "react";\nimport {AbsoluteFill,Sequence,Series,useCurrentFrame,useVideoConfig,interpolate,spring,Easing,random} from "./shim";\n' + source.code);
-    return generated;
-  }
   for (const file of project.files) {
     const destination = path.join(dir, "project", file.path);
     await fs.mkdir(path.dirname(destination), { recursive: true });
@@ -93,7 +88,7 @@ async function main() {
   const { spec, component_sources, frameRange }: IsolatedRequest = JSON.parse(await fs.readFile(requestPath, "utf8"));
   const work = path.dirname(requestPath);
   const imports = [], registry = [];
-  const resources = new Map<string, VideoMotionBlockObject["resources"]>();
+  const resources = new Map<string, VideoCustomComponentObject["resources"]>();
   for (const track of spec.tracks) for (const { object } of track.clips) {
     if (object.kind !== "custom_component") continue;
     // Equal digests pin identical ordered image identities, even if two

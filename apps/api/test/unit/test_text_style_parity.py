@@ -15,23 +15,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 
 import pytest
 
 
-from app.chat.editor import (
-    ClipArgs,
-    EditTextArgs,
-    InsertTextArgs,
-    InspectTimelineArgs,
-    edit_clip,
-    execute_editor,
-)
 
 
-from app.chat.prompts import assemble_video_round
 
 
 from app.editing.alignment import NarrationPayload, NarrationSentence, NarrationWord
@@ -46,21 +37,16 @@ from app.editing.narration_audio import narration_audio_ops
 from app.editing.presets import expand_preset
 
 
-from app.editing.revisions import RevisionInputError, edit_text
+from app.editing.revisions import edit_text
 
 
 from app.editing.schemas import (
-    Animation,
-    AudioObject,
     Clip,
     ClipSource,
     CompositionContent,
-    Easing,
-    Keyframe,
     LayoutBox,
     Scene,
     SourceBinding,
-    SourceCaptionDerivation,
     SpeechObject,
     TextObject,
     TextShadow,
@@ -69,9 +55,7 @@ from app.editing.schemas import (
     TimeRange,
     Timeline,
     Track,
-    Transform,
     VersionSettings,
-    speech_text_digest,
 )
 
 
@@ -82,10 +66,7 @@ from app.editing.source_selection import SourceSentence
 
 
 from app.editing.store import (
-    apply_composition_edits,
     content_digest_of,
-    content_of,
-    get_video_version,
 )
 
 
@@ -98,19 +79,10 @@ from app.editing.text_presets import TEXT_STYLE_PRESETS
 from app.editing.video_spec import compile_video_spec
 
 
-from app.models.tables import (
-    Conversation,
-    Message,
-    NarrationAlignment,
-    Project,
-    SourceSnapshot,
-)
 
 
-from app.tools.project_context import load_project_context
 
 
-from test.support.db_helpers import _project, _user
 
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -169,8 +141,8 @@ process.stdout.write(JSON.stringify({ textPresets: TEXT_STYLE_PRESETS, styleCapt
     assert STYLE_PRESETS["kinetic_anime"]["caption_style"] == TEXT_STYLE_PRESETS["bold_impact"]
 
 
-def test_legacy_text_style_zero_digest_drift_and_zod_validation():
-    legacy_style = TextStyle(
+def test_default_text_style_round_trip_and_zod_validation():
+    default_style = TextStyle(
         font_size=42,
         color="#FFFFFF",
         background=None,
@@ -178,7 +150,7 @@ def test_legacy_text_style_zero_digest_drift_and_zod_validation():
         align="center",
         line_height=1.3,
     )
-    dumped = legacy_style.model_dump(mode="json")
+    dumped = default_style.model_dump(mode="json")
     for omitted_key in (
         "background_mode",
         "background_opacity",
@@ -202,14 +174,14 @@ def test_legacy_text_style_zero_digest_drift_and_zod_validation():
                     order=0,
                     clips=[
                         Clip(
-                            clip_id="clp_legacy_txt",
+                            clip_id="clp_caption",
                             range=TimeRange(start=0, end=180000),
                             object=TextObject(
                                 kind="text",
-                                object_id="obj_legacy_txt",
-                                text="Legacy caption stays byte-identical",
+                                object_id="obj_caption",
+                                text="Default caption style",
                                 layout=LayoutBox(x=160, y=900, width=1600, height=120),
-                                style=legacy_style,
+                                style=default_style,
                             ),
                         )
                     ],
@@ -261,7 +233,7 @@ process.stdout.write(JSON.stringify({
     }
 
 
-def test_caption_creation_defaults_inherit_style_or_clean_broadcast_without_black_box():
+def test_caption_creation_defaults_inherit_style_or_cinema_clean_without_black_box():
     audio_id = uuid4()
     audio_digest = "b" * 64
     alignment_id = uuid4()
@@ -423,7 +395,7 @@ def test_caption_creation_defaults_inherit_style_or_clean_broadcast_without_blac
     from app.editing.edits import apply_ops
     derived_base = apply_ops(nar_base, nar_ops, {audio_id: audio_digest})
     derived_bg_edited, _ = edit_text(
-        derived_base, scope="all_derived_captions", preset_id="clean_broadcast", background="#F6F5F0", background_mode="box"
+        derived_base, scope="all_derived_captions", preset_id="cinema_clean", background="#F6F5F0", background_mode="box"
     )
     derived_style = next(
         c for t in derived_bg_edited.timeline.tracks for c in t.clips if c.object.kind == "text"
@@ -457,8 +429,21 @@ def test_catalog_prompt_index_exposes_top10_text_style_presets_and_top10_fonts()
             assert hashlib.sha256(font_path.read_bytes()).hexdigest() == DISPLAY_FONTS[entry["id"]]["digest"]
 
 
+def test_pinned_font_resources_include_requested_faces_and_emoji():
+    from app.editing.fonts import FONT_FAMILY, FONT_ID, font_ref_for_id, font_resources
+
+    digest = font_ref_for_id(FONT_ID)["digest"]
+    requested = font_resources(FONT_ID, digest, {500, 800, 900})
+    assert {f["weight"] for f in requested if f["family"] == FONT_FAMILY} == {400, 700, 900}
+    emoji, = (f for f in requested if f["family"] == "Noto Emoji")
+    assert "U+1F000-1FAFF" in emoji["unicode_range"]
+    assert all(f["font_set_digest"] == digest for f in requested)
+    with pytest.raises(ValueError, match="unsupported font resource"):
+        font_resources(FONT_ID, "0" * 64, {400})
+
+
 @pytest.mark.parity
-def test_top10_presets_legacy_aliases_independent_fonts_and_py_ts_resolver_parity():
+def test_top10_presets_independent_fonts_and_py_ts_resolver_parity():
     from app.editing.edits import apply_ops
     from app.editing.revisions import insert_text_ops
     from app.editing.styles import resolve_style_tokens
@@ -471,7 +456,10 @@ def test_top10_presets_legacy_aliases_independent_fonts_and_py_ts_resolver_parit
             timeline=Timeline(tracks=[Track(track_id="trk_main", kind="visual", role="main", order=0, clips=[])]),
         )
 
-    # 1. Legacy alias bilingual_cinema resolves cleanly to cinema_glass with independent font_id preserved across style edits
+    with pytest.raises(ValueError, match="unsupported text preset"):
+        resolve_text_preset_token("bilingual_cinema", None)
+
+    # An explicit font selection survives style edits.
     base = _make_content(CompositionStyle(preset_id="swiss_paper"))
     ops, _ = insert_text_ops(
         base,
@@ -481,7 +469,7 @@ def test_top10_presets_legacy_aliases_independent_fonts_and_py_ts_resolver_parit
         clip_id="clp_bi",
         object_id="obj_bi",
         role="caption",
-        preset_id="bilingual_cinema",
+        preset_id="cinema_glass",
         font_id="smiley-sans",
     )
     updated = apply_ops(base, ops, {})
@@ -534,12 +522,12 @@ def test_top10_presets_legacy_aliases_independent_fonts_and_py_ts_resolver_parit
     box_style = next(c for t in edited_box.timeline.tracks for c in t.clips if c.clip_id == "clp_guard_ins").object.style
     assert box_style.background_mode == "box"
 
-    # 3. Verify Python <-> TS zero drift for resolve_text_preset_token across active + legacy IDs
+    # 3. Verify Python <-> TS zero drift for resolve_text_preset_token across canonical IDs
     cases = [
         ("cinema_glass", None),
-        ("bilingual_cinema", resolve_style_tokens(CompositionStyle(preset_id="vox_editorial"))),
-        ("clean_broadcast", None),
-        ("apple_minimal_light", None),
+        ("cinema_glass", resolve_style_tokens(CompositionStyle(preset_id="vox_editorial"))),
+        ("cinema_clean", None),
+        ("minimal_ink", None),
         ("lower_third_tag", resolve_style_tokens(CompositionStyle(preset_id="vox_editorial"))),
     ]
     py_resolved = [resolve_text_preset_token(pid, tok) for pid, tok in cases]

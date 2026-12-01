@@ -25,10 +25,8 @@ from app.models.schemas import (
     CompareVideoFramesArgs,
     SearchSfxArgs,
     SelectMusicArgs,
-    SelectVideoPresetArgs,
     SelectVoiceArgs,
     ShowMusicCandidatesArgs,
-    ShowVideoPresetsArgs,
     ShowVoiceCandidatesArgs,
 )
 
@@ -85,35 +83,6 @@ _LOAD_SKILL_TOOL = ChatTool(
     params_model=LoadSkillArgs, terminal=False, batchable=True, quiet_interim=True,
     presentation=ToolPresentation(kind="read", active_key="chat.activity.skillRead",
                                   done_key="chat.activity.skillReadDone", receipt_kind="skill_read"),
-)
-
-
-def _show_video_presets_tool() -> ChatTool:
-    from app.editing.presets import PRESET_REGISTRY
-    from app.tools.video.presets import MOTION_PREVIEW_CATALOG
-
-    return ChatTool(
-        name="show_video_presets",
-        presentation=NATIVE_PRESENTATION,
-        terminal=False,
-        description=(
-            "用真实动态预览展示 2–4 个不同且兼容的原生 Preset 候选。preset_ids 只能取自以下注册表："
-            + ", ".join([*PRESET_REGISTRY, *MOTION_PREVIEW_CATALOG])
-            + "。标题、预览媒体、时长和摘要由服务端推导。展示比较后结束本轮，用户可在后续消息中按序号选择。此操作不创建版本、选择、Run 或制作意图。"
-        ),
-        params_model=ShowVideoPresetsArgs,
-    )
-
-
-_SELECT_VIDEO_PRESET_TOOL = ChatTool(
-    name="select_video_preset",
-    presentation=NATIVE_PRESENTATION,
-    terminal=False,
-    description=(
-        "记录用户从之前已结算的 Preset 候选集中按序号作出的选择。只传 candidate_set_id 和从零起的 member_index。服务端解析已保存的候选并更新原卡片。"
-        "不会修改 CompositionVersion、创建 Run 或表示授权制作。应用效果须实际编写完整 Composition 或所属 Clip，不能将预设 ID 当作编辑操作。"
-    ),
-    params_model=SelectVideoPresetArgs,
 )
 
 
@@ -344,7 +313,7 @@ def tools_for_bound_skill(tools: list[ChatTool], skill: object | None) -> list[C
 
     excluded = set()
     if not isinstance(skill, ExternalSkillReference):
-        excluded = {tool.name for tool in _skill_authoring_read_tools()} | {"instantiate_skill_blueprint"}
+        excluded = {tool.name for tool in _skill_authoring_read_tools()}
     if not component_bake_supported():
         excluded.update({"insert_visual_component", "update_visual_component"})
     return sorted((tool for tool in tools if tool.name not in excluded), key=lambda tool: tool.name)
@@ -353,8 +322,6 @@ def tools_for_bound_skill(tools: list[ChatTool], skill: object | None) -> list[C
 _CATALOG_TOOL_KEYS: dict[str, tuple[str, str]] = {
     "get_music": ("chat.inspecting.music", "chat.inspectingDone.music"),
     "get_voices": ("chat.inspecting.voices", "chat.inspectingDone.voices"),
-    "search_blocks": ("chat.activity.searchBlocks", "chat.activity.searchBlocksDone"),
-    "get_blocks": ("chat.activity.getBlocks", "chat.activity.getBlocksDone"),
     "search_text_presets": ("chat.activity.searchTextPresets", "chat.activity.searchTextPresetsDone"),
     "get_text_presets": ("chat.activity.getTextPresets", "chat.activity.getTextPresetsDone"),
     "search_color_grades": ("chat.activity.searchColorGrades", "chat.activity.searchColorGradesDone"),
@@ -388,8 +355,6 @@ def _video_project_tools() -> list[ChatTool]:
             presentation=ToolPresentation(kind="read", active_key="chat.activity.videoReview",
                                           done_key="chat.activity.videoReviewDone"),
         ),
-        _show_video_presets_tool(),
-        _SELECT_VIDEO_PRESET_TOOL,
         _SEARCH_SFX_TOOL,
         _IMPORT_SFX_TOOL,
         _SHOW_MUSIC_CANDIDATES_TOOL,

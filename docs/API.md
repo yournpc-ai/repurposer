@@ -261,6 +261,31 @@ DELETE /api/v1/projects/{project_id}
 
 `PUT` applies a partial field update; `DELETE` checks unresolved external effects and holds under the project lock, returns 409 while they remain, and otherwise deletes the owned project (204).
 
+### Workbench and Live version preview
+
+```http
+GET /api/v1/projects/{project_id}/workbench
+POST /api/v1/projects/{project_id}/compositions/{version_id}/runtime-bundle
+GET /api/v1/projects/{project_id}/compositions/{version_id}/runtime-bundle/{token}/{asset_path}
+```
+
+The owner-scoped workbench returns `compositions[].versions[]`. Each version carries its immutable `version_id`, `content_digest` and `supports_html_runtime`. Studio uses Live playback when supported. Versions containing custom TSX use the storyboard preview.
+
+The authenticated POST takes the selected **version ID** and no request body. It compiles fixed media and returns 201 with `entry_url`, `manifest` and `audio_events`. The manifest provenance pins the composition ID, version ID, content digest and runtime digest. A missing or unowned version returns 404. An incompatible version or missing fixed media returns 422.
+
+Load the returned entry URL in the sandboxed iframe. The GET streams the entry or bundle assets, including byte ranges (206). Its token is bound to the login session, project, version and digest for up to 15 minutes. The entry also requires the HttpOnly cookie issued by the POST.
+
+### Composition templates and numbered slots
+
+```http
+POST /api/v1/skills/templatize
+GET /api/v1/skills/{skill_version_id}/slot-preview
+```
+
+`templatize` accepts `composition_version_id`, optional `publish_ready_check` (default `true`) and optional `save` (default `false`). It returns the redacted `demo_video_spec`, `blueprint`, numbered `slots`, `assets` with SHA-256, `attributions`, `public_eligible`, `blocking_issues` and a nullable `skill_version_id`. Set `publish_ready_check=false` to inspect rights issues. A failed rights check with `publish_ready_check=true` or `save=true` returns 422. When the audit passes, the route stages the approved demo assets in object storage. A successful save creates or reuses an immutable Skill version with capability `composition_template_v1`. A missing or unowned composition version returns 404.
+
+The authenticated `slot-preview` GET accepts an owned Skill version or a published showcase template. A saved `composition_template_v1` returns a `video_spec`, `duration_s`, numbered `slots` and `copyable_checklist` in the requested `locale` (`zh` or `en`). Composition templates use the saved demo and expose video, image and text slots for the Home **Use template** form.
+
 ## 7. Asset Upload
 
 The primary flow is **direct-to-storage** via a presigned PUT URL; the multipart endpoint below remains as a fallback:

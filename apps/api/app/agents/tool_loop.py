@@ -1559,12 +1559,12 @@ class ToolLoopAgent:
                     offered_names = [
                         t.name for t in (round_tools if assembled.enforce_offered_tools else active_tools)
                     ]
-                    if call.name in {"create_video", "instantiate_skill_blueprint"} and (
-                        version_saved or "update_motion_block" in offered_names or "apply_composition_edits" in offered_names
+                    if call.name == "create_video" and (
+                        version_saved or "edit_text" in offered_names or "apply_composition_edits" in offered_names
                     ):
                         unknown_feedback = (
                             f"作品初稿已存在，当前阶段不再提供 {call.name} 重建。"
-                            "请直接对现有版本使用局部编辑工具（如 update_motion_block、trim_clip、edit_text、"
+                            "请直接对现有版本使用局部编辑工具（如 trim_clip、edit_text、"
                             "apply_composition_edits、generate_sfx、preview_range、export_video）完成修改与交付。"
                         )
                     else:

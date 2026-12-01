@@ -42,7 +42,6 @@ from app.skills.store import get_skill_version
 
 _PACKS_ROOT = Path(__file__).parent.resolve()
 _LIBRARY_PATH = "gallery/api/library.json"
-_LEGACY_TEMPLATE_PATH = "video-template.json"
 _CATEGORIES = {
     "opening",
     "camera",
@@ -169,7 +168,7 @@ def _resource(source: SkillSource | SkillMedia) -> SkillPackageResource:
 def _readable_text_path(path: PurePosixPath) -> bool:
     value = path.as_posix()
     return (
-        value in {"SKILL.md", _LIBRARY_PATH, _LEGACY_TEMPLATE_PATH}
+        value in {"SKILL.md", _LIBRARY_PATH}
         or value.startswith(("references/", "demos/", "template/", "assets/lib/"))
         or value == "assets/audio/ATTRIBUTION.md"
     ) and path.suffix.lower() in _TEXT_SUFFIXES
@@ -407,18 +406,13 @@ class SkillPackageReader:
                         values.append(path)
                 elif kind == "demos" and path.startswith("demos/"):
                     values.append(path)
-                elif kind == "template" and (
-                    path == _LEGACY_TEMPLATE_PATH or path.startswith("template/")
-                ):
+                elif kind == "template" and path.startswith("template/"):
                     values.append(path)
             return sorted(values)
 
         assert self._root is not None
         candidates: list[Path] = []
         if kind == "template":
-            legacy = self._root / _LEGACY_TEMPLATE_PATH
-            if legacy.exists() or legacy.is_symlink():
-                candidates.append(legacy)
             base = self._root / "template"
         else:
             base = self._root / {

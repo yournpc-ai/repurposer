@@ -52,7 +52,7 @@ import {
   useOptionalWorkbench,
   useWorkbench,
   type WorkbenchArtifact,
-  type WorkbenchPresetKind,
+  type AudioLibrarySection,
 } from "./WorkbenchContext"
 
 import { LiveRuntimeIframePlayer } from "./LiveRuntimeIframePlayer"
@@ -69,7 +69,6 @@ const LazySlotPreviewContent = lazy(() =>
   })),
 )
 
-const VisualPresetGalleryPanel = lazy(() => import("./VisualPresetGalleryPanel"))
 const MusicLibraryPanel = lazy(() => import("./MusicLibraryPanel"))
 const VoiceLibraryPanel = lazy(() => import("./VoiceLibraryPanel"))
 const SoundLabPanel = lazy(() => import("./SoundLabPanel"))
@@ -789,9 +788,7 @@ function VersionArtifactView({
 
   const selectedId = activeVersion?.version_id
   const digest = activeVersion?.content_digest
-  const hasInlineRuntime = activeVersion?.html_runtime != null && activeVersion.supports_html_runtime !== false &&
-    (activeVersion.supports_html_runtime !== true || Boolean(digest))
-  const usesHtmlRuntime = hasInlineRuntime || activeVersion?.supports_html_runtime === true
+  const usesHtmlRuntime = activeVersion?.supports_html_runtime
   const scrubStart = usesHtmlRuntime ? 0 : windowRange.start
   const scrubEnd = usesHtmlRuntime ? 0 : windowRange.end
   const resourceKey = JSON.stringify([projectId, selectedId, digest, usesHtmlRuntime, scrubStart, scrubEnd, reloadNonce])
@@ -799,13 +796,13 @@ function VersionArtifactView({
   const storyboard = current?.storyboard
 
   useEffect(() => {
-    if (!selectedId || hasInlineRuntime) return
+    if (!selectedId) return
     const controller = new AbortController()
     const { signal } = controller
     const load = async () => {
       try {
+        if (typeof usesHtmlRuntime !== "boolean" || !digest) throw new Error(t("workbench.player.loadError"))
         if (usesHtmlRuntime) {
-          if (!digest) throw new Error(t("workbench.player.loadError"))
           const preview = await fetchRuntimeBundle(projectId, selectedId, signal)
           if (!signal.aborted) setLoaded({ key: resourceKey, bundle: preview })
           return
@@ -837,7 +834,7 @@ function VersionArtifactView({
     }
     void load()
     return () => controller.abort()
-  }, [projectId, selectedId, digest, hasInlineRuntime, usesHtmlRuntime, scrubStart, scrubEnd, resourceKey, t])
+  }, [projectId, selectedId, digest, usesHtmlRuntime, scrubStart, scrubEnd, resourceKey, t])
 
   const scenes = useMemo(
     () =>
@@ -913,7 +910,7 @@ function VersionArtifactView({
     storyboard?.video_preview?.status === "ready"
       ? storyboard.video_preview.video_spec
       : null
-  const htmlRuntime = hasInlineRuntime ? activeVersion.html_runtime : current?.bundle
+  const htmlRuntime = current?.bundle
   const isPartialWindow = totalDuration > MAX_SCRUB_WINDOW_S + 0.1
   const exactOutputMatches =
     matchingOutput?.composition_version_id === activeVersion.version_id
@@ -1686,14 +1683,6 @@ function SkillArtifactView({ skillVersionId }: { skillVersionId: string }) {
         <div className="flex items-center gap-2 text-xs">
           <Sparkles className="size-3.5 text-muted-foreground" />
           <span className="font-medium text-foreground">{activeSkill.name}</span>
-          {activeSkill.blueprint_summary ? (
-            <Badge tone="neutral" size="sm">
-              {t("skills.slotPreview.durationMeta", {
-                duration: activeSkill.blueprint_summary.duration_s,
-                count: activeSkill.blueprint_summary.slot_count,
-              })}
-            </Badge>
-          ) : null}
         </div>
       )}
       <Suspense
@@ -1713,9 +1702,6 @@ function SkillArtifactView({ skillVersionId }: { skillVersionId: string }) {
       >
         <LazySlotPreviewContent
           skillVersionId={activeSkill.reference.skill_version_id}
-          defaultStylePreset={
-            activeSkill.blueprint_summary?.style_preset ?? undefined
-          }
           active
           embedded
         />
@@ -1724,14 +1710,14 @@ function SkillArtifactView({ skillVersionId }: { skillVersionId: string }) {
   )
 }
 
-function PresetsArtifactView({
-  initialKind = "block",
+function AudioLibraryView({
+  initialKind = "sounds",
 }: {
-  initialKind?: WorkbenchPresetKind
+  initialKind?: AudioLibrarySection
 }) {
   const { t } = useTranslation()
   const { openArtifact } = useWorkbench()
-  const [kind, setKind] = useState<WorkbenchPresetKind>(initialKind)
+  const [kind, setKind] = useState<AudioLibrarySection>(initialKind)
 
   useEffect(() => {
     setKind(initialKind)
@@ -1740,19 +1726,16 @@ function PresetsArtifactView({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="shrink-0 border-b border-subtle px-3 py-2">
-        <SegmentedControl<WorkbenchPresetKind>
+        <SegmentedControl<AudioLibrarySection>
           size="sm"
           variant="underline"
-          aria-label={t("workbench.tabs.presets")}
+          aria-label={t("visualGallery.sounds")}
           value={kind}
           onChange={(next) => {
             setKind(next)
-            openArtifact({ key: "presets", kind: "presets", presetTab: next })
+            openArtifact({ key: "sounds", kind: "sounds", section: next })
           }}
           options={[
-            { value: "block", label: t("visualGallery.blocks") },
-            { value: "text_preset", label: t("visualGallery.text") },
-            { value: "color_grade", label: t("visualGallery.colorGrades") },
             { value: "music", label: t("visualGallery.music") },
             { value: "voices", label: t("visualGallery.voices") },
             { value: "sounds", label: t("visualGallery.sounds") },
@@ -1772,12 +1755,10 @@ function PresetsArtifactView({
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             <MusicLibraryPanel view="grid" />
           </div>
-        ) : kind === "voices" ? (
+        ) : (
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             <VoiceLibraryPanel view="grid" />
           </div>
-        ) : (
-          <VisualPresetGalleryPanel key={kind} kind={kind} />
         )}
       </Suspense>
     </div>
@@ -1797,7 +1778,7 @@ function artifactTabIcon(artifact: WorkbenchArtifact) {
       return <ImageIcon className="size-3.5 shrink-0" />
     case "skill":
       return <Sparkles className="size-3.5 shrink-0" />
-    case "presets":
+    case "sounds":
       return <SlidersHorizontal className="size-3.5 shrink-0" />
   }
 }
@@ -1838,8 +1819,8 @@ function useResolveArtifactLabel() {
         )
         return skill?.name || t("workbench.tabs.slots")
       }
-      if (artifact.kind === "presets") {
-        return t("workbench.tabs.presets")
+      if (artifact.kind === "sounds") {
+        return t("visualGallery.sounds")
       }
       return artifact.title
     },
@@ -2183,7 +2164,7 @@ export function WorkbenchPane({
         ) : activeArtifact.kind === "skill" ? (
           <SkillArtifactView skillVersionId={activeArtifact.skillVersionId} />
         ) : (
-          <PresetsArtifactView initialKind={activeArtifact.presetTab} />
+          <AudioLibraryView initialKind={activeArtifact.section} />
         )}
       </div>
     </div>

@@ -1,9 +1,7 @@
 // Public contract surface of the video-spec family. This package never
 // imports React/Remotion — renderer adapters consume it from the outside.
 export {
-  tokenizeLine,
   transitionKinds,
-  motionBlockIds,
   stylePresetIds,
   backdropStyles,
   cardTreatments,
@@ -28,12 +26,11 @@ export type {
   VideoVisualMask,
   VideoSpec,
   VideoClip,
-  InteractiveBlockProps,
   VideoAnimation,
   VideoKeyframe,
   VideoTextObject,
   VideoTextPart,
-  VideoMotionBlockObject,
+  VideoCustomComponentObject,
 } from "./schema";
 export { ticksToFrames, secondsToTicks, ticksToSeconds, evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND } from "./timing";
 export type { SourceTimeMapping } from "./timing";

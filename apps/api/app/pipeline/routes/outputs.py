@@ -15,7 +15,8 @@ from app.pipeline.outputs import (
     output_to_response,
 )
 from app.platform.project_context import get_output_for_user
-from app.providers.storage import delete_file, is_export_location, presign_download, matches_export_location, resolve_stored_url
+from app.providers import storage
+from app.providers.storage import is_export_location, presign_download, matches_export_location, resolve_stored_url
 
 router = APIRouter()
 
@@ -90,4 +91,4 @@ async def delete_output(
     await db.delete(output)
     await db.commit()
     if owns_video and not await export_file_referenced(db, video_key, output_id):
-        await delete_file(video_key)
+        await storage.delete(video_key)

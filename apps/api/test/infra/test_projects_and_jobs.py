@@ -4,16 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from importlib import import_module
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
 import pytest
 from sqlalchemy import select, text
 
-from app.dependencies import get_current_user_required, get_db
 from app.models.schemas import AssetType
 from app.models.tables import Asset, Conversation, CreditTransaction, MediaJob, Message, Output, Project, SourceSnapshot, Wallet
 from app.pipeline import export_jobs, media_jobs
@@ -151,7 +147,7 @@ async def test_delete_output_keeps_snapshot_owned_bytes(database, monkeypatch):
 
     uid, pid, _ = await seed(database)
     unlink = AsyncMock()
-    monkeypatch.setattr(import_module("app.pipeline.routes.outputs"), "delete_file", unlink)
+    monkeypatch.setattr(import_module("app.providers.storage"), "delete", unlink)
     async with database() as db:
         output = await db.scalar(select(Output).where(Output.project_id == pid))
         key = f"{export_root()}{uid}/{pid}/{output.id}.mp4"
@@ -318,12 +314,8 @@ async def test_chat_and_asset_worker_materialize_one_understanding(database, mon
 from uuid import UUID, uuid4
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.config import settings
-from app.models.database import Base
 from app.models.schemas import ExternalSkillReference
 from app.models.tables import SkillVersion, User
 from app.skills.resolution import list_available_skills, resolve_chat_skill
@@ -398,11 +390,6 @@ async def test_skill_versions_round_trip_append_and_enforce_owner(database):
             await get_skill_version(db, owner_id=other_id, skill_version_id=first.id)
 
     async with database() as db:
-        # Pre-digest rows replay by their complete persisted draft, without a
-        # backfill that would violate the production immutability trigger.
-        legacy = await db.get(SkillVersion, second.id)
-        legacy.version_digest = None
-        await db.commit()
         replay, replayed = await import_external_skill(
             db, owner_id=owner_id, draft=_draft(b"\nAdaptive detail.")
         )

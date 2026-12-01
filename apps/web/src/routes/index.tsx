@@ -9,7 +9,6 @@ import { LandingV2Faq } from "@/components/landing/v2/LandingV2Faq"
 import { LandingV2Footer } from "@/components/landing/v2/LandingV2Footer"
 import { LandingV2Header } from "@/components/landing/v2/LandingV2Header"
 import { LandingV2Hero } from "@/components/landing/v2/LandingV2Hero"
-import { PresetsShowcase } from "@/components/landing/v2/PresetsShowcase"
 import { StudioShowcaseV2 } from "@/components/landing/v2/StudioShowcaseV2"
 
 export const Route = createFileRoute("/")({
@@ -72,7 +71,6 @@ function LandingPage() {
           <LandingV2Hero />
           <StudioShowcaseV2 />
           <FilmsMarquee />
-          <PresetsShowcase />
           <LandingV2Faq />
         </main>
         <LandingV2Footer />

@@ -2,7 +2,6 @@
 
 import json
 import re
-from fractions import Fraction
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid5
 
@@ -11,11 +10,12 @@ from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
 from app.agents.tool_progress import current_call_id, current_group_id
-from app.chat.editor_create import CreateVideoArgs, SelectedMotionBlock
+from app.chat.editor_create import CreateVideoArgs
 from app.chat.visual_components import InsertVisualComponentArgs, UpdateVisualComponentArgs, visual_component_ops
 from app.tools.video.components import ComponentError
-from app.skills.blueprint import InstantiateSkillBlueprintArgs, music_clips_for_window
-from app.editing.catalog import SoundRecipeId, SoundTuneArgs, VoiceId
+from app.editing.revisions import music_clips_for_window
+from app.editing.sources import snapshot_accessible_in_project
+from app.editing.catalog import SoundRecipeId, SoundTuneArgs
 from app.editing.color_grades import ColorGradePresetId
 from app.editing.edits import AddClip, AddTrack, BindSource, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
 from app.editing.revisions import TextPosition
@@ -25,8 +25,6 @@ from app.editing.schemas import (
     BlendMode,
     ClipSource,
     EditTarget,
-    MotionBlockObject,
-    ProductShowcaseProps,
     SpeechObject,
     TimeRange,
     Transition,
@@ -460,58 +458,6 @@ class SetTransitionArgs(BaseModel):
         return self
 
 
-class InsertMotionBlockArgs(SelectedMotionBlock):
-    start_seconds: float = Field(ge=0, allow_inf_nan=False, description="Inclusive start time on timeline.")
-    end_seconds: float = Field(gt=0, allow_inf_nan=False, description="Exclusive end time on timeline.")
-    resources: list[UUID] | None = Field(
-        default=None, max_length=16,
-        description="Ordered image or captured webpage snapshot IDs matching the slots returned by get_blocks.",
-    )
-    view_id: str | None = Field(
-        default=None, max_length=120,
-        description="Optional view_id when passing a webpage snapshot in resources.",
-    )
-
-    @model_validator(mode="after")
-    def check_range(self):
-        if self.end_seconds <= self.start_seconds:
-            raise ValueError("end_seconds must exceed start_seconds.")
-        return self
-
-
-class MotionBlockPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    clip_id: str = Field(min_length=1, max_length=64)
-    props_patch: dict[str, Any] = Field(
-        min_length=1,
-        description="Partial props for the existing block. Inspect its schema with get_blocks.",
-    )
-
-
-class UpdateMotionBlockArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Target clip_id for a single update.")
-    props_patch: dict[str, Any] | None = Field(
-        default=None,
-        min_length=1,
-        description="Partial props for a single block update. Inspect its schema with get_blocks.",
-    )
-    patches: list[MotionBlockPatch] | None = Field(
-        default=None,
-        min_length=1,
-        max_length=16,
-        description="Batch list of {clip_id, props_patch} updates applied atomically in one version.",
-    )
-
-    @model_validator(mode="after")
-    def _validate_patch(self):
-        if self.patches:
-            return self
-        if not self.clip_id or not self.props_patch:
-            raise ValueError("Provide either (clip_id and props_patch) or a non-empty patches list.")
-        return self
-
-
 class PreviewRangeArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["range"] = "range"
@@ -557,10 +503,6 @@ class SetCompositionStyleArgs(BaseModel):
     theme: Literal["dark", "light"] | None = Field(
         default=None,
         description="Optional light/dark polarity override on top of the preset.",
-    )
-    override_block_styles: bool = Field(
-        default=True,
-        description="When true (default), strip per-block theme/accent/backdrop overrides so all motion blocks inherit the new style uniformly. Set false to keep existing local per-block overrides.",
     )
     update_captions: bool = Field(
         default=True,
@@ -739,18 +681,6 @@ class EditTextArgs(BaseModel):
         return self
 
 
-class SaveCompositionAsSkillArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: str = Field(
-        min_length=2, max_length=64,
-        description="Kebab-case Skill slug (e.g. 'oxvalue-promo-blueprint') shown in the / SkillPicker.",
-    )
-    description: str = Field(
-        min_length=4, max_length=400,
-        description="Short description of the multi-act style, pacing, and ideal remake use case.",
-    )
-
-
 class InspectTimelineArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     offset: int = Field(default=0, ge=0, description="First clip index, starting at zero.")
@@ -903,19 +833,8 @@ EDITOR_TOOLS = (
                  UpdateVisualComponentArgs, "updateVisualComponent"),
     _editor_tool(
         "create_video",
-        "Create the first editable draft. In shots, arrange custom TSX (visual_component), fixed media, titles and native blocks (block_id + props) in playback order. Any shot may be silent. Add one aligned dialogue track across shots with insert_audio. Native blocks also support per-shot narration, resources and transitions.",
+        "Create the first editable draft. In shots, arrange custom TSX (visual_component), fixed media and editable titles in playback order. Any shot may be silent. Add one aligned dialogue track across shots with insert_audio.",
         CreateVideoArgs, "createVideo",
-    ),
-    _editor_tool(
-        "instantiate_skill_blueprint",
-        "Instantiate a bound slot_blueprint_v1 Skill into a fresh editable multi-act Composition by filling every act's replaceable slots (fresh copy, metrics, webpage/image resources, and per-act narration). Adapts act durations to measured narration + breathing room and re-anchors SFX automatically.",
-        InstantiateSkillBlueprintArgs, "instantiateSkill",
-    ),
-    _editor_tool(
-        "save_composition_as_skill",
-        "Save the current multi-act Composition as an owner-scoped reusable Skill (SKILL.md + privacy-stripped references/blueprint.json) that appears immediately in the / SkillPicker for future remakes.",
-        SaveCompositionAsSkillArgs, "saveSkill",
-        receipt_kind="skill_saved",
     ),
     _editor_tool(
         "extend_still", "Extend the closing static image, shape or title by additional seconds. Other tracks retain their duration.",
@@ -954,7 +873,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_clip_speed",
-        "Change a clip's playback_rate (0.25x slow-motion to 4.0x fast-forward) with preserve_pitch (default true) and optional ripple shift. Works uniformly across video, audio, text, image, shape, and motion blocks while scaling clip keyframes.",
+        "Change a clip's playback_rate (0.25x slow-motion to 4.0x fast-forward) with preserve_pitch (default true) and optional ripple shift. Works uniformly across video, audio, text, image and shape clips while scaling clip keyframes.",
         SetClipSpeedArgs, "setClipSpeed",
     ),
     _editor_tool(
@@ -985,19 +904,8 @@ EDITOR_TOOLS = (
         GenerateSfxArgs, "generateSfx",
     ),
     _editor_tool(
-        "insert_motion_block",
-        "Insert the selected native motion block below captions using the validated props from get_blocks. "
-        "Pass captured webpage or image snapshot IDs in resources for product_showcase, device_mockup (primary then mobile), optional chat result, or CTA logo.",
-        InsertMotionBlockArgs, "insertMotionBlock",
-    ),
-    _editor_tool(
-        "update_motion_block",
-        "Patch declarative props on one existing motion_block clip only (e.g. entrance_duration_s, backdrop_style, camera_preset, callout_steps, cursor, highlight_at_s, items[].reveal_at_s, theme), leaving all other tracks and clips unchanged. Check already_saved_this_turn props_before/after before relative adjustments.",
-        UpdateMotionBlockArgs, "updateMotionBlock",
-    ),
-    _editor_tool(
         "set_composition_style",
-        "Atomically apply a first-class orthogonal visual style preset (institutional_dark, swiss_paper, vox_editorial, kinetic_anime) across the entire composition — updating canvas background, motion block inheritance, derived captions (never touching independent captions or non-caption text), and optional transitions while leaving all audio tracks untouched.",
+        "Atomically apply a first-class orthogonal visual style preset (institutional_dark, swiss_paper, vox_editorial, kinetic_anime) across the entire composition — updating canvas background, derived captions (never touching independent captions or non-caption text), and optional transitions while leaving all audio tracks untouched.",
         SetCompositionStyleArgs, "setCompositionStyle",
     ),
     _editor_tool(
@@ -1012,7 +920,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_transition",
-        "Add or update a centered transition ('crossfade', 'whip_pan', 'wipe_reveal', 'zoom_through', or 'iris_focus') between two adjacent full-canvas opaque clips (including opaque motion blocks with show_backdrop=True) on the same visual track.",
+        "Add or update a centered transition ('crossfade', 'whip_pan', 'wipe_reveal', 'zoom_through', or 'iris_focus') between two adjacent full-canvas opaque clips on the same visual track.",
         SetTransitionArgs, "setTransition",
     ),
     _editor_tool(
@@ -1106,7 +1014,7 @@ WRITE_TOOLS = {
         SplitClipArgs, TrimClipArgs, MoveClipArgs, TranslateArgs, ScaleArgs, SetKeyframeArgs,
         InsertVisualArgs, UpdateVisualArgs, SetLayerOrderArgs, AnimateObjectArgs, SetMaskArgs,
         SetClipSpeedArgs, SetColorGradeArgs,
-        InsertAudioArgs, EditAudioClipArgs, InsertMotionBlockArgs, UpdateMotionBlockArgs,
+        InsertAudioArgs, EditAudioClipArgs,
         InsertVisualComponentArgs, UpdateVisualComponentArgs,
         SetCompositionStyleArgs, InsertTextArgs, EditTextArgs, SetTransitionArgs, ExtendStillArgs, BindClipSourceArgs,
     )
@@ -1170,16 +1078,6 @@ async def _load_snapshot_origins(db, clips) -> dict[UUID, dict[str, Any]]:
     return out
 
 
-def validate_motion_block_translate(
-    obj: MotionBlockObject, *, x: float, y: float, width: float, height: float
-) -> None:
-    """Keep region-select micro-adjustments working while preventing off-canvas clipping."""
-    if abs(x) > width * 0.15 or abs(y) > height * 0.15:
-        raise ValueError(
-            "Translation would shift the full-frame motion_block outside safe canvas bounds."
-        )
-
-
 def _composition_style_summary(content) -> dict[str, Any] | None:
     if content.settings.style is None:
         return None
@@ -1192,21 +1090,6 @@ def _composition_style_summary(content) -> dict[str, Any] | None:
         "canvas_bg": tokens["canvas_bg"],
         "default_transition": tokens["default_transition"],
     }
-
-
-async def _recording_accessible(db, project, snapshot) -> bool:
-    from app.editing.sources import snapshot_accessible_in_project
-    from app.models.tables import Asset
-
-    if snapshot_accessible_in_project(snapshot, owner_id=project.user_id, project_id=project.id):
-        return True
-    if (snapshot is None or snapshot.owner_id != project.user_id or snapshot.origin_project_id is not None
-            or snapshot.asset_id is None):
-        return False
-    # Older uploads carry project provenance through their owning Asset.
-    return await db.scalar(select(Asset.id).where(
-        Asset.id == snapshot.asset_id, Asset.project_id == project.id, Asset.user_id == project.user_id,
-    )) is not None
 
 
 async def _clip_word_ruler(db, project, content, clip):
@@ -1222,7 +1105,7 @@ async def _clip_word_ruler(db, project, content, clip):
     if src is None or src.source_range is None:
         raise ValueError("Clip has no bound source window. Call align_recording first.")
     snapshot = await db.get(SourceSnapshot, src.snapshot_id)
-    if not await _recording_accessible(db, project, snapshot) or snapshot.digest != src.snapshot_digest:
+    if not snapshot_accessible_in_project(snapshot, owner_id=project.user_id, project_id=project.id) or snapshot.digest != src.snapshot_digest:
         raise ValueError("The clip recording is unavailable in this project.")
     ref = getattr(clip.object, "alignment", None)
     alignment_id = ref.alignment_id if ref else None
@@ -1330,9 +1213,6 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
             else {}
         ),
         **({"sound_recipe": sound_recipe} if sound_recipe else {}),
-        **({"block_id": obj.block_id, "block_version": obj.block_version, "props": obj.props,
-            "resources": [r.model_dump(mode="json") for r in obj.resources]}
-           if obj.kind == "motion_block" else {}),
         **({"producer": obj.producer, "program_digest": obj.program_digest(), "props": obj.project.props,
             "props_schema": obj.project.props_schema} if obj.kind == "generator" and obj.project else {}),
         **text_fields,
@@ -1437,16 +1317,14 @@ async def edit_clip(
     elif isinstance(args, InsertVisualArgs):
         from app.editing.advanced_ops import build_insert_visual_ops
         from app.editing.revisions import fixed_visual_ops
-        from app.models.tables import Asset, SourceSnapshot
+        from app.models.tables import SourceSnapshot
 
         # Older upload snapshots record the owning Asset but have no birth-project field.
-        legacy_asset = select(Asset.id).where(Asset.user_id == project.user_id, Asset.project_id == project.id)
         source = await db.scalar(select(SourceSnapshot).where(
             SourceSnapshot.id == args.source_id,
             SourceSnapshot.owner_id == project.user_id,
             SourceSnapshot.kind.in_(("image", "video")),
-            (SourceSnapshot.origin_project_id == project.id)
-            | (SourceSnapshot.origin_project_id.is_(None) & SourceSnapshot.asset_id.in_(legacy_asset)),
+            SourceSnapshot.origin_project_id == project.id,
         ))
         if source is None or not source.storage_key:
             raise ValueError("Select a fixed image or video snapshot from this project.")
@@ -1636,7 +1514,7 @@ async def edit_clip(
         from app.tools.video.library_sfx import freeze_library_sfx
         snapshot = (await freeze_library_sfx(db, project, args.sfx_slug) if args.sfx_slug
                     else await db.get(SourceSnapshot, args.source_id))
-        if not await _recording_accessible(db, project, snapshot) or snapshot.kind != "audio" or not snapshot.duration_ticks:
+        if not snapshot_accessible_in_project(snapshot, owner_id=project.user_id, project_id=project.id) or snapshot.kind != "audio" or not snapshot.duration_ticks:
             raise ValueError("Select a fixed audio source from the current project.")
         start = _ticks(args.start_seconds, rate)
         source_start = (seconds_to_ticks(args.source_start_seconds) if args.narration_alignment_id
@@ -1741,7 +1619,6 @@ async def edit_clip(
             update_fields["object"] = updated_obj
         effective_range = target.range
         if args.source_id is not None and new_source_id != old_source_id:
-            from app.editing.sources import snapshot_accessible_in_project
 
             snapshot = await db.get(SourceSnapshot, args.source_id)
             if (
@@ -1856,87 +1733,6 @@ async def edit_clip(
             extra["transition"] = applied_transitions[0]
         else:
             extra["transitions"] = applied_transitions
-    elif isinstance(args, InsertMotionBlockArgs):
-        from app.chat.editor_create import resolve_motion_block_resources
-        from app.editing.edits import AddScene
-        from app.editing.revisions import motion_block_ops
-        from app.editing.schemas import Scene
-
-        start = _ticks(args.start_seconds, rate)
-        end = _ticks(args.end_seconds, rate)
-        limit = max([c.range.end for _, c in entries] + [scene.range.end for scene in content.scenes] + [0])
-        max_cap = seconds_to_ticks(180.0, rate)
-        gap_cap = seconds_to_ticks(2.0, rate)
-        if not (0 <= start < end <= max_cap):
-            raise ValueError("The motion block window must stay within 0–180 seconds.")
-        if limit > 0 and start > limit + gap_cap:
-            raise ValueError(
-                f"The motion block starts too far past the current timeline end ({limit / rate:g}s); "
-                "keep empty gaps at most 2 seconds."
-            )
-        props, resolved_resources = await resolve_motion_block_resources(
-            db,
-            owner_id=project.user_id,
-            project_id=project.id,
-            block_id=args.block_id,
-            props=args.props,
-            resources=args.resources,
-            view_id=args.view_id,
-        )
-        scene_ops = []
-        scene_id = None
-        if end > limit:
-            if content.scenes:
-                last_scene = max(content.scenes, key=lambda s: s.range.end)
-                if start >= last_scene.range.end:
-                    new_scene_id = f"scene_mg_{identity.hex[:8]}"
-                    intent_label = str(
-                        props.get("headline")
-                        or props.get("title")
-                        or props.get("brand_name")
-                        or args.block_id
-                    )[:120]
-                    scene_ops.append(
-                        AddScene(
-                            op="add_scene",
-                            scene=Scene(
-                                scene_id=new_scene_id,
-                                range=TimeRange(start=max(limit, last_scene.range.end), end=end),
-                                intent=intent_label,
-                            ),
-                        )
-                    )
-                    scene_id = new_scene_id
-                else:
-                    scene_ops.append(
-                        UpdateScene(
-                            op="update_scene",
-                            scene_id=last_scene.scene_id,
-                            range=TimeRange(start=last_scene.range.start, end=end),
-                        )
-                    )
-                    scene_id = last_scene.scene_id if last_scene.range.start <= start else None
-        else:
-            scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
-            scene_id = scene.scene_id if scene else None
-
-        ops = [
-            *scene_ops,
-            *motion_block_ops(
-                content,
-                block_id=args.block_id,
-                props=props,
-                resources=resolved_resources,
-                clip_id=f"clp_mg_{identity.hex}",
-                object_id=f"obj_mg_{identity.hex}",
-                scene_id=scene_id,
-                start=start,
-                end=end,
-            ),
-        ]
-        extra["timeline_duration_seconds"] = max(limit, end) / rate
-        if end > limit:
-            extra["extended_timeline"] = True
     elif isinstance(args, SetCompositionStyleArgs):
         from app.editing.revisions import set_composition_style_ops
 
@@ -1947,7 +1743,6 @@ async def edit_clip(
             canvas_bg=args.canvas_bg,
             backdrop_style=args.backdrop_style,
             theme=args.theme,
-            override_block_styles=args.override_block_styles,
             update_captions=args.update_captions,
             update_transitions=args.update_transitions,
         )
@@ -2041,96 +1836,6 @@ async def edit_clip(
         if not ops:
             raise ValueError("The target text already has these exact values.")
         extra["text_summary"] = summary
-    elif isinstance(args, UpdateMotionBlockArgs):
-        from app.chat.editor_create import resolve_motion_block_cue_phrases
-        from app.editing.revisions import coerce_motion_block_props
-        from app.editing.caption_timing import local_narration_window, measured_narration_cues
-        from app.models.tables import SourceSnapshot
-        from app.tools.video.narration import snapshot_narration_cues
-
-        patch_items = (
-            list(args.patches)
-            if args.patches
-            else [MotionBlockPatch(clip_id=args.clip_id or "", props_patch=args.props_patch or {})]
-        )
-        batch_changes: list[dict[str, Any]] = []
-        for patch_item in patch_items:
-            target = clips.get(patch_item.clip_id)
-            if target is None or not isinstance(target.object, MotionBlockObject):
-                raise ValueError(f"Select an existing motion_block clip to update ({patch_item.clip_id!r} not found).")
-            merged_raw = {**target.object.props, **patch_item.props_patch}
-            if {"headline", "words", "word_cues"} & patch_item.props_patch.keys() and "word_reveals_s" not in patch_item.props_patch:
-                merged_raw.pop("word_reveals_s", None)
-            # Resolve any authoring-time cue_phrase patches against overlapping narration cues.
-            narration_text: str | None = None
-            narration_cues: list[dict[str, Any]] | None = None
-            narration_lead_s = 0.0
-            spoken_seconds = None
-            duration_s = (target.range.end - target.range.start) / rate
-            for trk in content.timeline.tracks:
-                if trk.kind != "audio" or trk.role != "dialogue":
-                    continue
-                for ac in trk.clips:
-                    if ac.range.start < target.range.end and target.range.start < ac.range.end and ac.source:
-                        snap = await db.get(SourceSnapshot, ac.source.snapshot_id)
-                        if snap is None or snap.owner_id != project.user_id or snap.digest != ac.source.snapshot_digest:
-                            raise ValueError("The dialogue source no longer matches the fixed recording.")
-                        narration_text, narration_cues = await snapshot_narration_cues(db, snap)
-                        source_start = ac.source.source_range.start / SOURCE_TIMEBASE if ac.source.source_range else 0
-                        narration_lead_s = (ac.range.start - target.range.start) / rate - source_start
-                        if ac.scene_id is None and narration_cues and all(c.get("words") for c in narration_cues):
-                            measured = measured_narration_cues(narration_cues, snap.duration_ticks / SOURCE_TIMEBASE)
-                            overlap_start = max(0, (ac.range.start - target.range.start) / rate)
-                            overlap_end = (min(ac.range.end, target.range.end) - target.range.start) / rate
-                            narration_text, narration_cues, narration_lead_s, spoken_seconds = local_narration_window(
-                                measured, narration_lead_s - overlap_start, overlap_end - overlap_start,
-                            )
-                            narration_lead_s += overlap_start
-                        break
-                if narration_text:
-                    break
-            resolved_patch = resolve_motion_block_cue_phrases(
-                target.object.block_id,
-                merged_raw,
-                narration=narration_text,
-                cues=narration_cues,
-                duration_s=duration_s,
-                speech_lead_s=narration_lead_s,
-                spoken_seconds=spoken_seconds,
-                acoustic_edges=spoken_seconds is not None,
-            )
-            merged_props = coerce_motion_block_props(
-                target.object.block_id,
-                resolved_patch,
-            )
-            updated_obj = MotionBlockObject.model_validate({
-                **target.object.model_dump(mode="json"),
-                "props": merged_props,
-            })
-            if updated_obj.props == target.object.props:
-                continue
-            batch_changes.append({
-                "clip_id": target.clip_id,
-                "props_before": target.object.props,
-                "props_after": updated_obj.props,
-            })
-            ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated_obj))
-            owning_scene = next((s for s in content.scenes if s.scene_id == target.scene_id), None)
-            if owning_scene and owning_scene.visual_description:
-                ops.append(
-                    UpdateScene(
-                        op="update_scene",
-                        scene_id=owning_scene.scene_id,
-                        visual_description=owning_scene.visual_description,
-                    )
-                )
-        if not ops:
-            raise _IdempotentNoOpEdit("The motion block already has these prop values.")
-        if len(batch_changes) == 1:
-            extra["props_before"] = batch_changes[0]["props_before"]
-            extra["props_after"] = batch_changes[0]["props_after"]
-        else:
-            extra["updated_blocks"] = [c["clip_id"] for c in batch_changes]
     elif isinstance(args, TemporalTargetArgs):
         edit_target = args.edit_target()
         action = "move" if name == "move_clip" else "delete"
@@ -2169,14 +1874,6 @@ async def edit_clip(
                 "Keyframes control this property. Its static transform cannot make this edit."
             )
         updates = {"scale": args.value} if name == "scale" else {"x": args.x, "y": args.y}
-        if name == "translate" and isinstance(target.object, MotionBlockObject):
-            validate_motion_block_translate(
-                target.object,
-                x=args.x,
-                y=args.y,
-                width=float(content.settings.width),
-                height=float(content.settings.height),
-            )
         transform = target.object.transform.model_copy(update=updates)
         extra["transform_before"] = target.object.transform.model_dump()
         extra["transform_after"] = transform.model_dump()
@@ -2379,26 +2076,6 @@ async def execute_editor(turn, name, args, *, statements=()):
         return ToolObservation("Select an accessible output before continuing.", ok=False)
     if pin.get("output_id") and not base:
         return ToolObservation("Choose an editable version before changing this historical Output.", ok=False)
-    if name == "instantiate_skill_blueprint":
-        from app.models.schemas import ExternalSkillReference
-        from app.skills.blueprint import instantiate_skill_blueprint
-
-        bound = getattr(turn, "explicit_skill", None)
-        if not isinstance(bound, ExternalSkillReference) or bound.skill_version_id != args.skill_version_id:
-            return ToolObservation("Choose the blueprint from the bound external Skill version.", ok=False)
-
-        if not turn.project or not turn.turn_id or not current_call_id():
-            return ToolObservation("A project and persisted opening are required.", ok=False)
-        try:
-            result = await instantiate_skill_blueprint(
-                turn=turn, args=args, call_id=current_call_id()
-            )
-            return ToolObservation(
-                json.dumps(result),
-                version_saved=True,
-            )
-        except ValueError as exc:
-            return ToolObservation(str(exc), ok=False, user_error=str(exc))
     if name == "design_voice":
         from app.pipeline.voices import design_and_save_voice
         from app.providers.voice import VoiceError
@@ -2453,17 +2130,12 @@ async def execute_editor(turn, name, args, *, statements=()):
         if not turn.project:
             return ToolObservation("A project is required to inspect source frames.", ok=False)
         async with AsyncSessionLocal() as db:
-            legacy_asset = select(Asset.id).where(
-                Asset.user_id == turn.project.user_id,
-                Asset.project_id == turn.project.id,
-            )
             snap = await db.scalar(
                 select(SourceSnapshot).where(
                     SourceSnapshot.id == args.source_id,
                     SourceSnapshot.owner_id == turn.project.user_id,
                     SourceSnapshot.kind == "video",
-                    (SourceSnapshot.origin_project_id == turn.project.id)
-                    | (SourceSnapshot.origin_project_id.is_(None) & SourceSnapshot.asset_id.in_(legacy_asset)),
+                    SourceSnapshot.origin_project_id == turn.project.id,
                 )
             )
             storage_key: str | None = None
@@ -2670,10 +2342,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                         k: clip[k]
                         for k in ("clip_id", "object_id", "kind", "start_seconds", "end_seconds")
                     }
-                    if clip.get("kind") == "motion_block":
-                        entry["block_id"] = clip.get("block_id")
-                        entry["props"] = clip.get("props")
-                    elif clip.get("kind") == "audio":
+                    if clip.get("kind") == "audio":
                         entry["gain_db"] = clip.get("gain_db")
                         entry["has_gain_automation"] = clip.get("has_gain_automation")
                         if clip.get("source"):
@@ -2708,15 +2377,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                         }
                     if name in {"translate", "scale"}:
                         receipt.update(transform_before=result["transform_before"], transform_after=result["transform_after"])
-                    if name == "update_motion_block":
-                        if "props_before" in result:
-                            receipt.update(
-                                clip_id=args.clip_id,
-                                props_before=result["props_before"],
-                                props_after=result["props_after"],
-                            )
-                        else:
-                            receipt["updated_blocks"] = result.get("updated_blocks", [])
                     if name == "edit_audio_clip":
                         g_before = result["gain_db_before"]
                         g_after = result["gain_db_after"]
@@ -2859,36 +2519,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                         }
                     ),
                     valid_for_key=version_key,
-                )
-            if name == "save_composition_as_skill":
-                from app.chat.activity_receipts import skill_saved_receipt
-                from app.chat.editor_recovery import editor_lock_key
-                from app.skills.blueprint import save_composition_as_skill
-
-                if not turn.turn_id:
-                    raise ValueError("A persisted turn is required.")
-                await turn.db.execute(
-                    select(func.pg_advisory_xact_lock(editor_lock_key(turn.turn_id)))
-                )
-                result = await save_composition_as_skill(
-                    db,
-                    owner_id=turn.project.user_id,
-                    project_id=turn.project.id,
-                    composition_id=composition.id,
-                    version_id=version.id,
-                    name=args.name,
-                    description=args.description,
-                    opening_id=turn.turn_id,
-                    conversation_id=turn.conversation_id,
-                    lock_on_session=False,
-                )
-                payload = dict(result)
-                if payload.get("skill_version_id"):
-                    payload["workbench_link"] = f"#workbench:skill/{payload['skill_version_id']}"
-                return ToolObservation(
-                    json.dumps(payload),
-                    valid_for_key=version_key,
-                    receipt=skill_saved_receipt(result),
                 )
             if name == "generate_sfx":
                 from app.chat.editor_media import execute_generate_sfx

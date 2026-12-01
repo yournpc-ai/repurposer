@@ -66,40 +66,6 @@ async def import_external_skill(
     ).scalar_one_or_none()
     if existing is not None:
         return existing, True
-    # Rows born before version_digest have no mutable backfill. Full-field
-    # comparison preserves replay without weakening the immutability trigger.
-    legacy_rows = (
-        (
-            await db.execute(
-                select(SkillVersion).where(
-                    SkillVersion.skill_id == skill.id,
-                    SkillVersion.owner_id == owner_id,
-                    SkillVersion.source_hash == draft.source_hash,
-                    SkillVersion.version_digest.is_(None),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    for row in legacy_rows:
-        persisted = {
-            "name": draft.name,
-            "description": skill.description,
-            "instructions": row.instructions,
-            "references": row.references,
-            "source_hash": row.source_hash,
-            "source_uri": row.source_uri,
-            "source_revision": row.source_revision,
-            "capability_report": row.capability_report,
-            "declared_inputs": row.declared_inputs,
-            "policy": row.policy,
-        }
-        if "media" in draft_json or row.media:
-            persisted["media"] = row.media or []
-        if persisted == draft_json:
-            return row, True
-
     version = await db.scalar(
         select(func.max(SkillVersion.version)).where(SkillVersion.skill_id == skill.id)
     )
@@ -147,9 +113,8 @@ async def get_skill_version(
     return row
 
 
-async def get_published_blueprint_version(db: AsyncSession, skill_version_id: UUID) -> SkillVersion:
-    """Showcase grants apply only to an exact, currently published external blueprint."""
-    from app.skills.blueprint import BLUEPRINT_CAPABILITY
+async def get_published_template_version(db: AsyncSession, skill_version_id: UUID) -> SkillVersion:
+    """Showcase grants apply only to an exact, currently published composition template."""
     from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
 
     reference = {"kind": "external", "skill_version_id": str(skill_version_id)}
@@ -157,9 +122,7 @@ async def get_published_blueprint_version(db: AsyncSession, skill_version_id: UU
         ShowcaseDemo.published.is_(True), ShowcaseDemo.template_reference == reference,
     ).with_for_update(read=True).exists()
     version = await db.scalar(select(SkillVersion).where(SkillVersion.id == skill_version_id, grant))
-    if version is None or not {BLUEPRINT_CAPABILITY, COMPOSITION_TEMPLATE_CAPABILITY}.intersection(
-        (version.capability_report or {}).get("supported", [])
-    ):
+    if version is None or COMPOSITION_TEMPLATE_CAPABILITY not in (version.capability_report or {}).get("supported", []):
         raise SkillNotFoundError("Showcase template unavailable")
     return version
 
@@ -171,7 +134,7 @@ async def get_fill_template_version(db: AsyncSession, *, owner_id: UUID, skill_v
     try:
         version = await get_skill_version(db, owner_id=owner_id, skill_version_id=skill_version_id)
     except SkillNotFoundError:
-        return await get_published_blueprint_version(db, skill_version_id)
+        return await get_published_template_version(db, skill_version_id)
     if COMPOSITION_TEMPLATE_CAPABILITY in (version.capability_report or {}).get("supported", []):
         return version
-    return await get_published_blueprint_version(db, skill_version_id)
+    return await get_published_template_version(db, skill_version_id)

@@ -15,7 +15,7 @@ from typing import Any
 from uuid import UUID
 
 from app.editing.animation import derive_text_part_families, derive_text_parts
-from app.editing.fonts import FONT_ID, FONT_SET_DIGEST, font_resources
+from app.editing.fonts import font_resources
 from app.editing.schemas import (
     Animation,
     AudioObject,
@@ -25,7 +25,6 @@ from app.editing.schemas import (
     Easing,
     GeneratorObject,
     ImageObject,
-    MotionBlockObject,
     ShapeObject,
     SpeechObject,
     TextObject,
@@ -211,20 +210,6 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "muted": obj.muted,
             **_visual_extras(obj),
         }
-    if isinstance(obj, MotionBlockObject):
-        return {
-            "kind": "motion_block",
-            "object_id": obj.object_id,
-            "block_id": obj.block_id,
-            "block_version": obj.block_version,
-            "props": obj.props,
-            "resources": [],
-            "layout": obj.layout.model_dump(mode="json"),
-            "fit": obj.fit,
-            "transform": obj.transform.model_dump(mode="json"),
-            "opacity": obj.opacity,
-            **_visual_extras(obj),
-        }
     if isinstance(obj, GeneratorObject):
         common = {
             "object_id": obj.object_id,
@@ -236,7 +221,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
         }
         if obj.producer == "remotion-project":
             return {"kind": "custom_component", **common, "program_digest": obj.program_digest(),
-                    "props": obj.project.props if obj.project else {"parameters": obj.parameters},
+                    "props": obj.project.props,
                     "resources": [], "background": obj.output.background}
         if obj.producer == "image-generation":
             return {"kind": "image", **common}
@@ -497,8 +482,8 @@ def _compile_clip(
     if clip.source_time_curve is not None and not clip.preserve_pitch:
         out["preserve_pitch"] = False
     custom = out["object"]["kind"] == "custom_component"
-    if custom or isinstance(clip.object, MotionBlockObject):
-        resources = (clip.object.project.resources if clip.object.project else []) if custom else clip.object.resources
+    if custom:
+        resources = clip.object.project.resources
         compiled_resources: list[dict[str, Any]] = []
         for resource in resources:
             facts = snapshots.get(resource.snapshot_id)
@@ -510,7 +495,7 @@ def _compile_clip(
             item_res: dict[str, Any] = {
                 "path": resource.path,
                 "url": facts["storage_key"],
-                **({"storage_key": facts["storage_key"]} if custom else {}),
+                "storage_key": facts["storage_key"],
                 "digest": facts["digest"],
                 "content_type": resource.content_type,
             }
@@ -520,13 +505,6 @@ def _compile_clip(
                     item_res[opt_key] = opt_val
             compiled_resources.append(item_res)
         out["object"]["resources"] = compiled_resources
-        if compiled_resources and not custom:
-            # Mirror the primary resource onto static clip.source so render's
-            # existing proxy-aware staging cache serves it over loopback.
-            out["source"] = {
-                "url": compiled_resources[0]["url"],
-                "digest": compiled_resources[0]["digest"],
-            }
     elif isinstance(clip.object, GeneratorObject):
         prepared = generator_media.get(clip.object.object_id)
         if prepared is None or prepared.get("program_digest") != clip.object.program_digest():
@@ -598,12 +576,8 @@ def _compile_clip(
 
 def _compile_fonts(content: CompositionContent) -> list[dict[str, Any]]:
     resources: dict[tuple[str, str, str, int], dict[str, Any]] = {}
-    has_motion_block = False
     for track in content.timeline.tracks:
         for clip in track.clips:
-            if isinstance(clip.object, MotionBlockObject):
-                has_motion_block = True
-                continue
             if not isinstance(clip.object, TextObject):
                 continue
             font = clip.object.style.font
@@ -621,13 +595,6 @@ def _compile_fonts(content: CompositionContent) -> list[dict[str, Any]]:
                     resource["family"], resource["weight"],
                 )
                 resources[key] = resource
-    if has_motion_block:
-        for resource in font_resources(FONT_ID, FONT_SET_DIGEST, {400, 700, 900}):
-            key = (
-                resource["font_id"], resource["font_set_digest"],
-                resource["family"], resource["weight"],
-            )
-            resources[key] = resource
     return [resources[key] for key in sorted(resources)]
 
 

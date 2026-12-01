@@ -401,6 +401,15 @@ def test_generator_resource_collection_budget_accepts_deck_scale_and_rejects_ove
     }
     assert len(RemotionProjectSource(**payload, resources=resources).resources) == 64
     assert len(ComponentProjectAnswer(**payload, resources=resources).resources) == 64
+    with pytest.raises(ValueError, match="dependencies differ"):
+        RemotionProjectSource(**payload, dependencies={"remotion": "4.0.484"})
+    with pytest.raises(ValueError, match="requires a complete project"):
+        GeneratorObject(
+            kind="generator", object_id="scene", producer="remotion-project",
+            code="export default () => null", parameters={"scale": 1},
+            layout=LayoutBox(x=0, y=0, width=320, height=180),
+            output=ProgramOutput(width=320, height=180, fps=30, duration_frames=30, background="#000000"),
+        )
     with pytest.raises(ValueError):
         RemotionProjectSource(**payload, resources=[*resources, _fixed_resource(64)])
     with pytest.raises(ValueError):

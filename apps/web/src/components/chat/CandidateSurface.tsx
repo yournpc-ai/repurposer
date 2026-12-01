@@ -32,10 +32,6 @@ import {
   VoiceCandidateSurface,
   isVoiceCandidateSurface,
 } from "./video/VoiceCandidateSurface"
-import {
-  VideoPresetCandidateSurface,
-  isVideoPresetCandidateSurface,
-} from "./video/VideoPresetCandidateSurface"
 import type { CandidateSurface } from "./timeline/types"
 import { shouldAnimateEntrance } from "./timeline/reveal"
 import {
@@ -66,9 +62,6 @@ export function CandidateSurfaceCard(props: {
 }) {
   if (isVoiceCandidateSurface(props.surface)) {
     return <VoiceCandidateSurface {...props} />
-  }
-  if (isVideoPresetCandidateSurface(props.surface)) {
-    return <VideoPresetCandidateSurface {...props} />
   }
   if (isAudioCandidateSurface(props.surface)) {
     return <AudioCandidateSurface {...props} />

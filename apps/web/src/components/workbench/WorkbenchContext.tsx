@@ -23,10 +23,9 @@ export type WorkbenchTab =
   | "storyboard"
   | "inspector"
   | "slots"
-  | "presets"
   | "sounds"
 
-export type WorkbenchPresetKind = "block" | "text_preset" | "color_grade" | "music" | "voices" | "sounds"
+export type AudioLibrarySection = "music" | "voices" | "sounds"
 
 export type WorkbenchArtifact =
   | {
@@ -73,9 +72,9 @@ export type WorkbenchArtifact =
       subtitle?: string
     }
   | {
-      key: "presets"
-      kind: "presets"
-      presetTab?: WorkbenchPresetKind
+      key: "sounds"
+      kind: "sounds"
+      section?: AudioLibrarySection
       title?: string
     }
 
@@ -91,7 +90,6 @@ export type WorkbenchOpenTarget =
   | { tab: "storyboard"; versionId: string; title?: string }
   | { tab: "inspector"; assetId?: string; outputId?: string; title?: string }
   | { tab: "slots"; skillVersionId?: string; title?: string }
-  | { tab: "presets"; presetTab?: WorkbenchPresetKind; title?: string }
   | { tab: "sounds"; title?: string }
 
 export interface WorkbenchContextValue {
@@ -150,9 +148,6 @@ export function parseWorkbenchHref(
 ): WorkbenchOpenTarget | null {
   if (!href) return null
   const trimmed = href.trim()
-  if (/^#workbench:presets$/i.test(trimmed)) {
-    return { tab: "presets", presetTab: "block" }
-  }
   if (/^#workbench:sounds$/i.test(trimmed)) {
     return { tab: "sounds" }
   }
@@ -265,8 +260,8 @@ function artifactToTab(artifact: WorkbenchArtifact | null): WorkbenchTab {
       return "inspector"
     case "skill":
       return "slots"
-    case "presets":
-      return artifact.presetTab === "sounds" ? "sounds" : "presets"
+    case "sounds":
+      return "sounds"
   }
 }
 
@@ -511,11 +506,8 @@ export function WorkbenchProvider({
   const resolveDefaultArtifactForTab = useCallback(
     (tab: WorkbenchTab): WorkbenchArtifact | null => {
       const data = workbenchRef.current
-      if (tab === "presets") {
-        return { key: "presets", kind: "presets", presetTab: "block" }
-      }
       if (tab === "sounds") {
-        return { key: "presets", kind: "presets", presetTab: "sounds" }
+        return { key: "sounds", kind: "sounds", section: "sounds" }
       }
       if (tab === "inspector") {
         const assetId =
@@ -645,20 +637,11 @@ export function WorkbenchProvider({
         })
         return
       }
-      if (target.tab === "presets") {
-        openArtifact({
-          key: "presets",
-          kind: "presets",
-          presetTab: target.presetTab ?? "block",
-          title: target.title,
-        })
-        return
-      }
       if (target.tab === "sounds") {
         openArtifact({
-          key: "presets",
-          kind: "presets",
-          presetTab: "sounds",
+          key: "sounds",
+          kind: "sounds",
+          section: "sounds",
           title: target.title,
         })
       }

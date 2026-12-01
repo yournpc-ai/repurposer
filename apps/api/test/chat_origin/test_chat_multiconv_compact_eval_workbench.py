@@ -5,7 +5,6 @@ import pytest
 
 pytestmark = pytest.mark.chat_origin
 
-from datetime import UTC, datetime
 
 
 from types import SimpleNamespace
@@ -20,43 +19,26 @@ import httpx
 import pytest
 
 
-from pydantic import ValidationError
 
 
 from sqlalchemy import func, select
 
 
-from app.agents.tool_loop import BatchDeclared, BatchMember, ContextSnapshot, ReadExecuting
 
 
 from app.agents.tool_progress import bind_progress
 
 
-from app.chat.activity import (
-    KIND_STEPS,
-    ActivityProjector,
-    finalize_steps,
-    frame_persistence,
-    sanitize_steps,
-)
 
 
 from app.chat.context import conversation_messages
 
 
-from app.chat.editor import (
-    GenerateSfxArgs,
-    InsertMotionBlockArgs,
-    _remember_labels,
-    edit_clip,
-    project_editor_reply,
-)
 
 
 from app.chat.editor_create import CreateVideoArgs, create_video
 
 
-from app.chat.editor_media import execute_generate_sfx
 
 
 from app.chat.intent import intent_router
@@ -64,22 +46,18 @@ from app.chat.intent import intent_router
 
 
 
-from app.chat.prompts import assemble_video_round
 
 
 from app.chat.service import _create_message, prepare_chat_turn
 
 
-from app.config import settings
 
 
 from app.dependencies import get_current_user_required, get_db
 
 
-from app.editing.catalog import MOTION_BLOCK_CATALOG
 
 
-from app.editing.store import content_of
 
 
 from app.main import app
@@ -88,13 +66,11 @@ from app.main import app
 from app.models import database as database_module
 
 
-from app.models.schemas import AssetStatus, AssetType, ChatMessageResponse, ChatRequest
+from app.models.schemas import AssetStatus, AssetType, ChatRequest
 
 
 from app.models.tables import (
     Asset,
-    Composition,
-    CompositionVersion,
     Conversation,
     ExportJob,
     MediaJob,
@@ -102,7 +78,6 @@ from app.models.tables import (
     MessageFeedback,
     Output,
     Project,
-    SourceSnapshot,
     User,
 )
 
@@ -110,7 +85,6 @@ from app.models.tables import (
 from app.platform.conversation_context import find_conversation
 
 
-from app.providers import storage
 
 
 from app.providers.llm.base import ToolCall, ToolGeneration
@@ -394,12 +368,8 @@ async def test_multi_conversation_compact_feedback_and_workbench_api(database, m
                         CreateVideoArgs(
                             name="Workbench Film",
                             style_preset="institutional_dark",
-                            motion_blocks=[
-                                {
-                                    "block_id": "statement_hook",
-                                    "duration_seconds": 4.0,
-                                    "props": {"headline": "Workbench Ready"},
-                                }
+                            shots=[
+                                {"headline": "Workbench Ready", "duration_seconds": 4.0}
                             ],
                         ),
                     )

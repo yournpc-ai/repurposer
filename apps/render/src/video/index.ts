@@ -2,7 +2,6 @@
 // Render visual ranges and the full composition audio independently, then stream-copy both.
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import type { AudioBusGroup } from "@repurposer/html-runtime-contract";
 import type { VideoSpec } from "@repurposer/video-spec";
@@ -16,28 +15,16 @@ import { stageRemoteSource } from "../stage";
 import { compileStagedBundle, htmlScenePlan, type BundleOptions } from "../html-runtime/prepare";
 import { createCdpRenderer, type CdpObserver } from "../html-runtime/cdp-renderer";
 
-let videoBundlePromise: Promise<string> | null = null;
-function getVideoBundle(): Promise<string> {
-  if (!videoBundlePromise) {
-    const entryPoint = fileURLToPath(new URL("./remotion/entry.tsx", import.meta.url));
-    videoBundlePromise = Promise.all([import("@remotion/bundler"), import("./tailwindWebpack")])
-      .then(([{ bundle }, { createMotionKitWebpack, RENDER_ROOT }]) =>
-        bundle({ entryPoint, webpackOverride: createMotionKitWebpack(RENDER_ROOT) }))
-      .catch(error => { videoBundlePromise = null; throw error; });
-  }
-  return videoBundlePromise;
-}
-
 export type VideoEngine = "auto" | "html" | "remotion";
 export class IncompatibleVideoEngine extends Error {}
 
 export function resolveVideoEngine(spec: VideoSpec, requested: VideoEngine = "auto"): "html" | "remotion" {
   const clips = spec.tracks.flatMap(track => track.clips);
-  const historical = clips.some(c => c.object.kind === "motion_block" || c.object.kind === "custom_component");
-  const engine = requested === "auto" ? (historical ? "remotion" : "html") : requested;
+  const custom = clips.some(c => c.object.kind === "custom_component");
+  const engine = requested === "auto" ? (custom ? "remotion" : "html") : requested;
   if (engine !== "html" && engine !== "remotion") throw new IncompatibleVideoEngine("Unknown video render engine");
-  if (engine === "html" && historical)
-    throw new IncompatibleVideoEngine("Historical motion blocks and custom components require Remotion playback");
+  if ((engine === "remotion") !== custom)
+    throw new IncompatibleVideoEngine("Only custom TSX compositions use the isolated Remotion renderer");
   if (engine === "remotion" && (spec.scene_programs?.length || clips.some(c => c.primitives)))
     throw new IncompatibleVideoEngine("Scene programs and HTML primitives require the HTML renderer");
   return engine;
@@ -99,7 +86,6 @@ export async function renderVideo(
       }),
     })).filter(track => track.clips.length > 0),
   };
-  const isolated = picture.tracks.some(t => t.clips.some(c => c.object.kind === "custom_component"));
   const work = await fs.mkdtemp(path.join(outDir, ".encode-"));
   const silent = path.join(work, "picture.mp4");
   const videoPath = path.join(outDir, `${basename}.mp4`);
@@ -119,8 +105,7 @@ export async function renderVideo(
       }
       return renderCachedScenes(picture, silent, async (start, end, file) => {
         const range: [number, number] = [start, end - 1];
-        if (isolated) await (await import("../component-runtime/render")).renderIsolatedVideo(picture, componentSources, file, range);
-        else await (await import("./raw")).renderRawVideo(picture, await getVideoBundle(), file, undefined, range);
+        await (await import("../component-runtime/render")).renderIsolatedVideo(picture, componentSources, file, range);
       }, options.sceneCacheDir);
     };
     // Settle both branches before releasing their working directory on failure.

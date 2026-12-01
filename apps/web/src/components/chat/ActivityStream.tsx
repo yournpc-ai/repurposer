@@ -1,8 +1,8 @@
 /** User-visible work and receipts, projected from the original transcript. */
-import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { TFunction } from "i18next"
-import { AlertCircle, CheckCircle2, ChevronRight, Circle, Film, MinusCircle, Pause, Play, TriangleAlert, Video } from "@/components/ui/icons"
+import { AlertCircle, CheckCircle2, ChevronRight, Circle, MinusCircle, Pause, Play, TriangleAlert, Video } from "@/components/ui/icons"
 
 import type {
   ActivityReceipt,
@@ -17,7 +17,6 @@ import type {
   MusicSelectionReceipt,
   SfxImportReceipt,
   SfxSearchReceipt,
-  SkillSavedReceipt,
   StepPlanItem,
   ToolCallStatus,
   VideoReviewReceipt,
@@ -27,18 +26,12 @@ import { activityCategoryKey, activityFailureKey, askUserWaitMs, isAskUserRow } 
 import { formatElapsed } from "@/components/chat/workTiming"
 import { OutputPosterImage } from "@/components/chat/OutputDeliveryCard"
 import { useMessageScrollerViewportAnchor } from "@/components/chat/MessageScroller"
-import { Button } from "@/components/ui/button-clean"
 import { Card } from "@/components/ui/card-clean"
 import { ThinkingState, type ThinkingTrailStep } from "@/components/ui/thinking-state-clean"
 import { outputAspect } from "@/lib/outputAspect"
 import type { Output } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
-const LazySlotPreviewDialog = lazy(() =>
-  import("@/components/skills/SlotPreviewDialog").then((m) => ({
-    default: m.SlotPreviewDialog,
-  })),
-)
 
 export type { NowRowPayload } from "./timeline/types"
 
@@ -65,22 +58,6 @@ export function semanticActivityLabel(
       const preset = lookupSemanticToken(t, `chat.activitySemantic.styles.${detail.preset}`)
       if (!preset) return null
       return t(`chat.activitySemantic.style${done}`, { preset })
-    }
-    case "motion_block_insert": {
-      if (!detail.block) return null
-      const block = lookupSemanticToken(t, `chat.activitySemantic.blocks.${detail.block}`)
-      if (!block) return null
-      return detail.window
-        ? t(`chat.activitySemantic.motionBlockInsertWindow${done}`, { block, window: detail.window })
-        : t(`chat.activitySemantic.motionBlockInsert${done}`, { block })
-    }
-    case "motion_block_update": {
-      const aspects = (detail.aspects ?? [])
-        .map((a) => lookupSemanticToken(t, `chat.activitySemantic.aspects.${a}`))
-        .filter((v): v is string => Boolean(v))
-      return aspects.length > 0
-        ? t(`chat.activitySemantic.motionBlockUpdateAspects${done}`, { aspects: aspects.join(sep) })
-        : t(`chat.activitySemantic.motionBlockUpdate${done}`)
     }
     case "text_caption_from_audio": {
       const preset = detail.preset
@@ -464,45 +441,6 @@ function MusicSelectionEvidence({ receipt }: { receipt: MusicSelectionReceipt })
   )
 }
 
-function SkillSavedEvidence({ receipt }: { receipt: SkillSavedReceipt }) {
-  const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-      <div className="text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">
-          {receipt.name} v{receipt.version}
-        </span>
-        {" · "}
-        <span>
-          {t("skills.slotPreview.receiptMeta", {
-            acts: receipt.acts_count,
-            sfx: receipt.sfx_cues_count,
-          })}
-        </span>
-      </div>
-      <Button
-        size="sm"
-        variant="secondary"
-        icon={<Film className="size-3.5" />}
-        onClick={() => setOpen(true)}
-      >
-        {t("skills.slotPreview.receiptCta")}
-      </Button>
-      {open && (
-        <Suspense fallback={null}>
-          <LazySlotPreviewDialog
-            open={open}
-            onOpenChange={setOpen}
-            skillVersionId={receipt.skill_version_id}
-            skillName={receipt.name}
-          />
-        </Suspense>
-      )}
-    </div>
-  )
-}
-
 function DecisionQAList({
   decisions,
   rootQuestion,
@@ -567,8 +505,6 @@ function ActivityEvidence({ receipt }: { receipt: ActivityReceipt }) {
       return <MusicSearchEvidence receipt={receipt} />
     case "music_selection":
       return <MusicSelectionEvidence receipt={receipt} />
-    case "skill_saved":
-      return <SkillSavedEvidence receipt={receipt} />
   }
 }
 
@@ -639,8 +575,6 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   ask_user: "askUser",
   // Composition creation & Skills
   create_video: "createVideo",
-  save_composition_as_skill: "saveSkill",
-  instantiate_skill_blueprint: "instantiateSkill",
   list_skill_shots: "skillRead",
   read_skill_reference: "skillRead",
   read_skill_demo: "skillRead",
@@ -650,8 +584,6 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   inspect_clip: "inspectClip",
   insert_visual_component: "insertVisualComponent",
   update_visual_component: "updateVisualComponent",
-  insert_motion_block: "insertMotionBlock",
-  update_motion_block: "updateMotionBlock",
   set_composition_style: "setCompositionStyle",
   insert_text: "insertText",
   edit_text: "editText",
@@ -690,8 +622,6 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   search_web: "webSearch",
   get_web_page: "viewWebPage",
   load_skill: "skillRead",
-  search_blocks: "searchBlocks",
-  get_blocks: "getBlocks",
   search_text_presets: "searchTextPresets",
   get_text_presets: "getTextPresets",
   search_color_grades: "searchColorGrades",
@@ -771,7 +701,6 @@ function trailStep(
   }
   const chips: string[] = []
   if (receipt?.kind === "video_revision") chips.push(`v${receipt.version}`)
-  if (receipt?.kind === "skill_saved") chips.push(`${receipt.name} v${receipt.version}`)
   if (receipt?.kind === "music_selection" || receipt?.kind === "sfx_import") chips.push(receipt.title)
   if (receipt?.kind === "music_search" || receipt?.kind === "sfx_search") chips.push(receipt.topic)
   if (row.name && !label.includes(row.name) && !chips.includes(row.name)) chips.push(row.name)
@@ -801,9 +730,7 @@ function trailStep(
         {cleanError && cleanError !== job?.error && <p className="text-xs text-muted-foreground">{cleanError}</p>}
         {hasJobMedia && job && <JobDetails job={job} outputs={outputs} onOpen={onOpen} />}
         {receipt && (
-          receipt.kind === "ask_user" ? <AskUserEvidence receipt={receipt} /> : receipt.kind === "skill_saved"
-            ? <SkillSavedEvidence receipt={receipt} />
-            : <CollapsibleReceipt receipt={receipt} />
+          receipt.kind === "ask_user" ? <AskUserEvidence receipt={receipt} /> : <CollapsibleReceipt receipt={receipt} />
         )}
       </>
     ) : undefined,

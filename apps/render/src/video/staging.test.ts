@@ -3,7 +3,7 @@ import test from "node:test";
 import type { VideoSpec } from "@repurposer/video-spec";
 import { stageVideoSpecSources } from "./index";
 
-test("stageVideoSpecSources stages MotionBlockObject.resources[0..N] alongside clip sources and fonts", async () => {
+test("stageVideoSpecSources stages custom component resources[0..N] alongside clip sources and fonts", async () => {
   const stagedCalls: Array<{ url: string; digest?: string }> = [];
   const fakeStage = async (url: string, _cacheKey?: string, digest?: string) => {
     stagedCalls.push({ url, digest });
@@ -41,17 +41,17 @@ test("stageVideoSpecSources stages MotionBlockObject.resources[0..N] alongside c
         order: 0,
         clips: [
           {
-            clip_id: "clp_cta",
+            clip_id: "clp_component",
             start_frame: 0,
             end_frame: 150,
             scene_id: "scn_1",
-            source: { url: "https://tos.example/img0.png", digest: d0 },
+            source: null,
             object: {
-              kind: "motion_block",
-              object_id: "obj_cta",
-              block_id: "closing_cta",
-              block_version: 1,
-              props: { brand_name: "OxValue.AI", tagline: "Evidence-first valuation", logo_surface: "light_pill" },
+              kind: "custom_component",
+              object_id: "obj_component",
+              program_digest: "d".repeat(64),
+              background: "transparent",
+              props: {},
               resources: [
                 { path: "media/img_0.png", url: "https://tos.example/img0.png", digest: d0, content_type: "image/png" },
                 { path: "media/img_1.png", url: "https://tos.example/img1.png", digest: d1, content_type: "image/png" },
@@ -75,7 +75,7 @@ test("stageVideoSpecSources stages MotionBlockObject.resources[0..N] alongside c
 
   const staged = await stageVideoSpecSources(spec, fakeStage);
   const clip = staged.tracks[0].clips[0];
-  assert.equal(clip.object.kind, "motion_block");
+  assert.equal(clip.object.kind, "custom_component");
   assert.equal(clip.object.resources[0].url, `http://127.0.0.1:3001/cache/${d0}`);
   assert.equal(clip.object.resources[1].url, `http://127.0.0.1:3001/cache/${d1}`);
   assert.equal(staged.fonts[0].url, `http://127.0.0.1:3001/cache/${df}`);

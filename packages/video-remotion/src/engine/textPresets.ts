@@ -30,7 +30,6 @@ export interface TextShadowToken {
 }
 
 export interface TextStylePresetToken {
-  typeface?: "editorial-serif" | "terminal-mono";
   finish?: "chrome" | "outline" | "gradient_pill" | "split_ink" | "neon";
   color: string;
   weight: 400 | 500 | 600 | 700 | 800 | 900;
@@ -205,27 +204,6 @@ export const TEXT_STYLE_PRESETS: Record<TextStylePresetId, TextStylePresetToken>
   },
 };
 
-export const LEGACY_TEXT_PRESET_ALIASES: Record<string, TextStylePresetId> = {
-  clean_broadcast: "cinema_clean",
-  subtitle_netflix_clean: "cinema_clean",
-  apple_minimal_light: "minimal_ink",
-  apple_minimal_dark: "minimal_ivory",
-  bilingual_cinema: "cinema_glass",
-  minimal_light: "editorial_callout",
-  frosted_badge: "editorial_callout",
-  soft_gradient_pill: "editorial_callout",
-  creator_pop: "karaoke_focus",
-  neon_pulse: "karaoke_focus",
-  kinetic_impact: "bold_impact",
-  split_accent_hook: "bold_impact",
-  brutal_stamp: "bold_impact",
-  chrome_cinema: "bold_impact",
-  editorial_serif: "minimal_ink",
-  terminal_mono: "vox_label",
-  outline_ghost: "cinema_clean",
-  news_ticker_bar: "vox_label",
-};
-
 export function cloneTextStylePresetToken(token: TextStylePresetToken): TextStylePresetToken {
   return {
     ...token,
@@ -251,16 +229,11 @@ export function resolveTextPresetToken(
   presetId: string,
   styleTokens?: TextPresetStyleContext | null,
 ): TextStylePresetToken {
-  const canonical = (
-    presetId in TEXT_STYLE_PRESETS
-      ? presetId
-      : LEGACY_TEXT_PRESET_ALIASES[presetId]
-  ) as TextStylePresetId | undefined;
-  if (!canonical) {
+  if (!Object.hasOwn(TEXT_STYLE_PRESETS, presetId)) {
     throw new Error(`unsupported text preset: ${presetId}`);
   }
-  const token = cloneTextStylePresetToken(TEXT_STYLE_PRESETS[canonical]);
-  if (canonical === "lower_third_tag" && token.border && styleTokens?.accent) {
+  const token = cloneTextStylePresetToken(TEXT_STYLE_PRESETS[presetId as TextStylePresetId]);
+  if (presetId === "lower_third_tag" && token.border && styleTokens?.accent) {
     token.border.color = styleTokens.accent;
   }
   return token;

@@ -65,8 +65,6 @@ const PRIMARY_LIVE_TOOLS = new Set([
   "set_composition_style",
   "insert_visual_component",
   "update_visual_component",
-  "insert_motion_block",
-  "update_motion_block",
   "insert_text",
   "edit_text",
   "insert_visual",
@@ -115,8 +113,7 @@ export function isConversationBoundary(m: OverlayMessage): boolean {
     m.meta ||
     m.candidates ||
     m.outputRefs?.length ||
-    m.blocks?.length ||
-    m.suggestions?.length
+    m.blocks?.length
   )
 }
 

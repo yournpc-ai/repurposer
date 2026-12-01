@@ -680,7 +680,6 @@ export function MentionEditor({
   const [slotPreviewTarget, setSlotPreviewTarget] = useState<{
     skillVersionId: string
     name: string
-    defaultStylePreset?: string | null
   } | null>(null)
 
   return (
@@ -709,7 +708,6 @@ export function MentionEditor({
             setSlotPreviewTarget({
               skillVersionId: option.reference.skill_version_id,
               name: option.name,
-              defaultStylePreset: option.blueprint_summary?.style_preset ?? null,
             })
           }}
         />
@@ -723,7 +721,6 @@ export function MentionEditor({
             }}
             skillVersionId={slotPreviewTarget.skillVersionId}
             skillName={slotPreviewTarget.name}
-            defaultStylePreset={slotPreviewTarget.defaultStylePreset}
           />
         </Suspense>
       )}

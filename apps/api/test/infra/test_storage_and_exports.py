@@ -20,8 +20,8 @@ from fastapi import Response
 from app.providers import storage
 
 
-@pytest.mark.parametrize("prefix", ["exports/", "public-test-exports/"])
-def test_export_location_pins_public_bucket_and_output(monkeypatch, prefix):
+def test_export_location_pins_public_bucket_and_output(monkeypatch):
+    prefix = "exports/"
     monkeypatch.setattr(storage.settings, "s3_bucket_name", "cuts")
     monkeypatch.setattr(storage.settings, "s3_public_url", "https://cuts.example")
     owner, project, output = uuid4(), uuid4(), uuid4()
@@ -33,7 +33,7 @@ def test_export_location_pins_public_bucket_and_output(monkeypatch, prefix):
     assert storage.matches_export_location(location, owner, project, output)
     for identity in [(uuid4(), project, output), (owner, uuid4(), output), (owner, project, uuid4())]:
         assert not storage.matches_export_location(location, *identity)
-    for other in [location.replace("tos://cuts/", "tos://other/"), location.replace(prefix, "other/")]:
+    for other in [location.replace("tos://cuts/", "tos://other/"), location.replace(prefix, "other/"), location.replace(prefix, "public-test-exports/")]:
         assert storage.public_url(other) is None
         with pytest.raises(ValueError):
             storage._bucket(other)
