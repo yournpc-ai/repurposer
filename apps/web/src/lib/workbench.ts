@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api"
+import { apiFetch, API_URL } from "@/lib/api"
 import type { SkillOption } from "@/lib/skills"
 
 export type StepPlanStatus = "pending" | "in_progress" | "done" | "skipped" | "failed" | "stopped"
@@ -78,6 +78,7 @@ export interface HtmlRuntimePreview {
 
 export interface WorkbenchVersion {
   html_runtime?: HtmlRuntimePreview | null
+  supports_html_runtime?: boolean
   content_digest?: string
   version_id: string
   version: number
@@ -334,6 +335,21 @@ export async function fetchProjectWorkbench(
   })
   if (!res.ok) throw new Error("Failed to load workbench")
   return (await res.json()) as WorkbenchData
+}
+
+export async function fetchRuntimeBundle(
+  projectId: string, versionId: string, signal: AbortSignal,
+): Promise<HtmlRuntimePreview> {
+  const path = `/api/v1/projects/${projectId}/compositions/${versionId}/runtime-bundle`
+  const res = await apiFetch(path, { method: "POST", credentials: "include", redirect: "error", toast: false, signal })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const preview: HtmlRuntimePreview = await res.json()
+  const base = new URL(API_URL + path + "/", window.location.href)
+  const entry = new URL(API_URL + preview.entry_url, window.location.href)
+  if (!entry.href.startsWith(base.href)) {
+    throw new Error("Invalid runtime bundle entry")
+  }
+  return { ...preview, entry_url: entry.href }
 }
 
 /** Concise relative timestamp shared by message action bars and conversation rows. */

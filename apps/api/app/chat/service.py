@@ -1712,6 +1712,12 @@ async def prepare_chat_turn(
         db, user_id, request.project_id, request.conversation_id
     )
     conversation_id = UUID(str(conversation.id))
+    project = await _load_project(db, UUID(str(conversation.project_id)))
+    if project is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    from app.chat.plan_turn import resolve_runtime_selection
+
+    request.message, runtime_objects = await resolve_runtime_selection(db, project, request.message)
     if request.first_message:
         # The sequence counter also survives a zero-visible Stop retraction.
         # Allocate the opener's sequence in this transaction so an admission
@@ -1739,6 +1745,8 @@ async def prepare_chat_turn(
         ) from None
 
     intent = {"skill": skill.model_dump(mode="json")} if skill else {}
+    if runtime_objects:
+        intent["runtime_objects"] = runtime_objects
     if request.template_slots is not None:
         from app.models.tables import SkillVersion
         from app.skills.slot_fill import bind_template_slots
@@ -1784,9 +1792,6 @@ async def prepare_chat_turn(
     # the client-visible frontier (cancelled/retracted).
     user_message.turn_state = "in_flight"
 
-    project = await _load_project(db, UUID(str(conversation.project_id)))
-    if project is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
     history = await list_conversation_messages(db, conversation_id)
     # Deterministic autoResume (zero LLM): while a question is pending,
     # the user's free text settles it ONLY on an unambiguous option hit
@@ -1827,7 +1832,7 @@ async def prepare_chat_turn(
 
     from app.chat.video_turn_seats import short_video_confirmation
 
-    if not (request.attachments or request.mentions or request.skill):
+    if not (request.attachments or request.mentions or request.skill or runtime_objects):
         confirmation = await short_video_confirmation(
             db, project, conversation_id, request.message, pending,
         )

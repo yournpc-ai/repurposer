@@ -10,6 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildRuntimeCsp, iframeToHostMessageSchema, runtimeManifestSchema } from "@repurposer/html-runtime-contract";
+import { synthesizeWav } from "@repurposer/sound-engine";
 import type { VideoSpec } from "@repurposer/video-spec";
 import { prepareHtmlBundle, resolveVideoEngine } from "../video";
 import { createPage, launchChrome } from "./cdp";
@@ -65,8 +66,12 @@ test("published preview serves the export entry bytes and answers a real sandbox
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spec: body, engine }) });
   const published = await post("/runtime-bundle");
   assert.equal(published.status, 201, await published.clone().text() + stderr);
-  const { entry_url, manifest_url } = await published.json() as { entry_url: string; manifest_url: string };
-  const manifest = runtimeManifestSchema.parse(await (await fetch(base + manifest_url)).json());
+  assert.equal(published.headers.get("cache-control"), "no-store");
+  assert.equal(published.headers.get("content-security-policy"), buildRuntimeCsp("preview_live"));
+  const { entry_url, manifest_url, manifest: inlineManifest, audio_events } = await published.json();
+  const manifest = runtimeManifestSchema.parse(inlineManifest);
+  assert.deepEqual(manifest, await (await fetch(base + manifest_url)).json());
+  assert.deepEqual(audio_events, []);
   assert.equal(manifest.mode, "preview_live");
   const entry = await fetch(base + entry_url);
   const bytes = Buffer.from(await entry.arrayBuffer());
@@ -76,6 +81,26 @@ test("published preview serves the export entry bytes and answers a real sandbox
   await prepareHtmlBundle(spec, output, { mode: "export_offline", parentOrigin: "" });
   const sha = (data: Buffer) => createHash("sha256").update(data).digest("hex");
   assert.equal(sha(bytes), sha(await fs.readFile(path.join(output, "index.html"))), "live and offline entry bytes");
+  const withSound = structuredClone(spec);
+  const wav = Buffer.from(synthesizeWav({ recipeId: "impact", seed: 1 }).wav);
+  const digest = sha(wav);
+  withSound.tracks.push({ track_id: "fx", kind: "audio", role: "sfx", order: 1, clips: [{
+    clip_id: "opening-fx", scene_id: null, start_frame: 1, end_frame: 4, animations: [],
+    source: { url: "data:audio/wav;base64," + wav.toString("base64"), digest, start_frame: 0, end_frame: 3 },
+    object: { object_id: "impact", kind: "audio", gain_db: -3 },
+  }] });
+  const sounded = await post("/runtime-bundle", withSound);
+  assert.equal(sounded.status, 201, await sounded.clone().text());
+  const soundedBundle = await sounded.json();
+  assert.deepEqual(soundedBundle.audio_events, [{
+    bus: "sfx", source_sha256: digest, start_sample: 1600, duration_samples: 4800,
+    source_in_sample: 0, source_out_sample: 4800, gain_db: -3, fade_in_samples: 0, fade_out_samples: 0, ducking: false,
+  }]);
+  const soundAsset = runtimeManifestSchema.parse(soundedBundle.manifest).assets.find(a => a.sha256 === digest);
+  assert.ok(soundAsset);
+  const soundBytes = await fetch(new URL(soundAsset.path, base + soundedBundle.entry_url));
+  assert.equal(soundBytes.headers.get("content-type"), "audio/wav");
+  assert.equal(sha(Buffer.from(await soundBytes.arrayBuffer())), digest);
   await service.close();
   service = startService();
   await service.ready;

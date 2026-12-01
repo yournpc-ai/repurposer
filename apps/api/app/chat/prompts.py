@@ -97,6 +97,8 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         "assets": [{k: r.get(k) for k in ("asset_id", "type", "name")}
                    for _, r in resources if r.get("kind") == "asset"][:24],
     }
+    if targets := facts.get("runtime_objects"):
+        context["runtime_objects"] = targets
     if facts.get("opening_references"):
         context["opening_references"] = facts["opening_references"]
     if facts.get("answered_this_opening"):

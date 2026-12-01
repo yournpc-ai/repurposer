@@ -99,7 +99,6 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
     let pending = bridge.ready
     let raf = 0
     let current = 0
-    let runtimePlaying = false
     let audio: FourBusWebAudio | undefined
     const fpsRatio = fps.num / fps.den
     const lastFrame = manifest.duration_frames - 1
@@ -139,27 +138,19 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
       return ++revision
     }
 
-    async function pauseRuntime() {
-      if (runtimePlaying) {
-        await bridge.pause()
-        runtimePlaying = false
-      }
-    }
-
     function audioFailure() {
       if (!active) return
       stopClock()
       setAudioFailed(true)
       void audio?.dispose().catch(reportAudioCleanupError)
       audio = undefined
-      submit(pauseRuntime)
     }
 
     function play() {
       const turn = ++revision
       setHits(null)
       setPlaying(true)
-      // resume() is initiated in the click handler, before waiting for an iframe reply.
+      // The user gesture belongs to the host. It owns the audio and drives the iframe with seeks.
       let prepared: Promise<void> = Promise.resolve()
       try {
         if (hasAudio) {
@@ -171,9 +162,6 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
         if (turn !== revision) return
         if (current === lastFrame) await commit(0)
         if (!active || turn !== revision) return
-        await bridge.play()
-        runtimePlaying = true
-        if (!active || turn !== revision) return
         try { audio?.play(current / fpsRatio) } catch { audioFailure(); return }
         const base = current
         const started = performance.now()
@@ -182,7 +170,7 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
           const target = base + Math.floor(Math.max(0, now - started) * fpsRatio / 1000)
           await commit(Math.min(lastFrame, target))
           if (!active || turn !== revision) return
-          if (target > lastFrame) { stopClock(); await pauseRuntime() }
+          if (target > lastFrame) stopClock()
           else raf = window.requestAnimationFrame(tick)
         })
         raf = window.requestAnimationFrame(tick)
@@ -191,14 +179,12 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
 
     controls.current = {
       play,
-      pause() { stopClock(); submit(pauseRuntime) },
+      pause: stopClock,
       seek(target) {
         const turn = stopClock()
         setHits(null)
         submit(async () => {
           if (turn !== revision) return
-          await pauseRuntime()
-          if (!active || turn !== revision) return
           await commit(target)
           if (active && turn === revision) audio?.seek(current / fpsRatio)
         })
@@ -208,8 +194,6 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
         setHits(null)
         submit(async () => {
           if (turn !== revision) return
-          await pauseRuntime()
-          if (!active || turn !== revision) return
           const result = "width" in area ? await bridge.hitTestBox(area) : await bridge.hitTest(area)
           if (active && turn === revision) setHits(Array.isArray(result) ? result : result ? [result] : [])
         })

@@ -47,7 +47,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { apiFetch } from "@/lib/api"
 import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import { cn, formatDuration, formatTimestamp } from "@/lib/utils"
-import type { WorkbenchAsset, WorkbenchOutput, WorkbenchVersion } from "@/lib/workbench"
+import { fetchRuntimeBundle, type HtmlRuntimePreview, type WorkbenchAsset, type WorkbenchOutput, type WorkbenchVersion } from "@/lib/workbench"
 import {
   useOptionalWorkbench,
   useWorkbench,
@@ -711,7 +711,7 @@ function VersionArtifactView({
   initialEndSeconds?: number
 }) {
   const { t } = useTranslation()
-  const { workbench, setSelectedVersionId, openArtifact, citeText, citeMention } =
+  const { projectId, workbench, setSelectedVersionId, openArtifact, citeText, citeMention } =
     useWorkbench()
 
   const allVersions = useMemo(() => {
@@ -729,9 +729,7 @@ function VersionArtifactView({
   }, [workbench?.compositions, t])
 
   const activeVersion =
-    allVersions.find((v) => v.version_id === versionId) ??
-    allVersions[0] ??
-    null
+    allVersions.find((v) => v.version_id === versionId) ?? null
 
   const matchingOutput = useMemo(() => {
     const outputs = (workbench?.outputs ?? []).filter((o) =>
@@ -776,9 +774,12 @@ function VersionArtifactView({
     setWindowRange({ start, end })
   }, [versionId, initialStartSeconds, initialEndSeconds, totalDuration])
 
-  const [storyboard, setStoryboard] = useState<StoryboardResponse | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<{
+    key: string
+    storyboard?: StoryboardResponse
+    bundle?: HtmlRuntimePreview
+    error?: string
+  } | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [seekRequest, setSeekRequest] = useState<{
     localSeconds: number
@@ -786,55 +787,57 @@ function VersionArtifactView({
   } | null>(null)
   const [playheadSeconds, setPlayheadSeconds] = useState(0)
 
+  const selectedId = activeVersion?.version_id
+  const digest = activeVersion?.content_digest
+  const hasInlineRuntime = activeVersion?.html_runtime != null && activeVersion.supports_html_runtime !== false &&
+    (activeVersion.supports_html_runtime !== true || Boolean(digest))
+  const usesHtmlRuntime = hasInlineRuntime || activeVersion?.supports_html_runtime === true
+  const scrubStart = usesHtmlRuntime ? 0 : windowRange.start
+  const scrubEnd = usesHtmlRuntime ? 0 : windowRange.end
+  const resourceKey = JSON.stringify([projectId, selectedId, digest, usesHtmlRuntime, scrubStart, scrubEnd, reloadNonce])
+  const current = loaded?.key === resourceKey ? loaded : null
+  const storyboard = current?.storyboard
+
   useEffect(() => {
-    if (!activeVersion || activeVersion.html_runtime != null) {
-      setStoryboard(null)
-      setError(null)
-      return
-    }
-    let cancelled = false
-    setLoading(true)
-    setError(null)
-    const scrubParam = encodeURIComponent(
-      JSON.stringify({
-        kind: "range",
-        start_seconds: windowRange.start,
-        end_seconds: windowRange.end,
-      }),
-    )
+    if (!selectedId || hasInlineRuntime) return
+    const controller = new AbortController()
+    const { signal } = controller
     const load = async () => {
       try {
+        if (usesHtmlRuntime) {
+          if (!digest) throw new Error(t("workbench.player.loadError"))
+          const preview = await fetchRuntimeBundle(projectId, selectedId, signal)
+          if (!signal.aborted) setLoaded({ key: resourceKey, bundle: preview })
+          return
+        }
+        const scrubParam = encodeURIComponent(JSON.stringify({
+          kind: "range", start_seconds: scrubStart, end_seconds: scrubEnd,
+        }))
         let res = await apiFetch(
-          `/api/v1/chat/video/versions/${activeVersion.version_id}/storyboard?scrub=${scrubParam}`,
-          { toast: false },
+          `/api/v1/chat/video/versions/${selectedId}/storyboard?scrub=${scrubParam}`,
+          { toast: false, signal },
         )
         if (!res.ok) {
           res = await apiFetch(
-            `/api/v1/chat/video/versions/${activeVersion.version_id}/storyboard`,
-            { toast: false },
+            `/api/v1/chat/video/versions/${selectedId}/storyboard`,
+            { toast: false, signal },
           )
         }
         if (!res.ok) throw new Error(t("workbench.player.loadError"))
         const data = (await res.json()) as StoryboardResponse
-        if (!cancelled) {
-          setStoryboard(data)
-          setPlayheadSeconds(windowRange.start)
-          setLoading(false)
+        if (!signal.aborted) {
+          setLoaded({ key: resourceKey, storyboard: data })
+          setPlayheadSeconds(scrubStart)
         }
       } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : t("workbench.player.loadError"),
-          )
-          setLoading(false)
+        if (!signal.aborted) {
+          setLoaded({ key: resourceKey, error: err instanceof Error ? err.message : t("workbench.player.loadError") })
         }
       }
     }
     void load()
-    return () => {
-      cancelled = true
-    }
-  }, [activeVersion, windowRange.start, windowRange.end, reloadNonce, t])
+    return () => controller.abort()
+  }, [projectId, selectedId, digest, hasInlineRuntime, usesHtmlRuntime, scrubStart, scrubEnd, resourceKey, t])
 
   const scenes = useMemo(
     () =>
@@ -910,6 +913,7 @@ function VersionArtifactView({
     storyboard?.video_preview?.status === "ready"
       ? storyboard.video_preview.video_spec
       : null
+  const htmlRuntime = hasInlineRuntime ? activeVersion.html_runtime : current?.bundle
   const isPartialWindow = totalDuration > MAX_SCRUB_WINDOW_S + 0.1
   const exactOutputMatches =
     matchingOutput?.composition_version_id === activeVersion.version_id
@@ -958,22 +962,22 @@ function VersionArtifactView({
 
       {/* Main Live Draft Stage */}
       <div className="shrink-0">
-        {activeVersion.html_runtime != null ? (
+        {usesHtmlRuntime && htmlRuntime ? (
           <LiveRuntimeIframePlayer
-            preview={activeVersion.html_runtime}
+            preview={htmlRuntime}
             versionId={activeVersion.version_id}
             compositionId={activeVersion.compositionId}
             contentDigest={activeVersion.content_digest}
             startSeconds={initialStartSeconds}
             onCite={citeMention}
           />
-        ) : loading ? (
+        ) : !current ? (
           <Loading label={t("common.loading")} className="aspect-video w-full">
             <Skeleton width="100%" height="100%" radius={10} />
           </Loading>
-        ) : error ? (
+        ) : current.error ? (
           <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-lg border border-subtle bg-muted p-4 text-center">
-            <p className="text-xs text-muted-foreground">{error}</p>
+            <p className="text-xs text-muted-foreground">{current.error}</p>
             <Button
               size="sm"
               variant="secondary"
@@ -983,7 +987,7 @@ function VersionArtifactView({
               {t("workbench.player.retry")}
             </Button>
           </div>
-        ) : previewSpec ? (
+        ) : !usesHtmlRuntime && previewSpec ? (
           <Suspense
             fallback={
               <Loading label={t("common.loading")} className="aspect-video w-full">
@@ -1008,7 +1012,7 @@ function VersionArtifactView({
 
       {/* Window Hint + Quick Actions */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
-        {activeVersion.html_runtime == null && isPartialWindow ? (
+        {!usesHtmlRuntime && isPartialWindow ? (
           <span className="font-mono text-[11px] text-muted-foreground">
             {t("workbench.player.previewWindowHint", {
               range: formatTimeRange(windowRange.start, windowRange.end),
@@ -1054,7 +1058,7 @@ function VersionArtifactView({
         </div>
       </div>
 
-      {activeVersion.html_runtime == null && (
+      {!usesHtmlRuntime && (
         <DirectorSceneList
           scenes={scenes}
           activeSceneId={activeSceneId}
@@ -2161,6 +2165,7 @@ export function WorkbenchPane({
           />
         ) : activeArtifact.kind === "version" ? (
           <VersionArtifactView
+            key={`${workbench?.project.id}/${activeArtifact.versionId}`}
             versionId={activeArtifact.versionId}
             initialStartSeconds={activeArtifact.startSeconds}
             initialEndSeconds={activeArtifact.endSeconds}

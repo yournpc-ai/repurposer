@@ -9,6 +9,11 @@ import { stagedFileKey } from "@/lib/stagedFiles"
 import { useStagingUploads } from "@/lib/stagingUploads"
 import { useProjectLaunch, type LaunchInput } from "@/lib/useProjectLaunch"
 
+const uploadTypes: Record<string, string | undefined> = {
+  image: "image/png,image/jpeg,image/webp",
+  video: "video/mp4,video/quicktime,video/webm",
+}
+
 export function TemplateFillDialog({ reference, onClose }: { reference: ExternalSkillReference; onClose: () => void }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.language.startsWith("zh") ? "zh" : "en"
@@ -35,7 +40,7 @@ export function TemplateFillDialog({ reference, onClose }: { reference: External
           const data = new FormData(event.currentTarget)
           const slots: NonNullable<LaunchInput["templateSlots"]> = {}
           for (const slot of preview.slots) {
-            if (slot.kind === "image") {
+            if (uploadTypes[slot.kind]) {
               const upload = selected.find(item => stagedFileKey(item.file) === files[slot.code])
               if (upload?.status !== "done") return
               slots[slot.code] = { uploadId: upload.localId }
@@ -51,8 +56,8 @@ export function TemplateFillDialog({ reference, onClose }: { reference: External
             const label = slot.code + " " + (locale === "zh" ? slot.label_zh : slot.label_en)
             const upload = selected.find(item => stagedFileKey(item.file) === files[slot.code])
             return <div key={slot.code} className="grid gap-2">
-              {slot.kind === "image" ? <>
-                <TextField type="file" required label={label} accept="image/png,image/jpeg,image/webp" onChange={event => {
+              {uploadTypes[slot.kind] ? <>
+                <TextField type="file" required label={label} accept={uploadTypes[slot.kind]} onChange={event => {
                   const file = event.target.files?.[0]
                   setFiles(previous => ({ ...previous, [slot.code]: file ? stagedFileKey(file) : "" }))
                   if (file) addFiles([file])
