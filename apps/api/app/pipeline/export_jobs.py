@@ -37,6 +37,26 @@ MAX_ATTEMPTS = 3
 log = logging.getLogger(__name__)
 
 
+def blocked_export_result(project, gate):
+    descriptions = {
+        "VIDEO_BLACK": ("画面全程为黑屏", "the entire picture is black"),
+        "VIDEO_FROZEN": ("画面全程停在同一帧", "the picture is frozen throughout"),
+        "AUDIO_MISSING": ("应有的音轨缺失", "the expected soundtrack is missing"),
+        "AUDIO_SILENT": ("应有的音轨全程无声", "the expected soundtrack is silent"),
+        "AUDIO_CLIPPED": ("音轨出现严重削波失真", "the soundtrack is severely clipped"),
+        "AUDIO_DECODE_FAILED": ("音轨无法完整解码", "the soundtrack cannot be decoded"),
+    }
+    zh = (project.language or "").startswith("zh")
+    fallback = ("成片文件未通过校验", "the MP4 could not be verified")
+    details = dict.fromkeys(
+        descriptions.get(issue["code"], fallback)[0 if zh else 1] for issue in gate["issues"]
+    )
+    message = (f"成片暂缓交付：{'、'.join(details)}。可以先修正草稿，再确认导出。"
+               if zh else f"Delivery is on hold because {', '.join(details)}. The draft is ready for repair.")
+    return {"status": "quality_blocked", "delivered_to_chat": False,
+            "pre_delivery": gate, "error": message}
+
+
 async def enqueue_export(db, project, receipt, spec, credits):
     await lock_project_for_job(db, project)
     owner = project.user_id
@@ -64,8 +84,8 @@ async def enqueue_export(db, project, receipt, spec, credits):
         output, receipt_id = prior
         if not matches_export_location(output.files["video"], owner, project.id, output.id):
             raise ValueError("The saved MP4 does not belong to this Output.")
-        failures, digest = await _probe_artifacts(spec, output.files["video"])
-        if failures or digest != output.files.get("video_sha256"):
+        failures, digest, _ = await _probe_artifacts(spec, output.files["video"], check_delivery=False)
+        if failures or not digest or digest != output.files.get("video_sha256"):
             raise ValueError("The saved MP4 no longer matches its verified bytes.")
     composition = await db.scalar(
         select(Composition)
@@ -91,6 +111,7 @@ async def enqueue_export(db, project, receipt, spec, credits):
             "status": "available", "role": "export", **ref, "output_id": str(output.id),
             "duration_seconds": original_result["duration_seconds"], "charged_credits": 0, "reserved_credits": 0,
             "original_export_charge": original_result["charged_credits"],
+            **({"pre_delivery": original_result["pre_delivery"]} if "pre_delivery" in original_result else {}),
         }}
         receipt.content = ("已找到本版本的 MP4，正在交付。" if (project.language or "").startswith("zh")
                            else "Verified the existing MP4. Attaching to chat.")
@@ -139,12 +160,15 @@ async def enqueue_export(db, project, receipt, spec, credits):
                       "export_location": f"{export_root()}{owner}/{project.id}/{identity}.mp4"}
 
 
-async def _finish(db, job, project, status, error=None, files=None):
+async def _finish(db, job, project, status, error=None, files=None, gate=None):
     receipt = await db.get(Message, job.receipt_id, with_for_update=True)
     spec = job.render_spec
     ref = spec["provenance"]
     success = status == "succeeded"
     if success:
+        digest = (files or {}).get("video_sha256")
+        if not digest or not gate or gate.get("status") != "passed" or gate.get("video_sha256") != digest:
+            raise ValueError("A successful export requires the delivery check for these exact MP4 bytes.")
         version = await db.get(CompositionVersion, job.version_id)
         composition = await db.get(Composition, version.composition_id)
         seconds = spec["duration_frames"] * spec["fps"]["den"] / spec["fps"]["num"]
@@ -181,6 +205,12 @@ async def _finish(db, job, project, status, error=None, files=None):
         }
     else:
         facts = {"status": status, "role": "export", **ref, "error": error}
+    if gate is not None:
+        if gate["status"] == "passed":
+            facts["pre_delivery"] = gate
+        else:
+            facts.update(blocked_export_result(project, gate))
+            error = facts["error"]
     await settle_export(
         db,
         user_id=project.user_id,
@@ -191,6 +221,12 @@ async def _finish(db, job, project, status, error=None, files=None):
     facts.update(charged_credits=job.authorized_credits if success else 0, reserved_credits=0)
     receipt.intent = {**receipt.intent, "media_result": facts}
     zh = (project.language or "").startswith("zh")
+    if facts["status"] == "quality_blocked":
+        receipt.blocks = [{
+            "kind": "image_preview", "project_id": str(project.id),
+            "snapshot_id": f"{receipt.id}.{page['page_index']}", "digest": page["digest"],
+            "description": "交付检查的关键帧" if zh else "Key frames from the delivery check",
+        } for page in gate["contact_sheets"]]
     receipt.content = (
         ("MP4 已生成，正在交付。" if zh else "MP4 rendered. Attaching to chat.")
         if success
@@ -357,6 +393,7 @@ async def execute_export(job_id, token):
             version = (await db.get(CompositionVersion, job.version_id)
                        if not upload_id and has_custom_components(spec) else None)
         failure_message = "The renderer could not deliver a verified MP4."
+        gate = None
         try:
             sources = collect_component_sources(content_of(version)) if version else {}
             spec = _absolutize(spec)
@@ -429,10 +466,9 @@ async def execute_export(job_id, token):
                 raise ValueError("Renderer rejected the upload")
             if not await _announce(job_id, token, "Checking the uploaded MP4.", "正在校验成片。"):
                 return
-            violations, digest = await _probe_artifacts(spec, key)
-            if violations or not digest:
-                raise ValueError("MP4 integrity check failed")
-            files = {"video": key, "video_sha256": digest}
+            violations, digest, gate = await _probe_artifacts(spec, key)
+            files = ({"video": key, "video_sha256": digest}
+                     if digest and not violations and gate["status"] == "passed" else None)
         except Exception as exc:
             log.warning("Video export %s failed (%s)", job_id, type(exc).__name__)
             files = None
@@ -468,7 +504,7 @@ async def execute_export(job_id, token):
                 await _finish(db, job, project, "cancelled", _stopped_text(project))
             else:
                 await _finish(db, job, project, "succeeded" if files else "failed",
-                              None if files else failure_message, files)
+                              None if files else failure_message, files, gate=gate)
             await db.commit()
     finally:
         beat.cancel()

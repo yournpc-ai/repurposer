@@ -711,22 +711,31 @@ def _skill_draft_for_blueprint(name: str, bp: SkillBlueprintV1) -> SkillDraft:
     )
 
 
-def test_text_animation_skill_loaded_and_registered():
-    assert "text-animation" in SKILL_REGISTRY
-    pack = SKILL_REGISTRY["text-animation"]
-    assert pack.metadata.get("version") == "1.0.0"
-    assert "Beat-Led" in pack.body or "节拍" in pack.body
-    assert "generate_image" in pack.body
+@pytest.mark.parametrize(("skill_id", "version", "capability"), [
+    ("brand-promo", "1.0.0", "website_capture"),
+    ("kinetic-launch", "1.0.0", "set_clip_speed"),
+    ("text-animation", "1.0.0", "edit_text"),
+    ("generative-motion", "1.0.0", "insert_visual_component"),
+    ("knowledge-explainer", "1.0.0", "narration_alignment"),
+    ("vlog-editing", "1.0.0", "mixed_real_video"),
+    ("talking-head-video", "2.0.0", "timed_captions"),
+])
+def test_builtin_director_skill_loaded_and_registered(monkeypatch, skill_id, version, capability):
+    from app.tools.video import components
 
-    opt = get_builtin_skill_option("text-animation")
-    assert opt.reference.kind == "builtin"
-    assert opt.reference.skill_id == "text-animation"
-    assert opt.reference.version == "1.0.0"
-    assert opt.capabilities == [
-        "native_motion_graphics",
-        "beat_led_typography",
-        "text_style_presets",
-    ]
+    monkeypatch.setattr(components, "component_bake_supported", lambda: True)
+    pack = SKILL_REGISTRY[skill_id]
+    option = get_builtin_skill_option(skill_id, version=version)
+
+    assert option.reference.kind == "builtin"
+    assert pack.name == option.reference.skill_id == skill_id
+    assert pack.metadata["version"] == option.reference.version == version
+    assert pack.description == option.description
+    assert capability in option.capabilities
+
+    if "insert_visual_component" in option.capabilities:
+        monkeypatch.setattr(components, "component_bake_supported", lambda: False)
+        assert "insert_visual_component" not in get_builtin_skill_option(skill_id).capabilities
 
 
 def test_blueprint_summary_attached_and_fault_tolerant():

@@ -235,6 +235,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
     from app.config import settings
     from app.models.tables import CompositionVersion, Music
     from app.pipeline.music import GeneratedMusic, create_music_from_generation
+    from app.skills import SKILL_REGISTRY
     from scripts.eval_chat_e2e import parse_sse_frames
     from test.chat_origin.test_permanent_audio_and_tts_motion_blocks import _wav_bytes
     from test.support.db_helpers import _project, _user
@@ -280,6 +281,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         assert (await db.get(Message, UUID(opening_id))).turn_state == "in_flight"
     original_system = llm.calls[-1]["messages"][0]
     continued = []
+    replayed_observations = []
 
     async def choose_from_context(**kwargs):
         wire = kwargs["messages"]
@@ -290,10 +292,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         if len(continued) == 1:
             assert kwargs["tools"] == llm.calls[0]["tools"]
             assert wire[0] == original_system and "working_context" not in str(wire[0])
-            observations = [m for m in wire if m["role"] == "tool"]
-            assert all(any(expected in str(m["content"]) for m in observations)
-                       for expected in ("以强鼓点为主时钟", music_id))
-            assert {"search_music", "prepare_video_materials", "load_skill"} <= {m["name"] for m in observations}
+            replayed_observations.extend(m for m in wire if m["role"] == "tool")
             assert shared["active_goal"]["wants_delivery"]
             return tool("create_video", {"name": "Piano launch", "music_id": pick["value"],
                 "motion_blocks": [{"block_id": "statement_hook", "duration_seconds": 3,
@@ -306,6 +305,15 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
                                   json={"kind": "bail"})
         result = parse_sse_frames(reply.text)
         assert result[-1][0] == "answer.completed", str(result[-1])[:600]
+        assert {"search_music", "prepare_video_materials", "load_skill"} <= {m["name"] for m in replayed_observations}
+        assert any(music_id in m["content"] for m in replayed_observations if m["name"] == "search_music")
+        replayed = next(m["content"] for m in replayed_observations if m["name"] == "load_skill")
+        provenance, body = replayed.split("\n", 1)
+        assert json.loads(provenance)["source_turn_id"] == opening_id
+        restored = json.loads(body)
+        pack = SKILL_REGISTRY["kinetic-launch"]
+        assert restored["source"] == "builtin" and restored["skill_id"] == pack.name
+        assert restored["version"] == pack.metadata["version"] and restored["instructions"] == pack.body
         final = result[-1][1]["follow_up"]
         decision, = [payload for event, payload in result if event == "decision.committed"]
         assert final["run_id"] == decision["run_id"] == rid

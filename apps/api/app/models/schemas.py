@@ -1295,6 +1295,32 @@ class PrepareVideoMaterialsArgs(BaseModel):
         return self
 
 
+class ComparisonFramePair(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    left_seconds: float = Field(ge=0)
+    right_seconds: float | None = Field(default=None, ge=0, description="省略时使用左侧同一时点。")
+
+
+class CompareVideoFramesArgs(BaseModel):
+    """从两个已交付成片按秒配对取帧，或并排比较同一成片的两个时点。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    left_output_id: UUID
+    right_output_id: UUID | None = Field(default=None, description="省略时使用左侧成片。")
+    pairs: list[ComparisonFramePair] = Field(min_length=1, max_length=8)
+    labels: Literal["before_after", "option_ab"] = "before_after"
+
+    @model_validator(mode="after")
+    def _distinct_times_for_same_output(self) -> CompareVideoFramesArgs:
+        if self.right_output_id in (None, self.left_output_id) and any(
+            pair.right_seconds is None or pair.right_seconds == pair.left_seconds for pair in self.pairs
+        ):
+            raise ValueError("comparing one Output requires two different times for each pair")
+        return self
+
+
 class ReviewVideoArgs(BaseModel):
     """对照用户明确的要求审阅一个确切的已交付 Output。"""
 

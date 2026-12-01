@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.chat.intent import intent_router
 from app.models.tables import CompositionVersion, SkillVersion, SourceSnapshot, User
 from app.providers.llm.base import ToolCall, ToolGeneration
+from app.skills import SKILL_REGISTRY
 from app.skills.external import build_skill_draft
 from app.skills.store import import_external_skill
 from app.tools.video.presets import MOTION_PREVIEW_CATALOG
@@ -74,7 +75,12 @@ async def test_launch_from_free_text_through_saved_template_and_candidate_stream
     async with full_api_client(database, owner) as client:
         await post(client, pid, "按鼓点给产品做一条无旁白发布片。")
         assert "available_skills" in wire(llm, 0) and "kinetic-launch" in wire(llm, 0)
-        assert "以强鼓点为主时钟" not in wire(llm, 0) and "以强鼓点为主时钟" in wire(llm, 1)
+        pack = SKILL_REGISTRY["kinetic-launch"]
+        assert all(pack.body not in str(m["content"]) for m in llm.calls[0]["messages"])
+        loaded = json.loads(next(m["content"] for m in llm.calls[1]["messages"]
+                                 if m["role"] == "tool" and m["name"] == "load_skill"))
+        assert loaded["source"] == "builtin" and loaded["skill_id"] == pack.name
+        assert loaded["version"] == pack.metadata["version"] and loaded["instructions"] == pack.body
         assert "load_skill" in methods(llm, 0) and "read_skill_reference" not in methods(llm, 0)
         async with database() as db:
             version = (await db.scalars(select(CompositionVersion))).one()

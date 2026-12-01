@@ -25,11 +25,13 @@ flowchart TD
     C1 --> K["规划与路由 (业务层白名单强制 quiet_interim=True)<br/>load_skill (含 vlog-editing / 升级版 talking-head-video 等 7 大 Skill)<br/>+ freeze_director_ledger → update_steps / update_focus → StepsPlanCard"]
 
     K --> M["双主时钟 + 素材编排 (需要空镜时 search_stock_media → import_stock_media；唯一内容写口 apply_composition_edits)<br/>旁白驱动 / 节拍驱动 · search_blocks/color_grades/voices/text_presets<br/>→ create_video (FirstShot 与 MotionBlockShot 统一真实 TTS 合成/统一 voice_id/对齐字幕 + 19 原生块/TSX)<br/>+ 画中画(insert_visual/update_visual) / 层序(set_layer_order) / 关键帧(animate_object)<br/>+ 蒙版(set_mask) / 变速(set_clip_speed+atempo) / 调色(set_color_grade)"]
-    M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾 · 同批次 _batch_commit 读头前推)<br/>preview_range (批量 2–3 个短窗 · pending_media 精确点名 clip_id[kind]) → inspect_timeline/inspect_clip + generate_sfx<br/>(PLAN_READ_TOOLS 白名单与 read_conversation_context 全静默；MediaJob 过程回执不泄露气泡、不切碎 Worked)"]
+    M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾 · 同批次 _batch_commit 读头前推)<br/>preview_range (批量 2–3 个短窗 · pending_media 精确点名 clip_id[kind]) → inspect_timeline/inspect_clip + generate_sfx；已交付版本可用 compare_video_frames 并排取证<br/>(PLAN_READ_TOOLS 白名单与 read_conversation_context 全静默；MediaJob 过程回执不泄露气泡、不切碎 Worked)"]
 
     P --> B2["第 ② 拍开口 (唯一允许的 mid-turn interim prose)<br/>MAX_INTERIM_PROSES_PER_TURN = 1<br/>1 句利落交代审片通过/开导 → Fold 2 封口为「工作了 Xm Ys >」"]
-    B2 -- 按现有导出费用授权 --> E["export_video (非静默里程碑 · 继承同一 run_id)<br/>创建 ExportJob → 宿主 staging(含 FFmpeg atempo 变速保调) → 单树隔离渲染 1080p MP4<br/>→ 核验 48 kHz 音频时钟 + 上传 TOS → 同事务写 Output + 账本 + 交付回执 + Steps 全标 done"]
-    E --> F["导演收尾回复 (一句话自然串起「视频详情」与「分镜表」) + 成片卡片<br/>(仅本 turnId 最后一条可见助手正文展示 MessageActionBar)"]
+    B2 -- 按现有导出费用授权 --> E["export_video 创建 ExportJob → 渲染上传 → 校验同一份 MP4"]
+    E -- 通过 --> F["结算并沿原回执附上成片 → 导演结合实帧给出下一步及一句话回复示例"]
+    E -- 硬缺陷或无法完成检查 --> G["原回执保存缺陷与可取关键帧 → 释放预占 → Agent 说明修法"]
+    G -- 用户要求修复 --> U
 
     F -- 新的修改请求 --> U
     O -- 已有作品 --> R{"Agent 根据本次请求自主判断<br/>inspect_timeline / inspect_clip (含圆角/变速/蒙版/调色/全属性关键帧)"}
@@ -110,8 +112,9 @@ erDiagram
      - **第 ① 拍（通用创作摸底 → `ask_user` 前）**：尚无成品且尚未提问时，无论材料是官网、上传资料/图片/实拍还是纯创意，模型自主判断直接开工或先用 2–3 句简明交代真实洞察与剪辑设想，再调用 `ask_user`（绝不裸调）。
      - **首次拍板后的开工承接**。答复 `ask_user` 后，若路线图尚无 `in_progress` 或 `done` 步骤，且无需处理待决问题、媒体授权或已完成交付，首个迭代可以用一句话说明选定的调性和开工方向。该句无 ActionBar，独立于导出前配额。已有进行中或已完成步骤时，补问作答沿原路线图静默续行。
      - **第 ② 拍（`export_video` 前）**：已出现 `observed_preview` 进入精修/交付阶段时，提示局部微调全程静默，只在准备调用 `export_video` 前说 1 句利落的「定稿开导」收口话术。
+   - 阶段汇报、预览或正式交付的收尾，说明当前版本值得看的镜头，给一两个可行的下一步和一句可直接回复的话。制作中的工具调用沿用静默节奏。
 3. **静默工具白名单门控（业务层硬锁，内核默认不变）**：
-   - `ToolLoopAgent` 内核保持 `ChatTool.quiet_interim=False` 默认值以服务非 Chat 调用方；聊天业务层通过 `apps/api/app/chat/turn_tools.py`（`_enforce_domain_interim_whitelist`）与 `apps/api/app/chat/conversation_context.py`（`read_conversation_context`）在装配期强制执行白名单：仅 `_MILESTONE_SPEECH_EDITOR_TOOLS = {"export_video"}` 允许中途里程碑旁白，其余全部非终态工具（含新增工具、`align_recording`、`review_video`、候选/感知工具与 `update_steps`）自动静默，杜绝漏配打碎 `Worked` 折叠或提前耗尽配额。
+   - `ToolLoopAgent` 内核保持 `ChatTool.quiet_interim=False` 默认值以服务非 Chat 调用方；聊天业务层通过 `apps/api/app/chat/turn_tools.py`（`_enforce_domain_interim_whitelist`）与 `apps/api/app/chat/conversation_context.py`（`read_conversation_context`）在装配期强制执行白名单：仅 `_MILESTONE_SPEECH_EDITOR_TOOLS = {"export_video"}` 允许中途里程碑旁白，其余全部非终态工具（含新增工具、`align_recording`、`review_video`、`compare_video_frames`、候选/感知工具与 `update_steps`）自动静默，杜绝漏配打碎 `Worked` 折叠或提前耗尽配额。
    - `apps/api/app/agents/tool_loop.py` 锁定常规中途 `MAX_INTERIM_PROSES_PER_TURN = 1`（专供 `export_video` 前交底），符合首次拍板条件的续行仅在 `iteration == 0` 经 `allow_opening_interim_prose=True` 额外放行一句开工承接。
 4. **Schema 驱动参数容错、同批次读头前推与幂等保护**：
    - `apps/api/app/agents/arguments.py` 在校验前统一执行 `unwrap_item_dialect` 与 `normalize_numeric_arguments`：除数值字符串外，对严格 `object` 节点（不含 `string`/数值分支的联合类型）将 JSON 对象字符串解析为 `dict` 并递归归一化（拒绝 `NaN`/`Infinity`），将可空对象 `""` 归一为 `None`（保留 `props_schema` 自动推导回退）、非空开放 `dict` `""` 归一为 `{}`，所有改写记入 `trace_argument_normalization` 审计。
@@ -158,7 +161,8 @@ erDiagram
 
 - **媒体与权限**：素材与作品受项目所有者校验，跨项目提及不授予读写权限。`chat/editor_media.py` 在付费生成前校验 opening、项目、原生 `call_id`、参数指纹与报价；纯文字旁路插话永不自动放行付费授权；`stamp_video_presentation` 严禁将内部自检 `preview_range` 选段（`range_blocks`）附加到 `media_permission` 授权确认消息或待决提问卡上。
 - **旁白与单剪**：`inspect_clip` 返回原文、声音、快照与对齐；`bind_clip_source` 绑定录音，`insert_audio` 放置独立音频，`remove_clip` 校验摘要并保护派生字幕一致性。
-- **导出与历史钉版**：`export_video` 创建 `ExportJob` 并锁定确切版本与 digest；Worker 渲染上传后在同事务写入 `Output`、账本与交付消息，并将本轮 `steps` 全量收清为 `done`。后续修订生成新版本，历史交付卡永远指向当时的 `Output`；用户显式 `@output` 时可调用 `review_video` 审阅历史成片。
+- **导出与历史钉版**。Worker 在首次交付前核验上传的确切字节。通过后在一个事务提交 Output 和原作业结算，Chat 依据可用回执附上成片并完成步骤。全黑、全静帧、预期有声却缺轨或全静音、严重削波及无法验证的产物进入阻断分支。原 `Message.intent.media_result` 提供结构化原因、版本和可解码的关键帧联系表，恢复时读取同一回执，费用全额释放。再次付费导出需取得新的授权。
+- **对比与审阅**。`compare_video_frames` 静默对比本项目两份已交付 Output 或同片两个时间点，左右帧各带实际时间。历史交付卡固定原 Output；用户显式提及时可通过 `review_video` 获取定向内容审阅。
 - **待决卡旁路插话**：存在未点击的 `ask_user` 或 `media_permission` 时，用户发送自由文本不会误取消原卡片；助手自然答复并温和拉回（`pending_disposition="none"`），仅当用户明确转向或取消时通过 `pending_disposition="skip"` 关闭旧待决卡。
 - **Project 1:N Conversation & 上下文压缩**：同一项目支持多条独立会话（共享项目素材/作品/成片），支持手动 `/compact` 将已结算历史汇总到 `Conversation.context["compact_summary"]` 而不隐藏前端可读记录。
 

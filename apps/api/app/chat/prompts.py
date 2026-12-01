@@ -234,13 +234,21 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     if draft_only:
         context["delivery_scope"] = "Save the requested work and report any requested preview. Formal export is outside this request."
         context.pop("revised_delivery", None)
-    if hint.get("unavailable"):
+    if hint.get("multiple_outputs"):
+        context["revision_target_status"] = "Multiple Outputs are referenced. Compare accessible Outputs by exact ID. Editing requires a single baseline."
+    elif hint.get("unavailable"):
         context["revision_target_status"] = "The selected output is unavailable."
     if hint.get("output_id") and selected is None:
         context["revision_target_status"] = "The referenced Output is historical. It can be reviewed as saved. Ask which baseline to use before editing."
     exported = facts.get("exported") or {}
     if exported.get("status") == "available" and exported.get("output_id"):
         context["exported_this_opening"] = exported
+    elif exported.get("status") == "quality_blocked":
+        context["delivery_held"] = exported
+        context["delivery_scope"] = (
+            "The first delivery is blocked. Use the recorded defects and contact sheet to explain or repair "
+            "the draft. Ask for fresh export authorization after a repair."
+        )
     if confirmation:
         context["video_confirmation"] = confirmation
         if confirmation["action"] == "produce":
@@ -284,6 +292,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             and not media_ready
             and not facts.get("awaiting_media_authorization")
             and not context["delivery_completed"]
+            and not context.get("delivery_held")
             and (facts.get("authorized_media") or {}).get("status") != "declined"
         )
         else None
@@ -349,7 +358,8 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             "Do not call any tools—write your brief director’s closing note now, and weave both "
             "[视频详情](#workbench:output/<output_id>) and [分镜表](#workbench:storyboard/<version_id>) "
             "(localized to the user's language) naturally inside one conversational sentence—never dump "
-            "bare links on a standalone line separated by '|'."
+            "bare links on a standalone line separated by '|'. Ground the next step in this cut and give "
+            "the user a short reply they can send."
         )
     if creative_state and creative_state.director_ledger:
         context["director_ledger"] = creative_state.director_ledger.model_dump(mode="json", exclude_none=True)

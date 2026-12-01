@@ -125,6 +125,19 @@ async def _record_image(db, project, receipt, asset):
     return receipt
 
 
+async def blocked_export_images(facts):
+    from app.tools.video.review import ReviewError, delivery_evidence_image
+
+    images = []
+    for page in facts["pre_delivery"]["contact_sheets"]:
+        try:
+            images.append(await delivery_evidence_image(page))
+        except ReviewError as exc:
+            # The persisted defect remains actionable even if its object subsequently disappears.
+            facts.setdefault("unavailable_evidence", []).append({"page_index": page["page_index"], "reason": str(exc)})
+    return images
+
+
 async def _attach_output_to_chat(db, turn, receipt_id):
     from app.chat.activity import finalize_steps
     from app.pipeline.outputs import is_delivered_output
@@ -144,6 +157,9 @@ async def _attach_output_to_chat(db, turn, receipt_id):
         raise ValueError("The exported Output is unavailable.")
     if output.render_spec.get("provenance") != base:
         raise ValueError("The exported Output does not match the selected version.")
+    if gate := facts.get("pre_delivery"):
+        if gate["status"] != "passed" or gate["video_sha256"] != output.files.get("video_sha256"):
+            raise ValueError("This Output does not match its verified delivery receipt.")
     existing = await db.scalar(select(Message.id).where(
         Message.turn_id == opening.id, Message.intent["output_refs"].contains([str(output_id)]),
     ).limit(1))
@@ -382,9 +398,20 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             )
             auto_production = (asks_for_export(opening.content or "") or resumed_delivery) and not recovering
             export_needs_consent = False
+            if name == "export_video":
+                last_delivery_status = await db.scalar(
+                    select(Message.intent["media_result"]["status"].astext)
+                    .join(Conversation, Message.conversation_id == Conversation.id)
+                    .where(Conversation.project_id == project.id,
+                           Message.intent["media_result"]["composition_id"].astext == composition_id,
+                           Message.intent["media_result"]["status"].astext.in_(("quality_blocked", "available")),
+                           Message.intent["media_result"]["role"].astext == "export")
+                    .order_by(Message.created_at.desc(), Message.seq.desc()).limit(1)
+                )
+                export_needs_consent = last_delivery_status == "quality_blocked"
             if name == "export_video" and not auto_production:
                 confirmed = (opening.intent or {}).get("video_confirmation") or {}
-                export_needs_consent = not (
+                export_needs_consent = export_needs_consent or not (
                     confirmed.get("action") == "produce" and confirmed.get("base_ref") == turn._video_base_ref
                 )
             paid = estimate.total[1] > 0
@@ -806,7 +833,8 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
         if facts.get("status") == "available" and facts.get("output_id"):
             async with AsyncSessionLocal() as delivery_db:
                 facts.update(await _attach_output_to_chat(delivery_db, turn, receipt.id))
-            facts["next_action"] = "The MP4 is attached and the checklist is already complete. Do not call any tools—write your brief director’s closing note now."
+            if facts.get("delivered_to_chat"):
+                facts["next_action"] = "The MP4 is attached and the checklist is complete. Close with a next step grounded in this cut."
     if facts.get("alignment_id"):
         from app.tools.video.alignment_store import wait_for_alignment
 
@@ -838,7 +866,7 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
                 "start_s": round(group[0].time_begin_ms / 1000, 3),
                 "end_s": round(group[-1].time_end_ms / 1000, 3),
             })
-    images = []
+    images = await blocked_export_images(facts) if facts.get("status") == "quality_blocked" else []
     if facts.get("role") == "image":
         from app.models.tables import SourceSnapshot
         from app.tools.video.visual_assets import visual_asset_result_images
@@ -942,7 +970,7 @@ async def continue_media_turn(db, project, receipt, **hooks):
         completed_export = exported and receipt.intent["media_result"]["status"] == "available" and latest != turn_id
         if ((comp_id and not exported and str(head) != receipt.intent["version_id"])
                 or (latest != turn_id and not completed_export) or
-                (receipt.intent["media_result"]["status"] != "available" and
+                (receipt.intent["media_result"]["status"] not in {"available", "quality_blocked"} and
                  not any(member.intent["media_result"]["status"] == "available" for member in siblings))):
             await report_committed_edits(state, opening)
             available = receipt.intent["media_result"]["status"] == "available"

@@ -22,9 +22,9 @@ from app.skills.store import get_skill_version
 # Only packs with a real create_video / current-Editor consumer are selectable video Skills.
 # The broader instruction-pack registry also contains writers and other crafts.
 _BUILTIN_VIDEO_CAPABILITIES = {
-    "generative-motion": ("remotion_project", "native_motion_graphics", "beat_led_typography", "text_style_presets"),
-    "brand-promo": ("native_motion_graphics", "website_capture", "timed_captions", "text_style_presets"),
-    "kinetic-launch": ("native_motion_graphics", "beat_led_typography", "ui_montage", "website_capture", "text_style_presets"),
+    "generative-motion": ("insert_visual_component", "native_motion_graphics", "beat_led_typography"),
+    "brand-promo": ("native_motion_graphics", "website_capture", "timed_captions", "inspect_clip"),
+    "kinetic-launch": ("native_motion_graphics", "beat_led_typography", "website_capture", "set_clip_speed"),
     "promo-video": (
         "website_capture",
         "mixed_real_media",
@@ -37,9 +37,9 @@ _BUILTIN_VIDEO_CAPABILITIES = {
     "text-animation": (
         "native_motion_graphics",
         "beat_led_typography",
-        "text_style_presets",
+        "edit_text",
     ),
-    "knowledge-explainer": ("narration_alignment", "drawing_v1", "remotion_project"),
+    "knowledge-explainer": ("narration_alignment", "inspect_clip", "insert_visual_component"),
 }
 
 # Managed external CLI packs (like Shotcraft promo-video) are only activated on
@@ -57,7 +57,7 @@ def get_builtin_skill_option(skill_id: str, *, version: str | None = None) -> Sk
 
     capabilities = _BUILTIN_VIDEO_CAPABILITIES.get(skill_id)
     if capabilities and not component_bake_supported():
-        capabilities = tuple(item for item in capabilities if item != "remotion_project")
+        capabilities = tuple(item for item in capabilities if item not in {"remotion_project", "insert_visual_component"})
     pack = SKILL_REGISTRY.get(skill_id)
     active_version = settings.managed_skill_versions.get(skill_id)
     if capabilities and active_version:

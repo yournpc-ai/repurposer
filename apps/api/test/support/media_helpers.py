@@ -33,6 +33,7 @@ def encode_mp4(
     audio: bool = False,
     audio_rate: int = 44100,
     tone_hz: float | None = None,
+    tone_amplitude: float = 0.25,
     fill_rgb: tuple[int, int, int] | None = None,
     motion_stripe: bool = True,
 ) -> Path:
@@ -71,7 +72,7 @@ def encode_mp4(
             n = min(1024, remaining)
             if tone_hz is not None:
                 t = (np.arange(n, dtype=np.float32) + pts) / float(audio_rate)
-                wave = (0.25 * np.sin(2.0 * np.pi * tone_hz * t)).astype(np.float32)
+                wave = (tone_amplitude * np.sin(2.0 * np.pi * tone_hz * t)).astype(np.float32)
                 aframe = av.AudioFrame.from_ndarray(wave.reshape(1, n), format="fltp", layout="mono")
             else:
                 aframe = av.AudioFrame(format="fltp", layout="mono", samples=n)

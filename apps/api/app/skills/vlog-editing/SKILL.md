@@ -1,38 +1,17 @@
 ---
 name: vlog-editing
-description: High-craft live-action Vlog, travel film, cafe/daily split-screen, and rhythmic match-cut editing using source frame inspection, video PiP, geometric masks, keyframe camera motion, local speed changes, film color grading, and Foley/BGM ducking.
+description: Cut live-action places and actions by source sound, motion continuity and measured speed changes.
 license: Proprietary
-compatibility: Repurposer create_video, inspect_source_frames, insert_visual, update_visual, set_layer_order, animate_object, set_mask, set_clip_speed, set_color_grade, editorial_grid_frame, generate_sfx, and edit_audio_clip.
 metadata:
   version: "1.0.0"
   author: repurposer
-  tags:
-    - vlog
-    - travel
-    - live-action
-    - color-grade
-    - pip
-    - mask
+  tags: [vlog, live-action, j-cut, match-cut]
 ---
 
-## 实拍 Vlog 与创意短片剪辑方法论
+先用 `inspect_source_frames` 找可接的动作和视线，再回听原声确认现场空间。有参考片用 `probe_reference_video` 对照声音何时先入、何时让镜头停住。一轮问清 1–3 个决定方向的问题。把人物、地点、动作接点和保留的原声段写入 `freeze_director_ledger` 的总账本。Style System v2 的 Auto 跟随实拍曝光和肤色，Add style 可记录参考胶片的反差与光线。缺少交代地点的空镜时，检索并固定有许可的 CC0 B-roll，核对地点再用。
 
-用用户上传的真实视频与照片创作富有电影感与呼吸感的实拍成片，追求胶片质感、节奏精度与空间层次，避免生硬的商业 MG 卡片堆砌。
+**先剪耳朵能认出的现场。** 用一次抓得住注意力的动作或声音做 Zero-Voice Hook。上个镜头未完时先听下一条街的环境声（J-Cut），人物离开画面后留半句原声（L-Cut）。有跨幕旁白时单独铺音轨，用 Word Ruler 对齐动作词。有些镜头只留下开门、踩水、杯子落桌，让画面交代发生了什么。voice、music、sfx、foley 分总线，把真实现场的近声与转场强调声分开，话音出现时让音乐退后。
 
-### 1. 先看片、再下刀（禁止盲剪）
-- 先用 `prepare_video_materials` 固定所有上传的视频、图片与参考资料，并对核心实拍素材调用 `inspect_source_frames`（查看构图、主体在归一化网格中的中心坐标、光线情绪与废镜头区间）。
-- 若多段实拍存在明显取舍（例如保留原声 vs 纯音乐快剪、哪几段作为开场钩子、风格偏日系富士还是暖调柯达），用 2–3 句讲清你从画面里看到的亮点，再通过 `ask_user` 请用户拍板。
+**在物体移动中换地方。** 两段素材可先按动作原点、方向和景别做 Match-Cut，再决定要不要加速度。使用 Speed-Ramp 的 `source_time_curve` 时，按真实源时间保住动作落点。接口支持恒速段时可拆片分段调速。如果需要甩镜，以 `mirror_tile` 补画外边缘，方向模糊跟随主体运动。用整数像素安排双画幅，蒙版边线避开脸和地平线。
 
-### 2. 前 2 秒强钩子 + 节拍主时钟
-- **开场钩子（0–2.0s）**：优先用 2–4 个极速卡点闪切（每镜 0.35–0.6s）或一个强视觉隐喻镜头开场，配干净利落的叠层片名与切点音效（`swoosh_cut` / `velvet_pass`）。
-- **主段落节奏（1.5–3.0s / 镜）**：紧贴音乐 BPM 重拍切镜；在情绪高点或动作瞬间用 `set_clip_speed` 插入 1–2 处局部慢动作（`0.5x`–`0.75x`，保调 `preserve_pitch=true`）或转场前快放（`1.5x`–`2.0x`），制造张弛有度的呼吸感。
-
-### 3. 点睛空间技法（每支片精选 1–2 个，克制但出彩）
-- **画中画与双屏叙事**：用 `insert_visual` 叠加第二段实拍视频或静图（如居中竖屏画中画叠在模糊/动态底片上，或 `split_left`/`split_right` 探店细节对比），配圆角（`corner_radius: 20–32`）与柔和阴影（`shadow: "soft"`）；后续随时用 `update_visual` 微调圆角、裁切或混合模式，用 `set_layer_order` 保护字幕层始终在最上。
-- **几何蒙版与相似形匹配快剪**：做圆形匹配或拉帘揭示时，先按 `inspect_source_frames` 对齐主体中心到 `(0.5, 0.5)`，再组合 `set_mask(shape="circle"|"linear_wipe")` + `animate_object`（`mask.size` / `mask.progress` / `transform.scale` / `filter.motion_blur`）+ 三层切点音效。
-- **瑞士动态网格实拍大片**：用户要求网格排版时，直接使用支持视频源的 `editorial_grid_frame` 原生块，按拍点传 `grid_beats_s`，保证底层模糊视频、清晰视口、3×3 红点细线与磨砂字条零漂移同步。
-
-### 4. 电影调色与声音层次
-- 先调 `search_color_grades` 挑选最契合画面的 Top 10 调色预设（旅拍清新选 `fuji_classic`，探店暖感选 `kodak_warm` / `golden_hour`，城市电影选 `cinema_teal_orange`，黑白极简选 `editorial_mono`），再用 `set_color_grade(scope="composition", ...)` 统一全片色调，单镜偏暗/过曝可用 `scope="clip"` 局部微调。
-- **A-Roll 原声与 BGM 协同**：有人声或精彩环境音的镜头保留原声，用 `edit_audio_clip` 将 BGM 在对应区间平滑闪避至 `-24 ~ -26 dB`；在关键切点与画中画弹出处用 `generate_sfx` 贴少量克制轻音效（`-14 ~ -10 dB`）。
-- 字幕优先简洁清爽（`cinema_clean` / `cinema_glass` / 轻巧标题），不遮挡画面主体。
+用 `preview_range` 跨 J/L-Cut 听空间，再用 `compare_video_frames`（cmp）比已交付版本在同一动作位置的边缘和肤色。根据实听结果收口，例如「推门前已经听见店里的杯声。回『多留一点街声』我就把室外声慢慢收掉。」
