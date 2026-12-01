@@ -85,9 +85,9 @@ class SlotManifestItem(BaseModel):
     code: str = Field(min_length=4, max_length=8)
     act_index: int = Field(ge=0)
     act_id: str = Field(min_length=1, max_length=64)
-    block_id: MotionBlockId
+    block_id: MotionBlockId | Literal["video", "image", "text", "web"]
     slot_key: str = Field(min_length=1, max_length=64)
-    kind: Literal["text", "image", "metric", "chart_point", "message", "callout"]
+    kind: Literal["text", "video", "image", "metric", "chart_point", "message", "callout"]
     label_zh: str = Field(min_length=1, max_length=120)
     label_en: str = Field(min_length=1, max_length=120)
     example_value: str = Field(min_length=1, max_length=320)
@@ -1200,6 +1200,7 @@ def format_slot_checklist(
         if item.act_index != current_act:
             current_act = item.act_index
             act_heading = (
+                f"── {item.act_id} ──" if item.block_id in {"video", "image", "text", "web"} else
                 f"── ACT {item.act_index + 1:02d} ({item.block_id}) ──"
             )
             if len(lines) > 2:
@@ -1207,7 +1208,7 @@ def format_slot_checklist(
             lines.append(act_heading)
         label = item.label_zh if is_zh else item.label_en
         ratio_tag = f" [{item.aspect_ratio}]" if item.aspect_ratio else ""
-        lines.append(f"{item.code} {label}{ratio_tag}")
+        lines.append(f"{label}{ratio_tag}" if item.code in label else f"{item.code} {label}{ratio_tag}")
     return "\n".join(lines)
 
 

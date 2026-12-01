@@ -53,7 +53,8 @@ export function TemplateFillDialog({ reference, onClose }: { reference: External
             staged: selected, skill: reference, templateSlots: slots })
         }}>
           {preview.slots.map(slot => {
-            const label = slot.code + " " + (locale === "zh" ? slot.label_zh : slot.label_en)
+            const translated = locale === "zh" ? slot.label_zh : slot.label_en
+            const label = translated.includes(slot.code) ? translated : `${slot.code} ${translated}`
             const upload = selected.find(item => stagedFileKey(item.file) === files[slot.code])
             return <div key={slot.code} className="grid gap-2">
               {uploadTypes[slot.kind] ? <>

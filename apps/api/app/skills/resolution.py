@@ -17,7 +17,8 @@ from app.models.tables import SkillVersion, UserSkill
 from app.skills import SKILL_REGISTRY, SkillValidationError, _parse_skill_md
 from app.skills.blueprint import BLUEPRINT_CAPABILITY, load_blueprint_from_skill_version
 from app.skills.slot_preview import count_blueprint_slots
-from app.skills.store import get_skill_version
+from app.skills.store import get_fill_template_version, get_skill_version
+from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
 
 # Only packs with a real create_video / current-Editor consumer are selectable video Skills.
 # The broader instruction-pack registry also contains writers and other crafts.
@@ -132,7 +133,8 @@ def _latest_methods(owner_id: UUID):
         select(UserSkill, latest.c.id.label("method_version_id"), latest.c.version)
         .join(latest, latest.c.skill_id == UserSkill.id)
         .where(UserSkill.owner_id == owner_id,
-               ~latest.c.capability_report.contains({"supported": [BLUEPRINT_CAPABILITY]}))
+               ~latest.c.capability_report.contains({"supported": [BLUEPRINT_CAPABILITY]}),
+               ~latest.c.capability_report.contains({"supported": [COMPOSITION_TEMPLATE_CAPABILITY]}))
         .order_by(UserSkill.name)
     )
 
@@ -200,10 +202,9 @@ async def resolve_chat_skill(
 ) -> SkillReference | None:
     """Validate the immutable reference supplied by the picker."""
     if showcase:
-        from app.skills.store import get_published_blueprint_version
         if not isinstance(reference, ExternalSkillReference):
             raise SkillResolutionError("Select a published template version")
-        await get_published_blueprint_version(db, reference.skill_version_id)
+        await get_fill_template_version(db, owner_id=owner_id, skill_version_id=reference.skill_version_id)
         return reference
     if reference is None:
         return None

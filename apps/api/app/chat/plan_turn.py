@@ -1597,16 +1597,24 @@ async def run_plan_turn(
         video_target_hint,
     )
     opening = await db.get(Message, turn_id) if turn_id is not None else None
-    if opening and (bound_args := (opening.intent or {}).get("template_args")):
-        from app.skills.blueprint import InstantiateSkillBlueprintArgs, instantiate_skill_blueprint
-
+    intent = (opening.intent or {}) if opening else {}
+    if "composition_fill" in intent or "template_args" in intent:
         from app.skills.store import SkillNotFoundError
 
         try:
-            await instantiate_skill_blueprint(
-                turn=turn, args=InstantiateSkillBlueprintArgs.model_validate(bound_args),
-                call_id="showcase-template",
-            )
+            if "composition_fill" in intent:
+                from app.skills.slot_fill import CompositionFill, instantiate_composition_template
+
+                await instantiate_composition_template(
+                    turn=turn, args=CompositionFill.model_validate(intent["composition_fill"]), call_id="showcase-template",
+                )
+            else:
+                from app.skills.blueprint import InstantiateSkillBlueprintArgs, instantiate_skill_blueprint
+
+                await instantiate_skill_blueprint(
+                    turn=turn, args=InstantiateSkillBlueprintArgs.model_validate(intent["template_args"]),
+                    call_id="showcase-template",
+                )
         except SkillNotFoundError as exc:
             raise HTTPException(404, "Showcase template unavailable") from exc
         text = ("模板已套用，可以继续调整这部作品。" if (project.language or "").startswith("zh")

@@ -8,6 +8,7 @@ import { consumeLandingCreate } from "@/lib/landingCreate"
 
 import { DemoGallery } from "@/components/home/DemoGallery"
 import { HomeComposer } from "@/components/home/HomeComposer"
+import { TemplateFillDialog } from "@/components/home/TemplateFillDialog"
 import type { MentionEditorHandle } from "@/components/mentions/MentionEditor"
 
 export const Route = createFileRoute("/_app/home")({
@@ -141,6 +142,13 @@ function Home() {
           scrollRef.current?.scrollTo({ top: 0, behavior: "instant" })
         }}
       />
+      {selectedSkill?.reference.kind === "external" && selectedSkill.capabilities.includes("composition_template_v1") && (
+        <TemplateFillDialog
+          key={selectedSkill.reference.skill_version_id}
+          reference={selectedSkill.reference}
+          onClose={() => setSelectedSkill(null)}
+        />
+      )}
     </div>
   )
 }

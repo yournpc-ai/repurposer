@@ -33,7 +33,7 @@ from app.editing.schemas import (
     WebObject,
     speech_text_digest,
 )
-from app.editing.timing import quantize_ticks, source_ticks_to_output_ticks, ticks_to_frames
+from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, quantize_ticks, source_ticks_to_output_ticks, ticks_to_frames
 
 SnapshotFacts = dict[UUID, dict]
 
@@ -344,6 +344,10 @@ def _validate_clip_source(
                 f"({src.source_range.end} > {duration} source ticks) — a 1× clip may not "
                 "invent source media",
             )
+        if clip.source_time_curve is not None:
+            if clip.source_time_curve[-1]["source_ticks"] > duration:
+                _fail(problems, f"clip {clip.clip_id}: source time curve exceeds the snapshot's duration")
+            return  # The curve supplies the time mapping, including holds and nonlinear speed.
         if isinstance(obj, SpeechObject):
             if clip.playback_rate != 1.0:
                 _fail(problems, f"clip {clip.clip_id}: speech clips do not support playback_rate != 1.0")
@@ -619,7 +623,16 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
     scene_ids = {scene.scene_id for scene in content.scenes}
     clips_by_id: dict[str, Clip] = {}
 
+    if content.timeline.scene_programs:
+        main_scenes = {clip.scene_id for track in content.timeline.tracks
+                       if track.kind == "visual" and track.role == "main" for clip in track.clips}
+        program_scenes = [program["scene_id"] for program in content.timeline.scene_programs]
+        if len(set(program_scenes)) != len(program_scenes) or set(program_scenes) - main_scenes:
+            _fail(problems, "declare at most one scene program per named main scene")
+
     for track in content.timeline.tracks:
+        if track.role in {"voice", "sfx", "foley"} and track.kind != "audio":
+            _fail(problems, f"track {track.track_id}: {track.role} is an audio bus")
         seen_orders = [item.order for item in content.timeline.tracks if item.kind == track.kind]
         if seen_orders.count(track.order) > 1:
             _fail(
@@ -648,7 +661,7 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
                 _fail(problems, f"clip {clip.clip_id}: non-audio object on an audio track")
             if track.kind == "visual" and isinstance(clip.object, (AudioObject, SpeechObject)):
                 _fail(problems, f"clip {clip.clip_id}: audio object on a visual track")
-            if isinstance(clip.object, SpeechObject) and track.role != "dialogue":
+            if isinstance(clip.object, SpeechObject) and track.role not in {"dialogue", "voice"}:
                 _fail(problems, f"clip {clip.clip_id}: speech requires a dialogue track")
             if isinstance(clip.object, TextObject) and clip.object.caption is not None:
                 if track.kind != "visual" or track.role != "caption":
@@ -771,12 +784,46 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
             ):
                 _fail(problems, f"scene {scene.scene_id}: speech clip {ref} escapes the reviewed scene window")
 
+    windows = []
     if content.timeline.transitions:
         from app.editing.transitions import transition_windows
         try:
-            transition_windows(content, snapshots)
+            windows = transition_windows(content, snapshots)
         except ValueError as exc:
             _fail(problems, str(exc))
+    before = {w["to_clip_id"]: w["cut_frame"] - w["start_frame"] for w in windows}
+    after = {w["from_clip_id"]: w["end_frame"] - w["cut_frame"] for w in windows}
+    fps = content.settings.fps
+    for clip in clips_by_id.values():
+        curve = clip.source_time_curve
+        override = clip.audio_override
+        if curve is None and override is None:
+            continue
+        # Curves and replacement audio use the displayed clip, including transition handles.
+        head, tail = before.get(clip.clip_id, 0), after.get(clip.clip_id, 0)
+        frames = (ticks_to_frames(clip.range.end, content.settings.timebase, fps.num, fps.den)
+                  - ticks_to_frames(clip.range.start, content.settings.timebase, fps.num, fps.den))
+        if override is not None:
+            fact = snapshots.get(override.snapshot_id)
+            bound = any(b.snapshot_id == override.snapshot_id and b.snapshot_digest == override.snapshot_digest
+                        for b in content.sources)
+            if not bound or not fact or fact["kind"] != "audio" or fact["digest"] != override.snapshot_digest:
+                _fail(problems, f"clip {clip.clip_id}: audio override requires its exact bound audio snapshot")
+            else:
+                end = override.end_frame or ((override.start_frame or 0) + frames + head + tail)
+                duration = fact.get("duration_ticks")
+                if duration is None or frames_to_ticks(end, SOURCE_TIMEBASE, fps.num, fps.den) > duration:
+                    _fail(problems, f"clip {clip.clip_id}: audio override exceeds its measured source duration")
+        if curve is None or clip.source is None or clip.source.source_range is None:
+            continue
+        if curve[-1]["out_frame"] != frames + head + tail:
+            _fail(problems, f"clip {clip.clip_id}: source time curve must end at the clip's exclusive duration")
+        src = clip.source.source_range
+        start = ticks_to_frames(src.start, SOURCE_TIMEBASE, fps.num, fps.den) - head
+        end = ticks_to_frames(src.end, SOURCE_TIMEBASE, fps.num, fps.den) + tail
+        if (end <= 0 or ticks_to_frames(curve[0]["source_ticks"], SOURCE_TIMEBASE, fps.num, fps.den) != start
+                or ticks_to_frames(curve[-1]["source_ticks"], SOURCE_TIMEBASE, fps.num, fps.den) != end):
+            _fail(problems, f"clip {clip.clip_id}: source time curve endpoints must match the source trim frames")
     if total_ticks == 0:
         _fail(problems, "a version needs at least one clip")
     if problems:

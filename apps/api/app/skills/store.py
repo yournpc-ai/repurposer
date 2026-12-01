@@ -150,12 +150,28 @@ async def get_skill_version(
 async def get_published_blueprint_version(db: AsyncSession, skill_version_id: UUID) -> SkillVersion:
     """Showcase grants apply only to an exact, currently published external blueprint."""
     from app.skills.blueprint import BLUEPRINT_CAPABILITY
+    from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
 
     reference = {"kind": "external", "skill_version_id": str(skill_version_id)}
     grant = select(ShowcaseDemo.id).where(
         ShowcaseDemo.published.is_(True), ShowcaseDemo.template_reference == reference,
     ).with_for_update(read=True).exists()
     version = await db.scalar(select(SkillVersion).where(SkillVersion.id == skill_version_id, grant))
-    if version is None or BLUEPRINT_CAPABILITY not in (version.capability_report or {}).get("supported", []):
+    if version is None or not {BLUEPRINT_CAPABILITY, COMPOSITION_TEMPLATE_CAPABILITY}.intersection(
+        (version.capability_report or {}).get("supported", [])
+    ):
         raise SkillNotFoundError("Showcase template unavailable")
     return version
+
+
+async def get_fill_template_version(db: AsyncSession, *, owner_id: UUID, skill_version_id: UUID) -> SkillVersion:
+    """Private Composition packages are fillable by their owner. Other fills need a live showcase grant."""
+    from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
+
+    try:
+        version = await get_skill_version(db, owner_id=owner_id, skill_version_id=skill_version_id)
+    except SkillNotFoundError:
+        return await get_published_blueprint_version(db, skill_version_id)
+    if COMPOSITION_TEMPLATE_CAPABILITY in (version.capability_report or {}).get("supported", []):
+        return version
+    return await get_published_blueprint_version(db, skill_version_id)

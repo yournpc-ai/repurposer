@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
 import path from "node:path";
 import {
   TUNE_SCHEMA,
@@ -11,15 +12,16 @@ import { MAX_ACTIVE_BAKES, MAX_QUEUED_BAKES } from "./component-runtime/platform
 import { z } from "zod";
 import { audioBusesSchema, audioDigestInputSchema, buildRuntimeCsp, type AudioEvent } from "@repurposer/html-runtime-contract";
 
-import { CACHE_DIR, DisallowedPreviewSource } from "./stage";
+import { CACHE_DIR, DisallowedPreviewSource, stageRemoteSource } from "./stage";
+import { cachedFourBusAudio } from "./audio";
 import { renderArtifacts, cachedArtifacts, ArtifactCacheMiss } from "./artifacts";
 import type { Artifacts } from "./artifacts";
 import { uploadFile, UploadError } from "./upload";
-import { renderVideo, prepareHtmlBundle, resolveVideoEngine, IncompatibleVideoEngine, type VideoEngine } from "./video";
-import { passiveAssetType } from "./html-runtime/bundle-server";
+import { renderVideo, stageVideoSpecSources, resolveVideoEngine, IncompatibleVideoEngine, type VideoEngine } from "./video";
+import { fileSha256, passiveAssetType } from "./html-runtime/bundle-server";
 import { previewHandler, publishPreview } from "./html-runtime/preview-store";
-import { htmlScenePlan } from "./html-runtime/prepare";
-import { videoAudioPlan } from "./video/audio-plan";
+import { compileStagedBundle, htmlScenePlan } from "./html-runtime/prepare";
+import { defaultAudioBuses, videoAudioPlan } from "./video/audio-plan";
 import {
   renderSidecarJob, auditedSources,
   componentIsolation,
@@ -198,13 +200,34 @@ app.post("/runtime-bundle", express.json({ limit: "32mb" }), async (req, res) =>
       throw new IncompatibleVideoEngine("A runtime bundle requires an HTML composition");
     let audioEvents: AudioEvent[] = [];
     const { token, manifest } = await publishPreview(async directory => {
-      const bundle = await prepareHtmlBundle(spec, directory, {
-        mode: "preview_live", audioBuses: audio_buses, allowedMediaOrigins: previewOrigins,
+      const staged = await stageVideoSpecSources(spec, (url, key, digest) =>
+        stageRemoteSource(url, key, digest, previewOrigins), { prepareSpeedAudio: false });
+      const { input, sources } = await videoAudioPlan(staged, audio_buses);
+      const events = audioDigestInputSchema.parse(input).events;
+      const needsMix = events.some(e => e.source_time_curve || ((e.playback_rate ?? 1) !== 1 && e.preserve_pitch !== false))
+        || (events.some(e => e.bus === "voice") && events.some(e => e.bus === "music" && e.ducking));
+      // A baked mix includes every original bus effect. The host and iframe publish dry buses for playback.
+      const manifest = await compileStagedBundle(staged, directory, {
+        mode: "preview_live", allowedMediaOrigins: previewOrigins,
         parentOrigin: process.env.ROOKIE_PREVIEW_PARENT_ORIGIN,
-      });
-      const { input } = await videoAudioPlan(bundle.staged, bundle.manifest.audio_buses);
-      audioEvents = audioDigestInputSchema.parse(input).events;
-      return bundle.manifest;
+      }, needsMix ? defaultAudioBuses : input.audio_buses, await htmlScenePlan(staged));
+      if (!needsMix) {
+        audioEvents = events;
+        return manifest;
+      }
+      const mix = await cachedFourBusAudio(input, sources);
+      const sha256 = await fileSha256(mix.path);
+      const asset = { path: `assets/${sha256}.m4a`, sha256 };
+      if (!manifest.assets.some(a => a.path === asset.path)) {
+        await fs.copyFile(mix.path, path.join(directory, asset.path), fs.constants.COPYFILE_FICLONE);
+        manifest.assets.push(asset);
+        manifest.assets.sort((a, b) => a.path.localeCompare(b.path));
+        await fs.writeFile(path.join(directory, "manifest.json"), JSON.stringify(manifest));
+      }
+      audioEvents = [{ bus: "sfx", source_sha256: sha256, start_sample: 0, duration_samples: input.duration_samples,
+        source_in_sample: 0, source_out_sample: input.duration_samples, gain_db: 0,
+        fade_in_samples: 0, fade_out_samples: 0, ducking: false }];
+      return manifest;
     }, previewOrigins);
     const prefix = "/runtime-bundle/" + token + "/";
     res.set({ "Content-Security-Policy": previewCsp, "Cache-Control": "no-store" }).status(201).json({

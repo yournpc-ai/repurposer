@@ -1625,7 +1625,7 @@ async def _plan_turn(
 
             skill = await resolve_chat_skill(
                 db, owner_id=user_id, reference=TypeAdapter(SkillReference).validate_python(reference),
-                showcase="template_args" in opening.intent,
+                showcase="template_args" in opening.intent or "composition_fill" in opening.intent,
             )
 
     return await run_plan_turn(
@@ -1749,7 +1749,7 @@ async def prepare_chat_turn(
         intent["runtime_objects"] = runtime_objects
     if request.template_slots is not None:
         from app.models.tables import SkillVersion
-        from app.skills.slot_fill import bind_template_slots
+        from app.skills.slot_fill import CompositionFill, bind_template_slots
 
         previous_opening = select(Message.id).join(Conversation).where(
             Conversation.project_id == request.project_id, Message.role == "user",
@@ -1763,7 +1763,8 @@ async def prepare_chat_turn(
                                                    owner_id=user_id, project_id=request.project_id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        intent["template_args"] = bound_args.model_dump(mode="json")
+        key = "composition_fill" if isinstance(bound_args, CompositionFill) else "template_args"
+        intent[key] = bound_args.model_dump(mode="json")
 
     user_message = await _create_message(
         db,
