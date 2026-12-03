@@ -8,7 +8,6 @@ import { consumeLandingCreate } from "@/lib/landingCreate"
 
 import { DemoGallery } from "@/components/home/DemoGallery"
 import { HomeComposer } from "@/components/home/HomeComposer"
-import { TemplateFillDialog } from "@/components/home/TemplateFillDialog"
 import type { MentionEditorHandle } from "@/components/mentions/MentionEditor"
 
 export const Route = createFileRoute("/_app/home")({
@@ -43,7 +42,7 @@ function Home() {
       const replaceable = mentions.length === 0 && (draft === "" || draft === lastPrefillRef.current)
       if (replaceable) editor.clear({ preserveSkill: true })
       const insertion = replaceable ? text : `\n\n${text}`
-      if (brief) {
+      if (brief && !skill?.capabilities.includes("composition_template_v1")) {
         const inserted = editor.insertBrief(insertion)
         lastPrefillRef.current = replaceable ? inserted.trim() : null
       } else {
@@ -115,9 +114,13 @@ function Home() {
     )
     if (!match) return
     consumedSkillRef.current = skillVersionPrefill
-    setSelectedSkill(match)
-    editorRef.current?.focus()
-  }, [skillVersionPrefill, skillOptions])
+    if (match.capabilities.includes("composition_template_v1")) {
+      handlePrefill(t("recipes.shelf.applyNamed", { name: match.name }), match, true)
+    } else {
+      setSelectedSkill(match)
+      editorRef.current?.focus()
+    }
+  }, [skillVersionPrefill, skillOptions, handlePrefill, t])
 
   return (
     <div ref={scrollRef} className="h-full overflow-y-auto">
@@ -137,18 +140,14 @@ function Home() {
       </section>
       <DemoGallery
         scrollRef={scrollRef}
-        onPrefill={(text) => {
-          handlePrefill(text, selectedSkill, true)
+        onPrefill={(text, template) => {
+          const skill = template ? { ...template, skill_id: template.reference.skill_version_id,
+            description: "", capabilities: ["composition_template_v1"] }
+            : selectedSkill?.capabilities.includes("composition_template_v1") ? null : selectedSkill
+          handlePrefill(text, skill, true)
           scrollRef.current?.scrollTo({ top: 0, behavior: "instant" })
         }}
       />
-      {selectedSkill?.reference.kind === "external" && selectedSkill.capabilities.includes("composition_template_v1") && (
-        <TemplateFillDialog
-          key={selectedSkill.reference.skill_version_id}
-          reference={selectedSkill.reference}
-          onClose={() => setSelectedSkill(null)}
-        />
-      )}
     </div>
   )
 }

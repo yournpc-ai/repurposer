@@ -29,6 +29,7 @@ export type {
  * reasoning; accepted typed work receipts are the sole exception. */
 export type ActivitySemanticDetailKind =
   | "style"
+  | "track_edits"
   | "shape_insert"
   | "text_insert"
   | "text_caption_from_audio"
@@ -39,6 +40,7 @@ export type ActivitySemanticDetailKind =
 
 export interface ActivitySemanticDetail {
   kind: ActivitySemanticDetailKind
+  count?: number
   preset?: string
   recipe?: string
   position?: string

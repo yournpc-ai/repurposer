@@ -21,9 +21,9 @@
 | **Wave 1** | `WS-1B` | **视觉生成与 B-Roll 统一（MiniMax H3 试点）**：生成入库 `{user_id}/library/` + `add_asset` + 并发 Job + 预算门 | `DONE` | `WS-0B` + `WS-0C` | `WS-1A` / `WS-1C` / `WS-1D` | `providers/`（H3 视频生成）、`media_jobs.py`、`tools/video/stock_media.py` / 生成工具 |
 | **Wave 1** | `WS-1C` | **端侧轻量人像前景抠像 `extract_subject`**（Apache 2.0/MIT ONNX 本地秒跑产出 Alpha 前景资产） | `DONE` | `WS-0B` + `WS-0C` | `WS-1A` / `WS-1B` / `WS-1D` | 端侧抠像 processor/worker、独立视频原子工具、`SourceSnapshot` Alpha 资产 |
 | **Wave 1** | `WS-1D` | **`TextObject` & `ShapeObject`/贴纸 表现力升维**（富文本 `spans`、多层描边/阴影、路径排字、Rough 手绘与开源贴纸） | `DONE` | `WS-0B`（Schema 冻结） | `WS-1A` / `WS-1B` / `WS-1C` | `packages/video-spec`、`packages/motion-math`、`apps/render/src/html-runtime/visuals.ts` |
-| **Wave 2** | `WS-2A` | **高密度批量轨道事务工具**（撑起 40–60 个卡点 Clip 工程形状） | `PENDING` | `WS-0B` + `WS-1A` | `WS-2B` / `WS-2C` | `apps/api/app/editing/revisions.py`、`apps/api/app/chat/editor.py` |
-| **Wave 2** | `WS-2B` | **纯 HTML 动态程序安全沙箱通道 + 统一 `Use template` / `Use prompt` 入口** | `PENDING` | `WS-0B` + `WS-1D` | `WS-2A` / `WS-2C` | `apps/render/src/html-runtime/`、`apps/api/app/tools/video/programs.py`、`apps/web/` 入口流 |
-| **Wave 2** | `WS-2C` | **细粒度场景化 Skill 矩阵 + `/` 提示占位符 + 启发式参考看片与 Prompt 收敛** | `PENDING` | `WS-1A` + `WS-1B` + `WS-1C` + `WS-1D`（需要完整工具清单） | `WS-2A` / `WS-2B` | `apps/api/app/skills/`、`apps/api/app/prompts/`、`apps/api/app/tools/video/reference_probe.py`、`apps/web/` SkillPicker |
+| **Wave 2** | `WS-2A` | **高密度批量轨道事务工具**（撑起 40–60 个卡点 Clip 工程形状） | `DONE` | `WS-0B` + `WS-1A` | `WS-2B` / `WS-2C` | `apps/api/app/editing/revisions.py`、`apps/api/app/chat/editor.py` |
+| **Wave 2** | `WS-2B` | **纯 HTML 动态程序安全沙箱通道 + 统一 `Use template` / `Use prompt` 入口** | `DONE` | `WS-0B` + `WS-1D` | `WS-2A` / `WS-2C` | `apps/render/src/html-runtime/`、`apps/api/app/tools/video/programs.py`、`apps/web/` 入口流 |
+| **Wave 2** | `WS-2C` | **细粒度场景化 Skill 矩阵 + `/` 提示占位符 + 启发式参考看片与 Prompt 收敛** | `DONE` | `WS-1A` + `WS-1B` + `WS-1C` + `WS-1D`（需要完整工具清单） | `WS-2A` / `WS-2B` | `apps/api/app/skills/`、`apps/api/app/prompts/`、`apps/api/app/tools/video/reference_probe.py`、`apps/web/` SkillPicker |
 | **Wave 3** | `WS-3A` | **新基线确定性门禁 + 「Chat-Origin 多轮回归 Case 表」全真评测与标杆交付** | `PENDING` | **Wave 0–2 全部 `DONE`** | 无（总合流验收） | `apps/api/scripts/eval_chat_e2e.py`、`docs/TESTING.md`、`docs/VERIFICATION.md` |
 | **P2 储备** | `WS-P2` | **单图 2D→3D 高斯泼溅 `animate_photo_3d`**（GPU 异步服务 → 3–5s 视频 `SourceSnapshot`） | `DEFERRED` | `WS-0C` | 不阻塞 Wave 3 | 独立 GPU media processor + 工具封装 |
 

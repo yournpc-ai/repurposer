@@ -71,12 +71,15 @@ const PRIMARY_LIVE_TOOLS = new Set([
   "edit_shape",
   "insert_visual",
   "update_visual",
+  "insert_scene_program",
+  "update_scene_program",
   "set_layer_order",
   "animate_object",
   "set_mask",
   "set_clip_speed",
   "set_color_grade",
   "inspect_source_frames",
+  "probe_reference_video",
 ])
 
 export function isAwaitingUser(row?: ActivityRowFrame): boolean {

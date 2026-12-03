@@ -79,7 +79,7 @@ _REVIEW_VIDEO_TOOL = ChatTool(
 
 
 _LOAD_SKILL_TOOL = ChatTool(
-    name="load_skill", description="Read a creative guide from available_skills and activate its bounded package.",
+    name="load_skill", description="Read the selected skill_reference (use its skill_id or skill_version_id), or choose a method from available_skills when unbound.",
     params_model=LoadSkillArgs, terminal=False, batchable=True, quiet_interim=True,
     presentation=ToolPresentation(kind="read", active_key="chat.activity.skillRead",
                                   done_key="chat.activity.skillReadDone", receipt_kind="skill_read"),
@@ -241,8 +241,8 @@ def _video_material_tools() -> list[ChatTool]:
         ChatTool(
             name="probe_reference_video", terminal=False, batchable=True,
             params_model=ProbeReferenceVideoArgs,
-            description="Inspect a fixed reference video in this project. Returns measured timing and audio, inferred visual mix, contact sheet and limits on recreating it.",
-            presentation=ToolPresentation("read", "chat.activity.inspectSourceFrames", "chat.activity.inspectSourceFramesDone"),
+            description="Inspect a fixed reference video in this project. Returns time-labelled contact sheets, high-resolution candidate cut frames, measured audio onsets and energy sections, available ASR words and stream specs. Interpret the evidence visually.",
+            presentation=ToolPresentation("read", "chat.activity.referenceProbe", "chat.activity.referenceProbeDone"),
         ),
         ChatTool(
             name="freeze_director_ledger", terminal=False, batchable=True, params_model=DirectorLedger,

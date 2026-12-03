@@ -1,3 +1,4 @@
+import { orbitDiagram } from "./acceptance-fixture";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -176,6 +177,22 @@ test("published preview serves the export entry bytes and answers a real sandbox
   const denied = await post("/runtime-bundle", unsafe);
   assert.equal(denied.status, 422, await denied.clone().text());
   assert.equal((await denied.json() as { code: string }).code, "DISALLOWED_PREVIEW_SOURCE");
+  const diagram = orbitDiagram("opening");
+  const audit = await fetch(base + "/audit-scene-program", {method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({kind:"svg",source:diagram.params.source})});
+  assert.deepEqual(await audit.json(), {sha256:diagram.sha256});
+  const submitted = await post("/runtime-bundle", {...spec,scene_programs:[diagram],provenance:{
+    ...spec.provenance,content_digest:"d".repeat(64),composition_version_id:randomUUID()}});
+  assert.equal(submitted.status,201,await submitted.clone().text());
+  const dynamic = await submitted.json();
+  const entryText = await (await fetch(base + dynamic.entry_url)).text();
+  const executable = entryText.match(/<script>([\s\S]+)<\/script><\/body>/)?.[1];
+  assert.ok(executable);
+  const hash = createHash("sha256").update(executable).digest("base64");
+  assert.ok(entryText.includes(`content="script-src 'sha256-${hash}'"`));
+  const raw = await fetch(new URL(dynamic.manifest.scenes[0].program.asset_path, base + dynamic.entry_url));
+  assert.equal(raw.headers.get("content-type"),"application/octet-stream");
+  assert.equal(await raw.text(),diagram.params.source);
   // A single-origin frontend reverse proxy leaves the sandboxed child with an opaque origin.
   const host = createServer(async (req, res) => {
     if (req.url === "/layout-timeout") {
@@ -203,15 +220,17 @@ test("published preview serves the export entry bytes and answers a real sandbox
       </script><iframe style="width:0;height:0;border:0" onload="frameLoaded()" src="${entry_url}"></iframe>`);
       return;
     }
+    const diagramPage = req.url === "/diagram";
+    const iframeVersion = diagramPage ? dynamic.manifest.provenance : manifest.provenance;
     const collapsed = req.url === "/collapsed";
-    if (req.url !== "/" && !collapsed) {
+    if (req.url !== "/" && !collapsed && !diagramPage) {
       const resource = await fetch(base + req.url);
       res.writeHead(resource.status, Object.fromEntries(resource.headers)).end(Buffer.from(await resource.arrayBuffer()));
       return;
     }
     res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><script>
       const messages = [], sizes = [];
-      const version = {channel:"rookie-runtime-v1",version_id:${JSON.stringify(spec.provenance.composition_version_id)},content_digest:${JSON.stringify(spec.provenance.content_digest)}};
+      const version = {channel:"rookie-runtime-v1",version_id:${JSON.stringify(iframeVersion.version_id)},content_digest:${JSON.stringify(iframeVersion.content_digest)}};
       const ask = data => document.querySelector("iframe").contentWindow.postMessage({...version,...data}, "*");
       const ready = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error("No ready/seeked/box_result from the iframe: " + JSON.stringify(messages))), 15000);
@@ -224,8 +243,9 @@ test("published preview serves the export entry bytes and answers a real sandbox
             iframe.style.width = "192px";
             iframe.style.height = "128px";
           }
-          if (m.type === "ready") ask({type:"seek",request_id:"jump",frame:2});
-          if (m.type === "seeked") ask({type:"hit_test_box",request_id:"selection",box:{x:0,y:0,width:1,height:1}});
+          if (m.type === "ready") ask({type:"seek",request_id:"jump",frame:${diagramPage ? 0 : 2}});
+          if (m.type === "seeked" && ${diagramPage}) ask({type:"hit_test",request_id:"point",point:{x:0.6,y:0.8}});
+          else if (m.type === "seeked" || m.type === "hit_result") ask({type:"hit_test_box",request_id:"selection",box:{x:0,y:0,width:1,height:1}});
           if (m.type === "box_result") { clearTimeout(timer); resolve(); }
         });
       });
@@ -233,7 +253,7 @@ test("published preview serves the export entry bytes and answers a real sandbox
       window.readReplies = () => messages;
       window.readSizes = () => sizes;
       window.probeCollapsed = () => ask({type:"hit_test_box",request_id:"collapsed",box:{x:0,y:0,width:1,height:1}});
-    </script><iframe ${collapsed ? 'style="width:0;height:0;border:0" onload="probeCollapsed()"' : ''} sandbox="allow-scripts" src="${entry_url}"></iframe>`);
+    </script><iframe ${collapsed ? 'style="width:0;height:0;border:0" onload="probeCollapsed()"' : ''} sandbox="allow-scripts" src="${diagramPage ? dynamic.entry_url : entry_url}"></iframe>`);
   }).listen(0, "127.0.0.1");
   await once(host, "listening");
   t.after(() => new Promise<void>(resolve => host.close(() => resolve())));
@@ -248,6 +268,32 @@ test("published preview serves the export entry bytes and answers a real sandbox
       assert.ok(replies[2].type === "box_result" && replies[2].request_id === "selection");
       assert.deepEqual(replies[2].hits.map(h => [h.scene_id, h.clip_id, h.object_id]), [["opening", "subject", "badge"]]);
     } finally { await page.close(); }
+    await t.test("authored SVG is selectable on the first live frame", async () => {
+      const page = await createPage(chrome.endpoint, "http://127.0.0.1:" + (host.address() as AddressInfo).port + "/diagram", 320,240,"");
+      try {
+        const replies = (await page.evaluate<unknown[]>("readReplies()")).map(m => iframeToHostMessageSchema.parse(m));
+        assert.deepEqual(replies.map(m=>m.type),["ready","seeked","hit_result","box_result"]);
+        assert.ok(replies[1].type === "seeked" && replies[1].frame === 0);
+        assert.ok(replies[2].type === "hit_result" && replies[2].hit?.object_id === "opening:program");
+        assert.ok(replies[3].type === "box_result" && replies[3].hits.some(h=>h.object_kind === "program"));
+      } finally { await page.close(); }
+    });
+    for (const kind of ["html","canvas2d","webgl"]) {
+      await t.test(kind + " overlays retain the main clip through transparent pixels", async () => {
+        const operation = kind === "webgl" ? 'pen.triangle(32,12,64,12,48,50,"#ff6600")'
+          : 'pen.rect(32,12,32,38,"#ff6600")';
+        const source = "export function draw(pen,frame,width,height){" + operation + ";}";
+        const bundle = await post("/runtime-bundle",{...spec,scene_programs:[{scene_id:"opening",
+          module:"authored-"+kind, params:{source}, sha256:sha(Buffer.from(source))}]});
+        assert.equal(bundle.status,201,await bundle.clone().text());
+        const published = await bundle.json();
+        const page = await createPage(chrome.endpoint,base+published.entry_url,96,64,"");
+        try {
+          assert.equal(await page.evaluate('window.__ROOKIE_RUNTIME__.hitTest({x:.5,y:.5}).object_kind'),"program");
+          assert.equal(await page.evaluate('window.__ROOKIE_RUNTIME__.hitTest({x:.2,y:.5}).clip_id'),"subject");
+        } finally { await page.close(); }
+      });
+    }
     await t.test("a zero-size iframe waits for layout and answers the next seek and selection", async () => {
       const url = "http://127.0.0.1:" + (host.address() as AddressInfo).port + "/collapsed";
       const page = await createPage(chrome.endpoint, url, 320, 240, "");

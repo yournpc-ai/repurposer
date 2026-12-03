@@ -4,11 +4,15 @@ import { canvasOf, createMedia, svg } from "./media";
 import { textPaint, type Inline } from "./text-paint";
 import { shapeLayer } from "./shapes";
 import { gradeLayer } from "./grade";
-import type { particleLayer } from "./particles";
+import type { particleLayer, triangleLayer } from "./particles";
 
 declare const ROOKIE_HEAVY: boolean;
 export function particles(canvas: HTMLCanvasElement): ReturnType<typeof particleLayer> {
   if (ROOKIE_HEAVY) return (require("./particles") as typeof import("./particles")).particleLayer(canvas);
+  throw new Error("Missing heavy_3d declaration");
+}
+export function triangles(canvas: HTMLCanvasElement): ReturnType<typeof triangleLayer> {
+  if (ROOKIE_HEAVY) return (require("./particles") as typeof import("./particles")).triangleLayer(canvas);
   throw new Error("Missing heavy_3d declaration");
 }
 export const px = (n: number) => n + "px";

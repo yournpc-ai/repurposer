@@ -441,11 +441,12 @@ def test_native_create_projection_keeps_skill_context(installed_promo):
     from app.chat.turn_tools import tools_for_bound_skill
 
     skill = SimpleNamespace(skill_id="promo-video")
-    snapshot = ContextSnapshot("fresh", frozenset({"project:one"}), skill_method="COMPLETE SKILL METHOD FOR PLANNING")
+    snapshot = ContextSnapshot("fresh", frozenset({"project:one"}))
     projected = _video_round(tools_for_bound_skill(intent_router.tools, skill), snapshot=snapshot, skill=skill)
     assert "create_video" in {tool.name for tool in projected.tools}
     assert "design_video" not in {tool.name for tool in projected.tools}
-    assert "COMPLETE SKILL METHOD FOR PLANNING" in projected.context
+    assert json.loads(projected.context)["skill_reference"]["skill_id"] == "promo-video"
+    assert "bound_skill_method" not in json.loads(projected.context)
 
 
 def test_explicit_constraints_use_native_create_parameters(installed_promo):

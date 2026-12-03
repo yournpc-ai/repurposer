@@ -387,6 +387,7 @@ export function parseActivityReceipt(value: unknown): ActivityReceipt | undefine
  * bubble). */
 const SEMANTIC_DETAIL_KINDS = new Set<ActivitySemanticDetailKind>([
   "style",
+  "track_edits",
   "shape_insert",
   "text_insert",
   "text_caption_from_audio",
@@ -400,6 +401,11 @@ export function parseActivitySemanticDetail(value: unknown): ActivitySemanticDet
   const root = receiptRecord(value)
   if (!root || typeof root.kind !== "string" || !SEMANTIC_DETAIL_KINDS.has(root.kind as ActivitySemanticDetailKind)) {
     return undefined
+  }
+  if (root.kind === "track_edits") {
+    return typeof root.count === "number" && Number.isSafeInteger(root.count) && root.count > 0
+      ? { kind: "track_edits", count: root.count }
+      : undefined
   }
   const aspects = receiptStrings(root.aspects)?.filter((s) => s.length > 0)
   return {

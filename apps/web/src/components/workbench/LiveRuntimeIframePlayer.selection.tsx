@@ -24,7 +24,7 @@ export function RuntimeSelectionSurface({
   size: PixelSize
   mode: Mode
   ready: boolean
-  hits: RuntimeHit[]
+  hits: {hit: RuntimeHit; label: string}[]
   onPause: () => void
   onPoint: (point: RuntimePoint) => void
   onBox: (box: RuntimeBox) => void
@@ -74,12 +74,12 @@ export function RuntimeSelectionSurface({
       style={{ aspectRatio: aspect, containerType: "size" }}>
       <div className="relative" style={{ width: `min(100cqw, ${100 * aspect}cqh)`, aspectRatio: aspect }}>
         {children}
-        {hits.map(hit => (
+        {hits.map(({hit, label}) => (
           <div key={JSON.stringify([hit.scene_id, hit.clip_id, hit.object_id])}
             className="pointer-events-none absolute border-2 border-white outline outline-1 outline-black"
             style={boxStyle(hit.bbox)}>
             <span className="absolute left-0 top-0 w-max max-w-[90cqw] truncate rounded-sm bg-black/80 px-1 text-[10px] text-white">
-              {[hit.scene_id, hit.clip_id, hit.object_id, hit.object_kind].join(" / ")}
+              {label}
             </span>
           </div>
         ))}

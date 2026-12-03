@@ -411,63 +411,26 @@ def test_native_flagship_score(
         assert any(t["kind"] == "crossfade" for t in spec["transitions"])
 
 
-@pytest.mark.parametrize(
-    "replacement",
-    [
-        "Shift",
-        "Look closer",
-        "Therapy dogs bring patients and hospital staff a little more joy each day.",
-    ],
-)
-def test_talk_refill_keeps_word_windows_and_unique_highlights(
-    native_composition_inputs, replacement
-):
-    from types import SimpleNamespace
+def test_talk_template_keeps_numbered_slots_and_distinct_word_highlights(native_composition_inputs):
     from uuid import uuid4
-
-    from app.editing.animation import derive_text_parts
     from app.editing.schemas import CompositionContent
-    from app.editing.validators import validate_content
     from app.editing.video_spec import compile_video_spec
-    from app.skills.slot_fill import _composition_content
-    from app.skills.templatize import build_template, edit_timing
+    from app.skills.templatize import build_template
 
     media, sounds = native_composition_inputs
     media["talk"].update(pipeline._FLAGSHIP_EDITORIAL["talk"])
     talk = pipeline.build_flagship_content("explainers-visual-talk", media, sounds)
-    titles = CompositionContent(
-        settings=talk.settings,
-        timeline={"tracks": [t for t in talk.timeline.tracks if t.role == "title"]},
-    )
-    source_spec = compile_video_spec(
-        titles, {}, composition_id=uuid4(), version_id=uuid4(), content_digest="0" * 64
-    )
-    demo, slots, _ = build_template(titles, source_spec, {})
-    timing = edit_timing(SimpleNamespace(**titles.model_dump(mode="json")))
-    filled = _composition_content(
-        {"slots": slots, "edit_timing": timing},
-        demo,
-        {slot["code"]: replacement for slot in slots},
-        {},
-    )
-    # Independent per-word opacity or colour animations used to collide here
-    # when several of the source words mapped to a single replacement word.
-    validate_content(filled, {})
-    filled_spec = compile_video_spec(
-        filled, {}, composition_id=uuid4(), version_id=uuid4(), content_digest="1" * 64
-    )
-    original = {c["clip_id"]: c for t in demo["tracks"] for c in t["clips"]}
-    clips = [c for t in filled_spec["tracks"] for c in t["clips"]]
-    assert len(clips) == 3
+    titles = CompositionContent(settings=talk.settings,
+                                timeline={"tracks": [t for t in talk.timeline.tracks if t.role == "title"]})
+    source = compile_video_spec(titles, {}, composition_id=uuid4(), version_id=uuid4(), content_digest="0" * 64)
+    demo, slots, _ = build_template(titles, source, {})
+    clips = [c for track in demo["tracks"] for c in track["clips"]]
+    assert len(clips) == len(slots) == 3
     for clip in clips:
-        old = original[clip["clip_id"]]["primitives"]["typography"]["word_windows"]
-        new = clip["primitives"]["typography"]["word_windows"]
-        assert len(new) == len(derive_text_parts(replacement, "word"))
-        assert (new[0]["start_s"], new[-1]["end_s"]) == (old[0]["start_s"], old[-1]["end_s"])
-        highlights = [
-            a["target_text_part_id"] for a in clip["animations"] if a["property"] == "text.color"
-        ]
-        assert len(highlights) == len(set(highlights)) > 0
+        original = next(c for t in source["tracks"] for c in t["clips"] if c["clip_id"] == clip["clip_id"])
+        assert clip["primitives"]["typography"]["word_windows"] == original["primitives"]["typography"]["word_windows"]
+        targets = [a["target_text_part_id"] for a in clip["animations"] if a["property"] == "text.color"]
+        assert len(targets) == len(set(targets)) > 0
 
 
 @pytest.mark.asyncio

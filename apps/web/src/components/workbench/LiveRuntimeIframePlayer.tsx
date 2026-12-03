@@ -209,9 +209,14 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
   }, [bound, manifest, fps, startSeconds])
 
   if (failed) return <p role="alert" className="p-4 text-sm text-muted-foreground">{t(loadError)}</p>
+  const labeledHits = (hits ?? []).map((hit, index) => ({
+    hit,
+    label: t(hit.object_kind === "program" ? "workbench.player.live.sceneGraphics" : "workbench.player.live.sceneObject",
+      {scene: manifest.scenes.findIndex(s => s.scene_id === hit.scene_id) + 1, number: index + 1}),
+  }))
   return (
     <div className="flex flex-col gap-2">
-      <RuntimeSelectionSurface size={{ width, height }} mode={mode} ready={ready} hits={hits ?? []}
+      <RuntimeSelectionSurface size={{ width, height }} mode={mode} ready={ready} hits={labeledHits}
         onPause={() => controls.current?.pause()} onPoint={p => controls.current?.select(p)}
         onBox={b => controls.current?.select(b)}>
         <iframe ref={iframeRef} title={t("workbench.player.live.title")} sandbox="allow-scripts"
@@ -233,15 +238,15 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
       {audioFailed && <p role="alert" className="text-xs text-muted-foreground">{t(audioError)}</p>}
       {hits?.length === 0 && <p role="status" className="text-xs text-muted-foreground">{t("workbench.player.live.noHit")}</p>}
       {hits && hits.length > 0 && <div className="flex flex-wrap gap-1">
-        {hits.map(hit => <Button key={JSON.stringify([hit.scene_id, hit.clip_id, hit.object_id])}
+        {labeledHits.map(({hit, label}) => <Button key={JSON.stringify([hit.scene_id, hit.clip_id, hit.object_id])}
           size="sm" variant="secondary" icon={<MessageSquarePlus />}
-          aria-label={t("workbench.player.live.cite", { object: hit.object_id })}
+          aria-label={t("workbench.player.live.cite", { object: label })}
           onClick={() => {
             const { version_id, content_digest } = manifest.provenance
-            if (onCite(makeRuntimeObjectMention({ version_id, content_digest, frame, ...hit }))) {
+            if (onCite(makeRuntimeObjectMention({ version_id, content_digest, frame, ...hit }, label))) {
               setHits(null)
             } else toast.error(t("workbench.player.live.citeError"))
-          }}>{hit.object_id}</Button>)}
+          }}>{label}</Button>)}
       </div>}
     </div>
   )

@@ -1,4 +1,4 @@
-"""Measure rhythm, visual composition and audio streams of a frozen project video."""
+"""Read time-aligned visual, acoustic and word evidence from an immutable video."""
 
 from __future__ import annotations
 
@@ -6,65 +6,195 @@ import asyncio
 import hashlib
 import io
 import math
-from collections import Counter
 from fractions import Fraction
 from pathlib import Path
-from statistics import median
 from typing import Any
 from uuid import UUID
 
 import av
 import numpy as np
 from av.stream import Disposition
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.editing.source_selection import source_sentences
+from app.editing.sources import snapshot_accessible_in_project
 from app.models.tables import Project, SourceSnapshot
 from app.providers import storage
-from app.tools.video.contact_sheet import build_contact_sheets, sheet_sample
+from app.tools.music.beats import audio_profile_summary
+from app.tools.video.contact_sheet import build_contact_sheets
 from app.tools.video.review import ReviewFrame
 
 
-def _sample_frames(container, stream, targets, fps):
-    # Nearby samples share one forward decode. Sparse samples seek to a keyframe.
-    origin = (stream.start_time or 0) * stream.time_base
+def _sample_frames(container, video, targets):
+    origin = (video.start_time or 0) * video.time_base
     frames = iter(())
-    previous_target = None
+    previous = None
     for target in targets:
-        if previous_target is None or target - previous_target > 3:
-            container.seek(int((target + origin) / stream.time_base), stream=stream, backward=True)
-            frames = container.decode(stream)
+        if previous is None or target - previous > 3:
+            container.seek(int((target + origin) / video.time_base), stream=video, backward=True)
+            frames = container.decode(video)
+        # A VFR sample can already cover several requested times.
+        if previous is not None and target <= previous:
+            continue
         for frame in frames:
             if frame.pts is None:
                 continue
             actual = frame.pts * frame.time_base - origin
-            if actual + Fraction(1, 2) / fps >= target:
-                yield frame, float(actual)
+            if actual >= target:
+                previous = actual
+                yield actual, frame
                 break
-        previous_target = target
 
 
-def _visual_estimate(picture: np.ndarray, motion: float | None) -> str:
-    # This is an appearance estimate. A photograph of a screen and a rendered
-    # screen can share every one of these signals; keep ambiguous samples.
-    bins = picture // 32
-    palette = np.bincount(
-        (bins[:, :, 0] * 64 + bins[:, :, 1] * 8 + bins[:, :, 2]).ravel(), minlength=512
+def _pixels(frame):
+    return (
+        frame.reformat(width=64, height=36, format="rgb24", interpolation="AREA")
+        .to_ndarray()
+        .astype(np.int16)
     )
-    dominant = palette.max() / palette.sum()
-    gradients = np.abs(np.diff(picture, axis=1)).mean(axis=2)
-    if dominant > 0.97:
-        return "unknown"
-    if dominant > 0.38 and (gradients < 3).mean() > 0.66:
-        return "motion_graphics_2d" if motion is not None and motion > 1.2 else "graphic_text"
-    if (gradients > 12).mean() > 0.24 and dominant < 0.32:
-        return "live_action"
-    if (gradients < 3).mean() < 0.58 and (gradients > 20).mean() < 0.12:
-        return "render_like_3d"
-    return "unknown"
 
 
-def _inspect(path: Path, digest: str) -> tuple[dict[str, Any], bytes]:
+def _cut_detail_times(container, video, windows):
+    """Find the strongest adjacent-frame change inside each selected sample gap."""
+    origin = (video.start_time or 0) * video.time_base
+    selected = set()
+    for _, before, after in windows:
+        container.seek(int((before + origin) / video.time_base), stream=video, backward=True)
+        previous = None
+        strongest = 0
+        best_time = None
+        for frame in container.decode(video):
+            if frame.pts is None:
+                continue
+            time = frame.pts * frame.time_base - origin
+            if time < before:
+                continue
+            if time > after:
+                break
+            pixels = _pixels(frame)
+            if previous is not None:
+                change = np.abs(pixels - previous).mean()
+                if change > strongest:
+                    strongest, best_time = change, time
+            previous = pixels
+        if best_time is not None:
+            selected.add(best_time)
+    return selected
+
+
+def _jpeg(frame, sar, *, max_edge):
+    display_width = max(1, round(frame.width * sar))
+    scale = min(1, max_edge / max(display_width, frame.height))
+    image = frame.reformat(
+        width=max(1, round(display_width * scale)),
+        height=max(1, round(frame.height * scale)),
+        format="rgb24",
+        interpolation="AREA",
+    ).to_image()
+    if frame.rotation:
+        image = image.rotate(frame.rotation, expand=True)
+    encoded = io.BytesIO()
+    image.save(encoded, "JPEG", quality=88)
+    return encoded.getvalue()
+
+
+def _visual_evidence(container, video, fps, start, end):
+    count = min(512, max(1, math.ceil((end - start) * min(fps, 12))))
+    span = max(0, end - start - 1 / fps)
+    targets = (start + i * span / max(1, count - 1) for i in range(count))
+    times, cuts = [], []
+    previous = None
+    for actual, frame in _sample_frames(container, video, targets):
+        if actual >= end:
+            break
+        pixels = _pixels(frame)
+        if previous is not None:
+            difference = float(np.abs(pixels - previous).mean())
+            if difference >= 34:
+                cuts.append((difference, times[-1], actual))
+        times.append(actual)
+        previous = pixels
+    if not times:
+        raise ValueError("The requested window has no decodable timed frames.")
+
+    # Cover the whole interval, then add both sides of the strongest visual changes.
+    overview = {
+        times[i] for i in np.linspace(0, len(times) - 1, min(len(times), 9)).round().astype(int)
+    }
+    strongest = sorted(cuts, key=lambda cut: -cut[0])[:9]
+    details = _cut_detail_times(container, video, strongest[:3])
+    selected = sorted(
+        overview | details | {t for _, before, after in strongest for t in (before, after)}
+    )
+    frames = []
+    cut_images = []
+    cut_frames = []
+    sar = video.sample_aspect_ratio or Fraction(1)
+    for actual, frame in _sample_frames(container, video, selected):
+        width, height = max(1, round(frame.width * sar)), frame.height
+        if frame.rotation % 180:
+            width, height = height, width
+        seconds = round(float(actual), 6)
+        jpeg = _jpeg(frame, sar, max_edge=768)
+        frames.append(
+            ReviewFrame(
+                f"F{len(frames) + 1:02d}",
+                round(actual * fps),
+                seconds,
+                None,
+                jpeg,
+                hashlib.sha256(jpeg).hexdigest(),
+                None,
+            )
+        )
+        if actual in details:
+            detail = _jpeg(frame, sar, max_edge=1920)
+            cut_frames.append({"seconds": seconds, "sha256": hashlib.sha256(detail).hexdigest()})
+            cut_images.append((f"Candidate cut, sampled frame at {seconds}s", detail))
+    if [f.time_seconds for f in frames] != [round(float(t), 6) for t in selected]:
+        raise ValueError("Could not reopen the selected reference frames.")
+
+    sheets = build_contact_sheets(frames, width=width, height=height)
+    images = [(f"Chronological reference sheet {s.page_index}", s.jpeg) for s in sheets]
+    aspect = Fraction(width, height)
+    return {
+        "width": width,
+        "height": height,
+        "aspect_ratio": f"{aspect.numerator}:{aspect.denominator}",
+        "rhythm": {
+            "samples": len(times),
+            "max_sample_gap_seconds": round(
+                float(max((b - a for a, b in zip(times, times[1:])), default=0)), 6
+            ),
+            "estimated_cut_windows": [
+                {"after_s": round(float(a), 6), "by_s": round(float(b), 6)} for _, a, b in cuts
+            ],
+            "method": "Changes between samples are candidate cut windows. Flashes can register and short shots can be missed.",
+        },
+        "contact_sheets": [
+            {
+                "page": s.page_index,
+                "sha256": hashlib.sha256(s.jpeg).hexdigest(),
+                "frames": [
+                    {"id": f.frame_id, "seconds": f.time_seconds}
+                    for f in frames
+                    if f.frame_id in s.frame_ids
+                ],
+            }
+            for s in sheets
+        ],
+        "cut_frames": cut_frames,
+    }, [*images, *cut_images]
+
+
+def _inspect(
+    path: Path,
+    digest: str,
+    meta: dict,
+    duration_ticks: int | None,
+    start_seconds: float = 0.0,
+    end_seconds: float | None = None,
+) -> tuple[dict[str, Any], list[tuple[str, bytes]]]:
     with path.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != digest:
             raise ValueError("Reference video bytes do not match the frozen snapshot digest.")
@@ -90,6 +220,11 @@ def _inspect(path: Path, digest: str) -> tuple[dict[str, Any], bytes]:
             )
             if not fps or not duration or duration <= 0:
                 raise ValueError("The reference has no measurable duration or frame rate.")
+            start = Fraction(str(start_seconds))
+            end = duration if end_seconds is None else Fraction(str(end_seconds))
+            if not 0 <= start < end <= duration:
+                raise ValueError("Choose a nonempty window within the reference duration.")
+            visual, images = _visual_evidence(container, video, fps, start, end)
             audio_tracks = [
                 {
                     "index": s.index,
@@ -97,128 +232,50 @@ def _inspect(path: Path, digest: str) -> tuple[dict[str, Any], bytes]:
                     "channels": s.channels,
                     "sample_rate_hz": s.rate,
                     "layout": s.layout.name if s.layout else None,
-                    "duration_seconds": round(float(s.duration * s.time_base), 3)
+                    "duration_seconds": round(float(s.duration * s.time_base), 6)
                     if s.duration is not None
                     else None,
                 }
                 for s in container.streams.audio
             ]
-            # <= 4 samples/s, <= 64 samples over the full timeline, one 3×3 sheet.
-            count = min(64, max(1, math.ceil(duration * min(fps, 4))))
-            end = max(0, duration - 1 / fps)
-            targets = [i * end / max(1, count - 1) for i in range(count)]
-            sheet_indices = set(np.linspace(0, count - 1, min(count, 9)).round().astype(int))
-            sheet_frames: list[ReviewFrame] = []
-            times: list[float] = []
-            cuts = []
-            mix: Counter[str] = Counter()
-            previous = None
-            for index, (frame, actual) in enumerate(_sample_frames(container, video, targets, fps)):
-                # Honor rotation and non-square pixels in the canvas and the sheet.
-                rotation = frame.rotation % 360
-                sar = video.sample_aspect_ratio or Fraction(1)
-                width, height = max(1, round(frame.width * sar)), frame.height
-                if rotation in {90, 270}:
-                    width, height = height, width
-                pixels = (
-                    frame.reformat(width=64, height=36, format="rgb24", interpolation="AREA")
-                    .to_ndarray()
-                    .astype(np.int32)
-                )
-                difference = None if previous is None else float(np.abs(pixels - previous).mean())
-                if difference is not None and difference >= 34:
-                    cuts.append({"after_s": times[-1], "by_s": round(actual, 3)})
-                    difference = None
-                mix[_visual_estimate(pixels, difference)] += 1
-                times.append(round(actual, 3))
-                previous = pixels
-                if index in sheet_indices:
-                    image = sheet_sample(frame).to_image()
-                    if sar != 1:
-                        # Fit within the sampled canvas even for unusual sample aspect ratios.
-                        if sar > 1:
-                            image = image.resize((image.width, max(1, round(image.height / sar))))
-                        else:
-                            image = image.resize((max(1, round(image.width * sar)), image.height))
-                    if rotation:
-                        image = image.rotate(rotation, expand=True)
-                    data = io.BytesIO()
-                    image.save(data, "JPEG", quality=85)
-                    jpeg = data.getvalue()
-                    sheet_frames.append(
-                        ReviewFrame(
-                            f"F{len(sheet_frames) + 1:02d}",
-                            round(actual * fps),
-                            times[-1],
-                            None,
-                            jpeg,
-                            hashlib.sha256(jpeg).hexdigest(),
-                            None,
-                        )
-                    )
-            if not times:
-                raise ValueError("The reference has no decodable timed frames.")
-    jpeg = build_contact_sheets(sheet_frames, width=width, height=height)[0].jpeg
-    boundaries = [0.0, *((cut["after_s"] + cut["by_s"]) / 2 for cut in cuts), float(duration)]
-    lengths = [b - a for a, b in zip(boundaries, boundaries[1:])]
-    aspect = Fraction(width, height)
-    classes = ("live_action", "motion_graphics_2d", "render_like_3d", "graphic_text", "unknown")
-    native = ["Canvas, approximate cut rhythm and timing."]
-    needs = []
-    if mix["graphic_text"] or mix["motion_graphics_2d"]:
-        native.append(
-            "Typography, graphic layers and 2D movement can be rebuilt from the sampled layout."
-        )
-        needs.append(
-            "Exact typography and artwork require brand fonts, source text and graphics."
-        )
-    if mix["render_like_3d"]:
-        native.append(
-            "Simple procedural geometry and camera moves can approximate the sampled look."
-        )
-    if mix["live_action"] or mix["render_like_3d"] or mix["unknown"]:
-        needs.append(
-            "Exact people, places, products or geometry need supplied or licensed source assets."
-        )
-    if audio_tracks:
-        needs.append(
-            "Exact isolated speech, music and effects need original stems or cleared substitutes."
-        )
-    return {
-        "duration_seconds": round(float(duration), 3),
-        "width": width,
-        "height": height,
-        "aspect_ratio": f"{aspect.numerator}:{aspect.denominator}",
-        "fps": round(float(fps), 4),
-        "rhythm": {
-            "samples": len(times),
-            "sample_span_seconds": [times[0], times[-1]],
-            "max_sample_gap_seconds": round(
-                max((b - a for a, b in zip(times, times[1:])), default=0), 3
-            ),
-            "estimated_cut_windows": cuts,
-            "estimated_shot_seconds": {
-                "min": round(min(lengths), 3),
-                "median": round(median(lengths), 3),
-                "max": round(max(lengths), 3),
-            },
-            "method": "Sampled RGB changes can miss fast cuts or count flashes.",
-        },
-        "visual_mix": {
-            "sample_shares": {key: round(mix[key] / len(times), 3) for key in classes},
-            "confidence": "low",
-            "method": (
-                "Estimated from palette, edges and motion. Verify on the sheet. "
-                "Rendered and photographic images may look alike."
-            ),
-        },
-        "audio_tracks": audio_tracks,
-        "reproduction": {"native_or_procedural": native, "needs_material": needs},
-        "contact_sheet": {
-            "sha256": hashlib.sha256(jpeg).hexdigest(),
-            "frames": [{"id": f.frame_id, "seconds": f.time_seconds} for f in sheet_frames],
-        },
-    }, jpeg
+            audio = None
+            if audio_tracks:
+                if "audio_profile" not in meta:
+                    raise ValueError("The reference audio has no measured audio profile.")
+                audio = {
+                    "stream_index": audio_tracks[0]["index"],
+                    **audio_profile_summary(
+                        meta["audio_profile"], float(start), float(end), limit=64
+                    ),
+                }
+
+            words = []
+            if meta.get("words"):
+                if not duration_ticks:
+                    raise ValueError("Cannot verify ASR times without a frozen duration.")
+                sentences = source_sentences(meta["words"], duration_ticks=duration_ticks)
+                words = [
+                    w
+                    for sentence in sentences
+                    for w in sentence.words
+                    if w["start_s"] < end and w["end_s"] > start
+                ]
+            return {
+                "duration_seconds": float(duration),
+                "fps": float(fps),
+                "video_codec": video.codec_context.name,
+                "window_seconds": [float(start), float(end)],
+                **visual,
+                "audio_tracks": audio_tracks,
+                "audio_profile": audio,
+                "asr": {
+                    "available": bool(meta.get("words")),
+                    "clock": "source_seconds",
+                    "language": meta.get("language"),
+                    "word_count_in_window": len(words),
+                    "words": words[:240],
+                },
+            }, images
 
 
 async def probe_reference_video(
@@ -226,22 +283,21 @@ async def probe_reference_video(
     *,
     project: Project,
     snapshot_id: UUID,
-) -> tuple[dict[str, Any], bytes]:
-    snap = await db.scalar(
-        select(SourceSnapshot).where(
-            SourceSnapshot.id == snapshot_id,
-            SourceSnapshot.owner_id == project.user_id,
-            SourceSnapshot.kind == "video",
-            SourceSnapshot.origin_project_id == project.id,
-        )
-    )
-    if snap is None:
-        raise ValueError("Choose a frozen reference video from this project.")
+    start_seconds=0.0,
+    end_seconds=None,
+) -> tuple[dict[str, Any], list[tuple[str, bytes]]]:
+    snap = await db.get(SourceSnapshot, snapshot_id)
+    if not snapshot_accessible_in_project(
+        snap, owner_id=project.user_id, project_id=project.id, kind="video"
+    ):
+        raise ValueError("Choose a reference video available in this project.")
     path = await storage.download_to_temp(snap.storage_key)
     if path is None:
         raise ValueError("The reference snapshot has no stored video.")
     try:
-        report, sheet = await asyncio.to_thread(_inspect, path, snap.digest)
+        report, images = await asyncio.to_thread(
+            _inspect, path, snap.digest, snap.meta, snap.duration_ticks, start_seconds, end_seconds
+        )
     finally:
         path.unlink(missing_ok=True)
-    return {"snapshot_id": str(snap.id), "snapshot_digest": snap.digest, **report}, sheet
+    return {"snapshot_id": str(snap.id), "snapshot_digest": snap.digest, **report}, images

@@ -12,8 +12,8 @@ vi.mock("react-i18next", () => ({
         {
           "skills.builtin.promo-video.name": "Promotional video",
           "skills.builtin.promo-video.description": "Create a promotional video",
-          "skills.builtin.text-animation.name": "Kinetic Text",
-          "skills.builtin.text-animation.description": "Beat-led kinetic typography",
+          "skills.builtin.kinetic-typography.name": "Kinetic Text",
+          "skills.builtin.kinetic-typography.description": "Beat-led kinetic typography",
           "skills.picker.creationModes": "Creation Modes",
           "skills.picker.templates": "Templates",
           "skills.picker.styles.vox_editorial": "Vox",
@@ -38,9 +38,9 @@ const builtinOption: SkillOption = {
 }
 
 const textBuiltinOption: SkillOption = {
-  reference: { kind: "builtin", skill_id: "text-animation", version: "1.0.0" },
-  skill_id: "text-animation",
-  name: "text-animation",
+  reference: { kind: "builtin", skill_id: "kinetic-typography", version: "1.0.0" },
+  skill_id: "kinetic-typography",
+  name: "kinetic-typography",
   description: "Beat-led kinetic typography",
   capabilities: ["native_motion_graphics", "beat_led_typography", "text_style_presets"],
 }

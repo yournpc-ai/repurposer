@@ -18,8 +18,10 @@ import {
 } from "@/components/chat/MessageScroller"
 import type { MentionEditorHandle } from "@/components/mentions/MentionEditor"
 
-vi.mock("react-i18next", () => ({
+vi.mock("react-i18next", async (importOriginal) => ({
+  ...await importOriginal<typeof import("react-i18next")>(),
   useTranslation: () => ({
+    i18n: { language: "en" },
     t: (key: string, opts?: { returnObjects?: boolean }) =>
       opts?.returnObjects ? ["Make a product launch trailer"] : key,
   }),
@@ -146,6 +148,24 @@ describe("Composer and scroll-to-bottom controls", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it("sends a template as opening context with the user's actual draft and uploads", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    try {
+      const editorRef = createRef<MentionEditorHandle>()
+      const template = {reference:{kind:"external" as const, skill_version_id:"selected-version"}, skill_id:"film",
+        name:"Launch film", description:"", capabilities:["composition_template_v1"]}
+      render(<HomeComposer prompt="" onPromptChange={() => {}} mentions={[]} onMentionsChange={() => {}}
+        selectedSkill={template} onSkillChange={() => {}} editorRef={editorRef} />)
+      const editor = screen.getByRole("textbox")
+      const text = editor.querySelector("[data-skill-chip]")!.nextSibling!
+      text.textContent = "Use two longer shots"
+      fireEvent.input(editor)
+      fireEvent.click(screen.getByRole("button", { name:"chat.send" }))
+      expect(launch).toHaveBeenCalledWith(expect.objectContaining({prompt:"Use two longer shots",
+        templateVersionId:"selected-version", skill:undefined, staged:[]}))
+    } finally { vi.unstubAllGlobals() }
   })
 
   it("renders MessageScrollerButton as a circular monochrome floating pill when scrolled up", () => {

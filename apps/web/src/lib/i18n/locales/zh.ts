@@ -702,31 +702,48 @@ const zh: Resources = {
       loadError: "加载槽位预览失败",
       retry: "重试",
     },
+    acceptPrompt: "Tab 填入",
     builtin: {
-      "kinetic-launch": {
-        name: "节拍发布片", shortName: "节拍发布",
-        description: "用鼓点、动态大字和真实界面编排产品发布片。",
-      },
-      // 仅保留当前可调用的内部视频 Skill。
       "promo-video": {
         name: "宣传视频制作",
         shortName: "宣传视频",
         description: "用你的文案、网站、图片、真实视频、品牌和声音制作有依据的宣传片。",
       },
-      "talking-head-video": {
-        name: "口播动效视频制作",
-        shortName: "口播动效",
-        description: "把真实录像制作成带时间字幕的竖屏口播视频。",
+      "feed-talking-head": {
+        name: "信息流口播精剪", shortName: "信息流口播精剪",
+        description: "从有信息量的一句开场，按气口剪紧重说与停顿。",
       },
-      "text-animation": {
-        name: "动态文字",
-        shortName: "文字",
-        description: "根据节拍编排可编辑的标题、字幕与音效，制作动态文字短片。",
+      "pro-interview-cut": {
+        name: "专业访谈精剪", shortName: "专业访谈精剪",
+        description: "从访谈中剪出完整观点，留下支撑它的例证和限定条件。",
       },
-      "knowledge-explainer": {
-        name: "知识讲解视频制作",
-        shortName: "知识讲解",
-        description: "把知识文字稿做成带对齐旁白、词锚字幕和解释性绘图的讲解视频。",
+      "story-talking-head": {
+        name: "故事与种草口播", shortName: "故事与种草口播",
+        description: "用现场细节串起经历、感受与推荐理由。",
+      },
+      "vox-editorial-explainer": {
+        name: "Vox 风格知识解说", shortName: "Vox 风格知识解说",
+        description: "用地图、图表或实拍标注串起问题、证据与结论。",
+      },
+      "paper-collage-explainer": {
+        name: "纸张拼贴解说", shortName: "纸张拼贴解说",
+        description: "用照片、剪报和手绘标注把材料之间的关系讲清楚。",
+      },
+      "kinetic-typography": {
+        name: "节奏动态排字", shortName: "节奏动态排字",
+        description: "用字重、断行与入场时机表现一句话的语气。",
+      },
+      "minimalist-product-ad": {
+        name: "极简产品广告", shortName: "极简产品广告",
+        description: "让一次操作、一个细节和一个结果说清产品卖点。",
+      },
+      "beat-vlog": {
+        name: "踩点旅行 Vlog", shortName: "踩点旅行 Vlog",
+        description: "沿乐句编排旅行镜头，留住现场声和动作的连贯感。",
+      },
+      "reference-recreator": {
+        name: "参考视频拆解复刻", shortName: "参考视频拆解复刻",
+        description: "拆解参考片的构图、节奏与包装，再用自己的素材重建。",
       },
     },
   },
@@ -1472,6 +1489,10 @@ const zh: Resources = {
       insertAudioDone: "已加入音频",
       updateVisual: "正在调整画面外观…",
       updateVisualDone: "已调整画面外观",
+      insertSceneProgram: "正在添加场景动效…",
+      insertSceneProgramDone: "已添加场景动效",
+      updateSceneProgram: "正在修改场景动效…",
+      updateSceneProgramDone: "已修改场景动效",
       setLayerOrder: "正在调整图层顺序…",
       setLayerOrderDone: "已调整图层顺序",
       animateObject: "正在编排关键帧动效…",
@@ -1483,6 +1504,8 @@ const zh: Resources = {
       setColorGrade: "正在进行电影调色…",
       setColorGradeDone: "已完成调色",
       inspectSourceFrames: "正在抽帧观察源画面…",
+      referenceProbe: "正在拆解参考片…",
+      referenceProbeDone: "已查看参考片的画面与节奏",
       inspectSourceFramesDone: "已抽帧观察源画面",
       generateSfx: "正在合成音效…",
       generateSfxDone: "音效已合成",
@@ -1608,6 +1631,8 @@ const zh: Resources = {
       searchTranscriptDone: "已检索逐字稿",
     },
     activitySemantic: {
+      trackEdits: "正在应用 {{count}} 项轨道编辑",
+      trackEditsDone: "已保存 {{count}} 项轨道编辑",
       shapes: { shape: "图形", sketch: "手绘标注", sticker: "贴纸" },
       shapeInsert: "正在添加{{role}}",
       shapeInsertDone: "已添加{{role}}",
@@ -2540,6 +2565,8 @@ const zh: Resources = {
         seek: "草稿帧",
         point: "点选对象",
         box: "框选对象",
+        sceneObject: "第 {{scene}} 幕 · 选区 {{number}}",
+        sceneGraphics: "第 {{scene}} 幕 · 场景动效",
         cite: "将 {{object}} 引用到对话",
         noHit: "选区内未命中对象",
         citeError: "请先打开对话以引用此对象",

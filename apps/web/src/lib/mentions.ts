@@ -52,12 +52,12 @@ interface RuntimeObjectMention extends Omit<EntityMention, "type"> {
 export type ChatMention = EntityMention | RuntimeObjectMention
 
 /** A draft object has an immutable version and frame even before an output exists. */
-export function makeRuntimeObjectMention(target: RuntimeObjectTarget): RuntimeObjectMention {
+export function makeRuntimeObjectMention(target: RuntimeObjectTarget, label: string): RuntimeObjectMention {
   return {
     type: "runtime_object",
     id: JSON.stringify([target.version_id, target.content_digest, target.frame,
       target.scene_id, target.clip_id, target.object_id]),
-    label: target.object_id,
+    label,
     target,
   }
 }

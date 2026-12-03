@@ -17,27 +17,27 @@ export type LandingGalleryItem = {
 export const LANDING_GALLERY: readonly LandingGalleryItem[] = [
   {
     id: "product-promo",
-    skill: { kind: "builtin", skill_id: "brand-promo", version: "1.0.0" },
+    skill: { kind: "builtin", skill_id: "minimalist-product-ad", version: "1.0.0" },
     videoUrl:
       "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-legitevi-49082075.mp4",
     posterUrl: "/gallery/showcase/product-promo.webp",
   },
   {
     id: "talking-head",
-    skill: { kind: "builtin", skill_id: "talking-head-video", version: "1.0.0" },
+    skill: { kind: "builtin", skill_id: "feed-talking-head", version: "1.0.0" },
     videoUrl: RECIPE_ASSETS["highlight-clips-preview.mp4"],
     posterUrl: RECIPE_ASSETS["highlight-clips-poster.jpg"],
   },
   {
     id: "text-animation",
-    skill: { kind: "builtin", skill_id: "text-animation", version: "1.0.0" },
+    skill: { kind: "builtin", skill_id: "kinetic-typography", version: "1.0.0" },
     videoUrl:
       "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/text-short-genesis-25aa61fa.mp4",
     posterUrl: "/gallery/text-short-genesis-25aa61fa.jpg",
   },
   {
     id: "knowledge-explainer",
-    skill: { kind: "builtin", skill_id: "knowledge-explainer", version: "1.0.0" },
+    skill: { kind: "builtin", skill_id: "vox-editorial-explainer", version: "1.0.0" },
     videoUrl: RECIPE_ASSETS["image-video-preview.mp4"],
     posterUrl: RECIPE_ASSETS["image-video-poster.jpg"],
   },

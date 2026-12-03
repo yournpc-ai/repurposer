@@ -456,6 +456,13 @@ SkillReference = Annotated[
 ]
 
 
+class SkillPromptPlaceholder(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, str_min_length=1, str_max_length=240)
+
+    en: str
+    zh: str
+
+
 class SkillOption(BaseModel):
     """Picker metadata around the exact reference sent by composer/Home."""
 
@@ -465,6 +472,7 @@ class SkillOption(BaseModel):
     skill_id: str
     name: str
     description: str = ""
+    prompt_placeholder: SkillPromptPlaceholder | None = None
     capabilities: list[str] = Field(default_factory=list)
     version_number: int | None = None
 
@@ -838,10 +846,10 @@ class ChatMessageResponse(BaseModel):
             self.intent = {
                 k: v
                 for k, v in intent.items()
-                if k not in {"resumed_media", "export_resume_attempts", "media_resume_attempts", "eval_meta"}
+                if k not in {"resumed_media", "export_resume_attempts", "media_resume_attempts", "eval_meta", "template_reference"}
             }
-        elif "eval_meta" in intent:
-            self.intent = {k: v for k, v in intent.items() if k != "eval_meta"}
+        elif "eval_meta" in intent or "template_reference" in intent:
+            self.intent = {k: v for k, v in intent.items() if k not in {"eval_meta", "template_reference"}}
         return self
 
 
@@ -1373,7 +1381,7 @@ class ReviseVideoArgs(BaseModel):
 class LoadSkillArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     skill_id: str = Field(min_length=1, max_length=120, description=(
-        "Skill ID from available_skills (built-in slug such as 'kinetic-launch' or an owned external skill UUID/slug)."
+        "Skill ID from available_skills (built-in slug such as 'beat-vlog' or an owned external skill UUID/slug)."
     ))
 
 
@@ -1441,7 +1449,9 @@ class ImportSfxArgs(BaseModel):
 class ProbeReferenceVideoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    snapshot_id: UUID = Field(description="A fixed video source in this project.")
+    snapshot_id: UUID = Field(description="A fixed video source available to this project.")
+    start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False, description="Source seconds. Narrow the window for denser samples and ASR.")
+    end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False, description="Exclusive source time. Omit for the rest of the video.")
 
 
 class SearchStockMediaArgs(BaseModel):
@@ -1704,17 +1714,6 @@ class ChatTurnStopRequest(BaseModel):
     structure_ids: list[UUID] = Field(default_factory=list, max_length=128)
 
 
-class TemplateTextSlot(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
-    text: str = Field(min_length=1, max_length=320)
-    value: str | None = Field(default=None, min_length=1, max_length=120)
-
-
-class TemplateImageSlot(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    asset_id: UUID
-
-
 class ChatRequest(BaseModel):
     """Send a message to the project's chat.
 
@@ -1727,7 +1726,7 @@ class ChatRequest(BaseModel):
     project_id: UUID
     conversation_id: UUID | None = None
     first_message: bool = False
-    template_slots: dict[str, TemplateTextSlot | TemplateImageSlot] | None = Field(default=None, min_length=1, max_length=1024)
+    template_version_id: UUID | None = None
     message: str
     attachments: list[ChatAttachment] = Field(default_factory=list)
     mentions: list[ChatMention] = Field(default_factory=list)

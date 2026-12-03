@@ -7,8 +7,6 @@ import { IconButton } from "@/components/ui/icon-button-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 
 import { apiFetch } from "@/lib/api"
-import { useAuth } from "@/lib/auth-context"
-import { TemplateFillDialog } from "./TemplateFillDialog"
 import type { ExternalSkillReference } from "@/lib/skills"
 
 export interface Demo {
@@ -311,14 +309,12 @@ export function DemoGallery({
   initialDemos,
 }: {
   scrollRef: RefObject<HTMLDivElement | null>
-  onPrefill: (promptText: string) => void
+  onPrefill: (promptText: string, template?: { reference: ExternalSkillReference; name: string }) => void
   initialDemos?: Demo[]
 }) {
   const { t, i18n } = useTranslation()
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
   const [demos, setDemos] = useState<Demo[]>(initialDemos ?? [])
-  const { isAuthenticated } = useAuth()
-  const [template, setTemplate] = useState<ExternalSkillReference | null>(null)
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(initialDemos === undefined)
 
@@ -472,12 +468,13 @@ export function DemoGallery({
             </h2>
           )}
           <DemoShelf demos={sectionDemos} onSelect={(demo) => {
-            if (demo.templateReference) setTemplate(demo.templateReference)
-            else onPrefill(isZh ? (demo.promptZh || demo.prompt) : demo.prompt)
+            const text = isZh ? (demo.promptZh || demo.prompt) : demo.prompt
+            if (demo.templateReference) onPrefill(text, { reference: demo.templateReference,
+              name: isZh ? (demo.titleZh || demo.title) : demo.title })
+            else onPrefill(text)
           }} />
         </section>
       ))}
-      {template && isAuthenticated && <TemplateFillDialog key={template.skill_version_id} reference={template} onClose={() => setTemplate(null)} />}
     </section>
   )
 }

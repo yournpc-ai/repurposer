@@ -21,7 +21,7 @@ describe("landing create handoff", () => {
     const handoff = {
       skill: {
         kind: "builtin",
-        skill_id: "knowledge-explainer",
+        skill_id: "vox-editorial-explainer",
         version: "1.0.0",
       },
       promptKey: "landing.gallery.items.knowledge-explainer.prompt",

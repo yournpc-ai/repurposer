@@ -24,7 +24,7 @@ it("injects a versioned frame target into the editor without an output and remov
     object_kind: "title",
     bbox: { x: 0.12, y: 0.23, width: 0.35, height: 0.18 },
   }
-  const object = makeRuntimeObjectMention(target)
+  const object = makeRuntimeObjectMention(target, "Headline")
   function CiteObject() {
     const { citeMention } = useWorkbench()
     return <button onClick={() => citeMention(object)}>Cite</button>
@@ -50,11 +50,11 @@ it("injects a versioned frame target into the editor without an output and remov
   const textbox = screen.getByRole("textbox")
   textbox.append(document.createTextNode("把这个标题改大一点"))
   fireEvent.input(textbox)
-  expect(editor.current!.getSubmitText()).toContain("@Title \"A\" [1]")
+  expect(editor.current!.getSubmitText()).toContain("@Headline")
   expect(onChange.mock.lastCall?.[0]).toContain("把这个标题改大一点")
 
   textbox.querySelector('[data-mention-type="runtime_object"]')!.remove()
   fireEvent.input(textbox)
   expect(onChange.mock.lastCall?.[1]).toEqual([legacy])
-  expect(editor.current!.getSubmitText()).not.toContain("@Title")
+  expect(editor.current!.getSubmitText()).not.toContain("@Headline")
 })

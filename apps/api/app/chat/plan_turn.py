@@ -180,6 +180,12 @@ async def resolve_runtime_selection(
             if (box.width > 1 - box.x + float_info.epsilon
                     or box.height > 1 - box.y + float_info.epsilon):
                 raise HTTPException(422, "Selection exceeds the preview viewport.")
+            if target.object_kind == "program":
+                if (scene == target.scene_id and target.frame < spec["duration_frames"]
+                        and target.object_id == target.clip_id == scene + ":program"
+                        and any(p["scene_id"] == scene for p in spec.get("scene_programs") or [])):
+                    continue
+                raise HTTPException(422, "Program does not match the selected preview frame.")
             if (not clip or scene != target.scene_id or target.frame >= spec["duration_frames"]
                     or not clip["start_frame"] <= target.frame < clip["end_frame"]
                     or clip["object"]["object_id"] != target.object_id
@@ -851,7 +857,7 @@ class PlanTurn:
     async def _dispatch(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal | CandidateRejected:
         if name == "probe_reference_video":
             from app.chat.video_turn_seats import probe_reference_seat
-            return await probe_reference_seat(self.db, self.project, params.snapshot_id)
+            return await probe_reference_seat(self.db, self.project, params)
         if name == "freeze_director_ledger":
             from app.chat.video_turn_seats import freeze_director_ledger_seat
             if self.pending_q is not None:
@@ -1557,32 +1563,18 @@ async def run_plan_turn(
     from app.chat.context import conversation_messages
     from app.chat.prompts import assemble_video_round
     from app.chat.speech_language import conversation_speech_language
-    from app.chat.video_turn_seats import (
-        prepare_bound_skill_context,
-        video_target_hint,
-    )
+    from app.chat.video_turn_seats import video_target_hint
+    from app.tools.project_context import project_context_reader
     opening = await db.get(Message, turn_id) if turn_id is not None else None
-    intent = (opening.intent or {}) if opening else {}
-    if "composition_fill" in intent:
-        from app.skills.store import SkillNotFoundError
-
-        try:
-            from app.skills.slot_fill import CompositionFill, instantiate_composition_template
-
-            await instantiate_composition_template(
-                turn=turn, args=CompositionFill.model_validate(intent["composition_fill"]), call_id="showcase-template",
-            )
-        except SkillNotFoundError as exc:
-            raise HTTPException(404, "Showcase template unavailable") from exc
-        text = ("模板已套用，可以继续调整这部作品。" if (project.language or "").startswith("zh")
-                else "Your template is ready. You can keep editing this film.")
-        reply = await _create_message(db, conversation.id, "assistant", text, turn_id=turn_id)
-        await turn._stamp_video_presentation(reply)
-        return reply, None
-    context_reader = await prepare_bound_skill_context(
-        project=project, skill=skill, message=request.message,
-        package_sessions=turn._skill_package_sessions,
-    )
+    template_reference = (opening.intent or {}).get("template_reference") if opening else None
+    if not template_reference and not request.first_message:
+        template_reference = await db.scalar(select(Message.intent["template_reference"]).where(
+            Message.conversation_id == conversation.id, Message.role == "user",
+            Message.intent.has_key("template_reference"),
+        ).order_by(Message.seq).limit(1))
+    context_reader = project_context_reader(
+        project.id, project.user_id, skill.model_dump(mode="json") if skill else None,
+    ) if project else None
     await turn.assemble(recent)
     mention_target = await video_target_hint(db, project, request.mentions)
     runtime_objects = (opening.intent or {}).get("runtime_objects", []) if opening else []
@@ -1745,7 +1737,7 @@ async def run_plan_turn(
 
     methods = await list_available_skills(db, owner_id=project.user_id, methods_only=True) if project else []
     available_skills = [
-        {"skill_id": m.skill_id, "name": m.name, "description": m.description[:180], "source": m.reference.kind}
+        {"skill_id": m.skill_id, "outline": m.description[:180], **({"name": m.name} if m.name != m.skill_id else {})}
         for m in methods
     ]
     conversation_context = (
@@ -1802,6 +1794,7 @@ async def run_plan_turn(
             "editor_labels": turn.__dict__.setdefault("_editor_labels", {}),
             "target_hint": target_hint,
             "runtime_objects": runtime_objects,
+            "template_reference": template_reference,
             "creative_state": creative_state_for_pending(current_pending),
             "compact_summary": compact_summary,
             "current_steps": turn._latest_steps or turn._resumed_roadmap_steps,

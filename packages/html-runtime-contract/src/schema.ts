@@ -25,7 +25,7 @@ const record = z.record(json);
 const properties = z.custom<Record<string, Json>>(value => record.safeParse(value).success, "Expected JSON properties.");
 const sceneProgramSchema = z.object({
   frame_offset: z.number().int().nonnegative().safe().optional(),
-  asset_path: path, sha256: digest, kind: z.enum(["canvas2d", "webgl", "svg"]), params: properties,
+  asset_path: path, sha256: digest, kind: z.enum(["canvas2d", "webgl", "svg", "html"]), params: properties,
 }).strict();
 export type SceneProgram = z.infer<typeof sceneProgramSchema>;
 

@@ -59,7 +59,7 @@ it("sends a draft object's identity and normalized region in the chat message al
     throw new Error("request captured")
   })
   await expect(streamChat({
-    project_id: "project", message, mentions: [makeRuntimeObjectMention(target), asset],
+    project_id: "project", message, mentions: [makeRuntimeObjectMention(target, "Headline"), asset],
   }, { signal: new AbortController().signal })).rejects.toThrow("request captured")
   expect(capture.mock.results[0].value).toEqual({
     project_id: "project",

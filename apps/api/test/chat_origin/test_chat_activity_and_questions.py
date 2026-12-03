@@ -260,7 +260,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
     checklist = [{"title": "Select music", "status": "in_progress"}, {"title": "Edit the film", "status": "pending"}]
     ask.tool_calls.extend(tool("update_steps", {"steps": checklist}).tool_calls)
     llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Create a promo video.", [
-        tool("load_skill", {"skill_id": "kinetic-launch"}, call_id="method"),
+        tool("load_skill", {"skill_id": "minimalist-product-ad"}, call_id="method"),
         tool("search_music", {"mood": "warm"}, "开场先让钢琴落下，再切入产品画面。", call_id="library"),
         tool("prepare_video_materials", {"material_music_ids": [music_id]}, "这段钢琴的留白适合放第一句旁白。", call_id="materials"), ask,
     ])
@@ -310,7 +310,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         provenance, body = replayed.split("\n", 1)
         assert json.loads(provenance)["source_turn_id"] == opening_id
         restored = json.loads(body)
-        pack = SKILL_REGISTRY["kinetic-launch"]
+        pack = SKILL_REGISTRY["minimalist-product-ad"]
         assert restored["source"] == "builtin" and restored["skill_id"] == pack.name
         assert restored["version"] == pack.metadata["version"] and restored["instructions"] == pack.body
         final = result[-1][1]["follow_up"]

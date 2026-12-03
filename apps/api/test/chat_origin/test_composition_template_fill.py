@@ -1,8 +1,7 @@
-"""Real owner/showcase template fill from numbered media to a compilable Workbench version."""
+"""Reviewed template opening context, access, and immutable composition contracts."""
 import hashlib
 import io
 import json
-import subprocess
 import wave
 from fractions import Fraction
 from pathlib import Path
@@ -11,19 +10,17 @@ from uuid import UUID, uuid4
 
 import pytest
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.catalog.showcase import DEFAULT_SHOWCASE_DEMOS
 from app.config import settings
 from app.editing.animation import derive_text_parts
 from app.editing.schemas import CompositionContent
-from app.editing.store import RequestMismatch, apply_composition_edits, content_digest_of, content_of, snapshot_facts
+from app.editing.store import apply_composition_edits, content_digest_of
 from app.editing.video_spec import compile_video_spec
 from app.models.tables import Composition, CompositionVersion, Message, Music, ShowcaseDemo, SoundEffect, SourceSnapshot, User
 from app.providers import storage
-from app.skills.resolution import list_available_skills
-from app.skills.slot_fill import CompositionFill, instantiate_composition_template
-from app.skills.templatize import _still_movie, run_templatize
+from app.skills.templatize import run_templatize
 from test.support.db_helpers import _project, _user, bind_test_database, full_api_client
 
 pytestmark = pytest.mark.chat_origin
@@ -121,164 +118,59 @@ async def seed_template(db, curator, project):
     return result, content
 
 
-async def upload(client, project, kind, name, data):
-    response = await client.post(f"/api/v1/projects/{project}/assets/upload", data={"type": kind},
-                                 files={"file": (name, data)})
-    assert response.status_code == 201, response.text
-    return {"asset_id": response.json()["id"]}
-
-
 @pytest.mark.asyncio
-async def test_owner_and_showcase_fill_to_workbench(database, monkeypatch, tmp_path):
+async def test_template_is_authorized_opening_context_for_the_regular_editor(database, monkeypatch, tmp_path):
+    from app.chat.intent import intent_router
+    from app.providers.llm.base import ToolCall, ToolGeneration
+    from test.support.db_helpers import ScriptedToolClient
+
     bind_test_database(monkeypatch, database)
-
-    def unexpected_llm_path(**kwargs):
-        pytest.fail("A filled template reached the LLM preparation path")
-
-    monkeypatch.setattr("app.chat.video_turn_seats.prepare_bound_skill_context", unexpected_llm_path)
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
     monkeypatch.setattr(settings, "s3_public_url", "http://media.test")
     curator, editor = await _user(database), await _user(database)
-    original = await _project(database, curator)
-    project, other = await _project(database, editor), await _project(database, editor)
+    original, project = await _project(database, curator), await _project(database, editor)
     async with database() as db:
-        result, source = await seed_template(db, curator, original)
-        owner, user = await db.get(User, curator), await db.get(User, editor)
-        skill_id = result["skill_version_id"]
-        reference = {"kind": "external", "skill_version_id": skill_id}
-        assert all(s.reference.model_dump(mode="json") != reference for s in
-                   await list_available_skills(db, owner_id=curator, methods_only=True))
-
-    url = f"/api/v1/skills/{skill_id}/slot-preview"
-    body = {"project_id": str(project), "first_message": True, "message": "Apply the template", "skill": reference}
-    codes = {s["clip_id"]: s["code"] for s in result["slots"]}
-    assert set(codes) == {"title", "film", "photo", "cutaway"}
-    movie, image = FOOTAGE.read_bytes(), png("tomato")
-    async with full_api_client(database, owner) as client:
-        assert (await client.get(url)).status_code == 200
-        private = await _project(database, curator)
-        # The incoming 2x clip needs precisely 36 source frames plus its four-frame head handle.
-        own_video = await upload(client, private, "video", "boundary.mp4", _still_movie(image, 40, Fraction(30)))
-        own_image = await upload(client, private, "image", "editor.png", image)
-        fields = {codes["film"]: own_video, codes["cutaway"]: own_video, codes["photo"]: own_image,
-                  codes["title"]: {"text": "Made by owner"}}
-        response = await client.post("/api/v1/chat", json={**body, "project_id": str(private), "template_slots": fields})
-        assert response.status_code == 201, response.text
+        result, _ = await seed_template(db, curator, original)
+        user = await db.get(User, editor)
+    version_id = result["skill_version_id"]
+    reference = {"kind": "external", "skill_version_id": version_id}
+    body = {"project_id": str(project), "first_message": True, "message": "Use two longer shots",
+            "template_version_id": version_id}
+    shots = [{"headline": "Velocity", "duration_seconds": 2}, {"headline": "Distance", "duration_seconds": 3}]
+    llm = ScriptedToolClient([
+        ToolGeneration(content="", tool_calls=[ToolCall(id="create", name="create_video",
+            arguments={"name": "Motion", "shots": shots})]),
+        ToolGeneration(content="Both shots are ready.", tool_calls=[ToolCall(id="done", name="answer", arguments={})]),
+    ])
+    monkeypatch.setattr(intent_router, "client", llm)
+    monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
+    url = f"/api/v1/skills/{version_id}/slot-preview"
     async with full_api_client(database, user) as client:
         assert (await client.get(url)).status_code == 404
+        assert (await client.post("/api/v1/chat", json=body)).status_code == 404
         async with database() as db:
-            demo = ShowcaseDemo(**{**DEFAULT_SHOWCASE_DEMOS[0], "template_reference": reference, "published": True})
-            db.add(demo)
+            db.add(ShowcaseDemo(**{**DEFAULT_SHOWCASE_DEMOS[0], "template_reference": reference, "published": True}))
             await db.commit()
         preview = await client.get(url, params={"locale": "en"})
-        assert preview.status_code == 200, preview.text
-        view = preview.json()
-        assert {s["kind"] for s in view["slots"]} == {"text", "image", "video"}
-        assert all(s["aspect_ratio"] and s["example_value"] and s["label_zh"] and s["label_en"]
-                   and s["code"] in view["copyable_checklist"] for s in view["slots"])
-        assert view["style_preset"] == "swiss_paper"
-        for t in view["video_spec"]["tracks"]:
-            for c in t["clips"]:
-                if c["source"]:
-                    assert c["source"]["url"].startswith("http://media.test/template-media/")
+        assert preview.status_code == 200
         assert (await client.post(url + "/export", json={})).status_code == 404
-        assert (await client.post("/api/v1/chat", json=body)).status_code == 404
-        video = await upload(client, project, "video", "editor.mp4", movie)
-        picture = await upload(client, project, "image", "editor.png", image)
-        foreign = await upload(client, other, "image", "other.png", image)
-        short = await upload(client, project, "video", "brief.mp4", _still_movie(image, 39, Fraction(30)))
-        bad_image = await upload(client, project, "image", "broken.png", b"invalid image")
-        bad_video = await upload(client, project, "video", "broken.mp4", b"invalid video")
-        new_text = "Fresh new words"
-        slots = {codes["film"]: video, codes["cutaway"]: video, codes["photo"]: picture, codes["title"]: {"text": new_text}}
-
-        async def send(values):
-            return await client.post("/api/v1/chat", json={**body, "template_slots": values})
-
-        for invalid in ({k: v for k, v in slots.items() if k != codes["photo"]},
-                        {**slots, "[99]": picture}, {**slots, codes["title"]: video},
-                        {**slots, codes["title"]: {"text": "extra", "value": "10"}},
-                        *({**slots, codes["photo"]: value} for value in (video, foreign, own_image, bad_image)),
-                        {**slots, codes["film"]: bad_video}):
-            res = await send(invalid)
-            assert res.status_code == 422, res.text
-        res = await send({**slots, codes["film"]: short})
-        assert res.status_code == 422 and codes["film"] in res.text and "1.33" in res.text, res.text
-        bgm_key = next(a["storage_key"] for a in result["assets"] if a["mime_type"] == "audio/mpeg")
-        original_bytes = await storage.read(bgm_key)
-        await storage.save(bgm_key, b"corrupted", content_type="audio/mpeg")
-        assert (await send(slots)).status_code == 422
-        await storage.delete(bgm_key)
-        assert (await send(slots)).status_code == 422
-        await storage.save(bgm_key, original_bytes, content_type="audio/mpeg")
-        res = await send(slots)
-        assert res.status_code == 201, res.text
+        response = await client.post("/api/v1/chat", json=body)
+        assert response.status_code == 201, response.text
+        assert "template_reference" not in response.json()["user_message"]["intent"]
+        assert (await client.post("/api/v1/chat", json=body)).status_code == 409
         async with database() as db:
-            composition = await db.scalar(select(Composition).where(Composition.origin_project_id == project))
-            saved = await db.get(CompositionVersion, composition.current_version_id)
-            content = content_of(saved)
-            assert saved.version == 1 and saved.content_digest == content_digest_of(content, skill_provenance=saved.skill_provenance)
-            opening = await db.scalar(select(Message).where(Message.intent["editor_commits"][0]["request"].astext == saved.request_id))
-            args = CompositionFill.model_validate(opening.intent["composition_fill"])
-            turn = SimpleNamespace(turn_id=opening.id, conversation_id=opening.conversation_id,
-                                   project=SimpleNamespace(id=project, user_id=editor))
-            replay = await instantiate_composition_template(turn=turn, args=args, call_id="showcase-template")
-            assert replay["version_id"] == str(saved.id) and replay["content_digest"] == saved.content_digest
-            changed = args.model_copy(update={"texts": {codes["title"]: "different content"}})
-            with pytest.raises(RequestMismatch):
-                await instantiate_composition_template(turn=turn, args=changed, call_id="showcase-template")
-            assert await db.scalar(select(func.count()).select_from(CompositionVersion).where(
-                CompositionVersion.composition_id == composition.id)) == 1
-            assert content.timeline.transitions == source.timeline.transitions and content.scenes == source.scenes
-            assert content.settings == source.settings
-            assert [(t.track_id, t.kind, t.role, t.order) for t in content.timeline.tracks] == [
-                (t.track_id, t.kind, t.role, t.order) for t in source.timeline.tracks]
-            clips = {c.clip_id: c for t in content.timeline.tracks for c in t.clips}
-            originals = {c.clip_id: c for t in source.timeline.tracks for c in t.clips}
-            assert all(c.range == originals[c.clip_id].range for c in clips.values())
-            assert clips["film"].source.source_range.model_dump() == {"start": 4*FRAME, "end": 40*FRAME}
-            assert clips["film"].playback_rate == 2 and not clips["film"].preserve_pitch
-            assert clips["cutaway"].object == originals["cutaway"].object
-            assert clips["cutaway"].primitives == originals["cutaway"].primitives
-            assert [p["source_ticks"] for p in clips["cutaway"].source_time_curve] == [0, 2*FRAME, 7*FRAME]
-            assert clips["title"].object.text == new_text
-            reveal = clips["title"].animations[0]
-            assert reveal.keyframes == originals["title"].animations[0].keyframes and reveal.text_part.stagger == FRAME
-            assert reveal.text_part.part_ids == [p.part_id for p in derive_text_parts(new_text, "word")]
-            facts = await snapshot_facts(db, {s.snapshot_id for s in content.sources})
-            placeholders = {s[key] for s in result["slots"] for key in ("media_sha256", "png_sha256") if key in s}
-            assert not placeholders.intersection(f["digest"] for f in facts.values())
-            assert not any(code in json.dumps(saved.timeline) for code in codes.values())
-            for snap_id, fact in facts.items():
-                snap = await db.get(SourceSnapshot, snap_id)
-                assert snap.owner_id == editor and snap.origin_project_id == project
-                assert hashlib.sha256(await storage.read(fact["storage_key"])).hexdigest() == fact["digest"]
-            assert clips["bgm"].source.snapshot_digest == hashlib.sha256(original_bytes).hexdigest()
-            assert clips["film"].source.snapshot_digest == hashlib.sha256(movie).hexdigest()
-            assert clips["photo"].source.snapshot_digest == hashlib.sha256(image).hexdigest()
-            spec = compile_video_spec(content, facts, composition_id=composition.id, version_id=saved.id,
-                                      content_digest=saved.content_digest)
-            spec_file = tmp_path / "filled-video-spec.json"
-            spec_file.write_text(json.dumps(spec))
-            root = ASSETS.parents[2]
-            subprocess.run([root / "packages/video-spec/node_modules/.bin/tsx", "-e",
-                            "import {readFileSync} from 'node:fs';"
-                            "import {videoSpecSchema} from './packages/video-spec/src/schema.ts';"
-                            "videoSpecSchema.parse(JSON.parse(readFileSync(process.argv[1], 'utf8')));", str(spec_file)],
-                           cwd=root, check=True)
-            assert spec["scene_programs"] == [SCENE_PROGRAM] and spec["transitions"][0]["cut_frame"] == 12
-            assert [p["text"] for t in spec["tracks"] for c in t["clips"] if c["clip_id"] == "title"
-                    for p in c["object"]["parts"] if p["kind"] == "word"] == new_text.split()
-            assert not any(code in json.dumps(spec) for code in codes.values())
-            row = await db.get(ShowcaseDemo, demo.id)
-            row.published = False
-            await db.commit()
-        bench = await client.get(f"/api/v1/projects/{project}/workbench")
-        assert bench.status_code == 200, bench.text
-        head = bench.json()["compositions"][0]["versions"][0]
-        assert head["content_digest"] == saved.content_digest
-        assert (await client.get(url)).status_code == 404
-        assert (await client.post("/api/v1/chat", json={**body, "project_id": str(other), "template_slots": slots})).status_code == 404
+            opening = await db.scalar(select(Message).where(Message.id == UUID(response.json()["user_message"]["id"])))
+            skeleton = opening.intent["template_reference"]
+            assert skeleton["version_id"] == version_id
+            assert skeleton["scenes"] == [{"start": 0, "end": 30 * FRAME}]
+            assert {s["kind"] for s in skeleton["slots"]} == {"text", "image", "video"}
+            assert "template-media/" not in json.dumps(skeleton)
+            work = (await db.scalars(select(Composition).where(Composition.origin_project_id == project))).one()
+            version = (await db.scalars(select(CompositionVersion).where(CompositionVersion.composition_id == work.id))).one()
+            assert len(version.scenes) == len(shots)
+        first_prompt = str(llm.calls[0]["messages"])
+        assert "template_reference" in first_prompt and all(slot["code"] in first_prompt for slot in skeleton["slots"])
+        assert version_id not in first_prompt and "template-media/" not in first_prompt
 
 
 @pytest.mark.asyncio

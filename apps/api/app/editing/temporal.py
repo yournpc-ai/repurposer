@@ -583,6 +583,10 @@ def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> Comp
             changed.range = _translated(changed.range, shift)
         updated_scenes.append(changed)
     candidate.scenes = updated_scenes
+    if candidate.timeline.scene_programs:
+        retained = {scene.scene_id for scene in updated_scenes}
+        candidate.timeline.scene_programs = [p for p in candidate.timeline.scene_programs
+                                             if p["scene_id"] in retained] or None
 
     if edit.action in {"trim", "delete"}:
         affected_scene_ids = set(resolved.scene_ids) | {

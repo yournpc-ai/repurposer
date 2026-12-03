@@ -28,6 +28,7 @@ export interface SkillOption {
   skill_id: string
   name: string
   description: string
+  prompt_placeholder?: { en: string; zh: string } | null
   capabilities: string[]
   version_number?: number | null
 }
@@ -36,7 +37,6 @@ export interface ChatSkillsResponse {
   items: SkillOption[]
 }
 
-export type TemplateSlots = Record<string, { text: string; value?: string } | { asset_id: string }>
 
 export interface SlotManifestItem {
   slot_number: number
@@ -64,41 +64,11 @@ export interface SlotPreviewResponse {
   copyable_checklist: string
 }
 
-/** Immutable first-version identities mirrored from the deployed built-in
- * packs. They keep Home and Slash usable during a catalog-network outage;
- * the server still validates the exact version on POST /chat. */
-export const BUILTIN_SKILL_VERSIONS = {
-  "promo-video": "bdd94be16d60fa8f",
-  "talking-head-video": "1.0.0",
-  "text-animation": "1.0.0",
-  "knowledge-explainer": "1.0.0",
-} as const
-
-export function localBuiltinSkillOptions(): SkillOption[] {
-  return Object.entries(BUILTIN_SKILL_VERSIONS).map(([skill_id, version]) => ({
-    reference: { kind: "builtin", skill_id, version },
-    skill_id,
-    name: skill_id,
-    description: "",
-    capabilities: [],
-  }))
-}
-
-/** Silent picker read: the picker owns its loading/error presentation. */
-export async function fetchChatSkills(
-  signal?: AbortSignal,
-): Promise<ChatSkillsResponse> {
-  try {
-    const res = await apiFetch("/api/v1/chat/skills", {
-      method: "GET",
-      toast: false,
-      signal,
-    })
-    if (res.ok) return (await res.json()) as ChatSkillsResponse
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") throw error
-  }
-  return { items: localBuiltinSkillOptions() }
+/** The picker presents a failed catalog read in place. */
+export async function fetchChatSkills(signal?: AbortSignal): Promise<ChatSkillsResponse> {
+  const response = await apiFetch("/api/v1/chat/skills", { method: "GET", toast: false, signal })
+  if (!response.ok) throw new Error(`Skill catalog request failed (HTTP ${response.status})`)
+  return response.json()
 }
 
 /** A slash command starts only at a token boundary. Restricting the query to

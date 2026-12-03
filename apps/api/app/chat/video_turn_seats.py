@@ -3,12 +3,10 @@
 import base64
 import json
 import re
-import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-import structlog
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.agents.tool_loop import TerminalRefusal, ToolObservation
@@ -27,6 +25,7 @@ from app.models.schemas import (
     ExternalSkillReference,
     ImportSfxArgs,
     ProjectBrief,
+    ProbeReferenceVideoArgs,
     AlignRecordingArgs,
     ReviewVideoArgs,
     CompareVideoFramesArgs,
@@ -324,70 +323,12 @@ async def video_request_id(db, conversation_id: UUID, counter: int) -> str:
     return f"video:{message_id}:{counter}"
 
 
-async def prepare_bound_skill_context(*, project, skill, message, package_sessions):
-    """Read static Skill instructions before the model; long IO stays in tools.
+async def _restore_skill_reads(db, project, package, reference):
+    from app.tools.project_context import settled_skill_read_receipts
 
-    The returned reader refreshes committed project facts every continuation.
-    Skill/package budgets, permissions and existing read receipts are reused.
-    """
-    from dataclasses import replace
-
-    from app.metering import current_conversation_trace
-    from app.skills.package_session import ReadSkillReferenceArgs
-    from app.tools.project_context import project_context_reader
-
-    if project is None or skill is None:
-        return project_context_reader(project.id, project.user_id) if project is not None else None
-
-    async def observed(name, params, operation):
-        logger = structlog.get_logger()
-        identity = {**(current_conversation_trace() or {}), "project_id": str(project.id),
-                    "scope": "prompt_assembly", "path": getattr(params, "path", None)}
-        started = time.monotonic()
-        logger.info("initial_chat_dependency_started", tool_name=name, **identity)
-        try:
-            result = await operation()
-        except BaseException as exc:
-            logger.info("initial_chat_dependency_interrupted", tool_name=name,
-                        error_type=type(exc).__name__, **identity)
-            raise
-        logger.info("initial_chat_dependency_completed", tool_name=name, ok=result.ok,
-                    duration_ms=int((time.monotonic() - started) * 1000), **identity)
-        return result
-
-    if not package_sessions:
-        from app.models.database import AsyncSessionLocal
-        from app.tools.project_context import settled_skill_read_receipts
-
-        async with AsyncSessionLocal() as db:
-            receipts = await settled_skill_read_receipts(
-                db, project_id=project.id, owner_id=project.user_id
-            )
-        # Restore text only after the real package exists and its immutable
-        # identity, owner and per-resource digests have been checked.
-        probe = await skill_read_seat(
-            project=project, skill=skill, package_sessions=package_sessions,
-            name="read_skill_reference", args=ReadSkillReferenceArgs(path="SKILL.md"),
-        )
-        package = package_sessions.get(skill.model_dump_json())
-        receipt = receipts.get(package.receipt_identity(skill)) if package is not None else None
-        if package is not None and receipt is not None:
-            await package.restore_text_reads(receipt, skill=skill, owner_id=project.user_id)
-        root = probe
-    else:
-        root_args = ReadSkillReferenceArgs(path="SKILL.md")
-        root = await observed("read_skill_reference", root_args, lambda: skill_read_seat(
-            project=project, skill=skill, package_sessions=package_sessions,
-            name="read_skill_reference", args=root_args))
-    method = (
-        "BOUND SKILL METHOD（服务端读取的包内资源）。按用户选择采用创作方法。示例仅作参考。工具访问与费用授权由宿主核验。\n" + root.text
-    )
-    read_project = project_context_reader(project.id, project.user_id, skill.model_dump(mode="json"))
-
-    async def read():
-        current = await read_project()
-        return replace(current, skill_method=method)
-    return read
+    receipts = await settled_skill_read_receipts(db, project_id=project.id, owner_id=project.user_id)
+    if receipt := receipts.get(package.receipt_identity(reference)):
+        await package.restore_text_reads(receipt, skill=reference, owner_id=project.user_id)
 
 
 async def load_skill_seat(db, project, turn, args: LoadSkillArgs) -> ToolObservation:
@@ -400,10 +341,8 @@ async def load_skill_seat(db, project, turn, args: LoadSkillArgs) -> ToolObserva
     from app.skills.store import SkillNotFoundError
 
     try:
-        option = await resolve_method(db, owner_id=project.user_id, skill_id=args.skill_id)
+        option = await resolve_method(db, owner_id=project.user_id, skill_id=args.skill_id, binding=turn.explicit_skill)
         reference = option.reference
-        if turn.explicit_skill is not None and reference != turn.explicit_skill:
-            return ToolObservation("This opening has a different explicitly selected Skill.", ok=False)
         key = reference.model_dump_json()
         package = turn._skill_package_sessions.get(key)
         creative = None
@@ -419,6 +358,8 @@ async def load_skill_seat(db, project, turn, args: LoadSkillArgs) -> ToolObserva
             package = creative.package
         elif package is None and settings.managed_skill_versions.get(option.skill_id):
             package = SkillPackageSession(open_builtin_skill_package(option.skill_id, reference.version))
+        if package is not None and key not in turn._skill_package_sessions:
+            await _restore_skill_reads(db, project, package, reference)
         instructions = await package.read_initial(["SKILL.md"]) if package else SKILL_REGISTRY[option.skill_id].body
     except (SkillResolutionError, SkillNotFoundError, SkillPackageError):
         return ToolObservation("Skill is unavailable for this opening.", ok=False)
@@ -471,6 +412,7 @@ async def skill_read_seat(
                     owner_id=project.user_id,
                     skill_version_id=skill.skill_version_id,
                 )
+                await _restore_skill_reads(db, project, context.package, skill)
             package = context.package
         else:
             return ToolObservation("The bound Skill reference is unavailable.", ok=False)
@@ -643,19 +585,24 @@ async def freeze_director_ledger_seat(turn, ledger: DirectorLedger) -> ToolObser
     return ToolObservation(json.dumps({"status": "frozen", "creative_state_digest": pending.creative_state.content_digest}))
 
 
-async def probe_reference_seat(db, project: Project, snapshot_id: UUID) -> ToolObservation:
+async def probe_reference_seat(db, project: Project, args: ProbeReferenceVideoArgs) -> ToolObservation:
     from app.models.schemas import MediaInput
     from app.tools.video.reference_probe import probe_reference_video
 
     try:
-        summary, jpeg = await probe_reference_video(db, project=project, snapshot_id=snapshot_id)
-    except (ValueError, OSError, BotoCoreError, ClientError) as exc:
+        summary, frames = await probe_reference_video(db, project=project, **args.model_dump())
+    except (OSError, BotoCoreError, ClientError):
+        return ToolObservation("The stored reference could not be read or decoded.", ok=False)
+    except ValueError as exc:
         return ToolObservation(f"Reference video unavailable: {exc}", ok=False)
-    image = MediaInput(type="image", mime="image/jpeg", caption="Reference frames in chronological order",
-                       data_url="data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"))
+    images = tuple(
+        MediaInput(type="image", mime="image/jpeg", caption=caption,
+                   data_url="data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"))
+        for caption, jpeg in frames
+    )
     text = json.dumps(summary, ensure_ascii=False)
-    return ToolObservation(text, images=(image,), context_lifetime="project",
-                           context_keys=(f"snapshot:{snapshot_id}:{summary['snapshot_digest']}",), project_text=text)
+    return ToolObservation(text, images=images, context_lifetime="project",
+                           context_keys=(f"snapshot:{args.snapshot_id}:{summary['snapshot_digest']}",), project_text=text)
 
 
 async def capture_web_seat(*, project: Project, args: Any) -> ToolObservation:

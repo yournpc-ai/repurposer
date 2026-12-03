@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createRef } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { localBuiltinSkillOptions, skillOptionForReference } from "@/lib/skills"
+import { skillOptionForReference } from "@/lib/skills"
 import { MentionEditor, type MentionEditorHandle } from "./MentionEditor"
 
 const brief = "Title: [Your title]\nAudience: [Your audience]\nLength: [optional:Duration]"
@@ -13,7 +13,7 @@ function setup(withSkill = false) {
   const onChange = vi.fn()
   const onSubmit = vi.fn()
   const onSkillChange = vi.fn()
-  const skill = skillOptionForReference({ kind: "builtin", skill_id: "text-animation", version: "1.0.0" })
+  const skill = skillOptionForReference({ kind: "builtin", skill_id: "kinetic-typography", version: "1.0.0" })
   render(<MentionEditor ref={ref} onChange={onChange} onSubmit={onSubmit}
     selectedSkill={withSkill ? skill : null} onSkillChange={onSkillChange}
     mentionContext={{ files: [{ name: "clip.mp4", kind: "video" }] }} />)
@@ -120,7 +120,7 @@ it("keeps the mention picker in control and serializes mentions separately from 
   expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(true)
   fireEvent.click(option)
   expect(handle.getSubmitText()).toContain("@clip.mp4")
-  expect(handle.getSubmitText()).not.toContain("text-animation")
+  expect(handle.getSubmitText()).not.toContain("kinetic-typography")
   expect(onChange.mock.lastCall?.[1]).toMatchObject([{ type: "asset", label: "clip.mp4" }])
   act(() => handle.clear({ preserveSkill: true }))
   expect(editor.querySelector("[data-skill-chip]")).toBeTruthy()
@@ -132,14 +132,28 @@ it("keeps the mention picker in control and serializes mentions separately from 
 })
 
 it("lets the slash picker bind its skill without moving Tab to a brief slot or submitting", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ items: localBuiltinSkillOptions() })))
+  const option = {
+    ...skillOptionForReference({ kind: "builtin", skill_id: "kinetic-typography", version: "1.0.0" }),
+    prompt_placeholder: { en: "Animate my line.", zh: "给我的文案做动态排字。" },
+  }
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ items: [option] })))
   const { editor, handle, onSkillChange, onSubmit } = setup()
-  applyInput(editor, "/text-animation")
+  applyInput(editor, "/kinetic-typography")
   await screen.findByRole("button")
   expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(true)
   fireEvent.keyDown(editor, { key: "Enter" })
   expect(onSubmit).not.toHaveBeenCalled()
-  expect(onSkillChange).toHaveBeenCalledWith(expect.objectContaining({ skill_id: "text-animation" }))
-  expect(handle.getSubmitText()).not.toContain("/text-animation")
+  expect(onSkillChange).toHaveBeenCalledWith(expect.objectContaining({ skill_id: "kinetic-typography" }))
+  expect(handle.getSubmitText()).not.toContain("/kinetic-typography")
+  const hint = editor.querySelector<HTMLElement>("[data-hint]")!
+  const prompt = hint.dataset.prompt!
+  expect(prompt).toBeTruthy()
+  expect(handle.getSubmitText()).not.toContain(prompt)
+  expect(fireEvent.keyDown(editor, { key: "Tab", shiftKey: true })).toBe(true)
+  expect(fireEvent.keyDown(editor, { key: "Tab", isComposing: true })).toBe(true)
+  expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(false)
+  expect(handle.getSubmitText()).toContain(prompt)
+  expect(editor.querySelector("[data-hint]")).toBeNull()
+  expect(onSubmit).not.toHaveBeenCalled()
   expect(editor.querySelectorAll("[data-brief-slot]")).toHaveLength(2)
 })

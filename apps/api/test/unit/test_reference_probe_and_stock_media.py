@@ -21,36 +21,35 @@ from app.tools.video.stock_media import import_stock_candidate
 from test.support.media_helpers import encode_mp4
 
 
-def test_reference_probe_reports_sampled_cut_and_unidentified_material(tmp_path):
+def test_reference_probe_aligns_sheet_and_cut_frames(tmp_path):
     path = tmp_path / "cut.mp4"
     with av.open(str(path), "w") as out:
-        stream = out.add_stream("h264", rate=10)
+        stream = out.add_stream("h264", rate=30)
         stream.width, stream.height, stream.pix_fmt = 90, 160, "yuv420p"
-        for i in range(20):
-            rgb = np.full((160, 90, 3), 225 if i >= 10 else 25, dtype=np.uint8)
+        for i in range(60):
+            rgb = np.full((160, 90, 3), 225 if i >= 32 else 25, dtype=np.uint8)
             for packet in stream.encode(av.VideoFrame.from_ndarray(rgb, format="rgb24")):
                 out.mux(packet)
         for packet in stream.encode():
             out.mux(packet)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    report, sheet = _inspect(path, digest)
-    assert (report["aspect_ratio"], report["fps"], report["duration_seconds"]) == ("9:16", 10, 2)
+    report, images = _inspect(path, digest, {}, 180000)
+    sheet, detail = images[0][1], images[-1][1]
+    assert (report["aspect_ratio"], report["fps"], report["duration_seconds"]) == ("9:16", 30, 2)
     assert (report["width"], report["height"]) == (90, 160)
     (cut,) = report["rhythm"]["estimated_cut_windows"]
-    assert cut["after_s"] < 1 <= cut["by_s"]
-    assert report["rhythm"]["estimated_shot_seconds"]["median"] == pytest.approx(1, abs=0.1)
-    assert report["visual_mix"]["sample_shares"]["unknown"] == 1
-    assert report["audio_tracks"] == []
-    assert (
-        report["reproduction"]["native_or_procedural"] and report["reproduction"]["needs_material"]
-    )
-    assert hashlib.sha256(sheet).hexdigest() == report["contact_sheet"]["sha256"]
-    frames = report["contact_sheet"]["frames"]
-    assert 2 <= len(frames) <= 9 and frames[0]["seconds"] == 0
+    assert cut["after_s"] < 32 / 30 <= cut["by_s"]
+    assert report["audio_tracks"] == [] and report["audio_profile"] is None
+    assert report["asr"]["available"] is False
+    assert report["cut_frames"] == [{"seconds": pytest.approx(32 / 30, abs=1e-6), "sha256": hashlib.sha256(detail).hexdigest()}]
+    page = report["contact_sheets"][0]
+    assert hashlib.sha256(sheet).hexdigest() == page["sha256"]
+    frames = page["frames"]
+    assert frames[0]["seconds"] == 0
     with Image.open(io.BytesIO(sheet)) as im:
         assert im.format == "JPEG" and im.height > im.width
     with pytest.raises(ValueError, match="digest"):
-        _inspect(path, "0" * 64)
+        _inspect(path, "0" * 64, {}, 180000)
 
 
 def test_reference_probe_measures_the_audio_stream(tmp_path):
@@ -65,19 +64,40 @@ def test_reference_probe_measures_the_audio_stream(tmp_path):
         tone_hz=220,
         fill_rgb=(40, 90, 150),
     )
-    report, _ = _inspect(path, hashlib.sha256(path.read_bytes()).hexdigest())
+    from app.tools.music.beats import analyze_audio_profile
+
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    profile = analyze_audio_profile(data)
+    words = [{"word": "first", "start": 0.1, "end": 0.3}, {"word": "next", "start": 1.0, "end": 1.4}]
+    report, _ = _inspect(path, digest, {"audio_profile": profile, "words": words}, 180000, 0.8, 1.6)
     (stream,) = report["audio_tracks"]
     assert stream["codec"] == "aac" and stream["sample_rate_hz"] == 48000
     assert stream["duration_seconds"] == pytest.approx(2, abs=0.1)
     assert report["rhythm"]["estimated_cut_windows"] == []
-    assert report["visual_mix"]["confidence"] == "low"
-    assert set(report["visual_mix"]["sample_shares"]) == {
-        "live_action",
-        "graphic_text",
-        "motion_graphics_2d",
-        "render_like_3d",
-        "unknown",
-    }
+    assert report["audio_profile"]["sections"]
+    assert report["audio_profile"]["onsets"] == [p for p in profile["onsets"] if .8 <= p["t"] < 1.6]
+    assert report["asr"]["words"] == [{"text": "next", "start_s": 1, "end_s": 1.4}]
+    assert all(.8 <= f["seconds"] < 1.6 for page in report["contact_sheets"] for f in page["frames"])
+    with pytest.raises(ValueError, match="no measured audio profile"):
+        _inspect(path, digest, {}, 180000)
+
+
+@pytest.mark.asyncio
+async def test_probe_rejects_foreign_snapshot_before_reading_storage(monkeypatch):
+    from app.chat.video_turn_seats import probe_reference_seat
+    from app.models.schemas import ProbeReferenceVideoArgs
+    from app.models.tables import SourceSnapshot
+
+    project = Project(id=uuid4(), user_id=uuid4())
+    snapshot = SourceSnapshot(id=uuid4(), owner_id=uuid4(), origin_project_id=project.id, kind="video")
+    db = AsyncMock(spec=AsyncSession)
+    db.get.return_value = snapshot
+    download = AsyncMock()
+    monkeypatch.setattr(storage, "download_to_temp", download)
+    result = await probe_reference_seat(db, project, ProbeReferenceVideoArgs(snapshot_id=snapshot.id))
+    assert not result.ok and str(snapshot.id) not in result.text
+    download.assert_not_awaited()
 
 
 def _candidate():

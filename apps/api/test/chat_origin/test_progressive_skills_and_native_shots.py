@@ -52,7 +52,7 @@ async def test_launch_from_free_text_through_saved_template(database, monkeypatc
 
     shots = [{"headline": f"Beat {i}", "duration_seconds": 0.35 if i % 2 else 1.25} for i in range(30)]
     llm = ScriptedToolClient([
-        call("load_skill", {"skill_id": "kinetic-launch"}),
+        call("load_skill", {"skill_id": "minimalist-product-ad"}),
         call("create_video", {"name": "Beat launch", "shots": shots, "style_preset": "swiss_paper"}),
         call("answer", {}, "初稿已保存。"),
     ], streaming=True)
@@ -60,8 +60,8 @@ async def test_launch_from_free_text_through_saved_template(database, monkeypatc
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
     async with full_api_client(database, owner) as client:
         await post(client, pid, "按鼓点给产品做一条无旁白发布片。")
-        assert "available_skills" in wire(llm, 0) and "kinetic-launch" in wire(llm, 0)
-        pack = SKILL_REGISTRY["kinetic-launch"]
+        assert "available_skills" in wire(llm, 0) and "minimalist-product-ad" in wire(llm, 0)
+        pack = SKILL_REGISTRY["minimalist-product-ad"]
         assert all(pack.body not in str(m["content"]) for m in llm.calls[0]["messages"])
         loaded = json.loads(next(m["content"] for m in llm.calls[1]["messages"]
                                  if m["role"] == "tool" and m["name"] == "load_skill"))
@@ -70,7 +70,7 @@ async def test_launch_from_free_text_through_saved_template(database, monkeypatc
         assert "load_skill" in methods(llm, 0) and "read_skill_reference" not in methods(llm, 0)
         async with database() as db:
             version = (await db.scalars(select(CompositionVersion))).one()
-            assert version.skill_provenance["skill_reference"]["skill_id"] == "kinetic-launch"
+            assert version.skill_provenance["skill_reference"]["skill_id"] == "minimalist-product-ad"
             assert len(version.scenes) == 30
             tracks = [t for t in version.timeline["tracks"] if t["role"] == "title"]
             clips = [c for t in tracks for c in t["clips"]]

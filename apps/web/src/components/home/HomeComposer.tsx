@@ -186,11 +186,14 @@ export function HomeComposer({
       toast.message(t("recipes.shelf.requiredSlot"))
       return
     }
+    const template = selectedSkill?.reference.kind === "external" && selectedSkill.capabilities.includes("composition_template_v1")
+      ? selectedSkill.reference : undefined
     launch({
       prompt: editorRef.current?.getSubmitText() ?? prompt,
       mentions,
-      skill: selectedSkill?.reference,
-      skillOption: selectedSkill ?? undefined,
+      templateVersionId: template?.skill_version_id,
+      skill: template ? undefined : selectedSkill?.reference,
+      skillOption: template ? undefined : selectedSkill ?? undefined,
       staged,
       onStart: onGenerateStart,
       onSent: () => {

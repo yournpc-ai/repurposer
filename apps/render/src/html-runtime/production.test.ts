@@ -10,7 +10,7 @@ import { mediaBinaries, runFfmpeg, runFfprobe, verifyAudioWindow } from "../ffmp
 import { prepareHtmlBundle, renderVideo } from "../video";
 import { createPage, launchChrome } from "./cdp";
 import { createCdpRenderer, type CdpObserver } from "./cdp-renderer";
-import { minuteFixture, sha256 } from "./acceptance-fixture";
+import { minuteFixture, orbitDiagram, sha256 } from "./acceptance-fixture";
 
 const exec = promisify(execFile);
 // Fixed before rendering. Include the film boundaries, the ramp's hold, typography,
@@ -69,9 +69,7 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     assert.equal(coldPages.reduce((n, p) => n + p.contextLosses, 0), 0);
 
     const edit = structuredClone(spec);
-    const title = edit.tracks.find(t => t.track_id === "titles")!.clips[6].object;
-    assert.equal(title.kind, "text");
-    if (title.kind === "text") title.style.color = "#ff542d";
+    edit.scene_programs![0] = orbitDiagram("s6", "#10ff17");
     edit.provenance.composition_version_id = "1d80bf69-f473-4056-9aee-6ae27c088259";
     edit.provenance.content_digest = sha256("camera-studies-v2");
     const hotStart = performance.now();

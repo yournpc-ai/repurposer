@@ -18,7 +18,7 @@ export interface LaunchInput {
   prompt: string
   mentions: ChatMention[]
   skill?: SkillReference
-  templateSlots?: Record<string, { text: string; value?: string } | { uploadId: string }>
+  templateVersionId?: string
   skillOption?: SkillOption
   /** Already-uploaded staging items (useStagingUploads). Launch refuses to
    * fire while any item is mid-flight or failed — Generate never waits on
@@ -159,15 +159,6 @@ export function useProjectLaunch() {
               }>
             }),
           )
-          const assetsByUpload = new Map(input.staged.map((s, i) => [s.localId, attachedAssets[i].id]))
-          const templateSlots = input.templateSlots && Object.fromEntries(
-            Object.entries(input.templateSlots).map(([code, field]) => {
-              if ("text" in field) return [code, field]
-              const assetId = assetsByUpload.get(field.uploadId)
-              if (!assetId) throw new Error("Missing uploaded template image")
-              return [code, { asset_id: assetId }]
-            }),
-          )
           const attachments = attachedAssets.map((asset, index) =>
             chatAttachmentFromAsset(asset, {
               name: input.staged[index].file.name,
@@ -188,8 +179,8 @@ export function useProjectLaunch() {
                 mentions: input.mentions,
                 skill: input.skill,
                 skillOption: input.skillOption,
-                attachments: templateSlots ? [] : attachments,
-                templateSlots,
+                attachments,
+                templateVersionId: input.templateVersionId,
               },
             } as Record<string, unknown>,
           })

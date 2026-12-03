@@ -2,10 +2,10 @@
 
 import json
 import re
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID, uuid5
 
-from pydantic import AliasChoices, StringConstraints, WithJsonSchema, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, StringConstraints, WithJsonSchema, BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
 from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
@@ -15,7 +15,7 @@ from app.editing.revisions import music_clips_for_window
 from app.editing.sources import snapshot_accessible_in_project
 from app.editing.catalog import SoundRecipeId, SoundTuneArgs
 from app.editing.color_grades import ColorGradePresetId
-from app.editing.edits import AddClip, AddTrack, BindSource, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
+from app.editing.edits import apply_op_in_place, AddClip, AddTrack, BindSource, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
 from app.editing.revisions import TextPosition
 from app.editing.schemas import (
     Animation,
@@ -47,9 +47,10 @@ from app.editing.store import (
     get_video_version,
 )
 from app.editing.temporal import resolve_temporal_target, timeline_duration
-from app.editing.timing import SOURCE_TIMEBASE, seconds_to_ticks
+from app.editing.timing import SOURCE_TIMEBASE, seconds_to_ticks, ticks_to_frames
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import VideoRangeScrubTarget, canonical_json_hash
+from app.tools.video.programs import SceneProgramArgs, audited_program
 from app.tools.music.score import GenerateMusicArgs
 from app.models.tables import CompositionVersion, Message
 
@@ -771,6 +772,7 @@ class ClipArgs(BaseModel):
 
 
 class InspectClipArgs(ClipArgs):
+    clip_id: str = Field(min_length=1, max_length=72)
     audio_start_s: float | None = Field(default=None, ge=0, allow_inf_nan=False,
         description="Optional inclusive source-second start for measured audio events inside this clip.")
     audio_end_s: float | None = Field(default=None, gt=0, allow_inf_nan=False,
@@ -890,7 +892,23 @@ class SetKeyframeArgs(ClipArgs):
 _MILESTONE_SPEECH_EDITOR_TOOLS = frozenset({"export_video"})
 
 
+EditItem = TypeVar("EditItem", bound=BaseModel)
+MAX_TRACK_EDIT_ITEMS = 64
+
+
+class TrackEditItems(BaseModel, Generic[EditItem]):
+    model_config = ConfigDict(extra="forbid")
+    items: list[EditItem] = Field(min_length=1, max_length=MAX_TRACK_EDIT_ITEMS,
+        description="One atomic edit on a saved version. Use measured timeline seconds for placement.")
+
+
+class TrackEdit(RootModel[EditItem | TrackEditItems[EditItem]], Generic[EditItem]):
+    model_config = ConfigDict(json_schema_extra={"type": "object"})
+
+
 def _editor_tool(name, description, args, key, *, receipt_kind=None):
+    if issubclass(args, TrackEdit):
+        description += f" Supply one edit or an items array (1–{MAX_TRACK_EDIT_ITEMS}) for one atomic version. Inspect the saved timeline for individual clip handles."
     return ChatTool(
         name,
         description,
@@ -925,6 +943,10 @@ EDITOR_TOOLS = (
     ),
     _editor_tool("bind_clip_source", "Bind a verified aligned recording to its pending speech clip. Inspect the saved version before export.",
                  BindClipSourceArgs, "bindClipSource"),
+    _editor_tool("insert_scene_program", "Add a transparent motion graphics layer to a main scene without a program. Inspect its scene_id and frame clock first.",
+                 SceneProgramArgs, "insertSceneProgram"),
+    _editor_tool("update_scene_program", "Replace the complete drawing on an existing scene program. Read its source with inspect_clip using the program clip_id.",
+                 SceneProgramArgs, "updateSceneProgram"),
     _editor_tool("insert_shape", "Place a vector annotation or Lucide sticker in a canvas-pixel box. Set rough for seeded hand drawing. Path coordinates are local pixels.",
                  InsertShapeArgs, "insertShape"),
     _editor_tool("edit_shape", "Patch a shape or sticker in place. Omitted geometry, paint and layout are preserved.",
@@ -932,7 +954,7 @@ EDITOR_TOOLS = (
     _editor_tool(
         "insert_visual",
         "Place a fixed project image OR video snapshot above existing footage for a timeline window (supports PiP presets, split-screen, custom normalized box, source crop, rounded corners/border/shadow, blend_mode, mirror flip, video source window and playback_rate). Use the returned clip_id for later update_visual, animate_object, or set_mask refinements.",
-        InsertVisualArgs, "insertVisual",
+        TrackEdit[InsertVisualArgs], "insertVisual",
     ),
     _editor_tool(
         "update_visual",
@@ -947,12 +969,12 @@ EDITOR_TOOLS = (
     _editor_tool(
         "animate_object",
         "Create, update, or clear clip-local second-based keyframes on any visual/audio property (transform.position relative offset px, transform.scale/rotation absolute, opacity, filter.blur/motion_blur/bloom, color_grade.intensity/saturation, mask.progress/center/size/feather, audio.gain) with easing presets or cubic-bezier curves. Preserves other animated properties on the clip.",
-        AnimateObjectArgs, "animateObject",
+        TrackEdit[AnimateObjectArgs], "animateObject",
     ),
     _editor_tool(
         "set_mask",
         "Apply or clear a declarative geometric mask (rect, circle, ellipse, pill, linear_wipe, polygon, or none) with normalized center/size, feather_px, angle_deg, invert, and optional wipe_in_seconds/wipe_out_seconds compiled into standard mask.progress keyframes.",
-        SetMaskArgs, "setMask",
+        TrackEdit[SetMaskArgs], "setMask",
     ),
     _editor_tool(
         "set_clip_speed",
@@ -971,7 +993,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_audio", "Place fixed audio on the current timeline at original speed. Use narration_alignment_id for cross-scene dialogue, optionally with synced captions.",
-        InsertAudioArgs, "insertAudio",
+        TrackEdit[InsertAudioArgs], "insertAudio",
     ),
     _editor_tool(
         "edit_audio_clip",
@@ -994,7 +1016,7 @@ EDITOR_TOOLS = (
     _editor_tool(
         "insert_text",
         "Insert timed native text or derive captions from aligned audio. Direct spans must concatenate to text. Combine strokes (outer to inner, widths in pixels per band), shadows, gradient, background, SVG path and staggered motion.",
-        InsertTextArgs, "insertText",
+        TrackEdit[InsertTextArgs], "insertText",
     ),
     _editor_tool(
         "edit_text",
@@ -1057,7 +1079,7 @@ EDITOR_TOOLS = (
     _editor_tool(
         "split_clip",
         "Split a clip and its linked media at a clip-local second. Save one version.",
-        SplitClipArgs,
+        TrackEdit[SplitClipArgs],
         "splitClip",
     ),
     _editor_tool(
@@ -1101,12 +1123,12 @@ EDITOR_NAMES = frozenset(tool.name for tool in EDITOR_TOOLS)
 WRITE_TOOLS = {
     t.name: t
     for t in EDITOR_TOOLS
-    if t.name == "remove_clip" or t.params_model in (
-        SplitClipArgs, TrimClipArgs, MoveClipArgs, TranslateArgs, ScaleArgs, SetKeyframeArgs,
-        InsertShapeArgs, EditShapeArgs, InsertVisualArgs, UpdateVisualArgs, SetLayerOrderArgs, AnimateObjectArgs, SetMaskArgs,
+    if t.name == "remove_clip" or issubclass(t.params_model, TrackEdit) or t.params_model in (
+        TrimClipArgs, MoveClipArgs, TranslateArgs, ScaleArgs, SetKeyframeArgs,
+        SceneProgramArgs, InsertShapeArgs, EditShapeArgs, UpdateVisualArgs, SetLayerOrderArgs,
         SetClipSpeedArgs, SetColorGradeArgs,
-        InsertAudioArgs, EditAudioClipArgs,
-        SetCompositionStyleArgs, InsertTextArgs, EditTextArgs, SetTransitionArgs, ExtendStillArgs, BindClipSourceArgs,
+        EditAudioClipArgs,
+        SetCompositionStyleArgs, EditTextArgs, SetTransitionArgs, ExtendStillArgs, BindClipSourceArgs,
     )
 }
 
@@ -1223,7 +1245,7 @@ async def _inspect_clip_audio(db, project, content, clip, args):
     if start >= end:
         raise ValueError("Choose an audio window inside the clip's source range.")
     return {
-        **audio_profile_summary(meta["audio_profile"], start, end, limit=16),
+        **audio_profile_summary(meta["audio_profile"], start, end, limit=MAX_TRACK_EDIT_ITEMS),
         "source": "audio_override" if clip.audio_override else "clip_source",
         "source_window": [start, end],
     }
@@ -1363,107 +1385,16 @@ class _IdempotentNoOpEdit(Exception):
     """Raised when an edit request already matches the current clip state."""
 
 
-async def edit_clip(
-    db, *, name, project, opening_id, conversation_id, call_id, base, args, inspected_version=None, observed_preview=None
-):
-    from app.chat.service import TurnStopped, _lock_turn_for_transcript_write
+async def _track_insert_source(db, project, args, sources):
+    """Pin a repeated asset or library sample only once during this call."""
+    from app.models.tables import SourceSnapshot
 
-    opening = await _lock_turn_for_transcript_write(db, opening_id)
-    if opening.conversation_id != conversation_id or opening.role != "user":
-        raise ValueError("The editing request is unavailable.")
-    if name == "remove_clip" and type(args) is ClipArgs:
-        args = TemporalTargetArgs(clip_id=args.clip_id)
-    if name not in WRITE_TOOLS or not isinstance(args, WRITE_TOOLS[name].params_model):
-        raise ValueError("Arguments do not match this editor operation.")
-    identity = uuid5(opening_id, call_id)
-    if str(identity) in (opening.intent or {}).get("media_replay_ids", {}) or await db.scalar(select(Message.id).where(
-        Message.turn_id == opening_id, Message.intent["editor_media"].astext == str(identity),
-    )):
-        raise RequestMismatch("This call already belongs to a media request.")
-    # A replay can arrive after the round reader has already observed our new
-    # head. Reconstruct the original request against its immutable base and
-    # let the store compare its digest before returning the committed row.
-    previous = await db.scalar(
-        select(CompositionVersion).where(
-            CompositionVersion.request_id == str(identity),
-            CompositionVersion.composition_id == UUID(base["composition_id"]),
-        )
-    )
-    if previous is None:
-        if opening.turn_state != "in_flight":
-            raise TurnStopped(str(opening_id))
-        if inspected_version and inspected_version != base["composition_version_id"]:
-            raise ValueError(
-                "The timeline changed since inspection. Inspect the current clips again."
-            )
-    composition, version = await get_video_version(
-        db,
-        owner_id=project.user_id,
-        version_id=previous.base_version_id if previous else UUID(base["composition_version_id"]),
-    )
-    if (
-        str(composition.id) != base["composition_id"]
-        or composition.origin_project_id != project.id
-        or (not previous and version.content_digest != base["content_digest"])
-    ):
-        raise ValueError("The selected work or version changed.")
-    content = content_of(version)
-    entries = [(track, clip) for track in content.timeline.tracks for clip in track.clips]
-    clips = {clip.clip_id: clip for _, clip in entries}
-    commits = (opening.intent or {}).get("editor_commits", [])
-    prior = next((c for c in commits if c["request"] == str(identity)), None)
-    wire_args = args.model_dump(mode="json")
-    if isinstance(args, EditShapeArgs) and args.geometry is not None:
-        patch = args.geometry.model_dump(mode="json", exclude_unset=True)
-        wire_args["geometry"] = {key: patch.get(key) for key in args.geometry.model_fields_set}
-    if isinstance(args, EditTextArgs):
-        wire_args.update({key: None for key, value in args.treatment_patch().items() if value is None})
-    if isinstance(args, InsertAudioArgs):
-        # Preserve fingerprints of inserts committed before music fades were accepted.
-        for field in ("fade_in_seconds", "fade_out_seconds", "sfx_slug"):
-            if wire_args[field] is None:
-                del wire_args[field]
-    fingerprint = canonical_json_hash({"tool": name, "args": wire_args})
-    if prior and prior["fingerprint"] != fingerprint:
-        raise RequestMismatch("This native call already committed different parameters.")
-    rate = content.settings.timebase
-    extra = {}
-    ops = []
-    target = None
-    if isinstance(args, BindClipSourceArgs):
-        from app.tools.video.export import bind_clip_source_ops
-
-        target = clips.get(args.clip_id)
-        ops = await bind_clip_source_ops(db, project, content, target, args.source_id)
-    elif isinstance(args, InsertShapeArgs):
-        from app.editing.advanced_ops import choose_visual_track_and_order
-
-        start, end = _ticks(args.start_seconds, rate), _ticks(args.end_seconds, rate)
-        if not start < end <= timeline_duration(content):
-            raise ValueError("The shape window must fit inside the composition.")
-        scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
-        track_id, ops = choose_visual_track_and_order(content, start=start, end=end, layer=args.layer, identity=identity.hex)
-        obj = ShapeObject(kind="shape", object_id=f"obj_shape_{identity.hex[:12]}", layout=args.layout,
-                          **args.geometry.model_dump())
-        ops.append(AddClip(op="add_clip", track_id=track_id, clip=Clip(
-            clip_id=f"clp_shape_{identity.hex[:12]}", range=TimeRange(start=start, end=end),
-            scene_id=scene.scene_id if scene else None, object=obj)))
-    elif isinstance(args, EditShapeArgs):
-        target = clips.get(args.clip_id)
-        if target is None or not isinstance(target.object, ShapeObject):
-            raise ValueError("Select an existing native shape or sticker.")
-        updated = ShapeObject.model_validate({
-            **target.object.model_dump(), **(wire_args["geometry"] or {}),
-            "layout": args.layout or target.object.layout,
-        })
-        if updated == target.object:
-            raise ValueError("The selected shape already has these values.")
-        ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
-    elif isinstance(args, InsertVisualArgs):
-        from app.editing.advanced_ops import build_insert_visual_ops
-        from app.editing.revisions import fixed_visual_ops
-        from app.models.tables import SourceSnapshot
-
+    is_visual = isinstance(args, InsertVisualArgs)
+    reference = args.asset_id if is_visual else args.sfx_slug
+    key = (type(args), args.source_id, reference)
+    if key in sources:
+        return sources[key]
+    if is_visual:
         if args.asset_id:
             from app.models.tables import Asset
             from app.tools.video.preparation import snapshot_image_asset, snapshot_video_asset
@@ -1483,7 +1414,29 @@ async def edit_clip(
             source = await db.get(SourceSnapshot, args.source_id)
         if (not snapshot_accessible_in_project(source, owner_id=project.user_id, project_id=project.id)
                 or source.kind not in {"image", "video"} or not source.storage_key):
-            raise ValueError("Select a fixed image or video from your library or this project.")
+            raise ValueError("Select a fixed image or video from this project or your library.")
+    else:
+        from app.tools.video.library_sfx import freeze_library_sfx
+        source = (await freeze_library_sfx(db, project, args.sfx_slug) if args.sfx_slug
+                  else await db.get(SourceSnapshot, args.source_id))
+        if not snapshot_accessible_in_project(source, owner_id=project.user_id, project_id=project.id) or source.kind != "audio" or not source.duration_ticks:
+            raise ValueError("Select a fixed audio source from the current project.")
+    sources[key] = source
+    return source
+
+
+async def _track_item_ops(db, project, content, args, identity, sources, *, historical_split=False):
+    rate = content.settings.timebase
+    entries = [(track, clip) for track in content.timeline.tracks for clip in track.clips]
+    clips = {clip.clip_id: clip for _, clip in entries}
+    ops = []
+    extra = {}
+    target = None
+    if isinstance(args, InsertVisualArgs):
+        from app.editing.advanced_ops import build_insert_visual_ops
+        from app.editing.revisions import fixed_visual_ops
+
+        source = await _track_insert_source(db, project, args, sources)
         has_advanced = any([
             source.kind == "video",
             args.layout_preset is not None,
@@ -1547,131 +1500,11 @@ async def edit_clip(
                 preserve_pitch=args.preserve_pitch,
             )
             extra.update(visual_extra)
-    elif isinstance(args, UpdateVisualArgs):
-        from app.editing.advanced_ops import build_update_visual_ops
-
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        ops, extra_patch = build_update_visual_ops(
-            content,
-            target,
-            layout_preset=args.layout_preset,
-            box=args.box.model_dump() if args.box else None,
-            fit=args.fit,
-            crop=args.crop.model_dump() if args.crop else None,
-            clear_crop=args.clear_crop,
-            corner_radius=args.corner_radius,
-            border_color=args.border_color,
-            border_width=args.border_width,
-            shadow=args.shadow,
-            clear_frame=args.clear_frame,
-            blend_mode=args.blend_mode,
-            flip_x=args.flip_x,
-            flip_y=args.flip_y,
-            opacity=args.opacity,
-            muted=args.muted,
-            gain_db=args.gain_db,
-        )
-        extra.update(extra_patch)
-    elif isinstance(args, SetLayerOrderArgs):
-        from app.editing.advanced_ops import build_set_layer_order_ops
-
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        ops, order_extra = build_set_layer_order_ops(
-            content,
-            clip_id=args.clip_id,
-            position=args.position,
-            reference_clip_id=args.reference_clip_id,
-            identity=identity.hex,
-        )
-        extra.update(order_extra)
-    elif isinstance(args, AnimateObjectArgs):
-        from app.editing.advanced_ops import build_animate_object_ops
-
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        ops, anim_extra = build_animate_object_ops(
-            content,
-            target,
-            prop=args.property,
-            mode=args.mode,
-            keyframes=[kf.model_dump() for kf in args.keyframes],
-        )
-        extra.update(anim_extra)
-    elif isinstance(args, SetMaskArgs):
-        from app.editing.advanced_ops import build_set_mask_ops
-
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        ops, mask_extra = build_set_mask_ops(
-            content,
-            target,
-            shape=args.shape,
-            center=args.center,
-            size=args.size,
-            corner_radius=args.corner_radius,
-            angle_deg=args.angle_deg,
-            progress=args.progress,
-            feather_px=args.feather_px,
-            invert=args.invert,
-            points=args.points,
-            wipe_in_seconds=args.wipe_in_seconds,
-            wipe_out_seconds=args.wipe_out_seconds,
-        )
-        extra.update(mask_extra)
-    elif isinstance(args, SetClipSpeedArgs):
-        from app.editing.advanced_ops import build_set_clip_speed_ops
-
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        ops, speed_extra = build_set_clip_speed_ops(
-            content,
-            target,
-            playback_rate=args.playback_rate,
-            preserve_pitch=args.preserve_pitch,
-            ripple=args.ripple,
-        )
-        extra.update(speed_extra)
-    elif isinstance(args, SetColorGradeArgs):
-        from app.editing.advanced_ops import build_set_color_grade_ops
-
-        target = clips.get(args.clip_id) if args.clip_id else None
-        if args.scope == "clip" and target is None:
-            raise ValueError("scope='clip' requires an existing clip_id.")
-        ops, grade_extra = build_set_color_grade_ops(
-            content,
-            scope=args.scope,
-            clip=target,
-            preset_id=args.preset_id,
-            clear=args.clear,
-            overrides={
-                "intensity": args.intensity,
-                "exposure": args.exposure,
-                "contrast": args.contrast,
-                "saturation": args.saturation,
-                "temperature": args.temperature,
-                "tint": args.tint,
-                "vignette": args.vignette,
-                "grain": args.grain,
-            },
-        )
-        extra.update(grade_extra)
     elif isinstance(args, InsertAudioArgs):
         from app.editing.revisions import fixed_audio_ops
         from app.editing.timing import output_ticks_to_source_ticks, source_ticks_to_output_ticks
-        from app.models.tables import SourceSnapshot
 
-        from app.tools.video.library_sfx import freeze_library_sfx
-        snapshot = (await freeze_library_sfx(db, project, args.sfx_slug) if args.sfx_slug
-                    else await db.get(SourceSnapshot, args.source_id))
-        if not snapshot_accessible_in_project(snapshot, owner_id=project.user_id, project_id=project.id) or snapshot.kind != "audio" or not snapshot.duration_ticks:
-            raise ValueError("Select a fixed audio source from the current project.")
+        snapshot = await _track_insert_source(db, project, args, sources)
         start = _ticks(args.start_seconds, rate)
         source_start = (seconds_to_ticks(args.source_start_seconds) if args.narration_alignment_id
                         else output_ticks_to_source_ticks(_ticks(args.source_start_seconds, rate), rate))
@@ -1755,6 +1588,372 @@ async def edit_clip(
                                   track_id=track_id, role=role, clip_id=f"clp_{identity.hex}",
                                   object_id=f"obj_{identity.hex}", scene_id=None, start=start, end=end,
                                   source_start=source_start, source_end=source_end, gain_db=args.gain_db)
+    elif isinstance(args, InsertTextArgs):
+        from app.editing.revisions import insert_aligned_captions_ops, insert_text_ops
+
+        if args.from_audio_clip_id is not None:
+            audio_target = clips.get(args.from_audio_clip_id)
+            if audio_target is None:
+                raise ValueError(f"Audio clip {args.from_audio_clip_id!r} does not exist in this version.")
+            cues = await _resolve_aligned_caption_cues(db, project, content, audio_target)
+            ops, summary = insert_aligned_captions_ops(
+                content,
+                audio_clip=audio_target,
+                cues=cues,
+                id_prefix=identity.hex[:10],
+                treatment=args.treatment_patch(),
+                position=args.position,
+                preset_id=args.preset_id,
+                font_id=args.font_id,
+                font_size=args.font_size,
+                color=args.color,
+                highlight_color=args.highlight_color,
+                background=args.background,
+                background_mode=args.background_mode,
+                background_opacity=args.background_opacity,
+                align=args.align,
+                secondary_line_scale=args.secondary_line_scale,
+            )
+            extra["text_summary"] = summary
+        else:
+            assert args.text is not None and args.start_seconds is not None and args.end_seconds is not None
+            start = _ticks(args.start_seconds, rate)
+            end = _ticks(args.end_seconds, rate)
+            duration = timeline_duration(content)
+            if duration > 0 and not (start < end <= duration):
+                raise ValueError("The text window must fit inside the composition's current duration.")
+            scene = next(
+                (s for s in content.scenes if s.range.start <= start and end <= s.range.end), None
+            )
+            ops, summary = insert_text_ops(
+                content,
+                text=args.text,
+                start=start,
+                end=end,
+                clip_id=f"clp_txt_{identity.hex[:12]}",
+                object_id=f"obj_txt_{identity.hex[:12]}",
+                scene_id=scene.scene_id if scene else None,
+                role=args.role,
+                treatment=args.treatment_patch(),
+                position=args.position,
+                preset_id=args.preset_id,
+                font_id=args.font_id,
+                font_size=args.font_size,
+                color=args.color,
+                highlight_color=args.highlight_color,
+                background=args.background,
+                background_mode=args.background_mode,
+                background_opacity=args.background_opacity,
+                align=args.align,
+                secondary_line_scale=args.secondary_line_scale,
+            )
+            extra["text_summary"] = summary
+    elif isinstance(args, AnimateObjectArgs):
+        from app.editing.advanced_ops import build_animate_object_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, anim_extra = build_animate_object_ops(
+            content,
+            target,
+            prop=args.property,
+            mode=args.mode,
+            keyframes=[kf.model_dump() for kf in args.keyframes],
+        )
+        extra.update(anim_extra)
+    elif isinstance(args, SetMaskArgs):
+        from app.editing.advanced_ops import build_set_mask_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, mask_extra = build_set_mask_ops(
+            content,
+            target,
+            shape=args.shape,
+            center=args.center,
+            size=args.size,
+            corner_radius=args.corner_radius,
+            angle_deg=args.angle_deg,
+            progress=args.progress,
+            feather_px=args.feather_px,
+            invert=args.invert,
+            points=args.points,
+            wipe_in_seconds=args.wipe_in_seconds,
+            wipe_out_seconds=args.wipe_out_seconds,
+        )
+        extra.update(mask_extra)
+    elif isinstance(args, SplitClipArgs):
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError("The selected clip does not exist in this version.")
+        cut = target.range.start + _ticks(args.time, rate)
+        if not target.range.start < cut < target.range.end:
+            raise ValueError("The cut must be strictly inside the selected clip.")
+        # A short stable native id is also a useful handle in a later round.
+        # Historical requests must reproduce their original store digest.
+        right = target.clip_id[:56] + "_right"
+        if right in clips or historical_split:
+            right = f"clp_{identity.hex}"
+        ops = [SplitClip(
+            op="split_clip",
+            clip_id=target.clip_id,
+            at=cut,
+            new_clip_id=right,
+            new_object_id=f"obj_{identity.hex}",
+        )]
+        extra = {
+            "left_clip_id": target.clip_id,
+            "right_clip_id": right,
+            "cut_seconds": cut / rate,
+        }
+    return ops, extra, target
+
+
+async def _stage_track_items(db, project, content, items, identity):
+    candidate = content.model_copy(deep=True)
+    settings = candidate.settings
+    frame_clock = (settings.timebase, settings.fps.num, settings.fps.den)
+    sources = {}
+    indexed_items = list(enumerate(items))
+    if isinstance(items[0], SplitClipArgs):
+        original_clips = {clip.clip_id for track in content.timeline.tracks for clip in track.clips}
+        for index, item in indexed_items:
+            if item.clip_id not in original_clips:
+                raise ValueError(f"items[{index}]: Select a clip in the inspected version.")
+        # Every offset addresses the original clip. Cutting the tail
+        # first leaves the original handle on the uncut prefix.
+        indexed_items.sort(key=lambda pair: pair[1].time, reverse=True)
+    for index, item in indexed_items:
+        try:
+            item_ops, _, _ = await _track_item_ops(
+                db, project, candidate, item, uuid5(identity, str(index)), sources,
+            )
+            digests = {source.id: source.digest for source in sources.values()}
+            for operation in item_ops:
+                if isinstance(operation, AddClip):
+                    window = operation.clip.range
+                    if ticks_to_frames(window.start, *frame_clock) >= ticks_to_frames(window.end, *frame_clock):
+                        raise ValueError("Each inserted clip must span at least one output frame.")
+                apply_op_in_place(candidate, operation, digests)
+        except ValueError as exc:
+            raise ValueError(f"items[{index}]: {exc}") from exc
+    return candidate
+
+
+async def edit_clip(
+    db, *, name, project, opening_id, conversation_id, call_id, base, args, inspected_version=None, observed_preview=None
+):
+    from app.chat.service import TurnStopped, _lock_turn_for_transcript_write
+
+    opening = await _lock_turn_for_transcript_write(db, opening_id)
+    if opening.conversation_id != conversation_id or opening.role != "user":
+        raise ValueError("The editing request is unavailable.")
+    if name == "remove_clip" and type(args) is ClipArgs:
+        args = TemporalTargetArgs(clip_id=args.clip_id)
+    tool = WRITE_TOOLS.get(name)
+    if tool and issubclass(tool.params_model, TrackEdit):
+        args = tool.params_model.model_validate(args).root
+    elif not tool or not isinstance(args, tool.params_model):
+        raise ValueError("Arguments do not match this editor operation.")
+    identity = uuid5(opening_id, call_id)
+    if str(identity) in (opening.intent or {}).get("media_replay_ids", {}) or await db.scalar(select(Message.id).where(
+        Message.turn_id == opening_id, Message.intent["editor_media"].astext == str(identity),
+    )):
+        raise RequestMismatch("This call already belongs to a media request.")
+    # A replay can arrive after the round reader has already observed our new
+    # head. Reconstruct the original request against its immutable base and
+    # let the store compare its digest before returning the committed row.
+    previous = await db.scalar(
+        select(CompositionVersion).where(
+            CompositionVersion.request_id == str(identity),
+            CompositionVersion.composition_id == UUID(base["composition_id"]),
+        )
+    )
+    if previous is None:
+        if opening.turn_state != "in_flight":
+            raise TurnStopped(str(opening_id))
+        if inspected_version and inspected_version != base["composition_version_id"]:
+            raise ValueError(
+                "The timeline changed since inspection. Inspect the current clips again."
+            )
+    composition, version = await get_video_version(
+        db,
+        owner_id=project.user_id,
+        version_id=previous.base_version_id if previous else UUID(base["composition_version_id"]),
+    )
+    if (
+        str(composition.id) != base["composition_id"]
+        or composition.origin_project_id != project.id
+        or (not previous and version.content_digest != base["content_digest"])
+    ):
+        raise ValueError("The selected work or version changed.")
+    content = content_of(version)
+    entries = [(track, clip) for track in content.timeline.tracks for clip in track.clips]
+    clips = {clip.clip_id: clip for _, clip in entries}
+    commits = (opening.intent or {}).get("editor_commits", [])
+    prior = next((c for c in commits if c["request"] == str(identity)), None)
+    wire_args = args.model_dump(mode="json")
+    if isinstance(args, EditShapeArgs) and args.geometry is not None:
+        patch = args.geometry.model_dump(mode="json", exclude_unset=True)
+        wire_args["geometry"] = {key: patch.get(key) for key in args.geometry.model_fields_set}
+    if isinstance(args, EditTextArgs):
+        wire_args.update({key: None for key, value in args.treatment_patch().items() if value is None})
+    if isinstance(args, InsertAudioArgs):
+        # Preserve fingerprints of inserts committed before music fades were accepted.
+        for field in ("fade_in_seconds", "fade_out_seconds", "sfx_slug"):
+            if wire_args[field] is None:
+                del wire_args[field]
+    fingerprint = canonical_json_hash({"tool": name, "args": wire_args})
+    if prior and prior["fingerprint"] != fingerprint:
+        raise RequestMismatch("This native call already committed different parameters.")
+    rate = content.settings.timebase
+    extra = {}
+    ops = []
+    target = None
+    candidate = None
+    if isinstance(args, TrackEditItems):
+        # Replaying a committed batch needs only the original fingerprint and
+        # immutable versions, even when the underlying asset has since changed.
+        if previous:
+            if not prior:
+                raise RequestMismatch("The committed batch has no matching request receipt.")
+            candidate = content_of(previous)
+        else:
+            candidate = await _stage_track_items(db, project, content, args.items, identity)
+    elif issubclass(tool.params_model, TrackEdit):
+        ops, extra, target = await _track_item_ops(
+            db, project, content, args, identity, {}, historical_split=bool(previous and not prior),
+        )
+    elif isinstance(args, SceneProgramArgs):
+        scene = next((scene for scene in content.scenes if scene.scene_id == args.scene_id), None)
+        if scene is None or not any(t.role == "main" and c.scene_id == args.scene_id for t, c in entries):
+            raise ValueError("Select a main scene in the inspected version.")
+        programs = content.timeline.scene_programs or []
+        exists = any(p["scene_id"] == args.scene_id for p in programs)
+        if exists != (name == "update_scene_program"):
+            raise ValueError("Select insert for an empty scene or update for an existing program.")
+        if previous:
+            if not prior:
+                raise RequestMismatch("The committed batch has no matching request receipt.")
+            candidate = content_of(previous)
+        else:
+            program = await audited_program(args)
+            candidate = content.model_copy(deep=True)
+            candidate.timeline.scene_programs = [p for p in programs if p["scene_id"] != args.scene_id] + [program]
+            next(s for s in candidate.scenes if s.scene_id == args.scene_id).visual_description = None
+        extra["scene_program"] = {"scene_id": args.scene_id, "kind": args.kind,
+                                  "clip_id": args.scene_id + ":program",
+                                  "window_seconds": [scene.range.start / rate, scene.range.end / rate]}
+    elif isinstance(args, BindClipSourceArgs):
+        from app.tools.video.export import bind_clip_source_ops
+
+        target = clips.get(args.clip_id)
+        ops = await bind_clip_source_ops(db, project, content, target, args.source_id)
+    elif isinstance(args, InsertShapeArgs):
+        from app.editing.advanced_ops import choose_visual_track_and_order
+
+        start, end = _ticks(args.start_seconds, rate), _ticks(args.end_seconds, rate)
+        if not start < end <= timeline_duration(content):
+            raise ValueError("The shape window must fit inside the composition.")
+        scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+        track_id, ops = choose_visual_track_and_order(content, start=start, end=end, layer=args.layer, identity=identity.hex)
+        obj = ShapeObject(kind="shape", object_id=f"obj_shape_{identity.hex[:12]}", layout=args.layout,
+                          **args.geometry.model_dump())
+        ops.append(AddClip(op="add_clip", track_id=track_id, clip=Clip(
+            clip_id=f"clp_shape_{identity.hex[:12]}", range=TimeRange(start=start, end=end),
+            scene_id=scene.scene_id if scene else None, object=obj)))
+    elif isinstance(args, EditShapeArgs):
+        target = clips.get(args.clip_id)
+        if target is None or not isinstance(target.object, ShapeObject):
+            raise ValueError("Select an existing native shape or sticker.")
+        updated = ShapeObject.model_validate({
+            **target.object.model_dump(), **(wire_args["geometry"] or {}),
+            "layout": args.layout or target.object.layout,
+        })
+        if updated == target.object:
+            raise ValueError("The selected shape already has these values.")
+        ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
+    elif isinstance(args, UpdateVisualArgs):
+        from app.editing.advanced_ops import build_update_visual_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, extra_patch = build_update_visual_ops(
+            content,
+            target,
+            layout_preset=args.layout_preset,
+            box=args.box.model_dump() if args.box else None,
+            fit=args.fit,
+            crop=args.crop.model_dump() if args.crop else None,
+            clear_crop=args.clear_crop,
+            corner_radius=args.corner_radius,
+            border_color=args.border_color,
+            border_width=args.border_width,
+            shadow=args.shadow,
+            clear_frame=args.clear_frame,
+            blend_mode=args.blend_mode,
+            flip_x=args.flip_x,
+            flip_y=args.flip_y,
+            opacity=args.opacity,
+            muted=args.muted,
+            gain_db=args.gain_db,
+        )
+        extra.update(extra_patch)
+    elif isinstance(args, SetLayerOrderArgs):
+        from app.editing.advanced_ops import build_set_layer_order_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, order_extra = build_set_layer_order_ops(
+            content,
+            clip_id=args.clip_id,
+            position=args.position,
+            reference_clip_id=args.reference_clip_id,
+            identity=identity.hex,
+        )
+        extra.update(order_extra)
+    elif isinstance(args, SetClipSpeedArgs):
+        from app.editing.advanced_ops import build_set_clip_speed_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, speed_extra = build_set_clip_speed_ops(
+            content,
+            target,
+            playback_rate=args.playback_rate,
+            preserve_pitch=args.preserve_pitch,
+            ripple=args.ripple,
+        )
+        extra.update(speed_extra)
+    elif isinstance(args, SetColorGradeArgs):
+        from app.editing.advanced_ops import build_set_color_grade_ops
+
+        target = clips.get(args.clip_id) if args.clip_id else None
+        if args.scope == "clip" and target is None:
+            raise ValueError("scope='clip' requires an existing clip_id.")
+        ops, grade_extra = build_set_color_grade_ops(
+            content,
+            scope=args.scope,
+            clip=target,
+            preset_id=args.preset_id,
+            clear=args.clear,
+            overrides={
+                "intensity": args.intensity,
+                "exposure": args.exposure,
+                "contrast": args.contrast,
+                "saturation": args.saturation,
+                "temperature": args.temperature,
+                "tint": args.tint,
+                "vignette": args.vignette,
+                "grain": args.grain,
+            },
+        )
+        extra.update(grade_extra)
     elif isinstance(args, EditAudioClipArgs):
         from app.editing.revisions import build_audio_gain_animation
         from app.editing.timing import source_ticks_to_output_ticks
@@ -1906,66 +2105,6 @@ async def edit_clip(
             raise ValueError("The composition already uses this exact visual style.")
         extra["style_summary"] = summary
         extra["style"] = summary["style"]
-    elif isinstance(args, InsertTextArgs):
-        from app.editing.revisions import insert_aligned_captions_ops, insert_text_ops
-
-        if args.from_audio_clip_id is not None:
-            audio_target = clips.get(args.from_audio_clip_id)
-            if audio_target is None:
-                raise ValueError(f"Audio clip {args.from_audio_clip_id!r} does not exist in this version.")
-            cues = await _resolve_aligned_caption_cues(db, project, content, audio_target)
-            ops, summary = insert_aligned_captions_ops(
-                content,
-                audio_clip=audio_target,
-                cues=cues,
-                id_prefix=identity.hex[:10],
-                treatment=args.treatment_patch(),
-                position=args.position,
-                preset_id=args.preset_id,
-                font_id=args.font_id,
-                font_size=args.font_size,
-                color=args.color,
-                highlight_color=args.highlight_color,
-                background=args.background,
-                background_mode=args.background_mode,
-                background_opacity=args.background_opacity,
-                align=args.align,
-                secondary_line_scale=args.secondary_line_scale,
-            )
-            extra["text_summary"] = summary
-        else:
-            assert args.text is not None and args.start_seconds is not None and args.end_seconds is not None
-            start = _ticks(args.start_seconds, rate)
-            end = _ticks(args.end_seconds, rate)
-            duration = timeline_duration(content)
-            if duration > 0 and not (start < end <= duration):
-                raise ValueError("The text window must fit inside the composition's current duration.")
-            scene = next(
-                (s for s in content.scenes if s.range.start <= start and end <= s.range.end), None
-            )
-            ops, summary = insert_text_ops(
-                content,
-                text=args.text,
-                start=start,
-                end=end,
-                clip_id=f"clp_txt_{identity.hex[:12]}",
-                object_id=f"obj_txt_{identity.hex[:12]}",
-                scene_id=scene.scene_id if scene else None,
-                role=args.role,
-                treatment=args.treatment_patch(),
-                position=args.position,
-                preset_id=args.preset_id,
-                font_id=args.font_id,
-                font_size=args.font_size,
-                color=args.color,
-                highlight_color=args.highlight_color,
-                background=args.background,
-                background_mode=args.background_mode,
-                background_opacity=args.background_opacity,
-                align=args.align,
-                secondary_line_scale=args.secondary_line_scale,
-            )
-            extra["text_summary"] = summary
     elif isinstance(args, EditTextArgs):
         from app.editing.revisions import edit_text_ops
 
@@ -2079,27 +2218,6 @@ async def edit_clip(
                                        range=TimeRange(start=scene.range.start, end=end)))
             ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id,
                                   range=TimeRange(start=target.range.start, end=end)))
-        elif name == "split_clip":
-            cut = target.range.start + _ticks(args.time, rate)
-            if not target.range.start < cut < target.range.end:
-                raise ValueError("The cut must be strictly inside the selected clip.")
-            # A short stable native id is also a useful handle in a later round.
-            # Historical requests must reproduce their original store digest.
-            right = target.clip_id[:56] + "_right"
-            if right in clips or (previous and not prior):
-                right = f"clp_{identity.hex}"
-            op = SplitClip(
-                op="split_clip",
-                clip_id=target.clip_id,
-                at=cut,
-                new_clip_id=right,
-                new_object_id=f"obj_{identity.hex}",
-            )
-            extra = {
-                "left_clip_id": target.clip_id,
-                "right_clip_id": right,
-                "cut_seconds": cut / rate,
-            }
         elif name == "trim_clip":
             start = target.range.start + _ticks(args.start or 0, rate)
             end = (
@@ -2145,20 +2263,33 @@ async def edit_clip(
         base_digest=version.content_digest,
         request_id=str(identity),
         skill_provenance=version.skill_provenance,
-        ops=ops or [op],
+        content=candidate,
+        ops=None if candidate is not None else ops or [op],
     )
     saved_content = content_of(saved)
     if name in {"remove_clip", "trim_clip"}:
         remaining = {c.clip_id for t in saved_content.timeline.tracks for c in t.clips}
         extra["removed_clip_ids"] = sorted(clips.keys() - remaining)
     saved_clips = [c for t in saved_content.timeline.tracks for c in t.clips if c != clips.get(c.clip_id)]
-    origins = await _load_snapshot_origins(db, saved_clips)
-    changed = [
-        _clip_facts(t, c, saved_content, origins)
-        for t in saved_content.timeline.tracks
-        for c in t.clips
-        if c != clips.get(c.clip_id)
-    ]
+    if isinstance(args, TrackEditItems):
+        changed = [{"clip_id": c.clip_id, "object_id": c.object.object_id, "kind": c.object.kind,
+                    "start_seconds": c.range.start / rate, "end_seconds": c.range.end / rate}
+                   for c in saved_clips]
+        extra["batch_summary"] = {
+            "items": len(args.items),
+            "changed_clips": len(changed),
+            "added_clips": sum(c.clip_id not in clips for c in saved_clips),
+            "window_seconds": [min(c.range.start for c in saved_clips) / rate,
+                               max(c.range.end for c in saved_clips) / rate] if saved_clips else None,
+        }
+    else:
+        origins = await _load_snapshot_origins(db, saved_clips)
+        changed = [
+            _clip_facts(t, c, saved_content, origins)
+            for t in saved_content.timeline.tracks
+            for c in t.clips
+            if c != clips.get(c.clip_id)
+        ]
 
     return {
         "composition_id": str(composition.id),
@@ -2221,6 +2352,8 @@ async def _save_preview_fingerprint(db, turn):
 async def execute_editor(turn, name, args, *, statements=()):
     from app.chat.editor_media import media_scope_error
 
+    if isinstance(args, TrackEdit):
+        args = args.root
     text = getattr(turn, "text", "")
     if error := media_scope_error(name, text, statements):
         return ToolObservation(error, ok=False, user_error=error)
@@ -2419,14 +2552,16 @@ async def execute_editor(turn, name, args, *, statements=()):
         try:
             if name in WRITE_TOOLS:
                 group = current_group_id()
-                if (group and isinstance(args, (InsertAudioArgs, InsertVisualArgs, BindClipSourceArgs)) and
-                        getattr(turn, "_generated_in_response", {}).get(str(args.source_id)) == group):
+                items = args.items if isinstance(args, TrackEditItems) else [args]
+                if group and any(isinstance(item, (InsertAudioArgs, InsertVisualArgs, BindClipSourceArgs)) and
+                                 getattr(turn, "_generated_in_response", {}).get(str(item.source_id)) == group
+                                 for item in items):
                     raise ValueError("Use the fixed source returned by generation in the next response.")
                 previous_write = getattr(turn, "_batch_commit", None)
                 if group and previous_write and previous_write[0] == group:
                     base = previous_write[1]
-                    target_id = getattr(args, "clip_id", None) or getattr(args, "id", None)
-                    target_ids = {target_id}
+                    target_ids = {getattr(item, "clip_id", None) or getattr(item, "id", None) for item in items}
+                    target_ids.update(getattr(item, "from_audio_clip_id", None) for item in items)
                     if isinstance(args, TemporalTargetArgs):
                         target_ids.update(args.clip_ids or [])
                     if target_ids.intersection(previous_write[2]):
@@ -2472,6 +2607,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                     result["version"],
                     composition_id=result["composition_id"],
                 )
+                if summary := result.get("scene_program"):
+                    turn._editor_labels[summary["clip_id"]] = ("场景动效", "the scene graphics")
+                    turn._editor_labels[summary["scene_id"]] = ("选中的幕", "the selected scene")
                 recent = getattr(turn, "_editor_recent", {})
                 focused = (
                     dict(recent.get("clips", {}))
@@ -2481,6 +2619,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                 for removed_id in result.get("removed_clip_ids", []):
                     focused.pop(removed_id, None)
                 for clip in result["changed_clips"]:
+                    if "batch_summary" in result:
+                        focused.pop(clip["clip_id"], None)
+                        continue
                     entry = {
                         k: clip[k]
                         for k in ("clip_id", "object_id", "kind", "start_seconds", "end_seconds")
@@ -2510,9 +2651,10 @@ async def execute_editor(turn, name, args, *, statements=()):
                     receipt = {
                         "version": result["version"],
                         "tool": name,
-                        "arguments": args.model_dump(mode="json", exclude_none=True),
+                        **({"batch_summary": result["batch_summary"]} if "batch_summary" in result else
+                           {"arguments": args.model_dump(mode="json", exclude_none=True)}),
                     }
-                    if name in {"split_clip", "trim_clip", "move_clip", "extend_still", "remove_clip"}:
+                    if "batch_summary" not in result and name in {"split_clip", "trim_clip", "move_clip", "extend_still", "remove_clip"}:
                         receipt["target_before_seconds"] = result["target_before_seconds"]
                         receipt["target_after_seconds"] = {
                             c["clip_id"]: [c["start_seconds"], c["end_seconds"]]
@@ -2537,14 +2679,16 @@ async def execute_editor(turn, name, args, *, statements=()):
                             receipt["fade_out_seconds"] = result.get("fade_out_seconds")
                     if name == "set_composition_style":
                         receipt["style_summary"] = result["style_summary"]
-                    if name in {"insert_text", "edit_text"}:
+                    if "scene_program" in result:
+                        receipt["scene_program"] = result["scene_program"]
+                    if "text_summary" in result:
                         receipt["text_summary"] = result["text_summary"]
                     if name == "set_transition":
                         if "transition" in result:
                             receipt["transition"] = result["transition"]
                         else:
                             receipt["transitions"] = result.get("transitions", [])
-                    if name == "split_clip":
+                    if "right_clip_id" in result:
                         receipt["right_clip_id"] = result["right_clip_id"]
                     before = getattr(turn, "_editor_last_preview", None)
                     if before and before["version_id"] == result["base_version_id"] and before.get("window_seconds") is not None:
@@ -2567,6 +2711,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                 if getattr(turn, "_editor_output_pin", None):
                     turn._editor_output_pin["version_id"] = result["version_id"]
                 turn._video_presentation_pending = None
+                if "batch_summary" in result:
+                    result = {k: v for k, v in result.items() if k not in {"changed_clips", "added_clips", "target_before_seconds"}}
                 return ToolObservation(json.dumps(result), version_saved=True)
             # The round snapshot predates writes in this native call group.
             # Keep same-batch inspection and preview aligned with the newly
@@ -2598,7 +2744,11 @@ async def execute_editor(turn, name, args, *, statements=()):
                     ((track, c) for track in content.timeline.tracks for c in track.clips),
                     key=lambda pair: (pair[1].range.start, pair[0].order, pair[1].clip_id),
                 )
-                if name == "inspect_clip":
+                programs = {p["scene_id"] + ":program": p for p in content.timeline.scene_programs or []}
+                if name == "inspect_clip" and args.clip_id in programs:
+                    page = []
+                    scope = {"target_clip_id": args.clip_id, "scene_program": programs[args.clip_id]}
+                elif name == "inspect_clip":
                     target = next((item for item in clips if item[1].clip_id == args.clip_id), None)
                     if target is None:
                         raise ValueError("The selected clip does not exist in this version.")
@@ -2619,6 +2769,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                     page = clips[args.offset : args.offset + 24]
                     next_offset = args.offset + len(page)
                     scope = {
+                        "scene_programs": [{"scene_id": p["scene_id"], "clip_id": cid, "module": p["module"]}
+                                           for cid, p in programs.items()],
+                        "fps": content.settings.fps.model_dump(),
                         "scenes": [
                             {"scene_id": scene.scene_id, "scene_number": number,
                              "start_seconds": scene.range.start / content.settings.timebase,
@@ -2644,6 +2797,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                     turn, facts, version.id, version.content_digest, version.version,
                     composition_id=composition.id,
                 )
+                for cid, program in programs.items():
+                    turn._editor_labels[cid] = ("场景动效", "the scene graphics")
+                    turn._editor_labels[program["scene_id"]] = ("选中的幕", "the selected scene")
                 return ToolObservation(
                     json.dumps(
                         {
@@ -2901,4 +3057,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                 user_error="Another edit changed the saved work. This change was not applied.",
             )
         except ValueError as exc:
+            if isinstance(args, TrackEditItems):
+                return ToolObservation(str(exc), ok=False, user_error="The timeline edits could not be saved. No items were applied.")
             return ToolObservation(str(exc), ok=False, user_error=str(exc))

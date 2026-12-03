@@ -256,7 +256,6 @@ class ContextSnapshot:
     keys: frozenset[str] = frozenset()
     images: tuple[Any, ...] = ()
     resources: tuple[tuple[str, dict[str, Any]], ...] = ()
-    skill_method: str | None = None
 
 
 @dataclass(frozen=True)

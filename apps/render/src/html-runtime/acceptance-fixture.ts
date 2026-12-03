@@ -10,6 +10,17 @@ import { fileURLToPath } from "node:url";
 import { videoSpecSchema } from "@rookie/video-spec";
 import { runFfmpeg } from "../ffmpeg";
 
+export function orbitDiagram(scene_id: string, color = "#ef7800") {
+  const source = `import { speedGraph } from "@rookie/motion-math";
+export function draw(pen, frame, width, height) {
+  const progress = speedGraph(frame % 120 / 119, 0.3, 0, 0.7, 1);
+  pen.line(width * 0.6, height * 0.8, width * 0.95, height * 0.8, 2, "#ffffff");
+  pen.circle(width * (0.6 + progress * 0.35), height * 0.8, width * 0.03, "${color}");
+  pen.text(width * 0.6, height * 0.9, height * 0.04, "Distance over time", "#ffffff");
+}`;
+  return {scene_id, module:"authored-svg", sha256:sha256(source), params:{source}};
+}
+
 export const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 const repo = fileURLToPath(new URL("../../../../", import.meta.url));
 const studio = path.join(repo, "apps/web/public/gallery/showcase/talking-head.mp4");
@@ -113,7 +124,7 @@ export async function minuteFixture(directory: string) {
       { track_id: "titles", kind: "visual", role: "title", order: 2, clips: titles },
       audio("music", "bed.wav", 0, 1800, -15), audio("voice", "voice.wav", 80, 100, -4),
       audio("sfx", "impact.wav", 719, 12, -9), audio("foley", "foley.wav", 877, 16, -11)],
-    scene_programs: [{ scene_id: "s0", module: "canvas2d", params: { color: "#76c1aa", period_frames: 120 } },
+    scene_programs: [orbitDiagram("s6"), { scene_id: "s0", module: "canvas2d", params: { color: "#76c1aa", period_frames: 120 } },
       { scene_id: "s5", module: "svg", params: { color: "#75aadb", period_frames: 90 } },
       { scene_id: "s7", module: "webgl", params: { color: "#efa977", period_frames: 110 } }],
     transitions: [{ transition_id: "blend", kind: "crossfade", from_clip_id: "plate10", to_clip_id: "plate11",

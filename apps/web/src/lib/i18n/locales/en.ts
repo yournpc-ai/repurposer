@@ -720,31 +720,48 @@ const en = {
       loadError: "Failed to load slot preview",
       retry: "Retry",
     },
+    acceptPrompt: "Tab to insert",
     builtin: {
-      "kinetic-launch": {
-        name: "Kinetic launch", shortName: "Kinetic launch",
-        description: "Cut product launches to a beat with kinetic type and real screens.",
-      },
-// Skills are internal video creation methods, not user-installed products.
       "promo-video": {
         name: "Promotional video",
         shortName: "Promotional video",
         description: "Create a grounded promotional video from your copy, website, images, footage, brand, and sound.",
       },
-      "talking-head-video": {
-        name: "Talking-head motion video",
-        shortName: "Talking-head motion",
-        description: "Shape real footage into a vertical video with timed captions.",
+      "feed-talking-head": {
+        name: "Social talking-head cut", shortName: "Social talking-head cut",
+        description: "Open on a payoff and cut repetitions around the speaker’s breath.",
       },
-      "text-animation": {
-        name: "Kinetic Text",
-        shortName: "Text",
-        description: "Animate text to the beat with editable titles, captions, and sound effects.",
+      "pro-interview-cut": {
+        name: "Expert interview highlights", shortName: "Expert interview highlights",
+        description: "Build a self-contained answer from an interview, with its evidence and qualifications.",
       },
-      "knowledge-explainer": {
-        name: "Knowledge explainer video",
-        shortName: "Knowledge explainer",
-        description: "Turn knowledge copy into an explainer with aligned narration, word-timed captions, and explanatory drawings.",
+      "story-talking-head": {
+        name: "Personal story & review", shortName: "Personal story & review",
+        description: "Interleave a personal experience, a concrete detail and the speaker’s reflection.",
+      },
+      "vox-editorial-explainer": {
+        name: "Editorial visual explainer", shortName: "Editorial visual explainer",
+        description: "Connect a question to evidence with annotated maps, charts or footage.",
+      },
+      "paper-collage-explainer": {
+        name: "Paper collage explainer", shortName: "Paper collage explainer",
+        description: "Tell a story with layered clippings, handwritten marks and source excerpts.",
+      },
+      "kinetic-typography": {
+        name: "Kinetic typography", shortName: "Kinetic typography",
+        description: "Give a line of copy motion through word timing, weight and line breaks.",
+      },
+      "minimalist-product-ad": {
+        name: "Minimal product ad", shortName: "Minimal product ad",
+        description: "Show one product benefit through a gesture, a detail and a readable result.",
+      },
+      "beat-vlog": {
+        name: "Beat-cut travel vlog", shortName: "Beat-cut travel vlog",
+        description: "Cut travel footage against musical accents while keeping the sound of the place.",
+      },
+      "reference-recreator": {
+        name: "Recreate a reference edit", shortName: "Recreate a reference edit",
+        description: "Study the rhythm and framing of a reference and adapt them to your own material.",
       },
     },
   },
@@ -1536,6 +1553,10 @@ const en = {
       insertAudioDone: "Added audio",
       updateVisual: "Updating visual styling…",
       updateVisualDone: "Updated visual styling",
+      insertSceneProgram: "Adding scene graphics…",
+      insertSceneProgramDone: "Added scene graphics",
+      updateSceneProgram: "Updating scene graphics…",
+      updateSceneProgramDone: "Updated scene graphics",
       setLayerOrder: "Adjusting layer order…",
       setLayerOrderDone: "Adjusted layer order",
       animateObject: "Animating keyframes…",
@@ -1547,6 +1568,8 @@ const en = {
       setColorGrade: "Grading color…",
       setColorGradeDone: "Applied color grade",
       inspectSourceFrames: "Inspecting source frames…",
+      referenceProbe: "Inspecting the reference edit…",
+      referenceProbeDone: "Inspected the reference edit",
       inspectSourceFramesDone: "Inspected source frames",
       generateSfx: "Synthesizing sound effect…",
       generateSfxDone: "Synthesized sound effect",
@@ -1672,6 +1695,8 @@ const en = {
       searchTranscriptDone: "Searched transcript",
     },
     activitySemantic: {
+      trackEdits: "Applying timeline edits ({{count}})",
+      trackEditsDone: "Saved timeline edits ({{count}})",
       shapes: { shape: "shape", sketch: "hand-drawn annotation", sticker: "sticker" },
       shapeInsert: "Placing {{role}}",
       shapeInsertDone: "Placed {{role}}",
@@ -2622,6 +2647,8 @@ const en = {
         seek: "Draft frame",
         point: "Select an object",
         box: "Select a region",
+        sceneObject: "Scene {{scene}} · Selection {{number}}",
+        sceneGraphics: "Scene {{scene}} · Motion graphics",
         cite: "Reference {{object}} in chat",
         noHit: "No object at this selection",
         citeError: "Open a chat to reference this object",

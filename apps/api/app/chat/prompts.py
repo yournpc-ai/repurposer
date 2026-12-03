@@ -97,6 +97,8 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         "assets": [{k: r[k] for k in ("asset_id", "type", "name", "audio_profile") if k in r}
                    for _, r in resources if r.get("kind") == "asset"][:24],
     }
+    if not work_count and (reference := facts.get("template_reference")):
+        context["template_reference"] = {k: v for k, v in reference.items() if k != "version_id"}
     if targets := facts.get("runtime_objects"):
         context["runtime_objects"] = targets
     if facts.get("opening_references"):
@@ -138,7 +140,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     context["fixed_media"] = fixed_media[-24:]
     if selected:
         context.update(clip_count=selected.get("clip_count"), scene_count=selected.get("scene_count"),
-                       timebase=selected.get("timebase"), duration_ticks=selected.get("duration_ticks"),
+                       timebase=selected.get("timebase"), fps=selected.get("fps"), duration_ticks=selected.get("duration_ticks"),
                        composition_style=selected.get("composition_style"),
                        selected_region=hint.get("selected_region"))
         if selected.get("background") is not None:
@@ -211,8 +213,6 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             else {key: value for key in ("kind", "skill_id", "version", "skill_version_id")
                   if (value := getattr(reference, key, None)) is not None}
         )
-        if snapshot is not None and snapshot.skill_method:
-            context["bound_skill_method"] = snapshot.skill_method
     if creative_state is not None:
         context["creative_state"] = _creative_state_projection(creative_state)
     from app.chat.video_turn_seats import asks_for_export, draft_only_scope
@@ -368,17 +368,11 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         context["director_ledger"] = creative_state.director_ledger.model_dump(mode="json", exclude_none=True)
     trace = {}
     if collector() is not None:
-        files = []
-        if "bound_skill_method" in context:
-            skill = context.get("skill_reference") or {}
-            identity = skill.get("skill_version_id") or skill.get("skill_id")
-            files.append(f"{identity}/SKILL.md" if identity else "SKILL.md")
         output_ids = {
             key: fact["output_id"] for key in ("preceding_delivery", "target_hint", "exported", "delivered")
             if (fact := facts.get(key)) and fact.get("output_id")
         }
         trace = {
-            "template_files": files,
             "context_sources": {key: len(json.dumps(value, ensure_ascii=False).encode())
                                 for key, value in context.items()},
             "project_resources": {

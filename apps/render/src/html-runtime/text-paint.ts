@@ -42,7 +42,17 @@ export function textPaint(el: HTMLElement, obj: VideoTextObject, id: string) {
     if (gradient) {
       const fill = svg("linearGradient");
       fill.id = id + "-ink";
-      fill.setAttribute("gradientTransform", `rotate(${gradient.angle-90} .5 .5)`);
+      // Anchor ink to the title box. Animated glyph bounds can retain a previous
+      // frame's gradient transform in Chrome when a path is sought out of order.
+      const angle = gradient.angle * Math.PI / 180;
+      const dx = Math.sin(angle), dy = -Math.cos(angle);
+      const {width, height} = obj.layout;
+      const length = Math.abs(width * dx) + Math.abs(height * dy);
+      fill.setAttribute("gradientUnits", "userSpaceOnUse");
+      fill.setAttribute("x1", String((width - length*dx)/2));
+      fill.setAttribute("y1", String((height - length*dy)/2));
+      fill.setAttribute("x2", String((width + length*dx)/2));
+      fill.setAttribute("y2", String((height + length*dy)/2));
       for (const [i, color] of gradient.colors.entries()) {
         const stop = svg("stop");
         stop.setAttribute("offset", String(i / (gradient.colors.length - 1)));

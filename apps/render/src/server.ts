@@ -1,3 +1,4 @@
+import { auditProgram } from "./html-runtime/programs/audit";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -190,6 +191,14 @@ const synthesizeSfxRequestSchema = z.object({
   recipe_id: z.string().min(1).max(64),
   params: z.record(z.string(), z.number().finite()).optional(),
   seed: z.number().int().min(0).max(0xffffffff).optional(),
+});
+
+app.post("/audit-scene-program", (req, res) => {
+  try {
+    res.json({sha256: auditProgram(req.body).sha256});
+  } catch (error) {
+    res.status(422).json({error: error instanceof Error ? error.message : "Invalid scene program"});
+  }
 });
 
 // Pure-math deterministic SFX synthesis via shared @rookie/sound-engine.

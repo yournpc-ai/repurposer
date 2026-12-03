@@ -232,6 +232,7 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             "version_id": str(version.id), "version": version.version, "content_digest": version.content_digest,
             "base_ref": {"composition_id": str(composition.id), "composition_version_id": str(version.id), "content_digest": version.content_digest},
             "timebase": raw_settings.get("timebase", 90000),
+            "fps": raw_settings["fps"],
             "background": raw_settings.get("background", "#000000"),
             "composition_style": comp_style_summary,
             "composition_style_input": raw_settings.get("style"),

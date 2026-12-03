@@ -1,4 +1,3 @@
-import type { TemplateSlots } from "@/lib/skills"
 import type { ChatMention } from "@/lib/mentions"
 import type { ChatAttachment } from "@/lib/types"
 import type { SkillOption, SkillReference } from "@/lib/skills"
@@ -11,7 +10,7 @@ export interface FirstMessageHandoff {
    * server binding. Keeps the Home chip's name intact across navigation. */
   skillOption?: SkillOption
   personaId?: string
-  templateSlots?: TemplateSlots
+  templateVersionId?: string
   attachments?: ChatAttachment[]
 }
 

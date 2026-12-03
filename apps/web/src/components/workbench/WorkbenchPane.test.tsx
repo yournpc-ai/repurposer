@@ -14,7 +14,6 @@ beforeAll(() => {
 })
 
 import { AssistantText } from "@/components/chat/rows/AssistantText"
-import { TemplateFillDialog } from "@/components/home/TemplateFillDialog"
 import { AsyncJobStrip } from "@/components/workbench/AsyncJobStrip"
 import {
   parseWorkbenchHref,
@@ -25,8 +24,6 @@ import { WorkbenchPane } from "@/components/workbench/WorkbenchPane"
 import { apiFetch } from "@/lib/api"
 import type { ChatMention } from "@/lib/mentions"
 import type { WorkbenchData } from "@/lib/workbench"
-import * as staging from "@/lib/stagingUploads"
-import * as launcher from "@/lib/useProjectLaunch"
 
 vi.mock("./SoundLabPanel", () => ({ default: () => <div>Sound Lab</div> }))
 
@@ -429,31 +426,6 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(video?.parentElement?.className).toContain("shrink-0")
     expect(await screen.findByText("0:00–0:05")).toBeTruthy()
   })
-})
-
-it("submits a completed video upload as the template slot asset", async () => {
-  const file = new File(["clip"], "scene.mov", { type: "video/quicktime" })
-  const upload: staging.StagingUpload = { file, localId: "upload-1", key: "staged/scene.mov", status: "done", progress: 1 }
-  const addFiles = vi.fn()
-  const launch = vi.fn()
-  vi.spyOn(staging, "useStagingUploads").mockReturnValue({
-    staged: [upload], addFiles, removeStaged: vi.fn(), retryStaged: vi.fn(), clearStaged: vi.fn(),
-  })
-  vi.spyOn(launcher, "useProjectLaunch").mockReturnValue({ launching: false, launch })
-  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
-    name: "Demo", video_spec: { fonts: [] }, slots: [{ code: "[01]", kind: "video", label_zh: "实拍" }],
-  }))
-  HTMLDialogElement.prototype.showModal = function () { this.open = true }
-  HTMLDialogElement.prototype.close = function () { this.open = false }
-  render(<TemplateFillDialog reference={{ kind: "external", skill_version_id: "demo" }} onClose={() => {}} />)
-  const input = await screen.findByLabelText("[01] 实拍")
-  expect(input.getAttribute("accept")).toBe("video/mp4,video/quicktime,video/webm")
-  fireEvent.change(input, { target: { files: [file] } })
-  expect(addFiles).toHaveBeenCalledWith([file])
-  fireEvent.submit(input.closest("form")!)
-  expect(launch).toHaveBeenCalledWith(expect.objectContaining({
-    staged: [upload], templateSlots: { "[01]": { uploadId: "upload-1" } },
-  }))
 })
 
 describe("HTML version previews", () => {

@@ -210,7 +210,6 @@ async def test_private_voice_blocks_publish_before_saving(database):
 @pytest.mark.asyncio
 async def test_numbered_text_keeps_its_public_word_and_animation_clocks(database, targets, timed_words):
     from app.editing.animation import derive_text_parts
-    from app.skills.slot_fill import _composition_content
     from app.skills.templatize import load_composition_template, run_templatize
 
     original = "  Source\tco-op!\r\n\nWord  👩‍💻"
@@ -278,21 +277,9 @@ async def test_numbered_text_keeps_its_public_word_and_animation_clocks(database
             assert [p["text"] for p in parts] == ["[01]", "[01]", "\u2060", "[01]", "[01]"]
         assert redacted["primitives"]["typography"]["word_windows"] == windows
 
-    refill = _composition_content(bp, spec, {"[01]": "Fresh words\nAnother line"}, {})
-    filled = refill.timeline.tracks[0].clips[0]
-    for animation in filled.animations:
-        expected = derive_text_parts(filled.object.text, animation.text_part.kind)
-        assert animation.text_part.part_ids == [p.part_id for p in expected]
-    if timed_words:
-        remapped = filled.primitives["typography"]["word_windows"]
-        assert len(remapped) == len(derive_text_parts(filled.object.text, "word"))
-        assert remapped[0].start_s == windows[0]["start_s"] and remapped[-1].end_s == windows[-1]["end_s"]
-
-
 @pytest.mark.parametrize(("family", "timed"), [("line", False), ("word", False), (None, True), ("word", True)])
 def test_two_visible_numbers_preserve_punctuation_targets_and_windows(family, timed):
     from app.editing.animation import derive_text_part_families, derive_text_parts
-    from app.skills.slot_fill import _editable_animations, _word_windows
     from app.skills.templatize import _numbered_text
 
     original = "Hello, world!"
@@ -319,18 +306,8 @@ def test_two_visible_numbers_preserve_punctuation_targets_and_windows(family, ti
         assert len({part["part_id"] for part in words}) == 4
     if timed:
         assert clip["primitives"]["typography"]["word_windows"] == windows
-        assert _word_windows(windows, "Nice, planet!") == windows
     if family:
-        exact = {"range": {"start": 0, "end": 180000}, "animations": [{
-            "animation_id": "reveal", "property": "opacity", "keyframes": [{"at": 0}, {"at": 3000}],
-            "text_part": {"kind": family, "stagger": 0},
-        }]}
-        [refill] = _editable_animations(exact, clip, {"object_id": "title", "text": "Nice, planet!"})
-        expected = derive_text_parts("Nice, planet!", family)
-        if family == "word":
-            expected = expected[1:3]
-        assert refill["text_part"]["part_ids"] == [part.part_id for part in expected]
-        assert refill["keyframes"] == keys
+        assert [a["keyframes"] for a in clip["animations"]] == [keys] * len(selected)
 
 
 def test_repeated_punctuation_and_standalone_emoji_keep_distinct_clocks():

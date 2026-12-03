@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { RequestListener } from "node:http";
+import { auditProgram } from "./programs/audit";
 import { programs } from "./programs/registry";
 import { buildRuntimeCsp, runtimeManifestSchema, type RuntimeManifest } from "@rookie/html-runtime-contract";
 
@@ -39,6 +40,14 @@ export async function bundleHandler(dir: string, value: RuntimeManifest, allowed
   const scripts = new Set<string>();
   for (const { program } of manifest.scenes) {
     if (!program) continue;
+    if (program.asset_path === "assets/programs/" + program.sha256 + ".mjs") {
+      const file = path.join(root,program.asset_path);
+      if (await realpath(file) !== file || (await stat(file)).size > 65536)
+        throw new Error("Invalid authored scene program file");
+      const audited = auditProgram({kind:program.kind,source:await readFile(file,"utf8")});
+      if (audited.sha256 !== program.sha256) throw new Error("Authored scene program digest mismatch");
+      continue; // Only the compiler's lowered drawing executes. Serve author bytes as passive data.
+    }
     if (!programs.some(p => p.kind === program.kind && p.asset_path === program.asset_path && p.sha256 === program.sha256))
       throw new Error("Unregistered scene program: " + program.asset_path);
     scripts.add(program.asset_path);

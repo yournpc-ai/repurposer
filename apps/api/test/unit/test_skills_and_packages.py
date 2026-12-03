@@ -1,4 +1,4 @@
-"""Layer 0 pure contracts: external skill archive safety, progressive catalog reads, /text-animation."""
+"""Layer 0 pure contracts: external skill archive safety, progressive catalog reads, /kinetic-typography."""
 
 from __future__ import annotations
 import pytest
@@ -216,8 +216,8 @@ async def test_managed_promo_reads_upstream_gallery_and_pins_release(tmp_path, m
 
     option = get_builtin_skill_option("promo-video")
     assert option.name == "video-shotcraft"
-    text_option = get_builtin_skill_option("text-animation", version="1.0.0")
-    assert text_option.reference.skill_id == "text-animation"
+    text_option = get_builtin_skill_option("kinetic-typography", version="1.0.0")
+    assert text_option.reference.skill_id == "kinetic-typography"
     assert text_option.reference.version == "1.0.0"
     with pytest.raises(SkillResolutionError, match="unavailable"):
         get_builtin_skill_option("unknown-skill", version="1.0.0")
@@ -366,7 +366,7 @@ def test_original_scale_packages_do_not_need_reference_pruning_to_import():
     assert draft.name == "generic-pack"
 
 
-# --- Built-in /text-animation ---
+# --- Built-in /kinetic-typography ---
 
 import hashlib
 
@@ -400,13 +400,15 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 @pytest.mark.parametrize(("skill_id", "version", "capability"), [
-    ("brand-promo", "1.0.0", "website_capture"),
-    ("kinetic-launch", "1.0.0", "set_clip_speed"),
-    ("text-animation", "1.0.0", "edit_text"),
-    ("generative-motion", "1.0.0", "native_motion_graphics"),
-    ("knowledge-explainer", "1.0.0", "narration_alignment"),
-    ("vlog-editing", "1.0.0", "mixed_real_video"),
-    ("talking-head-video", "2.0.0", "timed_captions"),
+    ("feed-talking-head", "1.0.0", "timed_captions"),
+    ("pro-interview-cut", "1.0.0", "narration_alignment"),
+    ("story-talking-head", "1.0.0", "mixed_real_video"),
+    ("vox-editorial-explainer", "1.0.0", "narration_alignment"),
+    ("paper-collage-explainer", "1.0.0", "native_motion_graphics"),
+    ("kinetic-typography", "1.0.0", "edit_text"),
+    ("minimalist-product-ad", "1.0.0", "website_capture"),
+    ("beat-vlog", "1.0.0", "mixed_real_video"),
+    ("reference-recreator", "1.0.0", "probe_reference_video"),
 ])
 def test_builtin_director_skill_loaded_and_registered(monkeypatch, skill_id, version, capability):
 
@@ -416,5 +418,25 @@ def test_builtin_director_skill_loaded_and_registered(monkeypatch, skill_id, ver
     assert option.reference.kind == "builtin"
     assert pack.name == option.reference.skill_id == skill_id
     assert pack.metadata["version"] == option.reference.version == version
+    assert option.prompt_placeholder.en and option.prompt_placeholder.zh
     assert pack.description == option.description
     assert capability in option.capabilities
+
+
+@pytest.mark.asyncio
+async def test_load_skill_respects_pinned_selection_and_version():
+    from app.models.schemas import BuiltInSkillReference, LoadSkillArgs
+    from app.chat.video_turn_seats import load_skill_seat
+
+    bound = BuiltInSkillReference(kind="builtin", skill_id="story-talking-head", version="1.0.0")
+    turn = SimpleNamespace(explicit_skill=bound, _skill_package_sessions={})
+    project = SimpleNamespace(user_id=uuid4())
+    wrong = await load_skill_seat(None, project, turn, LoadSkillArgs(skill_id="feed-talking-head"))
+    assert not wrong.ok
+    result = await load_skill_seat(None, project, turn, LoadSkillArgs(skill_id=bound.skill_id))
+    import json
+    assert result.ok and json.loads(result.text)["instructions"] == SKILL_REGISTRY[bound.skill_id].body
+    assert result.receipt.skill_reference == bound.model_dump(mode="json")
+    turn.explicit_skill = bound.model_copy(update={"version": "absent"})
+    stale = await load_skill_seat(None, project, turn, LoadSkillArgs(skill_id=bound.skill_id))
+    assert not stale.ok

@@ -6,10 +6,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { createI18n } from "@/lib/i18n"
 import { DemoCard, DemoGallery } from "./DemoGallery"
 
-const { launch, auth } = vi.hoisted(() => ({ launch: vi.fn(), auth: { isAuthenticated: true } }))
-vi.mock("@/lib/auth-context", () => ({ useAuth: () => auth }))
-vi.mock("@/lib/useProjectLaunch", () => ({ useProjectLaunch: () => ({ launch, launching: false }) }))
-
 const i18n = createI18n("en")
 const play = vi.fn().mockResolvedValue(undefined)
 
@@ -81,7 +77,6 @@ const SAMPLE_API_ITEMS = [
 ]
 
 beforeEach(() => {
-  auth.isAuthenticated = true
   const observer = class { observe() {} disconnect() {} }
   vi.stubGlobal("ResizeObserver", observer)
   vi.stubGlobal("IntersectionObserver", observer)
@@ -188,30 +183,15 @@ it.each([["1:1", "aspect-square"], ["4:5", "aspect-[4/5]"]] as const)(
   },
 )
 
-it("opens numbered template inputs without prefilling the composer", async () => {
-  HTMLDialogElement.prototype.showModal = function () { this.open = true }
-  HTMLDialogElement.prototype.close = function () { this.open = false }
+it("prefills the same editor with the selected template version and editable prompt", () => {
   const onPrefill = vi.fn()
-  const preview = { skill_version_id: "blueprint", name: "Brand film", video_spec: { fonts: [] },
-    slots: [{ code: "[01]", kind: "text", label_en: "Headline", label_zh: "标题", slot_key: "headline" }] }
-  vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(preview)))
-  auth.isAuthenticated = false
-  const galleryView = () => <I18nextProvider i18n={i18n}><DemoGallery scrollRef={createRef()} onPrefill={onPrefill}
-    initialDemos={[{ title: "Sample", section: "website", category: "product-promo", src: "/sample.mp4",
-      prompt: "Keep out of composer", templateReference: { kind: "external", skill_version_id: "blueprint" } }]} /></I18nextProvider>
-  const rendered = render(galleryView())
-  fireEvent.click(screen.getByRole("button", { name: "Use template · Sample" }))
+  const reference = {kind: "external" as const, skill_version_id: "blueprint"}
+  render(<I18nextProvider i18n={i18n}><DemoGallery scrollRef={createRef()} onPrefill={onPrefill}
+    initialDemos={[{title:"Sample", section:"website", src:"/sample.mp4", prompt:"Adapt this film",
+      templateReference:reference}]} /></I18nextProvider>)
+  fireEvent.click(screen.getByRole("button", {name:"Use template · Sample"}))
+  expect(onPrefill).toHaveBeenCalledWith("Adapt this film", {reference, name:"Sample"})
   expect(fetch).not.toHaveBeenCalled()
-  auth.isAuthenticated = true
-  rendered.rerender(galleryView())
-  const input = await screen.findByLabelText("[01] Headline")
-  fireEvent.change(input, { target: { value: "Launch day" } })
-  fireEvent.click(screen.getByRole("button", { name: "Create film" }))
-  expect(launch).toHaveBeenCalledWith(expect.objectContaining({
-    skill: { kind: "external", skill_version_id: "blueprint" },
-    templateSlots: { "[01]": { text: "Launch day" } },
-  }))
-  expect(onPrefill).not.toHaveBeenCalled()
 })
 
 it("reveals newly populated Vlog and Visual Craft families from the catalog response", async () => {

@@ -14,6 +14,7 @@
     "@rookie/motion-math": "workspace:*",
     "@rookie/sound-engine": "workspace:*",
     "@rookie/video-spec": "workspace:*",
+    "acorn": "8.17.0",
     "esbuild": "0.28.1",
     "express": "^5.0.0",
     "roughjs": "4.6.6",

@@ -1828,7 +1828,7 @@ export function AgentThread({
     text: string,
     opts?: {
       firstMessage?: boolean
-      templateSlots?: FirstMessageHandoff["templateSlots"]
+      templateVersionId?: FirstMessageHandoff["templateVersionId"]
       mentions?: ChatMention[]
       skill?: SkillOption | null
       personaId?: string
@@ -2076,7 +2076,7 @@ export function AgentThread({
             : {}),
           message: text,
           first_message: opts?.firstMessage,
-          template_slots: opts?.templateSlots,
+          template_version_id: opts?.templateVersionId,
           mentions: opts?.mentions ?? [],
           skill: opts?.skill?.reference,
           attachments: opts?.attachments ?? [],
@@ -2536,7 +2536,7 @@ export function AgentThread({
       ])
       await sendChat(firstMessage.text, {
         firstMessage: true,
-        templateSlots: firstMessage.templateSlots,
+        templateVersionId: firstMessage.templateVersionId,
         draft: firstMessage.text,
         mentions: firstMessage.mentions,
         skill: handoffSkill,

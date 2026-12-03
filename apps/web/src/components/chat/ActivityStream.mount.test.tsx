@@ -214,6 +214,13 @@ it("renders deterministic semantic parameter labels in both ZH and EN for high-f
 
   const cases: { detail: ActivitySemanticDetail; zhActive: string; enActive: string; zhDone: string; enDone: string }[] = [
     {
+      detail: { kind: "track_edits", count: 32 },
+      zhActive: "正在应用 32 项轨道编辑",
+      zhDone: "已保存 32 项轨道编辑",
+      enActive: "Applying timeline edits (32)",
+      enDone: "Saved timeline edits (32)",
+    },
+    {
       detail: { kind: "shape_insert", role: "sketch", window: "0–2s" },
       zhActive: "正在添加手绘标注（0–2s）",
       zhDone: "已添加手绘标注（0–2s）",

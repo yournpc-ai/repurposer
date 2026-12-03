@@ -308,7 +308,6 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
             original, order = originals.get(clip_id, (None, track["order"]))
             start = (original["range"]["start"] if original else
                      Fraction(clip["start_frame"] * raw["settings"].get("timebase", DEFAULT_TIMEBASE), fps))
-            obj = clip["object"]
             for path, kind in _slot_paths(clip):
                 key = (start, order, clip_id, ".".join(map(str, path)))
                 grouped.setdefault(key, []).append((clip, path, kind, original))
@@ -746,6 +745,26 @@ def _draft_for_template(version, blueprint, spec):
         source_uri=f"composition://{version.composition_id}", source_revision=str(version.id),
         capability_report=SkillCapabilityReport(supported=[COMPOSITION_TEMPLATE_CAPABILITY]),
     )
+
+
+def template_reference_context(version) -> dict:
+    """Opening context uses the reviewed shot/slot timing without granting access to template media."""
+    blueprint, spec = load_composition_template(version)
+    try:
+        timing = blueprint["edit_timing"]
+        scenes = {s["scene_id"]: i for i, s in enumerate(timing["scenes"], 1)}
+        clips = {c["clip_id"]: (t["role"], c) for t in timing["tracks"] for c in t["clips"]}
+        slots = []
+        for slot in blueprint["slots"]:
+            role, clip = clips[slot["clip_id"]]
+            slots.append({"code": slot["code"], "kind": slot["kind"], "role": role,
+                          "scene": scenes[slot["scene_id"]], "range": clip["range"],
+                          "aspect_ratio": slot["aspect_ratio"], "label": slot["label_en"]})
+        return {"version_id": str(version.id), "timebase": timing["timebase"], "fps": spec["fps"],
+                "width": spec["width"], "height": spec["height"],
+                "scenes": [s["range"] for s in timing["scenes"]], "slots": slots}
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Incomplete template timing or slot reference") from exc
 
 
 def load_composition_template(version) -> tuple[dict, dict]:

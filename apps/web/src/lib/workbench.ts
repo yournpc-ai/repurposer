@@ -69,7 +69,7 @@ export interface HtmlRuntimePreview {
       start_frame: number
       end_frame: number
       heavy_3d: boolean
-      program?: { asset_path: string; sha256: string; kind: "canvas2d" | "svg" | "webgl"; params: Record<string, unknown> }
+      program?: { asset_path: string; sha256: string; kind: "html" | "canvas2d" | "svg" | "webgl"; frame_offset?: number; params: Record<string, unknown> }
     }[]
     audio_buses: unknown
   }

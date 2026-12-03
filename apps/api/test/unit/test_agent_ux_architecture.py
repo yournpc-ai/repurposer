@@ -525,9 +525,9 @@ def test_brand_promo_skill_registered_and_cli_promo_excluded_from_auto_discovery
     from app.skills import SKILL_REGISTRY
     from app.skills.resolution import _EXPLICIT_ONLY_BUILTIN_SKILLS, get_builtin_skill_option
 
-    assert "brand-promo" in SKILL_REGISTRY
-    opt = get_builtin_skill_option("brand-promo")
-    assert opt.skill_id == "brand-promo"
+    assert "minimalist-product-ad" in SKILL_REGISTRY
+    opt = get_builtin_skill_option("minimalist-product-ad")
+    assert opt.skill_id == "minimalist-product-ad"
     assert "promo-video" in _EXPLICIT_ONLY_BUILTIN_SKILLS
 
 

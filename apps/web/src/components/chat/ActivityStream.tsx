@@ -52,6 +52,8 @@ export function semanticActivityLabel(
     window ? t("chat.activitySemantic.withWindow", { base, window, defaultValue: `${base} (${window})` }) : base
 
   switch (detail.kind) {
+    case "track_edits":
+      return t(`chat.activitySemantic.trackEdits${done}`, { count: detail.count })
     case "style": {
       if (!detail.preset) return null
       const preset = lookupSemanticToken(t, `chat.activitySemantic.styles.${detail.preset}`)
@@ -552,12 +554,15 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   edit_shape: "editShape",
   insert_visual: "insertVisual",
   update_visual: "updateVisual",
+  insert_scene_program: "insertSceneProgram",
+  update_scene_program: "updateSceneProgram",
   set_layer_order: "setLayerOrder",
   animate_object: "animateObject",
   set_mask: "setMask",
   set_clip_speed: "setClipSpeed",
   set_color_grade: "setColorGrade",
   inspect_source_frames: "inspectSourceFrames",
+  probe_reference_video: "referenceProbe",
   insert_audio: "insertAudio",
   edit_audio_clip: "editAudioClip",
   remove_clip: "removeClip",

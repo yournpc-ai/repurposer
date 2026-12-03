@@ -21,6 +21,7 @@ import {
   type RuntimeObjectTarget,
   type MentionContext,
 } from "@/lib/mentions"
+import { useTranslation } from "react-i18next"
 import i18n from "@/lib/i18n"
 import { formatMediaTimeMs, type MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import { cn } from "@/lib/utils"
@@ -179,6 +180,14 @@ function selectSlot(editor: HTMLElement, slot: Element) {
   selection?.addRange(range)
 }
 
+function caretBeforeHint(hint: HTMLElement, selection: Selection) {
+  if (!hint.isConnected || !selection.isCollapsed || !selection.rangeCount) return false
+  const before = document.createRange()
+  before.setStartBefore(hint)
+  before.collapse(true)
+  return before.compareBoundaryPoints(Range.START_TO_START, selection.getRangeAt(0)) === 0
+}
+
 export function MentionEditor({
   placeholder,
   disabled,
@@ -191,7 +200,14 @@ export function MentionEditor({
   "data-tour": dataTour,
   ref,
 }: MentionEditorProps) {
+  const { t, i18n: locale } = useTranslation()
   const editorRef = useRef<HTMLDivElement>(null)
+  const hintRef = useRef<HTMLSpanElement | null>(null)
+  const dismissHint = useCallback(() => {
+    editorRef.current?.removeAttribute("aria-description")
+    hintRef.current?.remove()
+    hintRef.current = null
+  }, [])
   const [picker, setPicker] = useState<{
     kind: "mention" | "skill"
     query: string
@@ -225,7 +241,7 @@ export function MentionEditor({
     ).flatMap<ChatMention>((node) => {
       if (node.dataset.mentionType === "runtime_object") {
         const target = readChipData<RuntimeObjectTarget>(node.dataset.mentionTarget)
-        return target ? [makeRuntimeObjectMention(target)] : []
+        return target && node.dataset.mentionLabel ? [makeRuntimeObjectMention(target, node.dataset.mentionLabel)] : []
       }
       const region = readChipData<MediaRegionSelection>(node.dataset.mentionRegion)
       return [{
@@ -360,11 +376,24 @@ export function MentionEditor({
     (range: Range, option: SkillOption) => {
       const el = editorRef.current
       el?.querySelectorAll(`[${SKILL_ATTR}]`).forEach((node) => node.remove())
+      dismissHint()
       range.deleteContents()
       const chip = buildSkillChip(option)
       range.insertNode(chip)
       const spacer = document.createTextNode(" ")
       chip.after(spacer)
+      const prompt = option.prompt_placeholder?.[locale.language?.startsWith("zh") ? "zh" : "en"]
+      if (prompt) {
+        const hint = document.createElement("span")
+        hint.contentEditable = "false"
+        hint.setAttribute("aria-hidden", "true")
+        hint.className = "pointer-events-none select-none text-muted-foreground after:content-[attr(data-hint)]"
+        hint.dataset.prompt = prompt
+        hint.dataset.hint = `${prompt}  ·  ${t("skills.acceptPrompt")}`
+        spacer.after(hint)
+        hintRef.current = hint
+        el?.setAttribute("aria-description", hint.dataset.hint)
+      }
       const sel = window.getSelection()
       if (sel) {
         const after = document.createRange()
@@ -375,7 +404,7 @@ export function MentionEditor({
       }
       syncNow()
     },
-    [buildSkillChip, syncNow],
+    [buildSkillChip, dismissHint, locale.language, syncNow, t],
   )
 
   /** Insert a chip node at `range` (replacing its contents) and park the
@@ -545,13 +574,14 @@ export function MentionEditor({
     const preserved = options?.preserveSkill
       ? el?.querySelector<HTMLElement>(`[${SKILL_ATTR}]`)
       : null
+    dismissHint()
     preserved?.remove()
     if (el) el.innerHTML = ""
     if (el && preserved) el.append(preserved, document.createTextNode(" "))
     setPicker(null)
     if (!options?.preserveSkill) onSkillChange?.(null)
     syncNow()
-  }, [onSkillChange, syncNow])
+  }, [dismissHint, onSkillChange, syncNow])
 
   /** Select a literal text run inside the editable (the recipe prefill's
    * visible blank). The DOM walker keeps this honest for the plain-text
@@ -616,7 +646,20 @@ export function MentionEditor({
       const el = e.currentTarget
       const selection = window.getSelection()
       if (!selection?.rangeCount) return
+      const hint = hintRef.current
       const caret = selection.getRangeAt(0).cloneRange()
+      if (hint?.dataset.prompt && caretBeforeHint(hint, selection)) {
+        e.preventDefault()
+        const text = document.createTextNode(hint.dataset.prompt)
+        hint.before(text)
+        dismissHint()
+        caret.setStartAfter(text)
+        caret.collapse(true)
+        selection.removeAllRanges()
+        selection.addRange(caret)
+        syncNow()
+        return
+      }
       caret.collapse(false)
       for (const slot of el.querySelectorAll("[data-brief-slot]")) {
         const next = document.createRange()
@@ -649,12 +692,14 @@ export function MentionEditor({
     const existing = el.querySelector<HTMLElement>(`[${SKILL_ATTR}]`)
     if (!selectedSkill) {
       if (existing) {
+        dismissHint()
         existing.remove()
         syncNow()
       }
       return
     }
     if (existing?.dataset.skillChip === skillKey(selectedSkill)) return
+    dismissHint()
     const chip = buildSkillChip(selectedSkill)
     if (existing) {
       existing.replaceWith(chip)
@@ -664,7 +709,7 @@ export function MentionEditor({
       el.prepend(chip, document.createTextNode(" "))
     }
     syncNow()
-  }, [buildSkillChip, selectedSkill, syncNow])
+  }, [buildSkillChip, dismissHint, selectedSkill, syncNow])
 
   // Close the picker when the selection leaves the editor entirely.
   useEffect(() => {
@@ -672,10 +717,12 @@ export function MentionEditor({
       const el = editorRef.current
       const sel = window.getSelection()
       if (el && sel?.anchorNode && !el.contains(sel.anchorNode)) setPicker(null)
+      const hint = hintRef.current
+      if (hint && (!sel || !caretBeforeHint(hint, sel))) dismissHint()
     }
     document.addEventListener("selectionchange", handler)
     return () => document.removeEventListener("selectionchange", handler)
-  }, [])
+  }, [dismissHint])
 
   const [slotPreviewTarget, setSlotPreviewTarget] = useState<{
     skillVersionId: string
@@ -736,11 +783,14 @@ export function MentionEditor({
         data-slot="input-group-control"
         data-placeholder={placeholder}
         data-tour={dataTour}
+        onBeforeInput={dismissHint}
+        onCompositionStart={dismissHint}
         onCompositionEnd={() => {
           syncNow()
           updatePicker()
         }}
         onInput={(event) => {
+          dismissHint()
           if ((event.nativeEvent as InputEvent).isComposing) return
           syncNow()
           updatePicker()
@@ -749,7 +799,10 @@ export function MentionEditor({
         onKeyUp={(event) => {
           if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) updatePicker()
         }}
-        onBlur={() => setPicker(null)}
+        onBlur={() => {
+          dismissHint()
+          setPicker(null)
+        }}
         onClick={(event) => {
           const slot = (event.target as HTMLElement).closest("[data-brief-slot]")
           if (slot) selectSlot(event.currentTarget, slot)

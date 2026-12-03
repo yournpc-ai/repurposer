@@ -1614,7 +1614,6 @@ async def _plan_turn(
 
             skill = await resolve_chat_skill(
                 db, owner_id=user_id, reference=TypeAdapter(SkillReference).validate_python(reference),
-                showcase="composition_fill" in opening.intent,
             )
 
     return await run_plan_turn(
@@ -1730,8 +1729,7 @@ async def prepare_chat_turn(
 
     pending = await latest_pending_question(db, conversation_id)
     try:
-        skill = await resolve_chat_skill(db, owner_id=user_id, reference=request.skill,
-                                         showcase=request.template_slots is not None)
+        skill = await resolve_chat_skill(db, owner_id=user_id, reference=request.skill)
     except (SkillResolutionError, SkillNotFoundError) as exc:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
@@ -1741,23 +1739,19 @@ async def prepare_chat_turn(
     intent = {"skill": skill.model_dump(mode="json")} if skill else {}
     if runtime_objects:
         intent["runtime_objects"] = runtime_objects
-    if request.template_slots is not None:
-        from app.models.tables import SkillVersion
-        from app.skills.slot_fill import bind_template_slots
+    if request.template_version_id is not None:
+        from app.skills.store import get_fill_template_version
+        from app.skills.templatize import template_reference_context
 
-        previous_opening = select(Message.id).join(Conversation).where(
-            Conversation.project_id == request.project_id, Message.role == "user",
-        ).exists()
-        existing_film = select(Composition.id).where(Composition.origin_project_id == request.project_id).exists()
-        if not request.first_message or await db.scalar(select(previous_opening | existing_film)):
-            raise HTTPException(422, "Templates require the first message in a new project.")
-        version = await db.get(SkillVersion, skill.skill_version_id)
+        if not request.first_message:
+            raise HTTPException(422, "Select the template when starting a conversation.")
         try:
-            bound_args = await bind_template_slots(db, version, request.template_slots,
-                                                   owner_id=user_id, project_id=request.project_id)
+            version = await get_fill_template_version(db, owner_id=user_id, skill_version_id=request.template_version_id)
+            intent["template_reference"] = template_reference_context(version)
+        except SkillNotFoundError as exc:
+            raise HTTPException(404, "Template unavailable.") from exc
         except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        intent["composition_fill"] = bound_args.model_dump(mode="json")
+            raise HTTPException(422, "Invalid template reference.") from exc
 
     user_message = await _create_message(
         db,
@@ -1818,7 +1812,7 @@ async def prepare_chat_turn(
 
     from app.chat.video_turn_seats import short_video_confirmation
 
-    if not (request.attachments or request.mentions or request.skill or runtime_objects):
+    if not (request.attachments or request.mentions or request.skill or request.template_version_id or runtime_objects):
         confirmation = await short_video_confirmation(
             db, project, conversation_id, request.message, pending,
         )

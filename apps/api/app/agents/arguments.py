@@ -42,6 +42,11 @@ def _branch(node: dict, value: Any, root: dict) -> dict:
         return node
     expected = "object" if isinstance(value, dict) else "array" if isinstance(value, list) else "string" if isinstance(value, str) else "null" if value is None else None
     matches = [branch for branch in branches if branch.get("type") == expected]
+    if isinstance(value, dict) and len(matches) > 1:
+        # Choose between a single edit and its items envelope only when the
+        # supplied keys identify exactly one closed object shape.
+        matches = [branch for branch in matches if branch.get("additionalProperties") is not False
+                   or value.keys() <= branch.get("properties", {}).keys()]
     if len(matches) == 1:
         return _branch(matches[0], value, root)
     if isinstance(value, str) and not matches:

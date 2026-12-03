@@ -210,7 +210,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
         )
         probe = observation(llm.calls[1]["messages"], "probe_reference_video")
         assert probe["duration_seconds"] == 2 and probe["snapshot_digest"] == reference_digest
-        assert probe["audio_tracks"] == [] and probe["reproduction"]["needs_material"]
+        assert probe["audio_tracks"] == [] and probe["audio_profile"] is None and probe["contact_sheets"]
         assert any(
             m.get("name") == "probe_reference_video" and m["content"][1]["type"] == "image_url"
             for m in llm.calls[1]["messages"]

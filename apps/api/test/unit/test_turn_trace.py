@@ -44,7 +44,7 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
         if saved:
             resources.append(("composition:v1", {"kind": "composition", "composition_id": "work",
                               "version_id": "v1", "version": 1, "base_ref": {"composition_version_id": "v1"}}))
-        return ContextSnapshot("", resources=tuple(resources), skill_method="私有创作方法")
+        return ContextSnapshot("", resources=tuple(resources))
 
     def assemble(**facts):
         return assemble_video_round({**facts, "user_text": "make a video", "skill": {"skill_id": "demo"}})
@@ -75,9 +75,9 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
     events = [json.loads(line) for line in path.read_text().splitlines()]
     assembly, exchange, span = events[:3]
     assert set(assembly["template_files"]) >= {
-        "chat/video_editor.j2", "demo/SKILL.md",
+        "chat/video_editor.j2",
     }
-    assert assembly["context_sources"]["bound_skill_method"] == len(json.dumps("私有创作方法", ensure_ascii=False).encode())
+    assert "bound_skill_method" not in assembly["context_sources"]
     assert assembly["offered_tools"] == ["create_video", "answer"]
     assert assembly["project_resources"]["resource_counts"] == {"composition": 0}
     assert exchange["cached_tokens"] == 0 and exchange["prompt_tokens"] == 400
@@ -85,7 +85,7 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
     assert span["tool_call_id"] == "create_video" and span["sub_steps"] == ["save"]
     assert span["duration_ms"] >= 0 and span["ok"] == (not fail)
     summary = path.with_suffix(".summary.md").read_text()
-    assert str(project) in summary and "demo/SKILL.md" in summary and "cached_tokens=0" in summary
+    assert str(project) in summary and "chat/video_editor.j2" in summary and "cached_tokens=0" in summary
     assert "私有创作方法" not in summary + path.read_text()
     assert events[-1]["event"] == "turn_summary"
     assert events[-1]["total_iterations"] == (1 if fail else 2)

@@ -4,10 +4,11 @@ import {
   type RookieRuntime, type RuntimeManifest,
 } from "@rookie/html-runtime-contract";
 import type { VideoSpec } from "@rookie/video-spec";
+import { authoredDraw, type Paint } from "./programs/pen";
 import { gradeLayer } from "./grade";
 import { browserAudio } from "./browser-audio";
 import { canvasOf, svg } from "./media";
-import { createLayer, particles, px } from "./visuals";
+import { createLayer, particles, triangles, px } from "./visuals";
 
 type Scene = RuntimeManifest["scenes"][number];
 type Surface = SVGSVGElement | HTMLCanvasElement;
@@ -17,6 +18,7 @@ declare global {
     __ROOKIE_EXPORT__?: boolean;
     __ROOKIE_FRAME_INDEX__?: Record<string,FrameOverrides>;
     __ROOKIE_PROGRAMS__: Record<string,Draw>;
+    __ROOKIE_PENS__: Partial<Record<string,Paint>>;
   }
 }
 const { spec, scenes, audioBuses, version, parentOrigin } = JSON.parse(document.getElementById("config")!.textContent!) as {
@@ -71,7 +73,7 @@ const sound=browserAudio(spec,audioBuses,offline);
 const clips=spec.tracks.filter(t=>t.kind==="visual").sort((a,b)=>a.order-b.order).flatMap(t=>t.clips.filter(c=>c.object.kind!=="audio"));
 const layers=new Map<string,ReturnType<typeof createLayer>>();
 let mounted: Scene | undefined;
-let program: {element:Surface; draw(frame:number):Promise<void>; dispose():void} | undefined;
+let program: {element:Surface | HTMLDivElement; draw(frame:number):Promise<void>; dispose():void} | undefined;
 function mount(scene:Scene) {
   if (mounted?.scene_id===scene.scene_id) return;
   for (const layer of layers.values()) layer.dispose();
@@ -79,17 +81,26 @@ function mount(scene:Scene) {
   program?.dispose(); program=undefined;
   stage.dataset.sceneId=scene.scene_id;
   if (scene.program) {
-    const decl=scene.program, element=decl.kind === "svg" ? svg("svg") : canvasOf(spec.width,spec.height);
+    const decl=scene.program, element=decl.kind === "html" ? document.createElement("div") : decl.kind === "svg" ? svg("svg") : canvasOf(spec.width,spec.height);
     element.setAttribute("width",String(spec.width)); element.setAttribute("height",String(spec.height));
     Object.assign(element.style,{position:"absolute",inset:"0"});
     if (element instanceof SVGSVGElement) element.setAttribute("viewBox","0 0 "+spec.width+" "+spec.height);
-    const cloud = decl.kind==="webgl" && particles(element as HTMLCanvasElement);
+    const paint = window.__ROOKIE_PENS__[decl.asset_path];
+    const mesh = decl.kind==="webgl" && paint ? triangles(element as HTMLCanvasElement) : undefined;
+    const cloud = decl.kind==="webgl" && !paint && particles(element as HTMLCanvasElement);
     if (cloud) Object.assign(element,{drawParticles:cloud.draw});
     // Each program has a semantic surface even when no native clip is underneath its pixels.
     Object.assign(element.dataset,{clipId:scene.scene_id+":program",objectId:scene.scene_id+":program",objectKind:"program"});
+    const draw = paint ? authoredDraw(element,spec.width,spec.height,paint,mesh)
+      : (frame:number) => window.__ROOKIE_PROGRAMS__[decl.asset_path](element as Surface,frame,decl.params);
+    if (paint) {
+      const mainLayers = spec.tracks.filter(t => t.role === "main").flatMap(t => t.clips);
+      element.style.zIndex = String(mainLayers.reduce((top,c) => Math.max(top, 2*(clips.indexOf(c)+1)), 0)+1);
+      if (!(element instanceof HTMLCanvasElement)) element.style.pointerEvents = "none";
+    }
     stage.append(element);
-    program={element, async draw(frame){ await window.__ROOKIE_PROGRAMS__[decl.asset_path](element,frame,decl.params); },
-      dispose(){ if(cloud) cloud.dispose(); element.remove(); }};
+    program={element, async draw(frame){ await draw(frame); },
+      dispose(){ if(cloud) cloud.dispose(); mesh?.dispose(); element.remove(); }};
   }
   mounted=scene;
 }
@@ -123,7 +134,7 @@ async function paint(frame:number, supplied?:FrameOverrides) {
     let layer=layers.get(clip.clip_id);
     if(!layer) {
       layer=createLayer(clip,spec,stage,offline); layers.set(clip.clip_id,layer);
-      layer.root.style.zIndex=String(clips.indexOf(clip)+1);
+      layer.root.style.zIndex=String(2*(clips.indexOf(clip)+1));
     }
     work.push(layer.draw(frame,overrides.get(clip.clip_id)));
   }
@@ -178,7 +189,16 @@ const runtime: RookieRuntime = window.__ROOKIE_RUNTIME__={
     const pointed=document.elementsFromPoint(view.x+x*view.width,view.y+y*view.height)
       .map(e=>e.closest<HTMLElement>("[data-object-id]")).filter(Boolean);
     const visible=hits(view);
-    for(const e of pointed) { const hit=visible.find(h=>h.clip_id===e!.dataset.clipId); if(hit)return hit; }
+    for (const e of pointed) {
+      if (e instanceof HTMLCanvasElement && program?.element === e && mounted?.program &&
+          window.__ROOKIE_PENS__[mounted.program.asset_path]) {
+        const column = Math.min(e.width-1, Math.floor(x*e.width));
+        const row = Math.min(e.height-1, Math.floor(y*e.height));
+        if (!e.getContext("2d")!.getImageData(column,row,1,1).data[3]) continue;
+      }
+      const hit=visible.find(h=>h.clip_id===e!.dataset.clipId);
+      if(hit) return hit;
+    }
     return null;
   },
   hitTestBox(b){ return hits().filter(({bbox:a}) => a.x<b.x+b.width && b.x<a.x+a.width && a.y<b.y+b.height && b.y<a.y+a.height); },

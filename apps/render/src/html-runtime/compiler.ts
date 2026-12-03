@@ -10,6 +10,7 @@ import {
   runtimeManifestSchema, type AudioBusGroup, type RuntimeManifest, type RuntimeMode, type SceneDigestInput,
 } from "@rookie/html-runtime-contract";
 import { SOURCE_TICKS_PER_SECOND, videoSpecSchema, type VideoSpec } from "@rookie/video-spec";
+import { auditProgram } from "./programs/audit";
 import { programs } from "./programs/registry";
 import { busFilters } from "../four-bus";
 import { prepareSourceFrames } from "./source-frames";
@@ -17,7 +18,19 @@ import { prepareSourceFrames } from "./source-frames";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const sha = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 const json = (data: unknown) => JSON.stringify(data).replaceAll("<", "\\u003c");
-const compilerDigest = sha(readFileSync(path.join(here, "compiler.ts")));
+const compilerDigest = sha(Buffer.concat(["compiler.ts", "programs/audit.ts"].map(file => readFileSync(path.join(here,file)))));
+
+function resolveProgram(input: NonNullable<VideoSpec["scene_programs"]>[number]) {
+  if (input.module.startsWith("authored-")) {
+    const result = auditProgram({ ...input.params, kind: input.module.slice("authored-".length) });
+    if (input.sha256 !== result.sha256 || Object.keys(input.params).length !== 1)
+      throw new Error("Authored program must pin its exact source");
+    return { ...result, params: {} };
+  }
+  const source = programs.find(p => p.id === input.module && (!input.sha256 || p.sha256 === input.sha256));
+  if (!source) throw new Error("Unreviewed scene program or SHA-256: " + input.module);
+  return { ...source, params: source.params.parse(input.params) };
+}
 
 /** Cut on the editorial cut_frame when centered transitions overlap their adjacent main clips. */
 export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"][] {
@@ -37,10 +50,9 @@ export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"
     const end_frame = ordered[i + 1]?.[1] ?? spec.duration_frames;
     if (end_frame <= start_frame) throw new Error("Ambiguous main-track scene cut");
     const input = spec.scene_programs?.find(p => p.scene_id === scene_id);
-    const source = input && programs.find(p => p.id === input.module && (!input.sha256 || p.sha256 === input.sha256));
-    if (input && !source) throw new Error("Unreviewed scene program or SHA-256: " + input.module);
-    const program = input && source && { kind: source.kind, asset_path: source.asset_path,
-      sha256: source.sha256, ...(input.frame_offset !== undefined && { frame_offset: input.frame_offset }), params: source.params.parse(input.params) as typeof input.params };
+    const resolved = input && resolveProgram(input);
+    const program = resolved && {kind: resolved.kind, sha256: resolved.sha256, asset_path: resolved.asset_path,
+      params: resolved.params, ...(input?.frame_offset !== undefined && { frame_offset: input.frame_offset })};
     const heavy_3d = program?.kind === "webgl" || spec.tracks.some(t => t.clips.some(c =>
       c.primitives?.particles && c.start_frame < end_frame && start_frame < c.end_frame));
     return { scene_id, start_frame, end_frame, heavy_3d, seed: 0, ...(program && { program }) };
@@ -137,10 +149,14 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
       m.heavy_3d !== s.heavy_3d || !isDeepStrictEqual(m.program, s.program);
   })) throw new Error("Compiled scene projection does not match scene cache");
   const bound: string[] = [];
-  for (const program of programs) {
-    if (!scenes.some(s => s.program?.asset_path === program.asset_path)) continue;
+  for (const input of spec.scene_programs ?? []) {
+    const program = resolveProgram(input);
+    if (assets.has(program.asset_path)) continue;
     await write(program.asset_path, program.source);
-    // Only source-controlled modules enter this lexical scope. Request data is JSON text.
+    if ("code" in program) {
+      bound.push("window.__ROOKIE_PENS__[" + json(program.asset_path) + "]=" + program.code + ";");
+      continue;
+    }
     const code = transformSync(program.source.toString(), { format: "iife", globalName: "program", minify: true }).code;
     bound.push("{ " + code + ";window.__ROOKIE_PROGRAMS__[" + json(program.asset_path) + "]=program.draw; }");
   }
@@ -157,12 +173,18 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   }
   const config = { spec, scenes, audioBuses, version, parentOrigin: options.parentOrigin };
   const browser = await script(scenes.some(s => s.heavy_3d));
-  const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+  const executable = "window.__ROOKIE_PROGRAMS__=Object.create(null);window.__ROOKIE_PENS__=Object.create(null);"
+    + bound.join("\n").replace(/<\/script/gi, "<\\/script") + "\n" + browser.replace(/<\/script/gi, "<\\/script");
+  // This policy intersects the preview/export response policy. Only the lowered
+  // executable has this hash, including on a direct navigation to the bundle.
+  const digest = createHash("sha256").update(executable).digest("base64");
+  const scriptPolicy = `<meta http-equiv="Content-Security-Policy" content="script-src 'sha256-${digest}'">`;
+  const html = '<!doctype html><html><head><meta charset="utf-8">' + scriptPolicy +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<style>*{box-sizing:border-box}body,html{margin:0;width:100%;height:100%;overflow:hidden;background:black}' +
     'main{position:absolute;overflow:hidden;isolation:isolate;transform-origin:top left}section{position:absolute;inset:0;overflow:hidden}' +
     '[hidden]{display:none!important}canvas,img,video,svg{display:block}</style></head><body><main></main>' +
-    '<script type="application/json" id="config">' + json(config) + '</script><script>window.__ROOKIE_PROGRAMS__=Object.create(null);' +
-    bound.join("\n").replace(/<\/script/gi, "<\\/script") + '\n' + browser.replace(/<\/script/gi, "<\\/script") + '</script></body></html>';
+    '<script type="application/json" id="config">' + json(config) + '</script><script>' + executable + '</script></body></html>';
   await write("index.html", html);
   const manifest = runtimeManifestSchema.parse({
     contract_version: 1, mode: options.mode, entry: "index.html", provenance: version,
