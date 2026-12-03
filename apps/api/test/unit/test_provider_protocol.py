@@ -186,7 +186,7 @@ async def test_stream_done_finishes_without_waiting_for_connection_close(monkeyp
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("model", "effort"), [
-    ("minimax-m3", "xhigh"), ("MiniMax-M3.1-Flash", "xhigh"), ("MiniMax-M3.1-Flash", "max"),
+    ("minimax-m3", "xhigh"), ("MiniMax-M3.1-Flash", "xhigh"), ("MiniMax-M3.1-Flash", "max"), ("MiniMax-M4", "high"),
 ])
 async def test_tool_call_thinking_opt_out_uses_provider_config(monkeypatch, model, effort):
     import json
@@ -226,6 +226,10 @@ async def test_tool_call_thinking_opt_out_uses_provider_config(monkeypatch, mode
         await llm.generate_stream_with_tools(messages=[], tools=[], thinking=False)
         await llm.generate_stream_with_tools(messages=[], tools=[], thinking=True)
 
+    assert all(payload.get("max_completion_tokens") == 131072 for payload in payloads)
+    if model == "MiniMax-M4":
+        assert all(payload["thinking"] == {"type": "adaptive"} and payload["reasoning_effort"] == effort for payload in payloads)
+        return
     if model == "MiniMax-M3.1-Flash":
         assert all(payload["model"] == model and {"temperature", "top_p"}.isdisjoint(payload) and payload["reasoning_split"] for payload in payloads)
         assert all(payload["thinking"] == {"type": "adaptive"} for payload in payloads)
@@ -283,6 +287,32 @@ async def test_simple_tool_loop_uses_low_latency_thinking(monkeypatch, streaming
     result = await agent.call_loop(execute, on_delta=delta if streaming else None)
     assert result.tool_name == "answer"
     assert len(calls) == 1 and calls[0]["thinking"] is False
+
+
+@pytest.mark.asyncio
+async def test_native_scene_program_preserves_the_declared_kind():
+    from app.agents.tool_loop import ChatTool, ToolLoopAgent
+    from app.providers.llm.base import ProviderCapabilities, ToolGeneration
+    from app.tools.video.programs import SceneProgramArgs
+
+    arguments = {"scene_id": "opening", "kind": "svg", "source": "export function draw(pen,frame,width,height) {}"}
+
+    class Client:
+        capabilities = ProviderCapabilities(supports_native_tools=True)
+
+        async def generate_with_tools(self, **kwargs):
+            return ToolGeneration("", [ToolCall(id="drawing", name="insert_scene_program", arguments=arguments)])
+
+    agent = ToolLoopAgent(name="scene-program-wire", prompt="chat/_tool_service.j2", system="test",
+                          assemble=lambda **kw: ({}, None), client=Client(), max_iterations=1,
+                          tools=[ChatTool(name="insert_scene_program", description="Draw", params_model=SceneProgramArgs)])
+    executed = []
+
+    async def execute(_name, params, _speech):
+        executed.append(params.model_dump())
+
+    await agent.call_loop(execute)
+    assert executed == [arguments]
 
 
 @pytest.mark.asyncio

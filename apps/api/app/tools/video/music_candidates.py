@@ -83,6 +83,7 @@ async def show_music_candidate_set(
         tags=tags,
         query=query,
         instrumental_only=False,
+        platform_catalog=True,
         limit=25,
     )
     members: list[dict[str, Any]] = []
@@ -107,9 +108,9 @@ async def show_music_candidate_set(
     if not members:
         if topic_parts:
             raise MusicCandidateError(
-                f"no playable Music library tracks match {topic_label!r}"
+                f"no playable Music library tracks match {topic_label!r}. Invite the user to upload their own music."
             )
-        raise MusicCandidateError("the Music library has no playable tracks with real durations")
+        raise MusicCandidateError("the Music library has no playable tracks. Invite the user to upload their own music.")
     return {
         "kind": "music_set",
         "candidate_set_id": str(uuid4()),

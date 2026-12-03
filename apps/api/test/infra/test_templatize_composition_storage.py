@@ -321,6 +321,42 @@ def test_repeated_punctuation_and_standalone_emoji_keep_distinct_clocks():
     assert all(p.text_range.end > p.text_range.start for p in words[:-1])
 
 
+@pytest.mark.parametrize("targeted", [False, True])
+def test_numbered_rich_title_replaces_every_private_run_and_keeps_its_paint(targeted):
+    from app.editing.animation import derive_text_part_families
+    from app.skills.templatize import _is_numbered_text, _numbered_text
+
+    original = "Private\nSubtitle"
+    parts = [p.model_dump() for p in derive_text_part_families(original, {"word", "line"})]
+    word = next(p for p in parts if p["kind"] == "word")
+    clip = {"object": {"text": original, "parts": parts, "spans": [
+        {"text": "Private", "weight": 700}, {"text": "\nSubtitle", "color": "#22aacc"},
+    ]}, "animations": [{"animation_id": "reveal", "target_text_part_id": word["part_id"]}] if targeted else []}
+    _numbered_text(clip, 2, "[02]")
+    obj = clip["object"]
+    assert _is_numbered_text(obj["text"], "[02]")
+    assert "".join(s["text"] for s in obj["spans"]) == obj["text"]
+    assert obj["spans"][0]["weight"] == 700 and obj["spans"][1]["color"] == "#22aacc"
+    assert obj["spans"][1]["text"].startswith("\n")
+
+
+def test_template_opening_keeps_global_slot_range(monkeypatch):
+    from types import SimpleNamespace
+    from app.skills import templatize
+
+    window = {"start": 45000, "end": 135000}
+    blueprint = {"edit_timing": {"timebase": 90000, "scenes": [
+        {"scene_id": "opening", "range": {"start": 0, "end": 90000}},
+        {"scene_id": "closing", "range": {"start": 90000, "end": 180000}},
+    ], "tracks": [{"role": "title", "clips": [{"clip_id": "overlay", "range": window}]}]},
+        "slots": [{"clip_id": "overlay", "code": "[01]", "kind": "text", "scene_id": None,
+                   "aspect_ratio": "16:9", "label_en": "Title"}]}
+    monkeypatch.setattr(templatize, "load_composition_template", lambda version:
+                        (blueprint, {"width": 1920, "height": 1080, "fps": {"num": 30, "den": 1}}))
+    slot, = templatize.template_reference_context(SimpleNamespace(id="version"))["slots"]
+    assert slot["scene"] is None and slot["range"] == window
+
+
 @pytest.mark.parametrize(("size", "label"), [
     ((319, 180), "16:9"), ((181, 320), "9:16"), ((403, 301), "4:3"), ((301, 401), "3:4"),
     ((301, 200), "3:2"), ((201, 300), "2:3"), ((159, 201), "4:5"), ((253, 200), "5:4"),

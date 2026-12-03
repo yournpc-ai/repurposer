@@ -97,6 +97,7 @@ MediaJob 与 ExportJob 先取得有上限的报价。批准绑定原 opening、�
 **会话层 LLM 调用（路由 / 理解 / 规划 / 应答 / 探索 / 触发回合）只计量、不收费。** 对话是产品界面本身——按回合计价 = 出租车计价器焦虑，无一主流 agent 产品这么做；但成本是真实的（按当前文本模型的实际 token、缓存与价格表入账），必须入账可见。
 
 - **`conversation_usage` 表**（owner = 平台层）：每回合一行（user / project / prompt_tokens / completion_tokens / cached_tokens / cost_usd 写入时定型 / model / created_at）。chat 回合入口绑 `bind_conversation_turn()` contextvar，复用 `record_usage` 唯一咽喉（`providers/llm` 边界），tool loop 多轮迭代聚合为一行；写纪律 = 与回合 assistant 消息同一 commit；计量永不打断生成。
+- MiniMax-M4 每百万 token 的人民币成本为普通输入 5.00 元、缓存读取 0.30 元、输出 20.00 元。普通输入扣除缓存命中量后计价，按 `MINIMAX_CNY_PER_USD` 折算入账。
 - 会话计量按真实调用聚合；空回合无调用时零 usage 行，记录失败不能打断回复。取证级 agent_calls envelope 是独立需求，不由 conversation_usage 冒充。真实 tokens/cache/cost/model/project 归属与窗口边界验收仍开放，见验证登记 §4.2。
 - **永不上用户账单、永不上 UI**。用途三：COGS 可见性（会话/生产成本比）/ 商业化 fair-use 配额的数据基础 / context 预算校准数据源。
 - **context 预算**（纯后端零 UI）：装配超 `chat.context_budget_tokens`（ops 参数）→ 消息历史滑动窗口收编（现有 `history[-n:]` 散座归一预算谓词）；世界状态（图快照 / 资产元数据）不走消息窗，天然幸存。LLM 滚动摘要 = 缓做项（真实溢出率由台账观察后再评）。prefix cache 友好装配顺序不动。

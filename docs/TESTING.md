@@ -49,6 +49,8 @@ cp -R "${ROOKIE_CHROME%/*}" "$runner_chrome_dir/"
 
 ### Live multi-turn Chat evaluation
 
+The recharged MiniMax account returned HTTP 200 on MiniMax-M3.1-Flash. The live suite has scored 8/8 cases, with 0/8 passing all acceptance criteria. The earlier M4 run reached the vendor quota limit (429 / 2056). [Case reports and media](../scratch/eval-chat/ws-3a/acceptance/EVAL_REPORT.md) · [Scorecard](../scratch/eval-chat/ws-3a/acceptance/eval_scorecard.json).
+
 Start the development stack with the same database, object store and FFmpeg/Chrome configuration as the evaluation process. Use a signed-in evaluation account with credit confirmation set to “Ask”. Set `EVAL_STUDIO_STATE` to a private Playwright storage-state file for that account or set `EVAL_STUDIO_TOKEN` in the local environment. The default API and Studio origins are `http://127.0.0.1:8000` and `http://localhost:3000`. Override them together with `EVAL_LOCAL_API` and `EVAL_STUDIO_ORIGIN` for an isolated stack. CASE-07 inspects Render's on-disk caches and needs to run on its host. For a private loopback HTTPS media fixture, `EVAL_MEDIA_SPKI` takes the base64 SHA-256 fingerprint of that fixture certificate’s public key.
 
 ```sh
@@ -63,10 +65,10 @@ Supply one JSON object with the fields below. Use absolute file paths. Each run 
 | --- | --- | --- |
 | `figure5` | Original figure as an image, or its manuscript as a UTF-8 text or Markdown file | 01 |
 | `city_clips`, `music` | Array of at least ten distinct camera recordings and a path to the drum track | 03 |
-| `harbour`, `speaker` | Owner's existing library asset UUIDs. For project-upload cases, `{"file": "/absolute/path/clip.mp4"}` supplies an original clip instead. CASE-04 requires the existing H3 harbour UUID in permanent TOS storage. | 02, 04, 05, 06, 08 |
+| `harbour`, `speaker` | Owner's existing library asset UUIDs. For project-upload cases, `{"file": "/absolute/path/clip.mp4"}` supplies an original clip instead. CASE-04 requires both existing H3 UUIDs in the test owner’s permanent TOS library. | 02, 04, 05, 06, 08 |
 | `reference` | Reference MP4 for the joint frame/audio/ASR observation | 05 |
 
-CASE-06 uses the Home gallery and needs both a prompt card and a published template card. CASE-04 creates its own source and target projects and deletes the source only after it verifies reuse in both. The driver can approve quoted exports within 24 credits per case, or 36 for the three deliveries in CASE-05. It declines other paid production requests. Model inference also consumes provider quota.
+Run CASE-06 in an isolated Studio catalog. It opens a Home prompt card, publishes the first cut through the template license gate, then opens that exact template card with a replacement shot. CASE-04 verifies the two originals are bound in both projects before deleting project A, opening the preview and requesting the final export in project B. The driver can approve quoted exports within 24 credits per case, or 36 for the three deliveries in CASE-05. It declines other paid production requests. Model inference also consumes provider quota.
 
 Each case saves streamed exchanges, replayed messages, composition versions, `eval_scorecard.json` and `EVAL_REPORT.md`. Delivered versions add the verified `film.mp4`, per-scene midframes and contact sheets. The suite exits with a failure status if any case fails or cannot start. A playable intermediate cut is kept in `before/`. Read the actual conversation and inspect the corresponding cut for editorial quality, boundary explanations and source fidelity. Retain each attempt when repeating a model run. Keep raw histories, browser diagnostics and session state private.
 

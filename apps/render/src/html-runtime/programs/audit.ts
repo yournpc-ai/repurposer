@@ -48,7 +48,7 @@ export function auditProgram(input: unknown) {
     if (e.type === "CallExpression" && !e.optional && imported && e.callee.type === "Identifier" &&
         e.callee.name === "speedGraph" && e.arguments.length === 5)
       return "ease(" + e.arguments.map(arg => number(arg,depth+1)).join(",") + ")";
-    return reject("expected a numeric expression using the absolute frame or canvas dimensions");
+    return reject(`expected a numeric expression at character ${e.start + 1}; use frame, width, height, numeric constants or Math.min/Math.max`);
   }
   const signatures = {rect:"nnnnc", circle:"nnnc", line:"nnnnnc", text:"nnnsc", triangle:"nnnnnnc"} as const;
   const lines: string[] = [];

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     minimax_api_key: str = Field(default="", repr=False)  # Chat, vision and structured reasoning.
     minimax_generation_api_key: str = Field(default="", repr=False)  # Pay-as-you-go media.
     minimax_video_model: Literal["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite"] = "MiniMax-H3"
+    minimax_cny_per_usd: float = Field(default=7.2, gt=0)
     minimax_model: str = MINIMAX_FLASH_MODEL
     minimax_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "xhigh"
     minimax_base_url: str = "https://api.minimax.io/v1"

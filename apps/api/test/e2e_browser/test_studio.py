@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.tables import Composition, CompositionVersion, SkillVersion
+from test.support.db_helpers import prepared_document_args
 from test.support.chat_http import tool
 from scripts.eval_chat_e2e import parse_sse_frames
 
@@ -396,7 +397,7 @@ async def test_mobile_question_dock_and_worked_spacing(studio):
         items = [item.model_dump(mode="json") for item in group_payload().items[:2]]
         for option in items[0]["options"]:
             option["description"] = "使用官网的字体和颜色，让观众看到每条论断及其研究出处。" * 12
-        studio.script(tool("list_project_media", {}, "I checked the available footage."),
+        studio.script(tool("prepare_video_materials", await prepared_document_args(studio.database, studio.project), "I checked the available footage."),
                       tool("ask_user", {"question": "Choose the production settings", "items": items},
                            "Choose the options below."))
         await replace(studio, page=page).send("Help me choose the settings for my video.")
@@ -451,12 +452,12 @@ async def test_question_to_video(studio):
     ask.tool_calls.extend(tool("update_steps", {"steps": [
         {"title": "Choose a direction", "status": "in_progress"}, {"title": "Edit the film", "status": "pending"},
     ]}).tool_calls)
-    studio.script(tool("list_project_media", {}, intro), ask)
+    studio.script(tool("prepare_video_materials", await prepared_document_args(studio.database, studio.project), intro), ask)
     response = await studio.send("Create a launch film. Ask me about its direction first.")
     frames = parse_sse_frames(await response.text())
     reads = [payload for event, payload in frames if event == "assistant.activity" and payload["kind"] == "read"]
     assert [(read["status"], read["key"]) for read in reads] == [
-        ("active", "chat.inspecting.projectMedia"), ("completed", "chat.inspectingDone.projectMedia"),
+        ("active", "chat.activity.videoMaterials"), ("completed", "chat.activity.videoMaterialsDone"),
     ]
     assert reads[0]["activity_id"] == reads[1]["activity_id"]
     assert not any(intro in str(payload) for event, payload in frames if event in {"assistant.interim_prose", "assistant.delta"})
@@ -480,7 +481,7 @@ async def test_question_to_video(studio):
     worked = page.get_by_role("button", name=re.compile(r"^Worked(?: for |$)"))
     await expect(worked).to_have_count(1)
     await worked.click()
-    await expect(page.get_by_text("Listed project media", exact=True)).to_be_visible()
+    await expect(page.get_by_text("Prepared video materials", exact=True)).to_be_visible()
     await worked.click()
     await expect(page.locator('[data-slot="chat-composer"] [contenteditable="true"]')).to_be_editable()
     create_draft(studio)
@@ -624,8 +625,9 @@ async def test_live_title_selection_reaches_chat(studio):
     from scripts.eval_case_checks import send_selected_title
 
     studio.script(tool("create_video", {"name": "Harbour", "shots": [
-        {"headline": "起航", "duration_seconds": 2},
-    ]}), tool("answer", {}, READY))
+        {"headline": "起航", "duration_seconds": 2, "title_motion": "entrance"},
+    ]}), tool("insert_text", {"text": "01 / 03", "start_seconds": 0, "end_seconds": 2,
+                              "position": "bottom_left", "font_size": 26}), tool("answer", {}, READY))
     opening = await studio.send("Make a two-second editable title card for 起航.")
     done = parse_sse_frames(await opening.text())[-1][1]
     await expect(studio.page.get_by_text(READY, exact=True)).to_be_visible()
@@ -633,10 +635,13 @@ async def test_live_title_selection_reaches_chat(studio):
         version = (await db.scalars(select(CompositionVersion).join(
             Composition, Composition.current_version_id == CompositionVersion.id
         ).where(Composition.origin_project_id == studio.project))).one()
+        assert any(clip["object"].get("text") == "01 / 03"
+                   for track in version.timeline["tracks"] for clip in track["clips"])
     studio.script(tool("answer", {}, "I can see the selected title."))
     hit = await send_selected_title(studio.page, studio.project, done["conversation_id"], studio.folder,
                                     "Read this selected title.", {"scenes": version.scenes, "settings": version.settings})
     saved = parse_sse_frames((studio.folder / "turn-3.sse").read_text())[-1][1]["user_message"]
+    assert hit["frame"] > 0
     assert hit["version_id"] == str(version.id)
     assert saved["intent"]["runtime_objects"] == [{**hit, "composition_id": str(version.composition_id)}]
     assert "Read this selected title." in saved["content"] and "runtime_objects" not in saved["content"]

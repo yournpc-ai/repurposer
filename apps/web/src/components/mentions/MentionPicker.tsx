@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useEffect, useState } from "react"
+import { Fragment, useEffect, useLayoutEffect, useState } from "react"
 import { usePickerNavigation } from "@/components/composer/usePickerNavigation"
 import { useLibraryMaterials } from "@/lib/libraryMaterials"
 import { Card } from "@/components/ui/card-clean"
@@ -90,7 +90,7 @@ export function MentionPicker({
   // handler from firing on a pick. IME composition is NEVER intercepted —
   // Enter/arrows belong to the input method while a composition is active
   // (the composer's send path has the same guard).
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.isComposing) return
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {

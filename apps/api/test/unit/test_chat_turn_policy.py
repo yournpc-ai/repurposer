@@ -409,7 +409,8 @@ def test_existing_media_constraints_are_projected_with_static_creation_schema():
     })
     tools = {tool.name: tool for tool in turn.tools}
     assert {"create_video", "prepare_video_materials"} <= tools.keys()
-    assert {"generate_voice", "generate_image", "generate_music", "export_video"} <= tools.keys()
+    assert "generate_music" not in tools
+    assert {"generate_voice", "generate_image", "export_video"} <= tools.keys()
     assert all(json.loads(turn.context)["constraints"][k] for k in ("draft_only", "media_generation_forbidden", "voice_generation_forbidden"))
     shot = tool_spec(tools["create_video"])["function"]["parameters"]["$defs"]["FirstShot"]["properties"]
     assert "narration" in shot and "snapshot_id" in shot

@@ -55,7 +55,7 @@ interface Controls {
   select(pointOrBox: RuntimePoint | RuntimeBox): void
 }
 
-function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
+function PlayerMount({ preview, startSeconds, onCite }: Props) {
   const { t } = useTranslation()
   // A workbench refresh can return a fresh JSON object for the same immutable mount.
   const [bound] = useState(preview)
@@ -99,6 +99,7 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
     let pending = bridge.ready
     let raf = 0
     let current = 0
+    let showingPoster = startSeconds === undefined
     let audio: FourBusWebAudio | undefined
     const fpsRatio = fps.num / fps.den
     const lastFrame = manifest.duration_frames - 1
@@ -160,7 +161,8 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
       } catch { audioFailure(); return }
       void prepared.then(() => submit(async () => {
         if (turn !== revision) return
-        if (current === lastFrame) await commit(0)
+        if (showingPoster || current === lastFrame) await commit(0)
+        showingPoster = false
         if (!active || turn !== revision) return
         try { audio?.play(current / fpsRatio) } catch { audioFailure(); return }
         const base = current
@@ -181,6 +183,7 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
       play,
       pause: stopClock,
       seek(target) {
+        showingPoster = false
         const turn = stopClock()
         setHits(null)
         submit(async () => {
@@ -200,7 +203,7 @@ function PlayerMount({ preview, startSeconds = 0, onCite }: Props) {
       },
     }
     submit(async () => {
-      const initialFrame = Math.max(0, Math.min(lastFrame, Math.round(startSeconds * fpsRatio)))
+      const initialFrame = Math.max(0, Math.min(lastFrame, startSeconds === undefined ? bound.opening_frame : Math.round(startSeconds * fpsRatio)))
       if (initialFrame) await commit(initialFrame)
       if (active) setReady(true)
     })

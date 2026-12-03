@@ -464,12 +464,7 @@ _INSPECTING_DONE_PREFIX = "chat.inspectingDone."
 # this mirror — the done family's honest counterweight, never a silent lie.
 _INSPECTING_FAILED_PREFIX = "chat.inspectingFailed."
 
-# The work-session family (iter-2 ⑥, N-57): ``chat.explore.searching`` is
-# search_transcript's re-homed activity_key (done mirror = key + "Done",
-# same inspecting→inspectingDone 同律 at this family's shape); the three
-# milestone keys fire ONE born-completed frame at each door success, with
-# the artifact count as the only payload (Activity 十规则 — user-safe pure
-# count, never params / excerpts / reasoning).
+# Work-session milestones expose artifact counts only.
 _EXPLORE_PREFIX = "chat.explore."
 _EXPLORE_MILESTONE_KEYS: frozenset[str] = frozenset(
     {

@@ -349,18 +349,10 @@ async def test_inspect_source_frames_pre_composition_via_chat_http(database, mon
 
     video_asset_id = uuid4()
     async with database() as db:
-        db.add(
-            Asset(
-                id=video_asset_id,
-                user_id=user_id,
-                project_id=project_id,
-                type=AssetType.VIDEO,
-                title="Nagoya Clip 01",
-                file_url="uploads/raw_vlog.mp4",
-                processing_status=AssetStatus.COMPLETED,
-                meta={"width": 320, "height": 180, "duration_seconds": 2.0},
-            )
-        )
+        db.add(SourceSnapshot(id=video_asset_id, owner_id=user_id, origin_project_id=project_id,
+                              kind="video", storage_key="uploads/raw_vlog.mp4",
+                              digest=hashlib.sha256(mp4_path.read_bytes()).hexdigest(),
+                              duration_ticks=2 * SOURCE_TIMEBASE, meta={"media": {"width": 320, "height": 180}}))
         await db.commit()
 
     from app.providers import storage as storage_module
@@ -399,13 +391,13 @@ async def test_inspect_source_frames_pre_composition_via_chat_http(database, mon
         text_parts = [p["text"] for p in content if isinstance(p, dict) and p.get("type") == "text"]
         image_parts = [p for p in content if isinstance(p, dict) and p.get("type") == "image_url"]
         meta_json = json.loads(text_parts[0])
-        assert meta_json["resolved_as"] == "asset"
+        assert meta_json["resolved_as"] == "snapshot"
         assert meta_json["sampled_timestamps_seconds"] == pytest.approx([0.2, 1.2], abs=0.05)
         assert len(image_parts) == 2
         assert all(p["image_url"]["url"].startswith("data:image/jpeg;base64,") for p in image_parts)
     else:
         meta_json = json.loads(content)
-        assert meta_json["resolved_as"] == "asset"
+        assert meta_json["resolved_as"] == "snapshot"
         assert meta_json["sampled_timestamps_seconds"] == pytest.approx([0.2, 1.2], abs=0.05)
 
 

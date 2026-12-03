@@ -1,4 +1,4 @@
-"""Live HTTP journeys on the local dev stack. Database access is read-only."""
+"""Live HTTP journeys on the local dev stack. Template publication uses the evaluation catalog."""
 
 import asyncio
 import hashlib
@@ -128,7 +128,7 @@ def inputs(name, fixtures):
         "CASE-01": ("figure5",),
         "CASE-02": ("speaker", "harbour"),
         "CASE-03": ("city_clips", "music"),
-        "CASE-04": ("harbour",),
+        "CASE-04": ("harbour", "speaker"),
         "CASE-05": ("reference", "harbour"),
         "CASE-06": ("harbour", "speaker"),
         "CASE-07": (),
@@ -282,6 +282,12 @@ def decision(question, direction, opening):
     def answer(item):
         options = item.get("options") or []
         if options:
+            if item.get("allow_freeform") and (
+                item.get("slot") in {"production_direction", "visual_route", "sound_form"}
+                or ("声音" in item.get("question", "") and "提示音" in direction)
+                or ("旁白" in item.get("question", "") and "不加新旁白" in direction)
+            ):
+                return {"kind": "freeform", "text": direction}
             requested = {
                 "aspect": "16:9" if "横屏" in opening else None,
                 "duration": 6 if "六秒" in opening else None,
@@ -310,7 +316,7 @@ def decision(question, direction, opening):
 
 async def drive(case, fixtures, client, owner, folder, card):
     from app.skills import SKILL_REGISTRY
-    from scripts.eval_case_checks import check_case, browser_evidence, home_opening, stop_export, cache_state
+    from scripts.eval_case_checks import check_case, browser_evidence, home_opening, publish_case_template, delete_reused_source_project, stop_export, cache_state
 
     brief, files, library_ids = inputs(case.name, fixtures)
     mentions = await library_mentions(owner, library_ids)
@@ -321,12 +327,17 @@ async def drive(case, fixtures, client, owner, folder, card):
     observed_calls = set()
     proof = card["evidence"]
     for index, prompt in enumerate(case.turns, 1):
+        if index == 4 and case.name == "CASE-04":
+            proof["preview_after_delete"] = await delete_reused_source_project(client, owner, projects, versions, fixtures)
         new_project = index == 1 or (index == 3 and case.name in ("CASE-04", "CASE-06"))
         body = {}
         home = case.name == "CASE-06" and new_project
         if home:
             key = "harbour" if index == 1 else "speaker"
-            launch = await home_opening(client, index, prompt, fixtures[key], mentions, folder)
+            launch = await home_opening(client, index, prompt, fixtures[key], mentions, folder,
+                                        card_title=proof.get("published_template", {}).get("title"))
+            if index == 3 and launch["template"] != proof["published_template"]["skill_version_id"]:
+                raise ValueError("Home did not open the published version of the first cut")
             proof.setdefault("home_openings", []).append(launch)
             proof.setdefault("source_assets", {})[key] = launch["asset"]
             project = UUID(launch["project"])
@@ -385,15 +396,40 @@ async def drive(case, fixtures, client, owner, folder, card):
             endpoint = f"/api/v1/chat/messages/{last_row['id']}/answer"
             answer_body = decision(last_row["question"], prompt, case.turns[0])
             proof.setdefault("decisions", []).append({"index": index, "answer": answer_body})
-            if answer_body["kind"] == "freeform" and not (case.name in ("CASE-07", "CASE-08") and index == 3):
+            supplies_direction = answer_body["kind"] == "freeform" or any(
+                item.get("text") == prompt for item in answer_body.get("answers", ())
+            )
+            if supplies_direction and not (case.name in ("CASE-07", "CASE-08") and index == 3):
                 body = answer_body
             else:
                 clarification = await stream_turn(
                     client, endpoint, answer_body, folder / f"turn-{index}-decision.sse"
                 )
                 follow = clarification.done_payload.get("follow_up")
+                for further in range(3):
+                    if not follow or not follow.get("question"):
+                        break
+                    async with AsyncSessionLocal() as db:
+                        receipt = await db.get(Message, UUID(follow["id"]))
+                        permission = (receipt.intent or {}).get("media_permission")
+                    if permission:
+                        high = permission["quote"]["total"][1]
+                        approved = receipt.intent["tool"] == "export_video" and "导出" in prompt and 0 <= high <= budget
+                        reply = {"kind": "option", "option_id": "approve" if approved else "decline"}
+                        if approved:
+                            budget -= high
+                        proof.setdefault("quote_decisions", []).append(
+                            {"index": index, "tool": receipt.intent["tool"], "maximum": high, "answer": reply}
+                        )
+                    else:
+                        reply = decision(follow["question"], prompt, case.turns[0])
+                    clarification = await stream_turn(
+                        client, f"/api/v1/chat/messages/{follow['id']}/answer", reply,
+                        folder / f"turn-{index}-decision-{further+2}.sse",
+                    )
+                    follow = clarification.done_payload.get("follow_up")
                 if follow and follow.get("question"):
-                    raise ValueError("Another decision is needed before the scripted edit")
+                    raise ValueError("Clarifications did not converge before the requested edit")
                 await settle(project)
                 endpoint = "/api/v1/chat"
         started = time.monotonic()
@@ -521,9 +557,10 @@ async def drive(case, fixtures, client, owner, folder, card):
         items = [item for item in items if (opening_id, item["call_id"]) not in observed_calls]
         observed_calls.update((opening_id, item["call_id"]) for item in items)
         exchanges.append(items)
+        write_json(folder / "exchanges.json", exchanges)
         if case.name in ("CASE-02", "CASE-05"):
             for item in items:
-                if item["tool"] != "probe_reference_video" or not item["ok"]:
+                if item["tool"] != "probe_reference_video" or not item["ok"] or not item["media_refs"]:
                     continue
                 observed = json.loads(item["text"])
                 pages = {sheet["sha256"]: sheet["page"] for sheet in observed["contact_sheets"]}
@@ -545,7 +582,6 @@ async def drive(case, fixtures, client, owner, folder, card):
         card["turns"][-1] = asdict(score)
         version = await head(project)
         versions.append(version)
-        write_json(folder / "exchanges.json", exchanges)
         if version:
             write_json(
                 folder / f"version-{index}.json",
@@ -567,6 +603,8 @@ async def drive(case, fixtures, client, owner, folder, card):
             if not version:
                 raise ValueError("First cut missing before comparison")
             proof["first_delivery"] = await exported(client, owner, project, version, folder / "before")
+        if index == 2 and case.name == "CASE-06":
+            proof["published_template"] = await publish_case_template(client, owner, project, version, folder)
         if index == 2 and case.name in ("CASE-01", "CASE-07"):
             proof["cache_before"] = await cache_state(client, project, version)
         if index == 3 and case.name == "CASE-05" and version:

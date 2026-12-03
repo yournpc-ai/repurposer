@@ -237,8 +237,8 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
             is_public=True,
             tags=["institutional", "pulse"],
             compatible_styles=["institutional_dark"],
-            scope="user",
-            status="ready",
+            scope="platform",
+            status="curated",
         )
         bgm_row.use_count = 2
         await db.commit()
@@ -335,8 +335,8 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
             assert mm["compatible_styles"] == ["institutional_dark"]
             assert mm["tags"] == ["institutional", "pulse"]
             assert mm["mood"] == "institutional-pulse"
-            assert mm["scope"] == "user"
-            assert mm["status"] == "ready"
+            assert mm["scope"] == "platform"
+            assert mm["status"] == "curated"
             assert mm["instrumental"] is True
             assert mm["use_count"] == 2
 

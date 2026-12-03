@@ -116,7 +116,7 @@ _SHOW_MUSIC_CANDIDATES_TOOL = ChatTool(
     name="show_music_candidates",
     terminal=False,
     description=(
-        "按背景音乐需求从本地 Music 曲库展示最多五首可播放的真实曲目。候选在本轮结束时保存，不写素材、版本或 Run。"
+        "按背景音乐需求从平台策展曲库展示最多五首可播放的真实曲目。候选在本轮结束时保存，不写素材、版本或 Run。"
         "展示后结束本轮，不选择本轮刚产生的候选。曲库元数据不能作为试听依据。"
     ),
     params_model=ShowMusicCandidatesArgs,
@@ -241,7 +241,7 @@ def _video_material_tools() -> list[ChatTool]:
         ChatTool(
             name="probe_reference_video", terminal=False, batchable=True,
             params_model=ProbeReferenceVideoArgs,
-            description="Inspect a fixed reference video in this project. Returns time-labelled contact sheets, high-resolution candidate cut frames, measured audio onsets and energy sections, available ASR words and stream specs. Interpret the evidence visually.",
+            description="Analyse edit points in a designated reference film used as a model for another edit. Uploaded footage and talking-head takes are reviewed by prepare_video_materials. Returns time-labelled contact sheets, high-resolution candidate cut frames, measured audio onsets and energy sections, available ASR words and stream specs. Interpret the evidence visually.",
             presentation=ToolPresentation("read", "chat.activity.referenceProbe", "chat.activity.referenceProbeDone"),
         ),
         ChatTool(
@@ -264,7 +264,7 @@ def _video_material_tools() -> list[ChatTool]:
             terminal=False,
             batchable=True,
             quiet_interim=True,
-            description="准备所选网页，并导入选定素材（图片/视频/音频固定为不可变 SourceSnapshot，PDF/PPT/文稿等参考资料同批返回可读文本）、已交付视频或曲库音乐以供剪辑。等待处理完成后返回。结果含当前所有者范围内的 SourceSnapshot 标识与参考文档文本，可用作工具参数。视频默认提供有限的代表静帧，需要看清实拍细节或主体坐标时再调 inspect_source_frames。仅用户明确要求连续检查源视频时用 video_observation=continuous。search_music 或 select_music 返回的 Music ID 传入 material_music_ids，不传 material_asset_ids。只读现有媒体，不合成或渲染。",
+            description="准备所选网页，并导入选定素材（图片/视频/音频固定为不可变 SourceSnapshot，PDF/PPT/文稿等参考资料同批返回可读文本）、已交付视频或曲库音乐以供剪辑。等待处理完成后返回。结果含当前所有者范围内的 SourceSnapshot 标识与参考文档文本，可用作工具参数。短视频提供时间联系表、规格、音频特征和可用词轴。长视频或需要放大具体秒数时调用 inspect_source_frames。仅用户明确要求连续检查源视频时用 video_observation=continuous。search_music 或 select_music 返回的 Music ID 传入 material_music_ids，不传 material_asset_ids。只读现有媒体，不合成或渲染。",
             params_model=PrepareVideoMaterialsArgs,
             presentation=ToolPresentation(
                 kind="read", active_key="chat.activity.videoMaterials",
@@ -493,8 +493,7 @@ PLAN_READ_TOOLS = _enforce_domain_interim_whitelist([
     UPDATE_STEPS_TOOL,
     SET_STEP_STATUS_TOOL,
     *perception_chat_tools(
-        "get_understanding", "get_asset", "search_music", "search_voices", "search_transcript",
-        "get_segment", "get_web_page", "search_web", "list_project_media",
+        "search_music", "search_voices", "get_web_page", "search_web",
     ),
     *_video_project_tools(),
 ])

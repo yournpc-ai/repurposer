@@ -163,7 +163,7 @@ def _slot_paths(clip):
         yield ("object", "text"), "text"
 
 
-def _numbered_words(original, code, kinds, *, timed=False):
+def _numbered_words(original, code, kinds, *, timed=False, source_positions=None):
     words = derive_text_parts(original, "word")
     visible = [not all(unicodedata.category(c).startswith("P") for c in word.text) for word in words]
     if words and not any(visible):
@@ -177,6 +177,8 @@ def _numbered_words(original, code, kinds, *, timed=False):
         start, end = word.text_range.start, word.text_range.end
         gap = original[cursor:start]
         pieces.append(gap)
+        if source_positions is not None:
+            source_positions.extend(range(cursor, start))
         length += len(gap)
         if gap:
             previous_code = False
@@ -185,6 +187,8 @@ def _numbered_words(original, code, kinds, *, timed=False):
         if visible[i]:
             if previous_code:
                 pieces.append(" ")
+                if source_positions is not None:
+                    source_positions.append(start)
                 length += 1
             replacement = code
             previous_code = True
@@ -211,9 +215,13 @@ def _numbered_words(original, code, kinds, *, timed=False):
                 else:
                     empty_positions.add(length)
         pieces.append(replacement)
+        if source_positions is not None:
+            source_positions.extend(start + i * (end - start) // len(replacement) for i in range(len(replacement)))
         spans.append((length, length + len(replacement)))
         length += len(replacement)
     pieces.append(original[cursor:])
+    if source_positions is not None:
+        source_positions.extend(range(cursor, len(original)))
     text = "".join(pieces)
     parts = derive_text_part_families(text, kinds - {"word"})
     if keep_words:
@@ -227,8 +235,8 @@ def _numbered_words(original, code, kinds, *, timed=False):
 
 def _numbered_text(clip, number, code):
     obj = clip["object"]
-    if obj.get("spans"):
-        raise ValueError("Template text replacement does not support rich text spans yet.")
+    rich_spans = obj.get("spans")
+    source_positions = [] if rich_spans else None
     old = obj["parts"]
     old_kinds = {part["part_id"]: part["kind"] for part in old}
     targeted = {old_kinds[a["target_text_part_id"]] for a in clip["animations"] if a.get("target_text_part_id")}
@@ -237,7 +245,7 @@ def _numbered_text(clip, number, code):
     if windows:
         kinds.add("word")
     original = obj["text"]
-    if "grapheme" in targeted:
+    if "grapheme" in targeted or (rich_spans and not (targeted or windows)):
         # Preserve every grapheme as well as any simultaneous word/line targets.
         # Replacing an internal hyphen with a digit keeps its enclosing word whole.
         words = derive_text_parts(original, "word")
@@ -245,6 +253,8 @@ def _numbered_text(clip, number, code):
         for i, grapheme in enumerate(derive_text_parts(original, "grapheme")):
             start, end = grapheme.text_range.start, grapheme.text_range.end
             pieces.append(original[cursor:start])
+            if source_positions is not None:
+                source_positions.extend(range(cursor, start))
             while wi < len(words) and words[wi].text_range.end <= start:
                 wi += 1
             inside = wi < len(words) and words[wi].text_range.start < start < words[wi].text_range.end
@@ -255,15 +265,32 @@ def _numbered_text(clip, number, code):
             else:
                 replacement = "·"
             pieces.append(replacement)
+            if source_positions is not None:
+                source_positions.extend([start] * len(replacement))
             cursor = end
         pieces.append(original[cursor:])
+        if source_positions is not None:
+            source_positions.extend(range(cursor, len(original)))
         text = "".join(pieces)
         parts = derive_text_part_families(text, kinds)
     elif targeted or windows:
-        text, parts = _numbered_words(original, code, kinds, timed=bool(windows))
+        text, parts = _numbered_words(original, code, kinds, timed=bool(windows), source_positions=source_positions)
     else:
         text = code
         parts = derive_text_part_families(text, kinds)
+    if rich_spans:
+        # Assign each public character its original run's paint, replacing every private string.
+        from bisect import bisect_left
+        if "".join(span["text"] for span in rich_spans) != original or len(source_positions) != len(text):
+            raise ValueError("Rich text ranges do not cover the template title.")
+        public_spans, original_end, left = [], 0, 0
+        for span in rich_spans:
+            original_end += len(span["text"])
+            right = bisect_left(source_positions, original_end, lo=left)
+            if right > left:
+                public_spans.append({**span, "text": text[left:right]})
+            left = right
+        obj["spans"] = public_spans
     remap = {}
     for kind in targeted:
         before = [part["part_id"] for part in old if part["kind"] == kind]
@@ -584,6 +611,7 @@ def audit_template(spec, slots, files, facts):
             if obj["kind"] == "text":
                 text = obj["text"]
                 if ("object.text" not in codes or not _is_numbered_text(text, codes["object.text"])
+                        or (obj.get("spans") and "".join(s["text"] for s in obj["spans"]) != text)
                         or any(p["text"] not in text for p in obj.get("parts", []))):
                     issues.append(_issue(cid, "private_text", "Retained text or text parts are missing a numbered replacement.",
                                          slot_code=codes.get("object.text")))
@@ -757,8 +785,10 @@ def template_reference_context(version) -> dict:
         slots = []
         for slot in blueprint["slots"]:
             role, clip = clips[slot["clip_id"]]
+            # A timeline-level overlay may span several scenes. Its range is authoritative.
+            scene_number = scenes[slot["scene_id"]] if slot["scene_id"] is not None else None
             slots.append({"code": slot["code"], "kind": slot["kind"], "role": role,
-                          "scene": scenes[slot["scene_id"]], "range": clip["range"],
+                          "scene": scene_number, "range": clip["range"],
                           "aspect_ratio": slot["aspect_ratio"], "label": slot["label_en"]})
         return {"version_id": str(version.id), "timebase": timing["timebase"], "fps": spec["fps"],
                 "width": spec["width"], "height": spec["height"],

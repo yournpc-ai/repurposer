@@ -174,10 +174,11 @@ const textShadowSchema = z
 
 export const textBackgroundModes = ["box", "pill", "line", "tape", "slant", "brush"] as const;
 export const textTransforms = ["none", "uppercase"] as const;
+const textFinishSchema = z.enum(["chrome", "outline", "gradient_pill", "split_ink", "neon"]);
 
 const textStyleSchema = z
   .object({
-    finish: z.enum(["chrome","outline","gradient_pill","split_ink","neon"]).optional(),
+    finish: textFinishSchema.optional(),
     font_size: z.number().int().positive().max(400),
     color: hexColor,
     background: hexColor.nullable(),
@@ -750,6 +751,7 @@ export const headlineTreatments = [
 
 const videoCaptionStyleSchema = z
   .object({
+    finish: textFinishSchema.optional(),
     color: hexColor,
     weight: z.union([
       z.literal(400),
@@ -832,11 +834,11 @@ export const videoSpecSchema = z
       .strict(),
   })
   .strict().superRefine((spec, ctx) => {
-    const sceneIds = new Set(spec.tracks.filter(t => t.kind === "visual" && t.role === "main").flatMap(t => t.clips.map(c => c.scene_id)));
+    const sceneIds = new Set(spec.tracks.filter(t => t.kind === "visual" && (t.role === "main" || t.role === "title")).flatMap(t => t.clips.map(c => c.scene_id)));
     const programs = spec.scene_programs ?? [];
     if (new Set(programs.map(p => p.scene_id)).size !== programs.length ||
         programs.some(p => !sceneIds.has(p.scene_id)))
-      ctx.addIssue({ code: "custom", path: ["scene_programs"], message: "Declare at most one program per named main scene" });
+      ctx.addIssue({ code: "custom", path: ["scene_programs"], message: "Declare at most one program per scene with main footage or titles" });
     const sourceFrame = (tick: number) => ticksToFrames(tick, SOURCE_TICKS_PER_SECOND, spec.fps.num, spec.fps.den);
     spec.tracks.forEach((track, ti) => track.clips.forEach((clip, ci) => {
       const curve = clip.source_time_curve;

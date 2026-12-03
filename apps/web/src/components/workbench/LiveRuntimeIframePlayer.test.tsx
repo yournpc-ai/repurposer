@@ -38,6 +38,7 @@ function descriptor(identity: RuntimeIdentity): HtmlRuntimePreview {
     audio_buses: ["voice", "music", "sfx", "foley"].map(bus => ({ bus, fx_chain: { version: 1, nodes: [] } })),
   }
   return {
+    opening_frame: 0,
     entry_url: "http://localhost/preview/" + identity.version_id + "/index.html", manifest,
     audio_events: [{
       bus: "voice", source_sha256: "f".repeat(64), start_sample: 0, duration_samples: 48000,
@@ -53,7 +54,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount() {
+function mount(openingFrame = 0) {
   const editor = createRef<MentionEditorHandle>()
   const onChange = vi.fn<(text: string, mentions: ChatMention[]) => void>()
   const onCite = vi.fn((mention: ChatMention) => {
@@ -62,7 +63,7 @@ function mount() {
   })
   const view = (identity: RuntimeIdentity) => (
     <I18nextProvider i18n={english}>
-      <LiveRuntimeIframePlayer preview={descriptor(identity)} versionId={identity.version_id}
+      <LiveRuntimeIframePlayer preview={{ ...descriptor(identity), opening_frame: openingFrame }} versionId={identity.version_id}
         compositionId={compositionId} contentDigest={identity.content_digest} onCite={onCite} />
       <MentionEditor ref={editor} onChange={onChange} onSubmit={vi.fn()} />
     </I18nextProvider>
@@ -194,6 +195,26 @@ function frameClock() {
     await act(async () => { waiting.forEach(fn => fn(now)) })
   }
 }
+
+it("selects the parked title frame and starts playback from zero", async () => {
+  frameClock()
+  const app = mount(12)
+  const transport = runtime(app.frame(), original)
+  await transport.send({ type: "ready" })
+  const [poster] = transport.requests("seek")
+  expect(poster.frame).toBe(12)
+  await transport.send({ type: "seeked", request_id: poster.request_id, frame: 12 })
+  await clickPoint(surface("point"), 90, 170)
+  const [hit] = transport.requests("hit_test")
+  await transport.send({ type: "hit_result", request_id: hit.request_id, hit: object })
+  fireEvent.click(screen.getByRole("button", { name: "Reference Scene 1 · Selection 1 in chat" }))
+  expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { frame: 12 } }])
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Play draft" })) })
+  const [, start] = transport.requests("seek")
+  expect(start.frame).toBe(0)
+  await transport.send({ type: "seeked", request_id: start.request_id, frame: 0 })
+  expect(audio.play).toHaveBeenCalledWith(0)
+})
 
 it("advances playback through acknowledged, serial seeks and stops the clock on pause", async () => {
   const advance = frameClock()

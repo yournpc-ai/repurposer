@@ -25,16 +25,34 @@ MEDIA = Path(__file__).resolve().parents[1] / "fixtures/video_project/media"
 ])
 async def test_fixed_source_matches_worker_and_reuses_measured_bytes(database, monkeypatch, tmp_path, filename, kind, prepare):
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
+    calls = []
+    def transcribe(path):
+        calls.append(path)
+        return {"words": [{"word": "hello", "start": 0., "end": .5}], "language": "en", "transcript": "hello"}
+    monkeypatch.setattr("app.providers.asr.transcribe", transcribe)
     owner = await _user(database)
     project = await _project(database, owner)
-    data = (MEDIA / filename).read_bytes()
+    path = MEDIA / filename
+    if kind == AssetType.VIDEO:
+        import av
+        path = tmp_path / "short.mp4"
+        with av.open(str(MEDIA / filename)) as source, av.open(str(path), "w") as output:
+            streams = {s.index: output.add_stream_from_template(s) for s in source.streams}
+            for packet in source.demux():
+                if packet.dts is None:
+                    continue
+                if packet.dts * packet.time_base >= 3:
+                    break
+                packet.stream = streams[packet.stream.index]
+                output.mux(packet)
+    data = path.read_bytes()
     key = f"{owner}/projects/{project}/{filename}"
     await storage.save(key, data, content_type="video/mp4" if kind == AssetType.VIDEO else "audio/wav")
     async with database() as db:
         asset = Asset(user_id=owner, project_id=project, type=kind, file_url=key)
         db.add(asset)
         await db.flush()
-        measured = await _audio_profile_processor(asset, ProcessResult(local_path=MEDIA / filename))
+        measured = await _audio_profile_processor(asset, ProcessResult(local_path=path))
         snapshot = await prepare(db, asset, owner_id=owner)
         assert measured.meta["audio_profile"] == asset.meta["audio_profile"] == snapshot.meta["audio_profile"]
         assert snapshot.digest == hashlib.sha256(await storage.read(snapshot.storage_key)).hexdigest()
@@ -44,7 +62,10 @@ async def test_fixed_source_matches_worker_and_reuses_measured_bytes(database, m
         await db.commit()
     async with database() as db:
         asset = await db.get(Asset, aid)
-        assert (await prepare(db, asset, owner_id=owner)).id == sid
+        again = await prepare(db, asset, owner_id=owner)
+        assert again.id == sid
+        if kind == AssetType.VIDEO:
+            assert len(calls) == 1 and again.meta["words"] == asset.meta["words"]
 
 
 async def test_inspect_clip_and_reload_project_pinned_profile(database, monkeypatch, tmp_path):
@@ -95,7 +116,7 @@ async def test_upload_worker_profiles_dormant_media_once_and_preserves_concurren
     import asyncio
     from unittest.mock import AsyncMock
 
-    from app.chat.perception.executes import _stamp_processing_requested
+    from app.tools.video.design import request_asset_processing
     from app.models.schemas import AssetStatus
     from app.pipeline import asset_processing as worker
 
@@ -108,7 +129,7 @@ async def test_upload_worker_profiles_dormant_media_once_and_preserves_concurren
         return MEDIA / "music-corporate-16s.wav"
 
     monkeypatch.setattr(worker, "AsyncSessionLocal", database)
-    monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
+    monkeypatch.setattr("app.tools.video.design.AsyncSessionLocal", database)
     monkeypatch.setattr(worker, "download_to_cache", cached_file)
     activity = AsyncMock()
     monkeypatch.setattr(worker, "_record_reading_activity", activity)
@@ -123,7 +144,7 @@ async def test_upload_worker_profiles_dormant_media_once_and_preserves_concurren
             await asyncio.wait_for(waiting.wait(), 5)
             assert await worker.claim_pending_asset(db) is None
             if request_read:
-                await _stamp_processing_requested(project)
+                await request_asset_processing(owner, {row.id})
         finally:
             release.set()
             await processing

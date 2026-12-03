@@ -583,7 +583,7 @@ async def _snapshot_audio_bytes(
     identity: UUID | None = None,
     analyze: bool = False,
 ) -> SourceSnapshot:
-    content_type = "audio/wav" if suffix == ".wav" else "audio/mpeg"
+    content_type = {".wav": "audio/wav", ".m4a": "audio/mp4"}.get(suffix, "audio/mpeg")
     key, digest = await store_source_bytes(data, suffix, content_type, directory=directory)
     container = av.open(io.BytesIO(data), mode="r")
     try:
@@ -814,15 +814,33 @@ async def _snapshot_video_bytes(
             "width": width,
             "height": height,
             "has_audio": bool(container.streams.audio),
+            "fps": float(stream.average_rate) if stream.average_rate else None,
+            "codec": stream.codec_context.name,
         }
     finally:
         container.close()
 
     if media["has_audio"]:
         meta["audio_profile"] = await _source_audio_profile(db, asset, data, digest)
-        identity = uuid5(identity or asset.id, "audio-profile-v1:" + canonical_json_hash(
-            {key: value for key, value in meta.items() if key != "audio_profile"}
-        ))
+        if asset is not None and duration_ticks <= 60 * SOURCE_TIMEBASE:
+            if "words" not in (asset.meta or {}):
+                # Generated library clips can already be complete before their first ASR read.
+                from tempfile import NamedTemporaryFile
+                from app.providers.asr import transcribe
+
+                await db.flush([asset])
+                await db.refresh(asset, attribute_names=["meta", "transcript"], with_for_update=True)
+                if "words" not in (asset.meta or {}):
+                    with NamedTemporaryFile(suffix=suffix) as local:
+                        local.write(data)
+                        local.flush()
+                        speech = await asyncio.to_thread(transcribe, Path(local.name))
+                    asset.transcript = speech["transcript"]
+                    asset.meta = {**(asset.meta or {}), "words": speech["words"], "language": speech["language"]}
+            meta.update(transcript=asset.transcript, words=asset.meta["words"], language=asset.meta.get("language"))
+    identity = uuid5(identity or asset.id, "video-facts:" + canonical_json_hash(
+        {**{key: value for key, value in meta.items() if key != "audio_profile"}, "media": media}
+    ))
 
     return await register_snapshot(
         db,
@@ -858,7 +876,7 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
     if expected_digest is not None and actual_digest != expected_digest:
         raise ValueError(f"music {track.id} bytes do not match meta.content_sha256")
     suffix = Path(source_key).suffix.lower() or f".{AUDIO_EXT}"
-    content_type = "audio/wav" if suffix == ".wav" else "audio/mpeg"
+    content_type = {".wav": "audio/wav", ".m4a": "audio/mp4"}.get(suffix, "audio/mpeg")
     key, digest = await store_source_bytes(data, suffix, content_type, directory=directory)
 
     container = av.open(io.BytesIO(data), mode="r")

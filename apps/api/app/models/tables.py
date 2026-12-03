@@ -181,8 +181,7 @@ class Asset(Base):
     # 休眠素材 (ADR-102 §1): NULL = dormant — uploaded but nobody has asked
     # for the content (the worker's claim loop requires non-NULL, so a
     # dormant asset is never processed: discarded/materials cost zero).
-    # Stamped by the ONLY two request seats: get_understanding's read
-    # attempt (chat) and the run birthplace (production prerequisite).
+    # Preparation requests and production prerequisites wake the selected asset.
     processing_requested_at = Column(DateTime(timezone=True), nullable=True)
     processing_error = Column(Text, nullable=True)
     attempt = Column(Integer, nullable=False, default=0)

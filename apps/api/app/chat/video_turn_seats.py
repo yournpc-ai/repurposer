@@ -467,7 +467,7 @@ def _shared_material_summary(facts: dict) -> str:
 
 
 async def prepare_video_materials_seat(
-    *, project: Project, args: Any, turn_id: UUID | None = None,
+    *, project: Project, args: Any, turn_id: UUID | None = None, observed_videos: set[UUID] | None = None,
 ) -> ToolObservation:
     from app.agents.errors import AgentStopError
     from app.tools.research.capture import CaptureError
@@ -475,7 +475,7 @@ async def prepare_video_materials_seat(
 
     try:
         facts, images = await prepare_video_materials(
-            owner_id=project.user_id, project_id=project.id, args=args, turn_id=turn_id,
+            owner_id=project.user_id, project_id=project.id, args=args, turn_id=turn_id, observed_videos=observed_videos,
         )
     except (DesignError, ValueError, AgentStopError, CaptureError, OSError) as exc:
         return ToolObservation(f"Material preparation rejected: {exc}", ok=False)

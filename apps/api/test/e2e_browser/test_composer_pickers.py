@@ -37,3 +37,35 @@ async def test_scroll_composer_pickers(studio):
         await editor.press("Enter")
         await expect(menu).to_have_count(0)
         await expect(editor).to_contain_text(last_label)
+
+
+@pytest.mark.e2e_browser
+@pytest.mark.asyncio
+async def test_composer_uploads_music_formats_as_audio(studio, tmp_path):
+    import os
+    import subprocess
+
+    from sqlalchemy import select
+    from app.models.tables import Asset
+    from app.providers import storage
+    from test.support.chat_http import tool
+
+    chooser = studio.page.locator('input[type="file"][multiple]').first
+    for ext, mime in (("mp3", "audio/mpeg"), ("wav", "audio/wav"), ("m4a", "")):
+        path = tmp_path / f"my-music.{ext}"
+        subprocess.run([os.getenv("ROOKIE_FFMPEG", "ffmpeg"), "-loglevel", "error", "-f", "lavfi",
+                        "-i", "sine=frequency=440:duration=0.25", str(path)], check=True)
+        async with studio.page.expect_response(lambda r: r.request.method == "POST" and
+                                                r.url.endswith(f"/projects/{studio.project}/assets")) as pending:
+            await chooser.set_input_files({"name": path.name, "mimeType": mime, "buffer": path.read_bytes()})
+        assert (await pending.value).ok
+    async with studio.database() as db:
+        assets = list(await db.scalars(select(Asset).where(Asset.project_id == studio.project,
+                                                           Asset.title.like("my-music.%"))))
+        assert len(assets) == 3 and all(a.type == "audio" for a in assets)
+        for asset in assets:
+            assert await storage.read(asset.file_url) == (tmp_path / asset.title).read_bytes()
+    studio.script(tool("answer", {}, "The three recordings are attached."))
+    response = await studio.send("Keep my music with this project.")
+    attachments = response.request.post_data_json["attachments"]
+    assert {a["id"] for a in attachments} == {str(a.id) for a in assets}

@@ -90,6 +90,7 @@ def cost_usd(cost: dict | None) -> float:
         token_cost = price_tokens(
             int(cost.get("prompt_tokens") or 0),
             int(cost.get("completion_tokens") or 0),
+            model=cost.get("model"), cached_tokens=int(cost.get("cached_tokens") or 0),
         )
     return token_cost + float(cost.get("fixed_cost") or 0.0)
 

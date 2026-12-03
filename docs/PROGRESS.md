@@ -8,7 +8,7 @@
 - **Wave 0（强前置收口）**：`WS-0A` 全仓 `@repurposer` → `@rookie/*`、核对 `rookie` DB 基线；`WS-0B` 彻底退役 Remotion 与 `GeneratorObject`、冻结纯 HTML `SceneProgram` 与新代对象 Schema；`WS-0C` TOS 分域（`{user_id}/library/` 用户永久资产库 + `{user_id}/projects/{project_id}/` 项目目录，严禁混入 `demo/`）。
 - **Wave 1（核心原子并行）**：`WS-1A` 音频 `audio_profile`（振幅波形 + ±10ms Onset + 气口低谷）、`WS-1B` 视觉生成与 B-Roll 统一（MiniMax H3 视频生成试点入库复用）、`WS-1C` 端侧轻量 ONNX 人像抠像 `extract_subject`、`WS-1D` `TextObject` 富文本/多层描边/路径排字与 `ShapeObject`/开源贴纸升维。
 - **Wave 2（编排与 Skill 并行）**：`WS-2A` 批量轨道事务、`WS-2B` HTML 动态程序安全沙箱 + 统一 `Use template` / `Use prompt` 入口、`WS-2C` 细粒度场景化 Skill（如口播 Top 3 独立拆 Skill）+ `/` 占位符 + 启发式参考看片。
-- **Wave 3（WS-3A 进行中）**。八条四轮 Chat 剧本已接入 `make eval-chat`。全仓确定性门禁和 18 条浏览器 E2E 已通过。浏览器已验证，点选标题后发送到 Chat 的对象与服务端持久化的对象一致。真实口播导出暴露了长音量包络超过 FFmpeg 表达式解析深度的问题，144 个关键帧的实际解码回归已覆盖该修复。隔离实跑已取得口播与参考视频的对话记录、旅行短片和三幕标题片的对照初稿，以及 Stop 预占全额释放后的 1080p 续改成片。八案尚未全通过。图 5 原稿、城市实拍与鼓点、原 H3 资产所属账户的 Studio 登录态仍待提供。本地 Home 有 12 张提示词卡，模板卡为 0。运行入口见 [测试指南](TESTING.md#live-multi-turn-chat-evaluation)，本机逐案结果见 [WS-3A 评测报告](../scratch/eval-chat/ws-3a/EVAL_REPORT.md)。
+- **Wave 3（WS-3A 进行中）**。图 5 原稿、十段实拍、上传鼓点与两条既有 H3 素材已备齐。充值后 MiniMax-M3.1-Flash 返回 HTTP 200 并完成真实 Studio 对话。当前 8/8 案已计分，0/8 案达到全部验收条件。 真实 Chat 已验证跨项目删源后的导出、Live 标题局部编辑、Stop 退款后重新交付和策展音乐模板发布。全栈确定性测试和 19 项浏览器端到端测试通过。卡点、轮内工具调用数与交付超时仍有失败。见[逐案报告](../scratch/eval-chat/ws-3a/acceptance/EVAL_REPORT.md)与[测试指南](TESTING.md#live-multi-turn-chat-evaluation)。
 
 ### 0.1 仍需验证的边界
 

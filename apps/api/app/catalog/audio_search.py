@@ -22,6 +22,7 @@ async def search_audio(
     genre=None,
     pacing=None,
     instrumental_only=False,
+    platform_catalog=False,
 ):
     music = model is Music
     owner = model.generated_by_user_id if music else model.owner_id
@@ -34,6 +35,8 @@ async def search_audio(
         model.status.in_(("curated", "ready")),
         or_(public, owner == owner_id) if owner_id else public,
     )
+    if platform_catalog:
+        stmt = stmt.where(Music.scope == "platform", Music.is_public.is_(True), Music.status == "curated")
     for field, value in (("energy", energy), ("genre", genre), ("bpm", bpm), ("pacing", pacing)):
         if value is not None:
             stmt = stmt.where(getattr(model, field) == value)

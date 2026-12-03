@@ -252,11 +252,12 @@ def build_insert_visual_ops(
             raise ValueError("Video overlays require both source_start_seconds and source_end_seconds.")
         if source_end_seconds <= source_start_seconds:
             raise ValueError("source_end_seconds must exceed source_start_seconds.")
-        src_start = output_ticks_to_source_ticks(seconds_to_ticks(source_start_seconds, rate), rate)
-        src_end = output_ticks_to_source_ticks(seconds_to_ticks(source_end_seconds, rate), rate)
+        src_start = seconds_to_ticks(source_start_seconds, SOURCE_TIMEBASE)
+        src_end = seconds_to_ticks(source_end_seconds, SOURCE_TIMEBASE)
         if src_end > source_duration_ticks:
             raise ValueError(
-                f"source_end_seconds ({source_end_seconds}s) exceeds video duration ({source_duration_ticks / SOURCE_TIMEBASE:.2f}s)."
+                f"source_end_seconds ({source_end_seconds}s) exceeds video duration "
+                f"({source_duration_ticks / SOURCE_TIMEBASE}s)."
             )
         src_out_ticks = source_ticks_to_output_ticks(src_end - src_start, rate)
         expected_out_ticks = quantize_ticks(Fraction(src_out_ticks) / Fraction(str(playback_rate)))

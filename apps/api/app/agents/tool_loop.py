@@ -639,6 +639,7 @@ class ToolLoopAgent:
         on_interim_prose: _Hook | None = None,
         on_loop_event: _Hook | None = None,
         should_stop_rejection: RejectionStop | None = None,
+        reuse_observation: Callable[[str, Any], ToolObservation | None] | None = None,
         refresh_context: Callable[[], Awaitable[ContextSnapshot]] | None = None,
         restore_context: Callable[..., Awaitable[ConversationHistory]] | None = None,
         on_context_event: _Hook | None = None,
@@ -934,22 +935,15 @@ class ToolLoopAgent:
                     summarized.append(observation_tail[index]["tool_call_id"])
             batch_keys.clear()
 
-            # Compact only under pressure. Preserve protocol pairs, the two newest
-            # media results, and NEVER strip media from the immediately preceding
-            # iteration before the model has seen it once (e.g. parallel multi-clip
-            # inspect_source_frames batches).
-            if len(media_summaries) > 2:
-                from app.chat.conversation_context import text_cost
-
-                if len(media_summaries) > 3 or text_cost(observation_tail) > 120_000:
-                    for index in list(media_summaries)[:-2]:
-                        summary_text, added_iter = media_summaries[index]
-                        if added_iter >= iteration - 1:
-                            continue
-                        media_summaries.pop(index, None)
-                        message = observation_tail[index]
-                        observation_tail[index] = {**message, "content": summary_text}
-                        summarized.append(message["tool_call_id"])
+            # Keep the latest two observations and show every fresh parallel result once.
+            for index in list(media_summaries)[:-2]:
+                summary_text, added_iter = media_summaries[index]
+                if added_iter >= iteration - 1:
+                    continue
+                media_summaries.pop(index, None)
+                message = observation_tail[index]
+                observation_tail[index] = {**message, "content": summary_text}
+                summarized.append(message["tool_call_id"])
             feedback = (
                 [{"role": "user", "content": pending_rejection_feedback}]
                 if pending_rejection_feedback is not None else []
@@ -1347,6 +1341,14 @@ class ToolLoopAgent:
                         continue
                     if has_non_terminal and declared is not None and declared.terminal:
                         continue
+                    if reuse_observation and declared and declared.batchable and declared.params_model:
+                        try:
+                            model_params = declared.params_model.model_validate(request.arguments)
+                        except ValidationError:
+                            pass  # The dispatch path projects the validation failure.
+                        else:
+                            if reuse_observation(request.name, model_params) is not None:
+                                continue
                     member = BatchMember(group_id, wire["id"], request.name, index, len(wire_calls),
                                          presentation.active_key if presentation else None)
                     members[wire["id"]] = member
@@ -1526,7 +1528,7 @@ class ToolLoopAgent:
                 c.name in by_name and by_name[c.name].independent_media for c in result.tool_calls
             )
             paused_member = None
-            if group_id and (media_group or all(c.name in by_name and by_name[c.name].snapshot_read for c in result.tool_calls)):
+            if group_id and len(members) == len(wire_calls) and (media_group or all(c.name in by_name and by_name[c.name].snapshot_read for c in result.tool_calls)):
                 try:
                     parallel_params = [by_name[c.name].params_model.model_validate(c.arguments)
                                        for c in result.tool_calls]
@@ -1597,14 +1599,9 @@ class ToolLoopAgent:
                     if stopped is not None:
                         return stopped
                     continue
-                # 读容忍 at the loop boundary (打字机律牙①'s loop form): the
-                # retired wire habits drop silently — "type"/"kind" naming keys
-                # (the tool's name already carries both), a "prose" speech key
-                # (speech belongs to the content channel — misplaced speech
-                # still reads as speech when the channel stayed empty).
+                # The tool owns its arguments, including discriminators like
+                # scene-program kind. Speech is projected through the content channel.
                 raw = dict(call.arguments)
-                raw.pop("type", None)
-                raw.pop("kind", None)
                 habit_prose = raw.pop("prose", None) or ""
                 if not prose_handled and not prose.strip() and isinstance(habit_prose, str):
                     prose = habit_prose
@@ -1720,6 +1717,11 @@ class ToolLoopAgent:
                             return stopped
                         continue
                 tool = dispatch_tool
+                if reuse_observation and not is_correction and not tool.terminal:
+                    previous = reuse_observation(dispatch_name, params)
+                    if previous is not None:
+                        await remember(call, call_id, previous)
+                        continue
                 if is_correction:
                     assert candidate_record is not None and correction_merge is not None
                 # Read speech lands before execution. Terminal speech belongs to its

@@ -339,6 +339,17 @@ class ConversationContext:
         selected, omitted = select_items(items, current_turn=self.turn_id, valid_turns=valid_turns,
             keys=snapshot.keys if snapshot else frozenset(), skill_reference=self.skill_reference,
             budget=max(0, budget - used - 3000), held_calls=self.held_calls, active_skills=skills)
+        # History and fresh tool results share a two-observation image budget.
+        slots = 2 - sum(
+            message.get("role") == "tool" and isinstance(message.get("content"), list)
+            for message in assembled_messages
+        )
+        for item in reversed(selected):
+            if item.get("media_refs"):
+                if slots <= 0:
+                    item["media_refs"] = []
+                    item["text"] = item.get("project_text") or item["text"]
+                slots -= 1
         images, media_notes = await self._media(selected)
         # Reuse the single wire projection for actual media content parts.
         from app.agents.tool_loop import observation_wire_content

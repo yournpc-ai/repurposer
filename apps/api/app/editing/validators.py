@@ -538,10 +538,10 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
 
     if content.timeline.scene_programs:
         main_scenes = {clip.scene_id for track in content.timeline.tracks
-                       if track.kind == "visual" and track.role == "main" for clip in track.clips}
+                       if track.kind == "visual" and track.role in {"main", "title"} for clip in track.clips}
         program_scenes = [program["scene_id"] for program in content.timeline.scene_programs]
         if len(set(program_scenes)) != len(program_scenes) or set(program_scenes) - main_scenes:
-            _fail(problems, "declare at most one scene program per named main scene")
+            _fail(problems, "declare at most one program per scene with main footage or titles")
 
     for track in content.timeline.tracks:
         if track.role in {"voice", "sfx", "foley"} and track.kind != "audio":

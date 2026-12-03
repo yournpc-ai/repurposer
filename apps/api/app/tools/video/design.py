@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import time
 from copy import deepcopy
@@ -16,7 +17,7 @@ from pydantic import (
     Field,
     model_validator,
 )
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.errors import AgentOutputError, AgentStopError
@@ -397,6 +398,21 @@ async def _await_captures_settled(
         await asyncio.sleep(_CAPTURE_SETTLE_POLL_S)
 
 
+async def request_asset_processing(owner_id: UUID, asset_ids: set[UUID]) -> None:
+    from sqlalchemy import update
+
+    from app.models.tables import now_utc
+
+    async with AsyncSessionLocal() as session:
+        await session.execute(update(Asset).where(
+            Asset.id.in_(asset_ids),
+            Asset.user_id == owner_id,
+            Asset.processing_status.in_((AssetStatus.PENDING, AssetStatus.PROCESSING)),
+            Asset.processing_requested_at.is_(None),
+        ).values(processing_requested_at=now_utc()))
+        await session.commit()
+
+
 async def _await_media_settled(db: AsyncSession, owner_id: UUID, asset_ids: set[UUID]) -> None:
     deadline = time.monotonic() + _CAPTURE_SETTLE_WAIT_S
     await asyncio.sleep(_CAPTURE_SETTLE_POLL_S)
@@ -633,7 +649,8 @@ async def _fixed_media_inputs(
     *,
     omitted: list[dict[str, str]],
     continuous_video: bool = False,
-    evidence: dict[str, Any] | None = None,
+    observed_videos: set[UUID] | None = None,
+    evidence: dict[str, Any],
 ) -> list[Any]:
     """Attach bounded model evidence without changing the fixed builder source."""
     import base64
@@ -652,7 +669,11 @@ async def _fixed_media_inputs(
     items: list[Any] = []
     fixed = [snapshot for snapshot in snapshots if snapshot.kind in {"image", "video"}]
     for snapshot in fixed:
-        if len(items) >= 4:
+        short_video = snapshot.kind == "video" and 0 < (snapshot.duration_ticks or 0) <= 60 * SOURCE_TIMEBASE
+        if short_video and observed_videos is not None and snapshot.id in observed_videos:
+            evidence[str(snapshot.id)] = {"mode": "already_observed", "scope": "full_source"}
+            continue
+        if len(items) >= 4 and not short_video:
             omitted.append({
                 "snapshot_id": str(snapshot.id), "view_id": "", "part": snapshot.kind,
                 "reason": "media attachment budget",
@@ -667,7 +688,7 @@ async def _fixed_media_inputs(
             if item is not None:
                 items.append(item)
                 continue
-        elif continuous_video:
+        elif continuous_video and not short_video:
             item = await media_input_for_video_source(
                 snapshot.storage_key,
                 duration_seconds=(snapshot.duration_ticks or 0) / SOURCE_TIMEBASE,
@@ -687,12 +708,38 @@ async def _fixed_media_inputs(
                     frames = await asyncio.to_thread(
                         representative_source_frames,
                         path,
+                        max_frames=min(9, max(3, math.ceil(snapshot.duration_ticks / SOURCE_TIMEBASE / 3))) if short_video else 3,
                         duration_seconds=(snapshot.duration_ticks or 0) / SOURCE_TIMEBASE,
                     )
                 except (ReviewError, OSError, ValueError, av.FFmpegError):
                     frames = []
                 finally:
                     path.unlink(missing_ok=True)
+                if short_video:
+                    from app.tools.video.contact_sheet import build_contact_sheets
+
+                    if not frames:
+                        raise DesignError("The selected short video could not be sampled.")
+                    media = (snapshot.meta or {}).get("media") or snapshot.meta
+                    sheets = await asyncio.to_thread(build_contact_sheets, frames, width=media["width"], height=media["height"])
+                    times = [round(frame.time_seconds, 4) for frame in frames]
+                    for sheet in sheets:
+                        items.append(MediaInput(type=MediaInputType.IMAGE, mime="image/jpeg",
+                            data_url="data:image/jpeg;base64," + base64.b64encode(sheet.jpeg).decode("ascii"),
+                            caption=f"Source {snapshot.id}, chronological samples at {times} source seconds."))
+                    evidence[str(snapshot.id)] = {"mode": "contact_sheet", "scope": "full_source",
+                        "sampled_seconds": times, "continuous_review": False}
+                    if continuous_video:
+                        playback = await media_input_for_video_source(
+                            snapshot.storage_key,
+                            duration_seconds=snapshot.duration_ticks / SOURCE_TIMEBASE,
+                            caption=f"Continuous playback of source {snapshot.id}",
+                        )
+                        if playback is None:
+                            raise DesignError("Continuous playback of this source is unavailable.")
+                        items.append(playback)
+                        evidence[str(snapshot.id)]["continuous_review"] = True
+                    continue
                 attached = frames[:max(0, 4 - len(items))]
                 for frame in attached:
                     items.append(MediaInput(
@@ -983,10 +1030,13 @@ async def _expand_scene_authoring(
                     current.range.duration, settings.timebase,
                 )
             )
-            if source_start >= (fact.get("duration_ticks") or 0) or source_end > (
-                fact.get("duration_ticks") or 0
-            ):
-                reject("video source window exceeds the frozen source's real duration", ["scene", "source_end_seconds"], "source_too_short")
+            duration_ticks = fact.get("duration_ticks")
+            if not duration_ticks:
+                reject("Video source has no measured duration.", ["scene", "snapshot_id"], "source_not_ready")
+            if source_start >= duration_ticks or source_end > duration_ticks:
+                reject(f"Video source window exceeds the measured end at {duration_ticks / SOURCE_TIMEBASE}s. "
+                       "Use that exact end for the full source at its original speed.",
+                       ["scene", "source_end_seconds"], "source_too_short")
             if source_end - source_start != output_ticks_to_source_ticks(
                 current.range.duration, settings.timebase,
             ):
@@ -1213,9 +1263,11 @@ async def prepare_video_materials(
     project_id: UUID,
     args: Any,
     turn_id: UUID | None = None,
+    observed_videos: set[UUID] | None = None,
 ) -> tuple[dict[str, Any], list[Any]]:
     """Commit immutable source preparation independently of any later design."""
     from app.agents.tool_progress import report_progress
+    from app.editing.timing import SOURCE_TIMEBASE
     from app.pipeline.assets import create_web_page_assets_committed_from_urls
     from app.tools.video.preparation import canonical_resource, snapshot_web_image_resources
 
@@ -1225,6 +1277,7 @@ async def prepare_video_materials(
         if args.material_asset_ids:
             referenced_assets = list((await db.scalars(select(Asset).where(
                 Asset.id.in_(args.material_asset_ids), Asset.user_id == owner_id,
+                or_(Asset.project_id == project_id, Asset.project_id.is_(None) & Asset.persona_id.is_(None)),
             ))).all())
             if len(referenced_assets) != len(set(args.material_asset_ids)):
                 raise DesignError("every selected material asset must be accessible to this user")
@@ -1240,21 +1293,11 @@ async def prepare_video_materials(
             and asset.processing_status in (AssetStatus.PENDING, AssetStatus.PROCESSING)
         ]
         if pending:
-            from sqlalchemy import update
-
-            from app.models.tables import now_utc
-
-            async with AsyncSessionLocal() as session:
-                await session.execute(update(Asset).where(
-                    Asset.id.in_([asset.id for asset in pending]),
-                    Asset.user_id == owner_id,
-                    Asset.processing_status.in_((AssetStatus.PENDING, AssetStatus.PROCESSING)),
-                    Asset.processing_requested_at.is_(None),
-                ).values(processing_requested_at=now_utc()))
-                await session.commit()
+            await request_asset_processing(owner_id, {asset.id for asset in pending})
             await _await_media_settled(db, owner_id, {asset.id for asset in pending})
             referenced_assets = list((await db.scalars(select(Asset).where(
                 Asset.id.in_(args.material_asset_ids), Asset.user_id == owner_id,
+                or_(Asset.project_id == project_id, Asset.project_id.is_(None) & Asset.persona_id.is_(None)),
             ))).all())
             referenced_assets.sort(key=lambda item: args.material_asset_ids.index(item.id))
         if any(
@@ -1368,8 +1411,12 @@ async def prepare_video_materials(
                 SourceSnapshot.id.in_({target.snapshot_id for target in targets}),
                 SourceSnapshot.owner_id == owner_id,
             ))).all())
-            if len(selected) != len({target.snapshot_id for target in targets}):
-                raise DesignError("every selected source target must be accessible to this user")
+            from app.editing.sources import snapshot_accessible_in_project
+            if len(selected) != len({target.snapshot_id for target in targets}) or any(
+                not snapshot_accessible_in_project(source, owner_id=owner_id, project_id=project_id)
+                for source in selected
+            ):
+                raise DesignError("every selected source target must be accessible in this project")
             for target in targets:
                 source = next(item for item in selected if item.id == target.snapshot_id)
                 if source.kind != "web" and (target.view_id or target.element_id):
@@ -1404,6 +1451,7 @@ async def prepare_video_materials(
             omitted=omitted,
             continuous_video=getattr(args, "video_observation", "representative_frames") == "continuous",
             evidence=evidence,
+            observed_videos=observed_videos,
         ))
         resources = []
         for snapshot in snapshots:
@@ -1416,6 +1464,17 @@ async def prepare_video_materials(
             )
             if str(snapshot.id) in evidence:
                 resource["model_evidence"] = evidence[str(snapshot.id)]
+            if snapshot.kind == "video" and snapshot.duration_ticks and snapshot.duration_ticks <= 60 * SOURCE_TIMEBASE:
+                from app.editing.source_selection import source_sentences
+
+                meta = snapshot.meta or {}
+                words = [w for sentence in (source_sentences(meta["words"], duration_ticks=snapshot.duration_ticks) if meta.get("words") else ())
+                         for w in sentence.words]
+                resource.update(media=meta.get("media"), duration_seconds=snapshot.duration_ticks / SOURCE_TIMEBASE,
+                                asr={"available": bool(words), "clock": "source_seconds", "words": words})
+            if snapshot.kind in {"audio", "video"} and "audio_profile" in (snapshot.meta or {}):
+                from app.tools.music.beats import audio_profile_summary
+                resource["audio_profile"] = audio_profile_summary(snapshot.meta["audio_profile"], limit=64)
             resources.append(resource)
         _label_web_view_resources(resources, views)
         return {

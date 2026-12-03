@@ -35,6 +35,14 @@ function resolveProgram(input: NonNullable<VideoSpec["scene_programs"]>[number])
 /** Cut on the editorial cut_frame when centered transitions overlap their adjacent main clips. */
 export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"][] {
   const clips = spec.tracks.filter(t => t.kind === "visual" && t.role === "main").flatMap(t => t.clips);
+  // A title-only scene has its own editorial cut and can host a drawing.
+  // Titles over footage use the main clip's cut, including centered transitions.
+  const footageScenes = new Set(clips.map(clip => clip.scene_id));
+  for (const track of spec.tracks) {
+    if (track.kind === "visual" && track.role === "title") {
+      clips.push(...track.clips.filter(clip => !footageScenes.has(clip.scene_id)));
+    }
+  }
   const starts = new Map<string, number>();
   for (const clip of clips) if (clip.scene_id && clip.start_frame < spec.duration_frames) {
     const cut = spec.transitions?.find(t => t.to_clip_id === clip.clip_id)?.cut_frame ?? clip.start_frame;

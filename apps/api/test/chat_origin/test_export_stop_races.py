@@ -168,7 +168,7 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
                 digest="a"*64, storage_key="page.json", meta={"canonical_url": url,
                 "lines": [{"line_id": "first", "text": "Opening"}], "views": [{"view_id": "hero",
                 "digest": "b"*64, "storage_key": "hero.png", "width": 320, "height": 180}]}))
-        return {"context_keys": []}, ()
+        return {"resources": [], "context_keys": []}, ()
 
     async def render(receipt, **kwargs):
         async with database() as db:

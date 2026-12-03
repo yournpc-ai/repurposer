@@ -11,7 +11,7 @@ from app.config import settings
 class SceneProgramArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    scene_id: str = Field(min_length=1, max_length=64, description="Main scene from inspect_timeline.")
+    scene_id: str = Field(min_length=1, max_length=64, description="Scene with main footage or a title from inspect_timeline.")
     kind: Literal["html", "svg", "canvas2d", "webgl"]
     source: str = Field(min_length=1, max_length=16384, description=(
         "Export function draw(pen, frame, width, height). Coordinates are pixels. Use numeric const, "
@@ -19,7 +19,9 @@ class SceneProgramArgs(BaseModel):
         "Use pen.rect(x,y,w,h,color), circle(x,y,r,color), text(x,y,size,label,color), "
         "line(x1,y1,x2,y2,stroke,color) on SVG/Canvas. HTML supports rect/circle/text. "
         "WebGL uses pen.triangle(x1,y1,x2,y2,x3,y3,color) in draw order. Math.sin/cos/abs/min/max are available. Colors are literal #rrggbb. "
-        "Each frame starts transparent. Up to 128 statements, no loops, DOM, URLs or timers."
+        "Each frame starts transparent. Put literal colors and labels directly in pen calls. "
+        "Example: export function draw(pen,frame,width,height){const p=Math.min(1,frame/12);"
+        "pen.rect(40,80,width*p,12,'#336699');} Up to 128 statements, no loops, DOM, URLs or timers."
     ))
 
 

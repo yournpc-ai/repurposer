@@ -256,6 +256,7 @@ export function AudioCandidateSurface({
             })}
           </AnimatePresence>
         </div>
+        {isMusicSet && <p className="mt-2 text-xs text-muted-foreground">{t("chat.candidates.uploadMusicHint")}</p>}
         {overflow > 0 ? (
           <button
             type="button"

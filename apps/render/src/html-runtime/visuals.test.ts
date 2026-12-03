@@ -67,6 +67,23 @@ test("same backend selects independently reviewed program bytes and rejects a mi
   assert.throws(()=>describeRuntimeScenes(declared("host-script")),/Unreviewed/);
 });
 
+test("title-only scenes define independent render windows and accept a drawing", () => {
+  const track = spec.tracks[0];
+  const first = track.clips[0];
+  const titles = videoSpecSchema.parse({
+    ...spec, duration_frames: 6,
+    tracks: [{ ...track, role: "title", clips: [first, {
+      ...first, clip_id: "second-title", scene_id: "closing", start_frame: 3, end_frame: 6,
+      object: { ...first.object, object_id: "second" },
+    }] }],
+    scene_programs: [{ module: "grid", scene_id: first.scene_id, params: {} }],
+  });
+  const scenes = describeRuntimeScenes(titles);
+  assert.deepEqual(scenes.map(s => [s.scene_id, s.start_frame, s.end_frame]), [["s", 0, 3], ["closing", 3, 6]]);
+  assert.ok(scenes[0].program);
+  assert.equal(scenes[1].program, undefined);
+});
+
 test("rich title, curved type and rough sticker render identical RGB on live and shuffled offline seeks", async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-rich-"));
   const font = fileURLToPath(new URL("../../../api/assets/fonts/Inter-Variable.ttf", import.meta.url));

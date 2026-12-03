@@ -69,6 +69,8 @@ def merge_accrued_cost(node_cost: dict | None, accrued: dict | None) -> dict | N
     cost["prompt_tokens"] = int(cost.get("prompt_tokens") or 0) + int(
         accrued.get("prompt_tokens") or 0
     )
+    if accrued.get("cached_tokens") is not None:
+        cost["cached_tokens"] = (cost.get("cached_tokens") or 0) + accrued["cached_tokens"]
     cost["completion_tokens"] = int(cost.get("completion_tokens") or 0) + int(
         accrued.get("completion_tokens") or 0
     )
@@ -113,8 +115,11 @@ async def record_usage(
     completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
     if not prompt and not completion:
         return
+    cached = _cached_tokens_of(usage)
     accrued = _current_cost_ledger.get()
     if accrued is not None:
+        if cached is not None:
+            accrued["cached_tokens"] = (accrued.get("cached_tokens") or 0) + cached
         accrued["prompt_tokens"] += prompt
         accrued["completion_tokens"] += completion
         if provider is not None:
@@ -140,7 +145,6 @@ async def record_usage(
             conversation["model"] = model
         if cost_usd is not None:
             conversation["cost_usd"] = float(conversation["cost_usd"] or 0.0) + cost_usd
-        cached = _cached_tokens_of(usage)
         if cached is not None:
             conversation["cached_tokens"] = (
                 int(conversation["cached_tokens"] or 0) + cached
@@ -285,6 +289,7 @@ async def fold_conversation_usage(
                 completion,
                 provider=provider,
                 model=model,
+                cached_tokens=accrued.get("cached_tokens") or 0,
             )
         except Exception as e:  # noqa: BLE001 — metering must never break the turn
             logger.warning("conversation_usage_price_failed", error=str(e))

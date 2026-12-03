@@ -923,11 +923,13 @@ async def search_music_library(
     bpm: int | None = None,
     instrumental_only: bool = True,
     limit: int = 20,
+    platform_catalog: bool = False,
 ) -> list[Music]:
     """Multi-facet reuse-first search over the permanent music library."""
     from app.catalog.audio_search import search_audio
     return await search_audio(db,Music,owner_id,query=query,style=style_preset,limit=limit,
-                              mood=mood,tags=tags,genre=genre,energy=energy,bpm=bpm,instrumental_only=instrumental_only)
+                              mood=mood,tags=tags,genre=genre,energy=energy,bpm=bpm,instrumental_only=instrumental_only,
+                              platform_catalog=platform_catalog)
 
 
 async def increment_music_use_count(db: AsyncSession, music_id: UUID) -> None:

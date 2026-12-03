@@ -1208,7 +1208,7 @@ class PrepareVideoMaterialsArgs(BaseModel):
     )
     video_observation: Literal["representative_frames", "continuous"] = Field(
         default="representative_frames",
-        description="默认 representative_frames 为每段视频附最多三张真实源帧。仅当用户明确要求连续检查符合条件的短源视频播放或运动时，才用 continuous。已交付的 Output 用 review_video。",
+        description="默认返回短片全片的采样联系表或长片有限代表帧。仅当用户明确要求连续检查符合条件的短源视频播放或运动时，才用 continuous。已交付的 Output 用 review_video。",
     )
 
     @model_validator(mode="before")

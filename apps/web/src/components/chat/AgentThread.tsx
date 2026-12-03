@@ -3742,7 +3742,7 @@ export function AgentThread({
           type="file"
           multiple
           className="hidden"
-          accept="video/*,audio/*,image/*,.pdf,.txt,.md,.markdown,.pptx,.ppt"
+          accept="video/*,audio/*,.mp3,.wav,.m4a,image/*,.pdf,.txt,.md,.markdown,.pptx,.ppt"
           onChange={(e) => handleFilesPicked(e.target.files)}
         />
         {/* The composer family's editor (one input component across

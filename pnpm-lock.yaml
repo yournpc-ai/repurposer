@@ -29,6 +29,12 @@ importers:
       express:
         specifier: ^5.0.0
         version: 5.2.1
+      http-proxy-agent:
+        specifier: 7.0.2
+        version: 7.0.2
+      https-proxy-agent:
+        specifier: 7.0.6
+        version: 7.0.6
       roughjs:
         specifier: 4.6.6
         version: 4.6.6

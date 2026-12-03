@@ -51,7 +51,6 @@ from app.editing.timing import SOURCE_TIMEBASE, seconds_to_ticks, ticks_to_frame
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import VideoRangeScrubTarget, canonical_json_hash
 from app.tools.video.programs import SceneProgramArgs, audited_program
-from app.tools.music.score import GenerateMusicArgs
 from app.models.tables import CompositionVersion, Message
 
 
@@ -62,6 +61,8 @@ class ExportVideoArgs(BaseModel):
 class InsertAudioArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_id: UUID | None = Field(default=None, description="Owned fixed audio snapshot.")
+    role: Literal["music"] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description="Use an uploaded audio snapshot as a music bed with looping, fades and dialogue ducking.")
     sfx_slug: str | None = Field(default=None, min_length=1, max_length=120, description="Permanent sample slug from get_sfx.")
 
     narration_alignment_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
@@ -75,6 +76,8 @@ class InsertAudioArgs(BaseModel):
             raise ValueError("Specify exactly one source_id or sfx_slug")
         if self.narration_alignment_id and (not self.source_id or self.fade_in_seconds is not None or self.fade_out_seconds is not None):
             raise ValueError("Aligned dialogue requires a fixed source_id and does not support music insertion fades.")
+        if self.role == "music" and (self.sfx_slug or self.narration_alignment_id):
+            raise ValueError("A music bed requires an audio source without narration alignment.")
         if self.captions and not self.narration_alignment_id:
             raise ValueError("captions requires narration_alignment_id")
         return self
@@ -87,7 +90,7 @@ class InsertAudioArgs(BaseModel):
         description="Offset inside the audio recording (seconds) to start playback from (e.g. jump directly to a BGM track's recommended groove/highlight section).",
     )
     duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False,
-                                           description="Use the remaining recording from source_start_seconds when omitted. Music loops to cover a longer requested duration.")
+                                           description="With role=music the default covers the rest of the composition, looping as needed. Other roles default to the remaining recording.")
     gain_db: float = Field(default=0, ge=-60, le=12, description="Clip gain in decibels.")
     fade_in_seconds: float | None = Field(default=None, ge=0, le=10, description="Music entrance fade.")
     fade_out_seconds: float | None = Field(default=None, ge=0, le=10, description="Music ending fade.")
@@ -274,7 +277,7 @@ class SetColorGradeArgs(BaseModel):
 
 class InspectSourceFramesArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source_id: UUID = Field(description="Uploaded video asset_id or prepared video snapshot_id from this project.")
+    source_id: UUID = Field(description="Prepared video snapshot_id returned by prepare_video_materials.")
     timestamps_seconds: list[float] | None = Field(
         default=None,
         min_length=1,
@@ -916,7 +919,7 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
         terminal=False,
         batchable=True,
         quiet_interim=name not in _MILESTONE_SPEECH_EDITOR_TOOLS,
-        independent_media=name in {"extract_subject", "generate_voice", "generate_music", "generate_video", "generate_image", "generate_sfx"},
+        independent_media=name in {"extract_subject", "generate_voice", "generate_video", "generate_image", "generate_sfx"},
         snapshot_read=name in {"inspect_timeline", "inspect_clip"},
         presentation=ToolPresentation(
             kind="read",
@@ -943,7 +946,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool("bind_clip_source", "Bind a verified aligned recording to its pending speech clip. Inspect the saved version before export.",
                  BindClipSourceArgs, "bindClipSource"),
-    _editor_tool("insert_scene_program", "Add a transparent motion graphics layer to a main scene without a program. Inspect its scene_id and frame clock first.",
+    _editor_tool("insert_scene_program", "Add a transparent motion graphics layer to a scene with footage or an editable title and no program. Inspect its scene_id and frame clock first.",
                  SceneProgramArgs, "insertSceneProgram"),
     _editor_tool("update_scene_program", "Replace the complete drawing on an existing scene program. Read its source with inspect_clip using the program clip_id.",
                  SceneProgramArgs, "updateSceneProgram"),
@@ -1051,12 +1054,6 @@ EDITOR_TOOLS = (
         "Design a new custom MiniMax voiceprint via /voice_design and persist it permanently into the user's voices library with reference audio backup. Call search_voices first and reuse an existing voice whenever suitable.",
         DesignVoiceArgs,
         "recordVoice",
-    ),
-    _editor_tool(
-        "generate_music",
-        "Generate instrumental BGM (via MiniMax /music_generation when prompt is provided and MiniMax is configured, saving permanently into the music library with tags/style/BPM/LUFS, or local programmatic synth fallback). Call search_music first to reuse existing tracks.",
-        GenerateMusicArgs,
-        "musicPrepare",
     ),
     _editor_tool(
         "inspect_timeline",
@@ -1519,13 +1516,15 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         source_end = source_start + requested_source_ticks
         end = start + source_ticks_to_output_ticks(requested_source_ticks, rate)
         limit = max([c.range.end for _, c in entries] + [scene.range.end for scene in content.scenes] + [0])
+        if args.role == "music" and args.duration_seconds is None:
+            end = limit
         if not start < end <= limit:
             raise ValueError("The audio must fit the source and the current composition duration.")
         meta = snapshot.meta or {}
         origin = meta.get("origin") if isinstance(meta.get("origin"), dict) else {}
         is_music = (
             origin.get("kind") in {"programmatic_score", "library_music"}
-            or bool(meta.get("music"))
+            or bool(meta.get("music")) or args.role == "music"
         )
         role = "music" if is_music else (
             "dialogue" if origin.get("video_narration_hash") else "effect"
@@ -1572,7 +1571,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             music = music_clips_for_window(
                 settings=content.settings, start=start, end=end, source_id=snapshot.id, digest=snapshot.digest,
                 source_ticks=snapshot.duration_ticks, id_stem=identity.hex, gain_db=args.gain_db,
-                fade_in_seconds=args.fade_in_seconds, fade_out_seconds=args.fade_out_seconds,
+                fade_in_seconds=0.8 if args.fade_in_seconds is None else args.fade_in_seconds,
+                fade_out_seconds=1.5 if args.fade_out_seconds is None else args.fade_out_seconds,
                 source_start_ticks=source_start,
             )
             if snapshot.id not in {source.snapshot_id for source in content.sources}:
@@ -1828,8 +1828,9 @@ async def edit_clip(
         )
     elif isinstance(args, SceneProgramArgs):
         scene = next((scene for scene in content.scenes if scene.scene_id == args.scene_id), None)
-        if scene is None or not any(t.role == "main" and c.scene_id == args.scene_id for t, c in entries):
-            raise ValueError("Select a main scene in the inspected version.")
+        if scene is None or not any(t.kind == "visual" and t.role in {"main", "title"}
+                                    and c.scene_id == args.scene_id for t, c in entries):
+            raise ValueError("Select an inspected scene with main footage or titles.")
         programs = content.timeline.scene_programs or []
         exists = any(p["scene_id"] == args.scene_id for p in programs)
         if exists != (name == "update_scene_program"):
@@ -2410,8 +2411,8 @@ async def execute_editor(turn, name, args, *, statements=()):
         import base64
 
         from app.editing.advanced_ops import extract_source_frames_with_grid
-        from app.models.schemas import AssetType, MediaInput, MediaInputType
-        from app.models.tables import Asset, SourceSnapshot
+        from app.models.schemas import MediaInput, MediaInputType
+        from app.models.tables import SourceSnapshot
         from app.providers.storage import download_to_temp
 
         if not turn.project:
@@ -2427,23 +2428,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 duration_s = float(snap.duration_ticks or 0) / SOURCE_TIMEBASE
                 meta = snap.meta or {}
             else:
-                asset = await db.scalar(
-                    select(Asset).where(
-                        Asset.id == args.source_id,
-                        Asset.user_id == turn.project.user_id,
-                        (Asset.project_id == turn.project.id) | (Asset.project_id.is_(None) & Asset.persona_id.is_(None)),
-                        Asset.type == AssetType.VIDEO,
-                    )
-                )
-                if asset is None or not asset.file_url:
-                    return ToolObservation(
-                        "Select a video asset or prepared video snapshot from this project.",
-                        ok=False,
-                    )
-                resolved_kind = "asset"
-                storage_key = asset.file_url
-                meta = asset.meta or {}
-                duration_s = float(meta.get("duration") or meta.get("duration_seconds") or 0.0)
+                return ToolObservation("Select an accessible prepared video snapshot.", ok=False)
         local_path = None
         try:
             local_path = await download_to_temp(storage_key)
@@ -2486,6 +2471,9 @@ async def execute_editor(turn, name, args, *, statements=()):
             )
             for ts, raw in extracted
         )
+        if not images:
+            return ToolObservation("The requested window contained no decodable frames.", ok=False)
+        turn.observed_windows.add((args.source_id, tuple(sorted(set(args.timestamps_seconds or [])))))
         orientation = None
         if probed_width and probed_height:
             orientation = (
@@ -2496,7 +2484,7 @@ async def execute_editor(turn, name, args, *, statements=()):
         payload = {
             "source_id": str(args.source_id),
             "resolved_as": resolved_kind,
-            "duration_seconds": round(duration_s, 3),
+            "duration_seconds": duration_s,
             "width": probed_width,
             "height": probed_height,
             "orientation": orientation,
@@ -2510,7 +2498,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 {
                     **payload,
                     "frames_omitted": True,
-                    "note": "Source frames were already shown in an earlier round and compacted for context budget; do not re-inspect this unchanged source.",
+                    "note": "The sampled images were compacted. The timestamps and coordinate grid describe the previous observation.",
                 },
                 ensure_ascii=False,
             ),
@@ -2537,7 +2525,7 @@ async def execute_editor(turn, name, args, *, statements=()):
             return await execute_generate_sfx(turn, args, None, None)
         except (ValueError, PermissionError) as exc:
             return ToolObservation(str(exc), ok=False, user_error=str(exc))
-    if not base and turn.project is not None and name in {"extract_subject", "generate_music", "generate_voice", "generate_video", "generate_image"}:
+    if not base and turn.project is not None and name in {"extract_subject", "generate_voice", "generate_video", "generate_image"}:
         from app.chat.editor_media import generate_media
 
         try:
@@ -2827,7 +2815,7 @@ async def execute_editor(turn, name, args, *, statements=()):
 
                 await db.close()
                 return await execute_generate_sfx(turn, args, composition, version)
-            if name in {"extract_subject", "export_video", "generate_music", "generate_voice", "generate_video", "generate_image"}:
+            if name in {"extract_subject", "export_video", "generate_voice", "generate_video", "generate_image"}:
                 from app.chat.editor_media import generate_media
 
                 # Submission rechecks ownership and head in its own transaction.

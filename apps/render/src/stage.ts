@@ -3,11 +3,13 @@ import { createReadStream, createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import http from "node:http";
+import https from "node:https";
 import { pipeline } from "node:stream/promises";
-import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { HttpProxyAgent } from "http-proxy-agent";
+import { HttpsProxyAgent } from "https-proxy-agent";
 
-import { Agent, fetch, ProxyAgent } from "undici";
+import { Agent, ProxyAgent } from "undici";
 
 /**
  * Source staging: a video-spec's remote `source.url` is downloaded once into a
@@ -198,6 +200,41 @@ export async function verifyDigest(filePath: string, expectedSha256?: string): P
   }
 }
 
+async function downloadMedia(url: URL, file: string, forbidRedirects: boolean): Promise<void> {
+  const signal = AbortSignal.timeout(HARD_TIMEOUT_MS);
+  for (let redirects = 0; ; redirects++) {
+    if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Invalid media protocol");
+    const secure = url.protocol === "https:";
+    const proxy = LOOPBACK_HOST.test(url.hostname) ? undefined : proxyEnv();
+    const agent = proxy ? (secure ? new HttpsProxyAgent(proxy) : new HttpProxyAgent(proxy)) : undefined;
+    try {
+      const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        const request = (secure ? https : http).get(url, { agent, signal }, resolve);
+        request.on("error", reject);
+        request.setTimeout(300_000, () => request.destroy(Object.assign(
+          new Error("Media download stalled"), { code: "ETIMEDOUT" },
+        )));
+      });
+      const status = response.statusCode ?? 0;
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        response.destroy();
+        if (forbidRedirects || redirects >= 10 || !response.headers.location)
+          throw new Error("Media redirect rejected");
+        url = new URL(response.headers.location, url);
+        continue;
+      }
+      if (status < 200 || status >= 300) {
+        response.destroy();
+        throw new Error(`source staging got HTTP ${status}`);
+      }
+      await pipeline(response, createWriteStream(file), { signal });
+      return;
+    } finally {
+      agent?.destroy();
+    }
+  }
+}
+
 async function doStage(url: string, cacheKey?: string, expectedSha256?: string, forbidRedirects = false): Promise<string> {
   await fs.mkdir(CACHE_DIR, { recursive: true });
   const dest = cachePathFor(url, cacheKey);
@@ -211,18 +248,7 @@ async function doStage(url: string, cacheKey?: string, expectedSha256?: string, 
 
   const tmp = `${dest}.part-${randomUUID()}`;
   try {
-    const resp = await fetch(url, {
-      signal: AbortSignal.timeout(HARD_TIMEOUT_MS),
-      redirect: forbidRedirects ? "error" : "follow",
-      dispatcher: dispatcherFor(url),
-    });
-    if (!resp.ok || !resp.body) {
-      throw new Error(`source staging got HTTP ${resp.status} for ${url}`);
-    }
-    await pipeline(
-      Readable.fromWeb(resp.body as unknown as WebReadableStream),
-      createWriteStream(tmp),
-    );
+    await downloadMedia(new URL(url), tmp, forbidRedirects);
     await verifyDigest(tmp, expectedSha256);
     await fs.rename(tmp, dest);
   } catch (err) {

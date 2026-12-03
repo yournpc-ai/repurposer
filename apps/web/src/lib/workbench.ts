@@ -54,6 +54,7 @@ export interface ProjectConversationSummary {
 
 /** Immutable preview projection published with a version by the package service. */
 export interface HtmlRuntimePreview {
+  opening_frame: number
   entry_url: string
   manifest: {
     contract_version: 1

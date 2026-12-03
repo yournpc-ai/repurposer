@@ -223,7 +223,10 @@ def _inspect(
             start = Fraction(str(start_seconds))
             end = duration if end_seconds is None else Fraction(str(end_seconds))
             if not 0 <= start < end <= duration:
-                raise ValueError("Choose a nonempty window within the reference duration.")
+                raise ValueError(
+                    f"Choose a nonempty window within the reference duration ({float(duration):.9f}s). "
+                    "Omit end_seconds to inspect through the last frame."
+                )
             visual, images = _visual_evidence(container, video, fps, start, end)
             audio_tracks = [
                 {

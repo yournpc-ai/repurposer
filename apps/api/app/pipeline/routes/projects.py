@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.dependencies import DBDep, get_current_user, get_current_user_required
+from app.editing.timing import ticks_to_frames
 from app.models.schemas import (
     AssetStatus,
     BulkDeleteRequest,
@@ -842,6 +843,43 @@ def _runtime_entry_cookie(ticket: str) -> str:
     return hmac.digest(settings.jwt_secret_key.encode(), b"runtime-entry:" + ticket.encode(), "sha256").hex()
 
 
+def _opening_preview_frame(spec, version):
+    """Prefer the earliest readable title in the opening scene, then another visible layer."""
+    first, end = 0, spec["duration_frames"]
+    if version.scenes:
+        opening = min(version.scenes, key=lambda s: s["range"]["start"])["range"]
+        fps = spec["fps"]
+        first, end = (ticks_to_frames(opening[k], version.settings["timebase"], fps["num"], fps["den"])
+                      for k in ("start", "end"))
+    candidates = []
+    for track in spec["tracks"]:
+        for clip in track["clips"]:
+            obj = clip["object"]
+            if obj["kind"] == "audio" or clip["end_frame"] <= first or clip["start_frame"] >= end:
+                continue
+            start = clip["start_frame"]
+            opacity = next((a for a in clip["animations"] if a["property"] == "opacity"
+                            and not a.get("target_text_part_id")), None)
+            if opacity:
+                keys = opacity["keyframes"]
+                for i, key in enumerate(keys):
+                    # A rising opacity ramp first settles on its last increasing key.
+                    if key["value"] > 0 and (i + 1 == len(keys) or keys[i + 1]["value"] <= key["value"]):
+                        start += key["at"]
+                        break
+                else:
+                    continue
+            elif obj.get("opacity", 1) <= 0:
+                continue
+            if start < min(clip["end_frame"], end):
+                # An opening title and a small page number can start together.
+                # Park on the title's visible frame even if the number has no fade.
+                font_size = obj["style"]["font_size"] if obj["kind"] == "text" else 0
+                candidates.append((obj["kind"] != "text", max(clip["start_frame"], first),
+                                   -font_size, max(start, first)))
+    return min(candidates)[-1] if candidates else first
+
+
 @router.post("/{project_id}/compositions/{version_id}/runtime-bundle", status_code=201)
 async def publish_runtime_bundle(
     project_id: UUID, version_id: UUID, request: Request, response: Response, db: DBDep,
@@ -905,7 +943,8 @@ async def publish_runtime_bundle(
     response.set_cookie("runtime_entry", _runtime_entry_cookie(ticket), max_age=_RUNTIME_TTL,
                         path=path, httponly=True, secure=secure, samesite="none" if secure else "lax")
     response.headers.update({"Cache-Control": "no-store", "Content-Security-Policy": policy})
-    return {"entry_url": path, "manifest": manifest, "audio_events": payload["audio_events"]}
+    return {"entry_url": path, "manifest": manifest, "audio_events": payload["audio_events"],
+            "opening_frame": _opening_preview_frame(spec, version)}
 
 
 @router.get("/{project_id}/compositions/{version_id}/runtime-bundle/{token}/{asset_path:path}")

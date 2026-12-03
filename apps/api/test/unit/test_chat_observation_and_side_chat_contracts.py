@@ -155,9 +155,46 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
     assert result.tool_name == "answer"
     tails = [[m for m in request["messages"] if m.get("tool_calls") or m["role"] == "tool"]
              for request in agent.client.calls]
-    for previous, current in zip(tails[:-2], tails[1:-1]):
-        assert current[:len(previous)] == previous
+    for previous, current in zip(tails, tails[1:]):
+        # The protocol prefix and text stay fixed when stale image parts are folded.
+        for old, new in zip(previous, current):
+            if isinstance(old.get("content"), list) and new.get("content") == "Observed window":
+                assert old["tool_call_id"] == new["tool_call_id"]
+            else:
+                assert new == old
+        assert sum(isinstance(m.get("content"), list) for m in current) <= 2
     final = {m["tool_call_id"]: m["content"] for m in tails[-1] if m["role"] == "tool"}
     assert final["focus"] == "update_focus" and final["steps"] == "update_steps"
     assert all(final[str(i)] == "Observed window" for i in range(count - 2))
     assert all(isinstance(final[str(i)], list) for i in range(count - 2, count))
+
+
+def test_short_source_observation_reuses_only_this_opening_and_requested_window():
+    import json
+    from uuid import uuid4
+    from app.chat.editor import InspectSourceFramesArgs
+    from app.chat.plan_turn import PlanTurn
+    from app.models.schemas import PrepareVideoMaterialsArgs
+
+    opening, source, asset = uuid4(), uuid4(), uuid4()
+    resource = {"snapshot_id": str(source), "asset_id": str(asset),
+                "model_evidence": {"mode": "contact_sheet", "scope": "full_source"}}
+    receipts = [
+        {"tool": "prepare_video_materials", "arguments": {"material_asset_ids": [str(asset)]},
+         "text": json.dumps({"resources": [resource]})},
+        {"tool": "inspect_source_frames", "arguments": {"source_id": str(source), "timestamps_seconds": [2, 1]}},
+    ]
+    conversation = SimpleNamespace(id=uuid4(), context={"schema_version": 1, "items": [
+        {**entry, "ok": True, "turn_id": str(opening), "media_refs": [{"type": "image"}]} for entry in receipts
+    ]})
+    def turn(turn_id):
+        return PlanTurn(None, uuid4(), conversation, None, None, turn_id=turn_id)
+
+    resumed = turn(opening)
+    assert resumed.observed_source("prepare_video_materials", PrepareVideoMaterialsArgs(material_asset_ids=[asset]))
+    def inspect(timestamps=None):
+        return InspectSourceFramesArgs(source_id=source, timestamps_seconds=timestamps)
+    assert resumed.observed_source("inspect_source_frames", inspect()).persist is False
+    assert resumed.observed_source("inspect_source_frames", inspect([1, 2]))
+    assert resumed.observed_source("inspect_source_frames", inspect([3])) is None
+    assert turn(uuid4()).observed_source("inspect_source_frames", inspect()) is None

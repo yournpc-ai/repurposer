@@ -20,7 +20,7 @@ from app.models.schemas import ChatMessageResponse
 from app.models.tables import Conversation, Message, MessageSeqCounter, Project, User
 from app.providers.llm.base import ToolCall, ToolGeneration
 from test.support.chat_http import scripted_chat
-from test.support.db_helpers import _project, _user
+from test.support.db_helpers import _project, _user, prepared_document_args
 
 pytestmark = pytest.mark.chat_origin
 
@@ -64,7 +64,7 @@ async def test_update_steps_parallel_batch_sanitization_and_persistence(database
     assert frame_persistence(emitted[0]) is None
     assert projector.latest_steps() == sanitized
 
-    # HTTP turn: parallel update_steps + list_project_media -> persisted intent["steps"] & eval_meta
+    # HTTP turn: parallel update_steps + prepare_video_materials -> persisted intent["steps"] & eval_meta
     generations = [
         ToolGeneration(
             content="",
@@ -80,7 +80,7 @@ async def test_update_steps_parallel_batch_sanitization_and_persistence(database
                         ]
                     },
                 ),
-                ToolCall(id="call_media_1", name="list_project_media", arguments={}),
+                ToolCall(id="call_media_1", name="prepare_video_materials", arguments=await prepared_document_args(database, project_id)),
             ],
         ),
         ToolGeneration(

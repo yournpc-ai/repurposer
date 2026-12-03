@@ -164,10 +164,19 @@ class CreateVideoArgs(BaseModel):
         exclude_if=lambda v: v is None,
         description="Optional narration ISO language code (e.g. 'en', 'zh'). Auto-detected when omitted.",
     )
+    music_source_id: UUID | None = Field(default=None, exclude_if=lambda v: v is None,
+        description="Prepared audio snapshot of the user's uploaded music, used as the full-length music bed.")
+
+    @model_validator(mode="after")
+    def one_music_bed(self):
+        if self.music_source_id and self.music_id:
+            raise ValueError("Select one uploaded music snapshot or one library track.")
+        return self
+
     music_id: UUID | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
-        description="Optional permanent music library ID (from search_music/generate_music) attached as full-length BGM with smooth fades and voiceover ducking.",
+        description="Optional permanent music library ID (from search_music/select_music) attached as full-length BGM with smooth fades and voiceover ducking.",
     )
     bgm_source_start_seconds: float = Field(
         default=0.0,
@@ -714,20 +723,23 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
             comp_content = apply_ops(comp_content, caption_ops, cap_digests)
             content = comp_content.model_dump(mode="json")
 
-        if args.music_id is not None:
+        if args.music_id or args.music_source_id:
             from app.editing.revisions import music_clips_for_window
             from app.tools.video.preparation import snapshot_music_track
 
             comp_content = CompositionContent.model_validate(content)
-            track_row = await db.get(Music, args.music_id)
-            if track_row is None or track_row.status == "archived" or not (
-                track_row.is_public or track_row.scope == "platform" or track_row.generated_by_user_id == owner
-            ):
-                raise ValueError(f"Music {args.music_id} is unavailable.")
-            bgm_snap = await snapshot_music_track(db, track_row, owner_id=owner)
-            if bgm_snap.origin_project_id is None:
-                bgm_snap.origin_project_id = project
-            track_row.use_count = int(track_row.use_count or 0) + 1
+            if args.music_source_id:
+                bgm_snap = await db.get(SourceSnapshot, args.music_source_id)
+                if not snapshot_accessible_in_project(bgm_snap, owner_id=owner, project_id=project, kind="audio"):
+                    raise ValueError("The uploaded music snapshot is unavailable.")
+            else:
+                track_row = await db.get(Music, args.music_id)
+                if track_row is None or track_row.status == "archived" or not (
+                    track_row.is_public or track_row.scope == "platform" or track_row.generated_by_user_id == owner
+                ):
+                    raise ValueError(f"Music {args.music_id} is unavailable.")
+                bgm_snap = await snapshot_music_track(db, track_row, owner_id=owner)
+                track_row.use_count = int(track_row.use_count or 0) + 1
             await db.flush()
 
             total_ticks = max(

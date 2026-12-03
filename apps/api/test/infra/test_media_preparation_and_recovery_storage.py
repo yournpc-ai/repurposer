@@ -478,13 +478,13 @@ async def test_video_defaults_to_bounded_real_frames_and_keeps_builder_source_ra
         owner_id=uid, project_id=pid,
         args=PrepareVideoMaterialsArgs(material_asset_ids=[aid]),
     )
-    assert len(images) == 3
+    assert len(images) == 1
     assert all(image.type == 'image' and image.mime == 'image/jpeg' for image in images)
-    assert all('not continuous playback' in image.caption for image in images)
+    assert 'chronological samples' in images[0].caption
     resource = facts['resources'][0]
-    assert resource['model_evidence']['mode'] == 'representative_frames'
+    assert resource['model_evidence']['mode'] == 'contact_sheet'
     assert resource['model_evidence']['continuous_review'] is False
-    assert len(resource['model_evidence']['frames']) == 3
+    assert len(resource['model_evidence']['sampled_seconds']) == 3
     assert resource['clip_source'] == {
         'snapshot_id': resource['snapshot_id'],
         'snapshot_digest': 'c' * 64,

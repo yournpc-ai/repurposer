@@ -68,6 +68,7 @@ PRICING = {
     "MiniMax-H3": {"video_768p_second": 0.08},
     "MiniMax-H3-Highspeed": {"video_768p_second": 0.06},
     "MiniMax-H3-Lite": {"video_768p_second": 0.04},
+    "MiniMax-M4": {"input_cny_per_mtoken": 5.00, "output_cny_per_mtoken": 20.00, "cache_read_cny_per_mtoken": 0.30},
     MINIMAX_FLASH_MODEL: {"prompt_per_mtoken": 0.15, "completion_per_mtoken": 0.60},
     # minimax-m3 standard tier (≤512K input): $0.30 / $1.20 per 1M tokens.
     "minimax-m3": {
@@ -120,7 +121,7 @@ def price_units(units: dict[str, float]) -> float:
 
 
 def price_tokens(
-    prompt_tokens: int, completion_tokens: int, *, model: str | None = None
+    prompt_tokens: int, completion_tokens: int, *, model: str | None = None, cached_tokens: int = 0
 ) -> float:
     """Money value (USD) of a token-usage record against ``PRICING`` —
     defaults to the configured chat model (``settings.minimax_model``); a
@@ -132,6 +133,13 @@ def price_tokens(
     line = PRICING.get(key)
     if line is None:
         raise ValueError(f"no PRICING line for chat model {key!r}")
+    if "input_cny_per_mtoken" in line:
+        if not 0 <= cached_tokens <= prompt_tokens:
+            raise ValueError("Cached input must be a subset of prompt tokens.")
+        cny = ((prompt_tokens - cached_tokens) * line["input_cny_per_mtoken"]
+               + cached_tokens * line["cache_read_cny_per_mtoken"]
+               + completion_tokens * line["output_cny_per_mtoken"]) / 1_000_000
+        return cny / settings.minimax_cny_per_usd
     return (
         prompt_tokens / 1_000_000 * line["prompt_per_mtoken"]
         + completion_tokens / 1_000_000 * line["completion_per_mtoken"]
@@ -277,17 +285,27 @@ class _MiniMaxToolMarkupStripper:
         return tail
 
 
+# Official OpenAI-compatible recommendation for MiniMax-M4 / M3.1-Flash / M3
+# (covers both thinking tokens and visible output).
+_MINIMAX_MAX_COMPLETION_TOKENS = 131072
+
+
 def _generation_options(temperature: float, thinking: bool | None) -> dict:
-    if settings.minimax_model.casefold() == MINIMAX_FLASH_MODEL.casefold():
-        # Flash always thinks. Fast routing requests use its lowest supported effort.
+    model = settings.minimax_model.casefold()
+    if model in {MINIMAX_FLASH_MODEL.casefold(), "minimax-m4"}:
+        # Both models require adaptive thinking. Preserve the Composer setting on M4.
         from app.providers.llm.base import current_reasoning_effort
 
         effort = current_reasoning_effort() or settings.minimax_reasoning_effort
         return {
+            "max_completion_tokens": _MINIMAX_MAX_COMPLETION_TOKENS,
             "thinking": {"type": "adaptive"},
-            "reasoning_effort": "low" if thinking is False else effort,
+            "reasoning_effort": "low" if model == MINIMAX_FLASH_MODEL.casefold() and thinking is False else effort,
         }
-    options = {"temperature": temperature}
+    options = {
+        "max_completion_tokens": _MINIMAX_MAX_COMPLETION_TOKENS,
+        "temperature": temperature,
+    }
     if thinking is not None:
         options["thinking"] = {"type": "adaptive" if thinking else "disabled"}
     return options

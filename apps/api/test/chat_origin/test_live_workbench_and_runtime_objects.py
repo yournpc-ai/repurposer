@@ -192,7 +192,8 @@ async def test_owned_runtime_publication_and_scoped_resource_proxy(database, mon
         assert pub.status_code == 201, pub.text
         bundle = pub.json()
         path = bundle["entry_url"]
-        assert path.startswith(base + "/") and bundle == {"entry_url": path, "manifest": manifest, "audio_events": []}
+        assert path.startswith(base + "/") and 0 < bundle.pop("opening_frame") < manifest["scenes"][0]["end_frame"]
+        assert bundle == {"entry_url": path, "manifest": manifest, "audio_events": []}
         assert pub.headers["content-security-policy"] == policy and pub.headers["cache-control"] == "no-store"
         assert "HttpOnly" in pub.headers["set-cookie"] and f"Path={path}" in pub.headers["set-cookie"]
         await _check_browser_preview(base, bearer)

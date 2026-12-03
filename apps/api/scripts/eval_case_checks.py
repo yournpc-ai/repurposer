@@ -60,7 +60,53 @@ async def studio_page(client, route, folder):
             await browser.close()
 
 
-async def home_opening(client, index, prompt, value, library, folder):
+async def delete_reused_source_project(client, owner, projects, versions, fixtures):
+    source, target = projects
+    if source == target or len(versions) != 3 or not versions[1] or not versions[2]:
+        raise ValueError("Both independent project drafts are required before deletion")
+    originals = {UUID(fixtures[key]) for key in ("speaker", "harbour")}
+    async with AsyncSessionLocal() as db:
+        for cut in versions[1:3]:
+            ids = {UUID(c["source"]["snapshot_id"]) for c in clips(cut).values() if c.get("source")}
+            bound = set(await db.scalars(select(SourceSnapshot.asset_id).where(
+                SourceSnapshot.id.in_(ids), SourceSnapshot.owner_id == owner,
+                SourceSnapshot.asset_id.in_(originals),
+            )))
+            if bound != originals:
+                raise ValueError("Each project must use both original library clips before deletion")
+    await request(client, "DELETE", f"/api/v1/projects/{source}")
+    bundle = (await request(client, "POST", f"/api/v1/projects/{target}/compositions/{versions[2].id}/runtime-bundle")).json()
+    return bundle["manifest"]["provenance"]["version_id"] == str(versions[2].id)
+
+
+async def publish_case_template(client, owner, project, version, folder):
+    """Build the Home card from the rights-checked template and its public demo."""
+    from app.models.tables import ShowcaseDemo
+    from scripts.produce_flagship_showcase import render_flagship
+
+    result = (await request(client, "POST", "/api/v1/skills/templatize", json={
+        "composition_version_id": str(version.id), "publish_ready_check": True, "save": True,
+    })).json()
+    if not result["public_eligible"] or result["blocking_issues"] or not result["skill_version_id"]:
+        raise ValueError("The fixed version did not pass the public template gate")
+    if not any(entry["category"] == "platform_music" for entry in result["attributions"]):
+        raise ValueError("Template has no verified platform catalog music attribution")
+    template = result["skill_version_id"]
+    movie = folder / "template-demo.mp4"
+    await render_flagship(result["demo_video_spec"], movie)
+    key = f"{storage.get_project_output_dir(project, owner)}/templates/{template}.mp4"
+    await storage.save(key, movie.read_bytes(), content_type="video/mp4")
+    async with AsyncSessionLocal.begin() as db:
+        db.add(ShowcaseDemo(
+            slug=f"ws-3a-{template}", section="travel", title=f"Harbour · {str(version.id)[:8]}",
+            prompt="用自己的镜头和标题做一条旅行短片。", video_url=storage.public_url(key),
+            template_reference={"kind": "external", "skill_version_id": template},
+        ))
+    return {"skill_version_id": template, "title": f"Harbour · {str(version.id)[:8]}",
+            "attributions": result["attributions"], "public_eligible": result["public_eligible"]}
+
+
+async def home_opening(client, index, prompt, value, library, folder, *, card_title=None):
     # Exercise Gallery -> HomeComposer -> project launch -> AgentThread's first request.
     template = index == 3
     async with studio_page(client, "/home", folder) as page:
@@ -73,8 +119,13 @@ async def home_opening(client, index, prompt, value, library, folder):
         )
         if template:
             await page.get_by_role("radio", name=re.compile("^(Templates|模板)$")).click()
+        elif not card_title:
+            catalog = (await request(client, "GET", "/api/v1/catalog/showcase-demos")).json()
+            card_title = next(item["title"] for item in catalog["items"]
+                              if item["section"] == "travel" and item["featured"] and not item["template_reference"])
         action = "(Use template|套用模板)" if template else "(Use prompt|复用提示词)"
-        choice = page.get_by_role("button", name=re.compile("^" + action + " ·")).first
+        name = re.compile("^" + action + " · " + (re.escape(card_title) + "$" if card_title else ""))
+        choice = page.get_by_role("button", name=name).first
         await choice.click()
         label = await choice.get_attribute("aria-label")
         initial = await editor.inner_text()
@@ -112,16 +163,14 @@ async def home_opening(client, index, prompt, value, library, folder):
         ids.extend(m["id"] for m in wire.get("attachments", []))
         if len(ids) != 1 or (isinstance(value, str) and ids[0] != value):
             raise ValueError("Home opening lost its selected source")
+        launch = {
+            "action": label, "prefill": initial, "message": wire["message"],
+            "project": wire["project_id"], "template": wire.get("template_version_id"), "asset": ids[0],
+        }
+        (folder / f"home-request-{index}.json").write_text(json.dumps(launch, ensure_ascii=False, indent=2))
         async with asyncio.timeout(720):
             (folder / f"turn-{index}.sse").write_text(await response.text())
-        return {
-            "action": label,
-            "prefill": initial,
-            "message": wire["message"],
-            "project": wire["project_id"],
-            "template": wire.get("template_version_id"),
-            "asset": ids[0],
-        }
+        return launch
 
 
 async def browser_evidence(client, project, conversation, folder, edit_prompt=None):
@@ -162,20 +211,9 @@ async def send_selected_title(page, project, conversation, folder, edit_prompt, 
         for _ in range(await close.count()):
             await close.first.click()
         await panel.get_by_role("button", name=re.compile(r"v\d+ · [\d.]+s$")).click()
-    # Seek into the first title's hold. Its opening frame may legitimately be transparent.
-    first_scene = version["scenes"][0]["range"]
-    fps = version["settings"]["fps"]
-    midpoint = round(
-        (first_scene["start"] + first_scene["end"])
-        * fps["num"]
-        / (2 * version["settings"]["timebase"] * fps["den"])
-    )
     slider = panel.get_by_role("slider", name=re.compile("^(Draft frame|草稿帧)$"))
     await expect(slider).to_be_enabled()
-    await slider.press("Home")
-    for frame_index in range(1, midpoint + 1):
-        await slider.press("ArrowRight")
-        await expect(slider).to_have_value(str(frame_index))
+    opening_frame = int(await slider.input_value())
     await picker.click()
     frame = page.frame_locator('iframe[title="Live draft preview"], iframe[title="实时草稿预览"]')
     title = frame.locator('[data-object-kind="text"]').filter(has_text="起航").first
@@ -188,7 +226,7 @@ async def send_selected_title(page, project, conversation, folder, edit_prompt, 
     await cite.first.click()
     chip = composer.locator('[data-mention-type="runtime_object"]')
     target = json.loads(await chip.last.get_attribute("data-mention-target"))
-    if target["object_kind"] == "text":
+    if target["object_kind"] == "text" and target["frame"] == opening_frame:
         await page.screenshot(path=folder / "live-selection.png")
         editor = composer.get_by_role("textbox")
         await editor.press("End")
@@ -476,9 +514,11 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
         videos = [c for c in current.values() if c["object"]["kind"] == "video"]
         checks["atomic_batch"] = any(
             e["ok"]
-            and e["tool"]
-            in {"insert_visual", "insert_text", "insert_audio", "split_clip", "animate_object", "set_mask"}
-            and len(e["arguments"].get("items", [])) > 1
+            and (
+                (e["tool"] == "create_video" and len(e["arguments"].get("shots", [])) > 1)
+                or (e["tool"] in {"insert_visual", "insert_text", "insert_audio", "split_clip", "animate_object", "set_mask"}
+                    and len(e["arguments"].get("items", [])) > 1)
+            )
             for turn in exchanges
             for e in turn
         )
@@ -538,8 +578,7 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
         checks["majority_cuts_within_10ms"] = len(aligned) >= max(1, len(videos) / 2)
     if name == "CASE-04":
         async with AsyncSessionLocal() as db:
-            asset = await db.get(Asset, UUID(fixtures["harbour"]))
-            h3 = (asset.meta.get("origin") or {}).get("model") == "MiniMax-H3"
+            assets = [await db.get(Asset, UUID(fixtures[key])) for key in ("harbour", "speaker")]
             jobs = list(
                 await db.scalars(
                     select(MediaJob).where(
@@ -549,22 +588,20 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
                 )
             )
         first = {c["source"]["snapshot_id"] for c in clips(versions[1]).values() if c.get("source")}
-        checks["permanent_tos_library"] = not storage.is_local_storage() and asset.file_url.startswith(
-            storage.library_dir(owner, asset.id) + "/"
+        checks["permanent_tos_library"] = not storage.is_local_storage() and all(
+            asset and asset.file_url.startswith(storage.library_dir(owner, asset.id) + "/") for asset in assets
         )
-        checks["both_projects_use_h3_snapshot"] = h3 and any(
-            str(s.asset_id) == fixtures["harbour"] and str(s.id) in first for s in snaps
+        checks["both_projects_use_h3_snapshot"] = all(
+            asset and (asset.meta.get("origin") or {}).get("model") == "MiniMax-H3"
+            and any(s.asset_id == asset.id and str(s.id) in first for s in snaps) for asset in assets
         )
         checks["no_regeneration"] = not jobs
-        # Only projects created by this invocation are eligible for the deletion rehearsal.
-        if len(set(projects)) != 2 or not all(checks.values()):
-            raise ValueError("Cross-project reuse was not established")
-        await request(client, "DELETE", f"/api/v1/projects/{projects[0]}")
+        checks["preview_after_delete"] = proof["preview_after_delete"]
         after = await exported(client, owner, project, final, folder / "after-delete")
         checks["source_delete_isolated"] = (
             after["passed"]
             and after["sha256"] == card["media_probe"]["sha256"]
-            and await storage.exists(asset.file_url)
+            and all(await asyncio.gather(*(storage.exists(asset.file_url) for asset in assets)))
         )
     if name == "CASE-05":
         calls = [e for e in exchanges[0] if e["tool"] == "probe_reference_video" and e["ok"]]
@@ -654,7 +691,7 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
             for r in aside
             if r["role"] == "assistant"
             and r["turn_id"] == second
-            and r["display_role"] == "prose"
+            and r["display_role"] in ("prose", "question_framing")
             and r["content"]
         ]
         checks["boundary_reply_recorded"] = bool(proof["boundary_reply"])

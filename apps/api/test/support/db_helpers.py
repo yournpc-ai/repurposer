@@ -56,6 +56,20 @@ async def _project(factory, user_id: UUID, title: str = "chat", **kwargs) -> UUI
         return project.id
 
 
+async def prepared_document_args(factory, project_id: UUID) -> dict:
+    from app.models.schemas import AssetStatus, AssetType
+    from app.models.tables import Asset
+
+    async with factory() as db:
+        project = await db.get(Project, project_id)
+        asset = Asset(user_id=project.user_id, project_id=project_id, type=AssetType.TRANSCRIPT,
+                      title="Launch brief", extracted_text="Introduce the launch in three scenes.",
+                      processing_status=AssetStatus.COMPLETED)
+        db.add(asset)
+        await db.commit()
+        return {"material_asset_ids": [str(asset.id)]}
+
+
 async def _snapshots(factory, owner_id: UUID) -> None:
     async with factory() as db:
         db.add_all(

@@ -44,3 +44,18 @@ test("source staging does not blind-retry an HTTP rejection", async () => {
     assert.equal(server.requests(), 1);
   } finally { await server.close(); }
 });
+
+test("a redirected media body interrupted after headers is retried from scratch", async () => {
+  const server = await sourceServer((req, res, count) => {
+    if (req.url !== "/media") { res.writeHead(302, { location: "/media" }); res.end(); return; }
+    res.writeHead(200, { "content-length": "4" });
+    if (count === 2) { res.write("ab"); setImmediate(() => res.destroy()); }
+    else res.end("abcd");
+  });
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const { stagedFile } = await import("./stage");
+    assert.equal(await readFile(stagedFile(await stageRemoteSource(server.url)), "utf8"), "abcd");
+    assert.equal(server.requests(), 4);
+  } finally { await server.close(); }
+});

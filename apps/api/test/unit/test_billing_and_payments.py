@@ -32,6 +32,12 @@ def test_tokens_default_to_the_configured_chat_model() -> None:
     assert price_tokens(1_000_000, 1_000_000, model="minimax-m3") == pytest.approx(expected)
 
 
+def test_m4_prices_cache_reads_once_at_the_accounting_exchange_rate(monkeypatch):
+    monkeypatch.setattr(settings, "minimax_cny_per_usd", 7.0)
+    assert price_tokens(2_000_000, 1_000_000, model="MiniMax-M4", cached_tokens=1_000_000) == pytest.approx(25.30 / 7)
+    assert price_tokens(1_000_000, 0, model="MiniMax-M4") == pytest.approx(5 / 7)
+
+
 def test_unknown_model_raises_never_zero_prices() -> None:
     """Fabricated pricing is worse than a loud failure."""
     with pytest.raises(ValueError, match="no PRICING line"):
@@ -155,7 +161,7 @@ async def test_fold_aggregates_the_turn_into_one_priced_row() -> None:
     assert row.prompt_tokens == 160 and row.completion_tokens == 50
     assert row.cached_tokens == 70
     assert row.model == settings.minimax_model
-    assert row.cost_usd == pytest.approx(price_tokens(160, 50), abs=1e-9)
+    assert row.cost_usd == round(price_tokens(160, 50, cached_tokens=70), 6)
 
 
 @pytest.mark.asyncio

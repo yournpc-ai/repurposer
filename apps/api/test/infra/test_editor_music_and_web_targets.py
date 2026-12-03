@@ -81,3 +81,18 @@ async def test_insert_short_music_covers_requested_window_and_fades_at_ends(edit
         animation, = clip.animations
         assert animation.property == "audio.gain"
         assert (animation.keyframes[0].value, animation.keyframes[-1].value) == endpoints
+
+
+@pytest.mark.asyncio
+async def test_explicit_uploaded_music_bed_fills_remaining_timeline(editor):
+    db, owner, pid, insert = editor
+    audio = SourceSnapshot(owner_id=owner, origin_project_id=pid, kind="audio", storage_key="uploaded.m4a",
+                           digest="e" * 64, duration_ticks=90000, meta={"media": {"sample_rate": 48000}})
+    db.add(audio)
+    await db.flush()
+    content = await insert("insert_audio", InsertAudioArgs(source_id=audio.id, start_seconds=1, role="music"))
+    bed = next(t.clips for t in content.timeline.tracks if t.track_id == "trk_editor_music")
+    assert bed[0].range.start == 90000 and bed[-1].range.end == max(s.range.end for s in content.scenes)
+    assert len(bed) > 1
+    assert all(c.source.snapshot_id == audio.id for c in bed)
+    assert bed[0].animations[0].keyframes[0].value == bed[-1].animations[0].keyframes[-1].value == 0

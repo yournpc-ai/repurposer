@@ -119,12 +119,15 @@ def _runtime_scene_starts(spec: dict) -> list[tuple[int, str]]:
     # Mirror describeRuntimeScenes: a centered transition switches at its editorial cut.
     cuts = {t["to_clip_id"]: t["cut_frame"] for t in spec.get("transitions", [])}
     starts = {}
-    for track in spec["tracks"]:
-        if track["kind"] == "visual" and track["role"] == "main":
-            for clip in track["clips"]:
-                if (scene := clip["scene_id"]) and clip["start_frame"] < spec["duration_frames"]:
-                    start = max(0, cuts.get(clip["clip_id"], clip["start_frame"]))
-                    starts[scene] = min(start, starts.get(scene, start))
+    clips = [clip for track in spec["tracks"] if track["kind"] == "visual" and track["role"] == "main"
+             for clip in track["clips"]]
+    main_scenes = {clip["scene_id"] for clip in clips}
+    clips.extend(clip for track in spec["tracks"] if track["kind"] == "visual" and track["role"] == "title"
+                 for clip in track["clips"] if clip["scene_id"] not in main_scenes)
+    for clip in clips:
+        if (scene := clip["scene_id"]) and clip["start_frame"] < spec["duration_frames"]:
+            start = max(0, cuts.get(clip["clip_id"], clip["start_frame"]))
+            starts[scene] = min(start, starts.get(scene, start))
     if 0 not in starts.values():
         scene = "timeline"
         while scene in starts:
@@ -247,9 +250,25 @@ class PlanTurn:
         # request_id (a repair-loop retry of the SAME call replays; distinct
         # calls mint distinct ids).
         self._video_call_counter: int = 0
+        self.observed_videos: set[UUID] = set()
+        self.observed_windows: set[tuple[UUID, tuple[float, ...]]] = set()
+        self.reference_windows: dict[UUID, list[tuple[float, float, float]]] = {}
+        self.observed_assets: dict[UUID, UUID] = {}
         self._freeze_group: str | None = None
         # Turn state (filled by the assembly below and the executions):
-        from app.chat.conversation_context import working_context
+        from app.chat.conversation_context import context_items, working_context
+        for entry in context_items(getattr(conversation, "context", None)):
+            if entry["turn_id"] != str(turn_id) or not entry["ok"] or not entry.get("media_refs"):
+                continue
+            name = entry.get("target_tool") or entry["tool"]
+            if name == "prepare_video_materials":
+                self._remember_prepared_videos(json.loads(entry["text"])["resources"])
+            elif name in {"probe_reference_video", "inspect_source_frames"}:
+                args = entry.get("executed_arguments") or entry["arguments"]
+                if name == "inspect_source_frames":
+                    self.observed_windows.add((UUID(args["source_id"]), tuple(sorted(set(args.get("timestamps_seconds") or [])))))
+                else:
+                    self._remember_reference(json.loads(entry["text"]))
         self.working = working_context(conversation)
         self.text = ""
         self.stored: ProjectBrief | None = None
@@ -451,8 +470,7 @@ class PlanTurn:
         # rides the context at assemble time — a plain DB read off the
         # content-addressed row (zero LLM, zero extra round), so the echo's
         # judgment duty has top-tier semantic evidence in iteration 0
-        # instead of needing a get_understanding detour (which would break
-        # the speak-first streaming beat with a transition filler). Not
+        # without an extra read in the opening beat. Not
         # ready / stale shape → absent, the grounding hierarchy falls
         # through to the excerpt / the user's own words.
         understanding_lines: list[str] | None = None
@@ -502,7 +520,7 @@ class PlanTurn:
             # plan talk comes after the read, never before. (The line lands
             # as its own interim_prose segment — tool_loop's iteration-0 seat.)
             material_pending_line = (
-                f"素材状态：{processing_count} 个上传文件仍在处理，暂时无法读取内容。若本轮答复取决于文件内容，调用 get_understanding，它会等到素材处理完才返回，本轮即可据此回答。"
+                f"素材状态：{processing_count} 个上传文件仍在处理，暂时无法读取内容。若本轮答复取决于文件内容，用 prepare_video_materials 准备所选素材，再根据返回的事实作答。"
                 f"调用前只用用户的语言简短说明已收到文件，将先查看，首次查看需要几分钟。尚未看到内容时不提方案、不推荐方向、不提问，读完再讨论方案。"
             )
         elif failed_count:
@@ -854,10 +872,53 @@ class PlanTurn:
             await self._resolve_deferred()
         return result
 
+    def _remember_prepared_videos(self, resources):
+        for resource in resources:
+            evidence = resource.get("model_evidence") or {}
+            if evidence.get("mode") != "contact_sheet" or evidence.get("scope") != "full_source":
+                continue
+            sid = UUID(resource["snapshot_id"])
+            self.observed_videos.add(sid)
+            if resource.get("asset_id"):
+                self.observed_assets[UUID(resource["asset_id"])] = sid
+
+    def _remember_reference(self, report):
+        start, end = report["window_seconds"]
+        self.reference_windows.setdefault(UUID(report["snapshot_id"]), []).append((start, end, report["duration_seconds"]))
+
+    def observed_source(self, name, params):
+        if name == "inspect_source_frames":
+            key = (params.source_id, tuple(sorted(set(params.timestamps_seconds or []))))
+            if key in self.observed_windows or (not key[1] and key[0] in self.observed_videos):
+                return ToolObservation("These source frames have already been shown. Use the observations above or request specific new timestamps.", persist=False)
+        if name == "probe_reference_video":
+            for start, end, duration in self.reference_windows.get(params.snapshot_id, ()):
+                target_end = duration if params.end_seconds is None else params.end_seconds
+                if (params.start_seconds, target_end) == (start, end) or (
+                    duration <= 60 and start <= params.start_seconds < target_end <= end
+                ):
+                    return ToolObservation(
+                        f"The earlier reference analysis covers source seconds {start:g}–{end:g}. "
+                        "Use its measured cuts, ASR and audio timings. For a closer look at composition, "
+                        "request a specific timestamp with inspect_source_frames.", persist=False,
+                    )
+        if name == "prepare_video_materials" and not (
+            params.material_urls or params.material_output_ids or params.material_music_ids
+        ):
+            assets = params.material_asset_ids or []
+            targets = params.material_targets or []
+            if ((assets or targets) and all(a in self.observed_assets for a in assets)
+                    and all(t.snapshot_id in self.observed_videos and not (t.view_id or t.element_id) for t in targets)):
+                return ToolObservation("The selected videos were already prepared and sampled in this turn. Use their earlier snapshots and time-labelled sheets.", persist=False)
+        return None
+
     async def _dispatch(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal | CandidateRejected:
         if name == "probe_reference_video":
             from app.chat.video_turn_seats import probe_reference_seat
-            return await probe_reference_seat(self.db, self.project, params)
+            result = await probe_reference_seat(self.db, self.project, params)
+            if result.ok:
+                self._remember_reference(json.loads(result.text))
+            return result
         if name == "freeze_director_ledger":
             from app.chat.video_turn_seats import freeze_director_ledger_seat
             if self.pending_q is not None:
@@ -909,9 +970,12 @@ class PlanTurn:
             return await analyze_brand_seat(project=self.project, args=params, user_text=self.text)
         if name == "prepare_video_materials":
             from app.chat.video_turn_seats import prepare_video_materials_seat
-            return await prepare_video_materials_seat(
-                project=self.project, args=params, turn_id=self.turn_id
+            observation = await prepare_video_materials_seat(
+                project=self.project, args=params, turn_id=self.turn_id, observed_videos=self.observed_videos,
             )
+            if observation.ok:
+                self._remember_prepared_videos(json.loads(observation.text)["resources"])
+            return observation
         if name == "capture_web":
             from app.chat.video_turn_seats import capture_web_seat
             return await capture_web_seat(project=self.project, args=params)
@@ -1858,6 +1922,7 @@ async def run_plan_turn(
         on_interim_prose=interim_prose_hook,
         on_loop_event=observe_batch,
         should_stop_rejection=video_rejection_stop,
+        reuse_observation=turn.observed_source,
         refresh_context=context_reader,
         restore_context=restore_opening_history if conversation_context else None,
         on_context_event=conversation_context.record if conversation_context else None,

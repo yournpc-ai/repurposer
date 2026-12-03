@@ -23,6 +23,7 @@ def price_text_tokens(
     prompt_tokens: int,
     completion_tokens: int,
     *,
+    cached_tokens: int = 0,
     provider: str | None = None,
     model: str | None = None,
 ) -> float:
@@ -43,4 +44,4 @@ def price_text_tokens(
         return price_tokens(prompt_tokens, completion_tokens, model=model)
     from app.providers.llm.minimax import price_tokens
 
-    return price_tokens(prompt_tokens, completion_tokens, model=model)
+    return price_tokens(prompt_tokens, completion_tokens, model=model, cached_tokens=cached_tokens)

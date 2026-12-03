@@ -36,12 +36,8 @@ from pydantic import BaseModel
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
 from app.chat.perception import executes
 from app.chat.perception.executes import (
-    GetAssetParams,
-    GetSegmentParams,
     GetWebPageParams,
-    ListProjectMediaParams,
     SearchMusicParams,
-    SearchTranscriptParams,
     SearchVoicesParams,
     SearchWebParams,
 )
@@ -69,23 +65,9 @@ class PerceptionTool:
     # interim_prose 座位（app/agents/tool_loop.py），注册表不再携带资格字段。
 
 
-_OUTPUT_SPEC_DESCRIPTION = (
-    "读取一个输出当前的字幕样式、音乐、画幅或正文。相对修改（“缩小”“轻一点”“像之前一样”）前必须先读，再根据现值修改，不得猜测。"
-)
-
-
 PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
     entry.name: entry
     for entry in [
-        PerceptionTool(
-            name="get_understanding",
-            description=(
-                "读取项目素材分析（概述、论旨、主题、受众、可引用原话），再总结素材或根据素材推荐。若素材仍在处理中，会等到分析就绪才返回，本轮即可据此作答。"
-            ),
-            params_model=None,
-            execute=executes.get_understanding,
-            activity_key="chat.inspecting.understanding",
-        ),
         PerceptionTool(
             name="search_music",
             description=(
@@ -103,46 +85,6 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
             params_model=SearchVoicesParams,
             execute=executes.search_voices,
             activity_key="chat.inspecting.voices",
-        ),
-        PerceptionTool(
-            name="search_transcript",
-            description=(
-                "按主题检索项目转写文本（确定性关键词检索），返回带起止时间和逐字原文的候选段落，供判断选用。"
-            ),
-            params_model=SearchTranscriptParams,
-            execute=executes.search_transcript,
-            # 改籍 (iter-2 ⑥, N-57): the discovery read rides the work-session
-            # family — the same read, the work-session vocabulary replaces
-            # the generic inspecting word (done mirror = key + "Done").
-            activity_key="chat.explore.searching",
-        ),
-        PerceptionTool(
-            name="get_segment",
-            description=(
-                "逐字读取指定时间线区段的口播（起止以秒计）。将某段作为证据提出前必须先读，引用这里实际说过的话。"
-            ),
-            params_model=GetSegmentParams,
-            execute=executes.get_segment,
-            activity_key="chat.inspecting.segment",
-        ),
-        PerceptionTool(
-            name="get_asset",
-            description=(
-                "读取素材的处理状态、语言、时长和开头文本。项目只有一个文件素材时可省略 ID；有多个时返回带 ID 的清单。"
-            ),
-            params_model=GetAssetParams,
-            execute=executes.get_asset,
-            activity_key="chat.inspecting.asset",
-        ),
-        PerceptionTool(
-            name="list_project_media",
-            description=(
-                "设计包含上传录像或图片的视频前，先列出项目中可用于合成的素材，含稳定 ID、类型、已知或未知的时长、尺寸及可用性。只引用本项目真实 ID。"
-                "按最新在前分页，每页 40 条，提示中给出旧记录的偏移。可直接传入所选 ID 读取确切素材，不受页数限制。"
-            ),
-            params_model=ListProjectMediaParams,
-            execute=executes.list_project_media,
-            activity_key="chat.inspecting.projectMedia",
         ),
         PerceptionTool(
             name="get_web_page",
@@ -213,15 +155,6 @@ async def run_perception_tool(
             "No project context is loaded — there is nothing to read."
         )
     entry = PERCEPTION_TOOLS[name]  # membership was gated by the caller
-    if name == "get_understanding":
-        # The read's landed flag rides the observation (ADR-102 §5) — the
-        # loop mirrors it into ReadAccepted, and the read's frame settles
-        # FAILED with the honest failed-form key instead of the done lie.
-        text, ok = await executes.understanding_observation(db, project)
-        return ToolObservation(text, ok=ok)
-    if name == "get_output_spec":
-        text, images = await executes.output_spec_observation(db, project, params)
-        return ToolObservation(text, images=tuple(images))
     text = await entry.execute(db, project, params)
     if isinstance(text, ToolObservation):
         return text
