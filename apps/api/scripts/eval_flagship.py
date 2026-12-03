@@ -1,10 +1,8 @@
 """Evidence from the exported cut, its pinned sources, and the matching saved Skill."""
 
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from PIL import Image
-from sqlalchemy import select
 
 API_ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,21 +23,6 @@ def screenshots(directory: Path | None) -> list[Path]:
                 raise ValueError(f"Expected a PNG/JPG screenshot: {path}")
             img.verify()
     return images
-
-
-async def upload_screens(client, project_id, paths):
-    attachments = []
-    for path in paths:
-        mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
-        with path.open("rb") as file:
-            response = await client.post(
-                f"/api/v1/projects/{project_id}/assets/upload",
-                data={"type": "image"},
-                files={"file": (path.name, file, mime)},
-            )
-        response.raise_for_status()
-        attachments.append({"id": response.json()["id"], "name": path.name, "type": "image"})
-    return attachments
 
 
 def mid_act_seconds(scenes, timebase):
@@ -138,65 +121,3 @@ def score_delivery(exchanges, template_id, preview_status, preview, media):
             media and len(media.extracted_pngs) == 3 and media.non_black_frames == 3
         ),
     }
-
-
-async def inspect_delivery(
-    client, db, user_id, project_id, storage_dir, asset_ids, exchanges, out_dir, probe
-):
-    from app.models.tables import CompositionVersion, Output, SourceSnapshot
-    from app.providers.storage import matches_export_location
-
-    output = await db.scalar(
-        select(Output)
-        .where(
-            Output.project_id == project_id,
-            Output.type == "video",
-            Output.composition_version_id.is_not(None),
-        )
-        .order_by(Output.created_at.desc())
-        .limit(1)
-    )
-    version = await db.get(CompositionVersion, output.composition_version_id) if output else None
-    media = None
-    template_id = None
-    preview_status = None
-    preview = {}
-    snapshots = {}
-    if version:
-        ids = [s["snapshot_id"] for s in version.sources]
-        snapshots = {
-            str(s.id): s
-            for s in await db.scalars(select(SourceSnapshot).where(SourceSnapshot.id.in_(ids)))
-        }
-        key = (output.files or {}).get("video")
-        if matches_export_location(key, user_id, project_id, output.id):
-            path = storage_dir / urlsplit(key).path.lstrip("/")
-            media = probe(
-                path,
-                frame_out_dir=out_dir / "frames",
-                sample_seconds=mid_act_seconds(version.scenes, version.settings["timebase"]),
-            )
-        saved = await client.post(
-            "/api/v1/skills/templatize",
-            json={"composition_version_id": str(version.id), "save": True},
-        )
-        if saved.is_success:
-            template_id = saved.json()["skill_version_id"]
-        if template_id:
-            resp = await client.get(f"/api/v1/skills/{template_id}/slot-preview")
-            preview_status = resp.status_code
-            if resp.is_success:
-                preview = resp.json()
-    checks = score_cut(version, snapshots, asset_ids)
-    checks.update(score_delivery(exchanges, template_id, preview_status, preview, media))
-    evidence = {
-        "output_id": str(output.id) if output else None,
-        "version_id": str(version.id) if version else None,
-        "slot_preview_status": preview_status,
-        "skill_version_id": preview.get("skill_version_id"),
-        "slot_codes": [s["code"] for s in preview.get("slots", [])],
-        "scene_midpoints_seconds": mid_act_seconds(version.scenes, version.settings["timebase"])
-        if version
-        else [],
-    }
-    return checks, evidence, media

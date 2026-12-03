@@ -172,3 +172,25 @@ test("AAC true-peak ceiling survives a high crest-factor track and cubic gain au
   assert.ok(Number(meter.input_tp) <= -1.5);
   assert.ok(Math.abs(Number(meter.input_i) + 16) <= 0.5);
 });
+
+test("dense per-frame gain automation survives the FFmpeg expression parser", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-dense-gain-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const source = await asset(dir, "music", "sine=f=440:r=48000", 6);
+  const keys = Array.from({ length: 144 }, (_, i) => ({
+    sample: i * 2000, gain: i < 72 ? 0.125 : 1, easing: { kind: "hold" as const },
+  }));
+  const file = path.join(dir, "mix.m4a");
+  await mixFourBusAudio(spec(288000, [{ ...source.event, gain_automation: keys }]),
+    new Map([[source.digest, source.file]]), file);
+  const pcm = path.join(dir, "mix.f32");
+  await runFfmpeg(["-v", "error", "-i", file, "-ac", "1", "-f", "f32le", pcm]);
+  const samples = await fs.readFile(pcm);
+  function rms(at: number) {
+    let power = 0;
+    for (let i = at; i < at + 4800; i++) power += samples.readFloatLE(i * 4) ** 2;
+    return Math.sqrt(power / 4800);
+  }
+  const ratio = rms(192000) / rms(48000);
+  assert.ok(Math.abs(20 * Math.log10(ratio / 8)) < 0.5, `gain ratio ${ratio}`);
+});

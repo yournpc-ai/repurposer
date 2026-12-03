@@ -47,15 +47,15 @@ test-e2e:
 # Full monorepo deterministic gate (zero live LLM calls, zero paid media IO)
 test-all: test-api test-shared test-render test-web
 
-# Layer 3: Reusable Live Chat-Origin Audiovisual Eval Harness (real LLM, disposable PG + local:// storage)
-SCENARIO ?= native_scene_promo
+# Layer 3: Reusable Live Chat-Origin Audiovisual Eval Harness (real LLM, development API + worker + owner-scoped storage)
+SCENARIO ?= CASE-01
 OUT_DIR ?= scratch/eval-chat/$(SCENARIO)
 
 eval-list:
 	@cd apps/api && uv run python scripts/eval_chat_e2e.py --list-scenarios
 
 eval-chat:
-	@cd apps/api && uv run python scripts/eval_chat_e2e.py --scenario $(SCENARIO) --out-dir ../../$(OUT_DIR)
+	@cd apps/api && uv run --extra dev python scripts/eval_chat_e2e.py --scenario "$(SCENARIO)" --out-dir "$(abspath $(OUT_DIR))" $(if $(FIXTURES),--fixtures "$(abspath $(FIXTURES))")
 
 # Local hygiene: preview/clean LLM trace files & truncate /tmp/rep-*.log safely
 clean-logs:

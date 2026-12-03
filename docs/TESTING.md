@@ -11,7 +11,7 @@ Rookie Cut is a Chat-Origin video creation studio: Chat edits enter through `POS
 | **Layer 1B · Infrastructure & Platform** | `apps/api/test/infra/` | `pytest -m infra` | Fast (single session DB) | Real disposable PostgreSQL | FastAPI boot & OpenAPI core route check, single Alembic head + `alembic upgrade head` vs `Base.metadata` table/column parity, Composition CAS write door & idempotency replay, `local://` storage adapter & loopback route, export public URLs & staging cleanup, project/job deletion lock ordering, worker asset claims, owner-scoped Skill store, idempotent publication dispatch, account settings & session revocation. |
 | **Layer 2 · Frontend Studio & Renderer** | `apps/web/src/**/*.test.*`, `apps/render/src/**/*.test.ts` | Vitest (`apps/web`), `tsx --test` (`apps/render`), `tsc --noEmit` | Seconds to minutes | jsdom, Node, Chromium, FFmpeg and ffprobe | Live Workbench iframe identity, seeking and object selection, Home Templates and Use template, Studio Workbench split pane & Markdown artifact links, multi-conversation thread/timeline projection, ActivityStream & QuestionDock, MessageActionBar feedback, WaveformPlayer & preview spec, EN↔ZH i18n dictionary key & `{{placeholder}}` parity (`apps/web/src/lib/i18n/parity.test.ts`), HTML+CDP frame rendering and bundle publication, per-scene visual caching, four-bus audio mixing and M4A reuse, isolated rendering of full TSX projects, audio staging, upload recovery, and component isolation. |
 | **Layer 2.5 · Deterministic Studio E2E** | `apps/api/test/e2e_browser/` | `make test-e2e` | Real Chromium | Production Studio, Vite preview, FastAPI/uvicorn, Render, loopback HTTPS media storage, migrated disposable PostgreSQL and scripted LLM | Question submission and draft creation, native drafts, sound placements, question receipts and numbered template slots. Each case checks live DOM, SQL rows and full-page reload. |
-| **Layer 3 · Live Chat-Origin Audiovisual Eval (Primary Business Regression)** | `apps/api/scripts/eval_chat_e2e.py` | `make eval-chat` (explicit opt-in; required post-Wave 0–2 regression gate) | Minutes (live LLM) | Disposable PostgreSQL (`alembic upgrade head`) + `local://` or TOS storage + live LLM | Multi-turn Chat Case Table (`CASE-01`–`CASE-08` in [Master Charter](tasks/nextgen-video-engine-and-creation-plan.md#ws-3a-chat-origin-多轮回归-case-表与全真验收门禁)): real `/api/v1/chat` multi-turn SSE execution, live `focus`/`steps`/`detail` capture, local edit isolation & cache reuse, MiniMax H3 asset persistence/reuse, zero internal ID leaks, 1080p H.264 + 48 kHz AAC MP4 probing, mid-act Contact Sheet extraction, non-black visual & audible non-clipping checks; emits `eval_scorecard.json` + `EVAL_REPORT.md`. |
+| **Layer 3 · Live Chat-Origin Audiovisual Eval (Primary Business Regression)** | `apps/api/scripts/eval_chat_e2e.py` | `make eval-chat` (explicit opt-in; required post-Wave 0–2 regression gate) | Minutes (live LLM) | Running local Studio, API, worker and Render, matching migrated PostgreSQL and storage, authenticated evaluation account and live LLM | Multi-turn Chat Case Table (`CASE-01`–`CASE-08` in [Master Charter](tasks/nextgen-video-engine-and-creation-plan.md#ws-3a-chat-origin-多轮回归-case-表与全真验收门禁)): real `/api/v1/chat` multi-turn SSE execution, live `focus`/`steps`/`detail` capture, local edit isolation & cache reuse, MiniMax H3 asset persistence/reuse, zero internal ID leaks, 1080p H.264 + 48 kHz AAC MP4 probing, mid-act Contact Sheet extraction, non-black visual & audible non-clipping checks; emits `eval_scorecard.json` + `EVAL_REPORT.md`. |
 
 ## 2. Developer Commands
 
@@ -47,12 +47,28 @@ mkdir -p "$runner_chrome_dir"
 cp -R "${ROOKIE_CHROME%/*}" "$runner_chrome_dir/"
 ```
 
-Live Layer 3 audiovisual evaluation (opt-in, uses live LLM quota):
+### Live multi-turn Chat evaluation
+
+Start the development stack with the same database, object store and FFmpeg/Chrome configuration as the evaluation process. Use a signed-in evaluation account with credit confirmation set to “Ask”. Set `EVAL_STUDIO_STATE` to a private Playwright storage-state file for that account or set `EVAL_STUDIO_TOKEN` in the local environment. The default API and Studio origins are `http://127.0.0.1:8000` and `http://localhost:3000`. Override them together with `EVAL_LOCAL_API` and `EVAL_STUDIO_ORIGIN` for an isolated stack. CASE-07 inspects Render's on-disk caches and needs to run on its host. For a private loopback HTTPS media fixture, `EVAL_MEDIA_SPKI` takes the base64 SHA-256 fingerprint of that fixture certificate’s public key.
 
 ```sh
-make eval-list                                   # List registered eval scenarios
-make eval-chat SCENARIO=native_scene_promo       # Run live scenario -> scratch/eval-chat/
+make eval-list
+make eval-chat SCENARIO=CASE-07 OUT_DIR=scratch/eval-chat/selection-01
+make eval-chat SCENARIO=all FIXTURES=/absolute/path/fixtures.json OUT_DIR=scratch/eval-chat/suite-01
 ```
+
+Supply one JSON object with the fields below. Use absolute file paths. Each run requires a fresh output directory.
+
+| Field | Input | Used by |
+| --- | --- | --- |
+| `figure5` | Original figure as an image, or its manuscript as a UTF-8 text or Markdown file | 01 |
+| `city_clips`, `music` | Array of at least ten distinct camera recordings and a path to the drum track | 03 |
+| `harbour`, `speaker` | Owner's existing library asset UUIDs. For project-upload cases, `{"file": "/absolute/path/clip.mp4"}` supplies an original clip instead. CASE-04 requires the existing H3 harbour UUID in permanent TOS storage. | 02, 04, 05, 06, 08 |
+| `reference` | Reference MP4 for the joint frame/audio/ASR observation | 05 |
+
+CASE-06 uses the Home gallery and needs both a prompt card and a published template card. CASE-04 creates its own source and target projects and deletes the source only after it verifies reuse in both. The driver can approve quoted exports within 24 credits per case, or 36 for the three deliveries in CASE-05. It declines other paid production requests. Model inference also consumes provider quota.
+
+Each case saves streamed exchanges, replayed messages, composition versions, `eval_scorecard.json` and `EVAL_REPORT.md`. Delivered versions add the verified `film.mp4`, per-scene midframes and contact sheets. The suite exits with a failure status if any case fails or cannot start. A playable intermediate cut is kept in `before/`. Read the actual conversation and inspect the corresponding cut for editorial quality, boundary explanations and source fidelity. Retain each attempt when repeating a model run. Keep raw histories, browser diagnostics and session state private.
 
 Offline media probe against an already rendered MP4:
 

@@ -10,12 +10,13 @@ from scripts.eval_flagship import mid_act_seconds, score_cut, score_delivery, sc
 
 
 def test_flagship_registration_and_screenshots(tmp_path):
-    scenario = SCENARIOS["rookie_flagship_launch"]
-    assert len(scenario.turns) >= 2
-    assert "/" not in scenario.turns[0] and "kinetic-launch" not in scenario.turns[0]
-    assert {"load_skill", "create_video", "export_video"} <= set(
-        scenario.expected_tools
-    )
+    assert set(SCENARIOS) == {f"CASE-{n:02d}" for n in range(1, 9)}
+    assert all(len(case.turns) == 4 for case in SCENARIOS.values())
+    assert [SCENARIOS[k].skill for k in ("CASE-02", "CASE-03", "CASE-05")] == [
+        "feed-talking-head", "beat-vlog", "reference-recreator"
+    ]
+    assert all("export_video" in case.expected_tools for case in SCENARIOS.values())
+    assert SCENARIOS["CASE-01"].skill is None and "/" not in SCENARIOS["CASE-01"].turns[0]
     with pytest.raises(ValueError, match="--assets-dir"):
         screenshots(tmp_path)
     path = tmp_path / "product.JPG"

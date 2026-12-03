@@ -20,20 +20,20 @@ from test.support.media_helpers import encode_mp4
 def test_sse_parser_and_turn_scorer_clean_pass_and_leak_detection():
     clean_sse = "\n".join(
         [
-            'event: focus',
-            'data: {"focus": "正在构思三幕动效节奏"}',
+            'event: assistant.activity',
+            'data: {"kind":"focus","focus": "正在构思三幕动效节奏"}',
             '',
-            'event: steps',
-            'data: {"steps": [{"title": "创建三幕初稿", "status": "in_progress"}]}',
+            'event: assistant.activity',
+            'data: {"kind":"steps","steps": [{"title": "创建三幕初稿", "status": "in_progress"}]}',
             '',
-            'event: activity',
+            'event: assistant.activity',
             'data: {"call_id": "c1", "tool_name": "create_video", "detail": "创建三幕动效短片"}',
             '',
-            'event: delta',
-            'data: {"delta": "已为你创建三幕宣传片 [v1 草稿](#workbench:version/11111111-2222-3333-4444-555555555555)。"}',
+            'event: assistant.delta',
+            'data: {"text": "已为你创建三幕宣传片 [v1 草稿](#workbench:version/11111111-2222-3333-4444-555555555555)。"}',
             '',
-            'event: done',
-            'data: {"message_id": "msg-1", "conversation_id": "conv-1", "content": "已为你创建三幕宣传片 [v1 草稿](#workbench:version/11111111-2222-3333-4444-555555555555)。"}',
+            'event: turn.completed',
+            'data: {"conversation_id": "conv-1", "assistant_message": {"id":"msg-1", "content": "已为你创建三幕宣传片 [v1 草稿](#workbench:version/11111111-2222-3333-4444-555555555555)。"}}',
             '',
         ]
     )
@@ -103,8 +103,8 @@ def test_mp4_audiovisual_probe_validates_1080p_h264_48khz_aac_and_extracts_frame
     # Markdown report renderer works cleanly
     md = render_eval_report(
         {
-            "scenario": "native_scene_promo",
-            "title": SCENARIOS["native_scene_promo"].title,
+            "scenario": "CASE-01",
+            "title": SCENARIOS["CASE-01"].title,
             "total_elapsed_seconds": 12.5,
             "turns": [],
             "feedback_snapshot_verified": True,
@@ -114,3 +114,55 @@ def test_mp4_audiovisual_probe_validates_1080p_h264_48khz_aac_and_extracts_frame
     )
     assert "Chat-Origin Eval Report" in md
     assert "48000 Hz" in md
+
+
+def test_city_eval_rejects_duplicate_recordings_and_requires_real_figure(tmp_path):
+    import pytest
+    from scripts.eval_chat_runtime import inputs
+
+    with pytest.raises(ValueError, match="figure5"):
+        inputs("CASE-01", {})
+    paths = [tmp_path / f"shot{i}.mp4" for i in range(10)]
+    for path in paths:
+        path.write_bytes(b"same recording")
+    music = tmp_path / "music.wav"
+    music.write_bytes(b"music")
+    fixtures = {"city_clips": list(map(str, paths)), "music": str(music)}
+    with pytest.raises(ValueError, match="ten distinct recordings"):
+        inputs("CASE-03", fixtures)
+    for i, path in enumerate(paths):
+        path.write_bytes(bytes([i]))
+    _, files, refs = inputs("CASE-03", fixtures)
+    assert files == [*paths, music] and refs == []
+
+
+def test_streamed_leak_fails_even_if_final_reply_is_clean():
+    telemetry = collect_sse_telemetry([
+        ("assistant.delta", {"text": "已更新 clp_intro_01"}),
+        ("turn.completed", {"assistant_message":{"content": "已改好标题。"}}),
+    ])
+    score = score_chat_turn(turn_index=1, prompt="改标题", telemetry=telemetry, elapsed_seconds=1)
+    assert not score.passed and score.internal_id_leaks[0]["match"] == "clp_intro_01"
+
+
+def test_studio_question_uses_the_requested_aspect_and_recorded_option():
+    from scripts.eval_chat_runtime import decision
+
+    question = {
+        "group_digest": "brief",
+        "items": [{"slot": "aspect", "allow_freeform": True, "recommended_id": "square",
+                   "options": [{"id": "wide", "value": "16:9"}, {"id": "square", "value": "1:1"}]}],
+    }
+    answer = decision(question, "请在结尾追加一幕", "六秒横屏旅行短片")
+    assert answer["answers"] == [{"slot": "aspect", "kind": "option", "option_id": "wide"}]
+
+
+def test_production_row_updates_and_interim_prose_are_scored():
+    telemetry = collect_sse_telemetry([
+        ("assistant.row.update", {"id": "row", "frame": {"tool_name": "inspect_clip", "call_id": "one"}}),
+        ("assistant.interim_prose", {"text": "修改 obj_title_01"}),
+        ("turn.completed", {"assistant_message":{"content": "已交付。"}}),
+    ])
+    score = score_chat_turn(turn_index=1, prompt="改标题", telemetry=telemetry, elapsed_seconds=1)
+    assert score.tool_names == ["inspect_clip"]
+    assert not score.passed and score.internal_id_leaks[0]["match"] == "obj_title_01"

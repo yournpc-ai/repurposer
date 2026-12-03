@@ -36,22 +36,25 @@ export function busFilters({ fx_chain }: AudioBusGroup): string[] {
 function gainFilter(event: AudioEvent) {
   const keys = event.gain_automation;
   if (!keys) return `volume=${event.gain_db}dB`;
-  let expr = String(keys[keys.length - 1].gain);
-  for (let i = keys.length - 2; i >= 0; i--) {
-    const from = keys[i], to = keys[i + 1];
-    let value = String(from.gain);
-    if (from.easing.kind !== "hold") {
-      let p = `(n-${from.sample})/${to.sample - from.sample}`;
-      if (from.easing.kind === "cubic_bezier") {
-        const [x1, y1, x2, y2] = from.easing.params;
-        const bezier = (a: number, b: number, t: string) =>
-          `((${1 - 3 * b + 3 * a}*${t}+${3 * b - 6 * a})*${t}+${3 * a})*${t}`;
-        p = `(st(1,root(${bezier(x1, x2, "ld(0)")}-${p},1));${bezier(y1, y2, "ld(1)")})`;
-      }
-      value = `(${from.gain}+(${to.gain - from.gain})*(${p}))`;
+  const segments = keys.map((from, i) => {
+    const to = keys[i + 1];
+    if (!to || from.easing.kind === "hold") return String(from.gain);
+    let p = `(n-${from.sample})/${to.sample - from.sample}`;
+    if (from.easing.kind === "cubic_bezier") {
+      const [x1, y1, x2, y2] = from.easing.params;
+      const bezier = (a: number, b: number, t: string) =>
+        `((${1 - 3 * b + 3 * a}*${t}+${3 * b - 6 * a})*${t}+${3 * a})*${t}`;
+      p = `(st(1,root(${bezier(x1, x2, "ld(0)")}-${p},1));${bezier(y1, y2, "ld(1)")})`;
     }
-    expr = `if(lt(n,${to.sample}),${value},${expr})`;
-  }
+    return `(${from.gain}+(${to.gain - from.gain})*(${p}))`;
+  });
+  // A long chain of nested ifs exceeds libavutil's expression parser depth.
+  const selectSegment = (first: number, last: number): string => {
+    if (first === last) return segments[first];
+    const mid = Math.ceil((first + last) / 2);
+    return `if(lt(n,${keys[mid].sample}),${selectSegment(first, mid - 1)},${selectSegment(mid, last)})`;
+  };
+  const expr = selectSegment(0, keys.length - 1);
   // As in video-spec, a keyframe owns the outgoing segment, with constant extrapolation.
   return `aeval=exprs='val(ch)*${10 ** (event.gain_db / 20)}*if(lt(n,${keys[0].sample}),${keys[0].gain},${expr})':c=stereo,${stereoFormat}`;
 }
@@ -153,11 +156,12 @@ export async function mixFourBusAudio(input: AudioDigestInput, sources: Files, o
       });
       streams.push(stream);
     }
-    const graph = mixGraph(spec, streams);
+    const graphPath = path.join(work, "mix.ffgraph");
+    await fs.writeFile(graphPath, mixGraph(spec, streams) + ";[mix]ebur128=peak=sample:framelog=verbose[meter]");
     const pcm = path.join(work, "mix.f32"), tmp = path.join(work, "mix.m4a");
     // Measure the actual timeline once. Retain float headroom until the master gain is known.
     const meter = await runFfmpeg(["-nostats", "-filter_complex_threads", "1",
-      "-filter_complex", `${graph};[mix]ebur128=peak=sample:framelog=verbose[meter]`,
+      "-filter_complex_script", graphPath,
       "-map", "[meter]", "-c:a", "pcm_f32le", "-f", "f32le", pcm], work);
     const measured = readMeter(meter.stderr);
     // R128 reports -70 for ungated/short material. Preserve its level and still enforce true peak.

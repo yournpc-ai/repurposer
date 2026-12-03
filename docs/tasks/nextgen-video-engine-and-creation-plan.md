@@ -24,7 +24,7 @@
 | **Wave 2** | `WS-2A` | **高密度批量轨道事务工具**（撑起 40–60 个卡点 Clip 工程形状） | `DONE` | `WS-0B` + `WS-1A` | `WS-2B` / `WS-2C` | `apps/api/app/editing/revisions.py`、`apps/api/app/chat/editor.py` |
 | **Wave 2** | `WS-2B` | **纯 HTML 动态程序安全沙箱通道 + 统一 `Use template` / `Use prompt` 入口** | `DONE` | `WS-0B` + `WS-1D` | `WS-2A` / `WS-2C` | `apps/render/src/html-runtime/`、`apps/api/app/tools/video/programs.py`、`apps/web/` 入口流 |
 | **Wave 2** | `WS-2C` | **细粒度场景化 Skill 矩阵 + `/` 提示占位符 + 启发式参考看片与 Prompt 收敛** | `DONE` | `WS-1A` + `WS-1B` + `WS-1C` + `WS-1D`（需要完整工具清单） | `WS-2A` / `WS-2B` | `apps/api/app/skills/`、`apps/api/app/prompts/`、`apps/api/app/tools/video/reference_probe.py`、`apps/web/` SkillPicker |
-| **Wave 3** | `WS-3A` | **新基线确定性门禁 + 「Chat-Origin 多轮回归 Case 表」全真评测与标杆交付** | `PENDING` | **Wave 0–2 全部 `DONE`** | 无（总合流验收） | `apps/api/scripts/eval_chat_e2e.py`、`docs/TESTING.md`、`docs/VERIFICATION.md` |
+| **Wave 3** | `WS-3A` | **新基线确定性门禁 + 「Chat-Origin 多轮回归 Case 表」全真评测与标杆交付** | `IN_PROGRESS`（feat/next · Codex） | **Wave 0–2 全部 `DONE`** | 无（总合流验收） | `apps/api/scripts/eval_chat_e2e.py`、`docs/TESTING.md`、`docs/VERIFICATION.md` |
 | **P2 储备** | `WS-P2` | **单图 2D→3D 高斯泼溅 `animate_photo_3d`**（GPU 异步服务 → 3–5s 视频 `SourceSnapshot`） | `DEFERRED` | `WS-0C` | 不阻塞 Wave 3 | 独立 GPU media processor + 工具封装 |
 
 ---

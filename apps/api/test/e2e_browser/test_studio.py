@@ -17,7 +17,7 @@ READY = "Your launch draft is ready."
 
 
 def create_draft(studio):
-    studio.script(tool("load_skill", {"skill_id": "text-animation"}),
+    studio.script(tool("load_skill", {"skill_id": "kinetic-typography"}),
                   tool("create_video", {"name": "Launch film", "shots": [
                       {"headline": "Imagine, design, launch", "duration_seconds": 3},
                   ]}), tool("answer", {}, READY))
@@ -257,9 +257,13 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
         await expect(worked).to_have_attribute("aria-expanded", "false")
         await expect(players).to_have_count(2)
         for player in await players.all():
-            await player.hover()
-            await player.get_by_role("button", name="Play video").click()
-            await player.get_by_role("button", name="Pause video").click()
+            video = player.locator("video[controls]")
+            await video.wait_for(state="visible")
+            await expect(video).to_have_js_property("paused", True)
+            await video.press("Space")
+            await expect(video).to_have_js_property("paused", False)
+            await video.press("Space")
+            await expect(video).to_have_js_property("paused", True)
 
 
 async def test_sidebar_reopen_and_navigation_reuse_loaded_lists(studio):
@@ -488,7 +492,7 @@ async def test_question_to_video(studio):
         assert len(compositions) == 1
         versions = list(await db.scalars(select(CompositionVersion).where(
             CompositionVersion.composition_id == compositions[0].id)))
-        assert len(versions) == 1 and versions[0].skill_provenance["skill_reference"]["skill_id"] == "text-animation"
+        assert len(versions) == 1 and versions[0].skill_provenance["skill_reference"]["skill_id"] == "kinetic-typography"
         assert len(versions[0].scenes) == 1
         studio.report["pg"].update(compositions=len(compositions), composition_versions=len(versions))
     rows = await studio.messages()
@@ -614,3 +618,25 @@ async def test_sound_lab_preview_and_citation(studio):
     await studio.capture("05-sound-lab", page)
     await page.get_by_role("button", name="Cite in chat").click()
     await expect(page.get_by_role("textbox")).to_contain_text('"pitch_st":0.5')
+
+
+async def test_live_title_selection_reaches_chat(studio):
+    from scripts.eval_case_checks import send_selected_title
+
+    studio.script(tool("create_video", {"name": "Harbour", "shots": [
+        {"headline": "起航", "duration_seconds": 2},
+    ]}), tool("answer", {}, READY))
+    opening = await studio.send("Make a two-second editable title card for 起航.")
+    done = parse_sse_frames(await opening.text())[-1][1]
+    await expect(studio.page.get_by_text(READY, exact=True)).to_be_visible()
+    async with studio.database() as db:
+        version = (await db.scalars(select(CompositionVersion).join(
+            Composition, Composition.current_version_id == CompositionVersion.id
+        ).where(Composition.origin_project_id == studio.project))).one()
+    studio.script(tool("answer", {}, "I can see the selected title."))
+    hit = await send_selected_title(studio.page, studio.project, done["conversation_id"], studio.folder,
+                                    "Read this selected title.", {"scenes": version.scenes, "settings": version.settings})
+    saved = parse_sse_frames((studio.folder / "turn-3.sse").read_text())[-1][1]["user_message"]
+    assert hit["version_id"] == str(version.id)
+    assert saved["intent"]["runtime_objects"] == [{**hit, "composition_id": str(version.composition_id)}]
+    assert "Read this selected title." in saved["content"] and "runtime_objects" not in saved["content"]

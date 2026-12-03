@@ -1,19 +1,4 @@
-"""Layer 3 Reusable Live Chat-Origin Audiovisual Eval Harness.
-
-Boots a disposable PostgreSQL database (via ``alembic upgrade head``), configures
-``local://`` storage, mounts the real FastAPI ASGI app, executes real ``POST /api/v1/chat``
-scenarios (with a live LLM), records SSE telemetry (``focus``, ``steps``, ``detail``,
-tool usage efficiency, zero internal-ID leak checks), probes any rendered 1080p MP4
-artifact (H.264 + 48 kHz AAC stream checks, non-black mid-act PNG extraction, RMS/peak
-audio health), verifies ``message_feedback`` Eval ``context_snapshot`` capture, and
-writes ``eval_scorecard.json`` + ``EVAL_REPORT.md``.
-
-Usage:
-    cd apps/api && uv run python scripts/eval_chat_e2e.py --list-scenarios
-    cd apps/api && uv run python scripts/eval_chat_e2e.py --scenario rookie_flagship_launch --assets-dir ./screenshots
-    cd apps/api && uv run python scripts/eval_chat_e2e.py --scenario native_scene_promo --out-dir ../../scratch/eval-run
-"""
-
+"""Layer 3 multi-turn Studio Chat evaluation and offline media probing."""
 from __future__ import annotations
 
 import argparse
@@ -21,21 +6,22 @@ import asyncio
 import json
 import re
 import sys
-import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 API_ROOT = Path(__file__).resolve().parents[1]
 if str(API_ROOT) not in sys.path:
     sys.path.insert(0, str(API_ROOT))
+
+from scripts.eval_cases import SCENARIOS
 
 INTERNAL_ID_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("clip_id", re.compile(r"\bclp_[a-zA-Z0-9_]+\b")),
     ("object_id", re.compile(r"\bobj_[a-zA-Z0-9_]+\b")),
     ("track_id", re.compile(r"\btrk_[a-zA-Z0-9_]+\b")),
     ("scene_id", re.compile(r"\bscn_[a-zA-Z0-9_]+\b")),
+    ("entity_id", re.compile(r"\b(?:snapshot_id|object_id|clip_id|track_id|output_id|asset_id|version_id)\b", re.I)),
     ("composition_id_label", re.compile(r"\bcomposition_id\b", re.IGNORECASE)),
     ("version_id_label", re.compile(r"\bcomposition_version_id\b", re.IGNORECASE)),
     (
@@ -47,62 +33,6 @@ INTERNAL_ID_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
-
-@dataclass(frozen=True)
-class EvalScenario:
-    name: str
-    title: str
-    turns: tuple[str, ...]
-    expected_tools: tuple[str, ...] = ()
-    expect_composition: bool = True
-    expect_steps_or_focus: bool = False
-    max_remove_clip_calls: int = 3
-    max_iterations_per_turn: int = 16
-
-
-SCENARIOS: dict[str, EvalScenario] = {
-    "rookie_flagship_launch": EvalScenario(
-        name="rookie_flagship_launch",
-        title="Rookie flagship product launch from real screenshots",
-        turns=(
-            "Rookie，用我上传的真实产品截图剪一条 25–30 秒、16:9 的旗舰发布片。"
-            "全程零旁白，用强鼓点器乐推进，把操作音效的峰值贴到重拍和关键切点，最后定格产品名。",
-            "预览确认这版后，请导出 1080p MP4 成片。",
-        ),
-        expected_tools=("load_skill", "create_video", "export_video"),
-        max_iterations_per_turn=20,
-    ),
-    "native_scene_promo": EvalScenario(
-        name="native_scene_promo",
-        title="Native Scene Creation and Style Refinement",
-        turns=(
-            "做一个 15 秒、16:9 的三幕产品发布动效短片，主题是 AI 剪辑工作台 Rookie Cut，使用深色专业风格，包含开场主张、核心数据指标和结尾标语。",
-            "把整体视觉风格切换成 vox_editorial，并在第 5 秒转场处加一个清脆的提示音效。",
-        ),
-        expected_tools=("create_video",),
-        expect_composition=True,
-        expect_steps_or_focus=True,
-    ),
-    "text_animation_skill": EvalScenario(
-        name="text_animation_skill",
-        title="Built-In /text-animation Kinetic Typography Turn",
-        turns=(
-            "用 /text-animation 做一个 10 秒竖屏 9:16 的动态文字开场：第一句「写一句话」，第二句「直接成片」，节奏干脆利落。",
-        ),
-        expected_tools=("create_video",),
-        expect_composition=True,
-    ),
-    "workbench_multiturn_edit": EvalScenario(
-        name="workbench_multiturn_edit",
-        title="Multi-Turn Creation, Text Editing & Feedback Snapshot",
-        turns=(
-            "创建一个 12 秒 16:9 的三幕科技产品演示草稿，包含开场标题和三列核心指标。",
-            "在画面上方加上醒目的主标题文字「一分钟出片」，风格用 editorial_callout。",
-        ),
-        expected_tools=("create_video", "insert_text"),
-        expect_composition=True,
-    ),
-}
 
 
 @dataclass
@@ -119,9 +49,7 @@ class SSETelemetry:
     @property
     def assistant_text(self) -> str:
         if self.done_payload:
-            if isinstance(self.done_payload.get("content"), str):
-                return self.done_payload["content"]
-            asst = self.done_payload.get("assistant_message")
+            asst = self.done_payload.get("assistant_message") or self.done_payload.get("follow_up")
             if isinstance(asst, dict) and isinstance(asst.get("content"), str):
                 return asst["content"]
         return "".join(self.assistant_chunks)
@@ -177,12 +105,9 @@ def parse_sse_frames(raw_sse: str) -> list[tuple[str, dict[str, Any]]]:
             event_name = "message"
             return
         raw_data = "\n".join(data_lines).strip()
-        try:
-            payload = json.loads(raw_data)
-        except json.JSONDecodeError:
-            payload = {"raw": raw_data}
+        payload = json.loads(raw_data)
         if not isinstance(payload, dict):
-            payload = {"value": payload}
+            raise ValueError(f"Expected a JSON object in {event_name}")
         frames.append((event_name, payload))
         event_name = "message"
         data_lines = []
@@ -209,7 +134,7 @@ def collect_sse_telemetry(frames: list[tuple[str, dict[str, Any]]]) -> SSETeleme
         if event_name == "assistant.activity":
             kind = payload.get("kind")
             if kind == "focus":
-                focus = payload.get("focus") or payload.get("detail") or payload.get("text")
+                focus = payload.get("focus")
                 if isinstance(focus, str) and focus.strip():
                     telemetry.focus_messages.append(focus.strip())
             elif kind == "steps":
@@ -221,26 +146,18 @@ def collect_sse_telemetry(frames: list[tuple[str, dict[str, Any]]]) -> SSETeleme
                 detail = payload.get("detail")
                 if isinstance(detail, str) and detail.strip():
                     telemetry.activity_details.append(detail.strip())
-        elif event_name == "focus":
-            focus = payload.get("focus") or payload.get("text")
-            if isinstance(focus, str) and focus.strip():
-                telemetry.focus_messages.append(focus.strip())
-        elif event_name == "steps":
-            steps = payload.get("steps")
-            if isinstance(steps, list):
-                telemetry.steps_snapshots.append(steps)
-        elif event_name == "activity":
-            telemetry.activities.append(payload)
-            detail = payload.get("detail")
-            if isinstance(detail, str) and detail.strip():
-                telemetry.activity_details.append(detail.strip())
-        elif event_name in ("assistant.delta", "delta", "token", "text"):
-            chunk = payload.get("delta") or payload.get("content") or payload.get("text")
+        elif event_name == "assistant.row.update":
+            frame = payload.get("frame") or {}
+            telemetry.activities.append(frame)
+            if isinstance(frame.get("detail"), str):
+                telemetry.activity_details.append(frame["detail"])
+        elif event_name in ("assistant.interim_prose", "assistant.delta"):
+            chunk = payload.get("text")
             if isinstance(chunk, str):
                 telemetry.assistant_chunks.append(chunk)
-        elif event_name in ("turn.completed", "answer.completed", "done"):
+        elif event_name in ("turn.completed", "answer.completed"):
             telemetry.done_payload = payload
-        elif event_name in ("turn.failed", "answer.failed", "error"):
+        elif event_name in ("turn.failed", "answer.failed"):
             telemetry.error_payload = payload
     return telemetry
 
@@ -285,6 +202,8 @@ def score_chat_turn(
     visible_surface = "\n".join(
         [
             telemetry.assistant_text,
+            "".join(telemetry.assistant_chunks),
+            *(str(step.get("title", "")) for steps in telemetry.steps_snapshots for step in steps),
             *telemetry.focus_messages,
             *telemetry.activity_details,
         ]
@@ -308,9 +227,8 @@ def score_chat_turn(
 
     asst_id = None
     if telemetry.done_payload:
-        raw_id = telemetry.done_payload.get("message_id") or telemetry.done_payload.get("id")
-        if raw_id is None and isinstance(telemetry.done_payload.get("assistant_message"), dict):
-            raw_id = telemetry.done_payload["assistant_message"].get("id")
+        row = telemetry.done_payload.get("assistant_message") or telemetry.done_payload.get("follow_up") or {}
+        raw_id = row.get("id")
         if raw_id is not None:
             asst_id = str(raw_id)
 
@@ -453,10 +371,10 @@ def render_eval_report(scorecard: dict[str, Any]) -> str:
     lines = [
         f"# Chat-Origin Eval Report — `{scorecard['scenario']}`",
         "",
-        f"- **Status**: {'PASS' if scorecard['passed'] else 'FAIL'}",
+        f"- **Status**: {scorecard.get('status') or ('PASS' if scorecard['passed'] else 'FAIL')}",
         f"- **Title**: {scorecard.get('title', '')}",
         f"- **Elapsed**: {scorecard.get('total_elapsed_seconds', 0):.2f}s",
-        f"- **Turns**: {len(scorecard.get('turns', []))}",
+        f"- **Scored turns**: {len(scorecard.get('turns', []))}",
         f"- **Feedback Snapshot Verified**: `{scorecard.get('feedback_snapshot_verified', False)}`",
         "",
         "## Turn Summary",
@@ -490,159 +408,27 @@ def render_eval_report(scorecard: dict[str, Any]) -> str:
     if checks := scorecard.get("overall_checks"):
         lines.extend(["", "## Checks", ""])
         lines.extend(f"- {key} — {'PASS' if passed else 'FAIL'}" for key, passed in checks.items())
-    if evidence := scorecard.get("flagship_evidence"):
-        lines.extend(["", "## Flagship evidence", "",
-                      f"- Exported version `{evidence['version_id']}`",
-                      f"- Slot preview HTTP {evidence['slot_preview_status']} · {' '.join(evidence['slot_codes'])}"])
-        for path in (media or {}).get("extracted_pngs", []):
-            lines.append(f"- [{Path(path).name}]({Path('frames', Path(path).name).as_posix()})")
+    if first := scorecard.get("evidence", {}).get("first_delivery"):
+        lines.extend(["", "## First delivered cut", "",
+                      f"{first['width']} × {first['height']} · {first['audio_sample_rate']} Hz · "
+                      f"{first['duration_seconds']} s · [MP4](before/film.mp4) · [Contact sheet](before/contact-sheet.jpg)"])
+    if scorecard.get("error"):
+        lines.extend(["", "## Blocking evidence", "", scorecard["error"]])
+    if media and media.get("output_id"):
+        lines.extend(["", "[1080p probe input](film.mp4) · [Contact sheet](contact-sheet.jpg)"])
+    if scorecard.get("turns"):
+        lines.extend(["", "自动分数覆盖可测契约。叙事、节奏与边界解释需要对照对话和成片复核。"])
     lines.append("")
     return "\n".join(lines)
-
-
-async def _run_live_scenario(scenario: EvalScenario, out_dir: Path, keep_db: bool = False,
-                             image_paths: tuple[Path, ...] = ()) -> dict[str, Any]:
-    from sqlalchemy import select
-    from scripts.eval_chat_runtime import live_project
-    from scripts.eval_flagship import inspect_delivery, upload_screens
-
-    out_dir = out_dir.resolve()
-    flagship = scenario.name == "rookie_flagship_launch"
-    exchanges = []
-    media = None
-    evidence = {}
-    delivery_checks = {}
-    t_start = time.perf_counter()
-    turn_scores: list[TurnScore] = []
-    feedback_verified = False
-    workbench_snapshot: dict[str, Any] | None = None
-
-    async with live_project(scenario.name, out_dir, keep_db) as (client, sessions, owner, project_id, storage_dir):
-        from app.chat.conversation_context import context_items
-        from app.chat.service import MAX_ATTACHMENTS_PER_TURN
-        from app.models.tables import Conversation, MessageFeedback
-
-        conversation_id = None
-        last_assistant_id = None
-        attachments = await upload_screens(client, project_id, image_paths) if flagship else []
-        for idx, prompt in enumerate(scenario.turns, start=1):
-            t0 = time.perf_counter()
-            body: dict[str, Any] = {
-                "project_id": str(project_id),
-                "message": prompt,
-            }
-            if idx == 1 and attachments:
-                body["attachments"] = attachments[:MAX_ATTACHMENTS_PER_TURN]
-            if conversation_id:
-                body["conversation_id"] = conversation_id
-            resp = await client.post(
-                "/api/v1/chat",
-                json=body,
-                headers={"Accept": "text/event-stream"},
-            )
-            elapsed = time.perf_counter() - t0
-            raw_sse = resp.text
-            (out_dir / f"turn_{idx:02d}.sse").write_text(raw_sse, encoding="utf-8")
-            frames = parse_sse_frames(raw_sse)
-            telemetry = collect_sse_telemetry(frames)
-            if not resp.is_success:
-                telemetry.error_payload = {"http_status": resp.status_code}
-
-            if telemetry.done_payload:
-                conv_val = telemetry.done_payload.get("conversation_id")
-                if conv_val:
-                    conversation_id = str(conv_val)
-
-            opening_id = (telemetry.done_payload or {}).get("user_message", {}).get("id")
-            items = []
-            if conversation_id and opening_id:
-                async with sessions() as db:
-                    conv = await db.get(Conversation, UUID(conversation_id))
-                    items = [i for i in context_items(conv.context) if i["turn_id"] == opening_id]
-                # The SSE presentation can omit tool names. Use the persisted exchanges
-                # for this exact opening, deduplicated by the scorer's call ID.
-                telemetry.activities.extend({"call_id": i["call_id"], "tool_name": i["tool"]} for i in items)
-            exchanges.append(items)
-            score = score_chat_turn(
-                turn_index=idx,
-                prompt=prompt,
-                telemetry=telemetry,
-                elapsed_seconds=elapsed,
-                max_remove_clip_calls=scenario.max_remove_clip_calls,
-                max_iterations=scenario.max_iterations_per_turn,
-                require_steps_or_focus=scenario.expect_steps_or_focus,
-            )
-            turn_scores.append(score)
-            if score.assistant_message_id:
-                last_assistant_id = score.assistant_message_id
-            if not telemetry.done_payload or telemetry.error_payload:
-                break
-
-        # Verify workbench state
-        wb_resp = await client.get(f"/api/v1/projects/{project_id}/workbench")
-        if wb_resp.status_code == 200:
-            workbench_snapshot = wb_resp.json()
-
-        # Verify message_feedback Eval context_snapshot freeze
-        if last_assistant_id:
-            fb_resp = await client.post(
-                f"/api/v1/chat/messages/{last_assistant_id}/feedback",
-                json={"rating": "good", "reason": "automated eval check", "tags": ["eval"]},
-            )
-            if fb_resp.status_code == 200 and fb_resp.json().get("feedback", {}).get("rating") == "good":
-                async with sessions() as db:
-                    feedback = await db.scalar(select(MessageFeedback).where(
-                        MessageFeedback.message_id == UUID(last_assistant_id), MessageFeedback.user_id == owner))
-                    feedback_verified = bool(feedback and feedback.context_snapshot)
-        if flagship:
-            async with sessions() as db:
-                delivery_checks, evidence, media = await inspect_delivery(
-                    client, db, owner, project_id, storage_dir, {a["id"] for a in attachments},
-                    exchanges, out_dir, probe_mp4_audiovisual,
-                )
-
-        all_tools = {name for ts in turn_scores for name in ts.tool_names}
-        expected_tools_hit = all(tool in all_tools for tool in scenario.expected_tools)
-        composition_created = bool(workbench_snapshot and workbench_snapshot.get("compositions"))
-
-        overall_checks = {
-            "all_turns_passed": len(turn_scores) == len(scenario.turns) and all(ts.passed for ts in turn_scores),
-            "expected_tools_hit": expected_tools_hit,
-            "composition_created": (not scenario.expect_composition) or composition_created,
-            "feedback_snapshot_verified": feedback_verified,
-            **delivery_checks,
-        }
-        scorecard: dict[str, Any] = {
-            "scenario": scenario.name,
-            "title": scenario.title,
-            "total_elapsed_seconds": round(time.perf_counter() - t_start, 2),
-            "turns": [asdict(ts) for ts in turn_scores],
-            "overall_checks": overall_checks,
-            "feedback_snapshot_verified": feedback_verified,
-            "workbench_summary": {
-                "compositions": len((workbench_snapshot or {}).get("compositions", [])),
-                "outputs": len((workbench_snapshot or {}).get("outputs", [])),
-                "assets": len((workbench_snapshot or {}).get("assets", [])),
-            },
-            "media_probe": asdict(media) if media else None,
-            **({"flagship_evidence": evidence} if flagship else {}),
-            "passed": all(overall_checks.values()),
-        }
-        (out_dir / "eval_scorecard.json").write_text(
-            json.dumps(scorecard, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
-        (out_dir / "EVAL_REPORT.md").write_text(render_eval_report(scorecard), encoding="utf-8")
-        return scorecard
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Rookie Cut Layer 3 Chat-Origin Audiovisual Eval Harness")
     parser.add_argument("--list-scenarios", action="store_true", help="Print registered eval scenarios and exit.")
-    parser.add_argument("--scenario", default="native_scene_promo", help="Scenario key to execute.")
+    parser.add_argument("--scenario", default="CASE-01", help="Scenario key to execute.")
     parser.add_argument("--out-dir", default="scratch/eval-chat", help="Directory for scorecard, report, and traces.")
     parser.add_argument("--probe-mp4", default=None, help="Offline mode: probe an existing rendered MP4 and write report.")
-    parser.add_argument("--assets-dir", type=Path, help="Directory of PNG/JPG product screenshots for the flagship launch.")
-    parser.add_argument("--keep-db", action="store_true", help="Do not drop disposable eval Postgres database.")
+    parser.add_argument("--fixtures", type=Path, help="JSON manifest of source paths and owner library asset IDs")
     args = parser.parse_args(argv)
 
     if args.list_scenarios:
@@ -671,21 +457,38 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(asdict(probe), indent=2, ensure_ascii=False))
         return 0 if probe.passed else 1
 
-    if args.scenario not in SCENARIOS:
-        parser.error(f"Unknown scenario {args.scenario!r}. Available: {', '.join(sorted(SCENARIOS))}")
+    selected = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
+    if any(key not in SCENARIOS for key in selected):
+        parser.error("Unknown scenario. Run --list-scenarios.")
+    import os
+    from dotenv import dotenv_values, load_dotenv
+    from scripts.run_pytest import _find_env_file
+    if env_file := _find_env_file():
+        load_dotenv(env_file)
+    private_env = dotenv_values(API_ROOT / ".env")
+    for key in ("EVAL_STUDIO_TOKEN", "EVAL_STUDIO_STATE"):
+        if private_env.get(key):
+            os.environ.setdefault(key, private_env[key])
+    from scripts.eval_chat_runtime import run, write_json
+    fixtures = json.loads(args.fixtures.read_text()) if args.fixtures else {}
 
-    image_paths = ()
-    if args.scenario == "rookie_flagship_launch":
-        from scripts.eval_flagship import screenshots
-        try:
-            image_paths = tuple(screenshots(args.assets_dir))
-        except (OSError, ValueError) as exc:
-            parser.error(str(exc))
-    elif args.assets_dir:
-        parser.error("--assets-dir is used by rookie_flagship_launch")
-    scorecard = asyncio.run(_run_live_scenario(SCENARIOS[args.scenario], out_dir, args.keep_db, image_paths))
-    print(f"Eval finished: scenario={scorecard['scenario']} passed={scorecard['passed']} out={out_dir}")
-    return 0 if scorecard["passed"] else 1
+    async def evaluate():
+        results = []
+        for key in selected:
+            folder = out_dir / key if args.scenario == "all" else out_dir
+            card = await run(SCENARIOS[key], fixtures, folder.resolve())
+            results.append(card)
+            print(f"{key} {card['status']} {card.get('error', '')}", flush=True)
+        return results
+
+    results = asyncio.run(evaluate())
+    passed = all(card["passed"] for card in results)
+    if args.scenario == "all":
+        write_json(out_dir / "eval_scorecard.json", {"passed": passed, "cases": results})
+        (out_dir / "EVAL_REPORT.md").write_text("# WS-3A 多轮 Chat 评测\n\n" + "\n".join(
+            f"- [{c['scenario']}]({c['scenario']}/EVAL_REPORT.md) · {c['status']} · {c.get('error', '')}"
+            for c in results) + "\n")
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
