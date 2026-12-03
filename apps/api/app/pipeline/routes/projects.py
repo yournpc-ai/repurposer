@@ -743,6 +743,7 @@ async def get_project_workbench(
 
     media_kind_map = {
         "generate_image": "image",
+        "generate_video": "video",
         "generate_voice": "voice",
         "generate_music": "music",
         "image": "image",

@@ -387,6 +387,7 @@ export function parseActivityReceipt(value: unknown): ActivityReceipt | undefine
  * bubble). */
 const SEMANTIC_DETAIL_KINDS = new Set<ActivitySemanticDetailKind>([
   "style",
+  "shape_insert",
   "text_insert",
   "text_caption_from_audio",
   "text_edit",

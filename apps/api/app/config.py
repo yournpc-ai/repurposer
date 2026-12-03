@@ -22,11 +22,15 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    modnet_model_path: Path = Path.home() / ".cache/rookie/models/modnet.onnx"
+
     # Text/code LLM provider. Media generation stays with its own providers.
     llm_provider: Literal["minimax", "deepseek", "gemini"] = "minimax"
 
     # Minimax
-    minimax_api_key: str = ""
+    minimax_api_key: str = Field(default="", repr=False)  # Chat, vision and structured reasoning.
+    minimax_generation_api_key: str = Field(default="", repr=False)  # Pay-as-you-go media.
+    minimax_video_model: Literal["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite"] = "MiniMax-H3"
     minimax_model: str = MINIMAX_FLASH_MODEL
     minimax_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "xhigh"
     minimax_base_url: str = "https://api.minimax.io/v1"

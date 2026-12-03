@@ -16,6 +16,7 @@
     "@rookie/video-spec": "workspace:*",
     "esbuild": "0.28.1",
     "express": "^5.0.0",
+    "roughjs": "4.6.6",
     "three": "0.185.1",
     "undici": "^7.28.0",
     "zod": "^3.25.0"

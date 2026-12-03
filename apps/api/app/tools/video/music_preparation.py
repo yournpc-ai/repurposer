@@ -19,6 +19,7 @@ from app.models.database import AsyncSessionLocal
 from app.models.ids import source_snapshot_id
 from app.models.tables import Music, SourceSnapshot
 from app.providers import storage
+from app.tools.music.beats import analyze_audio_profile
 from app.tools.music.score import (
     ScoreSpec,
     authored_beat_grid,
@@ -38,7 +39,7 @@ def _manifest_key(owner_id: UUID, project_id: UUID, score_digest: str) -> str:
 
     return (
         f"{storage.get_project_output_dir(project_id, owner_id)}/{_MUSIC_MANIFEST_PREFIX}/{score_digest}/"
-        f"{AUDIO_ANALYZER_SET_VERSION}.json"
+        f"{AUDIO_ANALYZER_SET_VERSION}-audio-profile-v1.json"
     )
 
 
@@ -127,7 +128,7 @@ async def prepare_programmatic_music(
     )
 
     identity = uuid5(
-        music_id, f"programmatic-score-audio-v1:{digest}:{AUDIO_ANALYZER_SET_VERSION}"
+        music_id, f"programmatic-score-audio-profile-v1:{digest}:{AUDIO_ANALYZER_SET_VERSION}"
     )
     snapshot_id = source_snapshot_id(project.user_id, identity, "audio", digest)
 
@@ -154,6 +155,7 @@ async def prepare_programmatic_music(
     snapshot_key, snapshot_digest = await store_source_bytes(data, ".wav", "audio/wav", directory=storage.library_dir(project.user_id, music_id))
     if snapshot_digest != digest:
         raise MusicPreparationError("music Snapshot digest differs from synthesized bytes")
+    profile = await asyncio.to_thread(analyze_audio_profile, data)
     beat_grid = authored_beat_grid(score)
     duration_ticks = quantize_ticks(
         Fraction(
@@ -180,6 +182,7 @@ async def prepare_programmatic_music(
                 generated_by_user_id=project.user_id,
                 meta={
                     "content_sha256": digest,
+                    "audio_profile": profile,
                     "origin": "programmatic_score",
                     "score_digest": score.score_digest,
                     "score_spec_ref": score_ref,
@@ -197,6 +200,8 @@ async def prepare_programmatic_music(
             or (music.meta or {}).get("score_digest") != score.score_digest
         ):
             raise MusicPreparationError("an existing Music row has a conflicting score identity")
+        elif "audio_profile" not in music.meta:
+            music.meta = {**music.meta, "audio_profile": profile}
         from app.editing.sources import register_snapshot
 
         snapshot = await register_snapshot(
@@ -211,6 +216,7 @@ async def prepare_programmatic_music(
             duration_ticks=duration_ticks,
             captured_at=datetime.now(UTC),
             meta={
+                "audio_profile": profile,
                 "media": {
                     "sample_rate": report.media_facts["sample_rate"],
                     "channels": report.media_facts["channels"],

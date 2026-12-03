@@ -211,6 +211,7 @@ def build_environment(out):
             "S3_SECRET_ACCESS_KEY": "local",
             "S3_REGION": "local",
             "MINIMAX_API_KEY": "",
+            "MINIMAX_GENERATION_API_KEY": "",
             "MINIMAX_WARMUP_ENABLED": "false",
             "LLM_TRACE_PATH": "",
             "MINIMAX_JOURNEY_TRACE": "",

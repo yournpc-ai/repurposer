@@ -27,6 +27,8 @@ services:
       - LLM_PROVIDER=${LLM_PROVIDER:-minimax}
       - LLM_TRACE_PATH=${LLM_TRACE_PATH:-}
       - MINIMAX_API_KEY=${MINIMAX_API_KEY}
+      - MINIMAX_GENERATION_API_KEY=${MINIMAX_GENERATION_API_KEY:-}
+      - MINIMAX_VIDEO_MODEL=${MINIMAX_VIDEO_MODEL:-MiniMax-H3}
       - MINIMAX_MODEL=${MINIMAX_MODEL:-MiniMax-M3.1-Flash}
       - MINIMAX_BASE_URL=${MINIMAX_BASE_URL:-https://api.minimax.io/v1}
       - MINIMAX_REASONING_EFFORT=${MINIMAX_REASONING_EFFORT:-xhigh}
@@ -63,6 +65,7 @@ services:
       - CHANNEL_CREDENTIALS_KEY=${CHANNEL_CREDENTIALS_KEY:-}
       - CHROME_PATH=/usr/bin/chromium
       - CHROME_NO_SANDBOX=true
+      - MODNET_MODEL_PATH=${MODNET_MODEL_PATH:-/root/.cache/rookie/models/modnet.onnx}
     depends_on:
       db:
         condition: service_healthy
@@ -78,6 +81,8 @@ services:
       - LLM_PROVIDER=${LLM_PROVIDER:-minimax}
       - LLM_TRACE_PATH=${LLM_TRACE_PATH:-}
       - MINIMAX_API_KEY=${MINIMAX_API_KEY}
+      - MINIMAX_GENERATION_API_KEY=${MINIMAX_GENERATION_API_KEY:-}
+      - MINIMAX_VIDEO_MODEL=${MINIMAX_VIDEO_MODEL:-MiniMax-H3}
       - MINIMAX_MODEL=${MINIMAX_MODEL:-MiniMax-M3.1-Flash}
       - MINIMAX_BASE_URL=${MINIMAX_BASE_URL:-https://api.minimax.io/v1}
       - MINIMAX_REASONING_EFFORT=${MINIMAX_REASONING_EFFORT:-xhigh}
@@ -115,6 +120,7 @@ services:
       - CHANNEL_CREDENTIALS_KEY=${CHANNEL_CREDENTIALS_KEY:-}
       - CHROME_PATH=/usr/bin/chromium
       - CHROME_NO_SANDBOX=true
+      - MODNET_MODEL_PATH=${MODNET_MODEL_PATH:-/root/.cache/rookie/models/modnet.onnx}
     depends_on:
       db:
         condition: service_healthy

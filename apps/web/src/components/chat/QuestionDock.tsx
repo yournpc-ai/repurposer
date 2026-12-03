@@ -15,7 +15,8 @@ import {
   type DecisionAnswer,
   type DecisionCardLabels,
 } from "@/components/ui/decision-card-clean"
-import type { BriefAnswerItem, BriefQuestionItem } from "./timeline/types"
+import { VisualPreview } from "./video/VisualPreview"
+import type { BriefAnswerItem, BriefQuestionItem, VisualPreviewBlock } from "./timeline/types"
 
 /** One option on a structured question (mirrors the API's Option). */
 export interface DockOption {
@@ -27,6 +28,7 @@ export interface DockOption {
 
 interface OptionDockProps {
   kind: "question"
+  referenceImages?: VisualPreviewBlock[]
   mediaApproval?: boolean
   /** The question's human text (LLM-written user data, shown as-is). */
   question: string
@@ -80,6 +82,7 @@ function useDecisionLabels(bailLabel?: string): Partial<DecisionCardLabels> {
 function OptionForm({
   question,
   mediaApproval,
+  referenceImages,
   options,
   recommendedId,
   onAnswer,
@@ -109,7 +112,7 @@ function OptionForm({
     [freeformDisabled, onFreeform, options, question, recommendedId],
   )
 
-  if (mediaApproval) {
+  if (mediaApproval && !onFreeform) {
     return (
       <ApprovalCard
         title={question}
@@ -125,20 +128,23 @@ function OptionForm({
   }
 
   return (
-    <DecisionCard
-      decisions={decisions}
-      mode="immediate"
-      submitting={answering}
-      onDismiss={onBail}
-      labels={labels}
-      onDecide={(_id, answer) => {
-        if (typeof answer === "object" && answer.option) {
-          onAnswer(answer.option)
-        } else if (typeof answer === "object" && answer.text && onFreeform && !freeformDisabled) {
-          onFreeform(answer.text)
-        }
-      }}
-    />
+    <div className={mediaApproval ? "whitespace-pre-line" : undefined}>
+      {referenceImages?.map((block, index) => <VisualPreview key={index} block={block} />)}
+      <DecisionCard
+        decisions={decisions}
+        mode="immediate"
+        submitting={answering}
+        onDismiss={onBail}
+        labels={mediaApproval ? { ...labels, own: t("questionDock.reviseShots") } : labels}
+        onDecide={(_id, answer) => {
+          if (typeof answer === "object" && answer.option) {
+            onAnswer(answer.option)
+          } else if (typeof answer === "object" && answer.text && onFreeform && !freeformDisabled) {
+            onFreeform(answer.text)
+          }
+        }}
+      />
+    </div>
   )
 }
 

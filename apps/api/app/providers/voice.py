@@ -91,12 +91,12 @@ _LANG_BOOST = {
 
 
 def _headers() -> dict[str, str]:
-    return {"Authorization": f"Bearer {settings.minimax_api_key}"}
+    return {"Authorization": f"Bearer {settings.minimax_generation_api_key}"}
 
 
 def clone_voice(audio_path: Path) -> str | None:
     """Upload an audio sample and clone it; return a usable voice_id (or None)."""
-    if not settings.minimax_api_key:
+    if not settings.minimax_generation_api_key:
         return None
     base = settings.minimax_base_url
     # voice_id: >=8 chars, starts with a letter, alphanumeric.
@@ -163,8 +163,8 @@ def design_voice(
     fmt: str = "mp3",
 ) -> VoiceDesignResult:
     """Design a custom MiniMax voiceprint from a text description via ``/voice_design``."""
-    if not settings.minimax_api_key:
-        raise VoiceError("MINIMAX_API_KEY not configured", user_key="voice_configuration")
+    if not settings.minimax_generation_api_key:
+        raise VoiceError("MINIMAX_GENERATION_API_KEY not configured", user_key="voice_configuration")
     clean_prompt = (prompt or "").strip()
     clean_preview = (preview_text or "").strip()
     if not clean_prompt:
@@ -285,8 +285,8 @@ def _synthesize_t2a(
     subtitles: bool,
     emotion: str | None = None,
 ) -> T2AResult:
-    if not settings.minimax_api_key:
-        raise VoiceError("MINIMAX_API_KEY not configured", user_key="voice_configuration")
+    if not settings.minimax_generation_api_key:
+        raise VoiceError("MINIMAX_GENERATION_API_KEY not configured", user_key="voice_configuration")
     if not 0.5 <= speed <= 2.0:
         raise VoiceError(f"T2A speed {speed} is outside the provider's 0.5–2.0 range", user_key="voice_input")
     voice_setting: dict = {"voice_id": voice_id, "speed": speed, "vol": 1, "pitch": 0}

@@ -29,6 +29,7 @@ from app.models.schemas import AssetStatus, AssetType, canonical_json_hash
 from app.models.tables import Asset, Output, Project, SourceSnapshot, now_utc
 from app.pipeline.music import AUDIO_EXT, music_file_path
 from app.providers import storage
+from app.tools.music.beats import analyze_audio_profile, audio_profile_summary
 
 _FONT_ROOT = Path(__file__).resolve().parents[3] / "assets" / "fonts"
 
@@ -355,6 +356,8 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
             }
     else:
         resource["consumption"] = f"{snapshot.kind}_object"
+    if "audio_profile" in meta:
+        resource["audio_profile"] = audio_profile_summary(meta["audio_profile"])
     if snapshot.kind in {"audio", "video"} and snapshot.duration_ticks:
         # The source range uses the fixed media clock.
         resource["clip_source"] = {
@@ -548,6 +551,25 @@ async def snapshot_narration_original(
     return asset, snapshot
 
 
+async def _source_audio_profile(db, row, data: bytes, digest: str) -> dict:
+    if row is None:
+        return await asyncio.to_thread(analyze_audio_profile, data)
+    meta = row.meta or {}
+    if meta.get("content_sha256") == digest and "audio_profile" in meta:
+        return meta["audio_profile"]
+    # Preserve pending ASR edits and merge with the processor under the same row lock.
+    await db.flush([row])
+    await db.refresh(row, attribute_names=["meta"], with_for_update=True)
+    meta = row.meta or {}
+    if meta.get("content_sha256") not in (None, digest):
+        raise ValueError("source bytes differ from the stored digest")
+    if meta.get("content_sha256") == digest and "audio_profile" in meta:
+        return meta["audio_profile"]
+    profile = await asyncio.to_thread(analyze_audio_profile, data)
+    row.meta = {**meta, "content_sha256": digest, "audio_profile": profile}
+    return profile
+
+
 async def _snapshot_audio_bytes(
     db: AsyncSession,
     *,
@@ -577,20 +599,19 @@ async def _snapshot_audio_bytes(
     finally:
         container.close()
 
-    meta: dict[str, Any] = {"media": media}
+    meta: dict[str, Any] = {"media": media, "audio_profile": await _source_audio_profile(db, asset, data, digest)}
     if asset is not None and (words := (asset.meta or {}).get("words")):
         meta["words"] = words
         identity = uuid5(asset.id, canonical_json_hash({"words": words}))
     if origin is not None:
         meta["origin"] = origin
+    anchor = identity or asset.id
+    identity = uuid5(anchor, f"audio-profile-v1:analyze={analyze}")
     if analyze:
         from app.models.ids import source_snapshot_id
         from app.tools.video.media_analysis import analyze_audio_bytes, store_media_analysis
 
-        anchor = identity or (asset.id if asset is not None else None)
-        if anchor is None:
-            raise ValueError("analyzed audio needs a stable snapshot identity")
-        snapshot_id = source_snapshot_id(owner_id, anchor, "audio", digest)
+        snapshot_id = source_snapshot_id(owner_id, identity, "audio", digest)
         report = await asyncio.to_thread(
             analyze_audio_bytes,
             data,
@@ -770,7 +791,7 @@ async def _snapshot_video_bytes(
 ) -> SourceSnapshot:
     data = await storage.read(storage_key)
     suffix = Path(storage_key).suffix.lower() or ".mp4"
-    content_type = "video/quicktime" if suffix == ".mov" else "video/mp4"
+    content_type = {".mov": "video/quicktime", ".webm": "video/webm"}.get(suffix, "video/mp4")
     key, digest = await store_source_bytes(data, suffix, content_type, directory=directory)
 
     container = av.open(io.BytesIO(data), mode="r")
@@ -796,6 +817,12 @@ async def _snapshot_video_bytes(
         }
     finally:
         container.close()
+
+    if media["has_audio"]:
+        meta["audio_profile"] = await _source_audio_profile(db, asset, data, digest)
+        identity = uuid5(identity or asset.id, "audio-profile-v1:" + canonical_json_hash(
+            {key: value for key, value in meta.items() if key != "audio_profile"}
+        ))
 
     return await register_snapshot(
         db,
@@ -848,6 +875,8 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
     finally:
         container.close()
 
+    profile = await _source_audio_profile(db, track, data, digest)
+    track_meta = track.meta
     beat_grid = track_meta.get("beat_grid") or {
         key: track_meta.get(key) for key in ("bpm", "beats")
     }
@@ -856,6 +885,7 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
     meta = {
         "media": media,
         "music": {"music_id": str(track.id), "title": track.title},
+        "audio_profile": profile,
         "beat_grid": beat_grid,
     }
     for field in ("score_digest", "score_spec_ref", "analysis_ref"):
@@ -865,13 +895,9 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
         db,
         owner_id=owner_id,
         asset=None,
-        identity=uuid5(
-            track.id,
-            "music-beat-grid-v2:"
-            + hashlib.sha256(
-                json.dumps(meta, sort_keys=True, ensure_ascii=False).encode()
-            ).hexdigest(),
-        ),
+        identity=uuid5(track.id, "music-audio-profile-v1:" + canonical_json_hash(
+            {k: v for k, v in meta.items() if k not in {"audio_profile", "analysis_ref"}}
+        )),
         kind="audio",
         storage_key=key,
         digest=digest,

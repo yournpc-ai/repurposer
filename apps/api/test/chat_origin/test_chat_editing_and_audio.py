@@ -1787,3 +1787,58 @@ async def test_inspect_word_ruler_for_trimmed_asr_and_aligned_speech(database, m
     assert [(w["start_s"], w["end_s"], w["gap_before_s"]) for w in visible] == [
         (5, 5 + .5 / rate, None), (5 + 1 / rate, 5 + 2 / rate, .5 / rate),
     ]
+
+
+@pytest.mark.asyncio
+async def test_rich_text_and_shape_tools_commit_replay_and_stop(database):
+    from app.chat.editor import EditShapeArgs, EditTextArgs, InsertShapeArgs, InsertTextArgs
+    from app.chat.service import TurnStopped
+    from test.support.db_helpers import _create, _snapshots
+
+    owner = await _user(database)
+    project_id = await _project(database, owner)
+    await _snapshots(database, owner)
+    comp, version, _ = await _create(database, owner, project_id)
+    async with database() as db:
+        project = await db.get(Project, project_id)
+        chat = Conversation(user_id=owner, project_id=project_id)
+        db.add(chat)
+        await db.flush()
+        opening = Message(conversation_id=chat.id, role="user", content="Emphasize the second word and add a star", turn_state="in_flight")
+        db.add(opening)
+        await db.flush()
+        base = {"composition_id": str(comp.id), "composition_version_id": str(version.id), "content_digest": version.content_digest}
+
+        async def call(name, call_id, args):
+            result = await edit_clip(db, name=name, project=project, conversation_id=chat.id,
+                                     opening_id=opening.id, base=base, call_id=call_id, args=args)
+            base.update(composition_version_id=result["version_id"], content_digest=result["content_digest"])
+            return result
+
+        spans = [{"text": "Look "}, {"text": "here", "color": "#1100FF", "font_size_scale": 1.5}]
+        title = await call("insert_text", "title", InsertTextArgs(
+            text="Look here", spans=spans, start_seconds=0, end_seconds=1, background_mode="tape",
+            fill_gradient={"angle": 40, "colors": ["#112233", "#abcdef"]}))
+        current = title["changed_clips"][0]
+        assert current["treatment"]["spans"] == spans
+        patch = EditTextArgs(scope="clip", clip_id=current["clip_id"], fill_gradient=None,
+                             shadows=[{"color": "#FF2200", "offset": [2, 0], "blur": 4}])
+        edited = await call("edit_text", "emphasis", patch)
+        assert set(edited["changed_clips"][0]["treatment"]) == {"spans", "shadows"}
+        geometry = {"shape": "svg_icon", "svg_icon": {"collection": "lucide", "name": "star"},
+                    "fill": "#AA22AA", "rough": {"seed": 102, "roughness": 2, "bowing": 1, "stroke_sketch": False}}
+        sticker = await call("insert_shape", "star", InsertShapeArgs(
+            start_seconds=0, end_seconds=1, layout=LayoutBox(x=10, y=30, width=72, height=72), geometry=geometry))
+        saved = sticker["changed_clips"][0]
+        assert saved["geometry"]["rough"] == geometry["rough"]
+        change = EditShapeArgs(clip_id=saved["clip_id"], geometry={"fill": "#22AA00"})
+        revised = await call("edit_shape", "recolor", change)
+        assert revised["changed_clips"][0]["object_id"] == saved["object_id"]
+        assert revised["changed_clips"][0]["geometry"] == {**saved["geometry"], "fill": "#22AA00"}
+        retried = await call("edit_shape", "recolor", change)
+        assert retried["replayed"] and retried["version_id"] == revised["version_id"]
+        opening.turn_state = "cancelled"
+        await db.flush()
+        with pytest.raises(TurnStopped):
+            await call("edit_shape", "late", change)
+        assert len(opening.intent["editor_commits"]) == 4

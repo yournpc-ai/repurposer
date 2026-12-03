@@ -280,7 +280,7 @@ def font_storage_key(filename: str, digest: str) -> str:
 def font_resources(font_id: str, set_digest: str, weights: set[int]) -> list[dict[str, Any]]:
     """Resolve the immutable files needed by the requested CSS weights.
 
-    The bundled Chinese faces map 400/500 to Regular, 600/700/800 to Bold,
+    The bundled Chinese faces map weights up to 500 to Regular, 600/700/800 to Bold,
     and 900 to Black. The emoji fallback accompanies every family.
     """
     if font_id in DISPLAY_FONTS and set_digest == DISPLAY_DIGESTS[font_id]:
@@ -289,10 +289,10 @@ def font_resources(font_id: str, set_digest: str, weights: set[int]) -> list[dic
         files = FONT_FILES
     else:
         raise ValueError(f"unsupported font resource {font_id}:{set_digest}")
-    if not weights <= {400, 500, 600, 700, 800, 900}:
+    if not weights <= set(range(100, 901, 100)):
         raise ValueError(f"unsupported font weights: {sorted(weights)}")
     wanted = {
-        400 if weight in (400, 500) else 700 if weight in (600, 700, 800) else 900
+        400 if weight <= 500 else 700 if weight in (600, 700, 800) else 900
         for weight in weights
     }
     available = {int(item["weight"]) for item in files if item["family"] == FONT_FAMILY}

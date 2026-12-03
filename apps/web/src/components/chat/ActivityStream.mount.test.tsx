@@ -135,6 +135,8 @@ it("covers 100% of high-frequency video tools in TOOL_ACTIONS, en.ts, and zh.ts 
     "inspect_timeline",
     "inspect_clip",
     "insert_audio",
+    "insert_shape",
+    "edit_shape",
     "insert_visual",
     "remove_clip",
     "split_clip",
@@ -148,6 +150,7 @@ it("covers 100% of high-frequency video tools in TOOL_ACTIONS, en.ts, and zh.ts 
     "export_video",
     "review_video",
     "generate_image",
+    "extract_subject",
     "generate_voice",
     "generate_music",
     "generate_sfx",
@@ -210,6 +213,13 @@ it("renders deterministic semantic parameter labels in both ZH and EN for high-f
   const tEn = makeLocaleT(en as unknown as Record<string, unknown>)
 
   const cases: { detail: ActivitySemanticDetail; zhActive: string; enActive: string; zhDone: string; enDone: string }[] = [
+    {
+      detail: { kind: "shape_insert", role: "sketch", window: "0–2s" },
+      zhActive: "正在添加手绘标注（0–2s）",
+      zhDone: "已添加手绘标注（0–2s）",
+      enActive: "Placing hand-drawn annotation (0–2s)",
+      enDone: "Placed hand-drawn annotation (0–2s)",
+    },
     {
       detail: { kind: "style", preset: "vox_editorial" },
       zhActive: "切换整片为Vox 报刊风格",

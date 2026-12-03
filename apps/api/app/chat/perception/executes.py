@@ -351,7 +351,7 @@ async def _stamp_processing_requested(project_id) -> None:
             update(Asset)
             .where(
                 Asset.project_id == project_id,
-                Asset.processing_status == AssetStatus.PENDING,
+                Asset.processing_status.in_((AssetStatus.PENDING, AssetStatus.PROCESSING)),
                 Asset.processing_requested_at.is_(None),
             )
             .values(processing_requested_at=now_utc())

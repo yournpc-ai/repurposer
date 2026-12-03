@@ -1,6 +1,8 @@
-import { maskAt, subpathMorph, typographyAt, type Vec2 } from "@rookie/motion-math";
+import { overshoot, speedGraph, maskAt, subpathMorph, typographyAt, type Vec2 } from "@rookie/motion-math";
 import { deriveTextParts, evaluateProperty, type VideoClip, type VideoSpec, type VideoTextObject } from "@rookie/video-spec";
 import { canvasOf, createMedia, svg } from "./media";
+import { textPaint, type Inline } from "./text-paint";
+import { shapeLayer } from "./shapes";
 import { gradeLayer } from "./grade";
 import type { particleLayer } from "./particles";
 
@@ -37,24 +39,55 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
   if (s.finish === "gradient_pill") el.style.backgroundImage="linear-gradient(110deg,#e2e9fd,#ebdaf5 60%,#f8e7ef)";
   const animatedIds = new Set(clip.animations.map(a => a.target_text_part_id).filter(Boolean));
   const wordAnchors = clip.primitives?.typography?.word_windows ?? [];
-  const sourceParts = wordAnchors.length && !obj.parts.some(p => p.kind === "word")
-    ? [...obj.parts,...deriveTextParts(obj.text,"word")] : obj.parts;
+  const motion = obj.motion;
+  const styled = !!(obj.spans || obj.strokes || obj.shadows || obj.fill_gradient || motion || obj.text_path);
+  const motionKind = motion?.unit === "character" ? "grapheme" : motion ? "word" : undefined;
+  const sourceParts = [...obj.parts];
+  for (const kind of ["line", "word", "grapheme"] as const) {
+    if ((kind === "line" && styled || kind === motionKind || kind === "word" && wordAnchors.length) &&
+        !sourceParts.some(p => p.kind === kind)) sourceParts.push(...deriveTextParts(obj.text, kind));
+  }
   if (wordAnchors.length && sourceParts.filter(p => p.kind === "word").length !== wordAnchors.length)
     throw new Error("Word windows must match text word parts");
-  const parts = sourceParts.filter(p => animatedIds.has(p.part_id) || p.kind === "line" || wordAnchors.length && p.kind === "word")
+  const parts = sourceParts.filter(p => animatedIds.has(p.part_id) || p.kind === "line" || p.kind === motionKind || wordAnchors.length && p.kind === "word")
     .sort((a,b) => a.text_range.start-b.text_range.start || b.text_range.end-a.text_range.end ||
       ["line","word","grapheme"].indexOf(a.kind)-["line","word","grapheme"].indexOf(b.kind));
   const chars = Array.from(obj.text);
-  const spans: {el: HTMLSpanElement; id: string; word: number; line: number}[] = [];
+  const paint = textPaint(el, obj, "type" + nextId++);
+  const spans: {el: HTMLSpanElement | SVGTSpanElement; id: string; word: number; line: number}[] = [];
   let index = 0, word = 0, line = 0;
-  function populate(node: HTMLElement, start: number, end: number) {
+  const runs = obj.spans ?? [{text: obj.text}];
+  const leaves: {el: Inline; size: number; unit: number}[] = [];
+  let runIndex = 0, runEnd = Array.from(runs[0].text).length, unitIndex = 0;
+  function append(node: Inline, start: number, end: number, lineNo: number, unitNo: number) {
+    if (!styled) {
+      node.append(chars.slice(start, end).join(""));
+      return;
+    }
+    while (start < end) {
+      if (start === runEnd) runEnd += Array.from(runs[++runIndex].text).length;
+      const run = runs[runIndex], until = Math.min(end, runEnd);
+      const value = chars.slice(start, until).join("");
+      const leaf = paint.append(node, value, run);
+      if (run.weight) {
+        leaf.style.fontWeight = String(run.weight);
+        leaf.style.fontVariationSettings = `"wght" ${run.weight}`;
+      }
+      const lineSize = s.font_size * (lineNo > 0 ? s.secondary_line_scale : 1);
+      const size = Math.max(1, Math.round(run.font_size ?? (lineSize * (run.font_size_scale ?? 1))));
+      leaf.style.fontSize = px(size);
+      if (motion && unitNo >= 0) leaves.push({el: leaf, size, unit: unitNo});
+      start = until;
+    }
+  }
+  function populate(node: Inline, start: number, end: number, lineNo = 0, unitNo = -1) {
     let cursor = start;
     while (index < parts.length) {
       const p = parts[index], range = p.text_range;
       if (range.start >= end || range.end > end) break;
       if (range.start < cursor || range.end <= range.start) { index++; continue; }
-      node.append(chars.slice(cursor, range.start).join(""));
-      const span = document.createElement("span");
+      append(node, cursor, range.start, lineNo, unitNo);
+      const span = obj.text_path ? svg("tspan") : document.createElement("span");
       span.dataset.partId = p.part_id;
       Object.assign(span.style, { position: "relative", display: "inline-block" });
       const lineIndex=p.kind === "line" ? line++ : -1;
@@ -64,13 +97,13 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
       }
       spans.push({el:span, id:p.part_id, word:p.kind === "word" ? word++ : -1,line:lineIndex});
       index++;
-      populate(span, range.start, range.end);
+      populate(span, range.start, range.end, lineIndex < 0 ? lineNo : lineIndex, p.kind === motionKind ? unitIndex++ : unitNo);
       node.append(span);
       cursor = range.end;
     }
-    node.append(chars.slice(cursor, end).join(""));
+    append(node, cursor, end, lineNo, unitNo);
   }
-  populate(el, 0, chars.length);
+  populate(paint.container, 0, chars.length);
   if (s.background_mode==="line"){ el.style.backgroundColor=""; el.style.border=""; }
   return { element: el, draw(frame:number, local:number, progress:number) {
     if(s.finish==="neon") el.style.textShadow="0 0 "+px(8+4*Math.cos(local*0.13))+" #13c9c0";
@@ -89,6 +122,11 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
         if (value !== undefined) part.el.style[css] = value + suffix;
       }
     }
+    if (motion) for (const leaf of leaves) {
+      const p = unit((local - leaf.unit * motion.stagger_frames) / motion.duration_frames);
+      const factor = motion.effect === "spring" ? overshoot(p, {cycles: 1.25, decay: 4}) : speedGraph(p, .16, 1, .3, 1);
+      leaf.el.style.fontSize = px(Math.round(leaf.size * factor));
+    }
     for (const part of spans) {
       const at = prop(clip,"transform.position",local,part.id) as Vec2 | undefined;
       if (at) { part.el.style.left=px(Math.round(at[0])); part.el.style.top=px(Math.round(at[1])); }
@@ -100,10 +138,11 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
       if (part.word >= 0 && wordAnchors[part.word]) {
         const seconds = frame * fps.den / fps.num;
         const w = wordAnchors[part.word];
-        const reveal = Math.round(part.el.offsetWidth * (1-unit((seconds-w.start_s)/(w.end_s-w.start_s))));
+        const reveal = Math.round((part.el instanceof SVGTSpanElement ? part.el.getComputedTextLength() : part.el.offsetWidth) * (1-unit((seconds-w.start_s)/(w.end_s-w.start_s))));
         part.el.style.clipPath = "inset(0 " + px(reveal) + " 0 0)";
       }
     }
+    paint.draw();
   }};
 }
 
@@ -175,20 +214,13 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
   const particle = clip.primitives?.particles;
   const canvas = particle && canvasOf(obj.layout.width,obj.layout.height);
   const cloud = canvas && particles(canvas);
-  let path: SVGGeometryElement | undefined;
+  const shape = !canvas && obj.kind === "shape" && shapeLayer(obj);
   if (canvas) root.append(canvas);
   else if (text) root.append(text.element);
   else if (media) root.append(media.element);
-  else if (obj.kind === "shape") {
-    const layer = svg("svg"); layer.setAttribute("width","100%"); layer.setAttribute("height","100%");
-    const { width:w,height:h }=obj.layout;
-    layer.setAttribute("viewBox","0 0 "+w+" "+h);
-    if (obj.shape === "path") { const e=svg("path"); e.setAttribute("d",obj.path!); path=e; }
-    else if (obj.shape === "ellipse") { const e=svg("ellipse"); for (const [k,v] of Object.entries({cx:w/2,cy:h/2,rx:w/2,ry:h/2})) e.setAttribute(k,String(v)); path=e; }
-    else { const e=svg("rect"); e.setAttribute("width","100%"); e.setAttribute("height","100%"); e.setAttribute("rx",String(obj.corner_radius)); path=e; }
-    path.setAttribute("fill",obj.fill ?? "none"); path.setAttribute("stroke",obj.stroke ?? "none");
-    path.setAttribute("stroke-width",String(obj.stroke_width)); path.setAttribute("pathLength","1");
-    layer.append(path); root.append(layer);
+  else if (shape) {
+    root.style.pointerEvents = "none";
+    root.append(shape.element);
   }
   if ("frame" in obj && obj.frame) {
     const f=obj.frame; Object.assign(root.style,{borderRadius:px(f.corner_radius), overflow:"hidden",
@@ -236,6 +268,9 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     if (media) await media.draw(frame,override);
     if (cloud && particle) cloud.draw(particle,progress);
     const reveal=prop(clip,"path.reveal",local);
-    if (path && typeof reveal==="number") { path.style.strokeDasharray="1"; path.style.strokeDashoffset=String(1-reveal); }
+    if (shape && typeof reveal === "number") for (const path of shape.paths) {
+      path.style.strokeDasharray = "1";
+      path.style.strokeDashoffset = String(1 - reveal);
+    }
   }, dispose(){ if(media) media.dispose(); if(effects) effects.dispose(); cloud?.dispose(); mask?.host.remove(); root.remove(); }};
 }

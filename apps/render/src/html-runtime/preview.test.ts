@@ -58,9 +58,8 @@ test("published preview serves the export entry bytes and answers a real sandbox
   const shape = roughSpec.tracks[0].clips[0].object;
   assert.equal(shape.kind, "shape");
   if (shape.kind === "shape") shape.rough = { seed: 1, roughness: 1, bowing: 1 };
-  const unsupported = await post("/runtime-bundle", roughSpec);
-  assert.equal(unsupported.status, 422);
-  assert.equal((await unsupported.json()).code, "UNSUPPORTED_VISUAL_TREATMENT");
+  const roughBundle = await post("/runtime-bundle", roughSpec);
+  assert.equal(roughBundle.status, 201, await roughBundle.clone().text());
 
   const published = await post("/runtime-bundle");
   assert.equal(published.status, 201, await published.clone().text() + stderr);

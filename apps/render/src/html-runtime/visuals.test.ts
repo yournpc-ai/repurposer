@@ -1,4 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+import { bundleHandler } from "./bundle-server";
+import { launchChrome, createPage } from "./cdp";
+import { defaultAudioBuses } from "../video/audio-plan";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -57,4 +65,86 @@ test("same backend selects independently reviewed program bytes and rejects a mi
   assert.deepEqual(describeRuntimeScenes(declared("grid",second.sha256))[0].program,second);
   assert.throws(()=>describeRuntimeScenes(declared("grid",first.sha256)),/Unreviewed/);
   assert.throws(()=>describeRuntimeScenes(declared("host-script")),/Unreviewed/);
+});
+
+test("rich title, curved type and rough sticker render identical RGB on live and shuffled offline seeks", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-rich-"));
+  const font = fileURLToPath(new URL("../../../api/assets/fonts/Inter-Variable.ttf", import.meta.url));
+  const digest = createHash("sha256").update(await readFile(font)).digest("hex");
+  const transform = {x: 0, y: 0, scale: 1, rotation: 0, origin: "center"};
+  const title = {
+    kind: "text", text: "One TWO", parts: [], segmentation_version: "scalar-grapheme-v1",
+    layout_version: "explicit-line-inline-v1", transform, opacity: 1,
+    style: {font_size: 26, color: "#ffffff", background: "#352144", background_mode: "brush",
+      weight: 700, align: "left", line_height: 1.3, font: {font_id: "inter", digest}},
+    spans: [{text: "One ", color: "#00ff00", background: "#4b3100"}, {text: "TWO", font_size_scale: 1.2, weight: 900}],
+    strokes: [{color: "#ff2200", width: 4}, {color: "#ffffff", width: 2}],
+    shadows: [{color: "#0077ff", offset: [4, 3], blur: 0}, {color: "#ffff00", offset: [0, 0], blur: 4}],
+    fill_gradient: {angle: 90, colors: ["#00ffff", "#ff00ff"]},
+    motion: {unit: "word", effect: "spring", duration_frames: 4, stagger_frames: 2},
+  };
+  const objects = [
+    {...title, object_id: "flat", layout: {x: 8, y: 8, width: 240, height: 55}},
+    {...title, object_id: "curved", layout: {x: 8, y: 67, width: 240, height: 88},
+      text_path: "M5 57 Q100 -15 222 58", motion: {...title.motion, unit: "character", effect: "scale", stagger_frames: 1}},
+    {kind: "shape", object_id: "sticker", shape: "svg_icon", svg_icon: {collection: "lucide", name: "heart"},
+      rough: {seed: 17, roughness: .7, bowing: 1, stroke_sketch: true}, layout: {x: 220, y: 10, width: 64, height: 64},
+      fill: "#ff6699", stroke: "#332277", stroke_width: 2, corner_radius: 0, path: null, opacity: 1, transform},
+  ];
+  const scene = videoSpecSchema.parse({...spec, width: 300, height: 160, duration_frames: 12,
+    fonts: [{font_id: "inter", family: "Inter", font_set_digest: digest, digest, url: "type.ttf", weight: 700, format: "truetype"}],
+    tracks: objects.map((object, index) => ({track_id: "track" + index, order: index, role: index ? "overlay" : "main", kind: "visual",
+      clips: [{clip_id: object.object_id, scene_id: "s", start_frame: 0, end_frame: 12, source: null, object,
+        animations: index === 2 ? [{animation_id: "slide", target_object_id: object.object_id, target_text_part_id: null,
+          property: "transform.position", keyframes: [{at: 0, value: [0, 0], easing: {kind: "linear"}},
+            {at: 11, value: [-12, 0], easing: {kind: "linear"}}]}] : []}]}))});
+  const chrome = await launchChrome(path.join(dir, "profile"));
+  t.after(async () => { await chrome.close(); await rm(dir, {recursive: true, force: true}); });
+  const samples = new Map<number, Buffer>();
+  for (const mode of ["preview_live", "export_offline"] as const) {
+    const out = path.join(dir, mode);
+    const manifest = await compileRuntimeBundle(scene, out, {mode, scenes: [{scene_id: "s", scene_digest: hash,
+      start_frame: 0, end_frame: 12, heavy_3d: false}], audioBuses: defaultAudioBuses,
+      resolveAsset: () => font, runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash}});
+    const server = createServer(await bundleHandler(out, manifest)).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/index.html`;
+      const page = await createPage(chrome.endpoint, url, 300, 160, `window.__ROOKIE_EXPORT__=${mode === "export_offline"}`);
+      try {
+        for (const frame of mode === "preview_live" ? [0, 2, 6, 11] : [11, 2, 0, 6, 11]) {
+          await page.evaluate(`window.__ROOKIE_RUNTIME__.seek(${frame})`);
+          const file = path.join(out, frame + ".png");
+          await writeFile(file, await page.screenshot());
+          const {stdout: rgb} = await promisify(execFile)((await mediaBinaries()).ffmpeg,
+            ["-v", "error", "-i", file, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"});
+          if (mode === "preview_live") samples.set(frame, rgb);
+          else assert.ok(rgb.equals(samples.get(frame)!), "all RGB pixels match at frame " + frame);
+        }
+        const hit = (x: number, y: number) => page.evaluate(`window.__ROOKIE_RUNTIME__.hitTest({x:${x/300},y:${y/160}})?.object_id`);
+        assert.equal(await hit(45, 30), "flat");
+        assert.equal(await hit(80, 108), "curved");
+        assert.equal(await hit(240, 41), "sticker");
+        const hitBox = () => page.evaluate<{x: number}>("window.__ROOKIE_RUNTIME__.hitTest({x:.8,y:.25}).bbox");
+        assert.equal((await hitBox()).x, 208/300);
+        assert.equal(await hit(221, 11), "flat", "empty corner of the sticker passes through");
+        assert.equal(await hit(298, 155), undefined);
+      } finally { await page.close(); }
+    } finally {
+      const closed = new Promise<void>(resolve => server.close(() => resolve()));
+      server.closeAllConnections();
+      await closed;
+    }
+  }
+  assert.equal(new Set([...samples.values()].map(rgb => createHash("sha256").update(rgb).digest("hex"))).size, 4);
+  const final = samples.get(11)!;
+  for (const [top, bottom] of [[8, 63], [67, 155]]) {
+    const colors = new Set<number>();
+    for (let y = top; y < bottom; y++) for (let x = 8; x < 210; x++) colors.add(final.readUIntBE(3*(300*y+x), 3));
+    assert.ok([...colors].some(c => (c & 255) === 255 && ((c >> 8) & 255) > 25 && (c >> 16) > 25 &&
+      Math.abs((c >> 16) + ((c >> 8) & 255) - 255) <= 2), "gradient contains blended cyan/magenta ink");
+    for (const color of [0x00ff00, 0xff2200, 0xffffff, 0x4b3100]) {
+      assert.ok(colors.has(color), `missing ${color.toString(16)} in title at y=${top}`);
+    }
+  }
 });

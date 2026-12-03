@@ -531,14 +531,26 @@ def replace_text_ops(clip: Clip, text: str) -> list[Op]:
         return []
     if clip.object.spans:
         raise EditError("Replace the text and its rich text spans together in the clip object.")
+    return [
+        UpdateClip(
+            op="update_clip",
+            clip_id=clip.clip_id,
+            object=clip.object.model_copy(update={"text": text}),
+            animations=remap_text_animations(clip.object.text, text, clip.animations),
+        )
+    ]
+
+
+
+def remap_text_animations(original: str, text: str, animations: list[Animation]) -> list[Animation]:
     from app.editing.animation import derive_text_parts
 
-    animations = copy.deepcopy(clip.animations)
+    animations = copy.deepcopy(animations)
     for animation in animations:
         target = animation.text_part
         if target is None:
             continue
-        previous = derive_text_parts(clip.object.text, target.kind)
+        previous = derive_text_parts(original, target.kind)
         following = derive_text_parts(text, target.kind)
         positions = {part.part_id: index for index, part in enumerate(previous)}
         indexes = [positions.get(part_id) for part_id in target.part_ids]
@@ -550,15 +562,7 @@ def replace_text_ops(clip: Clip, text: str) -> list[Op]:
         animation.text_part = target.model_copy(
             update={"part_ids": [following[index].part_id for index in indexes]}
         )
-    return [
-        UpdateClip(
-            op="update_clip",
-            clip_id=clip.clip_id,
-            object=clip.object.model_copy(update={"text": text}),
-            animations=animations,
-        )
-    ]
-
+    return animations
 
 
 def _find_scene(content: CompositionContent, scene_id: str) -> Scene:

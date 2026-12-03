@@ -7,6 +7,7 @@ boundary is legal at the Graph layer — same class as the image calls in
 piece still referenced by any clip's ``render_spec.music``.
 """
 
+import asyncio
 import hashlib
 import io
 import math
@@ -1012,13 +1013,14 @@ async def create_music_from_generation(
     eff_scope = scope or ("platform" if user_id is None else "user")
     eff_status = status or ("curated" if eff_scope == "platform" else "ready")
 
-    file_path, size_bytes = await persist_music(music_id, generated, owner_id=user_id)
-    from app.tools.music.beats import analyze_beat_grid  # deferred: import cycle
+    from app.tools.music.beats import analyze_audio_profile, analyze_beat_grid
 
     meta: dict[str, Any] = {
-        "content_sha256": hashlib.sha256(generated.audio_bytes).hexdigest(),
         **(generated.extra_meta or {}),
+        "content_sha256": hashlib.sha256(generated.audio_bytes).hexdigest(),
+        "audio_profile": await asyncio.to_thread(analyze_audio_profile, generated.audio_bytes),
     }
+    file_path, size_bytes = await persist_music(music_id, generated, owner_id=user_id)
     try:
         grid = analyze_beat_grid(generated.audio_bytes)
         if grid is not None:
@@ -1159,7 +1161,7 @@ async def delete_music(db: AsyncSession, music_id: UUID) -> Music | None:
 
 async def seed_default_music(db: AsyncSession) -> list[Music]:
     """Reconcile imported Music 3.0 catalog recordings with their database rows."""
-    from app.tools.music.beats import analyze_beat_grid  # deferred: import cycle
+    from app.tools.music.beats import analyze_audio_profile, analyze_beat_grid
 
     created: list[Music] = []
     changed = False
@@ -1185,6 +1187,7 @@ async def seed_default_music(db: AsyncSession) -> list[Music]:
             or not expected_digest
             or row.duration_seconds is None
             or not row.size_bytes
+            or "audio_profile" not in meta
             or not meta.get("beats")
             or not meta.get("waveform_peaks")
         )
@@ -1207,6 +1210,8 @@ async def seed_default_music(db: AsyncSession) -> list[Music]:
                 )
                 continue
             meta["content_sha256"] = actual_digest
+            if "audio_profile" not in meta:
+                meta["audio_profile"] = await asyncio.to_thread(analyze_audio_profile, data)
             if not meta.get("beats"):
                 try:
                     grid = analyze_beat_grid(data)

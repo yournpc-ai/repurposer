@@ -451,7 +451,7 @@ async def test_chat_origin_create_video_verbatim_lockstep_and_bilingual_translat
     monkeypatch.setattr("app.tools.video.music_preparation.AsyncSessionLocal", database)
     monkeypatch.setattr("app.tools.world.AsyncSessionLocal", database)
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
-    monkeypatch.setattr(settings, "minimax_api_key", "test-minimax-key")
+    monkeypatch.setattr(settings, "minimax_generation_api_key", "test-minimax-key")
 
     user, project = await _make_user_and_project(database, "sync-test")
     tts_wav_1 = _wav_bytes(duration_s=5.4, freq=330.0)

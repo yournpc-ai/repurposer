@@ -27,6 +27,7 @@ from app.editing.timing import SOURCE_TIMEBASE, quantize_ticks
 from app.models.database import AsyncSessionLocal
 from app.models.ids import source_snapshot_id
 from app.models.tables import SourceSnapshot
+from app.tools.music.beats import analyze_audio_profile
 from app.tools.video.media_analysis import (
     AUDIO_ANALYZER_SET_VERSION,
     analyze_audio_bytes,
@@ -52,6 +53,7 @@ async def _find_cached_sfx(
                     SourceSnapshot.owner_id == owner_id,
                     SourceSnapshot.origin_project_id == project_id,
                     SourceSnapshot.kind == "audio",
+                    SourceSnapshot.meta.has_key("audio_profile"),
                     SourceSnapshot.meta["origin"]["kind"].astext == "sound_recipe",
                     SourceSnapshot.meta["origin"]["spec_sha256"].astext == spec_sha256,
                 )
@@ -125,7 +127,7 @@ async def _synthesize_and_persist(
 
     identity = uuid5(
         NAMESPACE_URL,
-        f"sound-recipe-v1:{owner_id}:{project_id}:{spec_sha256}:{AUDIO_ANALYZER_SET_VERSION}",
+        f"sound-recipe-audio-profile-v1:{owner_id}:{project_id}:{spec_sha256}:{AUDIO_ANALYZER_SET_VERSION}",
     )
     snapshot_id = source_snapshot_id(owner_id, identity, "audio", wav_digest)
 
@@ -165,6 +167,7 @@ async def _synthesize_and_persist(
         "acoustics": acoustics,
     }
     meta = {
+        "audio_profile": await asyncio.to_thread(analyze_audio_profile, wav_bytes),
         "origin": origin,
         "analysis_ref": analysis_ref,
         "media": {

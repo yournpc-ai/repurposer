@@ -3,14 +3,15 @@ import { useTranslation } from "react-i18next"
 
 import { MediaLightbox } from "@/components/results/MediaLightbox"
 import { apiGet } from "@/lib/api"
-import type { ImagePreviewBlock } from "../timeline/types"
+import type { VisualPreviewBlock } from "../timeline/types"
 
-export function ImagePreview({ block }: { block: ImagePreviewBlock }) {
+export function VisualPreview({ block }: { block: VisualPreviewBlock }) {
   const { t } = useTranslation()
   const [src, setSrc] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  const video = block.kind === "video_preview"
   useEffect(() => {
     let active = true
     setOpen(false)
@@ -18,7 +19,7 @@ export function ImagePreview({ block }: { block: ImagePreviewBlock }) {
     setFailed(false)
     async function load() {
       const response = await apiGet(
-        `/api/v1/projects/${block.project_id}/image/${block.snapshot_id}/preview`, { toast: false },
+        `/api/v1/projects/${block.project_id}/${video ? "video" : "image"}/${block.snapshot_id}/preview`, { toast: false },
       )
       if (!response.ok) throw new Error("Image unavailable")
       const data = await response.json()
@@ -29,9 +30,11 @@ export function ImagePreview({ block }: { block: ImagePreviewBlock }) {
     }
     void load().catch(() => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [block.project_id, block.snapshot_id, block.digest])
-  if (failed) return <p>{t("chat.activity.imageUnavailable")}</p>
+  }, [block.project_id, block.snapshot_id, block.digest, video])
+  if (failed) return <p>{t(video ? "chat.activity.videoUnavailable" : "chat.activity.imageUnavailable")}</p>
   if (!src) return null
+  if (video) return <video controls playsInline preload="metadata" className="max-h-96 rounded-lg" src={src}
+    aria-label={block.description} onError={() => setFailed(true)} />
   return (
     <>
       <button ref={trigger} type="button" onClick={() => setOpen(true)}

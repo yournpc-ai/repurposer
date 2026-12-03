@@ -822,6 +822,12 @@ class ChatMessageResponse(BaseModel):
             self.intent = {key: intent[key] for key in (
                 "native_call_id", "media_job", "export_job", "media_result", "run_id",
             ) if key in intent}
+            if intent.get("tool") == "extract_subject" and "media_result" in intent:
+                # Asset bindings and lineage belong to the editor tool observation.
+                self.intent["media_result"] = {
+                    key: value for key, value in intent["media_result"].items()
+                    if key in {"status", "role", "error", "reserved_credits", "charged_credits"}
+                }
             if intent.get("silent_chat_receipt") is True:
                 self.intent["silent_chat_receipt"] = True
             if intent.get("media_job") or intent.get("export_job"):
@@ -2136,6 +2142,14 @@ class PlanEstimate(BaseModel):
     per_task: list[list[int] | None]
 
 
+class QuoteReferenceImage(BaseModel):
+    kind: Literal["image_preview"] = "image_preview"
+    project_id: UUID
+    snapshot_id: UUID
+    digest: str
+    description: str
+
+
 class QuestionPayload(BaseModel):
     """One native question or bounded group of questions in the transcript."""
 
@@ -2143,6 +2157,7 @@ class QuestionPayload(BaseModel):
 
     kind: Literal["question"]
     question: str = ""
+    reference_images: list[QuoteReferenceImage] = Field(default_factory=list, max_length=8)
     options: list[Option] = Field(default_factory=list)
     allow_freeform: bool = True
     recommended_id: str | None = None

@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -53,6 +54,7 @@ function script(heavy: boolean) {
     bundle = build({
       absWorkingDir: here, entryPoints: ["browser.ts"], write: false, bundle: true, format: "iife",
       platform: "browser", target: "chrome120", minify: true, legalComments: "inline",
+      banner: {js: "/*! Rough.js\n" + readFileSync(createRequire(import.meta.url).resolve("roughjs/LICENSE"), "utf8") + "\n*/"},
       define: { ROOKIE_HEAVY: String(heavy), "process.env.NODE_ENV": '"production"' },
     }).then(r => r.outputFiles[0].text);
     builds.set(heavy, bundle);
@@ -82,8 +84,6 @@ async function hashFile(file: string) {
   return hash.digest("hex");
 }
 
-export class UnsupportedVisualTreatment extends Error {}
-
 export async function compileRuntimeBundle(input: VideoSpec, directory: string, options: Options): Promise<RuntimeManifest> {
   const spec = videoSpecSchema.parse(input);
   for (const bus of options.audioBuses) busFilters(bus);
@@ -91,9 +91,6 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   if (new Set(clips.map(c => c.clip_id)).size !== clips.length) throw new Error("Duplicate runtime clip ID");
   for (const c of clips) {
     const obj = c.object;
-    if (obj.kind === "text" && (obj.spans || obj.strokes || obj.shadows || obj.text_path || obj.motion) ||
-        obj.kind === "shape" && (obj.rough || obj.svg_icon))
-      throw new UnsupportedVisualTreatment("The HTML renderer cannot yet draw the requested text or shape treatment.");
     if ((obj.kind === "image" || obj.kind === "web") && !c.source) throw new Error("Missing media source for "+c.clip_id);
     if (obj.kind === "text" && !spec.fonts.some(f => f.font_id === obj.style.font.font_id && f.font_set_digest === obj.style.font.digest))
       throw new Error("Missing pinned font set for "+c.clip_id);

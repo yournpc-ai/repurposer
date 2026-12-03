@@ -229,6 +229,15 @@ else
     echo "  render proxy: enabled but TOS probe failed; keeping proxy. Check Surge or explicitly use RENDER_PROXY=off." | tee -a "$LOG_RENDER"
   fi
 fi
+if [ -z "${ROOKIE_FFMPEG:-}" ] && [ -x "$ROOT/scratch/ffmpeg-static/ffmpeg" ]; then
+  RENDER_PROXY_ENV+=("ROOKIE_FFMPEG=$ROOT/scratch/ffmpeg-static/ffmpeg")
+fi
+if [ -z "${ROOKIE_FFPROBE:-}" ] && [ -x "$ROOT/scratch/ffmpeg-static/ffprobe" ]; then
+  RENDER_PROXY_ENV+=("ROOKIE_FFPROBE=$ROOT/scratch/ffmpeg-static/ffprobe")
+fi
+if [ -z "${ROOKIE_CHROME:-}" ] && [ -x "$ROOT/scratch/html-contract-verification/chrome-headless-shell-mac-arm64/chrome-headless-shell" ]; then
+  RENDER_PROXY_ENV+=("ROOKIE_CHROME=$ROOT/scratch/html-contract-verification/chrome-headless-shell-mac-arm64/chrome-headless-shell")
+fi
 render_command() {
   ( cd "$ROOT/apps/render" && env "${RENDER_PROXY_ENV[@]}" pnpm dev 2>&1 | tee -a "$LOG_RENDER" )
 }

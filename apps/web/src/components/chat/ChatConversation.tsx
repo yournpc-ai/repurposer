@@ -380,7 +380,7 @@ export function ChatConversation({
                   ? { kind: "storyboard" as const, key, message: m, block }
                   : block.kind === "system_notice"
                     ? { kind: "systemNotice" as const, key, block, priorDrained, history: m.hydrated }
-                    : block.kind === "audio_playback" || block.kind === "image_preview"
+                    : block.kind === "audio_playback" || block.kind === "image_preview" || block.kind === "video_preview"
                       ? { kind: "mediaPreview" as const, key, block, priorDrained, history: m.hydrated }
                       : null
               return slot ? (

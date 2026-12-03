@@ -489,7 +489,8 @@ async def test_media_queue_limits_owner_fairness_and_fences_expired_workers(data
     claims = [claim for claim in workers if claim]
     if len(claims) == 1:
         claims.append(await claim("generate_image"))
-    assert {claim[0] for claim in claims} == {jobs[0][0], jobs[1][0]}
+    claims.extend([await claim("generate_image"), await claim("generate_image")])
+    assert {item[0] for item in claims} == set(jobs[0])
     assert await claim("generate_image") is None
     assert (await claim("generate_music"))[0] == music
     oldest = next(item for item in claims if item[0] == jobs[0][0])
@@ -509,7 +510,7 @@ async def test_media_queue_limits_owner_fairness_and_fences_expired_workers(data
     async with database() as db:
         failed = await db.get(MediaJob, oldest[0])
         assert failed.status == "failed" and failed.attempt == 3
-        assert (await db.get(MediaJob, jobs[1][0])).status == "running"
+        assert (await db.get(MediaJob, jobs[0][1])).status == "running"
 
 
 @pytest.mark.asyncio
@@ -572,7 +573,7 @@ async def test_existing_media_instruction_rejects_generation_before_any_receipt(
         turn = SimpleNamespace(project=project, user_id=owner, turn_id=opening.id, conversation_id=convo.id)
         with pytest.raises(ValueError, match="excluded new media"):
             await editor_media.submit_editor_media(
-                turn, "generate_image", GenerateImageArgs(prompt="Placeholder"), None, None, "call",
+                turn, "generate_image", GenerateImageArgs(shots=[{"subject": "Placeholder", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}]), None, None, "call",
             )
         assert await db.scalar(select(func.count()).select_from(Message).where(
             Message.turn_id == opening.id, Message.id != opening.id,

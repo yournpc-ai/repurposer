@@ -827,7 +827,7 @@ def _build_review_report(
     }
 
 
-def _complete_presentation(report: dict, mode: str) -> bool:
+def _complete_presentation(report: dict, mode: str, review_dir: str) -> bool:
     if report.get("presentation_mode") != mode:
         return False
     timing = report.get("extract_and_sheet_ms")
@@ -847,7 +847,7 @@ def _complete_presentation(report: dict, mode: str) -> bool:
     artifacts = frames if mode == "individual_frames" else pages
     if any(not isinstance(item, dict) or not isinstance(item.get("digest"), str)
            or not re.fullmatch(r"[0-9a-f]{64}", item["digest"])
-           or item.get("storage_key") != f"video-review/{item['digest']}.jpg" for item in artifacts):
+           or item.get("storage_key") != f"{review_dir}/{item['digest']}.jpg" for item in artifacts):
         return False
     if mode == "individual_frames":
         return not pages
@@ -864,6 +864,7 @@ def _reusable_report(
     video_sha256: str,
     args: ReviewVideoArgs,
     requirements: str,
+    review_dir: str,
 ) -> dict[str, Any] | None:
     saved = (quality or {}).get("content_review")
     if (
@@ -874,7 +875,7 @@ def _reusable_report(
         or saved.get("requirements") != requirements
         or saved.get("schema_version") != _REVIEW_SCHEMA_VERSION
         or "execution_digest" not in saved or saved["execution_digest"] != execution_digest
-        or not _complete_presentation(saved, _presentation_mode(args))
+        or not _complete_presentation(saved, _presentation_mode(args), review_dir)
         or not isinstance(saved.get("media_inspection"), dict)
         or saved["media_inspection"].get("checker_version")
         != OUTPUT_CHECKER_VERSION
@@ -1102,7 +1103,8 @@ async def review_video(
     video_sha256 = hashlib.sha256(video).hexdigest()
     requirements = await _user_review_requirements(db, opening_id=opening_id, output=output, owner_id=owner_id)
     execution_digest = (output.payload or {}).get("execution_digest")
-    saved = _reusable_report(output.quality, output.id, execution_digest, video_sha256, args, requirements)
+    review_dir = f"{storage.get_project_output_dir(project_id, owner_id)}/review"
+    saved = _reusable_report(output.quality, output.id, execution_digest, video_sha256, args, requirements, review_dir)
     if (saved is not None and saved.get("file") and
             all(saved.get(k) == v for k, v in pinned.items())):
         try:

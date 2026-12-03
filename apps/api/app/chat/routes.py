@@ -2029,6 +2029,7 @@ async def read_video_storyboard(
     current_user: User = Depends(get_current_user_required),
     scrub: str | None = None,
     output_id: UUID | None = None,
+    include_waveforms: bool = False,
 ) -> dict:
     """The canonical storyboard DTO behind a presenting message block.
     Tools use the complete facts; the visible reply is the LLM's grounded
@@ -2041,7 +2042,8 @@ async def read_video_storyboard(
 
     try:
         read = await video_version_read(
-            db, owner_id=UUID(str(current_user.id)), version_id=version_id
+            db, owner_id=UUID(str(current_user.id)), version_id=version_id,
+            include_waveforms=include_waveforms,
         )
         if output_id is not None:
             from app.editing.output_transcript import output_words

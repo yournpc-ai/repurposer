@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterator
 from fractions import Fraction
+from itertools import groupby
 from typing import Any
 from uuid import UUID
 
@@ -27,6 +29,8 @@ from app.editing.schemas import (
     ShapeObject,
     SpeechObject,
     TextObject,
+    TextSpan,
+    TextTreatment,
     VideoObject,
     WebObject,
     speech_text_digest,
@@ -156,7 +160,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "opacity": obj.opacity,
             "segmentation_version": obj.segmentation_version,
             "layout_version": obj.layout_version,
-            **obj.model_dump(mode="json", include={"spans", "strokes", "shadows", "text_path", "motion"}, exclude_none=True),
+            **obj.model_dump(mode="json", include=set(TextTreatment.model_fields), exclude_none=True),
             "parts": [
                 part.model_dump(mode="json") for part in derive_text_part_families(obj.text, kinds)
             ],
@@ -351,13 +355,36 @@ def _reviewed_cues(normalized_text: str, cues: list[dict], reviewed_text: str) -
     return mapped
 
 
+def _phrase_span_indices(raw: str, displayed: str, source: Iterator[tuple[str, int]], span_at: list[int]) -> list[int]:
+    """Consume this phrase once, including punctuation removed for display."""
+    positions = []
+    for char in raw:
+        if char.isspace():
+            continue
+        item = next(source, None)
+        if item is None or item[0] != char:
+            raise CompileError("Caption phrase differs from the styled source text")
+        positions.append((char, span_at[item[1]]))
+    cursor = 0
+    indices = []
+    for char in displayed:
+        if char.isspace():
+            indices.append(indices[-1] if indices else positions[0][1])
+            continue
+        while cursor < len(positions) and positions[cursor][0] != char:
+            cursor += 1
+        if cursor == len(positions):
+            raise CompileError("Formatted caption differs from its source phrase")
+        indices.append(positions[cursor][1])
+        cursor += 1
+    return indices
+
+
 def _compile_derived_caption(
     clip: Clip, content: CompositionContent, speech_media: dict[str, dict]
 ) -> list[dict[str, Any]]:
     obj = clip.object
     assert isinstance(obj, TextObject) and isinstance(obj.caption, CaptionDerivation)
-    if obj.spans:
-        raise CompileError("Rich text spans on speech-derived captions cannot be split into timed cues yet.")
     if clip.animations:
         raise CompileError(f"clip {clip.clip_id}: derived cue timing cannot carry old text animations")
     prepared = speech_media.get(obj.caption.speech_object_id)
@@ -370,6 +397,7 @@ def _compile_derived_caption(
         raise CompileError(f"clip {clip.clip_id}: caption and prepared speech versions differ")
     from app.editing.caption_timing import (
         align_translations_to_phrases,
+        caption_source_positions,
         format_caption_punctuation,
         split_cue_into_timed_phrases,
     )
@@ -384,6 +412,9 @@ def _compile_derived_caption(
         for phrase in split_cue_into_timed_phrases(cue["text"], cue["time_begin"], cue["time_end"])
     ]
     translations = align_translations_to_phrases([translation], phrases)
+    span_at = [i for i, span in enumerate(obj.spans or []) for _ in span.text]
+    primary_source = caption_source_positions(primary)
+    secondary_source = caption_source_positions(translation, len(primary) + 1)
     settings = content.settings
     clip_start = _quantize_frames(clip.range.start, content)
     clip_end = _quantize_frames(clip.range.end, content)
@@ -400,10 +431,26 @@ def _compile_derived_caption(
         if start < clip_start or end > clip_end:
             raise CompileError(f"clip {clip.clip_id}: a derived caption escapes its fixed window")
         raw_cue_text = f"{phrase.text}\n{secondary}" if secondary else phrase.text
+        displayed = format_caption_punctuation(raw_cue_text) or raw_cue_text
+        cue_spans: list[TextSpan] | None = None
+        if obj.spans:
+            # Format line by line so each translation follows its own source offsets.
+            primary_display = format_caption_punctuation(phrase.text)
+            secondary_display = format_caption_punctuation(secondary)
+            if not primary_display and not secondary_display:
+                primary_display, secondary_display = phrase.text, secondary
+            indices = _phrase_span_indices(phrase.text, primary_display, primary_source, span_at)
+            if primary_display and secondary_display:
+                indices.append(span_at[len(primary)])
+            indices.extend(_phrase_span_indices(secondary, secondary_display, secondary_source, span_at))
+            cue_spans = []
+            for span_index, group in groupby(zip(indices, displayed, strict=True), key=lambda pair: pair[0]):
+                cue_spans.append(obj.spans[span_index].model_copy(update={"text": "".join(char for _, char in group)}))
         cue_object = obj.model_copy(
             update={
                 "object_id": f"{obj.object_id}:cue:{index}",
-                "text": format_caption_punctuation(raw_cue_text) or raw_cue_text,
+                "text": displayed,
+                "spans": cue_spans,
                 "caption": None,
             }
         )
@@ -521,6 +568,7 @@ def _compile_fonts(content: CompositionContent) -> list[dict[str, Any]]:
                 continue
             font = clip.object.style.font
             weights = {clip.object.style.weight}
+            weights.update(span.weight for span in clip.object.spans or [] if span.weight is not None)
             weights.update(
                 int(keyframe.value)
                 for animation in clip.animations

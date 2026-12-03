@@ -26,7 +26,7 @@ TextStylePresetId = Literal[
     "bold_impact",
 ]
 
-TextBackgroundMode = Literal["box", "pill", "line"]
+TextBackgroundMode = Literal["box", "pill", "line", "tape", "slant", "brush"]
 TextTransform = Literal["none", "uppercase"]
 
 KARAOKE_DEFAULT_HIGHLIGHT_COLOR = "#FACC15"

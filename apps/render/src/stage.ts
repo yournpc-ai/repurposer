@@ -109,6 +109,7 @@ function transientStageFailure(error: unknown): boolean {
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const DATA_URL_MIME_EXT: Record<string, string> = {
+  "video/webm": ".webm",
   "video/mp4": ".mp4",
   "font/woff2": ".woff2",
   "font/woff": ".woff",

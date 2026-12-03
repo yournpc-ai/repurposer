@@ -66,6 +66,11 @@ export function semanticActivityLabel(
         ? t(`chat.activitySemantic.textCaptionFromAudioPreset${done}`, { preset })
         : t(`chat.activitySemantic.textCaptionFromAudio${done}`)
     }
+    case "shape_insert": {
+      const role = lookupSemanticToken(t, `chat.activitySemantic.shapes.${detail.role}`)
+      if (!role) return null
+      return withWindow(t(`chat.activitySemantic.shapeInsert${done}`, { role }), detail.window)
+    }
     case "text_insert": {
       const preset = detail.preset
         ? lookupSemanticToken(t, `chat.activitySemantic.textPresets.${detail.preset}`)
@@ -543,6 +548,8 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   insert_text: "insertText",
   edit_text: "editText",
   set_transition: "setTransition",
+  insert_shape: "insertShape",
+  edit_shape: "editShape",
   insert_visual: "insertVisual",
   update_visual: "updateVisual",
   set_layer_order: "setLayerOrder",
@@ -565,7 +572,9 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   // Media generation & narration
   generate_voice: "recordVoice",
   generate_music: "generateMusic",
+  extract_subject: "extractSubject",
   generate_image: "generateImage",
+  generate_video: "generateVideo",
   generate_sfx: "generateSfx",
   align_recording: "narrationPrepare",
   get_narration_alignment: "narrationRead",
@@ -643,7 +652,8 @@ function trailStep(
   let label = tool ? toolLabel : activityText(row, t)
   if (success || running) {
     const semantic = semanticActivityLabel(row.detail, success, t)
-    if (semantic) label = semantic
+    if (running && !job && (tool === "generate_image" || tool === "generate_video")) label = t("chat.activity.composeShotPrompt")
+    else if (semantic) label = semantic
     else if (
       row.key &&
       (row.key.includes("prepareWebMaterials") || row.key.includes("importMusic"))

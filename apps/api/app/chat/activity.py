@@ -115,9 +115,9 @@ _INTERNAL_ID_RE = re.compile(
 _FILE_PATH_RE = re.compile(r"(?:(?:/[\w.-]+){2,}|(?:apps|packages|src)/[\w./-]+)")
 _SNAKE_TOOL_RE = re.compile(
     r"\b(?:update_focus|update_steps|set_step_status|set_composition_style|"
-    r"insert_visual|update_visual|set_layer_order|animate_object|"
+    r"insert_shape|edit_shape|insert_visual|update_visual|set_layer_order|animate_object|"
     r"set_mask|set_clip_speed|set_color_grade|inspect_source_frames|search_color_grades|get_color_grades|"
-    r"insert_text|edit_text|generate_sfx|edit_audio_clip|set_transition|create_video|"
+    r"insert_text|edit_text|generate_image|generate_video|generate_sfx|edit_audio_clip|set_transition|create_video|"
     r"preview_range|inspect_timeline|inspect_clip)\b"
 )
 
@@ -286,6 +286,12 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
             return {"kind": "layer_order", "position": pos}
         return None
 
+    if tool_name == "insert_shape":
+        geometry = params.geometry
+        role = "sticker" if geometry.svg_icon else "sketch" if geometry.rough else "shape"
+        return {"kind": "shape_insert", "role": role,
+                "window": _format_window(params.start_seconds, params.end_seconds)}
+
     if tool_name == "update_visual":
         return {"kind": "visual_update"}
 
@@ -342,7 +348,9 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
         if snippet:
             detail["snippet"] = snippet
         aspects: list[str] = []
-        if getattr(params, "color", None) or getattr(params, "highlight_color", None) or getattr(params, "background", None) or getattr(params, "clear_background", False):
+        style_changes = {"spans", "strokes", "shadows", "fill_gradient", "text_path", "motion",
+                         "background_mode", "color", "highlight_color", "background"}
+        if style_changes.intersection(getattr(params, "model_fields_set", ())) or getattr(params, "clear_background", False):
             aspects.append("style")
         if getattr(params, "font_size", None) is not None or getattr(params, "align", None):
             aspects.append("layout")
@@ -716,6 +724,9 @@ class ActivityProjector:
             # The loop's dropped parallel extras (it executes call[0] only).
             return []
         presentation = self._presentations.get(tool_name)
+        if presentation and tool_name in {"generate_image", "generate_video"}:
+            self._open_call = (tool_name, None)
+            return [self._frame("__focus__", KIND_FOCUS, STATUS_ACTIVE, "chat.activity.composeShotPrompt")]
         if presentation is None or presentation.kind in ("native", KIND_FOCUS, KIND_STEPS) or (presentation.defer_start or presentation.kind == KIND_READ):
             self._open_call = (tool_name, None)
             return []

@@ -105,8 +105,11 @@ export function createMedia(clip: VideoClip, spec: VideoSpec, offline: boolean) 
       if (video) {
         const seconds = ticksFor(spec, clip, frame) / SOURCE_TICKS_PER_SECOND;
         if (seconds >= video.duration) throw new RangeError("Source PTS is outside media duration");
-        if (Math.abs(video.currentTime - seconds) > 1e-7)
-          await mediaEvent(video, "seeked", () => { video.currentTime = seconds; });
+        // Chromium can truncate e.g. 4.100000s to 4.099999s and present the previous frame.
+        // Seek inside the selected tick (1/90000s), keeping the end of the stream exclusive.
+        const target = seconds === 0 ? 0 : Math.min(seconds + 1e-6, video.duration - 1e-6);
+        if (Math.abs(video.currentTime - target) > 1.1e-6)
+          await mediaEvent(video, "seeked", () => { video.currentTime = target; });
       } else if (obj.kind === "video") {
         if (!override) throw new Error("Missing verified frame override");
         if (previous !== override) {

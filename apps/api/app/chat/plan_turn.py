@@ -1784,8 +1784,10 @@ async def run_plan_turn(
             "attachments": request.attachments,
             "asset_mentions": {str(a.id): a.display_name for a in turn.assets if a.id in request.mentioned_asset_ids},
             "referenced_assets": [
-                {"asset_id": str(a.id), "type": a.type.value}
-                for a in turn.assets if a.project_id != project.id and a.id in request.mentioned_asset_ids
+                {"asset_id": str(a.id), "type": a.type.value,
+                 "generation": {key: a.meta[key] for key in ("prompt", "model", "direction", "references")
+                                if key in (a.meta or {})}}
+                for a in turn.assets if a.id in request.mentioned_asset_ids
             ],
             "source_text": source_text,
             "video_confirmation": confirmation,

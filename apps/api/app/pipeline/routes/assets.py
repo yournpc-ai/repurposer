@@ -686,6 +686,12 @@ async def get_image_preview(project_id: UUID, snapshot_id: UUID, db: DBDep,
     return await _snapshot_playback(db, project_id, current_user.id, snapshot_id, "image")
 
 
+@router.get("/{project_id}/video/{snapshot_id}/preview")
+async def get_video_asset_preview(project_id: UUID, snapshot_id: UUID, db: DBDep,
+                                  current_user: User = Depends(get_current_user_required)):
+    return await _snapshot_playback(db, project_id, current_user.id, snapshot_id, "video")
+
+
 @router.get("/{project_id}/audio/{snapshot_id}/playback")
 async def get_audio_playback(
     project_id: UUID,

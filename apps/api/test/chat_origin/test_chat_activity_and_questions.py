@@ -352,7 +352,7 @@ async def test_stop_or_paid_action_after_creative_question(database, monkeypatch
     for stop in (True, False):
         llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Let's discuss visual directions.", [
             tool("ask_user", {"question": "Which look?", "options": [{"id": "amber", "label": "Amber"}]}),
-            tool("generate_image", {"prompt": "An amber circle"}),
+            tool("generate_image", {"shots": [{"subject": "An amber circle", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}]}),
         ])
         result = frames[-1][1]
         question = result["assistant_message"]

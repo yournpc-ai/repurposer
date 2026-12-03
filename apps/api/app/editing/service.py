@@ -82,6 +82,7 @@ async def video_version_read(
     version_id: UUID | None = None,
     composition_id: UUID | None = None,
     output_id: UUID | None = None,
+    include_waveforms: bool = False,
 ) -> dict[str, Any]:
     """The explicit version read face (§2.2) with its canonical storyboard."""
     if output_id is not None:
@@ -106,6 +107,11 @@ async def video_version_read(
         source_facts=facts,
     )
     read = version_read_dict(composition, version, payload)
+    if include_waveforms:
+        read["waveforms"] = {
+            str(source_id): profile["envelope"] for source_id, fact in facts.items()
+            if fact["owner_id"] == owner_id and (profile := fact["meta"].get("audio_profile"))
+        }
     read["is_current"] = composition.current_version_id == version.id
     read["current_version_id"] = str(composition.current_version_id)
     return read

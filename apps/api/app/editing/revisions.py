@@ -22,6 +22,7 @@ from app.editing.edits import (
     UpdateClip,
     TextAnimationTargetLost,
     apply_ops,
+    remap_text_animations,
     replace_text_ops,
 )
 from app.editing.schemas import (
@@ -1445,6 +1446,7 @@ def insert_text_ops(
     object_id: str,
     scene_id: str | None = None,
     role: Literal["title", "caption"] = "title",
+    treatment: dict[str, Any] | None = None,
     position: TextPosition | None = None,
     preset_id: str | None = None,
     font_id: FontId | None = None,
@@ -1489,6 +1491,7 @@ def insert_text_ops(
             text=text,
             layout=layout,
             style=style,
+            **(treatment or {}),
         ),
         animations=[],
     )
@@ -1537,6 +1540,7 @@ def insert_aligned_captions_ops(
     audio_clip: Clip,
     cues: list[dict[str, Any]],
     id_prefix: str,
+    treatment: dict[str, Any] | None = None,
     position: TextPosition | None = None,
     preset_id: str | None = None,
     font_id: FontId | None = None,
@@ -1605,6 +1609,7 @@ def insert_aligned_captions_ops(
                 layout=layout.model_copy(deep=True),
                 style=style.model_copy(deep=True),
                 caption=caption_obj,
+                **(treatment or {}),
             ),
             animations=[],
         )
@@ -1663,6 +1668,7 @@ def edit_text_ops(
     background_opacity: float | None = None,
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
+    treatment: dict[str, Any] | None = None,
     position: TextPosition | None = None,
     word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
@@ -1710,7 +1716,7 @@ def edit_text_ops(
             secondary_line_scale,
             position,
         )
-    ) or clear_background
+    ) or clear_background or bool(treatment)
     if not has_change:
         raise RevisionInputError(
             "Provide text, preset_id, position, clear_background, or at least one style override.",
@@ -1858,7 +1864,7 @@ def edit_text_ops(
     for track, clip in targets:
         obj = clip.object
         assert isinstance(obj, TextObject)
-        obj_updates: dict[str, Any] = {}
+        obj_updates: dict[str, Any] = dict(treatment or {})
         new_text = obj.text
         text_changed = False
 
@@ -1954,7 +1960,7 @@ def edit_text_ops(
         if new_style != obj.style:
             obj_updates["style"] = new_style
 
-        updated_obj = obj.model_copy(update=obj_updates) if obj_updates else obj
+        updated_obj = TextObject.model_validate({**obj.model_dump(), **obj_updates}) if obj_updates else obj
         working_clip = clip.model_copy(update={"object": updated_obj})
 
         had_karaoke = any(a.animation_id.startswith("karaoke_") for a in clip.animations)
@@ -1962,13 +1968,8 @@ def edit_text_ops(
         new_animations = list(clip.animations)
 
         if text_changed and any(a.text_part is not None for a in kept_anims):
-            # Remap any non-karaoke TextPart animations safely via replace_text_ops.
             try:
-                remapped = replace_text_ops(
-                    clip.model_copy(update={"animations": kept_anims}), new_text
-                )
-                if remapped and isinstance(remapped[0], UpdateClip) and remapped[0].animations is not None:
-                    kept_anims = list(remapped[0].animations)
+                kept_anims = remap_text_animations(obj.text, new_text, kept_anims)
             except TextAnimationTargetLost as exc:
                 raise RevisionInputError(
                     str(exc), loc=["text"], kind="animation_target_lost"

@@ -21,6 +21,15 @@ _INTERJECTION_TAG_RE = re.compile(
 )
 
 
+def caption_source_positions(text: str, offset: int = 0) -> Iterator[tuple[str, int]]:
+    """Visible non-space scalars with their offsets in the authored rich text."""
+    masked = _PAUSE_TAG_RE.sub(lambda m: " " * len(m[0]), text)
+    masked = _INTERJECTION_TAG_RE.sub(lambda m: " " * len(m[0]), masked)
+    for index, char in enumerate(masked):
+        if not char.isspace():
+            yield char, index + offset
+
+
 def strip_pause_tags(text: str) -> str:
     """Remove MiniMax inline pause tags (``<#0.4#>``) and Speech 2.8 interjection tags (``(breath)``) for clean display/matching."""
     if not text or ("<#" not in text and "(" not in text):

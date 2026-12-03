@@ -24,7 +24,7 @@ def media_scope_error(name, text, statements=()):
     from app.chat.editor_create import media_generation_forbidden, voice_generation_forbidden
     from app.chat.video_turn_seats import draft_only_scope
 
-    if name in {"generate_image", "generate_music", "generate_sfx"} and media_generation_forbidden(text, statements=statements):
+    if name in {"generate_video", "generate_image", "generate_music", "generate_sfx"} and media_generation_forbidden(text, statements=statements):
         return "The user excluded new media. Use existing project sources."
     if name in {"generate_voice", "design_voice"} and voice_generation_forbidden(text, statements=statements):
         return "The user explicitly disallowed narration generation."
@@ -37,7 +37,6 @@ def _requests_paid_media(words, tool):
     """Recognize a direct request for this medium; ambiguous scope uses its quote."""
     medium_en, medium_zh = {
         "generate_voice": (r"voiceover|voice-over|narration|recording", r"旁白|配音|录音"),
-        "generate_image": (r"image|picture|illustration", r"图片|图像|插图"),
         "generate_music": (r"music|score", r"音乐|配乐"),
     }[tool]
     # Conditional requests, existing material and quoted speech cannot grant
@@ -211,6 +210,81 @@ async def _attach_output_to_chat(db, turn, receipt_id):
     return delivery
 
 
+async def _visual_requests(db, project, opening, name, shots):
+    from app.chat.activity import sanitize_focus_text
+    from app.config import settings
+    from app.editing.sources import snapshot_accessible_in_project
+    from app.models.tables import Asset, SourceSnapshot
+    from app.tools.video.preparation import frozen_source_lines
+    from app.tools.video.visual_assets import SceneAssetSpec, preflight_scene_svgs
+
+    requests = []
+    for shot in shots:
+        prompt = shot.constructed_prompt()
+        direction = shot.model_dump(mode="json", include={"subject", "style", "framing", "lighting", "material", "camera"})
+        if name == "generate_video":
+            references = []
+            for role, frame_id in (("first_frame", shot.first_frame_id), ("last_frame", shot.last_frame_id)):
+                if frame_id is None:
+                    continue
+                frame = await db.get(SourceSnapshot, frame_id)
+                if not snapshot_accessible_in_project(frame, owner_id=project.user_id, project_id=project.id, kind="image"):
+                    raise ValueError("Select a reference image from your library or this project.")
+                asset = await db.get(Asset, frame.asset_id) if frame.asset_id else None
+                title = (asset.display_name if asset else None) or (frame.meta or {}).get("title")
+                references.append({"role": role, "snapshot_id": str(frame.id), "digest": frame.digest,
+                                   "asset_id": str(asset.id) if asset else None,
+                                   "title": sanitize_focus_text(title, max_len=100) or "Image"})
+            requests.append({"prompt": prompt, "direction": direction, "references": references,
+                             "model": settings.minimax_video_model, "duration": shot.duration,
+                             "generate_audio": shot.generate_audio, "ratio": shot.ratio})
+            continue
+        source = ({"kind": "controlled_svg", "program": shot.svg} if shot.svg else
+                  {"kind": "minimax_image", "prompt": prompt})
+        spec = SceneAssetSpec(scene_id="editor_image", intent=shot.subject, source=source)
+        basis = {"user_words": [opening.content], "scene_roles": {spec.scene_id: opening.content}}
+        if shot.evidence_snapshot_id:
+            evidence = await db.get(SourceSnapshot, shot.evidence_snapshot_id)
+            if not snapshot_accessible_in_project(evidence, owner_id=project.user_id, project_id=project.id, kind="web"):
+                raise ValueError("Select a verified webpage from this project.")
+            lines = frozen_source_lines(evidence)
+            if not lines:
+                raise ValueError("The selected webpage has no verifiable text.")
+            basis["source_evidence"] = "\n".join(line["text"] for line in lines)[:4000]
+        preflight_scene_svgs([spec])
+        requests.append({"scene": spec.model_dump(mode="json"), "review_basis": basis,
+                         "direction": direction, "prompt": prompt})
+    return {"shots": requests}
+
+
+def _visual_question(params, estimate, zh):
+    from app.chat.activity import sanitize_focus_text
+
+    lines = []
+    for index, (shot, price) in enumerate(zip(params["shots"], estimate.per_task, strict=True), 1):
+        direction = shot["direction"]
+        fields = (("subject", 650), ("style", 60), ("framing", 90), ("lighting", 90), ("material", 60))
+        prompt = " · ".join(value for name, limit in fields
+                            if (value := sanitize_focus_text(direction[name], max_len=limit)))
+        camera = sanitize_focus_text(direction["camera"], max_len=260) or ""
+
+        refs = ", ".join(("首帧" if ref["role"] == "first_frame" else "尾帧") + " " + ref["title"]
+                         if zh else ref["role"].replace("_", " ") + " " + ref["title"]
+                         for ref in shot.get("references", []))
+        model = shot.get("model") or ("SVG" if shot["scene"]["source"]["kind"] == "controlled_svg" else "image-01")
+        spec = f"{model} · {shot['duration']}s · {shot['ratio']} · 768P" if "duration" in shot else model
+        if "generate_audio" in shot:
+            if shot["generate_audio"]:
+                spec += " · " + ("带原声" if zh else "with audio")
+            else:
+                spec += " · " + ("无声" if zh else "silent")
+        lines.append(f"{index}. {spec} · {price[1]} {'积分' if zh else 'credits'}\n{prompt}\n"
+                     f"{'运镜' if zh else 'Camera'} · {camera}\n{refs or ('无参考图' if zh else 'No reference image')}")
+    lines.append(f"共 {len(lines)} 个镜头，最多 {estimate.total[1]} 积分。可直接填写修改意见，重新报价后再生成。"
+                 if zh else f"{len(lines)} shots, up to {estimate.total[1]} credits. Enter changes for a revised quote.")
+    return "\n\n".join(lines)
+
+
 async def answer_media_permission(db, project, receipt, approved):
     """The answer row lock makes the exact quote and its answer single-use."""
     auth = receipt.intent["media_permission"]
@@ -247,18 +321,37 @@ async def answer_media_permission(db, project, receipt, approved):
         params = auth.get("params")
         if params is None:
             raise ValueError("Request a fresh media quote for this saved authorization.")
+        if receipt.intent["tool"] in {"generate_image", "generate_video"} and not params.get("shots"):
+            raise ValueError("Request a fresh shot quote before approving.")
         estimate = await media_quote(db, receipt.intent["tool"], params, project=project)
     if estimate is None or estimate.total[1] > auth["quote"]["total"][1]:
         raise ValueError("The media quote has changed.")
-    execution = await _create_message(db, receipt.conversation_id, "assistant", "", turn_id=receipt.turn_id,
-                                      intent={k: v for k, v in receipt.intent.items() if k != "media_permission"})
-    if is_export:
-        from app.pipeline.export_jobs import enqueue_export
-        await enqueue_export(db, project, execution, spec, estimate.total[1])
-    else:
-        await enqueue_media(db, project, execution, params, estimate.total[1])
-    execution.intent = {**execution.intent, "authorization_ref": str(receipt.id)}
-    receipt.intent = {"media_permission": auth, "native_call_id": execution.intent["native_call_id"],
+    if receipt.intent.get("tool") in {"generate_image", "generate_video"} and (
+        len(estimate.per_task) != len(auth["quote"]["per_task"])
+        or any(new[1] > old[1] for new, old in zip(estimate.per_task, auth["quote"]["per_task"], strict=True))
+    ):
+        raise ValueError("A shot price has changed. Request a new quote.")
+    base = {k: v for k, v in receipt.intent.items() if k != "media_permission"}
+    visual = base["tool"] in {"generate_image", "generate_video"}
+    members = params["shots"] if visual else [None]
+    executions = []
+    for index, member in enumerate(members):
+        intent = dict(base, authorization_ref=str(receipt.id))
+        if index:
+            intent["editor_media"] = str(uuid5(UUID(base["editor_media"]), str(index)))
+            intent["native_call_id"] = f"{base['native_call_id']}.{index + 1}"
+            intent.pop("activity_id", None)
+        execution = await _create_message(db, receipt.conversation_id, "assistant", "", turn_id=receipt.turn_id,
+                                          intent=intent)
+        if is_export:
+            from app.pipeline.export_jobs import enqueue_export
+            await enqueue_export(db, project, execution, spec, estimate.total[1])
+        else:
+            await enqueue_media(db, project, execution, member if visual else params,
+                                estimate.per_task[index][1] if visual else estimate.total[1])
+        executions.append(execution)
+    execution.intent = {**execution.intent, "sibling_receipts": [str(row.id) for row in executions[:-1]]}
+    receipt.intent = {"media_permission": auth, "native_call_id": base["native_call_id"],
                       "fingerprint": execution.intent["fingerprint"], "media_receipt_id": str(execution.id)}
     return execution
 
@@ -270,9 +363,11 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
     params = args.model_dump(mode="json")
     composition_id = str(composition.id) if composition else None
     version_id = str(version.id) if version else None
-    fingerprint = canonical_json_hash({"tool": name, "composition": composition_id, "params": params})
-    if name == "export_video":
-        fingerprint = canonical_json_hash({"tool": name, "version": version_id, "params": params})
+    pins_version = name == "export_video" or (name == "extract_subject" and args.clip_id is not None)
+    fingerprint = canonical_json_hash(
+        {"tool": name, "version": version_id, "params": params} if pins_version else
+        {"tool": name, "composition": composition_id, "params": params}
+    )
     async with AsyncSessionLocal() as db:
         opening = await _lock_turn_for_transcript_write(db, turn.turn_id)
         project = await db.scalar(select(Project).join(Conversation, Conversation.project_id == Project.id).where(
@@ -288,8 +383,8 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
         receipt = await db.scalar(select(Message).where(
             Message.turn_id == opening.id, Message.intent["editor_media"].as_string() == original,
         ))
-        if receipt and name == "export_video" and receipt.intent.get("composition_id") == composition_id:
-            # The native call keeps its original export pin when a retry sees a newer head.
+        if receipt and pins_version and receipt.intent.get("composition_id") == composition_id:
+            # Replay a native call against the version it originally selected.
             fingerprint = canonical_json_hash({"tool": name, "version": receipt.intent["version_id"], "params": params})
         if not receipt and name == "export_video":
             receipt = await db.scalar(select(Message).where(
@@ -340,27 +435,34 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                         or not preview.get("mp4_sha256")
                         or current_group_id() and preview.get("decision") == current_group_id()):
                     raise ValueError("Inspect actual preview evidence for this version before deciding to export it.")
-            elif name == "generate_image":
-                from app.tools.video.visual_assets import SceneAssetSpec, preflight_scene_svgs
+            elif name in {"generate_image", "generate_video"}:
+                if name == "generate_video":
+                    from app.models.tables import MediaJob
 
-                source = ({"kind": "controlled_svg", "program": args.svg} if args.svg else
-                          {"kind": "minimax_image", "prompt": args.prompt})
-                spec = SceneAssetSpec(scene_id="editor_image", intent=args.prompt, source=source)
-                basis = {"user_words": [opening.content], "scene_roles": {spec.scene_id: opening.content}}
-                if args.evidence_snapshot_id:
-                    from app.models.tables import SourceSnapshot
-                    from app.tools.video.preparation import frozen_source_lines
+                    submitted = await db.scalar(select(func.count()).select_from(MediaJob)
+                                                .join(Message, Message.id == MediaJob.receipt_id)
+                                                .where(Message.turn_id == opening.id, MediaJob.kind == name))
+                    if submitted + len(args.shots) > 4:
+                        raise ValueError("This turn permits at most four video shots.")
+                params = await _visual_requests(db, project, opening, name, args.shots)
+            elif name == "extract_subject":
+                from app.editing.sources import snapshot_accessible_in_project
+                from app.editing.store import content_of
+                from app.models.tables import SourceSnapshot
 
-                    source = await db.get(SourceSnapshot, args.evidence_snapshot_id)
-                    if (source is None or source.kind != "web" or source.owner_id != turn.user_id
-                            or source.origin_project_id != project.id):
-                        raise ValueError("Select a verified webpage from this project.")
-                    lines = frozen_source_lines(source)
-                    if not lines:
-                        raise ValueError("The selected webpage has no verifiable text.")
-                    basis["source_evidence"] = "\n".join(line["text"] for line in lines)[:4000]
-                preflight_scene_svgs([spec])
-                params = {"scene": spec.model_dump(mode="json"), "review_basis": basis}
+                source_id, pinned_digest = args.source_id, None
+                if args.clip_id:
+                    tracks = content_of(version).timeline.tracks if version else []
+                    clip = next((c for t in tracks for c in t.clips if c.clip_id == args.clip_id), None)
+                    if clip is None or not clip.source or clip.object.kind not in {"video", "image"}:
+                        raise ValueError("Select a saved image or video clip with a fixed source.")
+                    source_id, pinned_digest = clip.source.snapshot_id, clip.source.snapshot_digest
+                parent = await db.get(SourceSnapshot, source_id)
+                if (not snapshot_accessible_in_project(parent, owner_id=turn.user_id, project_id=project.id)
+                        or parent.kind not in {"video", "image"} or not parent.storage_key
+                        or (pinned_digest is not None and parent.digest != pinned_digest)):
+                    raise ValueError("Select an accessible fixed portrait image or video.")
+                params = {"parent_snapshot_id": str(parent.id), "digest": parent.digest}
             activity_id = await db.scalar(select(Message.id).where(
                 Message.turn_id == opening.id, Message.intent["frame"]["status"].astext == "active",
                 Message.intent["frame"]["call_id"].astext == call_id,
@@ -373,6 +475,10 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                         **({"export_preview": preview} if preview else {}),
                         "activity_id": str(activity_id) if activity_id else None},
             )
+            if name == "extract_subject":
+                await enqueue_media(db, project, receipt, params, 0)
+                await db.commit()
+                return receipt
             if name == "export_video":
                 if missing:
                     receipt.intent = {**receipt.intent, "media_result": {
@@ -425,9 +531,10 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                     (Message.intent.has_key("export_job") | Message.intent.has_key("media_job")
                      | Message.intent.has_key("media_permission")),
                 ).limit(1)) is not None
-            needs_media_consent = paid and name in KINDS and not auto_production and (
+            visual = name in {"generate_image", "generate_video"}
+            needs_media_consent = visual or (paid and name in KINDS and not auto_production and (
                 recovering or not _requests_paid_media(opening.content or "", name)
-            )
+            ))
             fixed_reuse = recovering and not paid and name in {"generate_voice", "generate_image"}
             if another_paid_call or (recovering and paid) or needs_media_consent or export_needs_consent or (need.requires_confirmation and not fixed_reuse):
                 zh = (project.language or "").startswith("zh")
@@ -436,17 +543,24 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 if name == "export_video":
                     text = (f"允许导出这个版本的 MP4 吗？最多使用 {need.quote_high} 积分。" if zh else
                             f"Authorize MP4 export of this version for up to {need.quote_high} credits?")
-                if name in KINDS:
-                    zh_name, en_name = {"generate_voice": ("旁白", "narration"), "generate_music": ("音乐", "music"),
-                                        "generate_image": ("图片", "image")}[name]
+                if visual:
+                    text = _visual_question(params, estimate, zh)
+                elif name in KINDS:
+                    zh_name, en_name = {"generate_voice": ("旁白", "narration"), "generate_music": ("音乐", "music")}[name]
                     detail = args.model_dump(mode="json", exclude_none=True)
                     label = detail.get("prompt") or detail.get("text") or detail.get("style") or ""
                     text = (f"允许为「{label}」生成{zh_name}吗？最多使用 {estimate.total[1]} 积分。" if zh else
                             f"Generate {en_name} for “{label}” for up to {estimate.total[1]} credits?")
                 receipt.content = text
-                receipt.question = {"kind": "question", "question": text,
+                receipt.question = {"kind": "question", "question": text, "allow_freeform": visual,
                                     "options": [{"id": "approve", "label": "允许" if zh else "Allow"},
                                                 {"id": "decline", "label": "取消" if zh else "Decline"}]}
+                if name == "generate_video":
+                    receipt.question = {**receipt.question, "reference_images": [
+                        {"kind": "image_preview", "project_id": str(project.id), "snapshot_id": ref["snapshot_id"],
+                         "digest": ref["digest"], "description": ref["title"]}
+                        for shot in params["shots"] for ref in shot["references"]
+                    ]}
                 receipt.intent = {**receipt.intent, "media_permission": {"quote": quote, "recovery_quote": recovering, **({"params": params} if name in KINDS else {})}}
                 await db.commit()
                 return receipt
@@ -881,12 +995,14 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
             }])
     if current_group_id() and facts.get("snapshot_id") and not facts.get("cache_hit"):
         turn.__dict__.setdefault("_generated_in_response", {})[facts["snapshot_id"]] = current_group_id()
-    if facts.get("role") != "export":
+    if facts.get("role") == "foreground":
+        facts["delivered_to_chat"] = False  # The asset is in the library; the activity reports its status.
+    elif facts.get("role") != "export":
         facts["delivered_to_chat"] = facts.get("status") == "available"
     else:
         facts.setdefault("delivered_to_chat", False)
     labels = turn.__dict__.setdefault("_editor_labels", {})
-    for key in ("snapshot_id", "alignment_id", "digest", "music_id", "analysis_digest", "output_id"):
+    for key in ("snapshot_id", "asset_id", "parent_snapshot_id", "alignment_id", "digest", "music_id", "analysis_digest", "output_id"):
         if facts.get(key):
             for token in (facts[key], facts[key][:8], facts[key][:12]):
                 labels[token] = ("这份素材", "this media")
@@ -939,7 +1055,7 @@ async def continue_media_turn(db, project, receipt, **hooks):
         if newest != receipt.id:
             return None
         siblings = list(await state.scalars(select(Message).where(
-            Message.turn_id == turn_id, (Message.intent.has_key("media_job") | Message.intent.has_key("export_job")),
+            Message.turn_id == turn_id, Message.id.in_([receipt.id, *(UUID(item) for item in receipt.intent.get("sibling_receipts", []))]),
             Message.intent.has_key("media_result"),
         ).order_by(Message.seq)))
         for member in siblings:

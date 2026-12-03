@@ -1248,7 +1248,7 @@ async def prepare_video_materials(
                 await session.execute(update(Asset).where(
                     Asset.id.in_([asset.id for asset in pending]),
                     Asset.user_id == owner_id,
-                    Asset.processing_status == AssetStatus.PENDING,
+                    Asset.processing_status.in_((AssetStatus.PENDING, AssetStatus.PROCESSING)),
                     Asset.processing_requested_at.is_(None),
                 ).values(processing_requested_at=now_utc()))
                 await session.commit()

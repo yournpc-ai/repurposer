@@ -1,5 +1,6 @@
 """Project Chat openings, question answers, native editor turns and durable transcript writes."""
 
+import asyncio
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1282,7 +1283,10 @@ async def _continue_chat_answer(
         mentions = []
         attachments = []
         if opening is not None:
-            reply = opening.content or reply
+            if (answered_message.intent or {}).get("media_permission") and data.kind == "freeform":
+                reply = f"{opening.content}\n\n{question.question}\n\n{data.text}"
+            else:
+                reply = opening.content or reply
             mentions = opening.mentions or []
             attachments = opening.attachments or []
         follow_up, _ = await _plan_turn(
@@ -1410,28 +1414,38 @@ async def answer_question(
     if source is None:
         raise HTTPException(404, "Message not found")
     turn_id = turn_id or source.turn_id
-    if (source.intent or {}).get("media_permission"):
+    activity = None
+    media_permission = bool((source.intent or {}).get("media_permission"))
+    revise_visual = media_permission and data.kind == "freeform" and source.intent.get("tool") in {
+        "generate_image", "generate_video",
+    }
+    if media_permission and not revise_visual:
         message, conversation, question, data = await _claim_question_answer(db, user_id, message_id, data)
     else:
-        # This session owns the lease before the independent decision transaction
-        # makes the answer visible. Refresh cannot recover the opening between them.
+        # Keep the opening lease on the continuation session while the independent
+        # writer commits the decision. A recovery worker must not start a second quote.
         if turn_id:
             await db.execute(select(func.pg_advisory_xact_lock(editor_lock_key(turn_id))))
         async with AsyncSessionLocal() as writer:
             message, conversation, question, data = await _claim_question_answer(writer, user_id, message_id, data)
-            activity = await record_creative_answer(writer, message)
             project = await writer.get(Project, conversation.project_id)
-            say = message.answer["text"] or ""
-            if project is not None:
-                if question.items and data.kind in ("group", "bail"):
-                    _backfill_brief_group(project, question, answers=data.answers)
-                elif question.slot == "asset_role":
-                    if data.kind == "bail":
-                        await _settle_default_role_pins(writer, project)
-                    else:
-                        await _settle_role_answer(writer, project, data, say)
-                elif question.slot is not None and data.kind != "bail":
-                    _backfill_brief_slot(project, question.slot, say)
+            if revise_visual:
+                from app.chat.editor_media import answer_media_permission
+
+                await answer_media_permission(writer, project, message, False)
+            else:
+                activity = await record_creative_answer(writer, message)
+                say = message.answer["text"] or ""
+                if project is not None:
+                    if question.items and data.kind in ("group", "bail"):
+                        _backfill_brief_group(project, question, answers=data.answers)
+                    elif question.slot == "asset_role":
+                        if data.kind == "bail":
+                            await _settle_default_role_pins(writer, project)
+                        else:
+                            await _settle_role_answer(writer, project, data, say)
+                    elif question.slot is not None and data.kind != "bail":
+                        _backfill_brief_slot(project, question.slot, say)
             if turn_id:
                 opening = await _lock_turn_for_transcript_write(writer, turn_id)
                 opening.turn_state = "in_flight"
@@ -1449,7 +1463,7 @@ async def answer_question(
         else None
     )
 
-    if (message.intent or {}).get("media_permission"):
+    if media_permission and not revise_visual:
         from app.chat.editor_media import answer_media_permission, wait_for_media_result, continue_media_turn
 
         if data.kind not in ("option", "bail"):
@@ -1474,9 +1488,16 @@ async def answer_question(
             # Use the SSE activity writer's transaction throughout the continuation.
             # A worker that already claimed this opening will finish it for history.
             owns_continuation = await db.scalar(select(func.pg_try_advisory_xact_lock(editor_lock_key(turn_id))))
-            execution = await wait_for_media_result(execution)
-            if on_row_append:
-                await on_row_append(execution)
+            siblings = [await db.get(Message, UUID(item)) for item in execution.intent.get("sibling_receipts", [])]
+            async def observe(member):
+                if on_row_append and not member.intent.get("media_result"):
+                    await on_row_append(member)
+                final = await wait_for_media_result(member, on_progress=on_row_append)
+                if on_row_append:
+                    await on_row_append(final)
+                return final
+            completed = await asyncio.gather(*(observe(member) for member in [*siblings, execution]))
+            execution = completed[-1]
             if owns_continuation:
                 follow_up = await continue_media_turn(
                     db, project, execution, on_delta=on_delta, on_phase=on_phase,

@@ -97,7 +97,7 @@ async def test_rest_voices_and_upgraded_music_library_with_duplicate_moods_and_i
 ):
     monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
-    monkeypatch.setattr(settings, "minimax_api_key", "test-key")
+    monkeypatch.setattr(settings, "minimax_generation_api_key", "test-key")
 
     owner_a_id = await _user(database)
     owner_b_id = await _user(database)
@@ -232,7 +232,7 @@ async def test_chat_origin_permanent_audio_library_and_narrated_shots(
     monkeypatch.setattr("app.tools.video.music_preparation.AsyncSessionLocal", database)
     monkeypatch.setattr("app.tools.world.AsyncSessionLocal", database)
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
-    monkeypatch.setattr(settings, "minimax_api_key", "test-minimax-key")
+    monkeypatch.setattr(settings, "minimax_generation_api_key", "test-minimax-key")
 
     owner_id = await _user(database)
     project_id = await _project(database, owner_id)
@@ -513,7 +513,7 @@ async def test_create_video_native_shots_pending_speech_and_voice_forbidden_guar
 ):
     """When MiniMax is unconfigured, Shot narration builds pending SpeechObject + derived tight captions; forbidden voiceover raises ValueError."""
     monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
-    monkeypatch.setattr(settings, "minimax_api_key", "")
+    monkeypatch.setattr(settings, "minimax_generation_api_key", "")
 
     owner_id = await _user(database)
     project_id = await _project(database, owner_id)

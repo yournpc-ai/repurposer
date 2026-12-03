@@ -28,7 +28,9 @@ from typing_extensions import NotRequired, TypedDict
 
 from app.editing.color_grades import ColorGrade
 from app.editing.fonts import FONT_ID, FONT_SET_DIGEST, LAYOUT_VERSION, SEGMENTATION_VERSION
+from app.editing.primitives import PathData
 from app.editing.styles import CompositionStyle
+from app.editing.text_presets import TextBackgroundMode
 from app.editing.timing import DEFAULT_TIMEBASE
 
 if TYPE_CHECKING:
@@ -252,7 +254,7 @@ class TextStroke(BaseModel):
 class TextShadow(BaseModel):
     """一项结构化的文字阴影，不接受任意 CSS 阴影列表。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     color: str = _HEX_COLOR
     offset: tuple[float, float] = Field(description="阴影的 [x, y] 偏移，单位为画布像素。")
@@ -271,7 +273,7 @@ class TextStyle(BaseModel):
     font_size: int = Field(gt=0, le=400, description="字号，单位为画布像素。")
     color: str = _HEX_COLOR
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
-    background_mode: Literal["box", "pill", "line"] = Field(
+    background_mode: TextBackgroundMode = Field(
         default="box", exclude_if=lambda v: v == "box"
     )
     background_opacity: float = Field(
@@ -371,7 +373,20 @@ class TextSpan(BaseModel):
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     font_size: float | None = Field(default=None, gt=0, le=400)
+    font_size_scale: float | None = Field(default=None, gt=0, le=8, exclude_if=lambda v: v is None)
     weight: Literal[100, 200, 300, 400, 500, 600, 700, 800, 900] | None = None
+
+    @model_validator(mode="after")
+    def _size_unit(self):
+        if self.font_size is not None and self.font_size_scale is not None:
+            raise ValueError("Choose font_size or font_size_scale.")
+        return self
+
+
+class TextGradient(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    colors: list[Annotated[str, _HEX_COLOR]] = Field(min_length=2, max_length=8)
+    angle: float = Field(default=90, ge=-360, le=360, description="CSS angle in degrees.")
 
 
 class TextMotion(BaseModel):
@@ -387,15 +402,30 @@ class RoughShape(BaseModel):
     seed: int = Field(ge=1, le=2147483647)
     roughness: float = Field(ge=0, le=10)
     bowing: float = Field(ge=0, le=10)
+    stroke_sketch: bool = Field(default=True, exclude_if=lambda v: v, description="Draw a second sketch pass along the outline.")
 
 
 class SvgIcon(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    collection: Literal["lucide", "phosphor", "fluent-emoji", "noto-emoji"]
-    name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,79}$")
+    collection: Literal["lucide"]
+    name: Literal["arrow-left", "arrow-right", "bookmark", "check", "heart", "sparkles", "star", "zap"]
 
 
-class TextObject(BaseModel):
+class TextTreatment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    spans: list[TextSpan] | None = Field(default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None)
+    strokes: list[TextStroke] | None = Field(default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
+    shadows: list[TextShadow] | None = Field(default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
+    text_path: PathData | None = Field(default=None, min_length=1, max_length=4096, pattern=r"^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$", exclude_if=lambda v: v is None)
+    motion: TextMotion | None = Field(default=None, exclude_if=lambda v: v is None)
+    fill_gradient: TextGradient | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    def treatment_patch(self) -> dict[str, Any]:
+        return {key: getattr(self, key) for key in TextTreatment.model_fields.keys() & self.model_fields_set}
+
+
+class TextObject(TextTreatment):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["text"]
@@ -405,11 +435,6 @@ class TextObject(BaseModel):
     style: TextStyle
     transform: Transform = Transform()
     opacity: float = _OPACITY
-    spans: list[TextSpan] | None = Field(default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None)
-    strokes: list[TextStroke] | None = Field(default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
-    shadows: list[TextShadow] | None = Field(default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
-    text_path: str | None = Field(default=None, min_length=1, max_length=4096, pattern=r"^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$", exclude_if=lambda v: v is None)
-    motion: TextMotion | None = Field(default=None, exclude_if=lambda v: v is None)
     segmentation_version: str = SEGMENTATION_VERSION
     layout_version: str = LAYOUT_VERSION
     caption: CaptionDerivation | SourceCaptionDerivation | None = None
@@ -476,34 +501,34 @@ class VideoObject(BaseModel):
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
 
-class ShapeObject(BaseModel):
+ShapeKind = Literal["rect", "ellipse", "path", "svg_icon"]
+
+
+class ShapePatch(BaseModel):
     """一个原生矢量图元，路径数据仅描述几何，不传渲染器代码。"""
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["shape"]
-    object_id: str = _ID
     rough: RoughShape | None = Field(default=None, exclude_if=lambda v: v is None)
     svg_icon: SvgIcon | None = Field(default=None, exclude_if=lambda v: v is None)
-    shape: Literal["rect", "ellipse", "path", "svg_icon"]
-    layout: LayoutBox
+    shape: ShapeKind | None = None
     fill: str | None = Field(default="#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
     stroke: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     stroke_width: float = Field(default=0.0, ge=0, le=200)
     corner_radius: float = Field(default=0.0, ge=0, le=1000)
-    path: str | None = Field(default=None, max_length=4096)
-    transform: Transform = Transform()
-    opacity: float = _OPACITY
-    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
-    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+    path: PathData | None = Field(default=None, max_length=4096)
+
+
+class ShapeGeometry(ShapePatch):
+    shape: ShapeKind
 
     @model_validator(mode="after")
-    def _geometry_matches_shape(self) -> ShapeObject:
+    def _geometry_matches_shape(self) -> ShapeGeometry:
         if (self.shape == "svg_icon") != (self.svg_icon is not None):
             raise ValueError("svg_icon shapes require an icon reference")
         if self.shape == "path":
             if not self.path or not re.fullmatch(
-                r"[MmLlHhVvCcQqZz0-9eE+\-.,\s]+", self.path
+                r"[Mm][MmLlHhVvCcQqZz0-9eE+\-.,\s]+", self.path
             ):
                 raise ValueError("path shapes need numeric M/L/H/V/C/Q/Z path data")
         elif self.path is not None:
@@ -511,6 +536,16 @@ class ShapeObject(BaseModel):
         if self.shape != "rect" and self.corner_radius:
             raise ValueError("corner_radius belongs to rect shapes")
         return self
+
+
+class ShapeObject(ShapeGeometry):
+    kind: Literal["shape"]
+    object_id: str = _ID
+    layout: LayoutBox
+    transform: Transform = Transform()
+    opacity: float = _OPACITY
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
 
 def _validate_json_numbers(value: JsonValue) -> None:

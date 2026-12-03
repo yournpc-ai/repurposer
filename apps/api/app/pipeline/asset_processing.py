@@ -243,6 +243,30 @@ async def _slides_processor(asset: Asset, prior: ProcessResult) -> ProcessResult
     return ProcessResult(slide_pages=slide_pages)
 
 
+async def _audio_profile_processor(asset: Asset, prior: ProcessResult) -> ProcessResult:
+    import av
+    from app.tools.music.beats import audio_stream_profile
+
+    if prior.local_path is None:
+        raise ValueError("audio profile requires stored media bytes")
+
+    stored = asset.meta or {}
+    if (prior.meta.get("content_sha256") and prior.meta["content_sha256"] == stored.get("content_sha256")
+            and "audio_profile" in stored):
+        return ProcessResult(meta={"has_audio": True, "audio_profile": stored["audio_profile"]})
+
+    def measure():
+        with prior.local_path.open("rb") as media, av.open(media, options={"protocol_whitelist": ""}) as source:
+            if asset.type == AssetType.VIDEO:
+                if not source.streams.video:
+                    raise ValueError("video source has no video stream")
+                if not source.streams.audio:
+                    return {"has_audio": False}
+            return {"has_audio": True, "audio_profile": audio_stream_profile(source)}
+
+    return ProcessResult(meta=await asyncio.to_thread(measure))
+
+
 async def _asr_processor(asset: Asset, prior: ProcessResult) -> ProcessResult:
     """Transcribe a video/audio asset to text + word-level timestamps."""
     path = prior.local_path
@@ -286,12 +310,10 @@ PROCESSORS: dict[AssetType, list[Processor]] = {
     AssetType.TRANSCRIPT: [_content_hash_processor, _extract_text_processor],
     AssetType.PAST_MATERIAL: [_content_hash_processor, _extract_text_processor],
     AssetType.SLIDES: [_content_hash_processor, _slides_processor],  # PDF page renders only
-    # speaker_map is VIDEO's second processor (ADR-045 D4); AUDIO stays
-    # ASR-only for it — the attribution signal is visual. prosody is the
-    # third/second for VIDEO/AUDIO (its signal is audio — both carry one).
-    AssetType.VIDEO: [_content_hash_processor, _asr_processor, prosody_processor],
-    AssetType.AUDIO: [_content_hash_processor, _asr_processor, prosody_processor],
-    AssetType.VOICE_SAMPLE: [_content_hash_processor, _noop_processor],
+    # Upload measures bytes first. Explicit material reads also run ASR and prosody.
+    AssetType.VIDEO: [_content_hash_processor, _audio_profile_processor, _asr_processor, prosody_processor],
+    AssetType.AUDIO: [_content_hash_processor, _audio_profile_processor, _asr_processor, prosody_processor],
+    AssetType.VOICE_SAMPLE: [_content_hash_processor, _audio_profile_processor],
     # IMAGE: content hash + deterministic visual anchors (faces / subject /
     # safe area, 期 1); the agents still consume the original image itself.
     AssetType.IMAGE: [_content_hash_processor, visual_anchors_processor],
@@ -326,12 +348,17 @@ def reset_asset_processing(asset: Asset) -> None:
 
 async def claim_pending_asset(db: AsyncSession) -> tuple[UUID, UUID] | None:
     while True:
+        requested = Asset.processing_requested_at.is_not(None)
+        needs_profile = (
+            Asset.type.in_([AssetType.AUDIO, AssetType.VIDEO, AssetType.VOICE_SAMPLE])
+            & Asset.file_url.is_not(None)
+            & ~func.coalesce(Asset.meta.has_key("audio_profile"), False)
+            & Asset.meta["has_audio"].as_boolean().is_distinct_from(False)
+        )
         asset = await db.scalar(select(Asset).where(
-            Asset.processing_requested_at.is_not(None),
-            (Asset.processing_status == AssetStatus.PENDING) |
-            ((Asset.processing_status == AssetStatus.PROCESSING) &
-             (Asset.lease_until <= func.clock_timestamp())),
-        ).order_by(Asset.created_at, Asset.id).with_for_update(skip_locked=True).limit(1))
+            ((Asset.processing_status == AssetStatus.PENDING) & (requested | needs_profile))
+            | ((Asset.processing_status == AssetStatus.PROCESSING) & (Asset.lease_until <= func.clock_timestamp()))
+        ).order_by(requested.desc(), Asset.created_at, Asset.id).with_for_update(skip_locked=True).limit(1))
         if asset is None:
             return None
         if asset.attempt > settings.asset_max_attempts:
@@ -500,13 +527,13 @@ async def _process_asset(asset_id: UUID, token: UUID) -> None:
         # The copy lives in the shared source cache (indexed by object key), so
         # run-time readers (reframe / extraction) and the render staging reuse
         # the same bytes — never reaped here, the cache's LRU owns eviction.
-        # A download failure degrades to per-processor fallbacks (each reads
-        # the same cache), never an asset failure.
         local_path: Path | None = None
-        if asset.file_url:
-            local_path = await download_to_cache(asset.file_url)
         try:
-            chain = PROCESSORS.get(asset.type, [_noop_processor])
+            if asset.file_url:
+                local_path = await download_to_cache(asset.file_url)
+            profile_only = asset.processing_requested_at is None
+            chain = ([_content_hash_processor, _audio_profile_processor] if profile_only
+                     else PROCESSORS.get(asset.type, [_noop_processor]))
             result = ProcessResult(local_path=local_path)
             for processor in chain:
                 # 工序信号上资产面 (ADR-095 §2): the poll-visible stage rides
@@ -519,6 +546,16 @@ async def _process_asset(asset_id: UUID, token: UUID) -> None:
                 result.merge(await processor(asset, result))
             asset = await _owned_asset(db, asset_id, token)
             if asset is None:
+                return
+            if profile_only:
+                # An explicit read can arrive during analysis. Its request stamp survives
+                # this commit so the next claim runs ASR under a fresh lease.
+                asset.meta = {**(asset.meta or {}), **result.meta}
+                _clear_processing_stage(asset)
+                asset.processing_status = AssetStatus.PENDING
+                asset.attempt = 0
+                asset.claim_token = asset.lease_until = None
+                await db.commit()
                 return
             if result.extracted_text is not None:
                 asset.extracted_text = result.extracted_text

@@ -393,9 +393,6 @@ async def render_preview(spec: dict) -> bytes:
             response = await client.post(endpoint, json={"spec": spec})
     except httpx.HTTPError as exc:
         raise ScrubTargetError(f"continuous preview request failed: {type(exc).__name__}") from exc
-    if response.status_code == 422 and response.headers.get("content-type", "").startswith("application/json"):
-        if response.json().get("code") == "UNSUPPORTED_VISUAL_TREATMENT":
-            raise ScrubTargetError("The HTML renderer cannot yet draw the requested text or shape treatment.")
     if response.status_code != 200:
         raise ScrubTargetError(f"continuous preview failed with renderer status {response.status_code}")
     return response.content

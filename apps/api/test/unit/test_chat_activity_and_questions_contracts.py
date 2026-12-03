@@ -164,6 +164,7 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
         EditAudioClipArgs,
         EditTextArgs,
         GenerateSfxArgs,
+        InsertShapeArgs,
         InsertTextArgs,
         SetCompositionStyleArgs,
         SetTransitionArgs,
@@ -171,6 +172,12 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
 
     leaked_id = str(uuid4())
     cases = [
+        (
+            "insert_shape",
+            InsertShapeArgs(start_seconds=0.5, end_seconds=2.0, layout={"x": 10, "y": 10, "width": 50, "height": 50},
+                            geometry={"shape": "svg_icon", "svg_icon": {"collection": "lucide", "name": "star"}}),
+            {"kind": "shape_insert", "role": "sticker", "window": "0.5–2s"},
+        ),
         (
             "set_composition_style",
             SetCompositionStyleArgs(preset_id="vox_editorial"),

@@ -5,7 +5,7 @@ import re
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid5
 
-from pydantic import AliasChoices, WithJsonSchema, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, StringConstraints, WithJsonSchema, BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
@@ -21,7 +21,13 @@ from app.editing.schemas import (
     Animation,
     AudioObject,
     BlendMode,
+    Clip,
     ClipSource,
+    LayoutBox,
+    ShapeGeometry,
+    ShapePatch,
+    ShapeObject,
+    TextTreatment,
     EditTarget,
     SpeechObject,
     TimeRange,
@@ -108,9 +114,33 @@ VisualLayoutPreset = Literal[
 ]
 
 
+class InsertShapeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    geometry: ShapeGeometry
+    layout: LayoutBox
+    start_seconds: float = Field(ge=0, allow_inf_nan=False)
+    end_seconds: float = Field(gt=0, allow_inf_nan=False)
+    layer: Literal["above_main", "below_captions", "top"] = "below_captions"
+
+
+class EditShapeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clip_id: str = Field(min_length=1, max_length=64)
+    geometry: ShapePatch | None = Field(default=None, description="Supply changed geometry or paint fields. Pass null for rough or svg_icon to remove it.")
+    layout: LayoutBox | None = None
+
+
 class InsertVisualArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source_id: UUID = Field(description="Fixed image or video snapshot returned by prepare_video_materials.")
+    source_id: UUID | None = Field(default=None, description="An owned project or library visual snapshot.")
+    asset_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None, description="An owned library or project image/video asset.")
+
+    @model_validator(mode="after")
+    def check_source(self):
+        if (self.source_id is None) == (self.asset_id is None):
+            raise ValueError("Select exactly one asset_id or source_id.")
+        return self
+
     start_seconds: float = Field(ge=0, allow_inf_nan=False, description="Inclusive composition time.")
     end_seconds: float = Field(gt=0, allow_inf_nan=False, description="Exclusive composition time (for videos, derived from source window / playback_rate if omitted or matched).")
     position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
@@ -252,12 +282,59 @@ class InspectSourceFramesArgs(BaseModel):
     )
 
 
-class GenerateImageArgs(BaseModel):
+class VisualShot(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    prompt: str = Field(min_length=1, max_length=2000, description="Describe the image and its narrative purpose.")
-    svg: str | None = Field(default=None, min_length=1, max_length=20000,
-                            description="For vector artwork only, an original self-contained SVG.")
+    subject: str = Field(min_length=1, max_length=650, description="Subject, action, setting and any spoken words.")
+    style: str = Field(min_length=1, max_length=180, description="Apply the work's visual style to this shot.")
+    framing: str = Field(min_length=1, max_length=180)
+    lighting: str = Field(min_length=1, max_length=180)
+    material: str = Field(min_length=1, max_length=180)
+    camera: str = Field(min_length=1, max_length=260, description="Camera position, trajectory and end framing.")
+
+    def constructed_prompt(self) -> str:
+        return "\n".join((self.subject, self.style, self.framing, self.lighting, self.material, self.camera))
+
+
+class ImageShot(VisualShot):
+    svg: str | None = Field(default=None, min_length=1, max_length=20000)
     evidence_snapshot_id: UUID | None = Field(default=None, description="Verified project webpage for brand facts.")
+
+
+class VideoShot(VisualShot):
+    duration: Literal[5, 6] = 5
+    first_frame_id: UUID | None = Field(default=None, description="Owned first-frame image snapshot.")
+    last_frame_id: UUID | None = Field(default=None, description="Owned last-frame image snapshot.")
+    generate_audio: bool = False
+    ratio: Literal["16:9", "9:16", "1:1"] = "16:9"
+
+    @model_validator(mode="after")
+    def check_frames(self):
+        if self.last_frame_id and not self.first_frame_id:
+            raise ValueError("Select a first frame before the last frame.")
+        return self
+
+
+class ExtractSubjectArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: UUID | None = Field(default=None, description="Fixed image or video snapshot.")
+    clip_id: str | None = Field(default=None, min_length=1, max_length=128,
+                                description="Visual clip whose full underlying source to extract.")
+
+    @model_validator(mode="after")
+    def one_source(self):
+        if (self.source_id is None) == (self.clip_id is None):
+            raise ValueError("Specify exactly one source_id or clip_id.")
+        return self
+
+
+class GenerateImageArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shots: list[ImageShot] = Field(min_length=1, max_length=4)
+
+
+class GenerateVideoArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shots: list[VideoShot] = Field(min_length=1, max_length=4)
 
 
 class GenerateVoiceArgs(BaseModel):
@@ -512,9 +589,9 @@ class SetCompositionStyleArgs(BaseModel):
     )
 
 
-class InsertTextArgs(BaseModel):
+class InsertTextArgs(TextTreatment):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    text: str | None = Field(
+    text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
         default=None, min_length=1, max_length=600,
         description="Direct text content (supports '\\n' for single-clip bilingual subtitles). Mutually exclusive with from_audio_clip_id.",
     )
@@ -560,7 +637,7 @@ class InsertTextArgs(BaseModel):
         description="Optional active-word highlight hex color for karaoke_focus (defaults to style accent or #FACC15).",
     )
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional pill/chip background hex color.")
-    background_mode: TextBackgroundMode | None = Field(default=None, description="Optional background wrap mode ('pill' for tight text-hugging capsule, 'line' for per-line chips, 'box' for full safe-area banner — never use 'box' for captions).")
+    background_mode: TextBackgroundMode | None = Field(default=None, description="Backplate shape. Use line for individual caption lines or tape, slant or brush for a cut edge.")
     background_opacity: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional background opacity in [0, 1].")
     align: Literal["left", "center", "right"] | None = Field(default=None, description="Optional horizontal text alignment.")
     secondary_line_scale: float | None = Field(
@@ -572,6 +649,8 @@ class InsertTextArgs(BaseModel):
     def _validate_mode(self):
         has_text = self.text is not None
         has_audio = self.from_audio_clip_id is not None
+        if self.spans and (not has_text or "".join(span.text for span in self.spans) != self.text):
+            raise ValueError("Spans require direct text and must reproduce it exactly.")
         if has_text == has_audio:
             raise ValueError("Provide either direct text (with start_seconds/end_seconds) or from_audio_clip_id, not both.")
         if has_text:
@@ -585,7 +664,7 @@ class InsertTextArgs(BaseModel):
         return self
 
 
-class EditTextArgs(BaseModel):
+class EditTextArgs(TextTreatment):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     scope: Literal["clip", "clips", "scenes", "track", "all_derived_captions"] = Field(
         description="Target scope: 'clip' (single clip_id), 'clips' (batch clip_ids array), 'scenes' (all text/captions in scene_ids array), 'track' (all TextObjects on track_id), or 'all_derived_captions' (all derived captions only)."
@@ -606,7 +685,7 @@ class EditTextArgs(BaseModel):
         default=None, min_length=1, max_length=64,
         description="Required when scope='track'. Exact visual track ID.",
     )
-    text: str | None = Field(
+    text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
         default=None, min_length=1, max_length=600,
         description="Optional updated text content (scope='clip' only; supports '\\n' for bilingual subtitles). Automatically rebuilds karaoke word animations if active.",
     )
@@ -651,7 +730,7 @@ class EditTextArgs(BaseModel):
     )
     background_mode: TextBackgroundMode | None = Field(
         default=None,
-        description="Optional background wrap mode: 'pill' (recommended tight text-hugging rounded capsule), 'line' (per-line tight chips), or 'box' (fills entire layout safe-area box — never use 'box' for captions).",
+        description="Backplate shape: box, pill, line, tape, slant or brush.",
     )
     background_opacity: float | None = Field(
         default=None, ge=0.0, le=1.0,
@@ -672,6 +751,8 @@ class EditTextArgs(BaseModel):
 
     @model_validator(mode="after")
     def _validate_edit(self):
+        if self.spans and self.scope != "clip":
+            raise ValueError("Spans require one target clip.")
         if self.text is not None and self.scope != "clip":
             raise ValueError("Editing text content requires scope='clip'.")
         if self.clear_background and self.background is not None:
@@ -690,6 +771,10 @@ class ClipArgs(BaseModel):
 
 
 class InspectClipArgs(ClipArgs):
+    audio_start_s: float | None = Field(default=None, ge=0, allow_inf_nan=False,
+        description="Optional inclusive source-second start for measured audio events inside this clip.")
+    audio_end_s: float | None = Field(default=None, gt=0, allow_inf_nan=False,
+        description="Optional exclusive source-second end for measured audio events inside this clip.")
     include_word_timings: bool = Field(default=False,
         description="Read absolute composition seconds for every audible ASR or aligned narration word, gaps and speaking intervals.")
 
@@ -813,7 +898,7 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
         terminal=False,
         batchable=True,
         quiet_interim=name not in _MILESTONE_SPEECH_EDITOR_TOOLS,
-        independent_media=name in {"generate_voice", "generate_music", "generate_image", "generate_sfx"},
+        independent_media=name in {"extract_subject", "generate_voice", "generate_music", "generate_video", "generate_image", "generate_sfx"},
         snapshot_read=name in {"inspect_timeline", "inspect_clip"},
         presentation=ToolPresentation(
             kind="read",
@@ -840,6 +925,10 @@ EDITOR_TOOLS = (
     ),
     _editor_tool("bind_clip_source", "Bind a verified aligned recording to its pending speech clip. Inspect the saved version before export.",
                  BindClipSourceArgs, "bindClipSource"),
+    _editor_tool("insert_shape", "Place a vector annotation or Lucide sticker in a canvas-pixel box. Set rough for seeded hand drawing. Path coordinates are local pixels.",
+                 InsertShapeArgs, "insertShape"),
+    _editor_tool("edit_shape", "Patch a shape or sticker in place. Omitted geometry, paint and layout are preserved.",
+                 EditShapeArgs, "editShape"),
     _editor_tool(
         "insert_visual",
         "Place a fixed project image OR video snapshot above existing footage for a timeline window (supports PiP presets, split-screen, custom normalized box, source crop, rounded corners/border/shadow, blend_mode, mirror flip, video source window and playback_rate). Use the returned clip_id for later update_visual, animate_object, or set_mask refinements.",
@@ -904,12 +993,12 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_text",
-        "Insert a native TextObject title/overlay/caption clip (direct text with start_seconds/end_seconds, supporting '\\n' bilingual lines) OR generate a full aligned derived caption track from an existing aligned audio/speech/video clip (from_audio_clip_id). Supports safe-area position presets and all registered presets in get_text_presets (including karaoke_focus with word-level timings).",
+        "Insert timed native text or derive captions from aligned audio. Direct spans must concatenate to text. Combine strokes (outer to inner, widths in pixels per band), shadows, gradient, background, SVG path and staggered motion.",
         InsertTextArgs, "insertText",
     ),
     _editor_tool(
         "edit_text",
-        "Atomically edit native TextObject content (scope='clip'), safe-area position, and/or style/preset across scope='clip', 'track', or 'all_derived_captions' using the registered presets in get_text_presets. With scope='all_derived_captions', strictly preserves independent user-edited captions, non-caption text, and all audio tracks.",
+        "Edit native text or styling atomically. Spans and copy target a single clip. Omit treatment fields to keep them, pass null to clear. all_derived_captions preserves independent captions.",
         EditTextArgs, "editText",
     ),
     _editor_tool(
@@ -918,9 +1007,17 @@ EDITOR_TOOLS = (
         SetTransitionArgs, "setTransition",
     ),
     _editor_tool(
-        "generate_image", "Create and review one image. Returns the actual pixels and a fixed project source.",
+        "extract_subject",
+        "Extract people from a full fixed portrait image or video locally for zero credits. "
+        "Returns a transparent, silent library source (asset_id, snapshot_id, digest, dimensions). "
+        "Use insert_visual to place it. A clip selects its original source before edits.",
+        ExtractSubjectArgs, "extractSubject",
+    ),
+    _editor_tool(
+        "generate_image", "Compose and quote up to four stills for approval. Saves reusable image assets and fixed sources.",
         GenerateImageArgs, "visualAssets",
     ),
+    _editor_tool("generate_video", "Compose and quote up to four 5–6 second H3 shots with optional first and last frames. Returns reusable library sources.", GenerateVideoArgs, "generateVideo"),
     _editor_tool(
         "generate_voice",
         "Record one standalone narration clip using a permanent library voice_id (from search_voices/design_voice). Use one continuous recording for cross-scene speech, or synthesize individual spoken shots with create_video.",
@@ -947,7 +1044,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "inspect_clip",
-        "Inspect one clip, its layout, transform, whole-object scale and position keyframes (clip-local ticks) and same-track neighbors on the current version.",
+        "Inspect one clip, its layout, transform, whole-object scale and position keyframes (clip-local ticks) and same-track neighbors on the current version. Bound audio/video clips include measured onsets and quiet intervals in source seconds.",
         InspectClipArgs,
         "inspectClip",
     ),
@@ -1006,7 +1103,7 @@ WRITE_TOOLS = {
     for t in EDITOR_TOOLS
     if t.name == "remove_clip" or t.params_model in (
         SplitClipArgs, TrimClipArgs, MoveClipArgs, TranslateArgs, ScaleArgs, SetKeyframeArgs,
-        InsertVisualArgs, UpdateVisualArgs, SetLayerOrderArgs, AnimateObjectArgs, SetMaskArgs,
+        InsertShapeArgs, EditShapeArgs, InsertVisualArgs, UpdateVisualArgs, SetLayerOrderArgs, AnimateObjectArgs, SetMaskArgs,
         SetClipSpeedArgs, SetColorGradeArgs,
         InsertAudioArgs, EditAudioClipArgs,
         SetCompositionStyleArgs, InsertTextArgs, EditTextArgs, SetTransitionArgs, ExtendStillArgs, BindClipSourceArgs,
@@ -1085,6 +1182,53 @@ def _composition_style_summary(content) -> dict[str, Any] | None:
     }
 
 
+async def _inspect_clip_audio(db, project, content, clip, args):
+    from app.editing.timing import ticks_to_frames
+    from app.models.tables import SourceSnapshot
+    from app.tools.music.beats import audio_profile_summary
+
+    if clip.object.kind not in {"audio", "video", "speech"}:
+        return None
+    binding = clip.audio_override or clip.source
+    if binding is None:
+        return {"status": "unavailable"}
+    snap = await db.get(SourceSnapshot, binding.snapshot_id)
+    if snap is None or snap.owner_id != project.user_id or snap.digest != binding.snapshot_digest:
+        raise ValueError("The bound recording is unavailable.")
+    meta = snap.meta or {}
+    if "audio_profile" not in meta:
+        if (meta.get("media") or {}).get("has_audio") is False:
+            return {"status": "no_audio_stream"}
+        return {"status": "unavailable"}
+
+    if clip.audio_override:
+        settings = content.settings
+        fps = settings.fps
+        def frame(ticks):
+            return ticks_to_frames(ticks, settings.timebase, fps.num, fps.den)
+        head = sum(frame(t.duration) // 2 for t in content.timeline.transitions if t.to_clip_id == clip.clip_id)
+        first = (binding.start_frame or 0) + head
+        last = first + frame(clip.range.end) - frame(clip.range.start)
+        if binding.end_frame is not None:
+            last = min(last, binding.end_frame)
+        start, end = first * fps.den / fps.num, last * fps.den / fps.num
+    elif binding.source_range is not None:
+        start = binding.source_range.start / SOURCE_TIMEBASE
+        end = binding.source_range.end / SOURCE_TIMEBASE
+    else:
+        return {"status": "unavailable"}
+    start = max(start, args.audio_start_s or 0)
+    if args.audio_end_s is not None:
+        end = min(end, args.audio_end_s)
+    if start >= end:
+        raise ValueError("Choose an audio window inside the clip's source range.")
+    return {
+        **audio_profile_summary(meta["audio_profile"], start, end, limit=16),
+        "source": "audio_override" if clip.audio_override else "clip_source",
+        "source_window": [start, end],
+    }
+
+
 async def _clip_word_ruler(db, project, content, clip):
     from app.editing.alignment import project_word_timings
     from app.editing.source_selection import source_sentences
@@ -1158,6 +1302,7 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
     if obj.kind == "text":
         text_fields = {
             "text": obj.text[:400],
+            "treatment": obj.model_dump(mode="json", include=set(TextTreatment.model_fields), exclude_none=True),
             "style": {
                 "font_size": obj.style.font_size,
                 "color": obj.style.color,
@@ -1207,6 +1352,7 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         ),
         **({"sound_recipe": sound_recipe} if sound_recipe else {}),
         **text_fields,
+        **({"geometry": obj.model_dump(mode="json", include=set(ShapeGeometry.model_fields))} if isinstance(obj, ShapeObject) else {}),
         **({"text": obj.text, "language": obj.language, "voice_id": obj.voice_id,
             "alignment_id": str(obj.alignment.alignment_id) if obj.alignment else None}
            if obj.kind == "speech" else {}),
@@ -1267,6 +1413,11 @@ async def edit_clip(
     commits = (opening.intent or {}).get("editor_commits", [])
     prior = next((c for c in commits if c["request"] == str(identity)), None)
     wire_args = args.model_dump(mode="json")
+    if isinstance(args, EditShapeArgs) and args.geometry is not None:
+        patch = args.geometry.model_dump(mode="json", exclude_unset=True)
+        wire_args["geometry"] = {key: patch.get(key) for key in args.geometry.model_fields_set}
+    if isinstance(args, EditTextArgs):
+        wire_args.update({key: None for key, value in args.treatment_patch().items() if value is None})
     if isinstance(args, InsertAudioArgs):
         # Preserve fingerprints of inserts committed before music fades were accepted.
         for field in ("fade_in_seconds", "fade_out_seconds", "sfx_slug"):
@@ -1284,20 +1435,55 @@ async def edit_clip(
 
         target = clips.get(args.clip_id)
         ops = await bind_clip_source_ops(db, project, content, target, args.source_id)
+    elif isinstance(args, InsertShapeArgs):
+        from app.editing.advanced_ops import choose_visual_track_and_order
+
+        start, end = _ticks(args.start_seconds, rate), _ticks(args.end_seconds, rate)
+        if not start < end <= timeline_duration(content):
+            raise ValueError("The shape window must fit inside the composition.")
+        scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+        track_id, ops = choose_visual_track_and_order(content, start=start, end=end, layer=args.layer, identity=identity.hex)
+        obj = ShapeObject(kind="shape", object_id=f"obj_shape_{identity.hex[:12]}", layout=args.layout,
+                          **args.geometry.model_dump())
+        ops.append(AddClip(op="add_clip", track_id=track_id, clip=Clip(
+            clip_id=f"clp_shape_{identity.hex[:12]}", range=TimeRange(start=start, end=end),
+            scene_id=scene.scene_id if scene else None, object=obj)))
+    elif isinstance(args, EditShapeArgs):
+        target = clips.get(args.clip_id)
+        if target is None or not isinstance(target.object, ShapeObject):
+            raise ValueError("Select an existing native shape or sticker.")
+        updated = ShapeObject.model_validate({
+            **target.object.model_dump(), **(wire_args["geometry"] or {}),
+            "layout": args.layout or target.object.layout,
+        })
+        if updated == target.object:
+            raise ValueError("The selected shape already has these values.")
+        ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
     elif isinstance(args, InsertVisualArgs):
         from app.editing.advanced_ops import build_insert_visual_ops
         from app.editing.revisions import fixed_visual_ops
         from app.models.tables import SourceSnapshot
 
-        # Older upload snapshots record the owning Asset but have no birth-project field.
-        source = await db.scalar(select(SourceSnapshot).where(
-            SourceSnapshot.id == args.source_id,
-            SourceSnapshot.owner_id == project.user_id,
-            SourceSnapshot.kind.in_(("image", "video")),
-            SourceSnapshot.origin_project_id == project.id,
-        ))
-        if source is None or not source.storage_key:
-            raise ValueError("Select a fixed image or video snapshot from this project.")
+        if args.asset_id:
+            from app.models.tables import Asset
+            from app.tools.video.preparation import snapshot_image_asset, snapshot_video_asset
+
+            asset = await db.get(Asset, args.asset_id)
+            if (asset is None or asset.user_id != project.user_id or asset.project_id not in (None, project.id)
+                    or asset.persona_id is not None or asset.type not in {"image", "video"}):
+                raise ValueError("Select an accessible library or project visual asset.")
+            source = await db.scalar(select(SourceSnapshot).where(
+                SourceSnapshot.asset_id == asset.id, SourceSnapshot.owner_id == project.user_id,
+                SourceSnapshot.kind == asset.type, SourceSnapshot.digest == (asset.meta or {}).get("content_sha256"),
+            ).order_by(SourceSnapshot.captured_at, SourceSnapshot.id).limit(1))
+            if source is None:
+                freeze = snapshot_image_asset if asset.type == "image" else snapshot_video_asset
+                source = await freeze(db, asset, owner_id=project.user_id)
+        else:
+            source = await db.get(SourceSnapshot, args.source_id)
+        if (not snapshot_accessible_in_project(source, owner_id=project.user_id, project_id=project.id)
+                or source.kind not in {"image", "video"} or not source.storage_key):
+            raise ValueError("Select a fixed image or video from your library or this project.")
         has_advanced = any([
             source.kind == "video",
             args.layout_preset is not None,
@@ -1733,6 +1919,7 @@ async def edit_clip(
                 audio_clip=audio_target,
                 cues=cues,
                 id_prefix=identity.hex[:10],
+                treatment=args.treatment_patch(),
                 position=args.position,
                 preset_id=args.preset_id,
                 font_id=args.font_id,
@@ -1765,6 +1952,7 @@ async def edit_clip(
                 object_id=f"obj_txt_{identity.hex[:12]}",
                 scene_id=scene.scene_id if scene else None,
                 role=args.role,
+                treatment=args.treatment_patch(),
                 position=args.position,
                 preset_id=args.preset_id,
                 font_id=args.font_id,
@@ -1790,6 +1978,7 @@ async def edit_clip(
             track_id=args.track_id,
             text=args.text,
             keep_derived=args.keep_derived,
+            treatment=args.treatment_patch(),
             preset_id=args.preset_id,
             font_id=args.font_id,
             color=args.color,
@@ -2095,19 +2284,12 @@ async def execute_editor(turn, name, args, *, statements=()):
         if not turn.project:
             return ToolObservation("A project is required to inspect source frames.", ok=False)
         async with AsyncSessionLocal() as db:
-            snap = await db.scalar(
-                select(SourceSnapshot).where(
-                    SourceSnapshot.id == args.source_id,
-                    SourceSnapshot.owner_id == turn.project.user_id,
-                    SourceSnapshot.kind == "video",
-                    SourceSnapshot.origin_project_id == turn.project.id,
-                )
-            )
+            snap = await db.get(SourceSnapshot, args.source_id)
             storage_key: str | None = None
             duration_s: float = 0.0
             meta: dict[str, Any] = {}
             resolved_kind = "snapshot"
-            if snap is not None and snap.storage_key:
+            if snapshot_accessible_in_project(snap, owner_id=turn.project.user_id, project_id=turn.project.id, kind="video"):
                 storage_key = snap.storage_key
                 duration_s = float(snap.duration_ticks or 0) / SOURCE_TIMEBASE
                 meta = snap.meta or {}
@@ -2116,7 +2298,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     select(Asset).where(
                         Asset.id == args.source_id,
                         Asset.user_id == turn.project.user_id,
-                        Asset.project_id == turn.project.id,
+                        (Asset.project_id == turn.project.id) | (Asset.project_id.is_(None) & Asset.persona_id.is_(None)),
                         Asset.type == AssetType.VIDEO,
                     )
                 )
@@ -2222,7 +2404,7 @@ async def execute_editor(turn, name, args, *, statements=()):
             return await execute_generate_sfx(turn, args, None, None)
         except (ValueError, PermissionError) as exc:
             return ToolObservation(str(exc), ok=False, user_error=str(exc))
-    if not base and turn.project is not None and name in {"generate_music", "generate_voice", "generate_image"}:
+    if not base and turn.project is not None and name in {"extract_subject", "generate_music", "generate_voice", "generate_video", "generate_image"}:
         from app.chat.editor_media import generate_media
 
         try:
@@ -2311,8 +2493,11 @@ async def execute_editor(turn, name, args, *, statements=()):
                     elif clip.get("kind") == "text":
                         entry["text"] = clip.get("text")
                         entry["style"] = clip.get("style")
+                        entry["treatment"] = clip.get("treatment")
                         entry["caption_state"] = clip.get("caption_state")
                         entry["karaoke_active"] = clip.get("karaoke_active")
+                    elif clip.get("kind") == "shape":
+                        entry["geometry"] = clip["geometry"]
                     focused[clip["clip_id"]] = entry
                 if name == "set_keyframe":
                     focused[args.clip_id]["transform_animations"] = result["transform_animations"]
@@ -2425,6 +2610,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                         "transform_animations": _transform_animations(target[1].animations),
                         "object_animations": _object_animations(target[1].animations, content.settings.timebase),
                     }
+                    profile = await _inspect_clip_audio(db, turn.project, content, target[1], args)
+                    if profile is not None:
+                        scope["audio_profile"] = profile
                     if getattr(args, "include_word_timings", False):
                         scope["word_timings"], _ = await _clip_word_ruler(db, turn.project, content, target[1])
                 else:
@@ -2483,7 +2671,7 @@ async def execute_editor(turn, name, args, *, statements=()):
 
                 await db.close()
                 return await execute_generate_sfx(turn, args, composition, version)
-            if name in {"export_video", "generate_music", "generate_voice", "generate_image"}:
+            if name in {"extract_subject", "export_video", "generate_music", "generate_voice", "generate_video", "generate_image"}:
                 from app.chat.editor_media import generate_media
 
                 # Submission rechecks ownership and head in its own transaction.

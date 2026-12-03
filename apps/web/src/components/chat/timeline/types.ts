@@ -29,6 +29,7 @@ export type {
  * reasoning; accepted typed work receipts are the sole exception. */
 export type ActivitySemanticDetailKind =
   | "style"
+  | "shape_insert"
   | "text_insert"
   | "text_caption_from_audio"
   | "text_edit"
@@ -345,15 +346,15 @@ export interface AudioPlaybackBlock {
   }[]
 }
 
-export interface ImagePreviewBlock {
-  kind: "image_preview"
+export interface VisualPreviewBlock {
+  kind: "image_preview" | "video_preview"
   project_id: string
   snapshot_id: string
   digest: string
   description: string
 }
 
-export type MessageBlock = ImagePreviewBlock | VideoStoryboardBlock | SystemNoticeBlock | AudioPlaybackBlock
+export type MessageBlock = VisualPreviewBlock | VideoStoryboardBlock | SystemNoticeBlock | AudioPlaybackBlock
 
 export type DisplayRole =
   | "prose"
@@ -531,6 +532,7 @@ export interface CandidateSurface {
 
 /** The typed question payload mirrored from the API (messages.question). */
 export interface QuestionPayload {
+  reference_images?: VisualPreviewBlock[]
   kind: "question"
   /** The BARE question (ask 三分解剖 ②): the dock's title and the QA
    * archive's Q line. Absent on legacy rows and task_book docks — those
@@ -691,7 +693,7 @@ export type ComponentSlot =
   | {
       kind: "mediaPreview"
       key: string
-      block: ImagePreviewBlock | AudioPlaybackBlock
+      block: VisualPreviewBlock | AudioPlaybackBlock
       priorDrained: boolean
       history?: boolean
     }

@@ -29,6 +29,7 @@ from app.models.schemas import TemplateImageSlot, TemplateTextSlot, canonical_js
 from app.models.tables import Asset, Composition, CompositionVersion, Project, SourceSnapshot, UserSkill
 from app.providers import storage
 from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY, load_composition_template
+from app.tools.music.beats import analyze_audio_profile
 from app.tools.video.preparation import snapshot_image_asset, snapshot_video_asset, store_source_bytes
 
 
@@ -84,10 +85,15 @@ async def _freeze_public_media(db, kind, asset, data, *, owner_id, project_id):
     else:
         raise ValueError(f"Unsupported retained media kind {kind}")
     key, digest = await store_source_bytes(data, suffix, mime, directory=storage.snapshot_dir(owner_id, project_id))
+    meta = {"media": media}
+    identity = uuid5(project_id, f"template-media:{digest}")
+    if kind == "audio" or media.get("has_audio"):
+        meta["audio_profile"] = await asyncio.to_thread(analyze_audio_profile, data)
+        identity = uuid5(identity, "audio-profile-v1")
     return await register_snapshot(
         db, owner_id=owner_id, asset=None, kind=kind, storage_key=key, digest=digest,
-        duration_ticks=duration, meta={"media": media}, captured_at=datetime.now(UTC),
-        identity=uuid5(project_id, f"template-media:{digest}"), origin_project_id=project_id,
+        duration_ticks=duration, meta=meta, captured_at=datetime.now(UTC),
+        identity=identity, origin_project_id=project_id,
     )
 
 

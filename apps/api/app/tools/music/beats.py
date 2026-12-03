@@ -1,17 +1,4 @@
-"""Beat-grid analysis for music library pieces (ADR-121 B3).
-
-The film's cut snap reads ``music.meta.beats`` — computed HERE, once, at
-birth (``create_music_from_generation``) or at seed/reconcile time
-(``seed_default_music`` backfills the catalog); the runtime never analyzes
-audio (no aubio/librosa in the deps — PyAV decodes, numpy does the math,
-both already aboard).
-
-Method (deliberately simple — the snap tolerance is ±0.2s, the bed is
-background, not a dance track): energy-flux onset envelope → autocorrelation
-tempo in 60–180 BPM → comb-filter phase alignment against the onsets.
-Returns ``None`` when the track is too short or too flat to trust —
-degrade-honest: no grid, no snap.
-"""
+"""Measure waveform, spectral onsets, quiet intervals, energy sections and the music beat grid."""
 
 from __future__ import annotations
 
@@ -115,3 +102,206 @@ def analyze_beat_grid(data: bytes) -> dict[str, Any] | None:
         seconds=round(duration_s, 1),
     )
     return grid
+
+
+def analyze_audio_profile(audio_bytes: bytes) -> dict[str, Any]:
+    """Measure the first audio stream in seconds on the source clock."""
+    import av
+
+    with av.open(io.BytesIO(audio_bytes), options={"protocol_whitelist": ""}) as container:
+        return audio_stream_profile(container)
+
+
+def _pcm_blocks(container, stream, rate, block_size):
+    """Yield full-band planar float blocks on the media clock, including PTS gaps."""
+    import av
+
+    clock = container.streams.video[0] if container.streams.video else stream
+    origin = round((clock.start_time or 0) * clock.time_base * rate)
+    video_end = None
+    if container.streams.video:
+        if clock.duration is not None:
+            video_end = round(clock.duration * clock.time_base * rate)
+        elif container.duration is not None:
+            video_end = round(container.duration * rate / av.time_base)
+
+    # Align decoded samples to their packet timestamps before batching. A plain
+    # fixed-size resampler FIFO would concatenate disjoint packets across a pause.
+    graph = av.filter.Graph()
+    graph.threads = 1
+    graph.link_nodes(
+        graph.add_abuffer(sample_rate=stream.rate, format=stream.format.name,
+                          layout=stream.layout.name, time_base=stream.time_base),
+        graph.add("aresample", f"{rate}:osf=fltp:async=1:min_hard_comp=0.001:first_pts={origin}"),
+        graph.add("asetnsamples", f"n={block_size}:p=0"),
+        graph.add("abuffersink"),
+    )
+    graph.configure()
+
+    def drain():
+        while True:
+            try:
+                frame = graph.pull()
+            except (av.error.BlockingIOError, av.error.EOFError):
+                return
+            yield frame.to_ndarray()
+
+    def blocks():
+        buffered = 0
+        for frame in container.decode(stream):
+            if frame.is_corrupt:
+                raise ValueError("audio stream contains a corrupt frame")
+            graph.push(frame)
+            buffered += frame.samples
+            if buffered >= stream.rate:
+                yield from drain()
+                buffered = 0
+        graph.push(None)
+        yield from drain()
+
+    cursor = 0
+    for block in blocks():
+        if video_end is not None:
+            block = block[:, :max(0, video_end - cursor)]
+        if block.shape[1]:
+            cursor += block.shape[1]
+            # Only the last decoded block can be partial. Fill an early audio
+            # ending up to the video boundary on the same 40 ms envelope grid.
+            if block.shape[1] < block_size and video_end is not None:
+                extra = min(video_end - cursor, block_size - block.shape[1])
+                block = np.pad(block, ((0, 0), (0, extra)))
+                cursor += extra
+            yield block
+        if cursor == video_end:
+            break
+    if not cursor:
+        raise ValueError("audio stream decoded to zero samples")
+    while video_end is not None and cursor < video_end:
+        count = min(block_size, video_end - cursor)
+        yield np.zeros((stream.channels, count), np.float32)
+        cursor += count
+
+
+def audio_stream_profile(container) -> dict[str, Any]:
+    """Decode only audio packets. Working PCM and FFT memory is bounded by the block size."""
+    if not container.streams.audio:
+        raise ValueError("source has no audio stream")
+    stream = container.streams.audio[0]
+    stream.codec_context.options = {**stream.codec_context.options, "err_detect": "explode"}
+    # Both common sample-rate families have exact 40 ms windows. Keep native bandwidth
+    # and use a 5 or 5.7 ms spectral hop that divides each window exactly.
+    rate = stream.rate
+    if rate % 200 and rate % 175:
+        rate = max(200, round(rate / 200) * 200)
+    hop = rate // (200 if rate % 200 == 0 else 175)
+    envelope_hop = rate // 25
+    width = 1 << (hop - 1).bit_length()
+    window = np.hamming(width).astype(np.float32)
+    history = np.zeros((stream.channels, width - hop), np.float32)
+    previous = np.zeros((stream.channels, 1, width // 2 + 1), np.float32)
+    power_blocks, peak_blocks, flux_blocks = [], [], []
+    samples = 0
+
+    def measure_flux(block):
+        nonlocal history, previous
+        joined = np.concatenate((history, block), axis=1)
+        frames = np.lib.stride_tricks.sliding_window_view(joined, width, axis=1)[:, ::hop]
+        spectrum = np.abs(np.fft.rfft(frames * window))
+        delta = np.diff(spectrum, axis=1, prepend=previous)
+        np.maximum(delta, 0, out=delta)
+        flux_blocks.append(delta.mean(axis=(0, 2)))
+        previous = spectrum[:, -1:].copy()
+        history = joined[:, joined.shape[1] - (width - hop):].copy()
+
+    for block in _pcm_blocks(container, stream, rate, 25 * envelope_hop):
+        length = block.shape[1]
+        samples += length
+        if length % envelope_hop:
+            block = np.pad(block, ((0, 0), (0, -length % envelope_hop)))
+        frames = block.reshape(stream.channels, -1, hop)
+        peak_blocks.append(np.abs(frames).max(axis=(0, 2)))
+        power_blocks.append(np.mean(frames ** 2, axis=(0, 2)))
+        measure_flux(block)
+    measure_flux(np.zeros((stream.channels, width), np.float32))
+    power, hop_peaks = np.concatenate(power_blocks), np.concatenate(peak_blocks)
+    hops_per_window = envelope_hop // hop
+    rms = np.sqrt(power.reshape(-1, hops_per_window).mean(axis=1))
+    peak = hop_peaks.reshape(-1, hops_per_window).max(axis=1)
+    if samples % envelope_hop:
+        rms[-1] *= np.sqrt(envelope_hop / (samples % envelope_hop))
+    valid_hops = (samples + hop - 1) // hop
+    hop_rms = np.sqrt(power[:valid_hops])
+    if samples % hop:
+        hop_rms[-1] *= np.sqrt(hop / (samples % hop))
+    if not np.all(np.isfinite(rms)):
+        raise ValueError("audio contains non-finite samples")
+    duration = samples / rate
+    scale = max(float(peak.max()), 1e-8)
+
+    def intervals(quiet):
+        edges = np.flatnonzero(np.diff(quiet, prepend=False, append=False))
+        return [
+            {"start": round(int(start) * hop / rate, 3), "end": round(min(int(end) * hop / rate, duration), 6)}
+            for start, end in edges.reshape(-1, 2) if (end - start) * hop >= .08 * rate
+        ]
+
+    return {
+        "duration_s": round(duration, 6),
+        "envelope": {
+            "step_s": .04,
+            "rms": (rms / scale).astype(float).round(4).tolist(),
+            "peak": (peak / scale).astype(float).round(4).tolist(),
+        },
+        "onsets": _spectral_onsets(np.concatenate(flux_blocks), rate, hop, width, samples),
+        "valleys": intervals(hop_rms <= max(.001, float(np.percentile(rms, 90)) * .12)),
+        "silences": intervals(hop_peaks[:valid_hops] <= .001),
+        "sections": _energy_sections(rms, duration),
+    }
+
+
+def _spectral_onsets(flux, rate, hop, width, samples):
+    # Local 200 ms noise floor and non-maximum suppression over adjacent attacks.
+    radius = round(.1 * rate / hop)
+    local = np.lib.stride_tricks.sliding_window_view(np.pad(flux, radius, mode="reflect"), 2 * radius + 1)
+    floor = local.mean(axis=1) + 2.5 * local.std(axis=1)
+    peaks = np.lib.stride_tricks.sliding_window_view(np.pad(flux, 3), 7).max(axis=1)
+    highest = float(flux.max())
+    candidates = np.flatnonzero((flux == peaks) & (flux > floor) & (flux > max(1e-5, highest * .015)))
+    onsets = []
+    for i in candidates:
+        center = max(0, (int(i) + 1) * hop - width // 2)
+        if center < samples:
+            onsets.append({"t": round(center / rate, 3), "strength": round(float(flux[i]) / highest, 4)})
+    return onsets
+
+
+def _energy_sections(rms: np.ndarray, duration: float) -> list[dict]:
+    # Average one-second blocks, then merge adjacent blocks of similar energy.
+    starts = np.arange(0, len(rms), 25)
+    levels = np.add.reduceat(rms, starts) / np.minimum(25, len(rms) - starts)
+    reference = max(.001, float(np.percentile(levels, 90)))
+    bands = np.digitize(levels / reference, [.25, .75])
+    boundaries = [0, *(np.flatnonzero(np.diff(bands)) + 1), len(bands)]
+    return [
+        {"start": float(start), "end": min(float(end), round(duration, 6)),
+         "energy": ("low", "medium", "high")[bands[start]]}
+        for start, end in zip(boundaries, boundaries[1:])
+    ]
+
+
+def audio_profile_summary(profile: dict, start: float = 0, end: float | None = None, *, limit: int = 8) -> dict:
+    """Bound agent evidence to the half-open source window. Full waveform stays in metadata."""
+    if end is None:
+        end = profile["duration_s"]
+    onsets = [p for p in profile["onsets"] if start <= p["t"] < end]
+    strongest = sorted(onsets, key=lambda p: -p["strength"])[:limit]
+    result = {"clock": "source_seconds", "onset_count": len(onsets),
+              "onsets": sorted(strongest, key=lambda p: p["t"])}
+    for key in ("valleys", "silences", "sections"):
+        intervals = [
+            {**p, "start": max(start, p["start"]), "end": min(end, p["end"])}
+            for p in profile[key] if p["start"] < end and p["end"] > start
+        ]
+        result[key] = intervals[:limit]
+        result[key + "_count"] = len(intervals)
+    return result

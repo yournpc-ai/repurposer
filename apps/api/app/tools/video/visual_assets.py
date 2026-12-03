@@ -163,6 +163,7 @@ class SceneAssetSpec(BaseModel):
 
     # Server-owned review inputs, excluded from the pixel-generation identity and model schema.
     _generation_scope: tuple[UUID, UUID] | None = PrivateAttr(default=None)
+    _shot_direction: dict | None = PrivateAttr(default=None)
     _review_basis: dict[str, Any] | None = PrivateAttr(default=None)
 
     def review_version(self) -> str:
@@ -633,11 +634,15 @@ async def _minimax_image(
         nonlocal reused
         reused = value
 
+    from app.providers.llm.minimax import MediaGenerationRejected
+
     try:
         generated = fixed or await ensure_generated_image(
             spec.source.prompt, execution_id=execution_id, on_reuse=on_reuse,
             scope=scope,
         )
+    except MediaGenerationRejected:
+        raise
     except Exception as exc:
         raise VisualAssetOutcomeUnknownError(
             "MiniMax did not return a verified fixed result; no automatic resubmission."
@@ -675,6 +680,8 @@ async def prepare_visual_asset(
     media_usage: dict | None = None,
     content_attempt: int = 1,
     job_attempt: int = 1,
+    claim_token: UUID | None = None,
+    require_fixed_image: bool = False,
     rasterizer: Any = None,
     reviewer: Any = None,
 ) -> dict[str, Any]:
@@ -744,7 +751,7 @@ async def prepare_visual_asset(
         }
         prior = await _read_manifest(key)
         fixed = None
-        if prior is not None and prior.get("state") == "submitted":
+        if require_fixed_image or (prior is not None and prior.get("state") == "submitted"):
             fixed = await _recover_submitted_image(spec, (owner_id, project_id))
         else:
             await _save_immutable(
@@ -816,6 +823,13 @@ async def prepare_visual_asset(
     from app.editing.sources import register_snapshot
 
     async with AsyncSessionLocal() as db:
+        if claim_token is not None:
+            from sqlalchemy import select
+            from app.models.tables import MediaJob
+            from app.pipeline.job_lease import authority
+
+            if not await db.scalar(select(MediaJob.id).where(*authority(MediaJob, UUID(execution_id), claim_token)).with_for_update()):
+                raise VisualAssetError("Image generation stopped before library registration.")
         references = []
         if isinstance(spec.source, ExistingImageSource):
             source = await db.get(SourceSnapshot, spec.source.snapshot_id)
@@ -828,6 +842,7 @@ async def prepare_visual_asset(
             title=spec.intent[:255], processing_status=AssetStatus.COMPLETED,
             meta={"prompt": getattr(spec.source, "prompt", spec.intent),
                   "model": getattr(spec.source, "model", None), "reference_asset_ids": references,
+                  **({"direction": spec._shot_direction, "camera": spec._shot_direction["camera"]} if spec._shot_direction else {}),
                   "content_sha256": media_digest, "width": spec.output.width, "height": spec.output.height},
         ).on_conflict_do_nothing(index_elements=[Asset.id]))
         asset = await db.get(Asset, asset_id)

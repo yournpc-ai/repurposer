@@ -68,9 +68,10 @@ pnpm install
 test -e .env || cp .env.example .env
 ```
 
-Fill in the two required groups in `.env`:
+Configure the following credentials in `.env`.
 
-- `MINIMAX_API_KEY` — the multimodal model key.
+- `MINIMAX_API_KEY` authenticates Chat, visual analysis, and structured model calls.
+- `MINIMAX_GENERATION_API_KEY` authenticates pay-as-you-go image, video, speech, and music generation.
 - `S3_*` — object-storage credentials (`S3_ENDPOINT_URL` / `S3_BUCKET_NAME` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `S3_PUBLIC_URL`). All user uploads and rendered outputs live here; there is no local-disk fallback.
 
 ### 3. Start the Database with Docker
@@ -123,8 +124,7 @@ Once started, open **http://localhost:3000** in your browser.
 No need to install Node / Python locally; run the full stack **db + api + worker + render + web** directly with Docker:
 
 ```bash
-# Full stack (reads .env — MINIMAX_API_KEY and S3_* keys are required;
-# includes db + api + worker + render + web)
+# Start db, api, worker, render, and web with the credentials in .env
 docker compose up -d --build
 # Then visit http://localhost:3000
 ```

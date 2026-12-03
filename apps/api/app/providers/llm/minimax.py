@@ -65,6 +65,9 @@ T = TypeVar("T", bound=BaseModel)
 # USD, snapshot 2026-08 (platform.minimax.io pay-go): adjust to contract
 # pricing when it differs.
 PRICING = {
+    "MiniMax-H3": {"video_768p_second": 0.08},
+    "MiniMax-H3-Highspeed": {"video_768p_second": 0.06},
+    "MiniMax-H3-Lite": {"video_768p_second": 0.04},
     MINIMAX_FLASH_MODEL: {"prompt_per_mtoken": 0.15, "completion_per_mtoken": 0.60},
     # minimax-m3 standard tier (≤512K input): $0.30 / $1.20 per 1M tokens.
     "minimax-m3": {
@@ -110,6 +113,8 @@ def price_units(units: dict[str, float]) -> float:
         + units.get("voice_clones", 0.0) * PRICING["voice-clone"]["voice_clone_per_use"]
         + units.get("images", 0.0) * PRICING["image-01"]["image_per_piece"]
         + units.get("music_pieces", 0.0) * PRICING["music-2.6-free"]["music_per_piece"]
+        + sum(units.get(model, 0.0) * sku["video_768p_second"]
+              for model, sku in PRICING.items() if "video_768p_second" in sku)
         + units.get("video_seconds", 0.0) * peek_config("video.usd_per_second")
     )
 
@@ -288,6 +293,10 @@ def _generation_options(temperature: float, thinking: bool | None) -> dict:
     return options
 
 
+class MediaGenerationRejected(ValueError):
+    """The provider definitively declined or terminated the task."""
+
+
 class MiniMaxClient:
     """MiniMax M3 API client with structured output."""
 
@@ -324,8 +333,9 @@ class MiniMaxClient:
         understands_video_audio=False,
     )
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None) -> None:
-        self.api_key = api_key or settings.minimax_api_key
+    def __init__(self, api_key: str | None = None, base_url: str | None = None, *, generation_api_key: str | None = None) -> None:
+        self.api_key = settings.minimax_api_key if api_key is None else api_key
+        self.generation_api_key = settings.minimax_generation_api_key if generation_api_key is None else generation_api_key
         self.base_url = base_url or settings.minimax_base_url
 
     @retry(
@@ -969,6 +979,58 @@ class MiniMaxClient:
                 cleaned = cleaned[4:].strip()
         return cleaned
 
+    async def submit_video(self, shot: dict, frames: list[dict]) -> str:
+        """Submit once. The worker persists the task identity before polling."""
+        if not self.generation_api_key:
+            raise MediaGenerationRejected("MINIMAX_GENERATION_API_KEY not configured")
+        content = [{"type": "text", "text": shot["prompt"]}, *frames]
+        async with _pooled_client() as client:
+            response = await client.post(
+                self.base_url.removesuffix("/v1") + "/v2/video_generation",
+                headers={"Authorization": f"Bearer {self.generation_api_key}"},
+                json={"model": shot["model"], "content": content, "resolution": "768P",
+                      "duration": shot["duration"], "ratio": shot["ratio"],
+                      "generate_audio": shot["generate_audio"], "response_format": "task"},
+            )
+            if response.status_code == 402:
+                raise MediaGenerationRejected("MiniMax media generation account has insufficient balance (HTTP 402).")
+            if response.status_code in {400, 401, 403, 422, 429}:
+                raise MediaGenerationRejected(f"MiniMax declined the video request (HTTP {response.status_code}).")
+            response.raise_for_status()
+            task_id = response.json()["task_id"]
+            if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id):
+                raise ValueError("Invalid MiniMax video task receipt.")
+            return task_id
+
+    async def query_video(self, task_id: str) -> dict:
+        if not self.generation_api_key:
+            raise ValueError("MINIMAX_GENERATION_API_KEY not configured")
+        async with _pooled_client() as client:
+            response = await client.get(
+                self.base_url.removesuffix("/v1") + "/v2/query/video_generation/" + task_id,
+                headers={"Authorization": f"Bearer {self.generation_api_key}"},
+            )
+            response.raise_for_status()
+            task = response.json()["task"]
+            if task["id"] != task_id:
+                raise ValueError("MiniMax returned a different video task.")
+            return task
+
+    async def download_video(self, url: str) -> bytes:
+        # Download from the provider's result URL without forwarding API credentials.
+        result_url = httpx.URL(url)
+        if result_url.scheme != "https" or result_url.userinfo:
+            raise ValueError("Invalid video download URL.")
+        data = bytearray()
+        async with _pooled_client() as client:
+            async with client.stream("GET", result_url, follow_redirects=False) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes():
+                    if len(data) + len(chunk) > 96 * 1024 * 1024:
+                        raise ValueError("Generated video exceeds the short-clip size limit.")
+                    data.extend(chunk)
+        return bytes(data)
+
     async def generate_image(
         self,
         prompt: str,
@@ -982,8 +1044,8 @@ class MiniMaxClient:
         surface that fact instead of blindly submitting another paid request.
         Returns base64 strings or URLs depending on ``response_format``.
         """
-        if not self.api_key:
-            raise LLMError("MINIMAX_API_KEY not configured")
+        if not self.generation_api_key:
+            raise MediaGenerationRejected("MINIMAX_GENERATION_API_KEY not configured")
 
         payload = {
             "model": "image-01",
@@ -998,11 +1060,13 @@ class MiniMaxClient:
                 response = await client.post(
                     f"{self.base_url}/image_generation",
                     headers={
-                        "Authorization": f"Bearer {self.api_key}",
+                        "Authorization": f"Bearer {self.generation_api_key}",
                         "Content-Type": "application/json",
                     },
                     json=payload,
                 )
+                if response.status_code in {400, 401, 402, 403, 422, 429}:
+                    raise MediaGenerationRejected(f"MiniMax declined the image request (HTTP {response.status_code}).")
                 _raise_for_status(response)
                 data = response.json()
         except (httpx.RequestError, json.JSONDecodeError) as exc:
@@ -1017,11 +1081,10 @@ class MiniMaxClient:
             ) from exc
 
         base_resp = data.get("base_resp") or {}
-        if base_resp.get("status_code") != 0:
-            raise LLMError(
-                f"MiniMax image generation failed: {base_resp.get('status_msg')}",
-                user_key="provider_unavailable",
-            )
+        if base_resp.get("status_code") is None:
+            raise LLMError("MiniMax returned no image generation status.", user_key="provider_image_outcome_unknown")
+        if base_resp["status_code"] != 0:
+            raise MediaGenerationRejected("MiniMax declined the image request.")
 
         if response_format == "base64":
             return data.get("data", {}).get("image_base64", []) or []
@@ -1051,8 +1114,8 @@ class MiniMaxClient:
         of the JSON response, then ``services/music_generation`` downloads and
         persists them under ``music/``.
         """
-        if not self.api_key:
-            raise LLMError("MINIMAX_API_KEY not configured")
+        if not self.generation_api_key:
+            raise LLMError("MINIMAX_GENERATION_API_KEY not configured")
 
         payload: dict = {
             "model": model,
@@ -1068,7 +1131,7 @@ class MiniMaxClient:
             response = await client.post(
                 f"{self.base_url}/music_generation",
                 headers={
-                    "Authorization": f"Bearer {self.api_key}",
+                    "Authorization": f"Bearer {self.generation_api_key}",
                     "Content-Type": "application/json",
                 },
                 json=payload,

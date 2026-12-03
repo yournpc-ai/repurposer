@@ -172,7 +172,7 @@ const textShadowSchema = z
   })
   .strict();
 
-export const textBackgroundModes = ["box", "pill", "line"] as const;
+export const textBackgroundModes = ["box", "pill", "line", "tape", "slant", "brush"] as const;
 export const textTransforms = ["none", "uppercase"] as const;
 
 const textStyleSchema = z
@@ -230,6 +230,38 @@ const textPartSchema = z
   })
   .strict();
 
+// Validate argument groups without flattening curves or instantiating a renderer.
+function validPathData(path: string): boolean {
+  if (!/^[Mm]/.test(path) || path.length > 4096) return false;
+  const groups = path.split(/([MmLlHhVvCcSsQqTtAaZz])/);
+  const signatures: Record<string, string> = {m: "nn", l: "nn", h: "n", v: "n", c: "nnnnnn", s: "nnnn", q: "nnnn", t: "nn", a: "rrnffnn"};
+  const number = /[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
+  const flag = /[01]/y, separator = /[ \t\r\n]*,?[ \t\r\n]*/y;
+  for (let i = 1; i < groups.length; i += 2) {
+    const op = groups[i].toLowerCase(), body = groups[i+1].trim();
+    if (op === "z") {
+      if (body) return false;
+      continue;
+    }
+    let pos = 0;
+    do {
+      for (const type of signatures[op]) {
+        if (pos) {
+          separator.lastIndex = pos;
+          separator.exec(body);
+          pos = separator.lastIndex;
+        }
+        const token = type === "f" ? flag : number;
+        token.lastIndex = pos;
+        const match = token.exec(body);
+        if (!match || !Number.isFinite(+match[0]) || (type === "r" && +match[0] < 0)) return false;
+        pos = token.lastIndex;
+      }
+    } while (pos < body.length);
+  }
+  return true;
+}
+
 const textObjectSchema = z
   .object({
     kind: z.literal("text"),
@@ -245,11 +277,15 @@ const textObjectSchema = z
     spans: z.array(z.object({
       text: z.string().min(1), color: hexColor.nullish(), background: hexColor.nullish(),
       font_size: z.number().positive().max(400).nullish(),
+      font_size_scale: z.number().positive().max(8).nullish(),
       weight: z.number().int().min(100).max(900).multipleOf(100).nullish(),
-    }).strict()).min(1).max(512).optional(),
+    }).strict().refine(span => span.font_size == null || span.font_size_scale == null, "Choose font_size or font_size_scale")).min(1).max(512).optional(),
+    fill_gradient: z.object({
+      colors: z.array(hexColor).min(2).max(8), angle: z.number().min(-360).max(360).default(90),
+    }).strict().optional(),
     strokes: z.array(textStrokeSchema).min(1).max(8).optional(),
     shadows: z.array(textShadowSchema).min(1).max(8).optional(),
-    text_path: z.string().max(4096).regex(/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/).optional(),
+    text_path: z.string().max(4096).refine(validPathData, "Invalid SVG text path").optional(),
     motion: z.object({
       unit: z.enum(["word", "character"]), effect: z.enum(["spring", "scale"]),
       duration_frames: z.number().int().min(1).max(3600), stagger_frames: z.number().int().min(0).max(3600),
@@ -304,11 +340,12 @@ const shapeObjectSchema = z
     shape: z.enum(["rect", "ellipse", "path", "svg_icon"]),
     rough: z.object({
       seed: z.number().int().positive().max(2147483647),
+      stroke_sketch: z.boolean().optional(),
       roughness: z.number().min(0).max(10), bowing: z.number().min(0).max(10),
     }).strict().optional(),
     svg_icon: z.object({
-      collection: z.enum(["lucide", "phosphor", "fluent-emoji", "noto-emoji"]),
-      name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
+      collection: z.literal("lucide"),
+      name: z.enum(["arrow-left", "arrow-right", "bookmark", "check", "heart", "sparkles", "star", "zap"]),
     }).strict().optional(),
     layout: layoutBoxSchema,
     fill: hexColor.nullable(),
@@ -613,6 +650,13 @@ const clipSchema = z
   .superRefine((clip, ctx) => {
     if (clip.object.kind === "shape" && (clip.object.shape === "svg_icon") !== !!clip.object.svg_icon)
       ctx.addIssue({ code: "custom", path: ["object", "svg_icon"], message: "svg_icon shapes require an icon reference" });
+    if (clip.object.kind === "shape") {
+      const {shape, path, corner_radius} = clip.object;
+      if (shape === "path" ? !path || !validPathData(path) || !/^[Mm][MmLlHhVvCcQqZz0-9eE+.,\s-]+$/.test(path) : path !== null)
+        ctx.addIssue({code: "custom", path: ["object", "path"], message: "Expected numeric shape path geometry only on path shapes"});
+      if (corner_radius && shape !== "rect")
+        ctx.addIssue({code: "custom", path: ["object", "corner_radius"], message: "corner_radius belongs to rect shapes"});
+    }
     if (clip.object.kind === "text" && clip.object.spans &&
         clip.object.spans.map(span => span.text).join("") !== clip.object.text)
       ctx.addIssue({ code: "custom", path: ["object", "spans"], message: "spans must reproduce the complete text" });

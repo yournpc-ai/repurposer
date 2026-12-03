@@ -34,6 +34,7 @@ from app.editing.schemas import (
 )
 from app.editing.fonts import FontId, font_ref_for_id
 from app.editing.schemas import FontRef
+from app.editing.sources import snapshot_accessible_in_project
 from app.editing.store import RequestMismatch, apply_composition_edits, snapshot_facts
 from app.editing.styles import CompositionStyle, StylePresetId, resolve_style_tokens
 from app.editing.text_presets import (
@@ -293,7 +294,7 @@ async def _prepare_shot_narration(
         emotion=emotion,
     )
     original = await peek_original(project.user_id, speech)
-    if original is None and settings.minimax_api_key:
+    if original is None and settings.minimax_generation_api_key:
         budget = narration_billable_upper_bound(" ".join(text.split())) * 2
         original, _ = await prepare_original_narration(
             speech,
@@ -345,7 +346,7 @@ def _creation_context(db, turn):
     return creative_state, provenance, skill, None
 
 
-async def check_creation_sources(db, turn, text):
+async def check_creation_sources(db, turn, text, selected_asset_ids):
     from app.chat.readiness import creation_source_text, infer_task_kind, project_source_readiness, urls_from_text
     from app.tools.project_context import load_project_context
 
@@ -353,8 +354,12 @@ async def check_creation_sources(db, turn, text):
     source_text = creation_source_text(text, pending.get("prompt"))
     website = infer_task_kind(source_text) == "website_promo"
     request = getattr(turn, "request", None)
-    supplied = urls_from_text(text) or getattr(request, "attachments", None) or getattr(request, "mentions", None)
-    if not (website or supplied):
+    external = urls_from_text(text) or getattr(request, "attachments", None)
+    mentions = getattr(request, "mentions", None) or []
+    needs_preparation = external or any(
+        mention.type != "asset" or mention.id not in selected_asset_ids for mention in mentions
+    )
+    if not (website or needs_preparation):
         return
     snapshot = await load_project_context(db, project_id=turn.project.id, owner_id=turn.project.user_id)
     if website:
@@ -397,7 +402,6 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                          .with_for_update(key_share=True))
         if await db.scalar(select(Composition.id).where(Composition.origin_project_id == project).limit(1)):
             raise ValueError("This project already has a saved work. Use editing tools to revise the existing composition.")
-        await check_creation_sources(db, turn, text)
         if identity in (opening.intent or {}).get("media_replay_ids", {}) or await db.scalar(
             select(Message.id).where(Message.turn_id == opening.id, Message.intent["editor_media"].astext == identity)
         ):
@@ -405,9 +409,14 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
 
         ids = {sid for shot in args.shots for sid in (shot.snapshot_id, shot.narration_snapshot_id) if sid}
         facts: dict[UUID, dict[str, Any]] = {}
+        selected = []
         if ids:
-            accessible = set(await db.scalars(select(SourceSnapshot.id).where(SourceSnapshot.id.in_(ids),
-                                  SourceSnapshot.owner_id == owner, SourceSnapshot.origin_project_id == project)))
+            selected = list(await db.scalars(select(SourceSnapshot).where(
+                SourceSnapshot.id.in_(ids), SourceSnapshot.owner_id == owner,
+            )))
+            accessible = {source.id for source in selected if snapshot_accessible_in_project(
+                source, owner_id=owner, project_id=project,
+            )}
             if accessible != ids:
                 raise ValueError("Choose fixed sources available in this project.")
             facts = await snapshot_facts(db, ids)
@@ -421,6 +430,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 if owned != parents - ids:
                     raise ValueError("The webpage behind this view is unavailable in this project.")
                 facts.update(await snapshot_facts(db, owned))
+        await check_creation_sources(db, turn, text, {str(source.asset_id) for source in selected if source.asset_id})
         if required.get("scene_count") is not None and len(args.shots) != required["scene_count"]:
             raise ValueError(f"The user fixed {required['scene_count']} shots; received {len(args.shots)}.")
         has_any_narration = any(shot.narration is not None for shot in args.shots)

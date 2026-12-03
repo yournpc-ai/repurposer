@@ -137,7 +137,7 @@ def resolve_visual_layout_box(
     return LayoutBox(x=round(x, 2), y=round(y, 2), width=max(16.0, w), height=max(16.0, h))
 
 
-def _choose_visual_track_and_order(
+def choose_visual_track_and_order(
     content: CompositionContent,
     *,
     start: int,
@@ -156,12 +156,8 @@ def _choose_visual_track_and_order(
         return all(c.range.end <= start or end <= c.range.start for c in track.clips)
 
     if layer == "top":
-        reusable = [
-            t for t in reversed(visual_tracks)
-            if t.role == "overlay" and (lowest_caption_order is None or t.order > lowest_caption_order) and _free(t)
-        ]
-        if reusable:
-            return reusable[0].track_id, []
+        if visual_tracks and visual_tracks[-1].role == "overlay" and _free(visual_tracks[-1]):
+            return visual_tracks[-1].track_id, []
         new_order = (visual_tracks[-1].order + 1) if visual_tracks else 0
         track_id = f"overlay_{identity[:8]}"
         return track_id, [AddTrack(op="add_track", track=Track(track_id=track_id, kind="visual", role="overlay", order=new_order, clips=[]))]
@@ -347,7 +343,7 @@ def build_insert_visual_ops(
     ops: list[Any] = []
     if not any(b.snapshot_id == source_id for b in content.sources):
         ops.append(BindSource(op="bind_source", snapshot_id=source_id))
-    track_id, track_ops = _choose_visual_track_and_order(
+    track_id, track_ops = choose_visual_track_and_order(
         content, start=start, end=end, layer=layer, identity=identity
     )
     ops.extend(track_ops)

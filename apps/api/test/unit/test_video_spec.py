@@ -50,7 +50,10 @@ def compile_sample(*, rich=False):
     if rich:
         title = next(c for t in content.timeline.tracks for c in t.clips if c.object.kind == "text")
         title.object = TextObject.model_validate({
-            **title.object.model_dump(), "spans": [{"text": title.object.text, "weight": 800}],
+            **title.object.model_dump(), "spans": [{"text": title.object.text, "weight": 900, "font_size_scale": 1.4,
+                                                       "color": "#123456", "background": "#FEDCBA"}],
+            "fill_gradient": {"colors": ["#FF0000", "#00FFFF"], "angle": 65},
+            "style": {**title.object.style.model_dump(), "background_mode": "slant"},
             "strokes": [{"width": 2, "color": "#FF0000"}, {"width": 1, "color": "#FFFFFF"}],
             "shadows": [{"color": "#000000", "offset": [1, 2], "blur": 4}],
             "text_path": "M0 0 Q10 20 30 40", "motion": {"unit": "word", "effect": "spring",
@@ -59,7 +62,7 @@ def compile_sample(*, rich=False):
         shape = content.timeline.tracks[-1].clips[0]
         shape.object = ShapeObject.model_validate({
             **shape.object.model_dump(), "shape": "svg_icon", "corner_radius": 0,
-            "rough": {"seed": 23, "roughness": 1.5, "bowing": 0.25},
+            "rough": {"seed": 23, "roughness": 1.5, "bowing": 0.25, "stroke_sketch": False},
             "svg_icon": {"collection": "lucide", "name": "arrow-left"},
         })
     return compile_video_spec(
@@ -175,15 +178,20 @@ def test_spec_round_trips_the_ts_schema(rich):
     spec = compile_sample(rich=rich)
     if rich:
         objects = {c["object"]["kind"]: c["object"] for t in spec["tracks"] for c in t["clips"]}
-        assert {"spans", "strokes", "shadows", "text_path", "motion"} <= objects["text"].keys()
+        assert {"spans", "strokes", "shadows", "fill_gradient", "text_path", "motion"} <= objects["text"].keys()
         assert {"rough", "svg_icon"} <= objects["shape"].keys()
+        assert any(f["weight"] == 900 for f in spec["fonts"])
     repo = Path(__file__).resolve().parents[4]
     probe = (
         "import { readFileSync } from 'node:fs';"
         "import { videoSpecSchema } from '@rookie/video-spec';"
         "const spec = JSON.parse(readFileSync(0, 'utf8'));"
         "const r = videoSpecSchema.safeParse(spec);"
+        "import assert from 'node:assert/strict';"
         "if (!r.success) { console.error(JSON.stringify(r.error.issues)); process.exit(1); }"
+        "for (const [i,t] of spec.tracks.entries()) for (const [j,c] of t.clips.entries()) {"
+        "for (const k of ['spans','strokes','shadows','fill_gradient','text_path','motion','rough','svg_icon'])"
+        "assert.deepEqual(r.data.tracks[i].clips[j].object[k], c.object[k]);}"
     )
     proc = subprocess.run(
         ["node", "--import", "tsx", "--input-type=module", "-e", probe],
@@ -199,3 +207,63 @@ def test_text_spans_must_match_saved_text():
     title = next(c.object for t in valid_content().timeline.tracks for c in t.clips if c.object.kind == "text")
     with pytest.raises(ValidationError, match="spans must reproduce"):
         TextObject.model_validate({**title.model_dump(), "spans": [{"text": "different"}]})
+
+
+def test_speech_cues_slice_rich_spans_across_bilingual_repeated_phrases():
+    content = valid_content()
+    title = next(c for t in content.timeline.tracks for c in t.clips if c.object.kind == "text")
+    title.animations = []
+    spans = [{"text": "Yes, ", "color": "#FF0000"}, {"text": "yes.\n", "color": "#00FF00"},
+             {"text": "是。", "weight": 700}, {"text": "是！", "weight": 900}]
+    title.object = TextObject.model_validate({
+        **title.object.model_dump(), "text": "".join(s["text"] for s in spans), "spans": spans,
+        "caption": {"speech_object_id": "voice", "source_text_digest": "f"*64,
+                    "alignment": "minimax-t2a-v2-sentence-v1"},
+    })
+    spec = compile_video_spec(content, SNAPSHOT_FACTS, composition_id=COMP_ID, version_id=VER_ID,
+                              content_digest="c"*64, speech_media={"voice": {
+                                  "normalized_text": "Yes, yes.", "request": {"speech_object_id": "voice", "text_digest": "f"*64},
+                                  "cues": [{"text": "Yes,", "time_begin": 0, "time_end": 300},
+                                           {"text": "yes.", "time_begin": 300, "time_end": 600}],
+                              }})
+    cues = [c["object"] for t in spec["tracks"] for c in t["clips"] if c["clip_id"].startswith(title.clip_id + ":cue:")]
+    assert [o["text"] for o in cues] == ["Yes\n是", "yes\n是！"]
+    assert [o["spans"][0]["color"] for o in cues] == ["#FF0000", "#00FF00"]
+    assert [o["spans"][-1]["weight"] for o in cues] == [700, 900]
+    assert all("".join(s["text"] for s in o["spans"]) == o["text"] for o in cues)
+
+
+@pytest.mark.parity
+def test_both_schemas_reject_unrenderable_treatments():
+    sample = compile_sample(rich=True)
+    title = next(c for t in valid_content().timeline.tracks for c in t.clips if c.object.kind == "text")
+    changes = [
+        ("text", {"text_path": "M0 2 Q4"}),
+        ("text", {"spans": [{"text": title.object.text, "font_size_scale": 1.4, "font_size": 40}]}),
+        ("text", {"fill_gradient": {"colors": ["#113377"]}}),
+        ("shape", {"svg_icon": {"collection": "lucide", "name": "unlisted-icon"}}),
+        ("shape", {"shape": "path", "svg_icon": None, "path": "M0 0 L1e999 0"}),
+    ]
+    shape = next(c["object"] for t in sample["tracks"] for c in t["clips"] if c["object"]["kind"] == "shape")
+    for kind, patch in changes:
+        with pytest.raises(ValidationError):
+            if kind == "text":
+                TextObject.model_validate({**title.object.model_dump(), **patch})
+            else:
+                ShapeObject.model_validate({**shape, **patch})
+    probe = """
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {videoSpecSchema} from '@rookie/video-spec';
+const {sample, changes} = JSON.parse(readFileSync(0, 'utf8'));
+for (const [kind, patch] of changes) {
+  const edited = structuredClone(sample);
+  const obj = edited.tracks.flatMap(t => t.clips).find(c => c.object.kind === kind).object;
+  Object.assign(obj, patch);
+  if (patch.svg_icon === null) delete obj.svg_icon;
+  assert.equal(videoSpecSchema.safeParse(edited).success, false);
+}
+"""
+    repo = Path(__file__).resolve().parents[4]
+    subprocess.run(["node", "--import", "tsx", "--input-type=module", "-e", probe], check=True,
+                   cwd=repo / "apps" / "render", input=json.dumps({"sample": sample, "changes": changes}), text=True)

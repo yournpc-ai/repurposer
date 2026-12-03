@@ -1,8 +1,11 @@
 """Execution of individual authorized native media requests."""
 
 import asyncio
+from contextlib import AsyncExitStack
+from tempfile import TemporaryDirectory
+import hashlib
 from datetime import timedelta
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import func, select, text, update
 
@@ -19,7 +22,8 @@ from app.tools.video.params import narration_original_policy
 
 LEASE = timedelta(seconds=45)
 MAX_ATTEMPTS = 3
-KINDS = ("generate_voice", "generate_music", "generate_image")
+VISUAL_KINDS = ("generate_image", "generate_video")
+KINDS = ("generate_voice", "generate_music", "extract_subject", *VISUAL_KINDS)
 
 
 def _uses_minimax_music(params: dict) -> bool:
@@ -30,10 +34,18 @@ def _uses_minimax_music(params: dict) -> bool:
         return False
     if provider == "minimax":
         return True
-    return bool(params.get("prompt") and settings.minimax_api_key)
+    return bool(params.get("prompt") and settings.minimax_generation_api_key)
 
 
 async def media_quote(db, kind, params, *, project):
+    if kind == "extract_subject":
+        return PlanEstimate(total=[0, 0], per_task=[[0, 0]])
+    if kind in VISUAL_KINDS and "shots" in params:
+        shots = params["shots"]
+        if not 1 <= len(shots) <= 4:
+            raise ValueError("Select one to four shots.")
+        prices = [(await media_quote(db, kind, shot, project=project)).total for shot in shots]
+        return PlanEstimate(total=[sum(pair[i] for pair in prices) for i in (0, 1)], per_task=prices)
     units = {}
     if kind == "generate_voice":
         from app.pipeline.voices import resolve_voice_id
@@ -65,6 +77,13 @@ async def media_quote(db, kind, params, *, project):
             units["tts_chars"] = await narration_original_quote_characters(
                 user_id=project.user_id, **voice_params
             )
+    elif kind == "generate_video":
+        from app.providers.llm.minimax import PRICING
+
+        model = params["model"]
+        if "video_768p_second" not in PRICING.get(model, {}) or params["duration"] not in (5, 6):
+            raise ValueError("No bounded price for the selected video model and duration.")
+        units = {model: params["duration"]}
     elif kind == "generate_image":
         from app.tools.video.visual_assets import cached_visual_asset
 
@@ -98,7 +117,14 @@ async def _unit_credits(db, units):
 async def enqueue_media(db, project, receipt, params, credits):
     await lock_project_for_job(db, project)
     kind = receipt.intent["tool"]
+    if kind == "extract_subject" and credits != 0:
+        raise ValueError("Local portrait extraction costs zero credits.")
     await db.execute(text("select pg_advisory_xact_lock(66063001)"))
+    if kind == "generate_video":
+        count = await db.scalar(select(func.count()).select_from(MediaJob).join(Message, MediaJob.receipt_id == Message.id)
+                                .where(MediaJob.kind == kind, Message.turn_id == receipt.turn_id))
+        if count >= 4:
+            raise ValueError("This turn already reached its four-shot video limit.")
     active = select(MediaJob.id).where(
         MediaJob.status.in_(("queued", "running")), MediaJob.kind == kind
     )
@@ -127,7 +153,7 @@ async def enqueue_media(db, project, receipt, params, credits):
             attempt=0,
         )
     )
-    receipt.intent = {**receipt.intent, "media_job": str(job_id)}
+    receipt.intent = {**receipt.intent, "media_job": str(job_id), **({"media_status": "queued"} if kind in VISUAL_KINDS else {})}
     receipt.content = (
         "素材生成已排队。"
         if (project.language or "").startswith("zh")
@@ -198,9 +224,9 @@ async def cancel_media(db, project, job_id):
             job,
             receipt,
             project,
-            "unknown" if uncertain else "cancelled",
+            "unknown" if uncertain and job.kind not in VISUAL_KINDS else "cancelled",
             error="Stopped. Provider settlement pending."
-            if uncertain
+            if uncertain and job.kind not in VISUAL_KINDS
             else "Media generation stopped.",
         )
 
@@ -215,14 +241,15 @@ async def claim_media(db, kind):
             MediaJob.kind == kind, MediaJob.status == "running", MediaJob.lease_until > func.now()
         )
     )
-    if await db.scalar(select(func.count()).select_from(active.subquery())) >= 2:
+    capacity = 4 if kind in VISUAL_KINDS else 2
+    if await db.scalar(select(func.count()).select_from(active.subquery())) >= capacity:
         return None
     job = await db.scalar(
         select(MediaJob)
         .join(Project)
         .where(
             MediaJob.kind == kind,
-            Project.user_id.not_in(active),
+            *(() if kind in VISUAL_KINDS else (Project.user_id.not_in(active),)),
             (MediaJob.status == "queued")
             | ((MediaJob.status == "running") & (MediaJob.lease_until <= func.now())),
         )
@@ -254,6 +281,12 @@ async def claim_media(db, kind):
         if kind == "generate_voice"
         else ("正在生成音乐。" if zh else "Generating music.")
     )
+    if kind in VISUAL_KINDS:
+        receipt.intent = {**receipt.intent, "media_status": "running"}
+    if kind == "extract_subject":
+        receipt.content = "正在提取人物前景。" if zh else "Extracting portrait foreground."
+    if kind == "generate_video":
+        receipt.content = "正在生成视频。" if zh else "Generating video."
     if kind == "generate_image":
         receipt.content = "正在生成图片。" if zh else "Generating image."
     await db.commit()
@@ -273,6 +306,8 @@ async def _start_provider(job_id, token):
             raise ValueError("The media request has stopped.")
         receipt = await db.get(Message, owner.receipt_id, with_for_update=True)
         if receipt.intent.get("provider_started"):
+            if owner.kind == "generate_image":
+                return False  # A recovered image lease may read fixed bytes only.
             raise NarrationOutcomeUnknown("A provider request was already submitted.")
         if owner.kind == "generate_voice":
             changed = await db.execute(
@@ -292,6 +327,7 @@ async def _start_provider(job_id, token):
                 raise ValueError("The original recording reservation is unavailable.")
         receipt.intent = {**receipt.intent, "provider_started": True}
         await db.commit()
+        return True
 
 
 def _image_spec(params, project):
@@ -300,6 +336,7 @@ def _image_spec(params, project):
     spec = SceneAssetSpec.model_validate(params["scene"])
     spec._generation_scope = (project.user_id, project.id)
     spec._review_basis = params["review_basis"]
+    spec._shot_direction = params.get("direction")
     return spec
 
 
@@ -329,7 +366,7 @@ async def _image(job, project, token):
             return cached, 0
         if not job.authorized_credits:
             raise ValueError("The quoted image cache is unavailable.")
-        await _start_provider(job.id, token)
+        first_submission = await _start_provider(job.id, token)
         with collect_execution_cost() as usage:
             image = await prepare_visual_asset(
                 owner_id=project.user_id,
@@ -337,9 +374,118 @@ async def _image(job, project, token):
                 spec=spec,
                 execution_id=str(job.id),
                 job_attempt=job.attempt,
+                claim_token=token,
+                require_fixed_image=not first_submission,
                 media_usage=usage.accrued,
             )
         return image, await credits_for_cost(lock, cost_usd(usage.accrued))
+
+
+async def _video(job, project, token):
+    from app.editing.sources import snapshot_accessible_in_project
+    from app.models.tables import SourceSnapshot
+    from app.providers import storage
+    from app.providers.llm.minimax import MediaGenerationRejected, minimax_client
+
+    shot = job.request
+    async with AsyncSessionLocal() as db:
+        receipt = await db.get(Message, job.receipt_id)
+        task_id = receipt.intent.get("provider_task_id")
+        if not task_id:
+            frames = []
+            for ref in shot["references"]:
+                frame = await db.get(SourceSnapshot, UUID(ref["snapshot_id"]))
+                if (not snapshot_accessible_in_project(frame, owner_id=project.user_id, project_id=project.id, kind="image")
+                        or frame.digest != ref["digest"]):
+                    raise ValueError("The authorized reference frame is unavailable.")
+                url = await storage.presign_download(frame.storage_key, ttl=3600)
+                frames.append({"type": "image_url", "role": ref["role"], "image_url": {"url": url}})
+            await _start_provider(job.id, token)
+            task_id = await minimax_client.submit_video(shot, frames)
+            owner = await db.scalar(select(MediaJob).where(*_authority(job.id, token)).with_for_update())
+            if owner is None:
+                raise ValueError("The media request has stopped.")
+            await db.refresh(receipt, with_for_update=True)
+            receipt.intent = {**receipt.intent, "provider_task_id": task_id}
+            await db.commit()
+
+    previous_status = None
+    while True:
+        async with AsyncSessionLocal() as db:
+            if not await db.scalar(select(MediaJob.id).where(*_authority(job.id, token))):
+                raise ValueError("The video request has stopped.")
+        task = await minimax_client.query_video(task_id)
+        status = task["status"]
+        if status in {"queued", "running"} and status != previous_status:
+            async with AsyncSessionLocal() as db:
+                owner = await db.scalar(select(MediaJob).where(*_authority(job.id, token)).with_for_update())
+                if owner is None:
+                    raise ValueError("The video request has stopped.")
+                receipt = await db.get(Message, job.receipt_id, with_for_update=True)
+                receipt.intent = {**receipt.intent, "media_status": status}
+                await db.commit()
+            previous_status = status
+        if status in {"failed", "cancelled"}:
+            raise MediaGenerationRejected("MiniMax could not generate this shot.")
+        if status == "succeeded":
+            async with AsyncSessionLocal() as db:
+                owner = await db.scalar(select(MediaJob).where(*_authority(job.id, token)).with_for_update())
+                if owner is None:
+                    raise ValueError("The video request has stopped.")
+                receipt = await db.get(Message, job.receipt_id, with_for_update=True)
+                receipt.intent = {**receipt.intent, "provider_completed": True}
+                await db.commit()
+            if (task["model"] != shot["model"] or task["resolution"] != "768P"
+                    or task["usage"]["output_seconds"] != shot["duration"]):
+                raise ValueError("The generated video differs from its authorized specification.")
+            return await minimax_client.download_video(task["content"]["url"])
+        if status not in {"queued", "running"}:
+            raise ValueError("Unknown MiniMax video task state.")
+        await asyncio.sleep(3)
+
+
+async def _record_video(db, job, project, receipt, data):
+    from app.editing.timing import SOURCE_TIMEBASE
+    from app.models.schemas import AssetStatus, AssetType
+    from app.models.tables import Asset
+    from app.providers import storage
+    from app.tools.video.preparation import snapshot_video_asset
+    from app.tools.video.stock_media import _media_format
+    from app.metering import collect_execution_cost, record_media_usage
+
+    shot = job.request
+    suffix, mime = await asyncio.to_thread(_media_format, data, "video")
+    if suffix != ".mp4":
+        raise ValueError("MiniMax returned a different video format.")
+    digest = hashlib.sha256(data).hexdigest()
+    asset_id = uuid5(job.id, "video")
+    key = f"{storage.library_dir(project.user_id, asset_id)}/{digest}{suffix}"
+    await storage.save(key, data, content_type=mime)
+    asset = Asset(id=asset_id, user_id=project.user_id, type=AssetType.VIDEO,
+                  file_url=key, title=shot["direction"]["subject"][:255], processing_status=AssetStatus.COMPLETED,
+                  meta={**shot, "reference_asset_ids": [ref["asset_id"] for ref in shot["references"] if ref["asset_id"]],
+                        "camera": shot["direction"]["camera"], "content_type": mime, "content_sha256": digest,
+                        "size_bytes": len(data), "origin": {"kind": "minimax_video", "model": shot["model"]}})
+    db.add(asset)
+    await db.flush()
+    snapshot = await snapshot_video_asset(db, asset, owner_id=project.user_id)
+    if snapshot.digest != digest or not snapshot.duration_ticks:
+        raise ValueError("The stored video does not match the provider result.")
+    duration = snapshot.duration_ticks / SOURCE_TIMEBASE
+    if abs(duration - shot["duration"]) > 0.25:
+        raise ValueError("The stored clip has a different duration from the approved shot.")
+    if shot["generate_audio"] and not snapshot.meta["media"]["has_audio"]:
+        raise ValueError("The stored clip is missing the requested audio track.")
+    asset.duration_seconds = round(duration)
+    with collect_execution_cost() as usage:
+        await record_media_usage({shot["model"]: shot["duration"]})
+    facts = {"status": "available", "role": "video", "metered_cost": usage.accrued, "asset_id": str(asset.id), "snapshot_id": str(snapshot.id),
+             "digest": digest, "duration_seconds": duration, "title": asset.title, "added_to_composition": False}
+    receipt.intent = {**receipt.intent, "media_result": facts}
+    receipt.blocks = [{"kind": "video_preview", "snapshot_id": str(snapshot.id), "project_id": str(project.id),
+                       "digest": digest, "description": asset.title}]
+    receipt.content = ("视频已存入素材库，可在其他会话中 @ 引用。" if (project.language or "").startswith("zh")
+                       else "Video saved to your library for reuse with @ in another chat.")
 
 
 async def _voice(job, project, token):
@@ -403,9 +549,16 @@ async def execute_media(job_id, token):
                 return
             project = await db.get(Project, job.project_id)
         try:
-            async with asyncio.timeout(900):
+            async with asyncio.timeout(900), AsyncExitStack() as resources:
                 if job.kind == "generate_voice":
                     result, units = await _voice(job, project, token)
+                elif job.kind == "extract_subject":
+                    from app.pipeline.subject_matting import prepare_foreground, record_foreground
+
+                    directory = resources.enter_context(TemporaryDirectory(prefix="portrait-"))
+                    result = await prepare_foreground(job, project, directory, beat.done)
+                elif job.kind == "generate_video":
+                    result = await _video(job, project, token)
                 elif job.kind == "generate_image":
                     result, image_credits = await _image(job, project, token)
                 else:
@@ -432,7 +585,13 @@ async def execute_media(job_id, token):
                     )
                     if job:
                         receipt = await db.get(Message, job.receipt_id, with_for_update=True)
-                        if job.kind == "generate_image":
+                        if job.kind == "extract_subject":
+                            await record_foreground(db, job, project, receipt, result)
+                            charged = 0
+                        elif job.kind == "generate_video":
+                            await _record_video(db, job, project, receipt, result)
+                            charged = job.authorized_credits
+                        elif job.kind == "generate_image":
                             await _record_image(db, project, receipt, result)
                             charged = min(job.authorized_credits, image_credits)
                         else:
@@ -455,9 +614,22 @@ async def execute_media(job_id, token):
                             job.status, job.claim_token, job.lease_until = "queued", None, None
                             await db.commit()
                             return
+                    from app.providers.llm.minimax import MediaGenerationRejected
+                    import httpx
+
+                    if (job.kind == "generate_video" and receipt.intent.get("provider_task_id")
+                            and isinstance(exc, (httpx.TransportError, TimeoutError)) and job.attempt < MAX_ATTEMPTS):
+                        job.status, job.claim_token, job.lease_until = "queued", None, None
+                        await db.commit()
+                        return
+                    from app.tools.video.visual_assets import VisualAssetOutcomeUnknownError
+
                     voice_error = exc if isinstance(exc, VoiceError) else None
                     uncertain = isinstance(exc, NarrationOutcomeUnknown) or receipt.intent.get("provider_started")
-                    if voice_error and voice_error.request_rejected:
+                    if job.kind == "generate_image":
+                        uncertain = isinstance(exc, (NarrationOutcomeUnknown, VisualAssetOutcomeUnknownError))
+                    if (isinstance(exc, MediaGenerationRejected) or receipt.intent.get("provider_completed")
+                            or (voice_error and voice_error.request_rejected)):
                         uncertain = False
                     await _terminal(
                         db,
@@ -465,7 +637,8 @@ async def execute_media(job_id, token):
                         receipt,
                         project,
                         "unknown" if uncertain and not fixed else "failed",
-                        error=user_error_line(voice_error, project.language) if voice_error else (
+                        error=user_error_line(exc, project.language) if job.kind == "extract_subject"
+                        else str(exc) if isinstance(exc, MediaGenerationRejected) else user_error_line(voice_error, project.language) if voice_error else (
                             "The original recording is fixed. Media recovery and settlement are pending."
                             if fixed
                             else "The provider result needs reconciliation."

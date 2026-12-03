@@ -28,6 +28,8 @@ EDIT_LABELS = {
     "edit_text": ("编辑文字与字幕", "edit text and captions"),
     "edit_audio_clip": ("调整音频片段", "edit audio clip"),
     "set_transition": ("设置转场", "set transition"),
+    "insert_shape": ("添加图形标注", "insert shape annotation"),
+    "edit_shape": ("编辑图形标注", "edit shape annotation"),
     "insert_visual": ("插入画中画/视觉层", "insert visual overlay"),
     "update_visual": ("调整画面外观", "update visual styling"),
     "set_layer_order": ("调整图层顺序", "adjust layer order"),

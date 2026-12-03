@@ -454,7 +454,7 @@ export function AgentThread({
   // 3 Batch A) — same upsert/sweep semantics, contract-tested.
   const handleActivityFrame = useCallback((frame: ActivityFramePayload) => {
     if (frame.kind === "focus") {
-      setLiveFocus(frame.focus?.trim() || null)
+      setLiveFocus(frame.key === "chat.activity.composeShotPrompt" ? t("chat.activity.composeShotPrompt") : frame.focus?.trim() || null)
       return
     }
     if (frame.kind === "steps") {
@@ -473,7 +473,7 @@ export function AgentThread({
       return
     }
     setActivities((prev) => upsertActivityFrame(prev, frame))
-  }, [])
+  }, [t])
 
   // Conversation below the pinned regions (plan card / progress).
   const [messages, setMessages] = useState<OverlayMessage[]>([])
@@ -632,7 +632,7 @@ export function AgentThread({
             clientVisibleAtMs: row.content?.trim() ? Date.now() : undefined,
             proseDrainedAtMs:
               outputRefs?.length ||
-              row.blocks?.some((block) => block.kind === "audio_playback" || block.kind === "image_preview")
+              row.blocks?.some((block) => block.kind === "audio_playback" || block.kind === "image_preview" || block.kind === "video_preview")
                 ? Date.now()
                 : undefined,
             turnId,
@@ -3015,7 +3015,7 @@ export function AgentThread({
     const question = pendingQuestion
     if (!question) return
     if (question.question?.kind !== "question" || answering) return
-    const matched = matchOptionByText(text, question.question.options ?? [])
+    const matched = !isMediaApproval(question) && matchOptionByText(text, question.question.options ?? [])
     if (matched) {
       await handleOptionAnswer(matched.id)
       return
@@ -3689,7 +3689,9 @@ export function AgentThread({
         answering={answering}
         onBail={handleBailQuestion}
         bailLabel={t("questionDock.skip")}
-        onFreeform={!isMediaApproval(pillQuestion) && pillQuestion.question?.allow_freeform !== false ? handleFreeformAnswer : undefined}
+        referenceImages={pillQuestion.question?.reference_images}
+        onFreeform={(isMediaApproval(pillQuestion) ? pillQuestion.question?.allow_freeform === true
+          : pillQuestion.question?.allow_freeform !== false) ? handleFreeformAnswer : undefined}
         freeformDisabled={chatBusy}
       />
     ) : null

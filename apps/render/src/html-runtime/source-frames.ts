@@ -28,12 +28,12 @@ function selectOrdinals(indices: number[]) {
 }
 
 /** Select on the integer container clock, retaining only the previous PTS and the requested frames. */
-export async function selectSourceFrames(source: string, ticks: readonly number[]) {
+async function sourceFrames(source: string, ticks: readonly number[]) {
   if (!ticks.length || ticks.some((t, i) => !Number.isSafeInteger(t) || t < 0 || (i > 0 && t < ticks[i - 1])))
     throw new RangeError("Source ticks must be nonnegative, sorted integers");
   const probe = await runFfprobe(["-v", "error", "-select_streams", "v:0", "-show_entries",
-    "stream=time_base,start_pts,duration_ts", "-of", "json", source]);
-  const data: { streams: { time_base: string; start_pts?: number; duration_ts?: number }[] } = JSON.parse(probe.stdout);
+    "stream=time_base,start_pts,duration_ts,codec_name:stream_tags=alpha_mode", "-of", "json", source]);
+  const data: { streams: { time_base: string; start_pts?: number; duration_ts?: number; codec_name: string; tags?: Record<string, string> }[] } = JSON.parse(probe.stdout);
   const stream = data.streams[0], timeBase = stream?.time_base;
   if (!timeBase || !/^[1-9]\d*\/[1-9]\d*$/.test(timeBase)) throw new Error("Source has no video time base");
   const [num, den] = timeBase.split("/").map(BigInt);
@@ -76,7 +76,10 @@ export async function selectSourceFrames(source: string, ticks: readonly number[
     if (BigInt(ticks.at(-1)!) * den >= BigInt(end) * scale)
       throw new RangeError("Source frame is outside the video presentation window");
     finishBefore(BigInt(end) * scale);
-    return rows;
+    const alpha = stream.tags?.alpha_mode === "1" || stream.tags?.ALPHA_MODE === "1";
+    const decoder = alpha && ({ vp9: "libvpx-vp9", vp8: "libvpx" } as Record<string, string>)[stream.codec_name];
+    if (alpha && !decoder) throw new Error("Unsupported WebM alpha codec");
+    return { rows, decoder };
   } finally {
     lines.close();
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -84,15 +87,19 @@ export async function selectSourceFrames(source: string, ticks: readonly number[
   }
 }
 
+export async function selectSourceFrames(source: string, ticks: readonly number[]) {
+  return (await sourceFrames(source, ticks)).rows;
+}
+
 async function extract(source: string, ticks: number[], dir: string) {
-  const selected = await selectSourceFrames(source, ticks);
+  const { rows: selected, decoder } = await sourceFrames(source, ticks);
   const ordinals = [...new Set(selected.map(row => row.sourceIndex))];
   const script = path.join(dir, "select.txt");
   await fs.writeFile(script, selectOrdinals(ordinals));
   // Decode presentation order exactly once, including reordered B frames and VFR. No fps converter or timestamp seek.
-  await runFfmpeg(["-v", "error", "-threads", "2", "-i", source, "-map", "0:v:0", "-an", "-sn",
+  await runFfmpeg(["-v", "error", "-threads", "2", ...(decoder ? ["-c:v", decoder] : []), "-i", source, "-map", "0:v:0", "-an", "-sn",
     "-filter_script:v", script, "-fps_mode", "passthrough", "-frames:v", String(ordinals.length), "-start_number", "0",
-    "-pix_fmt", "rgb24", "-threads", "2", "-compression_level", "1", path.join(dir, "%09d.png")]);
+    "-pix_fmt", decoder ? "rgba" : "rgb24", "-threads", "2", "-compression_level", "1", path.join(dir, "%09d.png")]);
   const hashes = new Map<number, string>();
   const stored = new Set<string>();
   let size = 0;
@@ -208,7 +215,7 @@ export async function prepareSourceFrames(bundleDir: string, spec: VideoSpec, as
     for (const { source, digest, refs } of requested.values()) {
       if (!refs.length) continue;
       const ticks = [...new Set(refs.map(r => r.tick))].sort((a, b) => a - b);
-      const key = hash(JSON.stringify(["rgb24-v2", encoder, probe, digest, ticks]));
+      const key = hash(JSON.stringify(["alpha-plates-v3", encoder, probe, digest, ticks]));
       const lease = path.join(root, ".pin-" + process.pid + "-" + randomUUID());
       const dir = await pinPlates(root, key, path.join(bundleDir, source), ticks, lease);
       try {

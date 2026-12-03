@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react"
 
 import { AnchorCards } from "../AnchorCards"
-import { ImagePreview } from "../video/ImagePreview"
+import { VisualPreview } from "../video/VisualPreview"
 import { AudioPlaybackSurface } from "../video/AudioPlaybackSurface"
 import { StoryboardCard } from "../video/StoryboardCard"
 import type { ComponentSlot as ComponentSlotFact } from "../timeline/types"
@@ -66,14 +66,14 @@ export function ComponentSlot({
     return (
       <div className="ui-th-message">
         <RevealSlot
-          ready={slot.block.kind === "image_preview" || slot.block.items.length > 0}
+          ready={slot.block.kind !== "audio_playback" || slot.block.items.length > 0}
           priorDrained={slot.priorDrained}
           history={slot.history}
           structureId={structureId}
           structureTurnId={structureTurnId}
           onStructureVisible={onStructureVisible}
         >
-          {slot.block.kind === "image_preview" ? <ImagePreview block={slot.block} /> : <AudioPlaybackSurface block={slot.block} />}
+          {slot.block.kind !== "audio_playback" ? <VisualPreview block={slot.block} /> : <AudioPlaybackSurface block={slot.block} />}
         </RevealSlot>
       </div>
     )

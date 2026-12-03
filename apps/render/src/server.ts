@@ -19,7 +19,6 @@ import { uploadFile, UploadError } from "./upload";
 import { renderVideo, stageVideoSpecSources } from "./video";
 import { fileSha256, passiveAssetType } from "./html-runtime/bundle-server";
 import { previewHandler, publishPreview } from "./html-runtime/preview-store";
-import { UnsupportedVisualTreatment } from "./html-runtime/compiler";
 import { compileStagedBundle, htmlScenePlan } from "./html-runtime/prepare";
 import { defaultAudioBuses, videoAudioPlan } from "./video/audio-plan";
 
@@ -73,8 +72,6 @@ async function artifactsForRequest(
 }
 
 function failureBody(err: unknown) {
-  if (err instanceof UnsupportedVisualTreatment)
-    return { status: 422, body: { error: err.message, code: "UNSUPPORTED_VISUAL_TREATMENT" } };
   if (err instanceof DisallowedPreviewSource)
     return { status: 422, body: { error: err.message, code: "DISALLOWED_PREVIEW_SOURCE" } };
   if (err instanceof ArtifactCacheMiss) {

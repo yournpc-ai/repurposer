@@ -402,7 +402,7 @@ UPDATE_FOCUS_TOOL = ChatTool(
     quiet_interim=True,
     description=(
         "更新当前轮的实时阶段状态标题，零副作用。多步骤创作进入或切换工作阶段时，与该阶段首个真实工具并行调用一次；"
-        "不要单独调用，单步简单回复无需调用。使用用户当前语言，3–12 个词，不暴露内部标识。"
+        "准备付费镜头时先单独显示构思阶段，再提交镜头设计。单步简单回复无需调用。使用用户当前语言，3–12 个词，不暴露内部标识。"
     ),
     params_model=UpdateFocusArgs,
     presentation=ToolPresentation(kind="focus", active_key="chat.activity.focus"),

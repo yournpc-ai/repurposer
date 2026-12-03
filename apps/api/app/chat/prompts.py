@@ -94,7 +94,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         "selected": selected["base_ref"] if selected else None,
         "project": ({k: project.get(k) for k in ("title", "project_id", "user_stated_constraints")}
                     if project else None),
-        "assets": [{k: r.get(k) for k in ("asset_id", "type", "name")}
+        "assets": [{k: r[k] for k in ("asset_id", "type", "name", "audio_profile") if k in r}
                    for _, r in resources if r.get("kind") == "asset"][:24],
     }
     if targets := facts.get("runtime_objects"):
@@ -113,20 +113,24 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     if mentions := facts.get("asset_mentions"):
         available = {r["asset_id"]: r["type"] for _, r in resources if r.get("kind") == "asset"}
         available.update({r["asset_id"]: r["type"] for r in facts.get("referenced_assets", [])})
+        recipes = {r["asset_id"]: r["generation"] for r in facts.get("referenced_assets", []) if r.get("generation")}
         context["mentioned_assets"] = [
-            {"asset_id": id_, "type": available[id_], "label": label}
+            {"asset_id": id_, "type": available[id_], "label": label,
+             **({"generation": recipes[id_]} if id_ in recipes else {})}
             for id_, label in mentions.items() if id_ in available
         ]
     media_roles = {r["snapshot_id"]: r["role"] for r in facts.get("media_receipts") or ()
                   if r.get("status") == "available" and r.get("snapshot_id") and r.get("role")}
     fixed_media = []
     for _, resource in resources:
-        if not resource.get("snapshot_id") or resource.get("kind") not in {"audio", "image"}:
+        if not resource.get("snapshot_id") or resource.get("kind") not in {"audio", "image", "video"}:
             continue
-        item = {k: resource[k] for k in ("snapshot_id", "kind", "duration_ticks", "title", "alignment")
+        item = {k: resource[k] for k in ("snapshot_id", "kind", "duration_ticks", "title", "alignment", "audio_profile")
                 if resource.get(k) is not None}
         origin = resource.get("origin")
-        if role := media_roles.get(item["snapshot_id"]):
+        if isinstance(origin, dict) and origin.get("kind") == "extract_subject":
+            item.update(role="foreground", has_alpha=True, parent_snapshot_id=origin["parent_snapshot_id"])
+        elif role := media_roles.get(item["snapshot_id"]):
             item["role"] = role
         elif item["kind"] == "audio" and (item.get("alignment") or isinstance(origin, dict) and origin.get("video_narration_hash")):
             item["role"] = "narration"
@@ -277,7 +281,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "compacted_through_seq": compact.get("compacted_through_seq"),
             }
     media_ready = bool(facts.get("media_receipts")) or facts.get("new_result_tool") in {
-        "generate_voice", "generate_music", "generate_image", "generate_sfx",
+        "generate_voice", "generate_music", "generate_video", "generate_image", "generate_sfx", "extract_subject",
     }
     bare_production_feedback = (
         "你刚才只输出了过程说明而没有调用工具，成片尚未完成交付。"

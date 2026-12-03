@@ -20,6 +20,7 @@ from app.agents.tool_loop import ContextSnapshot
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import AssetStatus, AssetType
 from app.models.tables import Asset, Composition, CompositionVersion, Conversation, PageReading, Project, SourceSnapshot
+from app.tools.music.beats import audio_profile_summary
 from app.tools.world import normalize_page_url
 
 logger = structlog.get_logger()
@@ -82,13 +83,15 @@ def source_context(snapshot: Any) -> dict[str, Any]:
     else:
         media = meta.get("media") or meta
         resource.update({
-            "title": (meta.get("music") or {}).get("title"),
+            "title": meta.get("title") or (meta.get("music") or {}).get("title"),
             "width": media.get("width"),
             "height": media.get("height"),
             "origin": meta.get("origin"),
             "view_id": meta.get("view_id"),
             "web_snapshot_id": meta.get("web_snapshot_id"),
         })
+    if "audio_profile" in meta:
+        resource["audio_profile"] = audio_profile_summary(meta["audio_profile"], limit=3)
     return resource
 
 
@@ -286,6 +289,8 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             "captured_view_count": len((asset.meta or {}).get("shots") or []),
             "language": (asset.meta or {}).get("language"),
         }
+        if profile := (asset.meta or {}).get("audio_profile"):
+            entry["audio_profile"] = audio_profile_summary(profile, limit=3)
         if asset.processing_status == AssetStatus.FAILED and asset.processing_error:
             entry["error"] = asset.processing_error
         resources.append((f"asset:{asset.id}", entry))
