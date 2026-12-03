@@ -61,7 +61,7 @@ from app.platform.conversation_context import (
 )
 from app.platform.project_context import get_project_for_user
 from app.providers import storage
-from app.providers.storage import delete_project_files, is_export_location, matches_export_location, resolve_stored_url
+from app.providers.storage import is_export_location, matches_export_location, resolve_stored_url
 from app.ui_locale import current_ui_language
 
 router = APIRouter()
@@ -285,6 +285,18 @@ async def _jobs_settled(db, project_ids, user_id):
     return True
 
 
+def _snapshot_keys(value):
+    if isinstance(value, dict):
+        for field, child in value.items():
+            if field.endswith("storage_key") and isinstance(child, str):
+                yield child
+            else:
+                yield from _snapshot_keys(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _snapshot_keys(child)
+
+
 async def _delete_projects(db: AsyncSession, ids: list[UUID], user_id: UUID) -> None:
     ids = sorted(set(ids))
     owned = (await db.scalars(
@@ -312,7 +324,13 @@ async def _delete_projects(db: AsyncSession, ids: list[UUID], user_id: UUID) -> 
         if await db.scalar(query.limit(1)):
             raise HTTPException(status.HTTP_409_CONFLICT, conflict)
 
-    files = (await db.scalars(select(Asset.file_url).where(Asset.project_id.in_(ids)))).all()
+    # Snapshots outlive both their asset and their birth project. A web
+    # manifest also pins images inside its frozen page and element records.
+    snapshots = await db.execute(select(SourceSnapshot.storage_key, SourceSnapshot.meta).where(
+        SourceSnapshot.owner_id == user_id,
+        or_(*(SourceSnapshot.storage_key.startswith(f"{user_id}/projects/{pid}/") for pid in ids)),
+    ))
+    preserved = frozenset(key for source, meta in snapshots for key in (source, *_snapshot_keys(meta)))
     await db.execute(delete(MediaJob).where(MediaJob.project_id.in_(ids)))
     await db.execute(delete(ExportJob).where(ExportJob.project_id.in_(ids)))
     await db.execute(delete(Publication).where(Publication.project_id.in_(ids)))
@@ -321,10 +339,8 @@ async def _delete_projects(db: AsyncSession, ids: list[UUID], user_id: UUID) -> 
     await db.execute(update(ConversationUsage).where(ConversationUsage.project_id.in_(ids)).values(project_id=None))
     await db.execute(delete(Project).where(Project.id.in_(ids)))
     await db.commit()
-    for key in files:
-        await storage.delete(key)
     for project_id in ids:
-        await delete_project_files(project_id, user_id)
+        await storage.delete_project_files(project_id, user_id, preserve=preserved)
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -557,13 +573,6 @@ async def create_project_conversation(
     )
 
 
-def _supports_html_runtime(version: CompositionVersion) -> bool:
-    for track in version.timeline.get("tracks", []):
-        for clip in track.get("clips", []):
-            obj = clip.get("object") or {}
-            if obj.get("kind") == "generator" and obj.get("producer") == "remotion-project":
-                return False
-    return True
 
 
 def _version_duration_seconds(version: CompositionVersion) -> float:
@@ -630,8 +639,9 @@ async def get_project_workbench(
                     "version_id": str(v.id),
                     "version": v.version,
                     "content_digest": v.content_digest,
-                    "supports_html_runtime": _supports_html_runtime(v),
+
                     "duration_seconds": _version_duration_seconds(v),
+                    "supports_html_runtime": True,
                     "style_preset": ((v.settings or {}).get("style") or {}).get("preset_id"),
                     "is_head": v.id == comp.current_version_id,
                     "created_at": v.created_at.isoformat() if v.created_at else None,
@@ -846,8 +856,6 @@ async def publish_runtime_bundle(
     if row is None:
         raise HTTPException(404, "Version not found")
     project, composition, version = row
-    if not _supports_html_runtime(version):
-        raise HTTPException(422, "This version requires Remotion")
     try:
         spec, missing = await fixed_export_spec(db, project, composition, version)
     except ValueError as exc:

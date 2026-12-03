@@ -276,7 +276,7 @@ async def test_owner_and_showcase_fill_to_workbench(database, monkeypatch, tmp_p
         bench = await client.get(f"/api/v1/projects/{project}/workbench")
         assert bench.status_code == 200, bench.text
         head = bench.json()["compositions"][0]["versions"][0]
-        assert head["supports_html_runtime"] is True and head["content_digest"] == saved.content_digest
+        assert head["content_digest"] == saved.content_digest
         assert (await client.get(url)).status_code == 404
         assert (await client.post("/api/v1/chat", json={**body, "project_id": str(other), "template_slots": slots})).status_code == 404
 

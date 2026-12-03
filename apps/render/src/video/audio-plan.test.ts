@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computeAudioDigest } from "@repurposer/html-runtime-contract";
-import type { VideoSpec } from "@repurposer/video-spec";
+import { computeAudioDigest } from "@rookie/html-runtime-contract";
+import type { VideoSpec } from "@rookie/video-spec";
 import { videoAudioPlan } from "./audio-plan";
 
 test("staged video-spec projects absolute sample boundaries, speed and linear gain into the audio cache", async () => {

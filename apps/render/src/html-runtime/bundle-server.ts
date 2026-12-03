@@ -4,7 +4,7 @@ import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { RequestListener } from "node:http";
 import { programs } from "./programs/registry";
-import { buildRuntimeCsp, runtimeManifestSchema, type RuntimeManifest } from "@repurposer/html-runtime-contract";
+import { buildRuntimeCsp, runtimeManifestSchema, type RuntimeManifest } from "@rookie/html-runtime-contract";
 
 export async function fileSha256(file: string) {
   const hash = createHash("sha256");

@@ -25,7 +25,7 @@ from uuid import UUID, uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, TypeAdapter
 from sqlalchemy import func, select
 
@@ -2069,6 +2069,32 @@ async def read_video_storyboard(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Video version not found",
         ) from None
+
+
+@chat_router.get("/video/versions/{version_id}/preview.mp4")
+async def scoped_preview_mp4(
+    version_id: UUID, scrub: str, content_digest: str, db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+    text_clip: str | None = None, font_size: int | None = None,
+) -> Response:
+    from app.tools.video.preview import ScrubTargetError, render_preview
+
+    read = await read_video_storyboard(version_id, db, current_user, scrub)
+    if read["content_digest"] != content_digest:
+        raise HTTPException(409, "Preview version digest mismatch")
+    preview = read["video_preview"]
+    if preview["status"] != "ready":
+        raise HTTPException(422, "The selected window has unavailable media")
+    spec = preview["video_spec"]
+    if text_clip is not None or font_size is not None:
+        clip = next((c for t in spec["tracks"] for c in t["clips"] if c["clip_id"] == text_clip), None)
+        if not clip or clip["object"]["kind"] != "text" or font_size is None or not 1 <= font_size <= 400:
+            raise HTTPException(422, "Choose native text in the selected window and a valid size")
+        clip["object"]["style"]["font_size"] = font_size
+    try:
+        return Response(await render_preview(spec), media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
+    except ScrubTargetError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 class VideoClipRevision(BaseModel):

@@ -41,7 +41,7 @@ class NarrationSemantics(BaseModel):
     ]
     weight: Literal["main", "sub"]
     entities: list[str] = Field(default=[], max_length=12)
-    needs: list[Literal["native_text", "diagram", "real_media", "data", "generator"]] = Field(
+    needs: list[Literal["native_text", "diagram", "real_media", "data", "shape"]] = Field(
         default=[], max_length=5
     )
     emphasis_word_ids: list[str] = Field(default=[], max_length=24)

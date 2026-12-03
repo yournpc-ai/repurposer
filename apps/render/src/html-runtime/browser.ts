@@ -2,8 +2,8 @@
 import {
   hostToIframeMessageSchema, type AudioBusGroup, type FrameOverrides, type HitResult, type IframeToHostMessage,
   type RookieRuntime, type RuntimeManifest,
-} from "@repurposer/html-runtime-contract";
-import type { VideoSpec } from "@repurposer/video-spec";
+} from "@rookie/html-runtime-contract";
+import type { VideoSpec } from "@rookie/video-spec";
 import { gradeLayer } from "./grade";
 import { browserAudio } from "./browser-audio";
 import { canvasOf, svg } from "./media";
@@ -118,7 +118,7 @@ async function paint(frame:number, supplied?:FrameOverrides) {
   const ids=new Set(visible.map(c=>c.clip_id));
   for(const [id,layer] of layers) if(!ids.has(id)){ layer.dispose(); layers.delete(id); }
   const work: Promise<void>[]=[];
-  if(program) work.push(program.draw(frame));
+  if(program) work.push(program.draw(frame + (scene.program?.frame_offset ?? 0)));
   for(const clip of visible) {
     let layer=layers.get(clip.clip_id);
     if(!layer) {

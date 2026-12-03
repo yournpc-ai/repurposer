@@ -296,7 +296,7 @@ Scene 只组织叙事范围，不限定为“文字幕/网页幕/视频幕”，
 
 | 层 | 职责与数据边界 |
 | --- | --- |
-| HTML/WebGL 渲染与动效内核 | 宿主按作品绝对帧定位。渲染器用 `@repurposer/motion-math` 求几何与排印参数，同步提交 DOM/SVG 或显式绘制 WebGL 后完成 seek。对象身份与时间窗归属 `CompositionVersion`。 |
+| HTML/WebGL 渲染与动效内核 | 宿主按作品绝对帧定位。渲染器用 `@rookie/motion-math` 求几何与排印参数，同步提交 DOM/SVG 或显式绘制 WebGL 后完成 seek。对象身份与时间窗归属 `CompositionVersion`。 |
 | FCP 多轨原子时间轴与 Word Ruler | 视觉、人声、字幕、音乐和音效独立落位。逐词激活读取作品时间的半开窗 `[start_s, end_s)`。 |
 | Style System v2 | `StyleGuideV2` 记录调色、主题极性、字体轴、生图媒介、光影质感和运动曲线。`auto` 接受自动选风，`custom` 可通过 Add style 的 `reference_asset_ids` 引用素材。 |
 | 导演总账本、Skills 与视觉自检 | 导演结合剧情逐段决定构图、切点和字幕密度，编排时间轴与原语。总账本记录决策，Contact Sheet 与版本对照用于审片。 |

@@ -11,16 +11,7 @@ import { Agent, fetch, ProxyAgent } from "undici";
 
 /**
  * Source staging: a video-spec's remote `source.url` is downloaded once into a
- * local cache and served back to Remotion over loopback (`/cache/*` in
- * server.ts).
- *
- * Why: Remotion's internal asset fetch is a raw `node:https` GET — it ignores
- * HTTPS_PROXY, has no usable timeout of ours, and downloads the WHOLE source
- * inside the frame-extraction delayRender budget. A slow origin (observed
- * ~300 KB/s from TOS, 63 MB source ≈ 200 s) then surfaces as an opaque 178 s
- * delayRender timeout and a 500. Staging decouples download from rendering:
- * our own proxy-aware fetch with our own timeouts, deduped per URL so the N
- * clips of one run share a single download.
+ * local cache. Proxy-aware downloads are deduplicated per URL.
  *
  * 素材源缓存 (2026-10-07): this dir is SHARED with the api side
  * (providers/storage.download_to_cache) — the render payload's optional

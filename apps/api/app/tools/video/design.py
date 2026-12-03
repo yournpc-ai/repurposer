@@ -24,22 +24,15 @@ from app.editing.edits import (
     AddClip,
     AddTrack,
     BindSource,
-    ClipEntityWrite,
-    EntityWrites,
     Op,
-    apply_entity_writes_raw,
     apply_ops,
 )
 from app.editing.presets import PresetError, expand_preset
 from app.editing.schemas import (
     Clip,
     CompositionContent,
-    GeneratorObject,
     ImageObject,
     LayoutBox,
-    RemotionProjectSource,
-    RemotionResource,
-    RemotionSourceFile,
     Scene,
     SpeechObject,
     TimeRange,
@@ -62,7 +55,6 @@ from app.models.schemas import (
     AssetType,
 )
 from app.models.tables import Asset, Output, Project, SourceSnapshot
-from app.skills.loading import SkillCreativeContext
 from app.tools.research.capture import (
     CapturePlan,
     CaptureRequest,
@@ -105,18 +97,6 @@ class CandidateDesignError(DesignError):
         super().__init__(message)
         self.issues = errors or [{"loc": [], "type": "content_validation", "msg": message}]
         self.working_content = deepcopy(working_content)
-
-
-
-
-class SkillGeneratorPlacement(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    resource_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")
-    scene_id: str | None = Field(default=None, description="首稿由服务端绑定当前 shot，省略。")
-    track_id: str | None = Field(default=None, description="省略时使用主视觉轨。")
-    clip_id: str | None = Field(default=None, description="首稿由服务端生成稳定 ID，省略。")
-    layout: LayoutBox | None = None
 
 
 class CompositionScenePlan(BaseModel):
@@ -198,10 +178,6 @@ class CompositionSceneAuthoring(BaseModel):
         default=None,
         description="可选，设置来源在布局内的固定变换，不逐帧跟踪或创建 crop_track。",
     )
-    skill_resource: SkillGeneratorPlacement | None = Field(
-        default=None,
-        description="当前绑定外部 Skill 已声明的受控 Generator 及其场景、轨道位置。",
-    )
     headline: str | None = Field(
         default=None, min_length=1, max_length=9000,
         description="title-lockup 的原生主标题。items 非空时省略 headline。",
@@ -229,9 +205,8 @@ class CompositionSceneAuthoring(BaseModel):
 
     @model_validator(mode="after")
     def _expressible_scene(self) -> "CompositionSceneAuthoring":
-        if (self.snapshot_id is None and self.headline is None and not self.items and self.skill_resource is None
-                and getattr(self, "visual_component", None) is None):
-            raise ValueError("a scene needs a frozen source, headline, native items or a declared Skill Generator")
+        if self.snapshot_id is None and self.headline is None and not self.items:
+            raise ValueError("a scene needs a frozen source, headline, or native items")
         if self.supporting_text is not None and self.headline is None:
             raise ValueError("supporting_text needs a headline")
         if self.items and self.headline is not None:
@@ -264,8 +239,6 @@ class CompositionSceneAuthoring(BaseModel):
         ):
             raise ValueError("narration_language and narration_voice_id require narration")
         return self
-
-
 
 
 _EXPLICIT_CONSTRAINT_FIELDS = ("scene_count", "target_seconds", "fps", "aspect", "background")
@@ -373,8 +346,6 @@ def explicit_design_constraints(
     for words in statements or [user_text]:
         resolved.update(_constraint_text_values(words))
     return resolved
-
-
 
 
 class CaptureUnavailable(DesignError):
@@ -502,8 +473,6 @@ async def _ready_web_pages(db, *, project_id, owner_id, asset_ids=None, urls=Non
     return ready
 
 
-
-
 def _view_facts(snapshots: list[SourceSnapshot]) -> list[ViewFact]:
     """Every captured view, in preference order (fold first per page, bind
     order across pages); a view with unreadable facts is skipped, never
@@ -544,16 +513,6 @@ def _view_facts(snapshots: list[SourceSnapshot]) -> list[ViewFact]:
                 )
             )
     return views
-
-
-
-
-
-
-
-
-
-
 
 
 def _label_web_view_resources(resources: list[dict[str, Any]], views: list[ViewFact]) -> None:
@@ -773,10 +732,6 @@ async def _fixed_media_inputs(
     return items
 
 
-
-
-
-
 async def _execute_capture_plan(
     db: AsyncSession,
     *,
@@ -807,149 +762,6 @@ async def _execute_capture_plan(
         if time.monotonic() >= deadline:
             raise CaptureSettleTimeout("the final webpage capture is still running; no storyboard version was written")
         await asyncio.sleep(_CAPTURE_SETTLE_POLL_S)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-async def _place_skill_generator(
-    db: AsyncSession,
-    *,
-    owner_id: UUID,
-    project_id: UUID,
-    content: dict[str, Any],
-    placement: SkillGeneratorPlacement,
-    skill: SkillCreativeContext | None,
-    package: Any,
-) -> tuple[dict[str, Any], str]:
-    from sqlalchemy.dialects.postgresql import insert
-
-    from app.tools.video.components import (
-        _MAX_RESOURCE_BYTES,
-        _MAX_TOTAL_RESOURCE_BYTES,
-        assert_component_bake_enabled,
-    )
-    from app.tools.video.preparation import store_source_bytes
-
-    assert_component_bake_enabled()
-    if skill is None or package is None or (
-        package.owner_id != owner_id or package.package_identity != skill.version.id
-    ):
-        raise DesignError("select a Generator from the current bound external Skill version")
-    if not placement.scene_id or not placement.track_id or not placement.clip_id:
-        raise DesignError("the host must bind the Generator's scene, track and clip")
-    declaration, declaration_digest = await package.generator_declaration(placement.resource_id)
-    scene = next((s for s in content["scenes"] if s["scene_id"] == placement.scene_id), None)
-    track = next(
-        (t for t in content["timeline"]["tracks"] if t["track_id"] == placement.track_id),
-        None,
-    )
-    if scene is None or track is None or track.get("kind") != "visual":
-        raise DesignError(
-            f"skill_resource requires Scene {placement.scene_id!r} and visual Track "
-            f"{placement.track_id!r}; create missing entities in scenes and tracks in this write"
-        )
-    settings = VersionSettings.model_validate(content.get("settings"))
-    output = declaration.output
-    span = scene["range"]
-    if (span["end"] - span["start"]) * output.fps != output.duration_frames * settings.timebase:
-        raise DesignError("the target Scene duration must match the declared Skill Generator duration")
-
-    files = []
-    for path in declaration.files:
-        if not path.startswith(("demos/", "template/")):
-            raise DesignError("Skill Generator source must be declared under demos/ or template/")
-        source = await package.reader.read_text(path)
-        files.append(RemotionSourceFile(path=path, content=source.text, digest=source.digest))
-    bindings = {
-        path: await package.fixed_image_binding(package_path)
-        for path, package_path in declaration.resources.items()
-    }
-    if (
-        any(b["byte_size"] > _MAX_RESOURCE_BYTES for b in bindings.values())
-        or sum(b["byte_size"] for b in bindings.values()) > _MAX_TOTAL_RESOURCE_BYTES
-    ):
-        raise DesignError("declared Skill Generator images exceed the component resource budget")
-    project = RemotionProjectSource(
-        entry=declaration.entry,
-        composition_id=declaration.composition_id,
-        files=files,
-        props_schema={},
-        resources=[
-            RemotionResource(
-                path=path,
-                snapshot_id=binding["snapshot_id"],
-                snapshot_digest=binding["snapshot_digest"],
-                content_type=binding["content_type"],
-            )
-            for path, binding in bindings.items()
-        ],
-    )
-    clip = Clip(
-        clip_id=placement.clip_id,
-        scene_id=placement.scene_id,
-        range=span,
-        object=GeneratorObject(
-            kind="generator",
-            object_id=placement.clip_id,
-            producer="remotion-project",
-            project=project,
-            output=output,
-            layout=placement.layout or LayoutBox(x=0, y=0, width=settings.width, height=settings.height),
-        ),
-    )
-    candidate = apply_entity_writes_raw(
-        content, EntityWrites(clips=[ClipEntityWrite(track_id=placement.track_id, clip=clip)])
-    )
-    for resource in project.resources:
-        binding = bindings[resource.path]
-        data = await package.reader.read_media(binding["path"])
-        suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[resource.content_type]
-        key, digest = await store_source_bytes(data, suffix, resource.content_type)
-        await db.execute(insert(SourceSnapshot).values(
-            id=resource.snapshot_id,
-            owner_id=owner_id,
-            origin_project_id=project_id,
-            kind="image",
-            storage_key=key,
-            digest=digest,
-            meta={
-                "content_type": resource.content_type,
-                "origin": "external_skill_package",
-                "skill_version_id": str(skill.version.id),
-                "package_path": binding["path"],
-            },
-        ).on_conflict_do_nothing(index_elements=[SourceSnapshot.id]))
-    return candidate, declaration_digest
 
 
 def _scene_plan_write(
@@ -1395,12 +1207,6 @@ async def _expand_scene_authoring(
     return candidate.model_dump(mode="json")
 
 
-
-
-
-
-
-
 async def prepare_video_materials(
     *,
     owner_id: UUID,
@@ -1411,7 +1217,7 @@ async def prepare_video_materials(
     """Commit immutable source preparation independently of any later design."""
     from app.agents.tool_progress import report_progress
     from app.pipeline.assets import create_web_page_assets_committed_from_urls
-    from app.tools.video.preparation import canonical_resource, snapshot_web_generator_resources
+    from app.tools.video.preparation import canonical_resource, snapshot_web_image_resources
 
     async with AsyncSessionLocal() as db:
         snapshots: list[SourceSnapshot] = []
@@ -1480,7 +1286,7 @@ async def prepare_video_materials(
         for asset in web_assets:
             web_snapshot = await snapshot_web_asset(db, asset, owner_id=owner_id)
             snapshots.append(web_snapshot)
-            snapshots.extend(await snapshot_web_generator_resources(
+            snapshots.extend(await snapshot_web_image_resources(
                 db, owner_id=owner_id, web_snapshot=web_snapshot,
             ))
         reference_documents: list[dict[str, Any]] = []
@@ -1577,7 +1383,7 @@ async def prepare_video_materials(
                     if target.snapshot_id == source.id and target.view_id
                 }
                 if view_ids:
-                    snapshots.extend(await snapshot_web_generator_resources(
+                    snapshots.extend(await snapshot_web_image_resources(
                         db, owner_id=owner_id, web_snapshot=source, view_ids=view_ids,
                     ))
         snapshots = list({snapshot.id: snapshot for snapshot in snapshots}.values())
@@ -1628,7 +1434,7 @@ async def capture_video_web(
     request: CaptureRequest,
 ) -> tuple[dict[str, Any], list[Any]]:
     """Bind and mechanically compile a generic CaptureRequest, then return partials."""
-    from app.tools.video.preparation import canonical_resource, snapshot_web_generator_resources
+    from app.tools.video.preparation import canonical_resource, snapshot_web_image_resources
 
     async with AsyncSessionLocal() as db:
         source = await db.get(SourceSnapshot, request.source_snapshot_id)
@@ -1648,7 +1454,7 @@ async def capture_video_web(
         )
         derivation_issues: list[dict[str, str]] = []
         snapshots = [snapshot]
-        snapshots.extend(await snapshot_web_generator_resources(
+        snapshots.extend(await snapshot_web_image_resources(
             db, owner_id=owner_id, web_snapshot=snapshot, issues=derivation_issues,
         ))
         await db.commit()

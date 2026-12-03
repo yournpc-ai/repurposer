@@ -7,7 +7,7 @@ Range requests and delivery are handled entirely by the object store.
 ``?proxy=1`` streams the bytes through the API instead of redirecting, for
 callers that ``fetch()`` the file programmatically: the 307 hop to the storage
 origin is subject to CORS, and the bucket does not send ``Vary: Origin`` — a
-no-cors ``<video>`` copy of the same object (e.g. a Remotion preview) poisons
+no-cors ``<video>`` copy of the same object (e.g. a browser preview) poisons
 the browser cache and makes later CORS fetches fail with "no ACAO header".
 """
 

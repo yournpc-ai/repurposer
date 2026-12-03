@@ -10,7 +10,6 @@ import type {
   ActivitySemanticDetail,
   WorkTrailEntry,
   ActivityRowFrame,
-  ComponentClipReceipt,
   NativeJobReceipt,
   NowRowPayload,
   MusicSearchReceipt,
@@ -267,45 +266,6 @@ function VideoReviewEvidence({ receipt }: { receipt: VideoReviewReceipt }) {
   )
 }
 
-function ComponentEvidence({
-  components,
-  nested = false,
-}: {
-  components: ComponentClipReceipt[]
-  nested?: boolean
-}) {
-  const { t } = useTranslation()
-  return (
-    <div className={cn("flex flex-col gap-3 py-1 text-xs", !nested && "ml-5")}>
-      {components.map((component) => (
-        <div key={component.clip_id} className="flex flex-col gap-1">
-          <span className="text-meta-foreground">
-            {t("chat.activityReceipt.component.title", { clip: component.clip_id })}
-          </span>
-          <img
-            src={component.poster_url}
-            alt={t("chat.activityReceipt.component.posterAlt", { clip: component.clip_id })}
-            className="w-full max-w-sm rounded-md"
-          />
-          <span className="text-muted-foreground">
-            {t("chat.activityReceipt.component.previewFrame", { frame: component.preview_frame })}
-          </span>
-          <span className="text-muted-foreground">
-            {t("chat.activityReceipt.component.dynamicSamples", {
-              frames: component.dynamic_sample_frames.join(", "),
-            })}
-          </span>
-          <span className="break-all text-meta-foreground" title={component.media_digest}>
-            {t("chat.activityReceipt.component.fixedMedia", {
-              digest: component.media_digest.slice(0, 12),
-            })}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 function VideoRevisionEvidence({ receipt }: { receipt: VideoRevisionReceipt }) {
   const { t } = useTranslation()
   const fields = (changes: string[]) =>
@@ -365,7 +325,6 @@ function VideoRevisionEvidence({ receipt }: { receipt: VideoRevisionReceipt }) {
           {t("chat.activityReceipt.revision.transitions")}
         </span>
       )}
-      {receipt.components.length > 0 && <ComponentEvidence components={receipt.components} nested />}
     </div>
   )
 }
@@ -493,8 +452,6 @@ function ActivityEvidence({ receipt }: { receipt: ActivityReceipt }) {
   switch (receipt.kind) {
     case "video_review":
       return <VideoReviewEvidence receipt={receipt} />
-    case "component":
-      return <ComponentEvidence components={receipt.components} />
     case "video_revision":
       return <VideoRevisionEvidence receipt={receipt} />
     case "sfx_search":
@@ -582,8 +539,6 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   // Timeline inspection & direct editing
   inspect_timeline: "inspectClips",
   inspect_clip: "inspectClip",
-  insert_visual_component: "insertVisualComponent",
-  update_visual_component: "updateVisualComponent",
   set_composition_style: "setCompositionStyle",
   insert_text: "insertText",
   edit_text: "editText",

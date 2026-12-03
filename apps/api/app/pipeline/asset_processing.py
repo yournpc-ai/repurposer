@@ -49,7 +49,7 @@ from app.pipeline.extraction import extract_text, render_pdf_pages_and_upload
 from app.pipeline.prosody import prosody_processor
 from app.pipeline.visual_anchors import visual_anchors_processor
 from app.pipeline.web_capture import web_capture_processor
-from app.providers.storage import download_to_cache, get_project_output_dir
+from app.providers.storage import download_to_cache, get_project_output_dir, library_dir
 from app.tools.world import upsert_page_reading
 
 logger = structlog.get_logger()
@@ -234,7 +234,8 @@ async def _slides_processor(asset: Asset, prior: ProcessResult) -> ProcessResult
         return ProcessResult()
     slide_pages: list[str] | None = None
     if asset.file_url.lower().endswith(".pdf"):
-        prefix = f"{get_project_output_dir(asset.project_id, asset.user_id)}/slides-{asset.id}"
+        prefix = (f"{get_project_output_dir(asset.project_id, asset.user_id)}/slides-{asset.id}"
+                  if asset.project_id else f"{library_dir(asset.user_id, asset.id)}/slides")
         pages = await render_pdf_pages_and_upload(
             asset.file_url, prefix, local_path=prior.local_path
         )
@@ -538,7 +539,11 @@ async def _process_asset(asset_id: UUID, token: UUID) -> None:
             if result.slide_pages is not None:
                 asset.slide_pages = result.slide_pages
             if result.meta:
-                asset.meta = result.meta
+                # Keep upload/generation provenance while replacing processor facts.
+                lineage = {k: v for k, v in (asset.meta or {}).items() if k in {
+                    "prompt", "model", "seed", "reference_asset_ids", "camera_motion", "tags"
+                }}
+                asset.meta = {**result.meta, **lineage}
             _clear_processing_stage(asset)
             asset.processed_at = datetime.now(UTC)
             asset.claim_token = asset.lease_until = None

@@ -712,9 +712,9 @@ def test_opaque_and_transparent_element_resources_have_real_fixed_consumption():
     opaque = preparation.canonical_resource(SourceSnapshot(**base, meta={**common["meta"], "transparent": False}))
     raw_alpha = preparation.canonical_resource(SourceSnapshot(**base, meta={**common["meta"], "transparent": True}))
     canvas_alpha = preparation.canonical_resource(SourceSnapshot(**base, meta={**common["meta"], "transparent": True, "full_canvas": True}))
-    assert opaque["consumption"] == "generator_resource" and opaque["fixed_resource"]["path"].endswith(".png")
+    assert opaque["consumption"] == "image_resource" and opaque["fixed_resource"]["path"].endswith(".png")
     assert raw_alpha["consumption"] == "lineage_only" and "fixed_resource" not in raw_alpha
-    assert canvas_alpha["consumption"] == "generator_resource" and canvas_alpha["fixed_resource"]
+    assert canvas_alpha["consumption"] == "image_resource" and canvas_alpha["fixed_resource"]
 
 
 def test_partial_capture_snapshot_does_not_require_failed_peer_views():

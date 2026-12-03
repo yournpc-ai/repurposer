@@ -90,8 +90,7 @@ def installed_promo(tmp_path, monkeypatch):
 def cleanup_calls(monkeypatch):
     projects = import_module("app.pipeline.routes.projects")
     unlink, prefix = AsyncMock(), AsyncMock()
-    monkeypatch.setattr(projects, "storage", SimpleNamespace(delete=unlink))
-    monkeypatch.setattr(projects, "delete_project_files", prefix)
+    monkeypatch.setattr(projects, "storage", SimpleNamespace(delete=unlink, delete_project_files=prefix))
     return unlink, prefix
 
 

@@ -5,7 +5,7 @@ and ``SkillBlueprintV1.style``. Discovery metadata (``name``, ``desc``, ``bgm_mo
 ``sfx_palette``) lives in ``STYLE_PRESET_CATALOG`` and NEVER enters ``content_digest``
 or ``video-spec``.
 
-Mirror contract: ``packages/video-remotion/src/engine/styles.ts`` implements the
+Mirror contract: ``packages/video-spec/src/styles.ts`` implements the
 exact same presets and W3C relative-luminance contrast algorithm. Core tests verify
 zero drift across all presets and custom override combinations via Node subprocess.
 """
@@ -110,7 +110,7 @@ class ResolvedStyleTokens(TypedDict):
     caption_style: CaptionStyleToken
 
 
-# Closed deterministic token table (mirrors packages/video-remotion/src/engine/styles.ts).
+# Closed deterministic token table (mirrors packages/video-spec/src/styles.ts).
 STYLE_PRESETS: dict[StylePresetId, ResolvedStyleTokens] = {
     "institutional_dark": {
         "preset_id": "institutional_dark",

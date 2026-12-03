@@ -1,4 +1,4 @@
-import type { VideoColorGrade } from "@repurposer/video-spec";
+import type { VideoColorGrade } from "@rookie/video-spec";
 import { svg } from "./media";
 
 let nextId = 0;

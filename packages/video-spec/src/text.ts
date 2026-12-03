@@ -1,7 +1,7 @@
 /**
  * Renderer-neutral TextPart derivation. Mirrors app/editing/animation.py:
  * Unicode-scalar ranges, explicit newline layout units and stable content/
- * range IDs. No DOM, React or Remotion participates in segmentation.
+ * range IDs. No renderer participates in segmentation.
  */
 
 export const SEGMENTATION_VERSION = "scalar-grapheme-v1";

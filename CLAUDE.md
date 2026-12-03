@@ -123,9 +123,9 @@ t("home.allProjects", { count: projects.length })
 
 ## Video Editor & Rendering
 
-原生作品从 `video-spec` 编译为可寻帧 HTML。CDP 逐帧导出，Live Workbench 按版本和摘要挂载沙箱 iframe。画面按幕缓存，标准 FFmpeg 将人声（voice）、音乐（music）、设计音效（sfx）与实录拟音（foley）混合后独立缓存。生产链路使用 `@repurposer/motion-math` 的蒙版、排印与运动曲线。含完整自定义 TSX 工程的版本在隔离 Remotion runner 中逐帧渲染。`GeneratorObject` 通过 `draw-2d`、`image-generation` 或隔离的 `remotion-project` 提前固定媒体。历史 Output 固定原版本与字节，原生文字、字幕、声音可独立修改。[渲染合同](docs/RENDERING.md)
+原生作品从 `video-spec` 编译为可寻帧 HTML。CDP 逐帧导出，Live Workbench 按版本和摘要挂载沙箱 iframe。画面按幕缓存，标准 FFmpeg 将人声（voice）、音乐（music）、设计音效（sfx）与实录拟音（foley）混合后独立缓存。生产链路使用运动数学包的蒙版、排印与运动曲线。当前正在按 [跨会话总进度章程](docs/tasks/nextgen-video-engine-and-creation-plan.md) 执行 Wave 0–3 新代收口：workspace 包统一使用 `@rookie/*`、彻底退役 Remotion / `GeneratorObject`（收敛到纯 HTML `SceneProgram` 与 Asset-first 生成入库）、TOS 严格区分 `{user_id}/library/` 用户永久资产库与 `{user_id}/projects/{project_id}/` 项目目录，并统一 `Use template` 与 `Use prompt` 入口。[渲染合同](docs/RENDERING.md)
 
-Agent 从参考片与许可明确的视觉素材取证，按导演总账本组合镜头。通用模板经 `templatize` 脱敏并校验授权。首页 `Templates` 标签的 `Use template` 打开编号槽位，其他标签用 `Use prompt` 预填提示词。[当前规划](docs/tasks/nextgen-video-engine-and-creation-plan.md)
+Agent 从参考片与许可明确的视觉素材取证，按导演总账本组合镜头；Skill 以细粒度具体场景拆解、提供 `/` 专属占位提示并坚持启发式参考菜单（不做死板禁令）。历史 Output 固定原版本与字节，原生文字、字幕、声音可独立修改。[当前总章程](docs/tasks/nextgen-video-engine-and-creation-plan.md)
 
 
 ## Error Handling & Toasts
@@ -153,10 +153,10 @@ Agent 从参考片与许可明确的视觉素材取证，按导演总账本组�
 
 **部署前检查**（统一经根目录 `Makefile` 运行，按改动面全绿才可部署）：
 
-1. `make test-fast` 快速门禁（API `unit`、四个共享 TS 包 `video-spec` / `sound-engine` / `html-runtime-contract` / `motion-math`，以及 Web `tsc`）。
+1. `make test-fast` 快速门禁（API `unit`、共享 TS 包与 Web `tsc`）。
 2. Chat-Origin 与全量 API 确定性测试：`make test-chat` / `make test-api`（不调用真实模型、不执行付费制作；会话级一次性 PostgreSQL + 每测毫秒级表清理）。
 3. Web 与 Render：`make test-web`（`tsc` + Vitest 含 i18n parity）、`make test-render`（`tsc` + Node 测试）；整仓确定性总门禁 `make test-all`。
-4. 真实视听评测（按需授权）：`make eval-chat SCENARIO=native_scene_promo`（独立临时 PostgreSQL + `local://` 存储，产出 `eval_scorecard.json` 与 `EVAL_REPORT.md`）。
+4. **主业务回归与真实视听评测（总回归门禁）**：Layer 0/1/2 的确定性测试只守数学、权限、计费、迁移与管道不退化；**核心产品行为与剪辑质量的主回归必须从真实用户多轮 Chat 对话（Case 表）出发**，按 [总章程 WS-3A](docs/tasks/nextgen-video-engine-and-creation-plan.md#ws-3a-chat-origin-多轮回归-case-表与全真验收门禁) 覆盖开场提问、拍板、多轮局改、音画导出与跨会话资产复用（`make eval-chat SCENARIO=...`）。在当前迭代 Wave 0–2 落地前，禁止用过时基线的评测替代新基线验收。
 
 真实浏览器交互、最终动态视听、生产环境与公开发布仍需对应人工验收；确定性测试或评测脚本通过不能替代这些证据。失败先归因机制，禁止为放行削弱断言。运行与故障处置细则归 `docs/TESTING.md` 与 `docs/VERIFICATION.md`。
 

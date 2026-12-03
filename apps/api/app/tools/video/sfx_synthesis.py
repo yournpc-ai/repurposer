@@ -1,4 +1,4 @@
-"""Deterministic SFX synthesis via @repurposer/sound-engine on the render service.
+"""Deterministic SFX synthesis via @rookie/sound-engine on the render service.
 
 Zero new SQL tables: stores synthesized 48 kHz stereo PCM16 WAV as a fixed project
 SourceSnapshot with typed versioned `SoundRecipeOrigin` in `meta["origin"]`,
@@ -19,6 +19,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 import httpx
 from sqlalchemy import select
 
+from app.providers import storage
 from app.config import settings
 from app.editing.catalog import build_sound_spec, sound_spec_digest
 from app.editing.sources import register_snapshot
@@ -136,8 +137,8 @@ async def _synthesize_and_persist(
     )
     if not report.media_facts["decode"]["fully_decoded"]:
         raise SfxSynthesisError("Synthesized SFX WAV failed decode verification.")
-    analysis_ref = await store_media_analysis(report)
-    storage_key, stored_digest = await store_source_bytes(wav_bytes, ".wav", "audio/wav")
+    analysis_ref = await store_media_analysis(report, directory=storage.snapshot_dir(owner_id, project_id))
+    storage_key, stored_digest = await store_source_bytes(wav_bytes, ".wav", "audio/wav", directory=storage.snapshot_dir(owner_id, project_id))
     if stored_digest != wav_digest:
         raise SfxSynthesisError("Stored WAV digest mismatch.")
 

@@ -69,22 +69,6 @@ class VideoReviewReceipt(BaseModel):
     scope: VideoReviewScopeReceipt
 
 
-class ComponentClipReceipt(BaseModel):
-    clip_id: str = Field(min_length=1)
-    program_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    media_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    poster_url: str = Field(min_length=1)
-    preview_frame: int = Field(ge=0)
-    dynamic_sample_frames: list[int] = Field(min_length=2)
-    duration_frames: int = Field(gt=0)
-    fps: int = Field(gt=0)
-
-
-class ComponentReceipt(BaseModel):
-    kind: Literal["component"] = "component"
-    components: list[ComponentClipReceipt] = Field(min_length=1)
-
-
 class VideoRevisionMovedSceneReceipt(BaseModel):
     scene_id: str = Field(min_length=1)
     from_seconds: float = Field(ge=0, allow_inf_nan=False)
@@ -122,7 +106,6 @@ class VideoRevisionReceipt(BaseModel):
     scenes: VideoRevisionSceneReceipt
     clips: VideoRevisionClipReceipt
     transitions_changed: bool
-    components: list[ComponentClipReceipt] = []
 
 
 class AudioCandidateReceipt(BaseModel):
@@ -185,7 +168,6 @@ class VoiceSelectionReceipt(BaseModel):
 
 ActivityReceipt = (
     VideoReviewReceipt
-    | ComponentReceipt
     | VideoRevisionReceipt
     | SfxSearchReceipt
     | SfxImportReceipt
@@ -236,71 +218,8 @@ def video_review_receipt(report: Mapping[str, Any]) -> VideoReviewReceipt | None
     )
 
 
-def _component_clip_evidence(
-    read: Mapping[str, Any], *, clip_ids: set[str] | None = None
-) -> list[ComponentClipReceipt]:
-    """Join saved component clips to their exact enriched preview facts."""
-    storyboard = read.get("storyboard")
-    if not isinstance(storyboard, Mapping):
-        return []
-    clips = [
-        clip
-        for scene in storyboard.get("scenes", [])
-        if isinstance(scene, Mapping)
-        for clip in scene.get("clips", [])
-        if isinstance(clip, Mapping)
-    ] + [
-        clip
-        for clip in storyboard.get("unassigned_clips", [])
-        if isinstance(clip, Mapping)
-    ]
-    by_id = {
-        clip.get("clip_id"): clip
-        for clip in clips
-        if isinstance(clip.get("clip_id"), str)
-        and clip.get("producer") == "remotion-project"
-    }
-    previews = read.get("generator_previews")
-    if not isinstance(previews, list):
-        return []
-
-    evidence: list[ComponentClipReceipt] = []
-    for preview in previews:
-        if not isinstance(preview, Mapping):
-            continue
-        clip_id = preview.get("clip_id")
-        clip = by_id.get(clip_id)
-        if clip is None or (clip_ids is not None and clip_id not in clip_ids):
-            continue
-        if preview.get("program_digest") != clip.get("program_digest"):
-            continue
-        diagnostics = preview.get("diagnostics")
-        output = preview.get("output")
-        if not isinstance(diagnostics, Mapping) or not isinstance(output, Mapping):
-            continue
-        try:
-            evidence.append(ComponentClipReceipt.model_validate({
-                "clip_id": clip_id,
-                "program_digest": preview["program_digest"],
-                "media_digest": preview["media_digest"],
-                "poster_url": preview["poster_url"],
-                "preview_frame": diagnostics["preview_frame"],
-                "dynamic_sample_frames": diagnostics["dynamic_sample_frames"],
-                "duration_frames": output["duration_frames"],
-                "fps": output["fps"],
-            }))
-        except (KeyError, TypeError, ValueError):
-            continue
-    return evidence
-
-
-def component_receipt(read: Mapping[str, Any]) -> ComponentReceipt | None:
-    components = _component_clip_evidence(read)
-    return ComponentReceipt(components=components) if components else None
-
-
 def video_revision_receipt(
-    read: Mapping[str, Any], *, component_clip_ids: set[str] | None = None
+    read: Mapping[str, Any]
 ) -> VideoRevisionReceipt | None:
     """Project the system delta, dropping raw before/after values and code."""
     change_set = read.get("change_set")
@@ -313,7 +232,6 @@ def video_revision_receipt(
             scenes=VideoRevisionSceneReceipt.model_validate(change_set.get("scenes") or {}),
             clips=VideoRevisionClipReceipt.model_validate(change_set.get("clips") or {}),
             transitions_changed="transitions" in change_set,
-            components=_component_clip_evidence(read, clip_ids=component_clip_ids),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
@@ -381,8 +299,6 @@ def voice_selection_receipt(
 
 __all__ = [
     "ActivityReceipt",
-    "ComponentClipReceipt",
-    "ComponentReceipt",
     "MusicSearchReceipt",
     "MusicSelectionReceipt",
     "SfxImportReceipt",
@@ -391,7 +307,6 @@ __all__ = [
     "VideoRevisionReceipt",
     "VoiceSearchReceipt",
     "VoiceSelectionReceipt",
-    "component_receipt",
     "music_search_receipt",
     "music_selection_receipt",
     "sfx_import_receipt",

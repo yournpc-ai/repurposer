@@ -71,6 +71,7 @@ export interface MentionCandidate {
   /** Serialized chip label when it carries more identity than the picker row. */
   chipLabel?: string
   hint?: string
+  group?: "project" | "library"
   icon?: AppIcon
 }
 
@@ -121,6 +122,7 @@ export function outputMentionLabel(
 export interface MentionContext {
   /** The composer's attached files (pre-upload — the name IS the identity,
    * deduped on attach). */
+  library?: { id: string; title: string; type: string }[]
   files?: { name: string; kind: MentionFileKind }[]
   /** A project's settled assets (chat surfaces) — same asset family, named
    * by title. */
@@ -147,11 +149,18 @@ export type MentionTypeDef = {
  * serializes into the sentence as `@label`, so the intent agent reads which
  * file the instruction points at. */
 async function assetSource(ctx: MentionContext): Promise<MentionCandidate[]> {
-  return [...(ctx.files ?? []), ...(ctx.assets ?? [])].map((f) => ({
+  const project: MentionCandidate[] = [...(ctx.files ?? []), ...(ctx.assets ?? [])].map((f) => ({
     id: ("id" in f && typeof f.id === "string" ? f.id : undefined) || f.name,
+    group: "project",
     label: f.name,
     hint: i18n.t(`mentions.fileType.${f.kind}`),
   }))
+  return [...project, ...(ctx.library ?? []).map((asset): MentionCandidate => ({
+    id: asset.id,
+    group: "library",
+    label: asset.title,
+    hint: i18n.t(`mentions.fileType.${assetTypeKind(asset.type)}`),
+  }))]
 }
 
 /** Output candidates = the project's outputs (reference family, MENTIONS

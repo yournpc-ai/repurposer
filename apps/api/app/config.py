@@ -154,7 +154,7 @@ class Settings(BaseSettings):
     # HTML fetch half's body cap (the grounding manifest's source).
     web_capture_html_max_bytes: int = 2 * 1024 * 1024
 
-    # Video render service (Remotion, apps/render — black box: spec -> MP4+SRT)
+    # Video render service (HTML + CDP, apps/render: spec -> MP4)
     render_url: str = "http://localhost:3001/render"
     # Public base of this API, used to absolutize source URLs the render service
     # fetches (video-spec stores relative stream URLs via the storage seam).

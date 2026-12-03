@@ -5,8 +5,8 @@ Repurposer is a professional AI video editor operated through natural language. 
 Complex edits should grow from a few composable actions. Four capabilities serve this editing loop:
 
 - **Native Tools** inspect sources, edit tracks, clips, objects and audio, preview a version and deliver it. Composition edits use `apply_composition_edits` to save an immutable `CompositionVersion`.
-- **Motion and playback** use HTML and frame-addressable Chromium (CDP) for native compositions. Motion Math drives typography, masks and transitions. Versions containing a custom TSX project render through the isolated Remotion runner. [Rendering contract](docs/RENDERING.md)
-- **Sound Engine v3** runs pure-TS deterministic audio synthesis (`@repurposer/sound-engine`, 24 categories / 80 recipes, 48 kHz stereo WAV) shared across browser Studio Sound Lab and server-side Renderer, controllable directly in Chat via `generate_sfx` and `edit_audio_clip`. [Sound contract](docs/MUSIC_ARCHITECTURE.md)
+- **Motion and playback** use HTML and frame-addressable Chromium (CDP) for native compositions. Motion Math drives typography, masks and transitions. [Rendering contract](docs/RENDERING.md)
+- **Sound Engine v3** runs pure-TS deterministic audio synthesis (`@rookie/sound-engine`, 24 categories / 80 recipes, 48 kHz stereo WAV) shared across browser Studio Sound Lab and server-side Renderer, controllable directly in Chat via `generate_sfx` and `edit_audio_clip`. [Sound contract](docs/MUSIC_ARCHITECTURE.md)
 - **Skills & Dual Master-Clock** dynamically route across 7 built-in skills (`brand-promo`, `kinetic-launch`, `text-animation`, `generative-motion`, `knowledge-explainer`, `talking-head-video`, `vlog-editing`) anchored to either a narration-driven or beat-driven master clock.
 
 Chat shows actual tool activity, live roadmap steps, director `ask_user` cards, previews and auto-delivered MP4 outputs, with a per-turn reasoning effort pill (`low`–`max`, default `xhigh`) in the composer. See the end-to-end Turn / Chat / Tool-Loop architecture and Mermaid flowcharts in [Chat Architecture](docs/CHAT_ARCHITECTURE.md) and [Agent Architecture](docs/AGENT_ARCHITECTURE.md).
@@ -19,7 +19,6 @@ The API and worker live in `apps/api`, Studio in `apps/web`, and the renderer in
 | `packages/html-runtime-contract` | HTML bundle manifest, four audio buses and Live iframe messages |
 | `packages/motion-math` | Deterministic motion, geometry and typography |
 | `packages/sound-engine` | Audio synthesis shared by Studio and Render |
-| `packages/video-remotion` | Shared composition player for custom TSX projects and template previews |
 
 In a project Chat, attach a video and a photo and ask, “Show this photo from seconds 2 to 4 and play that part.” After watching, ask to move the same photo. When ready, request an export and review the quote in Chat. The earlier preview stays attached to its version. [Tested journey and limits](docs/tasks/agent-editor-evidence/iteration-8/final-acceptance/README.md)
 
@@ -90,6 +89,7 @@ docker compose stop db     # Stop
 
 - Default connection string (already in `.env.example`):
   `postgresql+asyncpg://postgres:postgres@localhost:5432/rookie`
+- The historical `rookie-recorded` container on port `65522` is separate from the local development database on port `5432`.
 - Data is persisted in the Docker volume `postgres_data`; `docker compose stop` does not delete data.
 - Note: `./scripts/dev.sh` will automatically launch a `repurposer-db` container via Docker when port 5432 is free;
   if you already started it with `docker compose up -d db` above, the script will skip it automatically and not start a duplicate.
@@ -114,7 +114,7 @@ Once started, open **http://localhost:3000** in your browser.
 | Frontend (Web App) | http://localhost:3000 |
 | Backend (API) | http://localhost:8000 |
 | API Docs (Swagger) | http://localhost:8000/docs |
-| Render Service (HTML + CDP, isolated TSX) | http://localhost:3001 |
+| Render Service (HTML + CDP) | http://localhost:3001 |
 
 > The render service (`apps/render`) is a black box called by the API worker (video-spec → media); formal export uses the saved version and its fixed sources.
 
@@ -124,7 +124,7 @@ No need to install Node / Python locally; run the full stack **db + api + worker
 
 ```bash
 # Full stack (reads .env — MINIMAX_API_KEY and S3_* keys are required;
-# includes db + api + worker + render + offline component-runner sidecar + web)
+# includes db + api + worker + render + web)
 docker compose up -d --build
 # Then visit http://localhost:3000
 ```
@@ -137,7 +137,6 @@ Service orchestration details:
 | `api` | `apps/api/Dockerfile` (uv) | FastAPI, :8000 |
 | `worker` | Same api image, `command: python -m app.worker` | Queue consumer; calls render service |
 | `render` | `apps/render/Dockerfile` (build context = repo root) | HTML + CDP renderer, :3001, with system Chromium and FFmpeg for four-bus audio |
-| `component-runner` | `apps/render/Dockerfile` (target `component-runner`) | Offline sidecar for custom TSX projects |
 | `web` | `apps/web/Dockerfile` (build context = repo root) | TanStack Start SSR, :3000 |
 
 Notes:

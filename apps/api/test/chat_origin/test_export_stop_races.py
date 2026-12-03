@@ -194,7 +194,7 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
     ])
     assert len(llm.calls) == 7
     assert len({json.dumps(c["tools"], ensure_ascii=False).encode() for c in llm.calls}) == 1
-    assert {"insert_visual_component", "update_visual_component"} <= {t["function"]["name"] for t in llm.calls[0]["tools"]}
+    assert {"insert_visual", "update_visual"} <= {t["function"]["name"] for t in llm.calls[0]["tools"]}
     facts = []
     previous = []
     for request in llm.calls:

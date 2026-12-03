@@ -25,7 +25,6 @@ from app.editing.schemas import (
     CompositionContent,
     CropBox,
     Easing,
-    GeneratorObject,
     ImageObject,
     Keyframe,
     LayoutBox,
@@ -742,7 +741,7 @@ def build_set_clip_speed_ops(
     preserve_pitch: bool | None = None,
     ripple: bool = False,
 ) -> tuple[list[Any], dict[str, Any]]:
-    if isinstance(clip.object, (SpeechObject, GeneratorObject)):
+    if isinstance(clip.object, SpeechObject):
         raise ValueError(f"{clip.object.kind} clips do not support set_clip_speed.")
     settings = content.settings
     rate_tb = settings.timebase

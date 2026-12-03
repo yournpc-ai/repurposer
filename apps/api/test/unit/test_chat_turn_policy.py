@@ -104,7 +104,7 @@ def test_editor_wire_is_stable_from_uncaptured_source_to_delivery():
     tools = tools_for_bound_skill(intent_router.tools, None)
     names = [tool.name for tool in tools]
     assert names == sorted(set(names))
-    assert {"insert_visual_component", "update_visual_component", "create_video", "ask_user"} <= set(names)
+    assert {"insert_visual", "update_visual", "create_video", "ask_user"} <= set(names)
     rounds = [
         assemble_video_round({"tools": tools, "user_text": f"Create a promo for {url}", "iteration": i,
                               "snapshot": ContextSnapshot("", resources=resources),
@@ -571,7 +571,7 @@ def test_create_rejection_stops_repeated_or_unproductive_attempts():
     assert video_rejection_stop(other, (first,)) is False
     assert video_rejection_stop(third, (first, other)) is True
     assert video_rejection_stop(ToolRejected(kind="execute_guardrail", tool_name="split_clip", iteration=0, detail="bad", duration_ms=0), (first, other)) is False
-    preview = ToolRejected(kind="execute_guardrail", tool_name="preview_range", iteration=0, detail="generator_preview_failed: registerRoot missing", duration_ms=0)
+    preview = ToolRejected(kind="execute_guardrail", tool_name="preview_range", iteration=0, detail="The HTML renderer cannot yet draw the requested text or shape treatment.", duration_ms=0)
     assert video_rejection_stop(preview, ()) is False
     assert video_rejection_stop(preview, (preview,)) is False
     assert video_rejection_stop(preview, (preview, preview)) is False
@@ -1092,8 +1092,6 @@ async def test_mixed_terminal_and_invalid_member_keep_the_valid_sibling(monkeypa
     ("generate_voice", "No new media. Use the existing voiceover.", "disallowed narration"),
     ("design_voice", "不要旁白", "disallowed narration"),
     ("export_video", "只要草稿", "editable draft"),
-    ("insert_visual_component", "做一幕动效", "create_video"),
-    ("update_visual_component", "修改动效", "create_video"),
 ])
 async def test_editor_guards_precede_media_and_composition_io(name, words, reason):
     from app.chat.editor import execute_editor

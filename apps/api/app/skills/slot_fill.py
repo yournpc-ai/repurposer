@@ -83,7 +83,7 @@ async def _freeze_public_media(db, kind, asset, data, *, owner_id, project_id):
                      else {"width": stream.width, "height": stream.height, "has_audio": bool(container.streams.audio)})
     else:
         raise ValueError(f"Unsupported retained media kind {kind}")
-    key, digest = await store_source_bytes(data, suffix, mime)
+    key, digest = await store_source_bytes(data, suffix, mime, directory=storage.snapshot_dir(owner_id, project_id))
     return await register_snapshot(
         db, owner_id=owner_id, asset=None, kind=kind, storage_key=key, digest=digest,
         duration_ticks=duration, meta={"media": media}, captured_at=datetime.now(UTC),
@@ -100,8 +100,6 @@ def _package_media_kinds(spec):
                 kinds[clip["source"]["url"]] = "image" if obj["kind"] == "web" else obj["kind"]
             if clip.get("audio_override"):
                 kinds[clip["audio_override"]["url"]] = "audio"
-            for r in obj.get("resources", []):
-                kinds[r["url"]] = r["content_type"].split("/", 1)[0]
     return kinds
 
 
@@ -244,22 +242,6 @@ def _video_window(code, snapshot, window, handles, fps, rate, curve=None):
     return {"start": before, "end": end}
 
 
-def _editable_resource(code, resource, snap, fps, clip_frames):
-    suffix = Path(snap.storage_key).suffix
-    formats = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
-               ".mp4": "video/mp4", ".webm": "video/webm"}
-    if suffix not in formats:
-        raise ValueError(f"Unsupported component resource format {suffix}")
-    result = {k: v for k, v in resource.items() if k in {"gain_db", "muted", "playback_rate", "source_start_frame", "source_end_frame"}}
-    if code and snap.kind == "video":
-        start = resource.get("source_start_frame", 0)
-        frames = resource["source_end_frame"] - start if "source_end_frame" in resource else max(
-            1, round(clip_frames * resource.get("playback_rate", 1)))
-        _video_window(code, snap, {"start": 0, "end": frames_to_ticks(
-            frames, SOURCE_TIMEBASE, fps["num"], fps["den"])}, (0, 0), fps, 1)
-        result.update(source_start_frame=0, source_end_frame=frames)
-    return {**result, "path": str(Path(resource["path"]).with_suffix(suffix)),
-            "content_type": formats[suffix], "snapshot_id": snap.id, "snapshot_digest": snap.digest}
 
 
 def _word_windows(windows, text):
@@ -305,7 +287,6 @@ def _editable_clip(timing, demo, slots, texts, snapshots, handles, settings):
                                   **{k: override[k] for k in ("start_frame", "end_frame") if k in override}}
     source = None
     source_slot = None
-    resource_slots = {}
     for slot in slots:
         path, code = slot["slot_path"], slot["code"]
         if path == "source":
@@ -313,25 +294,19 @@ def _editable_clip(timing, demo, slots, texts, snapshots, handles, settings):
         elif path == "object.text":
             obj["text"] = texts[code]
         else:
-            index = int(path.rsplit(".", 1)[1])
-            resource_slots[index] = code
+            raise ValueError(f"Unsupported template slot path: {path}")
     typography = (clip.get("primitives") or {}).get("typography")
     if typography and typography["word_windows"]:
         clip["primitives"] = {**clip["primitives"], "typography": {
             **typography, "word_windows": _word_windows(typography["word_windows"], obj["text"])}}
-    for index, resource in enumerate(obj.get("resources", [])):
-        code = resource_slots.get(index)
-        obj["resources"][index] = _editable_resource(code, resource, snapshots[code or resource["url"]],
-                                                     fps, demo["end_frame"] - demo["start_frame"])
     if source is None and demo["source"]:
         source = snapshots[demo["source"]["url"]]
     if source is not None:
         binding = {"snapshot_id": source.id, "snapshot_digest": source.digest}
         if source.kind in {"audio", "video"}:
             window = timing.get("source_range")
-            if window is None:  # Fixed generator output has no original ClipSource.
-                window = {"start": 0, "end": output_ticks_to_source_ticks(
-                    timing["range"]["end"] - timing["range"]["start"], settings["timebase"])}
+            if window is None:
+                raise ValueError("Time-based template media requires a pinned source range")
             if source_slot:
                 curve = clip.get("source_time_curve")
                 anchored = _video_window(source_slot, source, window, handles, fps, clip.get("playback_rate", 1), curve)

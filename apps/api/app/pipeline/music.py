@@ -26,7 +26,7 @@ from app.providers.llm.base import LLMError
 from app.providers.llm.minimax import minimax_client
 from app.metering import record_media_usage
 from app.models.tables import Music, Output
-from app.providers.storage import delete, exists, read, save
+from app.providers.storage import library_dir, delete, exists, read, save
 
 logger = structlog.get_logger()
 
@@ -165,13 +165,13 @@ def music_file_path(music_id: UUID) -> str:
 
 
 async def persist_music(
-    music_id: UUID, generated: GeneratedMusic | CuratedMusicAudio
+    music_id: UUID, generated: GeneratedMusic | CuratedMusicAudio, *, owner_id: UUID | None = None
 ) -> tuple[str, int]:
     """Upload generated or curated audio bytes to object storage.
 
     Returns (object_key, size). The key is ``music/{music_id}.{ext}``.
     """
-    key = music_file_path(music_id)
+    key = f"{library_dir(owner_id, music_id)}/music.{AUDIO_EXT}" if owner_id else music_file_path(music_id)
     await save(key, generated.audio_bytes, content_type="audio/mpeg")
     return key, len(generated.audio_bytes)
 
@@ -1012,7 +1012,7 @@ async def create_music_from_generation(
     eff_scope = scope or ("platform" if user_id is None else "user")
     eff_status = status or ("curated" if eff_scope == "platform" else "ready")
 
-    file_path, size_bytes = await persist_music(music_id, generated)
+    file_path, size_bytes = await persist_music(music_id, generated, owner_id=user_id)
     from app.tools.music.beats import analyze_beat_grid  # deferred: import cycle
 
     meta: dict[str, Any] = {

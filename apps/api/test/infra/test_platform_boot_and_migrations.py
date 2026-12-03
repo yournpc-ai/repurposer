@@ -66,7 +66,10 @@ def test_alembic_single_head_and_schema_matches_models(monkeypatch):
                 VALUES (:id, 'foley_switch', 'sample', 'Switch', 'toggle', 'Switch', 385, :digest, now(), now())
             """), {"id": uuid4(), "digest": measured["content_sha256"]})
         alembic_command.upgrade(cfg, "head")
+        alembic_command.check(cfg)
         insp = inspect(check_engine)
+        asset_checks = {c["name"] for c in insp.get_check_constraints("assets")}
+        assert asset_checks == {"ck_asset_owner_single"}
         peaks = next(c for c in insp.get_columns("sound_effects") if c["name"] == "waveform_peaks")
         assert str(peaks["type"]) == "JSONB" and not peaks["nullable"]
         assert peaks["default"] == "'[]'::jsonb"

@@ -2,10 +2,15 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
-import { browserExecutable } from "../component-runtime/platform";
+import { accessSync, constants } from "node:fs";
 
 export function resolveChrome() {
-  const file = browserExecutable(process.platform, process.arch, process.env.ROOKIE_CHROME);
+  const candidates = process.env.ROOKIE_CHROME ? [process.env.ROOKIE_CHROME] : process.platform === "darwin"
+    ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+    : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"];
+  const file = candidates.find(candidate => {
+    try { accessSync(candidate, constants.X_OK); return true; } catch { return false; }
+  });
   if (!file) throw new Error("No executable Chromium. Set ROOKIE_CHROME to a Chromium or headless shell executable.");
   return file;
 }

@@ -226,34 +226,20 @@ async def test_create_video_preserves_creative_state_and_external_skill(database
     async def load_context(_db, **_kwargs):
         return skill
 
-    placements = []
-
-    async def place(_db, **kwargs):
-        placements.append(kwargs)
-        return kwargs["content"], "declaration-digest"
-
-    monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr("app.skills.loading.load_skill_creative_context", load_context)
-    monkeypatch.setattr("app.chat.editor_create._place_skill_generator", place)
     args = CreateVideoArgs(
         name="Skill first draft",
-        shots=[{
-            "headline": "Fresh package evidence", "duration_seconds": 4,
-            "skill_resource": {"resource_id": "fixed-image"},
-        }],
+        shots=[{"headline": "Fresh package evidence", "duration_seconds": 4}],
     )
     async with database() as create_db:
         with bind_progress("skill-create", None):
             result = await create_video(create_db, turn, args)
         await create_db.commit()
-    monkeypatch.undo()
-    assert len(placements) == 1
     async with database() as db:
         saved = await db.get(CompositionVersion, uuid.UUID(result["version_id"]))
         assert saved.creative_state is not None
         assert saved.skill_provenance["external_skill"] == skill.provenance
         assert saved.skill_provenance["skill_reference"] == {"kind": "external", "skill_version_id": str(skill_id)}
-        assert saved.skill_provenance["skill_generator_resources"]["clp_scene_1_skill"]["declaration_digest"] == "declaration-digest"
 
 
 @pytest.mark.asyncio

@@ -63,8 +63,6 @@ const PRIMARY_LIVE_TOOLS = new Set([
   "prepare_video_materials",
   "capture_web",
   "set_composition_style",
-  "insert_visual_component",
-  "update_visual_component",
   "insert_text",
   "edit_text",
   "insert_visual",

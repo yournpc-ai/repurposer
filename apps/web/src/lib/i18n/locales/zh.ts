@@ -486,6 +486,11 @@ const zh: Resources = {
     voiceBound: "声纹已克隆",
     voiceMissing: "未克隆声纹",
     fileKinds: { video: "视频", audio: "音频", image: "图片", doc: "文档" },
+    projectMaterials: "当前项目素材",
+    assetLibrary: "我的资产库（跨会话永久复用）",
+    libraryUpload: "上传到我的资产库",
+    libraryLoading: "正在加载资产库…",
+    libraryUnavailable: "资产库加载失败，请重新打开重试。",
     assetsUpload: "上传文件",
     assetsFormats: "MP4 · MOV · WEBM · MP3 · WAV · M4A · PNG · JPG · WEBP · TXT · MD · PDF · DOC · DOCX · SRT · VTT",
     uploadFailed: "上传失败，请重试",
@@ -1067,7 +1072,7 @@ const zh: Resources = {
     it: "意大利语",
   },
   // 字幕样式标签 —— 每个 CAPTION_PRESETS 成员一条
-  // （@repurposer/clip captions.ts）；两处样式选择器从 catalog 派生选项、
+  // （@rookie/clip captions.ts）；两处样式选择器从 catalog 派生选项、
   // 从这里取标签。
   captionPresets: {
     "clean-bottom": "简洁底部",
@@ -1478,10 +1483,6 @@ const zh: Resources = {
       generateSfxDone: "音效已合成",
       editAudioClip: "正在调整音频片段…",
       editAudioClipDone: "已调整音频片段",
-      insertVisualComponent: "正在添加动态图形…",
-      insertVisualComponentDone: "已添加动态图形",
-      updateVisualComponent: "正在调整动态图形…",
-      updateVisualComponentDone: "已调整动态图形",
       setCompositionStyle: "正在切换整片视觉风格…",
       setCompositionStyleDone: "已切换整片视觉风格",
       insertText: "正在添加文字与字幕…",
@@ -1757,13 +1758,6 @@ const zh: Resources = {
           linked_group_id: "联动组",
         },
       },
-      component: {
-        title: "组件预览 · {{clip}}",
-        posterAlt: "{{clip}} 的代表预览帧",
-        previewFrame: "代表帧 · {{frame}}",
-        dynamicSamples: "已在这些帧验证运动 · {{frames}}",
-        fixedMedia: "固定媒体 · {{digest}}",
-      },
       sfx: {
         searchTopic: "音效搜索 · {{topic}}",
         candidate: "{{ordinal}} · {{title}} · {{duration}} 秒",
@@ -1810,8 +1804,6 @@ const zh: Resources = {
       generate_image: "生成图片",
       generate_sfx: "生成音效",
       edit_audio_clip: "调整音频片段",
-      insert_visual_component: "添加动态图形",
-      update_visual_component: "调整动态图形",
       set_composition_style: "切换整片视觉风格",
       insert_text: "添加文字与字幕",
       edit_text: "编辑文字与字幕",
@@ -1897,12 +1889,8 @@ const zh: Resources = {
     },
     compactDivider: "已压缩此前上下文 · 保留关键决策",
     compactDividerDetail: "已总结 {{count}} 条消息",
-    /** 视频呈现随行件：活动标签与可选的真实 Generator 预览。
-     * 用户可见分镜本体是 LLM 的 Markdown 创作概要。 */
     videoStoryboard: {
       video: "短片",
-      programPreview: "程序画面预览",
-      programPreviewError: "当前程序预览未能加载，尚未确认完整呈现。",
       pendingMedia: "这个局部预览所需的媒体尚未就绪，当前尚未开始制作。",
       previewError: "这个局部预览未能加载。",
       title: "分镜",
@@ -1994,7 +1982,6 @@ const zh: Resources = {
     productionStages: {
       validate: "校验已确认版本",
       fonts: "准备字体",
-      generator_media: "生成画面",
       speech_media: "生成旁白",
       visual_assets: "准备分镜图片",
       compile_spec: "编译视频规格",

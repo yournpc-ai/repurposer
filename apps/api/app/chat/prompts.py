@@ -110,11 +110,12 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             for index, item in enumerate(attachments, start=1)
             if item.status == "uploaded" and item.id in project_assets
         ]
-    mentions = facts.get("asset_mentions") or {}
-    if mentions:
+    if mentions := facts.get("asset_mentions"):
+        available = {r["asset_id"]: r["type"] for _, r in resources if r.get("kind") == "asset"}
+        available.update({r["asset_id"]: r["type"] for r in facts.get("referenced_assets", [])})
         context["mentioned_assets"] = [
-            {"asset_id": r["asset_id"], "type": r["type"], "label": mentions[r["asset_id"]]}
-            for _, r in resources if r.get("kind") == "asset" and r["asset_id"] in mentions
+            {"asset_id": id_, "type": available[id_], "label": label}
+            for id_, label in mentions.items() if id_ in available
         ]
     media_roles = {r["snapshot_id"]: r["role"] for r in facts.get("media_receipts") or ()
                   if r.get("status") == "available" and r.get("snapshot_id") and r.get("role")}
@@ -162,9 +163,6 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     from app.tools.video.design import explicit_design_constraints
 
     statements = facts.get("guard_statements", ())
-    context["capabilities"] = {
-        "visual_components": any(t.name == "insert_visual_component" for t in facts["tools"]),
-    }
     context["available_skills"] = facts.get("available_skills", [])
     context["creative_catalog"] = {"style_presets": editor_catalog_guidance()["style_presets"]}
     context["has_composition"] = bool(work_count or facts.get("version_saved"))

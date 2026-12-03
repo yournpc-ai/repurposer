@@ -1,15 +1,14 @@
 # PROGRESS — 进展、排期与需求池
 
-> 更新于 2026-12-02，视频引擎基线为 `feat/next@23413712`。作品模型和验收标准见 [Agent 合同](tasks/new-agent.md)。
+> 更新于 2026-12-03，视频引擎基线为 `feat/next@1815b728`。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
 
 ## 0. 当前里程碑与施工序列
 
-Chat 支持多幕混合素材、局部编辑、可播放预览、固定版本交付和按槽换料。首页的普通样片用 `Use prompt` 预填提示词。有已发布模板时，独立 `Templates` 标签提供 `Use template`，按所选版本回填编号槽位。正式成片写入公开 TOS 的 `exports/`，旧成片使用原地址，下载带文件名的签名链接，项目权限和费用仍由交付接口核验。
-
-- **导演与素材。** 冻结参考视频后读取证据，一轮确认影响方向的决定，再记录节奏、视觉和逐幕用料。视觉空镜经候选检索和授权来源固定，历史版本沿原快照回放。
-- **渲染与声音。** 原生作品走 HTML+CDP，完整自定义 TSX 工程经隔离 Remotion runner 渲染。标准 FFmpeg 分别汇合 voice、music、sfx、foley，按幕复用画面分片，整片复用已编码音轨。Sound Engine 输出 48 kHz 立体声 WAV。Linux x86_64 部署验收与旧缓存排空仍见 §0.2。[渲染合同](RENDERING.md) · [声音合同](MUSIC_ARCHITECTURE.md)
-- **Phase 1–4C 已合流并通过对应阶段验收。** Motion Math 与 Style v2 已接入原生渲染。导演总账本、对比审片和首次自动交付阻断已接入 Chat。Live Workbench 加载固定版本的 iframe，通用模板支持脱敏、槽位预览和视频／图片／文本回填。
-- **Phase 4D。** 首页标签分流与 [标杆上架脚本](../apps/api/scripts/produce_flagship_showcase.py) 已落盘。商业旗舰内容由 Founder 真人制作后替换上线。 [引擎与创作主规划](tasks/nextgen-video-engine-and-creation-plan.md)
+**当前主线（Wave 0–3 新代视频引擎与 Agentic 创作重构）：** 已合流 HTML+CDP 薄帧核、双缓存（`scene_digest` + `audio_digest`）、四总线 FFmpeg 混音与 Live iframe 预览，现按 [跨会话总章程](tasks/nextgen-video-engine-and-creation-plan.md) 推进：
+- **Wave 0（强前置收口）**：`WS-0A` 全仓 `@repurposer` → `@rookie/*`、核对 `rookie` DB 基线；`WS-0B` 彻底退役 Remotion 与 `GeneratorObject`、冻结纯 HTML `SceneProgram` 与新代对象 Schema；`WS-0C` TOS 分域（`{user_id}/library/` 用户永久资产库 + `{user_id}/projects/{project_id}/` 项目目录，严禁混入 `demo/`）。
+- **Wave 1（核心原子并行）**：`WS-1A` 音频 `audio_profile`（振幅波形 + ±10ms Onset + 气口低谷）、`WS-1B` 视觉生成与 B-Roll 统一（MiniMax H3 视频生成试点入库复用）、`WS-1C` 端侧轻量 ONNX 人像抠像 `extract_subject`、`WS-1D` `TextObject` 富文本/多层描边/路径排字与 `ShapeObject`/开源贴纸升维。
+- **Wave 2（编排与 Skill 并行）**：`WS-2A` 批量轨道事务、`WS-2B` HTML 动态程序安全沙箱 + 统一 `Use template` / `Use prompt` 入口、`WS-2C` 细粒度场景化 Skill（如口播 Top 3 独立拆 Skill）+ `/` 占位符 + 启发式参考看片。
+- **Wave 3（新基线总回归）**：在 Wave 0–2 全部落地后，按「Chat-Origin 多轮回归 Case 表」跑真实验收（含图 5 知识动画、视频 4 口播精剪、视频 2 卡点 Vlog 与 H3 定制资产复用交付）。**在 Wave 0–2 落地前，不拿旧基线测试替代本轮主回归。**
 
 ### 0.1 仍需验证的边界
 

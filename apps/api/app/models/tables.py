@@ -154,10 +154,6 @@ class Asset(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "project_id IS NOT NULL OR persona_id IS NOT NULL",
-            name="ck_asset_owner_set",
-        ),
-        CheckConstraint(
             "NOT (project_id IS NOT NULL AND persona_id IS NOT NULL)",
             name="ck_asset_owner_single",
         ),
@@ -194,7 +190,7 @@ class Asset(Base):
     lease_until = Column(DateTime(timezone=True))
     duration_seconds = Column(Integer, nullable=True)
     # Processor extras (e.g. ASR word-level timestamps, detected language).
-    meta = Column(JSON, nullable=True)
+    meta = Column(JSONB, nullable=True)
     processed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=now_utc)
 
@@ -359,7 +355,11 @@ class Composition(Base):
         nullable=True,
     )
     name = Column(String(255), nullable=False, default="")
-    current_version_id = Column(UUID(as_uuid=True), nullable=True)
+    current_version_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("composition_versions.id", name="fk_compositions_current_version", use_alter=True),
+        nullable=True,
+    )
     created_at = Column(DateTime(timezone=True), default=now_utc)
 
 
@@ -474,6 +474,12 @@ class Output(Base):
     __table_args__ = (
         Index("ix_outputs_project_type", "project_id", "type"),
         Index(
+            "uq_outputs_warmed_understanding", "project_id", text("(source_ref->>'asset_hash')"),
+            unique=True, postgresql_where=text(
+                "type = 'material_understanding' AND (source_ref->>'warmed')::boolean IS TRUE"
+            ),
+        ),
+        Index(
             "ix_outputs_render_status",
             "render_status",
             postgresql_where=text("render_status IS NOT NULL"),
@@ -530,6 +536,14 @@ class Message(Base):
     """
 
     __tablename__ = "messages"
+    __table_args__ = (
+        Index("ix_messages_conversation_seq", "conversation_id", "seq"),
+        Index(
+            "uq_messages_material_beat", "conversation_id", text("(intent->>'beat')"),
+            text("COALESCE(intent->>'ref', '')"), unique=True,
+            postgresql_where=text("intent->>'type' = 'material_beat'"),
+        ),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     conversation_id = Column(
@@ -1082,6 +1096,7 @@ class Publication(Base):
             postgresql_where=text("state IN ('SCHEDULED', 'PUBLISHING')"),
         ),
         Index("ix_publications_user_state", "user_id", "state"),
+        Index("ix_publications_channel_account_id", "channel_account_id"),
     )
 
 

@@ -59,7 +59,7 @@ async def ensure_poster(
     if is_export_location(video_key) and not matches_export_location(video_key, current_user.id, output.project_id, output.id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Export file unavailable")
     try:
-        key = await ensure_output_poster(output)
+        key = await ensure_output_poster(output, current_user.id)
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     poster_url = resolve_stored_url(key)

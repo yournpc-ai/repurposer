@@ -117,7 +117,7 @@ def test_python_and_ts_style_presets_and_contrast_algorithm_zero_drift():
 
     ts_script = """
 import { readFileSync } from "node:fs";
-import { STYLE_PRESETS, resolveStyleTokens } from "../video-remotion/src/engine/styles.ts";
+import { STYLE_PRESETS, resolveStyleTokens } from "./src/styles.ts";
 const { cases } = JSON.parse(readFileSync(0, "utf8"));
 const results = cases.map((c) => resolveStyleTokens(c));
 process.stdout.write(JSON.stringify({ presets: STYLE_PRESETS, results }));
@@ -191,7 +191,7 @@ def test_optional_composition_style_round_trips_and_loads_title_weight():
     noto_weights = {f["weight"] for f in spec["fonts"] if f["family"] == "Noto Sans SC"}
     assert noto_weights == {900}
 
-    # Validate compiled video-spec against Zod schema in @repurposer/video-spec
+    # Validate compiled video-spec against Zod schema in @rookie/video-spec
     styled_content, _ = apply_composition_style(content, preset_id="vox_editorial")
     styled_spec = compile_video_spec(
         styled_content,

@@ -61,10 +61,9 @@ describe("composition preview spec admission", () => {
     )).toThrow("Invalid video preview spec")
   })
 
-  it("rejects schema-valid input outside the shared adapter capabilities", () => {
-    expect(() => parsePreviewSpec(
-      { ...previewSpec(), fps: { num: 30000, den: 1001 } }, identity,
-    )).toThrow("fractional fps")
+  it("preserves the HTML renderer's rational frame clock", () => {
+    const fps = { num: 30000, den: 1001 }
+    expect(parsePreviewSpec({ ...previewSpec(), fps }, identity).fps).toEqual(fps)
   })
 
   it("rejects provenance drift even when the spec itself is valid", () => {

@@ -162,10 +162,10 @@ async def import_stock_candidate(
             raise StockMediaError("stock asset identity has conflicting project or media facts")
         expected = {**origin, "sha256": snapshot.digest}
         suffix = snapshot.storage_key.rpartition(".")[2]
-        upload = f"{project.user_id}/uploads/projects/{project.id}/stock-{asset_id}"
+        upload = f"{project.user_id}/projects/{project.id}/uploads/stock-{asset_id}"
         if (snapshot.meta.get("origin") != expected or asset.meta.get("origin") != expected
                 or asset.meta.get("content_sha256") != snapshot.digest
-                or snapshot.storage_key != f"source-snapshots/{snapshot.digest}.{suffix}"
+                or snapshot.storage_key != f"{storage.snapshot_dir(project.user_id, project.id)}/{snapshot.digest}.{suffix}"
                 or asset.file_url != f"{upload}-{snapshot.digest}.{suffix}"):
             raise StockMediaError("stored stock provenance differs from the selected member")
         for key in (asset.file_url, snapshot.storage_key):
@@ -181,7 +181,7 @@ async def import_stock_candidate(
     await _fence_turn(db, turn_id, conversation_id)
     digest = hashlib.sha256(data).hexdigest()
     origin["sha256"] = digest
-    key = f"{project.user_id}/uploads/projects/{project.id}/stock-{asset_id}-{digest}{suffix}"
+    key = f"{project.user_id}/projects/{project.id}/uploads/stock-{asset_id}-{digest}{suffix}"
     await storage.save(key, data, content_type=mime)
     asset = Asset(id=asset_id, user_id=project.user_id, project_id=project.id,
                   type=AssetType(member.kind), title=member.title[:255], file_url=key,
@@ -195,7 +195,7 @@ async def import_stock_candidate(
     else:
         # Pin the actual MIME for Commons WebM/Ogg before the video preparation seam.
         if suffix in {".webm", ".ogv"}:
-            await store_source_bytes(data, suffix, mime)
+            await store_source_bytes(data, suffix, mime, directory=storage.snapshot_dir(project.user_id, project.id))
         snapshot = await snapshot_video_asset(db, asset, owner_id=project.user_id)
         asset.duration_seconds = round(snapshot.duration_ticks / SOURCE_TIMEBASE)
     if snapshot.digest != digest:

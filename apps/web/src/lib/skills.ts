@@ -1,4 +1,4 @@
-import type { VideoSpec } from "@repurposer/video-spec"
+import type { VideoSpec } from "@rookie/video-spec"
 
 import { API_URL, apiFetch } from "@/lib/api"
 

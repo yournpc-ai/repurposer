@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { encodeWavPcm16, SAMPLE_RATE } from "@repurposer/sound-engine"
+import { encodeWavPcm16, SAMPLE_RATE } from "@rookie/sound-engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createFourBusWebAudio, packageAudioSourceLoader, validateAudioBuses, validateAudioEvents } from "./fourBusWebAudio"
 
@@ -191,6 +191,6 @@ describe("fourBusWebAudio", () => {
   it("uses the native audio graph without external animation runtimes", () => {
     const source = readFileSync(new URL("./fourBusWebAudio.ts", import.meta.url), "utf8")
     const imports = [...source.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g)].map(match => match[1])
-    expect(imports).toEqual(["@repurposer/sound-engine", "@repurposer/video-spec"])
+    expect(imports).toEqual(["@rookie/sound-engine", "@rookie/video-spec"])
   })
 })

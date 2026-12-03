@@ -24,7 +24,6 @@ from app.editing.schemas import (
     AudioObject,
     Clip,
     CompositionContent,
-    GeneratorObject,
     ImageObject,
     ShapeObject,
     SpeechObject,
@@ -147,19 +146,6 @@ def _clip_summary(
         summary["fit"] = obj.fit
         summary["gain_db"] = obj.gain_db
         summary["muted"] = obj.muted
-    elif isinstance(obj, GeneratorObject):
-        summary["producer"] = obj.producer
-        summary["code"] = obj.code
-        summary["project"] = obj.project.model_dump(mode="json") if obj.project else None
-        summary["prompt"] = obj.prompt
-        summary["provider"] = obj.provider
-        summary["model"] = obj.model
-        summary["parameters"] = obj.parameters
-        summary["output"] = obj.output.model_dump(mode="json")
-        summary["program_digest"] = obj.program_digest()
-        summary["layout"] = obj.layout.model_dump(mode="json")
-        summary["fit"] = obj.fit
-        summary["opacity"] = obj.opacity
     elif isinstance(obj, SpeechObject):
         summary["text"] = obj.text
         summary["provider"] = obj.provider

@@ -1,9 +1,9 @@
-# HTML + CDP render service with isolated Remotion rendering for custom TSX projects.
+# HTML + CDP render service.
 #
 # Build context is the REPO ROOT so the native video workspace packages resolve.
-FROM node:22-bookworm-slim AS render-base
+FROM node:22-bookworm-slim AS render
 
-# Both render engines use system Chromium. FFmpeg and ffprobe handle media and the four audio buses.
+# The HTML renderer uses system Chromium. FFmpeg and ffprobe handle media and the four audio buses.
 # fontconfig registers the vendored CJK font copied in below.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
@@ -13,10 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         chromium ffmpeg fontconfig ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Pin pnpm to the repo's version (matches local; lockfile is v9.0). Without a
-# packageManager field, bare `corepack enable` grabs the latest pnpm (11.x),
-# whose minimumReleaseAge supply-chain policy rejects freshly-published deps
-# (e.g. a day-old Remotion release) even against a committed --frozen-lockfile.
+# Match the workspace package manager and lockfile.
 RUN corepack enable && corepack prepare pnpm@10.20.0 --activate
 
 WORKDIR /repo
@@ -25,22 +22,19 @@ WORKDIR /repo
 # Every workspace member's manifest must be present for pnpm to resolve the
 # graph, even though --filter only installs the render branch.
 COPY pnpm-workspace.yaml pnpm-lock.yaml ./
-COPY patches/ patches/
 COPY packages/html-runtime-contract/package.json packages/html-runtime-contract/package.json
 COPY packages/motion-math/package.json packages/motion-math/package.json
 COPY packages/sound-engine/package.json packages/sound-engine/package.json
 COPY packages/video-spec/package.json packages/video-spec/package.json
-COPY packages/video-remotion/package.json packages/video-remotion/package.json
 COPY apps/render/package.json apps/render/package.json
 COPY apps/web/package.json apps/web/package.json
-RUN pnpm install --filter @repurposer/render... --frozen-lockfile
+RUN pnpm install --filter @rookie/render... --frozen-lockfile
 
 # Source for the render branch only.
 COPY packages/html-runtime-contract packages/html-runtime-contract
 COPY packages/motion-math packages/motion-math
 COPY packages/sound-engine packages/sound-engine
 COPY packages/video-spec packages/video-spec
-COPY packages/video-remotion packages/video-remotion
 COPY apps/render apps/render
 
 # Vendored CJK font: registered with fontconfig so headless Chromium's
@@ -54,13 +48,3 @@ ENV RENDER_PORT=3001
 ENV ROOKIE_CHROME=/usr/bin/chromium ROOKIE_ANGLE_BACKEND=swiftshader
 EXPOSE 3001
 CMD ["pnpm", "start"]
-
-# Offline component runner. The distro Chromium is present before disconnecting the network.
-FROM render-base AS component-runner
-RUN apt-get update && apt-get install -y --no-install-recommends procps \
-    && rm -rf /var/lib/apt/lists/* \
-    && install -d -o node -g node -m 0750 /run/component
-USER node
-CMD ["node", "node_modules/tsx/dist/cli.mjs", "src/server.ts"]
-
-FROM render-base AS render

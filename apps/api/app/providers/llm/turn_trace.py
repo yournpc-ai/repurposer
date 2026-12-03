@@ -104,8 +104,6 @@ def record_llm_exchange(*, iteration, model_call_id, provider, model, prompt_tok
     _write("llm_exchange", locals())
 
 
-def record_component_validation(*, clip_id, program_digest, duration_ms, ok, source_repairable=False, error=None):
-    _write("component_validation", locals())
 
 
 def record_tool_span(*, iteration, tool_call_id, tool_name, args_summary, duration_ms, ok,

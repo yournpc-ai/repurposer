@@ -3,8 +3,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import type { AudioBusGroup } from "@repurposer/html-runtime-contract";
-import type { VideoSpec } from "@repurposer/video-spec";
+import type { AudioBusGroup } from "@rookie/html-runtime-contract";
+import type { VideoSpec } from "@rookie/video-spec";
 
 import { cachedFourBusAudio, muxVideoWithCachedAudio } from "../audio";
 import { defaultAudioBuses, videoAudioPlan } from "./audio-plan";
@@ -15,23 +15,7 @@ import { stageRemoteSource } from "../stage";
 import { compileStagedBundle, htmlScenePlan, type BundleOptions } from "../html-runtime/prepare";
 import { createCdpRenderer, type CdpObserver } from "../html-runtime/cdp-renderer";
 
-export type VideoEngine = "auto" | "html" | "remotion";
-export class IncompatibleVideoEngine extends Error {}
-
-export function resolveVideoEngine(spec: VideoSpec, requested: VideoEngine = "auto"): "html" | "remotion" {
-  const clips = spec.tracks.flatMap(track => track.clips);
-  const custom = clips.some(c => c.object.kind === "custom_component");
-  const engine = requested === "auto" ? (custom ? "remotion" : "html") : requested;
-  if (engine !== "html" && engine !== "remotion") throw new IncompatibleVideoEngine("Unknown video render engine");
-  if ((engine === "remotion") !== custom)
-    throw new IncompatibleVideoEngine("Only custom TSX compositions use the isolated Remotion renderer");
-  if (engine === "remotion" && (spec.scene_programs?.length || clips.some(c => c.primitives)))
-    throw new IncompatibleVideoEngine("Scene programs and HTML primitives require the HTML renderer");
-  return engine;
-}
-
 export interface VideoRenderOptions {
-  engine?: VideoEngine;
   sceneCacheDir?: string;
   audioCacheDir?: string;
   observer?: CdpObserver;
@@ -39,13 +23,12 @@ export interface VideoRenderOptions {
 
 export interface VideoRenderResult {
   videoPath: string;
-  engine: "html" | "remotion";
+  engine: "html";
   sceneCache: SceneCacheResult[];
   audioCache: { digest: string; hit: boolean } | null;
 }
 
 export async function prepareHtmlBundle(spec: VideoSpec, directory: string, options: BundleOptions) {
-  resolveVideoEngine(spec, "html");
   const stage = options.mode === "preview_live"
     ? (url: string, key?: string, digest?: string) => stageRemoteSource(url, key, digest, options.allowedMediaOrigins ?? [])
     : stageRemoteSource;
@@ -63,17 +46,11 @@ export async function renderVideo(
   spec: VideoSpec,
   outDir: string,
   basename: string,
-  componentSources?: Record<string, unknown>,
   audioBuses?: AudioBusGroup[],
   options: VideoRenderOptions = {},
 ): Promise<VideoRenderResult> {
-  const engine = resolveVideoEngine(spec, options.engine);
-  if (engine === "remotion") (await import("./capabilities")).assertVideoSupported(spec);
   await fs.mkdir(outDir, { recursive: true });
 
-  // Stage remote sources into the shared local cache first (the renderer's
-  // law: Remotion's internal asset fetch ignores HTTPS_PROXY and downloads
-  // inside the delayRender budget). Dedup per URL is stageRemoteSource's.
   const staged = await stageVideoSpecSources(spec, undefined, { prepareSpeedAudio: false });
   const { input, sources } = await videoAudioPlan(staged, audioBuses);
   const picture: VideoSpec = {
@@ -92,21 +69,15 @@ export async function renderVideo(
   let renderer: Awaited<ReturnType<typeof createCdpRenderer>> | undefined;
   try {
     const renderPicture = async () => {
-      if (engine === "html") {
-        const directory = path.join(work, "bundle");
-        const plan = await htmlScenePlan(staged);
-        return renderCachedScenes(picture, silent, async (start, end, file) => {
-          if (!renderer) {
-            const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);
-            renderer = await createCdpRenderer(directory, manifest, staged, options.observer);
-          }
-          await renderer.renderRange(start, end, file);
-        }, options.sceneCacheDir, plan.scenes);
-      }
+      const directory = path.join(work, "bundle");
+      const plan = await htmlScenePlan(staged);
       return renderCachedScenes(picture, silent, async (start, end, file) => {
-        const range: [number, number] = [start, end - 1];
-        await (await import("../component-runtime/render")).renderIsolatedVideo(picture, componentSources, file, range);
-      }, options.sceneCacheDir);
+        if (!renderer) {
+          const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);
+          renderer = await createCdpRenderer(directory, manifest, staged, options.observer);
+        }
+        await renderer.renderRange(start, end, file);
+      }, options.sceneCacheDir, plan.scenes);
     };
     // Settle both branches before releasing their working directory on failure.
     const [visual, audio] = await Promise.allSettled([
@@ -116,7 +87,7 @@ export async function renderVideo(
     if (audio.status === "rejected") throw audio.reason;
     if (audio.value) await muxVideoWithCachedAudio(silent, audio.value.path, videoPath, input.duration_samples);
     else await fs.rename(silent, videoPath);
-    return { videoPath, engine, sceneCache: visual.value,
+    return { videoPath, engine: "html", sceneCache: visual.value,
       audioCache: audio.value && { digest: audio.value.digest, hit: audio.value.hit } };
   } finally {
     try { await renderer?.close(); }

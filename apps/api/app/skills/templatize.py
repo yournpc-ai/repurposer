@@ -161,11 +161,6 @@ def _slot_paths(clip):
         yield ("source",), "video" if kind == "video" else "image"
     elif kind == "text":
         yield ("object", "text"), "text"
-    elif kind == "custom_component":
-        for index, resource in enumerate(obj["resources"]):
-            yield ("object", "resources", index), (
-                "video" if resource["content_type"].startswith("video/") else "image"
-            )
 
 
 def _numbered_words(original, code, kinds, *, timed=False):
@@ -232,6 +227,8 @@ def _numbered_words(original, code, kinds, *, timed=False):
 
 def _numbered_text(clip, number, code):
     obj = clip["object"]
+    if obj.get("spans"):
+        raise ValueError("Template text replacement does not support rich text spans yet.")
     old = obj["parts"]
     old_kinds = {part["part_id"]: part["kind"] for part in old}
     targeted = {old_kinds[a["target_text_part_id"]] for a in clip["animations"] if a.get("target_text_part_id")}
@@ -330,8 +327,7 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
         clip, path, kind, original = targets[0]
         code = f"[{number:02d}]"
         zh, en = _ROLES[kind]
-        is_resource = path[:2] == ("object", "resources")
-        media = clip["object"]["resources"][path[-1]] if is_resource else clip.get("source")
+        media = clip.get("source")
         width, height = _size_for(clip, media if kind != "text" else None, dimensions_by_digest, original)
         ratio = Fraction(width, height)
         slot = {
@@ -343,27 +339,9 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
         }
         slots.append(slot)
         if kind == "text":
-            for target_clip, path, _, _ in targets:
-                if path == ("object", "text"):
-                    _numbered_text(target_clip, number, code)
-                    text_targets.append((slot, target_clip["clip_id"], target_clip["object"], "text"))
-                    continue
-                parent = target_clip
-                for key in path[:-1]:
-                    parent = parent[key]
-                key = path[-1]
-                value = parent[key]
-                text_targets.append((slot, target_clip["clip_id"], parent, key))
-                if type(value) in (int, float):
-                    parent[key] = number
-                elif key == "headline" and parent.get("word_reveals_s"):
-                    # statement_hook segments short unspaced lines by character;
-                    # preserve the exact segmentation length and line breaks.
-                    digits = f"{number:02d}"
-                    parent[key] = "".join(ch if ch.isspace() else digits[i % len(digits)]
-                                          for i, ch in enumerate(value))
-                else:
-                    parent[key] = code
+            for target_clip, _, _, _ in targets:
+                _numbered_text(target_clip, number, code)
+                text_targets.append((slot, target_clip["clip_id"], target_clip["object"], "text"))
             continue
         png = _plate(number, kind, width, height, color_index=color_index)
         color_index += 1
@@ -373,22 +351,12 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
             frames = _movie_frames(clip, media, fps)
             key, digest = add_file(_still_movie(png, frames, fps), "mp4")
         slot.update(media_key=key, media_sha256=digest)
-        if is_resource:
-            media.update(url=key, digest=digest,
-                         content_type="video/mp4" if kind == "video" else "image/png")
-            if "storage_key" in media:
-                media["storage_key"] = key
-            if kind == "video":
-                media["muted"] = True
-            # Custom programs resolve resource.path by name; their code, props,
-            # and preserved paths require separate publication review.
-        else:
-            media.update(url=key, digest=digest)
-            clip.pop("audio_override", None)
-            if kind == "video":
-                clip["object"]["muted"] = True
-            elif clip["object"]["kind"] == "web":
-                clip["object"]["view_id"] = f"view-{number:02d}"
+        media.update(url=key, digest=digest)
+        clip.pop("audio_override", None)
+        if kind == "video":
+            clip["object"]["muted"] = True
+        elif clip["object"]["kind"] == "web":
+            clip["object"]["view_id"] = f"view-{number:02d}"
     for slot, compiled_id, parent, key in text_targets:
         digest = hashlib.sha256(str(parent[key]).encode()).hexdigest()
         slot.setdefault("replacement_sha256", {})[compiled_id] = digest
@@ -478,7 +446,7 @@ def _source_credit(fact):
             return None
         if (all(spec[k] == origin.get(k) for k in ("engine", "engine_version", "recipe_version"))
                 and sound_spec_digest(spec) == origin.get("spec_sha256") and digest == origin.get("wav_digest")):
-            return {"category": "sound_recipe", "attribution": "@repurposer/sound-engine"}
+            return {"category": "sound_recipe", "attribution": "@rookie/sound-engine"}
     if (kind in {"image", "video"} and origin.get("kind") == "stock_media" and origin.get("media_kind") == kind
             and origin.get("sha256") == digest == fact.get("asset_digest") and origin == fact.get("asset_origin")):
         try:
@@ -496,7 +464,7 @@ def _media_refs(spec):
         yield "@fonts", font
     for track in spec["tracks"]:
         for clip in track["clips"]:
-            for ref in (clip.get("source"), clip.get("audio_override"), *clip["object"].get("resources", [])):
+            for ref in (clip.get("source"), clip.get("audio_override")):
                 if ref:
                     yield clip["clip_id"], ref
 
@@ -593,7 +561,7 @@ def audit_template(spec, slots, files, facts):
                     issues.append(_issue(cid, "unreviewed_object", "The native object contains unreviewed properties."))
                 if kind == "text" and "caption" in obj:
                     issues.append(_issue(cid, "private_text", "Compiled text retains a private caption binding."))
-            elif kind != "custom_component":
+            else:
                 issues.append(_issue(cid, "unreviewed_object", "This object kind has no public review policy."))
             for path, value in _strings(clip.get("primitives") or {}):
                 key = path.rsplit(".", 1)[-1]
@@ -614,9 +582,7 @@ def audit_template(spec, slots, files, facts):
                     issues.append(_issue(cid, "private_text", f"Text at {path} differs from its generated replacement.",
                                          slot_code=slot["code"]))
             codes = {path: slot["code"] for path, slot in text_slots.items()}
-            if obj["kind"] == "custom_component":
-                issues.append(_issue(cid, "unverified_program", "Custom component code and embedded content lack a public grant."))
-            elif obj["kind"] == "text":
+            if obj["kind"] == "text":
                 text = obj["text"]
                 if ("object.text" not in codes or not _is_numbered_text(text, codes["object.text"])
                         or any(p["text"] not in text for p in obj.get("parts", []))):
@@ -640,11 +606,7 @@ async def _owned_facts(db, owner_id, version):
     bindings = {UUID(str(b["snapshot_id"])): b["snapshot_digest"] for b in version.sources}
     for track in version.timeline["tracks"]:
         for clip in track["clips"]:
-            obj = clip["object"]
-            resources = obj.get("resources", [])
-            if obj.get("project"):
-                resources = obj["project"].get("resources", [])
-            for ref in (clip.get("source"), *resources):
+            for ref in (clip.get("source"), clip.get("audio_override")):
                 if ref and bindings.get(UUID(str(ref["snapshot_id"]))) != ref["snapshot_digest"]:
                     raise HTTPException(404, "Composition source unavailable.")
     rows = (await db.execute(
@@ -722,13 +684,13 @@ async def _fixed_template_input(db, owner_id, composition, version, facts):
                 raise ValueError("Completed outputs disagree with the fixed version or its delivery record.")
         return {"timeline": version.timeline, "settings": version.settings}, spec
     content = content_of(version)
-    if any(c.object.kind in {"generator", "speech"} for t in content.timeline.tracks for c in t.clips):
+    if any(c.object.kind == "speech" for t in content.timeline.tracks for c in t.clips):
         from app.tools.video.export import fixed_export_spec
         project = await db.get(Project, composition.origin_project_id) if composition.origin_project_id else None
         if project:
             spec, missing = await fixed_export_spec(db, project, composition, version)
             if missing:
-                issues = [_issue(m["clip_id"], "unfixed_media", "This clip requires fixed generator or speech media.")
+                issues = [_issue(m["clip_id"], "unfixed_media", "This clip requires fixed speech media.")
                           for m in missing]
                 raise HTTPException(422, {"public_eligible": False, "blocking_issues": issues})
             return content, spec

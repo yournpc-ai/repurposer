@@ -22,7 +22,6 @@ from app.editing.schemas import (
     CompositionContent,
     Easing,
     EditTarget,
-    GeneratorObject,
     Keyframe,
     SpeechObject,
     TextObject,
@@ -90,13 +89,13 @@ def slice_clip(content: CompositionContent, clip: Clip, kept: TimeRange, *, exte
     Curves (including staggered TextParts) are sampled at output frames. This
     avoids changing a clipped Bezier's shape by merely moving its endpoints.
     VideoObject's embedded original audio follows its exact source window.
-    Pending Speech and Generator sources require semantic source edits, not
+    Pending speech sources require semantic source edits, not
     arbitrary output cuts.
     """
     if not extend and not (clip.range.start <= kept.start < kept.end <= clip.range.end):
         raise ValueError("trim/split must keep a nonempty subrange of the clip")
-    if isinstance(clip.object, (SpeechObject, GeneratorObject)):
-        raise ValueError("pending Speech/Generator windows cannot be sliced as fixed media")
+    if isinstance(clip.object, SpeechObject):
+        raise ValueError("pending speech windows cannot be sliced as fixed media")
     result = copy.deepcopy(clip)
     settings = content.settings
     frame = lambda ticks: ticks_to_frames(ticks, settings.timebase, settings.fps.num, settings.fps.den)
@@ -336,7 +335,7 @@ def _time_mapped_clip(
     result = copy.deepcopy(clip)
     result.range = _mapped(clip.range, scale, offset)
     if scale != 1:
-        if isinstance(clip.object, (SpeechObject, GeneratorObject, VideoObject)):
+        if isinstance(clip.object, (SpeechObject, VideoObject)):
             raise TemporalCapabilityError(
                 f"clip {clip.clip_id!r} ({clip.object.kind}) cannot preserve its reviewed "
                 "semantics under an output-duration time_map",
@@ -381,7 +380,7 @@ def _trimmed_clip(
     intersection = _intersection(clip.range, kept)
     if intersection == clip.range:
         return copy.deepcopy(clip)
-    if isinstance(clip.object, (SpeechObject, GeneratorObject)):
+    if isinstance(clip.object, SpeechObject):
         raise TemporalCapabilityError(
             f"clip {clip.clip_id!r} ({clip.object.kind}) cannot be trimmed without "
             "changing its reviewed source semantics",

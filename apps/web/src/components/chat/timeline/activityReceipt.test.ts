@@ -6,7 +6,6 @@ import { activityRowFrame, parseActivityReceipt } from "./history"
 import type {
   ActivityReceipt,
   ActivityRowFrame,
-  ComponentReceipt,
   MusicSearchReceipt,
   MusicSelectionReceipt,
   SfxImportReceipt,
@@ -125,19 +124,6 @@ describe("video review Activity receipt", () => {
   })
 })
 
-const component = {
-  kind: "component",
-  components: [{
-    clip_id: "clp_component",
-    program_digest: "a".repeat(64),
-    media_digest: "b".repeat(64),
-    poster_url: "https://media.test/component.png",
-    preview_frame: 30,
-    dynamic_sample_frames: [0, 30, 59],
-    duration_frames: 60,
-    fps: 15,
-  }],
-} satisfies ComponentReceipt
 
 const revision = {
   kind: "video_revision",
@@ -154,7 +140,6 @@ const revision = {
     updated: [{ clip_id: "clp_component", changes: ["object"] }],
   },
   transitions_changed: false,
-  components: component.components,
 } satisfies VideoRevisionReceipt
 
 const sfx = {
@@ -193,7 +178,7 @@ const musicSelection = {
 
 describe("D5 typed work receipts", () => {
   it("keeps component, revision, SFX and Music evidence identical through live and history", () => {
-    for (const evidence of [component, revision, sfx, sfxImport, musicSearch, musicSelection]) {
+    for (const evidence of [revision, sfx, sfxImport, musicSearch, musicSelection]) {
       expect(parseActivityReceipt(evidence)).toEqual(evidence)
       const history = activityRowFrame({
         type: "activity",
@@ -202,7 +187,6 @@ describe("D5 typed work receipts", () => {
       expect(history?.receipt).toEqual(evidence)
     }
     const steps = projectedRows([
-      liveRow(component),
       liveRow(revision, "a2"),
       liveRow(sfx, "a3"),
       liveRow(sfxImport, "a4"),
@@ -210,7 +194,6 @@ describe("D5 typed work receipts", () => {
       liveRow(musicSelection, "a6"),
     ])
     expect(steps.map((category) => category.receipt?.kind)).toEqual([
-      "component",
       "video_revision",
       "sfx_search",
       "sfx_import",
@@ -220,10 +203,6 @@ describe("D5 typed work receipts", () => {
   })
 
   it("drops malformed new evidence without losing the ordinary Activity row", () => {
-    expect(parseActivityReceipt({
-      ...component,
-      components: [{ ...component.components[0], dynamic_sample_frames: [0] }],
-    })).toBeUndefined()
     expect(parseActivityReceipt({
       ...revision,
       clips: { ...revision.clips, updated: [{ clip_id: "clp_component", changes: ["raw_args"] }] },
@@ -236,7 +215,7 @@ describe("D5 typed work receipts", () => {
     })).toBeUndefined()
     expect(activityRowFrame({
       type: "activity",
-      frame: { ...liveRow(component), receipt: { kind: "future_receipt" } },
+      frame: { ...liveRow(revision), receipt: { kind: "future_receipt" } },
     })).toBeDefined()
   })
 })

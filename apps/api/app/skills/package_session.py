@@ -20,7 +20,6 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.errors import AgentBudgetError
-from app.editing.schemas import ProgramOutput, REMOTION_RESOURCE_LIMIT
 from app.models.ids import source_snapshot_id
 from app.models.schemas import MediaInput, MediaInputType
 from app.skills.package_reader import (
@@ -40,21 +39,10 @@ _MAX_DEMO_FILES = 24
 _MAX_MEDIA_FILES = 4
 _MAX_MEDIA_BYTES = 16 * 1024 * 1024
 _MAX_TEXT_SLICE = 40_000
-_GENERATOR_ROOT = "template/generators/"
 
 
 class SkillPackageBudgetError(SkillPackageError, AgentBudgetError):
     """A terminal shared-budget exhaustion, not a repairable package read."""
-
-
-class SkillGeneratorDeclaration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    entry: str
-    composition_id: str
-    files: list[str] = Field(min_length=2, max_length=24)
-    resources: dict[str, str] = Field(default_factory=dict, max_length=REMOTION_RESOURCE_LIMIT)
-    output: ProgramOutput
 
 
 class ListSkillShotsArgs(BaseModel):
@@ -290,26 +278,6 @@ class SkillPackageSession:
             "sequences": [item.model_dump(mode="json") for item in sequences],
             "templates": [item.model_dump(mode="json") for item in templates],
         }
-        if self.package_identity is not None:
-            generators = []
-            for item in templates:
-                if item.path.startswith(_GENERATOR_ROOT) and item.path.endswith(".json"):
-                    resource_id = item.path[len(_GENERATOR_ROOT):-5]
-                    if "/" in resource_id:
-                        continue
-                    try:
-                        declaration, digest = await self.generator_declaration(resource_id)
-                    except SkillPackageError as exc:
-                        generators.append({"id": resource_id, "error": str(exc)})
-                    else:
-                        generators.append({
-                            "id": resource_id,
-                            "composition_id": declaration.composition_id,
-                            "duration_seconds": declaration.output.duration_frames / declaration.output.fps,
-                            "digest": digest,
-                        })
-            if generators:
-                payload["generator_resources"] = generators
         text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         self._charge_text(text)
         projection_digest = hashlib.sha256(
@@ -376,15 +344,6 @@ class SkillPackageSession:
         self.evidence[cache_key] = result
         return PackageObservation(result)
 
-    async def generator_declaration(self, resource_id: str) -> tuple[SkillGeneratorDeclaration, str]:
-        if self.package_identity is None or not resource_id or "/" in resource_id:
-            raise SkillPackageError("choose a declared Generator id from the bound external Skill")
-        source = await self.reader.read_text(f"{_GENERATOR_ROOT}{resource_id}.json")
-        try:
-            declaration = SkillGeneratorDeclaration.model_validate_json(source.text)
-        except ValueError as exc:
-            raise SkillPackageError(f"invalid Generator declaration {resource_id!r}: {exc}") from exc
-        return declaration, source.digest
 
     async def fixed_image_binding(self, path: str) -> dict[str, Any]:
         """Resolve one current-SkillVersion image into a server-derived snapshot identity."""
@@ -487,7 +446,7 @@ class SkillPackageSession:
                 "shot_id": args.shot_id,
                 "available": True,
                 "preview": preview.model_dump(mode="json"),
-                "generator_resource": (
+                "image_resource": (
                     {
                         "path": binding["path"],
                         "snapshot_id": str(binding["snapshot_id"]),

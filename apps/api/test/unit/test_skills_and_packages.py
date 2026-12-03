@@ -27,7 +27,7 @@ The reference implementation is demos/typography/blur-slide/BlurSlide.tsx.
 """
 
 
-_IMPLEMENTATION = b"""import { useCurrentFrame } from 'remotion';
+_IMPLEMENTATION = b"""const frame = 0;
 const words = 'Exact user copy'.split(' ');
 const progress = frame / 22;
 const style = { opacity: progress, transform: `translateY(${64 - progress}px)` };
@@ -71,7 +71,6 @@ def test_shotcraft_sources_become_reviewable_draft_with_evidence_gaps():
         "text:word-parts",
     ]
     gaps = {gap.capability: gap.source_paths for gap in report.gaps}
-    assert "runtime:remotion-source" in gaps
     assert "animation:blur" in gaps
     assert "animation:letter-spacing" in gaps
     assert gaps["animation:blur"] == ["references/shots/typography/blur-slide.md"]
@@ -166,50 +165,6 @@ from app.skills.external import (
 from app.skills.loading import load_skill_creative_context
 
 
-@pytest.mark.asyncio
-async def test_media_free_skill_can_discover_only_declared_generator():
-    from app.models.schemas import canonical_json_hash
-    from app.skills.external import skill_draft_payload
-    from app.skills.package_reader import SkillPackageError, SkillPackageReader
-    from app.skills.package_session import ListSkillShotsArgs, SkillPackageSession
-
-    import json
-
-    declaration = {
-        "entry": "template/generators/entry.tsx",
-        "composition_id": "Chart",
-        "files": ["template/generators/entry.tsx", "template/cards/chart.tsx"],
-        "output": {"width": 960, "height": 540, "duration_frames": 60, "background": "#ffffff"},
-    }
-    draft = build_skill_draft({
-        "SKILL.md": b"---\nname: chart\ndescription: Chart animations.\n---\nUse a data card.\n",
-        "template/generators/chart.json": json.dumps(declaration).encode(),
-        "template/generators/entry.tsx": b"export {};",
-        "template/cards/chart.tsx": b"export {};",
-        "demos/reference-only.tsx": b"export {};",
-    }, declared_capabilities={"runtime:remotion-source"})
-    payload = skill_draft_payload(draft)
-    owner_id, skill_id = uuid4(), uuid4()
-    reader = SkillPackageReader(
-        version=SimpleNamespace(
-            **payload, id=uuid4(), owner_id=owner_id, skill_id=skill_id,
-            media=[], version_digest=canonical_json_hash(payload),
-        ),
-        skill=SimpleNamespace(
-            id=skill_id, owner_id=owner_id, name=draft.name, description=draft.description,
-        ),
-    )
-    session = SkillPackageSession(reader, owner_id=owner_id, package_identity=uuid4())
-    observed = await session.observe("list_skill_shots", ListSkillShotsArgs())
-    assert observed.ok
-    resources = json.loads(observed.text)["generator_resources"]
-    parsed, digest = await session.generator_declaration("chart")
-    assert parsed.entry == declaration["entry"]
-    assert resources == [{
-        "id": "chart", "composition_id": "Chart", "duration_seconds": 2.0, "digest": digest,
-    }]
-    with pytest.raises(SkillPackageError, match="missing"):
-        await session.generator_declaration("reference-only")
 
 
 def _source(path: str = "references/method.md", *, role: str = "reference") -> SkillSource:
@@ -225,13 +180,12 @@ def _source(path: str = "references/method.md", *, role: str = "reference") -> S
 def test_method_only_external_skill_is_selectable_without_runner_capabilities(monkeypatch):
     from app.skills.resolution import _external_option
 
-    monkeypatch.setattr("app.tools.video.components.component_bake_supported", lambda: False)
     skill = SimpleNamespace(id=uuid4(), name="chart", description="Chart direction")
-    for declared in ([], ["runtime:remotion-source"]):
+    for declared in ([], ["website_capture"]):
         version = SimpleNamespace(id=uuid4(), version=1, capability_report={"supported": declared})
         option = _external_option(skill, version)
         assert option.reference.skill_version_id == version.id
-        assert option.capabilities == ["progressive_skill_package"]
+        assert option.capabilities == (declared or ["progressive_skill_package"])
 
 
 @pytest.mark.asyncio
@@ -449,15 +403,13 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
     ("brand-promo", "1.0.0", "website_capture"),
     ("kinetic-launch", "1.0.0", "set_clip_speed"),
     ("text-animation", "1.0.0", "edit_text"),
-    ("generative-motion", "1.0.0", "insert_visual_component"),
+    ("generative-motion", "1.0.0", "native_motion_graphics"),
     ("knowledge-explainer", "1.0.0", "narration_alignment"),
     ("vlog-editing", "1.0.0", "mixed_real_video"),
     ("talking-head-video", "2.0.0", "timed_captions"),
 ])
 def test_builtin_director_skill_loaded_and_registered(monkeypatch, skill_id, version, capability):
-    from app.tools.video import components
 
-    monkeypatch.setattr(components, "component_bake_supported", lambda: True)
     pack = SKILL_REGISTRY[skill_id]
     option = get_builtin_skill_option(skill_id, version=version)
 
@@ -466,7 +418,3 @@ def test_builtin_director_skill_loaded_and_registered(monkeypatch, skill_id, ver
     assert pack.metadata["version"] == option.reference.version == version
     assert pack.description == option.description
     assert capability in option.capabilities
-
-    if "insert_visual_component" in option.capabilities:
-        monkeypatch.setattr(components, "component_bake_supported", lambda: False)
-        assert "insert_visual_component" not in get_builtin_skill_option(skill_id).capabilities

@@ -295,9 +295,9 @@ async def test_prepare_video_materials_handles_mixed_docs_and_images_via_chat_ht
     async def fake_read(key: str) -> bytes:
         return img_bytes
 
-    async def fake_store(data: bytes, suffix: str, content_type: str):
+    async def fake_store(data: bytes, suffix: str, content_type: str, *, directory: str):
         digest = hashlib.sha256(data).hexdigest()
-        return f"sources/{digest}{suffix}", digest
+        return f"{directory}/{digest}{suffix}", digest
 
     async def fake_media_input_for_image(key: str, *args, **kwargs):
         return MediaInput(type=MediaInputType.IMAGE, mime="image/png", data_url="data:image/png;base64,AA==")

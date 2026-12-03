@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, Color, OrthographicCamera, Points, Sce
 import {
   BOKEH_PARTICLE_FRAGMENT_GLSL, BOKEH_PARTICLE_VERTEX_GLSL, evaluateSpiralParticles, sampleShapePoints,
   type ParticleTransitionSpec,
-} from "@repurposer/motion-math";
+} from "@rookie/motion-math";
 
 export type ParticleInput = ParticleTransitionSpec & { color?: string };
 

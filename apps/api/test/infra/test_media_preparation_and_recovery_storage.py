@@ -236,7 +236,7 @@ async def test_capture_web_returns_partial_resources_real_images_and_compact_iss
         return [{'type': 'image', 'storage_key': 'source-snapshots/page.png'}]
 
     monkeypatch.setattr(design, '_execute_capture_plan', execute)
-    monkeypatch.setattr('app.tools.video.preparation.snapshot_web_generator_resources', derivatives)
+    monkeypatch.setattr('app.tools.video.preparation.snapshot_web_image_resources', derivatives)
     monkeypatch.setattr(design, '_view_facts', lambda _snapshots: [])
     monkeypatch.setattr(design, '_view_media_inputs', media)
     request = CaptureRequest.model_validate({
@@ -539,6 +539,13 @@ async def test_existing_source_refits_legacy_png_before_review_and_cache(databas
     )
     result = await visual_assets.prepare_visual_asset(**kwargs, execution_id="first")
     assert not result["cache_hit"] and result["usage"] == {}
+    from uuid import UUID
+    async with database() as db:
+        library_asset = await db.get(Asset, UUID(result["asset_id"]))
+        assert library_asset.user_id == owner and library_asset.project_id is None and library_asset.persona_id is None
+        assert library_asset.file_url == result["media"]["storage_key"]
+        assert library_asset.file_url.startswith(f"{owner}/library/{library_asset.id}/")
+        assert library_asset.meta["content_sha256"] == result["media"]["digest"]
     assert result["provenance"]["snapshot_digest"] == source.digest
     assert result["snapshot"]["digest"] != source.digest and stored[source.storage_key] == original
     assert (result["media"]["width"], result["media"]["height"]) == (160, 90)
@@ -580,7 +587,7 @@ async def test_review_recovery_reuses_snapshot_and_is_bounded(monkeypatch, retry
     png = buffer.getvalue()
     digest = hashlib.sha256(png).hexdigest()
     analysis = analyze_image_bytes(png, snapshot_id=snapshot_id, source_digest=digest)
-    analysis_ref = await store_media_analysis(analysis)
+    analysis_ref = await store_media_analysis(analysis, directory=f"{owner_id}/projects/{project_id}/snapshots")
 
     async def bad_response(**kwargs):
         raise LLMSchemaError("Private provider response")
@@ -590,7 +597,7 @@ async def test_review_recovery_reuses_snapshot_and_is_bounded(monkeypatch, retry
     )
     assert "expected schema" in unavailable.summary
     assert "Private provider response" not in unavailable.summary
-    initial_ref = await store_content_review(unavailable)
+    initial_ref = await store_content_review(unavailable, directory=f"{owner_id}/projects/{project_id}/snapshots")
     manifest = {
         "state": "fixed",
         "scene_id": spec.scene_id,
@@ -715,7 +722,7 @@ async def test_submitted_provider_image_reuses_only_verified_fixed_media(monkeyp
     stored = {key: json.dumps(manifest).encode(), "verified.png": png}
     fixed = {
         "media": {"storage_key": "verified.png", "digest": hashlib.sha256(png).hexdigest()},
-        "request": {}, "provider_request": {}, "program_digest": "a" * 64,
+        "request": {}, "provider_request": {}, "request_digest": "a" * 64,
         "execution_id": "earlier-run", "usage": {"images": 1},
     }
     ready = False
@@ -726,7 +733,8 @@ async def test_submitted_provider_image_reuses_only_verified_fixed_media(monkeyp
     async def read(storage_key):
         return stored[storage_key]
 
-    async def find(clip, *, scope=None):
+    async def find(clip, *, scope):
+        assert scope == (owner_id, project_id)
         return fixed if ready else None
 
     async def never_submit(*args, **kwargs):
@@ -735,16 +743,59 @@ async def test_submitted_provider_image_reuses_only_verified_fixed_media(monkeyp
     monkeypatch.setattr(visual_assets.storage, "read", read)
     monkeypatch.setattr(visual_assets.storage, "exists", exists)
     monkeypatch.setattr(generated_images, "find_fixed_generated_image", find)
-    monkeypatch.setattr(generated_images, "ensure_generated_image_clip", never_submit)
+    monkeypatch.setattr(generated_images, "ensure_generated_image", never_submit)
     kwargs = {"owner_id": owner_id, "project_id": project_id, "spec": spec}
     with pytest.raises(visual_assets.VisualAssetOutcomeUnknownError, match="not be resubmitted"):
         await visual_assets.fixed_visual_asset_manifest(**kwargs)
 
     ready = True
     assert await visual_assets.has_fixed_visual_source(**kwargs)
-    cached = await visual_assets._recover_submitted_image(spec)
+    cached = await visual_assets._recover_submitted_image(spec, (owner_id, project_id))
     recovered, _, usage = await visual_assets._minimax_image(
-        spec, execution_id="later-run", fixed=cached,
+        spec, scope=(owner_id, project_id), execution_id="later-run", fixed=cached,
     )
     assert recovered and usage == {}
     assert json.loads(stored[key])["state"] == "submitted"
+
+
+async def test_generated_image_submission_and_replay_are_project_scoped(tmp_path, monkeypatch):
+    import asyncio
+    import base64
+
+    from app.config import settings
+    from app.tools.video import generated_images
+
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
+    _, (spec, _) = image_draft()
+    prompt = spec.source.prompt
+    owner, project = uuid4(), uuid4()
+    scope = (owner, project)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def produce(**kwargs):
+        entered.set()
+        await release.wait()
+        buf = io.BytesIO()
+        Image.new("RGB", (16, 9)).save(buf, format="PNG")
+        return [base64.b64encode(buf.getvalue()).decode()]
+
+    provider, meter = AsyncMock(side_effect=produce), AsyncMock()
+    monkeypatch.setattr(generated_images.minimax_client, "generate_image", provider)
+    monkeypatch.setattr(generated_images, "record_media_usage", meter)
+    params = dict(scope=scope, execution_id=str(uuid4()))
+    first = asyncio.create_task(generated_images.ensure_generated_image(prompt, **params))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        with pytest.raises(generated_images.GeneratedImageOutcomeUnknown):
+            await generated_images.ensure_generated_image(prompt, **params)
+    finally:
+        release.set()
+    result = await first
+    replay = await generated_images.ensure_generated_image(prompt, **params)
+    assert result["media"] == replay["media"]
+    for other in ((owner, uuid4()), (uuid4(), project)):
+        assert await generated_images.find_fixed_generated_image(
+            prompt, scope=other
+        ) is None
+    provider.assert_awaited_once()
+    meter.assert_awaited_once_with({"images": 1.0})

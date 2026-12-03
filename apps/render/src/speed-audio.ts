@@ -3,7 +3,7 @@ import path from "node:path";
 import {
   evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND,
   type SourceTimeMapping,
-} from "@repurposer/video-spec";
+} from "@rookie/video-spec";
 import { runFfmpeg, runFfprobe } from "./ffmpeg";
 
 const sampleRate = 48_000;

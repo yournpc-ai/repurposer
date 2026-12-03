@@ -416,7 +416,7 @@ def _inspect_sample(root: Path, sample_id: str) -> dict[str, Any]:
                 _audio(FIXTURE_MEDIA / "music-corporate-16s.wav")[1], audio_samples[version]
             )
         elif audio[version]["present"]:
-            # Remotion emits a silent stereo track even without audio clips.
+            # A sample may contain a silent stereo track even without audio clips.
             _require(
                 audio[version]["sample_rate"] == 48000
                 and audio[version]["channels"] == 2

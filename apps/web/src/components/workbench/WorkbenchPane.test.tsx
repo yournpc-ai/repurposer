@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 beforeAll(() => {
@@ -29,9 +29,6 @@ import * as staging from "@/lib/stagingUploads"
 import * as launcher from "@/lib/useProjectLaunch"
 
 vi.mock("./SoundLabPanel", () => ({ default: () => <div>Sound Lab</div> }))
-vi.mock("./WorkbenchDraftPlayer", () => ({
-  WorkbenchDraftPlayer: ({ rawSpec }: { rawSpec: { name: string } }) => <div>{rawSpec.name}</div>,
-}))
 
 vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: () => false,
@@ -127,7 +124,7 @@ const sampleWorkbench: WorkbenchData = {
       versions: [
         {
           version_id: "ver-2",
-          supports_html_runtime: false,
+
           content_digest: "d".repeat(64),
           version: 2,
           duration_seconds: 15,
@@ -137,7 +134,7 @@ const sampleWorkbench: WorkbenchData = {
         },
         {
           version_id: "ver-1",
-          supports_html_runtime: false,
+
           content_digest: "a".repeat(64),
           version: 1,
           duration_seconds: 12,
@@ -250,12 +247,6 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("version:ver-2")
     expect(screen.getByRole("tab", { name: "旗舰宣传片 v2" })).toBeTruthy()
     expect(screen.getAllByRole("tab")).toHaveLength(1)
-
-    // Backend storyboard fields (intent + visual_description + range_seconds) render cleanly
-    await waitFor(() => {
-      expect(screen.getByText("开场主张幕")).toBeTruthy()
-      expect(screen.getByText("产品核心定位与品牌视觉推近")).toBeTruthy()
-    })
 
     // Clicking Markdown #workbench:asset/asset-img-1 adds a second focused tab
     fireEvent.click(screen.getByRole("button", { name: "首页截图" }))
@@ -465,7 +456,7 @@ it("submits a completed video upload as the template slot asset", async () => {
   }))
 })
 
-describe("HTML and custom component version previews", () => {
+describe("HTML version previews", () => {
   const versionId = "00000000-0000-4000-8000-000000000002"
   const compositionId = "00000000-0000-4000-8000-000000000001"
   const digest = "b".repeat(64)
@@ -494,15 +485,15 @@ describe("HTML and custom component version previews", () => {
         composition_id: compositionId,
         current_version_id: versionId,
         versions: [
-          { ...composition.versions[0], version_id: versionId, content_digest: digest, supports_html_runtime: true },
-          { ...composition.versions[1], supports_html_runtime: false },
+          { ...composition.versions[0], version_id: versionId, content_digest: digest },
+          { ...composition.versions[1] },
         ],
       }],
     }
     vi.mocked(apiFetch).mockClear()
     const viewer = (snapshot: WorkbenchData) => (
       <WorkbenchProvider projectId="proj-1" initialData={snapshot}>
-        <AssistantText text={`[HTML draft](#workbench:version/${versionId}) · [Custom component draft](#workbench:version/ver-1)`} hydrated />
+        <AssistantText text={`[HTML draft](#workbench:version/${versionId}) · [Second draft](#workbench:version/ver-1)`} hydrated />
         <WorkbenchPane />
       </WorkbenchProvider>
     )
@@ -543,28 +534,6 @@ describe("HTML and custom component version previews", () => {
     expect(await screen.findByText("workbench.player.loadError")).toBeTruthy()
     expect(container.querySelector("iframe")).toBeNull()
     expect(apiFetch).toHaveBeenCalledTimes(1)
-    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
-      video_preview: { status: "ready", video_spec: { name: "Custom component scrub" } },
-    }))
-    refresh({ ...data, compositions: [{ ...composition, versions: [{ ...version, supports_html_runtime: false }] }] })
-    expect(await screen.findByText("Custom component scrub")).toBeTruthy()
-    expect(container.querySelector("iframe")).toBeNull()
-  })
-
-  it("discards a pending bundle when the user switches to a custom component version", async () => {
-    let deliver!: (response: Response) => void
-    vi.mocked(apiFetch).mockImplementationOnce(() => new Promise(resolve => { deliver = resolve }))
-    const { container } = openPreview()
-    const signal = vi.mocked(apiFetch).mock.calls[0][1]?.signal
-    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
-      video_preview: { status: "ready", video_spec: { name: "Custom component scrub" } },
-    }))
-    fireEvent.click(screen.getByRole("button", { name: "Custom component draft" }))
-    expect(signal?.aborted).toBe(true)
-    expect(await screen.findByText("Custom component scrub")).toBeTruthy()
-    await act(async () => { deliver(Response.json({ entry_url: proxyEntry, manifest })) })
-    expect(container.querySelector("iframe")).toBeNull()
-    expect(screen.getByText("Custom component scrub")).toBeTruthy()
   })
 
   it("keeps a failed live preview on the live path for retry", async () => {
@@ -577,24 +546,7 @@ describe("HTML and custom component version previews", () => {
     expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual([bundlePath, bundlePath])
   })
 
-  it("mounts the HTML entry on selection and fetches a Remotion scrub only when the custom component version opens", async () => {
-    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
-    const { container } = openPreview()
-    await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("src"))
-      .toBe("http://localhost:8000" + proxyEntry))
-    const iframe = container.querySelector("iframe")
-    expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts")
-    expect(apiFetch).toHaveBeenCalledTimes(1)
 
-    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
-      composition_id: compositionId, composition_version_id: "ver-1", version: 1, content_digest: "a".repeat(64),
-      video_preview: { status: "ready", video_spec: { name: "Custom component preview" } },
-    }))
-    fireEvent.click(screen.getByRole("button", { name: "Custom component draft" }))
-    expect(container.querySelector("iframe")).toBeNull()
-    expect(await screen.findByText("Custom component preview")).toBeTruthy()
-    expect(vi.mocked(apiFetch).mock.calls[1][0]).toMatch(/^\/api\/v1\/chat\/video\/versions\/ver-1\/storyboard\?scrub=/)
-  })
 
   it.each([
     ["foreign origin", { entry_url: "https://untrusted.example/index.html", manifest }],

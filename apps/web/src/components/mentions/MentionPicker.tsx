@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 import { usePickerNavigation } from "@/components/composer/usePickerNavigation"
+import { useLibraryMaterials } from "@/lib/libraryMaterials"
 import { Card } from "@/components/ui/card-clean"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
@@ -52,6 +53,8 @@ export function MentionPicker({
     { type: EntityMention["type"]; candidate: MentionCandidate }[]
   >([])
 
+  const library = useLibraryMaterials()
+
   // Load candidates from every registered type on open (and when the live
   // context changes — e.g. a file attached mid-typing). Per-open fetch keeps
   // the list fresh; sources are cheap reads.
@@ -59,7 +62,7 @@ export function MentionPicker({
     let cancelled = false
     Promise.all(
       MENTION_REGISTRY.filter((def) => def.source !== undefined).map(async (def) =>
-        (await def.source(context)).map((candidate) => ({
+        (await def.source({ ...context, library: library.items })).map((candidate) => ({
           type: def.type,
           candidate,
         })),
@@ -70,7 +73,7 @@ export function MentionPicker({
     return () => {
       cancelled = true
     }
-  }, [context])
+  }, [context, library.items])
 
   const q = query.trim().toLowerCase()
   const filtered = candidates.filter(
@@ -129,7 +132,12 @@ export function MentionPicker({
       }}
       className="composer-picker z-50"
     >
-      {filtered.length === 0 ? (
+      {library.state !== "ready" && (
+        <span role="status" className="px-2 text-xs text-muted-foreground">
+          {t(library.state === "loading" ? "composer.libraryLoading" : "composer.libraryUnavailable")}
+        </span>
+      )}
+      {filtered.length === 0 && library.state === "ready" ? (
         <span className="px-2 py-1.5 text-muted-foreground">
           {t(!query && candidates.length === 0 && context.files ? "mentions.addMaterialFirst" : "mentions.pickerEmpty")}
         </span>
@@ -137,27 +145,33 @@ export function MentionPicker({
         filtered.map(({ type, candidate }, index) => {
           const Icon = candidate.icon ?? mentionTypeDef(type)?.icon
           return (
-            <button
-              key={`${type}:${candidate.id}`}
-              data-picker-index={index}
-              type="button"
-              onMouseDown={(e) => e.preventDefault() /* keep textarea focus */}
-              onMouseMove={() => setActiveIndex(index)}
-              onClick={() =>
-                onSelect({ type, id: candidate.id, label: candidate.chipLabel ?? candidate.label })
-              }
-              className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left ${
-                index === activeIndex ? "bg-accent" : ""
-              }`}
-            >
-              {Icon ? <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : null}
-              <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
-              {candidate.hint ? (
-                <span className="shrink-0 text-[10px] text-muted-foreground">
-                  {candidate.hint}
+            <Fragment key={`${type}:${candidate.id}`}>
+              {candidate.group && candidate.group !== filtered[index - 1]?.candidate.group && (
+                <span className="px-2 pt-2 text-xs text-muted-foreground">
+                  {t(candidate.group === "library" ? "composer.assetLibrary" : "composer.projectMaterials")}
                 </span>
-              ) : null}
-            </button>
+              )}
+              <button
+                data-picker-index={index}
+                type="button"
+                onMouseDown={(e) => e.preventDefault() /* keep textarea focus */}
+                onMouseMove={() => setActiveIndex(index)}
+                onClick={() =>
+                  onSelect({ type, id: candidate.id, label: candidate.chipLabel ?? candidate.label })
+                }
+                className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left ${
+                  index === activeIndex ? "bg-accent" : ""
+                }`}
+              >
+                {Icon ? <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : null}
+                <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
+                {candidate.hint ? (
+                  <span className="shrink-0 text-[10px] text-muted-foreground">
+                    {candidate.hint}
+                  </span>
+                ) : null}
+              </button>
+            </Fragment>
           )
         })
       )}

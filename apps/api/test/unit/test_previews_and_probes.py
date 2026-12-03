@@ -20,10 +20,8 @@ from test.support.composition_fixtures import FOUR_S_TICKS, SNAPSHOT_FACTS, vali
 
 from app.editing.schemas import (
     CaptionDerivation,
-    GeneratedImageOutput,
-    GeneratorObject,
+    SpeechObject,
     LayoutBox,
-    ProgramOutput,
     VideoObject,
     WebObject,
 )
@@ -50,7 +48,7 @@ VER_ID = UUID("44444444-4444-4444-4444-444444444444")
 OBJECT_TARGET = VideoObjectScrubTarget(object_id="obj_title")
 
 
-def compile_preview(content=None, generator_media=None, target=OBJECT_TARGET):
+def compile_preview(content=None, target=OBJECT_TARGET):
     content = content or valid_content()
     return compile_video_scrub(
         content,
@@ -59,7 +57,6 @@ def compile_preview(content=None, generator_media=None, target=OBJECT_TARGET):
         version_id=VER_ID,
         content_digest="c" * 64,
         target=target,
-        generator_media=generator_media or {},
     )
 
 
@@ -135,42 +132,12 @@ def test_revision_scrub_must_intersect_the_server_computed_delta():
 def test_unrelated_pending_media_does_not_block_an_isolated_object():
     content = valid_content()
     clip = content.timeline.tracks[0].clips[0]
-    clip.object = GeneratorObject(
-        kind="generator",
-        object_id="obj_paid_image",
-        producer="image-generation",
-        prompt="A fixed product background",
-        provider="minimax",
-        model="image-01",
-        output=GeneratedImageOutput(),
-        layout=clip.object.layout,
-    )
+    clip.object = SpeechObject(kind="speech", object_id="pending", text="Hello",
+                               provider="minimax", model="speech-2.6-hd", voice_id="voice", language="en")
     clip.source = None
     assert compile_preview(content)["status"] == "ready"
 
 
-def test_targeted_unpaid_generated_image_is_pending_not_a_partial_spec():
-    content = valid_content()
-    clip = content.timeline.tracks[0].clips[0]
-    clip.object = GeneratorObject(
-        kind="generator",
-        object_id="obj_paid_image",
-        producer="image-generation",
-        prompt="A fixed product background",
-        provider="minimax",
-        model="image-01",
-        output=GeneratedImageOutput(),
-        layout=clip.object.layout,
-    )
-    clip.source = None
-    result = compile_preview(content, target=VideoObjectScrubTarget(object_id="obj_paid_image"))
-    assert result["status"] == "pending_media"
-    assert result["pending"] == [{
-        "clip_id": clip.clip_id,
-        "object_id": "obj_paid_image",
-        "kind": "image-generation",
-    }]
-    assert "video_spec" not in result
 
 
 def test_source_aligned_derived_caption_compiles_without_hidden_media_work():
@@ -190,29 +157,6 @@ def test_source_aligned_derived_caption_compiles_without_hidden_media_work():
     )
 
 
-def test_missing_fixed_generator_media_fails_closed():
-    content = valid_content()
-    clip = content.timeline.tracks[0].clips[0]
-    generator = GeneratorObject(
-        kind="generator",
-        object_id="obj_fixed_program",
-        producer="draw-2d",
-        code="function render(ctx) { return []; }",
-        output=ProgramOutput(
-            width=640, height=360, fps=15, duration_frames=30, background="#000000"
-        ),
-        layout=clip.object.layout,
-    )
-    clip.object = generator
-    clip.source = None
-    result = compile_preview(
-        content,
-        {generator.object_id: {"program_digest": "0" * 64}},
-        target=VideoObjectScrubTarget(object_id=generator.object_id),
-    )
-    assert result["status"] == "unavailable"
-    assert result["reason"] == "fixed_generator_media_unavailable"
-    assert result["clip_ids"] == [clip.clip_id]
 
 
 def two_scene_content():
@@ -253,7 +197,6 @@ def test_saved_preview_compiles_one_scene_and_the_immediate_join():
         version_id=VER_ID,
         content_digest="c" * 64,
         target=VideoSegmentScrubTarget(scene_id="scn_second", start_seconds=0, end_seconds=8),
-        generator_media={},
         allow_outside_target=True,
         allow_complete=True,
     )
@@ -266,6 +209,21 @@ def test_saved_preview_compiles_one_scene_and_the_immediate_join():
         project_video_scrub(content, VideoSegmentScrubTarget(
             scene_id="scn_open", start_seconds=0, end_seconds=5,
         ))
+
+
+def test_scrub_preserves_registered_program_composition_clock():
+    from app.models.schemas import VideoRangeScrubTarget
+
+    content = two_scene_content()
+    content.timeline.scene_programs = [
+        {"scene_id": "scn_second", "module": "canvas2d", "params": {}, "frame_offset": 9},
+    ]
+    result = compile_preview(content, target=VideoRangeScrubTarget(start_seconds=5, end_seconds=6))
+    assert result["status"] == "ready"
+    assert result["video_spec"]["scene_programs"] == [
+        {"scene_id": "scn_second", "module": "canvas2d", "params": {}, "frame_offset": 159},
+    ]
+    assert "scene_programs" not in compile_preview(content)["video_spec"]
 
 
 def test_saved_playback_preserves_empty_time_and_transition_boundaries():

@@ -135,7 +135,7 @@ elif with_timeout 5 docker ps >/dev/null 2>&1; then
       || { echo "Could not start the development Postgres container."; exit 1; }
     # A published port can precede database readiness on a cold start.
     for ((attempt=0; attempt<30; attempt++)); do
-      docker exec repurposer-db pg_isready -q -U postgres && break
+      docker exec repurposer-db pg_isready -q -U postgres -d rookie && break
       sleep 1
     done
   fi
@@ -199,7 +199,7 @@ WORKER_PID=$!
 wait_for_url "http://localhost:8000/health" "API" 60
 
 # --- render service --------------------------------------------------------
-# Remotion render service (clip-spec -> MP4+SRT). Node/pnpm, headless Chrome +
+# HTML + CDP render service (video-spec -> MP4). Node/pnpm, headless Chrome +
 # bundled FFmpeg. Black box the api worker calls; not needed for text-only flows.
 #
 # Only render receives the proxy; API/worker keep their existing networking.

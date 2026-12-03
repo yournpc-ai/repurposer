@@ -18,7 +18,6 @@ Three time domains stay name-separated (§6.1):
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
@@ -366,6 +365,36 @@ def speech_text_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+class TextSpan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    font_size: float | None = Field(default=None, gt=0, le=400)
+    weight: Literal[100, 200, 300, 400, 500, 600, 700, 800, 900] | None = None
+
+
+class TextMotion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    unit: Literal["word", "character"]
+    effect: Literal["spring", "scale"]
+    duration_frames: int = Field(ge=1, le=3600)
+    stagger_frames: int = Field(ge=0, le=3600)
+
+
+class RoughShape(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    seed: int = Field(ge=1, le=2147483647)
+    roughness: float = Field(ge=0, le=10)
+    bowing: float = Field(ge=0, le=10)
+
+
+class SvgIcon(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    collection: Literal["lucide", "phosphor", "fluent-emoji", "noto-emoji"]
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,79}$")
+
+
 class TextObject(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -376,11 +405,23 @@ class TextObject(BaseModel):
     style: TextStyle
     transform: Transform = Transform()
     opacity: float = _OPACITY
+    spans: list[TextSpan] | None = Field(default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None)
+    strokes: list[TextStroke] | None = Field(default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
+    shadows: list[TextShadow] | None = Field(default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
+    text_path: str | None = Field(default=None, min_length=1, max_length=4096, pattern=r"^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$", exclude_if=lambda v: v is None)
+    motion: TextMotion | None = Field(default=None, exclude_if=lambda v: v is None)
     segmentation_version: str = SEGMENTATION_VERSION
     layout_version: str = LAYOUT_VERSION
     caption: CaptionDerivation | SourceCaptionDerivation | None = None
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+
+
+    @model_validator(mode="after")
+    def _span_text(self) -> TextObject:
+        if self.spans and "".join(span.text for span in self.spans) != self.text:
+            raise ValueError("spans must reproduce the complete text")
+        return self
 
 
 class ImageObject(BaseModel):
@@ -442,7 +483,9 @@ class ShapeObject(BaseModel):
 
     kind: Literal["shape"]
     object_id: str = _ID
-    shape: Literal["rect", "ellipse", "path"]
+    rough: RoughShape | None = Field(default=None, exclude_if=lambda v: v is None)
+    svg_icon: SvgIcon | None = Field(default=None, exclude_if=lambda v: v is None)
+    shape: Literal["rect", "ellipse", "path", "svg_icon"]
     layout: LayoutBox
     fill: str | None = Field(default="#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
     stroke: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
@@ -456,6 +499,8 @@ class ShapeObject(BaseModel):
 
     @model_validator(mode="after")
     def _geometry_matches_shape(self) -> ShapeObject:
+        if (self.shape == "svg_icon") != (self.svg_icon is not None):
+            raise ValueError("svg_icon shapes require an icon reference")
         if self.shape == "path":
             if not self.path or not re.fullmatch(
                 r"[MmLlHhVvCcQqZz0-9eE+\-.,\s]+", self.path
@@ -466,80 +511,6 @@ class ShapeObject(BaseModel):
         if self.shape != "rect" and self.corner_radius:
             raise ValueError("corner_radius belongs to rect shapes")
         return self
-
-
-# One Generator keeps the same raster/time contract for design preview and
-# authorized production. Thirty fps matches the Composition's native timeline;
-# the frame cap bounds one baked clip to two minutes, while Directors normally
-# split a longer work into smaller scenes. The isolated runner still applies
-# its independent wall-clock, memory, storage and media-byte budgets.
-GENERATOR_FPS = 30
-GENERATOR_MAX_FRAMES = 3600
-
-
-class ProgramOutput(BaseModel):
-    """单个受控视觉程序的固定画幅约束。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    width: int = Field(ge=16, le=1920)
-    height: int = Field(ge=16, le=1920)
-    fps: int = Field(default=GENERATOR_FPS, gt=0, le=60)
-    duration_frames: int = Field(gt=0, le=GENERATOR_MAX_FRAMES)
-    background: str = Field(pattern=r"^(transparent|#[0-9a-fA-F]{6})$")
-
-    @model_validator(mode="after")
-    def _even_raster(self) -> ProgramOutput:
-        if self.width % 2 or self.height % 2:
-            raise ValueError("program output dimensions must be even for H.264")
-        return self
-
-
-class GeneratedImageOutput(BaseModel):
-    """B-V 使用的单张生成图片输出约束。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    aspect_ratio: Literal["16:9"] = "16:9"
-
-
-# These exact locked versions are part of the project's content identity and
-# checked again by the upstream runner. No runtime dependency installation.
-COMPONENT_DEPENDENCIES = {
-    "react": "19.2.7",
-    "react-dom": "19.2.7",
-    "remotion": "4.0.484",
-    "@remotion/bundler": "4.0.484",
-    "@remotion/renderer": "4.0.484",
-
-    "@remotion/paths": "4.0.484",
-    "@remotion/shapes": "4.0.484",
-    "@remotion/noise": "4.0.484",
-    "@hugeicons/react": "1.1.10",
-    "@hugeicons/core-free-icons": "4.4.0",
-    "d3-scale": "4.0.2",
-    "d3-shape": "3.2.0",
-    "d3-interpolate": "3.0.1",
-    "tailwindcss": "4.3.1",
-    "@tailwindcss/postcss": "4.3.5",
-}
-
-_PROJECT_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,119}$")
-_COMPOSITION_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
-
-
-def _validate_project_path(value: str, *, source_file: bool = False) -> str:
-    if (
-        not _PROJECT_PATH.fullmatch(value)
-        or value.startswith(("/", "."))
-        or ".." in value.split("/")
-        or "//" in value
-        or value.endswith("/")
-    ):
-        raise ValueError("project paths are bounded relative paths without traversal")
-    if source_file and not value.endswith((".ts", ".tsx")):
-        raise ValueError("Remotion project source files must be .ts or .tsx")
-    return value
 
 
 def _validate_json_numbers(value: JsonValue) -> None:
@@ -561,299 +532,12 @@ def _validate_json_numbers(value: JsonValue) -> None:
         _validate_json_numbers(item)
 
 
-def _validate_props_schema(schema: dict[str, Any], props: dict[str, JsonValue]) -> None:
-    """The deliberately small JSON-Schema subset shared with the TS runner."""
-    if schema.get("type") != "object" or schema.get("additionalProperties") is not False:
-        raise ValueError("props_schema must be a closed object schema")
-    if set(schema) - {"type", "additionalProperties", "properties", "required"}:
-        raise ValueError("props_schema supports only type/properties/required/additionalProperties")
-    properties = schema.get("properties")
-    required = schema.get("required", [])
-    if not isinstance(properties, dict) or not isinstance(required, list):
-        raise ValueError("props_schema properties/required are malformed")
-    if set(properties) != set(props) or set(required) - set(properties):
-        raise ValueError("props_schema must describe exactly the supplied props")
-    if any(not isinstance(key, str) for key in required) or len(set(required)) != len(required):
-        raise ValueError("props_schema required keys are malformed")
-    kinds = {
-        str: "string", bool: "boolean", int: "integer", float: "number",
-        list: "array", dict: "object", type(None): "null",
-    }
-    for key, prop in props.items():
-        rule = properties[key]
-        if not isinstance(rule, dict) or set(rule) - {"type"} or rule.get("type") not in {
-            "string", "number", "integer", "boolean", "array", "object", "null"
-        }:
-            raise ValueError(f"props_schema.{key} needs one supported type")
-        expected = rule["type"]
-        actual = "number" if isinstance(prop, float) else kinds[type(prop)]
-        if actual != expected and not (expected == "number" and actual == "integer"):
-            raise ValueError(f"prop {key!r} does not match props_schema")
-        if actual in {"array", "object"}:
-            # Nested values remain typed JSON, but this first schema subset does
-            # not pretend to validate an unbounded recursive JSON-Schema DSL.
-            encoded = json.dumps(prop, ensure_ascii=False, allow_nan=False)
-            if len(encoded) > 4096:
-                raise ValueError(f"prop {key!r} exceeds its structured-value budget")
-
-
-class RemotionSourceFile(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    path: str
-    content: str = Field(min_length=1, max_length=24000)
-    digest: str = Field(default="", pattern=r"^$|^[0-9a-f]{64}$")
-
-    @model_validator(mode="after")
-    def _pin_file(self) -> RemotionSourceFile:
-        is_json = self.path.endswith(".json")
-        _validate_project_path(self.path, source_file=not is_json)
-        if is_json:
-            try:
-                _validate_json_numbers(json.loads(self.content))
-            except (ValueError, RecursionError) as exc:
-                raise ValueError(f"project data file {self.path!r} must contain valid JSON") from exc
-        actual = hashlib.sha256(self.content.encode("utf-8")).hexdigest()
-        if self.digest and self.digest != actual:
-            raise ValueError(f"source file {self.path!r} digest does not match its content")
-        self.digest = actual
-        return self
-
-
-class RemotionResource(BaseModel):
-    """固定的图片或视频素材，与其他媒体一样绑定到不可变 SourceSnapshot。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    path: str
-    snapshot_id: UUID
-    snapshot_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    content_type: Literal["image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm"]
-    source_start_frame: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
-    source_end_frame: int | None = Field(default=None, gt=0, exclude_if=lambda v: v is None)
-    muted: bool | None = Field(default=None, exclude_if=lambda v: v is None)
-    gain_db: float | None = Field(default=None, ge=-60.0, le=12.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
-    playback_rate: float | None = Field(default=None, ge=0.25, le=4.0, allow_inf_nan=False, exclude_if=lambda v: v is None)
-
-    @field_validator("path")
-    @classmethod
-    def _safe_path(cls, value: str) -> str:
-        return _validate_project_path(value)
-
-    @model_validator(mode="after")
-    def _matching_suffix(self) -> RemotionResource:
-        expected = {
-            "image/png": ".png",
-            "image/jpeg": ".jpg",
-            "image/webp": ".webp",
-            "video/mp4": ".mp4",
-            "video/webm": ".webm",
-        }
-        if not self.path.lower().endswith(expected[self.content_type]):
-            raise ValueError("resource path suffix must match its fixed content type")
-        is_video = self.content_type.startswith("video/")
-        video_only = (
-            self.source_start_frame,
-            self.source_end_frame,
-            self.muted,
-            self.gain_db,
-            self.playback_rate,
-        )
-        if not is_video and any(v is not None for v in video_only):
-            raise ValueError("source window/audio/speed options belong only to video resources")
-        if (
-            self.source_start_frame is not None
-            and self.source_end_frame is not None
-            and self.source_end_frame <= self.source_start_frame
-        ):
-            raise ValueError("video resource source_end_frame must exceed source_start_frame")
-        return self
-
-
-REMOTION_RESOURCE_LIMIT = 64
-
-
-class RemotionProjectSource(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal[1] = 1
-    entry: str
-    composition_id: str
-    files: list[RemotionSourceFile] = Field(min_length=2, max_length=24)
-    props: dict[str, JsonValue] = Field(default={}, max_length=32)
-    props_schema: dict[str, Any]
-    resources: list[RemotionResource] = Field(default=[], max_length=REMOTION_RESOURCE_LIMIT)
-    dependencies: dict[str, str] = COMPONENT_DEPENDENCIES
-
-    @model_validator(mode="before")
-    @classmethod
-    def _empty_props_wire(cls, value: Any) -> Any:
-        """Null/serialized empty props mean a closed zero-parameter project."""
-        if not isinstance(value, dict):
-            return value
-        normalized = dict(value)
-        props = normalized.get("props")
-        if props is None:
-            normalized["props"] = props = {}
-        schema = normalized.get("props_schema")
-        if isinstance(schema, str):
-            stripped = schema.strip()
-            if not stripped:
-                schema = None
-            else:
-                try:
-                    schema = json.loads(stripped)
-                except (json.JSONDecodeError, ValueError):
-                    schema = stripped
-        empty_object_schema = (
-            isinstance(schema, dict)
-            and set(schema) <= {"type", "properties"}
-            and schema.get("type") in {None, "", "object"}
-            and schema.get("properties") in (None, {})
-        )
-        if (schema is None or schema == {} or empty_object_schema) and not props:
-            schema = {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {},
-                "required": [],
-            }
-        normalized["props_schema"] = schema
-        return normalized
-
-    @field_validator("schema_version", mode="before")
-    @classmethod
-    def _version_wire(cls, value: Any) -> Any:
-        return 1 if value == "1" else value
-
-    @field_validator("files", "resources", mode="before")
-    @classmethod
-    def _list_fields_wire(cls, value: Any) -> Any:
-        return _list_wire(value)
-
-    @field_validator("props_schema", mode="before")
-    @classmethod
-    def _props_schema_wire(cls, value: Any) -> Any:
-        if not isinstance(value, dict):
-            return value
-        normalized = dict(value)
-        if "required" in normalized:
-            normalized["required"] = _list_wire(normalized["required"])
-        additional = normalized.get("additionalProperties")
-        if isinstance(additional, str) and additional in {"true", "false"}:
-            normalized["additionalProperties"] = additional == "true"
-        return normalized
-
-    @model_validator(mode="after")
-    def _complete_project(self) -> RemotionProjectSource:
-        _validate_project_path(self.entry, source_file=True)
-        if not _COMPOSITION_ID.fullmatch(self.composition_id):
-            raise ValueError("invalid Remotion Composition id")
-        paths = [item.path for item in self.files]
-        if len(paths) != len(set(paths)) or self.entry not in paths:
-            raise ValueError("project files need unique paths and the declared entry")
-        if sum(len(item.content.encode("utf-8")) for item in self.files) > 96000:
-            raise ValueError("Remotion project source exceeds its 96k-byte budget")
-        resource_paths = [item.path for item in self.resources]
-        if len(resource_paths) != len(set(resource_paths)) or set(resource_paths) & set(paths):
-            raise ValueError("project resource paths must be unique and outside source files")
-        if self.dependencies != COMPONENT_DEPENDENCIES:
-            raise ValueError("Remotion project dependencies differ from the approved lock")
-        if any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", key) for key in self.props):
-            raise ValueError("project prop keys use letters, digits and underscores")
-        if len(json.dumps(self.props, ensure_ascii=False, allow_nan=False)) > 8192:
-            raise ValueError("project props exceed their 8k-byte budget")
-        _validate_json_numbers(self.props)
-        _validate_props_schema(self.props_schema, self.props)
-        return self
-
-
 def captured_element_box(element: dict) -> list[float] | None:
     if any(element.get(key) is None for key in ("x", "y", "w", "h")):
         return None
     w, h = element["w"], element["h"]
     box = (element["x"] - w / 2, element["y"] - h / 2, w, h)
     return [round(min(1.0, max(0.0, coordinate)), 12) for coordinate in box]
-
-
-class GeneratorObject(BaseModel):
-    """可审阅的程序或模型请求，制作时据此解析固定媒体。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["generator"]
-    object_id: str = _ID
-    producer: Literal["draw-2d", "image-generation", "remotion-project"] = "draw-2d"
-    code: str | None = Field(default=None, min_length=1, max_length=24000)
-    project: RemotionProjectSource | None = None
-    prompt: str | None = Field(default=None, min_length=1, max_length=2000)
-    provider: Literal["minimax"] | None = None
-    model: Literal["image-01"] | None = None
-    parameters: dict[str, str | float | bool] = Field(default={}, max_length=24)
-    output: ProgramOutput | GeneratedImageOutput
-    layout: LayoutBox
-    fit: Literal["cover", "contain"] = "cover"
-    transform: Transform = Transform()
-    opacity: float = _OPACITY
-    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
-    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
-
-    @model_validator(mode="after")
-    def _bounded_parameters(self) -> GeneratorObject:
-        for key, value in self.parameters.items():
-            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", key):
-                raise ValueError("program parameter keys use letters, digits and underscores")
-            if isinstance(value, str) and len(value) > 128:
-                raise ValueError("program string parameters stay within 128 characters")
-        if self.producer == "draw-2d":
-            if self.code is None or self.project is not None or not isinstance(self.output, ProgramOutput):
-                raise ValueError("draw-2d needs code and program output constraints")
-            if self.prompt is not None or self.provider is not None or self.model is not None:
-                raise ValueError("draw-2d does not take model-generation fields")
-        elif self.producer == "remotion-project":
-            if self.project is None or self.code is not None or self.parameters or not isinstance(self.output, ProgramOutput):
-                raise ValueError("remotion-project requires a complete project with its values in project.props")
-            if self.prompt is not None or self.provider is not None or self.model is not None:
-                raise ValueError("remotion-project does not take model-generation fields")
-        else:
-            if (
-                self.prompt is None
-                or self.provider != "minimax"
-                or self.model != "image-01"
-                or not isinstance(self.output, GeneratedImageOutput)
-            ):
-                raise ValueError("image-generation needs a MiniMax image-01 prompt and image output")
-            if self.code is not None or self.project is not None or self.parameters:
-                raise ValueError("image-generation exposes only its prompt and declared image output")
-        return self
-
-    def program_digest(self) -> str:
-        if self.producer == "remotion-project" and self.project is not None:
-            payload = {
-                "producer": self.producer,
-                "project": self.project.model_dump(mode="json"),
-                "output": self.output.model_dump(mode="json"),
-            }
-        elif self.producer == "draw-2d":
-            payload = {
-                "producer": self.producer,
-                "code": self.code,
-                "parameters": self.parameters,
-                "output": self.output.model_dump(mode="json"),
-            }
-        else:
-            payload = {
-                "producer": self.producer,
-                "prompt": self.prompt,
-                "provider": self.provider,
-                "model": self.model,
-                "parameters": self.parameters,
-                "output": self.output.model_dump(mode="json"),
-            }
-        encoded = json.dumps(
-            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-        ).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
 
 
 class NarrationAlignmentRef(BaseModel):
@@ -923,7 +607,7 @@ class SpeechObject(BaseModel):
 
 Object = Annotated[
     TextObject | ShapeObject | ImageObject | WebObject | VideoObject
-    | GeneratorObject | AudioObject | SpeechObject,
+    | AudioObject | SpeechObject,
     Field(discriminator="kind"),
 ]
 
@@ -1179,6 +863,9 @@ class ClipPrimitives(_SpecRecord, total=False):
 
 
 class SceneProgram(_SpecRecord):
+    """Reference to a registered HTML sandbox module, with its composition frame clock."""
+
+    frame_offset: NotRequired[Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]]
     scene_id: Annotated[str, Field(min_length=1)]
     module: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
     sha256: NotRequired[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]]

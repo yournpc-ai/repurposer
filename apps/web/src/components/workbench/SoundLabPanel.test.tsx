@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { SOUND_RECIPES, TUNE_SCHEMA } from "@repurposer/sound-engine"
+import { SOUND_RECIPES, TUNE_SCHEMA } from "@rookie/sound-engine"
 import { apiFetch } from "@/lib/api"
 import SoundLabPanel from "./SoundLabPanel"
 

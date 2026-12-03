@@ -1515,8 +1515,6 @@ export function AgentThread({
   // reloads when the identity changes).
   const mentionContext = useMemo<MentionContext>(
     () => {
-      // The owner-wide feed stays available for a future cross-project picker;
-      // this project's @ surface admits only entities in its current results.
       const assetNames = new Map(globalReferences.assets.map((asset) => [asset.id, asset.title]))
       const currentOutputIds = new Set(chatOutputs.map((output) => output.id))
       return {

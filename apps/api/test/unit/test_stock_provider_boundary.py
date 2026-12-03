@@ -194,7 +194,7 @@ async def test_commons_video_snapshot(tmp_path, monkeypatch, suffix, codec, mime
                  if isinstance(call.args[0], SourceSnapshot)]
     digest = sha256(data).hexdigest()
     assert facts["sha256"] == snapshot.digest == snapshot.meta["origin"]["sha256"] == digest
-    assert snapshot.storage_key == f"source-snapshots/{digest}{suffix}"
+    assert snapshot.storage_key == f"{project.user_id}/projects/{project.id}/snapshots/{digest}{suffix}"
     assert await storage.read(snapshot.storage_key) == data
     assert facts["duration_seconds"] == pytest.approx(1, abs=0.2)
     assert (snapshot.meta["media"]["width"], snapshot.meta["media"]["height"]) == (64, 48)

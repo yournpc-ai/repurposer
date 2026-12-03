@@ -1,5 +1,5 @@
 """Centered transitions over adjacent opaque media, with real source handles."""
-from app.editing.schemas import GeneratorObject, ImageObject, Transform, VideoObject, WebObject
+from app.editing.schemas import ImageObject, Transform, VideoObject, WebObject
 from app.editing.timing import SOURCE_TIMEBASE, ticks_to_frames
 
 
@@ -30,10 +30,8 @@ def transition_windows(content, snapshots):
         used_pairs.add(pair)
         for clip, before, after in ((a, 0, end-cut), (b, cut-start, 0)):
             obj = clip.object
-            if not (isinstance(obj, (VideoObject, ImageObject, WebObject))
-                      or isinstance(obj, GeneratorObject) and obj.producer == "remotion-project"
-                      and obj.output.background != "transparent"):
-                raise ValueError("transition currently consumes fixed image/web/video media or opaque visual components")
+            if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
+                raise ValueError("transition requires fixed image, web or video media")
             box = obj.layout
             if (box.x, box.y, box.width, box.height) != (0, 0, settings.width, settings.height) or obj.fit != "cover":
                 raise ValueError("transition requires full-canvas opaque media with cover fit")

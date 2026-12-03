@@ -47,7 +47,6 @@ from app.editing.schemas import (
     ClipSource,
     CompositionContent,
     EditTarget,
-    GeneratorObject,
     Object,
     Scene,
     SourceBinding,
@@ -530,6 +529,8 @@ def replace_text_ops(clip: Clip, text: str) -> list[Op]:
         raise EditError("set_text supports native Text Clips and upload-ASR captions")
     if clip.object.text == text:
         return []
+    if clip.object.spans:
+        raise EditError("Replace the text and its rich text spans together in the clip object.")
     from app.editing.animation import derive_text_parts
 
     animations = copy.deepcopy(clip.animations)
@@ -608,10 +609,6 @@ def _apply_one(content: CompositionContent, op: Op, bound_digests: dict[UUID, st
     elif isinstance(op, UnbindSource):
         referenced = any(
             (c.source is not None and c.source.snapshot_id == op.snapshot_id)
-            or (
-                isinstance(c.object, GeneratorObject) and c.object.project is not None
-                and any(r.snapshot_id == op.snapshot_id for r in c.object.project.resources)
-            )
             for t in content.timeline.tracks
             for c in t.clips
         )

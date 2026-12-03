@@ -22,7 +22,6 @@ import type {
   AudioCandidateReceipt,
   CandidateMemberPayload,
   CandidateSurface,
-  ComponentClipReceipt,
   MessageFeedbackSummary,
   NativeJobReceipt,
   OverlayMessage,
@@ -193,44 +192,6 @@ function receiptStrings(value: unknown): string[] | undefined {
     : undefined
 }
 
-function receiptFrames(value: unknown): number[] | undefined {
-  return Array.isArray(value) && value.length >= 2 &&
-    value.every((item) => typeof item === "number" && Number.isInteger(item) && item >= 0)
-    ? value as number[]
-    : undefined
-}
-
-function parseComponentClips(value: unknown): ComponentClipReceipt[] | undefined {
-  if (!Array.isArray(value)) return undefined
-  const components: ComponentClipReceipt[] = []
-  for (const raw of value) {
-    const item = receiptRecord(raw)
-    if (!item) return undefined
-    const clipId = receiptString(item.clip_id)
-    const programDigest = receiptString(item.program_digest)
-    const mediaDigest = receiptString(item.media_digest)
-    const posterUrl = receiptString(item.poster_url)
-    const previewFrame = receiptNumber(item.preview_frame)
-    const dynamicFrames = receiptFrames(item.dynamic_sample_frames)
-    const durationFrames = receiptNumber(item.duration_frames, true)
-    const fps = receiptNumber(item.fps, true)
-    if (!clipId || !programDigest || !mediaDigest || !posterUrl ||
-        previewFrame === undefined || !dynamicFrames || durationFrames === undefined ||
-        fps === undefined) return undefined
-    components.push({
-      clip_id: clipId,
-      program_digest: programDigest,
-      media_digest: mediaDigest,
-      poster_url: posterUrl,
-      preview_frame: previewFrame,
-      dynamic_sample_frames: dynamicFrames,
-      duration_frames: durationFrames,
-      fps,
-    })
-  }
-  return components
-}
-
 function parseVideoReviewReceipt(root: Record<string, unknown>): VideoReviewReceipt | undefined {
   if (!Array.isArray(root.frames) || !Array.isArray(root.findings) ||
       !Array.isArray(root.output_issue_codes)) return undefined
@@ -283,9 +244,8 @@ function parseVideoRevisionReceipt(root: Record<string, unknown>): VideoRevision
   const settings = receiptStrings(root.settings)
   const scenes = receiptRecord(root.scenes)
   const clips = receiptRecord(root.clips)
-  const components = parseComponentClips(root.components)
   if (version === undefined || !Number.isInteger(version) || !settings || !scenes || !clips ||
-      !components || typeof root.transitions_changed !== "boolean") return undefined
+      typeof root.transitions_changed !== "boolean") return undefined
   const addedScenes = receiptStrings(scenes.added)
   const removedScenes = receiptStrings(scenes.removed)
   if (!addedScenes || !removedScenes || !Array.isArray(scenes.moved)) return undefined
@@ -325,7 +285,6 @@ function parseVideoRevisionReceipt(root: Record<string, unknown>): VideoRevision
     scenes: { added: addedScenes, removed: removedScenes, moved },
     clips: { added, removed: removedClips, updated },
     transitions_changed: root.transitions_changed,
-    components,
   }
 }
 
@@ -359,10 +318,6 @@ export function parseActivityReceipt(value: unknown): ActivityReceipt | undefine
     return { kind: "ask_user", question: root.question, decisions }
   }
   if (root.kind === "video_review") return parseVideoReviewReceipt(root)
-  if (root.kind === "component") {
-    const components = parseComponentClips(root.components)
-    return components?.length ? { kind: "component", components } : undefined
-  }
   if (root.kind === "video_revision") return parseVideoRevisionReceipt(root)
   if (root.kind === "sfx_search") {
     const candidateSetId = receiptString(root.candidate_set_id)

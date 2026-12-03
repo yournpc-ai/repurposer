@@ -104,8 +104,8 @@ def _node_eval_ts(code: str, payload: dict) -> dict:
 def test_python_and_ts_top10_text_presets_and_style_captions_zero_drift():
     ts_script = """
 import { readFileSync } from "node:fs";
-import { TEXT_STYLE_PRESETS } from "../video-remotion/src/engine/textPresets.ts";
-import { STYLE_PRESETS } from "../video-remotion/src/engine/styles.ts";
+import { TEXT_STYLE_PRESETS } from "./src/textPresets.ts";
+import { STYLE_PRESETS } from "./src/styles.ts";
 readFileSync(0, "utf8");
 const styleCaptions = Object.fromEntries(
   Object.entries(STYLE_PRESETS).map(([k, v]) => [k, v.caption_style]),
@@ -534,7 +534,7 @@ def test_top10_presets_independent_fonts_and_py_ts_resolver_parity():
     ts_resolved = _node_eval_ts(
         """
 import { readFileSync } from "node:fs";
-import { resolveTextPresetToken } from "../video-remotion/src/engine/textPresets.ts";
+import { resolveTextPresetToken } from "./src/textPresets.ts";
 const { cases } = JSON.parse(readFileSync(0, "utf8"));
 process.stdout.write(JSON.stringify({ results: cases.map(([id, tok]) => resolveTextPresetToken(id, tok)) }));
 """,

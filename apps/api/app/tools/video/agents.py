@@ -8,11 +8,8 @@ import json
 
 from app.editing.source_selection import SourceSelectionAnswer, SourceSentence
 from app.editing.director import (
-    ComponentVideoDirection,
-    GeneratedImageDirection,
     MgDirection,
     MixedDirection,
-    ProgramDirection,
 )
 from app.skills.package_session import (
     GetSkillPreviewArgs,
@@ -150,81 +147,6 @@ source_selector: Agent[SourceSelectionAnswer] = Agent(
 )
 
 
-def _assemble_visual_request(
-    *,
-    text: str,
-    focus: str | None,
-    instruction: str,
-    language: str | None,
-    target_seconds: float | None,
-    narration: str | None = None,
-    aspect: str | None = None,
-    current: str | None = None,
-    available_resources: list[dict] | None = None,
-    repair_feedback: str | None = None,
-) -> AssembleResult:
-    return (
-        {
-            "text": text,
-            "focus": focus,
-            "instruction": instruction,
-            "language": language,
-            "target_seconds": target_seconds,
-            "narration": narration,
-            "aspect": aspect,
-            "current": current,
-            "available_resources": available_resources or [],
-            "repair_feedback": repair_feedback,
-        },
-        [],
-    )
-
-
-program_director: Agent[ProgramDirection] = Agent(
-    name="program_director",
-    prompt="video/draw_2d_director.j2",
-    schema=ProgramDirection,
-    system=(
-        "你是动态图形程序员。按用户的动态画面要求编写原创、确定性的 draw-2d 程序，不用预设名或伪代码代替实现。只输出有效 JSON。"
-    ),
-    temperature=0.6,
-    assemble=_assemble_visual_request,
-    stream=True,
-    timeout_s=300,
-    read_tools=SKILL_READ_TOOLS,
-)
-
-
-component_director: Agent[ComponentVideoDirection] = Agent(
-    name="component_director",
-    prompt="video/remotion_project_director.j2",
-    schema=ComponentVideoDirection,
-    system=(
-        "你负责创作程序化画面。按用户要求编写原创、确定性的多文件 Remotion 场景，内容适合时用连贯镜头组织全片。不要用预设替代实现，不使用未声明的导入、任意依赖或伪代码。只输出有效 JSON。"
-    ),
-    temperature=0.6,
-    assemble=_assemble_visual_request,
-    stream=True,
-    timeout_s=300,
-    read_tools=SKILL_READ_TOOLS,
-)
-
-
-image_director: Agent[GeneratedImageDirection] = Agent(
-    name="image_director",
-    prompt="video/generated_image_director.j2",
-    schema=GeneratedImageDirection,
-    system=(
-        "你是图像美术指导。撰写一条精确的文生图请求来生成没有文字的背景。原生文案保留为独立可编辑对象。只输出有效 JSON。"
-    ),
-    temperature=0.5,
-    assemble=_assemble_visual_request,
-    stream=True,
-    timeout_s=300,
-    read_tools=SKILL_READ_TOOLS,
-)
-
-
 def _assemble_review(
     *,
     requirements: str,
@@ -271,11 +193,8 @@ video_reviewer: Agent[ContentReviewAnswer] = Agent(
 
 
 __all__ = [
-    "component_director",
-    "image_director",
     "mg_director",
     "mixed_director",
-    "program_director",
     "source_selector",
     "video_reviewer",
 ]

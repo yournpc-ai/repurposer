@@ -1174,7 +1174,7 @@ class PrepareVideoMaterialsArgs(BaseModel):
     material_asset_ids: list[UUID] | None = Field(
         default=None,
         max_length=12,
-        description="用户或当前作品明确选中的、归当前用户所有的素材。",
+        description="用户明确选中的项目素材或永久资产库素材的 asset_id。",
     )
     material_output_ids: list[UUID] | None = Field(
         default=None,
@@ -1293,7 +1293,10 @@ class ReviseVideoOpsArgs(BaseModel):
         default=None,
         description="服务端根据已解析的当前作品绑定，Chat 调用省略。",
     )
-    ops: list[RevisionOp] = Field(min_length=1, max_length=32)
+    ops: list[RevisionOp] = Field(
+        min_length=1, max_length=64,
+        description="Ordered edits to one base version. All items commit in one CAS transaction or none do.",
+    )
     scrub: VideoScrubTarget | None = Field(
         default=None,
         description="保存后可检查一个受影响的 Scene/Clip 时间窗或一个独立对象。仅有静态修改时省略，不指定整片。",
@@ -1730,6 +1733,18 @@ class ChatRequest(BaseModel):
     persona_id: UUID | None = None
     # Optional per-turn thinking depth override chosen in the composer pill.
     reasoning_effort: ReasoningEffortLevel | None = None
+
+
+    @property
+    def mentioned_asset_ids(self) -> set[UUID]:
+        ids = set()
+        for mention in self.mentions:
+            if mention.type == "asset":
+                try:
+                    ids.add(UUID(mention.id))
+                except ValueError:
+                    continue  # Locally staged attachments are named until uploaded.
+        return ids
 
 
 class ChatResponse(BaseModel):
@@ -2537,7 +2552,6 @@ class VideoPayload(BaseModel):
     content_language: str | None = None
     execution_digest: str | None = None
     composition_digest: str = ""
-    generator_media: dict[str, dict[str, Any]] = {}
     # Actual execution media, never back-written into the immutable version.
     speech_media: dict[str, dict[str, Any]] = {}
     narration_policy: dict[str, Any] | None = None

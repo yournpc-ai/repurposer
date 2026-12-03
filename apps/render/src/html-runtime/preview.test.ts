@@ -9,10 +9,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildRuntimeCsp, iframeToHostMessageSchema, runtimeManifestSchema, type AudioBusGroup } from "@repurposer/html-runtime-contract";
-import { synthesizeWav } from "@repurposer/sound-engine";
-import type { VideoSpec } from "@repurposer/video-spec";
-import { prepareHtmlBundle, resolveVideoEngine } from "../video";
+import { buildRuntimeCsp, iframeToHostMessageSchema, runtimeManifestSchema, type AudioBusGroup } from "@rookie/html-runtime-contract";
+import { synthesizeWav } from "@rookie/sound-engine";
+import type { VideoSpec } from "@rookie/video-spec";
+import { prepareHtmlBundle } from "../video";
 import { defaultAudioBuses } from "../video/audio-plan";
 import { createPage, launchChrome } from "./cdp";
 
@@ -28,17 +28,6 @@ const spec: VideoSpec = {
   provenance: { composition_id: randomUUID(), composition_version_id: randomUUID(), content_digest: "a".repeat(64) },
 };
 
-test("custom TSX uses isolation and rejects mixed renderer programs", () => {
-  const custom = structuredClone(spec);
-  // The isolated worker integration test exercises complete component projects.
-  Object.assign(custom.tracks[0].clips[0].object, { kind: "custom_component" });
-  assert.equal(resolveVideoEngine(custom), "remotion");
-  assert.throws(() => resolveVideoEngine(custom, "html"), /custom/i);
-  custom.scene_programs = [{ scene_id: "opening", module: "svg", params: {} }];
-  assert.throws(() => resolveVideoEngine(custom), /require the HTML renderer/);
-  assert.equal(resolveVideoEngine(spec), "html");
-  assert.throws(() => resolveVideoEngine(spec, "remotion"), /custom/i);
-});
 
 test("published preview serves the export entry bytes and answers a real sandboxed iframe; /preview still sends MP4", { timeout: 120_000 }, async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-live-http-"));
@@ -63,8 +52,16 @@ test("published preview serves the export entry bytes and answers a real sandbox
   let service = startService();
   t.after(() => service.close());
   await service.ready;
-  const post = (route: string, body = spec, engine = "auto", audio_buses?: AudioBusGroup[]) => fetch(base + route, { method: "POST",
+  const post = (route: string, body = spec, engine = "html", audio_buses?: AudioBusGroup[]) => fetch(base + route, { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spec: body, engine, audio_buses }) });
+  const roughSpec = structuredClone(spec);
+  const shape = roughSpec.tracks[0].clips[0].object;
+  assert.equal(shape.kind, "shape");
+  if (shape.kind === "shape") shape.rough = { seed: 1, roughness: 1, bowing: 1 };
+  const unsupported = await post("/runtime-bundle", roughSpec);
+  assert.equal(unsupported.status, 422);
+  assert.equal((await unsupported.json()).code, "UNSUPPORTED_VISUAL_TREATMENT");
+
   const published = await post("/runtime-bundle");
   assert.equal(published.status, 201, await published.clone().text() + stderr);
   assert.equal(published.headers.get("cache-control"), "no-store");

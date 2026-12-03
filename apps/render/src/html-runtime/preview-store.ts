@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import type { RequestListener } from "node:http";
 import os from "node:os";
 import path from "node:path";
-import type { RuntimeManifest } from "@repurposer/html-runtime-contract";
+import type { RuntimeManifest } from "@rookie/html-runtime-contract";
 import { bundleHandler } from "./bundle-server";
 
 const root = path.join(os.tmpdir(), "repurposer-runtime-bundles");

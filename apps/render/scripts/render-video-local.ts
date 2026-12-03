@@ -13,7 +13,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { videoSpecSchema } from "@repurposer/video-spec";
+import { videoSpecSchema } from "@rookie/video-spec";
 
 import { renderVideo } from "../src/video";
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef } from "react"
+import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
@@ -15,6 +15,8 @@ import {
   formatFileSize,
   useStagedFileMeta,
 } from "@/lib/stagedFiles"
+import { useLibraryMaterials, uploadLibraryMaterial } from "@/lib/libraryMaterials"
+import type { EntityMention } from "@/lib/mentions"
 import type { StagingUpload } from "@/lib/stagingUploads"
 
 /** Assets picker panel — the frosted Popover the Assets pill opens
@@ -27,15 +29,20 @@ import type { StagingUpload } from "@/lib/stagingUploads"
 export function AssetsPanel({
   items,
   onAdd,
+  onMention,
   onRemove,
   onRetry,
 }: {
+  onMention: (mention: EntityMention) => void
   items: StagingUpload[]
   onAdd: (picked: File[]) => void
   onRemove: (item: StagingUpload) => void
   onRetry: (item: StagingUpload) => void
 }) {
   const { t } = useTranslation()
+  const library = useLibraryMaterials()
+  const libraryInput = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   return (
@@ -53,6 +60,7 @@ export function AssetsPanel({
         }}
       />
 
+      <h3 className="px-1 text-xs font-medium">{t("composer.projectMaterials")}</h3>
       <Button
         variant="secondary"
         onClick={() => inputRef.current?.click()}
@@ -77,6 +85,35 @@ export function AssetsPanel({
       <p className="mt-1 px-0.5 text-[10px] leading-relaxed text-meta-foreground">
         {t("composer.assetsFormats")}
       </p>
+      <h3 className="mt-2 px-1 text-xs font-medium">{t("composer.assetLibrary")}</h3>
+      <input type="file" accept={ASSETS_ACCEPT} hidden ref={libraryInput} onChange={async (event) => {
+        const file = event.currentTarget.files?.[0]
+        event.currentTarget.value = ""
+        if (!file) return
+        setUploading(true)
+        try {
+          const asset = await uploadLibraryMaterial(file)
+          onMention({ type: "asset", id: asset.id, label: asset.title })
+        } catch {
+          // apiFetch displays the upload error. Keep the picker open for retry.
+        } finally {
+          setUploading(false)
+        }
+      }} />
+      <Button variant="secondary" disabled={uploading} onClick={() => libraryInput.current?.click()}
+        icon={uploading ? <Spinner size={12} /> : <Plus />}>
+        {t("composer.libraryUpload")}
+      </Button>
+      {library.state !== "ready" && <span role="status" className="px-1 text-xs text-muted-foreground">
+        {t(library.state === "error" ? "composer.libraryUnavailable" : "composer.libraryLoading")}
+      </span>}
+      <div className="max-h-40 overflow-y-auto">
+        {library.items.map((asset) => <button key={asset.id} type="button"
+          className="block w-full truncate rounded-md px-2 py-2 text-left text-xs hover:bg-accent"
+          onClick={() => onMention({ type: "asset", id: asset.id, label: asset.title })}>
+          {asset.title}
+        </button>)}
+      </div>
     </div>
   )
 }

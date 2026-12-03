@@ -23,7 +23,6 @@ from app.editing.schemas import (
     Clip,
     CompositionContent,
     Easing,
-    GeneratorObject,
     ImageObject,
     ShapeObject,
     SpeechObject,
@@ -157,6 +156,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "opacity": obj.opacity,
             "segmentation_version": obj.segmentation_version,
             "layout_version": obj.layout_version,
+            **obj.model_dump(mode="json", include={"spans", "strokes", "shadows", "text_path", "motion"}, exclude_none=True),
             "parts": [
                 part.model_dump(mode="json") for part in derive_text_part_families(obj.text, kinds)
             ],
@@ -167,6 +167,7 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "kind": "shape",
             "object_id": obj.object_id,
             "shape": obj.shape,
+            **obj.model_dump(mode="json", include={"rough", "svg_icon"}, exclude_none=True),
             "layout": obj.layout.model_dump(mode="json"),
             "fill": obj.fill,
             "stroke": obj.stroke,
@@ -209,27 +210,6 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "gain_db": obj.gain_db,
             "muted": obj.muted,
             **_visual_extras(obj),
-        }
-    if isinstance(obj, GeneratorObject):
-        common = {
-            "object_id": obj.object_id,
-            "layout": obj.layout.model_dump(mode="json"),
-            "fit": obj.fit,
-            "transform": obj.transform.model_dump(mode="json"),
-            "opacity": obj.opacity,
-            **_visual_extras(obj),
-        }
-        if obj.producer == "remotion-project":
-            return {"kind": "custom_component", **common, "program_digest": obj.program_digest(),
-                    "props": obj.project.props,
-                    "resources": [], "background": obj.output.background}
-        if obj.producer == "image-generation":
-            return {"kind": "image", **common}
-        return {
-            "kind": "video",
-            **common,
-            "gain_db": -60.0,
-            "muted": True,
         }
     if isinstance(obj, AudioObject):
         return {"kind": "audio", "object_id": obj.object_id, "gain_db": obj.gain_db}
@@ -376,6 +356,8 @@ def _compile_derived_caption(
 ) -> list[dict[str, Any]]:
     obj = clip.object
     assert isinstance(obj, TextObject) and isinstance(obj.caption, CaptionDerivation)
+    if obj.spans:
+        raise CompileError("Rich text spans on speech-derived captions cannot be split into timed cues yet.")
     if clip.animations:
         raise CompileError(f"clip {clip.clip_id}: derived cue timing cannot carry old text animations")
     prepared = speech_media.get(obj.caption.speech_object_id)
@@ -445,7 +427,6 @@ def _compile_clip(
     clip: Clip,
     content: CompositionContent,
     snapshots: dict[UUID, dict],
-    generator_media: dict[str, dict],
     speech_media: dict[str, dict],
 ) -> dict[str, Any]:
     if isinstance(clip.object, SpeechObject):
@@ -481,49 +462,7 @@ def _compile_clip(
         }
     if clip.source_time_curve is not None and not clip.preserve_pitch:
         out["preserve_pitch"] = False
-    custom = out["object"]["kind"] == "custom_component"
-    if custom:
-        resources = clip.object.project.resources
-        compiled_resources: list[dict[str, Any]] = []
-        for resource in resources:
-            facts = snapshots.get(resource.snapshot_id)
-            if facts is None or facts["digest"] != resource.snapshot_digest:
-                raise CompileError(
-                    f"clip {clip.clip_id}: visual resource {resource.path!r} "
-                    f"snapshot {resource.snapshot_id} is unresolved"
-                )
-            item_res: dict[str, Any] = {
-                "path": resource.path,
-                "url": facts["storage_key"],
-                "storage_key": facts["storage_key"],
-                "digest": facts["digest"],
-                "content_type": resource.content_type,
-            }
-            for opt_key in ("source_start_frame", "source_end_frame", "muted", "gain_db", "playback_rate"):
-                opt_val = getattr(resource, opt_key, None)
-                if opt_val is not None:
-                    item_res[opt_key] = opt_val
-            compiled_resources.append(item_res)
-        out["object"]["resources"] = compiled_resources
-    elif isinstance(clip.object, GeneratorObject):
-        prepared = generator_media.get(clip.object.object_id)
-        if prepared is None or prepared.get("program_digest") != clip.object.program_digest():
-            raise CompileError(
-                f"clip {clip.clip_id}: generator media is not prepared for this exact program"
-            )
-        media = prepared.get("media") or {}
-        if not media.get("storage_key") or len(str(media.get("digest") or "")) != 64:
-            raise CompileError(f"clip {clip.clip_id}: generator media lacks immutable bytes")
-        out["source"] = {
-            "url": media["storage_key"],
-            "digest": media["digest"],
-        }
-        if clip.object.producer == "draw-2d":
-            out["source"].update({
-                "start_frame": 0,
-                "end_frame": out["end_frame"] - out["start_frame"],
-            })
-    elif clip.source is not None:
+    if clip.source is not None:
         facts = snapshots.get(clip.source.snapshot_id)
         if facts is None or facts["digest"] != clip.source.snapshot_digest:
             raise CompileError(
@@ -605,13 +544,11 @@ def compile_video_spec(
     composition_id: UUID,
     version_id: UUID,
     content_digest: str,
-    generator_media: dict[str, dict] | None = None,
     speech_media: dict[str, dict] | None = None,
     playback_ticks: int | None = None,
 ) -> dict[str, Any]:
     """Compile validated content into the renderer-neutral spec dict."""
     settings = content.settings
-    generator_media = generator_media or {}
     speech_media = speech_media or {}
     total_ticks = max(
         (clip.range.end for track in content.timeline.tracks for clip in track.clips),
@@ -644,7 +581,7 @@ def compile_video_spec(
             ):
                 clips.extend(_compile_derived_caption(clip, content, speech_media))
             else:
-                clips.append(_compile_clip(clip, content, snapshots, generator_media, speech_media))
+                clips.append(_compile_clip(clip, content, snapshots, speech_media))
         tracks.append(
             {
                 "track_id": track.track_id,

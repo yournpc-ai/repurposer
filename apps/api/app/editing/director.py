@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
-from app.editing.schemas import REMOTION_RESOURCE_LIMIT, RemotionResource
 from app.editing.timing import SOURCE_TIMEBASE
 
 class MgShapeAnswer(BaseModel):
@@ -83,90 +82,6 @@ class MgDirection(BaseModel):
     language: str | None = None
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     scenes: list[MgSceneAnswer] = Field(min_length=1)
-
-
-class ComponentFileAnswer(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    path: str
-    content: str = Field(min_length=1, max_length=24000)
-
-
-class ComponentProjectAnswer(BaseModel):
-    """The complete authored project, without scene/native-content metadata."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    entry: str = "src/index.tsx"
-    composition_id: str = "GeneratedVisual"
-    files: list[ComponentFileAnswer] = Field(min_length=2, max_length=24)
-    props: dict[str, Any] = Field(default={}, max_length=32)
-    props_schema: dict[str, Any]
-    resources: list[RemotionResource] = Field(default=[], max_length=REMOTION_RESOURCE_LIMIT)
-
-
-class ProgramDirection(BaseModel):
-    """The controlled visual-program consumer (draw-2d)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str | None = Field(default=None, max_length=24)
-    language: str | None = None
-    title: str | None = Field(default=None, max_length=100)
-    intent: str = Field(min_length=1, max_length=120)
-    visual_description: str | None = Field(default=None, max_length=240)
-    duration_seconds: float = Field(gt=0, le=30)
-    background: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
-    parameters: dict[str, str | float | bool] = Field(default={}, max_length=24)
-    code: str = Field(min_length=1, max_length=24000)
-
-
-class ComponentDirection(ComponentProjectAnswer):
-    """One authored Remotion scene plus independent native title."""
-
-    name: str | None = Field(default=None, max_length=24)
-    language: str | None = None
-    title: str | None = Field(default=None, max_length=100)
-    intent: str = Field(min_length=1, max_length=120)
-    visual_description: str | None = Field(default=None, max_length=240)
-    duration_seconds: float = Field(gt=0, le=30)
-    background: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
-
-
-class ComponentSceneDirection(ComponentDirection):
-    """One code-driven scene in a complete animated work."""
-
-    narration: str | None = Field(default=None, max_length=9000)
-
-
-class ComponentVideoDirection(BaseModel):
-    """A coherent sequence of code-driven scenes on the ordinary timeline."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str | None = Field(default=None, max_length=24)
-    language: str | None = None
-    scenes: list[ComponentSceneDirection] = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def _bounded_work(self) -> ComponentVideoDirection:
-        if sum(scene.duration_seconds for scene in self.scenes) > 118:
-            raise ValueError("a code-driven work stays within the 118-second design budget")
-        return self
-
-
-class GeneratedImageDirection(BaseModel):
-    """The first model-image consumer: one background request plus native copy."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str | None = Field(default=None, max_length=24)
-    language: str | None = None
-    title: str | None = Field(default=None, max_length=100)
-    intent: str = Field(min_length=1, max_length=120)
-    visual_description: str | None = Field(default=None, max_length=240)
-    duration_seconds: float = Field(gt=0, le=6)
-    prompt: str = Field(min_length=1, max_length=2000)
 
 
 class MixedCaptionAnswer(BaseModel):
@@ -270,58 +185,6 @@ def validate_mg_direction(direction: MgDirection, *, source_text: str | None = N
                 )
 
 
-def validate_program_direction(
-    direction: ProgramDirection | ComponentDirection,
-    *,
-    source_text: str | None = None,
-    target_seconds: float | None = None,
-) -> None:
-    if source_text is not None and (direction.title or "").strip() != source_text.strip():
-        raise DirectionRejected(
-            ["the native title must preserve the supplied on-screen copy exactly"]
-        )
-    if target_seconds is not None and abs(direction.duration_seconds - target_seconds) > 1 / 30:
-        raise DirectionRejected(
-            [f"the user requested {target_seconds:g}s, not {direction.duration_seconds:g}s"]
-        )
-
-
-def validate_component_video_direction(
-    direction: ComponentVideoDirection,
-    *,
-    source_text: str | None = None,
-    narration_text: str | None = None,
-    target_seconds: float | None = None,
-    scene_count: int | None = None,
-) -> None:
-    """Ground the complete code-driven work without flattening its scenes."""
-    if scene_count is not None and len(direction.scenes) != scene_count:
-        raise DirectionRejected([f"the user requested exactly {scene_count} scenes"])
-    duration = sum(scene.duration_seconds for scene in direction.scenes)
-    if target_seconds is not None and abs(duration - target_seconds) > 1 / 30:
-        raise DirectionRejected(
-            [f"the user requested {target_seconds:g}s in total, not {duration:g}s"]
-        )
-    if source_text is not None:
-        actual = "\n".join(
-            scene.title.strip() for scene in direction.scenes if scene.title and scene.title.strip()
-        )
-        if actual != source_text.strip():
-            raise DirectionRejected([
-                "native scene titles must preserve the supplied on-screen copy exactly, in order"
-            ])
-    actual_narration = "".join(
-        "".join((scene.narration or "").split()) for scene in direction.scenes
-    )
-    if narration_text is not None:
-        if actual_narration != "".join(narration_text.split()):
-            raise DirectionRejected([
-                "scene narration must preserve every supplied character in order"
-            ])
-    elif actual_narration:
-        raise DirectionRejected(["narration is off for this design"])
-
-
 def recapturable_web_elements(meta: dict[str, Any]) -> frozenset[str]:
     """DOM relocation capability, distinct from frozen-image visibility."""
     if meta.get("capture_plan"):
@@ -333,22 +196,6 @@ def recapturable_web_elements(meta: dict[str, Any]) -> frozenset[str]:
             if isinstance(selector, str) and selector and element.get("id"):
                 selectors.setdefault(str(element["id"]), set()).add(selector)
     return frozenset(key for key, values in selectors.items() if len(values) == 1)
-
-
-def validate_generated_image_direction(
-    direction: GeneratedImageDirection,
-    *,
-    source_text: str | None = None,
-    target_seconds: float | None = None,
-) -> None:
-    if source_text is not None and (direction.title or "").strip() != source_text.strip():
-        raise DirectionRejected(
-            ["the native title must preserve the supplied on-screen copy exactly"]
-        )
-    if target_seconds is not None and abs(direction.duration_seconds - target_seconds) > 1 / 15:
-        raise DirectionRejected(
-            [f"the user requested {target_seconds:g}s, not {direction.duration_seconds:g}s"]
-        )
 
 
 def resolve_mixed_direction(

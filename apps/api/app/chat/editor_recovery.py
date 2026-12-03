@@ -23,8 +23,6 @@ def editor_lock_key(turn_id):
 
 EDIT_LABELS = {
     "create_video": ("创建初稿", "create draft"),
-    "insert_visual_component": ("添加动态图形", "add motion graphics"),
-    "update_visual_component": ("调整动态图形", "update motion graphics"),
     "set_composition_style": ("切换整片视觉风格", "apply visual style"),
     "insert_text": ("添加文字或字幕", "insert text or captions"),
     "edit_text": ("编辑文字与字幕", "edit text and captions"),

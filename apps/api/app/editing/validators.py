@@ -20,7 +20,6 @@ from app.editing.schemas import (
     AudioObject,
     Clip,
     CompositionContent,
-    GeneratorObject,
     ImageObject,
     ShapeObject,
     CaptionDerivation,
@@ -155,50 +154,6 @@ def _validate_clip_source(
 ) -> None:
     obj = clip.object
     src = clip.source
-    if isinstance(obj, GeneratorObject):
-        if clip.playback_rate != 1.0:
-            _fail(problems, f"clip {clip.clip_id}: generator clips do not support playback_rate != 1.0")
-        if src is not None:
-            _fail(problems, f"clip {clip.clip_id}: generator sources are prepared, not bound media")
-        if obj.producer == "draw-2d":
-            expected_ticks = obj.output.duration_frames * content.settings.timebase // obj.output.fps
-            if (
-                expected_ticks * obj.output.fps != obj.output.duration_frames * content.settings.timebase
-                or expected_ticks != clip.range.duration
-            ):
-                _fail(
-                    problems,
-                    f"clip {clip.clip_id}: program output frames/fps must exactly match its output window",
-                )
-        elif obj.producer == "remotion-project":
-            settings = content.settings
-            expected_frames = (
-                ticks_to_frames(clip.range.end, settings.timebase, settings.fps.num, settings.fps.den)
-                - ticks_to_frames(clip.range.start, settings.timebase, settings.fps.num, settings.fps.den)
-            )
-            if obj.output.duration_frames != expected_frames:
-                _fail(
-                    problems,
-                    f"clip {clip.clip_id}: program output frames must match its quantized output window",
-                )
-            if obj.project is not None:
-                for resource in obj.project.resources:
-                    binding = next(
-                        (b for b in content.sources if b.snapshot_id == resource.snapshot_id), None
-                    )
-                    facts = snapshots.get(resource.snapshot_id)
-                    if (
-                        binding is None
-                        or binding.snapshot_digest != resource.snapshot_digest
-                        or facts is None
-                        or facts.get("digest") != resource.snapshot_digest
-                        or facts.get("kind") != "image"
-                    ):
-                        _fail(
-                            problems,
-                            f"clip {clip.clip_id}: resource {resource.path!r} lacks its exact bound image snapshot",
-                        )
-        return
     if isinstance(obj, (TextObject, ShapeObject)):
         if src is not None:
             _fail(problems, f"clip {clip.clip_id}: {obj.kind} objects take no media source")

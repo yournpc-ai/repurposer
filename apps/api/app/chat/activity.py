@@ -87,7 +87,6 @@ from app.agents.tool_loop import (
 )
 from app.chat.activity_receipts import (
     ActivityReceipt,
-    ComponentReceipt,
     MusicSearchReceipt,
     MusicSelectionReceipt,
     SfxImportReceipt,
@@ -116,7 +115,7 @@ _INTERNAL_ID_RE = re.compile(
 _FILE_PATH_RE = re.compile(r"(?:(?:/[\w.-]+){2,}|(?:apps|packages|src)/[\w./-]+)")
 _SNAKE_TOOL_RE = re.compile(
     r"\b(?:update_focus|update_steps|set_step_status|set_composition_style|"
-    r"insert_visual_component|update_visual_component|insert_visual|update_visual|set_layer_order|animate_object|"
+    r"insert_visual|update_visual|set_layer_order|animate_object|"
     r"set_mask|set_clip_speed|set_color_grade|inspect_source_frames|search_color_grades|get_color_grades|"
     r"insert_text|edit_text|generate_sfx|edit_audio_clip|set_transition|create_video|"
     r"preview_range|inspect_timeline|inspect_clip)\b"
@@ -413,7 +412,6 @@ _VIDEO_REVIEW_KEYS = ("chat.activity.videoReview", "chat.activity.videoReviewDon
 _VIDEO_SAVE_KEYS = ("chat.activity.videoSave", "chat.activity.videoSaveDone")
 _RECEIPT_TYPES = {
     "video_review": VideoReviewReceipt,
-    "component": ComponentReceipt,
     "video_revision": VideoRevisionReceipt,
     "sfx_search": SfxSearchReceipt,
     "sfx_import": SfxImportReceipt,

@@ -7,8 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 import { build, transformSync } from "esbuild";
 import {
   runtimeManifestSchema, type AudioBusGroup, type RuntimeManifest, type RuntimeMode, type SceneDigestInput,
-} from "@repurposer/html-runtime-contract";
-import { SOURCE_TICKS_PER_SECOND, videoSpecSchema, type VideoSpec } from "@repurposer/video-spec";
+} from "@rookie/html-runtime-contract";
+import { SOURCE_TICKS_PER_SECOND, videoSpecSchema, type VideoSpec } from "@rookie/video-spec";
 import { programs } from "./programs/registry";
 import { busFilters } from "../four-bus";
 import { prepareSourceFrames } from "./source-frames";
@@ -39,7 +39,7 @@ export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"
     const source = input && programs.find(p => p.id === input.module && (!input.sha256 || p.sha256 === input.sha256));
     if (input && !source) throw new Error("Unreviewed scene program or SHA-256: " + input.module);
     const program = input && source && { kind: source.kind, asset_path: source.asset_path,
-      sha256: source.sha256, params: source.params.parse(input.params) as typeof input.params };
+      sha256: source.sha256, ...(input.frame_offset !== undefined && { frame_offset: input.frame_offset }), params: source.params.parse(input.params) as typeof input.params };
     const heavy_3d = program?.kind === "webgl" || spec.tracks.some(t => t.clips.some(c =>
       c.primitives?.particles && c.start_frame < end_frame && start_frame < c.end_frame));
     return { scene_id, start_frame, end_frame, heavy_3d, seed: 0, ...(program && { program }) };
@@ -82,15 +82,18 @@ async function hashFile(file: string) {
   return hash.digest("hex");
 }
 
+export class UnsupportedVisualTreatment extends Error {}
+
 export async function compileRuntimeBundle(input: VideoSpec, directory: string, options: Options): Promise<RuntimeManifest> {
   const spec = videoSpecSchema.parse(input);
   for (const bus of options.audioBuses) busFilters(bus);
-  if (spec.tracks.some(t => t.clips.some(c => c.object.kind === "custom_component")))
-    throw new Error("Custom TSX components require their isolated renderer");
   const clips = spec.tracks.flatMap(t => t.clips);
   if (new Set(clips.map(c => c.clip_id)).size !== clips.length) throw new Error("Duplicate runtime clip ID");
   for (const c of clips) {
     const obj = c.object;
+    if (obj.kind === "text" && (obj.spans || obj.strokes || obj.shadows || obj.text_path || obj.motion) ||
+        obj.kind === "shape" && (obj.rough || obj.svg_icon))
+      throw new UnsupportedVisualTreatment("The HTML renderer cannot yet draw the requested text or shape treatment.");
     if ((obj.kind === "image" || obj.kind === "web") && !c.source) throw new Error("Missing media source for "+c.clip_id);
     if (obj.kind === "text" && !spec.fonts.some(f => f.font_id === obj.style.font.font_id && f.font_set_digest === obj.style.font.digest))
       throw new Error("Missing pinned font set for "+c.clip_id);

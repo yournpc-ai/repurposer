@@ -332,15 +332,11 @@ def _editorial_rhythm(spec: dict[str, Any], windows: list[SceneWindow]) -> dict[
                 if role == "main":
                     picture_spans.extend(spans)
                 box = obj.get("layout") or {}
-                if role == "overlay" and obj["kind"] in {"image", "video", "web", "custom_component"}:
+                if role == "overlay" and obj["kind"] in {"image", "video", "web"}:
                     if 0 < box.get("width", 0) < spec["width"] and 0 < box.get("height", 0) < spec["height"]:
                         inset_spans.extend(spans)
             if obj["kind"] == "video" and not obj.get("muted", False):
                 sound.add("source_audio")
-            for resource in obj.get("resources", []):
-                media_type = resource.get("content_type", "")
-                if obj["kind"] == "custom_component" and media_type.startswith(("audio/", "video/")):
-                    sound.add("resource_audio_possible")
         if any(a < d and c < b for a, b in picture_spans for c, d in inset_spans):
             layers.add("inset_overlay")
         row = {"scene_id": window.scene_id, "duration_frames": duration,
@@ -512,9 +508,9 @@ def representative_source_frames(
         return frames
 
 
-async def _store_frame(data: bytes) -> tuple[str, str]:
+async def _store_frame(data: bytes, owner_id: UUID, project_id: UUID) -> tuple[str, str]:
     digest = hashlib.sha256(data).hexdigest()
-    key = f"video-review/{digest}.jpg"
+    key = f"{storage.get_project_output_dir(project_id, owner_id)}/review/{digest}.jpg"
     try:
         if await storage.exists(key):
             if hashlib.sha256(await storage.read(key)).hexdigest() != digest:
@@ -526,10 +522,10 @@ async def _store_frame(data: bytes) -> tuple[str, str]:
     return key, digest
 
 
-async def delivery_evidence_image(page: dict) -> MediaInput:
+async def delivery_evidence_image(page: dict, owner_id: UUID, project_id: UUID) -> MediaInput:
     """Resolve an immutable evidence page for the director or its owning Chat."""
     digest = page["digest"]
-    if not re.fullmatch(r"[a-f0-9]{64}", digest) or page["storage_key"] != f"video-review/{digest}.jpg":
+    if not re.fullmatch(r"[a-f0-9]{64}", digest) or page["storage_key"] != f"{storage.get_project_output_dir(project_id, owner_id)}/review/{digest}.jpg":
         raise ReviewError("Unexpected delivery evidence location.")
     try:
         data = await storage.read(page["storage_key"])
@@ -1013,7 +1009,7 @@ async def _delivered_output(
     if storage.is_export_location(location) and not storage.matches_export_location(location, owner_id, project_id, output.id):
         raise ReviewError("This export location does not belong to the selected Output.")
     if ".." in location.split("/") or (
-        "/outputs/projects/" in location
+        "/projects/" in location and "/outputs/" in location
         and not location.startswith(storage.get_project_output_dir(project_id, owner_id) + "/")
     ):
         raise ReviewError("This file location does not belong to the selected project.")
@@ -1141,12 +1137,12 @@ async def review_video(
     contact_sheets = []
     if pages:
         for page in pages:
-            key, digest = await _store_frame(page.jpeg)
+            key, digest = await _store_frame(page.jpeg, owner_id, project_id)
             contact_sheets.append({"page_index": page.page_index, "frame_ids": page.frame_ids,
                                    "storage_key": key, "digest": digest})
     else:
         for frame in frames:
-            frame.storage_key, frame.digest = await _store_frame(frame.jpeg)
+            frame.storage_key, frame.digest = await _store_frame(frame.jpeg, owner_id, project_id)
     motion_sampling = (
         _motion_sampling_facts(frames, spec, args.motion_scene_id)
         if args.motion_scene_id is not None

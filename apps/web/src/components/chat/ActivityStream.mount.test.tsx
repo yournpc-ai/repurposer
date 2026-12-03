@@ -152,8 +152,6 @@ it("covers 100% of high-frequency video tools in TOOL_ACTIONS, en.ts, and zh.ts 
     "generate_music",
     "generate_sfx",
     "edit_audio_clip",
-    "insert_visual_component",
-    "update_visual_component",
     "set_composition_style",
     "insert_text",
     "edit_text",

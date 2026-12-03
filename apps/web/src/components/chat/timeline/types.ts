@@ -116,22 +116,6 @@ export interface VideoReviewReceipt {
   }
 }
 
-export interface ComponentClipReceipt {
-  clip_id: string
-  program_digest: string
-  media_digest: string
-  poster_url: string
-  preview_frame: number
-  dynamic_sample_frames: number[]
-  duration_frames: number
-  fps: number
-}
-
-export interface ComponentReceipt {
-  kind: "component"
-  components: ComponentClipReceipt[]
-}
-
 export interface VideoRevisionReceipt {
   kind: "video_revision"
   version: number
@@ -150,7 +134,6 @@ export interface VideoRevisionReceipt {
     }[]
   }
   transitions_changed: boolean
-  components: ComponentClipReceipt[]
 }
 
 export interface AudioCandidateReceipt {
@@ -203,7 +186,6 @@ export interface AskUserReceipt {
 export type ActivityReceipt =
   | AskUserReceipt
   | VideoReviewReceipt
-  | ComponentReceipt
   | VideoRevisionReceipt
   | SfxSearchReceipt
   | SfxImportReceipt
@@ -356,7 +338,7 @@ export interface AudioPlaybackBlock {
     sound_recipe?: {
       recipe_id: string
       recipe_version: number
-      tune?: import("@repurposer/sound-engine").SoundTune
+      tune?: import("@rookie/sound-engine").SoundTune
       params: Record<string, number>
       seed: number
     }

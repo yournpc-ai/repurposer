@@ -4,7 +4,7 @@ import { SOURCE_TICKS_PER_SECOND, ticksToFrames } from "./timing";
 /**
  * video-spec — renderer-neutral compiled CompositionVersion. Every time is
  * already an integer frame; source/font bytes carry independently verifiable
- * digests. No React, Remotion, DOM, callback or arbitrary CSS enters the wire.
+ * digests. No DOM, callback or arbitrary CSS enters the wire.
  */
 
 const fpsSchema = z
@@ -242,6 +242,18 @@ const textObjectSchema = z
     segmentation_version: z.string().min(1),
     layout_version: z.string().min(1),
     parts: z.array(textPartSchema),
+    spans: z.array(z.object({
+      text: z.string().min(1), color: hexColor.nullish(), background: hexColor.nullish(),
+      font_size: z.number().positive().max(400).nullish(),
+      weight: z.number().int().min(100).max(900).multipleOf(100).nullish(),
+    }).strict()).min(1).max(512).optional(),
+    strokes: z.array(textStrokeSchema).min(1).max(8).optional(),
+    shadows: z.array(textShadowSchema).min(1).max(8).optional(),
+    text_path: z.string().max(4096).regex(/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/).optional(),
+    motion: z.object({
+      unit: z.enum(["word", "character"]), effect: z.enum(["spring", "scale"]),
+      duration_frames: z.number().int().min(1).max(3600), stagger_frames: z.number().int().min(0).max(3600),
+    }).strict().optional(),
     ...visualCommonExtras,
   })
   .strict();
@@ -289,7 +301,15 @@ const shapeObjectSchema = z
   .object({
     kind: z.literal("shape"),
     object_id: z.string().min(1),
-    shape: z.enum(["rect", "ellipse", "path"]),
+    shape: z.enum(["rect", "ellipse", "path", "svg_icon"]),
+    rough: z.object({
+      seed: z.number().int().positive().max(2147483647),
+      roughness: z.number().min(0).max(10), bowing: z.number().min(0).max(10),
+    }).strict().optional(),
+    svg_icon: z.object({
+      collection: z.enum(["lucide", "phosphor", "fluent-emoji", "noto-emoji"]),
+      name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
+    }).strict().optional(),
     layout: layoutBoxSchema,
     fill: hexColor.nullable(),
     stroke: hexColor.nullable(),
@@ -299,16 +319,6 @@ const shapeObjectSchema = z
     transform: transformSchema,
     opacity: z.number().min(0).max(1),
     ...visualCommonExtras,
-  })
-  .strict();
-
-const componentResourceSchema = z
-  .object({
-    path: z.string().min(1).max(120),
-    storage_key: z.string().min(1).optional(),
-    url: z.string().min(1),
-    digest: z.string().length(64),
-    content_type: z.enum(["image/png", "image/jpeg", "image/webp"]),
   })
   .strict();
 
@@ -327,20 +337,6 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string
 const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
   z.string(), z.number().finite(), z.boolean(), z.null(), z.array(jsonValue), z.record(jsonValue),
 ]));
-const customComponentObjectSchema = z.object({
-  object_id: z.string().min(1),
-  layout: layoutBoxSchema,
-  fit: z.enum(["cover", "contain"]),
-  transform: transformSchema,
-  opacity: z.number().min(0).max(1),
-  ...visualCommonExtras,
-  kind: z.literal("custom_component"),
-  program_digest: z.string().regex(/^[0-9a-f]{64}$/),
-  props: z.record(jsonValue),
-  resources: z.array(componentResourceSchema).max(64),
-  background: z.union([z.literal("transparent"), hexColor]),
-}).strict();
-
 const audioObjectSchema = z
   .object({
     kind: z.literal("audio"),
@@ -355,7 +351,6 @@ const objectSchema = z.discriminatedUnion("kind", [
   webObjectSchema,
   videoObjectSchema,
   shapeObjectSchema,
-  customComponentObjectSchema,
   audioObjectSchema,
 ]);
 
@@ -586,6 +581,7 @@ const primitives = z.object({
 }).strict();
 
 const sceneProgramInput = z.object({
+  frame_offset: z.number().int().nonnegative().safe().optional(),
   scene_id: z.string().min(1), module: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
   sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(), params: z.record(jsonValue),
 }).strict();
@@ -593,7 +589,7 @@ const sceneProgramInput = z.object({
 const clipSchema = z
   .object({
     clip_id: z.string().min(1),
-    start_frame: z.number().int(),
+    start_frame: z.number().int().nonnegative(),
     end_frame: z.number().int().positive(),
     scene_id: z.string().min(1).nullable(),
     source: clipSourceSchema.nullable(),
@@ -615,10 +611,15 @@ const clipSchema = z
   })
   .strict()
   .superRefine((clip, ctx) => {
+    if (clip.object.kind === "shape" && (clip.object.shape === "svg_icon") !== !!clip.object.svg_icon)
+      ctx.addIssue({ code: "custom", path: ["object", "svg_icon"], message: "svg_icon shapes require an icon reference" });
+    if (clip.object.kind === "text" && clip.object.spans &&
+        clip.object.spans.map(span => span.text).join("") !== clip.object.text)
+      ctx.addIssue({ code: "custom", path: ["object", "spans"], message: "spans must reproduce the complete text" });
     if (clip.primitives) {
       const { typography, particles, mirror_tile, motion_blur } = clip.primitives;
       const kind = clip.object.kind;
-      if (["audio", "custom_component"].includes(kind) ||
+      if (kind === "audio" ||
           typography && kind !== "text" || particles && kind !== "shape" ||
           (mirror_tile || motion_blur) && !["image", "video", "web"].includes(kind))
         ctx.addIssue({ code: "custom", path: ["primitives"], message: "Visual primitives must match the target object kind" });
@@ -631,9 +632,6 @@ const clipSchema = z
         ctx.addIssue({ code: "custom", path: ["source_time_curve"], message: "a source curve must end at the clip's exclusive duration" });
       }
     }
-    if (clip.start_frame < 0 && clip.object.kind !== "custom_component") {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "only a projected component may begin before the window" });
-    }
     if (clip.end_frame <= clip.start_frame) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "end_frame must exceed start_frame" });
     }
@@ -644,7 +642,7 @@ const clipSchema = z
     if (["image", "web"].includes(clip.object.kind) && hasWindow) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "static sources carry no source window" });
     }
-    if (["text", "shape", "custom_component"].includes(clip.object.kind) && clip.source) {
+    if (["text", "shape"].includes(clip.object.kind) && clip.source) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "native objects take no media source" });
     }
     clip.animations.forEach((animation, index) => {
@@ -817,4 +815,3 @@ export type VideoAnimation = VideoClip["animations"][number];
 export type VideoKeyframe = VideoAnimation["keyframes"][number];
 export type VideoTextObject = Extract<VideoClip["object"], { kind: "text" }>;
 export type VideoTextPart = VideoTextObject["parts"][number];
-export type VideoCustomComponentObject = Extract<VideoClip["object"], { kind: "custom_component" }>;

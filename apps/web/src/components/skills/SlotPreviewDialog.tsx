@@ -1,9 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Player } from "@remotion/player"
-import { Video } from "@repurposer/video-remotion"
-import type { VideoSpec } from "@repurposer/video-spec"
 import { Check, Copy, Film, RefreshCw } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -21,9 +18,7 @@ import {
 } from "@/lib/skills"
 import { cn } from "@/lib/utils"
 
-function SlotPreviewComposition({ spec }: { spec: VideoSpec }) {
-  return <Video key={spec.provenance.content_digest} spec={spec} />
-}
+import { RenderedPreview } from "@/components/chat/video/preview/RenderedPreview"
 
 export interface SlotPreviewContentProps {
   skillVersionId: string | null
@@ -133,7 +128,7 @@ export function SlotPreviewContent({
         />
       </div>
 
-      {/* Main Split: 16:9 Live Remotion Player + Numbered Slot Checklist */}
+      {/* Main Split: Slot preview + Numbered Slot Checklist */}
       <div className={cn("grid grid-cols-1 gap-3", !embedded && "lg:grid-cols-[minmax(0,1fr)_320px]")}>
         <div className="relative overflow-hidden rounded-lg border border-border bg-muted/40">
           <div className="aspect-video w-full">
@@ -150,24 +145,7 @@ export function SlotPreviewContent({
                 </Button>
               </div>
             ) : mounted && spec ? (
-              <Player
-                key={`${spec.provenance.content_digest}-${locale}`}
-                component={SlotPreviewComposition}
-                inputProps={{ spec }}
-                durationInFrames={spec.duration_frames}
-                fps={spec.fps.num / spec.fps.den}
-                initialFrame={Math.min(
-                  Math.round((spec.fps.num / spec.fps.den) * 1.5),
-                  Math.max(0, spec.duration_frames - 1),
-                )}
-                compositionWidth={spec.width}
-                compositionHeight={spec.height}
-                style={{ width: "100%", height: "100%" }}
-                className="h-full w-full"
-                controls
-                loop
-                numberOfSharedAudioTags={0}
-              />
+              <RenderedPreview path={`/api/v1/skills/${skillVersionId}/slot-preview/media`} />
             ) : (
               <Loading label={t("common.loading")} className="h-full w-full">
                 <Skeleton width="100%" height="100%" radius={0} />

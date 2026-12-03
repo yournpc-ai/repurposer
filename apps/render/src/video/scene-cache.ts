@@ -1,59 +1,14 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { computeSceneDigest, type RuntimeManifest, type SceneDigestInput } from "@repurposer/html-runtime-contract";
-import { SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec } from "@repurposer/video-spec";
-import { browserExecutable } from "../component-runtime/platform";
+import { computeSceneDigest, type RuntimeManifest, type SceneDigestInput } from "@rookie/html-runtime-contract";
+import { SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec } from "@rookie/video-spec";
 import { runFfmpeg, runFfprobe } from "../ffmpeg";
 
 type RangeRenderer = (startFrame: number, endFrameExclusive: number, file: string) => Promise<void>;
-const root = fileURLToPath(new URL("../../../../", import.meta.url));
-const sha = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 const defaultCache = path.join(os.tmpdir(), "repurposer-scene-cache");
 const running = new Map<string, Promise<void>>();
-
-async function runtimeIdentity(backend: string, browser: string | undefined) {
-  const modules = ["packages/video-remotion/src", "packages/video-spec/src"];
-  const files = ["apps/render/src/video/raw.ts", "apps/render/src/video/tailwindWebpack.ts",
-    "apps/render/src/component-runtime/worker.ts"];
-  for (const dir of modules) {
-    for (const name of await fs.readdir(path.join(root, dir), { recursive: true }))
-      if (/\.(?:tsx?|css)$/.test(name) && !name.includes(".test.")) files.push(path.join(dir, name));
-  }
-  const [source, lock, ffmpeg] = await Promise.all([
-    Promise.all(files.sort().map(async name => [name, sha(await fs.readFile(path.join(root, name)))])),
-    fs.readFile(path.join(root, "pnpm-lock.yaml")), runFfmpeg(["-version"]),
-  ]);
-  const browserHash = browser && sha(await fs.readFile(browser));
-  return {
-    contract_version: 1 as const, compiler_digest: sha("video-spec scene projection v1"),
-    runtime_digest: sha(JSON.stringify(source)),
-    renderer_digest: sha(JSON.stringify([sha(lock), ffmpeg.stdout, browserHash, os.platform(), os.arch(), os.release(),
-      process.version, backend])),
-  };
-}
-const engines = new Map<string, ReturnType<typeof runtimeIdentity>>();
-
-async function componentEngine() {
-  const sidecar = process.platform === "linux" && process.env.COMPONENT_ISOLATION_MODE === "sidecar-no-net";
-  const browser = sidecar ? undefined : browserExecutable();
-  const deploy = process.env.ROOKIE_RENDERER_DIGEST;
-  // A remote sidecar has its own Chrome and system fonts. Without an image pin,
-  // scope reuse to the live Unix socket; a restarted sidecar gets a new identity.
-  const file = sidecar && !deploy ? new URL(process.env.COMPONENT_SIDECAR_URL!).pathname : browser;
-  const st = file && await fs.stat(file, { bigint: true });
-  const instance = st && [st.dev, st.ino, st.size, st.ctimeNs].join("/");
-  const key = JSON.stringify([sidecar ? "sidecar" : "local-isolation",
-    deploy, file, instance, process.env.ROOKIE_FFMPEG, process.env.FFMPEG_PATH]);
-  let engine = engines.get(key);
-  if (!engine) {
-    engine = runtimeIdentity(key, browser).catch(error => { engines.delete(key); throw error; });
-    engines.set(key, engine);
-  }
-  return engine;
-}
 
 function visualClip(clip: VideoClip) {
   const { audio_override, preserve_pitch, source, animations, object, ...timing } = clip;
@@ -62,25 +17,8 @@ function visualClip(clip: VideoClip) {
     const { gain_db, muted, ...visual } = object;
     painted = visual;
   }
-  if (object.kind === "custom_component") {
-    painted = { ...object, resources: object.resources.map(({ url, storage_key, ...resource }) => resource) };
-  }
   const pinned = source && { digest: source.digest, start_frame: source.start_frame, end_frame: source.end_frame };
   return { ...timing, source: pinned, object: painted, animations: animations.filter(a => a.property !== "audio.gain") };
-}
-
-function windows(spec: VideoSpec) {
-  const first = new Map<string, number>();
-  for (const t of spec.tracks) if (t.kind === "visual" && t.role === "main") for (const c of t.clips) {
-    if (c.scene_id && c.start_frame < spec.duration_frames)
-      first.set(c.scene_id, Math.max(0, Math.min(first.get(c.scene_id) ?? c.start_frame, c.start_frame)));
-  }
-  const cuts = new Map<number, string>([[0, "timeline"]]);
-  for (const [scene, start] of first) cuts.set(start, scene);
-  const ordered = [...cuts].sort(([a], [b]) => a - b);
-  return ordered.map(([start_frame, scene_id], i) => ({
-    scene_id, start_frame, end_frame: ordered[i + 1]?.[0] ?? spec.duration_frames, seed: 0, heavy_3d: false,
-  }));
 }
 
 export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"], engine: SceneDigestInput["runtime"]) {
@@ -95,8 +33,6 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
     for (const clip of track.clips) {
       if (clip.object.kind === "audio" || (!intersects(clip) && !neighbors.has(clip.clip_id))) continue;
       if (clip.source) digests.add(clip.source.digest);
-      if (clip.object.kind === "custom_component")
-        for (const asset of clip.object.resources) digests.add(asset.digest);
       const linked = transitions.filter(t => t.from_clip_id === clip.clip_id || t.to_clip_id === clip.clip_id);
       visuals.push({ clip_id: clip.clip_id, object_id: clip.object.object_id, object_kind: clip.object.kind,
         properties: JSON.parse(JSON.stringify({ track_id: track.track_id, role: track.role, clip: visualClip(clip), linked })) });
@@ -148,29 +84,14 @@ async function cachedRange(file: string, start: number, end: number, fps: VideoS
 
 export type SceneCacheResult = { scene_id: string; scene_digest: string; hit: boolean };
 
-async function componentScenes(spec: VideoSpec) {
-  const engine = await componentEngine();
-  return Promise.all(windows(spec).map(async scene => ({ ...scene, scene_digest: await sceneKey(spec, scene, engine) })));
-}
-
 /** Half-open composition ranges. Only complete, normalized fragments become visible. */
 export async function renderCachedScenes(spec: VideoSpec, outputPath: string, renderRange: RangeRenderer,
-  cacheRoot = defaultCache, compiledScenes?: RuntimeManifest["scenes"]) {
+  cacheRoot = defaultCache, scenes: RuntimeManifest["scenes"]) {
   await fs.mkdir(cacheRoot, { recursive: true });
-  const scenes = compiledScenes ?? await componentScenes(spec);
   const results: SceneCacheResult[] = [];
-  // The CDP renderer spends the page budget within each scene; component jobs run two scenes at a time.
-  const parallel = compiledScenes ? 1 : 2;
-  for (let i = 0; i < scenes.length; i += parallel) {
-    const jobs = await Promise.allSettled(scenes.slice(i, i + parallel).map(async scene => {
-      const { scene_id, scene_digest, start_frame, end_frame } = scene;
-      const hit = await cachedRange(path.join(cacheRoot, scene_digest + ".mp4"), start_frame, end_frame, spec.fps, renderRange);
-      return { scene_id, scene_digest, hit };
-    }));
-    for (const job of jobs) {
-      if (job.status === "rejected") throw job.reason;
-      results.push(job.value);
-    }
+  for (const { scene_id, scene_digest, start_frame, end_frame } of scenes) {
+    const hit = await cachedRange(path.join(cacheRoot, scene_digest + ".mp4"), start_frame, end_frame, spec.fps, renderRange);
+    results.push({ scene_id, scene_digest, hit });
   }
 
   const { num, den } = spec.fps;

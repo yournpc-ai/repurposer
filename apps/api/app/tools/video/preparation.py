@@ -77,7 +77,15 @@ def _captured_at(value: datetime | None) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
-async def store_source_bytes(data: bytes, suffix: str, content_type: str) -> tuple[str, str]:
+def asset_snapshot_dir(asset: Asset) -> str:
+    if asset.project_id is not None:
+        return storage.snapshot_dir(asset.user_id, asset.project_id)
+    if asset.persona_id is not None:
+        return f"{storage.get_persona_upload_dir(asset.persona_id, asset.user_id)}/snapshots"
+    return storage.library_dir(asset.user_id, asset.id)
+
+
+async def store_source_bytes(data: bytes, suffix: str, content_type: str, *, directory: str) -> tuple[str, str]:
     """Store bytes under their digest and verify a pre-existing object.
 
     This helper does not create an Asset or SourceSnapshot; fixture/asset
@@ -86,7 +94,7 @@ async def store_source_bytes(data: bytes, suffix: str, content_type: str) -> tup
     if not _SUFFIX.fullmatch(suffix):
         raise ValueError(f"unsafe source suffix {suffix!r}")
     digest = hashlib.sha256(data).hexdigest()
-    key = f"source-snapshots/{digest}{suffix.lower()}"
+    key = f"{directory}/{digest}{suffix.lower()}"
     if await storage.exists(key):
         existing = await storage.read(key)
         if hashlib.sha256(existing).hexdigest() != digest:
@@ -96,11 +104,11 @@ async def store_source_bytes(data: bytes, suffix: str, content_type: str) -> tup
     return key, digest
 
 
-async def _freeze_png(source_key: str) -> dict[str, Any]:
+async def _freeze_png(source_key: str, directory: str) -> dict[str, Any]:
     """Copy one captured PNG to its immutable source identity and retain
     the actual pixel dimensions used by CSS-to-image mappings."""
     data = await storage.read(source_key)
-    key, digest = await store_source_bytes(data, ".png", "image/png")
+    key, digest = await store_source_bytes(data, ".png", "image/png", directory=directory)
     with Image.open(io.BytesIO(data)) as image:
         if image.format != "PNG":
             raise ValueError(f"web capture {source_key} is not a PNG")
@@ -132,7 +140,7 @@ def align_cutout_png(data: bytes, paired_view: dict[str, Any], target_id: str) -
 
 
 async def snapshot_web_cutout_canvas(db, *, owner_id, web_snapshot, view_id):
-    """Prepare the fixed full-canvas image required by shared-camera Generators."""
+    """Align a transparent cutout to its captured viewport for native image layers."""
     from app.editing.sources import register_web_view_snapshot
     raw = await register_web_view_snapshot(
         db, owner_id=owner_id, web_snapshot=web_snapshot, view_id=view_id,
@@ -149,7 +157,7 @@ async def snapshot_web_cutout_canvas(db, *, owner_id, web_snapshot, view_id):
     if hashlib.sha256(data).hexdigest() != raw.digest:
         raise ValueError("cutout PNG differs from its frozen digest")
     canvas = align_cutout_png(data, paired, raw.meta["target_element_id"])
-    key, digest = await store_source_bytes(canvas, ".png", "image/png")
+    key, digest = await store_source_bytes(canvas, ".png", "image/png", directory=raw.storage_key.rsplit("/", 1)[0])
     return await register_snapshot(
         db, owner_id=owner_id, asset=None, origin_project_id=raw.origin_project_id,
         kind="image", storage_key=key,
@@ -161,7 +169,7 @@ async def snapshot_web_cutout_canvas(db, *, owner_id, web_snapshot, view_id):
     )
 
 
-async def snapshot_web_generator_resources(
+async def snapshot_web_image_resources(
     db, *, owner_id, web_snapshot, issues=None, view_ids: set[str] | None = None,
 ):
     """Expose usable image resources for the selected views, or the whole capture."""
@@ -184,10 +192,12 @@ async def snapshot_web_generator_resources(
                     db, owner_id=owner_id, web_snapshot=web_snapshot, view_id=view["view_id"],
                 )
             )
-            if canonical_resource(snapshot)["consumption"] == "generator_resource":
+            if canonical_resource(snapshot)["consumption"] == "image_resource":
                 resources.append(snapshot)
         except Exception as exc:
-            if issues is not None and len(issues) < 64:
+            if issues is None:
+                raise
+            if len(issues) < 64:
                 issues.append({
                     key: value
                     for key, value in {
@@ -315,7 +325,7 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
         full_canvas = bool(meta.get("full_canvas"))
         raw_cutout = role in {"cutout", "hero"} and not full_canvas and meta.get("transparent") is not False
         resource.update({
-            "consumption": "lineage_only" if raw_cutout else "generator_resource",
+            "consumption": "lineage_only" if raw_cutout else "image_resource",
             "coordinate_space": (
                 "raw_cutout_pixels" if raw_cutout
                 else "full_canvas_pixels" if full_canvas
@@ -346,9 +356,7 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
     else:
         resource["consumption"] = f"{snapshot.kind}_object"
     if snapshot.kind in {"audio", "video"} and snapshot.duration_ticks:
-        # A full-source ClipSource is copy-ready just like fixed_resource for
-        # Generator images. The model need not invent the required source_range
-        # or confuse output ticks with the frozen source's own timebase.
+        # The source range uses the fixed media clock.
         resource["clip_source"] = {
             "snapshot_id": str(snapshot.id),
             "snapshot_digest": snapshot.digest,
@@ -368,6 +376,7 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
         raise PermissionError("web snapshot source belongs to another user")
     if asset.type != AssetType.WEB_PAGE:
         raise ValueError("web snapshots require a WEB_PAGE asset")
+    directory = asset_snapshot_dir(asset)
     source_meta = asset.meta or {}
     canonical_url = source_meta.get("capture_url")
     shots = source_meta.get("shots") or []
@@ -385,7 +394,7 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
         source_key = shot.get("key")
         if not isinstance(source_key, str) or not source_key:
             raise ValueError(f"web view {view_id} has no captured image")
-        frozen = await _freeze_png(source_key)
+        frozen = await _freeze_png(source_key, directory)
         elements: list[dict[str, Any]] = []
         for raw_element in shot.get("elements") or []:
             element = dict(raw_element)
@@ -393,7 +402,7 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
             element.pop("image_height", None)
             element_image_key = element.pop("image_key", None)
             if isinstance(element_image_key, str) and element_image_key:
-                element_image = await _freeze_png(element_image_key)
+                element_image = await _freeze_png(element_image_key, directory)
                 element["storage_key"] = element_image["storage_key"]
                 element["digest"] = element_image["digest"]
                 element["image_width"] = element_image["width"]
@@ -458,7 +467,7 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
         manifest["body_truncated"] = research["body_truncated"]
     source_page = source_meta.get("page")
     if isinstance(source_page, dict) and isinstance(source_page.get("key"), str):
-        frozen_page = await _freeze_png(source_page["key"])
+        frozen_page = await _freeze_png(source_page["key"], directory)
         manifest["page"] = {
             key: value for key, value in source_page.items() if key != "key"
         } | frozen_page
@@ -478,7 +487,7 @@ async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) 
         manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
     manifest_key, manifest_digest = await store_source_bytes(
-        manifest_bytes, ".json", "application/json"
+        manifest_bytes, ".json", "application/json", directory=directory
     )
     return await register_snapshot(
         db,
@@ -544,6 +553,7 @@ async def _snapshot_audio_bytes(
     *,
     owner_id: UUID,
     data: bytes,
+    directory: str,
     suffix: str,
     origin: dict[str, Any] | None,
     captured_at: datetime,
@@ -552,7 +562,7 @@ async def _snapshot_audio_bytes(
     analyze: bool = False,
 ) -> SourceSnapshot:
     content_type = "audio/wav" if suffix == ".wav" else "audio/mpeg"
-    key, digest = await store_source_bytes(data, suffix, content_type)
+    key, digest = await store_source_bytes(data, suffix, content_type, directory=directory)
     container = av.open(io.BytesIO(data), mode="r")
     try:
         stream = container.streams.audio[0]
@@ -587,7 +597,7 @@ async def _snapshot_audio_bytes(
             snapshot_id=str(snapshot_id),
             source_digest=digest,
         )
-        meta["analysis_ref"] = await store_media_analysis(report)
+        meta["analysis_ref"] = await store_media_analysis(report, directory=directory)
         decode = report.media_facts["decode"]
         duration_ticks = _round_half_up(
             Fraction(decode["sample_count"], report.media_facts["sample_rate"]) * SOURCE_TIMEBASE
@@ -617,6 +627,7 @@ async def snapshot_image_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID
         raise PermissionError("image snapshot source belongs to another user")
     if asset.type != AssetType.IMAGE or not asset.file_url:
         raise ValueError("image snapshots require an IMAGE asset with stored bytes")
+    directory = asset_snapshot_dir(asset)
     data = await storage.read(asset.file_url)
     with Image.open(io.BytesIO(data)) as image:
         image_format = image.format
@@ -627,7 +638,7 @@ async def snapshot_image_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID
     if suffix is None:
         raise ValueError("image snapshots support PNG, JPEG and WebP bytes")
     content_type = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}[image_format or ""]
-    key, digest = await store_source_bytes(data, suffix, content_type)
+    key, digest = await store_source_bytes(data, suffix, content_type, directory=directory)
     meta: dict[str, Any] = {
         "title": asset.display_name,
         "width": width,
@@ -660,6 +671,7 @@ async def snapshot_audio_asset(
     return await _snapshot_audio_bytes(
         db,
         owner_id=owner_id,
+        directory=asset_snapshot_dir(asset),
         data=await storage.read(asset.file_url),
         suffix=Path(asset.file_url).suffix.lower() or ".audio",
         origin=(asset.meta or {}).get("origin"),
@@ -687,6 +699,7 @@ async def snapshot_fixed_audio(
         db,
         owner_id=owner_id,
         data=data,
+        directory=storage.library_dir(owner_id, uuid5(owner_id, f"fixed-audio:{digest}")),
         suffix=Path(storage_key).suffix.lower(),
         origin=origin,
         captured_at=now_utc(),
@@ -713,6 +726,7 @@ async def snapshot_video_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID
     return await _snapshot_video_bytes(
         db,
         owner_id=owner_id,
+        directory=asset_snapshot_dir(asset),
         storage_key=asset.file_url,
         asset=asset,
         meta=meta,
@@ -737,6 +751,7 @@ async def snapshot_video_output(db: AsyncSession, output: Output, *, owner_id: U
         storage_key=storage_key,
         asset=None,
         identity=output.id,
+        directory=storage.snapshot_dir(owner_id, project.id),
         meta={"title": (output.payload or {}).get("name"), "origin": {"output_id": str(output.id)}},
         captured_at=_captured_at(output.created_at),
     )
@@ -747,6 +762,7 @@ async def _snapshot_video_bytes(
     *,
     owner_id: UUID,
     storage_key: str,
+    directory: str,
     asset: Asset | None,
     meta: dict[str, Any],
     captured_at: datetime,
@@ -755,7 +771,7 @@ async def _snapshot_video_bytes(
     data = await storage.read(storage_key)
     suffix = Path(storage_key).suffix.lower() or ".mp4"
     content_type = "video/quicktime" if suffix == ".mov" else "video/mp4"
-    key, digest = await store_source_bytes(data, suffix, content_type)
+    key, digest = await store_source_bytes(data, suffix, content_type, directory=directory)
 
     container = av.open(io.BytesIO(data), mode="r")
     try:
@@ -806,6 +822,7 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
     authoritative identity. The snapshot carries no Asset anchor — the Music
     row's id is the stable identity (platform-owned source).
     """
+    directory = storage.library_dir(owner_id, track.id)
     source_key = track.file_path or music_file_path(track.id)
     data = await storage.read(source_key)
     track_meta = track.meta or {}
@@ -815,7 +832,7 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
         raise ValueError(f"music {track.id} bytes do not match meta.content_sha256")
     suffix = Path(source_key).suffix.lower() or f".{AUDIO_EXT}"
     content_type = "audio/wav" if suffix == ".wav" else "audio/mpeg"
-    key, digest = await store_source_bytes(data, suffix, content_type)
+    key, digest = await store_source_bytes(data, suffix, content_type, directory=directory)
 
     container = av.open(io.BytesIO(data), mode="r")
     try:

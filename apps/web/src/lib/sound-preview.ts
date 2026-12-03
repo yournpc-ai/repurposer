@@ -1,10 +1,10 @@
-import { synthesizeSound, type SoundTune } from "@repurposer/sound-engine"
+import { synthesizeSound, type SoundTune } from "@rookie/sound-engine"
 
 let sharedCtx: AudioContext | null = null
 
 /**
  * Deterministic client-side Web Audio audition using the exact same
- * @repurposer/sound-engine math that runs on the render server.
+ * @rookie/sound-engine math that runs on the render server.
  */
 interface PreviewInput {
   recipeId: string

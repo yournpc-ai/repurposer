@@ -1,5 +1,5 @@
-import { maskAt, subpathMorph, typographyAt, type Vec2 } from "@repurposer/motion-math";
-import { deriveTextParts, evaluateProperty, type VideoClip, type VideoSpec, type VideoTextObject } from "@repurposer/video-spec";
+import { maskAt, subpathMorph, typographyAt, type Vec2 } from "@rookie/motion-math";
+import { deriveTextParts, evaluateProperty, type VideoClip, type VideoSpec, type VideoTextObject } from "@rookie/video-spec";
 import { canvasOf, createMedia, svg } from "./media";
 import { gradeLayer } from "./grade";
 import type { particleLayer } from "./particles";
@@ -109,7 +109,7 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
 
 function maskLayer(clip: VideoClip, root: HTMLElement, nativeOnly = false) {
   const obj = clip.object;
-  if (obj.kind === "audio" || obj.kind === "custom_component") return;
+  if (obj.kind === "audio") return;
   const mask = obj.mask;
   const primitive = nativeOnly ? undefined : clip.primitives?.mask;
   if (!mask && !primitive) return;
@@ -159,7 +159,7 @@ function maskLayer(clip: VideoClip, root: HTMLElement, nativeOnly = false) {
 
 export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElement, offline: boolean) {
   const obj = clip.object;
-  if (obj.kind === "audio" || obj.kind === "custom_component") throw new Error("Invalid visual layer");
+  if (obj.kind === "audio") throw new Error("Invalid visual layer");
   const root = document.createElement("div");
   Object.assign(root.dataset,{clipId:clip.clip_id,objectId:obj.object_id,objectKind:obj.kind});
   Object.assign(root.style,{position:"absolute",width:px(obj.layout.width),height:px(obj.layout.height),

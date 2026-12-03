@@ -11,23 +11,18 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID, uuid5
 from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
-from app.editing.schemas import (
-    Clip,
-    GeneratedImageOutput,
-    GeneratorObject,
-    LayoutBox,
-    TimeRange,
-)
 from app.models.database import AsyncSessionLocal
 from app.models.ids import source_snapshot_id
 from app.models.schemas import canonical_json_hash
-from app.models.tables import SourceSnapshot
+from app.models.tables import Asset, SourceSnapshot
+from app.models.schemas import AssetType, AssetStatus
+from sqlalchemy.dialects.postgresql import insert
 from app.providers import storage
 from app.tools.video.media_analysis import (
     MediaAnalysisReport,
@@ -194,7 +189,7 @@ def _validated_spec(spec: SceneAssetSpec) -> SceneAssetSpec:
 
 
 def request_key(owner_id: UUID, project_id: UUID, request_digest: str) -> str:
-    return f"{_MANIFEST_PREFIX}/{owner_id}/{project_id}/{request_digest}.json"
+    return f"{storage.get_project_output_dir(project_id, owner_id)}/{_MANIFEST_PREFIX}/{request_digest}.json"
 
 
 def sanitize_svg_program(program: str, output: VisualOutputConstraints) -> tuple[bytes, str, str]:
@@ -445,7 +440,7 @@ def versioned_request_key(owner_id: UUID, project_id: UUID, spec: SceneAssetSpec
     if isinstance(spec.source, ControlledSVGSource):
         version = f"{VISUAL_ASSET_RUNNER_VERSION}/{version}"
     return (
-        f"{_MANIFEST_PREFIX}/{owner_id}/{project_id}/{spec.request_digest()}/reviews/{version}.json"
+        f"{storage.get_project_output_dir(project_id, owner_id)}/{_MANIFEST_PREFIX}/{spec.request_digest()}/reviews/{version}.json"
     )
 
 
@@ -467,7 +462,7 @@ async def _read_manifest(key: str) -> dict[str, Any] | None:
 
 def _review_retry_key(owner_id: UUID, project_id: UUID, manifest: dict[str, Any]) -> str:
     return (
-        f"{_MANIFEST_PREFIX}/{owner_id}/{project_id}/{manifest['request_digest']}/"
+        f"{storage.get_project_output_dir(project_id, owner_id)}/{_MANIFEST_PREFIX}/{manifest['request_digest']}/"
         f"review-retries/{manifest['content_review_ref']['digest']}.json"
     )
 
@@ -485,7 +480,7 @@ async def fixed_visual_asset_manifest(
     ):
         raise VisualAssetError("visual asset cache identity mismatch")
     if manifest.get("state") == "submitted":
-        await _recover_submitted_image(spec)
+        await _recover_submitted_image(spec, (owner_id, project_id))
         return None  # Worker still needs to fix the scene-specific PNG and review.
     if (
         isinstance(spec.source, ControlledSVGSource)
@@ -558,7 +553,7 @@ async def review_fixed_visual_asset(
         data, scene_asset=spec, analysis=analysis,
         analysis_ref=result["analysis_ref"], reviewer=reviewer,
     )
-    ref = await store_content_review(review)
+    ref = await store_content_review(review, directory=storage.get_project_output_dir(project_id, owner_id))
     await _save_immutable(
         _review_retry_key(owner_id, project_id, result),
         json.dumps(ref, sort_keys=True).encode(),
@@ -595,23 +590,6 @@ async def _existing_image(spec: SceneAssetSpec, owner_id: UUID) -> tuple[bytes, 
     }
 
 
-def _minimax_clip(spec: SceneAssetSpec) -> Clip:
-    assert isinstance(spec.source, MiniMaxImageSource)
-    obj = GeneratorObject(
-        kind="generator",
-        object_id=f"obj_{spec.request_digest()[:24]}",
-        producer="image-generation",
-        prompt=spec.source.prompt,
-        provider="minimax",
-        model="image-01",
-        output=GeneratedImageOutput(),
-        layout=LayoutBox(x=0, y=0, width=spec.output.width, height=spec.output.height),
-    )
-    return Clip(
-        clip_id=f"clp_{spec.request_digest()[:24]}",
-        range=TimeRange(start=0, end=1),
-        object=obj,
-    )
 
 
 async def has_fixed_visual_source(
@@ -622,16 +600,16 @@ async def has_fixed_visual_source(
     fixed = await fixed_visual_asset_manifest(owner_id=owner_id, project_id=project_id, spec=spec)
     return fixed is not None or (
         isinstance(spec.source, MiniMaxImageSource)
-        and await find_fixed_generated_image(_minimax_clip(spec), scope=spec._generation_scope) is not None
+        and await find_fixed_generated_image(spec.source.prompt, scope=(owner_id, project_id)) is not None
     )
 
 
-async def _recover_submitted_image(spec: SceneAssetSpec) -> dict[str, Any]:
+async def _recover_submitted_image(spec: SceneAssetSpec, scope: tuple[UUID, UUID]) -> dict[str, Any]:
     from app.tools.video.generated_images import GeneratedImageError, find_fixed_generated_image
 
     if isinstance(spec.source, MiniMaxImageSource):
         try:
-            fixed = await find_fixed_generated_image(_minimax_clip(spec), scope=spec._generation_scope)
+            fixed = await find_fixed_generated_image(spec.source.prompt, scope=scope)
         except GeneratedImageError as exc:
             raise VisualAssetOutcomeUnknownError(
                 "The earlier image request lacks a verified fixed result; no resubmission."
@@ -644,10 +622,10 @@ async def _recover_submitted_image(spec: SceneAssetSpec) -> dict[str, Any]:
 
 
 async def _minimax_image(
-    spec: SceneAssetSpec, *, execution_id: str, fixed: dict[str, Any] | None = None,
+    spec: SceneAssetSpec, *, scope: tuple[UUID, UUID], execution_id: str, fixed: dict[str, Any] | None = None,
 ) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
     from app.metering import record_media_usage
-    from app.tools.video.generated_images import ensure_generated_image_clip
+    from app.tools.video.generated_images import ensure_generated_image
 
     reused = fixed is not None
 
@@ -656,9 +634,9 @@ async def _minimax_image(
         reused = value
 
     try:
-        generated = fixed or await ensure_generated_image_clip(
-            _minimax_clip(spec), execution_id=execution_id, on_reuse=on_reuse,
-            **({"scope": spec._generation_scope} if spec._generation_scope else {}),
+        generated = fixed or await ensure_generated_image(
+            spec.source.prompt, execution_id=execution_id, on_reuse=on_reuse,
+            scope=scope,
         )
     except Exception as exc:
         raise VisualAssetOutcomeUnknownError(
@@ -678,7 +656,7 @@ async def _minimax_image(
             "kind": "minimax_image",
             "provider": "minimax",
             "model": "image-01",
-            "program_digest": generated["program_digest"],
+            "request_digest": generated["request_digest"],
             "request": generated["request"],
             "provider_request": generated["provider_request"],
             "provider_media_digest": source_digest,
@@ -736,12 +714,13 @@ async def prepare_visual_asset(
         }
     elif isinstance(spec.source, ControlledSVGSource):
         svg, program_digest, svg_digest = sanitize_svg_program(spec.source.program, spec.output)
+        program_dir = storage.library_dir(owner_id, uuid5(owner_id, program_digest))
         await _save_immutable(
-            f"visual-asset-programs/{program_digest}.svg",
+            f"{program_dir}/visual-asset-programs/{program_digest}.svg",
             spec.source.program.encode("utf-8"),
             "image/svg+xml",
         )
-        await _save_immutable(f"visual-asset-svg/{svg_digest}.svg", svg, "image/svg+xml")
+        await _save_immutable(f"{program_dir}/visual-asset-svg/{svg_digest}.svg", svg, "image/svg+xml")
         rasterize = rasterizer or rasterize_svg
         png, diagnostics = await rasterize(svg, spec.output)
         png, width, height, _ = _fixed_png(png)
@@ -750,9 +729,9 @@ async def prepare_visual_asset(
         provenance = {
             "kind": "controlled_svg",
             "program_digest": program_digest,
-            "program_storage_key": f"visual-asset-programs/{program_digest}.svg",
+            "program_storage_key": f"{program_dir}/visual-asset-programs/{program_digest}.svg",
             "svg_digest": svg_digest,
-            "svg_storage_key": f"visual-asset-svg/{svg_digest}.svg",
+            "svg_storage_key": f"{program_dir}/visual-asset-svg/{svg_digest}.svg",
             "runner_version": VISUAL_ASSET_RUNNER_VERSION,
         }
     else:
@@ -766,7 +745,7 @@ async def prepare_visual_asset(
         prior = await _read_manifest(key)
         fixed = None
         if prior is not None and prior.get("state") == "submitted":
-            fixed = await _recover_submitted_image(spec)
+            fixed = await _recover_submitted_image(spec, (owner_id, project_id))
         else:
             await _save_immutable(
                 key,
@@ -774,9 +753,9 @@ async def prepare_visual_asset(
                 "application/json",
             )
         png, provenance, usage = await _minimax_image(
-            spec, execution_id=execution_id, fixed=fixed,
+            spec, scope=(owner_id, project_id), execution_id=execution_id, fixed=fixed,
         )
-        diagnostics = {"provider_manifest": "video-generated-images", "submitted_marker": True}
+        diagnostics = {"provider_manifest": "generated-images", "submitted_marker": True}
         provider_size = provenance["provider_dimensions"]
         actual_size = (int(provider_size["width"]), int(provider_size["height"]))
         requested_size = (spec.output.width, spec.output.height)
@@ -791,12 +770,17 @@ async def prepare_visual_asset(
                 "to": requested_size,
                 "filter": "Pillow.LANCZOS",
             }
-    media_key, media_digest = await store_source_bytes(png, ".png", "image/png")
     revision = spec.review_version()
     if isinstance(spec.source, ControlledSVGSource):
         revision = f"{VISUAL_ASSET_RUNNER_VERSION}:{revision}"
     identity_key = f"visual-asset:{spec.request_digest()}:{revision}"
-    identity = uuid5(NAMESPACE_URL, f"{project_id}:{identity_key}" if media_usage is not None else identity_key)
+    identity = uuid5(project_id, identity_key)
+    # Pin each distinct result of this recipe to a stable permanent asset.
+    asset_id = uuid5(identity, hashlib.sha256(png).hexdigest())
+    directory = storage.library_dir(owner_id, asset_id)
+    media_key, media_digest = await store_source_bytes(
+        png, ".png", "image/png", directory=directory
+    )
     snapshot_id = source_snapshot_id(owner_id, identity, "image", media_digest)
     analysis = analyze_image_bytes(
         png, snapshot_id=str(snapshot_id), source_digest=media_digest,
@@ -805,7 +789,7 @@ async def prepare_visual_asset(
             spec.caption_safe_area.model_dump(mode="json") if spec.caption_safe_area else None
         ),
     )
-    analysis_ref = await store_media_analysis(analysis)
+    analysis_ref = await store_media_analysis(analysis, directory=directory)
     review = await review_image_content(
         png,
         scene_asset=spec,
@@ -813,7 +797,7 @@ async def prepare_visual_asset(
         analysis_ref=analysis_ref,
         reviewer=reviewer,
     )
-    review_ref = await store_content_review(review)
+    review_ref = await store_content_review(review, directory=directory)
     snapshot_meta = {
         "origin": "visual_asset",
         "width": analysis.media_facts["dimensions"]["width"],
@@ -832,10 +816,27 @@ async def prepare_visual_asset(
     from app.editing.sources import register_snapshot
 
     async with AsyncSessionLocal() as db:
+        references = []
+        if isinstance(spec.source, ExistingImageSource):
+            source = await db.get(SourceSnapshot, spec.source.snapshot_id)
+            if source is None or source.owner_id != owner_id:
+                raise VisualAssetError("Referenced image is unavailable")
+            if source.asset_id:
+                references.append(str(source.asset_id))
+        await db.execute(insert(Asset).values(
+            id=asset_id, user_id=owner_id, type=AssetType.IMAGE, file_url=media_key,
+            title=spec.intent[:255], processing_status=AssetStatus.COMPLETED,
+            meta={"prompt": getattr(spec.source, "prompt", spec.intent),
+                  "model": getattr(spec.source, "model", None), "reference_asset_ids": references,
+                  "content_sha256": media_digest, "width": spec.output.width, "height": spec.output.height},
+        ).on_conflict_do_nothing(index_elements=[Asset.id]))
+        asset = await db.get(Asset, asset_id)
+        if asset.user_id != owner_id or asset.file_url != media_key:
+            raise VisualAssetError("Generated asset identity collision")
         snapshot = await register_snapshot(
             db,
             owner_id=owner_id,
-            asset=None,
+            asset=asset,
             origin_project_id=project_id,
             kind="image",
             storage_key=media_key,
@@ -865,6 +866,7 @@ async def prepare_visual_asset(
             "height": analysis.media_facts["dimensions"]["height"],
             "mime_type": "image/png",
         },
+        "asset_id": str(asset_id),
         "snapshot": {"snapshot_id": str(snapshot.id), "digest": snapshot.digest},
         "provenance": provenance,
         "diagnostics": diagnostics,

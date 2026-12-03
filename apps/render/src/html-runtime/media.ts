@@ -1,5 +1,5 @@
-import { mirrorTile, motionBlurKernel } from "@repurposer/motion-math";
-import { evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec } from "@repurposer/video-spec";
+import { mirrorTile, motionBlurKernel } from "@rookie/motion-math";
+import { evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec } from "@rookie/video-spec";
 
 type Effect = NonNullable<VideoClip["primitives"]>;
 const svgNS = "http://www.w3.org/2000/svg";

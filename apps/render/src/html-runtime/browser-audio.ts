@@ -1,5 +1,5 @@
-import { evaluateProperty, resolveAudioBus, type VideoSpec } from "@repurposer/video-spec";
-import type { AudioBusGroup } from "@repurposer/html-runtime-contract";
+import { evaluateProperty, resolveAudioBus, type VideoSpec } from "@rookie/video-spec";
+import type { AudioBusGroup } from "@rookie/html-runtime-contract";
 import { ticksFor } from "./media";
 
 function effect(ctx: AudioContext, spec: AudioBusGroup["fx_chain"]["nodes"][number]): AudioNode {

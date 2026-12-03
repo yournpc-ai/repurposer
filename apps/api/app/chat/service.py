@@ -823,7 +823,6 @@ def _video_capability_text(text: str, facts: dict[str, Any]) -> str:
     if _prefers_zh(text):
         constraint = {
             "speech": "旁白原文和语速",
-            "generator": "待生成媒体的内容",
             "video": "真实视频素材的内容和播放速度",
             "audio": "音频内容和播放速度",
         }.get(medium, "相关媒体内容")
@@ -839,7 +838,6 @@ def _video_capability_text(text: str, facts: dict[str, Any]) -> str:
         )
     constraint = {
         "speech": "the narration wording and playback speed",
-        "generator": "the pending generated media's content",
         "video": "the video footage and playback speed",
         "audio": "the audio content and playback speed",
     }.get(medium, "the related media content")
@@ -1687,6 +1685,11 @@ async def prepare_chat_turn(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
     from app.chat.plan_turn import resolve_runtime_selection
 
+    pins = request.mentioned_asset_ids
+    if pins:
+        owned = await db.scalars(select(Asset.id).where(Asset.user_id == user_id, Asset.id.in_(pins)))
+        if set(owned) != pins:
+            raise HTTPException(404, "Asset not found")
     request.message, runtime_objects = await resolve_runtime_selection(db, project, request.message)
     if request.first_message:
         # The sequence counter also survives a zero-visible Stop retraction.

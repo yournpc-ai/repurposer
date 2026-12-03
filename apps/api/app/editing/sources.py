@@ -10,6 +10,7 @@ import re
 from typing import Any
 from uuid import UUID, uuid5
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ids import source_snapshot_id
@@ -43,7 +44,10 @@ def snapshot_accessible_in_project(
         return False
     if snapshot.origin_project_id == project_id:
         return True
-    return is_catalog_music_snapshot(snapshot)
+    return (
+        snapshot.asset_id is not None
+        and snapshot.storage_key.startswith(f"{owner_id}/library/{snapshot.asset_id}/")
+    ) or is_catalog_music_snapshot(snapshot)
 
 
 async def register_snapshot(
@@ -69,38 +73,31 @@ async def register_snapshot(
         raise ValueError("an asset-less snapshot requires a stable identity")
     snapshot_id = source_snapshot_id(owner_id, anchor, kind, digest)
     existing = await db.get(SourceSnapshot, snapshot_id)
-    if existing is not None:
-        expected = (
-            existing.owner_id == owner_id
-            and existing.asset_id == (asset.id if asset is not None else None)
-            # Asset-less library media may be reused in another Chat by the
-            # same owner. Birth provenance is not an access boundary; bytes,
-            # metadata and owner still have to match exactly.
-            and (asset is None or existing.origin_project_id == project_id)
-            and existing.kind == kind
-            and existing.storage_key == storage_key
-            and existing.digest == digest
-            and existing.duration_ticks == duration_ticks
-            and existing.meta == meta
+    if existing is None:
+        row = SourceSnapshot(
+            id=snapshot_id, owner_id=owner_id, asset_id=asset.id if asset is not None else None,
+            origin_project_id=project_id, kind=kind, storage_key=storage_key, digest=digest,
+            duration_ticks=duration_ticks, meta=meta, captured_at=captured_at,
         )
-        if not expected:
-            raise ValueError(f"source snapshot identity collision at {snapshot_id}")
-        return existing
-    row = SourceSnapshot(
-        id=snapshot_id,
-        owner_id=owner_id,
-        asset_id=asset.id if asset is not None else None,
-        origin_project_id=project_id,
-        kind=kind,
-        storage_key=storage_key,
-        digest=digest,
-        duration_ticks=duration_ticks,
-        meta=meta,
-        captured_at=captured_at,
-    )
-    db.add(row)
-    await db.flush()
-    return row
+        try:
+            async with db.begin_nested():
+                db.add(row)
+                await db.flush()
+            return row
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "23505":
+                raise
+            existing = await db.get(SourceSnapshot, snapshot_id)
+            if existing is None:
+                raise
+    if (
+        existing.owner_id != owner_id or existing.asset_id != (asset.id if asset is not None else None)
+        or (asset is not None and existing.origin_project_id != project_id)
+        or existing.kind != kind or existing.storage_key != storage_key or existing.digest != digest
+        or existing.duration_ticks != duration_ticks or existing.meta != meta
+    ):
+        raise ValueError(f"source snapshot identity collision at {snapshot_id}")
+    return existing
 
 
 async def register_web_view_snapshot(

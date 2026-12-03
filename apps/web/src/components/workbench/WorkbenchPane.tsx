@@ -46,7 +46,7 @@ import { Spinner } from "@/components/ui/spinner-clean"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { apiFetch } from "@/lib/api"
 import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
-import { cn, formatDuration, formatTimestamp } from "@/lib/utils"
+import { cn, formatTimestamp } from "@/lib/utils"
 import { fetchRuntimeBundle, type HtmlRuntimePreview, type WorkbenchAsset, type WorkbenchOutput, type WorkbenchVersion } from "@/lib/workbench"
 import {
   useOptionalWorkbench,
@@ -56,12 +56,6 @@ import {
 } from "./WorkbenchContext"
 
 import { LiveRuntimeIframePlayer } from "./LiveRuntimeIframePlayer"
-
-const LazyWorkbenchDraftPlayer = lazy(() =>
-  import("./WorkbenchDraftPlayer").then((m) => ({
-    default: m.WorkbenchDraftPlayer,
-  })),
-)
 
 const LazySlotPreviewContent = lazy(() =>
   import("@/components/skills/SlotPreviewDialog").then((m) => ({
@@ -75,7 +69,6 @@ const SoundLabPanel = lazy(() => import("./SoundLabPanel"))
 
 const WIDTH_STORAGE_KEY = "repurposer-workbench-width"
 const MIN_WIDTH = 360
-const MAX_SCRUB_WINDOW_S = 12
 
 interface RawStoryboardScene {
   scene_id?: string
@@ -254,85 +247,6 @@ function normalizeScenes(
 
 function formatTimeRange(start: number, end: number): string {
   return `${formatTimestamp(Math.max(0, start))}–${formatTimestamp(Math.max(start, end))}`
-}
-
-function DirectorSceneList({
-  scenes,
-  activeSceneId,
-  onSelectScene,
-  onCiteScene,
-}: {
-  scenes: NormalizedScene[]
-  activeSceneId: string | null
-  onSelectScene?: (scene: NormalizedScene) => void
-  onCiteScene?: (scene: NormalizedScene) => void
-}) {
-  const { t } = useTranslation()
-  if (scenes.length === 0) return null
-
-  return (
-    <div className="flex flex-col gap-2 pt-1">
-      <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
-        <span>
-          {t("workbench.player.scenesHeading")} ({scenes.length})
-        </span>
-      </div>
-      <div className="flex flex-col gap-1.5">
-        {scenes.map((scene) => {
-          const isActive = activeSceneId === scene.id
-          const secondaryText = scene.summary || scene.narration
-          return (
-            <div
-              key={scene.id}
-              className={cn(
-                "group flex items-start gap-2.5 rounded-lg border px-2.5 py-2 text-xs transition-colors",
-                isActive
-                  ? "border-foreground/25 bg-accent"
-                  : "border-subtle bg-card hover:bg-accent/60",
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => onSelectScene?.(scene)}
-                className="flex min-w-0 flex-1 items-start gap-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <span className="mt-0.5 shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-                  {String(scene.number).padStart(2, "0")}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="truncate font-medium text-foreground">
-                      {scene.title}
-                    </span>
-                    {scene.durationSeconds > 0 ? (
-                      <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-                        {formatTimeRange(scene.startSeconds, scene.endSeconds)}
-                      </span>
-                    ) : null}
-                  </div>
-                  {secondaryText ? (
-                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-                      {secondaryText}
-                    </p>
-                  ) : null}
-                </div>
-              </button>
-              {onCiteScene ? (
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  icon={<MessageSquarePlus className="size-3.5" />}
-                  label={t("workbench.player.citeScene")}
-                  onClick={() => onCiteScene(scene)}
-                  className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 max-md:opacity-100"
-                />
-              ) : null}
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
 }
 
 function OutputArtifactView({
@@ -703,14 +617,13 @@ function OutputArtifactView({
 function VersionArtifactView({
   versionId,
   initialStartSeconds,
-  initialEndSeconds,
 }: {
   versionId: string
   initialStartSeconds?: number
   initialEndSeconds?: number
 }) {
   const { t } = useTranslation()
-  const { projectId, workbench, setSelectedVersionId, openArtifact, citeText, citeMention } =
+  const { projectId, workbench, setSelectedVersionId, openArtifact, citeMention } =
     useWorkbench()
 
   const allVersions = useMemo(() => {
@@ -744,56 +657,16 @@ function VersionArtifactView({
     )
   }, [workbench?.outputs, activeVersion])
 
-  const totalDuration = Math.max(
-    1,
-    Number(activeVersion?.duration_seconds) || MAX_SCRUB_WINDOW_S,
-  )
-
-  const [windowRange, setWindowRange] = useState<{ start: number; end: number }>(
-    () => {
-      const start = Math.max(0, initialStartSeconds ?? 0)
-      const requestedEnd =
-        initialEndSeconds ?? Math.min(totalDuration, start + MAX_SCRUB_WINDOW_S)
-      const end = Math.min(
-        totalDuration,
-        Math.max(start + 1, Math.min(start + MAX_SCRUB_WINDOW_S, requestedEnd)),
-      )
-      return { start, end }
-    },
-  )
-
-  useEffect(() => {
-    const start = Math.max(0, initialStartSeconds ?? 0)
-    const requestedEnd =
-      initialEndSeconds ?? Math.min(totalDuration, start + MAX_SCRUB_WINDOW_S)
-    const end = Math.min(
-      totalDuration,
-      Math.max(start + 1, Math.min(start + MAX_SCRUB_WINDOW_S, requestedEnd)),
-    )
-    setWindowRange({ start, end })
-  }, [versionId, initialStartSeconds, initialEndSeconds, totalDuration])
-
   const [loaded, setLoaded] = useState<{
     key: string
-    storyboard?: StoryboardResponse
     bundle?: HtmlRuntimePreview
     error?: string
   } | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
-  const [seekRequest, setSeekRequest] = useState<{
-    localSeconds: number
-    nonce: number
-  } | null>(null)
-  const [playheadSeconds, setPlayheadSeconds] = useState(0)
-
   const selectedId = activeVersion?.version_id
   const digest = activeVersion?.content_digest
-  const usesHtmlRuntime = activeVersion?.supports_html_runtime
-  const scrubStart = usesHtmlRuntime ? 0 : windowRange.start
-  const scrubEnd = usesHtmlRuntime ? 0 : windowRange.end
-  const resourceKey = JSON.stringify([projectId, selectedId, digest, usesHtmlRuntime, scrubStart, scrubEnd, reloadNonce])
+  const resourceKey = JSON.stringify([projectId, selectedId, digest, reloadNonce])
   const current = loaded?.key === resourceKey ? loaded : null
-  const storyboard = current?.storyboard
 
   useEffect(() => {
     if (!selectedId) return
@@ -801,31 +674,9 @@ function VersionArtifactView({
     const { signal } = controller
     const load = async () => {
       try {
-        if (typeof usesHtmlRuntime !== "boolean" || !digest) throw new Error(t("workbench.player.loadError"))
-        if (usesHtmlRuntime) {
-          const preview = await fetchRuntimeBundle(projectId, selectedId, signal)
-          if (!signal.aborted) setLoaded({ key: resourceKey, bundle: preview })
-          return
-        }
-        const scrubParam = encodeURIComponent(JSON.stringify({
-          kind: "range", start_seconds: scrubStart, end_seconds: scrubEnd,
-        }))
-        let res = await apiFetch(
-          `/api/v1/chat/video/versions/${selectedId}/storyboard?scrub=${scrubParam}`,
-          { toast: false, signal },
-        )
-        if (!res.ok) {
-          res = await apiFetch(
-            `/api/v1/chat/video/versions/${selectedId}/storyboard`,
-            { toast: false, signal },
-          )
-        }
-        if (!res.ok) throw new Error(t("workbench.player.loadError"))
-        const data = (await res.json()) as StoryboardResponse
-        if (!signal.aborted) {
-          setLoaded({ key: resourceKey, storyboard: data })
-          setPlayheadSeconds(scrubStart)
-        }
+        if (!digest) throw new Error(t("workbench.player.loadError"))
+        const preview = await fetchRuntimeBundle(projectId, selectedId, signal)
+        if (!signal.aborted) setLoaded({ key: resourceKey, bundle: preview })
       } catch (err) {
         if (!signal.aborted) {
           setLoaded({ key: resourceKey, error: err instanceof Error ? err.message : t("workbench.player.loadError") })
@@ -834,64 +685,7 @@ function VersionArtifactView({
     }
     void load()
     return () => controller.abort()
-  }, [projectId, selectedId, digest, usesHtmlRuntime, scrubStart, scrubEnd, resourceKey, t])
-
-  const scenes = useMemo(
-    () =>
-      normalizeScenes(
-        storyboard?.storyboard?.scenes ?? storyboard?.scenes,
-        t("workbench.player.scenePrefix"),
-        { compName: activeVersion?.compositionName, translate: t },
-      ),
-    [storyboard, activeVersion?.compositionName, t],
-  )
-
-  const activeSceneId = useMemo(() => {
-    const hit = scenes.find(
-      (s) => playheadSeconds >= s.startSeconds && playheadSeconds < s.endSeconds,
-    )
-    return hit?.id ?? null
-  }, [scenes, playheadSeconds])
-
-  const handleSelectScene = useCallback(
-    (scene: NormalizedScene) => {
-      if (
-        scene.startSeconds >= windowRange.start &&
-        scene.startSeconds < windowRange.end
-      ) {
-        setSeekRequest((prev) => ({
-          localSeconds: scene.startSeconds - windowRange.start,
-          nonce: (prev?.nonce ?? 0) + 1,
-        }))
-        setPlayheadSeconds(scene.startSeconds)
-        return
-      }
-      const nextStart = Math.max(0, scene.startSeconds)
-      const nextEnd = Math.min(
-        totalDuration,
-        Math.max(
-          nextStart + 1,
-          Math.min(nextStart + MAX_SCRUB_WINDOW_S, Math.max(scene.endSeconds, nextStart + 6)),
-        ),
-      )
-      setWindowRange({ start: nextStart, end: nextEnd })
-    },
-    [windowRange.start, windowRange.end, totalDuration],
-  )
-
-  const handleCiteScene = useCallback(
-    (scene: NormalizedScene) => {
-      const citation = t("workbench.player.sceneCitation", {
-        number: scene.number,
-        range: formatTimeRange(scene.startSeconds, scene.endSeconds),
-        title: scene.title,
-      })
-      if (citeText(citation)) {
-        toast.success(t("workbench.inspector.regionCited"))
-      }
-    },
-    [citeText, t],
-  )
+  }, [projectId, selectedId, digest, resourceKey, t])
 
   if (!activeVersion) {
     return (
@@ -906,12 +700,7 @@ function VersionArtifactView({
     )
   }
 
-  const previewSpec =
-    storyboard?.video_preview?.status === "ready"
-      ? storyboard.video_preview.video_spec
-      : null
   const htmlRuntime = current?.bundle
-  const isPartialWindow = totalDuration > MAX_SCRUB_WINDOW_S + 0.1
   const exactOutputMatches =
     matchingOutput?.composition_version_id === activeVersion.version_id
 
@@ -959,7 +748,7 @@ function VersionArtifactView({
 
       {/* Main Live Draft Stage */}
       <div className="shrink-0">
-        {usesHtmlRuntime && htmlRuntime ? (
+        {htmlRuntime ? (
           <LiveRuntimeIframePlayer
             preview={htmlRuntime}
             versionId={activeVersion.version_id}
@@ -984,21 +773,6 @@ function VersionArtifactView({
               {t("workbench.player.retry")}
             </Button>
           </div>
-        ) : !usesHtmlRuntime && previewSpec ? (
-          <Suspense
-            fallback={
-              <Loading label={t("common.loading")} className="aspect-video w-full">
-                <Skeleton width="100%" height="100%" radius={10} />
-              </Loading>
-            }
-          >
-            <LazyWorkbenchDraftPlayer
-              rawSpec={previewSpec}
-              windowStartSeconds={windowRange.start}
-              seekRequest={seekRequest}
-              onTimeSecondsChange={setPlayheadSeconds}
-            />
-          </Suspense>
         ) : (
           <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-lg border border-subtle bg-muted p-4 text-center text-xs text-muted-foreground">
             <Play className="size-5 opacity-60" />
@@ -1009,16 +783,7 @@ function VersionArtifactView({
 
       {/* Window Hint + Quick Actions */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
-        {!usesHtmlRuntime && isPartialWindow ? (
-          <span className="font-mono text-[11px] text-muted-foreground">
-            {t("workbench.player.previewWindowHint", {
-              range: formatTimeRange(windowRange.start, windowRange.end),
-              total: formatDuration(totalDuration),
-            })}
-          </span>
-        ) : (
-          <span />
-        )}
+        <span />
         <div className="flex items-center gap-1.5">
           {matchingOutput ? (
             <Button
@@ -1055,14 +820,6 @@ function VersionArtifactView({
         </div>
       </div>
 
-      {!usesHtmlRuntime && (
-        <DirectorSceneList
-          scenes={scenes}
-          activeSceneId={activeSceneId}
-          onSelectScene={handleSelectScene}
-          onCiteScene={handleCiteScene}
-        />
-      )}
     </div>
   )
 }

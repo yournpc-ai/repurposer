@@ -199,7 +199,7 @@ def _sfx_asset_id(project: Project, args: ImportSfxArgs) -> UUID:
 
 
 def _sfx_storage_key(project: Project, asset_id: UUID) -> str:
-    return f"{project.user_id}/uploads/projects/{project.id}/sfx-{asset_id}.mp3"
+    return f"{project.user_id}/projects/{project.id}/uploads/sfx-{asset_id}.mp3"
 
 
 def _origin_matches(
@@ -268,7 +268,7 @@ async def _verified_existing_import(
     snapshot_meta = snapshot.meta if snapshot is not None and isinstance(snapshot.meta, dict) else {}
     if (
         snapshot is None
-        or snapshot.storage_key != f"source-snapshots/{actual_digest}.mp3"
+        or snapshot.storage_key != f"{storage.snapshot_dir(project.user_id, project.id)}/{actual_digest}.mp3"
         or not snapshot.duration_ticks
         or not _origin_matches(
             snapshot_meta.get("origin"),

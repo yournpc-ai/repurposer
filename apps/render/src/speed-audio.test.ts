@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { evaluateSourceTicksAtFrame, type SourceTimeMapping } from "@repurposer/video-spec";
+import { evaluateSourceTicksAtFrame, type SourceTimeMapping } from "@rookie/video-spec";
 import { runFfmpeg, runFfprobe } from "./ffmpeg";
 import { renderSpeedAudioWav } from "./speed-audio";
 

@@ -65,7 +65,7 @@ class TextStylePresetToken(TypedDict):
     secondary_line_opacity: float
 
 
-# Closed deterministic table (mirrors packages/video-remotion/src/engine/textPresets.ts).
+# Closed deterministic table (mirrors packages/video-spec/src/textPresets.ts).
 TEXT_STYLE_PRESETS: dict[TextStylePresetId, TextStylePresetToken] = {
     "cinema_clean": {
         "color": "#FFFFFF",

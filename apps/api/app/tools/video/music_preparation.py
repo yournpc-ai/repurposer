@@ -37,7 +37,7 @@ def _manifest_key(owner_id: UUID, project_id: UUID, score_digest: str) -> str:
     from app.tools.video.media_analysis import AUDIO_ANALYZER_SET_VERSION
 
     return (
-        f"{_MUSIC_MANIFEST_PREFIX}/{owner_id}/{project_id}/{score_digest}/"
+        f"{storage.get_project_output_dir(project_id, owner_id)}/{_MUSIC_MANIFEST_PREFIX}/{score_digest}/"
         f"{AUDIO_ANALYZER_SET_VERSION}.json"
     )
 
@@ -139,18 +139,19 @@ async def prepare_programmatic_music(
     )
     if not report.media_facts["decode"]["fully_decoded"]:
         raise MusicPreparationError("the synthesized score is not fully decodable")
-    analysis_ref = await store_media_analysis(report)
+    analysis_ref = await store_media_analysis(report, directory=storage.library_dir(project.user_id, music_id))
     score_key, score_digest = await store_source_bytes(
-        score.model_dump_json().encode("utf-8"), ".json", "application/json"
+        score.model_dump_json().encode("utf-8"), ".json", "application/json",
+        directory=storage.library_dir(project.user_id, music_id),
     )
     score_ref = {"storage_key": score_key, "digest": score_digest}
-    music_key = f"music/{music_id}.wav"
+    music_key = f"{storage.library_dir(project.user_id, music_id)}/score.wav"
     if await storage.exists(music_key):
         if hashlib.sha256(await storage.read(music_key)).hexdigest() != digest:
             raise MusicPreparationError("deterministic Music object identity collision")
     else:
         await storage.save(music_key, data, content_type="audio/wav")
-    snapshot_key, snapshot_digest = await store_source_bytes(data, ".wav", "audio/wav")
+    snapshot_key, snapshot_digest = await store_source_bytes(data, ".wav", "audio/wav", directory=storage.library_dir(project.user_id, music_id))
     if snapshot_digest != digest:
         raise MusicPreparationError("music Snapshot digest differs from synthesized bytes")
     beat_grid = authored_beat_grid(score)
@@ -307,7 +308,7 @@ async def prepare_minimax_music(
             snapshot_id=str(snapshot.id),
             source_digest=snapshot.digest,
         )
-        analysis_ref = await store_media_analysis(report)
+        analysis_ref = await store_media_analysis(report, directory=storage.library_dir(project.user_id, music.id))
         snapshot.meta = {**(snapshot.meta or {}), "analysis_ref": analysis_ref}
         music.meta = {**(music.meta or {}), "analysis_ref": analysis_ref}
         await db.commit()

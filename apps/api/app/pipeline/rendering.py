@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import av
 import structlog
@@ -42,11 +43,6 @@ def absolutize_video(spec: dict[str, Any]) -> dict[str, Any]:
             for source in (clip.get("source"), clip.get("audio_override")):
                 if isinstance(source, dict) and isinstance(source.get("url"), str):
                     source["url"] = _resolve_url(source["url"])
-            obj = clip.get("object")
-            if isinstance(obj, dict) and obj.get("kind") == "custom_component":
-                for resource in obj.get("resources") or []:
-                    if isinstance(resource, dict) and isinstance(resource.get("url"), str):
-                        resource["url"] = _resolve_url(resource["url"])
     return spec
 
 
@@ -72,7 +68,7 @@ def _absolutize(spec: dict[str, Any]) -> dict[str, Any]:
     raise ValueError("Only a video-spec can be rendered")
 
 
-async def _probe_artifacts(spec: dict[str, Any], video_key: str, *, check_delivery: bool = True):
+async def _probe_artifacts(spec: dict[str, Any], video_key: str, *, owner_id: UUID, project_id: UUID, check_delivery: bool = True):
     """放行闸③ (MG D4 / 禁止事项 10 — 禁无文件校验的成功态): download the fresh
     artifacts and probe them BEFORE the row may settle COMPLETED. ONE seat for
     both spec families; the check items dispatch on ``spec.family``
@@ -127,7 +123,7 @@ async def _probe_artifacts(spec: dict[str, Any], video_key: str, *, check_delive
         violations, digest, report, pages = await asyncio.to_thread(inspect)
         for page in pages:
             try:
-                key, page_digest = await _store_frame(page.jpeg)
+                key, page_digest = await _store_frame(page.jpeg, owner_id, project_id)
             except ValueError as exc:
                 report["evidence_error"] = str(exc)
                 break

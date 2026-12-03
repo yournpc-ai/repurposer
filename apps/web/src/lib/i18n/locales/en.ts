@@ -500,6 +500,11 @@ const en = {
     voiceBound: "Voice cloned",
     voiceMissing: "No voice clone",
     fileKinds: { video: "Video", audio: "Audio", image: "Image", doc: "Document" },
+    projectMaterials: "Project materials",
+    assetLibrary: "My library · reusable across chats",
+    libraryUpload: "Upload to library",
+    libraryLoading: "Loading library…",
+    libraryUnavailable: "Couldn’t load your library. Reopen to retry.",
     assetsUpload: "Upload files",
     assetsFormats: "MP4 · MOV · WEBM · MP3 · WAV · M4A · PNG · JPG · WEBP · TXT · MD · PDF · DOC · DOCX · SRT · VTT",
     uploadFailed: "Upload failed — please try again",
@@ -1087,7 +1092,7 @@ const en = {
     it: "Italian",
   },
   // Caption style labels — one entry per CAPTION_PRESETS member
-  // (@repurposer/clip captions.ts); both style selectors derive their
+  // (@rookie/clip captions.ts); both style selectors derive their
   // options from the catalog and label them from here.
   captionPresets: {
     "clean-bottom": "Clean bottom",
@@ -1542,10 +1547,6 @@ const en = {
       generateSfxDone: "Synthesized sound effect",
       editAudioClip: "Adjusting audio clip…",
       editAudioClipDone: "Adjusted audio clip",
-      insertVisualComponent: "Adding motion graphics…",
-      insertVisualComponentDone: "Added motion graphics",
-      updateVisualComponent: "Updating motion graphics…",
-      updateVisualComponentDone: "Updated motion graphics",
       setCompositionStyle: "Applying visual style…",
       setCompositionStyleDone: "Applied visual style",
       insertText: "Adding text & captions…",
@@ -1821,13 +1822,6 @@ const en = {
           linked_group_id: "linked group",
         },
       },
-      component: {
-        title: "Component preview · {{clip}}",
-        posterAlt: "Representative preview frame for {{clip}}",
-        previewFrame: "Representative frame · {{frame}}",
-        dynamicSamples: "Motion verified at frames · {{frames}}",
-        fixedMedia: "Fixed media · {{digest}}",
-      },
       sfx: {
         searchTopic: "Sound search · {{topic}}",
         candidate: "{{ordinal}} · {{title}} · {{duration}}s",
@@ -1875,8 +1869,6 @@ const en = {
       generate_image: "Generate image",
       generate_sfx: "Generate sound effect",
       edit_audio_clip: "Edit audio clip",
-      insert_visual_component: "Add motion graphics",
-      update_visual_component: "Update motion graphics",
       set_composition_style: "Apply visual style",
       insert_text: "Add text & captions",
       edit_text: "Edit text & captions",
@@ -1962,12 +1954,8 @@ const en = {
     },
     compactDivider: "Prior context compacted · key decisions kept",
     compactDividerDetail: "{{count}} messages summarized",
-    /** Video presentation companions: activity labels and the optional real
-     * Generator preview. The visible storyboard itself is LLM Markdown. */
     videoStoryboard: {
       video: "Video",
-      programPreview: "Program preview",
-      programPreviewError: "The exact program preview could not be loaded; production has not been acknowledged.",
       pendingMedia: "Media required by this local preview is not ready; no production has started.",
       previewError: "This local preview could not be loaded.",
       title: "Storyboard",
@@ -2070,7 +2058,6 @@ const en = {
     productionStages: {
       validate: "Validate approved version",
       fonts: "Prepare fonts",
-      generator_media: "Generate visuals",
       speech_media: "Generate narration",
       visual_assets: "Prepare scene images",
       compile_spec: "Compile video specification",

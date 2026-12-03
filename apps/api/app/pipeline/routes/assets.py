@@ -20,7 +20,7 @@ from app.models.schemas import (
     PersonaAssetUpdateRequest,
     PersonaMediaCreateRequest,
 )
-from app.models.tables import Asset, Conversation, ExportJob, Message, Persona, Project, SourceSnapshot, User
+from app.models.tables import Asset, Composition, CompositionVersion, Conversation, ExportJob, Message, Persona, Project, SourceSnapshot, User
 from app.providers import storage
 from app.providers.storage import (
     exists,
@@ -201,16 +201,13 @@ async def create_asset_from_staging(
 ) -> Asset:
     """Attach a pre-uploaded staging object to a project (Batch A).
 
-    Same trust rules as the project gate, but the accepted prefix is the
-    caller's own staging namespace — the asset row points at the staging key
-    as-is (zero server-side copy; deletion semantics key off ``file_url``,
-    and the staging reaper skips referenced keys). The project-prefix gate
-    above stays closed: two gates, each narrow.
+    Copy the caller's staged bytes into the destination project. The
+    staging reaper owns the temporary object independently.
     """
     await _get_user_project(project_id, current_user.id, db)
 
     staging_prefix = get_staging_upload_prefix(current_user.id)
-    if not request.key.startswith(f"{staging_prefix}/"):
+    if not request.key.startswith(f"{staging_prefix}/") or ".." in request.key.split("/"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid staging key",
@@ -220,7 +217,9 @@ async def create_asset_from_staging(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Staged file not found in storage; it may have expired — upload it again",
         )
-    return await _insert_project_asset(db, project_id, current_user, request)
+    key = await get_upload_path(project_id, current_user.id, request.title or request.key.rsplit("/", 1)[-1])
+    await storage.copy_object(request.key, key)
+    return await _insert_project_asset(db, project_id, current_user, request.model_copy(update={"key": key}))
 
 
 @router.post(
@@ -423,7 +422,8 @@ async def delete_asset(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Asset not found",
         )
-    await storage.delete(asset.file_url)
+    if asset.file_url and asset.file_url.startswith(get_project_upload_dir(project_id, current_user.id) + "/"):
+        await storage.delete(asset.file_url)
     await db.delete(asset)
     await db.commit()
 
@@ -645,7 +645,8 @@ async def delete_persona_asset(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Asset not found",
         )
-    await storage.delete(asset.file_url)
+    if asset.file_url and asset.file_url.startswith(get_persona_upload_dir(persona_id, current_user.id) + "/"):
+        await storage.delete(asset.file_url)
     await db.delete(asset)
     await db.commit()
 
@@ -672,7 +673,7 @@ async def get_delivery_evidence_preview(
     if page is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media not found")
     try:
-        image = await delivery_evidence_image(page)
+        image = await delivery_evidence_image(page, current_user.id, project_id)
     except ReviewError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     response.headers["Cache-Control"] = "private, no-store"
@@ -701,10 +702,17 @@ async def _snapshot_playback(db, project_id, owner_id, snapshot_id, kind):
 
     await _get_user_project(project_id, owner_id, db)
     snapshot = await db.get(SourceSnapshot, snapshot_id)
-    if not snapshot_accessible_in_project(
-        snapshot, owner_id=owner_id, project_id=project_id, kind=kind
-    ):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media not found")
+    if snapshot is None or snapshot.owner_id != owner_id or snapshot.kind != kind:
+        raise HTTPException(status_code=404, detail="Media not found")
+    if not snapshot_accessible_in_project(snapshot, owner_id=owner_id, project_id=project_id):
+        bound = await db.scalar(select(CompositionVersion.id).join(
+            Composition, CompositionVersion.composition_id == Composition.id
+        ).where(
+            Composition.owner_id == owner_id, Composition.origin_project_id == project_id,
+            CompositionVersion.sources.contains([{"snapshot_id": str(snapshot.id)}]),
+        ).limit(1))
+        if bound is None:
+            raise HTTPException(status_code=404, detail="Media not found")
     return {
         "url": await presign_download(snapshot.storage_key),
         "snapshot_id": str(snapshot.id),

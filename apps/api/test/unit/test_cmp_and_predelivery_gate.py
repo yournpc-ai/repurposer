@@ -1,4 +1,5 @@
 """Compare actual output frames and gate first delivery on decoded MP4 evidence."""
+from uuid import uuid4
 import hashlib
 import io
 
@@ -34,7 +35,7 @@ async def test_delivery_gate_on_real_mp4(tmp_path, monkeypatch, color, moving, a
     spec = {"family": "video", "width": 96, "height": 64, "duration_frames": 10,
             "fps": {"num": 10, "den": 1},
             "tracks": [{"kind": "audio", "clips": [{}]}] if requires_audio else []}
-    _, digest, gate = await _probe_artifacts(spec, "cut.mp4")
+    _, digest, gate = await _probe_artifacts(spec, "cut.mp4", owner_id=uuid4(), project_id=uuid4())
     assert digest == gate["video_sha256"] == hashlib.sha256(film).hexdigest()
     assert [item["code"] for item in gate["issues"]] == ([issue] if issue else [])
     if issue:

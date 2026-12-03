@@ -1,5 +1,4 @@
-import { videoSpecSchema, type VideoSpec } from "@repurposer/video-spec"
-import { assertVideoSupported } from "@repurposer/video-remotion"
+import { videoSpecSchema, type VideoSpec } from "@rookie/video-spec"
 import type { VideoScrubTarget } from "../../timeline/types"
 
 export function sameScrubTarget(a?: VideoScrubTarget | null, b?: VideoScrubTarget | null) {
@@ -26,7 +25,6 @@ export function parsePreviewSpec(
   const result = videoSpecSchema.safeParse(value)
   if (!result.success) throw new Error("Invalid video preview spec")
   const spec = result.data
-  assertVideoSupported(spec)
   if (
     spec.provenance.composition_id !== expected.composition_id ||
     spec.provenance.composition_version_id !== expected.composition_version_id ||
@@ -55,9 +53,6 @@ export function parseScopedPreviewSpec(
   }
   const spec = parsePreviewSpec(value, expected)
   const clips = spec.tracks.flatMap((track) => track.clips)
-  if (clips.some(clip => clip.object.kind === "custom_component")) {
-    throw new Error("Custom component playback requires the rendered excerpt")
-  }
   if (clips.length === 0 || clips.some((clip) => !scope.clip_ids.some((id) =>
     clip.clip_id === id || clip.clip_id.startsWith(`${id}:cue:`),
   ))) {

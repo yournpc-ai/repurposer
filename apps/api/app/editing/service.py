@@ -19,7 +19,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.editing.edits import EditError
+from app.editing.edits import EditError, apply_ops
 from app.editing.revisions import (
     AddAudioEffectOp as RevisionAddAudioEffectOp,
     AddNarrationOp as RevisionAddNarrationOp,
@@ -149,7 +149,9 @@ async def revise_video(
         if any(fact.get("owner_id") != owner_id for fact in source_facts.values()):
             raise PermissionDenied("a referenced source snapshot belongs to another user")
         ops: list = []
-        for operation in args.ops:
+        candidate = base_content
+        bound_digests = {key: fact["digest"] for key, fact in source_facts.items()}
+        for index, operation in enumerate(args.ops):
             narration_alignment = None
             if isinstance(operation, RevisionAddNarrationOp):
                 from app.models.tables import NarrationAlignment
@@ -157,12 +159,15 @@ async def revise_video(
                 narration_alignment = await db.get(NarrationAlignment, operation.alignment_id)
                 if narration_alignment is None or narration_alignment.owner_id != owner_id:
                     raise PermissionDenied("the narration alignment is not accessible to this user")
-            ops.extend(expand_revision_op(
+            expanded = expand_revision_op(
                 operation,
-                base_content,
+                candidate,
                 facts=source_facts,
                 narration_alignment=narration_alignment,
-            ))
+            )
+            ops.extend(expanded)
+            if index + 1 < len(args.ops):
+                candidate = apply_ops(candidate, expanded, bound_digests)
         if not ops:
             raise VideoServiceError("the Op batch does not change the saved version")
         write = {"ops": ops}
@@ -405,28 +410,7 @@ def format_storyboard_text(read: dict[str, Any]) -> str:
                 )
                 if clip.get("path"):
                     desc += f" path={clip['path']!r}"
-            if clip["object_kind"] == "generator":
-                desc += (
-                    f" producer={clip.get('producer')} digest={clip.get('program_digest')} "
-                    f"output={json.dumps(clip.get('output'), sort_keys=True)} "
-                    f"parameters={json.dumps(clip.get('parameters'), ensure_ascii=False, sort_keys=True)}"
-                )
-                lines.append(desc)
-                if clip.get("producer") == "image-generation":
-                    lines.append(
-                        f"    IMAGE REQUEST provider={clip.get('provider')} model={clip.get('model')} "
-                        "(revise its complete owning Clip; internal pixels are not native objects):"
-                    )
-                    lines.append(str(clip.get("prompt") or ""))
-                else:
-                    lines.append("    PROGRAM SOURCE (revise inside the complete owning Clip):")
-                    if clip.get("project"):
-                        lines.append(json.dumps(clip["project"], ensure_ascii=False, sort_keys=True))
-                    else:
-                        lines.append(str(clip.get("code") or ""))
-                desc = None
-            if desc is not None:
-                lines.append(desc)
+            lines.append(desc)
             for anim in clip["animations"]:
                 kfs = ", ".join(
                     f"{kf['at_seconds']:.2f}s→{kf['value']}" for kf in anim["keyframes"]

@@ -1,12 +1,4 @@
-"""MiniMax image-01 production for image-generation GeneratorObjects.
-
-The CompositionVersion owns only the reviewable request. An authorized Run
-writes a submitted marker before one non-idempotent provider POST, then meters
-and pins returned bytes in a fixed execution manifest. A recovery that finds
-only the marker fails closed instead of replaying an unconfirmed request.
-Normal fixed-media retries reuse the cache; explicit regeneration uses its own
-Run-scoped manifest.
-"""
+"""Fix immutable provider image bytes for an authorized asset request."""
 from __future__ import annotations
 
 import base64
@@ -20,13 +12,13 @@ from uuid import UUID
 
 from PIL import Image
 
-from app.editing.schemas import Clip, GeneratedImageOutput, GeneratorObject
+from app.models.schemas import canonical_json_hash
 from app.metering import record_media_usage
 from app.providers import storage
 from app.providers.llm.minimax import minimax_client
 from app.tools.video.preparation import store_source_bytes
 
-_MANIFEST_PREFIX = "video-generated-images"
+_MANIFEST_PREFIX = "generated-images"
 
 
 class GeneratedImageError(ValueError):
@@ -39,48 +31,19 @@ class GeneratedImageOutcomeUnknown(GeneratedImageError):
     user_key = "provider_image_outcome_unknown"
 
 
-def _image_object(clip: Clip) -> GeneratorObject:
-    obj = clip.object
-    if not isinstance(obj, GeneratorObject) or obj.producer != "image-generation":
-        raise GeneratedImageError(f"clip {clip.clip_id} is not an image-generation GeneratorObject")
-    if not isinstance(obj.output, GeneratedImageOutput):
-        raise GeneratedImageError(f"clip {clip.clip_id} lacks generated-image output constraints")
-    return obj
+def _request(prompt: str) -> dict[str, Any]:
+    return {"provider": "minimax", "model": "image-01", "prompt": prompt, "aspect_ratio": "16:9"}
 
 
-def _request(obj: GeneratorObject) -> dict[str, Any]:
-    return {
-        "prompt": obj.prompt,
-        "provider": obj.provider,
-        "model": obj.model,
-        "parameters": obj.parameters,
-        "output": obj.output.model_dump(mode="json"),
-    }
+def _manifest_key(prompt: str, scope: tuple[UUID, UUID]) -> str:
+    prefix = storage.get_project_output_dir(scope[1], scope[0])
+    return f"{prefix}/{_MANIFEST_PREFIX}/{canonical_json_hash(_request(prompt))}.json"
 
 
-def _manifest_key(obj: GeneratorObject, execution_id: str | None, regenerate: bool, *, scope: tuple[UUID, UUID] | None = None) -> str:
-    prefix = f"{_MANIFEST_PREFIX}/{scope[0]}/{scope[1]}" if scope else _MANIFEST_PREFIX
-    base = f"{prefix}/{obj.program_digest()}"
-    if not regenerate:
-        return f"{base}.json"
-    if execution_id is None:
-        raise GeneratedImageError("explicit image regeneration needs a Run execution identity")
-    return f"{base}/executions/{UUID(execution_id)}.json"
-
-
-def _composition_key(obj: GeneratorObject, composition_id: str | None) -> str | None:
-    if composition_id is None:
-        return None
-    return (
-        f"{_MANIFEST_PREFIX}/compositions/{UUID(composition_id)}/"
-        f"{obj.object_id}.json"
-    )
-
-
-def _validate_manifest(value: Any, obj: GeneratorObject) -> dict[str, Any]:
-    if not isinstance(value, dict) or value.get("program_digest") != obj.program_digest():
+def _validate_manifest(value: Any, prompt: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or value.get("request_digest") != canonical_json_hash(_request(prompt)):
         raise GeneratedImageError("fixed image manifest does not match the requested source")
-    if value.get("request") != _request(obj):
+    if value.get("request") != _request(prompt):
         raise GeneratedImageError("fixed image manifest request identity mismatch")
     if value.get("state") == "submitted":
         raise GeneratedImageOutcomeUnknown(
@@ -94,22 +57,16 @@ def _validate_manifest(value: Any, obj: GeneratorObject) -> dict[str, Any]:
 
 
 async def _cached_manifest(
-    obj: GeneratorObject,
+    prompt: str,
     key: str,
-    *,
-    stale_source_is_missing: bool = False,
 ) -> dict[str, Any] | None:
     if not await storage.exists(key):
         return None
     try:
         value = json.loads(await storage.read(key))
-    except (ValueError, json.JSONDecodeError) as exc:
+    except ValueError as exc:
         raise GeneratedImageError(f"fixed image manifest is unreadable: {exc}") from exc
-    if stale_source_is_missing and (
-        not isinstance(value, dict) or value.get("program_digest") != obj.program_digest()
-    ):
-        return None
-    manifest = _validate_manifest(value, obj)
+    manifest = _validate_manifest(value, prompt)
     media = manifest["media"]
     data = await storage.read(media["storage_key"])
     if hashlib.sha256(data).hexdigest() != media["digest"]:
@@ -117,19 +74,8 @@ async def _cached_manifest(
     return manifest
 
 
-async def find_fixed_generated_image(clip: Clip, *, composition_id: str | None = None, scope: tuple[UUID, UUID] | None = None) -> dict[str, Any] | None:
-    """Read the exact fixed image, preferring the composition's selected generation."""
-    obj = _image_object(clip)
-    pointer = _composition_key(obj, composition_id)
-    if pointer is not None:
-        current = await _cached_manifest(obj, pointer, stale_source_is_missing=True)
-        if current is not None:
-            return current
-    return await _cached_manifest(obj, _manifest_key(obj, None, False, scope=scope))
-
-
-async def has_fixed_generated_image(clip: Clip, *, composition_id: str | None = None) -> bool:
-    return await find_fixed_generated_image(clip, composition_id=composition_id) is not None
+async def find_fixed_generated_image(prompt: str, *, scope: tuple[UUID, UUID]) -> dict[str, Any] | None:
+    return await _cached_manifest(prompt, _manifest_key(prompt, scope))
 
 
 def _decode_image(encoded: str) -> tuple[bytes, int, int, str, str]:
@@ -151,53 +97,50 @@ def _decode_image(encoded: str) -> tuple[bytes, int, int, str, str]:
     return data, width, height, suffix, mime_type
 
 
-async def _save_manifest(key: str, manifest: dict[str, Any]) -> None:
+async def _save_manifest(key: str, manifest: dict[str, Any], *, create_only: bool = False) -> None:
     await storage.save(
         key,
         json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"),
-        content_type="application/json",
+        content_type="application/json", create_only=create_only,
     )
 
 
-async def ensure_generated_image_clip(
-    clip: Clip,
+async def ensure_generated_image(
+    prompt: str,
     *,
-    execution_id: str | None,
-    composition_id: str | None = None,
-    regenerate: bool = False,
-    scope: tuple[UUID, UUID] | None = None,
+    execution_id: str,
+    scope: tuple[UUID, UUID],
     on_reuse: Callable[[bool], None] | None = None,
 ) -> dict[str, Any]:
     """Return exact fixed image facts, generating only on an authorized miss."""
-    obj = _image_object(clip)
-    key = _manifest_key(obj, execution_id, regenerate, scope=scope)
-    pointer = _composition_key(obj, composition_id)
-    cached = None
-    if pointer is not None and not regenerate:
-        cached = await _cached_manifest(obj, pointer, stale_source_is_missing=True)
-    if cached is None:
-        cached = await _cached_manifest(obj, key)
+    key = _manifest_key(prompt, scope)
+    cached = await _cached_manifest(prompt, key)
     if cached is not None:
-        if pointer is not None:
-            await _save_manifest(pointer, cached)
         if on_reuse is not None:
             on_reuse(True)
-        return {**cached, "clip_id": clip.clip_id, "object_id": obj.object_id}
+        return cached
 
     # Persist the possibility of submission before the non-idempotent POST.
     # A crash or timeout can leave no fixed media; recovery must not replay it.
-    await _save_manifest(key, {
+    marker = {
         "schema_version": 1,
         "state": "submitted",
-        "producer": obj.producer,
-        "program_digest": obj.program_digest(),
-        "request": _request(obj),
+        "request_digest": canonical_json_hash(_request(prompt)),
+        "request": _request(prompt),
         "execution_id": execution_id,
-        "regenerated": regenerate,
-    })
+    }
+    try:
+        await _save_manifest(key, marker, create_only=True)
+    except FileExistsError:
+        fixed = await _cached_manifest(prompt, key)
+        if fixed is None:
+            raise GeneratedImageOutcomeUnknown("The prior image submission could not be verified.")
+        if on_reuse is not None:
+            on_reuse(True)
+        return fixed
     images = await minimax_client.generate_image(
-        prompt=obj.prompt or "",
-        aspect_ratio=obj.output.aspect_ratio,
+        prompt=prompt,
+        aspect_ratio="16:9",
         response_format="base64",
     )
     if not images:
@@ -206,21 +149,19 @@ async def ensure_generated_image_clip(
     if len(images) != 1:
         raise GeneratedImageError("MiniMax image-01 returned more than the requested single image")
     data, width, height, suffix, mime_type = _decode_image(images[0])
-    media_key, media_digest = await store_source_bytes(data, suffix, mime_type)
+    media_key, media_digest = await store_source_bytes(data, suffix, mime_type, directory=storage.snapshot_dir(*scope))
     manifest = {
         "schema_version": 1,
-        "producer": obj.producer,
-        "program_digest": obj.program_digest(),
-        "request": _request(obj),
+        "request_digest": canonical_json_hash(_request(prompt)),
+        "request": _request(prompt),
         "provider_request": {
             "model": "image-01",
-            "prompt": obj.prompt,
-            "aspect_ratio": obj.output.aspect_ratio,
+            "prompt": prompt,
+            "aspect_ratio": "16:9",
             "n": 1,
             "response_format": "base64",
         },
         "execution_id": execution_id,
-        "regenerated": regenerate,
         "media": {
             "kind": "image",
             "storage_key": media_key,
@@ -231,23 +172,5 @@ async def ensure_generated_image_clip(
         },
         "usage": {"images": 1},
     }
-    existing = json.loads(await storage.read(key)) if await storage.exists(key) else None
-    if isinstance(existing, dict) and existing.get("state") == "submitted":
-        # This is the submission marker written above (or a racing attempt whose
-        # successful bytes can now close the unknown window). Fixed media wins.
-        await _save_manifest(key, manifest)
-        cached = manifest
-    elif existing is not None:
-        # A concurrent producer may have fixed the same request first. Its media
-        # wins for subsequent retries; this call's actual usage remains metered.
-        cached = _validate_manifest(existing, obj)
-    else:
-        await _save_manifest(key, manifest)
-        cached = manifest
-    if pointer is not None:
-        # The current work reuses its latest fixed generation after native edits;
-        # another Composition's regeneration cannot move this pointer.
-        await _save_manifest(pointer, cached)
-    if on_reuse is not None:
-        on_reuse(False)
-    return {**cached, "clip_id": clip.clip_id, "object_id": obj.object_id}
+    await _save_manifest(key, manifest)
+    return manifest

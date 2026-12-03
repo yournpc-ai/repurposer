@@ -122,6 +122,20 @@ async def export_slot_preview_mp4(
     name, (package, demo) = await _load_template(
         db, owner_id=current_user.id, skill_version_id=skill_version_id
     )
+    return await _render_slot_preview(name, package, demo, body.locale)
+
+
+@skills_router.get("/{skill_version_id}/slot-preview/media")
+async def slot_preview_media(
+    skill_version_id: UUID, db: DBDep, current_user: User = Depends(get_current_user_required),
+) -> Response:
+    name, (package, demo) = await _load_template(
+        db, owner_id=current_user.id, skill_version_id=skill_version_id, allow_showcase=True
+    )
+    return await _render_slot_preview(name, package, demo, "en")
+
+
+async def _render_slot_preview(name: str, package: dict, demo: dict, locale: str) -> Response:
     render_root = settings.render_url.removesuffix("/render").rstrip("/")
 
     spec = resolve_template_media(demo, package["assets"])
@@ -153,7 +167,7 @@ async def export_slot_preview_mp4(
         )
 
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-") or "template"
-    filename = f"{safe_slug}-composition-{body.locale}-slot-promo.mp4"
+    filename = f"{safe_slug}-composition-{locale}-slot-promo.mp4"
     return Response(
         content=resp.content,
         media_type="video/mp4",

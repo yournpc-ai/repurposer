@@ -32,7 +32,6 @@ from app.chat.conversation_context import conversation_context_tool
 from app.chat.editor import (
     ClipArgs,
     InspectTimelineArgs,
-    InsertVisualComponentArgs,
     PreviewRangeArgs,
     execute_editor,
 )
@@ -166,8 +165,6 @@ async def test_create_video_first_shot_narration_synthesizes_real_audio_and_capt
         return comp, ver, True
 
     monkeypatch.setattr("app.pipeline.voices.resolve_voice_id", fake_resolve_voice_id)
-    monkeypatch.setattr("app.tools.video.components.component_bake_supported", lambda: True)
-    monkeypatch.setattr("app.tools.video.components.validate_component_project", AsyncMock())
     monkeypatch.setattr(editor_create, "_prepare_shot_narration", fake_prepare_narration)
     monkeypatch.setattr(editor_create, "apply_composition_edits", fake_apply_edits)
     monkeypatch.setattr("app.chat.service._lock_turn_for_transcript_write", AsyncMock(return_value=opening))
@@ -184,8 +181,7 @@ async def test_create_video_first_shot_narration_synthesizes_real_audio_and_capt
         narration_language="en",
         shots=[
             FirstShot(
-                visual_component={"code": "export default () => <svg/>"},
-                duration_seconds=3.5,
+                headline="Introduction", duration_seconds=3.5,
                 narration="Private IP deserves auditable pricing, not guesswork in a spreadsheet.",
                 narration_language="en",
             )
@@ -269,8 +265,6 @@ async def test_create_video_first_shot_narration_pending_fallback_propagates_uni
         return comp, ver, True
 
     monkeypatch.setattr("app.pipeline.voices.resolve_voice_id", fake_resolve_voice_id)
-    monkeypatch.setattr("app.tools.video.components.component_bake_supported", lambda: True)
-    monkeypatch.setattr("app.tools.video.components.validate_component_project", AsyncMock())
     monkeypatch.setattr(editor_create, "_prepare_shot_narration", fake_prepare_pending)
     monkeypatch.setattr(editor_create, "apply_composition_edits", fake_apply_edits)
     monkeypatch.setattr("app.chat.service._lock_turn_for_transcript_write", AsyncMock(return_value=opening))
@@ -287,8 +281,7 @@ async def test_create_video_first_shot_narration_pending_fallback_propagates_uni
         narration_language="en",
         shots=[
             FirstShot(
-                visual_component={"code": "export default () => <svg/>"},
-                duration_seconds=4.0,
+                headline="Introduction", duration_seconds=4.0,
                 narration="Offline test narration.",
                 narration_language="en",
             )
@@ -470,7 +463,7 @@ async def test_preview_range_pending_media_error_names_unready_clips(monkeypatch
                 "status": "pending_media",
                 "pending": [
                     {"clip_id": "clp_speech_scene_1", "kind": "speech"},
-                    {"clip_id": "clp_img_2", "kind": "image-generation"},
+                    {"clip_id": "clp_speech_scene_2", "kind": "speech"},
                 ],
             },
         }
@@ -481,7 +474,7 @@ async def test_preview_range_pending_media_error_names_unready_clips(monkeypatch
         "app.editing.service.video_version_read",
         AsyncMock(return_value={"version": 1, "composition_id": str(comp_id)}),
     )
-    monkeypatch.setattr("app.tools.video.preview.prepare_saved_video_scrub", fake_prepare_scrub)
+    monkeypatch.setattr("app.tools.video.preview.enrich_video_scrub", fake_prepare_scrub)
     monkeypatch.setattr(editor, "current_group_id", lambda: "grp_preview")
 
     turn = SimpleNamespace(
@@ -501,7 +494,7 @@ async def test_preview_range_pending_media_error_names_unready_clips(monkeypatch
     assert not obs.ok
     assert obs.text.startswith("pending_media")
     assert "clp_speech_scene_1[speech]" in obs.text
-    assert "clp_img_2[image-generation]" in obs.text
+    assert "clp_speech_scene_2[speech]" in obs.text
 
 
 # ── Fix 3: Domain quiet_interim whitelist ──────────────────────────────────
@@ -530,7 +523,6 @@ def test_plan_read_tools_and_conversation_context_enforce_quiet_interim_whitelis
         "inspect_clip",
         "preview_range",
         "create_video",
-        "update_visual_component",
     ):
         assert by_name[must_be_quiet].quiet_interim is True
 
@@ -588,27 +580,6 @@ def test_normalize_arguments_coerces_stringified_objects_and_respects_unions():
     assert ("viewport",) in changed_paths
     assert ("viewport", "width") in changed_paths
     assert ("flexible",) not in changed_paths
-
-    # 2. JSON-encoded props_schema string & real InsertVisualComponentArgs wire shape
-    vis_schema = InsertVisualComponentArgs.model_json_schema()
-    vis_raw = {
-        "items": [
-            {
-                "code": "export default () => <svg/>",
-                "start_seconds": "0",
-                "end_seconds": "4",
-                "props": '{"headline": "Built to be questioned"}',
-                "props_schema": "",
-            }
-        ]
-    }
-    vis_norm, vis_changes = normalize_numeric_arguments(vis_raw, vis_schema)
-    vis_valid = InsertVisualComponentArgs.model_validate(vis_norm)
-    assert vis_valid.items is not None
-    assert vis_valid.items[0].props == {"headline": "Built to be questioned"}
-    assert vis_valid.items[0].props_schema is None
-    assert any(c["path"] == ["items", 0, "props"] for c in vis_changes)
-    assert any(c["path"] == ["items", 0, "props_schema"] for c in vis_changes)
 
     # 3. Required non-nullable object with "", malformed JSON, and non-finite NaN stay untouched
     untouched_raw = {

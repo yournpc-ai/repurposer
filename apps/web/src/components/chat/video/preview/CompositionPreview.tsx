@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next"
 
 import { IconButton } from "@/components/ui/icon-button-clean"
 
-import { RemotionPreviewAdapter } from "./RemotionPreviewAdapter"
+import { RenderedPreview } from "./RenderedPreview"
 import { parseScopedPreviewSpec, previewWithTextFontSize, type VideoScrubScope } from "./previewSpec"
 
 export interface CompositionPreviewSelection {
@@ -83,10 +83,18 @@ export function CompositionPreview({
       </p>
     )
   }
+  const params = new URLSearchParams({
+    scrub: JSON.stringify(preview.scope!.target), content_digest: identity.content_digest,
+  })
+  if (textSizeDraft) {
+    params.set("text_clip", textSizeDraft.clipId)
+    params.set("font_size", String(textSizeDraft.fontSize))
+  }
+  const path = `/api/v1/chat/video/versions/${identity.composition_version_id}/preview.mp4?${params}`
   return (
     <div className="mt-2 max-w-lg">
       <div className="relative" data-preview-slot={slotId}>
-        {!expanded && <RemotionPreviewAdapter spec={spec} onReady={onReady} onError={handleError} />}
+        {!expanded && <RenderedPreview path={path} onReady={onReady} onError={handleError} />}
         {expanded && <div style={{ aspectRatio: spec.width / spec.height }} />}
         {onOpenPreview && <IconButton
           variant="secondary"

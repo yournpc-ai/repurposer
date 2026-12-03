@@ -309,13 +309,10 @@ def _video_material_tools() -> list[ChatTool]:
 def tools_for_bound_skill(tools: list[ChatTool], skill: object | None) -> list[ChatTool]:
     """Build the stable editor surface once for the bound package and deployment."""
     from app.models.schemas import ExternalSkillReference
-    from app.tools.video.components import component_bake_supported
 
     excluded = set()
     if not isinstance(skill, ExternalSkillReference):
         excluded = {tool.name for tool in _skill_authoring_read_tools()}
-    if not component_bake_supported():
-        excluded.update({"insert_visual_component", "update_visual_component"})
     return sorted((tool for tool in tools if tool.name not in excluded), key=lambda tool: tool.name)
 
 

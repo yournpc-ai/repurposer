@@ -11,7 +11,7 @@ import asyncio
 import hashlib
 import time
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -23,6 +23,7 @@ from app.tools.video.narration import (
     narration_content_hash,
     narration_synth_config,
 )
+from app.providers import storage
 from app.tools.video.preparation import store_source_bytes
 
 _LEASE_S = 600.0
@@ -72,7 +73,6 @@ def _alignment_digest(text: str, cues: list[dict]) -> str:
 
 
 async def _fixed_original(row) -> dict:
-    from app.providers import storage
 
     if not row.storage_key or not row.audio_digest or not isinstance(row.subtitles, list):
         raise NarrationStoreError("fixed narration row lacks audio or alignment facts")
@@ -251,7 +251,7 @@ async def complete_audio(
     from app.models.tables import VideoNarration
 
     content_hash, _, _ = _identity(user_id, speech)
-    key, digest = await store_source_bytes(audio, ".mp3", "audio/mpeg")
+    key, digest = await store_source_bytes(audio, ".mp3", "audio/mpeg", directory=storage.library_dir(user_id, uuid5(user_id, content_hash)))
     owner_token = f"{execution_id}:original"
     async with _session() as db:
         result = await db.execute(

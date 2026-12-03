@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import type { AudioBusGroup, AudioDigestInput, AudioEvent } from "@repurposer/html-runtime-contract";
-import { resolveAudioBus, SOURCE_TICKS_PER_SECOND, type VideoSpec } from "@repurposer/video-spec";
+import type { AudioBusGroup, AudioDigestInput, AudioEvent } from "@rookie/html-runtime-contract";
+import { resolveAudioBus, SOURCE_TICKS_PER_SECOND, type VideoSpec } from "@rookie/video-spec";
 import { runFfprobe } from "../ffmpeg";
 import { stagedFile } from "../stage";
 

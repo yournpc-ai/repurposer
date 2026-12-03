@@ -3,7 +3,7 @@
 This module only parses caller-supplied bytes. It never extracts archives,
 imports source modules, resolves tools, or executes scripts. Implementations
 remain provenance until a later adapter proves that their required capabilities
-are supported by the Composition/Generator contracts.
+are supported by the native Composition contracts.
 """
 from __future__ import annotations
 
@@ -126,7 +126,6 @@ class SkillPolicy(BaseModel):
     mode: Literal["strict", "adaptive"] = "adaptive"
     scene_count: int | None = Field(default=None, ge=1)
     duration_seconds: float | None = Field(default=None, gt=0, le=118)
-    generator_runtime: Literal["draw-2d", "image-generation", "remotion-project"] | None = None
     adaptation_bounds: list[str] = Field(default=[], max_length=16)
 
 
@@ -286,14 +285,12 @@ def _frontmatter(text: str) -> tuple[dict[str, Any], str]:
 
 
 # Detection is intentionally evidence-based. The integration supplies the
-# capabilities declared by its current Composition/Generator registry; a rule
+# capabilities declared by its current Composition registry; a rule
 # not present there remains a gap instead of being silently adapted away.
 _CAPABILITY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (capability, re.compile(pattern, re.IGNORECASE))
     for capability, pattern in (
-        ("runtime:remotion-source", r"from\s+['\"]remotion['\"]|npx\s+remotion|\bremotion\b"),
-        ("runtime:three", r"@react-three|@remotion/three|['\"`]three['\"`]"),
-        ("runtime:remotion-motion-blur", r"@remotion/motion-blur"),
+        ("runtime:three", r"@react-three|['\"`]three['\"`]"),
         ("runtime:librosa", r"\blibrosa\b"),
         ("animation:opacity", r"\bopacity\b"),
         ("animation:transform.position", r"\btranslate[XY]\s*\(|transform\.position"),

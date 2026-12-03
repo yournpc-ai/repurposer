@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { htmlScenePlan } from "../html-runtime/prepare";
 import test from "node:test";
-import type { VideoClip, VideoSpec } from "@repurposer/video-spec";
+import type { VideoClip, VideoSpec } from "@rookie/video-spec";
 import { runFfmpeg, runFfprobe } from "../ffmpeg";
 import { renderCachedScenes } from "./scene-cache";
 
@@ -34,7 +35,7 @@ test("scene cache reuses untouched MP4s, invalidates transition neighbors and co
     await runFfmpeg(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=29.97",
       "-frames:v", String(end - start), "-c:v", "mpeg4", "-bf", "2", file]);
   }
-  const assemble = () => renderCachedScenes(spec, out, render, cache);
+  const assemble = async () => renderCachedScenes(spec, out, render, cache, (await htmlScenePlan(spec)).scenes);
   const rendered = () => calls.splice(0).sort((a, b) => a[0] - b[0]);
   await assemble();
   assert.deepEqual(rendered(), [[0, 4], [4, 16], [16, 29]]);
@@ -78,15 +79,15 @@ test("a failed single-scene generation can retry and a later assembly cannot con
   const cache = path.join(dir, "cache");
   await assert.rejects(renderCachedScenes(spec, path.join(dir, "fail.mp4"), async (_, __, f) => {
     await fs.writeFile(f, "incomplete"); throw new Error("interrupted scene");
-  }, cache), /interrupted scene/);
+  }, cache, (await htmlScenePlan(spec)).scenes), /interrupted scene/);
   assert.deepEqual(await fs.readdir(cache), []);
   let renders = 0;
   const render = async (_: number, __: number, f: string) => {
     renders++;
     await runFfmpeg(["-v", "error", "-f", "lavfi", "-i", "color=s=64x64:r=30", "-frames:v", "2", "-c:v", "mpeg4", f]);
   };
-  await Promise.all(["first", "concurrent"].map(n => renderCachedScenes(spec, path.join(dir, n + ".mp4"), render, cache)));
-  await renderCachedScenes(spec, path.join(dir, "again.mp4"), render, cache);
+  await Promise.all(["first", "concurrent"].map(async n => renderCachedScenes(spec, path.join(dir, n + ".mp4"), render, cache, (await htmlScenePlan(spec)).scenes)));
+  await renderCachedScenes(spec, path.join(dir, "again.mp4"), render, cache, (await htmlScenePlan(spec)).scenes);
   assert.equal(renders, 1);
   assert.equal((await fs.readdir(cache)).filter(p => p.endsWith(".mp4")).length, 1);
 });

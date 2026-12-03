@@ -8,7 +8,6 @@ from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
 
 from app.agents.tool_progress import current_call_id
-from app.chat.visual_components import VisualComponentArgs, visual_component_ops
 from app.editing.edits import AddClip, AddTrack, BindSource, apply_ops
 from app.editing.revisions import text_safe_layout
 from app.editing.caption_timing import (
@@ -57,7 +56,6 @@ from app.tools.video.design import (
     _resolve_scene_source,
     _scene_reading_ticks,
     _expand_scene_authoring,
-    _place_skill_generator,
 )
 
 
@@ -92,17 +90,6 @@ def voice_generation_forbidden(text: str, *, statements=()) -> bool:
 
 
 class FirstShot(CompositionSceneAuthoring):
-    visual_component: VisualComponentArgs | None = Field(default=None, exclude_if=lambda v: v is None,
-        description="One source-validated React/SVG scene lasting 0.5–15 seconds, placed below captions and titles.")
-
-    @model_validator(mode="after")
-    def component_scene(self):
-        if self.visual_component is not None:
-            if self.skill_resource or self.snapshot_id:
-                raise ValueError("Choose one visual source per shot.")
-            if self.duration_seconds is not None and not 0.5 <= self.duration_seconds <= 15:
-                raise ValueError("A visual component must span 0.5–15 seconds.")
-        return self
 
     scene_id: SkipJsonSchema[Literal[""]] = Field(default="", exclude=True)
     duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False,
@@ -134,7 +121,7 @@ class CreateVideoArgs(BaseModel):
         return {**value, "shots": shots}
 
     name: str = Field(min_length=1, max_length=120)
-    shots: list[FirstShot] = Field(min_length=1, max_length=64, description="Ordered media, title or custom component shots.")
+    shots: list[FirstShot] = Field(min_length=1, max_length=64, description="Ordered shots with fixed media and native layers.")
     aspect: Literal["16:9", "9:16", "1:1"] = "16:9"
     background: str = Field(default="#000000", pattern=r"^#[0-9A-Fa-f]{6}$")
     fps: int = Field(default=30, ge=1, le=120)
@@ -452,19 +439,8 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         for field in ("aspect", "background", "fps"):
             if required.get(field) is not None and getattr(args, field) != required[field]:
                 raise ValueError(f"The requested {field} does not match the user's fixed value.")
-        if any(shot.skill_resource or shot.visual_component for shot in args.shots):
-            from app.models.schemas import ExternalSkillReference
-            from app.tools.video.components import component_bake_supported
-
-            if not component_bake_supported():
-                raise ValueError("Controlled Skill Generators are unavailable. Use fixed media or native text.")
-            if any(shot.skill_resource for shot in args.shots) and not isinstance(
-                getattr(turn, "explicit_skill", getattr(turn, "skill", None)), ExternalSkillReference
-            ):
-                raise ValueError("A controlled Generator requires the current bound external Skill.")
         creative_state, provenance, skill_loader, _ = _creation_context(db, turn)
         skill = await skill_loader() if skill_loader is not None else None
-        package = skill.package if skill is not None else None
         if skill is not None:
             provenance["external_skill"] = skill.provenance
         width, height = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[args.aspect]
@@ -484,7 +460,6 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
             width=width, height=height, fps={"num": args.fps}, background=effective_bg, style=comp_style
         )
         content = CompositionContent(settings=version_settings, creative_state=creative_state).model_dump(mode="json")
-        generator_resources = {}
         content["timeline"]["tracks"].append(
             Track(track_id="trk_main", kind="visual", role="main", order=0).model_dump(mode="json")
         )
@@ -566,14 +541,6 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                 intent=shot.headline or args.name,
             ).model_dump(mode="json"))
             content = await _expand_scene_authoring(content, shot, facts, owner, caption_sentences=sentences)
-            if shot.visual_component is not None:
-                candidate = CompositionContent.model_validate(content)
-                scene = next(s for s in candidate.scenes if s.scene_id == shot.scene_id)
-                ops, _, digests = await visual_component_ops(
-                    db, owner_id=owner, project_id=project, content=candidate, args=shot.visual_component,
-                    clip_id=f"clp_{scene.scene_id}_component", scene_id=scene.scene_id, span=scene.range,
-                )
-                content = apply_ops(candidate, ops, digests).model_dump(mode="json")
             if shot_narr_prep is not None and shot_narr_prep["mode"] == "prepared" and raw_shot_narration:
                 synthesized_shot_narration = True
                 candidate = CompositionContent.model_validate(content)
@@ -687,29 +654,6 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                     speech_object_id=f"obj_speech_{scene_id}", state="derived",
                     source_text_digest=speech_text_digest(shot.narration), alignment="minimax-t2a-v2-sentence-v1",
                 )))
-            placement = shot.skill_resource
-            if placement is None:
-                return content
-            placement = placement.model_copy(update={
-                "scene_id": shot.scene_id,
-                "track_id": placement.track_id or "trk_main",
-                "clip_id": placement.clip_id or f"clp_{shot.scene_id}_skill",
-            })
-            tracks = content["timeline"]["tracks"]
-            if not any(track["track_id"] == placement.track_id for track in tracks):
-                tracks.append(Track(
-                    track_id=placement.track_id, kind="visual", role="main",
-                    order=max((track["order"] for track in tracks), default=-1) + 1,
-                ).model_dump(mode="json"))
-            content, declaration_digest = await _place_skill_generator(
-                db, owner_id=owner, project_id=project, content=content,
-                placement=placement, skill=skill, package=package,
-            )
-            generator_resources[placement.clip_id] = {
-                "resource_id": placement.resource_id,
-                "declaration_digest": declaration_digest,
-                "skill_version_id": str(skill.version.id),
-            }
             return content
 
         for index, act in enumerate(args.shots):
@@ -829,8 +773,6 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
                     bgm_ops.append(AddClip(op="add_clip", track_id=music_track.track_id, clip=bc))
                 comp_content = apply_ops(comp_content, bgm_ops, bound_digests_bgm)
                 content = comp_content.model_dump(mode="json")
-        if generator_resources:
-            provenance["skill_generator_resources"] = generator_resources
         if required.get("target_seconds") is not None:
             total_ticks = max(
                 (clip["range"]["end"] for track in content["timeline"]["tracks"] for clip in track["clips"]),

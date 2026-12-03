@@ -46,8 +46,7 @@ HOST = "127.0.0.1"
 def chrome_path(chromium):
     candidates = [os.environ.get("E2E_CHROME_PATH"), chromium.executable_path,
                   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                  *sorted((ROOT / "apps/render/node_modules/.remotion/chrome-headless-shell")
-                          .glob("**/chrome-headless-shell"))]
+                  "/usr/bin/chromium"]
     for candidate in candidates:
         if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
             return str(candidate)

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { evaluateSourceTicksAtFrame } from "@repurposer/video-spec";
+import { evaluateSourceTicksAtFrame } from "@rookie/video-spec";
 import { mediaBinaries, runFfmpeg, runFfprobe, verifyAudioWindow } from "../ffmpeg";
 import { prepareHtmlBundle, renderVideo } from "../video";
 import { createPage, launchChrome } from "./cdp";
@@ -54,7 +54,7 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     const sources: SourceProof[] = [], coldPages: PageReport[] = [], hotPages: PageReport[] = [];
     const counted = new Set<number>();
     const coldStart = performance.now();
-    const cold = await renderVideo(spec, dir, "cold", undefined, undefined, { sceneCacheDir, audioCacheDir, observer: {
+    const cold = await renderVideo(spec, dir, "cold", undefined, { sceneCacheDir, audioCacheDir, observer: {
       frame: async (frame, bytes) => {
         assert.ok(!counted.has(frame)); counted.add(frame);
         if (selected.has(frame)) await writeFile(sample("cold", frame), bytes);
@@ -75,7 +75,7 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     edit.provenance.composition_version_id = "1d80bf69-f473-4056-9aee-6ae27c088259";
     edit.provenance.content_digest = sha256("camera-studies-v2");
     const hotStart = performance.now();
-    const hot = await renderVideo(edit, dir, "hot", undefined, undefined, { sceneCacheDir, audioCacheDir,
+    const hot = await renderVideo(edit, dir, "hot", undefined, { sceneCacheDir, audioCacheDir,
       observer: { page: p => hotPages.push(p) } });
     const hotSeconds = (performance.now() - hotStart) / 1000;
     console.log("HOT", JSON.stringify({ seconds: hotSeconds, pages: hotPages, scenes: hot.sceneCache, audio: hot.audioCache }));

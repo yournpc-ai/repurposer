@@ -1,8 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Player } from "@remotion/player"
-import { Video } from "@repurposer/video-remotion"
-import { videoSpecSchema, type VideoSpec } from "@repurposer/video-spec"
 import { Check, RotateCcw, Save, Upload, X } from "@/components/ui/icons"
 
 import { IconButton } from "@/components/ui/icon-button-clean"
@@ -33,7 +30,7 @@ const FONTS = [
 
 // Quick-pick presets; both size and color also accept any free-form value.
 const CAPTION_COLORS = ["#ffffff", "#facc15", "#22c55e", "#ec4899", "#6366f1"]
-/** Normalized center point [0,1] (matches @repurposer/clip Point). */
+/** Normalized center point [0,1] (matches @rookie/clip Point). */
 type Pt = { x: number; y: number }
 
 type IntroOutroKind = "text" | "image" | "video"
@@ -105,47 +102,6 @@ const DEMO_CAPTION = "Your captions show up here"
 const DEMO_TITLE = "The hook line"
 
 // ---------------------------------------------------------------------------
-// Skin -> ordinary native TextObject and AudioObject video-spec.
-// ---------------------------------------------------------------------------
-
-function buildPreviewSpec(skin: SkinBlock): VideoSpec {
-  const textObject = (id: string, text: string, size: number, position: Pt): VideoSpec["tracks"][number]["clips"][number]["object"] => ({
-    kind: "text", object_id: id, text,
-    layout: { x: 54, y: Math.max(0, position.y * 1920 - 90), width: 972, height: 180 },
-    style: {
-      font_size: size, color: skin.captionColor, background: null,
-      background_mode: "box", background_opacity: 1, background_padding: [0, 0],
-      background_radius: 0, border: null,
-      weight: 600, align: "center", line_height: 1.3, letter_spacing: 0,
-      text_transform: "none", secondary_line_scale: 1, secondary_line_opacity: 1,
-      stroke: null, shadow: null, font: { font_id: "noto-sans-sc", digest: "85571c8f24f75610320baf3cec0302ba4766b15cea9efc9782b38ecc2b96511c" },
-    },
-    transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
-    opacity: 1, segmentation_version: "scalar-grapheme-v1", layout_version: "explicit-line-inline-v1",
-    parts: [{ part_id: `${id}-line`, kind: "line", text, text_range: { start: 0, end: text.length }, layout_range: { start: 0, end: text.length } }],
-  })
-  const clips = [
-    { clip_id: "preview-caption", start_frame: 0, end_frame: 120, scene_id: "preview", source: null,
-      object: textObject("preview-caption", DEMO_CAPTION, skin.captionSize, skin.captionPosition), animations: [] },
-    ...(skin.titleEnabled ? [{ clip_id: "preview-title", start_frame: 0, end_frame: 120, scene_id: "preview", source: null,
-      object: textObject("preview-title", DEMO_TITLE, skin.titleSize, skin.titlePosition), animations: [] }] : []),
-  ]
-  const tracks: VideoSpec["tracks"] = [{ track_id: "preview-text", kind: "visual", role: "caption", order: 0, clips }]
-  if (skin.musicId) {
-    tracks.push({ track_id: "preview-music", kind: "audio", role: "music", order: 0, clips: [{
-      clip_id: "preview-music", start_frame: 0, end_frame: 120, scene_id: "preview",
-      source: { url: `${API_URL}/api/v1/music/${skin.musicId}/stream`, digest: "0".repeat(64), start_frame: 0, end_frame: 120 },
-      object: { kind: "audio", object_id: "preview-music", gain_db: skin.musicEnabled ? skin.musicGainDb : -60 }, animations: [],
-    }] })
-  }
-  return {
-    family: "video", format: 1, fps: { num: 30, den: 1 }, width: 1080, height: 1920,
-    background: "#111827", sample_rate: 48000, duration_frames: 120,
-    fonts: [{ font_id: "noto-sans-sc", font_set_digest: "85571c8f24f75610320baf3cec0302ba4766b15cea9efc9782b38ecc2b96511c", family: "Noto Sans SC", weight: 700, format: "opentype", url: `${API_URL}/api/v1/files/fonts/noto-sans-sc/c6cb5a93abaa9edc8ee7463b7ebb7f42d618d40e6ed2f7a5371c97b0b64767c0.otf`, digest: "c6cb5a93abaa9edc8ee7463b7ebb7f42d618d40e6ed2f7a5371c97b0b64767c0" }], tracks,
-    provenance: { composition_id: "persona-preview", composition_version_id: `skin-${skin.captionSize}-${skin.captionColor}`, content_digest: "0".repeat(64) },
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Small building blocks
 // ---------------------------------------------------------------------------
@@ -154,7 +110,7 @@ function buildPreviewSpec(skin: SkinBlock): VideoSpec {
 const clampSafe = (v: number) => Math.min(0.95, Math.max(0.05, v))
 
 // Fixed relative width of a title/caption box — matches the renderer's own
-// fixed 84%-of-frame text box width (see @repurposer/clip pointStyle()), so
+// fixed 84%-of-frame text box width (see @rookie/clip pointStyle()), so
 // the hover/resize hit-box lines up with where the text actually renders.
 const MARKER_WIDTH_PERCENT = 84
 
@@ -448,7 +404,6 @@ export function SkinEditor({
   const [saving, setSaving] = useState(false)
   const [mounted, setMounted] = useState(false)
 
-  // Remotion <Player> is client-only (SSR would hydration-mismatch).
   useEffect(() => setMounted(true), [])
 
   const update = <K extends keyof SkinBlock>(key: K, value: SkinBlock[K]) => {
@@ -491,7 +446,6 @@ export function SkinEditor({
     }
   }
 
-  const previewSpec = useMemo(() => videoSpecSchema.parse(buildPreviewSpec(skin)), [skin])
   const previewRef = useRef<HTMLDivElement | null>(null)
 
   return (
@@ -725,21 +679,17 @@ export function SkinEditor({
           className="relative h-[480px] rounded-2xl border border-subtle md:h-[560px]"
           style={{ aspectRatio: "9 / 16" }}
         >
-          {mounted ? (
-            <Player
-              component={Video}
-              inputProps={{ spec: previewSpec }}
-              durationInFrames={previewSpec.duration_frames}
-              fps={previewSpec.fps.num / previewSpec.fps.den}
-              compositionWidth={previewSpec.width}
-              compositionHeight={previewSpec.height}
-              style={{ height: "100%", width: "100%", borderRadius: 16, overflow: "hidden" }}
-              controls
-              autoPlay
-            />
-          ) : (
-            <div className="h-full w-full rounded-2xl bg-muted" />
-          )}
+          <div className="absolute inset-0 overflow-hidden bg-slate-900" style={{ containerType: "inline-size" }}>
+            {[
+              { text: DEMO_CAPTION, size: skin.captionSize, point: skin.captionPosition },
+              ...(skin.titleEnabled ? [{ text: DEMO_TITLE, size: skin.titleSize, point: skin.titlePosition }] : []),
+            ].map(({ text, size, point }) => <span key={text} className="absolute w-11/12 -translate-x-1/2 -translate-y-1/2 text-center font-semibold"
+              style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%`, fontSize: `${size / 10.8}cqw`,
+                color: skin.captionColor, fontFamily: skin.captionFont }}>{text}</span>)}
+            {skin.musicEnabled && skin.musicId && <audio controls className="absolute inset-x-0 bottom-0 w-full"
+              src={`${API_URL}/api/v1/music/${skin.musicId}/stream`}
+              ref={audio => { if (audio) audio.volume = Math.min(1, 10 ** (skin.musicGainDb / 20)) }} />}
+          </div>
 
           {/* Drag overlay (transparent; only markers capture pointer) */}
           {mounted ? (

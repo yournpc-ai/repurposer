@@ -1,7 +1,7 @@
 """Owner-scoped global media & asset library routes (/api/v1/assets).
 
-Read-only index over the caller's persistent TOS-backed entities (VIDEO_PROJECT §9.1):
-- User-uploaded project/persona assets (``Asset`` with stored ``file_url``)
+Library uploads and an owner-scoped index over persistent TOS-backed entities:
+- User-library, project and persona assets (``Asset`` with stored ``file_url``)
 - Delivered video exports (``Output`` passing ``is_delivered_output``)
 - User-generated BGM tracks (``Music`` where ``generated_by_user_id == owner``)
 - User-designed custom voices (``Voice`` where ``owner_id == owner`` and ``scope == "user"``)
@@ -16,13 +16,16 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
+from sqlalchemy.orm import load_only
 
 from app.dependencies import DBDep, get_current_user_required
+from app.models.schemas import AssetResponse, AssetStatus, AssetType
+from app.providers import storage
 from app.models.tables import (
     Asset,
     CompositionVersion,
@@ -76,6 +79,12 @@ class LibraryUploadItem(BaseModel):
     height: int | None = None
     processing_status: str
     created_at: datetime | None = None
+
+
+class LibraryMentionItem(BaseModel):
+    id: UUID
+    title: str
+    type: AssetType
 
 
 class LibraryExportItem(BaseModel):
@@ -216,6 +225,69 @@ def _output_duration_and_dims(output: Output) -> tuple[float | None, int | None,
     width = _safe_int(payload.get("width")) or _safe_int(canvas.get("width")) or _safe_int(spec.get("width"))
     height = _safe_int(payload.get("height")) or _safe_int(canvas.get("height")) or _safe_int(spec.get("height"))
     return duration, width, height
+
+
+@router.get("/library/materials", response_model=list[LibraryMentionItem])
+async def library_materials(
+    db: DBDep, response: Response, current_user: User = Depends(get_current_user_required)
+) -> list[LibraryMentionItem]:
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = await db.scalars(select(Asset).options(load_only(Asset.id, Asset.title, Asset.file_url, Asset.type)).where(
+        Asset.user_id == current_user.id, Asset.project_id.is_(None), Asset.persona_id.is_(None)
+    ).order_by(Asset.created_at.desc(), Asset.id))
+    return [LibraryMentionItem(id=row.id, title=row.display_name, type=row.type) for row in rows]
+
+
+@router.post("/library/materials", response_model=AssetResponse, status_code=201)
+async def upload_library_material(
+    db: DBDep, file: UploadFile = File(...),
+    type: Literal["image", "video", "audio", "slides", "transcript"] = Form(...),
+    current_user: User = Depends(get_current_user_required),
+):
+    asset_id = uuid4()
+    name = Path(file.filename or "unnamed").name[:255]
+    key = storage.library_key(current_user.id, asset_id, name)
+    await storage.save(key, file.file, content_type=file.content_type, create_only=True)
+    asset = Asset(id=asset_id, user_id=current_user.id, type=AssetType(type),
+                  file_url=key, title=name, processing_status=AssetStatus.PENDING)
+    db.add(asset)
+    await db.commit()
+    await db.refresh(asset)
+    return asset
+
+
+@router.post("/library/materials/{source_id}", response_model=AssetResponse)
+async def save_project_material(source_id: UUID, db: DBDep, current_user: User = Depends(get_current_user_required)):
+    source = await db.scalar(select(Asset).where(
+        Asset.id == source_id, Asset.user_id == current_user.id, Asset.project_id.is_not(None)
+    ).with_for_update())
+    if source is None:
+        raise HTTPException(404, "Asset not found")
+    if not source.file_url or source.type not in {
+        AssetType.VIDEO, AssetType.IMAGE, AssetType.AUDIO, AssetType.SLIDES, AssetType.TRANSCRIPT
+    }:
+        raise HTTPException(422, "This material has no reusable media file")
+    asset_id = uuid5(current_user.id, f"library-material:{source_id}")
+    existing = await db.get(Asset, asset_id)
+    if existing is not None:
+        if existing.user_id != current_user.id or existing.project_id is not None or existing.persona_id is not None:
+            raise HTTPException(409, "Library asset identity conflict")
+        return existing
+    key = storage.library_key(current_user.id, asset_id, Path(source.file_url).name)
+    await storage.copy_object(source.file_url, key)
+    # Slide renders belong to the source project. Rebuild them from the
+    # durable copy when the library material is first requested.
+    complete = source.processing_status == AssetStatus.COMPLETED and not source.slide_pages
+    asset = Asset(id=asset_id, user_id=current_user.id, type=source.type, title=source.display_name[:255],
+                  file_url=key, meta={**(source.meta or {}), "reference_asset_ids": [str(source.id)]},
+                  transcript=source.transcript, edited_transcript=source.edited_transcript,
+                  extracted_text=source.extracted_text,
+                  duration_seconds=source.duration_seconds,
+                  processing_status=AssetStatus.COMPLETED if complete else AssetStatus.PENDING)
+    db.add(asset)
+    await db.commit()
+    await db.refresh(asset)
+    return asset
 
 
 @router.get("/library", response_model=AssetLibraryResponse)

@@ -12,8 +12,6 @@ from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import func, select, text
 
 from app.config import settings
-from app.editing.store import content_of
-from app.tools.video.components import collect_component_sources, has_custom_components
 from app.pipeline import job_lease
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import RenderStatus
@@ -80,7 +78,7 @@ async def enqueue_export(db, project, receipt, spec, credits):
         output, receipt_id = prior
         if not matches_export_location(output.files["video"], owner, project.id, output.id):
             raise ValueError("The saved MP4 does not belong to this Output.")
-        failures, digest, _ = await _probe_artifacts(spec, output.files["video"], check_delivery=False)
+        failures, digest, _ = await _probe_artifacts(spec, output.files["video"], owner_id=owner, project_id=project.id, check_delivery=False)
         if failures or not digest or digest != output.files.get("video_sha256"):
             raise ValueError("The saved MP4 no longer matches its verified bytes.")
     composition = await db.scalar(
@@ -386,12 +384,9 @@ async def execute_export(job_id, token):
             upload_id = receipt.intent.get("upload_started_by")
             upload_outcome = receipt.intent.get("upload_outcome")
             spec = copy.deepcopy(job.render_spec)
-            version = (await db.get(CompositionVersion, job.version_id)
-                       if not upload_id and has_custom_components(spec) else None)
         failure_message = "The renderer could not deliver a verified MP4."
         gate = None
         try:
-            sources = collect_component_sources(content_of(version)) if version else {}
             spec = _absolutize(spec)
             if not matches_export_location(location, project.user_id, project.id, job_id):
                 raise ValueError("The authorized export destination is unavailable.")
@@ -426,16 +421,8 @@ async def execute_export(job_id, token):
                         return
                     root = settings.render_url.removesuffix("/render")
                     response = await client.post(
-                        root + "/prepare-export", json={"spec": spec, "render_id": str(job_id),
-                                                       **({"component_sources": sources} if sources else {})}
+                        root + "/prepare-export", json={"spec": spec, "render_id": str(job_id)}
                     )
-                    if response.status_code == 422:
-                        try:
-                            detail = response.json()
-                        except ValueError:
-                            detail = {}
-                        if isinstance(detail, dict) and detail.get("source_repairable") is True and detail.get("error"):
-                            failure_message = str(detail["error"])[:1000]
                     response.raise_for_status()
                     if response.json().get("ready") is not True or response.json().get("upload_identity") is not True:
                         raise ValueError("Renderer did not confirm the artifact")
@@ -462,7 +449,7 @@ async def execute_export(job_id, token):
                 raise ValueError("Renderer rejected the upload")
             if not await _announce(job_id, token, "Checking the uploaded MP4.", "正在校验成片。"):
                 return
-            violations, digest, gate = await _probe_artifacts(spec, key)
+            violations, digest, gate = await _probe_artifacts(spec, key, owner_id=project.user_id, project_id=project.id)
             files = ({"video": key, "video_sha256": digest}
                      if digest and not violations and gate["status"] == "passed" else None)
         except Exception as exc:

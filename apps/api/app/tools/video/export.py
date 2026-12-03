@@ -5,14 +5,13 @@ import hashlib
 from botocore.exceptions import ClientError
 from sqlalchemy import select
 
-from app.editing.schemas import GeneratorObject, SpeechObject
+from app.editing.schemas import SpeechObject
 from app.editing.store import content_of, snapshot_facts
 from app.editing.video_spec import compile_video_spec
 from app.models.schemas import PlanEstimate
 from app.models.tables import Output, SourceSnapshot
 from app.platform.billing import credits_for_cost, estimate_usd_range
 from app.providers import storage
-from app.tools.video import generated_images, programs
 from app.tools.video.narration_store import (
     NarrationStoreError,
     peek_original,
@@ -32,53 +31,10 @@ async def fixed_export_spec(db, project, composition, version):
     facts = await snapshot_facts(db, sources)
     if facts.keys() != sources or any(f["owner_id"] != project.user_id for f in facts.values()):
         raise ValueError("An owned fixed source is unavailable.")
-    generators, speech, missing = {}, {}, []
+    speech, missing = {}, []
     for track in content.timeline.tracks:
         for clip in track.clips:
             obj = clip.object
-            if isinstance(obj, GeneratorObject):
-                if obj.producer == "remotion-project":
-                    continue
-                if obj.producer == "image-generation":
-                    try:
-                        media = await generated_images.find_fixed_generated_image(
-                            clip, composition_id=str(composition.id)
-                        )
-                    except (generated_images.GeneratedImageError, ClientError) as exc:
-                        reason = (
-                            "provider_outcome_unknown"
-                            if isinstance(exc, generated_images.GeneratedImageOutcomeUnknown)
-                            else "fixed_image_unreadable"
-                        )
-                        missing.append(
-                            {
-                                "clip_id": clip.clip_id,
-                                "kind": obj.producer,
-                                "reason": reason,
-                                "allow_regeneration": False,
-                            }
-                        )
-                        continue
-                else:
-                    media = await programs._cached_manifest(obj, verify_media=True)
-                if media:
-                    generators[obj.object_id] = media
-                else:
-                    missing.append(
-                        {
-                            "clip_id": clip.clip_id,
-                            "kind": obj.producer,
-                            "prompt": obj.prompt,
-                            **(
-                                {"binding_tool": "bind_clip_source"}
-                                if obj.producer == "image-generation"
-                                else {}
-                            ),
-                            "tool": "generate_image"
-                            if obj.producer == "image-generation"
-                            else "preview_range",
-                        }
-                    )
             if isinstance(obj, SpeechObject) and obj.alignment is None:
                 # A previously exported version can have a fixed, adapted original.
                 outputs = await db.scalars(
@@ -135,7 +91,7 @@ async def fixed_export_spec(db, project, composition, version):
                             SourceSnapshot.owner_id == project.user_id,
                             SourceSnapshot.origin_project_id == project.id,
                             SourceSnapshot.digest == original["media"]["digest"],
-                            SourceSnapshot.storage_key == original["media"]["storage_key"],
+                            SourceSnapshot.kind == "audio",
                         )
                         .order_by(SourceSnapshot.id)
                         .limit(1)
@@ -161,7 +117,6 @@ async def fixed_export_spec(db, project, composition, version):
         composition_id=composition.id,
         version_id=version.id,
         content_digest=version.content_digest,
-        generator_media=generators,
         speech_media=speech,
     )
     return spec, []
@@ -178,7 +133,7 @@ async def export_quote(db, spec):
 
 async def bind_clip_source_ops(db, project, content, clip, source_id):
     from app.editing.edits import BindSource, UpdateClip
-    from app.editing.schemas import ClipSource, ImageObject, NarrationAlignmentRef, TimeRange
+    from app.editing.schemas import ClipSource, NarrationAlignmentRef, TimeRange
     from app.editing.sources import snapshot_accessible_in_project
     from app.editing.timing import source_ticks_to_output_ticks
     from app.models.tables import NarrationAlignment
@@ -194,20 +149,7 @@ async def bind_clip_source_ops(db, project, content, clip, source_id):
     obj = clip.object
     source = ClipSource(snapshot_id=snapshot.id, snapshot_digest=snapshot.digest)
     window = clip.range
-    if (
-        isinstance(obj, GeneratorObject)
-        and obj.producer == "image-generation"
-        and snapshot.kind == "image"
-    ):
-        replacement = ImageObject(
-            kind="image",
-            object_id=obj.object_id,
-            layout=obj.layout,
-            transform=obj.transform,
-            fit=obj.fit,
-            opacity=obj.opacity,
-        )
-    elif isinstance(obj, SpeechObject) and obj.alignment is None and snapshot.kind == "audio":
+    if isinstance(obj, SpeechObject) and obj.alignment is None and snapshot.kind == "audio":
         original = await peek_original(project.user_id, obj)
         if (
             not original

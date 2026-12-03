@@ -168,9 +168,11 @@ export function StoryboardCard({
   }
   if (!read) return null
 
-  const player = block.scrub?.kind === "range" && block.playback_url ? (
+  const player = activeVersionId === block.composition_version_id && !textSizeDraft && block.playback_url ? (
     <video
       src={block.playback_url}
+      onLoadedData={() => setPreviewReady(true)}
+      onError={() => setPreviewReady(false)}
       controls
       playsInline
       preload="metadata"

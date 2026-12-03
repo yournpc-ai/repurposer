@@ -77,7 +77,8 @@ export interface HtmlRuntimePreview {
 }
 
 export interface WorkbenchVersion {
-  supports_html_runtime: boolean
+  supports_html_runtime?: boolean
+
   content_digest: string
   version_id: string
   version: number

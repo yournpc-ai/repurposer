@@ -28,7 +28,7 @@
 
 1. **绝对时间**。从作品帧直接求值，展示秒数为 `frame × fps.den / fps.num`。ticks 转帧遵循 video-spec 的有理数 round-half-up，两端点采用半开区间。随机访问、倒放和按幕并行都以同一作品原点计算。
 2. **单一时钟**。挂起自走的 CSS/WAAPI、库 ticker、视频播放及物理模拟时钟。墙钟与上一帧累积量不得参与画面求值。随机量由稳定种子和绝对时间决定。
-3. **显式提交**。Motion 14 使用 `on("change")` 将当前值同步写入画面。Three.js 使用 `preserveDrawingBuffer: true` 并显式 render。AE 风格 `wiggle`、`overshoot`、`followDelay`、`speedGraph` 采用 `@repurposer/motion-math` 的确定性纯数学求值。
+3. **显式提交**。Motion 14 使用 `on("change")` 将当前值同步写入画面。Three.js 使用 `preserveDrawingBuffer: true` 并显式 render。AE 风格 `wiggle`、`overshoot`、`followDelay`、`speedGraph` 采用 `@rookie/motion-math` 的确定性纯数学求值。
 4. **统一实拍 PTS**。两态的源 PTS 契约由 video-spec 的 `evaluateSourceTicksAtFrame(mapping, outFrame)` 定义。片段第 0 帧落在源入点；恒速按有理帧率换算，`source_time_curve` 按相邻控制点之间的 easing 插值。预览暂停原视频、定位并等待目标解码帧。导出按容器的有理 time base 和展示顺序选中覆盖目标 tick 的源帧，将无损 PNG 与索引登记在清单。宿主可传 `frameOverrides`，每个 `clip_id` 仅对应一个已验证的包内 `asset_path`，替换该次 seek 的画面。后一次 seek 从自身输入重新取值。
 5. **完成屏障**。`ready` 等待初始依赖与首帧，`seek` 等待本次字体、媒体解码、布局与绘制提交；宿主在 promise 完成后抓帧或查询对象。固定毫秒等待与 `setTimeout` 均不能充当渲染完成信号。
 

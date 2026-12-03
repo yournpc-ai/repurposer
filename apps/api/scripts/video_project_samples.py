@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 from app.editing.edits import Op  # noqa: E402
 from app.editing.schemas import CompositionContent, TextObject  # noqa: E402
+from app.providers.storage import snapshot_dir
 from app.tools.video.preparation import (  # noqa: E402
     ensure_font_resources,
     snapshot_audio_asset,
@@ -175,7 +176,7 @@ async def _prepare_source(
         shots = []
         for view in material.views:
             key, _ = await store_source_bytes(
-                _media_file(view.file).read_bytes(), ".png", "image/png"
+                _media_file(view.file).read_bytes(), ".png", "image/png", directory=snapshot_dir(owner_id, project_id)
             )
             shots.append(
                 {
@@ -197,7 +198,7 @@ async def _prepare_source(
     else:
         suffix = _media_file(material.file).suffix
         file_url, _ = await store_source_bytes(
-            _media_file(material.file).read_bytes(), suffix, "audio/wav"
+            _media_file(material.file).read_bytes(), suffix, "audio/wav", directory=snapshot_dir(owner_id, project_id)
         )
         kind = AssetType.AUDIO
         meta = {"origin": material.origin}

@@ -5,6 +5,7 @@ import hashlib
 import io
 
 import av
+from uuid import UUID
 from PIL import Image, ImageStat
 
 from app.models.tables import Output
@@ -54,17 +55,14 @@ def extract_poster(video: bytes) -> bytes:
         return out.getvalue()
 
 
-async def ensure_output_poster(output: Output) -> str:
+async def ensure_output_poster(output: Output, owner_id: UUID) -> str:
     """Return an immutable poster key without mutating active or archived rows."""
     video_key = (output.files or {}).get("video")
     render_status = getattr(output.render_status, "value", output.render_status)
     if render_status != "completed" or not isinstance(video_key, str) or not video_key:
         raise ValueError("this Output has no completed delivered video file")
     media_digest = hashlib.sha256(video_key.encode("utf-8")).hexdigest()[:16]
-    if storage.is_export_location(video_key):
-        key = video_key.removesuffix(".mp4") + ".jpg"
-    else:
-        key = f"output-posters/{output.id}-{media_digest}.jpg"
+    key = f"{storage.get_project_output_dir(output.project_id, owner_id)}/{output.id}-{media_digest}.jpg"
     if not await storage.exists(key):
         await storage.save(key, extract_poster(await storage.read(video_key)), content_type="image/jpeg")
     return key

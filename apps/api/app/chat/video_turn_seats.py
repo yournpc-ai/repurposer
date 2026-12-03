@@ -231,8 +231,8 @@ async def read_video_for_presentation(db, project, params):
             version_id=params.version_id, composition_id=params.composition_id,
             output_id=params.output_id)
         if params.scrub is not None:
-            from app.tools.video.preview import prepare_saved_video_scrub
-            read = await prepare_saved_video_scrub(
+            from app.tools.video.preview import enrich_video_scrub
+            read = await enrich_video_scrub(
                 db, read, owner_id=project.user_id, target=params.scrub
             )
     except (CompositionNotFound, PermissionDenied, ValueError):

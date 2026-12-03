@@ -1802,7 +1802,7 @@ async def register_flagship_media(db, project, conversation, out_dir, keys=None)
         data = original.read_bytes()
         suffix, mime = _media_format(data, member.kind)
         storage_key = (
-            f"{project.user_id}/uploads/projects/{project.id}/stock-{asset_id}-{digest}{suffix}"
+            f"{project.user_id}/projects/{project.id}/uploads/stock-{asset_id}-{digest}{suffix}"
         )
         asset = await db.get(Asset, asset_id)
         if asset is None:
@@ -1829,7 +1829,7 @@ async def register_flagship_media(db, project, conversation, out_dir, keys=None)
             raise ValueError(f"Conflicting project asset for {key}")
         if member.kind == "video":
             if suffix in {".webm", ".ogv"}:
-                await store_source_bytes(data, suffix, mime)
+                await store_source_bytes(data, suffix, mime, directory=storage.snapshot_dir(project.user_id, project.id))
             snapshot = await snapshot_video_asset(db, asset, owner_id=project.user_id)
         else:
             snapshot = await snapshot_image_asset(db, asset, owner_id=project.user_id)

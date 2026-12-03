@@ -20,14 +20,13 @@ from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
 # Only packs with a real create_video / current-Editor consumer are selectable video Skills.
 # The broader instruction-pack registry also contains writers and other crafts.
 _BUILTIN_VIDEO_CAPABILITIES = {
-    "generative-motion": ("insert_visual_component", "native_motion_graphics", "beat_led_typography"),
+    "generative-motion": ("native_motion_graphics", "beat_led_typography"),
     "brand-promo": ("native_motion_graphics", "website_capture", "timed_captions", "inspect_clip"),
     "kinetic-launch": ("native_motion_graphics", "beat_led_typography", "website_capture", "set_clip_speed"),
     "promo-video": (
         "website_capture",
         "mixed_real_media",
         "native_motion_graphics",
-        "remotion_project",
         "progressive_skill_package",
     ),
     "talking-head-video": ("mixed_real_video", "timed_captions", "advanced_editing"),
@@ -37,7 +36,7 @@ _BUILTIN_VIDEO_CAPABILITIES = {
         "beat_led_typography",
         "edit_text",
     ),
-    "knowledge-explainer": ("narration_alignment", "inspect_clip", "insert_visual_component"),
+    "knowledge-explainer": ("narration_alignment", "inspect_clip"),
 }
 
 # Managed external CLI packs (like Shotcraft promo-video) are only activated on
@@ -51,11 +50,8 @@ class SkillResolutionError(ValueError):
 def get_builtin_skill_option(skill_id: str, *, version: str | None = None) -> SkillOption:
     from app.config import settings
     from app.skills.package_reader import SkillPackageError, open_builtin_skill_package
-    from app.tools.video.components import component_bake_supported
 
     capabilities = _BUILTIN_VIDEO_CAPABILITIES.get(skill_id)
-    if capabilities and not component_bake_supported():
-        capabilities = tuple(item for item in capabilities if item not in {"remotion_project", "insert_visual_component"})
     pack = SKILL_REGISTRY.get(skill_id)
     active_version = settings.managed_skill_versions.get(skill_id)
     if capabilities and active_version:
@@ -80,14 +76,11 @@ def get_builtin_skill_option(skill_id: str, *, version: str | None = None) -> Sk
 
 
 def _external_option(skill: UserSkill, version: SkillVersion) -> SkillOption:
-    from app.tools.video.components import component_bake_supported
 
-    bake_ok = component_bake_supported()
     capabilities = [
         str(item)
         for item in ((version.capability_report or {}).get("supported") or [])
         if isinstance(item, str) and item
-        and (bake_ok or item not in {"remotion_project", "runtime:remotion-source"})
     ]
     resolved_caps = capabilities or ["progressive_skill_package"]
     return SkillOption(

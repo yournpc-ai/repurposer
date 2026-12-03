@@ -1605,14 +1605,12 @@ async def test_chat_global_dialogue_word_ruler_survives_visual_replacement_and_r
     from app.models.tables import Composition, CompositionVersion
     from app.tools.video.alignment_store import _digests
     from app.tools.video.narration_alignment import align_narration
-    from test.chat_origin.test_visual_components import CODE, validation_endpoint
     from test.support.chat_http import scripted_chat, tool, tool_result
 
     owner = await _user(database)
     project = await _project(database, owner)
     foreign_owner = await _user(database)
     foreign_project = await _project(database, foreign_owner)
-    validation_endpoint(monkeypatch)
     text = "Hear this now."
     words = [{"word": token, "start": start, "end": end} for token, start, end in [
         ("Hear", 0, 0.5), (" this", .725, 1.5), (" now.", 1.8, 3.0),
@@ -1710,14 +1708,13 @@ process.stdout.write(JSON.stringify(spec.tracks.find(t => t.track_id === "trk_di
         assert [w["gap_before_s"] for w in measured[1:]] == pytest.approx([.225, .3])
 
     for message, tool_name, tool_args in [
-        ("Replace this visual.", "insert_visual_component", {"replace_clip_id": visual.clip_id, "code": CODE,
-                                                             "props": {"color": "green"}}),
+        ("Move this visual right.", "translate", {"id": visual.object.object_id, "x": 10, "y": 0}),
         ("Remove this visual clip.", "remove_clip", {"clip_id": visual.clip_id}),
     ]:
         await edit(message, tool_name, tool_args)
         version = await head()
         actual = [c for t in content_of(version).timeline.tracks for c in t.clips if c.clip_id == visual.clip_id]
-        assert [c.object.kind for c in actual] == (["generator"] if tool_name == "insert_visual_component" else [])
+        assert [c.object.kind for c in actual] == ([visual.object.kind] if tool_name == "translate" else [])
         assert global_tracks(version) == tracks
         assert await read_clocks() == clocks
         assert (await head()).id == version.id

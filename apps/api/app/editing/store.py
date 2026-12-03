@@ -111,13 +111,6 @@ def _raw_snapshot_ids(content: dict[str, Any]) -> set[UUID]:
         source = clip.get("source")
         if isinstance(source, dict) and (sid := _snapshot_id(source.get("snapshot_id"))) is not None:
             ids.add(sid)
-        obj = clip.get("object")
-        project = obj.get("project") if isinstance(obj, dict) else None
-        resources = project.get("resources") if isinstance(project, dict) else None
-        if isinstance(resources, list):
-            for resource in resources:
-                if isinstance(resource, dict) and (sid := _snapshot_id(resource.get("snapshot_id"))) is not None:
-                    ids.add(sid)
     return ids
 
 
@@ -151,16 +144,6 @@ def _resolve_raw_snapshot_references(
             snapshot_id = _snapshot_id(source.get("snapshot_id"))
             if snapshot_id is not None and snapshot_id in facts:
                 source["snapshot_digest"] = facts[snapshot_id]["digest"]
-        obj = clip.get("object")
-        project = obj.get("project") if isinstance(obj, dict) else None
-        resources = project.get("resources") if isinstance(project, dict) else None
-        if isinstance(resources, list):
-            for resource in resources:
-                if not isinstance(resource, dict):
-                    continue
-                snapshot_id = _snapshot_id(resource.get("snapshot_id"))
-                if snapshot_id is not None and snapshot_id in facts:
-                    resource["snapshot_digest"] = facts[snapshot_id]["digest"]
     for snapshot_id in sorted(_raw_snapshot_ids(resolved) - bound, key=str):
         sources.append({
             "snapshot_id": str(snapshot_id),

@@ -733,6 +733,7 @@ async def test_direct_op_batch_saves_one_version_for_one_user_intent(database, i
         },
         "ops": [
             {"op": "set_text", "clip_id": "clp_open_name", "text": "Direct opening"},
+            {"op": "apply_preset", "clip_id": "clp_open_name", "preset_id": "text-reveal"},
             {"op": "set_text", "clip_id": "clp_proof_name", "text": "Direct proof"},
         ],
     })
@@ -751,3 +752,39 @@ async def test_direct_op_batch_saves_one_version_for_one_user_intent(database, i
             if clip.clip_id in {"clp_open_name", "clp_proof_name"}
         }
         assert texts == {"Direct opening", "Direct proof"}
+        opening = next(c for t in content.timeline.tracks for c in t.clips if c.clip_id == "clp_open_name")
+        assert opening.animations
+        replay = await revise_video(db, owner_id=owner, args=args, request_id="direct-op-batch")
+        assert replay["replayed"] and replay["composition_version_id"] == read["composition_version_id"]
+        assert await db.scalar(select(func.count()).select_from(CompositionVersion)) == 2
+
+
+async def test_scoped_preview_checks_owner_and_digest_before_render(database, monkeypatch):
+    from fastapi import HTTPException
+    from app.chat.routes import scoped_preview_mp4
+
+    owner = await _user(database)
+    stranger = await _user(database)
+    project = await _project(database, owner)
+    renders = []
+
+    async def render(spec):
+        renders.append(spec)
+        return b"preview"
+
+    monkeypatch.setattr("app.tools.video.preview.render_preview", render)
+    async with database() as db:
+        _, version, _ = await apply_composition_edits(
+            db, owner_id=owner, origin_project_id=project, content=revision_content(),
+        )
+        scrub = '{"kind":"object","object_id":"obj_open_name"}'
+        for user_id, digest, expected in ((stranger, version.content_digest, 404), (owner, "0" * 64, 409)):
+            with pytest.raises(HTTPException) as denied:
+                await scoped_preview_mp4(version.id, scrub, digest, db, await db.get(User, user_id))
+            assert denied.value.status_code == expected
+        assert not renders
+        response = await scoped_preview_mp4(version.id, scrub, version.content_digest, db,
+                                            await db.get(User, owner), "clp_open_name", 32)
+        assert response.body == b"preview" and response.media_type == "video/mp4"
+        clips = [c for t in renders[0]["tracks"] for c in t["clips"]]
+        assert [(c["clip_id"], c["object"]["style"]["font_size"]) for c in clips] == [("clp_open_name", 32)]

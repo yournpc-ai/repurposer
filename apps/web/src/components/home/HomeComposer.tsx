@@ -334,7 +334,10 @@ export function HomeComposer({
               align="start"
               data-tour="composer-assets"
             >
-              <AssetsPanel items={staged} onAdd={addFiles} onRemove={removeStaged} onRetry={retryStaged} />
+              <AssetsPanel onMention={(mention) => {
+                setAssetsOpen(false)
+                editorRef.current?.insertMention(mention)
+              }} items={staged} onAdd={addFiles} onRemove={removeStaged} onRetry={retryStaged} />
             </ComposerPanelButton>
             <ReasoningEffortPill
               value={reasoningEffort}

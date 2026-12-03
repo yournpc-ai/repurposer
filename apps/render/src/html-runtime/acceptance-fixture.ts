@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { videoSpecSchema } from "@repurposer/video-spec";
+import { videoSpecSchema } from "@rookie/video-spec";
 import { runFfmpeg } from "../ffmpeg";
 
 export const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");

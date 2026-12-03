@@ -79,7 +79,7 @@
 - Studio 截图可见真实回复与 Tool Group。另通过浏览器 composer 真实发送一条只读查询：HTTP 200、4 次 Provider 请求、硬刷新后消息仍在，版本 4→4、Output 0→0。模型仍不必要地追问“怎么处理”，所以 UI 链通过不等于该答复完整。见 `browser-continuation.json(.gz)` 与两张 continuation 截图。
 - `apps/api`: `.venv/bin/python -m pytest -q test/core` → **509 passed, 3 warnings**。
 - `apps/web`: `pnpm test` → **44 files / 411 passed**；`pnpm exec tsc --noEmit` 与 `pnpm build` 均成功。
-- Renderer: `pnpm --filter @repurposer/render exec node --import tsx --test src/*.test.ts src/component-runtime/*.test.ts` → **28 passed**。
+- Renderer: `pnpm --filter @rookie/render exec node --import tsx --test src/*.test.ts src/component-runtime/*.test.ts` → **28 passed**。
 - `git diff --check` 与修改的 Python 文件编译检查通过。离线复核 `verify.py` 校验版本、源窗口、Output 绑定、帧数归档、源音频、Stop 和浏览器记录，生成 `verification.json`；它不替代真实 MiniMax 调用。
 
 ## 7. 请求、Token、重复操作与费用

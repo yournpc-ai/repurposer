@@ -62,7 +62,7 @@ async def test_delete_checks_job_and_ledger_before_removing_any_project(database
         assert after["credit_transactions"] == before["credit_transactions"]
         assert after["wallets"] == before["wallets"]
         assert after["source_snapshots"][0]["storage_key"] == before["source_snapshots"][0]["storage_key"]
-        unlink.assert_awaited_once_with("synthetic/video.mp4")
+        unlink.assert_not_awaited()  # Only the owned project and export prefixes are eligible.
         assert prefix.await_count == 2
 
 

@@ -4,7 +4,7 @@ import path from "node:path";
 
 import {
   evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec,
-} from "@repurposer/video-spec";
+} from "@rookie/video-spec";
 import { renderSpeedAudioWav } from "../speed-audio";
 import { CACHE_DIR, stageRemoteSource } from "../stage";
 
@@ -48,8 +48,8 @@ async function ensureSpeedAudioOverride(
 }
 
 /**
- * Stage all remote fonts, clip sources, custom component resources, and speed-adjusted
- * audio overrides into the shared local loopback cache so Chromium/Remotion never
+ * Stage all remote fonts, clip sources, and speed-adjusted
+ * audio overrides into the shared local loopback cache so Chromium never
  * hits external URLs directly inside delayRender.
  */
 export async function stageVideoSpecSources(
@@ -93,26 +93,6 @@ export async function stageVideoSpecSources(
               audioOverride = await ensureSpeedAudioOverride(stagedSource, clip, spec.fps);
             }
 
-            if (
-              clip.object.kind === "custom_component" &&
-              clip.object.resources.length > 0
-            ) {
-              const stagedResources = await Promise.all(
-                clip.object.resources.map(async (resource) => ({
-                  ...resource,
-                  url: await stageFn(resource.url, undefined, resource.digest),
-                })),
-              );
-              return {
-                ...clip,
-                source: stagedSource,
-                ...(audioOverride ? { audio_override: audioOverride } : {}),
-                object: {
-                  ...clip.object,
-                  resources: stagedResources,
-                },
-              };
-            }
             if (stagedSource !== clip.source || audioOverride !== clip.audio_override) {
               return {
                 ...clip,

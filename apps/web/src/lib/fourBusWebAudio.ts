@@ -1,5 +1,5 @@
-import { SAMPLE_RATE } from "@repurposer/sound-engine"
-import { evaluateKeyframes, type VideoKeyframe } from "@repurposer/video-spec"
+import { SAMPLE_RATE } from "@rookie/sound-engine"
+import { evaluateKeyframes, type VideoKeyframe } from "@rookie/video-spec"
 
 const buses = ["voice", "music", "sfx", "foley"] as const
 type Bus = (typeof buses)[number]

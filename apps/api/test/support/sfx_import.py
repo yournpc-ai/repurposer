@@ -120,7 +120,7 @@ async def sfx_import_race(database, monkeypatch):
             owner_id=owner_id,
             asset=asset,
             kind="audio",
-            storage_key=f"source-snapshots/{DIGEST}.mp3",
+            storage_key=f"{owner_id}/projects/{asset.project_id}/snapshots/{DIGEST}.mp3",
             digest=DIGEST,
             duration_ticks=round(SOUND.duration_seconds * SOURCE_TIMEBASE),
             meta={"media": {"sample_rate": 48000, "channels": 2}, "origin": asset.meta["origin"]},

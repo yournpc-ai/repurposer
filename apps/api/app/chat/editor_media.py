@@ -109,29 +109,31 @@ async def _record_image(db, project, receipt, asset):
 
     snapshot = await db.get(SourceSnapshot, UUID(asset["snapshot"]["snapshot_id"]))
     if (snapshot is None or snapshot.kind != "image" or snapshot.owner_id != project.user_id
+            or snapshot.asset_id is None or str(snapshot.asset_id) != asset.get("asset_id")
             or snapshot.origin_project_id != project.id or snapshot.digest != asset["media"]["digest"]
             or snapshot.storage_key != asset["media"]["storage_key"]):
         raise ValueError("The image snapshot does not match its fixed source.")
     await visual_asset_result_images([asset])
     review = asset["content_review"]
     facts = {"status": "available", "project_id": str(project.id), "role": "image", "snapshot_id": str(snapshot.id), "digest": snapshot.digest,
-             "dimensions": asset["analysis"]["media_facts"]["dimensions"], "review": review["status"],
+             "asset_id": str(snapshot.asset_id), "dimensions": asset["analysis"]["media_facts"]["dimensions"], "review": review["status"],
              "review_summary": review["summary"], "cache_hit": asset.get("cache_hit", False),
              "added_to_composition": False}
     receipt.intent = {**receipt.intent, "media_result": facts}
     receipt.blocks = [{"kind": "image_preview", "project_id": str(project.id), "snapshot_id": str(snapshot.id),
                        "digest": snapshot.digest, "description": review["summary"]}]
-    receipt.content = "图片已生成，可查看审阅结果。" if (project.language or "").startswith("zh") else "The image is ready for review."
+    receipt.content = ("图片已存入我的资产库，可在其他项目中 @ 引用。" if (project.language or "").startswith("zh")
+                       else "The image is in your library. You can @mention it in another project.")
     return receipt
 
 
-async def blocked_export_images(facts):
+async def blocked_export_images(facts, project):
     from app.tools.video.review import ReviewError, delivery_evidence_image
 
     images = []
     for page in facts["pre_delivery"]["contact_sheets"]:
         try:
-            images.append(await delivery_evidence_image(page))
+            images.append(await delivery_evidence_image(page, project.user_id, project.id))
         except ReviewError as exc:
             # The persisted defect remains actionable even if its object subsequently disappears.
             facts.setdefault("unavailable_evidence", []).append({"page_index": page["page_index"], "reason": str(exc)})
@@ -866,7 +868,7 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
                 "start_s": round(group[0].time_begin_ms / 1000, 3),
                 "end_s": round(group[-1].time_end_ms / 1000, 3),
             })
-    images = await blocked_export_images(facts) if facts.get("status") == "quality_blocked" else []
+    images = await blocked_export_images(facts, turn.project) if facts.get("status") == "quality_blocked" else []
     if facts.get("role") == "image":
         from app.models.tables import SourceSnapshot
         from app.tools.video.visual_assets import visual_asset_result_images

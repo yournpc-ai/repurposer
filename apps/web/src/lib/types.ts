@@ -95,7 +95,6 @@ export interface OutputPayload {
   content_language?: string | null
   execution_digest?: string | null
   composition_digest?: string
-  generator_media?: Record<string, unknown>
   speech_media?: Record<string, unknown>
   narration_policy?: Record<string, unknown> | null
 }

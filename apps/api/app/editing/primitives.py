@@ -1,4 +1,4 @@
-"""JSON inputs for the absolute-time evaluators in @repurposer/motion-math.
+"""JSON inputs for the absolute-time evaluators in @rookie/motion-math.
 
 Positions, velocities and sizes use pixels (velocities per frame), angles use degrees.
 The wire boundary checks SVG argument syntax. Curve geometry lives in svg-path.ts.

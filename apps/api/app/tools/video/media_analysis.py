@@ -274,7 +274,7 @@ def _ffmpeg_audio_facts(data: bytes, demuxer: str) -> tuple[dict[str, Any], dict
         version = subprocess.run(
             [executable, "-version"], capture_output=True, text=True, timeout=10, check=True
         ).stdout.splitlines()[0].strip()
-        # Remotion MP4s can place the sample index after the media. A pipe
+        # MP4 files can place the sample index after the media. A pipe
         # lets FFmpeg exit successfully with an empty ebur128 summary.
         with tempfile.NamedTemporaryFile() as source:
             source.write(data)
@@ -583,13 +583,13 @@ async def _store_report(prefix: str, digest: str, report: BaseModel) -> dict[str
     return {"storage_key": key, "digest": digest}
 
 
-async def store_media_analysis(report: MediaAnalysisReport) -> dict[str, str]:
+async def store_media_analysis(report: MediaAnalysisReport, *, directory: str) -> dict[str, str]:
     prefix = _ANALYSIS_PREFIX if report.media_kind == "image" else _AUDIO_ANALYSIS_PREFIX
-    return await _store_report(prefix, report.report_digest, report)
+    return await _store_report(f"{directory}/{prefix}", report.report_digest, report)
 
 
-async def store_content_review(report: ContentReview) -> dict[str, str]:
-    return await _store_report(_REVIEW_PREFIX, report.review_digest, report)
+async def store_content_review(report: ContentReview, *, directory: str) -> dict[str, str]:
+    return await _store_report(f"{directory}/{_REVIEW_PREFIX}", report.review_digest, report)
 
 
 async def read_report(ref: dict[str, str]) -> dict[str, Any]:

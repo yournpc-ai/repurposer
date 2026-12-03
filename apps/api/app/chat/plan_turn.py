@@ -172,8 +172,6 @@ async def resolve_runtime_selection(
             clip["clip_id"]: clip for track in spec["tracks"] if track["kind"] == "visual"
             for clip in track["clips"] if clip["object"]["kind"] != "audio"
         }
-        if any(c["object"]["kind"] == "custom_component" for c in clips.values()):
-            raise HTTPException(422, "Preview version unavailable.")
         scene_starts = _runtime_scene_starts(spec)
         for target in selected:
             clip = clips.get(target.clip_id)
@@ -390,7 +388,8 @@ class PlanTurn:
                 await db.execute(
                     select(Asset)
                     .where(
-                        Asset.project_id == project.id,
+                        Asset.user_id == project.user_id,
+                        or_(Asset.project_id == project.id, Asset.id.in_(request.mentioned_asset_ids)),
                         # A captured page has no bytes by design (file_url
                         # stays NULL) yet IS attached material — the film
                         # family's whole input.
@@ -1615,7 +1614,7 @@ async def run_plan_turn(
             if turn._editor_export.get("status") == "quality_blocked":
                 from app.chat.editor_media import blocked_export_images
 
-                recovered_gate_images = tuple(await blocked_export_images(turn._editor_export))
+                recovered_gate_images = tuple(await blocked_export_images(turn._editor_export, project))
     turn._editor_output_pin = mention_target
     from app.chat.video_turn_seats import guard_statements
     turn.guard_statements = guard_statements(request.message, turn.working["user_decisions"], opening.created_at if opening else None)
@@ -1783,7 +1782,11 @@ async def run_plan_turn(
             "opening_references": turn.infer_kwargs.get("recent"),
             "user_text": request.message,
             "attachments": request.attachments,
-            "asset_mentions": {m.id: m.label for m in request.mentions or [] if m.type == "asset"},
+            "asset_mentions": {str(a.id): a.display_name for a in turn.assets if a.id in request.mentioned_asset_ids},
+            "referenced_assets": [
+                {"asset_id": str(a.id), "type": a.type.value}
+                for a in turn.assets if a.project_id != project.id and a.id in request.mentioned_asset_ids
+            ],
             "source_text": source_text,
             "video_confirmation": confirmation,
             "preceding_delivery": turn.preceding_delivery,

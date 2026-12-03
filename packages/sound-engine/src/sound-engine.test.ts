@@ -11,7 +11,7 @@ import {
   synthesizeWav,
 } from "./index.js";
 
-describe("@repurposer/sound-engine core contract", () => {
+describe("@rookie/sound-engine core contract", () => {
   it("renders all recipes deterministically with zero clipping and valid acoustic cues", () => {
     assert.deepEqual(
       SOUND_RECIPES.slice(0, 22).map((r) => r.id),

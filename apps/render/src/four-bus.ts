@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   audioDigestInputSchema, computeAudioDigest, type AudioBusGroup, type AudioDigestInput, type AudioEvent,
-} from "@repurposer/html-runtime-contract";
-import { SOURCE_TICKS_PER_SECOND } from "@repurposer/video-spec";
+} from "@rookie/html-runtime-contract";
+import { SOURCE_TICKS_PER_SECOND } from "@rookie/video-spec";
 
 import { aacOutput, runFfmpeg, verifyAudioWindow } from "./ffmpeg";
 import { verifyDigest } from "./stage";
