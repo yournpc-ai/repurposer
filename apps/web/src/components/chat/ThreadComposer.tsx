@@ -272,65 +272,63 @@ export function ThreadComposer({
   const inputBody = (
     <>
       {staged.length > 0 && (
-        <AssetChips items={staged} onRetry={retryStaged} onRemove={removeStaged} className="mb-0 px-1 pb-2" />
+        <AssetChips items={staged} onRetry={retryStaged} onRemove={removeStaged} className="mb-0 pb-1" />
       )}
 
-      <div>
-        <MentionEditor
-          ref={editorRef}
-          placeholder={
-            (mentionContext.outputs?.length ?? 0) > 0
-              ? t("generationOverlay.chatPlaceholder")
-              : t("generationOverlay.chatPlaceholderAssets")
-          }
-          mentionContext={mentionContext}
-          selectedSkill={selectedSkill}
-          onSkillChange={setSelectedSkill}
-          onChange={handleEditorChange}
-          onSubmit={handleSend}
-          className="block max-h-48 min-h-11 w-full px-1 py-1 text-sm thin-scroll"
+      <MentionEditor
+        ref={editorRef}
+        placeholder={
+          (mentionContext.outputs?.length ?? 0) > 0
+            ? t("generationOverlay.chatPlaceholder")
+            : t("generationOverlay.chatPlaceholderAssets")
+        }
+        mentionContext={mentionContext}
+        selectedSkill={selectedSkill}
+        onSkillChange={setSelectedSkill}
+        onChange={handleEditorChange}
+        onSubmit={handleSend}
+        className="block max-h-48 min-h-7 w-full p-0 text-sm thin-scroll"
+      />
+      <div className="flex items-center">
+        <ComposerPanelButton
+          icon={Plus}
+          label={t("generationOverlay.attachFiles")}
+          open={assetsOpen}
+          onOpenChange={setAssetsOpen}
+          popoverSide="top"
+          align="start"
+        >
+          <AssetsPanel
+            items={staged}
+            onAdd={handleFilesPicked}
+            onRemove={removeStaged}
+            onRetry={retryStaged}
+            onMention={(mention) => {
+              setAssetsOpen(false)
+              editorRef.current?.insertMention(mention)
+            }}
+          />
+        </ComposerPanelButton>
+        <ReasoningEffortPill
+          value={reasoningEffort}
+          onChange={setReasoningEffort}
+          disabled={chatBusy}
+          side="top"
         />
-        <div className="mt-1 flex items-center gap-1 px-1">
-          <ComposerPanelButton
-            icon={Plus}
-            label={t("generationOverlay.attachFiles")}
-            open={assetsOpen}
-            onOpenChange={setAssetsOpen}
-            popoverSide="top"
-            align="start"
-          >
-            <AssetsPanel
-              items={staged}
-              onAdd={handleFilesPicked}
-              onRemove={removeStaged}
-              onRetry={retryStaged}
-              onMention={(mention) => {
-                setAssetsOpen(false)
-                editorRef.current?.insertMention(mention)
-              }}
-            />
-          </ComposerPanelButton>
-          <ReasoningEffortPill
-            value={reasoningEffort}
-            onChange={setReasoningEffort}
-            disabled={chatBusy}
-            side="top"
-          />
-          <span className="min-w-0 flex-1" />
-          <ContextRing conversationId={conversationId} newConversation={empty} />
-          <ComposerSendButton
-            stop={canStop}
-            disabled={
-              canStop
-                ? false
-                : chatBusy ||
-                  (!input.trim() && !staged.some((s) => s.status === "done")) ||
-                  staged.some((s) => s.status === "uploading")
-            }
-            onClick={canStop ? handleStop : handleSend}
-            label={t(canStop ? "chat.stop" : "chat.send")}
-          />
-        </div>
+        <span className="min-w-0 flex-1" />
+        <ContextRing conversationId={conversationId} newConversation={empty} />
+        <ComposerSendButton
+          stop={canStop}
+          disabled={
+            canStop
+              ? false
+              : chatBusy ||
+                (!input.trim() && !staged.some((s) => s.status === "done")) ||
+                staged.some((s) => s.status === "uploading")
+          }
+          onClick={canStop ? handleStop : handleSend}
+          label={t(canStop ? "chat.stop" : "chat.send")}
+        />
       </div>
     </>
   )
@@ -345,7 +343,7 @@ export function ThreadComposer({
       style={{
         ["--ui-crdc-radius" as string]: "22px",
         ["--ui-crdc-shadow" as string]: "none",
-        ["--ui-crdc-pad" as string]: "12px 14px",
+        ["--ui-crdc-pad" as string]: "14px 16px 12px",
       }}
       {...fileDropProps}
     >

@@ -226,7 +226,7 @@ async def test_dock_ownership_and_stop(studio, monkeypatch, layout):
         for i, title in enumerate(["Assemble the opening", "Mix the soundtrack", "Review the cut"])
     ]
     studio.script(tool("update_steps", {"steps": steps}))
-    req = await studio.send("Assemble the footage, mix the soundtrack and review this edit.")
+    await studio.send("Assemble the footage, mix the soundtrack and review this edit.")
     await asyncio.wait_for(waiting.wait(), 5)
     last = page.locator("article[data-turn-status]").last
     plan = last.get_by_test_id("steps-plan-card")
@@ -253,8 +253,10 @@ async def test_dock_ownership_and_stop(studio, monkeypatch, layout):
         ).to_have_count(0)
         await expect(plan.locator('[data-status="stopped"]')).to_have_count(1)
         await expect(last.locator('[data-slot="message-action-bar"]')).to_have_count(0)
-        allow_stop.set()
-        await req.finished()
+        async with page.expect_response(lambda r: r.url.endswith("/stop") and r.request.method == "POST") as pending:
+            allow_stop.set()
+        response = await pending.value
+        assert response.ok and (await response.json())["turn"]["status"] == "stopped"
     finally:
         allow_stop.set()
         release.set()
@@ -266,3 +268,37 @@ async def test_dock_ownership_and_stop(studio, monkeypatch, layout):
     await last.get_by_role("button", name="Retry", exact=True).click()
     await expect(last.get_by_text("Editing resumed.", exact=True)).to_be_visible()
     await studio.capture("11-resume", last)
+
+
+async def test_pure_thinking_freezes_at_first_text_and_survives_reload(studio, monkeypatch):
+    first_text, finish = asyncio.Event(), asyncio.Event()
+    provider = studio.llm.generate_stream_with_tools
+
+    async def gated(**kwargs):
+        await first_text.wait()
+        result = await provider(**kwargs)
+        await finish.wait()
+        return result
+
+    monkeypatch.setattr(studio.llm, "generate_stream_with_tools", gated)
+    studio.script(tool("answer", {}, "The footage is ready."))
+    await studio.send("Is the footage ready?")
+    article = studio.page.locator("article[data-turn-status]").last
+    try:
+        await expect(article.get_by_text("Thinking", exact=True)).to_be_visible()
+        await expect(article.locator(".ui-thinkc__time")).to_have_text("1s")
+        first_text.set()
+        await expect(article).to_have_attribute("data-turn-status", "streaming_final")
+        await expect(article.get_by_text("The footage is ready.", exact=True)).to_be_visible()
+        fold = article.locator('[data-slot="work-fold"]')
+        label = await fold.inner_text()
+        assert label.startswith("Worked for ")
+        await expect(fold.locator("button, [aria-expanded], svg")).to_have_count(0)
+        await studio.page.reload()
+        await expect(fold).to_have_text(label)
+    finally:
+        first_text.set()
+        finish.set()
+    await expect(article).to_have_attribute("data-turn-status", "completed")
+    await studio.page.reload()
+    await expect(fold).to_have_text(label)

@@ -171,3 +171,23 @@ def test_live_focus_surfaces_on_running_work_and_yields_to_export():
     active_export = message(3, 5, {"type": "activity", "frame": {"tool_name": "export_video", "status": "active"}})
     exporting = project_turn(opening, [opening, active_export], latest=True, outputs={}, jobs={}, feedback={})
     assert exporting["work"]["items"][0]["active_label"] == "导出成片"
+
+
+def test_pure_thinking_freezes_at_the_persisted_first_character():
+    opening = message(1, 0, {}, "Hello", role="user", turn_state="in_flight")
+    start = int(EPOCH.timestamp() * 1000)
+    args = dict(latest=True, outputs={}, jobs={}, feedback={})
+    live = project_turn(opening, [opening], **args)
+    assert live["work"] == {"started_at_ms": start, "elapsed_ms": 0, "collapsed": False, "items": []}
+
+    partial = message(2, 2.125, {"type": "partial"}, "H", updated_at=EPOCH + timedelta(seconds=5))
+    streaming = project_turn(opening, [opening, partial], **args)
+    assert streaming["status"] == "streaming_final"
+    assert streaming["work"] == {**live["work"], "elapsed_ms": 2125, "collapsed": True}
+    collapse, delta = turn_changes(live, streaming)
+    assert collapse[0] == "work.collapse" and collapse[1]["work_meta"]["started_at_ms"] == start
+    assert delta[0] == "reply.delta" and delta[1]["reply_delta"]["text"] == "H"
+
+    opening.turn_state = "settled"
+    final = message(3, 8, {"reply_started_at": partial.created_at.isoformat()}, "Hello")
+    assert project_turn(opening, [opening, final], **args)["work"] == streaming["work"]

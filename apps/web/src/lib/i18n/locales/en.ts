@@ -1327,7 +1327,7 @@ const en = {
     scrollToEnd: "Scroll to end",
     assistantLabel: "Rookie",
     userLabel: "You",
-    thinking: "Thinking...",
+    thinking: "Thinking",
     turnStopped: "This turn has been stopped.",
     thinkingPhases: {
       capturing: "Reading the pages…",

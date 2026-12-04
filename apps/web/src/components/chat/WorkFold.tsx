@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { ToolCallGroup } from "@/components/ui/tool-call-group-clean"
 import { ThinkingState } from "@/components/ui/thinking-state-clean"
-import { formatElapsed, useNow } from "@/lib/elapsed"
+import { formatElapsed } from "@/lib/elapsed"
 import { AssistantText } from "./rows/AssistantText"
 import { StepsPlanCard } from "./StepsPlanCard"
 import type { ActionRun, Turn, WorkItem } from "./store/threadReducer"
@@ -10,14 +10,14 @@ import type { ActionRun, Turn, WorkItem } from "./store/threadReducer"
 function RunRow({ run }: { run: ActionRun }) {
   const { t } = useTranslation()
   const live = run.status === "running" || run.status === "thinking"
-  const now = useNow(live)
-  const elapsed = formatElapsed(live && now ? Math.max(run.elapsed_ms, now - run.started_at_ms) : run.elapsed_ms)
   const label = run.status === "thinking" ? t("chat.thinking") : run.active_label || run.summary
   return (
     <div data-slot="action-run" data-status={run.status}>
       <ThinkingState
         live={live}
-        headerLabel={`${label} · ${elapsed}`}
+        headerLabel={label}
+        startedAtMs={live ? run.started_at_ms : undefined}
+        elapsedLabel={!live ? formatElapsed(run.elapsed_ms) : undefined}
         steps={run.calls.map((c) => ({
           id: c.id,
           label: c.key ? t(c.key, { defaultValue: c.label }) : c.label,
@@ -63,7 +63,7 @@ function WorkEntry({ item }: { item: WorkItem }) {
   return <AssistantText text={item.text} stageNote hydrated />
 }
 
-export function WorkFold({ work }: { work: NonNullable<Turn["work"]> }) {
+export function WorkFold({ work, status }: { work: NonNullable<Turn["work"]>; status: Turn["status"] }) {
   const { t } = useTranslation()
   const [choice, setChoice] = useState({ collapsed: work.collapsed, open: !work.collapsed })
   if (choice.collapsed !== work.collapsed) setChoice({ collapsed: work.collapsed, open: !work.collapsed })
@@ -74,6 +74,18 @@ export function WorkFold({ work }: { work: NonNullable<Turn["work"]> }) {
   const label = work.collapsed
     ? t("chat.activityFold.worked", { elapsed: formatElapsed(work.elapsed_ms) })
     : undefined
+  const hasDetails = work.items.length > 0 || Boolean(work.steps?.length)
+  if (!hasDetails) {
+    if (work.collapsed) {
+      return <ToolCallGroup label={label} open={false} expandable={false} onOpenChange={() => {}}>{null}</ToolCallGroup>
+    }
+    const live = status === "working"
+    return (
+      <ThinkingState live={live} headerLabel={t("chat.thinking")} steps={[]}
+        startedAtMs={live ? work.started_at_ms : undefined}
+        elapsedLabel={!live ? formatElapsed(work.elapsed_ms) : undefined} />
+    )
+  }
   return (
     <ToolCallGroup label={label} open={open} onOpenChange={(open) => setChoice({ collapsed: true, open })}>
       <div className="flex flex-col gap-3">

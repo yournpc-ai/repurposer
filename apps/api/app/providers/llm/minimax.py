@@ -315,6 +315,11 @@ class MediaGenerationRejected(ValueError):
     """The provider definitively declined or terminated the task."""
 
 
+def _check_chat_safety(data: dict) -> None:
+    if (data.get("base_resp") or {}).get("status_code") in (1026, 1027):
+        raise LLMError("MiniMax blocked the request", user_key="provider_content_blocked")
+
+
 class MiniMaxClient:
     """MiniMax M3 API client with structured output."""
 
@@ -412,6 +417,7 @@ class MiniMaxClient:
                 )
                 _raise_for_status(response)
                 data = response.json()
+                _check_chat_safety(data)
                 trace_finish(trace_id, provider="minimax", model=settings.minimax_model, response=data)
         except Exception as e:
             trace_finish(trace_id, provider="minimax", model=settings.minimax_model, error=e)
@@ -561,6 +567,7 @@ class MiniMaxClient:
                                     stream=True,
                                     first_chunk_ms=first_chunk_ms,
                                 )
+                            _check_chat_safety(chunk)
                             if chunk.get("usage"):
                                 usage = chunk["usage"]
                             choices = chunk.get("choices") or []
@@ -708,6 +715,7 @@ class MiniMaxClient:
                 )
                 _raise_for_status(response)
                 data = response.json()
+                _check_chat_safety(data)
                 trace_finish(trace_id, provider="minimax", model=settings.minimax_model, response=data)
         except (httpx.HTTPError, LLMError, json.JSONDecodeError) as exc:
             trace_finish(trace_id, provider="minimax", model=settings.minimax_model, error=exc)
@@ -855,6 +863,7 @@ class MiniMaxClient:
                                     stream=True,
                                     first_chunk_ms=first_chunk_ms,
                                 )
+                            _check_chat_safety(chunk)
                             if chunk.get("usage"):
                                 usage = chunk["usage"]
                             choices = chunk.get("choices") or []

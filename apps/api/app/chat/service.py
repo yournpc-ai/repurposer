@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 
+from app.chat.context import model_history_rows
 from app.chat.turn_tools import strip_tool_echoes
 from app.metering import bind_conversation_turn, fold_conversation_usage
 from app.models.schemas import (
@@ -44,6 +45,9 @@ from app.models.tables import (
     Composition,
     CompositionVersion,
 )
+from app.pipeline.errors import user_error_line
+from app.providers.llm.base import LLMError
+from app.ui_locale import current_ui_language
 from app.platform.billing import CreditsInsufficientError
 from app.platform.configs import get_config
 from app.platform.conversation_context import (
@@ -1230,7 +1234,8 @@ async def _continue_chat_answer(
     run_id: str | None = None,
 ) -> Message | None:
     """Persist the user decision before continuing the project editor on the same opening."""
-    recent = await list_conversation_messages(db, conversation.id)
+    conversation_id = conversation.id
+    recent = await list_conversation_messages(db, conversation_id)
     project = await db.get(Project, conversation.project_id)
     from app.providers.llm.turn_trace import record_mid_run_ask
     record_mid_run_ask("resume", answered_message.id)
@@ -1269,8 +1274,13 @@ async def _continue_chat_answer(
             opening = await _lock_turn_for_final_commit(db, turn_id)
             await settle_streamed_prose(db, opening, follow_up)
             opening.turn_state = opening_state_after(follow_up)
-    except BaseException:
+    except BaseException as exc:
         await db.rollback()
+        if turn_id and isinstance(exc, LLMError) and exc.user_key == "provider_content_blocked":
+            reply = await settle_refused_chat_turn(
+                turn_id, conversation_id, user_error_line(exc, current_ui_language() or "en")
+            )
+            return await db.get(Message, reply.id) if reply else None
         if turn_id is not None:
             await stamp_turn_failed(turn_id)
         raise
@@ -2081,6 +2091,28 @@ async def settle_interrupted_turn(user_message_id: UUID, conversation_id: UUID) 
     return state
 
 
+async def settle_refused_chat_turn(
+    user_message_id: UUID, conversation_id: UUID, reply_text: str,
+) -> Message | None:
+    """Commit the ordinary assistant reply and its context boundary atomically."""
+    from app.chat.conversation_context import discard_turn_context
+    from app.models.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        opening = await db.get(Message, user_message_id, with_for_update=True)
+        if opening is None or opening.conversation_id != conversation_id or opening.turn_state != "in_flight":
+            return None
+        reply = await _create_message(
+            db, conversation_id, "assistant", reply_text, turn_id=opening.id,
+            intent={"turn_prose": True, "reply_started_at": datetime.now(UTC).isoformat()},
+        )
+        await settle_streamed_prose(db, opening, reply)
+        await discard_turn_context(db, conversation_id, opening.id)
+        opening.turn_state = "refused"
+        await db.commit()
+        return reply
+
+
 async def settle_failed_chat_turn(
     user_message_id: UUID, conversation_id: UUID, failure_detail: str | None = None,
 ) -> tuple[str | None, Message | None]:
@@ -2264,9 +2296,6 @@ async def chat(
     """
     prepared = await prepare_chat_turn(db, user_id, request)
     from app.chat.routes import persistent_activity_hooks
-    from app.pipeline.errors import user_error_line
-    from app.providers.llm.base import LLMError
-    from app.ui_locale import current_ui_language
 
     opening_id = prepared.user_message.id
     hooks, cancel_open = persistent_activity_hooks(db, prepared.conversation_id, opening_id)
@@ -2275,6 +2304,11 @@ async def chat(
     except LLMError as exc:
         # Release the turn transaction before inspecting separately committed edits.
         await db.rollback()
+        if exc.user_key == "provider_content_blocked":
+            await settle_refused_chat_turn(
+                opening_id, prepared.conversation_id, user_error_line(exc, current_ui_language() or "en")
+            )
+            return await db.get(Message, opening_id)
         opening = await db.get(Message, opening_id)
         if opening and (opening.intent or {}).get("editor_commits"):
             detail = user_error_line(exc, current_ui_language() or "en")
@@ -2296,7 +2330,7 @@ async def list_conversation_messages(
         .where(Message.conversation_id == conversation_id)
         .order_by(Message.seq)
     )
-    return list(result.scalars().all())
+    return model_history_rows(list(result.scalars().all()))
 
 
 # ---- Activity row persistence through the ConversationBridge ----------------

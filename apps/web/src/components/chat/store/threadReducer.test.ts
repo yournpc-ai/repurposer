@@ -25,7 +25,7 @@ it("replays item revisions and Unicode deltas idempotently, then freezes on Stop
   apply({ reply_delta: patch })
   apply({ seq: 1, status: "failed" })
   expect(turns[0].final_reply?.text).toBe("🎬ready")
-  const [stopped] = threadReducer(turns, { type: "stop", id: "t", text: "🎬" })
+  const [stopped] = threadReducer(turns, { type: "stop", id: "t", text: "🎬", at: 1000 })
   expect(stopped.work?.steps?.[0].status).toBe("stopped")
   expect(stopped.final_reply).toMatchObject({ role: "stopped", text: "🎬" })
 })
@@ -51,4 +51,16 @@ it("updates final_reply feedback in place without losing rating on re-render", (
   expect(updated.final_reply?.feedback).toEqual(rating)
   const [cleared] = threadReducer([updated], { type: "feedback", messageId: "m1", feedback: null })
   expect(cleared.final_reply?.feedback).toBeUndefined()
+})
+
+it("freezes empty work at Stop and preserves the first-token duration if already collapsed", () => {
+  const work = { items: [], collapsed: false, started_at_ms: 1000, elapsed_ms: 0 }
+  const stop = { type: "stop", id: "t", at: 3500, text: "" } as const
+  const [stopped] = threadReducer([{ ...opening, work }], stop)
+  expect(stopped).toMatchObject({ status: "stopped", work: { items: [], elapsed_ms: 2500 } })
+  const [streaming] = threadReducer([{ ...opening, work }], {
+    type: "frame", frame: { turn_id: "t", seq: 2, status: "streaming_final",
+      work_meta: { collapsed: true, elapsed_ms: 1250, started_at_ms: 1000 } },
+  })
+  expect(threadReducer([streaming], stop)[0].work?.elapsed_ms).toBe(1250)
 })

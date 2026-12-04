@@ -25,6 +25,15 @@ from app.models.tables import (
 from app.pipeline.outputs import list_visible_outputs
 
 
+def model_history_rows(rows: list[Message]) -> list[Message]:
+    refused_turns = {
+        row.turn_id or row.id for row in rows if row.role == "user" and row.turn_state == "refused"
+    }
+    if not refused_turns:
+        return rows
+    return [row for row in rows if (row.turn_id or row.id) not in refused_turns]
+
+
 def conversation_messages(
     rows: list[Message],
     *,
@@ -36,6 +45,7 @@ def conversation_messages(
     before that sequence number are skipped (the summary rides in the round
     context block) while newer messages stay verbatim.
     """
+    rows = model_history_rows(rows)
     compacted_through_seq = 0
     if isinstance(compact_summary, dict) and compact_summary.get("summary"):
         try:
@@ -83,7 +93,9 @@ def conversation_messages(
             dialogue.append({"role": row.role, "content": "\n".join(lines)})
 
         answer = row.answer or {}
-        if not answer or str(row.id) in linked or answer.get("text") == "superseded":
+        # A handoff answer belongs to its own opening, including when that opening was refused.
+        if (not answer or (row.intent or {}).get("answer_turn_id")
+                or str(row.id) in linked or answer.get("text") == "superseded"):
             continue
         fields = {item.get("slot") or f"item_{idx}": item for idx, item in enumerate(items, 1)}
         replies = []

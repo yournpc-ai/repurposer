@@ -224,7 +224,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             key = (intent.get("tool"), intent.get("native_call_id"))
             if key not in represented:
                 append_call(items, mid, media[key], at, zh)
-            if not intent.get("media_result") and turn["status"] == "completed":
+            if opening.turn_state != "refused" and not intent.get("media_result") and turn["status"] == "completed":
                 turn["status"] = "working"
         elif (
             kind != "turn_stopped"
@@ -252,7 +252,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 milliseconds(intent["reply_started_at"]) if intent.get("reply_started_at") else at
             )
             turn["final_reply"] = reply
-            if kind == "partial" and items and turn["status"] == "working":
+            if kind == "partial" and turn["status"] == "working":
                 turn["status"] = "streaming_final"
     status = turn["status"]
     if status == "stopped" and meta.get("stop_requested_at"):
@@ -265,7 +265,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             {**s, "status": "stopped"} if s["status"] in ("failed", "in_progress") else s
             for s in steps or []
         ]
-    if items or steps:
+    if items or steps or status == "working" or turn.get("final_reply") is not None:
         inline = (turn.get("active_dock") or {}).get("inline")
         collapsed = status in ("completed", "streaming_final") or (
             status == "awaiting_user_reply" and not inline
@@ -286,6 +286,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         turn["work"] = {
             "collapsed": collapsed or (not latest and status in ("failed", "stopped")),
             "items": items,
+            "started_at_ms": start,
             "elapsed_ms": max(0, (work_finished or end) - start - waited),
         }
         if steps:
@@ -371,7 +372,7 @@ def turn_changes(previous, current):
     """Emit idempotent item updates and Unicode-offset text deltas in render order."""
     old_work, work = previous.get("work") or {}, current.get("work") or {}
     old_items = {item["id"]: item for item in old_work.get("items", [])}
-    timing = {k: work[k] for k in ("collapsed", "elapsed_ms") if k in work}
+    timing = {k: work[k] for k in ("collapsed", "elapsed_ms", "started_at_ms") if k in work}
     state = {"status": current["status"]}
     changed = False
     for item in work.get("items", []):

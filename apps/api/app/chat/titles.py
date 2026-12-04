@@ -374,7 +374,8 @@ async def maybe_refine_titles_after_turn(
     - Never overwrites titles where ``title_user_edited`` is True or already named by a saved Composition.
     """
     from app.models.database import AsyncSessionLocal
-    from app.models.tables import Conversation, Message, PageReading, Project
+    from app.chat.service import list_conversation_messages
+    from app.models.tables import Conversation, PageReading, Project
 
     async def _run(session: AsyncSession) -> dict[str, str] | None:
         conv = await session.get(Conversation, conversation_id)
@@ -413,13 +414,7 @@ async def maybe_refine_titles_after_turn(
         if not can_upgrade_conv and not can_upgrade_proj:
             return None
 
-        rows = list(
-            await session.scalars(
-                select(Message)
-                .where(Message.conversation_id == conv.id)
-                .order_by(Message.seq.asc().nullslast(), Message.created_at.asc())
-            )
-        )
+        rows = await list_conversation_messages(session, conv.id)
         readings: list[Any] = []
         if pid is not None:
             readings = list(

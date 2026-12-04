@@ -34,7 +34,7 @@ flowchart TD
 | turn_id / run_id / seq | 用户轮、执行与已投影的最大序号 |
 | status | working、streaming_final、completed、stopped、awaiting_user_reply、failed |
 | user | 发起时间、原文、附件、Skill 或已答问答组 |
-| work | 展开状态、扣除轨内等待的耗时、可选 Steps、按序排列的 note / action_run / inline_ask |
+| work | opening 的 started_at_ms、展开状态、扣除轨内等待的耗时、可选 Steps、按序排列的 note / action_run / inline_ask |
 | delivery | 成片、分镜、播放选段和候选集合 |
 | final_reply | final、framing、stopped 或 error 正文，带消息身份、流式状态与反馈 |
 | active_dock | 待回答的问题或授权请求 |
@@ -49,7 +49,7 @@ flowchart TD
 
 ## 4. 页面与交互
 
-每轮按用户消息、工作手记、交付、回复顺序渲染。直播中 Steps 位于完成项下方、活跃行上方。最终回复开始时整份手记用 460ms 网格折叠动画收进 Worked。展开后先读 Steps 摘要，再读原顺序的手记与回执。
+每轮按用户消息、工作手记、交付、回复顺序渲染。opening 入库即显示 Thinking 并开始计时。纯对话首字立即显示，Thinking 同时收为无箭头的 Worked。直播与刷新均按落库的首字时间定格耗时。直播中 Steps 位于完成项下方、活跃行上方。最终回复开始时整份手记用 460ms 网格折叠动画收进 Worked。展开后先读 Steps 摘要，再读原顺序的手记与回执。
 
 默认 ask_user 以 framing 收尾并显示 QuestionDock。提交后，新一轮以 AnsweredQuestion 开始。inline=true 和付费确认的答案写入原轮 inline_ask 并继续执行。积分授权走现有报价与结算流程。仅完成的 final 回复在打字机显示全部正文后渲染 MessageActionBar。AssistantText 负责流式 Markdown、表格横滚和工作台链接。
 
@@ -58,6 +58,8 @@ ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿�
 ## 5. Stop、继续与断线
 
 Stop 在客户端立即冻结活跃行、Steps 和已绘出的正文。POST /api/v1/chat/turns/{id}/stop 在 opening 行锁内截取服务端正文、冻结工作、关闭待决确认并取消关联作业。最新中断轮保留 Steps 外显，之后的新轮将其收进 Worked。继续执行先锁定中断的 opening，再从已有事实恢复。
+
+上游内容安全拦截以普通本地化助手正文收尾。opening 在行锁内转为 `refused`，投影为 completed，工具帧正常收口。该轮没有错误卡或重试入口，整轮从后续模型对话、工具上下文与压缩摘要中排除。
 
 重连到 GET /api/v1/chat/conversations/{id}/events?after_seq=N。订阅与数据库快照配合补齐掉线期间的变化，reducer 依稳定 ID、修订序号及字符偏移应用更新。
 

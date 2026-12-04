@@ -43,6 +43,7 @@ from app.chat.service import (
     record_candidates_log,
     settle_activity_row,
     settle_failed_chat_turn,
+    settle_refused_chat_turn,
     settle_streamed_prose,
     stop_turn,
     upsert_message_feedback,
@@ -588,6 +589,12 @@ class TurnStream:
         except (TurnStopped, asyncio.CancelledError):
             outcome = "stopped"
         except Exception as exc:
+            if self.turn_id and isinstance(exc, LLMError) and exc.user_key == "provider_content_blocked":
+                reply = await settle_refused_chat_turn(
+                    self.turn_id, self.conversation_id, user_error_line(exc, language)
+                )
+                outcome = "completed" if reply is not None else "stopped"
+                return
             outcome = "failed"
             logger.exception("chat_execution_failed", turn_id=str(self.turn_id))
             detail = _failure_detail(exc, language)

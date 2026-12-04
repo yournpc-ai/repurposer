@@ -1287,7 +1287,7 @@ const zh: Resources = {
     scrollToEnd: "滚动到末尾",
     assistantLabel: "Rookie",
     userLabel: "你",
-    thinking: "思考中...",
+    thinking: "思考中",
     turnStopped: "本轮对话已终止",
     thinkingPhases: {
       capturing: "正在读网页…",

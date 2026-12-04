@@ -268,7 +268,7 @@ export function HomeComposer({
         style={{
           ["--ui-crdc-radius" as string]: "22px",
           ["--ui-crdc-shadow" as string]: "none",
-          ["--ui-crdc-pad" as string]: "14px 16px",
+          ["--ui-crdc-pad" as string]: "14px 16px 12px",
         }}
         {...dropProps}
       >
@@ -288,7 +288,7 @@ export function HomeComposer({
           <AssetChips items={staged} onRemove={removeStaged} onRetry={retryStaged} />
         )}
         <div
-          className="relative flex min-h-10 min-w-0 cursor-text flex-col"
+          className="relative flex min-h-7 min-w-0 cursor-text flex-col"
           data-tour="composer-prompt"
           onClick={focusEditor}
         >
@@ -326,8 +326,8 @@ export function HomeComposer({
             onSubmit={handleGenerate}
           />
         </div>
-        <div className="flex items-center justify-between gap-2" onClick={focusEditor}>
-          <div className="flex items-center gap-1">
+        <div className="flex items-center justify-between" onClick={focusEditor}>
+          <div className="flex items-center">
             <ComposerPanelButton
               icon={Plus}
               label={t("composer.assets")}

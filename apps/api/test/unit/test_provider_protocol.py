@@ -765,3 +765,53 @@ def _video_round(tools, *, drafts=(), snapshot, skill=None, material_pending=Fal
 async def _immediate(value):
     return value
 
+
+
+@pytest.mark.parametrize(("status", "body"), [
+    (422, ""), (400, '{"base_resp":{"status_code":1026}}'), (503, '{"error":{"code":"1027"}}'),
+    (500, "MiniMax error 1027"), (400, "sensitive input (1026)"),
+    (400, "new_sensitive"), (400, "content_filter"), (400, "input_sensitive"), (400, "output_sensitive"),
+])
+def test_content_blocked_http_error_is_terminal(status, body):
+    import httpx
+    from app.providers.llm.base import LLMError
+    from app.providers.llm.openai_chat import _raise_for_status, _retryable_provider_error
+
+    response = httpx.Response(status, text=body, request=httpx.Request("POST", "https://test.invalid"))
+    with pytest.raises(LLMError) as error:
+        _raise_for_status(response)
+    assert error.value.user_key == "provider_content_blocked"
+    assert not _retryable_provider_error(error.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_tools", [False, True])
+@pytest.mark.parametrize("code", [1026, 1027])
+async def test_minimax_refused_sse_chunk_does_not_retry(monkeypatch, with_tools, code):
+    from contextlib import asynccontextmanager
+    import httpx
+    from pydantic import BaseModel
+    from app.providers.llm import minimax
+    from app.providers.llm.base import LLMError
+
+    requests = []
+    def handle(request):
+        requests.append(request)
+        chunk = {"base_resp": {"status_code": code}, "choices": [{"delta": {"content": ""}}]}
+        return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        @asynccontextmanager
+        async def pool():
+            yield client
+
+        monkeypatch.setattr(minimax, "_pooled_client", pool)
+        monkeypatch.setattr(minimax.settings, "llm_trace_path", "")
+        llm = minimax.MiniMaxClient(api_key="test", base_url="https://test.invalid")
+        with pytest.raises(LLMError) as error:
+            if with_tools:
+                await llm.generate_stream_with_tools(messages=[], tools=[])
+            else:
+                await llm.generate_stream(messages=[], response_model=BaseModel)
+    assert error.value.user_key == "provider_content_blocked"
+    assert len(requests) == 1

@@ -48,8 +48,9 @@ function FinalReply({
   const characters = Array.from(reply.text)
   const total = characters.length
   const [length, setLength] = useState(hydrated ? total : 0)
+  const hasWorkDetails = !!(turn.work && (turn.work.items.length > 0 || (turn.work.steps?.length ?? 0) > 0))
   const immediate =
-    hydrated || (reply.streaming && !turn.work) || reply.role === "stopped" || reply.role === "error"
+    hydrated || (reply.streaming && !hasWorkDetails) || reply.role === "stopped" || reply.role === "error"
   const drained = immediate || length >= total
   useEffect(() => {
     if (immediate) {
@@ -142,7 +143,7 @@ export function TurnView({
           skill={user.skill && skillOptionForReference(user.skill)}
         />
       )}
-      {work && <WorkFold work={work} />}
+      {work && <WorkFold work={work} status={turn.status} />}
       {delivery && (
         <>
           <AnchorCards outputs={delivery.outputs} onOpen={onOpen} />

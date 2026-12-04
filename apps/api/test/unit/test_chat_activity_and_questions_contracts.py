@@ -573,3 +573,20 @@ def test_selected_creative_choices_alone_set_editor_guards():
     assert voice_generation_forbidden("", statements=later)
     assert not voice_generation_forbidden("", statements=["不要新增素材", "加旁白"])
     assert voice_generation_forbidden("", statements=["加旁白", "不要新增素材"])
+
+
+def test_refused_turn_is_excluded_before_compaction_and_dock_answer_projection():
+    turn_id = uuid4()
+    rows = [
+        Message(id=uuid4(), role="assistant", seq=1, content="Which cut?",
+                question={"question": "Which cut?"}, intent={"answer_turn_id": str(turn_id)},
+                answer={"kind": "freeform", "text": "Refused question"}),
+        Message(id=turn_id, role="user", seq=2, turn_state="refused", content="Refused question"),
+        Message(id=uuid4(), turn_id=turn_id, role="assistant", seq=3, content="Tool note"),
+        Message(id=uuid4(), turn_id=turn_id, role="assistant", seq=4, content="Refusal"),
+        Message(id=uuid4(), role="user", seq=5, content="Next question"),
+    ]
+    assert [m["content"] for m in conversation_messages(rows)] == ["Which cut?", "Next question"]
+    assert conversation_messages(rows, compact_summary={"summary": "Earlier", "compacted_through_seq": 2}) == [
+        {"role": "user", "content": "Next question"},
+    ]

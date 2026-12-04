@@ -7,6 +7,7 @@ in each vendor's client.
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -63,6 +64,17 @@ def _payload_chars(messages: list[dict]) -> int:
     return total
 
 
+def _is_content_blocked_response(status_code: int, body_text: str) -> bool:
+    if status_code == 422:
+        return True
+    return re.search(
+        r"\b(?:new_sensitive|content_filter|output_sensitive|input_sensitive)\b"
+        r"""|\b(?:status_code|code|error|minimax)\b["']?\s*[:=]?\s*["']?102[67]\b"""
+        r"|\(102[67]\)",
+        body_text, re.IGNORECASE,
+    ) is not None
+
+
 def _raise_for_status(
     response: httpx.Response,
     *,
@@ -73,6 +85,8 @@ def _raise_for_status(
     try:
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
+        if _is_content_blocked_response(response.status_code, response.text):
+            raise LLMError(f"{provider} blocked the request", user_key="provider_content_blocked") from exc
         raise LLMError(
             f"{provider} HTTP {exc.response.status_code}: {exc.response.text[:300]}",
             user_key=(
@@ -98,7 +112,7 @@ def _retryable_provider_error(exc: BaseException) -> bool:
         status = cause.response.status_code
         if 400 <= status < 500 and status not in {408, 429}:
             return False
-    return exc.user_key != "provider_quota_exhausted"
+    return exc.user_key not in {"provider_content_blocked", "provider_quota_exhausted"}
 
 
 def _strip_trailing_commas(raw: str) -> str:

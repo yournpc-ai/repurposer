@@ -30,6 +30,7 @@ export interface ThinkingStateProps {
   steps: ThinkingTrailStep[];
   live: boolean;
   headerLabel: string;
+  elapsedLabel?: string;
   startedAtMs?: number | null;
   open?: boolean;
   defaultOpen?: boolean;
@@ -45,7 +46,7 @@ export interface ThinkingStateProps {
 }
 
 export function ThinkingState({
-  steps, live, headerLabel, startedAtMs, open: controlledOpen, defaultOpen = false, onOpenChange,
+  steps, live, headerLabel, startedAtMs, elapsedLabel, open: controlledOpen, defaultOpen = false, onOpenChange,
   headerTrailing, stepsPlan, stepsProgressLabel, stepsAriaLabel,
 }: ThinkingStateProps) {
   const bodyId = useId();
@@ -91,7 +92,7 @@ export function ThinkingState({
                   <Elapsed since={step.startedAtMs} />
                 </>
               )}
-              {step.meta && <span className="ui-thinkc__time"> · {step.meta}</span>}
+              {step.meta && <span className="ui-thinkc__time ml-1.5">{step.meta}</span>}
               {!!step.chips?.length && (
                 <div className="ui-thinkc__sources">
                   {step.chips.map(chip => (
@@ -128,6 +129,7 @@ export function ThinkingState({
         <span className="ui-thinkc__title" key={live ? "busy" : "done"}>
           <span className={live ? "ui-thinkc__shimmer" : undefined} data-text={headerLabel}>{headerLabel}</span>
           {live && startedAtMs != null && <Elapsed since={startedAtMs} />}
+          {!live && elapsedLabel && <span className="ui-thinkc__time">{elapsedLabel}</span>}
         </span>
         {expandable && (
           <span
@@ -221,7 +223,7 @@ export function ThinkingState({
 
 function Elapsed({ since }: { since: number }) {
   const now = useNow(true);
-  return now == null ? null : <span className="ui-thinkc__time">{formatElapsed(now - since)}</span>;
+  return now == null ? null : <span className="ui-thinkc__time">{formatElapsed(Math.floor((now - since) / 1000) * 1000)}</span>;
 }
 
 /* ---------- Styles ---------- */

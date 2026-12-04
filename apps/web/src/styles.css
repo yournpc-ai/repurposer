@@ -1046,10 +1046,12 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 .ui-icbc.composer-control {
   --composer-hit: 36px;
   --composer-inset: calc((var(--composer-hit) - 24px) / 2);
+  --radius: 9999px;
   height: var(--composer-hit);
+  margin-block: calc(0px - var(--composer-inset));
   box-sizing: border-box;
   border: var(--composer-inset) solid transparent;
-  border-radius: calc(var(--aui-radius, 6px) + var(--composer-inset));
+  border-radius: 9999px;
   /* affectUI button variants set the background shorthand again on hover. */
   background-clip: padding-box !important;
 }
@@ -1077,7 +1079,99 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   border: 1px solid rgb(255 255 255 / 15%);
 }
 
-/* ToolCallGroup's grid disclosure keeps the working journal mounted through the fold. */
+/* ToolCallGroup mirrors ThinkingState's Clean header geometry, tone and hover,
+   and keeps the working journal mounted through the grid disclosure fold. */
+.ui-tclc-group {
+  --ui-tclc-ink: var(--aui-ink, rgba(0, 0, 0, 0.88));
+  --ui-tclc-muted: var(--aui-muted, rgba(0, 0, 0, 0.45));
+  --ui-tclc-wash: var(--aui-subtle, rgba(0, 0, 0, 0.03));
+
+  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--ui-tclc-ink);
+  -webkit-font-smoothing: antialiased;
+}
+.dark .ui-tclc-group,
+[data-theme="dark"] .ui-tclc-group {
+  --ui-tclc-ink: var(--aui-ink, rgba(255, 255, 255, 0.9));
+  --ui-tclc-muted: var(--aui-muted, rgba(255, 255, 255, 0.46));
+  --ui-tclc-wash: var(--aui-subtle, rgba(255, 255, 255, 0.04));
+}
+.ui-tclc__head {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  height: 36px;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 4px 0 0;
+  border: 0;
+  border-radius: calc(var(--aui-radius, 7px) + 1px);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--ui-tclc-muted);
+  transition: color 160ms ease;
+}
+button.ui-tclc__head {
+  cursor: pointer;
+}
+.ui-tclc__head:is(:hover, :focus-visible),
+.ui-tclc__head[aria-expanded="true"] {
+  color: var(--ui-tclc-ink);
+}
+button.ui-tclc__head:focus-visible {
+  outline: none;
+  background: var(--ui-tclc-wash);
+}
+.ui-tclc__title {
+  display: inline-flex;
+  min-width: 0;
+  gap: 6px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: inherit;
+}
+.ui-tclc__chevron {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin-left: -2px;
+  color: inherit;
+  opacity: 0.9;
+  transition: opacity 160ms ease, color 160ms ease;
+}
+button.ui-tclc__head:is(:hover, :focus-visible) .ui-tclc__chevron,
+button.ui-tclc__head[aria-expanded="true"] .ui-tclc__chevron {
+  opacity: 1;
+}
+@media (hover: none) {
+  .ui-tclc__chevron { opacity: 0.55; }
+}
+@media (pointer: coarse) {
+  .ui-tclc__head { height: 52px; }
+}
+.ui-tclc__chevron svg {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: rotate(-90deg);
+  transition: transform 260ms var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+button.ui-tclc__head[aria-expanded="true"] .ui-tclc__chevron svg {
+  transform: none;
+}
 .ui-tclc-group > .ui-tclc__body {
   display: grid;
   grid-template-rows: 0fr;
@@ -1087,5 +1181,6 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 .ui-tclc-group[data-open] > .ui-tclc__body { grid-template-rows: 1fr; opacity: 1; }
 .ui-tclc__clip { min-height: 0; min-width: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
-  .ui-tclc-group > .ui-tclc__body { transition: none; }
+  .ui-tclc-group > .ui-tclc__body,
+  .ui-tclc__chevron svg { transition: none; }
 }

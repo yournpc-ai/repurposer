@@ -277,7 +277,7 @@ export function MessageActionBar({
   // Never put motion `animate={{ opacity: 1 }}` on the same node as `opacity-0`
   // hover classes — Framer Motion writes inline `style="opacity: 1"` which
   // overrides Tailwind's `opacity-0` utility.
-  const barLayout = "my-3 flex items-center gap-0.5 text-muted-foreground md:my-6"
+  const barLayout = "-ml-1.5 my-3 flex items-center gap-0.5 text-muted-foreground md:my-6"
   if (revealOnHover) {
     return (
       <div

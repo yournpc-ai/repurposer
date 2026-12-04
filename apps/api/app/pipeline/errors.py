@@ -1,6 +1,11 @@
 """User-facing failure descriptions for Chat, media providers and workers."""
 
 USER_ERROR_LINES: dict[str, dict[str, str]] = {
+    "provider_content_blocked": {
+        "zh": "这个问题我无法回答。我可以帮你剪辑视频、加字幕、配乐或制作动态短片，有素材或想法随时发给我。",
+        "en": ("I can't help with that topic. I can help you edit videos, add captions, score audio, "
+               "or create motion graphics — share your footage or idea whenever you're ready."),
+    },
     "provider_rate_limited": {
         "en": "The AI service is busy right now — please try again in a moment",
         "zh": "AI 服务正忙，请稍后重试",

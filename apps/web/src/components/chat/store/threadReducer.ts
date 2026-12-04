@@ -45,7 +45,7 @@ export interface Turn {
     at: number
     qa?: { question: string; answer: string; muted?: boolean }[]
   }
-  work?: { collapsed: boolean; elapsed_ms: number; steps?: StepPlanItem[]; items: WorkItem[] }
+  work?: { collapsed: boolean; started_at_ms?: number; elapsed_ms: number; steps?: StepPlanItem[]; items: WorkItem[] }
   delivery?: {
     outputs: Output[]
     candidates: CandidateSurface[]
@@ -79,7 +79,7 @@ export type Frame = {
 export type ThreadAction =
   | { type: "history"; turns: Turn[] }
   | { type: "frame"; frame: Frame }
-  | { type: "stop"; id: string; text: string }
+  | { type: "stop"; id: string; text: string; at: number }
   | { type: "feedback"; messageId: string; feedback: MessageFeedbackSummary | null }
 export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
   if (action.type === "history") return action.turns
@@ -109,6 +109,9 @@ export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
               work: turn.work && {
                 ...turn.work,
                 collapsed: false,
+                elapsed_ms: turn.status === "working" && !turn.work.items.length && !turn.work.steps?.length && turn.work.started_at_ms != null
+                  ? Math.max(turn.work.elapsed_ms, action.at - turn.work.started_at_ms)
+                  : turn.work.elapsed_ms,
                 steps: turn.work.steps?.map((s) => (s.status === "in_progress" ? { ...s, status: "stopped" } : s)),
                 items: turn.work.items.map((i) =>
                   i.kind === "action_run" && ["running", "thinking"].includes(i.status)

@@ -268,6 +268,7 @@ export function ThreadScreen({
     const length = visible ? Number(visible.dataset.visibleChars) : 0
     dispatch({
       type: "stop",
+      at: Date.now(),
       id: latest.turn_id,
       text: Array.from(reply?.text ?? "")
         .slice(0, length)

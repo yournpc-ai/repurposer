@@ -33,7 +33,8 @@ it("mounts the actions after painting the last character of a completed final", 
 
 it("paints a workbench label while its URL is still arriving", () => {
   const renderText = (text: string) =>
-    <TurnView turn={{ ...turn, status: "working", final_reply: { role: "final", text, streaming: true } }}
+    <TurnView turn={{ ...turn, status: "streaming_final", work: { collapsed: true, items: [], elapsed_ms: 2100 },
+      final_reply: { role: "final", text, streaming: true } }}
       hydrated={false} onOpen={() => {}} onSelect={() => {}} />
   const url = "#workbench:output/12"
   const dom = render(renderText(`[视频详情](${url}`))
