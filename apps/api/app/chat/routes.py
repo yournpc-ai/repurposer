@@ -773,6 +773,7 @@ def _resume_stream(user_id, conversation_id, ui_language):
                         message=opening.content,
                         mentions=opening.mentions,
                         attachments=opening.attachments,
+                        skill=intent.get("skill"),
                     ),
                     recent=await list_conversation_messages(db, conversation_id),
                     turn_id=opening.id,

@@ -11,7 +11,10 @@ export class TurnRequestError extends Error {
 export async function streamTurns(path: string, body: unknown, signal: AbortSignal, receive: (frame: Frame) => void) {
   const response = await apiFetch(path, { method: body === undefined ? "GET" : "POST", signal,
     body, headers: { Accept: "text/event-stream" }, toast: false })
-  if (!response.ok || !response.body) throw new TurnRequestError((await response.json()).detail, response.statusText)
+  if (!response.ok || !response.body) {
+    const payload = await response.json().catch(() => ({}))
+    throw new TurnRequestError((payload as { detail?: unknown })?.detail, response.statusText)
+  }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let pending = ""
   try {
