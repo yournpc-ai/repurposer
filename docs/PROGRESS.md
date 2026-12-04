@@ -8,7 +8,7 @@
 - **Wave 0（强前置收口）**：`WS-0A` 全仓 `@repurposer` → `@rookie/*`、核对 `rookie` DB 基线；`WS-0B` 彻底退役 Remotion 与 `GeneratorObject`、冻结纯 HTML `SceneProgram` 与新代对象 Schema；`WS-0C` TOS 分域（`{user_id}/library/` 用户永久资产库 + `{user_id}/projects/{project_id}/` 项目目录，严禁混入 `demo/`）。
 - **Wave 1（核心原子并行）**：`WS-1A` 音频 `audio_profile`（振幅波形 + ±10ms Onset + 气口低谷）、`WS-1B` 视觉生成与 B-Roll 统一（MiniMax H3 视频生成试点入库复用）、`WS-1C` 端侧轻量 ONNX 人像抠像 `extract_subject`、`WS-1D` `TextObject` 富文本/多层描边/路径排字与 `ShapeObject`/开源贴纸升维。
 - **Wave 2（编排与 Skill 并行）**：`WS-2A` 批量轨道事务、`WS-2B` HTML 动态程序安全沙箱 + 统一 `Use template` / `Use prompt` 入口、`WS-2C` 细粒度场景化 Skill（如口播 Top 3 独立拆 Skill）+ `/` 占位符 + 启发式参考看片。
-- **Wave 3（WS-3A 进行中）**。已接入实测 onset 整数下标、24／30／60 fps 最近帧量化、五类目录一次检索与高频工具批量 CAS。首稿与局改交给 Live Workbench，正式导出前集中多窗审片。定向 API 测试 100 项、前端 16 项和 `make test-fast`（含 650 项 API 单测）通过。12 月 4 日 MiniMax-M3.1-Flash 真实八案 **1 PASS / 6 FAIL / 1 BLOCKED**。CASE-08 验证了问卡边界、Stop 释放 10 积分及恢复导出；CASE-04、07 均交付成片，但首轮分别调用 33、19 次工具。CASE-03、05、06 触及 720 秒。所有运行均复用两个已核验的 H3 素材，新增 H3 作业及扣费为零。[八案报告](../scratch/eval-chat/ws-3a/indexed-acceptance/suite/EVAL_REPORT.md) · [各案计分与预览复验](TESTING.md#live-multi-turn-chat-evaluation)。
+- **Wave 3（WS-3A 进行中）**。全片或多窗审片共采最多六帧并实测四总线，聊天播放按需生成 MP4。同一条 60 秒 1080p 样片抽帧审片用时 1.10 秒，完整编码用时 51.00 秒。渲染上限 18,000 帧，24／30／60 fps 使用相同物理时长，同批写编辑后回到 Loop 决定导出。确定性门禁通过。最终八案首次 1 通过、7 失败，CASE-08 在同一交付版本补验刷新后累计 2/8 通过。CASE-06 的 Home 首轮于 518 秒结束。两轮八案及七次定向执行新增 H3 任务与扣费均为零。[逐案结果与证据](TESTING.md#live-multi-turn-chat-evaluation)。
 
 ### 0.1 仍需验证的边界
 

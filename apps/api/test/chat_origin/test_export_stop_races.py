@@ -1,3 +1,4 @@
+import hashlib
 """Stop an export while the Chat SSE request is waiting for its durable job."""
 import asyncio
 from unittest.mock import AsyncMock
@@ -32,14 +33,14 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
 
     # The renderer is the external boundary. The preview scope, export quote,
     # admission, hold and stop all go through the real application.
-    media = MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA==")
+    media = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,AA==")
     preview = AsyncMock(return_value=(
-        (media,), {"mp4_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
+        (media,), {"sheet_sha256": hashlib.sha256(bytes(1)).hexdigest(), "sample_seconds": [0], "audio_available_to_model": False},
     ))
     monkeypatch.setattr("app.tools.video.preview.saved_preview_media", preview)
     client = ScriptedToolClient([
         tool("edit_audio_clip", {"clip_id": "clp_bed", "gain_db": -24}),
-        tool("preview_range", {"start_seconds": 0, "end_seconds": 1}),
+        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
         tool("export_video", {}),
         tool("answer", {}, "The export was stopped."),
     ], streaming=True)
@@ -107,18 +108,18 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
     project = await _project(database, owner)
     await _snapshots(database, owner)
     _, version, _ = await _create(database, owner, project)
-    media = MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA==")
+    media = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,AA==")
     monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
-        (media,), {"mp4_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
+        (media,), {"sheet_sha256": hashlib.sha256(bytes(1)).hexdigest(), "sample_seconds": [0], "audio_available_to_model": False},
     )))
     _, preview = await scripted_chat(database, monkeypatch, owner, project, "Preview this edit.", [
-        tool("preview_range", {"start_seconds": 0, "end_seconds": 1}), tool("answer", {}, "Preview ready."),
+        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("answer", {}, "Preview ready."),
     ])
     cid = UUID(preview[-1][1]["conversation_id"])
     async with database() as db:
         state = (await db.get(Conversation, cid)).context["working_context"]
         assert state["latest_preview"] == {"content_digest": version.content_digest,
-            "composition_version_id": str(version.id), "mp4_sha256": "a" * 64}
+            "composition_version_id": str(version.id), "sheet_sha256": hashlib.sha256(bytes(1)).hexdigest()}
 
     async def finish_render(receipt, **kwargs):
         async with database() as db:
@@ -133,7 +134,7 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
     llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Export this video.", [
         tool("update_steps", {"steps": [{"title": "Preview", "status": "done"}, {"title": "Export and deliver", "status": "in_progress"}]}),
         tool("export_video", {}),
-        tool("preview_range", {"start_seconds": 0, "end_seconds": 1}),
+        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
         tool("answer", {}, "Your export is ready."),
     ], conversation_id=str(cid))
     import json
@@ -180,16 +181,16 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
             return await db.get(Message, receipt.id, populate_existing=True)
 
     monkeypatch.setattr("app.tools.video.design.prepare_video_materials", capture)
-    media = MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA==")
+    media = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,AA==")
     monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
-        (media,), {"mp4_sha256": "a"*64, "sample_seconds": [0], "audio_available_to_model": False},
+        (media,), {"sheet_sha256": hashlib.sha256(bytes(1)).hexdigest(), "sample_seconds": [0], "audio_available_to_model": False},
     )))
     monkeypatch.setattr(editor_media, "wait_for_media_result", render)
     monkeypatch.setattr(intent_router, "max_iterations", 8)
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, f"Create a promo for {url} and export it.", [
         tool("create_video", work), tool("prepare_video_materials", {"material_urls": [url]}),
         tool("create_video", work), tool("create_video", work),
-        tool("preview_range", {"start_seconds": 0, "end_seconds": 1}), tool("export_video", {}),
+        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("export_video", {}),
         tool("answer", {}, "Delivered."),
     ])
     assert len(llm.calls) == 7
@@ -201,7 +202,11 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
         messages = request["messages"]
         end = next(i for i, m in enumerate(messages) if m.get("name") in {"tool_feedback", "project_evidence"})
         prefix = messages[:end]
-        assert prefix[:len(previous)] == previous
+        for old, new in zip(previous, prefix):
+            if old.get("name") == "preview_range" and isinstance(old.get("content"), list):
+                assert new["tool_call_id"] == old["tool_call_id"] and json.loads(new["content"])["frames_omitted"]
+            else:
+                assert new == old
         previous = prefix
         facts.append(json.loads(next(m["content"] for m in messages if m.get("name") == "project_evidence")))
     assert not facts[0]["source_readiness"]["required_views_ready"]

@@ -17,7 +17,7 @@ import { cachedFourBusAudio } from "./audio";
 import { renderArtifacts, cachedArtifacts, ArtifactCacheMiss } from "./artifacts";
 import type { Artifacts } from "./artifacts";
 import { uploadFile, UploadError } from "./upload";
-import { renderVideo, stageVideoSpecSources } from "./video";
+import { captureFrames, renderVideo, stageVideoSpecSources } from "./video";
 import { fileSha256, passiveAssetType } from "./html-runtime/bundle-server";
 import { previewHandler, publishPreview } from "./html-runtime/preview-store";
 import { compileStagedBundle, htmlScenePlan } from "./html-runtime/prepare";
@@ -44,7 +44,7 @@ const PORT = Number(process.env.RENDER_PORT ?? 3001);
 
 // Video family resource cap (same role, separate dial): the spec carries its
 // own fps, so this is a pure frame budget, not a seconds claim.
-const VIDEO_MAX_FRAMES = Number(process.env.VIDEO_MAX_FRAMES ?? 3600);
+const VIDEO_MAX_FRAMES = Number(process.env.VIDEO_MAX_FRAMES ?? 18000);
 const renderInput = z.object({
   spec: videoSpecSchema, audio_buses: audioBusesSchema.optional(), engine: z.literal("html").optional(),
 }).strict();
@@ -238,6 +238,24 @@ app.post("/synthesize-sfx", (req, res) => {
   }
 });
 
+const frameReview = renderInput.extend({frames: z.array(z.number().int().nonnegative()).max(6)});
+app.post("/preview-frames", async (req, res) => {
+  const parsed = frameReview.safeParse(req.body);
+  if (!parsed.success || parsed.data.spec.duration_frames > VIDEO_MAX_FRAMES ||
+      parsed.data.frames.some(frame => frame >= parsed.data.spec.duration_frames)) {
+    res.status(422).json({error: "Invalid review specification or frame indices"});
+    return;
+  }
+  try {
+    const {spec, frames, audio_buses} = parsed.data;
+    res.json(await captureFrames(spec, frames, audio_buses));
+  } catch (err) {
+    console.error("video_review_failed", {error: err});
+    const failure = failureBody(err);
+    res.status(failure.status).json(failure.body);
+  }
+});
+
 // Bounded working-draft evidence only: the API has already sliced and pinned
 // the spec. This path neither uploads nor creates an Output or saved version.
 app.post("/preview", async (req, res) => {
@@ -246,8 +264,8 @@ app.post("/preview", async (req, res) => {
     res.status(400).json({ error: "invalid preview video spec" });
     return;
   }
-  if (parsed.data.spec.duration_frames > 720) {
-    res.status(422).json({ error: "a working-draft preview is limited to 720 frames" });
+  if (parsed.data.spec.duration_frames > VIDEO_MAX_FRAMES) {
+    res.status(422).json({ error: `Preview exceeds the ${VIDEO_MAX_FRAMES} frame limit` });
     return;
   }
   try {

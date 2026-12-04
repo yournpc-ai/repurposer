@@ -1587,11 +1587,12 @@ async def test_audio_edit_preview_replays_the_saved_gain_without_export(database
                                       ops=[*creation_ops(), *(ADAPT.validate_python(op) for op in ops)])
     monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
         (MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA=="),),
-        {"mp4_sha256": "a" * 64, "sample_seconds": [5], "audio_available_to_model": False},
+        {"sheet_sha256": "a" * 64, "sample_seconds": [5], "audio_available_to_model": False},
     )))
+    monkeypatch.setattr("app.tools.video.preview.save_playback", AsyncMock(return_value="/test/preview.mp4"))
     window = {"start_seconds": 5, "end_seconds": 7}
     edit = tool("edit_audio_clip", {"clip_id": "voice_two", "gain_db": -10})
-    edit.tool_calls.extend(tool("preview_range", window).tool_calls)
+    edit.tool_calls.extend(tool("preview_range", {"ranges": [window], "emit_clip": True}).tool_calls)
     _, frames = await scripted_chat(database, monkeypatch, owner, project, "把第二幕旁白压低一点。", [
         edit, tool("answer", {}, "听听这段的旁白。"),
     ])
@@ -1599,7 +1600,7 @@ async def test_audio_edit_preview_replays_the_saved_gain_without_export(database
     block, = reply["blocks"]
     assert block["version"] == 2 and block["scrub"] == {"kind": "range", **window}
     _, later = await scripted_chat(database, monkeypatch, owner, project, "Lower it again.", [
-        tool("preview_range", window),
+        tool("preview_range", {"ranges": [window], "emit_clip": True}),
         tool("edit_audio_clip", {"clip_id": "voice_two", "gain_db": -12}),
         tool("answer", {}, "Saved."),
     ], conversation_id=frames[-1][1]["conversation_id"])

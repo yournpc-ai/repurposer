@@ -39,6 +39,27 @@ async def _seed_user_and_project(database):
 
 
 @pytest.mark.asyncio
+async def test_incomplete_turn_without_saved_work_persists_loop_outcome(database, monkeypatch):
+    from uuid import UUID
+    from app.agents.tool_loop import LoopResult
+    from app.chat.intent import intent_router
+    from app.models.tables import Message
+
+    async def exhausted(*args, **kwargs):
+        return LoopResult(prose="", tool_name=None, params=None, iterations=2, exhausted=True)
+
+    monkeypatch.setattr(intent_router, "call_loop", exhausted)
+    owner, project = await _seed_user_and_project(database)
+    _, frames = await scripted_chat(database, monkeypatch, owner, project, "请剪这段片子", [])
+    reply = frames[-1][1]["assistant_message"]
+    assert "eval_meta" not in (reply.get("intent") or {})
+    async with database() as db:
+        saved = await db.get(Message, UUID(reply["id"]))
+        assert saved.intent["eval_meta"]["loop_exhausted"] is True
+        assert saved.intent["eval_meta"]["model_iterations"] == 2
+
+
+@pytest.mark.asyncio
 async def test_phase_b1_chat_origin_editing_inspect_fusion_and_color_grade_api(database, monkeypatch):
     user_id, project_id = await _seed_user_and_project(database)
     vid_sid = uuid4()
@@ -575,3 +596,24 @@ async def test_interrupted_turn_without_committed_edits_freezes_steps_and_writes
         )
         assert res is None
         assert perm_msg.blocks == []
+
+
+@pytest.mark.asyncio
+async def test_new_edit_does_not_advertise_an_inactive_checklist(database, monkeypatch):
+    from app.models.tables import Conversation, Message, MessageSeqCounter
+    from test.support.db_helpers import bind_test_database
+
+    bind_test_database(monkeypatch, database)
+    user, project = await _seed_user_and_project(database)
+    conversation, opening = uuid4(), uuid4()
+    async with database.begin() as db:
+        db.add(Conversation(id=conversation, project_id=project, user_id=user))
+        await db.flush()
+        db.add(MessageSeqCounter(conversation_id=conversation, last_seq=1))
+        db.add(Message(id=opening, turn_id=opening, seq=1, conversation_id=conversation, role="user",
+                       content="编排镜头", turn_state="failed",
+                       intent={"steps": [{"title": "编排镜头", "status": "stopped"}]}))
+    llm, _ = await scripted_chat(database, monkeypatch, user, project, "只讨论怎样配色",
+                                 [tool("answer", {}, "可以用暖黄色突出重点。")], conversation_id=str(conversation))
+    evidence = [m["content"] for m in llm.calls[0]["messages"] if m.get("name") == "project_evidence"]
+    assert evidence and all('"current_roadmap"' not in str(content) for content in evidence)

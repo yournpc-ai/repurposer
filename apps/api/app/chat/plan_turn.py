@@ -289,7 +289,6 @@ class PlanTurn:
         # Latest sanitized checklist steps from update_steps + lightweight eval metadata.
         self._can_refine_steps = False
         self._latest_steps: list[dict[str, str]] | None = None
-        self._resumed_roadmap_steps: list[dict[str, str]] | None = None
         self._resumed_from_interrupted = False
         self._last_eval_meta: dict[str, Any] = {}
 
@@ -324,13 +323,14 @@ class PlanTurn:
         # background worker continuations keep and finalize the same plan.
         if self.turn_id is not None and self._latest_steps is None:
             from app.chat.activity import sanitize_steps
+            from app.chat.video_turn_seats import is_continuation_utterance
 
             opening_row = await db.get(Message, self.turn_id)
             raw_opening_steps = (opening_row.intent or {}).get("steps") if opening_row else None
             hydrated_steps = sanitize_steps(raw_opening_steps)
             if hydrated_steps:
                 self._latest_steps = hydrated_steps
-            elif recent:
+            elif recent and is_continuation_utterance(text):
                 # If the immediately preceding user turn was interrupted/cancelled with an
                 # unfinished roadmap, carry it forward seamlessly instead of reinventing
                 # discovery from scratch when the user says "继续" / "continue".
@@ -377,13 +377,9 @@ class PlanTurn:
                                 promoted = True
                             else:
                                 resumed.append({"title": step["title"], "status": "pending"})
-                        self._resumed_roadmap_steps = resumed
                         self._resumed_from_interrupted = True
-                        from app.chat.video_turn_seats import is_continuation_utterance
-
-                        if is_continuation_utterance(text or ""):
-                            self._latest_steps = resumed
-                            await self._persist_live_steps(resumed)
+                        self._latest_steps = resumed
+                        await self._persist_live_steps(resumed)
 
         stored = self._current_pending()
         # ADR-052 B2 D2-C2: the accumulated prompt narrative is retired — the
@@ -1412,6 +1408,8 @@ class PlanTurn:
         normal_completion = (
             not result.exhausted and result.ended_by is None and result.no_progress_tool is None
         )
+        self._last_eval_meta.update(model_iterations=result.iterations, loop_exhausted=result.exhausted,
+                                    no_progress_tool=result.no_progress_tool)
         if self.outcome is not None:
             # 呈现关联 (2026-10-18 裁决): a design beat this turn owes its
             # presentation — the TERMINAL row IS the presentation message;
@@ -1563,13 +1561,14 @@ class PlanTurn:
                 ),
                 intent={"ask": topic_ask},
             )
-            return assistant_message, self.settled_pending
-        assistant_message = await _create_message(
-            self.db,
-            self.conversation_id,
-            "assistant",
-            _loop_incomplete_text(self.text, result),
-        )
+        else:
+            assistant_message = await _create_message(
+                self.db,
+                self.conversation_id,
+                "assistant",
+                _loop_incomplete_text(self.text, result),
+            )
+        await self._stamp_turn_metadata(assistant_message, completed=False)
         return assistant_message, self.settled_pending
 
 
@@ -1679,29 +1678,17 @@ async def run_plan_turn(
                 evidence = json.loads(item["text"])
             except (TypeError, ValueError):
                 continue
-            windows = evidence.get("windows") or [evidence]
-            matched_window = next(
-                (w for w in reversed(windows) if w.get("mp4_sha256") == preview["mp4_sha256"]),
-                None,
-            )
             if (evidence.get("composition_version_id") == preview["composition_version_id"]
                     and evidence.get("content_digest") == preview["content_digest"]
-                    and matched_window is not None):
+                    and preview.get("sheet_sha256")
+                    and any(ref.get("digest") == preview["sheet_sha256"] for ref in item["media_refs"])):
                 turn._editor_last_preview = {
                     **preview, "version_id": preview["composition_version_id"],
                     "composition_id": evidence["composition_id"],
-                    "window_seconds": matched_window.get("window_seconds"),
+                    "window_seconds": (evidence.get("windows") or [{}])[-1].get("window_seconds"),
                     "model_media": [ref["type"] for ref in item["media_refs"]],
                 }
                 break
-        if (getattr(turn, "_editor_last_preview", None) is None
-                and preview.get("composition_version_id")
-                and preview.get("content_digest")
-                and preview.get("mp4_sha256")):
-            turn._editor_last_preview = {
-                **preview,
-                "version_id": preview["composition_version_id"],
-            }
     answered_this_opening = any(m.turn_id == turn_id and m.question and m.answer
                                 and not (m.intent or {}).get("media_permission") for m in recent or ())
     turn._can_refine_steps = creative_choice_submitted
@@ -1842,7 +1829,7 @@ async def run_plan_turn(
             "template_reference": template_reference,
             "creative_state": creative_state_for_pending(current_pending),
             "compact_summary": compact_summary,
-            "current_steps": turn._latest_steps or turn._resumed_roadmap_steps,
+            "current_steps": turn._latest_steps,
             "resumed_from_interrupted": turn._resumed_from_interrupted,
         })
         if recovered_gate_images and facts.get("iteration", 0) == 0:

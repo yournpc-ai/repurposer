@@ -189,7 +189,7 @@ async function prunePlates(root: string) {
 }
 
 /** Include every used override in manifest.assets before sealing the bundle. PNG bytes are shared by content hash. */
-export async function prepareSourceFrames(bundleDir: string, spec: VideoSpec, assets: readonly Asset[]): Promise<Asset[]> {
+export async function prepareSourceFrames(bundleDir: string, spec: VideoSpec, assets: readonly Asset[], sampleFrames?: readonly number[]): Promise<Asset[]> {
   const index: FrameIndex = {};
   const added = new Map<string, Asset>();
   const files = new Map(assets.map(a => [a.path, a.sha256]));
@@ -203,8 +203,14 @@ export async function prepareSourceFrames(bundleDir: string, spec: VideoSpec, as
     requested.set(source.digest, group);
     const mapping = { fps: spec.fps, source_start_ticks: Math.round((source.start_frame ?? 0) * SOURCE_TICKS_PER_SECOND * spec.fps.den / spec.fps.num),
       playback_rate: clip.playback_rate, source_time_curve: clip.source_time_curve };
-    for (let frame = Math.max(0, clip.start_frame); frame < Math.min(spec.duration_frames, clip.end_frame); frame++)
-      group.refs.push({ frame, clipId: clip.clip_id, tick: evaluateSourceTicksAtFrame(mapping, frame - clip.start_frame) });
+    const add = (frame: number) => group.refs.push({
+      frame, clipId: clip.clip_id, tick: evaluateSourceTicksAtFrame(mapping, frame - clip.start_frame),
+    });
+    if (sampleFrames) {
+      for (const frame of sampleFrames) if (clip.start_frame <= frame && frame < clip.end_frame) add(frame);
+    } else {
+      for (let frame = Math.max(0, clip.start_frame); frame < Math.min(spec.duration_frames, clip.end_frame); frame++) add(frame);
+    }
   }
   if (requested.size) {
     const root = process.env.ROOKIE_SOURCE_FRAME_CACHE ?? path.join(os.tmpdir(), "repurposer-source-plates");

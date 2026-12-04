@@ -85,7 +85,7 @@ async def test_tool_loop_never_compacts_fresh_parallel_inspect_source_frames_bat
     async def _execute(name: str, params: _ClipArg, _speech: str):
         return ToolObservation(
             f'{{"clip": {params.clip}}}',
-            images=(_FakeMedia(caption=f"clip {params.clip}"),),
+            images=(_FakeMedia(caption=f"clip {params.clip}", data_url=f"https://example.com/{params.clip}.jpg"),),
         )
 
     agent_name = f"test_stage3a_media_retention_{uuid4().hex[:8]}"

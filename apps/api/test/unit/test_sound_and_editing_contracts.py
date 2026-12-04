@@ -383,3 +383,10 @@ def test_batch_tool_schemas_and_export_only_scope():
         ]
     )
     assert len(batch_preview.ranges) == 2
+    assert PreviewRangeArgs().ranges is None and not PreviewRangeArgs().emit_clip
+    many = PreviewRangeArgs(ranges=[{"start_seconds": n, "end_seconds": n + 60} for n in range(8)])
+    assert len(many.ranges) == 8
+    with pytest.raises(ValueError):
+        PreviewRangeArgs(start_seconds=0, end_seconds=5)
+    with pytest.raises(ValueError):
+        PreviewRangeArgs(ranges=[{"start_seconds": 5, "end_seconds": 5}])

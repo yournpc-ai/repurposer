@@ -925,22 +925,29 @@ async def snapshot_music_track(db: AsyncSession, track: Any, *, owner_id: UUID) 
     )
 
 
-async def ensure_font_resources() -> dict[str, int]:
+async def ensure_font_resources(digests: set[str] | None = None) -> dict[str, int]:
     """Publish the repo-pinned font bytes for local/manual production drills.
 
     This is storage preparation, not a Composition write. Existing objects are
     left untouched; the renderer still re-hashes them at execution time.
     """
-    reused_count = 0
-    files = (*FONT_FILES, *DISPLAY_FONTS.values())
-    for item in files:
+    files = [item for item in (*FONT_FILES, *DISPLAY_FONTS.values())
+             if digests is None or item["digest"] in digests]
+    if digests is not None and digests != {item["digest"] for item in files}:
+        raise ValueError("Preview references an unregistered font digest.")
+
+    async def publish(item):
         data = (_FONT_ROOT / str(item["filename"])).read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         if digest != item["digest"]:
             raise ValueError(f"pinned font {item['filename']} has unexpected digest {digest}")
         key = font_storage_key(str(item["filename"]), digest)
         if await storage.exists(key):
-            reused_count += 1
-        else:
-            await storage.save(key, data, content_type="font/ttf" if item["format"] == "truetype" else "font/otf")
+            return True
+        await storage.save(key, data, content_type="font/ttf" if item["format"] == "truetype" else "font/otf")
+        return False
+
+    reused_count = 0
+    for start in range(0, len(files), 4):
+        reused_count += sum(await asyncio.gather(*(publish(item) for item in files[start:start + 4])))
     return {"item_count": len(files), "reused_count": reused_count}

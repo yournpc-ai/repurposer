@@ -39,6 +39,7 @@ research node's loop is the proven form); a silent downgrade nobody tests
 would be a lie.
 """
 
+import hashlib
 import json
 import re
 import asyncio
@@ -603,6 +604,7 @@ class ToolLoopAgent:
         tools: list[ChatTool],
         temperature: float = 0.3,
         max_iterations: int = 4,
+        turn_timeout_seconds: float | None = None,
         client: LLMClient | None = None,
         packs: list[str] | None = None,
         service_per_call: bool = False,
@@ -618,6 +620,7 @@ class ToolLoopAgent:
         self.assemble = assemble
         self.temperature = temperature
         self.tools = tools
+        self.turn_timeout_seconds = turn_timeout_seconds
         self.max_iterations = max_iterations
         self.client = client or get_llm_client()
         self.packs = packs or []
@@ -819,6 +822,7 @@ class ToolLoopAgent:
         # pairs, so corrections have the full candidate and prior evidence.
         observation_tail: list[dict] = []
         batch_keys: dict[int, tuple[str, str]] = {}
+        sent_images: set[str] = set()
         media_summaries: dict[int, tuple[str, int]] = {}
         # Repair-label truthfulness (交互完整性批 ②): set by the rejection
         # paths below, cleared at each iteration's top — on_repair marks a
@@ -911,6 +915,8 @@ class ToolLoopAgent:
         assembled_result_count = 0
         prev_iteration_had_rejection = False
         trace = turn_trace.collector()
+        deadline = (asyncio.get_running_loop().time() + self.turn_timeout_seconds
+                    if self.turn_timeout_seconds is not None else None)
         for iteration in range(self.max_iterations):
             if trace is not None:
                 trace.iterations = iteration + 1
@@ -935,8 +941,8 @@ class ToolLoopAgent:
                     summarized.append(observation_tail[index]["tool_call_id"])
             batch_keys.clear()
 
-            # Keep the latest two observations and show every fresh parallel result once.
-            for index in list(media_summaries)[:-2]:
+            # Each fresh media observation reaches the model once. Keep its text on later iterations.
+            for index in list(media_summaries):
                 summary_text, added_iter = media_summaries[index]
                 if added_iter >= iteration - 1:
                     continue
@@ -1021,6 +1027,13 @@ class ToolLoopAgent:
                 shared = [*shared, {"role": "user", "content": observation_wire_content(
                     ToolObservation(assembled.context, images=assembled.media)
                 )}]
+            if deadline is not None and not soft_landing:
+                left = deadline - asyncio.get_running_loop().time()
+                if 0 < left < self.turn_timeout_seconds / 2:
+                    shared.append({"role": "user", "name": "application_context", "content": (
+                        f"本轮剩余处理时间约 {int(left)} 秒。集中完成用户点名的交付。"
+                        "已有初稿时，把必要局改合并提交，给最新版本留出审片、导出或用户授权的时间。"
+                    )})
             if soft_landing:
                 shared = [
                     *shared,
@@ -1093,6 +1106,21 @@ class ToolLoopAgent:
                 project_start = feedback_start + len(feedback)
                 messages = [base_messages[0], *history_messages, *opening,
                             *round_dialogue, *observation_tail, *feedback, *shared]
+            for index, message in enumerate(messages):
+                parts = message.get("content")
+                if not isinstance(parts, list):
+                    continue
+                projected = []
+                for part in parts:
+                    if part.get("type") == "image_url":
+                        digest = hashlib.sha256(part["image_url"]["url"].encode()).hexdigest()
+                        if digest in sent_images:
+                            projected.append({"type": "text", "text": "Image already shown in this turn."})
+                            continue
+                        sent_images.add(digest)
+                    projected.append(part)
+                if projected != parts:
+                    messages[index] = {**message, "content": projected}
             assembly = {
                 "agent": self.name, "iteration": iteration, "max_iterations": self.max_iterations,
                 "system_sources": [
@@ -1145,29 +1173,38 @@ class ToolLoopAgent:
                 context_usage = ContextUsage(text_cost(messages) + text_cost(round_specs), estimated=True)
                 await _emit(on_loop_event, context_usage)
             try:
-                with bind_model_prompt(assembly):
-                    if streaming:
-                        result = await self.client.generate_stream_with_tools(
-                            messages=messages,
-                            tools=round_specs,
-                            temperature=self.temperature,
-                            thinking=thinking,
-                            on_delta=on_delta if assembled.stream_prose else None,
-                            on_reasoning=on_reasoning,
-                            on_tool_call=None if self.service_per_call else on_tool_call,
-                        )
-                    else:
-                        result = await self.client.generate_with_tools(
-                            messages=messages,
-                            tools=round_specs,
-                            temperature=self.temperature,
-                            thinking=thinking,
-                        )
-                        for tool_call in (() if self.service_per_call else result.tool_calls):
-                            await _emit(on_tool_call, tool_call.name)
+                inference_timeout = asyncio.timeout_at(deadline)
+                async with inference_timeout:
+                    with bind_model_prompt(assembly):
+                        if streaming:
+                            result = await self.client.generate_stream_with_tools(
+                                messages=messages,
+                                tools=round_specs,
+                                temperature=self.temperature,
+                                thinking=thinking,
+                                on_delta=on_delta if assembled.stream_prose else None,
+                                on_reasoning=on_reasoning,
+                                on_tool_call=None if self.service_per_call else on_tool_call,
+                            )
+                        else:
+                            result = await self.client.generate_with_tools(
+                                messages=messages,
+                                tools=round_specs,
+                                temperature=self.temperature,
+                                thinking=thinking,
+                            )
+                            for tool_call in (() if self.service_per_call else result.tool_calls):
+                                await _emit(on_tool_call, tool_call.name)
                 if report_context and result.prompt_tokens is not None:
                     context_usage = ContextUsage(result.prompt_tokens, estimated=False)
                     await _emit(on_loop_event, context_usage)
+            except TimeoutError:
+                if not inference_timeout.expired():
+                    raise
+                # No tool is executing at this boundary. Settle from the actual saved state.
+                await _emit(on_loop_event, LoopExhausted(iterations=iteration + 1))
+                return _finish(LoopResult(prose="", tool_name=None, params=None, calls=calls,
+                                          iterations=iteration + 1, exhausted=True))
             except LLMSchemaError as e:
                 # The truncation signature (finish_reason=tool_calls but
                 # arguments hit EOF) — schema class: absorbed into the loop
@@ -1290,6 +1327,26 @@ class ToolLoopAgent:
                     )
                 )
             batched = len(result.tool_calls) > 1
+            defer_export = False
+            if batched and any(c.name == "export_video" for c in result.tool_calls):
+                from app.chat.editor import WRITE_TOOLS
+
+                for call in result.tool_calls:
+                    if call.name in WRITE_TOOLS or call.name in {"create_video", "apply_composition_edits"}:
+                        defer_export = True
+                        break
+                    if call.name == "generate_sfx":
+                        args = _unwrap_item_dialect(call.arguments, parameter_schemas.get(call.name))
+                        items = args.get("items", [args])
+                        if isinstance(items, list) and any(
+                            isinstance(item, dict) and (
+                                item.get("place_at_seconds") is not None or item.get("align_peak_at_seconds") is not None
+                            ) for item in items
+                        ):
+                            defer_export = True
+                            break
+            if defer_export:
+                prose = ""
             terminals = {"ask_user", "answer"}
             collaboration_batch = (batched and sum(c.name in terminals for c in result.tool_calls) == 1
                                    and all(c.name in terminals | {"update_steps", "set_step_status", "update_focus"} for c in result.tool_calls))
@@ -1335,6 +1392,8 @@ class ToolLoopAgent:
             )
             if group_id:
                 for index, (request, wire) in enumerate(zip(result.tool_calls, wire_calls, strict=True)):
+                    if defer_export and request.name == "export_video":
+                        continue
                     declared = by_name.get(request.name)
                     presentation = declared.presentation if declared else None
                     if presentation is not None and presentation.kind in ("focus", "steps"):
@@ -1417,12 +1476,12 @@ class ToolLoopAgent:
                 if members:
                     await _emit(on_loop_event, BatchDeclared(tuple(members.values())))
 
-            async def remember(call, call_id, observation, executed_arguments=None, *,
+            async def remember(call, call_id, observation, executed_arguments=None, *, deferred=False,
                                candidate_record: CandidateRecord | None = None,
                                candidate_active: bool = True,
                                target_tool: str | None = None):
                 nonlocal prev_iteration_had_rejection
-                if not observation.ok:
+                if not observation.ok and not deferred:
                     prev_iteration_had_rejection = True
                 if group_id and call_id in members and call_id not in started:
                     await _emit(on_loop_event, replace(members[call_id], state="not_executed"))
@@ -1545,13 +1604,22 @@ class ToolLoopAgent:
             execution_order = list(enumerate(result.tool_calls))
             if collaboration_batch:
                 execution_order.sort(key=lambda pair: pair[1].name in terminals)
-            for call_index, call in execution_order:
+            elif defer_export:
+                execution_order.sort(key=lambda pair: pair[1].name == "export_video")
+            batch_saved = False
+            for position, (call_index, call) in enumerate(execution_order):
                 call_id = call.id or f"call_{iteration}_{call_index}"
                 prose = response_prose if not prose_handled else ""
                 if collaboration_batch:
                     prose = response_prose if call.name in terminals else ""
                 calls.append(call.name)
                 tool = by_name.get(call.name)
+                if defer_export and call.name == "export_video":
+                    saved = "The new version is saved." if batch_saved else "Check the edit results."
+                    await remember(call, call_id, ToolObservation(
+                        f"Export deferred. {saved} Review or confirm the current version, "
+                        "then call export_video in the next iteration.", ok=False), deferred=True)
+                    continue
                 if group_id and tool and (tool.terminal or not tool.batchable):
                     await remember(call, call_id, ToolObservation(
                         "Not executed. Review the sibling results, then submit this action separately.", ok=False))
@@ -1603,7 +1671,7 @@ class ToolLoopAgent:
                 # scene-program kind. Speech is projected through the content channel.
                 raw = dict(call.arguments)
                 habit_prose = raw.pop("prose", None) or ""
-                if not prose_handled and not prose.strip() and isinstance(habit_prose, str):
+                if not defer_export and not prose_handled and not prose.strip() and isinstance(habit_prose, str):
                     prose = habit_prose
                 is_correction = call.name == CORRECTION_TOOL_NAME
                 if not is_correction:
@@ -1868,7 +1936,7 @@ class ToolLoopAgent:
                             r for r in active_rejections if r.tool_name != dispatch_name
                         ]
                     if outcome.ok and outcome.version_saved:
-                        version_saved = True
+                        version_saved = batch_saved = True
                     last_read_name = dispatch_name
                     accepted_reads.append(dispatch_name)
                     observation_results.append((dispatch_name, outcome.ok))
@@ -1913,8 +1981,7 @@ class ToolLoopAgent:
                                                        iterations=iteration + 1, calls=calls)
                             continue
                         if group_id:
-                            for call_index in range(call_index + 1, len(wire_calls)):
-                                remaining = result.tool_calls[call_index]
+                            for call_index, remaining in execution_order[position + 1:]:
                                 calls.append(remaining.name)
                                 await remember(remaining, wire_calls[call_index]["id"], ToolObservation(
                                     "Not executed. The turn paused for user input.", ok=False))

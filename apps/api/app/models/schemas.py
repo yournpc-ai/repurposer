@@ -1064,19 +1064,22 @@ class VideoSegmentScrubTarget(BaseModel):
         return self
 
 
-class VideoRangeScrubTarget(BaseModel):
+class PreviewWindow(BaseModel):
     """A bounded playback window in composition time."""
 
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["range"] = "range"
     start_seconds: float = Field(ge=0, allow_inf_nan=False)
     end_seconds: float = Field(gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _bounded(self):
-        if not 0 < self.end_seconds - self.start_seconds <= 12:
-            raise ValueError("Choose a positive preview window of up to 12 seconds.")
+        if self.end_seconds <= self.start_seconds:
+            raise ValueError("Preview end_seconds must follow start_seconds.")
         return self
+
+
+class VideoRangeScrubTarget(PreviewWindow):
+    kind: Literal["range"] = "range"
 
 
 class VideoObjectScrubTarget(BaseModel):

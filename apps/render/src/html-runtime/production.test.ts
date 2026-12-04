@@ -7,7 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { evaluateSourceTicksAtFrame } from "@rookie/video-spec";
 import { mediaBinaries, runFfmpeg, runFfprobe, verifyAudioWindow } from "../ffmpeg";
-import { prepareHtmlBundle, renderVideo } from "../video";
+import { captureFrames, prepareHtmlBundle, renderVideo } from "../video";
 import { createPage, launchChrome } from "./cdp";
 import { createCdpRenderer, type CdpObserver } from "./cdp-renderer";
 import { minuteFixture, orbitDiagram, sha256 } from "./acceptance-fixture";
@@ -53,6 +53,11 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     const sample = (kind: string, frame: number) => path.join(dir, kind + "-" + frame + ".png");
     const sources: SourceProof[] = [], coldPages: PageReport[] = [], hotPages: PageReport[] = [];
     const counted = new Set<number>();
+    const reviewStart = performance.now();
+    const reviewTimes = [0, 163, 337, 720, 1320, 1799];
+    const review = await captureFrames(spec, reviewTimes);
+    const reviewSeconds = (performance.now() - reviewStart) / 1000;
+    assert.deepEqual(review.frames.map(frame => frame.frame), reviewTimes);
     const coldStart = performance.now();
     const cold = await renderVideo(spec, dir, "cold", undefined, { sceneCacheDir, audioCacheDir, observer: {
       frame: async (frame, bytes) => {
@@ -63,6 +68,7 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     } });
     const coldSeconds = (performance.now() - coldStart) / 1000;
     console.log("COLD", JSON.stringify({ seconds: coldSeconds, frames: counted.size, scenes: cold.sceneCache, audio: cold.audioCache }));
+    t.diagnostic(`Same 60 s / 1080p composition: six-frame review ${reviewSeconds.toFixed(2)} s, full MP4 ${coldSeconds.toFixed(2)} s (${(coldSeconds/reviewSeconds).toFixed(1)}x)`);
     assert.equal(cold.engine, "html"); assert.equal(counted.size, 1800);
     assert.equal(cold.sceneCache.length, 15); assert.ok(cold.sceneCache.every(s => !s.hit));
     assert.equal(cold.audioCache?.hit, false);

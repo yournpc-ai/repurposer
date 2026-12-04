@@ -45,15 +45,8 @@ class ScrubTargetError(ValueError):
 def snap_preview_range_to_transitions(
     content: CompositionContent,
     target: VideoRangeScrubTarget,
-    *,
-    max_window_seconds: float = 12.0,
 ) -> tuple[VideoRangeScrubTarget, bool]:
-    """Resolve a preview_range edge that bisects a centered transition without violating the window cap.
-
-    Prefers expanding outward to include the full transition when doing so fits inside
-    ``max_window_seconds`` and composition bounds; otherwise pulls the straddled edge
-    inward to avoid the [0, 12] <-> [0, 12.4] deadlock.
-    """
+    """Include any centered transitions intersected by the requested window."""
     owners = [(track, clip) for track in content.timeline.tracks for clip in track.clips]
     if not owners or not content.timeline.transitions:
         return target, False
@@ -65,53 +58,20 @@ def snap_preview_range_to_transitions(
         return target, False
 
     by_id = {clip.clip_id: clip for _, clip in owners}
-    max_ticks = round(max_window_seconds * rate)
-    # 1 output frame in ticks so outward inclusion never misses transitions.py's round-half-up frame bounds.
     frame_ticks = (rate * content.settings.fps.den + content.settings.fps.num - 1) // content.settings.fps.num
-    orig_start, orig_end = start, end
-
-    for _ in range(4):
-        changed = False
+    original = start, end
+    while True:
+        previous = start, end
         for transition in content.timeline.transitions:
-            outgoing = by_id.get(transition.from_clip_id)
-            if outgoing is None:
-                continue
-            cut = outgoing.range.end
-            before = transition.duration // 2
-            after = transition.duration - before
-            t_start, t_end = cut - before, cut + after
-            inc_start = max(0, t_start - frame_ticks)
-            inc_end = min(timeline_end, t_end + frame_ticks)
-            # Complete inclusion (with 1-frame rounding guard) or complete exclusion: already safe.
-            if (start <= inc_start and inc_end <= end) or end <= t_start or start >= t_end:
-                continue
-            # End edge straddles transition (or misses 1-frame guard): expand outward if within cap & bounds, else pull inward.
-            if start <= t_start and t_start < end < inc_end:
-                if inc_end <= timeline_end and (inc_end - start) <= max_ticks:
-                    end = inc_end
-                    changed = True
-                elif t_start > start:
-                    end = t_start
-                    changed = True
-            # Start edge straddles transition (or misses 1-frame guard): expand outward if within cap & bounds, else pull inward.
-            elif inc_start < start < t_end and t_end <= end:
-                if inc_start >= 0 and (end - inc_start) <= max_ticks:
-                    start = inc_start
-                    changed = True
-                elif end > t_end:
-                    start = t_end
-                    changed = True
-            # Window sits strictly inside a single transition.
-            elif t_start < start < end < t_end:
-                if 0 <= inc_start and inc_end <= timeline_end and (inc_end - inc_start) <= max_ticks:
-                    start, end = inc_start, inc_end
-                    changed = True
-        if not changed:
+            cut = by_id[transition.from_clip_id].range.end
+            first = cut - transition.duration // 2
+            last = first + transition.duration
+            if start < last and first < end:
+                start = min(start, max(0, first - frame_ticks))
+                end = max(end, min(timeline_end, last + frame_ticks))
+        if previous == (start, end):
             break
-
-    if (start, end) == (orig_start, orig_end) or not (0 <= start < end <= timeline_end):
-        return target, False
-    if (end - start) > max_ticks:
+    if original == (start, end):
         return target, False
     return (
         VideoRangeScrubTarget(
@@ -230,7 +190,7 @@ def project_video_scrub(
                 rate = content.settings.timebase
                 raise ScrubTargetError(
                     f"Include the complete transition at {(cut - before) / rate:g}–{(cut + after) / rate:g} seconds "
-                    f"(or end at ≤ {(cut - before) / rate:g}s / start at ≥ {(cut + after) / rate:g}s to stay within 12s)."
+                    f"(or end at ≤ {(cut - before) / rate:g}s / start at ≥ {(cut + after) / rate:g}s)."
                 )
 
     scenes = []
@@ -381,22 +341,24 @@ async def enrich_video_scrub(
     return {**read, "scrub": target.model_dump(mode="json"), "video_preview": preview}
 
 
-async def render_preview(spec: dict) -> bytes:
+async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
     from app.config import settings
 
     if spec.get("fonts"):
         from app.tools.video.preparation import ensure_font_resources
-
-        await ensure_font_resources()
-    endpoint = settings.render_url.removesuffix("/render") + "/preview"
+        await ensure_font_resources({font["digest"] for font in spec["fonts"]})
+    endpoint = settings.render_url.removesuffix("/render") + "/" + route
     try:
         async with httpx.AsyncClient(timeout=settings.render_timeout_seconds, trust_env=False) as client:
-            response = await client.post(endpoint, json={"spec": spec})
+            response = await client.post(endpoint, json={"spec": spec, **fields})
+            response.raise_for_status()
+            return response
     except httpx.HTTPError as exc:
-        raise ScrubTargetError(f"continuous preview request failed: {type(exc).__name__}") from exc
-    if response.status_code != 200:
-        raise ScrubTargetError(f"continuous preview failed with renderer status {response.status_code}")
-    return response.content
+        raise ScrubTargetError(f"Preview renderer request failed ({type(exc).__name__}).") from exc
+
+
+async def render_preview(spec: dict) -> bytes:
+    return (await _preview_request("preview", spec)).content
 
 
 def source_geometry(content, clip, source_width, source_height):
@@ -574,10 +536,13 @@ def preview_sample_frames(intervals):
     if len(intervals) <= 2:
         return sorted({index for start, end in intervals
                        for index in (start, (start + end - 1) // 2, end - 1)})
-    if len(intervals) <= 6:
-        return [(start + end - 1) // 2 for start, end in intervals]
-    return [(intervals[i * (len(intervals) - 1) // 5][0]
-             + intervals[i * (len(intervals) - 1) // 5][1] - 1) // 2 for i in range(6)]
+    # Include the window boundaries even when there are many cuts.
+    middle = intervals if len(intervals) <= 4 else intervals[1:-1]
+    if len(middle) > 4:
+        middle = [middle[round(i * (len(middle) - 1) / 3)] for i in range(4)]
+    samples = {intervals[0][0], intervals[-1][1] - 1}
+    samples.update((start + end - 1) // 2 for start, end in middle)
+    return sorted(samples)
 
 
 def sampled_frame_facts(frames, *, background):
@@ -599,7 +564,7 @@ def sampled_frame_facts(frames, *, background):
                 "right": current.width - bounds[2], "bottom": current.height - bounds[3],
             } if bounds else None),
             "seconds": seconds,
-            "jpeg_sha256": hashlib.sha256(jpeg).hexdigest(),
+            "frame_sha256": hashlib.sha256(jpeg).hexdigest(),
             "pixel_difference_from_previous_bbox_px": (
                 None if previous is None else list(ImageChops.difference(previous, current).getbbox() or ())
             ),
@@ -608,189 +573,77 @@ def sampled_frame_facts(frames, *, background):
     return facts
 
 
-def _audio_window_facts(video: bytes, spec: dict, bounds_start: float, fps: Fraction) -> dict:
-    """Deterministic time-window energy bins & dialogue/SFX/BGM overlap hints."""
-    import math
-    import numpy as np
-
-    audio_clips = [
-        {
-            "clip_id": clip["clip_id"],
-            "role": track["role"],
-            "from": round(bounds_start + float(Fraction(clip["start_frame"], 1) / fps), 3),
-            "to": round(bounds_start + float(Fraction(clip["end_frame"], 1) / fps), 3),
-            "gain_db": float((clip.get("object") or {}).get("gain_db", 0.0)),
-        }
-        for track in spec.get("tracks", [])
-        if track.get("kind") == "audio"
-        for clip in track.get("clips", [])
-    ]
-
-    bins: list[dict] = []
-    overall_peak_db = -96.0
-    try:
-        with av.open(io.BytesIO(video)) as container:
-            astream = next(iter(container.streams.audio), None)
-            if astream is not None:
-                chunks = []
-                sr = int(astream.rate or 48000)
-                for frame in container.decode(astream):
-                    arr = frame.to_ndarray()
-                    if arr.ndim == 2:
-                        # Handle planar (C, N) vs packed (1, N*C)
-                        if arr.shape[0] <= 8 and arr.shape[1] > arr.shape[0]:
-                            mono = arr.astype(np.float32).mean(axis=0)
-                        else:
-                            mono = arr.astype(np.float32).reshape(-1, max(1, len(astream.layout.channels))).mean(axis=1)
-                    else:
-                        mono = arr.astype(np.float32)
-                    if np.issubdtype(arr.dtype, np.integer):
-                        info = np.iinfo(arr.dtype)
-                        mono = mono / float(max(abs(info.min), abs(info.max)))
-                    chunks.append(mono)
-                if chunks:
-                    pcm = np.concatenate(chunks)
-                    win = max(1, int(round(sr * 0.5)))
-                    for i in range(0, len(pcm), win):
-                        seg = pcm[i : i + win]
-                        if len(seg) == 0:
-                            continue
-                        peak = float(np.max(np.abs(seg)))
-                        rms = float(np.sqrt(np.mean(seg * seg)))
-                        peak_db = round(20.0 * math.log10(peak), 2) if peak > 1e-6 else -96.0
-                        rms_db = round(20.0 * math.log10(rms), 2) if rms > 1e-6 else -96.0
-                        if peak_db > overall_peak_db:
-                            overall_peak_db = peak_db
-                        bins.append({
-                            "from": round(bounds_start + i / sr, 3),
-                            "to": round(bounds_start + (i + len(seg)) / sr, 3),
-                            "rms_dbfs": rms_db,
-                            "peak_dbfs": peak_db,
-                        })
-    except av.FFmpegError:
-        pass
-
-    warnings: list[str] = []
-    if overall_peak_db > -1.0:
-        warnings.append(f"Mixed audio peaks at {overall_peak_db} dBFS (close to 0 dBFS clipping); lower music or SFX gain_db.")
-    dialogues = [c for c in audio_clips if c["role"] == "dialogue"]
-    for d in dialogues:
-        for other in audio_clips:
-            if other["role"] == "dialogue":
-                continue
-            ov_start = max(d["from"], other["from"])
-            ov_end = min(d["to"], other["to"])
-            if ov_end <= ov_start:
-                continue
-            if other["role"] == "music" and other["gain_db"] > -12.0:
-                warnings.append(
-                    f"Music clip {other['clip_id']} ({other['gain_db']:+g} dB) overlaps dialogue {d['clip_id']} "
-                    f"during {ov_start:g}-{ov_end:g}s; keep BGM around -16 to -20 dB under narration."
-                )
-            elif other["role"] == "effect" and other["gain_db"] > -6.0:
-                warnings.append(
-                    f"SFX clip {other['clip_id']} ({other['gain_db']:+g} dB) overlaps dialogue {d['clip_id']} "
-                    f"during {ov_start:g}-{ov_end:g}s; lower SFX gain_db or soften tone if it masks speech."
-                )
-
-    return {
-        "audio_clips_in_window": audio_clips,
-        "audio_windows": bins,
-        "masking_warnings": warnings,
-    }
-
-
-async def saved_preview_media(preview: dict, version_id: UUID, *, playback_prefix: str):
-    """Return the actual playback range and identify the media delivered to the model."""
+async def saved_preview_media(previews: list[dict], version_id: UUID):
+    """Take at most six samples across all windows. Each window still receives an audio measurement."""
+    from PIL import Image, ImageDraw
     from app.providers.llm import get_llm_client
 
-    bounds = preview["scope"]["source_range_seconds"]
-    spec = preview["video_spec"]
-    video = await render_preview(spec)
-    from app.tools.video.review import ReviewError, _decode_frame, _jpeg
+    if not get_llm_client().capabilities.supports_tool_result_images:
+        raise ScrubTargetError("The configured model cannot inspect preview frames.")
+    candidates = []
+    for i, preview in enumerate(previews):
+        spec = preview["video_spec"]
+        cuts = {0, spec["duration_frames"]}
+        for track in spec["tracks"]:
+            if track["kind"] == "visual":
+                for clip in track["clips"]:
+                    cuts.update((clip["start_frame"], clip["end_frame"]))
+        edges = sorted(c for c in cuts if 0 <= c <= spec["duration_frames"])
+        for frame in preview_sample_frames(list(zip(edges, edges[1:]))):
+            candidates.append((i, frame))
+    if len(candidates) > 6:
+        candidates = [candidates[round(i * (len(candidates) - 1) / 5)] for i in range(6)]
 
-    if not video or len(video) > 32 * 1024 * 1024:
-        raise ScrubTargetError("The rendered preview is empty or exceeds its evidence budget.")
-    fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
-    clips = [clip for track in spec["tracks"] if track["kind"] == "visual" for clip in track["clips"]]
-    cuts = sorted({0, spec["duration_frames"], *(max(0, min(spec["duration_frames"], c[k])) for c in clips for k in ("start_frame", "end_frame"))})
-    intervals = [(start, end) for start, end in zip(cuts, cuts[1:]) if start < end]
-    frames = []
-    try:
-        with av.open(io.BytesIO(video)) as container:
-            stream = next(iter(container.streams.video), None)
-            if stream is None:
-                raise ScrubTargetError("The preview contains no video stream.")
-            has_audio = bool(container.streams.audio)
-            for index in preview_sample_frames(intervals):
-                target = Fraction(index, 1) / fps
-                frame, actual = _decode_frame(container, stream, target, fps)
-                frames.append((_jpeg(frame), round(bounds["start"] + float(actual), 6)))
-    except (av.FFmpegError, ReviewError) as exc:
-        raise ScrubTargetError("Could not decode evidence frames from the rendered window.") from exc
-    capabilities = get_llm_client().capabilities
-    caption = f"Saved version {version_id}, composition seconds {bounds}."
-    media = []
-    # MiniMax rejected a real half-second H.264/AAC clip (HTTP 400) even
-    # as a standalone input. Keep the exact user window and label the still.
-    if capabilities.supports_video_input and bounds["end"] - bounds["start"] >= 1:
-        media.append(MediaInput(
-            type=MediaInputType.VIDEO, mime="video/mp4", caption=caption,
-            data_url="data:video/mp4;base64," + base64.b64encode(video).decode("ascii"),
-        ))
-    if capabilities.supports_tool_result_images:
-        from PIL import Image, ImageDraw
-        # The timestamps travel inside the pixels as well as in the wire.
-        # A provider may sample the MP4 at a different cadence or resize it.
-        width, height = (640, 382) if len(frames) <= 3 else (320, 200)
-        columns = min(len(frames), 2)
-        sheet = Image.new("RGB", (width * columns, height * ((len(frames) + 1) // 2)))
-        draw = ImageDraw.Draw(sheet)
-        for i, (jpeg, seconds) in enumerate(frames):
-            with Image.open(io.BytesIO(jpeg)) as img:
-                img.thumbnail((width, height - 22))
-                x, y = (i % columns) * width, (i // columns) * height
-                sheet.paste(img, (x + (width - img.width) // 2, y))
-                draw.text((x + 4, y + height - 18), f"{seconds:g} s", fill="white")
-        out = io.BytesIO()
-        sheet.save(out, format="JPEG", quality=90)
-        media.append(MediaInput(
-            type=MediaInputType.IMAGE, mime="image/jpeg",
-            caption=f"Current frames decoded from version {version_id}, labelled with absolute composition seconds.",
-            data_url="data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii"),
-        ))
-    evidence = {
-        "version_id": str(version_id), "scope": preview["scope"],
-        "mp4_sha256": hashlib.sha256(video).hexdigest(),
-        "sample_seconds": [time for _, time in frames],
+    frames, windows = [], []
+    for i, preview in enumerate(previews):
+        spec = preview["video_spec"]
+        bounds = preview["scope"]["source_range_seconds"]
+        indices = [frame for window, frame in candidates if window == i]
+        result = (await _preview_request("preview-frames", spec, frames=indices)).json()
+        if [row["frame"] for row in result["frames"]] != indices:
+            raise ScrubTargetError("Renderer returned different review frames than requested.")
+        fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
+        sampled_seconds = []
+        for row in result["frames"]:
+            seconds = round(bounds["start"] + float(row["frame"] / fps), 6)
+            frames.append((base64.b64decode(row["png"], validate=True), seconds))
+            sampled_seconds.append(seconds)
+        windows.append({"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": result["audio"]})
+
+    width, height = (640, 382) if len(frames) <= 3 else (320, 200)
+    columns = min(len(frames), 2)
+    sheet = Image.new("RGB", (width * columns, height * ((len(frames) + columns - 1) // columns)))
+    draw = ImageDraw.Draw(sheet)
+    for i, (png, seconds) in enumerate(frames):
+        with Image.open(io.BytesIO(png)) as img:
+            img.thumbnail((width, height - 22))
+            x, y = (i % columns) * width, (i // columns) * height
+            sheet.paste(img, (x + (width - img.width) // 2, y))
+            draw.text((x + 4, y + height - 18), f"{seconds:g} s", fill="white")
+    out = io.BytesIO()
+    sheet.save(out, format="PNG")
+    data = out.getvalue()
+    media = MediaInput(type=MediaInputType.IMAGE, mime="image/png",
+                       caption="Saved composition, sampled at the labelled times.",
+                       data_url="data:image/png;base64," + base64.b64encode(data).decode("ascii"))
+    return (media,), {
+        "version_id": str(version_id), "windows": windows, "window_count": len(windows),
+        "sheet_sha256": hashlib.sha256(data).hexdigest(), "sample_seconds": [s for _, s in frames],
         "sample_frames": sampled_frame_facts(frames, background=spec["background"]),
-        "visual_windows": [
-            {"from": round(bounds["start"] + float(start / fps), 6),
-             "to": round(bounds["start"] + float(end / fps), 6),
-             "active_clips": [c["clip_id"] for c in clips if c["start_frame"] <= start < c["end_frame"]]}
-            for start, end in intervals
-        ],
-        "model_media": [item.type for item in media],
-        "audio_available_to_model": capabilities.understands_video_audio and any(
-            item.type == MediaInputType.VIDEO for item in media
-        ),
+        "audio_available_to_model": False,
     }
-    evidence["audio_stream_present"] = has_audio
-    if has_audio:
-        import asyncio
-        from app.tools.video.media_analysis import analyze_audio_bytes
 
-        measured = await asyncio.to_thread(analyze_audio_bytes, video, snapshot_id=str(version_id),
-                                           requested_probes=["decode", "pcm_stats", "loudness"])
-        evidence["mixed_audio"] = {k: measured.media_facts[k] for k in ("decode", "pcm_stats", "loudness")}
-        evidence.update(await asyncio.to_thread(_audio_window_facts, video, spec, bounds["start"], fps))
+
+async def save_playback(preview, version_id, prefix):
     from botocore.exceptions import BotoCoreError, ClientError
     from app.providers import storage
 
-    key = f"{playback_prefix}/{version_id}/{evidence['mp4_sha256']}.mp4"
+    video = await render_preview(preview["video_spec"])
+    if not video:
+        raise ScrubTargetError("The renderer returned an empty playback clip.")
+    key = f"{prefix}/{version_id}/{hashlib.sha256(video).hexdigest()}.mp4"
     try:
         await storage.save(key, video, content_type="video/mp4")
     except (BotoCoreError, ClientError, OSError) as exc:
         raise ScrubTargetError("Could not save the rendered range for playback.") from exc
-    evidence["playback_url"] = storage.public_url(key)
-    return tuple(media), evidence
+    return storage.public_url(key)

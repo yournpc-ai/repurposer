@@ -96,6 +96,7 @@ type Options = {
   mode: RuntimeMode; scenes: RuntimeManifest["scenes"][number][]; audioBuses: AudioBusGroup[];
   resolveAsset(url: string): string | Promise<string>; runtime: SceneDigestInput["runtime"];
   parentOrigin?: string;
+  sampleFrames?: readonly number[];
 };
 
 async function hashFile(file: string) {
@@ -176,7 +177,7 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   };
   await write("assets/spec.json", json(spec));
   if (options.mode === "export_offline") {
-    const frames = await prepareSourceFrames(directory, spec, [...assets].map(([path, sha256]) => ({path, sha256})));
+    const frames = await prepareSourceFrames(directory, spec, [...assets].map(([path, sha256]) => ({path, sha256})), options.sampleFrames);
     for (const f of frames) assets.set(f.path, f.sha256);
   }
   const config = { spec, scenes, audioBuses, version, parentOrigin: options.parentOrigin };

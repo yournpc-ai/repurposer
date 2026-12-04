@@ -41,7 +41,7 @@ from app.editing.timing import SOURCE_TIMEBASE, ticks_to_frames
 SPEC_FORMAT = 1
 # Current production policy, mirrored by apps/render's VIDEO_MAX_FRAMES.
 # This is not a permanent Composition schema limit.
-VIDEO_MAX_FRAMES = 3600
+VIDEO_MAX_FRAMES = 18000
 
 
 class CompileError(ValueError):

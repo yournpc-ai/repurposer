@@ -45,7 +45,7 @@ async def export(database, monkeypatch):
         receipt.seq, receipt.turn_id = 3, opening.id
         db.add(MessageSeqCounter(conversation_id=receipt.conversation_id, last_seq=3))
         receipt.intent = {**receipt.intent, "tool": "export_video",
-                          "export_preview": {**ref, "model_media": True, "mp4_sha256": "a" * 64}}
+                          "export_preview": {**ref, "model_media": True, "sheet_sha256": "a" * 64}}
         await export_jobs.enqueue_export(db, await db.get(Project, pid), receipt, spec, 8)
         await db.commit()
         return SimpleNamespace(owner=owner, pid=pid, turn=opening.id, rid=rid,

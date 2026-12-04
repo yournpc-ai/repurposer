@@ -94,7 +94,7 @@ async def enqueue_export(db, project, receipt, spec, credits):
         composition is None
         or str(composition.current_version_id) != ref["composition_version_id"]
         or not preview.get("model_media")
-        or not preview.get("mp4_sha256")
+        or not preview.get("sheet_sha256")
         or any(preview.get(k) != v for k, v in ref.items())
     ):
         raise ValueError("Export authorization does not match the observed version.")

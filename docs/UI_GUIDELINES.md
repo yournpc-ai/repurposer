@@ -111,7 +111,8 @@ Home 示例预填可编辑的普通语言。旧配方卡和货架布局保留在
 - **`_app` 下页面用 `flex-1` 填满视口，永不 `min-h-svh` / `min-h-screen`**：`SidebarInset` 是 `min-h-svh` flex 列（无全局 header，ADR-046），`flex-1` 让页面贴着它；更高内容滚动窗口。**例外——home 是固定 app-shell 面**：根 `h-svh` 永不滚动；**一个内部 scrollport**（`no-scrollbar`）容纳一切——hero 舞台（纯 in-flow 随滚动离场）、composer（滚动坍缩 morph + 滚出后 fixed 钉底 stadium 条，§6 钉底律）与 gallery。未来任何固定面页面同形：根 `h-svh` + 恰好一个内部 scrollport。（落地页 `/` 在 `_app` 外——它的 `min-h-svh` 合法。）
 - 配方货架（两级 tab + 横滑货架）= **in-flow**，在 hero 簇之下自然排布；tabs 轨 `sticky top-0` 吸顶（顶部无其他占位，零测量），钉底 composer 与货架共存视口两端。
 - **输入框独立层律**：输入组永远是独立层，永不与消息流融合——question / 确认 pill 作为自有磨砂层浮在它上方（同一 dock-surface 族）。
-- 手机端 Worked 行的上下外间距各收紧 6px，保留整行触摸区域。提问 Dock 为选项卡预留 8px 边缘，问题标题、页码、自由输入和底部操作保持可见，仅选项列表纵向滚动。
+- 回复内 Worked 行的上下间距在桌面端各为 12px，手机端各为 6px，保留整行触摸区域。复制与评价操作栏的上下间距为其两倍，分别为 24px 和 12px。操作栏位于对话末尾时，由它提供滚动区底部留白。
+- 提问 Dock 为选项卡预留 8px 边缘，问题标题、页码、自由输入和底部操作保持可见，仅选项列表纵向滚动。
 - **集中问题组 QuestionDock**：组标题使用 `text-xs text-muted-foreground`，当前问题使用 `text-sm font-medium`；选项正文常规字重、编号使用 `text-meta-foreground`，行间距 6px、行内 padding 12px。仅在真实目标、对象或授权需要用户澄清时展示持久化问题。每题可直接输入自定义答案，翻页保留输入。每一页直接展示该题的文字和选项。自由输入行与选项共用 `min-h-11`、`px-3 py-3`、`gap-3`、`rounded-md`、`bg-card`，铅笔和编号均占 `size-5`，正文 `text-sm leading-5`；自由输入使用透明底与 `border-subtle`，聚焦 outline 位于整行；分页底栏以细分隔线划区，导航使用 ghost 按钮，末页提交使用主按钮。沿用同一选项问形态，不新增 Dock 组件家族。每页恰好 1 个字段，按钮使用标准 sm 档和 `rounded-md`，选项行允许长文本换行；上一页/下一页保留答案，末页一次提交，页码只用客户端展示。选项点击后自动进入下一题；选中项使用 `bg-primary/10`、`border-primary/25`、`text-primary` 和右侧勾选图标，与默认 `bg-card` 明确区分，末页不自动提交。键盘可操作所有选项和翻页，自由输入 Enter 前进或在末页提交，组合输入法期间不误提交。双主题只用现有 `bg-card` / `bg-accent` / `muted-foreground` token，输入基底显式 `dark:bg-transparent`。草稿以 question.id + group_digest 键保存并随项目写入 sessionStorage，full/panel、preview 转正式行和刷新不丢；preview 被拒整组撤回，× 跳过不伪装成用户答案。
 
 ## 9. 历史结果画布

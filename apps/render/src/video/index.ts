@@ -1,6 +1,8 @@
 // Video family render driver for video-spec.
 // Render visual ranges and the full composition audio independently, then stream-copy both.
 import fs from "node:fs/promises";
+import os from "node:os";
+import { measureFourBuses } from "../four-bus";
 import path from "node:path";
 
 import type { AudioBusGroup } from "@rookie/html-runtime-contract";
@@ -35,6 +37,36 @@ export async function prepareHtmlBundle(spec: VideoSpec, directory: string, opti
   const staged = await stageVideoSpecSources(spec, stage, { prepareSpeedAudio: false });
   const manifest = await compileStagedBundle(staged, directory, options, options.audioBuses ?? defaultAudioBuses, await htmlScenePlan(staged));
   return { staged, manifest };
+}
+
+export async function captureFrames(spec: VideoSpec, frames: number[], audioBuses = defaultAudioBuses) {
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-review-"));
+  try {
+    const staged = await stageVideoSpecSources(spec, undefined, {prepareSpeedAudio: false});
+    const picture = async () => {
+      const shots: {frame: number; png: string}[] = [];
+      if (!frames.length) return shots;
+      const directory = path.join(work, "bundle");
+      // The runtime paints frame zero before accepting the first CDP seek.
+      const sampleFrames = [...new Set([0, ...frames])];
+      const manifest = await compileStagedBundle(staged, directory, {mode: "export_offline", sampleFrames},
+        audioBuses, await htmlScenePlan(staged));
+      const renderer = await createCdpRenderer(directory, manifest, staged);
+      try {
+        await renderer.capture(frames, (frame, png) => { shots.push({frame, png: png.toString("base64")}); },
+          {singlePage: true, scale: Math.min(1, 640 / Math.max(spec.width, spec.height))});
+      } finally { await renderer.close(); }
+      return shots;
+    };
+    const audio = async () => {
+      const {input, sources} = await videoAudioPlan(staged, audioBuses);
+      return measureFourBuses(input, sources, work);
+    };
+    const [shots, levels] = await Promise.allSettled([picture(), audio()]);
+    if (shots.status === "rejected") throw shots.reason;
+    if (levels.status === "rejected") throw levels.reason;
+    return {frames: shots.value, audio: levels.value};
+  } finally { await fs.rm(work, {recursive: true, force: true}); }
 }
 
 /**

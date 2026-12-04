@@ -32,6 +32,7 @@ export interface BundleOptions {
   parentOrigin?: string;
   allowedMediaOrigins?: readonly string[];
   audioBuses?: AudioBusGroup[];
+  sampleFrames?: readonly number[];
 }
 
 export async function htmlScenePlan(staged: VideoSpec) {
@@ -48,6 +49,6 @@ export async function htmlScenePlan(staged: VideoSpec) {
 export async function compileStagedBundle(staged: VideoSpec, directory: string, options: BundleOptions, buses: AudioBusGroup[],
   plan: Awaited<ReturnType<typeof htmlScenePlan>>) {
   return compileRuntimeBundle(staged, directory, {
-    mode: options.mode, parentOrigin: options.parentOrigin, audioBuses: buses, resolveAsset: stagedFile, ...plan,
+    mode: options.mode, sampleFrames: options.sampleFrames, parentOrigin: options.parentOrigin, audioBuses: buses, resolveAsset: stagedFile, ...plan,
   });
 }

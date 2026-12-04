@@ -197,5 +197,7 @@ intent_router = ToolLoopAgent(
     # The current Composition authoring and production tools share one loop.
     tools=[*PLAN_TOOLS, *PLAN_READ_TOOLS],
     max_iterations=42,
+    # Reserve time to persist a truthful close before the client’s twelve-minute turn deadline.
+    turn_timeout_seconds=660,
     service_per_call=True,
 )

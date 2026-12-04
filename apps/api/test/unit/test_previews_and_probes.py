@@ -268,7 +268,7 @@ def test_saved_playback_preserves_empty_time_and_transition_boundaries():
 
     from app.tools.video.preview import snap_preview_range_to_transitions
 
-    # Case 1: Under 12s cap — expands outward to include complete transition + 1-frame rounding guard (0.8–1.2s + 1/30s = 1.2333s).
+    # Expands outward to include complete transition + 1-frame rounding guard (0.8–1.2s + 1/30s = 1.2333s).
     snapped, adjusted = snap_preview_range_to_transitions(
         content, VideoRangeScrubTarget(start_seconds=0.0, end_seconds=1.0)
     )
@@ -277,7 +277,7 @@ def test_saved_playback_preserves_empty_time_and_transition_boundaries():
     assert snapped.end_seconds == pytest.approx(1.2 + 1 / 30)
     assert play(snapped.start_seconds, snapped.end_seconds)["duration_frames"] == 37
 
-    # Case 2: At 12s cap ([0, 12] straddling a centered transition at 11.8–12.2s) — pulls inward to 11.8s instead of deadlocking.
+    # Include the whole transition even when the window grows beyond twelve seconds.
     left.range.end = 12 * 90000
     right.range.start = 12 * 90000
     right.range.end = 16 * 90000
@@ -286,8 +286,8 @@ def test_saved_playback_preserves_empty_time_and_transition_boundaries():
     )
     assert adjusted_cap is True
     assert snapped_cap.start_seconds == pytest.approx(0.0)
-    assert snapped_cap.end_seconds == pytest.approx(11.8)
-    assert play(snapped_cap.start_seconds, snapped_cap.end_seconds)["duration_frames"] == 354
+    assert snapped_cap.end_seconds == pytest.approx(12.2 + 1/30)
+    assert play(snapped_cap.start_seconds, snapped_cap.end_seconds)["duration_frames"] == 367
 
 
 def test_source_geometry_distinguishes_borders_from_actual_source_clipping():
@@ -347,7 +347,7 @@ def test_preview_samples_include_motion_boundaries_without_unbounded_reads():
 
     assert preview_sample_frames([(0, 60)]) == [0, 29, 59]
     assert len(preview_sample_frames([(0, 60), (60, 120)])) == 6
-    assert preview_sample_frames([(0, 30), (30, 60), (60, 90)]) == [14, 44, 74]
+    assert preview_sample_frames([(0, 30), (30, 60), (60, 90)]) == [0, 14, 44, 74, 89]
     assert len(preview_sample_frames([(index * 30, (index + 1) * 30) for index in range(12)])) == 6
 
 
@@ -370,7 +370,7 @@ def test_sampled_frame_facts_distinguish_static_source_from_rendered_movement():
     assert facts[1]["pixel_difference_from_previous_bbox_px"] == []
     assert facts[2]["pixel_difference_from_previous_bbox_px"] == [0, 0, 16, 18]
     assert [fact["seconds"] for fact in facts] == [0.0, 1.0, 1.966667]
-    assert len({fact["jpeg_sha256"] for fact in facts}) == 2
+    assert len({fact["frame_sha256"] for fact in facts}) == 2
 
 
 # --- Rendered-artifact probe gate ---
@@ -748,3 +748,50 @@ def test_unreadable_media_does_not_invent_audio_absence():
     assert audio.present is None and audio.decode_ok is False
     assert [issue.code for issue in issues] == ["AUDIO_DECODE_FAILED"]
 
+
+
+@pytest.mark.asyncio
+async def test_many_review_windows_share_six_frames_and_keep_each_audio_measurement(monkeypatch):
+    import base64
+    import io
+    from PIL import Image
+    from app.tools.video import preview
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 9)).save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode()
+    windows = [{
+        "video_spec": {"duration_frames": 3600, "fps": {"num": 60, "den": 1}, "tracks": [], "background": "#FFFFFF"},
+        "scope": {"source_range_seconds": {"start": n, "end": n + 60}},
+    } for n in range(10)]
+    calls = []
+    async def capture(route, spec, frames):
+        assert route == "preview-frames"
+        calls.append(frames)
+        result = {"frames": [{"frame": i, "png": encoded} for i in frames], "audio": {"window": len(calls)}}
+        return SimpleNamespace(json=lambda: result)
+    monkeypatch.setattr(preview, "_preview_request", capture)
+    monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: SimpleNamespace(
+        capabilities=SimpleNamespace(supports_tool_result_images=True)))
+    images, evidence = await preview.saved_preview_media(windows, VER_ID)
+    assert len(images) == 1 and images[0].mime == "image/png"
+    assert len(evidence["sample_frames"]) == sum(map(len, calls)) == 6
+    assert [w["audio"]["window"] for w in evidence["windows"]] == list(range(1, 11))
+    assert all(len(w["sample_seconds"]) == len(indices) for w, indices in zip(evidence["windows"], calls, strict=True))
+
+
+@pytest.mark.asyncio
+async def test_preview_checks_only_fonts_pinned_by_the_saved_work(monkeypatch):
+    from app.tools.video import preparation
+
+    font = preparation.FONT_FILES[0]
+    keys = []
+    async def exists(key):
+        keys.append(key)
+        return True
+    monkeypatch.setattr(preparation.storage, "exists", exists)
+    result = await preparation.ensure_font_resources({font["digest"]})
+    assert keys == [preparation.font_storage_key(font["filename"], font["digest"])]
+    assert result == {"item_count": 1, "reused_count": 1}
+    with pytest.raises(ValueError, match="unregistered"):
+        await preparation.ensure_font_resources({"f" * 64})

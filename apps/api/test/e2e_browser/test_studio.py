@@ -207,7 +207,7 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
     # still fetches and plays the real scoped video spec from the saved version.
     monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
         (MediaInput(type="video", mime="video/mp4", data_url="data:video/mp4;base64,AA=="),),
-        {"mp4_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
+        {"sheet_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
     )))
     page = studio.page
     studio.script(tool("create_video", {"name": "Bookends", "shots": [
@@ -228,11 +228,11 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
     ranges = [{"start_seconds": 0, "end_seconds": 2}, {"start_seconds": 4, "end_seconds": 6}]
     summary = "Both titles are in the cut."
     studio.script(
-        tool("preview_range", {"start_seconds": 1, "end_seconds": 2}),
+        tool("preview_range", {"ranges": [{"start_seconds": 1, "end_seconds": 2}]}),
         tool("edit_text", {"scope": "clip", "clip_id": "clip_scene_1_title", "text": "First light"}),
         tool("edit_text", {"scope": "clip", "clip_id": "clip_scene_2_title", "text": "After dark"}),
-        tool("preview_range", {"start_seconds": 2, "end_seconds": 3}),
-        tool("preview_range", {"ranges": ranges}),
+        tool("preview_range", {"ranges": [{"start_seconds": 2, "end_seconds": 3}]}),
+        tool("preview_range", {"ranges": ranges, "emit_clip": True}),
         tool("answer", {}, summary),
     )
     async with page.expect_response(lambda r: r.url.endswith(f"/{question['id']}/answer")) as resumed:
@@ -249,7 +249,7 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
         assert set(await db.scalars(select(CreditTransaction.id))) == ledger_before
 
     response = page.locator('[data-slot="assistant-response"]').filter(has_text=summary)
-    players = response.locator("[data-preview-slot]")
+    players = response.locator("video[controls]")
     for reload in (False, True):
         if reload:
             await page.reload()
@@ -257,8 +257,7 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
         worked = response.get_by_role("button", name=re.compile("^Worked")).last
         await expect(worked).to_have_attribute("aria-expanded", "false")
         await expect(players).to_have_count(2)
-        for player in await players.all():
-            video = player.locator("video[controls]")
+        for video in await players.all():
             await video.wait_for(state="visible")
             await expect(video).to_have_js_property("paused", True)
             await video.press("Space")
@@ -432,13 +431,29 @@ async def test_mobile_question_dock_and_worked_spacing(studio):
         turn = page.locator('[data-slot="turn-block"]').filter(has=worked)
         actions = turn.locator('[data-slot="user-message-action-bar"]').first
         response = turn.locator('[data-slot="assistant-response"]').first
+        reply_actions = page.locator('[data-slot="message-action-bar"]').last
+        viewport = page.locator('[data-slot="message-scroller-viewport"]')
         for width, margin, gap in [(304, "-6px", 16), (375, "-6px", 16), (1024, "0px", 24)]:
-            await page.set_viewport_size({"width": width, "height": 740})
+            await page.set_viewport_size({"width": width, "height": 360})
             await expect(item).to_have_css("margin-top", margin)
             await expect(item).to_have_css("margin-bottom", margin)
             actions_box = await actions.bounding_box()
             response_box = await response.bounding_box()
             assert abs(response_box["y"] - (actions_box["y"] + actions_box["height"]) - gap) <= 1
+
+            await expect(reply_actions).to_be_visible()
+            await viewport.evaluate("el => el.scrollTop = el.scrollHeight")
+            assert await viewport.evaluate("el => el.scrollTop > 0")
+            worked_gap = await item.evaluate("""el =>
+                parseFloat(getComputedStyle(el.parentElement).rowGap) + parseFloat(getComputedStyle(el).marginTop)
+            """)
+            action_gaps = await reply_actions.evaluate("""el => {
+                const bar = el.getBoundingClientRect();
+                const prose = el.previousElementSibling.getBoundingClientRect();
+                const viewport = el.closest('[data-slot="message-scroller-viewport"]').getBoundingClientRect();
+                return [bar.top - prose.bottom, viewport.bottom - bar.bottom];
+            }""")
+            assert action_gaps == pytest.approx([2 * worked_gap] * 2, abs=1), (width, action_gaps)
 
 
 async def test_question_to_video(studio):

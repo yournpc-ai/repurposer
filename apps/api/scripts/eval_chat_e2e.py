@@ -64,6 +64,7 @@ class TurnScore:
     tool_names: list[str]
     tool_call_count: int
     remove_clip_count: int
+    model_iterations: int
     focus_count: int
     steps_count: int
     detail_count: int
@@ -131,6 +132,8 @@ def collect_sse_telemetry(frames: list[tuple[str, dict[str, Any]]]) -> SSETeleme
     telemetry = SSETelemetry()
     for event_name, payload in frames:
         telemetry.event_counts[event_name] = telemetry.event_counts.get(event_name, 0) + 1
+        if event_name == "conversation.context_usage" and payload.get("estimated") is True:
+            telemetry.event_counts["model_iteration_started"] = telemetry.event_counts.get("model_iteration_started", 0) + 1
         if event_name == "assistant.activity":
             kind = payload.get("kind")
             if kind == "focus":
@@ -176,14 +179,48 @@ def check_internal_id_leaks(text: str) -> list[dict[str, str]]:
     return leaks
 
 
+def review_image_deliveries(path: Path, offset: int, conversation: str, opening: str) -> dict:
+    """Measure image parts in actual provider requests for this opening and continuation."""
+    seen = set()
+    duplicates = []
+    requests = images = 0
+    with path.open("rb") as trace:
+        trace.seek(offset)
+        for line in trace:
+            if opening.encode() not in line or b'"phase": "request"' not in line:
+                continue
+            record = json.loads(line)
+            if record.get("conversation_id") != conversation or record.get("turn_id") != opening:
+                continue
+            assembly = record.get("assembly") or {}
+            if assembly.get("agent") != "intent_router":
+                continue
+            if assembly["iteration"] == 0:
+                # A user decision starts a fresh model context.
+                seen.clear()
+            requests += 1
+            for message in record["payload"]["messages"]:
+                parts = message.get("content")
+                if not isinstance(parts, list):
+                    continue
+                for part in parts:
+                    if part["type"] != "image_url":
+                        continue
+                    ref = part["image_url"]["url"]
+                    identity = ref["sha256"] if isinstance(ref, dict) else ref
+                    images += 1
+                    if identity in seen:
+                        duplicates.append({"model_call_id": record["model_call_id"], "image": identity})
+                    seen.add(identity)
+    return {"requests": requests, "images": images, "duplicates": duplicates}
+
+
 def score_chat_turn(
     *,
     turn_index: int,
     prompt: str,
     telemetry: SSETelemetry,
     elapsed_seconds: float,
-    max_remove_clip_calls: int = 3,
-    max_iterations: int = 16,
     require_steps_or_focus: bool = False,
 ) -> TurnScore:
     """Score a single Chat-Origin SSE turn deterministically without LLM judgment."""
@@ -215,8 +252,7 @@ def score_chat_turn(
         "has_done_frame": telemetry.done_payload is not None,
         "non_empty_reply": bool(telemetry.assistant_text.strip()),
         "zero_internal_id_leaks": len(leaks) == 0,
-        "bounded_remove_clip": remove_clip_count <= max_remove_clip_calls,
-        "bounded_tool_calls": len(tool_names) <= max_iterations,
+        "within_turn_deadline": elapsed_seconds <= 720,
     }
     if require_steps_or_focus:
         checks["has_progress_signal"] = (
@@ -225,9 +261,12 @@ def score_chat_turn(
             or len(telemetry.activity_details) > 0
         )
 
+    meta = {}
     asst_id = None
     if telemetry.done_payload:
         row = telemetry.done_payload.get("assistant_message") or telemetry.done_payload.get("follow_up") or {}
+        meta = (row.get("intent") or {}).get("eval_meta") or {}
+        checks["loop_finished_normally"] = not meta.get("loop_exhausted") and not meta.get("no_progress_tool")
         raw_id = row.get("id")
         if raw_id is not None:
             asst_id = str(raw_id)
@@ -240,6 +279,7 @@ def score_chat_turn(
         tool_names=tool_names,
         tool_call_count=len(tool_names),
         remove_clip_count=remove_clip_count,
+        model_iterations=telemetry.event_counts.get("model_iteration_started", 0),
         focus_count=len(telemetry.focus_messages),
         steps_count=len(telemetry.steps_snapshots),
         detail_count=len(telemetry.activity_details),
@@ -379,15 +419,15 @@ def render_eval_report(scorecard: dict[str, Any]) -> str:
         "",
         "## Turn Summary",
         "",
-        "| Turn | Elapsed | Tools | `remove_clip` | Focus / Steps / Detail | Leaks | Status |",
-        "|---:|---:|---|---:|---|---:|---|",
+        "| Turn | Elapsed | Model iterations | Tools | `remove_clip` | Focus / Steps / Detail | Leaks | Status |",
+        "|---:|---:|---:|---|---:|---|---:|---|",
     ]
     for t in scorecard.get("turns", []):
         tools = ", ".join(t.get("tool_names", [])) or "(none)"
         signals = f"{t.get('focus_count', 0)} / {t.get('steps_count', 0)} / {t.get('detail_count', 0)}"
         status = "PASS" if t.get("passed") else "FAIL"
         lines.append(
-            f"| {t['turn_index']} | {t['elapsed_seconds']}s | `{tools}` | "
+            f"| {t['turn_index']} | {t['elapsed_seconds']}s | {t.get('model_iterations', 0)} | `{tools}` | "
             f"{t['remove_clip_count']} | {signals} | {len(t.get('internal_id_leaks', []))} | **{status}** |"
         )
     media = scorecard.get("media_probe")

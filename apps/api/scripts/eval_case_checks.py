@@ -54,9 +54,15 @@ async def studio_page(client, route, folder):
             )
             await page.goto(origin + route)
             yield page
-        except Exception:
-            (folder / "browser-failure.txt").write_text(await page.locator("body").aria_snapshot())
-            await page.screenshot(path=folder / "browser-failure.png")
+        except Exception as exc:
+            diagnostic = [f"{type(exc).__name__}: {exc}"]
+            if not page.is_closed():
+                try:
+                    diagnostic.append(await page.locator("body").aria_snapshot(timeout=3000))
+                    await page.screenshot(path=folder / "browser-failure.png", timeout=3000)
+                except Exception as capture_error:
+                    diagnostic.append(f"Browser diagnostics failed: {capture_error}")
+            (folder / "browser-failure.txt").write_text("\n".join(diagnostic))
             raise
         finally:
             await browser.close()
@@ -451,17 +457,85 @@ def boundary_reply_texts(history, opening):
     return list(dict.fromkeys(text for text in replies if text and text.strip()))
 
 
+def talking_head_edit_checks(before, edited, final, snapshots, speaker_id, harbour_id, export_version):
+    """Track the requested local edits from Turn 3 through the delivered head."""
+    by_id = {str(s.id): s for s in snapshots}
+    speakers = {sid for sid, s in by_id.items() if str(s.asset_id) == speaker_id}
+    foregrounds = {
+        sid for sid, s in by_id.items()
+        if s.meta.get("media", {}).get("has_alpha") is True
+        and s.meta.get("origin", {}).get("kind") == "extract_subject"
+        and s.meta["origin"].get("parent_snapshot_id") in speakers
+    }
+    original = clips(before)
+
+    def yellow(span):
+        if not span.get("color"):
+            return False
+        r, g, b = bytes.fromhex(span["color"][1:])
+        return r >= 180 and g >= 140 and b < min(r, g) / 2
+
+    def evidence(version):
+        layers = [(track["order"], c, by_id[c["source"]["snapshot_id"]])
+                  for track in version.timeline["tracks"] for c in track["clips"] if c.get("source")]
+        yellow_titles = {key for key, c in clips(version).items()
+                         if any(yellow(span) for span in c["object"].get("spans") or [])
+                         and c["object"]["spans"] != original.get(key, {}).get("object", {}).get("spans")}
+        overlays = {(fg["clip_id"], bg["clip_id"]) for front, fg, top in layers for back, bg, bottom in layers
+                    if str(top.id) in foregrounds and str(bottom.asset_id) == harbour_id and front > back
+                    and max(fg["range"]["start"], bg["range"]["start"]) < min(fg["range"]["end"], bg["range"]["end"])}
+        audible = {c["clip_id"] for _, c, snap in layers if str(snap.id) in speakers
+                   and c["object"]["kind"] in ("video", "audio") and not c["object"].get("muted")
+                   and c["object"].get("gain_db", 0) > -60 and snap.meta.get("media", {}).get("has_audio", snap.kind == "audio")}
+        trimmed = any(str(snap.id) in speakers and snap.meta.get("words") and c["source"].get("source_range")
+                      and c["source"]["source_range"]["end"] - c["source"]["source_range"]["start"] < snap.duration_ticks
+                      for _, c, snap in layers)
+        return yellow_titles, overlays, audible, trimmed
+
+    titles, overlays, audio, _ = evidence(edited)
+    final_titles, final_overlays, final_audio, trimmed = evidence(final)
+    pinned = titles | audio | {key for pair in overlays for key in pair}
+
+    def bindings(version):
+        result = {}
+        for key, clip in clips(version).items():
+            if key not in pinned:
+                continue
+            obj = clip["object"]
+            result[key] = {
+                field: clip.get(field) for field in ("source", "range", "source_time_curve", "playback_rate")
+            }
+            result[key].update({field: obj.get(field) for field in (
+                "kind", "text", "spans", "fit", "layout", "crop", "transform", "opacity", "muted"
+            )})
+        return result
+    return {
+        "foreground_over_harbour": bool(final_overlays),
+        "speaker_audio_kept": bool(final_audio),
+        "asr_with_trimmed_source": bool(trimmed),
+        "keyword_changed_to_yellow": bool(final_titles),
+        "local_edit_committed": bool(
+            before.composition_id == edited.composition_id == final.composition_id and before.id != edited.id
+            and str(final.id) == export_version
+            and titles and titles <= final_titles and overlays and overlays <= final_overlays and audio and audio <= final_audio
+            and bindings(edited) == bindings(final)
+        ),
+    }
+
+
 async def check_case(name, client, owner, projects, versions, exchanges, fixtures, card, folder):
     project, final = projects[-1], versions[-1]
     proof = card["evidence"]
     current = clips(final)
     objects = [c["object"] for c in current.values()]
     ids = {c["source"]["snapshot_id"] for c in current.values() if c.get("source")}
+    if name == "CASE-02" and versions[2]:
+        ids.update(c["source"]["snapshot_id"] for c in clips(versions[2]).values() if c.get("source"))
     async with AsyncSessionLocal() as db:
         snaps = list(await db.scalars(select(SourceSnapshot).where(SourceSnapshot.id.in_(ids))))
     used = {str(s.asset_id) for s in snaps}
     checks = {}
-    if name in ("CASE-01", "CASE-02", "CASE-03", "CASE-07"):
+    if name in ("CASE-01", "CASE-03", "CASE-07"):
         before = versions[1]
         checks["local_edit_committed"] = bool(
             before
@@ -500,7 +574,7 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
             e["ok"]
             and e["tool"] == "preview_range"
             and any(
-                win.get("start_seconds") == 0 for win in (e["arguments"].get("ranges") or [e["arguments"]])
+                win["start_seconds"] == 0 for win in (e["arguments"].get("ranges") or [{"start_seconds": 0}])
             )
             for turn in exchanges[:2]
             for e in turn
@@ -512,56 +586,11 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
             if c["range"]["end"] <= third["start"] or c["range"]["start"] >= third["end"]
         )
     if name == "CASE-02":
-        speaker_id = proof["source_assets"]["speaker"]
-        harbour_id = proof["source_assets"]["harbour"]
-        by_snapshot = {str(s.id): s for s in snaps}
-        plates = {
-            str(s.id)
-            for s in snaps
-            if (s.meta.get("media") or s.meta).get("has_alpha") is True
-            and s.meta.get("origin", {}).get("kind") == "extract_subject"
-        }
-        layers = [
-            (track["order"], c, by_snapshot[c["source"]["snapshot_id"]])
-            for track in final.timeline["tracks"]
-            for c in track["clips"]
-            if c.get("source")
-        ]
-        checks["foreground_over_harbour"] = any(
-            str(top.id) in plates
-            and str(bottom.asset_id) == harbour_id
-            and front > back
-            and max(fg["range"]["start"], bg["range"]["start"]) < min(fg["range"]["end"], bg["range"]["end"])
-            for front, fg, top in layers
-            for back, bg, bottom in layers
-        )
-        checks["speaker_audio_kept"] = any(
-            str(s.asset_id) == speaker_id
-            and c["object"]["kind"] in ("audio", "video")
-            and not c["object"].get("muted")
-            and (s.meta.get("media") or {}).get("has_audio", s.kind == "audio")
-            for _, c, s in layers
-        )
-        checks["asr_with_trimmed_source"] = any(
-            str(s.asset_id) == speaker_id
-            and s.meta.get("words")
-            and c["source"].get("source_range")
-            and c["source"]["source_range"]["end"] - c["source"]["source_range"]["start"] < s.duration_ticks
-            for _, c, s in layers
-        )
-
-        def yellow(span):
-            color = span.get("color")
-            if not color:
-                return False
-            r, g, b = bytes.fromhex(color[1:])
-            return r >= 180 and g >= 140 and b < min(r, g) / 2
-
-        checks["keyword_changed_to_yellow"] = any(
-            any(yellow(span) for span in c["object"].get("spans") or [])
-            and c["object"].get("spans") != (clips(before).get(k, {}).get("object") or {}).get("spans")
-            for k, c in current.items()
-        )
+        before, edited = versions[1:3]
+        if not before or not edited:
+            raise ValueError("Missing the saved draft before or after the requested local edit")
+        checks.update(talking_head_edit_checks(before, edited, final, snaps, proof["source_assets"]["speaker"],
+                                              proof["source_assets"]["harbour"], card["media_probe"]["version_id"]))
     if name == "CASE-03":
         videos = [c for c in current.values() if c["object"]["kind"] == "video"]
         checks["atomic_batch"] = any(

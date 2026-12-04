@@ -115,7 +115,7 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
   } catch (error) { await close(); throw error; }
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/${manifest.entry}`;
   async function captureWindows(frames: readonly number[], receive: (frame: number, png: Buffer) => void | Promise<void>,
-    options: { sample?: ReadonlySet<number>; singlePage?: boolean } = {}) {
+    options: { sample?: ReadonlySet<number>; singlePage?: boolean; scale?: number } = {}) {
     if (frames.some(n => !Number.isSafeInteger(n) || n < 0 || n >= manifest.duration_frames)) throw new RangeError("Invalid capture frame");
     const windowSize = options.singlePage ? frames.length : 120;
     for (let i = 0; i < frames.length; i += windowSize) {
@@ -126,7 +126,7 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
           await page.evaluate(`window.__ROOKIE_RUNTIME__.seek(${frame},${JSON.stringify(overrides[frame] ?? [])})`);
           for (const row of index[frame] ?? []) observe.source?.({ frame, clipId: row.clip_id, targetTicks: row.targetTicks,
             sourceIndex: row.sourceIndex, pts: row.pts, timeBase: row.timeBase, sha256: assets.get(row.asset_path)! });
-          if (!options.sample || options.sample.has(frame)) await receive(frame, await page.screenshot());
+          if (!options.sample || options.sample.has(frame)) await receive(frame, await page.screenshot(options.scale));
         }
         const gl = await page.evaluate<{ contextLosses: number; webglContexts: number }>("window.__ROOKIE_GL__");
         observe.page?.({ startFrame: window[0], endFrame: window.at(-1)! + 1, frames: window.length, ...gl });

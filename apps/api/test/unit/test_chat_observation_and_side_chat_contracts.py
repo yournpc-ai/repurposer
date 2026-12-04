@@ -123,6 +123,53 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("export_first", [False, True])
+async def test_export_waits_for_iteration_after_batched_edit(export_first):
+    from app.agents.tool_loop import ToolObservation
+
+    edit = ToolCall(id="edit", name="set_composition_style", arguments={"preset_id": "vox_editorial"})
+    export = ToolCall(id="old", name="export_video", arguments={})
+    agent = copy(intent_router)
+    agent.client = _PendingSideScriptedClient([
+        ToolGeneration("Starting export", [export, edit] if export_first else [edit, export]),
+        ToolGeneration("", [ToolCall(id="new", name="export_video", arguments={})]),
+        ToolGeneration("Done", [ToolCall(id="answer", name="answer", arguments={})]),
+    ])
+    executed, events, prose = [], [], []
+    async def execute(name, params, speech):
+        executed.append(name)
+        if name != "answer":
+            return ToolObservation("Saved", version_saved=name == edit.name)
+    result = await agent.call_loop(execute, on_loop_event=events.append, on_interim_prose=prose.append, message="Edit and export")
+    assert result.iterations == 3 and executed == [edit.name, export.name, "answer"]
+    assert not prose
+    assert any(m.get("tool_call_id") == "old" and "deferred" in m["content"]
+               for m in agent.client.calls[1]["messages"])
+    assert all(member.tool_name != "export_video" for event in events if isinstance(event, BatchDeclared)
+               for member in event.members)
+
+
+@pytest.mark.asyncio
+async def test_slow_provider_settles_loop_with_saved_edits():
+    import asyncio
+    from app.agents.tool_loop import ToolObservation
+
+    agent = copy(intent_router)
+    class SlowClient(_PendingSideScriptedClient):
+        async def generate_with_tools(self, **kwargs):
+            if not self._generations:
+                await asyncio.Event().wait()
+            return await super().generate_with_tools(**kwargs)
+    agent.client = SlowClient([ToolGeneration("", [ToolCall(id="edit", name="set_composition_style",
+                                                           arguments={"preset_id": "vox_editorial"})])])
+    agent.turn_timeout_seconds = 0.2
+    async def execute(name, params, speech):
+        return ToolObservation("Saved", version_saved=True)
+    result = await agent.call_loop(execute, message="Edit the film")
+    assert result.exhausted and result.version_saved and result.iterations == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("large_text", [False, True])
 async def test_observation_prefix_is_append_only_until_media_budget(large_text):
     from app.agents.tool_loop import ToolObservation
@@ -136,7 +183,7 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
         call("update_focus", "focus", focus="检查镜头"),
         call("update_steps", "steps", steps=[{"title": "检查镜头", "status": "in_progress"}, {"title": "复核结果", "status": "pending"}]),
     ])]
-    generations.extend(ToolGeneration("", [call("preview_range", i, start_seconds=i, end_seconds=i+1)])
+    generations.extend(ToolGeneration("", [call("preview_range", i, ranges=[{"start_seconds": i, "end_seconds": i+1}])])
                        for i in range(count))
     generations.append(ToolGeneration("Done", [call("answer", "end")]))
     agent = copy(intent_router)
@@ -145,7 +192,7 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
 
     async def execute(name, args, _speech):
         if name == "preview_range":
-            text = "观" * 120_001 if large_text and args.start_seconds == 0 else "Preview"
+            text = "观" * 120_001 if large_text and args.ranges[0].start_seconds == 0 else "Preview"
             return ToolObservation(text, images=(image,), project_text="Observed window")
         if name != "answer":
             return ToolObservation(name, context_lifetime="call", persist=False)
@@ -155,6 +202,8 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
     assert result.tool_name == "answer"
     tails = [[m for m in request["messages"] if m.get("tool_calls") or m["role"] == "tool"]
              for request in agent.client.calls]
+    assert sum(part.get("type") == "image_url" for tail in tails for m in tail
+               if isinstance(m.get("content"), list) for part in m["content"]) == 1
     for previous, current in zip(tails, tails[1:]):
         # The protocol prefix and text stay fixed when stale image parts are folded.
         for old, new in zip(previous, current):
@@ -165,8 +214,8 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
         assert sum(isinstance(m.get("content"), list) for m in current) <= 2
     final = {m["tool_call_id"]: m["content"] for m in tails[-1] if m["role"] == "tool"}
     assert final["focus"] == "update_focus" and final["steps"] == "update_steps"
-    assert all(final[str(i)] == "Observed window" for i in range(count - 2))
-    assert all(isinstance(final[str(i)], list) for i in range(count - 2, count))
+    assert all(final[str(i)] == "Observed window" for i in range(count - 1))
+    assert all(isinstance(final[str(i)], list) for i in range(count - 1, count))
 
 
 def test_short_source_observation_reuses_only_this_opening_and_requested_window():
@@ -198,3 +247,13 @@ def test_short_source_observation_reuses_only_this_opening_and_requested_window(
     assert resumed.observed_source("inspect_source_frames", inspect([1, 2]))
     assert resumed.observed_source("inspect_source_frames", inspect([3])) is None
     assert turn(uuid4()).observed_source("inspect_source_frames", inspect()) is None
+
+
+def test_music_lookup_rejects_incomplete_ids_before_dispatch():
+    from pydantic import ValidationError
+    from app.chat.perception.executes import SearchMusicParams
+
+    canonical = "c5bf8cd6-1a56-5d07-8b1d-fb1e966bf429"
+    assert SearchMusicParams(ids=[canonical]).model_dump(mode="json")["ids"] == [canonical]
+    with pytest.raises(ValidationError):
+        SearchMusicParams(ids=["c5bf8cd6-1a56-5d07-8b1d-966bf429"])

@@ -39,10 +39,8 @@ async def search_audio(
         or_(public, owner == owner_id) if owner_id else public,
     )
     if ids:
-        from uuid import UUID
-
         if music:
-            stmt = stmt.where(Music.id.in_([UUID(value) for value in ids]))
+            stmt = stmt.where(Music.id.in_(ids))
         else:
             from sqlalchemy import String, cast
 

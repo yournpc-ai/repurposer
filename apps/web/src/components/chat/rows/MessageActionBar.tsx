@@ -277,13 +277,15 @@ export function MessageActionBar({
   // Never put motion `animate={{ opacity: 1 }}` on the same node as `opacity-0`
   // hover classes — Framer Motion writes inline `style="opacity: 1"` which
   // overrides Tailwind's `opacity-0` utility.
+  const barLayout = "my-3 flex items-center gap-0.5 text-muted-foreground md:my-6"
   if (revealOnHover) {
     return (
       <div
         data-slot="message-action-bar"
         data-reveal-mode="hover"
         className={cn(
-          "my-4 flex items-center gap-0.5 text-muted-foreground transition-opacity duration-150",
+          barLayout,
+          "transition-opacity duration-150",
           !stayVisible &&
             "opacity-0 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100",
           className,
@@ -301,10 +303,7 @@ export function MessageActionBar({
       initial={prefersReducedMotion ? false : { opacity: 0, y: 2 }}
       animate={{ opacity: 1, y: 0 }}
       transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-      className={cn(
-        "my-4 flex items-center gap-0.5 text-muted-foreground",
-        className,
-      )}
+      className={cn(barLayout, className)}
     >
       {content}
     </motion.div>

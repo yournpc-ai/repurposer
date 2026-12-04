@@ -132,6 +132,26 @@ def test_scene_plan_and_explicit_count_have_no_six_scene_cap():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fps", [24, 30, 60])
+async def test_scene_reading_and_reveal_use_physical_time(fps):
+    from app.editing.schemas import VersionSettings
+    from app.tools.video.design import CompositionScenePlan, CompositionSceneAuthoring, _expand_scene_authoring, _scene_plan_write
+
+    settings = VersionSettings(width=1920, height=1080, fps={"num": fps, "den": 1})
+    content = _scene_plan_write({
+        "schema_version": 1, "settings": settings.model_dump(mode="json"),
+        "sources": [], "scenes": [], "timeline": {"tracks": [], "transitions": []},
+    }, [CompositionScenePlan(scene_id="opening", intent="Opening title")])
+    assert content["scenes"][0]["range"]["end"] == 4 * settings.timebase
+    authored = await _expand_scene_authoring(content, CompositionSceneAuthoring(
+        scene_id="opening", items=["One", "Two"]), {})
+    assert authored["scenes"][0]["range"]["end"] == 3 * settings.timebase
+    animations = [a for t in authored["timeline"]["tracks"] for c in t["clips"] for a in c["animations"]]
+    times = {k["at"] / settings.timebase for a in animations for k in a["keyframes"]}
+    assert {0.4, 0.6, 1.0} <= times
+
+
+@pytest.mark.asyncio
 async def test_derived_web_view_infers_its_unique_view_id():
     from uuid import uuid4
 

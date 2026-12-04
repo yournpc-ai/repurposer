@@ -1,4 +1,4 @@
-import { orbitDiagram } from "./acceptance-fixture";
+import { minuteFixture, orbitDiagram } from "./acceptance-fixture";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -87,6 +87,51 @@ test("published preview serves the export entry bytes and answers a real sandbox
     source: { url: "data:audio/wav;base64," + wav.toString("base64"), digest, start_frame: 0, end_frame: 3 },
     object: { object_id: "impact", kind: "audio", gain_db: -3 },
   }] });
+  await t.test("sample a full minute at 60 fps with independent sound metering", async t => {
+    const minute = structuredClone(withSound);
+    minute.fps.num = 60;
+    minute.duration_frames = minute.tracks[0].clips[0].end_frame = 3600;
+    const frames = [0, 900, 1800, 2700, 3599];
+    const start = performance.now();
+    const response = await fetch(base + "/preview-frames", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({spec: minute, frames})});
+    assert.equal(response.status, 200, response.ok ? undefined : await response.text() + stderr);
+    const review = await response.json();
+    assert.deepEqual(review.frames.map((shot: {frame: number}) => shot.frame), frames);
+    for (const shot of review.frames) assert.equal(Buffer.from(shot.png, "base64").toString("ascii", 1, 4), "PNG");
+    assert.ok(review.audio.buses.sfx.peak_dbfs < 0 && review.audio.buses.sfx.peak_dbfs !== null);
+    assert.equal(review.audio.buses.voice.peak_dbfs, null);
+    assert.deepEqual(review.audio.masking, []);
+    t.diagnostic(`60 s / 60 fps sampled in ${Math.round(performance.now() - start)} ms`);
+  });
+  await t.test("review a minute of camera footage, graphics and four overlapping audio buses", async t => {
+    const fixture = await minuteFixture(dir);
+    try {
+      // The initial page paints the camera at frame zero although the first requested sample is later.
+      const camera = fixture.spec.tracks.flatMap(track => track.clips).find(clip => clip.clip_id === "camera")!;
+      camera.start_frame = 0;
+      camera.end_frame = 120;
+      camera.scene_id = "s0";
+      const frames = [37, 163, 337, 720, 1320, 1799];
+      const voice = fixture.spec.tracks.find(track => track.role === "voice")!.clips[0];
+      const music = fixture.spec.tracks.find(track => track.role === "music")!.clips[0];
+      assert.ok(voice.object.kind === "audio" && music.object.kind === "audio");
+      voice.object.gain_db = -18;
+      music.object.gain_db = 6;
+      const start = performance.now();
+      const response = await fetch(base + "/preview-frames", { method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({spec: fixture.spec, frames}) });
+      assert.equal(response.status, 200, response.ok ? undefined : await response.text() + stderr);
+      const review = await response.json();
+      const elapsed = Math.round(performance.now() - start);
+      assert.deepEqual(review.frames.map((shot: {frame: number}) => shot.frame), frames);
+      for (const bus of ["voice", "music", "sfx", "foley"]) {
+        assert.ok(Number.isFinite(review.audio.buses[bus].peak_dbfs), bus);
+      }
+      assert.ok(review.audio.masking.some((row: {bus: string}) => row.bus === "music"));
+      t.diagnostic(`60 s / 1080p mixed media, six frames and four buses in ${elapsed} ms`);
+    } finally { await fixture.close(); }
+  });
   const sounded = await post("/runtime-bundle", withSound);
   assert.equal(sounded.status, 201, await sounded.clone().text());
   const soundedBundle = await sounded.json();

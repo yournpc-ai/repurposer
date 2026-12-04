@@ -1626,7 +1626,7 @@ const en = {
       previewRange: "Checking the preview",
       createVideo: "Creating the first version",
       createVideoDone: "Saved the first version",
-      previewRangeDone: "Checked the local preview",
+      previewRangeDone: "Checked the preview",
       videoReviseDone: "Adjusted the video storyboard",
       videoReview: "Reviewing the delivered video…",
       videoReviewDone: "Reviewed the delivered video",

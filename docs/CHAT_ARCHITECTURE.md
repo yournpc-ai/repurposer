@@ -25,7 +25,7 @@ flowchart TD
     C1 --> K["规划与路由 (业务层白名单强制 quiet_interim=True)<br/>load_skill (含 vlog-editing / 升级版 talking-head-video 等 7 大 Skill)<br/>+ freeze_director_ledger → update_steps / update_focus → StepsPlanCard"]
 
     K --> M["双主时钟 + 素材编排 (需要空镜时 search_stock_media → import_stock_media；唯一内容写口 apply_composition_edits)<br/>旁白驱动 / 节拍驱动 · search_color_grades / search_voices / search_text_presets<br/>→ create_video (shots → 媒体、标题、对齐旁白与自定义 TSX)<br/>+ 画中画(insert_visual/update_visual) / 层序(set_layer_order) / 关键帧(animate_object)<br/>+ 蒙版(set_mask) / 变速(set_clip_speed+atempo) / 调色(set_color_grade)"]
-    M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾 · 同批次 _batch_commit 读头前推)<br/>preview_range (批量 2–3 个短窗 · pending_media 精确点名 clip_id[kind]) → inspect_timeline/inspect_clip + generate_sfx；已交付版本可用 compare_video_frames 并排取证<br/>(PLAN_READ_TOOLS 白名单与 read_conversation_context 全静默；MediaJob 过程回执不泄露气泡、不切碎 Worked)"]
+    M --> P["自检与局部精修 (静默执行 · set_step_status 逐项打勾 · 同批次 _batch_commit 读头前推)<br/>preview_range (省略 ranges 审全片，指定 ranges 审选段 · 总计最多六帧与四总线实测 · pending_media 精确点名 clip_id[kind]) → inspect_timeline/inspect_clip + generate_sfx；已交付版本可用 compare_video_frames 并排取证<br/>(PLAN_READ_TOOLS 白名单与 read_conversation_context 全静默；MediaJob 过程回执不泄露气泡、不切碎 Worked)"]
 
     P --> B2["第 ② 拍开口 (唯一允许的 mid-turn interim prose)<br/>MAX_INTERIM_PROSES_PER_TURN = 1<br/>1 句利落交代审片通过/开导 → Fold 2 封口为「工作了 Xm Ys >」"]
     B2 -- 按现有导出费用授权 --> E["export_video 创建 ExportJob → 渲染上传 → 校验同一份 MP4"]
@@ -41,7 +41,7 @@ flowchart TD
     C -- 已有作品续改 --> R
     R -- 要求导出且当前版本已审片 --> B2
     R -- 实际修改 --> V["唯一写口保存新版本 (update_visual / set_clip_speed / set_color_grade /<br/>set_mask / animate_object / set_layer_order 等) · 回执返回改动与时间窗"]
-    V --> H["Agent 用 preview_range 选新版片段<br/>一次 ranges 展示多个可播窗口 (含 TSX 渲染 MP4 复用)"]
+    V --> H["Agent 用 preview_range 选新版片段<br/>用户要求播放时，emit_clip=true 将所选窗口的 MP4 写入项目存储"]
     H --> T["Worked 收起 → 总回复 → 可直接播放的选段"]
     T -- 继续修改或要求导出 --> U
     A -- 新请求 --> U
@@ -90,7 +90,7 @@ erDiagram
 | `intent.type` | `service.py` / `activity.py` | 特殊行类型：`turn_stopped`（固定停止通知，前端映射 `displayRole: "turn_stopped"`）、`activity`、`question`、`delivery` 等 |
 | `intent.steps` | `activity.py` | 持久化进度清单 `[{title, status}]`（`pending`/`in_progress`/`done`/`skipped`/`failed`/`stopped`）。交付时全量收清为 `done`，Stop/提前终止时将 `in_progress` 冻结为 `stopped` |
 | `intent.tool_calls` / `group_id` / `call_index` / `call_id` | `tool_loop.py` / `activity.py` | 原生工具批顺序与每成员回执，刷新后与直播态 100% 同构还原 |
-| `intent.output_refs` / `blocks` / `reviewed_version` | `editor_media.py` / `editor.py` | 交付卡绑定原 `Output`。范围预览按最后一次成功的 `preview_range` 保留整组窗口，每段绑定版本与内容摘要；需隔离渲染的片段复用该窗口已生成的 MP4 |
+| `intent.output_refs` / `blocks` / `reviewed_version` | `editor_media.py` / `editor.py` | 交付卡绑定原 `Output`。内部审片按版本与内容摘要保存 PNG 证据。显式请求播放时，Chat 保留整组窗口与各自的 MP4 地址，刷新后仍可播放 |
 | `intent.eval_meta` | `service.py` | 轻量 Prompt / 模型 / 版本指纹（对外序列化隐藏，仅在 `message_feedback` 冻结评估快照） |
 
 ### 2.2 思考深度档位（零 SQL 列）
@@ -119,6 +119,7 @@ erDiagram
 4. **Schema 驱动参数容错、同批次读头前推与幂等保护**：
    - `apps/api/app/agents/arguments.py` 在校验前统一执行 `unwrap_item_dialect` 与 `normalize_numeric_arguments`：除数值字符串外，对严格 `object` 节点（不含 `string`/数值分支的联合类型）将 JSON 对象字符串解析为 `dict` 并递归归一化（拒绝 `NaN`/`Infinity`），将可空对象 `""` 归一为 `None`（保留 `props_schema` 自动推导回退）、非空开放 `dict` `""` 归一为 `{}`，所有改写记入 `trace_argument_normalization` 审计。
    - 同一原生调用组（`current_group_id()` 一致）内写后紧跟读取时，`apps/api/app/chat/editor.py` 将 `turn._batch_commit` 读头前推统一覆盖 `preview_range`、`inspect_timeline` 与 `inspect_clip`，避免同批尾部检查把 `turn._inspected_version` 倒退回旧版本；跨组/跨轮并发编辑保护不受影响。
+   - 同批包含内容写入和 `export_video` 时，先完成写入并回传其结果。导出留给模型下一次决策，当批不产生导出作业或报价。
    - `preview_range` 遇到尚未就绪的媒体，返回 `pending_media` 与具体的 `clip_id[kind]`。
 
 ---

@@ -16,6 +16,8 @@ capped (see the per-tool caps) so a read never floods the loop.
 """
 
 
+from uuid import UUID
+
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
@@ -42,6 +44,7 @@ from app.tools.world import page_reading_for_url, write_page_reading
 
 
 class SearchMusicParams(CatalogFilters):
+    ids: list[UUID] = Field(default=[], max_length=20, description="完整的 music_id UUID 列表，请从曲库回执中复制。")
     genre: str | None = None
     energy: str | None = None
     bpm: int | None = Field(default=None,gt=0)
@@ -265,7 +268,7 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         title = f"{m.title} / {meta['title_zh']}" if meta.get("title_zh") else m.title
         summary = f" · {m.summary}" if m.summary else ""
         lines.append(
-            f"- {title}{summary} — mood: {m.mood} · {duration}{bpm_str}{fmt_str}{cat_str}{tag_str}{style_str}{lufs_str}{rec_str}{sec_str} · genre={m.genre} · energy={m.energy} · use_for={m.use_for} · avoid={m.avoid} · scope={m.scope} · status={m.status} · uses={int(m.use_count or 0)} · music_id={m.id} (Music library, not Asset)"
+            f"- music_id={m.id} · {title}{summary} — mood: {m.mood} · {duration}{bpm_str}{fmt_str}{cat_str}{tag_str}{style_str}{lufs_str}{rec_str}{sec_str} · genre={m.genre} · energy={m.energy} · use_for={m.use_for} · avoid={m.avoid} · scope={m.scope} · status={m.status} · uses={int(m.use_count or 0)}"
         )
     return "\n".join(lines)
 

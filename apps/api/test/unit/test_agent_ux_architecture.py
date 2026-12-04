@@ -340,6 +340,7 @@ async def test_tool_loop_clears_active_rejections_after_tool_succeeds_and_redire
 
 @pytest.mark.asyncio
 async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
+    import json
     from app.agents.tool_loop import (
         AGENTS,
         ChatTool,
@@ -441,7 +442,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
     assert "c1" in tool_msgs
     assert "deep_hit" in str(tool_msgs["c1"]["content"])
     earlier = next(m for m in observed_requests[-2] if m.get("tool_call_id") == "c2")
-    assert tool_msgs["c2"] == earlier
+    assert json.loads(tool_msgs["c2"]["content"]) == {"window_seconds": [0, 12], "frames_omitted": True}
     assert any(part["type"] == "image_url" for part in earlier["content"])
     assert "c3" in tool_msgs
 

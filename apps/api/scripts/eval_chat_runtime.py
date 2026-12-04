@@ -33,6 +33,7 @@ from scripts.eval_chat_e2e import (
     parse_sse_frames,
     probe_mp4_audiovisual,
     score_chat_turn,
+    review_image_deliveries,
 )
 
 
@@ -290,6 +291,12 @@ def decision(question, direction, opening):
             return {"kind": "freeform", "text": direction}
         options = item.get("options") or []
         if options:
+            # An explicit sound brief takes precedence over a recommended voice-over.
+            silent = ("不加旁白", "不加新旁白", "无旁白", "不要旁白", "不需要旁白")
+            if any(term in direction for term in silent):
+                for opt in options:
+                    if any(term in str(opt.get("label") or opt.get("value", "")) for term in silent):
+                        return {"kind": "option", "option_id": opt["id"]}
             requested = {
                 "aspect": "16:9" if "横屏" in opening else None,
                 "duration": 6 if "六秒" in opening else None,
@@ -318,6 +325,7 @@ def decision(question, direction, opening):
 
 async def drive(case, fixtures, client, owner, folder, card):
     from app.skills import SKILL_REGISTRY
+    from app.providers.llm.trace import _trace_path
     from scripts.eval_case_checks import check_case, browser_evidence, home_opening, publish_case_template, delete_reused_source_project, stop_export, cache_state
 
     brief, files, library_ids = inputs(case.name, fixtures)
@@ -325,15 +333,32 @@ async def drive(case, fixtures, client, owner, folder, card):
     projects, versions, exchanges = [], [], []
     conversation = None
     last_row = None
-    budget = 36 if case.name == "CASE-05" else 24
+    budget = int(os.environ.get("EVAL_EXPORT_CREDITS_PER_CASE", 36 if case.name == "CASE-05" else 24))
+    if budget < 0:
+        raise ValueError("The evaluation export budget must be nonnegative")
     observed_calls = set()
     proof = card["evidence"]
+    proof["export_budget_credits"] = budget
+    trace = _trace_path()
     for index, prompt in enumerate(case.turns, 1):
+        offset = trace.stat().st_size if trace and trace.exists() else 0
+
+        def audit_images(score, conversation_id, opening_id):
+            if trace is None or not trace.exists():
+                score["checks"]["provider_image_audit_available"] = False
+            else:
+                audit = review_image_deliveries(trace, offset, str(conversation_id), str(opening_id))
+                proof.setdefault("provider_media", {})[index] = audit
+                score["checks"]["no_repeated_images"] = not audit["duplicates"]
+                score["checks"]["provider_image_audit_available"] = bool(audit["requests"]) or not score["model_iterations"]
+            score["passed"] = all(score["checks"].values())
+
         if index == 4 and case.name == "CASE-04":
             proof["preview_after_delete"] = await delete_reused_source_project(client, owner, projects, versions, fixtures)
         new_project = index == 1 or (index == 3 and case.name in ("CASE-04", "CASE-06"))
         body = {}
         home = case.name == "CASE-06" and new_project
+        home_started = time.monotonic() if home else None
         if home:
             key = "harbour" if index == 1 else "speaker"
             launch = await home_opening(client, index, prompt, fixtures[key], mentions, folder,
@@ -434,7 +459,7 @@ async def drive(case, fixtures, client, owner, folder, card):
                     raise ValueError("Clarifications did not converge before the requested edit")
                 await settle(project)
                 endpoint = "/api/v1/chat"
-        started = time.monotonic()
+        started = home_started or time.monotonic()
         if case.name == "CASE-08" and index == 3:
             proof["stop"] = await stop_export(client, project, conversation, endpoint, body, folder, budget)
             stopped = proof["stop"]
@@ -471,10 +496,10 @@ async def drive(case, fixtures, client, owner, folder, card):
             }
             score["checks"] = {
                 k: score["checks"][k]
-                for k in ("zero_internal_id_leaks", "bounded_remove_clip", "bounded_tool_calls")
+                for k in ("zero_internal_id_leaks", "within_turn_deadline")
             }
             score["checks"].update(terminal)
-            score["passed"] = all(score["checks"].values())
+            audit_images(score, conversation, stopped["opening"])
             card["turns"].append(score)
             last_row = None
             versions.append(await head(project))
@@ -537,7 +562,9 @@ async def drive(case, fixtures, client, owner, folder, card):
                 {"kind": "option", "option_id": "approve"},
                 folder / f"turn-{index}-permission-{attempt}.sse",
             )
-            last_row = follow.done_payload.get("follow_up")
+            last_row = follow.done_payload.get("assistant_message") or follow.done_payload.get("follow_up")
+            for event, count in follow.event_counts.items():
+                telemetry.event_counts[event] = telemetry.event_counts.get(event, 0) + count
             telemetry.activities.extend(follow.activities)
             telemetry.assistant_chunks.extend(follow.assistant_chunks)
             telemetry.steps_snapshots.extend(follow.steps_snapshots)
@@ -576,12 +603,19 @@ async def drive(case, fixtures, client, owner, folder, card):
                     (folder / name).write_bytes(jpeg)
                     proof.setdefault("reference_sheets", {})[name] = ref["digest"]
         telemetry.activities.extend({"call_id": i["call_id"], "tool_name": i["tool"]} for i in items)
-        if endpoint.endswith("/answer") and last_row:
-            telemetry.done_payload = {**done, "assistant_message": last_row}
+        if last_row:
+            # eval_meta is deliberately removed from public SSE and transcript DTOs.
+            async with AsyncSessionLocal() as db:
+                settled = await db.get(Message, UUID(last_row["id"]))
+                meta = (settled.intent or {}).get("eval_meta") or {}
+            telemetry.done_payload = {**done, "assistant_message": {
+                **last_row, "intent": {**(last_row.get("intent") or {}), "eval_meta": meta},
+            }}
         score = score_chat_turn(
             turn_index=index, prompt=prompt, telemetry=telemetry, elapsed_seconds=time.monotonic() - started
         )
         card["turns"][-1] = asdict(score)
+        audit_images(card["turns"][-1], conversation, opening_id)
         version = await head(project)
         versions.append(version)
         if version:

@@ -45,7 +45,6 @@ from app.editing.schemas import (
 )
 from app.editing.timing import (
     SOURCE_TIMEBASE,
-    frames_to_ticks,
     output_ticks_to_source_ticks,
     seconds_to_ticks,
 )
@@ -819,9 +818,7 @@ def _scene_plan_write(
     start = 0
     scenes = []
     for item in plan:
-        duration = frames_to_ticks(
-            120, settings.timebase, settings.fps.num, settings.fps.den
-        )
+        duration = seconds_to_ticks(4, settings.timebase)
         scenes.append(Scene(
             scene_id=item.scene_id,
             range=TimeRange(start=start, end=start + duration),
@@ -857,9 +854,7 @@ def _scene_reading_ticks(
     seconds = min(max(minimum, 1.2 + characters / 18.0), 8.0)
     if scene.narration is not None:
         seconds = max(seconds, min(1.2 + len(scene.narration) / 8.0, 8.0))
-    return frames_to_ticks(
-        round(seconds * 30), settings.timebase, settings.fps.num, settings.fps.den
-    )
+    return seconds_to_ticks(seconds, settings.timebase)
 
 
 def _set_current_scene_timing(
@@ -1119,8 +1114,8 @@ async def _expand_scene_authoring(
             }),
         ])
 
-    reveal = frames_to_ticks(18, settings.timebase, settings.fps.num, settings.fps.den)
-    stagger = frames_to_ticks(12, settings.timebase, settings.fps.num, settings.fps.den)
+    reveal = seconds_to_ticks(0.6, settings.timebase)
+    stagger = seconds_to_ticks(0.4, settings.timebase)
     try:
         if scene.headline is not None and getattr(scene, "title_motion", None) == "static":
             title_track = "trk_static_titles"

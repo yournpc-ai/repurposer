@@ -5,6 +5,7 @@ import json
 from app.agents.base import jinja_env
 from app.agents.tool_loop import RoundAssembly
 from app.chat.editor import project_editor_reply
+from app.editing.timing import SOURCE_TIMEBASE
 from app.providers.llm.turn_trace import collector
 
 
@@ -129,6 +130,8 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             continue
         item = {k: resource[k] for k in ("snapshot_id", "kind", "duration_ticks", "title", "alignment", "audio_profile")
                 if resource.get(k) is not None}
+        if item.get("duration_ticks") is not None:
+            item["duration_seconds"] = item["duration_ticks"] / SOURCE_TIMEBASE
         origin = resource.get("origin")
         if isinstance(origin, dict) and origin.get("kind") == "extract_subject":
             item.update(role="foreground", has_alpha=True, parent_snapshot_id=origin["parent_snapshot_id"])
@@ -226,9 +229,9 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "chat_delivery": delivered if delivered.get("composition_version_id") == selected["version_id"] else None,
             }
     if not wants_delivery and not hint.get("output_id") and not confirmation:
-        context["delivery_scope"] = "The opening does not explicitly request formal export. Batch the edits and hand the saved draft to Live Workbench for immediate playback. Skip rendered preview self-checks. A separate formal export would require confirmation."
+        context["delivery_scope"] = "The opening does not explicitly request formal export. Batch the edits and hand the saved draft to Live Workbench for immediate playback. Use emit_clip when the user asks for playback in Chat. A separate formal export would require confirmation."
     if draft_only:
-        context["delivery_scope"] = "Batch and save the edits for real-time Live Workbench playback. Skip rendered preview self-checks. Formal export is outside this request."
+        context["delivery_scope"] = "Batch and save the edits for real-time Live Workbench playback. Use emit_clip when the user asks for playback in Chat. Formal export is outside this request."
         context.pop("revised_delivery", None)
     if hint.get("multiple_outputs"):
         context["revision_target_status"] = "Multiple Outputs are referenced. Compare accessible Outputs by exact ID. Editing requires a single baseline."
@@ -345,7 +348,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             )
         elif context.get("observed_preview"):
             context["turn_rhythm"] = (
-                "The selected version has recorded preview evidence. If its critical windows passed review, proceed directly to the requested export. "
+                "The selected version has recorded preview evidence. If the sampled picture and measured audio passed review, proceed directly to the requested export. "
                 "If formal delivery is requested and you call export_video, write 1 crisp sentence summarizing what you verified before starting formal export."
             )
     if context["delivery_completed"]:

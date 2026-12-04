@@ -127,8 +127,9 @@ export async function createPage(endpoint: string, url: string, width: number, h
       if (navigation.errorText) throw new Error(navigation.errorText);
     } finally { loaded = undefined; clearTimeout(timeout!); }
     await evaluate("window.__ROOKIE_RUNTIME__.ready");
-    return { evaluate, screenshot: async () => {
-      const shot = await send("Page.captureScreenshot", { format: "png", fromSurface: true, optimizeForSpeed: true });
+    return { evaluate, screenshot: async (scale = 1) => {
+      const shot = await send("Page.captureScreenshot", { format: "png", fromSurface: true, optimizeForSpeed: true,
+        ...(scale < 1 && {clip: {x: 0, y: 0, width, height, scale}}) });
       if (failure) throw failure;
       return Buffer.from(shot.data, "base64");
     }, close };

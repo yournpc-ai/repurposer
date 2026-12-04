@@ -78,7 +78,7 @@ async function eventInput(event: AudioEvent, source: string, index: number, work
 }
 
 /** Stream the ordered, individually placed events into a single 48 kHz stereo graph. */
-function mixGraph(input: AudioDigestInput, streams: MixInput[]) {
+function mixGraph(input: AudioDigestInput, streams: MixInput[], meterBuses = false) {
   const graph: string[] = [];
   const expected = input.duration_samples;
   const channels = { voice: [] as string[], music: [] as string[], dryMusic: [] as string[], sfx: [] as string[], foley: [] as string[] };
@@ -118,6 +118,13 @@ function mixGraph(input: AudioDigestInput, streams: MixInput[]) {
     ...(channels.voice.length ? [duck ? "vout" : "voice"] : []), ...(music.length ? ["music"] : []),
     ...(channels.sfx.length ? ["sfx"] : []), ...(channels.foley.length ? ["foley"] : []),
   ];
+  if (meterBuses) {
+    for (const [i, label] of buses.entries()) {
+      const bus = label === "vout" ? "voice" : label;
+      graph.push(`[${label}]apad=pad_len=4800,ebur128=metadata=1:peak=sample,ametadata=print:file=${bus}.meter[m${i}]`);
+      buses[i] = "m" + i;
+    }
+  }
   if (!buses.length) {
     graph.push("anullsrc=r=48000:cl=stereo[zero]");
     buses.push("zero");
@@ -134,28 +141,74 @@ function readMeter(stderr: string) {
   return { lufs: Number(i[1]), peak: peak[1] === "-inf" ? -Infinity : Number(peak[1]) };
 }
 
+async function stageMixInputs(spec: AudioDigestInput, sources: Files, work: string) {
+  const streams: MixInput[] = [];
+  const verified = new Set<string>();
+  for (const [i, event] of spec.events.entries()) {
+    const file = sources.get(event.source_sha256);
+    if (!file) throw new Error(`Missing staged audio source ${event.source_sha256}`);
+    if (!verified.has(event.source_sha256)) {
+      await verifyDigest(file, event.source_sha256);
+      verified.add(event.source_sha256);
+    }
+    const stream = await eventInput(event, file, i, work);
+    // A generated basename keeps every real path out of the filter language.
+    const alias = path.join(work, `source-${i}`);
+    await fs.link(stream.path, alias).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "EXDEV") throw err;
+      return fs.copyFile(stream.path, alias, fs.constants.COPYFILE_FICLONE);
+    });
+    streams.push(stream);
+  }
+  return streams;
+}
+
+export async function measureFourBuses(input: AudioDigestInput, sources: Files, work: string) {
+  const streams = await stageMixInputs(input, sources, work);
+  const graph = mixGraph(input, streams, true);
+  const script = path.join(work, "review.ffgraph");
+  await fs.writeFile(script, graph);
+  await runFfmpeg(["-v", "error", "-filter_complex_threads", "1", "-filter_complex_script", script,
+    "-map", "[mix]", "-f", "null", "-"], work);
+  const levels = new Map<string, number[]>();
+  const buses: Record<string, {integrated_lufs: number | null; peak_dbfs: number | null}> = {};
+  for (const {bus} of input.audio_buses) {
+    let integrated: number | null = null, peak: number | null = null;
+    if (input.events.some(event => event.bus === bus)) {
+      const meter = await fs.readFile(path.join(work, bus + ".meter"), "utf8");
+      const values = (field: string) => [...meter.matchAll(new RegExp("^lavfi\\.r128\\." + field + "=([^\n]+)", "gm"))]
+        .map(match => Number(match[1]));
+      const momentary = values("M"), loudness = values("I"), peaks = values("sample_peak");
+      // EBU R128 emits metadata every 100ms. Pad short events so the partial final block is metered.
+      if (!momentary.length || !peaks.length || !loudness.length) throw new Error("Missing audio bus measurements");
+      levels.set(bus, momentary);
+      integrated = loudness.at(-1)!;
+      const max = Math.max(...peaks);
+      peak = max > 0 ? 20 * Math.log10(max) : null;
+    }
+    buses[bus] = {integrated_lufs: integrated, peak_dbfs: peak};
+  }
+  const masking = [];
+  const voice = levels.get("voice") ?? [];
+  for (const [bus, moments] of levels) {
+    if (bus === "voice") continue;
+    let worst = -Infinity, index = -1;
+    for (let i = 0; i < Math.min(voice.length, moments.length); i++) {
+      const margin = moments[i] - voice[i];
+      if (voice[i] > -55 && moments[i] > -55 && margin > -6 && margin > worst) {
+        worst = margin; index = i;
+      }
+    }
+    if (index >= 0) masking.push({bus, window_end_seconds: (index + 1) / 10, relative_to_voice_lu: worst});
+  }
+  return {buses, masking};
+}
+
 export async function mixFourBusAudio(input: AudioDigestInput, sources: Files, outputPath: string) {
   const spec = audioDigestInputSchema.parse(input);
   const work = await fs.mkdtemp(path.resolve(path.dirname(outputPath), ".four-bus-"));
   try {
-    const streams: MixInput[] = [];
-    const verified = new Set<string>();
-    for (const [i, event] of spec.events.entries()) {
-      const file = sources.get(event.source_sha256);
-      if (!file) throw new Error(`Missing staged audio source ${event.source_sha256}`);
-      if (!verified.has(event.source_sha256)) {
-        await verifyDigest(file, event.source_sha256);
-        verified.add(event.source_sha256);
-      }
-      const stream = await eventInput(event, file, i, work);
-      // A generated basename keeps every real path out of the filter language.
-      const alias = path.join(work, `source-${i}`);
-      await fs.link(stream.path, alias).catch((err: NodeJS.ErrnoException) => {
-        if (err.code !== "EXDEV") throw err;
-        return fs.copyFile(stream.path, alias, fs.constants.COPYFILE_FICLONE);
-      });
-      streams.push(stream);
-    }
+    const streams = await stageMixInputs(spec, sources, work);
     const graphPath = path.join(work, "mix.ffgraph");
     await fs.writeFile(graphPath, mixGraph(spec, streams) + ";[mix]ebur128=peak=sample:framelog=verbose[meter]");
     const pcm = path.join(work, "mix.f32"), tmp = path.join(work, "mix.m4a");

@@ -105,7 +105,7 @@ async def test_export_blocks_delete_until_reservation_is_released(database, clea
     ref = {"composition_id": str(comp.id), "composition_version_id": str(version.id), "content_digest": version.content_digest}
     async with database() as db:
         receipt = await db.get(Message, receipt_id)
-        receipt.intent = {**receipt.intent, "tool": "export_video", "export_preview": {**ref, "model_media": True, "mp4_sha256": "a"*64}}
+        receipt.intent = {**receipt.intent, "tool": "export_video", "export_preview": {**ref, "model_media": True, "sheet_sha256": "a"*64}}
         project = await db.get(Project, pid)
         await export_jobs.enqueue_export(db, project, receipt, {"provenance": ref}, 8)
         await db.commit()

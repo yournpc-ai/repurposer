@@ -193,7 +193,7 @@ async def test_native_remove_clip_preserves_original_and_other_tracks(database, 
         opening.turn_state = "in_flight"
         await db.commit()
     target = ClipArgs(clip_id=duplicate["added_clips"][0])
-    preview = dict(version_id=str(before.id), content_digest=before.content_digest, mp4_sha256="7"*64,
+    preview = dict(version_id=str(before.id), content_digest=before.content_digest, sheet_sha256="7"*64,
                    windows=[{"start": 0, "end": 4}])
     with pytest.raises(ValueError, match="does not exist"):
         await edit("remove_clip", ClipArgs(clip_id="absent"), before, "missing", preview)
@@ -318,7 +318,7 @@ async def test_export_quote_replay_competing_openings_and_stop(database, monkeyp
             row.turn_state = "in_flight"
             await db.commit()
             return SimpleNamespace(project=project, user_id=owner, turn_id=row.id, conversation_id=convo.id,
-                _video_base_ref=ref, _editor_last_preview={**ref, "model_media": ["video"], "mp4_sha256": "a"*64})
+                _video_base_ref=ref, _editor_last_preview={**ref, "model_media": ["video"], "sheet_sha256": "a"*64})
 
         def submit(turn):
             return editor_media.submit_editor_media(turn, "export_video", ExportVideoArgs(), comp, version, "export1")
@@ -359,7 +359,7 @@ async def test_export_quote_replay_competing_openings_and_stop(database, monkeyp
             turn, "export_video", ExportVideoArgs(), comp, newer, "export1")
         assert replay_on_new_head.id == execution.id
         turn._video_base_ref = {**ref, "composition_version_id": str(newer.id), "content_digest": newer.content_digest}
-        turn._editor_last_preview = {**turn._video_base_ref, "model_media": ["video"], "mp4_sha256": "b" * 64}
+        turn._editor_last_preview = {**turn._video_base_ref, "model_media": ["video"], "sheet_sha256": "b" * 64}
         second_version = await editor_media.submit_editor_media(
             turn, "export_video", ExportVideoArgs(), comp, newer, "distinct-export")
         assert second_version.question and "media_permission" in second_version.intent
@@ -392,7 +392,7 @@ async def test_auto_account_needs_permission_for_unrequested_export(database, mo
         await db.commit()
         turn = SimpleNamespace(project=project, user_id=owner, turn_id=opening.id,
                                conversation_id=conversation.id, _video_base_ref=ref,
-                               _editor_last_preview={**ref, "mp4_sha256": "a" * 64})
+                               _editor_last_preview={**ref, "sheet_sha256": "a" * 64})
         receipt = await editor_media.submit_editor_media(
             turn, "export_video", ExportVideoArgs(), comp, version, "unrequested-export",
         )

@@ -160,6 +160,13 @@ def test_studio_question_uses_the_requested_aspect_and_recorded_option():
     reply = decision(question, "选择港口原声，不加旁白。", "六秒横屏旅行短片")
     assert reply["answers"] == [*answer["answers"],
                                 {"slot": "opening_route", "kind": "freeform", "text": "选择港口原声，不加旁白。"}]
+    question["items"].append({
+        "slot": "voice_requirements", "recommended_id": "vo_zh",
+        "options": [{"id": "vo_zh", "label": "中文旁白 + 同步字幕"},
+                    {"id": "type_only", "label": "无旁白，纯动态字体 + 配乐"}],
+    })
+    reply = decision(question, "声音只用轻提示音，不加旁白。", "三幕图解")
+    assert reply["answers"][-1] == {"slot": "voice_requirements", "kind": "option", "option_id": "type_only"}
 
 
 def test_production_row_updates_and_interim_prose_are_scored():
@@ -203,3 +210,68 @@ def test_boundary_evidence_includes_question_and_prose_from_the_side_turn():
         {"role": "assistant", "turn_id": "first", "display_role": "prose", "content": "早先的回复"},
     ]
     assert boundary_reply_texts(rows, "aside") == ["这段实拍已用尽，要延长片尾标题吗？", "可以延长原生标题。"]
+
+
+def test_complex_edit_counts_are_diagnostic_and_exhaustion_still_fails():
+    frames = [("assistant.row.update", {"id": f"r{i}", "frame": {"tool_name": "remove_clip", "call_id": f"c{i}"}})
+              for i in range(24)]
+    for exhausted in (False, True):
+        done = {"assistant_message": {"content": "剪辑已保存。", "intent": {"eval_meta": {"loop_exhausted": exhausted}}}}
+        telemetry = collect_sse_telemetry([*frames, ("turn.completed", done)])
+        score = score_chat_turn(turn_index=1, prompt="剪掉重复镜头", telemetry=telemetry, elapsed_seconds=42)
+        assert score.tool_call_count == score.remove_clip_count == 24
+        assert score.passed is (not exhausted)
+
+
+def test_provider_image_audit_detects_repeated_bytes_across_iterations(tmp_path):
+    import json
+    from scripts.eval_chat_e2e import review_image_deliveries
+
+    trace = tmp_path / "wire.jsonl"
+    with trace.open("w") as out:
+        for i, images in enumerate([["a"], ["b", "a"], []]):
+            parts = [{"type": "image_url", "image_url": {"url": {"sha256": digest}}} for digest in images]
+            row = {"phase": "request", "conversation_id": "conversation", "turn_id": "opening",
+                   "assembly": {"agent": "intent_router", "iteration": i}, "model_call_id": str(i),
+                   "payload": {"messages": [{"role": "user", "content": parts}]}}
+            out.write(json.dumps(row) + "\n")
+    assert review_image_deliveries(trace, 0, "conversation", "opening") == {
+        "requests": 3, "images": 3, "duplicates": [{"model_call_id": "1", "image": "a"}]}
+
+
+def test_local_edit_survives_export_turn_sfx_but_requires_original_audio_and_latest_head():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from scripts.eval_case_checks import talking_head_edit_checks
+
+    def version(n, color):
+        tracks = []
+        for i, (key, source, kind) in enumerate([("bg", "harbour", "video"), ("top", "plate", "video"),
+                                                 ("voice", "speaker", "audio"), ("title", None, "text")]):
+            clip = {"clip_id": key, "range": {"start": 0, "end": 5}, "object": {"kind": kind}}
+            if source:
+                clip["source"] = {"snapshot_id": source, "source_range": {"start": 0, "end": 3}}
+            else:
+                clip["object"]["spans"] = [{"color": color}]
+            tracks.append({"order": i, "clips": [clip]})
+        return SimpleNamespace(id=n, composition_id="film", timeline={"tracks": tracks})
+
+    def snap(id_, asset, **meta):
+        return SimpleNamespace(id=id_, asset_id=asset, meta=meta, kind="video", duration_ticks=10)
+
+    snaps = [snap("harbour", "b"), snap("speaker", "a", media={"has_audio": True}, words=["开场"]),
+             snap("plate", "fg", media={"has_alpha": True}, origin={"kind": "extract_subject", "parent_snapshot_id": "speaker"})]
+    draft, edit, delivery = version(1, "#FFFFFF"), version(2, "#FFE000"), version(3, "#FFE000")
+    delivery.timeline["tracks"][2]["clips"][0]["object"]["gain_db"] = 5
+    delivery.timeline["tracks"].append({"order": 4, "clips": [{"clip_id": "fx", "object": {"kind": "audio"}}]})
+    def check(final, output="3"):
+        return talking_head_edit_checks(draft, edit, final, snaps, "a", "b", output)
+    assert all(check(delivery).values())
+    assert not check(delivery, "2")["local_edit_committed"]
+    inaudible = deepcopy(delivery)
+    inaudible.timeline["tracks"][2]["clips"][0]["object"]["gain_db"] = -60
+    assert not check(inaudible)["local_edit_committed"]
+    for index in range(4):
+        broken = deepcopy(delivery)
+        broken.timeline["tracks"][index]["clips"].clear()
+        assert not check(broken)["local_edit_committed"]

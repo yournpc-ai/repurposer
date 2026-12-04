@@ -421,7 +421,7 @@ async def test_same_batch_inspect_clip_and_timeline_advance_to_batch_commit_head
 @pytest.mark.parametrize(
     "args",
     [
-        PreviewRangeArgs(start_seconds=0.0, end_seconds=4.0),
+        PreviewRangeArgs(),
         PreviewRangeArgs(
             ranges=[
                 {"start_seconds": 0.0, "end_seconds": 2.0},

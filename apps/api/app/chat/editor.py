@@ -50,7 +50,7 @@ from app.editing.store import (
 from app.editing.temporal import resolve_temporal_target, timeline_duration
 from app.editing.timing import SOURCE_TIMEBASE, seconds_to_ticks, ticks_to_frames
 from app.models.database import AsyncSessionLocal
-from app.models.schemas import VideoRangeScrubTarget, canonical_json_hash
+from app.models.schemas import PreviewWindow, VideoRangeScrubTarget, canonical_json_hash
 from app.tools.video.programs import SceneProgramArgs, audited_program
 from app.models.tables import CompositionVersion, Message
 
@@ -577,25 +577,9 @@ class SetTransitionArgs(BaseModel):
 
 class PreviewRangeArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["range"] = "range"
-    start_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False, description="Inclusive start time (seconds) for a single preview window.")
-    end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False, description="Exclusive end time (seconds) for a single preview window (up to 12s).")
-    ranges: list[VideoRangeScrubTarget] | None = Field(
-        default=None,
-        min_length=1,
-        max_length=4,
-        description="Optional batch of 1-4 preview windows (each up to 12s) to render and inspect in a single call instead of serial preview_range calls.",
-    )
-
-    @model_validator(mode="after")
-    def _validate_windows(self):
-        if self.ranges:
-            return self
-        if self.start_seconds is None or self.end_seconds is None:
-            raise ValueError("Provide either (start_seconds and end_seconds) or a non-empty ranges list.")
-        if not 0 < self.end_seconds - self.start_seconds <= 12:
-            raise ValueError("Choose a positive preview window of up to 12 seconds.")
-        return self
+    ranges: list[PreviewWindow] | None = Field(default=None, min_length=1,
+        description="Composition windows in seconds. Omit to review the entire saved work.")
+    emit_clip: bool = Field(default=False, description="Publish playable MP4 excerpts when the user requests playback in Chat.")
 
 
 class SetCompositionStyleArgs(BaseModel):
@@ -1155,7 +1139,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "preview_range",
-        "Play the current draft across all tracks and publish the selected window(s) in Chat with sampled visual frames plus audio_windows and masking_warnings. Pass either (start_seconds, end_seconds) for one window or ranges=[...] (up to 4 windows, each <= 12s) to show several excerpts together. The final reply presents the windows from the last successful preview call on the saved version.",
+        "Review the saved draft using a sampled contact sheet and measured voice, music, SFX and foley levels. Omit ranges for the whole film. For playback in Chat set emit_clip=true.",
         PreviewRangeArgs,
         "previewRange",
     ),
@@ -2478,7 +2462,7 @@ async def _save_preview_fingerprint(db, turn):
     await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
     conversation = await lock_context(db, turn.conversation_id)
     working = working_context(conversation)
-    preview = {key: turn._editor_last_preview[key] for key in ("composition_version_id", "content_digest", "mp4_sha256")}
+    preview = {key: turn._editor_last_preview[key] for key in ("composition_version_id", "content_digest", "sheet_sha256")}
     working["latest_preview"] = turn.working["latest_preview"] = preview
     store_working_context(conversation, working)
     await db.commit()
@@ -2961,213 +2945,79 @@ async def execute_editor(turn, name, args, *, statements=()):
             from app.tools.video.preview import (
                 enrich_video_scrub,
                 saved_preview_media,
+                save_playback,
                 snap_preview_range_to_transitions,
                 source_framing,
             )
 
-            playback_prefix = f"{get_project_output_dir(turn.project.id, turn.project.user_id)}/previews"
-            requested_windows = (
-                list(args.ranges)
-                if getattr(args, "ranges", None)
-                else [
-                    VideoRangeScrubTarget(
-                        kind="range",
-                        start_seconds=args.start_seconds,
-                        end_seconds=args.end_seconds,
+            content = content_of(version)
+            end_tick = max((c.range.end for t in content.timeline.tracks for c in t.clips), default=0)
+            if not end_tick:
+                raise ValueError("The saved work has no previewable clips.")
+            requested = args.ranges or [PreviewWindow(start_seconds=0, end_seconds=end_tick / content.settings.timebase)]
+            read_base = await video_version_read(db, owner_id=turn.project.user_id, version_id=version.id)
+            reads, adjusted = [], []
+            for window in requested:
+                if window.end_seconds > end_tick / content.settings.timebase:
+                    raise ValueError(f"Preview must stay within composition seconds 0–{end_tick / content.settings.timebase:g}.")
+                target, snapped = snap_preview_range_to_transitions(content, VideoRangeScrubTarget(**window.model_dump()))
+                read = await enrich_video_scrub(db, read_base, owner_id=turn.project.user_id, target=target)
+                preview = read["video_preview"]
+                if preview["status"] != "ready":
+                    detail = preview.get("detail") or ", ".join(
+                        f"{item['clip_id']}[{item['kind']}]" for item in preview.get("pending", [])[:6]
                     )
-                ]
-            )
-            if len(requested_windows) > 1:
-                comp_content_obj = content_of(version)
-                read_base = await video_version_read(
-                    db, owner_id=turn.project.user_id, version_id=version.id
-                )
-                prepared_items: list[tuple[VideoRangeScrubTarget, bool, dict[str, Any]]] = []
-                for req_win in requested_windows:
-                    eff_t, adj = snap_preview_range_to_transitions(comp_content_obj, req_win)
-                    r_win = await enrich_video_scrub(
-                        db, dict(read_base), owner_id=turn.project.user_id, target=eff_t
-                    )
-                    pv = r_win["video_preview"]
-                    if pv["status"] != "ready":
-                        reason = pv.get("reason") or pv["status"]
-                        if pv.get("detail"):
-                            reason += f": {pv['detail']}"
-                        elif pv["status"] == "pending_media" and pv.get("pending"):
-                            items_desc = ", ".join(
-                                f"{item.get('clip_id')}[{item.get('kind')}]"
-                                for item in pv["pending"][:6]
-                            )
-                            reason += f": unready clips in this window ({items_desc}). Generate/bind or remove them before previewing this window."
-                        raise ValueError(reason)
-                    prepared_items.append((req_win, adj, r_win))
-                await db.close()
-                combined_media: list[Any] = []
-                window_evidences: list[dict[str, Any]] = []
-                all_windows: list[Any] = []
-                last_read = prepared_items[-1][2]
-                version_id_str = str(version.id)
-                blocks = []
-                for req_win, adj, r_win in prepared_items:
-                    pv = r_win["video_preview"]
-                    m_items, ev = await saved_preview_media(
-                        pv, version.id, playback_prefix=playback_prefix
-                    )
-                    if adj:
-                        ev["requested_range_seconds"] = {
-                            "start": req_win.start_seconds,
-                            "end": req_win.end_seconds,
-                        }
-                        ev["transition_boundary_adjusted"] = True
-                    combined_media.extend(m_items)
-                    win = pv["scope"]["source_range_seconds"]
-                    all_windows.append(win)
-                    window_evidences.append(ev)
-                    blk = storyboard_block(r_win)
-                    if ev.get("playback_url"):
-                        blk["playback_url"] = ev["playback_url"]
-                    if not any(existing["scrub"] == blk["scrub"] for existing in blocks):
-                        blocks.append(blk)
-                if not combined_media:
-                    raise ValueError("The configured model cannot receive visual evidence for these windows.")
-                last_ev = window_evidences[-1]
-                turn._editor_last_preview = {
-                    **base,
-                    "version_id": version_id_str,
-                    "mp4_sha256": last_ev["mp4_sha256"],
-                    "decision": current_group_id(),
-                    "window_seconds": all_windows[-1],
-                    "windows": all_windows,
-                    "sample_seconds": last_ev["sample_seconds"],
-                    "model_media": [item.type for item in combined_media],
-                    "audio_available_to_model": last_ev["audio_available_to_model"],
-                }
-                await _save_preview_fingerprint(db, turn)
-                turn._video_presentation_pending = {**last_read, "range_blocks": blocks}
-                batch_payload = {
-                    **base,
-                    "window_count": len(window_evidences),
-                    "windows": window_evidences,
-                    "audio_available_to_model": last_ev["audio_available_to_model"],
-                    "coverage": "Batch preview of all requested windows on this version across all tracks.",
-                }
-                return ToolObservation(
-                    json.dumps(batch_payload),
-                    images=tuple(combined_media),
-                    valid_for_key=version_key,
-                    project_text=json.dumps(
-                        {
-                            "windows": all_windows,
-                            "observed_on_version": version_id_str,
-                            "frames_omitted": True,
-                        },
-                        ensure_ascii=False,
-                    ),
-                )
-
-            single_target = requested_windows[0]
-            effective_target, boundary_adjusted = snap_preview_range_to_transitions(
-                content_of(version), single_target
-            )
-            read = await video_version_read(
-                db, owner_id=turn.project.user_id, version_id=version.id
-            )
-            read = await enrich_video_scrub(
-                db, read, owner_id=turn.project.user_id, target=effective_target
-            )
-            preview = read["video_preview"]
-            if preview["status"] != "ready":
-                reason = preview.get("reason") or preview["status"]
-                if preview.get("detail"):
-                    reason += f": {preview['detail']}"
-                elif preview["status"] == "pending_media" and preview.get("pending"):
-                    items_desc = ", ".join(
-                        f"{item.get('clip_id')}[{item.get('kind')}]"
-                        for item in preview["pending"][:6]
-                    )
-                    reason += f": unready clips in this window ({items_desc}). Generate/bind or remove them before previewing this window."
-                raise ValueError(reason)
-            # The renderer consumes the prepared immutable specification.
+                    return ToolObservation(f"{preview.get('reason') or preview['status']}: {detail}", ok=False,
+                                           user_error="The selected portion of the saved work is not ready for review.")
+                reads.append(read)
+                adjusted.append(snapped)
             await db.close()
-            media, evidence = await saved_preview_media(
-                preview, version.id, playback_prefix=playback_prefix
-            )
-            if boundary_adjusted:
-                evidence["requested_range_seconds"] = {
-                    "start": single_target.start_seconds,
-                    "end": single_target.end_seconds,
-                }
-                evidence["transition_boundary_adjusted"] = True
-            covered = set(preview["scope"]["clip_ids"])
-            sources = {
-                (str(clip.source.snapshot_id), clip.source.snapshot_digest)
-                for track in content_of(version).timeline.tracks for clip in track.clips
-                if clip.clip_id in covered and clip.source
-            }
-            evidence.update(base, sources=[
-                {"snapshot_id": sid, "digest": digest} for sid, digest in sorted(sources)
-            ])
-            if not media:
-                raise ValueError("The configured model cannot receive visual evidence for this window.")
-            previous = getattr(turn, "_editor_last_preview", {}) or {}
-            windows = list(previous.get("windows", [])) if previous.get("version_id") == str(version.id) else []
-            window = preview["scope"]["source_range_seconds"]
-            if window not in windows:
-                windows.append(window)
-            # Keep one decoded contact sheet across a version change, only for
-            # the same work, observation window and actual sample times.
-            current_sheet = next((item for item in media if item.type == "image"), None)
-            prior_sheet = getattr(turn, "_editor_comparison_sheet", None)
-            sample_key = (str(composition.id), window, evidence["sample_seconds"])
-            if current_sheet is not None:
-                if prior_sheet and prior_sheet[0] == sample_key and prior_sheet[1] != version.id:
-                    historical = prior_sheet[2].model_copy(update={
-                        "caption": f"Earlier observation, version {prior_sheet[1]}. Compare the matching times with the current frames."
+            previews = [read["video_preview"] for read in reads]
+            media, evidence = await saved_preview_media(previews, version.id)
+            windows = [p["scope"]["source_range_seconds"] for p in previews]
+            for i, snapped in enumerate(adjusted):
+                if snapped:
+                    evidence["windows"][i]["requested_range_seconds"] = requested[i].model_dump()
+            if len(previews) == 1:
+                covered = set(previews[0]["scope"]["clip_ids"])
+                evidence["sources"] = [
+                    {"snapshot_id": sid, "digest": digest} for sid, digest in sorted({
+                        (str(c.source.snapshot_id), c.source.snapshot_digest)
+                        for t in content.timeline.tracks for c in t.clips if c.clip_id in covered and c.source
                     })
-                    evidence["comparison"] = {
-                        "earlier_version_id": str(prior_sheet[1]), "earlier_mp4_sha256": prior_sheet[3],
-                        "current_version_id": str(version.id), "sample_seconds": evidence["sample_seconds"],
-                    }
-                    media = (historical, *media)
-                turn._editor_comparison_sheet = (sample_key, version.id, current_sheet, evidence["mp4_sha256"])
-            if current_sheet is not None and evidence.get("sample_seconds"):
-                framing, source_frame = await source_framing(
-                    db, turn.project.user_id, content_of(version), covered, evidence["sample_seconds"][0]
+                ]
+            if args.ranges and len(previews) == 1:
+                framing, source = await source_framing(
+                    db, turn.project.user_id, content, covered, evidence["sample_seconds"][0]
                 )
                 if framing:
                     evidence["source_framing"] = framing
-                if source_frame:
-                    media = (*media, source_frame)
-            evidence["model_media"] = [item.type for item in media]
+                if source:
+                    media = (*media, source)
+            blocks = []
+            if args.emit_clip:
+                prefix = f"{get_project_output_dir(turn.project.id, turn.project.user_id)}/previews"
+                for read in reads:
+                    block = storyboard_block(read)
+                    block["playback_url"] = await save_playback(read["video_preview"], version.id, prefix)
+                    blocks.append(block)
+            evidence.update(base, model_media=[item.type for item in media], playable_clips=len(blocks))
+            previous = getattr(turn, "_editor_last_preview", {}) or {}
+            observed = list(previous.get("windows", ())) if previous.get("version_id") == str(version.id) else []
+            for window in windows:
+                if window not in observed:
+                    observed.append(window)
             turn._editor_last_preview = {
-                **base, "version_id": str(version.id), "mp4_sha256": evidence["mp4_sha256"],
-                "decision": current_group_id(), "window_seconds": window, "windows": windows,
-                "sample_seconds": evidence["sample_seconds"],
-                "model_media": evidence["model_media"],
-                "audio_available_to_model": evidence["audio_available_to_model"],
+                **base, "version_id": str(version.id), "sheet_sha256": evidence["sheet_sha256"],
+                "decision": current_group_id(), "window_seconds": windows[-1], "windows": observed,
+                "sample_seconds": evidence["sample_seconds"], "model_media": evidence["model_media"],
+                "audio_available_to_model": False,
             }
             await _save_preview_fingerprint(db, turn)
-            block = storyboard_block(read)
-            if evidence.get("playback_url"):
-                block["playback_url"] = evidence["playback_url"]
-            turn._video_presentation_pending = {**read, "range_blocks": [block]}
-            evidence["coverage"] = (
-                "Exact requested window of this version, across all tracks. Reuse for this window until the work changes."
-            )
-            return ToolObservation(
-                json.dumps(evidence),
-                images=media,
-                valid_for_key=version_key,
-                project_text=json.dumps(
-                    {
-                        "window_seconds": window,
-                        "observed_on_version": str(version.id),
-                        "frames_omitted": True,
-                        "note": "Preview frames omitted after a newer version was saved; only re-preview this window if clips inside it changed.",
-                    },
-                    ensure_ascii=False,
-                ),
-            )
+            if blocks:
+                turn._video_presentation_pending = {**reads[-1], "range_blocks": blocks}
+            return ToolObservation(json.dumps(evidence), images=media, valid_for_key=version_key,
+                project_text=json.dumps({"windows": windows, "observed_on_version": str(version.id), "frames_omitted": True}))
         except StaleBase:
             return ToolObservation(
                 f"Version conflict. This call checked base {base['composition_version_id']}, "

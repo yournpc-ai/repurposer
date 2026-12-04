@@ -432,7 +432,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 spec, missing = await fixed_export_spec(db, project, composition, version)
                 if not missing and (preview.get("composition_version_id") != version_id
                         or preview.get("content_digest") != version.content_digest
-                        or not preview.get("mp4_sha256")
+                        or not preview.get("sheet_sha256")
                         or current_group_id() and preview.get("decision") == current_group_id()):
                     raise ValueError("Inspect actual preview evidence for this version before deciding to export it.")
             elif name in {"generate_image", "generate_video"}:

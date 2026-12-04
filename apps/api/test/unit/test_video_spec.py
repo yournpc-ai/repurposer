@@ -76,8 +76,13 @@ def compile_sample(*, rich=False):
 
 def test_video_spec_enforces_the_current_production_frame_cap():
     content = valid_content()
-    content.timeline.tracks[0].clips[0].range = TimeRange(start=0, end=10803000)
-    with pytest.raises(CompileError, match="3600 frames"):
+    content.settings.fps.num = 60
+    clip = content.timeline.tracks[0].clips[0]
+    clip.range = TimeRange(start=0, end=300 * content.settings.timebase)
+    assert compile_video_spec(content, SNAPSHOT_FACTS, composition_id=COMP_ID, version_id=VER_ID,
+                              content_digest="c" * 64)["duration_frames"] == 18000
+    clip.range.end += content.settings.timebase // 60
+    with pytest.raises(CompileError, match="18000 frames"):
         compile_video_spec(
             content,
             SNAPSHOT_FACTS,

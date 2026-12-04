@@ -160,7 +160,7 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
     sends = []
     async def render(client, url, **kwargs):
         route = str(url).rsplit("/", 1)[-1]
-        if route not in {"preview", "prepare-export", "upload"}:
+        if route not in {"preview-frames", "prepare-export", "upload"}:
             return await post(client, url, **kwargs)
         sends.append(route)
         request = httpx.Request("POST", url)
@@ -168,13 +168,17 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
         spec = payload["spec"]
         if route == "prepare-export":
             return httpx.Response(200, json={"ready": True, "upload_identity": True}, request=request)
-        is_preview = route == "preview"
-        film = encode_mp4(tmp_path / "render.mp4", width=96 if is_preview else spec["width"],
-                          height=64 if is_preview else spec["height"], frames=spec["duration_frames"],
-                          fps=spec["fps"]["num"], fill_rgb=(0, 0, 0) if blocked else (40, 60, 90),
-                          motion_stripe=not blocked).read_bytes()
-        if is_preview:
-            return httpx.Response(200, content=film, request=request)
+        if route == "preview-frames":
+            from PIL import Image
+            import io
+            buf = io.BytesIO()
+            Image.new("RGB", (96, 64), (40, 60, 90)).save(buf, "PNG")
+            png = base64.b64encode(buf.getvalue()).decode()
+            return httpx.Response(200, json={"frames": [{"frame": n, "png": png} for n in payload["frames"]],
+                                             "audio": {"buses": {}, "masking": []}}, request=request)
+        film = encode_mp4(tmp_path / "render.mp4", width=spec["width"], height=spec["height"],
+                          frames=spec["duration_frames"], fps=spec["fps"]["num"],
+                          fill_rgb=(0, 0, 0) if blocked else (40, 60, 90), motion_stripe=not blocked).read_bytes()
         key = payload["outputs"]["video"]["key"]
         await storage.save(key, film, content_type="video/mp4")
         return httpx.Response(200, json={"video": key}, request=request)
@@ -191,13 +195,13 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
     monkeypatch.setattr(editor_media, "wait_for_media_result", drive_worker)
 
     await scripted_chat(database, monkeypatch, owner, pid, "先看这一秒。", [
-        tool("preview_range", {"start_seconds": 0, "end_seconds": 1}), tool("answer", {}, "看这一秒。")
+        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("answer", {}, "看这一秒。")
     ], conversation_id=thread)
     actions = [tool("export_video", {}), tool("answer", {}, "我检查了这一秒画面。")]
     if blocked:
         actions.insert(1, tool("export_video", {}))  # Same pinned call must replay the first result.
     llm, events = await scripted_chat(database, monkeypatch, owner, pid, "导出这版。", actions, conversation_id=thread)
-    assert sends == ["preview", "prepare-export", "upload"]
+    assert sends == ["preview-frames", "prepare-export", "upload"]
     async with database() as db:
         user = await db.get(User, owner)
         job = (await db.scalars(select(ExportJob))).one()
@@ -261,7 +265,7 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
         _, corrected = await scripted_chat(database, monkeypatch, owner, pid, "把亮色标题补到这版，然后导出。", [
             tool("inspect_timeline", {}),
             tool("insert_text", {"text": "Ready", "start_seconds": 0, "end_seconds": 1}),
-            tool("preview_range", {"start_seconds": 0, "end_seconds": 1}),
+            tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
             tool("export_video", {}),
         ], conversation_id=thread)
         quote = corrected[-1][1]["assistant_message"]
