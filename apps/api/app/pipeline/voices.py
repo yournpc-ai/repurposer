@@ -86,11 +86,12 @@ async def search_voices(
     style_preset: str | None = None,
     tone: str | None = None,
     query: str | None = None,
+    queries=(), categories=(), ids=(),
     limit: int = 20,
 ) -> list[Voice]:
     """Search permanent voices visible to ``owner_id``, ranked reuse-first."""
     from app.catalog.audio_search import search_audio
-    return await search_audio(db,Voice,owner_id,query=query,style=style_preset,limit=limit,
+    return await search_audio(db,Voice,owner_id,query=query,queries=queries,categories=categories,ids=ids,style=style_preset,limit=limit,
                               language=language,tone=tone,pacing=pacing)
 
 

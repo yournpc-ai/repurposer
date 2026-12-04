@@ -294,6 +294,7 @@ async def apply_composition_edits(
     origin_project_id: UUID | None = None,
     name: str = "",
     skill_provenance: dict | None = None,
+    commit: bool = True,
 ) -> tuple[Composition, CompositionVersion, bool]:
     """The single content write door. Returns (composition, version, replayed).
 
@@ -450,7 +451,10 @@ async def apply_composition_edits(
             # An unrelated integrity failure must retain its original cause.
             raise
         composition.current_version_id = version.id
-        await db.commit()
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
         return composition, version, False
     except Exception as exc:
         # No half-versions: any failure rolls the whole transaction back. Keep

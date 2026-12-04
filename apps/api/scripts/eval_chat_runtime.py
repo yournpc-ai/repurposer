@@ -279,15 +279,17 @@ async def exported(client, owner, project, version, folder):
 
 
 def decision(question, direction, opening):
+    topics = question.get("items") or [question]
+    # Creative slot names are supplied by the real model. Send the scripted
+    # user's brief with the card reply so rendering can't begin on a guessed brief.
+    brief_slot = next((item for item in topics if item.get("allow_freeform")
+                       and item.get("slot") not in {"aspect", "duration"}), None)
+
     def answer(item):
+        if item is brief_slot:
+            return {"kind": "freeform", "text": direction}
         options = item.get("options") or []
         if options:
-            if item.get("allow_freeform") and (
-                item.get("slot") in {"production_direction", "visual_route", "sound_form"}
-                or ("声音" in item.get("question", "") and "提示音" in direction)
-                or ("旁白" in item.get("question", "") and "不加新旁白" in direction)
-            ):
-                return {"kind": "freeform", "text": direction}
             requested = {
                 "aspect": "16:9" if "横屏" in opening else None,
                 "duration": 6 if "六秒" in opening else None,

@@ -922,12 +922,13 @@ async def search_music_library(
     energy: str | None = None,
     bpm: int | None = None,
     instrumental_only: bool = True,
+    queries=(), categories=(), ids=(),
     limit: int = 20,
     platform_catalog: bool = False,
 ) -> list[Music]:
     """Multi-facet reuse-first search over the permanent music library."""
     from app.catalog.audio_search import search_audio
-    return await search_audio(db,Music,owner_id,query=query,style=style_preset,limit=limit,
+    return await search_audio(db,Music,owner_id,query=query,queries=queries,categories=categories,ids=ids,style=style_preset,limit=limit,
                               mood=mood,tags=tags,genre=genre,energy=energy,bpm=bpm,instrumental_only=instrumental_only,
                               platform_catalog=platform_catalog)
 

@@ -728,7 +728,6 @@ export function AgentThread({
     const at = new Date().toISOString()
     if (
       event.kind === "set" ||
-      event.kind === "sfx_set" ||
       event.kind === "music_set" ||
       event.kind === "voice_set"
     ) {

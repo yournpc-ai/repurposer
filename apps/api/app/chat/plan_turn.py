@@ -38,7 +38,6 @@ from app.chat.service import (
     _dock_question,
     _interim_prose_callback,
     _loop_incomplete_text,
-    _sfx_import_failure_text,
     _topic_gate_question,
     _video_capability_text,
     _video_review_failure_text,
@@ -55,7 +54,6 @@ from app.models.schemas import (
     ChatMentionNormalizedRect,
     ChatRequest,
     CreativeState,
-    ImportSfxArgs,
     MaterialUnderstanding,
     ProjectBrief,
     PlanAnswerArgs,
@@ -65,7 +63,6 @@ from app.models.schemas import (
     QuestionProposal,
     ReviewVideoArgs,
     CompareVideoFramesArgs,
-    SearchSfxArgs,
     SelectMusicArgs,
     SelectVoiceArgs,
     ShowMusicCandidatesArgs,
@@ -991,19 +988,6 @@ class PlanTurn:
         if name in catalog_tools:
             from app.chat.video_turn_seats import catalog_seat
             return await catalog_seat(self.project, name, params)
-        if name == "search_sfx":
-            assert isinstance(params, SearchSfxArgs)
-            from app.chat.video_turn_seats import search_sfx_seat
-            return await search_sfx_seat(
-                project=self.project, args=params, user_text=self.text,
-                on_candidates=self._emit_candidates,
-            )
-        if name == "import_sfx":
-            assert isinstance(params, ImportSfxArgs)
-            from app.chat.video_turn_seats import import_sfx_seat
-            return await import_sfx_seat(
-                project=self.project, args=params, on_candidates=self._emit_candidates
-            )
         if name == "show_music_candidates":
             assert isinstance(params, ShowMusicCandidatesArgs)
             from app.chat.video_turn_seats import show_music_candidates_seat
@@ -1140,7 +1124,7 @@ class PlanTurn:
 
     async def _emit_candidates(self, payload: dict) -> None:
         """Candidate Surface 信道: stream over SSE when attached, and always persist
-        as a candidates_log message row so select_music/import_sfx resolve reliably
+        as a candidates_log message row so music and voice selections resolve reliably
         across JSON, answer-resume, and refresh paths."""
         if self.on_candidates is not None:
             await self.on_candidates(payload)
@@ -1453,7 +1437,6 @@ class PlanTurn:
             elif result.ended_by:
                 kind = (result.refusal_facts or {}).get("kind")
                 reasons = {
-                    "sfx_import_failure": ("音效导入未完成。", "The sound import did not finish."),
                     "video_review_failure": ("成片复查未完成。", "The output recheck did not finish."),
                     "video_capability": ("现有工具无法完成后续调整。", "The available tools could not complete the follow-up change."),
                 }
@@ -1498,9 +1481,7 @@ class PlanTurn:
             # design begin latch retains its distinct state-conflict meaning.
             facts = result.refusal_facts or {}
             content = (
-                _sfx_import_failure_text(self.text)
-                if facts.get("kind") == "sfx_import_failure"
-                else _video_review_failure_text(self.text, facts)
+                _video_review_failure_text(self.text, facts)
                 if facts.get("kind") == "video_review_failure"
                 else _video_capability_text(self.text, facts)
                 if facts.get("kind") == "video_capability"

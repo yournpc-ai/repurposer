@@ -27,7 +27,7 @@ from app.editing.schemas import (
 )
 
 
-from app.models.schemas import VideoObjectScrubTarget, VideoSegmentScrubTarget
+from app.models.schemas import VideoObjectScrubTarget, VideoRangeScrubTarget, VideoSegmentScrubTarget
 
 
 from app.tools.video.preview import (
@@ -182,6 +182,17 @@ def two_scene_content():
             additions.append(clip)
         track.clips.extend(additions)
     return content
+
+
+def test_range_omits_boundary_clip_that_collapses_on_the_local_display_clock():
+    content = valid_content()
+    title = next(c for t in content.timeline.tracks for c in t.clips if c.clip_id == "clp_title")
+    title.animations = []
+    title.range.end = round(1.02 * content.settings.timebase)
+    result = compile_preview(content, VideoRangeScrubTarget(kind="range", start_seconds=1.014, end_seconds=2))
+    assert result["status"] == "ready"
+    assert title.clip_id not in result["scope"]["clip_ids"]
+    assert all(c["end_frame"] > c["start_frame"] for t in result["video_spec"]["tracks"] for c in t["clips"])
 
 
 def test_saved_preview_compiles_one_scene_and_the_immediate_join():

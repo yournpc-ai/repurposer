@@ -115,24 +115,6 @@ class AudioCandidateReceipt(BaseModel):
     duration_seconds: float = Field(gt=0, allow_inf_nan=False)
 
 
-class SfxSearchReceipt(BaseModel):
-    kind: Literal["sfx_search"] = "sfx_search"
-    candidate_set_id: str = Field(min_length=1)
-    topic: str = Field(min_length=1)
-    members: list[AudioCandidateReceipt] = Field(min_length=1)
-
-
-class SfxImportReceipt(BaseModel):
-    kind: Literal["sfx_import"] = "sfx_import"
-    candidate_set_id: str = Field(min_length=1)
-    member_index: int = Field(ge=0)
-    asset_id: str = Field(min_length=1)
-    snapshot_id: str = Field(min_length=1)
-    snapshot_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    title: str = Field(min_length=1)
-    duration_seconds: float = Field(gt=0, allow_inf_nan=False)
-
-
 class MusicSearchReceipt(BaseModel):
     kind: Literal["music_search"] = "music_search"
     candidate_set_id: str = Field(min_length=1)
@@ -169,8 +151,6 @@ class VoiceSelectionReceipt(BaseModel):
 ActivityReceipt = (
     VideoReviewReceipt
     | VideoRevisionReceipt
-    | SfxSearchReceipt
-    | SfxImportReceipt
     | MusicSearchReceipt
     | MusicSelectionReceipt
     | VoiceSearchReceipt
@@ -237,26 +217,6 @@ def video_revision_receipt(
         return None
 
 
-def sfx_search_receipt(facts: Mapping[str, Any]) -> SfxSearchReceipt | None:
-    try:
-        return SfxSearchReceipt.model_validate(facts)
-    except (TypeError, ValueError):
-        return None
-
-
-def sfx_import_receipt(
-    facts: Mapping[str, Any], *, candidate_set_id: Any, member_index: int
-) -> SfxImportReceipt | None:
-    try:
-        return SfxImportReceipt.model_validate({
-            **facts,
-            "candidate_set_id": str(candidate_set_id),
-            "member_index": member_index,
-        })
-    except (TypeError, ValueError):
-        return None
-
-
 def music_search_receipt(facts: Mapping[str, Any]) -> MusicSearchReceipt | None:
     try:
         return MusicSearchReceipt.model_validate(facts)
@@ -301,16 +261,12 @@ __all__ = [
     "ActivityReceipt",
     "MusicSearchReceipt",
     "MusicSelectionReceipt",
-    "SfxImportReceipt",
-    "SfxSearchReceipt",
     "VideoReviewReceipt",
     "VideoRevisionReceipt",
     "VoiceSearchReceipt",
     "VoiceSelectionReceipt",
     "music_search_receipt",
     "music_selection_receipt",
-    "sfx_import_receipt",
-    "sfx_search_receipt",
     "video_review_receipt",
     "video_revision_receipt",
     "voice_search_receipt",

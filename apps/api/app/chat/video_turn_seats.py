@@ -14,8 +14,6 @@ from app.chat.activity_receipts import (
     SkillReadReceipt,
     music_search_receipt,
     music_selection_receipt,
-    sfx_import_receipt,
-    sfx_search_receipt,
     voice_search_receipt,
     voice_selection_receipt,
 )
@@ -23,13 +21,11 @@ from app.models.schemas import (
     BuiltInSkillReference,
     DirectorLedger,
     ExternalSkillReference,
-    ImportSfxArgs,
     ProjectBrief,
     ProbeReferenceVideoArgs,
     AlignRecordingArgs,
     ReviewVideoArgs,
     CompareVideoFramesArgs,
-    SearchSfxArgs,
     SelectMusicArgs,
     SelectVoiceArgs,
     ShowMusicCandidatesArgs,
@@ -43,13 +39,8 @@ if TYPE_CHECKING:
     pass
 
 
-def _sfx_display_title(title: str) -> str:
-    """Model-facing title; the raw provider title stays persisted for audit."""
-    return re.sub(r"\.[A-Za-z][A-Za-z0-9]{0,15}$", "", title)
-
-
 def audio_candidate_context_lines(candidate_logs: list[dict[str, Any]]) -> list[str]:
-    """Project persisted SFX/Music sets and selections into model-facing facts.
+    """Project persisted music/voice sets and selections into model-facing facts.
 
     Candidate rows have empty prose by design, so the ordinary recent-message
     projection cannot carry their identities into the selection turn. This is
@@ -70,15 +61,9 @@ def audio_candidate_context_lines(candidate_logs: list[dict[str, Any]]) -> list[
             if not isinstance(set_id, str) or not set_id:
                 continue
             kind = event.get("kind")
-            if kind in {"sfx_set", "set", "music_set", "voice_set"}:
+            if kind in {"music_set", "voice_set"}:
                 members = event.get("members")
-                expected_provider = (
-                    "music_library"
-                    if kind == "music_set"
-                    else "voice_library"
-                    if kind == "voice_set"
-                    else "freesound"
-                )
+                expected_provider = "music_library" if kind == "music_set" else "voice_library"
                 if (
                     event.get("asset_id") is not None
                     or not isinstance(members, list)
@@ -96,20 +81,13 @@ def audio_candidate_context_lines(candidate_logs: list[dict[str, Any]]) -> list[
                         "music"
                         if kind == "music_set"
                         else "voice"
-                        if kind == "voice_set"
-                        else "sfx"
                     ),
                     "topic": event.get("topic"),
                     "members": [
                         {
                             "member_index": index,
                             "ordinal": index + 1,
-                            "title": (
-                                _sfx_display_title(title)
-                                if kind not in {"music_set", "voice_set"}
-                                and isinstance((title := member.get("title")), str)
-                                else member.get("title")
-                            ),
+                            "title": member.get("title"),
                             "duration_seconds": member.get("duration_seconds") or member.get("end"),
                         }
                         for index, member in enumerate(members)
@@ -631,122 +609,15 @@ async def capture_web_seat(*, project: Project, args: Any) -> ToolObservation:
 
 
 async def catalog_seat(project, name, args):
-    from app.catalog.search import TOOLS, DetailArgs, catalog_details, search_catalog
+    from app.catalog.search import TOOLS, search_catalog
     from app.catalog.sync import ensure_builtin_catalog
     from app.models.database import AsyncSessionLocal
 
     kind, _ = TOOLS[name]
     async with AsyncSessionLocal() as db:
         await ensure_builtin_catalog(db)
-        if isinstance(args, DetailArgs):
-            result = await catalog_details(db, project.user_id, kind, args.ids)
-        else:
-            result = await search_catalog(db, project.user_id, kind, args)
+        result = await search_catalog(db, project.user_id, kind, args)
     return ToolObservation(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
-
-
-async def search_sfx_seat(
-    *,
-    project: Project,
-    args: SearchSfxArgs,
-    user_text: str,
-    on_candidates,
-) -> ToolObservation:
-    """Emit real CC0 candidates; only the settled turn makes them importable."""
-
-    from app.chat.sfx_intent import allows_provider_search, sfx_intent_agent
-    from app.providers.llm.base import LLMError
-
-    try:
-        decision = await sfx_intent_agent.call(user_text=user_text)
-    except LLMError as exc:
-        return ToolObservation(
-            f"search_sfx admission unavailable ({type(exc).__name__}); no provider search ran",
-            ok=False,
-        )
-    admission = decision.model_dump(mode="json")
-    if not allows_provider_search(decision):
-        return ToolObservation(
-            "search_sfx admission rejected by the classified user intent; no provider "
-            "search ran and no candidates were emitted.\n"
-            + json.dumps({"admission": admission}, ensure_ascii=False),
-            ok=False,
-        )
-    from app.providers.freesound import FreesoundError
-    from app.tools.video.sfx import SfxError, search_sfx_candidates
-
-    try:
-        payload = await search_sfx_candidates(args.query)
-    except (SfxError, FreesoundError) as exc:
-        return ToolObservation(f"search_sfx failed honestly: {exc}", ok=False)
-    await on_candidates(payload)
-    selection_facts = {
-        "candidate_set_id": payload["candidate_set_id"],
-        "topic": payload["topic"],
-        "members": [
-            {
-                "member_index": index,
-                "ordinal": index + 1,
-                "title": _sfx_display_title(member["title"]),
-                "duration_seconds": member["duration_seconds"],
-            }
-            for index, member in enumerate(payload["members"])
-        ],
-    }
-    return ToolObservation(
-        "事实：已展示候选，未写入素材或视频版本。可报告候选数量、显示名称和时长。用户可在卡片实际试听并按序号选择；本次搜索没有试听结果。\n"
-        + json.dumps({"admission": admission, **selection_facts}, ensure_ascii=False),
-        receipt=sfx_search_receipt(selection_facts),
-    )
-
-
-async def import_sfx_seat(
-    *,
-    project: Project,
-    args: ImportSfxArgs,
-    on_candidates,
-) -> ToolObservation | TerminalRefusal:
-    """Resolve a settled candidate, freeze its MP3 and repaint its selection."""
-
-    import json
-
-    from app.models.database import AsyncSessionLocal
-    from app.providers.freesound import FreesoundError
-    from app.tools.video.sfx import SfxError, import_sfx_candidate
-
-    try:
-        async with AsyncSessionLocal() as video_db:
-            facts = await import_sfx_candidate(video_db, project=project, args=args)
-    except (SfxError, FreesoundError, ValueError, PermissionError) as exc:
-        return TerminalRefusal(
-            f"the selected SFX import failed deterministically: {exc}; no revision was made",
-            facts={"kind": "sfx_import_failure"},
-        )
-    await on_candidates({
-        "kind": "selection",
-        "candidate_set_id": str(args.candidate_set_id),
-        "selected": [args.member_index],
-    })
-    selection_facts = {
-        key: facts[key]
-        for key in (
-            "asset_id",
-            "snapshot_id",
-            "snapshot_digest",
-            "duration_seconds",
-            "title",
-        )
-    }
-    selection_facts["title"] = _sfx_display_title(facts["title"])
-    return ToolObservation(
-        "事实：选中的 MP3 已作为音频素材导入，并有下列不可变 SourceSnapshot。未修改 CompositionVersion。\n"
-        + json.dumps(selection_facts, ensure_ascii=False),
-        receipt=sfx_import_receipt(
-            selection_facts,
-            candidate_set_id=args.candidate_set_id,
-            member_index=args.member_index,
-        ),
-    )
 
 
 async def show_music_candidates_seat(
@@ -890,7 +761,7 @@ async def select_voice_seat(
     """Resolve a settled permanent Voice candidate and enforce owner/scope visibility."""
 
     from app.models.database import AsyncSessionLocal
-    from app.tools.video.sfx import persisted_candidate_events
+    from app.tools.video.music_candidates import persisted_candidate_events
     from app.tools.video.voice_candidates import VoiceCandidateError, select_voice_candidate
 
     try:

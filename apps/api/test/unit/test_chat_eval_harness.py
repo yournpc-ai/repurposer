@@ -155,6 +155,11 @@ def test_studio_question_uses_the_requested_aspect_and_recorded_option():
     }
     answer = decision(question, "请在结尾追加一幕", "六秒横屏旅行短片")
     assert answer["answers"] == [{"slot": "aspect", "kind": "option", "option_id": "wide"}]
+    question["items"].append({"slot": "opening_route", "allow_freeform": True, "recommended_id": "generic",
+                              "options": [{"id": "generic", "value": "generic"}]})
+    reply = decision(question, "选择港口原声，不加旁白。", "六秒横屏旅行短片")
+    assert reply["answers"] == [*answer["answers"],
+                                {"slot": "opening_route", "kind": "freeform", "text": "选择港口原声，不加旁白。"}]
 
 
 def test_production_row_updates_and_interim_prose_are_scored():
@@ -166,3 +171,35 @@ def test_production_row_updates_and_interim_prose_are_scored():
     score = score_chat_turn(turn_index=1, prompt="改标题", telemetry=telemetry, elapsed_seconds=1)
     assert score.tool_names == ["inspect_clip"]
     assert not score.passed and score.internal_id_leaks[0]["match"] == "obj_title_01"
+
+
+def test_selected_onsets_score_only_the_nearest_display_frame():
+    from types import SimpleNamespace
+    from scripts.eval_case_checks import onset_aligned_cut_count
+
+    # Source 2.028s, trimmed at 2s and played at 2x starting at timeline 1s.
+    anchor = {"clip_id": "bed", "source": {"snapshot_id": "sound", "source_range": {"start": 180000, "end": 360000}},
+              "range": {"start": 90000, "end": 180000}, "playback_rate": 2}
+    snap = SimpleNamespace(id="sound", meta={"audio_profile": {"onsets": [{"t": 2.028}, {"t": 2.5}]}})
+    call = {"ok": True, "tool": "split_clip", "executed_arguments": {"items": [{"audio_clip_id": "bed", "onset_index": 0}]}}
+    for fps, expected in [(24, 24), (30, 30), (60, 61)]:
+        settings = {"timebase": 90000, "fps": {"num": fps, "den": 1}}
+        for frame in (expected - 1, expected, expected + 1):
+            videos = [{"range": {"start": frame * 90000 // fps}}]
+            assert onset_aligned_cut_count(videos, [anchor], [snap], settings, [[call]]) == int(frame == expected)
+        # The other perfectly aligned onset was never selected.
+        assert onset_aligned_cut_count([{"range": {"start": 112500}}], [anchor], [snap], settings, [[call]]) == 0
+
+
+def test_boundary_evidence_includes_question_and_prose_from_the_side_turn():
+    from scripts.eval_case_checks import boundary_reply_texts
+
+    rows = [
+        {"role": "assistant", "turn_id": "aside", "display_role": "question_framing", "content": "",
+         "intent": {"ask": {"prose": ""}}, "question": {"items": [{"question": "这段实拍已用尽，要延长片尾标题吗？"}]}},
+        {"role": "assistant", "turn_id": "aside", "display_role": "prose", "content": "可以延长原生标题。"},
+        {"role": "assistant", "turn_id": "aside", "display_role": "permission", "content": "",
+         "question": {"question": "同意付费导出吗？"}},
+        {"role": "assistant", "turn_id": "first", "display_role": "prose", "content": "早先的回复"},
+    ]
+    assert boundary_reply_texts(rows, "aside") == ["这段实拍已用尽，要延长片尾标题吗？", "可以延长原生标题。"]

@@ -1417,35 +1417,6 @@ class SelectVideoPresetArgs(BaseModel):
         return tolerate_null_keys(data, "pending_disposition")
 
 
-class SearchSfxArgs(BaseModel):
-    """搜索真实的 Freesound CC0 音效，候选仅在本轮结束时持久化。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    query: str = Field(min_length=1, max_length=200)
-    pending_disposition: Literal["answer", "skip", "none"] = "none"
-
-    @model_validator(mode="before")
-    @classmethod
-    def _read_tolerance(cls, data: Any) -> Any:
-        return tolerate_null_keys(data, "pending_disposition")
-
-
-class ImportSfxArgs(BaseModel):
-    """只按已保存候选的标识导入，不使用 URL 或供应商元数据。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    candidate_set_id: UUID
-    member_index: int = Field(ge=0)
-    pending_disposition: Literal["answer", "skip", "none"] = "none"
-
-    @model_validator(mode="before")
-    @classmethod
-    def _read_tolerance(cls, data: Any) -> Any:
-        return tolerate_null_keys(data, "pending_disposition")
-
-
 class ProbeReferenceVideoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

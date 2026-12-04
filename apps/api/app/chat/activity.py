@@ -89,8 +89,6 @@ from app.chat.activity_receipts import (
     ActivityReceipt,
     MusicSearchReceipt,
     MusicSelectionReceipt,
-    SfxImportReceipt,
-    SfxSearchReceipt,
     SkillReadReceipt,
     VideoReviewReceipt,
     VideoRevisionReceipt,
@@ -117,7 +115,7 @@ _SNAKE_TOOL_RE = re.compile(
     r"\b(?:update_focus|update_steps|set_step_status|set_composition_style|"
     r"insert_scene_program|update_scene_program|"
     r"insert_shape|edit_shape|insert_visual|update_visual|set_layer_order|animate_object|"
-    r"set_mask|set_clip_speed|set_color_grade|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|get_color_grades|"
+    r"set_mask|set_clip_speed|set_color_grade|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
     r"insert_text|edit_text|generate_image|generate_video|generate_sfx|edit_audio_clip|set_transition|create_video|"
     r"preview_range|inspect_timeline|inspect_clip)\b"
 )
@@ -429,8 +427,6 @@ _VIDEO_SAVE_KEYS = ("chat.activity.videoSave", "chat.activity.videoSaveDone")
 _RECEIPT_TYPES = {
     "video_review": VideoReviewReceipt,
     "video_revision": VideoRevisionReceipt,
-    "sfx_search": SfxSearchReceipt,
-    "sfx_import": SfxImportReceipt,
     "music_search": MusicSearchReceipt,
     "music_selection": MusicSelectionReceipt,
     "voice_search": VoiceSearchReceipt,

@@ -573,22 +573,10 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
         return receipt
 
 
-async def execute_generate_sfx(turn, args, composition, version):
-    """Local zero-credit deterministic SFX synthesis fast path.
-
-    Skips paid confirmation dialog while preserving opening lock, Stop check,
-    native-call idempotency, single-flight dedupe, and durable Chat playback receipt.
-    """
-    from app.chat.editor_recovery import editor_lock_key
-    from app.chat.service import TurnStopped
-    from app.editing.catalog import SOUND_RECIPE_CATALOG, build_sound_spec, sound_spec_digest
+async def _sfx_spec(args, version):
+    from app.editing.catalog import SOUND_RECIPE_CATALOG, build_sound_spec
     from app.editing.store import content_of
     from app.models.tables import SourceSnapshot
-    from app.tools.video.sfx_synthesis import SfxSynthesisError, synthesize_project_sfx
-
-    call_id = current_call_id()
-    if not turn.turn_id or not call_id or turn.project is None:
-        raise ValueError("A durable message, project, and native call identity are required.")
 
     recipe_id = args.recipe_id
     explicit_tune = args.tune.model_dump(exclude_none=True) if args.tune else {}
@@ -629,27 +617,50 @@ async def execute_generate_sfx(turn, args, composition, version):
 
         base_ms = normalize_sound_params(recipe_id, merged_params).get("length", SOUND_ACOUSTICS[recipe_id]["duration_ms"])
         tune["length_scale"] = args.target_duration_ms / base_ms
-    spec = build_sound_spec(recipe_id, params=merged_params, seed=seed, tune=tune)
-    spec_sha256 = sound_spec_digest(spec)
-    identity = str(uuid5(turn.turn_id, call_id))
-    composition_id = str(composition.id) if composition else None
-    version_id = str(version.id) if version else None
-    fingerprint = canonical_json_hash({
-        "tool": "generate_sfx",
-        "spec_sha256": spec_sha256,
-        "place_at_seconds": args.place_at_seconds,
-        "align_peak_at_seconds": args.align_peak_at_seconds,
-        "gain_db": args.gain_db,
-    })
+    return build_sound_spec(recipe_id, params=merged_params, seed=seed, tune=tune)
 
-    def _sfx_observation(payload: dict) -> ToolObservation:
-        if payload.get("placed") and payload.get("version_id") and payload.get("content_digest"):
-            return ToolObservation(
-                json.dumps(payload),
-                ok=payload.get("status") == "available",
-                version_saved=True,
-            )
-        return ToolObservation(json.dumps(payload), ok=payload.get("status") == "available")
+
+async def execute_generate_sfx(turn, args, composition, version):
+    from app.chat.editor import InsertAudioArgs, TrackEditItems, _remember_labels, _track_item_ops
+    from app.chat.editor_recovery import editor_lock_key
+    from app.chat.service import TurnStopped
+    from app.editing.catalog import SOUND_RECIPE_CATALOG, sound_spec_digest
+    from app.editing.edits import apply_op_in_place
+    from app.editing.store import apply_composition_edits, content_of
+    from app.editing.temporal import timeline_duration
+    from app.editing.timing import seconds_to_ticks, source_ticks_to_output_ticks
+    from app.models.tables import SourceSnapshot
+    from app.tools.video.sfx_synthesis import SfxSynthesisError, synthesize_project_sfx
+
+    call_id = current_call_id()
+    if not turn.turn_id or not call_id or turn.project is None:
+        raise ValueError("A durable message, project, and native call identity are required.")
+    batch = isinstance(args, TrackEditItems)
+    items = args.items if batch else [args]
+    if version is None and any(i.place_at_seconds is not None or i.align_peak_at_seconds is not None for i in items):
+        raise ValueError("Select a saved composition before placing effects.")
+    identity = uuid5(turn.turn_id, call_id)
+    specs = [await _sfx_spec(item, version) for item in items]
+    placements = [
+        {"spec_sha256": sound_spec_digest(spec), "place_at_seconds": item.place_at_seconds,
+         "align_peak_at_seconds": item.align_peak_at_seconds, "gain_db": item.gain_db}
+        for item, spec in zip(items, specs, strict=True)
+    ]
+    request = {"items": placements} if batch else placements[0]
+    fingerprint = canonical_json_hash({"tool": "generate_sfx", **request})
+
+    def observation(result):
+        return ToolObservation(json.dumps(result), ok=result["status"] == "available",
+                               version_saved=bool(result.get("placed")), user_error=result.get("error"))
+
+    async def existing_receipt(db, opening):
+        if any(edit["request"] == str(identity) for edit in (opening.intent or {}).get("editor_commits", [])):
+            raise ValueError("This call already belongs to a different operation.")
+        receipt = await db.scalar(select(Message).where(
+            Message.turn_id == opening.id, Message.intent["editor_media"].as_string() == str(identity)))
+        if receipt is not None and receipt.intent.get("fingerprint") != fingerprint:
+            raise ValueError("This call already belongs to different SFX parameters.")
+        return receipt
 
     admission = turn.__dict__.setdefault("_media_admission", asyncio.Lock())
     async with admission:
@@ -658,265 +669,122 @@ async def execute_generate_sfx(turn, args, composition, version):
             opening = await _lock_turn_for_transcript_write(db, turn.turn_id)
             project = await db.scalar(select(Project).join(Conversation, Conversation.project_id == Project.id).where(
                 Conversation.id == opening.conversation_id, Conversation.id == turn.conversation_id,
-                Conversation.user_id == turn.user_id, Project.id == turn.project.id, Project.user_id == turn.user_id,
-            ))
+                Conversation.user_id == turn.user_id, Project.id == turn.project.id, Project.user_id == turn.user_id))
             if project is None or opening.role != "user":
                 raise ValueError("SFX request is outside the current project.")
-            if any(edit["request"] == identity for edit in (opening.intent or {}).get("editor_commits", [])):
-                raise ValueError("This call already belongs to a different operation.")
-            receipt = await db.scalar(select(Message).where(
-                Message.turn_id == opening.id, Message.intent["editor_media"].as_string() == identity,
-            ))
-            if receipt is not None:
-                if receipt.intent.get("fingerprint") != fingerprint:
-                    raise ValueError("This call already belongs to different SFX parameters.")
-                if receipt.intent.get("media_result"):
-                    facts = dict(receipt.intent["media_result"])
-                    facts["delivered_to_chat"] = facts.get("status") == "available"
-                    return _sfx_observation(facts)
+            receipt = await existing_receipt(db, opening)
+            if receipt:
+                return observation(receipt.intent["media_result"])
             if opening.turn_state != "in_flight":
                 raise TurnStopped(str(turn.turn_id))
-
             activity_id = await db.scalar(select(Message.id).where(
                 Message.turn_id == opening.id, Message.intent["frame"]["status"].astext == "active",
                 Message.intent["frame"]["call_id"].astext == call_id,
             ).order_by(Message.seq.desc()).limit(1))
 
-    synth_error: SfxSynthesisError | None = None
-    result = None
-    try:
-        result = await synthesize_project_sfx(
-            owner_id=turn.user_id,
-            project_id=turn.project.id,
-            recipe_id=spec["recipe_id"],
-            params=spec["params"],
-            **({"tune": spec["tune"]} if tune else {}),
-            seed=spec["seed"],
-        )
-    except SfxSynthesisError as exc:
-        synth_error = exc
+    outputs = []
+    failure = None
+    for item, spec in zip(items, specs, strict=True):
+        try:
+            outputs.append(await synthesize_project_sfx(
+                owner_id=turn.user_id, project_id=turn.project.id, recipe_id=spec["recipe_id"],
+                params=spec["params"], **({"tune": spec["tune"]} if item.tune or item.base_clip_id or item.target_duration_ms else {}), seed=spec["seed"]))
+        except SfxSynthesisError as exc:
+            failure = str(exc)
+            break
 
-    recipe_meta = SOUND_RECIPE_CATALOG[spec["recipe_id"]]
-    placed_version_info: dict | None = None
-    # Secondary Stop fence under opening lock before writing Message or emitting SSE.
     async with admission:
-        await turn.db.execute(select(func.pg_advisory_xact_lock(editor_lock_key(turn.turn_id))))
         async with AsyncSessionLocal() as db:
             opening = await _lock_turn_for_transcript_write(db, turn.turn_id)
             if opening.turn_state != "in_flight":
                 raise TurnStopped(str(turn.turn_id))
-            existing = await db.scalar(select(Message).where(
-                Message.turn_id == opening.id, Message.intent["editor_media"].as_string() == identity,
-            ))
-            if existing is not None and existing.intent.get("media_result"):
-                facts = dict(existing.intent["media_result"])
-                facts["delivered_to_chat"] = facts.get("status") == "available"
-                return _sfx_observation(facts)
-            if existing is None:
-                existing = await _create_message(
-                    db, turn.conversation_id, "assistant", "", turn_id=opening.id,
-                    intent={
-                        "editor_media": identity,
-                        "native_call_id": call_id,
-                        "fingerprint": fingerprint,
-                        "composition_id": composition_id,
-                        "version_id": version_id,
-                        "tool": "generate_sfx",
-                        "operation": "generate_sfx",
-                        "activity_id": str(activity_id) if activity_id else None,
-                    },
-                )
-            if synth_error is not None:
-                existing.intent = {
-                    **existing.intent,
-                    "media_result": {"status": "failed", "role": "effect", "error": str(synth_error)},
-                }
+            receipt = await existing_receipt(db, opening)
+            if receipt:
+                return observation(receipt.intent["media_result"])
+            receipt = await _create_message(db, turn.conversation_id, "assistant", "", turn_id=opening.id,
+                intent={"editor_media": str(identity), "native_call_id": call_id, "fingerprint": fingerprint,
+                        "composition_id": str(composition.id) if composition else None,
+                        "version_id": str(version.id) if version else None, "tool": "generate_sfx",
+                        "operation": "generate_sfx", "activity_id": str(activity_id) if activity_id else None})
+            if failure:
+                facts = {"status": "failed", "role": "effect", "error": failure}
+                receipt.intent = {**receipt.intent, "media_result": facts}
                 await db.commit()
-                return ToolObservation(str(synth_error), ok=False, user_error=str(synth_error))
+                return observation(facts)
             project = await db.get(Project, turn.project.id)
-            row = await _record_audio(
-                db, project, existing, result,
-                {"recipe_id": spec["recipe_id"], "title": f"{recipe_meta['name']} ({spec['recipe_id']})"},
-            )
-            media_facts = dict(row.intent["media_result"])
-            place_at = args.place_at_seconds
-            if args.align_peak_at_seconds is not None:
-                place_at = max(0, args.align_peak_at_seconds - result["acoustics"]["peak_offset_ms"] / 1000)
-            if place_at is not None and composition is not None:
-                from app.editing.revisions import fixed_audio_ops
-                from app.editing.store import apply_composition_edits
-                from app.editing.timing import (
-                    output_ticks_to_source_ticks,
-                    seconds_to_ticks,
-                    source_ticks_to_output_ticks,
-                )
-                from app.models.tables import CompositionVersion
-
-                comp = await db.scalar(select(Composition).where(
-                    Composition.id == composition.id,
-                    Composition.owner_id == turn.user_id,
-                    Composition.origin_project_id == turn.project.id,
-                ))
-                cur_version = (
-                    await db.get(CompositionVersion, comp.current_version_id)
-                    if comp is not None and comp.current_version_id is not None
-                    else None
-                )
-                snap = await db.get(SourceSnapshot, UUID(media_facts["snapshot_id"]))
-                if comp is not None and cur_version is not None and snap is not None and snap.duration_ticks:
-                    comp_content = content_of(cur_version)
-                    rate = comp_content.settings.timebase
-                    limit = max(
-                        [c.range.end for t in comp_content.timeline.tracks for c in t.clips]
-                        + [s.range.end for s in comp_content.scenes]
-                        + [0]
-                    )
-                    start = seconds_to_ticks(place_at, rate)
-                    if limit <= 0 or start >= limit:
-                        raise ValueError(
-                            f"place_at_seconds ({place_at:g}s) must fall strictly before the "
-                            f"composition end ({limit / rate:g}s)."
-                        )
-                    raw_end = start + source_ticks_to_output_ticks(snap.duration_ticks, rate)
-                    if raw_end > limit:
-                        end = limit
-                        source_end = max(1, output_ticks_to_source_ticks(end - start, rate))
-                    else:
-                        end = raw_end
-                        source_end = snap.duration_ticks
-
-                    def _overlaps(t):
-                        return any(c.range.start < end and start < c.range.end for c in t.clips)
-
-                    existing_effects = sorted(
-                        (t for t in comp_content.timeline.tracks if t.kind == "audio" and t.role == "effect"),
-                        key=lambda t: t.order,
-                    )
-                    free_track = next((t for t in existing_effects if not _overlaps(t)), None)
-                    if free_track is not None:
-                        track_id = free_track.track_id
-                    else:
-                        used_ids = {t.track_id for t in comp_content.timeline.tracks}
-                        track_id = "trk_editor_effect"
-                        idx = 2
-                        while track_id in used_ids:
-                            track_id = f"trk_editor_effect_{idx}"
-                            idx += 1
-
-                    gain_db = args.gain_db if args.gain_db is not None else -14.5
-                    clip_id = f"clp_sfx_{identity.replace('-', '')[:16]}"
-                    object_id = f"obj_sfx_{identity.replace('-', '')[:16]}"
-                    ops = fixed_audio_ops(
-                        comp_content,
-                        source_id=snap.id,
-                        source_digest=snap.digest,
-                        track_id=track_id,
-                        role="effect",
-                        clip_id=clip_id,
-                        object_id=object_id,
-                        scene_id=None,
-                        start=start,
-                        end=end,
-                        source_start=0,
-                        source_end=source_end,
-                        gain_db=gain_db,
-                    )
-                    _, saved, _ = await apply_composition_edits(
-                        db,
-                        owner_id=turn.user_id,
-                        composition_id=comp.id,
-                        base_version_id=cur_version.id,
-                        base_digest=cur_version.content_digest,
-                        request_id=f"sfx_place:{identity}",
-                        skill_provenance=cur_version.skill_provenance,
-                        ops=ops,
-                    )
-                    media_facts.update(
-                        added_to_composition=True,
-                        placed=True,
-                        clip_id=clip_id,
-                        track_id=track_id,
-                        start_seconds=start / rate,
-                        end_seconds=end / rate,
-                        gain_db=gain_db,
-                        composition_id=str(comp.id),
-                        version_id=str(saved.id),
-                        version=saved.version,
-                        content_digest=saved.content_digest,
-                    )
-                    row.intent = {
-                        **row.intent,
-                        "media_result": media_facts,
-                        "silent_chat_receipt": True,
-                    }
-                    placed_version_info = {
-                        "composition_id": str(comp.id),
-                        "version_id": str(saved.id),
-                        "version": saved.version,
-                        "content_digest": saved.content_digest,
-                        "clip_id": clip_id,
-                        "object_id": object_id,
-                        "start_seconds": start / rate,
-                        "end_seconds": end / rate,
-                    }
-                else:
-                    media_facts["placed"] = False
-                    media_facts["next_step"] = "Call insert_audio with this snapshot_id to place the SFX onto the timeline."
-                    row.intent = {**row.intent, "media_result": media_facts}
-            else:
-                media_facts["placed"] = False
-                media_facts["next_step"] = "Call insert_audio with this snapshot_id to place the SFX onto the timeline."
-                row.intent = {**row.intent, "media_result": media_facts}
+            candidate = content_of(version) if version else None
+            sources, results, placed, playback = {}, [], [], []
+            for index, (item, spec, output) in enumerate(zip(items, specs, outputs, strict=True)):
+                recipe = SOUND_RECIPE_CATALOG[spec["recipe_id"]]
+                await _record_audio(db, project, receipt, output,
+                                    {"recipe_id": spec["recipe_id"], "title": recipe["name"]})
+                row = dict(receipt.intent["media_result"], sync_cue=recipe["sync_cue"], mix_hint=recipe["mix_hint"])
+                results.append(row)
+                at = item.place_at_seconds
+                if item.align_peak_at_seconds is not None:
+                    at = max(0, item.align_peak_at_seconds - output["acoustics"]["peak_offset_ms"] / 1000)
+                if at is None:
+                    playback.extend(receipt.blocks[0]["items"])
+                    row.update(placed=False, next_step="Call insert_audio with this snapshot_id for placement.")
+                    continue
+                rate = candidate.settings.timebase
+                start = seconds_to_ticks(at, rate)
+                remaining = timeline_duration(candidate) - start
+                if remaining <= 0:
+                    raise ValueError("place_at_seconds must fall before the composition end.")
+                snap = await db.get(SourceSnapshot, UUID(row["snapshot_id"]))
+                if snap is None or not snap.duration_ticks:
+                    raise ValueError("Synthesized audio is unavailable.")
+                length = source_ticks_to_output_ticks(snap.duration_ticks, rate)
+                gain = item.gain_db if item.gain_db is not None else -14.5
+                insert = InsertAudioArgs(source_id=snap.id, start_seconds=at, gain_db=gain,
+                                         duration_seconds=remaining / rate if remaining < length else None)
+                ops, _, _ = await _track_item_ops(db, project, candidate, insert,
+                                                uuid5(identity, str(index)) if batch else identity, sources)
+                for op in ops:
+                    apply_op_in_place(candidate, op, {snap.id: snap.digest})
+                clip = ops[-1].clip
+                row.update(placed=True, added_to_composition=True, clip_id=clip.clip_id,
+                           track_id=ops[-1].track_id, start_seconds=clip.range.start / rate,
+                           end_seconds=clip.range.end / rate, gain_db=gain)
+                placed.append({**row, "object_id": clip.object.object_id})
+            facts = {"items": results, "status": "available", "role": "effect", "placed": bool(placed)} if batch else results[0]
+            if placed:
+                _, saved, _ = await apply_composition_edits(
+                    db, owner_id=turn.user_id, composition_id=composition.id, base_version_id=version.id,
+                    base_digest=version.content_digest, request_id=f"sfx_place:{identity}",
+                    skill_provenance=version.skill_provenance, content=candidate, commit=False)
+                facts.update(composition_id=str(composition.id), version_id=str(saved.id),
+                             version=saved.version, content_digest=saved.content_digest)
+            facts["delivered_to_chat"] = bool(playback)
+            receipt.blocks = [{"kind": "audio_playback", "project_id": str(project.id), "items": playback}] if playback else []
+            receipt.intent = {**receipt.intent, "media_result": facts, "silent_chat_receipt": not playback}
             await db.commit()
-            receipt = row
-
-    if turn.on_row_append and placed_version_info is None:
+    if playback and turn.on_row_append:
         await turn.on_row_append(receipt)
-    facts = dict(receipt.intent["media_result"])
-    facts["sync_cue"] = recipe_meta["sync_cue"]
-    facts["mix_hint"] = recipe_meta["mix_hint"]
-    facts["delivered_to_chat"] = placed_version_info is None
     labels = turn.__dict__.setdefault("_editor_labels", {})
-    for key in ("snapshot_id", "digest", "analysis_digest", "spec_sha256"):
-        if facts.get(key):
-            for token in (facts[key], facts[key][:8], facts[key][:12]):
-                labels[token] = ("这份音效", "this sound effect")
-    if placed_version_info is not None:
-        from app.chat.editor import _remember_labels
-
-        new_base_ref = {
-            "composition_id": placed_version_info["composition_id"],
-            "composition_version_id": placed_version_info["version_id"],
-            "content_digest": placed_version_info["content_digest"],
-        }
+    for row in results:
+        for key in ("snapshot_id", "digest", "analysis_digest", "spec_sha256"):
+            if value := row.get(key):
+                for token in (value, value[:8], value[:12]):
+                    labels[token] = ("这份音效", "this sound effect")
+    if placed:
+        base = {"composition_id": facts["composition_id"], "composition_version_id": facts["version_id"],
+                "content_digest": facts["content_digest"]}
         turn._video_presentation_pending = None
-        if getattr(turn, "_editor_output_pin", None):
-            turn._editor_output_pin["version_id"] = placed_version_info["version_id"]
-        turn._video_base_ref = new_base_ref
-        turn._inspected_version = placed_version_info["version_id"]
-        group = current_group_id()
-        if group:
-            previous_write = getattr(turn, "_batch_commit", None)
-            new_ids = {placed_version_info["clip_id"], placed_version_info["object_id"]}
-            if previous_write and previous_write[0] == group:
-                new_ids.update(previous_write[2])
-            turn._batch_commit = (group, new_base_ref, new_ids)
-        _remember_labels(
-            turn,
-            [
-                {
-                    "clip_id": placed_version_info["clip_id"],
-                    "object_id": placed_version_info["object_id"],
-                    "start_seconds": placed_version_info["start_seconds"],
-                    "end_seconds": placed_version_info["end_seconds"],
-                }
-            ],
-            placed_version_info["version_id"],
-            placed_version_info["content_digest"],
-            placed_version_info["version"],
-            composition_id=placed_version_info["composition_id"],
-        )
-    return _sfx_observation(facts)
+        if pin := getattr(turn, "_editor_output_pin", None):
+            pin["version_id"] = facts["version_id"]
+        turn._video_base_ref = base
+        turn._inspected_version = facts["version_id"]
+        if group := current_group_id():
+            ids = {row[key] for row in placed for key in ("clip_id", "object_id")}
+            previous = getattr(turn, "_batch_commit", None)
+            if previous and previous[0] == group:
+                ids.update(previous[2])
+            turn._batch_commit = (group, base, ids)
+        _remember_labels(turn, placed, facts["version_id"], facts["content_digest"], facts["version"],
+                         composition_id=facts["composition_id"])
+    return observation(facts)
 
 
 async def generate_media(turn, name, args, composition, version, *, statements=()):

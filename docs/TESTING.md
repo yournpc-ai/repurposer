@@ -49,7 +49,22 @@ cp -R "${ROOKIE_CHROME%/*}" "$runner_chrome_dir/"
 
 ### Live multi-turn Chat evaluation
 
-The recharged MiniMax account returned HTTP 200 on MiniMax-M3.1-Flash. The live suite has scored 8/8 cases, with 0/8 passing all acceptance criteria. The earlier M4 run reached the vendor quota limit (429 / 2056). [Case reports and media](../scratch/eval-chat/ws-3a/acceptance/EVAL_REPORT.md) · [Scorecard](../scratch/eval-chat/ws-3a/acceptance/eval_scorecard.json).
+The 2026-12-04 WS-3A rerun finished with **1 PASS, 6 FAIL and 1 BLOCKED** using MiniMax-M3.1-Flash, a freshly migrated evaluation database and two SHA-256-verified H3 assets already in TOS. CASE-03 scores selected measured onset indices on the actual display frame clock. CASE-08 reads assistant prose and the QuestionDock body in the side-chat turn. The deterministic gates passed 100 targeted API tests, 16 frontend tests and `make test-fast` (650 API tests and the shared package and TypeScript checks). [Case reports](../scratch/eval-chat/ws-3a/indexed-acceptance/suite/EVAL_REPORT.md) · [Source verification](../scratch/eval-chat/ws-3a/indexed-acceptance/h3-import.json).
+
+| Case | Tools in each scored turn | Result from the real Chat flow |
+|---|---|---|
+| 01 | 2 / 21 | No delivered Output pinned to the version requested for comparison. |
+| 02 | 5 / 12 / 8 / 10 | MP4 passed the media probe. The export turn changed the version after the requested local edit. |
+| 03 | 8 | The second turn timed out at 720 s before the montage could be scored. |
+| 04 | 33 / 2 / 13 / 7 | Both projects used the existing H3 assets and exported. First turn exceeded 16 calls. |
+| 05 | 6 | Reference evidence recorded. The second turn timed out at 720 s. |
+| 06 | — | Home submitted the first request. The stream timed out before a turn could be scored. |
+| 07 | 19 / 1 / 1 / 2 | Selection, isolated title edit, scene/audio cache reuse and export passed. First turn exceeded 16 calls. |
+| 08 | 16 / 0 / 1 / 4 | PASS. The side-chat boundary reply survived replay, Stop released the 10-credit hold and the resumed edit exported. |
+
+The first full run passed 0/8. The rerun produced verified MP4s in cases 02, 04, 07 and 08. No new H3 job was submitted in either run or the targeted rechecks. The rerun ledger recorded six completed export charges and released the cancelled export hold. [Initial eight-case report](../scratch/eval-chat/ws-3a/indexed-final/suite/EVAL_REPORT.md) · [Job and ledger audit](../scratch/eval-chat/ws-3a/indexed-acceptance/billing-check.json).
+
+Counts come from completed turns in each scorecard. The timeouts above retain partial SSE files. In CASE-02, rebasing one fractional-frame preview window produced zero-frame clips and the renderer rejected the batch. After correcting the projection, all three windows on that saved version returned HTTP 200 and their MP4s decoded. A separate real CASE-02 rerun after the correction timed out in turn 2. [Window verification](../scratch/eval-chat/ws-3a/indexed-acceptance/preview-window-verification.json) · [Post-fix CASE-02](../scratch/eval-chat/ws-3a/indexed-preview-recheck/suite/CASE-02/EVAL_REPORT.md).
 
 Start the development stack with the same database, object store and FFmpeg/Chrome configuration as the evaluation process. Use a signed-in evaluation account with credit confirmation set to “Ask”. Set `EVAL_STUDIO_STATE` to a private Playwright storage-state file for that account or set `EVAL_STUDIO_TOKEN` in the local environment. The default API and Studio origins are `http://127.0.0.1:8000` and `http://localhost:3000`. Override them together with `EVAL_LOCAL_API` and `EVAL_STUDIO_ORIGIN` for an isolated stack. CASE-07 inspects Render's on-disk caches and needs to run on its host. For a private loopback HTTPS media fixture, `EVAL_MEDIA_SPKI` takes the base64 SHA-256 fingerprint of that fixture certificate’s public key.
 

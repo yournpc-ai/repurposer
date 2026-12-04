@@ -150,6 +150,8 @@ async def test_rest_voices_and_upgraded_music_library_with_duplicate_moods_and_i
         )
         assert {m.id for m in hits_a} == {m1.id, m2.id}
         assert {m.id for m in hits_b} == {m1.id}
+        by_ids = await search_music_library(db, owner_id=owner_b_id, ids=[str(m1.id), str(m2.id)])
+        assert [m.id for m in by_ids] == [m1.id]
 
     # 2. REST endpoints: /api/v1/voices/design, /api/v1/voices, /api/v1/voices/{id}/audio, /api/v1/music
     designed_audio = _wav_bytes(duration_s=1.0, freq=300.0)
@@ -184,6 +186,17 @@ async def test_rest_voices_and_upgraded_music_library_with_duplicate_moods_and_i
             voice_data = resp.json()
             assert voice_data["provider_voice_id"] == "vd_rest_founder_01"
             assert voice_data["scope"] == "user"
+            from app.chat.perception.executes import SearchVoicesParams, search_voices
+            from app.editing.catalog import VOICE_CATALOG
+            from types import SimpleNamespace
+
+            stock_id = VOICE_CATALOG[0]["voice_id"]
+            lookup = SearchVoicesParams(ids=[voice_data["id"], stock_id], categories=["minimax_design", "stock"])
+            async with database() as db:
+                owner_results = await search_voices(db, SimpleNamespace(user_id=owner_a_id), lookup)
+                other_results = await search_voices(db, SimpleNamespace(user_id=owner_b_id), lookup)
+            assert voice_data["id"] in owner_results and stock_id in owner_results
+            assert voice_data["id"] not in other_results and stock_id in other_results
             assert voice_data["preview_url"] == f"/api/v1/voices/{voice_data['id']}/audio"
 
             list_resp = await client_a.get("/api/v1/voices", params={"language": "en", "style_preset": "vox_editorial"})

@@ -34,13 +34,6 @@ function hasCompleteAudioFacts(member: CandidateMemberPayload): boolean {
 
 export function isAudioCandidateMember(member: CandidateMemberPayload): boolean {
   if (!hasCompleteAudioFacts(member)) return false
-  if (member.provider === "freesound") {
-    return (
-      member.music_id == null &&
-      typeof member.source_url === "string" &&
-      member.license === "CC0"
-    )
-  }
   return (
     member.provider === "music_library" &&
     !!member.provider_id &&

@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from app.chat.editor import WRITE_TOOLS, edit_clip
+from app.chat.editor import EDITOR_TOOLS, WRITE_TOOLS, edit_clip
 from app.chat.service import TurnStopped, _create_message
 from app.config import settings
 from app.editing.schemas import CompositionContent
@@ -29,19 +29,25 @@ MEDIA = Path(__file__).resolve().parents[1] / "fixtures/video_project/media"
     ("insert_audio", {"source_id": str(uuid4()), "start_seconds": 0}),
     ("insert_text", {"text": "beat", "start_seconds": 0, "end_seconds": 1}),
     ("split_clip", {"clip_id": "opening", "time": 1}),
+    ("generate_sfx", {"recipe_id": "deep_hit"}),
+    ("insert_shape", {"start_seconds": 0, "end_seconds": 1, "geometry": {"shape": "rect"},
+                      "layout": {"x": 0, "y": 0, "width": 80, "height": 40}}),
+    ("set_layer_order", {"clip_id": "opening", "position": "to_back"}),
+    ("edit_text", {"scope": "clip", "clip_id": "title", "color": "#FFCC00"}),
+    ("update_visual", {"clip_id": "opening", "opacity": 0.5}),
     ("set_mask", {"clip_id": "opening", "shape": "circle"}),
     ("animate_object", {"clip_id": "opening", "property": "opacity", "mode": "clear"}),
 ])
 def test_native_track_arrays_are_bounded_and_exclusive(name, item):
-    model = WRITE_TOOLS[name].params_model
+    model = next(tool.params_model for tool in EDITOR_TOOLS if tool.name == name)
     assert len(model.model_validate({"items": [item] * 64}).root.items) == 64
     for bad in ({"items": []}, {"items": [item] * 65}, {"items": [item], **item}, {"items": [item, {}]}):
         with pytest.raises(ValidationError):
             model.model_validate(bad)
 
 
-@pytest.mark.parametrize("dense", ["insert_visual", "insert_text", "insert_audio"])
-async def test_dense_onset_edit_compiles_previews_and_replays(database, monkeypatch, tmp_path, dense):
+@pytest.mark.parametrize(("dense", "fps"), [("insert_visual", 24), ("insert_text", 30), ("insert_audio", 60)])
+async def test_dense_onset_edit_compiles_previews_and_replays(database, monkeypatch, tmp_path, dense, fps):
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
     owner = await _user(database)
     pid = await _project(database, owner)
@@ -59,7 +65,7 @@ async def test_dense_onset_edit_compiles_previews_and_replays(database, monkeypa
             sources[kind] = await prepare(db, asset, owner_id=owner)
         bed = sources["audio"]
         binding = {"snapshot_id": bed.id, "snapshot_digest": bed.digest}
-        content = CompositionContent(settings={"width": 320, "height": 180, "fps": {"num": 30, "den": 1}},
+        content = CompositionContent(settings={"width": 320, "height": 180, "fps": {"num": fps, "den": 1}},
             sources=[binding], scenes=[{"scene_id": "opening", "range": {"start": 0, "end": 900000}}],
             timeline={"tracks": [{"track_id": "music", "kind": "audio", "role": "music", "order": 0,
                 "clips": [{"clip_id": "bed", "range": {"start": 0, "end": 900000},
@@ -67,23 +73,32 @@ async def test_dense_onset_edit_compiles_previews_and_replays(database, monkeypa
                            "object": {"kind": "audio", "object_id": "song"}}]}]})
         comp, _, _ = await apply_composition_edits(db, owner_id=owner, origin_project_id=pid, content=content)
 
-    # Cut at the nearest display frame for each of the 32 strongest measured transients.
-    onsets = [o for o in bed.meta["audio_profile"]["onsets"] if o["t"] < 10]
-    accents = sorted(round(o["t"] * 30) for o in sorted(onsets, key=lambda o: -o["strength"])[:32])
+    from app.editing.timing import seconds_to_ticks, ticks_to_frames
+    from app.tools.music.beats import audio_profile_summary
+
+    profile = bed.meta["audio_profile"]
+    points = audio_profile_summary(profile, 0, 10, limit=32)["onsets"]
+    indices = [p["idx"] for p in points]
+    accents = [ticks_to_frames(seconds_to_ticks(p["t"]), 90000, fps) for p in points]
     visuals, titles, effects = [], [], []
-    for index, (first, last) in enumerate(zip(accents, [*accents[1:], 300])):
+    for index, (first, last) in enumerate(zip(accents, [*accents[1:], 10 * fps])):
+        window = {"audio_clip_id": "bed", "start_onset_index": indices[index]}
+        if index + 1 < len(points):
+            window["end_onset_index"] = indices[index + 1]
+        else:
+            window["end_seconds"] = 10
         if dense == "insert_visual" or index % 4 == 0:
             source_start = index * 3
             visuals.append({
-                "source_id": str(sources["video"].id), "start_seconds": first / 30, "end_seconds": last / 30,
+                "source_id": str(sources["video"].id), **window,
                 "layout_preset": "fullscreen", "source_start_seconds": source_start,
-                "source_end_seconds": source_start + (last - first) / 30,
+                "source_end_seconds": source_start + (last - first) / fps,
             })
         if dense == "insert_text" or index % 4 == 0:
-            titles.append({"text": str(index), "start_seconds": first / 30, "end_seconds": last / 30,
+            titles.append({"text": str(index), **window,
                            "color": "#FF6600" if index % 8 else "#FFFFFF"})
         if dense == "insert_audio" or index % 4 == 0:
-            effects.append({"source_id": str(bed.id), "start_seconds": first / 30, "duration_seconds": 2 / 30})
+            effects.append({"source_id": str(bed.id), "audio_clip_id": "bed", "start_onset_index": indices[index], "duration_seconds": 2 / fps})
 
     calls = [("insert_visual", visuals), ("insert_text", titles), ("insert_audio", effects)]
     llm, frames = await scripted_chat(database, monkeypatch, owner, pid, "Cut and caption this montage to the music.", [
@@ -110,12 +125,12 @@ async def test_dense_onset_edit_compiles_previews_and_replays(database, monkeypa
         facts = await snapshot_facts(db, {s.snapshot_id for s in saved.sources})
         ref = dict(composition_id=comp.id, version_id=head.id, content_digest=head.content_digest)
         spec = compile_video_spec(saved, facts, **ref)
-        assert spec["duration_frames"] == 300
+        assert spec["duration_frames"] == 10 * fps
         assert sum(len(t["clips"]) for t in spec["tracks"]) == 49
         assert [c["start_frame"] for t in spec["tracks"] for c in t["clips"] if c["object"]["kind"] == "video"] == (accents if dense == "insert_visual" else accents[::4])
         preview = compile_video_scrub(saved, facts, **ref,
             target=VideoRangeScrubTarget(kind="range", start_seconds=1, end_seconds=5))
-        assert preview["status"] == "ready" and preview["video_spec"]["duration_frames"] == 120
+        assert preview["status"] == "ready" and preview["video_spec"]["duration_frames"] == 4 * fps
         assert len(saved.timeline.tracks) == 4
     async with full_api_client(database, user) as client:
         url = f"/api/v1/chat/conversations/{opening.conversation_id}/messages"
@@ -138,6 +153,19 @@ async def test_dense_onset_edit_compiles_previews_and_replays(database, monkeypa
         await apply("insert_text", titles, "late")
     async with database() as db:
         assert await db.scalar(select(func.count()).select_from(CompositionVersion)) == 4
+        # Split the anchor itself. Both indices must address the original recording.
+        followup = await _create_message(db, opening.conversation_id, "user", "Split the music on both beats")
+        followup.turn_state = "in_flight"
+        await db.flush()
+        result = await edit_clip(db, project=project, name="split_clip", conversation_id=opening.conversation_id,
+            opening_id=followup.id, call_id="indexed-cuts",
+            args=WRITE_TOOLS["split_clip"].params_model(items=[
+                {"clip_id": "bed", "audio_clip_id": "bed", "onset_index": indices[i]} for i in (2, 4)]),
+            base={"composition_id": str(comp.id), "composition_version_id": str(head.id),
+                  "content_digest": head.content_digest})
+        split = content_of(await db.get(CompositionVersion, UUID(result["version_id"])))
+        music = next(t for t in split.timeline.tracks if t.track_id == "music")
+        assert sorted(ticks_to_frames(c.range.start, 90000, fps) for c in music.clips) == [0, accents[2], accents[4]]
 
 
 async def test_multicut_masks_keyframes_and_last_item_rollback(database, monkeypatch):

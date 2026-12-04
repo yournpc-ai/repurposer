@@ -63,7 +63,7 @@ def test_fully_decoded_source_window_excludes_outside_events_and_bounds_response
                "valleys": [{"start": 1.5, "end": 2.5}], "sections": [{"start": 0, "end": 10, "energy": "high"}]}
     summary = audio_profile_summary(profile, 2, 5, limit=3)
     assert summary["clock"] == "source_seconds"
-    assert summary["onset_count"] == 30 and summary["onsets"] == onsets[47:50]
+    assert summary["onset_count"] == 30 and summary["onsets"] == [{**onsets[i], "idx": i} for i in (29, 39, 49)]
     assert summary["valleys"] == [{"start": 2, "end": 2.5}]
     assert summary["sections"] == [{"start": 2, "end": 5, "energy": "high"}]
     assert "envelope" not in summary

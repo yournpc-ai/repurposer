@@ -19,6 +19,7 @@ capped (see the per-tool caps) so a read never floods the loop.
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
+from app.catalog.search import CatalogFilters
 from app.models.schemas import (
     GetVideoVersionParams,
     MaterialUnderstanding,
@@ -40,7 +41,7 @@ from app.tools.world import page_reading_for_url, write_page_reading
 # (they compile into the tool's JSON schema).
 
 
-class SearchMusicParams(BaseModel):
+class SearchMusicParams(CatalogFilters):
     genre: str | None = None
     energy: str | None = None
     bpm: int | None = Field(default=None,gt=0)
@@ -66,7 +67,7 @@ class SearchMusicParams(BaseModel):
     )
 
 
-class SearchVoicesParams(BaseModel):
+class SearchVoicesParams(CatalogFilters):
     pacing: str | None = None
     language: str | None = Field(
         default=None,
@@ -205,7 +206,7 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
     style_preset = (getattr(params, "style_preset", None) or "").strip() or None
     mood = (getattr(params, "mood", None) or "").strip() or None
     tags = getattr(params, "tags", None) or None
-    instrumental_only = bool(getattr(params, "instrumental_only", True))
+    instrumental_only = params.instrumental_only and (not params.ids or "instrumental_only" in params.model_fields_set)
 
     matches = await search_music_library(
         db,
@@ -215,7 +216,7 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
         tags=tags,
         query=query or None,
         instrumental_only=instrumental_only, genre=params.genre, energy=params.energy, bpm=params.bpm,
-        limit=12,
+        limit=max(10, len(params.ids)), queries=params.queries, categories=params.categories, ids=params.ids,
     )
     if not matches:
         catalog = await list_music(db, user_id=project.user_id)
@@ -226,14 +227,13 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
             f"No track matches those filters. Available moods include: {moods}. "
             "Call with no filters to inspect all available tracks, or invite the user to upload their own music."
         )
-    shown = matches[:10]
     header = (
         f"Music library — {len(matches)} match(es)"
         if (query or style_preset or mood or tags)
         else f"Music library — {len(matches)} reusable track(s)"
     )
-    lines = [header + (", top 10:" if len(matches) > 10 else ":")]
-    for m in shown:
+    lines = [header + ":"]
+    for m in matches:
         meta = m.meta if isinstance(m.meta, dict) else {}
         duration = f"{m.duration_seconds}s" if m.duration_seconds else "?s"
         bpm_str = f" · {m.bpm} BPM" if m.bpm else ""
@@ -262,8 +262,10 @@ async def search_music(db: AsyncSession, project: Project, params: SearchMusicPa
             if sections
             else ""
         )
+        title = f"{m.title} / {meta['title_zh']}" if meta.get("title_zh") else m.title
+        summary = f" · {m.summary}" if m.summary else ""
         lines.append(
-            f"- {m.title} — mood: {m.mood} · {duration}{bpm_str}{fmt_str}{cat_str}{tag_str}{style_str}{lufs_str}{rec_str}{sec_str} · scope={m.scope} · status={m.status} · uses={int(m.use_count or 0)} · music_id={m.id} (Music library, not Asset)"
+            f"- {title}{summary} — mood: {m.mood} · {duration}{bpm_str}{fmt_str}{cat_str}{tag_str}{style_str}{lufs_str}{rec_str}{sec_str} · genre={m.genre} · energy={m.energy} · use_for={m.use_for} · avoid={m.avoid} · scope={m.scope} · status={m.status} · uses={int(m.use_count or 0)} · music_id={m.id} (Music library, not Asset)"
         )
     return "\n".join(lines)
 
@@ -286,7 +288,7 @@ async def search_voices(db: AsyncSession, project: Project, params: SearchVoices
         style_preset=style_preset,
         tone=tone,
         query=query,
-        limit=limit,
+        limit=max(limit, len(params.ids)), queries=params.queries, categories=params.categories, ids=params.ids,
     )
 
     lines: list[str] = []
@@ -297,24 +299,28 @@ async def search_voices(db: AsyncSession, project: Project, params: SearchVoices
             tags = f" · tones={','.join(v.tone_tags)}" if v.tone_tags else ""
             styles = f" · styles={','.join(v.compatible_styles)}" if v.compatible_styles else ""
             lines.append(
-                f"- {v.name} — voice_id={v.id} · provider_voice_id={v.provider_voice_id} · langs={langs} · scope={v.scope}{tags}{styles} · uses={int(v.use_count or 0)}"
+                f"- {v.name} — voice_id={v.id} · provider_voice_id={v.provider_voice_id} · langs={langs} · scope={v.scope}{tags}{styles} · category={v.source_kind} · pacing={v.pacing} · description={v.description} · use_for={v.use_for} · avoid={v.avoid} · uses={int(v.use_count or 0)}"
             )
     else:
         lines.append("Permanent voice library — 0 saved custom/curated matches for these filters.")
+    if not library_rows or params.ids:
         lang_norm = (language or "").lower()
         stock_matches = [
             item
             for item in VOICE_CATALOG
-            if (not lang_norm or lang_norm in item["languages"])
+            if (not params.ids or item["voice_id"] in params.ids)
+            and (not params.categories or "stock" in params.categories)
+            and (not lang_norm or lang_norm in item["languages"])
             and (
-                not query
-                or query.lower() in f"{item['voice_id']} {item['style']} {' '.join(item['languages'])}".lower()
+                not (query or params.queries)
+                or any(q.lower() in f"{item['voice_id']} {item['style']} {' '.join(item['languages'])}".lower()
+                       for q in [query, *params.queries] if q)
             )
             and (not tone or tone.lower() in item["style"].lower())
         ]
         if stock_matches:
-            lines.append("Verified stock voices (fallback when no saved voiceprint matches):")
-            for item in stock_matches[:6]:
+            lines.append("Verified stock voices:")
+            for item in stock_matches[:max(6, len(params.ids))]:
                 lines.append(
                     f"- {item['voice_id']} — langs={','.join(item['languages'])} · {item['style']}"
                 )

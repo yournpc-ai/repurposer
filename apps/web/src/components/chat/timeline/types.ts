@@ -146,24 +146,6 @@ export interface AudioCandidateReceipt {
   duration_seconds: number
 }
 
-export interface SfxSearchReceipt {
-  kind: "sfx_search"
-  candidate_set_id: string
-  topic: string
-  members: AudioCandidateReceipt[]
-}
-
-export interface SfxImportReceipt {
-  kind: "sfx_import"
-  candidate_set_id: string
-  member_index: number
-  asset_id: string
-  snapshot_id: string
-  snapshot_digest: string
-  title: string
-  duration_seconds: number
-}
-
 export interface MusicSearchReceipt {
   kind: "music_search"
   candidate_set_id: string
@@ -190,8 +172,6 @@ export type ActivityReceipt =
   | AskUserReceipt
   | VideoReviewReceipt
   | VideoRevisionReceipt
-  | SfxSearchReceipt
-  | SfxImportReceipt
   | MusicSearchReceipt
   | MusicSelectionReceipt
 
@@ -205,7 +185,7 @@ export interface CandidateMemberPayload {
   excerpt: string
   speaker?: string | null
   /** Optional audio-provider facts. Their presence never changes transcript candidates. */
-  provider?: "freesound" | string | null
+  provider?: string | null
   provider_id?: string | null
   /** Local Music library identity; mirrors provider_id on music_library members. */
   music_id?: string | null

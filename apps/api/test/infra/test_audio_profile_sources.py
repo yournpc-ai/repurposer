@@ -97,7 +97,7 @@ async def test_inspect_clip_and_reload_project_pinned_profile(database, monkeypa
     summary = obs["audio_profile"]
     assert summary["source_window"] == [2, 4] and "envelope" not in summary
     assert summary["onsets"] and all(2 <= p["t"] < 4 for p in summary["onsets"])
-    assert all(p in snap.meta["audio_profile"]["onsets"] for p in summary["onsets"])
+    assert all(p == {**snap.meta["audio_profile"]["onsets"][p["idx"]], "idx": p["idx"]} for p in summary["onsets"])
     complete = frames[-1][1]
     async with full_api_client(database, user) as client:
         url = f"/api/v1/chat/video/versions/{version.id}/storyboard"

@@ -76,7 +76,7 @@ def test_reference_probe_measures_the_audio_stream(tmp_path):
     assert stream["duration_seconds"] == pytest.approx(2, abs=0.1)
     assert report["rhythm"]["estimated_cut_windows"] == []
     assert report["audio_profile"]["sections"]
-    assert report["audio_profile"]["onsets"] == [p for p in profile["onsets"] if .8 <= p["t"] < 1.6]
+    assert report["audio_profile"]["onsets"] == [{**p, "idx": i} for i, p in enumerate(profile["onsets"]) if .8 <= p["t"] < 1.6]
     assert report["asr"]["words"] == [{"text": "next", "start_s": 1, "end_s": 1.4}]
     assert all(.8 <= f["seconds"] < 1.6 for page in report["contact_sheets"] for f in page["frames"])
     with pytest.raises(ValueError, match="no measured audio profile"):

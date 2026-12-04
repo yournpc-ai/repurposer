@@ -134,8 +134,6 @@ class Settings(BaseSettings):
     render_concurrency: int = 2
     render_timeout_seconds: int = 1800
 
-    # Freesound official API for CC0 SFX search/import. Empty = honest unavailable.
-    freesound_api_key: str = ""
 
     # ASR (faster-whisper, self-hosted — EU/GDPR; CTranslate2, no torch)
     asr_model: str = "base"  # tiny/base/small/medium/large-v3

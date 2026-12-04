@@ -59,7 +59,7 @@ afterEach(() => {
   MetadataAudio.instances = []
 })
 
-function player(src = "https://cdn.freesound.org/previews/candidate.mp3") {
+function player(src = "/audio/candidate.mp3") {
   return render(<WaveformPlayer src={src} durationSeconds={3.2} waveformKey={src} />)
 }
 

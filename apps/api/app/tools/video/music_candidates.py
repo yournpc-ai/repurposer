@@ -9,9 +9,10 @@ import math
 from typing import Any
 from uuid import UUID, uuid4
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.tables import Music, Project
+from app.models.tables import Conversation, Message, Music, Project
 from app.providers import storage
 
 
@@ -186,7 +187,6 @@ async def select_music_candidate(
     member_index: int,
 ) -> dict[str, Any]:
     """Resolve a previous turn's ordinal choice against the current accessible row."""
-    from app.tools.video.sfx import persisted_candidate_events
 
     events = await persisted_candidate_events(
         db,
@@ -220,3 +220,34 @@ async def select_music_candidate(
         "duration_seconds": track.duration_seconds,
         "content_sha256": current_digest,
     }
+
+
+async def persisted_candidate_events(
+    db: AsyncSession,
+    *,
+    project: Project,
+    candidate_set_id: UUID,
+) -> list[dict[str, Any]]:
+    rows = (
+        (
+            await db.execute(
+                select(Message)
+                .join(Conversation, Message.conversation_id == Conversation.id)
+                .where(
+                    Conversation.project_id == project.id,
+                    Conversation.user_id == project.user_id,
+                    Message.intent["type"].astext == "candidates_log",
+                    Message.intent["events"].astext.contains(str(candidate_set_id)),
+                )
+                .order_by(Message.seq.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        event
+        for row in rows
+        for event in ((row.intent or {}).get("events") or [])
+        if isinstance(event, dict)
+    ]

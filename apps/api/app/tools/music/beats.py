@@ -293,10 +293,21 @@ def audio_profile_summary(profile: dict, start: float = 0, end: float | None = N
     """Bound agent evidence to the half-open source window. Full waveform stays in metadata."""
     if end is None:
         end = profile["duration_s"]
-    onsets = [p for p in profile["onsets"] if start <= p["t"] < end]
-    strongest = sorted(onsets, key=lambda p: -p["strength"])[:limit]
-    result = {"clock": "source_seconds", "onset_count": len(onsets),
-              "onsets": sorted(strongest, key=lambda p: p["t"])}
+    onsets = [{**point, "idx": idx} for idx, point in enumerate(profile["onsets"])
+              if start <= point["t"] < end]
+    selected = onsets
+    if len(onsets) > limit:
+        # Each detector event is already a local flux maximum. Give every
+        # occupied time window its strongest event before taking runners-up.
+        windows = [[] for _ in range(limit)]
+        for point in onsets:
+            bucket = min(limit - 1, int((point["t"] - start) * limit / (end - start)))
+            windows[bucket].append(point)
+        ranked = [sorted(window, key=lambda p: (-p["strength"], p["idx"])) for window in windows]
+        candidates = sorted((rank, -point["strength"], point["idx"], point)
+                            for window in ranked for rank, point in enumerate(window))
+        selected = sorted((entry[-1] for entry in candidates[:limit]), key=lambda p: p["idx"])
+    result = {"clock": "source_seconds", "onset_count": len(onsets), "onsets": selected}
     for key in ("valleys", "silences", "sections"):
         intervals = [
             {**p, "start": max(start, p["start"]), "end": min(end, p["end"])}

@@ -218,7 +218,7 @@ async def select_voice_candidate(
     if resolved_events is None:
         if project is None:
             raise VoiceCandidateError("cannot resolve Voice candidate without events or project")
-        from app.tools.video.sfx import persisted_candidate_events
+        from app.tools.video.music_candidates import persisted_candidate_events
 
         resolved_events = await persisted_candidate_events(
             db,

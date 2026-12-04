@@ -950,17 +950,6 @@ def _video_review_failure_text(text: str, facts: dict[str, Any]) -> str:
     )
 
 
-def _sfx_import_failure_text(text: str) -> str:
-    """Close a failed selection honestly; the next search or pick is the user's."""
-    if _prefers_zh(text):
-        return (
-            "这段音频没有导入成功，也没有修改当前作品。"
-            "你可以让我重新搜索一批候选，或选择另一个候选。"
-        )
-    return (
-        "That sound could not be imported, and the current work was not changed. "
-        "You can ask for a new search or choose a different candidate."
-    )
 
 
 def _design_blocked_text(text: str, refusal: str | None) -> str:

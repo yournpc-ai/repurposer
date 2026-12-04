@@ -17,13 +17,11 @@ from app.models.schemas import (
     ProbeReferenceVideoArgs,
     SearchStockMediaArgs,
     LoadSkillArgs,
-    ImportSfxArgs,
     PlanAnswerArgs,
     PlanAskArgs,
     AlignRecordingArgs,
     ReviewVideoArgs,
     CompareVideoFramesArgs,
-    SearchSfxArgs,
     SelectMusicArgs,
     SelectVoiceArgs,
     ShowMusicCandidatesArgs,
@@ -86,32 +84,6 @@ _LOAD_SKILL_TOOL = ChatTool(
 )
 
 
-_SEARCH_SFX_TOOL = ChatTool(
-    name="search_sfx",
-    terminal=False,
-    description=(
-        "从 Freesound 搜索最多三个真实的 CC0 MP3 音效。候选可试听，本轮结束时保存，但不写入素材或视频版本。"
-        "展示后结束本轮，不能立即导入本轮刚列出的候选。仅按元数据排序不能声称已试听。"
-    ),
-    params_model=SearchSfxArgs,
-    presentation=ToolPresentation(
-        kind="read", active_key="chat.activity.sfxSearch",
-        done_key="chat.activity.sfxSearchDone", receipt_kind="sfx_search",
-    ),
-)
-_IMPORT_SFX_TOOL = ChatTool(
-    name="import_sfx",
-    terminal=False,
-    description=(
-        "从先前已结算回合的候选卡导入用户选中的声音。只传 candidate_set_id 和从零起的 member_index，不提供或编造 URL、标题、作者、供应商 ID 或许可。"
-        "服务端重新解析已保存的候选并复核 CC0，下载真实 MP3 预览并返回素材 snapshot_id。导入后可从项目素材中读取。"
-    ),
-    params_model=ImportSfxArgs,
-    presentation=ToolPresentation(
-        kind="read", active_key="chat.activity.sfxImport",
-        done_key="chat.activity.sfxImportDone", receipt_kind="sfx_import",
-    ),
-)
 _SHOW_MUSIC_CANDIDATES_TOOL = ChatTool(
     name="show_music_candidates",
     terminal=False,
@@ -317,22 +289,16 @@ def tools_for_bound_skill(tools: list[ChatTool], skill: object | None) -> list[C
 
 
 _CATALOG_TOOL_KEYS: dict[str, tuple[str, str]] = {
-    "get_music": ("chat.inspecting.music", "chat.inspectingDone.music"),
-    "get_voices": ("chat.inspecting.voices", "chat.inspectingDone.voices"),
     "search_text_presets": ("chat.activity.searchTextPresets", "chat.activity.searchTextPresetsDone"),
-    "get_text_presets": ("chat.activity.getTextPresets", "chat.activity.getTextPresetsDone"),
     "search_color_grades": ("chat.activity.searchColorGrades", "chat.activity.searchColorGradesDone"),
-    "get_color_grades": ("chat.activity.getColorGrades", "chat.activity.getColorGradesDone"),
     "search_sfx_library": ("chat.activity.searchSfxLibrary", "chat.activity.searchSfxLibraryDone"),
-    "get_sfx": ("chat.activity.getSfx", "chat.activity.getSfxDone"),
 }
 
 
 def _video_project_tools() -> list[ChatTool]:
     return [
         *(ChatTool(name=name, params_model=model, terminal=False, batchable=True, quiet_interim=True,
-                   description=(f"Find {kind} outlines in the permanent catalog." if name.startswith("search")
-                                else f"Read complete parameters for up to eight selected {kind} IDs."),
+                   description=f"Search the permanent {kind} catalog by keywords, categories or exact IDs and return usable parameters.",
                    presentation=ToolPresentation(
                        kind="read",
                        active_key=_CATALOG_TOOL_KEYS[name][0],
@@ -352,8 +318,6 @@ def _video_project_tools() -> list[ChatTool]:
             presentation=ToolPresentation(kind="read", active_key="chat.activity.videoReview",
                                           done_key="chat.activity.videoReviewDone"),
         ),
-        _SEARCH_SFX_TOOL,
-        _IMPORT_SFX_TOOL,
         _SHOW_MUSIC_CANDIDATES_TOOL,
         _SELECT_MUSIC_TOOL,
         _SHOW_VOICE_CANDIDATES_TOOL,

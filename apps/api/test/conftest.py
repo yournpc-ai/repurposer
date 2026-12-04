@@ -29,7 +29,6 @@ from app.models import (
 )
 from app.models.database import Base
 from test.support.db_helpers import disposable_postgres
-from test.support.sfx_import import sfx_import_race  # noqa: F401 -- shared fixture
 
 
 @pytest.fixture(scope="session")

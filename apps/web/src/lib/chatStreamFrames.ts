@@ -38,7 +38,7 @@ export interface ThinkingPayload {
 
 
 /** One ``assistant.candidates`` event. ``set`` = a transcript candidate
- * set's birth, ``sfx_set``/``music_set`` = the same envelope carrying audio
+ * set's birth, ``music_set`` = the same envelope carrying audio
  * candidates (or idempotent re-emit — the client replaces by candidate_set_id);
  * ``selection`` = the set's FULL current selection (the client replaces,
  * never unions — a revise re-point drops the old pick by construction).
@@ -46,7 +46,7 @@ export interface ThinkingPayload {
  * surface. */
 export type CandidateEventPayload =
   | {
-      kind: "set" | "sfx_set" | "music_set" | "voice_set"
+      kind: "set" | "music_set" | "voice_set"
       candidate_set_id: string
       topic: string
       asset_id?: string | null

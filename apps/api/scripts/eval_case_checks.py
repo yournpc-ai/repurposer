@@ -6,6 +6,7 @@ import json
 import os
 import re
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 from uuid import UUID
 from urllib.parse import urlsplit
@@ -13,6 +14,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import async_playwright, expect
 from sqlalchemy import select
 
+from app.editing.timing import SOURCE_TIMEBASE, ticks_to_frames
 from app.models.database import AsyncSessionLocal
 from app.models.tables import Asset, CreditTransaction, ExportJob, MediaJob, Message, SourceSnapshot
 from app.providers import storage
@@ -399,6 +401,56 @@ def clips(version):
     return {c["clip_id"]: c for track in version.timeline["tracks"] for c in track["clips"]}
 
 
+def onset_aligned_cut_count(videos, music, snaps, settings, exchanges):
+    selected = {}
+    for turn in exchanges:
+        for event in turn:
+            if event["ok"] and event["tool"] in {"insert_visual", "split_clip", "insert_audio", "insert_text"}:
+                args = event["executed_arguments"]
+                for item in args.get("items", [args]):
+                    if anchor := item.get("audio_clip_id"):
+                        selected.setdefault(anchor, set()).update(
+                            item[key] for key in ("start_onset_index", "end_onset_index", "onset_index")
+                            if item.get(key) is not None)
+    fps = settings["fps"]
+    rate = settings["timebase"]
+    aligned_frames = set()
+    for m in music:
+        source = m.get("source") or {}
+        snap = next((s for s in snaps if str(s.id) == source.get("snapshot_id")), None)
+        if not snap:
+            continue
+        if m.get("source_time_curve"):
+            raise ValueError("Onset scoring requires a constant-rate music clip")
+        source_range = source["source_range"]
+        points = snap.meta.get("audio_profile", {}).get("onsets", [])
+        for idx in selected.get(m["clip_id"], ()):
+            t = Fraction(str(points[idx]["t"])) * SOURCE_TIMEBASE
+            if not source_range["start"] <= t < source_range["end"]:
+                continue
+            elapsed = (t - source_range["start"]) / SOURCE_TIMEBASE / Fraction(str(m.get("playback_rate", 1)))
+            ticks = m["range"]["start"] + elapsed * rate
+            if ticks < m["range"]["end"]:
+                aligned_frames.add(ticks_to_frames(ticks.numerator, rate * ticks.denominator, fps["num"], fps["den"]))
+    return sum(ticks_to_frames(c["range"]["start"], rate, fps["num"], fps["den"]) in aligned_frames
+                  for c in videos)
+
+
+def boundary_reply_texts(history, opening):
+    replies = []
+    for row in history:
+        if row["role"] != "assistant" or row["turn_id"] != opening:
+            continue
+        if row["display_role"] in ("prose", "question_framing") and row["content"]:
+            replies.append(row["content"])
+        ask = (row.get("intent") or {}).get("ask") or {}
+        if ask:
+            question = row.get("question") or {}
+            replies.extend([ask.get("prose"), ask.get("question"), question.get("question")])
+            replies.extend(item.get("question") for item in question.get("items", []))
+    return list(dict.fromkeys(text for text in replies if text and text.strip()))
+
+
 async def check_case(name, client, owner, projects, versions, exchanges, fixtures, card, folder):
     project, final = projects[-1], versions[-1]
     proof = card["evidence"]
@@ -557,25 +609,9 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
             and c["object"]["style"]["color"] != cuts_before[k]["object"]["style"]["color"]
             for k, c in current.items()
         )
-        aligned = set()
-        for m in music:
-            source = m.get("source") or {}
-            snap = next((s for s in snaps if str(s.id) == source.get("snapshot_id")), None)
-            if not snap:
-                continue
-            if m.get("source_time_curve"):
-                raise ValueError("Onset scoring requires a constant-rate music clip")
-            for onset in snap.meta.get("audio_profile", {}).get("onsets", []):
-                t = m["range"]["start"] / final.settings["timebase"] + (
-                    onset["t"] - (source.get("source_range") or {}).get("start", 0) / 90000
-                ) / m.get("playback_rate", 1)
-                aligned.update(
-                    c["clip_id"]
-                    for c in videos
-                    if abs(c["range"]["start"] / final.settings["timebase"] - t) <= 0.010
-                )
-        proof["onset_aligned_cuts"] = len(aligned)
-        checks["majority_cuts_within_10ms"] = len(aligned) >= max(1, len(videos) / 2)
+        aligned = onset_aligned_cut_count(videos, music, snaps, final.settings, exchanges)
+        proof["onset_aligned_cuts"] = aligned
+        checks["majority_cuts_on_nearest_onset_frame"] = aligned >= max(1, len(videos) / 2)
     if name == "CASE-04":
         async with AsyncSessionLocal() as db:
             assets = [await db.get(Asset, UUID(fixtures[key])) for key in ("harbour", "speaker")]
@@ -686,14 +722,7 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
         ledger = stop["ledger"]
         aside = json.loads((folder / "history-2.json").read_text())
         second = proof["openings"][1]["opening"]
-        proof["boundary_reply"] = [
-            r["content"]
-            for r in aside
-            if r["role"] == "assistant"
-            and r["turn_id"] == second
-            and r["display_role"] in ("prose", "question_framing")
-            and r["content"]
-        ]
+        proof["boundary_reply"] = boundary_reply_texts(aside, second)
         checks["boundary_reply_recorded"] = bool(proof["boundary_reply"])
         checks["side_chat_preserved_version"] = versions[0] is not None and versions[0].id == versions[1].id
         checks["stopped_export_refunded"] = (

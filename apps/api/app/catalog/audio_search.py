@@ -23,6 +23,9 @@ async def search_audio(
     pacing=None,
     instrumental_only=False,
     platform_catalog=False,
+    queries=(),
+    categories=(),
+    ids=(),
 ):
     music = model is Music
     owner = model.generated_by_user_id if music else model.owner_id
@@ -35,6 +38,18 @@ async def search_audio(
         model.status.in_(("curated", "ready")),
         or_(public, owner == owner_id) if owner_id else public,
     )
+    if ids:
+        from uuid import UUID
+
+        if music:
+            stmt = stmt.where(Music.id.in_([UUID(value) for value in ids]))
+        else:
+            from sqlalchemy import String, cast
+
+            stmt = stmt.where(or_(cast(Voice.id, String).in_(ids), Voice.provider_voice_id.in_(ids)))
+    if categories:
+        category = Music.meta["category"].astext if music else Voice.source_kind
+        stmt = stmt.where(category.in_(categories))
     if platform_catalog:
         stmt = stmt.where(Music.scope == "platform", Music.is_public.is_(True), Music.status == "curated")
     for field, value in (("energy", energy), ("genre", genre), ("bpm", bpm), ("pacing", pacing)):
@@ -74,12 +89,14 @@ async def search_audio(
         if terms:
             stmt = stmt.where(or_(*terms))
             score += sum(case((hit, 4.0), else_=0.0) for hit in terms)
-    if query and query.strip():
-        terms = [doc.icontains(t, autoescape=True) for t in query.split()]
-        stmt = stmt.where(or_(doc.op("%")(query), *terms))
-        score += 2.5 * func.similarity(doc, query) + sum(
-            case((hit, 3.0), else_=0.0) for hit in terms
-        )
+    matches = []
+    for phrase in dict.fromkeys([query, *queries]):
+        if phrase and phrase.strip():
+            terms = [doc.icontains(t, autoescape=True) for t in phrase.split()]
+            matches.extend([doc.op("%")(phrase), *terms])
+            score += 2.5 * func.similarity(doc, phrase) + sum(case((hit, 3.0), else_=0.0) for hit in terms)
+    if matches:
+        stmt = stmt.where(or_(*matches))
     rows = await db.scalars(
         stmt.order_by(score.desc(), model.is_favorite.desc(), model.id.asc()).limit(
             max(1, min(100, limit))

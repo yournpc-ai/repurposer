@@ -153,14 +153,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     if selected and recent.get("composition_id") == selected["composition_id"]:
         context["already_saved_this_turn"] = recent["applied"]
         if recent["version_id"] == selected["version_id"]:
-            clips = []
-            for clip in recent["clips"].values():
-                start, end = clip.get("start_seconds"), clip.get("end_seconds")
-                item = dict(clip)
-                if start is not None and end is not None and 0 < end - start <= 12:
-                    item["preview_range"] = {"start_seconds": start, "end_seconds": end}
-                clips.append(item)
-            context["recently_edited_clips"] = clips
+            context["recently_edited_clips"] = list(recent["clips"].values())
     last_preview = facts.get("last_preview") or {}
     if selected and last_preview.get("version_id") == selected["version_id"]:
         context["observed_preview"] = last_preview
@@ -233,9 +226,9 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "chat_delivery": delivered if delivered.get("composition_version_id") == selected["version_id"] else None,
             }
     if not wants_delivery and not hint.get("output_id") and not confirmation:
-        context["delivery_scope"] = "The opening does not explicitly request formal export. Complete the requested editing or preview and report the saved result. A separate formal export would require confirmation."
+        context["delivery_scope"] = "The opening does not explicitly request formal export. Batch the edits and hand the saved draft to Live Workbench for immediate playback. Skip rendered preview self-checks. A separate formal export would require confirmation."
     if draft_only:
-        context["delivery_scope"] = "Save the requested work and report any requested preview. Formal export is outside this request."
+        context["delivery_scope"] = "Batch and save the edits for real-time Live Workbench playback. Skip rendered preview self-checks. Formal export is outside this request."
         context.pop("revised_delivery", None)
     if hint.get("multiple_outputs"):
         context["revision_target_status"] = "Multiple Outputs are referenced. Compare accessible Outputs by exact ID. Editing requires a single baseline."
@@ -316,7 +309,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "to invent a brand-new plan from scratch. Pick up directly from the current in_progress step and advance "
                 "progress with set_step_status."
                 if resumed_from_interrupted
-                else "Whenever a stage completes or you enter the next stage (e.g. create_video, preview_range, export_video), "
+                else "Whenever a stage completes or you enter the next stage, "
                 "call set_step_status in parallel with your tool call to advance the checklist."
             ),
         }
@@ -352,7 +345,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             )
         elif context.get("observed_preview"):
             context["turn_rhythm"] = (
-                "Keep micro-edits and previews silent (advance the checklist if one exists). "
+                "The selected version has recorded preview evidence. If its critical windows passed review, proceed directly to the requested export. "
                 "If formal delivery is requested and you call export_video, write 1 crisp sentence summarizing what you verified before starting formal export."
             )
     if context["delivery_completed"]:

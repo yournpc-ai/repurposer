@@ -14,8 +14,6 @@ import type {
   NowRowPayload,
   MusicSearchReceipt,
   MusicSelectionReceipt,
-  SfxImportReceipt,
-  SfxSearchReceipt,
   StepPlanItem,
   ToolCallStatus,
   VideoReviewReceipt,
@@ -336,43 +334,6 @@ function VideoRevisionEvidence({ receipt }: { receipt: VideoRevisionReceipt }) {
   )
 }
 
-function SfxSearchEvidence({ receipt }: { receipt: SfxSearchReceipt }) {
-  const { t } = useTranslation()
-  return (
-    <div className="ml-5 flex flex-col gap-1 py-1 text-xs">
-      <span className="text-meta-foreground">
-        {t("chat.activityReceipt.sfx.searchTopic", { topic: receipt.topic })}
-      </span>
-      {receipt.members.map((member) => (
-        <span key={member.member_index} className="text-muted-foreground">
-          {t("chat.activityReceipt.sfx.candidate", {
-            ordinal: member.ordinal,
-            title: member.title,
-            duration: Number(member.duration_seconds.toFixed(3)),
-          })}
-        </span>
-      ))}
-    </div>
-  )
-}
-
-function SfxImportEvidence({ receipt }: { receipt: SfxImportReceipt }) {
-  const { t } = useTranslation()
-  return (
-    <div className="ml-5 flex flex-col gap-1 py-1 text-xs">
-      <span className="text-muted-foreground">
-        {t("chat.activityReceipt.sfx.imported", {
-          title: receipt.title,
-          duration: Number(receipt.duration_seconds.toFixed(3)),
-        })}
-      </span>
-      <span className="break-all text-meta-foreground">
-        {t("chat.activityReceipt.sfx.snapshot", { id: receipt.snapshot_id })}
-      </span>
-    </div>
-  )
-}
-
 function MusicSearchEvidence({ receipt }: { receipt: MusicSearchReceipt }) {
   const { t } = useTranslation()
   return (
@@ -461,10 +422,6 @@ function ActivityEvidence({ receipt }: { receipt: ActivityReceipt }) {
       return <VideoReviewEvidence receipt={receipt} />
     case "video_revision":
       return <VideoRevisionEvidence receipt={receipt} />
-    case "sfx_search":
-      return <SfxSearchEvidence receipt={receipt} />
-    case "sfx_import":
-      return <SfxImportEvidence receipt={receipt} />
     case "music_search":
       return <MusicSearchEvidence receipt={receipt} />
     case "music_selection":
@@ -592,13 +549,13 @@ export const TOOL_ACTIONS: Readonly<Record<string, string>> = {
   get_web_page: "viewWebPage",
   load_skill: "skillRead",
   search_text_presets: "searchTextPresets",
-  get_text_presets: "getTextPresets",
+
   search_color_grades: "searchColorGrades",
-  get_color_grades: "getColorGrades",
+
   search_sfx_library: "searchSfxLibrary",
-  get_sfx: "getSfx",
-  get_music: "getMusic",
-  get_voices: "getVoices",
+
+
+
   search_music: "musicSearch",
   show_music_candidates: "musicSearch",
   select_music: "musicSelection",
@@ -671,8 +628,8 @@ function trailStep(
   }
   const chips: string[] = []
   if (receipt?.kind === "video_revision") chips.push(`v${receipt.version}`)
-  if (receipt?.kind === "music_selection" || receipt?.kind === "sfx_import") chips.push(receipt.title)
-  if (receipt?.kind === "music_search" || receipt?.kind === "sfx_search") chips.push(receipt.topic)
+  if (receipt?.kind === "music_selection") chips.push(receipt.title)
+  if (receipt?.kind === "music_search") chips.push(receipt.topic)
   if (row.name && !label.includes(row.name) && !chips.includes(row.name)) chips.push(row.name)
   let statusMeta: string | undefined
   if (success && receipt?.kind === "video_revision") statusMeta = t("agentReceipt.versionSaved")

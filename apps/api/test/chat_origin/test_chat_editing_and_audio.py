@@ -1288,6 +1288,27 @@ async def test_h3_generate_sfx_atomic_placement_and_unplaced_next_step(database,
         assert len(effect_clips) == 1
         assert effect_clips[0].object.gain_db == pytest.approx(-10.0)
 
+        from app.chat.editor import TrackEditItems
+
+        batch = TrackEditItems[GenerateSfxArgs](items=[
+            GenerateSfxArgs(recipe_id="impact", place_at_seconds=1),
+            GenerateSfxArgs(recipe_id="impact", align_peak_at_seconds=4),
+        ])
+        with bind_progress("two-effects", None):
+            saved = await execute_generate_sfx(turn, batch, comp, v2)
+            replay = await execute_generate_sfx(turn, batch, comp, v2)
+        facts = json.loads(saved.text)
+        assert json.loads(replay.text) == facts
+        assert facts["version"] == 3 and len({row["clip_id"] for row in facts["items"]}) == 2
+        v3 = await db.get(CompositionVersion, UUID(facts["version_id"]))
+        assert len([c for t in content_of(v3).timeline.tracks if t.role == "effect" for c in t.clips]) == 3
+        with bind_progress("outside-window", None), pytest.raises(ValueError, match="composition end"):
+            await execute_generate_sfx(turn, TrackEditItems[GenerateSfxArgs](items=[
+                batch.items[0], GenerateSfxArgs(recipe_id="impact", place_at_seconds=60)
+            ]), comp, v3)
+        await db.refresh(comp)
+        assert comp.current_version_id == v3.id
+
 
 # --- SFX stop-fence ---
 

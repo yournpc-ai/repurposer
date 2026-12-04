@@ -18,7 +18,7 @@ from app.models.tables import (
     Wallet,
 )
 from app.platform import billing
-from app.tools.video import sfx
+
 
 pytestmark = pytest.mark.infra
 
@@ -529,17 +529,6 @@ async def test_native_create_stops_after_save_or_reports_failure(database, monke
             assert "作品版本已保存" not in content
 
 
-async def test_concurrent_import_returns_one_verified_asset_and_snapshot(database, sfx_import_race):
-    from test.support.sfx_import import assert_one_import
-
-    race = sfx_import_race
-    async def import_candidate():
-        async with database() as db:
-            return await sfx.import_sfx_candidate(db, project=race.project, args=race.arguments)
-
-    async with asyncio.timeout(15):
-        first, second = await asyncio.gather(import_candidate(), import_candidate())
-    await assert_one_import(database, race, first, second)
 
 
 @pytest.mark.asyncio

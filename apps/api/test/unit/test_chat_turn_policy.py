@@ -510,8 +510,9 @@ def test_revised_playback_request_keeps_prior_export_as_history():
     })
     context = json.loads(result.context)
     short, long = context["recently_edited_clips"]
-    assert short["preview_range"] == {"start_seconds": 2, "end_seconds": 4}
-    assert "preview_range" not in long
+    assert short == {"start_seconds": 2, "end_seconds": 4}
+    assert long == {"start_seconds": 0, "end_seconds": 20}
+    assert "Live Workbench" in context["delivery_scope"]
     assert context["preceding_delivery"] == previous
     assert "revised_delivery" not in context
     assert "does not explicitly request formal export" in context["delivery_scope"]

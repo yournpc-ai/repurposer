@@ -441,7 +441,7 @@ TextObject
 - 有真实 BeatGrid 时优先吸附真实节拍；只有 BPM 时才按均匀拍长推导。
 - snap 后统一量化到输出时间/帧；不得由 API 与 Renderer 各自 round。当前 snap_cut 读取该版本音乐 SourceSnapshot.meta.beat_grid，将源时间节拍经音乐 source_range 映射到输出时间，在显式容差内吸附所选相邻切点；BPM 仅在无真实 beats 时按均匀拍长推导，无两者则明确不吸附。总长、独立文字和音乐不自动 ripple。
 - 没有音乐不伪造 BPM；BPM 不代替 fps，也不自动改变所有 Object 动画。
-- 库曲经权限校验和素材准备固定为音频快照。程序化配乐与旁白可由 MediaJob 生产，再经原生编辑工具落轨。曲库与 Freesound 的候选工具已注册，普通编辑轮的可见范围、轨道角色和试听证据见 [声音合同](MUSIC_ARCHITECTURE.md)。
+- 库曲经权限校验和素材准备固定为音频快照。程序化配乐与旁白可由 MediaJob 生产，再经原生编辑工具落轨。配乐与音色候选支持用户试听选卡，音效库检索直接返回配方或实录参数，普通编辑轮的可见范围、轨道角色和试听证据见 [声音合同](MUSIC_ARCHITECTURE.md)。
 
 ### 6.4 旁白、字幕与固定切点
 

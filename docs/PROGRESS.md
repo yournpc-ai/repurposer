@@ -1,6 +1,6 @@
 # PROGRESS — 进展、排期与需求池
 
-> 更新于 2026-12-03，视频引擎基线为 `feat/next@1815b728`。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
+> 更新于 2026-12-04，视频引擎基线为 `feat/next@1815b728`。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
 
 ## 0. 当前里程碑与施工序列
 
@@ -8,7 +8,7 @@
 - **Wave 0（强前置收口）**：`WS-0A` 全仓 `@repurposer` → `@rookie/*`、核对 `rookie` DB 基线；`WS-0B` 彻底退役 Remotion 与 `GeneratorObject`、冻结纯 HTML `SceneProgram` 与新代对象 Schema；`WS-0C` TOS 分域（`{user_id}/library/` 用户永久资产库 + `{user_id}/projects/{project_id}/` 项目目录，严禁混入 `demo/`）。
 - **Wave 1（核心原子并行）**：`WS-1A` 音频 `audio_profile`（振幅波形 + ±10ms Onset + 气口低谷）、`WS-1B` 视觉生成与 B-Roll 统一（MiniMax H3 视频生成试点入库复用）、`WS-1C` 端侧轻量 ONNX 人像抠像 `extract_subject`、`WS-1D` `TextObject` 富文本/多层描边/路径排字与 `ShapeObject`/开源贴纸升维。
 - **Wave 2（编排与 Skill 并行）**：`WS-2A` 批量轨道事务、`WS-2B` HTML 动态程序安全沙箱 + 统一 `Use template` / `Use prompt` 入口、`WS-2C` 细粒度场景化 Skill（如口播 Top 3 独立拆 Skill）+ `/` 占位符 + 启发式参考看片。
-- **Wave 3（WS-3A 进行中）**。图 5 原稿、十段实拍、上传鼓点与两条既有 H3 素材已备齐。充值后 MiniMax-M3.1-Flash 返回 HTTP 200 并完成真实 Studio 对话。当前 8/8 案已计分，0/8 案达到全部验收条件。 真实 Chat 已验证跨项目删源后的导出、Live 标题局部编辑、Stop 退款后重新交付和策展音乐模板发布。全栈确定性测试和 19 项浏览器端到端测试通过。卡点、轮内工具调用数与交付超时仍有失败。见[逐案报告](../scratch/eval-chat/ws-3a/acceptance/EVAL_REPORT.md)与[测试指南](TESTING.md#live-multi-turn-chat-evaluation)。
+- **Wave 3（WS-3A 进行中）**。已接入实测 onset 整数下标、24／30／60 fps 最近帧量化、五类目录一次检索与高频工具批量 CAS。首稿与局改交给 Live Workbench，正式导出前集中多窗审片。定向 API 测试 100 项、前端 16 项和 `make test-fast`（含 650 项 API 单测）通过。12 月 4 日 MiniMax-M3.1-Flash 真实八案 **1 PASS / 6 FAIL / 1 BLOCKED**。CASE-08 验证了问卡边界、Stop 释放 10 积分及恢复导出；CASE-04、07 均交付成片，但首轮分别调用 33、19 次工具。CASE-03、05、06 触及 720 秒。所有运行均复用两个已核验的 H3 素材，新增 H3 作业及扣费为零。[八案报告](../scratch/eval-chat/ws-3a/indexed-acceptance/suite/EVAL_REPORT.md) · [各案计分与预览复验](TESTING.md#live-multi-turn-chat-evaluation)。
 
 ### 0.1 仍需验证的边界
 

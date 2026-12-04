@@ -2,6 +2,7 @@
 
 import json
 import re
+from fractions import Fraction
 from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID, uuid5
 
@@ -58,12 +59,47 @@ class ExportVideoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class InsertAudioArgs(BaseModel):
+class OnsetAnchor(BaseModel):
+    audio_clip_id: str | None = Field(None, min_length=1, max_length=128, exclude_if=lambda v: v is None,
+        description="Bound clip supplying the measured audio_profile.onsets indices.")
+
+    @model_validator(mode="after")
+    def validate_anchor(self):
+        indices = ("start_onset_index", "end_onset_index", "onset_index")
+        if bool(self.audio_clip_id) != any(getattr(self, key, None) is not None for key in indices):
+            raise ValueError("Specify audio_clip_id together with the measured onset index.")
+        return self
+
+
+OnsetIndex = Annotated[int, Field(strict=True, ge=0)]
+
+
+class OnsetWindow(OnsetAnchor):
+    start_onset_index: OnsetIndex | None = Field(None, exclude_if=lambda v: v is None, description="Measured idx on audio_clip_id, instead of start_seconds.")
+    end_onset_index: OnsetIndex | None = Field(None, exclude_if=lambda v: v is None, description="Measured idx for the exclusive end, instead of end_seconds or duration_seconds.")
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        if getattr(self, "from_audio_clip_id", None):
+            if self.audio_clip_id:
+                raise ValueError("Derived captions use their recording's word times.")
+            return self
+        if (self.start_seconds is None) == (self.start_onset_index is None):
+            raise ValueError("Choose exactly one of start_seconds and start_onset_index.")
+        if isinstance(self, InsertAudioArgs):
+            if self.end_onset_index is not None and self.duration_seconds is not None:
+                raise ValueError("Choose end_onset_index or duration_seconds.")
+        elif (self.end_seconds is None) == (self.end_onset_index is None):
+            raise ValueError("Choose exactly one of end_seconds and end_onset_index.")
+        return self
+
+
+class InsertAudioArgs(OnsetWindow):
     model_config = ConfigDict(extra="forbid")
     source_id: UUID | None = Field(default=None, description="Owned fixed audio snapshot.")
     role: Literal["music"] | None = Field(default=None, exclude_if=lambda value: value is None,
         description="Use an uploaded audio snapshot as a music bed with looping, fades and dialogue ducking.")
-    sfx_slug: str | None = Field(default=None, min_length=1, max_length=120, description="Permanent sample slug from get_sfx.")
+    sfx_slug: str | None = Field(default=None, min_length=1, max_length=120, description="Permanent sample slug from search_sfx_library.")
 
     narration_alignment_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
         description="Pin this fixed READY/ALIGNED word axis and place its recording on the global dialogue track.")
@@ -82,7 +118,7 @@ class InsertAudioArgs(BaseModel):
             raise ValueError("captions requires narration_alignment_id")
         return self
 
-    start_seconds: float = Field(ge=0, allow_inf_nan=False, description="Start on the composition timeline.")
+    start_seconds: float | None = Field(None, ge=0, allow_inf_nan=False, description="Start on the composition timeline.")
     source_start_seconds: float = Field(
         default=0.0,
         ge=0,
@@ -134,7 +170,7 @@ class EditShapeArgs(BaseModel):
     layout: LayoutBox | None = None
 
 
-class InsertVisualArgs(BaseModel):
+class InsertVisualArgs(OnsetWindow):
     model_config = ConfigDict(extra="forbid")
     source_id: UUID | None = Field(default=None, description="An owned project or library visual snapshot.")
     asset_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None, description="An owned library or project image/video asset.")
@@ -145,8 +181,8 @@ class InsertVisualArgs(BaseModel):
             raise ValueError("Select exactly one asset_id or source_id.")
         return self
 
-    start_seconds: float = Field(ge=0, allow_inf_nan=False, description="Inclusive composition time.")
-    end_seconds: float = Field(gt=0, allow_inf_nan=False, description="Exclusive composition time (for videos, derived from source window / playback_rate if omitted or matched).")
+    start_seconds: float | None = Field(None, ge=0, allow_inf_nan=False, description="Inclusive composition time.")
+    end_seconds: float | None = Field(None, gt=0, allow_inf_nan=False, description="Exclusive composition time (for videos, derived from source window / playback_rate if omitted or matched).")
     position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
     width_ratio: float = Field(default=0.25, gt=0.05, le=1, allow_inf_nan=False,
                                description="Fraction of canvas width; preserves media proportions.")
@@ -166,8 +202,8 @@ class InsertVisualArgs(BaseModel):
     flip_y: bool = False
     opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
     layer: Literal["above_main", "below_captions", "top"] = "below_captions"
-    source_start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Required for video snapshots: source in-point in seconds.")
-    source_end_seconds: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Required for video snapshots: source out-point in seconds.")
+    source_start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Video source in-point in seconds. Defaults to zero with end_onset_index.")
+    source_end_seconds: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Video source out-point in seconds. Omit when end_onset_index determines the source duration.")
     muted: bool = Field(default=True, description="For video overlays: mute embedded audio by default.")
     gain_db: float = Field(default=0.0, ge=-60.0, le=12.0, allow_inf_nan=False)
     playback_rate: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False)
@@ -401,11 +437,11 @@ class GenerateSfxArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     recipe_id: SoundRecipeId | None = Field(
         default=None,
-        description="Recipe ID from get_sfx. Omit to inherit the recipe from base_clip_id.",
+        description="Recipe ID from search_sfx_library. Omit to inherit the recipe from base_clip_id.",
     )
     params: dict[str, float | int] | None = Field(
         default=None,
-        description="Overrides declared by get_sfx, merged over recipe defaults or base_clip_id.",
+        description="Overrides declared by search_sfx_library, merged over recipe defaults or base_clip_id.",
     )
     base_clip_id: str | None = Field(
         default=None, min_length=1, max_length=64,
@@ -435,10 +471,12 @@ class GenerateSfxArgs(BaseModel):
 
             recipe = self.sfx_id.removeprefix("dsp_")
             if not self.sfx_id.startswith("dsp_") or recipe not in SOUND_RECIPE_CATALOG:
-                raise ValueError("Select a DSP recipe from get_sfx. Place recordings with insert_audio.")
+                raise ValueError("Select a DSP recipe from search_sfx_library. Place recordings with insert_audio.")
             if self.recipe_id and self.recipe_id != recipe:
                 raise ValueError("sfx_id and recipe_id must select the same recipe.")
             self.recipe_id = recipe
+        if self.recipe_id is None and self.base_clip_id is None:
+            raise ValueError("Specify a sound recipe_id, sfx_id or a base_clip_id to revise.")
         if self.align_peak_at_seconds is not None and self.place_at_seconds is not None:
             raise ValueError("Choose one placement anchor.")
         return self
@@ -593,7 +631,7 @@ class SetCompositionStyleArgs(BaseModel):
     )
 
 
-class InsertTextArgs(TextTreatment):
+class InsertTextArgs(OnsetWindow, TextTreatment):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
         default=None, min_length=1, max_length=600,
@@ -658,9 +696,7 @@ class InsertTextArgs(TextTreatment):
         if has_text == has_audio:
             raise ValueError("Provide either direct text (with start_seconds/end_seconds) or from_audio_clip_id, not both.")
         if has_text:
-            if self.start_seconds is None or self.end_seconds is None:
-                raise ValueError("Direct text mode requires both start_seconds and end_seconds.")
-            if self.end_seconds <= self.start_seconds:
+            if self.end_seconds is not None and self.start_seconds is not None and self.end_seconds <= self.start_seconds:
                 raise ValueError("end_seconds must exceed start_seconds.")
         else:
             if self.start_seconds is not None or self.end_seconds is not None:
@@ -792,9 +828,17 @@ class BindClipSourceArgs(ClipArgs):
     source_id: UUID = Field(description="Fixed project snapshot to bind to this pending media clip.")
 
 
-class SplitClipArgs(ClipArgs):
-    time: float = Field(
-        gt=0, allow_inf_nan=False, description="Seconds from the start of this clip."
+class SplitClipArgs(ClipArgs, OnsetAnchor):
+    onset_index: OnsetIndex | None = Field(None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def one_cut(self):
+        if (self.time is None) == (self.onset_index is None):
+            raise ValueError("Choose a clip-local time or an onset_index.")
+        return self
+
+    time: float | None = Field(
+        None, gt=0, allow_inf_nan=False, description="Seconds from the start of this clip."
     )
 
 
@@ -902,7 +946,7 @@ MAX_TRACK_EDIT_ITEMS = 64
 class TrackEditItems(BaseModel, Generic[EditItem]):
     model_config = ConfigDict(extra="forbid")
     items: list[EditItem] = Field(min_length=1, max_length=MAX_TRACK_EDIT_ITEMS,
-        description="One atomic edit on a saved version. Use measured timeline seconds for placement.")
+        description="Edits in one call, committed atomically when placed on the timeline.")
 
 
 class TrackEdit(RootModel[EditItem | TrackEditItems[EditItem]], Generic[EditItem]):
@@ -919,7 +963,7 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
         terminal=False,
         batchable=True,
         quiet_interim=name not in _MILESTONE_SPEECH_EDITOR_TOOLS,
-        independent_media=name in {"extract_subject", "generate_voice", "generate_video", "generate_image", "generate_sfx"},
+        independent_media=name in {"extract_subject", "generate_voice", "generate_video", "generate_image"},
         snapshot_read=name in {"inspect_timeline", "inspect_clip"},
         presentation=ToolPresentation(
             kind="read",
@@ -951,7 +995,7 @@ EDITOR_TOOLS = (
     _editor_tool("update_scene_program", "Replace the complete drawing on an existing scene program. Read its source with inspect_clip using the program clip_id.",
                  SceneProgramArgs, "updateSceneProgram"),
     _editor_tool("insert_shape", "Place a vector annotation or Lucide sticker in a canvas-pixel box. Set rough for seeded hand drawing. Path coordinates are local pixels.",
-                 InsertShapeArgs, "insertShape"),
+                 TrackEdit[InsertShapeArgs], "insertShape"),
     _editor_tool("edit_shape", "Patch a shape or sticker in place. Omitted geometry, paint and layout are preserved.",
                  EditShapeArgs, "editShape"),
     _editor_tool(
@@ -962,12 +1006,12 @@ EDITOR_TOOLS = (
     _editor_tool(
         "update_visual",
         "Patch appearance on one existing visual clip in place (layout_preset/box, crop, corner_radius, border, shadow, blend_mode, flip_x/flip_y, opacity, fit, or video muted/gain_db) without touching untouched fields, keyframes, or clip_id.",
-        UpdateVisualArgs, "updateVisual",
+        TrackEdit[UpdateVisualArgs], "updateVisual",
     ),
     _editor_tool(
         "set_layer_order",
         "Move a visual clip's stacking layer ('above'/'below' a reference_clip_id, 'to_back', or 'below_captions'), splitting its track automatically when needed while protecting subtitles.",
-        SetLayerOrderArgs, "setLayerOrder",
+        TrackEdit[SetLayerOrderArgs], "setLayerOrder",
     ),
     _editor_tool(
         "animate_object",
@@ -1006,10 +1050,10 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "generate_sfx",
-        "Synthesize a deterministic stereo sound effect using the recipe and parameters returned by get_sfx. "
+        "Synthesize a deterministic stereo sound effect using the recipe and parameters returned by search_sfx_library. "
         "When a composition already exists, pass either place_at_seconds for onset or align_peak_at_seconds for a cut (and optional gain_db) to synthesize and place onto the effect track in one atomic step. "
         "Use target_duration_ms to fit a shot or tune to transpose, shape the envelope, and adjust the room. Pass base_clip_id to revise an existing SFX clip while inheriting its recipe and seed. Returns acoustic metrics (duration_ms, peak_offset_ms, spectral_centroid_hz, peak_dbfs); align peak_offset_ms with visual sync cues (typical peak ~-2 dBFS; place at -14 to -10 dB under narration).",
-        GenerateSfxArgs, "generateSfx",
+        TrackEdit[GenerateSfxArgs], "generateSfx",
     ),
     _editor_tool(
         "set_composition_style",
@@ -1024,7 +1068,7 @@ EDITOR_TOOLS = (
     _editor_tool(
         "edit_text",
         "Edit native text or styling atomically. Spans and copy target a single clip. Omit treatment fields to keep them, pass null to clear. all_derived_captions preserves independent captions.",
-        EditTextArgs, "editText",
+        TrackEdit[EditTextArgs], "editText",
     ),
     _editor_tool(
         "set_transition",
@@ -1120,7 +1164,7 @@ EDITOR_NAMES = frozenset(tool.name for tool in EDITOR_TOOLS)
 WRITE_TOOLS = {
     t.name: t
     for t in EDITOR_TOOLS
-    if t.name == "remove_clip" or issubclass(t.params_model, TrackEdit) or t.params_model in (
+    if t.name == "remove_clip" or (issubclass(t.params_model, TrackEdit) and t.name != "generate_sfx") or t.params_model in (
         TrimClipArgs, MoveClipArgs, TranslateArgs, ScaleArgs, SetKeyframeArgs,
         SceneProgramArgs, InsertShapeArgs, EditShapeArgs, UpdateVisualArgs, SetLayerOrderArgs,
         SetClipSpeedArgs, SetColorGradeArgs,
@@ -1201,6 +1245,27 @@ def _composition_style_summary(content) -> dict[str, Any] | None:
     }
 
 
+def _audio_source_window(content, clip):
+    binding = clip.audio_override or clip.source
+    if clip.audio_override:
+        settings = content.settings
+        fps = settings.fps
+        def frame(ticks):
+            return ticks_to_frames(ticks, settings.timebase, fps.num, fps.den)
+        head = sum(frame(t.duration) // 2 for t in content.timeline.transitions if t.to_clip_id == clip.clip_id)
+        first = (binding.start_frame or 0) + head
+        last = first + frame(clip.range.end) - frame(clip.range.start)
+        if binding.end_frame is not None:
+            last = min(last, binding.end_frame)
+        start, end = Fraction(first * fps.den, fps.num), Fraction(last * fps.den, fps.num)
+    elif binding.source_range is not None:
+        start = Fraction(binding.source_range.start, SOURCE_TIMEBASE)
+        end = Fraction(binding.source_range.end, SOURCE_TIMEBASE)
+    else:
+        raise ValueError("Recording has no source range.")
+    return start, end
+
+
 async def _inspect_clip_audio(db, project, content, clip, args):
     from app.editing.timing import ticks_to_frames
     from app.models.tables import SourceSnapshot
@@ -1220,22 +1285,9 @@ async def _inspect_clip_audio(db, project, content, clip, args):
             return {"status": "no_audio_stream"}
         return {"status": "unavailable"}
 
-    if clip.audio_override:
-        settings = content.settings
-        fps = settings.fps
-        def frame(ticks):
-            return ticks_to_frames(ticks, settings.timebase, fps.num, fps.den)
-        head = sum(frame(t.duration) // 2 for t in content.timeline.transitions if t.to_clip_id == clip.clip_id)
-        first = (binding.start_frame or 0) + head
-        last = first + frame(clip.range.end) - frame(clip.range.start)
-        if binding.end_frame is not None:
-            last = min(last, binding.end_frame)
-        start, end = first * fps.den / fps.num, last * fps.den / fps.num
-    elif binding.source_range is not None:
-        start = binding.source_range.start / SOURCE_TIMEBASE
-        end = binding.source_range.end / SOURCE_TIMEBASE
-    else:
-        return {"status": "unavailable"}
+    start, end = _audio_source_window(content, clip)
+    start, end = float(start), float(end)
+    source_in = start
     start = max(start, args.audio_start_s or 0)
     if args.audio_end_s is not None:
         end = min(end, args.audio_end_s)
@@ -1245,6 +1297,9 @@ async def _inspect_clip_audio(db, project, content, clip, args):
         **audio_profile_summary(meta["audio_profile"], start, end, limit=MAX_TRACK_EDIT_ITEMS),
         "source": "audio_override" if clip.audio_override else "clip_source",
         "source_window": [start, end],
+        "source_in_seconds": source_in, "clip_start_seconds": clip.range.start / content.settings.timebase,
+        "playback_rate": 1 if clip.audio_override else clip.playback_rate,
+        "indexed_placement": bool(clip.audio_override or not clip.source_time_curve),
     }
 
 
@@ -1464,6 +1519,11 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                                    scene_id=scene.scene_id if scene else None, start=start, end=end,
                                    position=args.position, width_ratio=args.width_ratio, margin_px=margin)
         else:
+            source_in, source_out = args.source_start_seconds, args.source_end_seconds
+            if source.kind == "video" and args.end_onset_index is not None:
+                source_in = source_in or 0
+                if source_out is None:
+                    source_out = source_in + (args.end_seconds - args.start_seconds) * args.playback_rate
             ops, visual_extra = build_insert_visual_ops(
                 content,
                 source_id=source.id,
@@ -1489,13 +1549,15 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 flip_y=args.flip_y,
                 opacity=args.opacity,
                 layer=args.layer,
-                source_start_seconds=args.source_start_seconds,
-                source_end_seconds=args.source_end_seconds,
+                source_start_seconds=source_in,
+                source_end_seconds=source_out,
                 muted=args.muted,
                 gain_db=args.gain_db,
                 playback_rate=args.playback_rate,
                 preserve_pitch=args.preserve_pitch,
             )
+            if args.end_onset_index is not None and ops[-1].clip.range.end != _ticks(args.end_seconds, rate):
+                raise ValueError("The video source window must fit the indexed end frame.")
             extra.update(visual_extra)
     elif isinstance(args, InsertAudioArgs):
         from app.editing.revisions import fixed_audio_ops
@@ -1684,6 +1746,89 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             wipe_out_seconds=args.wipe_out_seconds,
         )
         extra.update(mask_extra)
+    elif isinstance(args, InsertShapeArgs):
+        from app.editing.advanced_ops import choose_visual_track_and_order
+
+        start, end = _ticks(args.start_seconds, rate), _ticks(args.end_seconds, rate)
+        if not start < end <= timeline_duration(content):
+            raise ValueError("The shape window must fit inside the composition.")
+        scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+        track_id, ops = choose_visual_track_and_order(content, start=start, end=end, layer=args.layer, identity=identity.hex)
+        obj = ShapeObject(kind="shape", object_id=f"obj_shape_{identity.hex[:12]}", layout=args.layout,
+                          **args.geometry.model_dump())
+        ops.append(AddClip(op="add_clip", track_id=track_id, clip=Clip(
+            clip_id=f"clp_shape_{identity.hex[:12]}", range=TimeRange(start=start, end=end),
+            scene_id=scene.scene_id if scene else None, object=obj)))
+    elif isinstance(args, UpdateVisualArgs):
+        from app.editing.advanced_ops import build_update_visual_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, extra_patch = build_update_visual_ops(
+            content,
+            target,
+            layout_preset=args.layout_preset,
+            box=args.box.model_dump() if args.box else None,
+            fit=args.fit,
+            crop=args.crop.model_dump() if args.crop else None,
+            clear_crop=args.clear_crop,
+            corner_radius=args.corner_radius,
+            border_color=args.border_color,
+            border_width=args.border_width,
+            shadow=args.shadow,
+            clear_frame=args.clear_frame,
+            blend_mode=args.blend_mode,
+            flip_x=args.flip_x,
+            flip_y=args.flip_y,
+            opacity=args.opacity,
+            muted=args.muted,
+            gain_db=args.gain_db,
+        )
+        extra.update(extra_patch)
+    elif isinstance(args, SetLayerOrderArgs):
+        from app.editing.advanced_ops import build_set_layer_order_ops
+
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        ops, order_extra = build_set_layer_order_ops(
+            content,
+            clip_id=args.clip_id,
+            position=args.position,
+            reference_clip_id=args.reference_clip_id,
+            identity=identity.hex,
+        )
+        extra.update(order_extra)
+    elif isinstance(args, EditTextArgs):
+        from app.editing.revisions import edit_text_ops
+
+        ops, summary = edit_text_ops(
+            content,
+            scope=args.scope,
+            clip_id=args.clip_id,
+            clip_ids=args.clip_ids,
+            scene_ids=args.scene_ids,
+            track_id=args.track_id,
+            text=args.text,
+            keep_derived=args.keep_derived,
+            treatment=args.treatment_patch(),
+            preset_id=args.preset_id,
+            font_id=args.font_id,
+            color=args.color,
+            highlight_color=args.highlight_color,
+            font_size=args.font_size,
+            background=args.background,
+            clear_background=args.clear_background,
+            background_mode=args.background_mode,
+            background_opacity=args.background_opacity,
+            align=args.align,
+            secondary_line_scale=args.secondary_line_scale,
+            position=args.position,
+        )
+        if not ops:
+            raise ValueError("The target text already has these exact values.")
+        extra["text_summary"] = summary
     elif isinstance(args, SplitClipArgs):
         target = clips.get(args.clip_id)
         if target is None:
@@ -1711,12 +1856,75 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
     return ops, extra, target
 
 
+async def _resolve_onset_item(db, project, content, item, anchors):
+    from app.editing.timing import frames_to_ticks
+    from app.models.tables import SourceSnapshot
+
+    anchor_id = getattr(item, "audio_clip_id", None)
+    if not anchor_id:
+        return item
+    if anchor_id not in anchors:
+        clip = next((c for t in content.timeline.tracks for c in t.clips if c.clip_id == anchor_id), None)
+        if clip is None or clip.object.kind not in {"audio", "speech", "video"}:
+            raise ValueError("Select a bound recording in the inspected timeline.")
+        binding = clip.audio_override or clip.source
+        if not binding or (clip.source_time_curve and not clip.audio_override):
+            raise ValueError("Indexed placement requires a fixed, constant-rate recording.")
+        snap = await db.get(SourceSnapshot, binding.snapshot_id)
+        if snap is None or snap.owner_id != project.user_id or snap.digest != binding.snapshot_digest:
+            raise ValueError("The bound recording is unavailable.")
+        profile = (snap.meta or {}).get("audio_profile")
+        if not profile:
+            raise ValueError("The recording has no measured onset profile.")
+        anchors[anchor_id] = (clip, profile["onsets"], _audio_source_window(content, clip))
+    clip, points, (start, end) = anchors[anchor_id]
+    settings = content.settings
+    rate = settings.timebase
+    speed = Fraction(str(1 if clip.audio_override else clip.playback_rate))
+    fps = settings.fps
+
+    def position(index):
+        if index >= len(points):
+            raise ValueError("Onset index exceeds this recording's measured event count.")
+        measured = Fraction(str(points[index]["t"]))
+        if not start <= measured < end:
+            raise ValueError("Onset index is outside the bound clip's source window.")
+        delta = (measured - start) / speed
+        ticks = clip.range.start + delta * rate
+        if not clip.range.start <= ticks < clip.range.end:
+            raise ValueError("Onset lies outside the bound clip's timeline window.")
+        frame = ticks_to_frames(ticks.numerator, rate * ticks.denominator, fps.num, fps.den)
+        return frames_to_ticks(frame, rate, fps.num, fps.den)
+
+    if isinstance(item, SplitClipArgs):
+        target = next((c for t in content.timeline.tracks for c in t.clips if c.clip_id == item.clip_id), None)
+        if target is None:
+            raise ValueError("Select a clip in the inspected version.")
+        return item.model_copy(update={"time": (position(item.onset_index) - target.range.start) / rate})
+    start_seconds = (position(item.start_onset_index) / rate
+                     if item.start_onset_index is not None else item.start_seconds)
+    updates = {"start_seconds": start_seconds}
+    if item.end_onset_index is not None:
+        end_ticks = position(item.end_onset_index)
+        if isinstance(item, InsertAudioArgs):
+            updates["duration_seconds"] = (end_ticks - _ticks(start_seconds, rate)) / rate
+        else:
+            updates["end_seconds"] = end_ticks / rate
+    return item.model_copy(update=updates)
+
+
 async def _stage_track_items(db, project, content, items, identity):
     candidate = content.model_copy(deep=True)
     settings = candidate.settings
     frame_clock = (settings.timebase, settings.fps.num, settings.fps.den)
     sources = {}
-    indexed_items = list(enumerate(items))
+    anchors = {}
+    indexed_items = []
+    for index, item in enumerate(items):
+        try:
+            indexed_items.append((index, await _resolve_onset_item(db, project, content, item, anchors)))
+        except ValueError as exc:
+            raise ValueError(f"items[{index}]: {exc}") from exc
     if isinstance(items[0], SplitClipArgs):
         original_clips = {clip.clip_id for track in content.timeline.tracks for clip in track.clips}
         for index, item in indexed_items:
@@ -1800,6 +2008,10 @@ async def edit_clip(
         wire_args["geometry"] = {key: patch.get(key) for key in args.geometry.model_fields_set}
     if isinstance(args, EditTextArgs):
         wire_args.update({key: None for key, value in args.treatment_patch().items() if value is None})
+    if isinstance(args, TrackEditItems):
+        for item, wire in zip(args.items, wire_args["items"], strict=True):
+            if isinstance(item, EditTextArgs):
+                wire.update({key: None for key, value in item.treatment_patch().items() if value is None})
     if isinstance(args, InsertAudioArgs):
         # Preserve fingerprints of inserts committed before music fades were accepted.
         for field in ("fade_in_seconds", "fade_out_seconds", "sfx_slug"):
@@ -1823,6 +2035,7 @@ async def edit_clip(
         else:
             candidate = await _stage_track_items(db, project, content, args.items, identity)
     elif issubclass(tool.params_model, TrackEdit):
+        args = await _resolve_onset_item(db, project, content, args, {})
         ops, extra, target = await _track_item_ops(
             db, project, content, args, identity, {}, historical_split=bool(previous and not prior),
         )
@@ -1852,19 +2065,6 @@ async def edit_clip(
 
         target = clips.get(args.clip_id)
         ops = await bind_clip_source_ops(db, project, content, target, args.source_id)
-    elif isinstance(args, InsertShapeArgs):
-        from app.editing.advanced_ops import choose_visual_track_and_order
-
-        start, end = _ticks(args.start_seconds, rate), _ticks(args.end_seconds, rate)
-        if not start < end <= timeline_duration(content):
-            raise ValueError("The shape window must fit inside the composition.")
-        scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
-        track_id, ops = choose_visual_track_and_order(content, start=start, end=end, layer=args.layer, identity=identity.hex)
-        obj = ShapeObject(kind="shape", object_id=f"obj_shape_{identity.hex[:12]}", layout=args.layout,
-                          **args.geometry.model_dump())
-        ops.append(AddClip(op="add_clip", track_id=track_id, clip=Clip(
-            clip_id=f"clp_shape_{identity.hex[:12]}", range=TimeRange(start=start, end=end),
-            scene_id=scene.scene_id if scene else None, object=obj)))
     elif isinstance(args, EditShapeArgs):
         target = clips.get(args.clip_id)
         if target is None or not isinstance(target.object, ShapeObject):
@@ -1876,47 +2076,6 @@ async def edit_clip(
         if updated == target.object:
             raise ValueError("The selected shape already has these values.")
         ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
-    elif isinstance(args, UpdateVisualArgs):
-        from app.editing.advanced_ops import build_update_visual_ops
-
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        ops, extra_patch = build_update_visual_ops(
-            content,
-            target,
-            layout_preset=args.layout_preset,
-            box=args.box.model_dump() if args.box else None,
-            fit=args.fit,
-            crop=args.crop.model_dump() if args.crop else None,
-            clear_crop=args.clear_crop,
-            corner_radius=args.corner_radius,
-            border_color=args.border_color,
-            border_width=args.border_width,
-            shadow=args.shadow,
-            clear_frame=args.clear_frame,
-            blend_mode=args.blend_mode,
-            flip_x=args.flip_x,
-            flip_y=args.flip_y,
-            opacity=args.opacity,
-            muted=args.muted,
-            gain_db=args.gain_db,
-        )
-        extra.update(extra_patch)
-    elif isinstance(args, SetLayerOrderArgs):
-        from app.editing.advanced_ops import build_set_layer_order_ops
-
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        ops, order_extra = build_set_layer_order_ops(
-            content,
-            clip_id=args.clip_id,
-            position=args.position,
-            reference_clip_id=args.reference_clip_id,
-            identity=identity.hex,
-        )
-        extra.update(order_extra)
     elif isinstance(args, SetClipSpeedArgs):
         from app.editing.advanced_ops import build_set_clip_speed_ops
 
@@ -2106,35 +2265,6 @@ async def edit_clip(
             raise ValueError("The composition already uses this exact visual style.")
         extra["style_summary"] = summary
         extra["style"] = summary["style"]
-    elif isinstance(args, EditTextArgs):
-        from app.editing.revisions import edit_text_ops
-
-        ops, summary = edit_text_ops(
-            content,
-            scope=args.scope,
-            clip_id=args.clip_id,
-            clip_ids=args.clip_ids,
-            scene_ids=args.scene_ids,
-            track_id=args.track_id,
-            text=args.text,
-            keep_derived=args.keep_derived,
-            treatment=args.treatment_patch(),
-            preset_id=args.preset_id,
-            font_id=args.font_id,
-            color=args.color,
-            highlight_color=args.highlight_color,
-            font_size=args.font_size,
-            background=args.background,
-            clear_background=args.clear_background,
-            background_mode=args.background_mode,
-            background_opacity=args.background_opacity,
-            align=args.align,
-            secondary_line_scale=args.secondary_line_scale,
-            position=args.position,
-        )
-        if not ops:
-            raise ValueError("The target text already has these exact values.")
-        extra["text_summary"] = summary
     elif isinstance(args, TemporalTargetArgs):
         edit_target = args.edit_target()
         action = "move" if name == "move_clip" else "delete"
@@ -2271,7 +2401,13 @@ async def edit_clip(
     if name in {"remove_clip", "trim_clip"}:
         remaining = {c.clip_id for t in saved_content.timeline.tracks for c in t.clips}
         extra["removed_clip_ids"] = sorted(clips.keys() - remaining)
-    saved_clips = [c for t in saved_content.timeline.tracks for c in t.clips if c != clips.get(c.clip_id)]
+    # Stacking edits change the owning track or its order without changing the Clip.
+    old_layers = {c.clip_id: (t.track_id, t.order) for t, c in entries} if name == "set_layer_order" else {}
+    changed_entries = [
+        (t, c) for t in saved_content.timeline.tracks for c in t.clips
+        if c != clips.get(c.clip_id) or (old_layers and old_layers.get(c.clip_id) != (t.track_id, t.order))
+    ]
+    saved_clips = [c for _, c in changed_entries]
     if isinstance(args, TrackEditItems):
         changed = [{"clip_id": c.clip_id, "object_id": c.object.object_id, "kind": c.object.kind,
                     "start_seconds": c.range.start / rate, "end_seconds": c.range.end / rate}
@@ -2287,9 +2423,7 @@ async def edit_clip(
         origins = await _load_snapshot_origins(db, saved_clips)
         changed = [
             _clip_facts(t, c, saved_content, origins)
-            for t in saved_content.timeline.tracks
-            for c in t.clips
-            if c != clips.get(c.clip_id)
+            for t, c in changed_entries
         ]
 
     return {
@@ -2550,6 +2684,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     base = previous_write[1]
                     target_ids = {getattr(item, "clip_id", None) or getattr(item, "id", None) for item in items}
                     target_ids.update(getattr(item, "from_audio_clip_id", None) for item in items)
+                    target_ids.update(getattr(item, "audio_clip_id", None) for item in items)
                     if isinstance(args, TemporalTargetArgs):
                         target_ids.update(args.clip_ids or [])
                     if target_ids.intersection(previous_write[2]):
@@ -2703,12 +2838,10 @@ async def execute_editor(turn, name, args, *, statements=()):
                     result = {k: v for k, v in result.items() if k not in {"changed_clips", "added_clips", "target_before_seconds"}}
                 return ToolObservation(json.dumps(result), version_saved=True)
             # The round snapshot predates writes in this native call group.
-            # Keep same-batch inspection and preview aligned with the newly
-            # committed head so a trailing inspect_clip never rewinds
-            # turn._inspected_version back to the stale pre-batch version.
+            # Inspect, preview and place synthesized audio on that group’s latest committed version.
             batch_commit = getattr(turn, "_batch_commit", None)
             if (
-                name in {"preview_range", "inspect_timeline", "inspect_clip"}
+                name in {"preview_range", "inspect_timeline", "inspect_clip", "generate_sfx"}
                 and batch_commit
                 and batch_commit[0] == current_group_id()
             ):

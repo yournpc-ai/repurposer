@@ -509,8 +509,6 @@ def test_plan_read_tools_and_conversation_context_enforce_quiet_interim_whitelis
     for must_be_quiet in (
         "align_recording",
         "review_video",
-        "search_sfx",
-        "import_sfx",
         "show_music_candidates",
         "select_music",
         "show_voice_candidates",

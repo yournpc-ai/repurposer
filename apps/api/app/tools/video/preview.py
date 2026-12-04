@@ -186,6 +186,7 @@ def project_video_scrub(
 
     tracks = []
     settings = content.settings
+    frame_clock = (settings.timebase, settings.fps.num, settings.fps.den)
     for track in content.timeline.tracks:
         if selected and not any(clip.clip_id in selected for clip in track.clips):
             continue
@@ -197,24 +198,24 @@ def project_video_scrub(
                 start=max(window.start, clip.range.start),
                 end=min(window.end, clip.range.end),
             )
-            # Sub-frame boundary grazes contribute zero rendered frames to this
-            # preview window; skip instead of failing slice_clip.
-            if (
-                isinstance(target, VideoRangeScrubTarget)
-                and kept != clip.range
-                and ticks_to_frames(kept.end, settings.timebase, settings.fps.num, settings.fps.den)
-                <= ticks_to_frames(kept.start, settings.timebase, settings.fps.num, settings.fps.den)
-            ):
-                continue
+            local = TimeRange(start=kept.start - window.start, end=kept.end - window.start)
+            if isinstance(target, VideoRangeScrubTarget):
+                # Slicing uses the composition clock, rendering uses the rebased clock.
+                # A fractional-frame window edge can collapse only on the latter.
+                local_frames = ticks_to_frames(local.end, *frame_clock) - ticks_to_frames(local.start, *frame_clock)
+                source_frames = ticks_to_frames(kept.end, *frame_clock) - ticks_to_frames(kept.start, *frame_clock)
+                if local_frames == 0 or source_frames == 0:
+                    continue
             try:
                 projected = deepcopy(clip) if kept == clip.range else slice_clip(content, clip, kept)
             except ValueError as exc:
                 raise ScrubTargetError(
                     f"clip {clip.clip_id} cannot be cut at this window; choose its complete Clip or isolated Object"
                 ) from exc
-            projected.range = TimeRange(start=kept.start - window.start, end=kept.end - window.start)
+            projected.range = local
             clips.append(projected)
         tracks.append(track.model_copy(update={"clips": clips}, deep=True))
+    selected = {clip.clip_id for track in tracks for clip in track.clips}
 
     transitions = []
     if not isolated:

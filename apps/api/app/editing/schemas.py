@@ -444,8 +444,14 @@ class TextObject(TextTreatment):
 
     @model_validator(mode="after")
     def _span_text(self) -> TextObject:
-        if self.spans and "".join(span.text for span in self.spans) != self.text:
-            raise ValueError("spans must reproduce the complete text")
+        if self.spans:
+            joined = "".join(span.text for span in self.spans)
+            if joined != self.text:
+                at = next((i for i, (a, b) in enumerate(zip(self.text, joined)) if a != b),
+                          min(len(self.text), len(joined)))
+                raise ValueError(f"spans must reproduce the complete text, including whitespace. "
+                                 f"At character {at}, text has {self.text[at:at + 12]!r}, "
+                                 f"but joined spans have {joined[at:at + 12]!r}.")
         return self
 
 

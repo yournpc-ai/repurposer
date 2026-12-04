@@ -8,8 +8,6 @@ import type {
   ActivityRowFrame,
   MusicSearchReceipt,
   MusicSelectionReceipt,
-  SfxImportReceipt,
-  SfxSearchReceipt,
   VideoReviewReceipt,
   VideoRevisionReceipt,
 } from "./types"
@@ -142,24 +140,6 @@ const revision = {
   transitions_changed: false,
 } satisfies VideoRevisionReceipt
 
-const sfx = {
-  kind: "sfx_search",
-  candidate_set_id: "11111111-1111-1111-1111-111111111111",
-  topic: "door click",
-  members: [{ member_index: 0, ordinal: 1, title: "Door click", duration_seconds: 3.2 }],
-} satisfies SfxSearchReceipt
-
-const sfxImport = {
-  kind: "sfx_import",
-  candidate_set_id: sfx.candidate_set_id,
-  member_index: 0,
-  asset_id: "asset-1",
-  snapshot_id: "snapshot-1",
-  snapshot_digest: "e".repeat(64),
-  title: "Door click",
-  duration_seconds: 3.2,
-} satisfies SfxImportReceipt
-
 const musicSearch = {
   kind: "music_search",
   candidate_set_id: "22222222-2222-2222-2222-222222222222",
@@ -177,8 +157,8 @@ const musicSelection = {
 } satisfies MusicSelectionReceipt
 
 describe("D5 typed work receipts", () => {
-  it("keeps component, revision, SFX and Music evidence identical through live and history", () => {
-    for (const evidence of [revision, sfx, sfxImport, musicSearch, musicSelection]) {
+  it("keeps component, revision and Music evidence identical through live and history", () => {
+    for (const evidence of [revision, musicSearch, musicSelection]) {
       expect(parseActivityReceipt(evidence)).toEqual(evidence)
       const history = activityRowFrame({
         type: "activity",
@@ -188,15 +168,11 @@ describe("D5 typed work receipts", () => {
     }
     const steps = projectedRows([
       liveRow(revision, "a2"),
-      liveRow(sfx, "a3"),
-      liveRow(sfxImport, "a4"),
       liveRow(musicSearch, "a5"),
       liveRow(musicSelection, "a6"),
     ])
     expect(steps.map((category) => category.receipt?.kind)).toEqual([
       "video_revision",
-      "sfx_search",
-      "sfx_import",
       "music_search",
       "music_selection",
     ])
@@ -207,7 +183,6 @@ describe("D5 typed work receipts", () => {
       ...revision,
       clips: { ...revision.clips, updated: [{ clip_id: "clp_component", changes: ["raw_args"] }] },
     })).toBeUndefined()
-    expect(parseActivityReceipt({ ...sfx, members: [] })).toBeUndefined()
     expect(parseActivityReceipt({ ...musicSearch, members: [] })).toBeUndefined()
     expect(parseActivityReceipt({
       ...musicSelection,

@@ -94,12 +94,9 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
         assert empty["items"] == [] and empty["hint"]
     llm = ScriptedToolClient(
         [
-            call("search_color_grades", query="kodak_warm", limit=1),
-            call("get_color_grades", ids=["kodak_warm"]),
-            call("search_text_presets", query="karaoke"),
-            call("get_text_presets", ids=["karaoke_focus", "bold_impact"]),
-            call("search_sfx_library", query="foley_switch"),
-            call("get_sfx", ids=["foley_switch", "dsp_select_tick"]),
+            call("search_color_grades", queries=["kodak_warm"], limit=1),
+            call("search_text_presets", ids=["karaoke_focus", "bold_impact"]),
+            call("search_sfx_library", ids=["foley_switch", "dsp_select_tick"]),
             call(
                 "create_video",
                 name="Console",
@@ -120,20 +117,16 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
     seen_calls = set()
     for iteration in llm.calls:
         for msg in iteration["messages"]:
-            if msg.get("role") != "tool" or msg.get("name") not in ('search_color_grades', 'get_color_grades', 'search_text_presets', 'get_text_presets', 'search_sfx_library', 'get_sfx'):
+            if msg.get("role") != "tool" or msg.get("name") not in ('search_color_grades', 'search_text_presets', 'search_sfx_library'):
                 continue
             call_id = msg["tool_call_id"]
             if call_id not in seen_calls and not call_id.startswith("history_"):
                 payloads.append(json.loads(msg["content"])["items"])
                 seen_calls.add(call_id)
-    assert [len(rows) for rows in payloads[:6]] == [1, 1, 1, 2, 1, 2]
-    for rows in payloads[:6:2]:
-        assert not (
-            {"props_schema", "example_props", "preview_spec", "params_schema"} & rows[0].keys()
-        )
-    assert payloads[1][0]["id"] == "kodak_warm" and payloads[1][0]["props_schema"]
-    assert payloads[3][0]["example_props"]["color"] == "#FFFFFF"
-    assert payloads[5][0]["storage_ready"] and payloads[5][1]["params_schema"]
+    assert [len(rows) for rows in payloads] == [1, 2, 2]
+    assert payloads[0][0]["id"] == "kodak_warm" and payloads[0][0]["props_schema"]
+    assert payloads[1][0]["example_props"]["color"] == "#FFFFFF"
+    assert payloads[2][0]["storage_ready"] and payloads[2][1]["params_schema"]
     async with database() as db:
         version = (
             await db.scalars(select(CompositionVersion).order_by(CompositionVersion.version.desc()))

@@ -319,36 +319,6 @@ export function parseActivityReceipt(value: unknown): ActivityReceipt | undefine
   }
   if (root.kind === "video_review") return parseVideoReviewReceipt(root)
   if (root.kind === "video_revision") return parseVideoRevisionReceipt(root)
-  if (root.kind === "sfx_search") {
-    const candidateSetId = receiptString(root.candidate_set_id)
-    const topic = receiptString(root.topic)
-    const members = parseAudioCandidates(root.members)
-    return candidateSetId && topic && members
-      ? { kind: "sfx_search", candidate_set_id: candidateSetId, topic, members }
-      : undefined
-  }
-  if (root.kind === "sfx_import") {
-    const candidateSetId = receiptString(root.candidate_set_id)
-    const memberIndex = receiptNumber(root.member_index)
-    const assetId = receiptString(root.asset_id)
-    const snapshotId = receiptString(root.snapshot_id)
-    const snapshotDigest = receiptString(root.snapshot_digest)
-    const title = receiptString(root.title)
-    const duration = receiptNumber(root.duration_seconds, true)
-    return candidateSetId && memberIndex !== undefined && Number.isInteger(memberIndex) &&
-      assetId && snapshotId && snapshotDigest && title && duration !== undefined
-      ? {
-          kind: "sfx_import",
-          candidate_set_id: candidateSetId,
-          member_index: memberIndex,
-          asset_id: assetId,
-          snapshot_id: snapshotId,
-          snapshot_digest: snapshotDigest,
-          title,
-          duration_seconds: duration,
-        }
-      : undefined
-  }
   if (root.kind === "music_search") {
     const candidateSetId = receiptString(root.candidate_set_id)
     const topic = receiptString(root.topic)
@@ -610,7 +580,7 @@ export function candidatesLog(intent: unknown): CandidatesLogEvent[] | undefined
           selected,
         },
       })
-    } else if (d.kind === "set" || d.kind === "sfx_set") {
+    } else if (d.kind === "set") {
       const members: CandidateMemberPayload[] = []
       for (const m of Array.isArray(d.members) ? d.members : []) {
         const md = (m ?? {}) as Record<string, unknown>

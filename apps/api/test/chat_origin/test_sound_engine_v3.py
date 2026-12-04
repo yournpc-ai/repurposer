@@ -60,14 +60,17 @@ async def test_peak_placement_through_chat(database, monkeypatch, tmp_path, soun
     async with database.begin() as db:
         user = await db.get(User, owner)
         await sync_builtin_catalog(db)
+    batch = tool("insert_text", {"text": "Shutter", "start_seconds": 1, "end_seconds": 2})
+    batch.tool_calls.extend(tool("generate_sfx", {
+        "sfx_id": "dsp_trans_vinyl_pull", "target_duration_ms": 704,
+        "tune": {"tone_pct": -17, "pitch_st": 2.5}, "align_peak_at_seconds": 1.375,
+    }).tool_calls)
     llm = ScriptedToolClient([
         tool("create_video", {"name": "Shutter cut", "shots": [
             {"headline": 'Code Terminal', "duration_seconds": 3}]}),
         tool("answer", {}, "Draft ready."),
         tool("search_sfx_library", {"domain": "video", "category": "transitions"}),
-        tool("get_sfx", {"ids": ["dsp_trans_vinyl_pull"]}),
-        tool("generate_sfx", {"sfx_id": "dsp_trans_vinyl_pull", "target_duration_ms": 704,
-                              "tune": {"tone_pct": -17, "pitch_st": 2.5}, "align_peak_at_seconds": 1.375}),
+        batch,
         tool("answer", {}, "Placed the effect."),
     ], streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
@@ -84,18 +87,19 @@ async def test_peak_placement_through_chat(database, monkeypatch, tmp_path, soun
     seen_calls = set()
     for iteration in llm.calls:
         for msg in iteration["messages"]:
-            if msg.get("role") != "tool" or msg.get("name") not in ('search_sfx_library', 'get_sfx'):
+            if msg.get("role") != "tool" or msg.get("name") != "search_sfx_library":
                 continue
             call_id = msg["tool_call_id"]
             if call_id not in seen_calls and not call_id.startswith("history_"):
                 outlines.append(json.loads(msg["content"])["items"])
                 seen_calls.add(call_id)
-    search, details = outlines
+    search, = outlines
     assert len(search) == 4 and all(row["domain"] == "video" and row["category"] == "transitions" for row in search)
-    assert len(details[0]["tune_schema"]) == 7
+    assert len(next(row for row in search if row["id"] == "dsp_trans_vinyl_pull")["tune_schema"]) == 7
     async with database() as db:
         version = (await db.scalars(select(CompositionVersion).order_by(CompositionVersion.version.desc()))).first()
         content = content_of(version)
+        assert any(getattr(c.object, "text", None) == "Shutter" for t in content.timeline.tracks for c in t.clips)
         effect = next(t for t in content.timeline.tracks if t.role == "effect").clips[0]
         snapshot = await db.get(SourceSnapshot, effect.source.snapshot_id)
         origin = snapshot.meta["origin"]

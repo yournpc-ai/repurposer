@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from app.catalog.search import SearchArgs, catalog_details, search_catalog
+from app.catalog.search import SearchArgs, search_catalog
 from app.catalog.sfx_ingest import Recording, ingest_recording
 from app.config import settings
 from app.catalog.sync import ensure_builtin_catalog, sync_builtin_catalog
@@ -54,10 +54,10 @@ async def test_catalog_sync_visibility_and_gallery(database):
             ]
         )
         await db.flush()
-        assert (await catalog_details(db, owner, "text_preset", ["own", "hidden"]))["items"][0][
+        assert (await search_catalog(db, owner, "text_preset", SearchArgs(ids=["own", "hidden"])))["items"][0][
             "id"
         ] == "own"
-        assert not (await catalog_details(db, outsider, "text_preset", ["own", "hidden"]))["items"]
+        assert not (await search_catalog(db, outsider, "text_preset", SearchArgs(ids=["own", "hidden"])))["items"]
         assert not (await search_catalog(db, outsider, "text_preset", SearchArgs(category="private")))[
             "items"
         ]
@@ -74,17 +74,17 @@ async def test_catalog_sync_visibility_and_gallery(database):
         )
         db.add(hidden)
         await db.flush()
-        assert not (await catalog_details(db, outsider, "sfx", [hidden.slug]))["items"]
+        assert not (await search_catalog(db, outsider, "sfx", SearchArgs(ids=[hidden.slug])))["items"]
         assert not (await search_catalog(db, outsider, "sfx", SearchArgs(query=hidden.slug)))[
             "items"
         ]
-        assert (await catalog_details(db, owner, "sfx", [hidden.slug]))["items"][0][
+        assert (await search_catalog(db, owner, "sfx", SearchArgs(ids=[hidden.slug])))["items"][0][
             "storage_ready"
         ] is False
         for kind, args in (("color_grade", SearchArgs(query="kodak_warm")), ("text_preset", SearchArgs(query="cinema_clean"))):
             outline = (await search_catalog(db, owner, kind, args, gallery=False))["items"][0]
             assert outline["id"] == args.query
-            assert {"preview_spec", "props_schema", "example_props"}.isdisjoint(outline)
+            assert "preview_spec" not in outline and outline["props_schema"] and outline["example_props"]
         user = await db.get(User, owner)
     async with full_api_client(database, user) as client:
         for path, key in (
@@ -211,7 +211,8 @@ async def test_selective_music_import_reconciles_searchable_recording(database, 
     async with database() as db:
         created = await seed_default_music(db)
         assert [row.mood for row in created] == ["vlog-nagoya-citypop"]
-        track, = await search_music_library(db, genre="city pop", bpm=116, query="Sojourn")
+        track, = await search_music_library(db, genre="city pop", bpm=116, queries=["Sojourn", "ambient"],
+                                            categories=["vlog", "cinema"], ids=[str(created[0].id)])
         assert track.id == created[0].id
         assert (tmp_path / "storage" / track.file_path).read_bytes() == sample_bytes
         assert track.meta["category"] == "vlog"
