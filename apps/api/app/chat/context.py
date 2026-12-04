@@ -63,6 +63,8 @@ def conversation_messages(
             continue
         question = row.question or {}
         lines = [row.content] if row.content else []
+        if pairs := (row.intent or {}).get("qa"):
+            lines = [f"{pair['question']} {pair['answer']}" for pair in pairs]
         attached = [a["name"] for a in row.attachments or [] if a.get("name")]
         if attached:
             lines.append("[attached: " + ", ".join(attached) + "]")

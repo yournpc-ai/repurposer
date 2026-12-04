@@ -1,6 +1,6 @@
-import type { BriefAnswerItem } from "./timeline/types"
+import type { BriefAnswerItem } from "./domainTypes"
 
-const PREFIX = "repurposer.chat.question-group-drafts.v1"
+const PREFIX = "repurposer.chat.turn-question-drafts"
 
 function storageKey(projectId: string) {
   return `${PREFIX}:${projectId}`

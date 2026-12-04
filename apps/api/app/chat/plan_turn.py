@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.candidate_correction import CandidateRejected, CandidateScope
 from app.agents.tool_loop import (
     BatchDeclared,
-    QuietProseSuppressed,
     ReadExecuting,
     TerminalRefusal,
     ToolObservation,
@@ -26,7 +25,6 @@ from app.agents.tool_loop import (
     # chain-adjudication exception, imported below) shadows the loop event's
     # name in this module — the retract seat must match the LOOP's class
 )
-from app.chat.deferred_frames import DeferredFrames
 from app.chat.intent import intent_router
 from app.chat.perception import PERCEPTION_TOOLS, run_perception_tool
 from app.chat.perception.executes import speaker_form_lines, understanding_digest_lines
@@ -284,7 +282,6 @@ class PlanTurn:
         self.outcome: PlanTurnOutcome | None = None
         self.saw_rootless_rejection = False
         self.echo_override: str | None = None
-        self.deferred: DeferredFrames | None = None
         # 建议点选 provenance (ADR-099 §4): this turn's message IS a
         # Latest sanitized checklist steps from update_steps + lightweight eval metadata.
         self._can_refine_steps = False
@@ -801,6 +798,9 @@ class PlanTurn:
                 and self._freeze_group == current_group_id()):
             return ToolObservation("Submit the first draft after the director ledger freeze completes.", ok=False)
         if name == "update_focus":
+            focus_text = getattr(params, "focus", None)
+            if focus_text:
+                await self._persist_live_focus(focus_text)
             return ToolObservation("Focus updated.", ok=True, context_lifetime="call", persist=False)
         if name == "set_step_status":
             if delivered and self._latest_steps:
@@ -855,14 +855,6 @@ class PlanTurn:
         result = await self._dispatch(name, params, prose)
         if result is None:
             await self._settle_pending_by_disposition(disposition)
-        # The speech-commit resolution (言语提交协议): a terminal accept
-        # closes the frame buffer (a rejection-marked turn drops — its
-        # words were retracted speech). Rejections retract at the loop's
-        # ToolRejected event (the runner's wrapped on_loop_event — one seat
-        # catches all four rejection kinds); ToolObservations are
-        # non-terminal (reads) — the queue stays armed.
-        if result is None:
-            await self._resolve_deferred()
         return result
 
     def _remember_prepared_videos(self, resources):
@@ -1021,20 +1013,6 @@ class PlanTurn:
             assert isinstance(params, PlanAnswerArgs)
             return await self._answer(params, prose)
         return f"unknown tool {name!r}"  # unreachable — the driver gates names
-
-    async def _resolve_deferred(self) -> None:
-        """The accepted terminal's frame release: flush the queue in order
-        and disarm, or drop it when a rejection marked the turn (retracted
-        speech — the settled envelope paces out whole, the zero-delta
-        path's law)."""
-        deferred = self.deferred
-        if deferred is None or not deferred.armed:
-            return
-        if deferred.rejected:
-            deferred.drop()
-        else:
-            await deferred.flush()
-            deferred.disarm()
 
     async def _settle_pending_by_disposition(self, disposition: str) -> None:
         """Settle the pending plain question or decline a pending media authorization
@@ -1214,11 +1192,7 @@ class PlanTurn:
             **video_carry_state(stored),
             **self._role_pins(),
         ).model_dump(mode="json")
-        # ask 三分解剖 (2026-09-08): the row's content carries the framing
-        # prose (解剖 ① — it streams as the turn's echo and replays in the
-        # flow); the bare question rides the payload (解剖 ② — dock title,
-        # QA archive, reminder tail). Prose-less asks fall back to content =
-        # the bare question, the legacy shape every consumer still reads.
+        # Framing prose belongs to the reply. The dock title lives in the question payload.
         # 推荐标记 (2026-09-27 一问拍一体化): the shared validation lives in
         # resolve_recommended_id — the asset_role code-built options
         # invalidate any LLM-written id the same way.
@@ -1247,19 +1221,12 @@ class PlanTurn:
                 items=group_items,
                 group_digest=group_digest,
             ),
-            intent={"ask": ask.model_dump(mode="json")},
+            intent={"ask": ask.model_dump(mode="json"), "inline": params.inline},
         )
         from app.providers.llm.turn_trace import record_mid_run_ask
         assistant_message.turn_id = self.turn_id
-        frame = {"activity_id": str(assistant_message.id), "kind": "read", "tool_name": "ask_user",
-                 "status": "active", "call_state": "awaiting_user", "key": "chat.activity.askUser",
-                 "at": datetime.now(UTC).isoformat()}
-        activity = await _create_message(self.db, self.conversation_id, "assistant", "", turn_id=self.turn_id,
-                                         intent={"type": "activity", "frame": frame, "run_id": self.run_id})
-        assistant_message.intent = {**assistant_message.intent, "ask_activity_id": str(activity.id),
+        assistant_message.intent = {**assistant_message.intent,
                                     "at_version": (self._video_base_ref or {}).get("composition_version_id")}
-        if self.on_row_append:
-            await self.on_row_append(activity)
         record_mid_run_ask("suspend", assistant_message.id)
         self.outcome = (assistant_message, self.settled_pending)
         return None
@@ -1311,11 +1278,52 @@ class PlanTurn:
                 ):
                     return
                 opening_intent = dict(opening.intent or {})
+                from app.chat.service import alloc_message_seq
+                opening_intent["revision_seq"] = await alloc_message_seq(opening.conversation_id, steps_db)
                 opening_intent["steps"] = steps
                 opening.intent = opening_intent
                 await steps_db.commit()
+            if self.on_row_append:
+                await self.on_row_append(opening)
         except Exception:
             logger.warning("plan_turn_persist_live_steps_failed", turn_id=str(self.turn_id), exc_info=True)
+
+    async def _persist_live_focus(self, raw_focus: str) -> None:
+        """Persist sanitized live focus label on the opening row so SSE and refreshes share it."""
+        from app.chat.activity import sanitize_focus_text
+
+        clean = sanitize_focus_text(raw_focus)
+        if self.turn_id is None or not clean:
+            return
+        try:
+            from app.models.database import AsyncSessionLocal
+
+            async with AsyncSessionLocal() as focus_db:
+                await focus_db.execute(text("SET LOCAL lock_timeout = '3s'"))
+                opening = (
+                    await focus_db.execute(
+                        select(Message)
+                        .where(Message.id == self.turn_id)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                if (
+                    opening is None
+                    or opening.turn_state in {"cancelled", "retracted"}
+                    or bool((opening.intent or {}).get("stop_requested_at"))
+                ):
+                    return
+                opening_intent = dict(opening.intent or {})
+                from app.chat.service import alloc_message_seq
+
+                opening_intent["revision_seq"] = await alloc_message_seq(opening.conversation_id, focus_db)
+                opening_intent["focus"] = clean
+                opening.intent = opening_intent
+                await focus_db.commit()
+            if self.on_row_append:
+                await self.on_row_append(opening)
+        except Exception:
+            logger.warning("plan_turn_persist_live_focus_failed", turn_id=str(self.turn_id), exc_info=True)
 
     async def _stamp_final_steps_on_opening(self, steps: list[dict[str, str]]) -> None:
         """Persist settled checklist onto the opening row within the outer turn transaction.
@@ -1417,11 +1425,6 @@ class PlanTurn:
             await self._stamp_presentation(self.outcome[0])
             await self._stamp_turn_metadata(self.outcome[0], completed=normal_completion)
             return self.outcome
-        # The degrade paths land their own message — resolve any still-armed
-        # queue FIRST so its frames precede the envelope: a clean bare reply
-        # flushes (the queued prose IS the reply), a rejection-marked queue
-        # drops (every queued word was rejected speech).
-        await self._resolve_deferred()
         if self.turn_id and (result.no_progress_tool or result.exhausted or result.ended_by):
             from app.chat.editor_recovery import compose_graceful_partial_reply
             from app.chat.service import _lock_turn_for_transcript_write, _prefers_zh
@@ -1697,35 +1700,10 @@ async def run_plan_turn(
 
     turn.preceding_delivery = await preceding_delivery(db, turn.conversation_id, opening)
     turn.video_confirmation = confirmation
-    # 言语提交协议武装 (speech-commit protocol, ADR-099 §7): on the SSE path
-    # every turn arms the terminal buffer — iteration 0 is the only
-    # streaming iteration, so its prose / preview frames are exactly the
-    # speech a terminal rejection would retract. The one-shot path streams
-    # nothing and needs no buffer. The buffer holds delta + tool_ready ONLY
-    # (三通道分家): on_tool_call stays LIVE — it feeds the Activity
-    # projector's name_known (the read/repair work evidence + G1's
-    # cancelled-frame rejection forensics ride their own undeferred
-    # channel) and the phase-clear is liveness chrome, never adjudication-
-    # dependent speech. The rejection seat is the wrapped on_loop_event:
-    # any ToolRejected retracts the stale queue at once (RETRY re-arms by
-    # construction) and marks the turn frame-silent; the interim_prose channel
-    # flushes the queue FIRST (prose spoken before a read lands before the
-    # read EXECUTES — the emission seat sits pre-execute, ADR-104 发射时点
-    # 修订, so a waiting read never holds the waiter line hostage), then
-    # streams live — the buffer stays armed through it.
-    if on_delta is not None:
-        deferred = DeferredFrames({"delta": on_delta, "tool_ready": on_tool_ready})
-        turn.deferred = deferred
-        on_delta = deferred.wrap("delta")
-        on_tool_ready = deferred.wrap("tool_ready")
+    if on_loop_event is not None:
         base_on_loop_event = on_loop_event
 
-        async def on_loop_event_with_retract(event) -> None:
-            if isinstance(event, QuietProseSuppressed):
-                deferred.clear_buffered()
-                return
-            if isinstance(event, LoopToolRejected):
-                deferred.retract()
+        async def project_loop_event(event) -> None:
             if base_on_loop_event is not None:
                 if isinstance(event, ReadExecuting) and event.tool_name == "update_steps":
                     steps = turn._steps_for_update(event.params.steps)
@@ -1746,23 +1724,14 @@ async def run_plan_turn(
                         )
                 await base_on_loop_event(event)
 
-        on_loop_event = on_loop_event_with_retract
+        on_loop_event = project_loop_event
         if turn._resumed_from_interrupted and turn._latest_steps and base_on_loop_event is not None:
             from app.chat.turn_tools import UpdateStepsArgs
 
             await base_on_loop_event(
                 ReadExecuting(tool_name="update_steps", params=UpdateStepsArgs(steps=turn._latest_steps))
             )
-        base_on_interim_prose = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
-
-        async def on_interim_prose_after_flush(text: str) -> None:
-            if deferred.armed:
-                await deferred.flush()
-            await base_on_interim_prose(text)
-
-        interim_prose_hook = on_interim_prose_after_flush
-    else:
-        interim_prose_hook = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
+    interim_prose_hook = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
     from app.chat.conversation_context import ConversationContext, conversation_context_tool
     from app.chat.turn_tools import tools_for_bound_skill, video_rejection_stop
     from app.skills.resolution import list_available_skills

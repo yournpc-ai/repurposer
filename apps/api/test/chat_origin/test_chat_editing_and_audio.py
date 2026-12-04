@@ -1000,7 +1000,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
         current = await db.get(Composition, comp.id)
         saved = await db.get(CompositionVersion, current.current_version_id)
         assert saved.base_version_id == v6.id
-    assert frames[-1][1]["assistant_message"]["content"] == "Updated the opening title."
+    assert frames[-1][1]["turn"]["final_reply"]["text"] == "Updated the opening title."
     recent = next(json.loads(m["content"])["recently_edited_clips"] for m in llm.calls[-1]["messages"]
                   if isinstance(m["content"], str) and m["content"].startswith("{") and "recently_edited_clips" in m["content"])
     focused_title = next(clip for clip in recent if clip["clip_id"] == "clp_title")
@@ -1093,7 +1093,7 @@ from app.main import app
 from app.models import database as database_module
 
 
-from app.models.schemas import AssetStatus, AssetType, ChatMessageResponse, ChatRequest
+from app.models.schemas import AssetStatus, AssetType, ChatRequest
 
 
 from app.models.tables import (
@@ -1596,15 +1596,14 @@ async def test_audio_edit_preview_replays_the_saved_gain_without_export(database
     _, frames = await scripted_chat(database, monkeypatch, owner, project, "把第二幕旁白压低一点。", [
         edit, tool("answer", {}, "听听这段的旁白。"),
     ])
-    reply = frames[-1][1]["assistant_message"]
-    block, = reply["blocks"]
+    block, = [b["block"] for b in frames[-1][1]["turn"]["delivery"]["blocks"]]
     assert block["version"] == 2 and block["scrub"] == {"kind": "range", **window}
     _, later = await scripted_chat(database, monkeypatch, owner, project, "Lower it again.", [
         tool("preview_range", {"ranges": [window], "emit_clip": True}),
         tool("edit_audio_clip", {"clip_id": "voice_two", "gain_db": -12}),
         tool("answer", {}, "Saved."),
     ], conversation_id=frames[-1][1]["conversation_id"])
-    assert not later[-1][1]["assistant_message"]["blocks"]
+    assert not (later[-1][1]["turn"].get("delivery") or {}).get("blocks")
     async with database() as db:
         user = await db.get(User, owner)
         assert await db.scalar(select(ExportJob.id)) is None

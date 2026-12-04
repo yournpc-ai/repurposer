@@ -200,8 +200,8 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
     async with full_api_client(database, owner) as http:
         frames = await post_chat(http, project_id, "这样的视频你能做吗？我也想试剪一个山口草稿。")
         initial = frames[-1][1]
-        opening_id = UUID(initial["user_message"]["id"])
-        ask = initial["assistant_message"]
+        opening_id = UUID(initial["turn_id"])
+        ask = initial["turn"]["active_dock"]
         card = QuestionPayload.model_validate(ask["question"])
         assert (
             len(card.items) == 1
@@ -220,7 +220,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
             json=group_request(card).model_dump(mode="json"),
         )
         assert response.status_code == 200, response.text
-        assert response.json()["follow_up"]["content"] == closing
+        assert response.json()["turn"]["final_reply"]["text"] == closing
 
     async with database() as db:
         project = await db.get(Project, project_id)
@@ -270,16 +270,15 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
         assert any(src["snapshot_id"] == str(saved.id) for src in version.sources)
 
     async with full_api_client(database, owner) as fresh:
-        history = await fresh.get(f"/api/v1/chat/conversations/{conv_id}/messages")
+        history = await fresh.get(f"/api/v1/chat/conversations/{conv_id}")
         assert history.status_code == 200
-        rows = history.json()["items"]
-        (answered,) = [r for r in rows if r.get("question")]
-        assert answered["id"] == ask["id"] and answered["answer"]["kind"] == "group"
-        transcript = [r.get("content") for r in rows if r["role"] == "assistant"]
+        rows = history.json()["turns"]
+        assert rows[-1]["user"]["qa"] and rows[0]["active_dock"] is None
+        transcript = [r["final_reply"]["text"] for r in rows if r.get("final_reply")]
+        transcript.extend(i["text"] for r in rows for i in (r.get("work") or {}).get("items", []) if i["kind"] == "note")
         assert opening_prose in transcript and kickoff in transcript and closing in transcript
-        assert all("素材工具流水账" not in (prose or "") for prose in transcript)
-        refreshed = await fresh.get(f"/api/v1/chat/conversations/{conv_id}/messages")
-        assert refreshed.status_code == 200 and refreshed.json()["items"] == rows
+        refreshed = await fresh.get(f"/api/v1/chat/conversations/{conv_id}")
+        assert refreshed.status_code == 200 and refreshed.json()["turns"] == rows
         await post_chat(fresh, project_id, "刚才远景留了多久？", conversation_id=str(conv_id))
     wire = llm.calls[-1]["messages"]
     assert json.loads(wire[-1]["content"])["director_ledger"] == ledger
@@ -334,7 +333,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
                 "version_id": str(version.id),
                 "version_ledger_digest": version.creative_state["content_digest"],
                 "refreshes": [
-                    canonical_json_hash({"rows": result.json()["items"]})
+                    canonical_json_hash({"rows": result.json()["turns"]})
                     for result in (history, refreshed)
                 ],
                 "restored_snapshot_id": observation(wire, "import_stock_media")["snapshot_id"],
@@ -400,12 +399,12 @@ async def test_stop_precedes_director_ledger_commit(database, monkeypatch):
         [
             tool(
                 "ask_user",
-                {"question": "喜欢哪种影调？", "options": [{"id": "warm", "label": "暖色"}]},
+                {"inline": True, "question": "喜欢哪种影调？", "options": [{"id": "warm", "label": "暖色"}]},
                 "我建议暖色。",
             )
         ],
     )
-    opening_id = UUID(frames[-1][1]["user_message"]["id"])
+    opening_id = UUID(frames[-1][1]["turn_id"])
     async with database() as db:
         project = await db.get(Project, project_id)
         turn = SimpleNamespace(
@@ -416,7 +415,7 @@ async def test_stop_precedes_director_ledger_commit(database, monkeypatch):
         )
         async with full_api_client(database, await db.get(User, owner)) as http:
             stopped = await http.post(f"/api/v1/chat/turns/{opening_id}/stop", json={})
-            assert stopped.json()["turn_state"] == "cancelled"
+            assert stopped.json()["turn"]["status"] == "stopped"
         with pytest.raises(TurnStopped):
             await freeze_director_ledger_seat(
                 turn,

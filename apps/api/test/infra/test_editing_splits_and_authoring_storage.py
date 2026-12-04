@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.chat.editor import SplitClipArgs, edit_clip
-from app.chat.service import TurnStopped, stop_turn_at_visible_frontier
+from app.chat.service import TurnStopped, stop_turn
 from app.editing.revisions import fixed_visual_ops
 from app.editing.service import compute_change_set, revise_video, video_version_read
 from app.editing.store import (
@@ -126,12 +126,12 @@ async def test_split_recovery_and_isolation(database, monkeypatch):
     with pytest.raises(PermissionDenied):
         await edit(turns[2], "foreign", current_project=foreign)
     async with database() as db:
-        await stop_turn_at_visible_frontier(db, turns[2], ChatTurnStopRequest())
+        await stop_turn(db, turns[2], ChatTurnStopRequest())
     with pytest.raises(TurnStopped):
         await edit(turns[2], "stopped", ref=current)
     # Stop after commit cannot roll back the user's saved edit.
     async with database() as db:
-        await stop_turn_at_visible_frontier(db, turn, ChatTurnStopRequest())
+        await stop_turn(db, turn, ChatTurnStopRequest())
     async with database() as db:
         _, head = await get_video_version(db, owner_id=owner, composition_id=comp.id)
         assert str(head.id) == saved["version_id"] and head.base_version_id == initial.id

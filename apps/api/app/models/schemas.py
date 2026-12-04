@@ -261,24 +261,10 @@ class ChatAttachment(BaseModel):
     status: Literal["uploading", "uploaded", "failed"] = "uploaded"
 
 
-class ActiveRunSummary(BaseModel):
-    """Snapshot of an in-flight execution run for seamless tab-switch / refresh re-attach."""
-
-    run_id: str
-    turn_id: str | None = None
-    status: Literal["running", "completed", "failed", "cancelled"] = "running"
-    live_focus: str | None = None
-    steps: list[dict[str, str]] | None = None
-    latest_seq: int | None = None
-    started_at: str | None = None
 
 
 class ConversationResponse(BaseModel):
-    """Chat session response.
-
-    ``pending_question`` is the conversation's latest unanswered question
-    (NULL answer = pending) — the dock's zero-in-memory-state rebuild source.
-    """
+    """Project conversation metadata."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -289,11 +275,8 @@ class ConversationResponse(BaseModel):
     title: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
-    pending_question: ChatMessageResponse | None = None
     context: dict[str, Any] | None = None
     compact_summary: dict[str, Any] | None = None
-    active_run: ActiveRunSummary | None = None
-    latest_seq: int | None = None
 
 
 class ProjectConversationSummary(BaseModel):
@@ -728,129 +711,6 @@ AnswerRequest = Annotated[
 ]
 
 
-class ChatMessageResponse(BaseModel):
-    """A single chat message returned by the API."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _read_skill_reference(cls, data: Any) -> Any:
-        """Skill rides the user row's existing JSONB metadata, not mentions."""
-        if isinstance(data, dict):
-            if data.get("role") == "user" and data.get("skill") is None:
-                skill = (data.get("intent") or {}).get("skill")
-                if skill is not None:
-                    return {**data, "skill": skill}
-            return data
-        if getattr(data, "role", None) == "user" and getattr(data, "skill", None) is None:
-            skill = (getattr(data, "intent", None) or {}).get("skill")
-            if skill is not None:
-                return {**getattr(data, "__dict__", {}), "skill": skill}
-        return data
-
-    id: UUID
-    conversation_id: UUID
-    role: MessageRole
-    content: str | None = None
-    attachments: list[ChatAttachment] = Field(default_factory=list)
-    mentions: list[ChatMention] = Field(default_factory=list)
-    skill: SkillReference | None = None
-    # Opening user-message identity for rows born in that turn; NULL on old
-    # rows and independent world facts.
-    turn_id: UUID | None = None
-    # Execution segment identity (Turn -> Run): isolates pre-QA / post-QA / retry runs.
-    run_id: str | None = None
-    # Server-adjudicated presentation role shared identically by Live SSE and History Replay.
-    display_role: Literal[
-        "prose",
-        "stage_note",
-        "rail_note",
-        "question_framing",
-        "question_framing_stub",
-        "decision",
-        "activity",
-        "failure_checkpoint",
-    ] | None = None
-    turn_state: str | None = None
-    intent: dict | None = None
-    question: dict | None = None
-    answer: dict | None = None
-    # Server-stamped structured additions: domain component references and
-    # system notices. Assistant prose stays in content; absent/[] on legacy rows.
-    blocks: list[dict] = Field(default_factory=list)
-    # Transcript 数组位置 (ADR-108): per-conversation monotonic; the client
-    # renders in seq order and never re-derives interleaving from clocks.
-    seq: int | None = None
-    # Persisted finalized step checklist (populated from intent["steps"] on assistant rows).
-    steps: list[dict[str, str]] | None = None
-    # Current user's feedback on this assistant reply (hydrated by conversation messages API).
-    feedback: MessageFeedbackSummary | None = None
-    created_at: datetime
-    updated_at: datetime | None = None
-
-
-    @model_validator(mode="after")
-    def _editor_media_projection(self):
-        intent = self.intent or {}
-        if self.run_id is None and isinstance(intent.get("run_id"), str) and intent["run_id"]:
-            self.run_id = intent["run_id"]
-        if self.display_role is None and self.role == MessageRole.ASSISTANT:
-            itype = intent.get("type")
-            if itype == "activity":
-                self.display_role = "activity"
-            elif itype == "interim_prose":
-                self.display_role = "rail_note" if intent.get("rail_note") is True else "stage_note"
-            elif itype in ("turn_failed", "failure_checkpoint"):
-                self.display_role = "failure_checkpoint"
-            elif self.question and (
-                (self.question.get("options") or []) or (self.question.get("items") or [])
-            ):
-                content_text = (self.content or "").strip()
-                bare_q = str(self.question.get("question") or "").strip()
-                framing = content_text if content_text and content_text != bare_q else ""
-                self.display_role = (
-                    "question_framing" if len(framing) >= 40 else "question_framing_stub"
-                )
-            else:
-                self.display_role = "prose"
-        if self.role in (MessageRole.ASSISTANT, MessageRole.USER) and self.steps is None:
-            raw_steps = intent.get("steps")
-            if isinstance(raw_steps, list) and raw_steps:
-                if self.turn_state == "cancelled":
-                    self.steps = [
-                        {**s, "status": "stopped"}
-                        if isinstance(s, dict) and s.get("status") == "in_progress"
-                        else s
-                        for s in raw_steps
-                    ]
-                else:
-                    self.steps = raw_steps
-        if "editor_media" in intent or "media_permission" in intent:
-            self.intent = {key: intent[key] for key in (
-                "native_call_id", "media_job", "export_job", "media_result", "run_id",
-            ) if key in intent}
-            if intent.get("tool") == "extract_subject" and "media_result" in intent:
-                # Asset bindings and lineage belong to the editor tool observation.
-                self.intent["media_result"] = {
-                    key: value for key, value in intent["media_result"].items()
-                    if key in {"status", "role", "error", "reserved_credits", "charged_credits"}
-                }
-            if intent.get("silent_chat_receipt") is True:
-                self.intent["silent_chat_receipt"] = True
-            if intent.get("media_job") or intent.get("export_job"):
-                self.intent["operation"] = intent["tool"]
-                if "media_result" not in intent:
-                    self.intent["media_status"] = intent.get("media_status") or "accepted"
-        elif "resumed_media" in intent:
-            self.intent = {
-                k: v
-                for k, v in intent.items()
-                if k not in {"resumed_media", "export_resume_attempts", "media_resume_attempts", "eval_meta", "template_reference"}
-            }
-        elif "eval_meta" in intent or "template_reference" in intent:
-            self.intent = {k: v for k, v in intent.items() if k not in {"eval_meta", "template_reference"}}
-        return self
 
 
 class ConversationContextUsage(BaseModel):
@@ -861,12 +721,6 @@ class ConversationContextUsage(BaseModel):
     observed_at: float
 
 
-class MessageListResponse(BaseModel):
-    """List of chat messages in a session."""
-
-    items: list[ChatMessageResponse]
-    context_usage: ConversationContextUsage | None = None
-    compact_summary: dict[str, Any] | None = None
 
 
 class QuestionProposal(BaseModel):
@@ -973,6 +827,8 @@ def _drop_bad_brief(data: Any) -> Any:
 
 class PlanAskArgs(BaseModel):
     """方案阶段的 ask_user 参数，沿用 QuestionProposal 的澄清结构，面向用户的正文通过消息发送。slot 指明所填的 Brief 字段，仅方案阶段使用，运行后的问题不回填 Brief。本轮的 Brief 更新和素材提升与该调用一并且只提交一次。"""
+
+    inline: bool = False
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1650,42 +1506,14 @@ class ChatAnswerArgs(BaseModel):
     )
 
 
-class AnswerResponse(BaseModel):
-    """Result of ``POST /chat/messages/{id}/answer``.
-
-    The answer endpoint doubles as the resume mechanism (NAMING: answer =
-    resume): ``answered_question`` is the settled question (same name as
-    ``ChatResponse.answered_question``, same role), and
-    ``follow_up`` is the assistant's continuation when the answer unblocks
-    the conversation (the pick rides into the next turn).
-    """
-
-    answered_question: ChatMessageResponse
-    follow_up: ChatMessageResponse | None = None
-
-
-class VisibleProseFrontier(BaseModel):
-    """One server-owned assistant row and its actually displayed prefix."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    message_id: UUID
-    visible_chars: int = Field(ge=0, description="Visible prefix length in Unicode code points")
 
 
 class ChatTurnStopRequest(BaseModel):
-    """The client-visible frontier at the user's Stop gesture.
-
-    IDs only address rows already persisted in this Turn. The server clamps
-    each prefix to its own stored content; clients never upload replacement
-    prose.
-    """
+    """Freeze the final reply at the number of Unicode characters painted by the client."""
 
     model_config = ConfigDict(extra="forbid")
-
-    prose: list[VisibleProseFrontier] = Field(default_factory=list, max_length=128)
-    activity_ids: list[UUID] = Field(default_factory=list, max_length=128)
-    structure_ids: list[UUID] = Field(default_factory=list, max_length=128)
+    reply_id: UUID | None = None
+    visible_chars: int = Field(default=0, ge=0)
 
 
 class ChatRequest(BaseModel):
@@ -1726,22 +1554,6 @@ class ChatRequest(BaseModel):
         return ids
 
 
-class ChatResponse(BaseModel):
-    """Result of sending a chat message.
-
-    ``answered_question`` is the pending question this turn settled via
-    deterministic autoResume (option letter/number/label hit, or freeform)
-    — the frontend archives it as a QA pair before the assistant's reply.
-    """
-
-    conversation_id: UUID
-    user_message: ChatMessageResponse
-    # None = the material-pending commitment was suppressed at land time
-    # (the understanding beat landed mid-turn — the world-fired review turn
-    # speaks next, so the stale promise never lands). SSE clients close the
-    # preview bubble and wait for the review.
-    assistant_message: ChatMessageResponse | None = None
-    answered_question: ChatMessageResponse | None = None
 
 
 # Runtime validation set for the tone enum below (LLM extraction writes are

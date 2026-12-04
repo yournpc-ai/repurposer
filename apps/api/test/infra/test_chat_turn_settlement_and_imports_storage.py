@@ -88,14 +88,14 @@ async def _open_turn(database, uid):
 
 
 @pytest.mark.asyncio
-async def test_stop_without_visible_content_retracts_and_fences_late_writes(database, monkeypatch):
+async def test_stop_preserves_work_and_fences_late_writes(database, monkeypatch):
     from app.chat.service import (
         TurnStopped,
         append_activity_row,
         persist_interim_prose,
         persist_partial_prose,
         settle_interrupted_turn,
-        stop_turn_at_visible_frontier,
+        stop_turn,
     )
     from app.models.schemas import ChatTurnStopRequest
 
@@ -129,15 +129,13 @@ async def test_stop_without_visible_content_retracts_and_fences_late_writes(data
         await db.commit()
 
     async with database() as db:
-        assert await stop_turn_at_visible_frontier(
+        assert await stop_turn(
             db, turn_id, ChatTurnStopRequest()
-        ) == "retracted"
-        assert list((await db.scalars(select(Message).where(
-            Message.conversation_id == conversation_id
-        ))).all()) == []
+        ) == "cancelled"
+        assert (await db.get(Message, turn_id)).turn_state == "cancelled"
 
     # Disconnect is only cleanup: it cannot resurrect or reverse the Stop.
-    assert await settle_interrupted_turn(turn_id, conversation_id) is None
+    assert await settle_interrupted_turn(turn_id, conversation_id) == "cancelled"
     async with database() as db:
         with pytest.raises(TurnStopped):
             await persist_partial_prose(db, conversation_id, turn_id, "late")
@@ -156,9 +154,9 @@ async def test_stop_keeps_visible_prefix_and_facts_only(database, monkeypatch):
         _lock_turn_for_final_commit,
         settle_activity_row,
         settle_interrupted_turn,
-        stop_turn_at_visible_frontier,
+        stop_turn,
     )
-    from app.models.schemas import ChatTurnStopRequest, VisibleProseFrontier
+    from app.models.schemas import ChatTurnStopRequest
 
     monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
     uid = await owner(database)
@@ -200,22 +198,20 @@ async def test_stop_keeps_visible_prefix_and_facts_only(database, monkeypatch):
         partial_id, activity_id = partial.id, visible_activity.id
 
     frontier = ChatTurnStopRequest(
-        prose=[VisibleProseFrontier(message_id=partial_id, visible_chars=3)],
-        activity_ids=[activity_id],
+        reply_id=partial_id, visible_chars=3,
     )
     async with database() as db:
-        assert await stop_turn_at_visible_frontier(db, turn_id, frontier) == "cancelled"
+        assert await stop_turn(db, turn_id, frontier) == "cancelled"
 
     async with database() as db:
         turn = await db.get(Message, turn_id)
         assert turn.turn_state == "cancelled"
-        assert turn.intent["stop_visible"]["prose"][0]["visible_chars"] == 3
+        assert turn.intent["stop_requested_at"]
         rows = list((await db.scalars(select(Message).where(
             Message.conversation_id == conversation_id
         ))).all())
-        stopped, = [row for row in rows if (row.intent or {}).get("type") == "turn_stopped"]
-        assert stopped.content == "This turn has been stopped." and stopped.turn_id == turn_id
-        assert {row.id for row in rows} == {turn_id, partial_id, activity_id, stopped.id}
+        assert len(rows) == 6
+        assert sum((r.intent or {}).get("type") == "turn_stopped" for r in rows) == 1
         assert (await db.get(Message, partial_id)).content == "ab😀"
         activity = await db.get(Message, activity_id)
         assert activity.intent["frame"]["status"] == "cancelled"
@@ -229,8 +225,8 @@ async def test_stop_keeps_visible_prefix_and_facts_only(database, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_stop_clamps_prefix_and_keeps_only_visible_structure(database):
-    from app.chat.service import stop_turn_at_visible_frontier
-    from app.models.schemas import ChatTurnStopRequest, VisibleProseFrontier
+    from app.chat.service import stop_turn
+    from app.models.schemas import ChatTurnStopRequest
 
     uid = await owner(database)
     conversation_id, turn_id, _ = await _open_turn(database, uid)
@@ -260,14 +256,8 @@ async def test_stop_clamps_prefix_and_keeps_only_visible_structure(database):
         partial_id, structure_id, outside_id = partial.id, structure.id, outside.id
 
     async with database() as db:
-        assert await stop_turn_at_visible_frontier(db, turn_id, ChatTurnStopRequest(
-            prose=[
-                # Overlong values clamp to the server's own text; a foreign row
-                # id cannot inject its content or make the Turn cancellable.
-                VisibleProseFrontier(message_id=partial_id, visible_chars=999),
-                VisibleProseFrontier(message_id=outside_id, visible_chars=5),
-            ],
-            structure_ids=[structure_id],
+        assert await stop_turn(db, turn_id, ChatTurnStopRequest(
+            reply_id=partial_id, visible_chars=999,
         )) == "cancelled"
 
     async with database() as db:
@@ -283,9 +273,9 @@ async def test_final_fence_rereads_preloaded_opening_row(database):
     from app.chat.service import (
         TurnStopped,
         _lock_turn_for_final_commit,
-        stop_turn_at_visible_frontier,
+        stop_turn,
     )
-    from app.models.schemas import ChatTurnStopRequest, VisibleProseFrontier
+    from app.models.schemas import ChatTurnStopRequest
 
     uid = await owner(database)
     conversation_id, turn_id, _ = await _open_turn(database, uid)
@@ -305,11 +295,11 @@ async def test_final_fence_rereads_preloaded_opening_row(database):
         opening = await main.get(Message, turn_id)
         assert opening.turn_state == "in_flight"
         async with database() as stop_db:
-            assert await stop_turn_at_visible_frontier(
+            assert await stop_turn(
                 stop_db,
                 turn_id,
                 ChatTurnStopRequest(
-                    prose=[VisibleProseFrontier(message_id=partial_id, visible_chars=7)]
+                    reply_id=partial_id, visible_chars=7
                 ),
             ) == "cancelled"
         # The main session loaded in_flight before Stop committed. Its lock
@@ -321,7 +311,7 @@ async def test_final_fence_rereads_preloaded_opening_row(database):
 
 @pytest.mark.asyncio
 async def test_stop_rereads_preloaded_row_after_settlement(database):
-    from app.chat.service import stop_turn_at_visible_frontier
+    from app.chat.service import stop_turn
     from app.models.schemas import ChatTurnStopRequest
 
     uid = await owner(database)
@@ -345,7 +335,7 @@ async def test_stop_rereads_preloaded_row_after_settlement(database):
             settled = await settled_db.get(Message, turn_id, with_for_update=True)
             settled.turn_state = "settled"
             await settled_db.commit()
-        assert await stop_turn_at_visible_frontier(
+        assert await stop_turn(
             main, turn_id, ChatTurnStopRequest()
         ) == "settled"
         await main.rollback()
@@ -360,9 +350,9 @@ async def test_stop_winning_final_commit_rolls_back_the_reservation(database):
     from app.chat.service import (
         TurnStopped,
         _lock_turn_for_final_commit,
-        stop_turn_at_visible_frontier,
+        stop_turn,
     )
-    from app.models.schemas import ChatTurnStopRequest, VisibleProseFrontier
+    from app.models.schemas import ChatTurnStopRequest
 
     uid = await owner(database)
     conversation_id, turn_id, project_id = await _open_turn(database, uid)
@@ -378,8 +368,8 @@ async def test_stop_winning_final_commit_rolls_back_the_reservation(database):
         await db.commit()
         partial_id = partial.id
     async with database() as db:
-        await stop_turn_at_visible_frontier(db, turn_id, ChatTurnStopRequest(
-            prose=[VisibleProseFrontier(message_id=partial_id, visible_chars=7)]
+        await stop_turn(db, turn_id, ChatTurnStopRequest(
+            reply_id=partial_id, visible_chars=7
         ))
 
     async with database() as db:
@@ -424,10 +414,10 @@ async def test_video_edit_read_returns_current_base_and_only_requested_clip(data
         assert "storyboard" not in payload
 
 
-async def test_home_opening_is_admitted_once_even_after_retraction(database, monkeypatch):
+async def test_home_opening_is_admitted_once_even_after_stop(database, monkeypatch):
     from fastapi import HTTPException
 
-    from app.chat.service import prepare_chat_turn, stop_turn_at_visible_frontier
+    from app.chat.service import prepare_chat_turn, stop_turn
     from app.models.schemas import ChatRequest, ChatTurnStopRequest
 
     monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
@@ -449,7 +439,7 @@ async def test_home_opening_is_admitted_once_even_after_retraction(database, mon
     winners = [opening for opening in await asyncio.gather(admit(), admit()) if opening]
     assert len(winners) == 1
     async with database() as db:
-        assert await stop_turn_at_visible_frontier(db, winners[0], ChatTurnStopRequest()) == "retracted"
+        assert await stop_turn(db, winners[0], ChatTurnStopRequest()) == "cancelled"
     assert await admit() is None
 
 
@@ -540,7 +530,7 @@ async def test_degrade_stamp_turn_metadata_does_not_deadlock_under_opening_lock(
         _create_message,
         _lock_turn_for_final_commit,
         _lock_turn_for_transcript_write,
-        stop_turn_at_visible_frontier,
+        stop_turn,
     )
     from app.models.schemas import ChatRequest, ChatTurnStopRequest
     from app.models.tables import Project
@@ -587,9 +577,9 @@ async def test_degrade_stamp_turn_metadata_does_not_deadlock_under_opening_lock(
         opening2.intent = {"steps": [{"title": "步骤一", "status": "in_progress"}]}
         await stop_db.commit()
     async with database() as stop_db:
-        assert await stop_turn_at_visible_frontier(
+        assert await stop_turn(
             stop_db, turn_id2, ChatTurnStopRequest(),
-        ) == "retracted"
+        ) == "cancelled"
     async with database() as main2:
         project2 = await main2.get(Project, project_id2)
         turn2 = PlanTurn(
@@ -598,4 +588,4 @@ async def test_degrade_stamp_turn_metadata_does_not_deadlock_under_opening_lock(
         )
         await turn2._persist_live_steps([{"title": "步骤一", "status": "in_progress"}])
     async with database() as check_db:
-        assert await check_db.get(Message, turn_id2) is None
+        assert (await check_db.get(Message, turn_id2)).turn_state == "cancelled"

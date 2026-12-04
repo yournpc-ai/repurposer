@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
 import { AudioCandidateSurface, soundDisplayTitle } from "./AudioCandidateSurface"
-import type { CandidateSurface } from "../timeline/types"
+import type { CandidateSurface } from "../domainTypes"
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),

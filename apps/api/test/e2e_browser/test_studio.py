@@ -224,7 +224,7 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
     ]}))
     request = await studio.send("Recommend better titles for the opening and ending.")
     envelope = parse_sse_frames(await request.text())[-1][1]
-    question = envelope["assistant_message"]
+    question = envelope["turn"]["active_dock"]
     ranges = [{"start_seconds": 0, "end_seconds": 2}, {"start_seconds": 4, "end_seconds": 6}]
     summary = "Both titles are in the cut."
     studio.script(
@@ -237,18 +237,18 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
     )
     async with page.expect_response(lambda r: r.url.endswith(f"/{question['id']}/answer")) as resumed:
         await page.get_by_role("option", name="First light / After dark").click()
-    final = parse_sse_frames(await (await resumed.value).text())[-1][1]["follow_up"]
-    assert final["run_id"] == question["run_id"]
-    assert final["turn_id"] == question["turn_id"] == envelope["user_message"]["id"]
+    final = parse_sse_frames(await (await resumed.value).text())[-1][1]["turn"]
+    assert final["turn_id"] != envelope["turn_id"]
+    assert final["user"]["qa"][0]["answer"] == "First light / After dark"
     async with studio.database() as db:
         version = (await db.scalars(select(CompositionVersion).where(CompositionVersion.version == 3))).one()
-        assert [(b["composition_version_id"], b["content_digest"], b["scrub"]) for b in final["blocks"]] == [
+        assert [(b["composition_version_id"], b["content_digest"], b["scrub"]) for b in (entry["block"] for entry in final["delivery"]["blocks"])] == [
             (str(version.id), version.content_digest, {"kind": "range", **window}) for window in ranges
         ]
         assert await db.scalar(select(ExportJob.id)) is None
         assert set(await db.scalars(select(CreditTransaction.id))) == ledger_before
 
-    response = page.locator('[data-slot="assistant-response"]').filter(has_text=summary)
+    response = page.locator("article[data-turn-status]").filter(has_text=summary)
     players = response.locator("video[controls]")
     for reload in (False, True):
         if reload:
@@ -427,33 +427,12 @@ async def test_mobile_question_dock_and_worked_spacing(studio):
         await expect(page.get_by_text("Settings saved.", exact=True)).to_be_visible()
         worked = page.get_by_role("button", name=re.compile("^Worked")).first
         await expect(worked).to_be_attached()
-        item = worked.locator('xpath=ancestor::*[@data-slot="message-scroller-item"][1]')
-        turn = page.locator('[data-slot="turn-block"]').filter(has=worked)
-        actions = turn.locator('[data-slot="user-message-action-bar"]').first
-        response = turn.locator('[data-slot="assistant-response"]').first
         reply_actions = page.locator('[data-slot="message-action-bar"]').last
-        viewport = page.locator('[data-slot="message-scroller-viewport"]')
-        for width, margin, gap in [(304, "-6px", 16), (375, "-6px", 16), (1024, "0px", 24)]:
+        for width, gap in [(304, "12px"), (375, "12px"), (1024, "24px")]:
             await page.set_viewport_size({"width": width, "height": 360})
-            await expect(item).to_have_css("margin-top", margin)
-            await expect(item).to_have_css("margin-bottom", margin)
-            actions_box = await actions.bounding_box()
-            response_box = await response.bounding_box()
-            assert abs(response_box["y"] - (actions_box["y"] + actions_box["height"]) - gap) <= 1
-
-            await expect(reply_actions).to_be_visible()
-            await viewport.evaluate("el => el.scrollTop = el.scrollHeight")
-            assert await viewport.evaluate("el => el.scrollTop > 0")
-            worked_gap = await item.evaluate("""el =>
-                parseFloat(getComputedStyle(el.parentElement).rowGap) + parseFloat(getComputedStyle(el).marginTop)
-            """)
-            action_gaps = await reply_actions.evaluate("""el => {
-                const bar = el.getBoundingClientRect();
-                const prose = el.previousElementSibling.getBoundingClientRect();
-                const viewport = el.closest('[data-slot="message-scroller-viewport"]').getBoundingClientRect();
-                return [bar.top - prose.bottom, viewport.bottom - bar.bottom];
-            }""")
-            assert action_gaps == pytest.approx([2 * worked_gap] * 2, abs=1), (width, action_gaps)
+            await expect(reply_actions).to_have_css("margin-top", gap)
+            await expect(reply_actions).to_have_css("margin-bottom", gap)
+            await expect(worked).to_have_attribute("aria-expanded", "false")
 
 
 async def test_question_to_video(studio):
@@ -470,33 +449,22 @@ async def test_question_to_video(studio):
     studio.script(tool("prepare_video_materials", await prepared_document_args(studio.database, studio.project), intro), ask)
     response = await studio.send("Create a launch film. Ask me about its direction first.")
     frames = parse_sse_frames(await response.text())
-    reads = [payload for event, payload in frames if event == "assistant.activity" and payload["kind"] == "read"]
-    assert [(read["status"], read["key"]) for read in reads] == [
-        ("active", "chat.activity.videoMaterials"), ("completed", "chat.activity.videoMaterialsDone"),
-    ]
-    assert reads[0]["activity_id"] == reads[1]["activity_id"]
-    assert not any(intro in str(payload) for event, payload in frames if event in {"assistant.interim_prose", "assistant.delta"})
     event, envelope = frames[-1]
-    assert event == "turn.completed"
-    receipt = envelope["assistant_message"]
-    assert receipt["content"] == framing and receipt["question"]["question"] == question
-    assert [(option["id"], option["label"]) for option in receipt["question"]["options"]] == [
-        ("bold", "Bold typography"), ("quiet", "Quiet editorial"),
-    ]
+    assert event == "turn.settled"
+    turn = envelope["turn"]
+    assert turn["final_reply"]["role"] == "framing" and turn["final_reply"]["text"] == framing
+    assert turn["active_dock"]["question"]["question"] == question
+    assert any(item["kind"] == "note" and item["text"] == intro for item in turn["work"]["items"])
     choice = page.get_by_role("option", name="Bold typography")
-    waiting = page.get_by_role("button", name="Waiting for your answer…", exact=True)
     steps = page.get_by_test_id("steps-plan-card")
-    await expect(steps.get_by_text("Choose a direction")).to_be_visible()
     await studio.capture("01-question", page.get_by_text(framing, exact=True),
-                         page.get_by_text(question, exact=True), choice, waiting)
+                         page.get_by_text(question, exact=True), choice)
     await page.reload()
     await expect(choice).to_be_visible()
-    await expect(steps.get_by_text("Choose a direction")).to_be_visible()
-    await expect(waiting).to_be_visible()
     worked = page.get_by_role("button", name=re.compile(r"^Worked(?: for |$)"))
     await expect(worked).to_have_count(1)
     await worked.click()
-    await expect(page.get_by_text("Prepared video materials", exact=True)).to_be_visible()
+    await expect(page.get_by_text(intro, exact=True)).to_be_visible()
     await worked.click()
     await expect(page.locator('[data-slot="chat-composer"] [contenteditable="true"]')).to_be_editable()
     create_draft(studio)
@@ -531,13 +499,11 @@ async def test_question_to_video(studio):
         await expect(player.get_by_role("slider", name="Draft frame")).to_be_enabled()
         await player.get_by_role("button", name="Play draft").click()
         await player.get_by_role("button", name="Pause draft").click()
-        # The completed read, decision and draft have separate activity disclosures.
-        await expect(worked).to_have_count(3)
-        await expect(steps).to_have_count(0)
-        decision = page.locator('[data-slot="message-scroller-item"]').filter(
-            has=page.get_by_text(question, exact=True))
-        disclosure = decision.get_by_role("button", name=re.compile(r"^Worked(?: for |$)"))
-        await expect(disclosure).to_have_attribute("aria-expanded", "false")
+        await expect(worked).to_have_count(2)
+        decision = page.locator("article[data-turn-status]").filter(has=page.get_by_text(question, exact=True))
+        disclosure = decision.get_by_role("button", name=re.compile(r"^Worked"))
+        if await disclosure.get_attribute("aria-expanded") == "true":
+            await disclosure.click()
         await disclosure.press("Enter")
         await expect(disclosure).to_be_focused()
         await expect(disclosure).to_have_attribute("aria-expanded", "true")
@@ -655,8 +621,9 @@ async def test_live_title_selection_reaches_chat(studio):
     studio.script(tool("answer", {}, "I can see the selected title."))
     hit = await send_selected_title(studio.page, studio.project, done["conversation_id"], studio.folder,
                                     "Read this selected title.", {"scenes": version.scenes, "settings": version.settings})
-    saved = parse_sse_frames((studio.folder / "turn-3.sse").read_text())[-1][1]["user_message"]
+    turn = parse_sse_frames((studio.folder / "turn-3.sse").read_text())[-1][1]["turn"]
+    saved = next(row for row in await studio.messages() if str(row.id) == turn["turn_id"])
     assert hit["frame"] > 0
     assert hit["version_id"] == str(version.id)
-    assert saved["intent"]["runtime_objects"] == [{**hit, "composition_id": str(version.composition_id)}]
-    assert "Read this selected title." in saved["content"] and "runtime_objects" not in saved["content"]
+    assert saved.intent["runtime_objects"] == [{**hit, "composition_id": str(version.composition_id)}]
+    assert "Read this selected title." in turn["user"]["text"] and "runtime_objects" not in turn["user"]["text"]

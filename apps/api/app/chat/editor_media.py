@@ -996,6 +996,8 @@ async def continue_media_turn(db, project, receipt, **hooks):
         )
     await fold_conversation_usage(db, user_id=project.user_id, project_id=project.id, accrued=usage.accrued)
     finished = await _lock_turn_for_transcript_write(db, turn_id, require_in_flight=True)
+    from app.chat.service import settle_streamed_prose
+    await settle_streamed_prose(db, finished, follow_up)
     pending = await latest_pending_question(db, opening.conversation_id)
     awaiting_quote = pending and pending.turn_id == turn_id and not pending.answer
     finished.turn_state = "in_flight" if awaiting_quote else "settled"

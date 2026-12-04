@@ -42,7 +42,7 @@ Publication issue emails are opt-in. Failed, uncertain and expired-channel event
 
 Create a project with POST /api/v1/projects and attach completed staging uploads through POST /api/v1/projects/{project_id}/assets/from-staging. Submit the user's instruction and attachment IDs to POST /api/v1/chat. The server persists the opening and streams the Agent's native tool activity. Immediate edits save a CompositionVersion. Authorized media generation and formal export enqueue MediaJob and ExportJob respectively.
 
-GET /api/v1/projects/{project_id}/results returns project, prompt, assets, and pending_brief. GET /api/v1/chat/conversations/{id}/messages restores conversation history. GET /api/v1/projects/{project_id}/chat/outputs resolves delivered Output references.
+GET /api/v1/projects/{project_id}/results returns project, prompt, assets, and pending_brief. GET /api/v1/chat/conversations/{id} returns the projected turns. GET /api/v1/projects/{project_id}/chat/outputs resolves delivered Output references.
 
 ## 3. File Streaming
 
@@ -418,49 +418,27 @@ Request (common fields):
 
 ChatRequest rejects unknown fields. Attachments and mentions are persisted on the opening message. Optional skill, persona_id and suggestion_ref carry the explicit selections on this request.
 
-**Streaming**: the endpoint content-negotiates on `Accept`. Plain callers receive one-shot JSON `ChatResponse` (201). `Accept: text/event-stream` streams the current tool-loop turn:
+With `Accept: text/event-stream`, the opening arrives as `turn.started`. Work items, steps, delivery and the pending dock update in place. `reply.delta` carries the Unicode offset, new text and reply metadata. `turn.settled` carries the current TurnView at the end of execution. The independent context-usage event updates the composer. JSON command callers receive the same TurnView in a turn envelope (201).
 
-- `assistant.delta` `{"text":"...","message_id":"uuid"}` carries assistant prose verbatim in order, alongside the current tool/activity frames. Chat's `message_id` identifies the server-owned trailing `partial` message; the answer stream omits it (client value `null`). It is not an extractor for a verdict-JSON stream.
-- `assistant.interim_prose` carries `{"text","at","message_id","seq","turn_id"}`. The server commits the `intent.type="interim_prose"` row before emitting this frame; its message id is the only valid prose identity for Stop. `assistant.checkpoint` and `intent.type="checkpoint"` are not accepted aliases.
-- The 15-second quiet-frame is `assistant.thinking` with `{}`. It is a keepalive/phase fact, not a reasoning channel; reasoning fragments and provider think text never belong on the user wire.
-- The terminal envelope is authoritative: `turn.completed` carries the full `ChatResponse`; `turn.failed` carries the failure detail and may include a `persisted` flag.
-- Failure does **not** mean “nothing committed.” The user row commits before the agent turn; failure stamps, authored failure rows and activity rows may survive. Clients must not roll back a durable user row or fabricate a successful assistant answer.
-- Do not auto-reconnect the POST: a retry can persist another user message. Reconciliation uses the conversation/read endpoints and the terminal envelope rules in `CHAT_ARCHITECTURE.md`.
-
-Delivery messages own their exact intent.output_refs and reviewed_version. History reads resolve those identities to the corresponding version and Output.
-
-### Stop an In-flight Turn
+### Stop an in-flight Turn
 
 ```http
 POST /api/v1/chat/turns/{turn_id}/stop
 Content-Type: application/json
 
-{
-  "prose": [{"message_id": "uuid", "visible_chars": 17}],
-  "activity_ids": ["uuid"],
-  "structure_ids": ["uuid"]
-}
+{"reply_id":"uuid","visible_chars":17}
 ```
 
-`turn_id` is the opening user message id from `turn.started`. All arrays are optional and capped at 128 entries; ids must address server-owned rows in this Turn. `visible_chars` is the prefix actually released by the client typewriter, measured in Unicode code points. Received/buffered text is not visible. The server clamps prefixes to its own stored content; clients never upload replacement prose.
+Send an empty object when no prose has appeared. The opening row lock serializes Stop, final settlement and authorization. The server clamps the displayed prefix to its own partial reply, freezes steps and active calls, and returns the authoritative `{"turn": TurnView}`. Completed edits and delivered outputs retain their identity.
 
-The control endpoint atomically records the Stop decision and visible boundary before the client aborts SSE:
-
-- No visible prose, Activity or structure: delete the whole Turn and return `{"accepted":true,"turn_state":"retracted"}`. The client restores its draft, mentions and existing attachment chips; history cannot resurrect the Turn.
-- Some visible content: retain only the reported prefixes/facts, remove unseen rows, cancel visible active Activity rows and return `{"accepted":true,"turn_state":"cancelled"}`.
-- If settlement already won, return the existing terminal state; the client must not abort or rewrite that Turn.
-
-Independent interim/partial/Activity writes and the final assistant message and Job authorization fence on the same opening-row lock. Every such lock read refreshes an already-loaded ORM row (`populate_existing`): acquiring the row lock alone does not update the session's identity map after a competing commit. A Start nested in the Chat Turn takes this opening-row fence before locking the pending question, then only flushes its answer/Run/hold; the outer final fence owns the sole commit. Direct answer requests and presentation-ACK auto-Start retain their own commit. A Stop that wins therefore rolls back the uncommitted final transaction and cannot leave a new Run, hold or capture.
-
-If the SSE quiet-closes while Stop is still in flight, the client waits for the Stop control promise before choosing halt versus ordinary drain/failure, so response-before-close and close-before-response apply the frontier exactly once. Stop-pending UI state is owned by that Turn: late cleanup from an old stream/control response cannot clear or wedge its successor. Disconnect cleanup is idempotent and never reverses the control result. OPTIONS answer streams do not use this prompt-Turn Stop endpoint.
-
-Committed edits and media remain readable at their original version or snapshot. Stopping before Output commit precludes delivery and capture. The ExportJob retains its hold while an external write remains unresolved.
-
-### List Conversation Messages
+### Read and subscribe to a conversation
 
 ```http
-GET /api/v1/chat/conversations/{id}/messages
+GET /api/v1/chat/conversations/{id}
+GET /api/v1/chat/conversations/{id}/events?after_seq=N
 ```
+
+History returns `turns`, context usage and the compact summary. Subscribe with the highest observed sequence to catch up and follow active work. See [Chat architecture](CHAT_ARCHITECTURE.md).
 
 ### Answer a Pending Question
 
@@ -470,7 +448,7 @@ POST /api/v1/chat/messages/{id}/answer
 
 Answer the original persisted question using its message ID. Paid calls accept an option with option_id approve or decline. Approval reuses that call's arguments and ceiling.
 
-A pending question may additively carry `items: BriefQuestionItem[]` and a server-issued `group_digest` while retaining the legacy `question/options/slot/default_path` fields. Each item declares `slot`, `question`, `options`, `recommended_id`, `allow_freeform`, `required` and `default_path`. A grouped answer is submitted once for the entire pending row:
+Default questions hand control to the user. Their submitted answers start a new Turn. Inline questions and paid confirmations continue the current Turn. A group carries `items: BriefQuestionItem[]` and a server-issued `group_digest`. Each item declares `slot`, `question`, `options`, `recommended_id`, `allow_freeform`, `required` and `default_path`. A grouped answer is submitted once for the entire pending row:
 
 ```json
 {
@@ -487,7 +465,7 @@ A pending question may additively carry `items: BriefQuestionItem[]` and a serve
 }
 ```
 
-The server validates the pending row and digest, slot whitelist, duplicate answers, required fields, option ownership and freeform permission/length, then settles the row and backfills all Brief slots atomically with `user-stated` provenance. Wrong options/duplicates/missing required fields return 422; stale digests and already-settled rows return 409 without a second settlement or Run. Item selection and freeform edits stay local; only final submit or skip calls this endpoint. A group `bail` may carry the same `group_digest` and the answers selected so far: those answers remain `user-stated`, while only the remaining fields receive task defaults with `default` provenance. `question.preview` carries the same `items/group_digest`; the final envelope remains authoritative. Unsubmitted drafts are not synchronized across devices.
+The server validates the pending row and digest, slot whitelist, duplicate answers, required fields, option ownership and freeform permission/length, then settles the row and backfills all Brief slots atomically with `user-stated` provenance. Wrong options/duplicates/missing required fields return 422; stale digests and already-settled rows return 409 without a second settlement or Run. Item selection and freeform edits stay local; only final submit or skip calls this endpoint. A group `bail` may carry the same `group_digest` and the answers selected so far: those answers remain `user-stated`, while only the remaining fields receive task defaults with `default` provenance. The pending dock carries the question and group digest. Unsubmitted drafts are not synchronized across devices.
 
 ### Video Version Presentation and Scrub Apply
 

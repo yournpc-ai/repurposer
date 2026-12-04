@@ -12,7 +12,7 @@ opening-recovery.json 记录同时首发、Stop 撤回后的重放、延迟历�
 
 新 Thread 经真实浏览器完成第二段本地第 5 秒分割、保存和局部播放。split-final 预览为成片第 6–10 秒。硬刷新后同一视频可播，随后模型从保存版读取两段时长。另一个隔离工程在同一界面分别拒绝、同意真实 TTS 报价，点击授权后的原声，Stop 返回 retracted 并恢复原稿。thread-wire.json.gz、thread-chat.json、thread-database.json.gz 与 thread-browser.json 分别记录原生请求和上下文、流帧、版本和费用、实际媒体时钟。早期预览因隔离桶没有给 renderer 提供 fixture 读权限而失败，配置本机桶并使用匹配版本的浏览器后重测。
 
-项目路由原为 ChatDock 唯一运行时消费者，始终传 full、canvasAvailable=false。现在使用 AgentThread。删除无人调用的面板模式、位置存储、隐藏/召回、全屏固定容器、画布插入 ref 和页面重复的 Run SSE。保留了真实的 ChatConversation、时间线投影、输出查看器、费用问题和媒体控件。Web 432 项通过，TypeScript 通过。
+项目路由原为 ChatDock 唯一运行时消费者，始终传 full、canvasAvailable=false。现在使用 会话宿主。删除无人调用的面板模式、位置存储、隐藏/召回、全屏固定容器、画布插入 ref 和页面重复的 Run SSE。保留了真实的 对话视图、时间线投影、输出查看器、费用问题和媒体控件。Web 432 项通过，TypeScript 通过。
 
 ## 4C
 
@@ -54,7 +54,7 @@ opening-recovery.json 记录同时首发、Stop 撤回后的重放、延迟历�
 | 切片 | 删除依据与保留入口 |
 |---|---|
 | 4A · a82e3469 | 基线的独立项目页独用 ProjectHeader，Home 独用 RecipeShelf、RecipeTabs 和 recipeFamilies。项目页迁到 _app，重复页面壳与首页滚动货架同期删除。|
-| 4B · d428a46a | 项目路由是 ChatDock 唯一调用方，始终使用全屏模式。删除面板坐标、召回、旧全屏容器和页面级重复 Run 订阅。沿历史 Run 消息读取已存在的 RunCard；普通剪辑走 AgentThread 的工具组。|
+| 4B · d428a46a | 项目路由是 ChatDock 唯一调用方，始终使用全屏模式。删除面板坐标、召回、旧全屏容器和页面级重复 Run 订阅。沿历史 Run 消息读取已存在的 RunCard；普通剪辑走 会话宿主 的工具组。|
 | 4C · b9c9c130、e413b4dc | 删除前台整批拒绝和按最近同名活动关联的路径。SSE、非流式 HTTP 与 Worker 复用同一 Activity 写口。单调用与历史记录继续用现有 ConversationContext、版本和媒体表，无数据库迁移。|
 | 4D · 120a96a9 | 将 MobileHeader 与桌面顶栏合并，删除不可见的 ModelsPanel、stickyCompletedRun、伪造的 produce_video 缺省值、传递路由及无入口的 ResultsCanvas。FlowView 的唯一调用方是 ResultsCanvas，连同节点、边、摄像机、布局、Canvas 可见性与其专属测试删除。图节点是 sound-mutex 的唯一声音状态读者，移除其空提供者。移除唯一图依赖 @xyflow/react。历史图、字幕、版本和 Output 的服务端数据保留。|
 
@@ -63,7 +63,7 @@ opening-recovery.json 记录同时首发、Stop 撤回后的重放、延迟历�
 ```sh
 git grep -nE 'import .*MobileHeader|<ModelsPanel|stickyCompletedRun|<FlowView' b9c9c130 -- apps/web/src
 rg -n 'import .*ChatDock|<ModelsPanel|<FlowView|<ResultsCanvas|stickyCompletedRun' apps/web/src
-rg -n '<(AppSidebar|StudioHeader|SidebarProvider|AgentThread|CreditsPill|NotificationBell)\b' apps/web/src/routes apps/web/src/components/StudioHeader.tsx
+rg -n '<(AppSidebar|StudioHeader|SidebarProvider|CreditsPill|NotificationBell)\b' apps/web/src/routes apps/web/src/components/StudioHeader.tsx
 ```
 
 ### affectUI 源码与依赖

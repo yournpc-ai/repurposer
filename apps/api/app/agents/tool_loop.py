@@ -134,7 +134,6 @@ class ChatTool:
     presentation: ToolPresentation | None = None
     independent_media: bool = False
     snapshot_read: bool = False
-    quiet_interim: bool = False
     finish_batch: Callable[[list[tuple[BaseModel, "ToolObservation"]]], Awaitable["ToolObservation | None"]] | None = None
 
 
@@ -158,7 +157,6 @@ def tool_spec(tool: ChatTool) -> dict:
 
 # 言语账本 (T2b) 见 ``call_loop``; ADR-085 的 interim_prose 通道与其分家——
 # interim_prose 散文永不入账本。
-MAX_INTERIM_PROSES_PER_TURN = 1  # ADR-109 §2: 节奏护栏，单轮仅放行导出前 1 次里程碑交底
 
 
 @dataclass
@@ -259,6 +257,74 @@ class ContextSnapshot:
     resources: tuple[tuple[str, dict[str, Any]], ...] = ()
 
 
+class RoundSpeech:
+    """Release safe prose as soon as its seat is known within a provider round."""
+
+    _atom = re.compile(r"[A-Za-z0-9_#:/`-]+$")
+    _list = re.compile(r"(?:^|\n)\s*(?:[-*+] |\d+\. )")
+    _link_target = re.compile(r"\]\(#workbench:[^\s)]*$")
+
+    def __init__(self, *, working, project, emit, on_tool, note=None, tools=(), sensitive=()):
+        self.working = working
+        self.final = not working
+        self.project = project
+        self.emit = emit
+        self.on_tool = on_tool
+        self.note = note
+        self.reads = {
+            t.name for t in tools
+            if not t.terminal and getattr(getattr(t, "presentation", None), "kind", None) not in ("focus", "steps")
+        }
+        self.sensitive = sensitive
+        self.text = ""
+        self.emitted = ""
+        self.has_tool = False
+        self.seated = False
+
+    def _safe_prefix(self, end):
+        if end or not self.project:
+            return self.text
+        # Scan a 24-character tail for a split token. If the tail starts inside
+        # an identifier, keep the whole unfinished atom until its delimiter.
+        tail = self.text[-24:]
+        if not self._atom.search(tail) or self._link_target.search(self.text):
+            return self.text
+        match = self._atom.search(self.text)
+        token = match[0].strip("`")
+        stems = ("clp_", "obj_", "scn_", "trk_", "snap_", "comp_", "ver_", "asset_", "out_", "job_")
+        ambiguous = (any(k.startswith(token) for k in self.sensitive)
+                     or any(stem.startswith(token) or token.startswith(stem) for stem in stems)
+                     or re.fullmatch(r"[a-fA-F0-9-]+", token))
+        return self.text[:match.start()] if ambiguous else self.text
+
+    async def _release(self, end=False):
+        prefix = self._safe_prefix(end)
+        safe = self.project(prefix) if self.project else prefix
+        if safe.startswith(self.emitted) and len(safe) > len(self.emitted):
+            await _emit(self.emit, safe[len(self.emitted):])
+            self.emitted = safe
+
+    async def delta(self, fragment):
+        self.text += fragment
+        if self.has_tool:
+            return
+        if len(self.text) > 80 or "\n\n" in self.text or self._list.search(self.text):
+            self.final = True
+        if self.final:
+            await self._release()
+
+    async def tool(self, name):
+        self.has_tool = True
+        if name in self.reads and self.text.strip() and self.note and not self.seated:
+            self.seated = True
+            await _emit(self.note, (self.project(self.text) if self.project else self.text).strip())
+        await _emit(self.on_tool, name)
+
+    async def finish(self, calls):
+        if not calls or all(call.name not in self.reads for call in calls):
+            await self._release(end=True)
+
+
 @dataclass(frozen=True)
 class RoundAssembly:
     """One caller-owned projection of the next provider request."""
@@ -268,22 +334,16 @@ class RoundAssembly:
     context: str | None = None
     media: tuple[Any, ...] = ()
     include_project_context: bool = True
-    stream_prose: bool = True
     missing_tool_feedback: str | None = None
     opening_text: str | None = None
     caller_state: dict | None = None
     # Keep this form's opening invitation across consecutive argument repairs.
     invitation_tool: str | None = None
     enforce_offered_tools: bool = False
-    # A caller may acknowledge a settled user action when the first tool response is silent.
-    acknowledgment: str | None = None
+    sensitive_tokens: tuple[str, ...] = ()
     project_reply: Callable[[str], str] | None = None
     # When true, non-empty prose with no tool calls settles cleanly as a direct reply.
     allow_bare_reply: bool = False
-    # Allow one brief opening interim prose on iteration 0 even before quiet_interim
-    # tools (e.g. a natural film-editor kickoff line right after ask_user settles),
-    # without consuming the pre-export MAX_INTERIM_PROSES_PER_TURN budget.
-    allow_opening_interim_prose: bool = False
     trace: dict = field(default_factory=dict)
 
 
@@ -501,13 +561,6 @@ class ContextUsage:
         return {"conversation_id": str(conversation_id), "capacity": 1_000_000,
                 "input_tokens": self.input_tokens, "estimated": self.estimated,
                 "observed_at": self.observed_at}
-
-
-@dataclass(frozen=True)
-class QuietProseSuppressed:
-    """Background research/prep iteration suppressed interim chatter so the
-    work rail stays unified without flushing buffered iter-0 preamble deltas."""
-    iteration: int
 
 
 @dataclass(frozen=True)
@@ -773,16 +826,8 @@ class ToolLoopAgent:
         # the LoopResult both carry the composed whole). A rejected call's
         # speech is replaced speech and never enters the parts.
         speech_parts: list[str] = []
-        # InterimProse channel state (ADR-109 — 言语座位通用化): the seat is
-        # UNIVERSAL — prose riding any non-terminal call interim_proses, no
-        # registry eligibility (白名单退役: the model's speech instinct is
-        # the judge; the harness's job is to provide the seat, not to
-        # license it per tool). ``interim_proses_sent`` is the per-turn
-        # anti-chatter cap (≤4 — a RHYTHM guardrail, never a license).
-        # ``last_read_name`` rides for the hit-rate log (评审 2026-09-17).
-        last_read_name: str | None = None
+        # Count published process notes for the per-turn trace.
         interim_proses_sent = 0
-        opening_interim_sent = False
         # Turn-summary observability (ADR-085 评审 2026-09-17 — 「不需要
         # dashboard，日志里能查就够」): ONE line per turn answers the
         # hit-rate questions — reads × interim_proses conversion (ADR-109:
@@ -920,15 +965,14 @@ class ToolLoopAgent:
         for iteration in range(self.max_iterations):
             if trace is not None:
                 trace.iterations = iteration + 1
-            suppress_retry_interim = prev_rejected or prev_iteration_had_rejection
-            prev_iteration_had_rejection = False
             if iteration and prev_rejected and on_repair is not None:
                 await _emit(on_repair)
             prev_rejected = False
             # rejection 取证批: the rejected attempt's own wall time rides
             # its ToolRejected fact (iteration start → the rejection).
             iteration_started = time.monotonic()
-            streaming = on_delta is not None and iteration == 0
+            speech = None
+            streaming = on_delta is not None
             snapshot = await refresh_context() if refresh_context is not None else None
             if snapshot is not None and not isinstance(snapshot, ContextSnapshot):
                 raise TypeError("refresh_context must return ContextSnapshot")
@@ -1177,15 +1221,21 @@ class ToolLoopAgent:
                 async with inference_timeout:
                     with bind_model_prompt(assembly):
                         if streaming:
+                            speech = RoundSpeech(
+                                working=getattr(on_delta, "work_started", lambda: bool(accepted_reads))(), project=assembled.project_reply,
+                                note=on_interim_prose, tools=round_tools, sensitive=assembled.sensitive_tokens,
+                                emit=on_delta, on_tool=None if self.service_per_call else on_tool_call,
+                            )
                             result = await self.client.generate_stream_with_tools(
                                 messages=messages,
                                 tools=round_specs,
                                 temperature=self.temperature,
                                 thinking=thinking,
-                                on_delta=on_delta if assembled.stream_prose else None,
+                                on_delta=speech.delta,
                                 on_reasoning=on_reasoning,
-                                on_tool_call=None if self.service_per_call else on_tool_call,
+                                on_tool_call=speech.tool,
                             )
+                            await speech.finish(result.tool_calls)
                         else:
                             result = await self.client.generate_with_tools(
                                 messages=messages,
@@ -1249,8 +1299,6 @@ class ToolLoopAgent:
             # speech when the content channel stayed empty (读容忍, below).
             prose = result.content
             if assembled.project_reply:
-                # Keep on_delta disabled when stream_prose is False so raw IDs never leak mid-stream,
-                # while preserving sanitized prose here so on_interim_prose can emit clean progress notes.
                 prose = assembled.project_reply(prose)
             if (
                 len(result.tool_calls) == 1
@@ -1351,7 +1399,6 @@ class ToolLoopAgent:
             collaboration_batch = (batched and sum(c.name in terminals for c in result.tool_calls) == 1
                                    and all(c.name in terminals | {"update_steps", "set_step_status", "update_focus"} for c in result.tool_calls))
             response_prose = prose
-            response_has_prose = bool(prose.strip())
             prose_handled = False
             wire_calls = [
                 {"id": call.id or f"call_{iteration}_{index}", "type": "function",
@@ -1380,15 +1427,6 @@ class ToolLoopAgent:
             has_terminal = any(
                 (by_name.get(c.name) is not None and by_name[c.name].terminal)
                 for c in result.tool_calls
-            )
-            all_quiet_interim = bool(result.tool_calls) and all(
-                (by_name.get(c.name) is not None and by_name[c.name].quiet_interim)
-                for c in result.tool_calls
-            )
-            allow_opening_interim = (
-                iteration == 0
-                and assembled.allow_opening_interim_prose
-                and not opening_interim_sent
             )
             if group_id:
                 for index, (request, wire) in enumerate(zip(result.tool_calls, wire_calls, strict=True)):
@@ -1436,43 +1474,9 @@ class ToolLoopAgent:
                     and on_interim_prose is not None
                 ):
                     prose_handled = True
-                    if allow_opening_interim and not (suppress_retry_interim or active_repair is not None):
+                    if not (speech and speech.seated):
                         await _emit(on_interim_prose, response_prose.strip())
-                        opening_interim_sent = True
-                        logger.info(
-                            "tool_loop_opening_interim_prose",
-                            agent=self.name,
-                            iteration=iteration,
-                            predecessor=last_read_name,
-                        )
-                    elif all_quiet_interim:
-                        await _emit(on_loop_event, QuietProseSuppressed(iteration=iteration))
-                        logger.info(
-                            "tool_loop_interim_prose_suppressed_quiet",
-                            agent=self.name,
-                            iteration=iteration,
-                        )
-                    elif suppress_retry_interim or active_repair is not None:
-                        logger.info(
-                            "tool_loop_interim_prose_suppressed_retry",
-                            agent=self.name,
-                            iteration=iteration,
-                        )
-                    elif interim_proses_sent < MAX_INTERIM_PROSES_PER_TURN:
-                        await _emit(on_interim_prose, response_prose.strip())
-                        interim_proses_sent += 1
-                        logger.info(
-                            "tool_loop_interim_prose",
-                            agent=self.name,
-                            iteration=iteration,
-                            predecessor=last_read_name,
-                        )
-                    else:
-                        logger.info(
-                            "tool_loop_interim_prose_capped",
-                            agent=self.name,
-                            iteration=iteration,
-                        )
+                    interim_proses_sent += 1
                 if members:
                     await _emit(on_loop_event, BatchDeclared(tuple(members.values())))
 
@@ -1795,55 +1799,15 @@ class ToolLoopAgent:
                 # Read speech lands before execution. Terminal speech belongs to its
                 # answer/card. With no delivery hook, the ledger keeps both.
                 prose_handled = True
-                if (assembled.acknowledgment and not tool.terminal and not response_has_prose
-                        and not interim_proses_sent and not speech_parts):
-                    prose = assembled.acknowledgment
                 interim_prose_route = (
                     not tool.terminal
                     and bool(prose.strip())
                     and on_interim_prose is not None
                 )
-                if (
-                    interim_prose_route
-                    and allow_opening_interim
-                    and not (suppress_retry_interim or active_repair is not None or is_correction)
-                ):
-                    await _emit(on_interim_prose, prose.strip())
-                    opening_interim_sent = True
-                    logger.info(
-                        "tool_loop_opening_interim_prose",
-                        agent=self.name,
-                        iteration=iteration,
-                        predecessor=last_read_name,
-                    )
-                elif interim_prose_route and tool.quiet_interim:
-                    await _emit(on_loop_event, QuietProseSuppressed(iteration=iteration))
-                    logger.info(
-                        "tool_loop_interim_prose_suppressed_quiet",
-                        agent=self.name,
-                        iteration=iteration,
-                    )
-                elif interim_prose_route and (suppress_retry_interim or active_repair is not None or is_correction):
-                    logger.info(
-                        "tool_loop_interim_prose_suppressed_retry",
-                        agent=self.name,
-                        iteration=iteration,
-                    )
-                elif interim_prose_route and interim_proses_sent < MAX_INTERIM_PROSES_PER_TURN:
-                    await _emit(on_interim_prose, prose.strip())
+                if interim_prose_route:
+                    if not (speech and speech.seated):
+                        await _emit(on_interim_prose, prose.strip())
                     interim_proses_sent += 1
-                    logger.info(
-                        "tool_loop_interim_prose",
-                        agent=self.name,
-                        iteration=iteration,
-                        predecessor=last_read_name,
-                    )
-                elif interim_prose_route:
-                    logger.info(
-                        "tool_loop_interim_prose_capped",
-                        agent=self.name,
-                        iteration=iteration,
-                    )
                 elif not tool.terminal:
                     speech_parts.append(prose)
                 if self.service_per_call and not parallel_params:
@@ -1854,8 +1818,7 @@ class ToolLoopAgent:
                 # iteration's prose (it never entered the ledger — the guard
                 # above); a read gets the LEDGER AS IS — its prose either just
                 # entered it (non-routed) or left the ledger for the interim_prose
-                # channel (routed: emitted = the interim_prose owns the words;
-                # capped = dropped, never merged back). Re-adding ``prose``
+                # channel. Re-adding ``prose``
                 # here would double the non-routed read's speech and leak
                 # interim_prose words back into the ledger (regression caught by
                 # test_read_observation_continues_the_loop_and_keeps_speech).
@@ -1937,7 +1900,6 @@ class ToolLoopAgent:
                         ]
                     if outcome.ok and outcome.version_saved:
                         version_saved = batch_saved = True
-                    last_read_name = dispatch_name
                     accepted_reads.append(dispatch_name)
                     observation_results.append((dispatch_name, outcome.ok))
                     await remember(
@@ -1969,7 +1931,6 @@ class ToolLoopAgent:
                         and outcome.ok
                         and outcome.accepted_interim_prose
                         and on_interim_prose is not None
-                        and interim_proses_sent < MAX_INTERIM_PROSES_PER_TURN
                     ):
                         await _emit(on_interim_prose, outcome.accepted_interim_prose)
                         interim_proses_sent += 1

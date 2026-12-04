@@ -2,7 +2,7 @@
 
 Covers:
 1. BriefQuestionItem read-tolerance for omitted options[].value (zero retry tax)
-2. ChatMessageResponse deterministic display_role & run_id projection (Live == Replay)
+2. Conversation event delivery to reconnecting tabs
 3. RunEventBus multi-subscriber fan-out, live snapshot, and terminal cleanup
 4. Localized Failure Checkpoint generation (no raw 'Internal server error' leaks)
 5. analyze_brand batchability alignment with video_editor.j2
@@ -10,7 +10,6 @@ Covers:
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -21,8 +20,6 @@ from app.chat.turn_tools import _video_material_tools
 from app.models.schemas import (
     AnalyzeBrandArgs,
     BriefQuestionItem,
-    ChatMessageResponse,
-    MessageRole,
 )
 
 
@@ -73,57 +70,6 @@ def test_brief_question_item_infers_missing_option_values() -> None:
     assert subs.options[1].value == ["zh", "en"]
 
 
-@pytest.mark.unit
-def test_chat_message_response_projects_display_role_and_run_id() -> None:
-    now = datetime.now(UTC)
-    base = {
-        "id": uuid4(),
-        "conversation_id": uuid4(),
-        "role": MessageRole.ASSISTANT,
-        "created_at": now,
-    }
-
-    stage_note = ChatMessageResponse.model_validate(
-        {
-            **base,
-            "content": "我先把官网采集完成，拿到真实页面内容再动手。",
-            "intent": {"type": "interim_prose", "run_id": "run-1"},
-        }
-    )
-    assert stage_note.display_role == "stage_note"
-    assert stage_note.run_id == "run-1"
-
-    framing = ChatMessageResponse.model_validate(
-        {
-            **base,
-            "content": (
-                "官网已经采到真实内容了。OxValue 是一家做专利与无形资产估值的受治理 AI 工作台，"
-                "核心主张是 Value what others cannot see。下面确认几个关键偏好。"
-            ),
-            "question": {"kind": "question", "question": "OxValue 宣传片的关键偏好", "items": [{"slot": "target_seconds"}]},
-            "intent": {"run_id": "run-1"},
-        }
-    )
-    assert framing.display_role == "question_framing"
-
-    stub = ChatMessageResponse.model_validate(
-        {
-            **base,
-            "content": "请确认下面几项。",
-            "question": {"kind": "question", "question": "确认偏好", "items": [{"slot": "target_seconds"}]},
-        }
-    )
-    assert stub.display_role == "question_framing_stub"
-
-    failure = ChatMessageResponse.model_validate(
-        {
-            **base,
-            "content": "创建初稿时遇到系统异常",
-            "intent": {"type": "turn_failed", "run_id": "run-2"},
-        }
-    )
-    assert failure.display_role == "failure_checkpoint"
-    assert failure.run_id == "run-2"
 
 
 @pytest.mark.unit
@@ -136,24 +82,22 @@ async def test_run_event_bus_tracks_snapshot_and_fans_out() -> None:
 
     async with bus.subscribe(conv_id) as (state, sub_q):
         assert state is not None and sub_q is not None
-        focus_frame = 'event: assistant.activity\ndata: {"kind":"focus","focus":"正在采集官网"}\n\n'
-        steps_frame = 'event: assistant.activity\ndata: {"kind":"steps","steps":[{"title":"采集","status":"done"}]}\n\n'
+        focus_frame = f'event: work.item.update\ndata: {{"turn_id":"{turn_id}","seq":2,"item":{{"active_label":"正在采集官网"}}}}\n\n'
+        steps_frame = f'event: work.steps.update\ndata: {{"turn_id":"{turn_id}","seq":3,"work_meta":{{"steps":[{{"title":"采集","status":"done"}}]}}}}\n\n'
         bus.observe_frame(conv_id, "run-abc", focus_frame)
         bus.observe_frame(conv_id, "run-abc", steps_frame)
 
-        summary = bus.active_run_summary(conv_id)
-        assert summary is not None
-        assert summary["live_focus"] == "正在采集官网"
-        assert summary["steps"] == [{"title": "采集", "status": "done"}]
+        assert state.turn_id == turn_id and state.run_id == "run-abc"
         assert await sub_q.get() == focus_frame
         assert await sub_q.get() == steps_frame
 
-        terminal = 'event: turn.completed\ndata: {}\n\n'
-        bus.finish_run(conv_id, "run-abc", "completed", terminal_sse=terminal)
+        terminal = 'event: turn.settled\ndata: {}\n\n'
+        bus.observe_frame(conv_id, "run-abc", terminal)
+        bus.finish_run(conv_id, "run-abc")
         assert await sub_q.get() == terminal
         assert await sub_q.get() is None
 
-    assert bus.active_run_summary(conv_id) is None
+    assert bus.active_run(conv_id) is None
 
 
 @pytest.mark.unit
@@ -212,27 +156,6 @@ def test_analyze_brand_args_tolerates_flat_fields_bare_values_and_extras() -> No
     assert nested_bare.brief.narrative_mode.value == "voiceover"
 
 
-@pytest.mark.unit
-def test_chat_message_response_distinguishes_stage_note_and_rail_note() -> None:
-    now = datetime.now(UTC)
-    base = {
-        "id": uuid4(),
-        "conversation_id": uuid4(),
-        "role": MessageRole.ASSISTANT,
-        "created_at": now,
-    }
-    opening_note = ChatMessageResponse.model_validate(
-        {**base, "content": "方向已确认，我现在开始备料。", "intent": {"type": "interim_prose", "run_id": "r2"}}
-    )
-    mid_run_note = ChatMessageResponse.model_validate(
-        {
-            **base,
-            "content": "官网截图齐了，现在读积木参数。",
-            "intent": {"type": "interim_prose", "run_id": "r2", "rail_note": True},
-        }
-    )
-    assert opening_note.display_role == "stage_note"
-    assert mid_run_note.display_role == "rail_note"
 
 
 @pytest.mark.unit
@@ -540,49 +463,6 @@ def test_editor_ticks_quantizes_arbitrary_floats_cleanly():
     assert _ticks(0, 90000) == 0
     with pytest.raises(ValueError, match="non-negative"):
         _ticks(-0.5, 90000)
-
-
-def test_run_event_bus_clears_stale_live_focus_when_active_step_advances():
-    import json
-
-    from app.chat.run_bus import RunEventBus
-
-    bus = RunEventBus()
-    conv_id = uuid4()
-    bus.start_run(conv_id, run_id="r1")
-
-    def _sse(payload: dict) -> str:
-        return f"event: assistant.activity\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
-
-    bus.observe_frame(
-        conv_id,
-        "r1",
-        _sse({
-            "kind": "steps",
-            "steps": [
-                {"title": "准备素材与配音配乐", "status": "done"},
-                {"title": "编排 45 秒分镜、字幕与动效", "status": "in_progress"},
-                {"title": "铺排音效并预览复查", "status": "pending"},
-            ],
-        }),
-    )
-    bus.observe_frame(conv_id, "r1", _sse({"kind": "focus", "focus": "正在编排 45 秒分镜、字幕与动效"}))
-    assert bus.active_run_summary(conv_id)["live_focus"] == "正在编排 45 秒分镜、字幕与动效"
-
-    # Advancing to Step 3 clears stale Step 2 focus
-    bus.observe_frame(
-        conv_id,
-        "r1",
-        _sse({
-            "kind": "steps",
-            "steps": [
-                {"title": "准备素材与配音配乐", "status": "done"},
-                {"title": "编排 45 秒分镜、字幕与动效", "status": "done"},
-                {"title": "铺排音效并预览复查", "status": "in_progress"},
-            ],
-        }),
-    )
-    assert bus.active_run_summary(conv_id)["live_focus"] is None
 
 
 def test_unwrap_item_dialect_restores_single_item_arrays_using_json_schema():

@@ -69,7 +69,7 @@
 
 ## 入口审计、Git 与复核
 
-已有作品的创作回合使用相同 Editor Tools。移除了首稿工具集中引向普通视频 Plan/Start 的入口、旧“提议 produce_video”的提示、固定制作确认模型分支及方案校验中的视频特例。两个提案执行入口均拒收普通视频生产任务。已保存作品直接进入编辑、审片或导出。空项目的 design_video 与 review_working_draft 仍有首稿消费者。普通非视频任务、已展示的历史报价、人工确认和历史 Run 的消息/费用仍有消费者。AgentThread 复用既有 row_append、output_refs、播放器和历史 UI，本轮只增加一处实时交付消费，没有拆分它或引入平行系统。
+已有作品的创作回合使用相同 Editor Tools。移除了首稿工具集中引向普通视频 Plan/Start 的入口、旧“提议 produce_video”的提示、固定制作确认模型分支及方案校验中的视频特例。两个提案执行入口均拒收普通视频生产任务。已保存作品直接进入编辑、审片或导出。空项目的 design_video 与 review_working_draft 仍有首稿消费者。普通非视频任务、已展示的历史报价、人工确认和历史 Run 的消息/费用仍有消费者。会话宿主 复用既有 row_append、output_refs、播放器和历史 UI，本轮只增加一处实时交付消费，没有拆分它或引入平行系统。
 
 基准为 `codex/studio-iteration-4@13670989`，其基准为 `main@32f04518`。施工分支为 `codex/agent-editor-iteration-5`。切片提交依次为 `7245263f`、`965b4677`、`1dfdb284`、`20ff3ec4`、`29f8a2ba`，首稿范围修正为 `d6926596`。最终证据提交可用 `git rev-parse HEAD` 核对。API、Worker、Renderer、Chrome、PostgreSQL 与 S3 兼容的本地隔离桶均为真实执行；媒体供应商初始素材生成另见对应 wire。主工作树原有四项修改保留，Iteration 4 工作树保持清洁。未向远端发布。
 

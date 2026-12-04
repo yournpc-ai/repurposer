@@ -200,7 +200,7 @@
   .ui-th-col { gap: 20px; padding: 12px 16px 24px; }
 }
 /* A trailing action bar supplies its own space at the scroll edge. */
-.ui-th-col:has(> :last-child [data-slot="message-scroller-item"]:last-child [data-slot="message-action-bar"]) {
+.ui-th-col:has(> article:last-child [data-slot="message-action-bar"]) {
   padding-bottom: 0;
 }
 /* TurnMinimap becomes visible at md. Reserve its gutter only while it is visible. */

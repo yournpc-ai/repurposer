@@ -316,41 +316,6 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "call set_step_status in parallel with your tool call to advance the checklist."
             ),
         }
-    is_post_ask_kickoff = bool(
-        facts.get("resumed_from_ask_user")
-        and facts.get("iteration", 0) == 0
-        and not any(step["status"] in {"in_progress", "done"} for step in facts.get("current_steps") or ())
-        and not context["delivery_completed"]
-        and not pending
-        and not facts.get("authorized_media")
-    )
-    if not context["delivery_completed"]:
-        has_user_decisions = bool((facts.get("working_context") or {}).get("user_decisions"))
-        if is_post_ask_kickoff:
-            context["turn_rhythm"] = (
-                "The user just settled their creative direction. Before calling your first production/editing tools, "
-                "write 1 short, natural sentence in a seasoned film editor's voice—showing you caught the exact feel "
-                "of what they picked and what you're jumping in to cut first. Talk like a real human creative partner; "
-                "never use robotic AI recaps or checklist summaries (e.g. '收到，你选择了以下三项' / 'Understood, here is what you chose'). "
-                "Keep all subsequent editing, preview, and SFX steps silent."
-            )
-        elif (
-            not context["has_composition"]
-            and not facts.get("answered_this_opening")
-            and not (resumed_from_interrupted and has_user_decisions)
-            and not pending
-        ):
-            context["turn_rhythm"] = (
-                "Read the user's materials first (website, uploaded docs/images/footage, or brief). "
-                "When key creative choices remain open and you decide to call ask_user, first write 2-3 crisp sentences "
-                "sharing your real editorial read and proposed direction—never bare-call ask_user. "
-                "When the direction is already clear, proceed directly to creation."
-            )
-        elif context.get("observed_preview"):
-            context["turn_rhythm"] = (
-                "The selected version has recorded preview evidence. If the sampled picture and measured audio passed review, proceed directly to the requested export. "
-                "If formal delivery is requested and you call export_video, write 1 crisp sentence summarizing what you verified before starting formal export."
-            )
     if context["delivery_completed"]:
         context["delivery_scope"] = (
             "The exact exported version is attached and the checklist is already complete. "
@@ -384,13 +349,10 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         system=jinja_env.get_template("chat/video_editor.j2").render(),
         context=json.dumps(context, ensure_ascii=False), trace=trace, include_project_context=False,
         enforce_offered_tools=True,
-        stream_prose=not media_ready and not facts.get("editor_labels") and (
-            not works or bool(selected and not facts.get("authorized_media"))
-        ),
+        sensitive_tokens=tuple(facts.get("editor_labels", {})),
         project_reply=lambda text: project_editor_reply(text, facts.get("editor_labels", {}), user_text),
         caller_state={"video_target": selected},
         invitation_tool="ask_user",
         missing_tool_feedback=bare_production_feedback,
         allow_bare_reply=bare_production_feedback is None,
-        allow_opening_interim_prose=is_post_ask_kickoff,
     )

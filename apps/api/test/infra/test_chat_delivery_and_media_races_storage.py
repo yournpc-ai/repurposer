@@ -49,22 +49,22 @@ async def test_native_music_request_replay_stop_and_permission(database, monkeyp
             return editor_media.submit_editor_media(turn, "generate_music", args, comp, version, "call-1")
         twin = await asyncio.gather(submit(turn), submit(turn))
         assert twin[0].intent["media_job"] == twin[1].intent["media_job"] and twin[0].id == twin[1].id
-        from app.models.schemas import ChatMessageResponse
-        receipt_wire = ChatMessageResponse.model_validate(twin[0]).intent
-        assert receipt_wire == {
-            "operation": "generate_music", "media_status": "accepted",
-            "native_call_id": "call-1", "media_job": twin[0].intent["media_job"],
-        }
+        from app.chat.turn_projection import conversation_turns
+        view, = await conversation_turns(db, convo.id)
+        call, = view["work"]["items"][0]["calls"]
+        assert call["id"] == str(twin[0].id)
+        assert call["tool_name"] == "generate_music" and call["status"] == "active"
+        assert "media_job" not in call
         with pytest.raises(ValueError, match="different parameters"):
             await submit(turn, args.model_copy(update={"bpm": 92}))
         assert await db.scalar(select(func.count()).select_from(MediaJob)) == 1
-        assert await service.stop_turn_at_visible_frontier(db, turn.turn_id, ChatTurnStopRequest()) == "cancelled"
+        assert await service.stop_turn(db, turn.turn_id, ChatTurnStopRequest()) == "cancelled"
         assert (await db.get(MediaJob, twin[0].intent["media_job"])).status == "cancelled"
         assert await db.get(Message, twin[0].id)
         with pytest.raises(service.TurnStopped):
             await submit(turn)
         early = await opening()
-        await service.stop_turn_at_visible_frontier(db, early.turn_id, ChatTurnStopRequest())
+        await service.stop_turn(db, early.turn_id, ChatTurnStopRequest())
         with pytest.raises(service.TurnStopped):
             await submit(early)
         user = await db.get(User, owner)
@@ -324,7 +324,7 @@ async def test_export_quote_replay_competing_openings_and_stop(database, monkeyp
             return editor_media.submit_editor_media(turn, "export_video", ExportVideoArgs(), comp, version, "export1")
 
         early = await opening()
-        await service.stop_turn_at_visible_frontier(db, early.turn_id, ChatTurnStopRequest())
+        await service.stop_turn(db, early.turn_id, ChatTurnStopRequest())
         with pytest.raises(service.TurnStopped):
             await submit(early)
         turn = await opening()
@@ -364,7 +364,7 @@ async def test_export_quote_replay_competing_openings_and_stop(database, monkeyp
             turn, "export_video", ExportVideoArgs(), comp, newer, "distinct-export")
         assert second_version.question and "media_permission" in second_version.intent
         assert await db.scalar(select(func.count()).select_from(ExportJob)) == 1
-        assert await service.stop_turn_at_visible_frontier(db, turn.turn_id, ChatTurnStopRequest()) == "cancelled"
+        assert await service.stop_turn(db, turn.turn_id, ChatTurnStopRequest()) == "cancelled"
         assert (await db.get(ExportJob, job.id, populate_existing=True)).status == "cancelled"
 
 

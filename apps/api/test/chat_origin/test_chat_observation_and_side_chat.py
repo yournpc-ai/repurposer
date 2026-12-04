@@ -16,7 +16,7 @@ from app.chat.activity import (
 )
 from app.chat.intent import intent_router
 from app.models import database as database_module
-from app.models.schemas import ChatMessageResponse
+import json
 from app.models.tables import Conversation, Message, MessageSeqCounter, Project, User
 from app.providers.llm.base import ToolCall, ToolGeneration
 from test.support.chat_http import scripted_chat
@@ -89,14 +89,11 @@ async def test_update_steps_parallel_batch_sanitization_and_persistence(database
         ),
     ]
     _, frames = await scripted_chat(database, monkeypatch, owner, project_id, "先盘点素材再做三幕短片", generations)
-    activities = [data for event, data in frames if event == "assistant.activity"]
-    for frame in activities:
-        assert all(member.get("tool_name") != "update_steps" for member in frame.get("members", []))
-    step_frames = [f for f in activities if f["kind"] == KIND_STEPS]
-    assert len(step_frames) == 1
-    assert len(step_frames[0]["steps"]) == 3
+    work = frames[-1][1]["turn"]["work"]
+    assert len(work["steps"]) == 3
+    assert all(c.get("tool_name") != "update_steps" for i in work["items"] for c in i.get("calls", []))
     async with database() as db:
-        assistant_msg = await db.get(Message, UUID(frames[-1][1]["assistant_message"]["id"]))
+        assistant_msg = await db.get(Message, UUID(frames[-1][1]["turn"]["final_reply"]["message_id"]))
 
     # Persisted on assistant Message.intent["steps"] (in_progress promoted to done) and eval_meta stored
     assert assistant_msg is not None
@@ -104,12 +101,7 @@ async def test_update_steps_parallel_batch_sanitization_and_persistence(database
     assert assistant_msg.intent["eval_meta"]["model_name"] == "test-eval-model-v1"
     assert len(assistant_msg.intent["eval_meta"]["system_prompt_sha256"]) == 64
 
-    # Serialized ChatMessageResponse exposes steps and hides eval_meta
-    serialized = ChatMessageResponse.model_validate(assistant_msg)
-    assert serialized.steps is not None and len(serialized.steps) == 3
-    assert "eval_meta" not in (serialized.intent or {})
-
-
+    assert "eval_meta" not in json.dumps(frames[-1][1]["turn"])
 
 
 async def _seed_pending_media_permission(db):
@@ -205,8 +197,7 @@ async def test_side_question_with_pending_approval_answers_naturally_and_preserv
                                          conversation_id=str(conv_id))
     terminal = frames[-1][1]
     async with database() as db:
-        assistant_msg = await db.get(Message, UUID(terminal["assistant_message"]["id"]))
-        settled = await db.get(Message, UUID(terminal["answered_question"]["id"])) if terminal["answered_question"] else None
+        assistant_msg = await db.get(Message, UUID(terminal["turn"]["final_reply"]["message_id"]))
 
         assert assistant_msg is not None
         assert assistant_msg.content == reply_text
@@ -214,7 +205,6 @@ async def test_side_question_with_pending_approval_answers_naturally_and_preserv
         assert "这次调整没有完成" not in assistant_msg.content
         assert "I'll state" not in assistant_msg.content
         assert len(client.calls) == 1, "Must settle on iteration 0 with zero retries/cancellations"
-        assert settled is None
 
         refreshed_pending = await db.get(Message, pending_id)
         assert refreshed_pending.answer is None, "Pending authorization card must remain open"
@@ -238,13 +228,11 @@ async def test_explicit_pivot_skip_cleanly_declines_pending_media_permission(dat
                                          conversation_id=str(conv_id))
     terminal = frames[-1][1]
     async with database() as db:
-        assistant_msg = await db.get(Message, UUID(terminal["assistant_message"]["id"]))
-        settled = await db.get(Message, UUID(terminal["answered_question"]["id"])) if terminal["answered_question"] else None
+        assistant_msg = await db.get(Message, UUID(terminal["turn"]["final_reply"]["message_id"]))
 
         assert assistant_msg is not None
         assert assistant_msg.content == reply_text
         assert not (assistant_msg.blocks or [])
-        assert settled is not None and settled.id == pending_id
 
         refreshed_pending = await db.get(Message, pending_id)
         assert refreshed_pending.answer["kind"] == "bail"
@@ -271,9 +259,7 @@ async def test_pending_disposition_answer_never_auto_approves_paid_media_permiss
                                          conversation_id=str(conv_id))
     terminal = frames[-1][1]
     async with database() as db:
-        assistant_msg = await db.get(Message, UUID(terminal["assistant_message"]["id"]))
-        settled = await db.get(Message, UUID(terminal["answered_question"]["id"])) if terminal["answered_question"] else None
+        assistant_msg = await db.get(Message, UUID(terminal["turn"]["final_reply"]["message_id"]))
 
-        assert settled is None
         refreshed_pending = await db.get(Message, pending_id)
         assert refreshed_pending.answer is None

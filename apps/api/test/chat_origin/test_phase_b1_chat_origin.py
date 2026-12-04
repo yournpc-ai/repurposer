@@ -51,10 +51,10 @@ async def test_incomplete_turn_without_saved_work_persists_loop_outcome(database
     monkeypatch.setattr(intent_router, "call_loop", exhausted)
     owner, project = await _seed_user_and_project(database)
     _, frames = await scripted_chat(database, monkeypatch, owner, project, "请剪这段片子", [])
-    reply = frames[-1][1]["assistant_message"]
+    reply = frames[-1][1]["turn"]["final_reply"]
     assert "eval_meta" not in (reply.get("intent") or {})
     async with database() as db:
-        saved = await db.get(Message, UUID(reply["id"]))
+        saved = await db.get(Message, UUID(reply["message_id"]))
         assert saved.intent["eval_meta"]["loop_exhausted"] is True
         assert saved.intent["eval_meta"]["model_iterations"] == 2
 

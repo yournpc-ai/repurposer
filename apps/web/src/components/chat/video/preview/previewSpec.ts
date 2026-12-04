@@ -1,5 +1,5 @@
 import { videoSpecSchema, type VideoSpec } from "@rookie/video-spec"
-import type { VideoScrubTarget } from "../../timeline/types"
+import type { VideoScrubTarget } from "../../domainTypes"
 
 export function sameScrubTarget(a?: VideoScrubTarget | null, b?: VideoScrubTarget | null) {
   if (a == null || b == null) return a == null && b == null

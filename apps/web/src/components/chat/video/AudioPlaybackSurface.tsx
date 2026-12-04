@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 
 import { apiGet } from "@/lib/api"
 import { playSoundRecipePreview } from "@/lib/sound-preview"
-import type { AudioPlaybackBlock } from "../timeline/types"
+import type { AudioPlaybackBlock } from "../domainTypes"
 import { WaveformPlayer } from "./WaveformPlayer"
 
 function AudioPlaybackItem({

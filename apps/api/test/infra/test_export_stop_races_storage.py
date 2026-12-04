@@ -114,7 +114,7 @@ async def claim(database):
 
 async def stop(database, export):
     async with database() as db:
-        assert await service.stop_turn_at_visible_frontier(db, export.turn, ChatTurnStopRequest()) == "cancelled"
+        assert await service.stop_turn(db, export.turn, ChatTurnStopRequest()) == "cancelled"
 
 
 async def assert_result(database, export, status):

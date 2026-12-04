@@ -53,7 +53,7 @@ async def test_unbound_opening_has_native_creation_without_skill_context(databas
         await db.commit()
         llm, frames = await scripted_chat(database, monkeypatch, uid, project.id, "制作一个产品宣传片 promo-video",
                                           [tool("answer", {}, "Ready.")], conversation_id=str(conversation.id))
-        opening = await db.get(Message, UUID(frames[-1][1]["user_message"]["id"]))
+        opening = await db.get(Message, UUID(frames[-1][1]["turn_id"]))
         assert not (opening.intent or {}).get("skill")
         declared = {t["function"]["name"] for t in llm.calls[0]["tools"]}
         assert next(t for t in intent_router.tools if t.name == "create_video").params_model is CreateVideoArgs

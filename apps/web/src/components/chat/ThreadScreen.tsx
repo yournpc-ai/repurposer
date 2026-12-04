@@ -1,0 +1,388 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
+import { toast } from "sonner"
+import { apiFetch, WALLET_REFRESH_EVENT } from "@/lib/api"
+import { rememberContextUsage } from "@/lib/contextUsage"
+import type { FirstMessageHandoff } from "@/lib/chatAttachments"
+import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
+import { asCreditsInsufficient } from "@/lib/credits"
+import { streamTurns, TurnRequestError } from "@/lib/chat-stream"
+import { useReasoningEffort } from "@/lib/reasoningEffort"
+import { notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, type MessageFeedbackSummary } from "@/lib/workbench"
+import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
+import { AsyncJobStrip } from "@/components/workbench/AsyncJobStrip"
+import { Button } from "@/components/ui/button-clean"
+import type { ChatOutputEntry } from "@/lib/types"
+import { ChatOutputViewer } from "./ChatOutputViewer"
+import { TurnMinimap } from "./TurnMinimap"
+import { TurnView } from "./TurnView"
+import { matchOptionByText } from "./optionMatch"
+import type { MentionEditorHandle } from "@/components/mentions/MentionEditor"
+import { QuestionDock } from "./QuestionDock"
+import { ThreadLoadingSkeleton } from "./ThreadLoadingSkeleton"
+import { loadQuestionGroupDrafts, saveQuestionGroupDrafts } from "./questionGroupDrafts"
+import { ThreadComposer } from "./ThreadComposer"
+import {
+  MessageScrollerProvider,
+  MessageScroller,
+  MessageScrollerViewport,
+  MessageScrollerContent,
+  MessageScrollerButton,
+  useMessageScroller,
+} from "./MessageScroller"
+import { threadReducer, type Turn, type Frame } from "./store/threadReducer"
+import type { BriefAnswerItem } from "./domainTypes"
+
+function Journal({
+  turns,
+  history,
+  onOpen,
+  send,
+  resume,
+  onFeedbackChange,
+}: {
+  turns: Turn[]
+  history: Set<string>
+  onOpen: (id: string) => void
+  send: (message: string) => void
+  resume: () => void
+  onFeedbackChange: (messageId: string, next: MessageFeedbackSummary | null) => void
+}) {
+  const { viewport, scrollToEnd } = useMessageScroller()
+  const newestId = turns.at(-1)?.turn_id
+  useEffect(() => {
+    if (newestId) scrollToEnd()
+  }, [newestId, scrollToEnd])
+  const workbench = useOptionalWorkbench()
+  return (
+    <MessageScroller>
+      <MessageScrollerViewport className="ui-th-lane scroll-fade-y thin-scroll">
+        <MessageScrollerContent
+          role="log"
+          aria-live="off"
+          data-has-minimap={(turns.length > 1 && !workbench?.isOpen) || undefined}
+          className="ui-th-col"
+        >
+          {turns.map((turn, i) => (
+            <TurnView
+              key={turn.turn_id}
+              turn={turn}
+              hydrated={history.has(turn.turn_id)}
+              onOpen={onOpen}
+              onSelect={send}
+              onRetry={i === turns.length - 1 ? resume : undefined}
+              onFeedbackChange={onFeedbackChange}
+            />
+          ))}
+        </MessageScrollerContent>
+      </MessageScrollerViewport>
+      <TurnMinimap
+        turns={turns.map((t, i) => ({ id: t.turn_id, index: i + 1, preview: t.user.text ?? "" }))}
+        viewportRef={viewport}
+      />
+      <MessageScrollerButton />
+    </MessageScroller>
+  )
+}
+
+export function ThreadScreen({
+  projectId,
+  conversationId,
+  firstMessage,
+  onProjectChanged,
+}: {
+  projectId: string
+  conversationId?: string
+  firstMessage?: FirstMessageHandoff | null
+  onProjectChanged: () => void
+}) {
+  const { t } = useTranslation()
+  const workbench = useOptionalWorkbench()
+  const { openCreditTopup } = useSettingsDialog()
+  const [turns, dispatch] = useReducer(threadReducer, [])
+  const [cid, setCid] = useState<string | null>(conversationId ?? null)
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [entries, setEntries] = useState<ChatOutputEntry[]>([])
+  const [viewing, setViewing] = useState<string | null>(null)
+  const [answers, setAnswers] = useState<BriefAnswerItem[]>([])
+  const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
+  const live = useRef<AbortController | null>(null)
+  const editorRef = useRef<MentionEditorHandle>(null)
+  const pendingStop = useRef(false)
+  const [stopRequested, setStopRequested] = useState(false)
+  const history = useRef(new Set<string>())
+  const firstSent = useRef(false)
+  const stopping = useRef<string | null>(null)
+  const latest = turns.at(-1)
+  const dock = [...turns].reverse().find((turn) => turn.active_dock)?.active_dock
+  const active = latest?.status === "working" || latest?.status === "streaming_final"
+  const receive = useCallback((frame: Frame) => {
+    if (stopping.current === frame.turn_id && frame.turn?.status !== "stopped") return
+    if (frame.conversation_id) setCid(frame.conversation_id)
+    dispatch({ type: "frame", frame })
+    if (pendingStop.current && frame.turn?.status === "working") {
+      pendingStop.current = false
+      void stopTurn(frame.turn)
+    }
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const options = { signal: controller.signal, toast: false as const }
+    async function load() {
+      setLoading(true)
+      setFailed(false)
+      let id = conversationId
+      if (!id) {
+        const res = await apiFetch(`/api/v1/chat/conversation?project_id=${projectId}`, options)
+        if (res.status === 404) {
+          setLoading(false)
+          return
+        }
+        if (!res.ok) throw new Error(res.statusText)
+        id = (await res.json()).id as string
+      }
+      const res = await apiFetch(`/api/v1/chat/conversations/${id}`, options)
+      if (!res.ok) throw new Error(res.statusText)
+      const snapshot = await res.json()
+      if (controller.signal.aborted) return
+      const loaded: Turn[] = snapshot.turns
+      history.current = new Set(
+        loaded.filter((t) => t.status !== "working" && t.status !== "streaming_final").map((t) => t.turn_id),
+      )
+      dispatch({ type: "history", turns: loaded })
+      if (snapshot.context_usage) rememberContextUsage(snapshot.context_usage)
+      setCid(id)
+      setLoading(false)
+    }
+    void load().catch(() => {
+      if (!controller.signal.aborted) {
+        setFailed(true)
+        setLoading(false)
+      }
+    })
+    return () => controller.abort()
+  }, [projectId, conversationId, attempt, receive])
+
+  const cursor = useRef(0)
+  cursor.current = Math.max(0, ...turns.map((t) => t.seq))
+  useEffect(() => {
+    if (!cid || !active || busy || loading) return
+    const controller = new AbortController()
+    void streamTurns(
+      `/api/v1/chat/conversations/${cid}/events?after_seq=${cursor.current}`,
+      undefined,
+      controller.signal,
+      receive,
+    ).catch(() => {
+      if (!controller.signal.aborted) setAttempt((n) => n + 1)
+    })
+    return () => controller.abort()
+  }, [cid, active, busy, loading, receive])
+
+  useEffect(() => () => live.current?.abort(), [])
+  useEffect(() => {
+    setConversationBusy(projectId, cid, busy || active)
+    setConversationPendingQuestion(projectId, cid, !!dock)
+  }, [projectId, cid, busy, active, dock])
+  const draftKey = dock && `${dock.id}:${dock.question.group_digest ?? ""}`
+  useEffect(() => {
+    setAnswers(draftKey ? (loadQuestionGroupDrafts(projectId)[draftKey] ?? []) : [])
+  }, [draftKey, projectId])
+  function changeAnswers(next: BriefAnswerItem[]) {
+    setAnswers(next)
+    if (draftKey) saveQuestionGroupDrafts(projectId, { [draftKey]: next })
+  }
+  const chatOutputs = useMemo(() => entries.flatMap((e) => (e.output ? [e.output] : [])), [entries])
+  const outputIds = turns.flatMap((turn) => turn.delivery?.outputs.map((o) => o.id) ?? []).join(",")
+  useEffect(() => {
+    const controller = new AbortController()
+    void apiFetch(`/api/v1/projects/${projectId}/chat/outputs`, { signal: controller.signal, toast: false })
+      .then(async (r) => {
+        if (r.ok) setEntries(await r.json())
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [projectId, outputIds])
+
+  async function execute(path: string, body: object) {
+    if (live.current) return false
+    const controller = new AbortController()
+    stopping.current = null
+    pendingStop.current = false
+    live.current = controller
+    setStopRequested(false)
+    setBusy(true)
+    try {
+      await streamTurns(path, body, controller.signal, receive)
+      void workbench?.refresh()
+      onProjectChanged()
+      notifyConversationsChanged(projectId)
+      window.dispatchEvent(new Event(WALLET_REFRESH_EVENT))
+      return true
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const shortfall = error instanceof TurnRequestError && asCreditsInsufficient(error.detail)
+        if (shortfall) openCreditTopup(shortfall)
+        else toast.error(error instanceof Error ? error.message : t("common.requestFailed"))
+        setAttempt((n) => n + 1)
+      }
+      return false
+    } finally {
+      if (live.current === controller) {
+        live.current = null
+        setBusy(false)
+      }
+    }
+  }
+  function send(draft: FirstMessageHandoff, opening = false) {
+    const objects = draft.mentions?.filter((m) => m.type === "runtime_object").map((m) => m.target)
+    return execute("/api/v1/chat", {
+      project_id: projectId,
+      conversation_id: cid,
+      first_message: opening,
+      message: objects?.length ? draft.text + "\n\n" + JSON.stringify({ runtime_objects: objects }) : draft.text,
+      mentions: draft.mentions?.filter((m) => m.type !== "runtime_object"),
+      attachments: draft.attachments,
+      skill: draft.skill,
+      template_version_id: draft.templateVersionId,
+      persona_id: draft.personaId,
+      reasoning_effort: reasoningEffort,
+    })
+  }
+  useEffect(() => {
+    if (loading || failed || firstSent.current || turns.length || !firstMessage) return
+    firstSent.current = true
+    void send(firstMessage, true)
+  }, [loading, failed, firstMessage, turns.length])
+
+  async function stopTurn(latest: Turn) {
+    if (stopping.current === latest.turn_id) return
+    stopping.current = latest.turn_id
+    const reply = latest.final_reply
+    const visible =
+      reply?.message_id && document.querySelector<HTMLElement>(`[data-reply-id="${CSS.escape(reply.message_id)}"]`)
+    const length = visible ? Number(visible.dataset.visibleChars) : 0
+    dispatch({
+      type: "stop",
+      id: latest.turn_id,
+      text: Array.from(reply?.text ?? "")
+        .slice(0, length)
+        .join(""),
+    })
+    try {
+      const r = await apiFetch(`/api/v1/chat/turns/${latest.turn_id}/stop`, {
+        method: "POST",
+        body: { reply_id: reply?.message_id, visible_chars: length },
+      })
+      if (!r.ok) throw new Error(r.statusText)
+      const { turn } = await r.json()
+      live.current?.abort()
+      dispatch({ type: "frame", frame: { turn_id: turn.turn_id, seq: turn.seq, turn } })
+    } catch {
+      setAttempt((n) => n + 1)
+    } finally {
+      stopping.current = null
+      setStopRequested(false)
+    }
+  }
+  const answer = (body: object) =>
+    dock && execute(`/api/v1/chat/messages/${dock.id}/answer`, { ...body, reasoning_effort: reasoningEffort })
+  const open = (id: string) =>
+    workbench ? workbench.openArtifact({ kind: "output", key: `output:${id}`, outputId: id }) : setViewing(id)
+  return (
+    <div className="ui-th-body" data-slot="agent-thread">
+      <div className="min-h-0 flex-1">
+        {loading ? (
+          <ThreadLoadingSkeleton label={t("common.loading")} />
+        ) : failed ? (
+          <Button onClick={() => setAttempt((n) => n + 1)}>{t("common.retryHistory")}</Button>
+        ) : (
+          <MessageScrollerProvider>
+            <Journal
+              turns={turns}
+              history={history.current}
+              onOpen={open}
+              send={(text) => void send({ text })}
+              resume={() => {
+                if (latest) history.current.delete(latest.turn_id)
+                void execute(`/api/v1/chat/conversations/${cid}/resume`, {})
+              }}
+              onFeedbackChange={(messageId, feedback) => dispatch({ type: "feedback", messageId, feedback })}
+            />
+          </MessageScrollerProvider>
+        )}
+      </div>
+      <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 md:px-6">
+        {dock && (
+          <div data-slot="question-dock" className="-mx-2 p-2">
+            <QuestionDock
+              key={dock.id}
+              kind="question"
+              answering={busy}
+              question={dock.question.question ?? ""}
+              options={dock.question.options ?? []}
+              items={dock.question.items}
+              mediaApproval={dock.approval}
+              recommendedId={dock.question.recommended_id}
+              referenceImages={dock.question.reference_images}
+              groupDigest={dock.question.group_digest}
+              groupAnswers={answers}
+              onGroupAnswersChange={changeAnswers}
+              onAnswer={(option_id) => void answer({ kind: "option", option_id })}
+              onBail={() => void answer({ kind: "bail", answers, group_digest: dock.question.group_digest })}
+              onGroupSubmit={(items) =>
+                void answer({ kind: "group", answers: items, group_digest: dock.question.group_digest })
+              }
+              onFreeform={
+                dock.question.allow_freeform
+                  ? (text) => {
+                      const option = matchOptionByText(text, dock.question.options ?? [])
+                      void answer(option ? { kind: "option", option_id: option.id } : { kind: "freeform", text })
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        )}
+        <AsyncJobStrip />
+        <ThreadComposer
+          projectId={projectId}
+          conversationId={cid}
+          empty={!turns.length}
+          chatBusy={busy || active}
+          canStop={(busy || active) && !stopRequested}
+          editorRef={editorRef}
+          reasoningEffort={reasoningEffort}
+          setReasoningEffort={setReasoningEffort}
+          chatOutputs={chatOutputs}
+          handleStop={() => {
+            setStopRequested(true)
+            if (active && latest) void stopTurn(latest)
+            else pendingStop.current = true
+          }}
+          send={send}
+        />
+      </div>
+      <ChatOutputViewer
+        onMention={(output, region) => {
+          editorRef.current?.insertMention({
+            type: "output",
+            id: output.id,
+            label: output.type,
+            ...(region ? { region } : {}),
+          })
+          setViewing(null)
+        }}
+        outputId={viewing}
+        entries={entries}
+        onOpenChange={(open) => {
+          if (!open) setViewing(null)
+        }}
+      />
+    </div>
+  )
+}

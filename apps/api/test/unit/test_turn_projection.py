@@ -1,0 +1,173 @@
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from app.agents.tool_loop import RoundSpeech
+from app.chat.editor import project_editor_reply
+from app.chat.turn_projection import project_turn, turn_changes
+
+EPOCH = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
+
+def message(seq, at, intent, content="", **fields):
+    data = dict(
+        id=uuid4(),
+        seq=seq,
+        intent=intent,
+        content=content,
+        role="assistant",
+        created_at=EPOCH + timedelta(seconds=at),
+        updated_at=None,
+        blocks=[],
+        attachments=[],
+        question=None,
+        answer=None,
+        turn_state=None,
+    )
+    return SimpleNamespace(**{**data, **fields})
+
+
+def read(seq, tool):
+    return message(seq, seq, {"type": "activity", "frame": {"tool_name": tool, "status": "completed"}})
+
+
+def test_journal_merges_reads_and_excludes_wait_from_the_final_timer():
+    opening = message(1, 0, {}, "剪一个片", role="user", turn_state="in_flight")
+    rows = [opening, read(2, "prepare_video_materials"), read(3, "search_music")]
+
+    def project():
+        return project_turn(opening, rows, latest=True, outputs={}, jobs={}, feedback={})
+
+    live = project()
+    (action,) = live["work"]["items"]
+    assert action["status"] == "thinking" and action["summary"] == "解析素材、检索配乐"
+    assert len(action["calls"]) == 2
+    rows.append(message(4, 4, {"type": "interim_prose"}, "先剪开头。"))
+    rows.append(read(5, "create_video"))
+    question = message(6, 6, {"inline": True}, question={"question": "继续吗？", "options": []})
+    rows.append(question)
+    waiting = project()
+    assert waiting["active_dock"]["inline"] and waiting["work"]["elapsed_ms"] == 6000
+    question.answer = {
+        "kind": "freeform",
+        "text": "继续",
+        "answered_at": (EPOCH + timedelta(seconds=96)).isoformat(),
+    }
+    rows.append(message(7, 98, {"type": "partial"}, "完成"))
+    replying = project()
+    assert replying["work"]["elapsed_ms"] == 8000 and replying["work"]["collapsed"]
+    assert [i["kind"] for i in replying["work"]["items"]] == [
+        "action_run",
+        "note",
+        "action_run",
+        "inline_ask",
+    ]
+    names = [event for event, _ in turn_changes(waiting, replying)]
+    assert names.index("work.collapse") < names.index("reply.delta")
+    before = replying
+    rows[-1].content += " 🎬"
+    (delta,) = [
+        data["reply_delta"] for event, data in turn_changes(before, project()) if event == "reply.delta"
+    ]
+    assert (delta["offset"], delta["text"]) == (2, " 🎬")
+
+
+@pytest.mark.asyncio
+async def test_round_classifies_at_tool_name_and_releases_final_at_window():
+    notes, deltas = [], []
+    make = lambda working: RoundSpeech(
+        working=working,
+        project=None,
+        emit=deltas.append,
+        note=notes.append,
+        on_tool=None,
+        tools=[SimpleNamespace(name="read", terminal=False)],
+    )
+    first = make(False)
+    await first.delta("Checking ")
+    assert deltas == ["Checking "]
+    await first.tool("read")
+    assert notes == ["Checking"]
+    working = make(True)
+    await working.delta("一" * 80)
+    assert len(deltas) == 1
+    await working.delta("字")
+    assert deltas[-1] == "一" * 80 + "字"
+    brief = make(True)
+    await brief.delta("完成")
+    await brief.finish([])
+    assert deltas[-1] == "完成"
+    stage = make(True)
+    await stage.delta("确认字幕")
+    await stage.tool("read")
+    assert notes[-1] == "确认字幕" and "确认字幕" not in deltas
+
+
+@pytest.mark.asyncio
+async def test_redaction_across_every_packet_and_workbench_markdown():
+    token = "a5c88812-0a03-5777-99eb-32b441b0540c"
+    link = f"[视频详情](#workbench:output/{token})"
+    text = f"查看 {token} 和 obj_secret 然后打开 {link}。"
+    pieces = []
+    speech = RoundSpeech(
+        working=False,
+        project=lambda s: project_editor_reply(s, {}, "中文"),
+        emit=pieces.append,
+        on_tool=None,
+    )
+    for char in text:
+        await speech.delta(char)
+    await speech.finish([])
+    assert "".join(pieces) == f"查看 该项目 和 该项目 然后打开 {link}。"
+
+
+def test_stopped_plan_stays_visible_until_the_next_opening():
+    steps = [{"title": "Mix the soundtrack", "status": "in_progress"}]
+    opening = message(1, 0, {"steps": steps}, role="user", turn_state="cancelled")
+    args = dict(outputs={}, jobs={}, feedback={})
+    current = project_turn(opening, [opening], latest=True, **args)
+    past = project_turn(opening, [opening], latest=False, **args)
+    assert current["work"]["steps"] == [{"title": "Mix the soundtrack", "status": "stopped"}]
+    assert not current["work"]["collapsed"] and past["work"]["collapsed"]
+    assert past["final_reply"]["role"] == "stopped"
+
+
+@pytest.mark.asyncio
+async def test_meta_tools_do_not_swallow_framing_prose_into_work_note():
+    notes, deltas = [], []
+    tools = [
+        SimpleNamespace(name="update_steps", terminal=False, presentation=SimpleNamespace(kind="steps")),
+        SimpleNamespace(name="update_focus", terminal=False, presentation=SimpleNamespace(kind="focus")),
+        SimpleNamespace(name="ask_user", terminal=True, presentation=None),
+    ]
+    speech = RoundSpeech(
+        working=True,
+        project=None,
+        emit=deltas.append,
+        note=notes.append,
+        on_tool=None,
+        tools=tools,
+    )
+    await speech.delta("三个风格方向供你选择。")
+    await speech.tool("update_steps")
+    await speech.tool("ask_user")
+    await speech.finish([SimpleNamespace(name="update_steps"), SimpleNamespace(name="ask_user")])
+    assert notes == []
+    assert deltas == ["三个风格方向供你选择。"]
+
+
+def test_live_focus_surfaces_on_running_work_and_yields_to_export():
+    opening = message(
+        1, 0, {"focus": "正在压缩时长并重排技术段"}, "精修片子", role="user", turn_state="in_flight"
+    )
+    active_edit = message(2, 2, {"type": "activity", "frame": {"tool_name": "extract_subject", "status": "active"}})
+    live = project_turn(opening, [opening, active_edit], latest=True, outputs={}, jobs={}, feedback={})
+    run = live["work"]["items"][0]
+    assert run["active_label"] == "正在压缩时长并重排技术段"
+    assert run["summary"] == "人像抠像"
+
+    active_export = message(3, 5, {"type": "activity", "frame": {"tool_name": "export_video", "status": "active"}})
+    exporting = project_turn(opening, [opening, active_export], latest=True, outputs={}, jobs={}, feedback={})
+    assert exporting["work"]["items"][0]["active_label"] == "导出成片"

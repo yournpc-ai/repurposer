@@ -920,9 +920,6 @@ class SetKeyframeArgs(ClipArgs):
     )
 
 
-_MILESTONE_SPEECH_EDITOR_TOOLS = frozenset({"export_video"})
-
-
 EditItem = TypeVar("EditItem", bound=BaseModel)
 MAX_TRACK_EDIT_ITEMS = 64
 
@@ -946,7 +943,6 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
         args,
         terminal=False,
         batchable=True,
-        quiet_interim=name not in _MILESTONE_SPEECH_EDITOR_TOOLS,
         independent_media=name in {"extract_subject", "generate_voice", "generate_video", "generate_image"},
         snapshot_read=name in {"inspect_timeline", "inspect_clip"},
         presentation=ToolPresentation(
@@ -2425,19 +2421,19 @@ async def edit_clip(
 
 
 def project_editor_reply(text, labels, user_text):
-    if not text or not labels:
+    if not text:
         return text
     zh = any("\u4e00" <= c <= "\u9fff" for c in user_text)
-    keys = "|".join(re.escape(key) for key in sorted(labels, key=len, reverse=True))
-    # Preserve internal #workbench:<kind>/<id> deep-link targets untouched while
-    # still replacing raw IDs in user-visible prose.
-    pattern = rf"(#workbench:[^\s)\]]+)|(?<![\w-])`?({keys})`?(?![\w-])"
-    return re.sub(
-        pattern,
-        lambda m: m[1] if m[1] is not None else labels[m[2]][0 if zh else 1],
-        text,
-        flags=re.ASCII,
-    )
+    keys = [re.escape(key) for key in sorted(labels, key=len, reverse=True)]
+    keys.extend([r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", r"[0-9a-fA-F]{32,64}",
+                 r"(?:clp|obj|scn|trk|snap|comp|ver)_[A-Za-z0-9_-]+"])
+    pattern = r"(\]\(#workbench:[^\s)]*)|(?<![\w-])`?(" + "|".join(keys) + r")`?(?![\w-])"
+    def replace_id(match):
+        if match[1]:
+            return match[1]
+        localized = labels.get(match[2], ("该项目", "this item"))
+        return localized[0 if zh else 1]
+    return re.sub(pattern, replace_id, text, flags=re.ASCII)
 
 
 def _remember_labels(turn, facts, version_id, digest, number, composition_id=None):

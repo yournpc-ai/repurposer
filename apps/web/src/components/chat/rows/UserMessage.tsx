@@ -22,7 +22,7 @@ import { SkillChip } from "@/components/composer/SkillChip"
 import type { SkillOption } from "@/lib/skills"
 import { cn } from "@/lib/utils"
 import { formatRelativeTime } from "@/lib/workbench"
-import type { ProjectAsset } from "../timeline/types"
+import type { ProjectAsset } from "../domainTypes"
 
 export function assetTypeIcon(type: string) {
   switch (type) {

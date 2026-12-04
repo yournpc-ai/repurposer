@@ -118,7 +118,7 @@ class _ScriptedClient:
         gen = await self.generate_with_tools(**kwargs)
         on_delta = kwargs.get("on_delta")
         if on_delta is not None and gen.content:
-            on_delta(gen.content)
+            await on_delta(gen.content)
         return gen
 
 
@@ -295,14 +295,14 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
                 elif payload.get("conversation_id") and conversation_id is None:
                     conversation_id = payload["conversation_id"]
 
-            candidate_events = [p for name, p in sse_events if name == "assistant.candidates"]
+            candidate_events = sse_events[-1][1]["turn"]["delivery"]["candidates"]
             voice_sets = [p for p in candidate_events if p.get("kind") == "voice_set"]
             music_sets = [p for p in candidate_events if p.get("kind") == "music_set"]
 
             assert len(voice_sets) == 1
             vset = voice_sets[0]
-            voice_set_id = vset["candidate_set_id"]
-            assert vset["asset_id"] is None
+            voice_set_id = vset["candidateSetId"]
+            assert vset["assetId"] is None
             v_ids = {m["voice_id"] for m in vset["members"]}
             assert str(v_private_a_id) in v_ids
             assert str(v_platform_id) in v_ids
@@ -341,9 +341,7 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
             assert mm["use_count"] == 2
 
             # Activity frames emitted for voiceSearch
-            activity_keys = [
-                p.get("key") for name, p in sse_events if name == "assistant.activity"
-            ]
+            activity_keys = [c.get("key") for _, p in sse_events if (i := p.get("item")) for c in i.get("calls", [])]
             assert "chat.activity.voiceSearch" in activity_keys
             assert "chat.activity.voiceSearchDone" in activity_keys
 
@@ -409,18 +407,10 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
             assert selected_obs_box, "Expected select_voice observation payload"
             assert selected_obs_box[0]["voice_id"] == str(v_private_a_id)
             assert selected_obs_box[0]["provider_voice_id"] == "vd_oxvalue_baritone"
-            assert any(
-                name == "assistant.candidates"
-                and p.get("kind") == "selection"
-                and p.get("candidate_set_id") == voice_set_id
-                and p.get("selected") == [idx_a]
-                for name, p in sse_events_2
-            )
-            activity_keys_2 = [
-                p.get("key") for name, p in sse_events_2 if name == "assistant.activity"
-            ]
-            assert "chat.activity.voiceSelection" in activity_keys_2
-            assert "chat.activity.voiceSelectionDone" in activity_keys_2
+            history = await client_a.get(f"/api/v1/chat/conversations/{conversation_id}")
+            assert history.status_code == 200
+            sets = [c for t in history.json()["turns"] for c in (t.get("delivery") or {}).get("candidates", [])]
+            assert next(c for c in sets if c["candidateSetId"] == voice_set_id)["selected"] == [idx_a]
 
             # Direct owner-isolation verification on select_voice_candidate:
             # user_b MUST NOT be able to select user_a's private voice even with the voice_set event!
@@ -429,7 +419,7 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
                     await select_voice_candidate(
                         db,
                         owner_id=user_b.id,
-                        events=[vset],
+                        events=all_logged,
                         candidate_set_id=UUID(voice_set_id),
                         member_index=idx_a,
                     )

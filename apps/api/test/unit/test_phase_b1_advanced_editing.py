@@ -260,16 +260,6 @@ def test_advanced_editing_ops_validate_compile_and_pass_ts_zod():
     assert proc.returncode == 0, f"TS Zod rejected compiled spec: {proc.stderr}"
 
 
-def test_agentic_turn_rhythm_fires_without_brand_profile():
-    assembly = assemble_video_round({
-        "tools": [],
-        "user_text": "用我上传的旅拍视频和照片剪一支电影感 Vlog",
-        "snapshot": None,
-        "creative_state": None,
-    })
-    ctx = json.loads(assembly.context)
-    assert "turn_rhythm" in ctx
-    assert "ask_user" in ctx["turn_rhythm"]
 
 
 def test_project_tool_detail_for_phase_b1_tools():

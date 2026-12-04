@@ -28,7 +28,7 @@ Editor 在 `e932584a` 将 Chat 相关文件标记为 RELEASED。UI 提交为 `a2
 
 ## U3-A 与独立 U4 切片
 
-**有条件通过。** 开工时本地 main、origin/main 与远端引用同为 `935aab92`。本轮在共享 main 原地提交，使用逐文件 pathspec。Editor 的 API、AgentThread、ChatConversation、timeline 与流协议归 Editor。其并行提交和未提交修改保持原归属。共享 8000 与 dev_worker 保持暂停。UI 联调尚未收到带数据库、迁移与端口的隔离 API 交接。
+**有条件通过。** 开工时本地 main、origin/main 与远端引用同为 `935aab92`。本轮在共享 main 原地提交，使用逐文件 pathspec。Editor 的 API、会话宿主、对话视图、timeline 与流协议归 Editor。其并行提交和未提交修改保持原归属。共享 8000 与 dev_worker 保持暂停。UI 联调尚未收到带数据库、迁移与端口的隔离 API 交接。
 
 | 本地 UI 提交 | 范围 |
 |---|---|
@@ -45,7 +45,7 @@ Editor 在 `e932584a` 将 Chat 相关文件标记为 RELEASED。UI 提交为 `a2
 
 在本地 main 的 `3e5513b1` 核对，该文件与视觉基线一致，工作树和暂存区均无该文件的修改。Editor 可接手移除展示回执响应中的 `run_id` 读取和 `onRunStarted` 回调。保留原展示就绪条件，以及对 `presented_message_id || messageId`、`composition_version_id` 和 `presentation_digest` 的确认。UI 后续接手 Chat 文件以 Editor 的 `iteration-6/ui-handoff.md` 逐文件释放为准。
 
-Editor 在 `8def896d` 移除了这条 Run 路径，在 `8321116b` 将分镜卡标记为 `RELEASED` 并交回 UI。交接时该文件没有工作树或暂存修改。AgentThread、ChatConversation、ComponentSlot 与 Activity 投影仍为 `OWNED_BY_EDITOR`。详见 [Editor 文件交接及执行契约](../agent-editor-evidence/iteration-6/ui-handoff.md)。
+Editor 在 `8def896d` 移除了这条 Run 路径，在 `8321116b` 将分镜卡标记为 `RELEASED` 并交回 UI。交接时该文件没有工作树或暂存修改。会话宿主、对话视图、媒体块 与 Activity 投影仍为 `OWNED_BY_EDITOR`。详见 [Editor 文件交接及执行契约](../agent-editor-evidence/iteration-6/ui-handoff.md)。
 
 Chrome 复现了一个展示回执错误。服务端 DTO 为 `video_preview.status=pending_media` 时，预览提示已显示就会触发父级的就绪回调，正文结束后浏览器因此向原消息发送了一次展示完成 POST。分镜卡现在检查预览状态。返回 DTO 缺少所请求的局部预览时，卡片显示读取失败并保留未确认状态。普通分镜没有请求局部预览时，原有正文就绪路径仍然有效。
 
@@ -63,7 +63,7 @@ Chrome 复现了一个展示回执错误。服务端 DTO 为 `video_preview.stat
 |---|---|---|
 | `apps/web/src/routes/_app.projects.$id.tsx` | `RELEASED` | `OWNED_BY_EDITOR`，接手项目详情页的旧 Run / lifecycle 数据消费与 Chat 接线 |
 
-核对时共享 main 为 `cf8608e0`。该路由的 HEAD、暂存区及工作树内容均为 Git blob `b7bab342f0e86186be5f5ba782228ac52553b3a3`，没有待合入的 UI 改动。6D 可直接接手。除 AgentThread 的 `initialRunId`、`lifecycle` 和 prompt 回退外，该文件还用 `latest_run` 与 `material_pending` 决定素材轮询，用 `runActive` 驱动项目菜单。Home 首发通过 `location.state.firstMessage` 单独传入。此次释放仅涉及该路由，分镜卡继续归 UI。
+核对时共享 main 为 `cf8608e0`。该路由的 HEAD、暂存区及工作树内容均为 Git blob `b7bab342f0e86186be5f5ba782228ac52553b3a3`，没有待合入的 UI 改动。6D 可直接接手。除 会话宿主 的 `initialRunId`、`lifecycle` 和 prompt 回退外，该文件还用 `latest_run` 与 `material_pending` 决定素材轮询，用 `runActive` 驱动项目菜单。Home 首发通过 `location.state.firstMessage` 单独传入。此次释放仅涉及该路由，分镜卡继续归 UI。
 
 ### 官方源码与接入裁决
 
@@ -93,7 +93,7 @@ Chrome 复现了一个展示回执错误。服务端 DTO 为 `video_preview.stat
 
 | 剩余文件 | 归属 |
 |---|---|
-| button | AgentThread、ChatConversation 两个旧按钮消费者均待释放 |
+| button | 会话宿主、对话视图 两个旧按钮消费者均待释放 |
 | attachment、bubble、marker、message | Chat 附件、用户消息、MetaRow 与消息正文仍消费。附件操作已用 Clean |
 | message-scroller | 有实际视口锚点、滚动恢复和 Chat 消费者。滚动按钮已用 Clean |
 | tour、sonner | 首页引导定位和全局反馈。Tour 直接消费 Base UI Popover 的底层定位 |
@@ -159,16 +159,16 @@ U1 删除 `alert`、`checkbox`、`progress`、`scroll-area`、`switch`，以及 
 
 | 旧文件 | 直接消费者 | 处理范围 |
 |---|---|---|
-| `components/ui/attachment.tsx` | `components/chat/AgentThread.tsx`, `components/chat/rows/UserMessage.tsx` | U3/U4 |
+| `components/ui/attachment.tsx` | 会话宿主, `components/chat/rows/UserMessage.tsx` | U3/U4 |
 | `components/ui/avatar.tsx` | `components/composer/PersonaPanel.tsx` | U4 |
 | `components/ui/bubble.tsx` | `components/chat/rows/UserMessage.tsx` | U3 |
-| `components/ui/button.tsx` | `components/chat/AgentThread.tsx`, `components/chat/ChatConversation.tsx`, `components/chat/ChatOutputViewer.tsx`, `components/chat/QuestionDock.tsx`, `components/chat/video/StoryboardCard.tsx`, `components/chat/video/TextSizeScrubInput.tsx`, `components/chat/video/WaveformPlayer.tsx`, `components/chat/video/preview/CompositionPreview.tsx`, `components/composer/ComposerIconButton.tsx`, `components/composer/ComposerSendButton.tsx`, `components/results/MediaLightboxStage.tsx`, `components/results/MediaRegionSelectionOverlay.tsx`, `components/ui/attachment.tsx`, `components/ui/dialog.tsx`, `components/ui/message-scroller.tsx` | U3/U4 |
+| `components/ui/button.tsx` | 会话宿主, 对话视图, `components/chat/ChatOutputViewer.tsx`, `components/chat/QuestionDock.tsx`, `components/chat/video/StoryboardCard.tsx`, `components/chat/video/TextSizeScrubInput.tsx`, `components/chat/video/WaveformPlayer.tsx`, `components/chat/video/preview/CompositionPreview.tsx`, `components/composer/ComposerIconButton.tsx`, `components/composer/ComposerSendButton.tsx`, `components/results/MediaLightboxStage.tsx`, `components/results/MediaRegionSelectionOverlay.tsx`, `components/ui/attachment.tsx`, `components/ui/dialog.tsx`, `components/ui/message-scroller.tsx` | U3/U4 |
 | `components/ui/dialog.tsx` | `components/results/MediaLightbox.tsx` | U3/U4 |
 | `components/ui/input.tsx` | `components/chat/QuestionDock.tsx` | U3 |
 | `components/ui/label.tsx` | `components/chat/video/TextSizeScrubInput.tsx` | U4 |
 | `components/ui/marker.tsx` | `components/chat/rows/MetaRow.tsx` | U3 |
-| `components/ui/message-scroller.tsx` | `components/chat/ActivityStream.mount.test.tsx`, `components/chat/ActivityStream.tsx`, `components/chat/AgentThread.mediaJourney.mount.test.tsx`, `components/chat/ChatConversation.mount.test.tsx`, `components/chat/ChatConversation.tsx`, `components/chat/blocks/RunBlock.tsx` | U3 |
-| `components/ui/message.tsx` | `components/chat/AgentThread.tsx`, `components/chat/AnsweredQuestion.tsx`, `components/chat/CandidateSurface.tsx`, `components/chat/ChatConversation.tsx`, `components/chat/blocks/ComponentSlot.tsx`, `components/chat/blocks/RunBlock.tsx`, `components/chat/rows/AssistantText.tsx`, `components/chat/rows/UserMessage.tsx`, `components/chat/video/AudioCandidateSurface.tsx`, `components/chat/video/VideoPresetCandidateSurface.tsx` | U3 |
+| `components/ui/message-scroller.tsx` | 工具手记、媒体交付交互测试、对话视图 | U3 |
+| `components/ui/message.tsx` | 会话宿主, `components/chat/AnsweredQuestion.tsx`, `components/chat/CandidateSurface.tsx`, 对话视图, `媒体块`, 执行记录, `components/chat/rows/AssistantText.tsx`, `components/chat/rows/UserMessage.tsx`, `components/chat/video/AudioCandidateSurface.tsx`, `components/chat/video/VideoPresetCandidateSurface.tsx` | U3 |
 | `components/ui/popover.tsx` | `components/chat/video/TextSizeScrubInput.tsx`, `components/composer/ComposerPanelButton.tsx`, `components/results/MediaLightboxStage.tsx` | U4 |
 | `components/ui/select.tsx` | `components/chat/video/TextSizeScrubInput.tsx` | U4 |
 | `components/ui/slider.tsx` | `components/chat/video/TextSizeScrubInput.tsx` | U4 |

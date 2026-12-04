@@ -505,11 +505,11 @@ render 认领谓词带**身份维度**（ADR-079）——`render_claim_token UUI
 - chat 的精确编辑、图修订与计划提案能力以当前 Chat 合同为准；开放项归 PROGRESS。
 - "能力层 / 适配层"入架构词汇（NAMING §2）；新 op/tool 评审必须回答："这是能力层成员，还是某适配器的呈现细节？"
 
-**Related**: ADR-016（clip-spec 在本操作域的契约）、ADR-028（RunPlan）、ADR-032（Operation Model）、ADR-039（TOOL_REGISTRY）、ADR-090（受控 edit_output）；CHAT_ARCH §9；现行规范 `VIDEO_EDITOR.md` / `RECIPES.md`
+**Related**: ADR-016（clip-spec 在本操作域的契约）、ADR-028（RunPlan）、ADR-032（Operation Model）、ADR-039（TOOL_REGISTRY）、ADR-090（受控 edit_output）；现行规范 `VIDEO_EDITOR.md` / `RECIPES.md`
 
 ## ADR-034: Chat 流式与言语提交——SSE、增量散文、DeferredFrames
 
-**Status**: Decided；帧级行为与打字机规格 = `CHAT_ARCHITECTURE.md` §8，数组顺序 = ADR-108。
+**Status**: Decided；帧级行为与打字机规格 = `CHAT_ARCHITECTURE.md` §4，数组顺序 = ADR-108。
 
 **Decision**:
 1. `POST /chat` 是唯一意图面；按 `Accept: text/event-stream` 提供 SSE，JSON 客户端保留同一终态语义。非 SSE 重试不得盲目重放会重复落用户消息的 POST。
@@ -858,7 +858,7 @@ render 认领谓词带**身份维度**（ADR-079）——`render_claim_token UUI
 7. 输入组、附件 chips、问题 dock、免责声明与 placeholder 是稳定解剖；placeholder 只教授真实存在的 @mention/上传能力，按注册表内容区分 assets/nodes，不承诺 slash 命令。
 8. 点阵只属于 FlowView；dock 与消息流不复制。免责行指向真实发布前检查风险，不被模型当作言语模板。
 
-**Related**: ADR-041/053/056/058/070/073/108/110/118/122；`docs/CHAT_ARCHITECTURE.md` §1/§8。
+**Related**: ADR-041/053/056/058/070/073/108/110/118/122；`docs/CHAT_ARCHITECTURE.md` §1、§4。
 
 
 ## ADR-052: 对话工作流母蓝图——厚 agent + 双引擎分离 + brief 账本 + ask 一等动作 + 当前计划呈现 + 有界 loop 节点
@@ -893,7 +893,7 @@ render 认领谓词带**身份维度**（ADR-079）——`render_claim_token UUI
 
 ## ADR-053: 提问机器形态律 + 插话支持——文字问对话形态 / 选项问阻塞形态 / 判定结算与提醒尾
 
-**Status**: Decided (2026-09-04；详细契约 `CHAT_ARCHITECTURE.md`；规格 = CHAT_ARCH §8.5 + DIALOG_WORKFLOW §6)
+**Status**: Decided (2026-09-04；详细契约 `CHAT_ARCHITECTURE.md`；规格 = CHAT_ARCH §4 + DIALOG_WORKFLOW §6)
 
 **Decision**:
 
@@ -906,7 +906,7 @@ render 认领谓词带**身份维度**（ADR-079）——`render_claim_token UUI
 **Consequences**:
 
 - 文字问待决不改变任何 chrome 的可见性——dock 三可见性态（坍缩 / 展开 / 隐藏，ADR-051 条款 7）与文字问正交；选项问待决 = 阻塞 morph（输入行 / 免责行让位），其余 chrome 不动——待决提问唤回隐藏 dock 的触发不变。
-- 判定结算行全部走既有 `ChatResponse.answered_question` 通道，前端零新管线；freeform 判定答案 = 用户原话全文。
+- 判定结果写入对应 Turn 的问答块，freeform 回答保留用户原话。
 - `allow_freeform` schema 字段保留为「本题欢迎自由文本」的元数据（prompt 层对齐用），不再驱动任何强制映射。
 - interrupt 三应答不变（选项 / freeform / 默认过期），插话期间 run 保持 parked；`expire_stale_interrupts` TTL 语义不动；interrupt 问的 pill 承载 run 自己的提问（非 interrupt 选项问 morph 走输入行）。
 
@@ -915,7 +915,7 @@ render 认领谓词带**身份维度**（ADR-079）——`render_claim_token UUI
 - **插话由代码关键词表判定**（"顺便" / "另外"等）：否决——关键词表是新的启发式方言；判定本就是 LLM 的活，代码只做结算。**翻案条件**：无。
 - **`pending_disposition` 做成第五提案态**：否决——判定对象是「这条消息与待决的关系」，与「这条消息要什么动作」正交；并入提案会污染四态判别式的每个分支。**翻案条件**：出现必须与提案联合判定的真实案例。
 
-**Related**: ADR-052（判词 5 提问策略——本条为其落地形态）/ ADR-051（条款 3 形态律以本条为准）/ ADR-041（dock 三可见性态不受提问影响）/ CHAT_ARCH §8.5（规格落点）/ DIALOG_WORKFLOW §6（不变量登记）/ NAMING N-49（提问机器词汇批）/ 详细契约 `CHAT_ARCHITECTURE.md`
+**Related**: ADR-052（判词 5 提问策略——本条为其落地形态）/ ADR-051（条款 3 形态律以本条为准）/ ADR-041（dock 三可见性态不受提问影响）/ CHAT_ARCH §4（规格落点）/ DIALOG_WORKFLOW §6（不变量登记）/ NAMING N-49（提问机器词汇批）/ 详细契约 `CHAT_ARCHITECTURE.md`
 
 ---
 
@@ -1008,7 +1008,7 @@ render 认领谓词带**身份维度**（ADR-079）——`render_claim_token UUI
 6. 一切可见消息按 conversation `messages.seq` 排序；created_at 只用于时刻/耗时，不作第二排序键。SSE 与回放共用 reducer，终态不能靠时间戳猜顺序。
 7. 打字机 drain、DeferredFrames、首显收段和稳定 birthKey 是跨路径共同约束；不能用“整回合状态行”吞掉当前活动或让散文瞬移。
 
-**Related**: ADR-034/057/060/069/073/099/108/110/133；`docs/MENTIONS.md` / `docs/CHAT_ARCHITECTURE.md` §8。
+**Related**: ADR-034/057/060/069/073/099/108/110/133；`docs/MENTIONS.md` / `docs/CHAT_ARCHITECTURE.md` §4。
 
 
 ## ADR-059: 图持久化分裂 flush 律——SQLAlchemy 无 relationship 不排序裸 FK 混插
@@ -1230,7 +1230,7 @@ render 认领谓词带**身份维度**（ADR-079）——`render_claim_token UUI
 6. **终态不例行 remount、不例行 refit**：checkpoint/run 收官使用稳定语义身份与原位过渡；render key 与语义 id 分家。任何恢复性 remount 都不能成为常规收尾，也不能在用户未发起时移动相机。
 7. 项目 REVIEW/DRAFT 的呈现只依据真实可交付世界； cancelled 从可见投影退役，真实 failed 保留安静告警。
 
-**Related**: ADR-057/073/079/093/096/108/110/135/141；CHAT_ARCH §8 与相机律。
+**Related**: ADR-057/073/079/093/096/108/110/135/141；CHAT_ARCH §4 与相机律。
 
 ## ADR-075: 画布媒体跟源比例 + 分档加宽——真实像素是形状真值
 
@@ -1513,7 +1513,7 @@ Stream 语义：回合内 **append-oriented**，非 last-write-wins；至少表�
 
 **三概念分家**：`phase` 保留，但定义为 **System Status**（宏观态）——System Status = 系统处于什么大状态；Agent Activity = Agent 在做什么工作；Assistant Conversation = Agent 在对用户说什么。phase 不再是 Activity container。
 
-绝对约束：**SSE 打字机律不可破**——活动帧与散文打字机节拍共存，任何改动不得让散文整段瞬移（CHAT_ARCH §8.6）。
+绝对约束：**SSE 打字机律不可破**——活动帧与散文打字机节拍共存，任何改动不得让散文整段瞬移（CHAT_ARCH §4）。
 
 ### 4. Authorization Doctrine（现行）
 
@@ -1599,7 +1599,7 @@ Lifecycle Projection       Execution Runtime
 ### Consequences
 
 - **Lifecycle Projection 座位**：`app/pipeline/lifecycle.py`（纯核 + 装配器，MODULE_ARCH §7.1）；CONFIRMATION_READY 四合取（PLAN_READY ∧ ConfirmationScopeReady ∧ ChargeSemanticsReady ∧ NoActiveConflictingRun，payload-existence 捷径永禁）；素材处理中 Review Surface 不出现、PLAN_READY 同拍出现、CONFIRMATION_READY=false 时 Confirm disabled；客户端零 lifecycle 推导（无 `hasDraftGraph` 族旧谓词）。
-- **Activity Projection 座位**：`agents/tool_loop.py` typed `LoopEvent`（内核只说发生了什么）+ `chat/activity.py` 纯投影器（kind 用户语义四值，MODULE_ARCH §7.1）+ `assistant.activity` SSE 帧 + dock `ActivityStream` 组件；相位帧保留（并行渲染），打字机律不破。
+- **Activity Projection** 工具执行时记录脱敏回执，`chat/turn_projection.py` 将回执聚合为 action_run。历史 Turn 与直播更新共用该投影，WorkFold 负责展示。
 - **Presentation Contract 归位**：Confirm/Start 唯 dock pill（无 Canvas Confirmation Seat）；`lib/lifecycleStamp.ts` 三态谓词（stamp missing = unknown ≠ ready，无 fallback-to-true）；confirm/running 两腿由戳派生（`confirmActive = intentReady && isPlanReady(lifecycle) && !runAttached`，无 phase 状态机）；System Status 相位面 = 基座 Thinking… + 分镜跨度三相位 + 显式清除帧（ADR-133：通用 LLM 黑盒窗不设别名），永不建相位帧 → lifecycle readiness 正向锁；**「lifecycle 键恒在」不变量**（graph 响应零节点也补戳）；**run 活性/存在是 transport 事实，非 lifecycle 推导**（合法读者在册：ChatDock `runAttached` / `projects.$id.index` `hasRuns` / `runActive`——禁补戳读者）；`render_superseded` 入 `USER_ERROR_LINES`；ChatDock normalize* 族住 `chatProtocol.ts`；无 `_DOCUMENT_CONFIRM_PX` 几何债。
 - **Confirmation Doctrine 统一实现座位**：deterministic scope classifier（零 op 词汇纯核 + 装配器）按 resulting paid scope 裁决 continuation / expansion / unproven，绝不按 operation 名称猜测；unproven 失败闭，`/generate` 在余额检查前返回机器可读 `scope.unproven`。呈现与授权按 ADR-117/139 分流：auto 只在制作意图、呈现与全部守卫成立时免批准拍，ask 与守卫线走确认；Start 服务端 `evaluate_start_gate` 是唯一强制点，dock pill 与口头/typed answer 共用同一机器。
 - **依赖方向座位（四族合法缝，§6 唯一通道）**：① trigger fires（run_completed / run_failed / craft_decompiled）→ `pipeline/trigger_events.py` 白名单事件缝（白名单冻结，扩名单 = ADR 评审；fire-and-forget 未注册 = 静默降级永不 pipeline 失败；`app.main` / `app.worker` 两组合根双注册）；② 同步会话写四命令（dock_interrupt_question / finalize_bailed_runs / seed_project_prompt / discard_unanswered_plan）→ `pipeline/conversation_bridge.py` 显式 protocol（未注册 fail-loudly）；③ 会话读四助手 → `platform/conversation_context.py` 只读协议座；④ 完整 chat 回合（POST /outputs/{id}/regenerate）→ 端点住 `chat/routes.py`（URL/method/OpenAPI 不变）。`build_context` 住 `chat/context.py`（各层自装上下文）。pipeline→chat import 清零、跨模块私有 import 清零、零新增 deferred import 仍是依赖方向合同；由组合根启动、代码审查和相关真实旅程验收，不设独立静态源码门禁。
@@ -1827,7 +1827,7 @@ verify 回退的 best-not-last restore 与 run 内重试 = **产物从未交付*
 
 **Consequences**: live-only 重复类 bug 结构性不可能（对账一处不缺）；起始句成为普通言语行——刷新一致由消息机制天然兑现，零持久化新机；零 LLM 开工道的沉默是诚实形态而非缺失。零 schema 变更；W2~W5 均触 prompt 面，须由相关真实旅程复核。验收 = 复现剧本 live 无重复 + LLM 开工道（口头 yes / Start pill 同进 start_run 回合）开工句流式出现且刷新后仍在 + echo dedup 回归（计划回声不双显）+ 打字机律回归（开工句不瞬移）。
 
-**Related**: ADR-058（展示文案二源律——言语来源纪律的母法）/ ADR-073（收据层级与时序律）/ ADR-080（界面语言唯一 owner）/ ADR-095（三寄存器律——§3 准入门的寄存器细化）/ CHAT_ARCH §8.6（信封权威与打字机律）/ §8.7（run 段时序律）
+**Related**: ADR-058（展示文案二源律——言语来源纪律的母法）/ ADR-073（收据层级与时序律）/ ADR-080（界面语言唯一 owner）/ ADR-095（三寄存器律——§3 准入门的寄存器细化）/ CHAT_ARCH §3–4（正文归属、工作手记与打字机）
 
 ## ADR-094: 方向否决资格护栏——能力范围内的性状永不作否决依据 + 分镜呈现律
 
@@ -1887,7 +1887,7 @@ trigger beat ① 的引号示例判句整删，替换为 §1 护栏的抽象表�
 
 **Consequences**: 记录面干净——入库行无一「像言语的非言语」；处理中的几分钟行文本说真话（工序级）；两面词汇一致。零 schema 变更（stage 走 `asset.meta`）。验证 = live 走查（上传素材观察工序推进文案）+ 刷新一致性 + 纯测试（stage 写入/清除/读容忍）。
 
-**Related**: ADR-093（根律——本 ADR 是其 §3 准入门的寄存器细化）/ ADR-058（展示文案二源律）/ ADR-087 §3（活动投影——日志面的另一族）/ CHAT_ARCH §8.6（前端渲染律）§8.7（RunTaskList 状态行）
+**Related**: ADR-093（根律——本 ADR 是其 §3 准入门的寄存器细化）/ ADR-058（展示文案二源律）/ ADR-087 §3（活动投影——日志面的另一族）/ CHAT_ARCH §4（WorkFold 与活跃状态行）
 
 ## ADR-096: 渲染所有权与就绪语义——运行期仲裁废止，编译静态所有权 + 就绪对账
 
@@ -2018,7 +2018,7 @@ Artifact ≠ 第二套 DAG：分组不产新边、不改 rank、不改依赖；�
 
 ## ADR-099: Agent 交互架构——世界事实、决策、言语与代码守卫
 
-**Status**: Decided；固定选项唯一座位 = ADR-100，trigger-only 建议合同 = CHAT_ARCHITECTURE §8.5/§8.8，剩余验收 = VERIFICATION §4.1。
+**Status**: Decided；固定选项唯一座位 = ADR-100，trigger-only 建议合同 = CHAT_ARCHITECTURE §4，剩余验收 = VERIFICATION §4.1。
 
 **Decision**:
 1. **四层边界**：World Truth 由代码与世界状态盖章；Decision 由 LLM 在结构化产品语义形态中选择；Speech 由 LLM 自由表达；Code Guard 独立校验付费、权限、删除、参数和版本。工具观察只携带世界事实与法条座位，不携带可转述的言语草稿。
@@ -2034,7 +2034,7 @@ Artifact ≠ 第二套 DAG：分组不产新边、不改 rank、不改依赖；�
 
 ## ADR-100: 选项唯一座位——消息流零选项，固定选项全归 dock（ADR-081 恢复全强度）
 
-**Status**: Decided；现行规则归 CHAT_ARCHITECTURE §8.5/§8.8；实现差异与剩余验收归 VERIFICATION.md §4.1
+**Status**: Decided；现行规则归 CHAT_ARCHITECTURE §4；实现差异与剩余验收归 VERIFICATION.md §4.1
 
 **Decision**:
 
@@ -2092,7 +2092,7 @@ Artifact ≠ 第二套 DAG：分组不产新边、不改 rank、不改依赖；�
 5. 终态工具仍需非空合法散文的护栏按当前 schema/loop 执行；空散文修复是兜底，不得借此恢复“每次 read 都说话”的机械节奏。
 6. 观测看答复质量与真实等待，不以 checkpoint 数量为目标。零 checkpoint 的单读直出合法。
 
-**Related**: ADR-084/085/093/099/102/108/109/110；`docs/CHAT_ARCHITECTURE.md` §8。
+**Related**: ADR-084/085/093/099/102/108/109/110；`docs/CHAT_ARCHITECTURE.md` §4。
 
 
 ## ADR-106: 素材形态 = 本地聚合判定 + LLM 语义——speaker_map 判定层定型与剪辑复用座
@@ -2509,7 +2509,7 @@ configs `billing.always_confirm_above`（默认 5000）：方案 fold high 端�
 3. loop 内核 `on_observe` 钩子随唯一消费者（`chat/system_status.py`，整删）退役而删除——内核自带律：无消费者的事件是等待漂移的谎言；`ReadAccepted` 仍骑 `on_loop_event`，Activity 投影不受影响。
 4. 新相位准入：它必须命名一段结构性不同的真实活动，且该活动没有更诚实的通道（Activity / prose）——通用决策窗别名永不复活。
 
-**Consequences**: 读后决策窗与回复生成窗回到基座词，窗口时长不变、词不再怪；前端未知相位落 `defaultValue` 回退基座（`ActivityStream.tsx`），新旧端互撞零风险。分镜跨度的真相位机制不受影响。
+**Consequences** 读后等待模型决策时，末尾工具行进入 thinking。下一项操作沿用这行，过程说明或最终回复将其封口。
 
 **Related**: ADR-087 §1（三通道分家——相位面的归宿）/ ADR-110（段聚合——收据行接管「干完了」的证明）/ ADR-129（分镜跨度——真相位的唯一在册族）
 

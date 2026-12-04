@@ -28,7 +28,7 @@ curl --noproxy '*' -fsS http://localhost:3001/health
 
 用户选择保留原库，忽略文件 `.env` 仅切换 `DATABASE_URL` 的库名。原库仍是 445 个项目、429 个作品版本、235 个 Output、201 条 WorkflowRun 和 443 个 GraphNode；接手及收尾计数一致。未对它执行升级、导入或清理。启动器先做同款只读 schema 检查，冷起本地容器时等待 Postgres 就绪。原库下实跑启动器返回 1，保全了既有服务和错误日志。
 
-切换后的默认入口使用现有 3000 Web、8000 API、Worker 和 3001 Renderer。Chrome 登录测试身份，读项目列表、详情、AgentThread 历史、v1 与保存的交付，读接口返回 200。预览播放、硬刷新后重播、成片 Lightbox 播放均观察到媒体时钟前进，页面异常数为零。导航取消过媒体和 Skills 请求。Renderer health 报告 macOS 隔离，真实 ExportJob 各认领一次。Worker 的支付告警接收人未配置。旧库私人作品的逐项读取、全栈 Docker 重建和停掉用户正在使用的服务再从零启动均未验证。本次复用已有端口；启动器在通过预检后仍有全机进程清理行为。[Chrome 与 API 回执](acceptance.json)
+切换后的默认入口使用现有 3000 Web、8000 API、Worker 和 3001 Renderer。Chrome 登录测试身份，读项目列表、详情、会话宿主 历史、v1 与保存的交付，读接口返回 200。预览播放、硬刷新后重播、成片 Lightbox 播放均观察到媒体时钟前进，页面异常数为零。导航取消过媒体和 Skills 请求。Renderer health 报告 macOS 隔离，真实 ExportJob 各认领一次。Worker 的支付告警接收人未配置。旧库私人作品的逐项读取、全栈 Docker 重建和停掉用户正在使用的服务再从零启动均未验证。本次复用已有端口；启动器在通过预检后仍有全机进程清理行为。[Chrome 与 API 回执](acceptance.json)
 
 实际播放文件保留横图 v2 的模型观察窗口、横图 v3 的正式交付以及使用竖图的第二份正式交付。三者均为公开测试用合成素材。[插图后局部预览](landscape-v2-preview.mp4) · [左移后的横图成片](landscape-v3-output.mp4) · [独立竖图成片](portrait-image-v3-output.mp4)
 

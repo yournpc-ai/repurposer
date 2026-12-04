@@ -9,7 +9,7 @@
 import { useTranslation } from "react-i18next"
 
 import { cn } from "@/lib/utils"
-import { shouldAnimateEntrance } from "./timeline/reveal"
+import { shouldAnimateEntrance } from "./video/presentation"
 
 interface AnsweredQuestionProps {
   /** Human question line (already localized / user data). */

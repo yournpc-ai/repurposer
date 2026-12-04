@@ -7,11 +7,7 @@
    ``inspect_timeline`` and ``inspect_clip`` (never rewinding
    ``turn._inspected_version``), and ``preview_range`` ``pending_media`` errors
    name the exact unready ``clip_id[kind]`` entries.
-3. Domain-layer ``quiet_interim`` whitelist on ``PLAN_READ_TOOLS`` and
-   ``read_conversation_context`` leaves only ``export_video`` able to emit
-   mid-turn milestone prose while keeping ``ChatTool.quiet_interim`` kernel
-   default ``False``.
-4. Schema-directed object normalization in ``app.agents.arguments`` converts
+3. Schema-directed object normalization in ``app.agents.arguments`` converts
    stringified JSON objects and empty strings at strictly-object schema nodes
    (preserving string-accepting unions and nullable semantics).
 """
@@ -497,41 +493,7 @@ async def test_preview_range_pending_media_error_names_unready_clips(monkeypatch
     assert "clp_speech_scene_2[speech]" in obs.text
 
 
-# ── Fix 3: Domain quiet_interim whitelist ──────────────────────────────────
-
-
-def test_plan_read_tools_and_conversation_context_enforce_quiet_interim_whitelist():
-    non_terminal = [t for t in PLAN_READ_TOOLS if not t.terminal]
-    unmuted = {t.name for t in non_terminal if not t.quiet_interim}
-    assert unmuted == {"export_video"}
-
-    by_name = {t.name: t for t in PLAN_READ_TOOLS}
-    for must_be_quiet in (
-        "align_recording",
-        "review_video",
-        "show_music_candidates",
-        "select_music",
-        "show_voice_candidates",
-        "select_voice",
-        "prepare_video_materials",
-        "probe_reference_video",
-        "inspect_source_frames",
-        "get_video_version",
-        "inspect_timeline",
-        "inspect_clip",
-        "preview_range",
-        "create_video",
-    ):
-        assert by_name[must_be_quiet].quiet_interim is True
-
-    assert conversation_context_tool().quiet_interim is True
-
-    # ToolLoopAgent kernel default remains quiet_interim=False for non-chat callers
-    generic = ChatTool(name="generic_probe", description="probe", params_model=None)
-    assert generic.quiet_interim is False
-
-
-# ── Fix 4: Schema-directed object normalization ────────────────────────────
+# ── Schema-directed object normalization ────────────────────────────
 
 
 def test_normalize_arguments_coerces_stringified_objects_and_respects_unions():

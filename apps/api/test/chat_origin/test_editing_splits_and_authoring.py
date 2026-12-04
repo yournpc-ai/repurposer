@@ -57,7 +57,7 @@ async def test_new_opening_does_not_inherit_historical_skill(database, monkeypat
         await db.commit()
         llm, frames = await scripted_chat(database, monkeypatch, owner, project, "save the draft",
                                           [tool("answer", {}, "Ready.")], conversation_id=str(conversation.id))
-        opening = await db.get(Message, UUID(frames[-1][1]["user_message"]["id"]))
+        opening = await db.get(Message, UUID(frames[-1][1]["turn_id"]))
         assert not (opening.intent or {}).get("skill")
         assert "read_skill_reference" not in {t["function"]["name"] for t in llm.calls[0]["tools"]}
 

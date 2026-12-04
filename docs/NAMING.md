@@ -133,7 +133,7 @@
 | N-06 | 六模块包 + routes 入住模块 | `routers/` 平顶解散，模块自包含（routes + service + 逻辑）；skills/tools 永无 routes | §1 规则7 |
 | N-07 | `services/` 目录废除 | 18 文件混四个架构层；按层分家（pipeline/chat/skills/tools/memory/platform） | §1 规则7 |
 | N-22 | 应用区 | Studio 是应用空间名。 | §2 |
-| N-26 | chat 流式词族：delta = 散文预览增量，envelope = 终帧信封 | 流式三层各一词：LLM 原始片 = fragment（`on_delta(fragment)` 入提取器）；解码后散文增量 = **delta**（SSE 帧 `assistant.delta`，纯预览，非事实源）；终帧 = **envelope**（`turn.completed`/`turn.failed`，完整 ChatResponse，永远权威）。机制名：`ProseDeltaExtractor`（唯一散文提取入口）、`MiniMaxClient.generate_stream`、service 拆分 `prepare_chat_turn`/`execute_chat_turn`、前端 `streamChat`。禁 chunk/token 混用（chunk 是 HTTP/LLM 传输单位，token 是计费单位，delta 才是渲染单位）（ADR-034） | §1、§5 |
+| N-26 | Chat 流式正文 | Provider 传入 fragment，经两态判别与脱敏后，reply.delta 按 Unicode 偏移追加到 final_reply。turn.settled 携带 TurnView。 |
 | N-27 | Persona 与 speaker | 前者为用户资料，后者是素材中的说话人。 | §2 |
 | N-28 | Persona 配置 | `persona.brand` 保存皮肤，`persona.voice` 保存音色绑定，历史资料沿用这些名称。 | §2 |
 | N-29 | "班组/班底"式自造词禁令 + agent 正名 | 需要解释才能懂的自造词违反 §1 规则6；LLM 决策单元直接叫 agent（Mastra/Agno/Anthropic 行业标准词）；决策体共享层归 `app/agents/`（ADR-039 四分）；`SkillEntry.kind`（skill/tool 值）字段不存在。能力层定词与 LLM 禁 import 铁律的现行形态见 N-42 | §1 |

@@ -36,7 +36,7 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
         tool("generate_video", {"shots": [revised, second]}),
         tool("answer", {}, "The ferry shot is ready. The presenter shot failed."),
     ])
-    question = frames[-1][1]["assistant_message"]
+    question = frames[-1][1]["turn"]["active_dock"]
     assert "2 shots" in question["question"]["question"]
     assert question["question"]["allow_freeform"]
     async with database() as db:
@@ -86,7 +86,7 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
 
         async def check_revision_ownership(**kwargs):
             async with database() as recovering_worker:
-                key = editor_lock_key(UUID(question["turn_id"]))
+                key = editor_lock_key(UUID(frames[-1][1]["turn_id"]))
                 assert not await recovering_worker.scalar(select(func.pg_try_advisory_xact_lock(key)))
             return await original_generate(**kwargs)
 
@@ -94,7 +94,7 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
             patch.setattr(llm, "generate_with_tools", check_revision_ownership)
             changed = await client.post(path(question), json={"kind": "freeform", "text": "Push toward the ferry."})
         assert changed.status_code == 200, changed.text
-        replacement = changed.json()["follow_up"]
+        replacement = changed.json()["turn"]["active_dock"]
         assert revised["camera"] in replacement["question"]["question"]
         assert "Push toward the ferry." in str(llm.calls[1]["messages"])
         assert not submitted
@@ -121,8 +121,8 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
                 assert facts["reserved_credits"] == 0
                 assert facts["charged_credits"] == (job.authorized_credits if job.status == "succeeded" else 0)
             assert await db.scalar(select(func.count()).select_from(CreditTransaction).where(CreditTransaction.kind == "capture")) == 1
-            history = await client.get(f"/api/v1/chat/conversations/{question['conversation_id']}/messages")
-            assert sum(block["kind"] == "video_preview" for row in history.json()["items"] for block in row.get("blocks") or []) == 1
+            history = await client.get(f"/api/v1/chat/conversations/{frames[-1][1]['conversation_id']}")
+            assert sum(entry["block"]["kind"] == "video_preview" for turn in history.json()["turns"] for entry in (turn.get("delivery") or {}).get("blocks", [])) == 1
         preview = await client.get(f"/api/v1/projects/{other_project}/video/{snapshot.id}/preview")
         assert preview.status_code == 200 and preview.json()["digest"] == snapshot.digest
         materials = await client.get("/api/v1/assets/library/materials")
@@ -150,7 +150,7 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
                               "layout_preset": "fullscreen", "source_start_seconds": 0, "source_end_seconds": 2}),
         tool("answer", {}, "Inserted the ferry shot."),
     ], mentions=[{"type": "asset", "id": str(asset.id), "label": asset.title}])
-    assert new_frames[-1][1]["conversation_id"] != question["conversation_id"]
+    assert new_frames[-1][1]["conversation_id"] != frames[-1][1]["conversation_id"]
     assert revised["camera"] in str(llm.calls[0]["messages"])
     from app.editing.store import get_video_version
 

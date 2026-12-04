@@ -82,7 +82,7 @@
 | apps/api/app/chat | editor.py、editor_recovery.py、plan_turn.py、prompts.py、service.py |
 | apps/api/app/tools/video | preview.py、review.py |
 | apps/api/test/core | test_delivery.py、test_editor_split.py、test_previews.py、test_provider_tools.py |
-| apps/web/src/components/chat | AgentThread.tsx、timeline/history.ts、timeline/history.test.ts |
+| apps/web/src/components/chat | 会话宿主与消息投影 |
 | apps/web/src/lib/i18n/locales | en.ts、zh.ts |
 | docs | CHAT_ARCHITECTURE.md、PROGRESS.md、RENDERING.md、VERIFICATION.md、VIDEO_EDITOR.md、VIDEO_PROJECT.md |
 | docs/tasks | new-agent.md |

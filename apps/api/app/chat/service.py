@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 import structlog
 from fastapi import HTTPException, status
 from sqlalchemy import delete, or_, select
@@ -24,9 +24,7 @@ from app.models.schemas import (
     Brief,
     BriefSlot,
     BriefSlotSource,
-    ChatMessageResponse,
     ChatRequest,
-    ChatResponse,
     ChatTurnStopRequest,
     Option,
     ProjectBrief,
@@ -114,14 +112,6 @@ def _draft_from_persona_echo(text: str) -> str:
         "I drafted this in your persona's style — start it as-is, or tell "
         "me the topic in one line and I'll re-angle it."
     )
-
-
-def _bare_question(message: Message) -> str:
-    """The question row's BARE question (ask 三分解剖 ②): the payload's
-    ``question`` when the row carries one, else its content (legacy rows and
-    prose-less questions store the bare question AS the content — read
-    tolerance, same doctrine as the payload's other upgrades)."""
-    return (message.question or {}).get("question") or message.content or ""
 
 
 def _ask_content(ask: QuestionProposal, *, has_dock_options: bool = False) -> str:
@@ -1172,10 +1162,6 @@ async def settle_creative_reply(db, message, answer, *, cancelled=False):
         opening.turn_state = "settled"
     if not cancelled:
         await record_creative_answer(db, message)
-    elif activity_id := (message.intent or {}).get("ask_activity_id"):
-        activity = await db.get(Message, UUID(activity_id))
-        activity.intent = {**activity.intent, "frame": {**activity.intent["frame"],
-            "status": "cancelled", "call_state": "cancelled", "cancelled_at": message.answer["answered_at"]}}
     return True
 
 
@@ -1213,19 +1199,10 @@ async def record_creative_answer(db, message):
             goal = {**goal, "wants_delivery": asks_for_export(words)}
     working["active_goal"] = goal
     store_working_context(conversation, working)
-    activity_id = (message.intent or {}).get("ask_activity_id")
-    if activity_id:
-        activity = await db.get(Message, UUID(activity_id))
-        frame = activity.intent["frame"]
-        activity.intent = {**activity.intent, "frame": {**frame, "status": "completed", "call_state": "completed",
-            "key": "chat.activity.askUserDone", "settled_at": answer["answered_at"], "receipt": {"kind": "ask_user", "question": question.question,
-                "decisions": decisions}}}
-        return activity
-    return None
 
 
 def opening_state_after(message):
-    if message is not None and message.question and not message.answer and (message.intent or {}).get("ask_activity_id"):
+    if message is not None and message.question and not message.answer and ((message.intent or {}).get("inline") or (message.intent or {}).get("media_permission")):
         return "in_flight"
     return "settled"
 
@@ -1268,7 +1245,7 @@ async def _continue_chat_answer(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
     try:
         reply = answered_message.answer["text"] or "(The user skipped this question.)"
-        opening = await db.get(Message, turn_id) if turn_id else None
+        opening = await db.get(Message, answered_message.turn_id) if answered_message.turn_id else None
         mentions = []
         attachments = []
         if opening is not None:
@@ -1290,6 +1267,7 @@ async def _continue_chat_answer(
         )
         if turn_id is not None:
             opening = await _lock_turn_for_final_commit(db, turn_id)
+            await settle_streamed_prose(db, opening, follow_up)
             opening.turn_state = opening_state_after(follow_up)
     except BaseException:
         await db.rollback()
@@ -1437,7 +1415,19 @@ async def answer_question(
                         _backfill_brief_slot(project, question.slot, say)
             if turn_id:
                 opening = await _lock_turn_for_transcript_write(writer, turn_id)
-                opening.turn_state = "in_flight"
+                if media_permission or (message.intent or {}).get("inline"):
+                    opening.turn_state = "in_flight"
+                else:
+                    from app.chat.turn_projection import question_pairs
+                    opening.turn_state = "settled"
+                    next_opening = await _create_message(writer, conversation.id, "user", message.answer["text"] or "",
+                        mentions=opening.mentions, attachments=opening.attachments,
+                        intent={**{key: value for key, value in (opening.intent or {}).items() if key in ("language", "skill")},
+                                "qa": question_pairs(message.question, message.answer), "reasoning_effort": data.reasoning_effort, "answered_question_id": str(message.id), "run_id": run_id})
+                    next_opening.turn_state = "in_flight"
+                    turn_id = next_opening.id
+                    message.intent = {**(message.intent or {}), "answer_turn_id": str(turn_id)}
+            message.intent = {**(message.intent or {}), "revision_seq": await alloc_message_seq(conversation.id, writer)}
             await writer.commit()
         message = await db.get(Message, message_id, populate_existing=True)
         conversation = await db.get(Conversation, message.conversation_id, populate_existing=True)
@@ -1497,8 +1487,8 @@ async def answer_question(
     elif question.kind == "question":
         from app.providers.llm.base import bind_reasoning_effort
 
-        activity_run_id = ((activity.intent or {}).get("run_id") if activity is not None else None)
-        run_id = (activity_run_id if isinstance(activity_run_id, str) and activity_run_id else None) or run_id or str(uuid4())
+        activity_run_id = (source.intent or {}).get("run_id") if (source.intent or {}).get("inline") else None
+        run_id = (activity_run_id if isinstance(activity_run_id, str) and activity_run_id else None) or run_id or str(turn_id)
         with (
             bind_conversation_turn(
                 conversation_id=conversation.id, turn_id=turn_id or message.id,
@@ -1701,7 +1691,6 @@ async def prepare_chat_turn(
             raise HTTPException(404, "Asset not found")
     request.message, runtime_objects = await resolve_runtime_selection(db, project, request.message)
     if request.first_message:
-        # The sequence counter also survives a zero-visible Stop retraction.
         # Allocate the opener's sequence in this transaction so an admission
         # failure before commit cannot consume the handoff.
         counter = await db.get(MessageSeqCounter, conversation_id)
@@ -1725,7 +1714,10 @@ async def prepare_chat_turn(
             detail={"code": "skill.unavailable", "message": str(exc)},
         ) from None
 
-    intent = {"skill": skill.model_dump(mode="json")} if skill else {}
+    from app.ui_locale import current_ui_language
+    intent = {"language": current_ui_language() or project.language or "en", "reasoning_effort": request.reasoning_effort}
+    if skill:
+        intent["skill"] = skill.model_dump(mode="json")
     if runtime_objects:
         intent["runtime_objects"] = runtime_objects
     if request.template_version_id is not None:
@@ -1751,54 +1743,10 @@ async def prepare_chat_turn(
         mentions=[m.model_dump(mode="json") for m in request.mentions],
         intent=intent or None,
     )
-    # Turn identity, first beat (交互完整性批 A): the user row owns the
-    # turn's in-flight marker from HERE, and prepare's own commit below makes
-    # it durable BEFORE the agent turn runs — input durability is never again
-    # bound to the turn's outcome (the 2026-09-16 incident: a mid-turn death
-    # rolled the user's words back with everything else, and the racing
-    # trigger read an empty conversation). The turn's final commit stamps
-    # 'settled'; failure stamps 'failed', explicit Stop settles atomically at
-    # the client-visible frontier (cancelled/retracted).
+    # Commit the opening before model work so Stop can acquire its row lock.
     user_message.turn_state = "in_flight"
 
     history = await list_conversation_messages(db, conversation_id)
-    # Deterministic autoResume (zero LLM): while a question is pending,
-    # the user's free text settles it ONLY on an unambiguous option hit
-    # (letter / number / verbatim label — ADR-053: the "any text =
-    # freeform answer" masking is retired; every other message is judged
-    # by the intent router / chat intent agent in context, and only a
-    # judged answer settles the row — an interjection leaves it pending
-    # and the reply gets the reminder tail).
-    answered_question: Message | None = None
-    if pending is not None:
-        pending_payload = QuestionPayload.model_validate(pending.question)
-        if pending_payload.kind == "question" and not (pending.intent or {}).get("media_permission"):
-            matched = _match_option(request.message, pending_payload.options)
-            if matched is not None and await settle_creative_reply(db, pending, AnswerPayload(
-                kind="option", option_id=matched.id, text=matched.label, answered_at=datetime.now(UTC),
-            )):
-                answered_question = pending
-                # The durable user row owns its turn; this explicit association
-                # lets live and history suppress only its duplicate option bubble.
-                user_message.intent = {
-                    **(user_message.intent or {}),
-                    "answered_question_id": str(pending.id),
-                }
-            if (
-                answered_question is not None
-                and pending_payload.slot is not None
-                and project is not None
-            ):
-                # ask 一等动作的 autoResume 回填 (ADR-052 B2 D2-C1): same
-                # user-stated backfill as the answer endpoint — the plan
-                # path dispatch below then re-judges on the enriched brief.
-                _backfill_brief_slot(
-                    project,
-                    pending_payload.slot,
-                    (pending.answer or {}).get("text") or request.message,
-                )
-            await db.flush()
-
     from app.chat.video_turn_seats import short_video_confirmation
 
     if not (request.attachments or request.mentions or request.skill or request.template_version_id or runtime_objects):
@@ -1912,7 +1860,7 @@ async def prepare_chat_turn(
         user_message=user_message,
         project=project,
         history=history,
-        answered_question=answered_question,
+        answered_question=None,
         skill=skill,
     )
 
@@ -1960,6 +1908,16 @@ async def _lock_turn_for_final_commit(db: AsyncSession, turn_id: UUID) -> Messag
     )
 
 
+async def settle_streamed_prose(db, opening, reply):
+    partials = await db.execute(delete(Message).where(
+        Message.turn_id == opening.id, Message.intent["type"].astext == "partial"
+    ).returning(Message.created_at))
+    first_token = partials.scalars().first()
+    if first_token is not None and reply is not None:
+        reply.intent = {**(reply.intent or {}), "reply_started_at": first_token.isoformat()}
+    opening.intent = {**(opening.intent or {}), "revision_seq": await alloc_message_seq(opening.conversation_id, db)}
+
+
 async def persist_interim_prose(
     db: AsyncSession,
     conversation_id: UUID,
@@ -1970,15 +1928,13 @@ async def persist_interim_prose(
 ) -> Message:
     """Persist one middle-of-Turn prose row and replace its trailing partial."""
     await _lock_turn_for_transcript_write(db, turn_id)
-    await db.execute(
-        delete(Message).where(
-            Message.turn_id == turn_id,
-            Message.intent["type"].astext == "partial",
-        )
-    )
-    intent: dict[str, Any] = {"type": "interim_prose"}
-    if run_id:
-        intent["run_id"] = run_id
+    intent = {"type": "interim_prose", "run_id": run_id or str(turn_id)}
+    partial = await db.scalar(select(Message).where(Message.turn_id == turn_id, Message.intent["type"].astext == "partial"))
+    if partial is not None:
+        partial.content = text
+        partial.intent = {**intent, "revision_seq": await alloc_message_seq(conversation_id, db)}
+        await db.flush()
+        return partial
     return await _create_message(
         db,
         conversation_id,
@@ -2015,6 +1971,7 @@ async def persist_partial_prose(
         or (message.intent or {}).get("type") != "partial"
     ):
         raise TurnStopped(str(turn_id))
+    message.intent = {**message.intent, "revision_seq": await alloc_message_seq(conversation_id, db)}
     message.content = (message.content or "") + text
     await db.flush()
     await db.refresh(message)
@@ -2066,10 +2023,10 @@ def _freeze_steps_on_stop(intent: dict | None) -> dict | None:
     return {**intent, "steps": frozen} if changed else intent
 
 
-async def stop_turn_at_visible_frontier(
+async def stop_turn(
     db: AsyncSession,
     user_message_id: UUID,
-    frontier: ChatTurnStopRequest,
+    request: ChatTurnStopRequest,
 ) -> str:
     """Atomically settle Stop at the client's actually visible boundary."""
     row = (
@@ -2087,119 +2044,31 @@ async def stop_turn_at_visible_frontier(
         # retract a Turn whose authoritative state is not explicitly in flight.
         return row.turn_state or "failed"
 
-    # Collect the complete set BEFORE deleting anything: the self-FK must never
-    # detach a child and hide it from the retraction sweep.
-    turn_rows = list((
-        await db.execute(
-            select(Message).where(
-                or_(Message.id == user_message_id, Message.turn_id == user_message_id)
-            )
-        )
-    ).scalars().all())
-    assistant_rows = [message for message in turn_rows if message.id != user_message_id]
-    by_id = {message.id: message for message in assistant_rows}
-
-    visible_prefix: dict[UUID, int] = {}
-    for item in frontier.prose:
-        message = by_id.get(item.message_id)
-        if message is None:
-            continue
-        count = min(item.visible_chars, len(message.content or ""))
-        visible_prefix[message.id] = max(count, visible_prefix.get(message.id, 0))
-    visible_activity = {
-        message_id
-        for message_id in frontier.activity_ids
-        if (message := by_id.get(message_id)) is not None
-        and (message.intent or {}).get("type") == ACTIVITY_ROW_TYPE
-    }
-    visible_structure = {
-        message_id
-        for message_id in frontier.structure_ids
-        if (message := by_id.get(message_id)) is not None
-        and (
-            bool(message.blocks)
-            or bool(message.question)
-            or (message.intent or {}).get("type") == "candidates_log"
-        )
-    }
-    visible_prose = {
-        message_id
-        for message_id, count in visible_prefix.items()
-        if (by_id[message_id].content or "")[:count].strip()
-    }
-
     from app.chat.conversation_context import discard_turn_context
+    from app.pipeline.export_jobs import cancel_export
+    from app.pipeline.media_jobs import cancel_media
+
     await discard_turn_context(db, row.conversation_id, user_message_id)
-
-    media_rows = {m.id for m in assistant_rows if (m.intent or {}).get("editor_media")
-                 and ((m.intent or {}).get("media_job") or (m.intent or {}).get("export_job") or (m.intent or {}).get("media_result"))}
-    for m in assistant_rows:
-        ask_activity = (m.intent or {}).get("ask_activity_id")
-        if ask_activity and m.question and not m.answer:
-            m.answer = AnswerPayload(kind="bail", text="Stopped", answered_at=datetime.now(UTC)).model_dump(mode="json")
-            visible_structure.add(m.id)
-            visible_activity.add(UUID(ask_activity))
-        permission = (m.intent or {}).get("media_permission")
-        if permission and (m.intent.get("media_receipt_id") or permission.get("recovery_quote")):
-            media_rows.add(m.id)
-            if not m.answer and m.question:
-                m.answer = AnswerPayload(kind="bail", text="Stopped", answered_at=datetime.now(UTC)).model_dump(mode="json")
-                m.intent = {**m.intent, "media_result": {"status": "cancelled"}}
-    deliveries = {m.id for m in assistant_rows if (m.intent or {}).get("delivered_version") and (m.intent or {}).get("output_refs")}
-    if media_rows:
-        project_id = await db.scalar(select(Conversation.project_id).where(Conversation.id == row.conversation_id))
-        project = await db.get(Project, project_id, with_for_update=True)
-        for message_id in media_rows:
-            if job_id := (by_id[message_id].intent or {}).get("export_job"):
-                from app.pipeline.export_jobs import cancel_export
-                await cancel_export(db, project, UUID(job_id))
-            if job_id := (by_id[message_id].intent or {}).get("media_job"):
-                from app.pipeline.media_jobs import cancel_media
-                await cancel_media(db, project, UUID(job_id))
-    members = {m.id for m in assistant_rows if ((m.intent or {}).get("frame") or {}).get("group_id")}
-    committed = bool(members) or bool((row.intent or {}).get("editor_commits")) or bool(media_rows or deliveries)
-    if not committed and not visible_prose and not visible_activity and not visible_structure:
-        await db.execute(
-            delete(Message)
-            .where(Message.id.in_([message.id for message in turn_rows]))
-            .execution_options(synchronize_session=False)
-        )
-        await db.commit()
-        return "retracted"
-
-    now = datetime.now(UTC).isoformat()
-    keep_ids = visible_prose | visible_activity | visible_structure | media_rows | members | deliveries
-    delete_ids = [message.id for message in assistant_rows if message.id not in keep_ids]
-    if delete_ids:
-        await db.execute(
-            delete(Message)
-            .where(Message.id.in_(delete_ids))
-            .execution_options(synchronize_session=False)
-        )
-    for message_id in keep_ids - media_rows - deliveries:
-        message = by_id[message_id]
-        prefix = visible_prefix.get(message_id, 0)
-        if message.content is not None:
-            message.content = message.content[:prefix]
-        if message_id not in visible_structure:
-            message.blocks = []
-            message.question = None
-            message.answer = None
-        if message_id in visible_activity or message_id in members:
-            frame = dict((message.intent or {}).get("frame") or {})
-            if frame.get("status") == "active":
-                if message_id in members or frame.get("call_state") == "awaiting_user":
-                    frame["call_state"] = "not_executed" if frame.get("call_state") == "queued" else "cancelled"
-                frame.update({"status": "cancelled", "cancelled_at": now})
-                message.intent = {**message.intent, "frame": frame}
-        frozen_child_intent = _freeze_steps_on_stop(message.intent)
-        if frozen_child_intent is not message.intent:
-            message.intent = frozen_child_intent
-    row.intent = _freeze_steps_on_stop({
-        **(row.intent or {}),
-        "stop_requested_at": now,
-        "stop_visible": frontier.model_dump(mode="json"),
-    })
+    rows = await db.scalars(select(Message).where(Message.turn_id == row.id, Message.id != row.id))
+    now = datetime.now(UTC)
+    for child in rows:
+        intent = child.intent or {}
+        if intent.get("type") == "partial":
+            child.content = child.content[:request.visible_chars] if child.id == request.reply_id else ""
+        if child.question and not child.answer:
+            child.answer = AnswerPayload(kind="bail", text="Stopped", answered_at=now).model_dump(mode="json")
+        if intent.get("export_job") or intent.get("media_job"):
+            project_id = await db.scalar(select(Conversation.project_id).where(Conversation.id == row.conversation_id))
+            project = await db.get(Project, project_id, with_for_update=True)
+            if intent.get("export_job"):
+                await cancel_export(db, project, UUID(intent["export_job"]))
+            if intent.get("media_job"):
+                await cancel_media(db, project, UUID(intent["media_job"]))
+        frame = intent.get("frame") or {}
+        if frame.get("status") == "active":
+            child.intent = {**intent, "frame": {**frame, "status": "cancelled", "call_state": "cancelled", "cancelled_at": now.isoformat()}}
+    row.intent = _freeze_steps_on_stop({**(row.intent or {}), "stop_requested_at": now.isoformat(),
+                                       "revision_seq": await alloc_message_seq(row.conversation_id, db)})
     from app.chat.editor_recovery import report_committed_edits
     await report_committed_edits(db, row, user_stopped=True)
     row.turn_state = "cancelled"
@@ -2276,39 +2145,6 @@ async def stamp_turn_failed(user_message_id) -> None:
         )
 
 
-async def mark_turn_steps_failed(user_message_id: UUID) -> list[dict[str, str]] | None:
-    """Mark any in-progress step on the opening turn row as failed so StepsPlanCard
-    survives failures and refreshes with an honest visual failure marker."""
-    from app.models.database import AsyncSessionLocal
-
-    try:
-        async with AsyncSessionLocal() as db:
-            row = await db.get(Message, user_message_id, with_for_update=True)
-            if row is None:
-                return None
-            intent = dict(row.intent or {})
-            steps = intent.get("steps")
-            if not isinstance(steps, list) or not steps:
-                return None
-            updated = []
-            changed = False
-            for item in steps:
-                if isinstance(item, dict) and item.get("status") == "in_progress":
-                    updated.append({**item, "status": "failed"})
-                    changed = True
-                else:
-                    updated.append(item)
-            if not changed:
-                return steps
-            intent["steps"] = updated
-            row.intent = intent
-            await db.commit()
-            return updated
-    except Exception as e:  # noqa: BLE001 — best-effort on failure teardown
-        logger.warning("mark_turn_steps_failed_error", turn_id=str(user_message_id), error=str(e))
-        return None
-
-
 async def persist_turn_failed_line(
     conversation_id,
     detail: str,
@@ -2316,6 +2152,7 @@ async def persist_turn_failed_line(
     *,
     run_id: str | None = None,
     checkpoint: dict[str, Any] | None = None,
+    credit_topup: dict | None = None,
 ) -> Message | None:
     """Persist a failed turn's honest line as ONE assistant row (intent
     ``{"type": "turn_failed"}``) — the live failure checkpoint's durable twin, so
@@ -2330,6 +2167,8 @@ async def persist_turn_failed_line(
             intent: dict[str, Any] = {"type": "turn_failed"}
             if run_id:
                 intent["run_id"] = run_id
+            if credit_topup:
+                intent["credit_topup"] = credit_topup
             if checkpoint:
                 intent["checkpoint"] = checkpoint
             row = await _create_message(
@@ -2366,7 +2205,7 @@ async def execute_chat_turn(
     on_candidates=None,
     on_row_append=None,
     run_id: str | None = None,
-) -> ChatResponse:
+) -> Message:
     """chat() phase 2: run the agent turn, commit once, assemble the response."""
     from app.providers.llm.base import bind_reasoning_effort
 
@@ -2395,46 +2234,27 @@ async def execute_chat_turn(
     # Stop and settlement serialize on the opening row. If Stop won, raising
     # here rolls back every uncommitted assistant/run/hold write in this Turn.
     turn_row = await _lock_turn_for_final_commit(db, prepared.user_message.id)
-    await db.execute(
-        delete(Message).where(
-            Message.turn_id == prepared.user_message.id,
-            Message.intent["type"].astext == "partial",
-        )
-    )
+    await settle_streamed_prose(db, turn_row, assistant_message)
     if prepared.answered_question is not None:
-        # A typed reply already has its own transcript position.
+        from app.chat.turn_projection import question_pairs
         turn_row.intent = {
             **(turn_row.intent or {}),
             "answered_question_id": str(prepared.answered_question.id),
+            "qa": question_pairs(prepared.answered_question.question, prepared.answered_question.answer),
         }
     turn_row.turn_state = prepared.user_message.turn_state = opening_state_after(assistant_message)
     conv_row = await db.get(Conversation, prepared.conversation_id)
     if conv_row is not None:
         conv_row.updated_at = datetime.now(UTC)
     await db.commit()
-    return ChatResponse(
-        conversation_id=prepared.conversation_id,
-        user_message=ChatMessageResponse.model_validate(prepared.user_message),
-        # None = the turn closed without an assistant row (a degrade path
-        # lands its own shape) — the SSE client closes the preview bubble.
-        assistant_message=(
-            ChatMessageResponse.model_validate(assistant_message)
-            if assistant_message is not None
-            else None
-        ),
-        answered_question=(
-            ChatMessageResponse.model_validate(prepared.answered_question)
-            if prepared.answered_question is not None
-            else None
-        ),
-    )
+    return turn_row
 
 
 async def chat(
     db: AsyncSession,
     user_id: UUID,
     request: ChatRequest,
-) -> ChatResponse:
+) -> Message:
     """Send a message to a chat conversation and return the assistant reply.
 
     Single public entry point (JSON path): prepare the turn (locate/create
@@ -2470,14 +2290,11 @@ async def list_conversation_messages(
     db: AsyncSession,
     conversation_id: UUID,
 ) -> list[Message]:
-    """Return messages in a conversation, oldest first — 渲染序 = seq 序
-    (ADR-108 数组位置律): persisted array order IS the render order;
-    created_at is display-only (NULL seq = pre-array legacy rows, backfilled
-    by migration r8f1a3c5d7e9; nulls_last + created_at/id 兜底只护迁移窗口)."""
+    """Load the model transcript in its durable sequence order."""
     result = await db.execute(
         select(Message)
         .where(Message.conversation_id == conversation_id)
-        .order_by(Message.seq.asc().nulls_last(), Message.created_at.asc(), Message.id.asc())
+        .order_by(Message.seq)
     )
     return list(result.scalars().all())
 
@@ -2630,7 +2447,7 @@ async def settle_activity_row(
     intent: dict[str, Any] = {"type": ACTIVITY_ROW_TYPE, "frame": frame}
     if existing_run_id:
         intent["run_id"] = existing_run_id
-    message.intent = intent
+    message.intent = {**intent, "revision_seq": await alloc_message_seq(message.conversation_id, db)}
     await db.flush()
 
 
@@ -2671,12 +2488,7 @@ async def record_activity_forensics(
 
 
 
-# ---- Candidate surface persistence (Workspace 合同 v4.2 C8-c, 2026-09-26) ---
-# The candidate surface's data chain is message-borne end to end: live it
-# rides the ``assistant.candidates`` SSE frames; at turn settle the route
-# persists the turn's emitted events as ONE row here, so a refresh / another
-# device rebuilds the card (and its selection highlight) from the archive.
-# No endpoint — the audit's 未覆盖 #1 stays closed.
+# Candidate choices and selection highlights are projected into turn.delivery.
 
 CANDIDATES_LOG_TYPE = "candidates_log"
 

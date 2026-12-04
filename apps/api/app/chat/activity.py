@@ -4,8 +4,7 @@ Internal Agent Events → USER-SAFE activity events. The projector is a pure
 per-turn state machine: it eats the loop's typed internal events
 (``app/agents/tool_loop.py`` LoopEvent — the kernel says WHAT HAPPENED and
 never learns what the user is told, U1 裁定) plus the existing name-known
-hook, and emits ordered activity frames for the SSE ``assistant.activity``
-channel. Zero DB, zero Domain reads, zero Lifecycle predicates — it is a
+hook, and emits ordered, user-safe receipts for the Turn work journal. Zero DB, zero Domain reads, zero Lifecycle predicates — it is a
 visibility mechanism, never an authority (对账规则 7/8/10).
 
 Frozen semantics (用户裁定 2026-09-19, PASS WITH CONDITIONS):
@@ -442,15 +441,6 @@ def _tool_receipt(presentation, receipt: object) -> ActivityReceipt | None:
     return cast(ActivityReceipt, receipt)
 
 
-def _is_storyboard_key(key: str | None) -> bool:
-    return key in (
-        _VIDEO_DESIGN_KEYS
-        + _VIDEO_REVISE_KEYS
-        + _VIDEO_REVIEW_KEYS
-        + _VIDEO_SAVE_KEYS
-    )
-
-
 # A read's done-form key derives from its registry activity_key by family
 # swap (chat.inspecting.* → chat.inspectingDone.*) — the registry stays the
 # single vocabulary source, the done family mirrors it in i18n.
@@ -472,46 +462,25 @@ _EXPLORE_MILESTONE_KEYS: frozenset[str] = frozenset(
 
 
 def frame_persistence(frame: ActivityFrame) -> str | None:
-    """ADR-108 §2 — 每帧一行的持久化映射（唯一判定座，纯函数）:
-
-    - ``"append"`` — born-terminal frames land as their OWN array row at
-      emission: explore milestones (born-completed count facts) and repair
-      terminals (the visibility law's one user-relevant frame);
-    - ``"settle"`` — a READ span's terminal frame (completed / failed /
-      cancelled): the row was appended at execute entry (ReadExecuting),
-      the terminal UPDATEs it in place;
-    - ``None`` — live-only: draft/run spans (落定即退役 — the docked plan
-      card / the run receipt is their settled evidence) and the read's
-      ACTIVE frame (the row appends at ReadExecuting, never at name_known —
-      appending there would seat the row before the waiter interim_prose's).
-    """
-    if frame.kind in (KIND_FOCUS, KIND_STEPS):
-        return None
-    if frame.kind == KIND_READ:
-        return None if frame.status == STATUS_ACTIVE else "settle"
-    if frame.kind == KIND_REPAIR and frame.status in (STATUS_COMPLETED, STATUS_FAILED):
-        return "append"
+    """Milestones are born settled. Every executing tool updates its original receipt."""
     if frame.kind == KIND_DRAFT and frame.key in _EXPLORE_MILESTONE_KEYS:
         return "append"
-    # 分镜跨度落定留存 (2026-10-17 用户拍板): the storyboard span's terminal
-    # frame lands as its OWN persisted row — the draft family's 落定即退役
-    # law's one exception (no docked card absorbs the beat; the "Worked for
-    # Xs" row is the deliverable's receipt).
-    if frame.kind == KIND_DRAFT and _is_storyboard_key(frame.key):
-        return "append" if frame.status != STATUS_ACTIVE else None
+    if frame.kind == KIND_REPAIR and frame.status in (STATUS_COMPLETED, STATUS_FAILED):
+        return "append"
+    if frame.kind in (KIND_READ, KIND_DRAFT, KIND_RUN) and frame.status != STATUS_ACTIVE:
+        return "settle"
     return None
 
 
 @dataclass(frozen=True)
 class ActivityFrame:
-    """One user-safe activity frame (the SSE ``assistant.activity`` payload).
+    """One user-safe tool fact consumed by the Turn projection.
     Field whitelist is the contract: id / seq / kind / status / key — never
     params, raw results, or reasoning text (简报 Prohibited #2, T11). Iter-2 ⑥
     (N-57) extends the whitelist by ONE key: ``count`` — the work-session
     milestone's pure artifact count, present only on milestone frames.
     Iter-3 S7 (E7) extends it by TWO more: ``at`` — the frame's birth stamp
-    (ISO UTC, EVERY frame — the web timeline interleaves activity rows with
-    messages by real moments) and ``duration_ms`` — the real elapsed of a
+    (ISO UTC, every frame, for measuring elapsed time) and ``duration_ms`` — the real elapsed of a
     span that was genuinely ACTIVE, present only on its settling frame (a
     born-completed milestone is an instant fact — it carries no fake zero).
     An accepted, settled tool may additionally carry its typed evidence
@@ -592,7 +561,6 @@ class ActivityProjector:
         # Active activities retain their monotonic start for honest durations.
         self._active: dict[str, tuple[str, str | None, float]] = {}
         # Settled frames retain emission order for row persistence and replay.
-        self._settled: list[ActivityFrame] = []
         # Latest sanitized checklist from update_steps (if any).
         self._latest_steps: list[dict[str, str]] | None = None
 
@@ -644,31 +612,13 @@ class ActivityProjector:
     ) -> ActivityFrame:
         self._completion_keys.pop(activity_id, None)
         detail = self._details.pop(activity_id, None)
-        kind, active_key, started = self._active.pop(activity_id)
-        duration_ms = (
-            max(0, int((time.monotonic() - started) * 1000))
-            if kind in (KIND_READ, KIND_REPAIR) or _is_storyboard_key(active_key)
-            else None
-        )
+        kind, _, started = self._active.pop(activity_id)
+        duration_ms = max(0, int((time.monotonic() - started) * 1000))
         receipt = receipt if status == STATUS_COMPLETED else None
         frame = self._frame(
             activity_id, kind, status, key,
             duration_ms=duration_ms, receipt=receipt, detail=detail,
         )
-        # 落定即退役 (2026-09-28 用户拍板; 2026-09-29 扩到 run 跨度): a
-        # draft/run span's settle rides the live wire (the row leaves the
-        # now-line at the right beat) but NEVER persists — the docked plan
-        # card / the start speech + run receipt IS the settled evidence, and
-        # the hollow receipt rows (方案整理好了 / 改好了 / 已开工) retired
-        # from the flow (the web timeline filters legacy rows). Explore
-        # milestones append through their own seat (``explore_milestone``) —
-        # they are born-completed count facts, untouched by this law. The
-        # storyboard span's settle is the ONE draft-family exception
-        # (2026-10-17 用户拍板 — 分镜不是开工): no dock card absorbs the
-        # review beat — the markdown message is the deliverable and this
-        # "Worked for Xs" row is its receipt.
-        if kind not in (KIND_DRAFT, KIND_RUN) or _is_storyboard_key(active_key):
-            self._settled.append(frame)
         return frame
 
     def _done_key(self, kind: str, active_key: str | None) -> str | None:
@@ -708,7 +658,6 @@ class ActivityProjector:
         frame = self._frame(
             uuid4().hex, KIND_DRAFT, STATUS_COMPLETED, key, count=count
         )
-        self._settled.append(frame)
         return frame
 
     # -- event feeds ----------------------------------------------------
@@ -913,8 +862,10 @@ class ActivityProjector:
         name, activity_id = self._open_call
         if activity_id is None:
             presentation = self._presentations.get(name)
-            if presentation is None:
-                return []
+            if presentation is None or presentation.kind == "native":
+                activity_id, frame = self._start(KIND_READ, None, activity_id=event.call_id)
+                self._open_call = (name, activity_id)
+                return [frame]
             if presentation.kind == KIND_FOCUS:
                 focus = sanitize_focus_text(getattr(event.params, "focus", None))
                 if not focus:
@@ -1039,15 +990,6 @@ class ActivityProjector:
         if not self._latest_steps:
             return None
         return [dict(item) for item in self._latest_steps]
-
-    def settled_frames(self) -> list[ActivityFrame]:
-        """The turn's durable activity history (2026-09-25 activity 持久化):
-        every frame that reached a terminal state, in emission (seq) order.
-        Read it AFTER the envelope sweep — the 终帧律 guarantees zero active
-        at that point, so the list is the complete settled story. Active
-        frames never join (the live wire owns the in-flight face; only the
-        settled form is durable)."""
-        return list(self._settled)
 
     def rejected_calls(self) -> list[dict]:
         """The turn's rejection forensic ledger (rejection 取证批): every

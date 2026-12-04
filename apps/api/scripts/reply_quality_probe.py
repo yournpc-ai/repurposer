@@ -334,25 +334,6 @@ async def judge_reply(scenario: str, user_prompt: str, reply: str,
 # ---------------------------------------------------------------------------
 
 
-async def _last_assistant_content(ctx: Ctx, conversation_id: str) -> str:
-    msgs = await ctx.messages(conversation_id)
-    for m in reversed(msgs):
-        if m.get("role") == "assistant" and (m.get("content") or "").strip():
-            return m["content"]
-    return ""
-
-
-async def _conversation_id(ctx: Ctx, pid: str) -> str:
-    res = await ctx.conversation(pid)
-    if res.status_code != 200:
-        raise JourneyFailure(f"conversation missing for {pid}: {res.text}")
-    data = res.json()
-    cid = data.get("id") or (data.get("conversation") or {}).get("id")
-    if not cid:
-        raise JourneyFailure(f"conversation id unreadable: {list(data)}")
-    return str(cid)
-
-
 async def scenario_cap(ctx: Ctx, scenario: str) -> dict:
     """S-cap 能力问家族（Pexo 图4 同句 + 批 D 语言矩阵变体）：prompt 语言
     × Accept-Language 地板按 CAP_VARIANTS 配对,cell 随 capture 记录——
@@ -368,9 +349,7 @@ async def scenario_cap(ctx: Ctx, scenario: str) -> dict:
     if res.status_code != 201:
         raise JourneyFailure(f"/chat {prompt[:30]!r}: {res.text}")
     turn = res.json()
-    reply = ((turn.get("assistant_message") or {}).get("content") or "").strip()
-    if not reply:  # 非常规形状兜底: 回读会话
-        reply = await _last_assistant_content(ctx, await _conversation_id(ctx, pid))
+    reply = ((turn["turn"].get("final_reply") or {}).get("text") or "").strip()
     return {"scenario": scenario, "user_prompt": prompt, "reply": reply,
             "suggestions": [], "lang_cell": cell}
 
@@ -386,23 +365,19 @@ async def scenario_adv_and_processed(ctx: Ctx) -> list[dict]:
         pid, ctx.user_id, AssetType.VIDEO, "demo_talk.mp4", file_url=key
     )
     turn = await ctx.chat(pid, adv_prompt)
-    adv_reply = (
-        (turn.get("assistant_message") or {}).get("content") or ""
-    ).strip()
-    cid = await _conversation_id(ctx, pid)
-    if not adv_reply:
-        adv_reply = await _last_assistant_content(ctx, cid)
+    adv_reply = ((turn["turn"].get("final_reply") or {}).get("text") or "").strip()
     out = [{"scenario": "S-adv", "user_prompt": adv_prompt,
             "reply": adv_reply, "suggestions": []}]
 
     await wait_asset_status(asset_id, {AssetStatus.COMPLETED, AssetStatus.FAILED})
     prompt = "素材处理之后，你怎么看？请按真实片段给我剪辑建议。"
     reviewed = await ctx.chat(pid, prompt)
-    reply = reviewed.get("assistant_message") or {}
+    reply = reviewed["turn"].get("final_reply") or {}
+    dock = reviewed["turn"].get("active_dock") or {}
     out.append({"scenario": "S-processed", "user_prompt": prompt,
-                "reply": (reply.get("content") or "").strip(),
+                "reply": (reply.get("text") or "").strip(),
                 "suggestions": [option.get("label", "") for option in
-                                (reply.get("question") or {}).get("options", [])]})
+                                (dock.get("question") or {}).get("options", [])]})
     return out
 
 

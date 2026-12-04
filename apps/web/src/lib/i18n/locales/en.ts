@@ -1928,6 +1928,9 @@ const en = {
       awaiting_authorization: "Awaiting approval",
     },
     activityFold: {
+      parameters: "Parameters",
+      result: "Result",
+      error: "Error",
       workedWithoutTime: "Worked",
       worked: "Worked for {{elapsed}}",
       failed: "Couldn't finish this time · {{elapsed}}",

@@ -1,6 +1,6 @@
 # Repurposer — Claude Collaboration Guidelines
 
-> 通用视觉与交互使用 affectUI Clean，组件使用见 `docs/UI_GUIDELINES.md`。**任何涉及 Turn / Chat / Tool Loop / SSE / Stop / 前端折叠 UI 的修改，动手前必读 `docs/CHAT_ARCHITECTURE.md`（含端到端 Mermaid 流程图、`Message.intent` 数据契约与折叠防回归红线）及 `docs/AGENT_ARCHITECTURE.md`。**
+> 通用交互使用 affectUI Clean。涉及 Chat、Turn、Tool Loop、SSE、Stop 或折叠时，先读 `docs/CHAT_ARCHITECTURE.md` 与 `docs/AGENT_ARCHITECTURE.md`。历史与直播共用后端 TurnView 投影。
 
 > 文档卫生：本文与 docs 只承载**现行法**（现在时直陈）。只保留一个更新日期、当前规则、必要理由与开放事项；不记录拍板过程、翻案链、退役史或逐轮交付报告。**不创建或维护文档归档，不复制旧版本留底**。被替代内容直接删除，规则就地更新；仍有效的需求、未验证项与阻塞必须留在当前文档。
 
@@ -24,7 +24,7 @@
 - **Video Project**：项目、作品、版本与唯一内容写口读 `docs/VIDEO_PROJECT.md` §0、§8 与命中章节，目录契约见 §12。当前唯一的视频引擎、风格与创作主规划读 `docs/tasks/nextgen-video-engine-and-creation-plan.md`；当前优先级见 PROGRESS §0。
 - **模块 / 表 / 队列 / 代码地图**：`docs/MODULE_ARCHITECTURE.md` §4（表归属）、§5（跨模块规则）、§7（代码地图与队列）；新表、新模块、新认领源必须登记。
 - **Studio UI**：`docs/UI_GUIDELINES.md` 的相关组件/布局章节；只有改 chat 行为时才同时读 CHAT_ARCHITECTURE。
-- **Chat、Turn、Tool Loop 与 UI 折叠红线（改前必读）**：读 `docs/CHAT_ARCHITECTURE.md`（含 Mermaid 全链路流程图、`Message.intent` 字段契约、两拍节奏硬门控与前端折叠不变量）和 `docs/tasks/new-agent.md`。
+- **Chat 与 Tool Loop** 遵循 `docs/CHAT_ARCHITECTURE.md` 的 TurnView、两态流式判别、Worked、Steps、问答归属与 Stop 契约。领域工具见 `docs/tasks/new-agent.md`。
 - **Agent 能力矩阵、风格解耦与后台作业**：读 `docs/AGENT_ARCHITECTURE.md`，费用与结算另读 `docs/BILLING.md`。
 - **Rendering**：`docs/RENDERING.md` 管 video-spec、渲染、上传、围栏与交付。作品结构见 VIDEO_PROJECT，编辑器交互见 VIDEO_EDITOR。
 - **Billing / credits / configs**：`docs/BILLING.md` 对应扣费、报价或钱包章节；守卫线任何档都不能被 auto 绕过。

@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next"
 import { RotateCcw, TriangleAlert } from "@/components/ui/icons"
 
 import { Button } from "@/components/ui/button-clean"
-import type { FailureCheckpoint } from "@/components/chat/timeline/types"
+import type { FailureCheckpoint } from "@/components/chat/domainTypes"
 import { cn } from "@/lib/utils"
 
 export function MetaRow({

@@ -1,4 +1,10 @@
-import type { ContextUsage } from "./chatStreamFrames"
+export interface ContextUsage {
+  conversation_id: string
+  capacity: number
+  input_tokens: number
+  observed_at: number
+  estimated: boolean
+}
 
 const changed = "rookie:context-usage"
 const remaining = new Map<string, { percent: number; estimated: boolean; observedAt: number }>()

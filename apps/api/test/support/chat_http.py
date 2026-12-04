@@ -11,6 +11,10 @@ def tool(name, arguments, content="", *, call_id=None):
     ])
 
 
+def calls_of(turn):
+    return [call for item in (turn.get("work") or {}).get("items", []) if item["kind"] == "action_run" for call in item["calls"]]
+
+
 async def post_chat(client, project_id, message, **fields):
     response = await client.post(
         "/api/v1/chat", headers={"Accept": "text/event-stream"},
@@ -19,7 +23,7 @@ async def post_chat(client, project_id, message, **fields):
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("text/event-stream")
     frames = parse_sse_frames(response.text)
-    assert frames and frames[-1][0] == "turn.completed", frames
+    assert frames and frames[-1][0] == "turn.settled", frames[-1:]
     return frames
 
 
@@ -40,10 +44,9 @@ async def scripted_chat(database, monkeypatch, owner_id, project_id, message, ge
     async with full_api_client(database, user) as client:
         frames = await post_chat(client, project_id, message, **fields)
     async with database() as db:
-        opening = await db.get(Message, UUID(frames[-1][1]["user_message"]["id"]))
-        reply = frames[-1][1]["assistant_message"] or {}
-        waiting = reply.get("question") and (reply.get("intent") or {}).get("ask_activity_id")
-        assert opening.content == message and opening.turn_state == ("in_flight" if waiting else "settled")
+        turn = frames[-1][1]["turn"]
+        opening = await db.get(Message, UUID(turn["turn_id"]))
+        assert opening.content == message and turn["status"] in ("completed", "awaiting_user_reply", "working")
     return llm, frames
 
 

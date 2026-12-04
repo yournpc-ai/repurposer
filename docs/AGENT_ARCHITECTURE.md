@@ -38,18 +38,16 @@
 
 ---
 
-## 3. 提示词组织、静默执行纪律与本地取证 Trace
+## 3. 提示词组织、过程说明与本地取证 Trace
 
 - **视频编辑系统提示词（`apps/api/app/prompts/chat/video_editor.j2`）**：`assemble_video_round` 复用 `_identity_menu.j2`、`_interaction_constitution.j2` 与 `_markdown_speech.j2`，只承载剪辑美学、通用多源开场与导演三支柱提问、代码画笔语法与制片红线；工具 Schema 与目录由原生工具提供。动态尾部投影 `director_ledger`、`current_roadmap` 和 `turn_rhythm`；工具与系统前缀在本轮迭代保持字节一致。
-- **确定性开口节奏、静默白名单与 Schema 参数容错（硬门控）**：
-  - 业务层白名单（`turn_tools.py:_enforce_domain_interim_whitelist` + `read_conversation_context`）统一强制除 `export_video` 外的全部非终态工具为 `quiet_interim=True`（`ToolLoopAgent` 内核默认 `quiet_interim=False` 保持不变），常规单轮 `MAX_INTERIM_PROSES_PER_TURN = 1`；
-  - `app/agents/arguments.py` 在工具参数校验前执行 Schema 驱动容错（XML `<item>` 数组解包、数值字符串、严格 `object` 节点的 JSON 对象字符串解析与空串回退），保留联合类型字符串分支并记录审计轨迹；
-  - 第 ① 拍在 `ask_user` 前简明说明调研事实；首次定向答复且路线图尚无 `in_progress` 或 `done` 步骤时，续行首个迭代可说一句开工承接，独立于导出前配额。`freeze_director_ledger` 静默保存拍板结果。路线图已有进行中或已完成步骤时，补问作答后静默继续制作，进度由 `StepsPlanCard` 展示。第 ② 拍在审片通过准备调用 `export_video` 前说 1 句定稿开导；阶段收尾结合实帧给出一两个下一步和一句可直接回复的话，交付后把视频详情与分镜表连到实际镜头；
-  - 服务端在存在 `editor_labels` 时关闭原始 `on_delta` 防止内部 ID 泄露，对外输出经 `project_editor_reply` 脱敏；高频编辑工具经 `project_tool_detail` 投影语义化步骤标签。
+- 过程说明可选，每条至多 50 字且单行。RoundSpeech 按工具名首包或正文结构确定归属，在输出前保护跨包标识符和工作台链接。
+- 长制作自主决定是否建立 Steps。默认 ask_user 收尾交权，inline 问题与付费确认在原轮续行。
+- 工具参数通过 `app/agents/arguments.py` 的 Schema 校验与审计。对外参数明细由 `project_tool_detail` 投影。
 - **多会话、上下文压缩与工作台投影**：
   - 同一 `Project` 支持多条独立 `Conversation`（`/projects/$id?c=<conversationId>`），支持 `POST /api/v1/chat/conversations/{id}/compact` 上下文压缩与 `message_feedback` 评估快照；
   - `GET /api/v1/projects/{id}/workbench` 聚合草稿版本、成片 `Output`、项目 `Asset`、活跃后台任务与通用模板；
-  - Home 与 Chat 共用紧凑 `AssetChips`；分镜草稿卡与产物工作台去除空间方位词（兼容移动端），成片详情页聚焦「框选区域 / 分镜表 / 下载 MP4」；`MessageActionBar` 仅展示在每个已结束用户大轮（`turnId`）的最后一条可见助手正文底部。
+  - Home 与 Chat 共用紧凑 `AssetChips`；分镜草稿卡与产物工作台去除空间方位词（兼容移动端），成片详情页聚焦「框选区域 / 分镜表 / 下载 MP4」；`MessageActionBar` 仅展示在已完成且打字结束的 final 回复底部。
 - **本地全链路 Trace（`LLM_TRACE_PATH`）**：
   - 本地开发设置 `LLM_TRACE_PATH` 后，完整 Provider 交换写入配置 JSONL，同级 `turns/<conversation_id>/<turn_id>.jsonl` 与 `<turn_id>.summary.md` 按轮记录模板来源、上下文字节、缓存命中与工具回执（生产环境保持留空）；
   - 可用 `python scripts/clean_local_logs.py --yes` 一键清理本地 trace 并原地截断 `/tmp/rep-*.log`。

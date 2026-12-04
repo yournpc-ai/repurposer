@@ -5,10 +5,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { VoiceOrb } from "@/components/ui/voice-orb"
-import { reduceCandidateFrame } from "@/lib/chatStreamFrames"
 import { CandidateSurfaceCard } from "../CandidateSurface"
-import { candidatesLog } from "../timeline/history"
-import type { CandidateSurface } from "../timeline/types"
+import type { CandidateSurface } from "../domainTypes"
 import {
   VoiceCandidateSurface,
   isVoiceCandidateSurface,
@@ -163,36 +161,7 @@ describe("VoiceOrb & VoiceCandidateSurface", () => {
     expect(screen.getByRole("button", { name: "chat.candidates.selected" })).toBeTruthy()
   })
 
-  it("preserves voice_set and enriched music_set fields across live SSE frames and history replay", () => {
-    const liveVoiceEvent = {
-      kind: "voice_set" as const,
-      candidate_set_id: "voice-set-live",
-      topic: "Launch narration",
-      members: voiceSurface.members,
-      selected: [0],
-    }
-    const live = reduceCandidateFrame([], liveVoiceEvent, "2026-11-25T10:00:00Z")[0]
-      .candidates
-    expect(live?.kind).toBe("voice_set")
-    expect(live?.selected).toEqual([0])
-    expect(live?.members[0].voice_id).toBe("voice-atlas")
-
-    const replayed = candidatesLog({
-      type: "candidates_log",
-      events: [liveVoiceEvent],
-    })
-    expect(replayed).toHaveLength(1)
-    expect(replayed?.[0].kind === "set" && replayed[0].surface.kind).toBe("voice_set")
-    expect(replayed?.[0].kind === "set" && replayed[0].surface.selected).toEqual([0])
-    expect(replayed?.[0].kind === "set" && replayed[0].surface.members[0]).toMatchObject({
-      voice_id: "voice-atlas",
-      scope: "curated",
-      languages: ["en-US", "zh-CN"],
-      tone_tags: ["Warm", "Editorial"],
-      use_count: 6,
-    })
-
-    // Also verify VoiceCandidateSurface can render directly without selection callback
+  it("renders a delivered voice set without a selection callback", () => {
     render(<VoiceCandidateSurface surface={voiceSurface} hydrated />)
     expect(screen.getAllByText("Atlas Editorial").length).toBeGreaterThanOrEqual(1)
   })

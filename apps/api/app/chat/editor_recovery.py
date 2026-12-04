@@ -188,7 +188,7 @@ async def _saved_edit_reply(db, opening, reason, edits, zh):
 
     receipts = await db.scalars(select(Message).where(
         Message.turn_id == opening.id, Message.conversation_id == opening.conversation_id,
-        or_(Message.intent.has_key("ask_activity_id"), Message.intent.has_key("media_permission"),
+        or_(Message.question.is_not(None), Message.intent.has_key("media_permission"),
             Message.intent.has_key("media_job"), Message.intent.has_key("export_job")),
     ).order_by(Message.seq))
     for receipt in receipts:
@@ -348,7 +348,7 @@ async def recover_interrupted_edits(db, conversation_id):
         row = await db.get(Message, turn_id, with_for_update=True, populate_existing=True)
         if row is not None and row.turn_state == "in_flight":
             media = list(await db.scalars(select(Message).where(
-                Message.turn_id == row.id, or_(Message.intent.has_key("editor_media"), Message.intent.has_key("ask_activity_id")),
+                Message.turn_id == row.id, or_(Message.intent.has_key("editor_media"), Message.question.is_not(None)),
             ).order_by(Message.seq)))
             if any(m.question and not m.answer for m in media):
                 continue

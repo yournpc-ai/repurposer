@@ -1,5 +1,5 @@
-import hashlib
 """Stop an export while the Chat SSE request is waiting for its durable job."""
+import hashlib
 import asyncio
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -76,7 +76,7 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
                     assert hold < 0
                 for _ in range(2):
                     stopped = await http.post(f"/api/v1/chat/turns/{receipt.turn_id}/stop", json={})
-                    assert stopped.status_code == 200 and stopped.json()["turn_state"] == "cancelled"
+                    assert stopped.status_code == 200 and stopped.json()["turn"]["status"] == "stopped"
             finally:
                 release.set()
                 response = await request
@@ -87,7 +87,10 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
         event == "turn.started" and payload.get("turn_id") == str(receipt.turn_id)
         for event, payload in frames
     )
-    assert not any(event in {"turn.failed", "turn.completed"} for event, _ in frames)
+    assert frames[-1][0] == "turn.settled" and frames[-1][1]["turn"] == stopped.json()["turn"]
+    calls = [c for item in stopped.json()["turn"]["work"]["items"] for c in item.get("calls", [])]
+    export, = [c for c in calls if c.get("tool_name") == "export_video"]
+    assert export["status"] == "cancelled" and export["receipt"]["charged_credits"] == 0
     async with database() as db:
         assert (await db.get(ExportJob, job_id)).status == "cancelled"
         assert (await db.get(Message, receipt.turn_id)).turn_state == "cancelled"
@@ -146,9 +149,17 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
         assert goal == {"request": "Export this video.", "wants_delivery": True, "delivered": True}
         receipt = (await db.scalars(select(Message).where(Message.conversation_id == cid,
             Message.intent.has_key("output_refs")))).one()
-        assert receipt.turn_id == UUID(frames[-1][1]["user_message"]["id"])
+        assert receipt.turn_id == UUID(frames[-1][1]["turn_id"])
         opening = await db.get(Message, receipt.turn_id)
         assert opening.intent["steps"][-1] == {"title": "Export and deliver", "status": "done"}
+        user = await db.get(User, owner)
+    delivered = frames[-1][1]["turn"]
+    assert delivered["work"]["collapsed"] and delivered["status"] == "completed"
+    assert [out["id"] for out in delivered["delivery"]["outputs"]] == receipt.intent["output_refs"]
+    async with full_api_client(database, user) as http:
+        assert (await http.get(f"/api/v1/chat/conversations/{cid}")).json()["turns"][-1] == delivered
+        replay = await http.get(f"/api/v1/chat/conversations/{cid}/events?after_seq={delivered['seq'] - 1}")
+        assert parse_sse_frames(replay.text)[-1][1]["turn"] == delivered
 
 
 async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(database, monkeypatch):

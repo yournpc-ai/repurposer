@@ -1076,3 +1076,16 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   --ui-tipc-ink: #fafafa;
   border: 1px solid rgb(255 255 255 / 15%);
 }
+
+/* ToolCallGroup's grid disclosure keeps the working journal mounted through the fold. */
+.ui-tclc-group > .ui-tclc__body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 460ms var(--aui-ease, cubic-bezier(.22, 1, .36, 1)), opacity 240ms ease;
+}
+.ui-tclc-group[data-open] > .ui-tclc__body { grid-template-rows: 1fr; opacity: 1; }
+.ui-tclc__clip { min-height: 0; min-width: 0; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-tclc-group > .ui-tclc__body { transition: none; }
+}

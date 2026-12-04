@@ -19,7 +19,7 @@ from app.providers import storage
 from app.providers.llm.base import LLMSchemaError
 from app.tools.video import review
 from app.tools.video.agents import video_reviewer
-from test.support.chat_http import scripted_chat, tool
+from test.support.chat_http import calls_of, scripted_chat, tool
 from test.support.db_helpers import _project, _user, full_api_client
 from test.support.media_helpers import encode_mp4
 
@@ -108,8 +108,7 @@ async def test_pages_reach_reviewer_and_receipts_replay(database, film, monkeypa
     assert all(f["storage_key"] is None for f in saved["frames"])
     assert saved["findings"][0]["object_id"] == "obj_0" and saved["findings"][0]["scene_id"] == "scn_0"
     assert "aesthetic_suggestion" in str(llm.calls[-1]["messages"])
-    live, = [p["receipt"] for event, p in events if event == "assistant.activity"
-             and (p.get("receipt") or {}).get("kind") == "video_review"]
+    live, = [p["receipt"] for p in calls_of(events[-1][1]["turn"]) if (p.get("receipt") or {}).get("kind") == "video_review"]
     assert set(live) == {"kind", "frames", "findings", "output_issue_codes", "scope"}
     assert live["frames"] == [{k: f[k] for k in ("frame_id", "time_seconds")} for f in saved["frames"]]
     assert live["findings"] == [{k: saved["findings"][0][k] for k in ("kind", "frame_id", "observed")}]
@@ -117,10 +116,9 @@ async def test_pages_reach_reviewer_and_receipts_replay(database, film, monkeypa
     async with database() as db:
         user = await db.get(User, film.owner)
         async with full_api_client(database, user) as client:
-            history = await client.get("/api/v1/chat/conversations/" + events[-1][1]["conversation_id"] + "/messages")
+            history = await client.get("/api/v1/chat/conversations/" + events[-1][1]["conversation_id"] )
             history.raise_for_status()
-            assert any(((m.get("intent") or {}).get("frame") or {}).get("receipt") == live
-                       for m in history.json()["items"])
+            assert any(c.get("receipt") == live for c in calls_of(history.json()["turns"][-1]))
         assert await db.scalar(select(func.count()).select_from(CompositionVersion)) == 2
         assert await db.scalar(select(func.count()).select_from(ExportJob)) == 0
         assert await db.scalar(select(func.count()).select_from(Message).where(Message.intent.has_key("output_refs"))) == 0
@@ -186,7 +184,7 @@ async def test_failed_evidence_and_failed_recheck_preserve_report(database, film
         patch.setattr(storage, "save", fail_second_page)
         _, events = await chat(database, patch, film)
         assert len(attempts) == 2 and film.model.await_count == 1
-        assert not any(p.get("receipt") for e, p in events if e == "assistant.activity")
+        assert not any(p.get("receipt") for p in calls_of(events[-1][1]["turn"]))
     assert await report(database, film) == previous
     film.model.return_value = review.ContentReviewAnswer(findings=[{
         "kind": "observed_issue", "frame_id": "F99", "observed": "Unknown", "suggestion": "Inspect"}])
@@ -196,7 +194,7 @@ async def test_failed_evidence_and_failed_recheck_preserve_report(database, film
     before = film.model.await_count
     _, failure = await chat(database, monkeypatch, film, at_seconds=[.5], refresh=True)
     assert film.model.await_count == before + 2
-    assert "did not" in failure[-1][1]["assistant_message"]["content"].lower()
+    assert "did not" in failure[-1][1]["turn"]["final_reply"]["text"].lower()
     assert await report(database, film) == previous
 
 
@@ -239,7 +237,7 @@ async def test_visible_hard_issue_merges_quality_and_grounds_object_ids(database
     finding, = saved["findings"]
     assert finding["scene_id"] == "scn_0" and finding["clip_id"] == "clip_0"
     assert finding["object_id"] is None and finding["kind"] == "observed_issue"
-    live, = [p["receipt"] for e, p in events if e == "assistant.activity" and p.get("receipt")]
+    live, = [p["receipt"] for p in calls_of(events[-1][1]["turn"]) if p.get("receipt")]
     assert [f["kind"] for f in live["findings"]] == ["observed_issue"]
     async with database() as db:
         assert (await db.get(Output, film.id)).quality["independent_check"] == "ready"

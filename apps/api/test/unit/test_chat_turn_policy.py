@@ -397,7 +397,6 @@ def test_video_rounds_allow_service_text_for_reads_and_edits():
 
     for iteration in (0, 1, 6):
         projected = _video_round(intent_router.tools, snapshot=ContextSnapshot("empty"), iteration=iteration)
-        assert projected.stream_prose
         assert "speech_rule" not in projected.context
 
     media = _video_round(
@@ -415,7 +414,7 @@ def test_video_rounds_allow_service_text_for_reads_and_edits():
         user_text="Change the title", iteration=0, new_result=True,
     )
     assert edit.caller_state["video_target"] == saved
-    assert edit.stream_prose and edit.project_reply is not None
+    assert edit.project_reply is not None
 
 
 def test_existing_media_constraints_are_projected_with_static_creation_schema():
@@ -539,7 +538,7 @@ def test_revised_playback_request_keeps_prior_export_as_history():
 
 
 def test_delivered_export_keeps_fixed_tool_prefix_and_closing_scope():
-    from app.agents.tool_loop import ContextSnapshot
+    from app.agents.tool_loop import ContextSnapshot, tool_spec
     from app.chat.intent import intent_router
     from app.chat.prompts import assemble_video_round
 
@@ -576,9 +575,16 @@ def test_delivered_export_keeps_fixed_tool_prefix_and_closing_scope():
     assert resumed_ctx["already_saved_this_turn"] == [{"tool": "extend_still", "version": 14}]
     history = {"composition_id": work["composition_id"], "output_id": "historical-output"}
     base = {"tools": intent_router.tools, "user_text": "Review the film", "snapshot": recovery_facts["snapshot"]}
-    assert assemble_video_round(base).tools == intent_router.tools
-    assert assemble_video_round({**base, "target_hint": history}).tools == intent_router.tools
-    assert assemble_video_round({**recovery_facts, "target_hint": history}).tools == intent_router.tools
+    def wire_bytes(tools):
+        return json.dumps([tool_spec(tool) for tool in tools], ensure_ascii=False, separators=(",", ":")).encode()
+
+    fixed_prefix = wire_bytes(intent_router.tools)
+    for assembly in (
+        result, resumed, assemble_video_round(base),
+        assemble_video_round({**base, "target_hint": history}),
+        assemble_video_round({**recovery_facts, "target_hint": history}),
+    ):
+        assert wire_bytes(assembly.tools) == fixed_prefix
 
 
 def test_create_rejection_stops_repeated_or_unproductive_attempts():
@@ -824,7 +830,7 @@ async def test_multistep_video_edit_emits_sanitized_interim_prose_without_raw_cl
             self.index += 1
             self.on_delta_seen.append(kwargs.get("on_delta") is not None)
             if kwargs.get("on_delta") is not None and gen.content:
-                kwargs["on_delta"](gen.content)
+                await kwargs["on_delta"](gen.content)
             return gen
 
         async def generate_with_tools(self, **kwargs):
@@ -856,9 +862,8 @@ async def test_multistep_video_edit_emits_sanitized_interim_prose_without_raw_cl
         on_interim_prose=interim.append,
     )
     # on_delta stays disabled while editor_labels is non-empty so raw clip_ids never leak mid-stream
-    assert deltas == []
-    # inspect_clip is quiet_interim=True so routine micro-steps stay silent while final prose sanitizes clip_ids
-    assert interim == []
+    assert "clp_intro_01" not in "".join(deltas)
+    assert interim and all("clp_intro_01" not in note for note in interim)
     assert executed == ["inspect_clip", "answer"]
     assert "0–4 秒的片段" in result.prose and "clp_intro_01" not in result.prose
 
@@ -1057,8 +1062,7 @@ async def test_stage_speech_precedes_activity_and_silent_calls_can_continue(monk
     )
     assert original in provider.wires[2]
     assert events[:5] == ["同时检查两项。", "read", "read", "analyze_brand", "analyze_brand"]
-    # MAX_INTERIM_PROSES_PER_TURN = 1 suppresses subsequent mid-turn prose bursts while allowing all tool reads.
-    assert events[5:] == ["read"] * 6 + ["answer"]
+    assert [name for name in events[5:] if name in {"read", "answer"}] == ["read"] * 6 + ["answer"]
     assert result.prose == "已完成。"
 
 
@@ -1144,192 +1148,3 @@ async def test_update_steps_preserves_titles_and_allows_one_post_question_refine
     assert await update(("替换标题", "done"), ("重新编排", "done"), ("审阅成片", "in_progress")) == [
         ("查阅素材", "done"), ("编排分镜", "done"), ("审阅成片", "in_progress")]
     assert len(await update(("查阅素材", "done"), ("编排分镜", "done"))) == 3
-
-
-@pytest.mark.asyncio
-async def test_quiet_research_tools_suppress_chatter_while_creative_milestones_speak(monkeypatch):
-    from app.agents.tool_loop import ChatTool, QuietProseSuppressed
-    from app.chat.deferred_frames import DeferredFrames
-
-    class Provider:
-        capabilities = SimpleNamespace(supports_native_tools=True, supports_streaming=True)
-
-        def __init__(self, responses):
-            self._responses = list(responses)
-
-        async def generate_stream_with_tools(self, **kwargs):
-            gen = self._responses.pop(0)
-            if kwargs.get("on_delta") is not None and gen.content:
-                res = kwargs["on_delta"](gen.content)
-                if res is not None:
-                    await res
-            return gen
-
-        async def generate_with_tools(self, **kwargs):
-            return await self.generate_stream_with_tools(**kwargs)
-
-    responses = [
-        ToolGeneration("I'll start by reading the site.", [
-            ToolCall(id="c1", name="load_skill", arguments={}),
-            ToolCall(id="c2", name="prepare_video_materials", arguments={}),
-        ]),
-        ToolGeneration("官网看完了，先摸曲库。", [ToolCall(id="c3", name="search_music", arguments={})]),
-        ToolGeneration("方向定好了，开始搭初稿。", [ToolCall(id="c4", name="create_video", arguments={})]),
-        ToolGeneration("初稿已就绪。", [ToolCall(id="c5", name="answer", arguments={})]),
-    ]
-    monkeypatch.setattr(intent_router, "client", Provider(responses))
-
-    sent_deltas: list[str] = []
-    interim_notes: list[str] = []
-    suppressed_events: list[int] = []
-    deferred = DeferredFrames({"delta": lambda text: sent_deltas.append(text)})
-
-    async def on_loop_event(event):
-        if isinstance(event, QuietProseSuppressed):
-            suppressed_events.append(event.iteration)
-            deferred.clear_buffered()
-
-    async def on_interim(text: str):
-        if deferred.armed:
-            await deferred.flush()
-        interim_notes.append(text)
-
-    async def execute(name, _params, _speech):
-        return ToolObservation("ok") if name != "answer" else None
-
-    result = await intent_router.call_loop(
-        execute,
-        tools=[
-            ChatTool(name="load_skill", description="Skill", params_model=None, terminal=False, batchable=True, quiet_interim=True),
-            ChatTool(name="prepare_video_materials", description="Prep", params_model=None, terminal=False, batchable=True, quiet_interim=True),
-            ChatTool(name="search_music", description="Music", params_model=None, terminal=False, batchable=True, quiet_interim=True),
-            ChatTool(name="create_video", description="Create", params_model=None, terminal=False, batchable=True),
-            ChatTool(name="answer", description="Reply", params_model=None),
-        ],
-        message="做一个宣传片",
-        on_delta=deferred.wrap("delta"),
-        on_interim_prose=on_interim,
-        on_loop_event=on_loop_event,
-    )
-    assert suppressed_events == [0, 1]
-    assert sent_deltas == []
-    assert interim_notes == ["方向定好了，开始搭初稿。"]
-    assert result.prose == "初稿已就绪。"
-
-
-@pytest.mark.asyncio
-async def test_post_ask_user_allows_one_opening_kickoff_prose_without_consuming_export_budget(monkeypatch):
-    from app.agents.tool_loop import ChatTool, ContextSnapshot, QuietProseSuppressed, RoundAssembly
-    from app.chat.deferred_frames import DeferredFrames
-    from app.chat.prompts import assemble_video_round
-
-    # 1. assemble_video_round enables allow_opening_interim_prose ONLY on iteration 0 right after ask_user
-    snap = ContextSnapshot("empty", resources=())
-    round0 = assemble_video_round({
-        "tools": intent_router.tools,
-        "user_text": "帮我做个宣传片",
-        "snapshot": snap,
-        "answered_this_opening": True,
-        "resumed_from_ask_user": True,
-        "iteration": 0,
-    })
-    assert round0.allow_opening_interim_prose is True
-    assert "seasoned film editor" in json.loads(round0.context)["turn_rhythm"]
-
-    round1 = assemble_video_round({
-        "tools": intent_router.tools,
-        "user_text": "帮我做个宣传片",
-        "snapshot": snap,
-        "answered_this_opening": True,
-        "resumed_from_ask_user": True,
-        "iteration": 1,
-    })
-    assert round1.allow_opening_interim_prose is False
-
-    normal_round = assemble_video_round({
-        "tools": intent_router.tools,
-        "user_text": "帮我做个宣传片",
-        "snapshot": snap,
-        "iteration": 0,
-    })
-    assert normal_round.allow_opening_interim_prose is False
-
-    # 2. ToolLoop emits iteration-0 opening ack even before quiet_interim tools,
-    #    suppresses iteration-1 quiet_interim chatter, and preserves export_video's milestone prose.
-    class Provider:
-        capabilities = SimpleNamespace(supports_native_tools=True, supports_streaming=True)
-
-        def __init__(self, responses):
-            self._responses = list(responses)
-
-        async def generate_stream_with_tools(self, **kwargs):
-            gen = self._responses.pop(0)
-            if kwargs.get("on_delta") is not None and gen.content:
-                res = kwargs["on_delta"](gen.content)
-                if res is not None:
-                    await res
-            return gen
-
-        async def generate_with_tools(self, **kwargs):
-            return await self.generate_stream_with_tools(**kwargs)
-
-    responses = [
-        ToolGeneration("新闻纸调查感配无旁白节奏很对味，我这就起手排分镜。", [
-            ToolCall(id="c1", name="update_steps", arguments={}),
-            ToolCall(id="c2", name="load_skill", arguments={}),
-        ]),
-        ToolGeneration("正在微调第 3 幕字效。", [ToolCall(id="c3", name="create_video", arguments={})]),
-        ToolGeneration("三段实帧和重拍都校干净了，现在导出正式成片。", [ToolCall(id="c4", name="export_video", arguments={})]),
-        ToolGeneration("成片已交付。", [ToolCall(id="c5", name="answer", arguments={})]),
-    ]
-    monkeypatch.setattr(intent_router, "client", Provider(responses))
-
-    interim_notes: list[str] = []
-    sent_deltas: list[str] = []
-    suppressed_events: list[int] = []
-
-    async def on_delta(text: str):
-        sent_deltas.append(text)
-
-    deferred = DeferredFrames({"delta": on_delta})
-
-    async def on_loop_event(event):
-        if isinstance(event, QuietProseSuppressed):
-            suppressed_events.append(event.iteration)
-            deferred.clear_buffered()
-
-    async def on_interim(text: str):
-        if deferred.armed:
-            await deferred.flush()
-        interim_notes.append(text)
-
-    async def execute(name, _params, _speech):
-        return ToolObservation("ok") if name != "answer" else None
-
-    test_tools = [
-        ChatTool(name="update_steps", description="Steps", params_model=None, terminal=False, batchable=True, quiet_interim=True),
-        ChatTool(name="load_skill", description="Skill", params_model=None, terminal=False, batchable=True, quiet_interim=True),
-        ChatTool(name="create_video", description="Create", params_model=None, terminal=False, batchable=True, quiet_interim=True),
-        ChatTool(name="export_video", description="Export", params_model=None, terminal=False, batchable=False, quiet_interim=False),
-        ChatTool(name="answer", description="Reply", params_model=None),
-    ]
-
-    result = await intent_router.call_loop(
-        execute,
-        tools=test_tools,
-        message="做一个宣传片",
-        round_assembler=lambda **facts: RoundAssembly(
-            tools=test_tools,
-            system="sys",
-            allow_opening_interim_prose=facts.get("iteration", 0) == 0,
-        ),
-        on_delta=deferred.wrap("delta"),
-        on_interim_prose=on_interim,
-        on_loop_event=on_loop_event,
-    )
-    assert suppressed_events == [1]
-    assert interim_notes == [
-        "新闻纸调查感配无旁白节奏很对味，我这就起手排分镜。",
-        "三段实帧和重拍都校干净了，现在导出正式成片。",
-    ]
-    assert result.prose == "成片已交付。"

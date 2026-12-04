@@ -7,12 +7,8 @@ import { cn } from "@/lib/utils"
 import type {
   CandidateMemberPayload,
   CandidateSurface,
-} from "../timeline/types"
-import { shouldAnimateEntrance } from "../timeline/reveal"
-import {
-  useStructureVisibilityRegistration,
-  type RegisterStructureVisibility,
-} from "../structureVisibility"
+} from "../domainTypes"
+import { shouldAnimateEntrance } from "../video/presentation"
 import { WaveformPlayer } from "./WaveformPlayer"
 
 const VISIBLE_COUNT = 3
@@ -66,30 +62,17 @@ export function soundDisplayTitle(title: string): string {
 export function AudioCandidateSurface({
   surface,
   hydrated,
-  serverMessageId,
-  turnId,
-  onStructureVisible,
   onSelectCandidate,
   selectionDisabled = false,
 }: {
   surface: CandidateSurface
   hydrated?: boolean
-  serverMessageId?: string
-  turnId?: string
-  onStructureVisible?: RegisterStructureVisibility
   onSelectCandidate?: (message: string, memberIndex: number, surface: CandidateSurface) => void
   selectionDisabled?: boolean
 }) {
   const { t } = useTranslation()
   const reduceMotion = useReducedMotion()
   const [expanded, setExpanded] = useState(false)
-  useStructureVisibilityRegistration({
-    open: surface.members.length > 0,
-    history: hydrated,
-    serverMessageId,
-    turnId,
-    register: onStructureVisible,
-  })
   const overflow = surface.members.length - VISIBLE_COUNT
   const shown = expanded ? surface.members : surface.members.slice(0, VISIBLE_COUNT)
   const isMusicSet = surface.kind === "music_set"

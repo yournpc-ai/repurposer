@@ -13,11 +13,7 @@
  * (「第二个」「都做」), the surface just reflects it. Transcript candidates
  * have no playback; complete audio members use the dedicated audio surface.
  *
- * The card is self-contained (its payload carries every rendered fact), so
- * a deleted source asset leaves nothing dangling — an off-shape payload
- * simply never reaches here (timeline/history's read tolerance). Data chain:
- * live SSE `assistant.candidates` frames + the candidates_log intent dump
- * (record_candidates_log) — message-borne end to end, no endpoint. */
+ * The delivery block contains the candidate set and its recorded selections. */
 
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -32,12 +28,8 @@ import {
   VoiceCandidateSurface,
   isVoiceCandidateSurface,
 } from "./video/VoiceCandidateSurface"
-import type { CandidateSurface } from "./timeline/types"
-import { shouldAnimateEntrance } from "./timeline/reveal"
-import {
-  useStructureVisibilityRegistration,
-  type RegisterStructureVisibility,
-} from "./structureVisibility"
+import type { CandidateSurface } from "./domainTypes"
+import { shouldAnimateEntrance } from "./video/presentation"
 
 /** 默认 3 推荐 + 全量可展开 (C8-c: a recommended SAMPLE, never a cap). */
 const VISIBLE_COUNT = 3
@@ -54,9 +46,6 @@ function formatRange(start: number, end: number): string {
 export function CandidateSurfaceCard(props: {
   surface: CandidateSurface
   hydrated?: boolean
-  serverMessageId?: string
-  turnId?: string
-  onStructureVisible?: RegisterStructureVisibility
   onSelectCandidate?: (message: string, memberIndex: number, surface: CandidateSurface) => void
   selectionDisabled?: boolean
 }) {
@@ -72,24 +61,11 @@ export function CandidateSurfaceCard(props: {
 function TranscriptCandidateSurfaceCard({
   surface,
   hydrated,
-  serverMessageId,
-  turnId,
-  onStructureVisible,
 }: {
   surface: CandidateSurface
   hydrated?: boolean
-  serverMessageId?: string
-  turnId?: string
-  onStructureVisible?: RegisterStructureVisibility
 }) {
   const { t } = useTranslation()
-  useStructureVisibilityRegistration({
-    open: surface.members.length > 0,
-    history: hydrated,
-    serverMessageId,
-    turnId,
-    register: onStructureVisible,
-  })
   const [expanded, setExpanded] = useState(false)
   const members = surface.members
   const overflow = members.length - VISIBLE_COUNT

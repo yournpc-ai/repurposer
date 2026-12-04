@@ -1,6 +1,6 @@
 """Live workbench ownership, preview resources and verified chat object references."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -22,7 +22,7 @@ async def test_chat_runtime_selection_reaches_only_dynamic_context_and_replays(d
     import json
 
     from app.chat.intent import intent_router
-    from app.models.tables import User
+    from app.models.tables import Message, User
     from test.support.chat_http import post_chat, tool
     from test.support.db_helpers import ScriptedToolClient, bind_test_database, full_api_client
 
@@ -50,15 +50,14 @@ async def test_chat_runtime_selection_reaches_only_dynamic_context_and_replays(d
         await post_chat(client, project, "Read this work.")
         frames = await post_chat(client, project, body)
         complete = frames[-1][1]
-        user_message = complete["user_message"]
-        assert user_message["content"] == prose
-        assert user_message["intent"]["runtime_objects"] == verified
-        history_url = f"/api/v1/chat/conversations/{complete['conversation_id']}/messages"
+        assert complete["turn"]["user"]["text"] == prose
+        async with database() as reader:
+            opening = await reader.get(Message, UUID(complete["turn_id"]))
+            assert opening.intent["runtime_objects"] == verified
+        history_url = f"/api/v1/chat/conversations/{complete['conversation_id']}"
         history = await client.get(history_url)
         assert history.status_code == 200
-        replay = next(m for m in history.json()["items"] if m["id"] == user_message["id"])
-        assert replay["content"] == prose and replay["intent"]["runtime_objects"] == verified
-
+        assert history.json()["turns"][-1] == complete["turn"]
         # Changing even one member rejects the entire selection before a visible opening exists.
         for invalid in ({"content_digest": "0" * 64}, {"scene_id": "elsewhere"}, {"clip_id": "clp_bg"},
                         {"object_id": "invented"}, {"object_kind": "shape"}, {"frame": 0}, {"frame": 9999},
@@ -69,7 +68,7 @@ async def test_chat_runtime_selection_reaches_only_dynamic_context_and_replays(d
         same_owner_project = await _project(database, owner)
         cross = await client.post("/api/v1/chat", json={"project_id": str(same_owner_project), "message": body})
         assert cross.status_code == 404
-        assert (await client.get(history_url)).json()["items"] == history.json()["items"]
+        assert (await client.get(history_url)).json()["turns"] == history.json()["turns"]
 
     outsider = await _user(database)
     outsider_project = await _project(database, outsider)

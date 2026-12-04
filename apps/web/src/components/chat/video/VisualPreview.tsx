@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 
 import { MediaLightbox } from "@/components/results/MediaLightbox"
 import { apiGet } from "@/lib/api"
-import type { VisualPreviewBlock } from "../timeline/types"
+import type { VisualPreviewBlock } from "../domainTypes"
 
 export function VisualPreview({ block }: { block: VisualPreviewBlock }) {
   const { t } = useTranslation()

@@ -13,7 +13,7 @@ import type { ChatMention } from "@/lib/mentions"
 import type { SkillOption, SkillReference } from "@/lib/skills"
 import type { StagingUpload } from "@/lib/stagingUploads"
 
-/** Create the project, attach completed uploads and hand the opening to AgentThread. */
+/** Create the project, attach completed uploads and hand the opening to the project chat. */
 export interface LaunchInput {
   prompt: string
   mentions: ChatMention[]

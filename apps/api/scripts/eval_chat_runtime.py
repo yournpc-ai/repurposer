@@ -80,9 +80,19 @@ async def library_mentions(owner, ids):
 
 
 async def history(client, conversation):
-    return (await request(client, "GET", f"/api/v1/chat/conversations/{conversation}/messages")).json()[
-        "items"
+    return (await request(client, "GET", f"/api/v1/chat/conversations/{conversation}")).json()[
+        "turns"
     ]
+
+
+def response_target(envelope):
+    turn = envelope["turn"]
+    if turn.get("active_dock"):
+        return turn["active_dock"]
+    reply = turn.get("final_reply") or {}
+    if reply.get("message_id") and reply["role"] == "final":
+        return {"id": reply["message_id"]}
+    return None
 
 
 async def stream_turn(client, endpoint, body, path):
@@ -432,7 +442,7 @@ async def drive(case, fixtures, client, owner, folder, card):
                 clarification = await stream_turn(
                     client, endpoint, answer_body, folder / f"turn-{index}-decision.sse"
                 )
-                follow = clarification.done_payload.get("follow_up")
+                follow = response_target(clarification.done_payload)
                 for further in range(3):
                     if not follow or not follow.get("question"):
                         break
@@ -454,7 +464,7 @@ async def drive(case, fixtures, client, owner, folder, card):
                         client, f"/api/v1/chat/messages/{follow['id']}/answer", reply,
                         folder / f"turn-{index}-decision-{further+2}.sse",
                     )
-                    follow = clarification.done_payload.get("follow_up")
+                    follow = response_target(clarification.done_payload)
                 if follow and follow.get("question"):
                     raise ValueError("Clarifications did not converge before the requested edit")
                 await settle(project)
@@ -469,16 +479,14 @@ async def drive(case, fixtures, client, owner, folder, card):
                 r
                 for r in rows
                 if r["turn_id"] == stopped["opening"]
-                and (r.get("intent") or {}).get("type") == "turn_stopped"
+                and r["status"] == "stopped"
             ]
             frames = []
             for leg in sorted(folder.glob("turn-3*.sse")):
                 frames.extend(parse_sse_frames(leg.read_text()))
             telemetry = collect_sse_telemetry(frames)
             telemetry.assistant_chunks.extend(
-                r["content"]
-                for r in rows
-                if r["turn_id"] == stopped["opening"] and r["role"] == "assistant" and r["content"]
+                r["final_reply"]["text"] for r in stopped_rows
             )
             score = asdict(
                 score_chat_turn(
@@ -513,9 +521,8 @@ async def drive(case, fixtures, client, owner, folder, card):
             telemetry = await stream_turn(client, endpoint, body, folder / f"turn-{index}.sse")
         done = telemetry.done_payload
         conversation = conversation or done["conversation_id"]
-        opening = done.get("user_message") or done.get("answered_question") or {}
-        opening_id = opening.get("turn_id") or opening.get("id")
-        last_row = done.get("assistant_message") or done.get("follow_up")
+        opening_id = done["turn"]["turn_id"]
+        last_row = response_target(done)
         # Preserve the completed exchange even if a later quote or worker blocks this turn.
         proof.setdefault("openings", []).append(
             {"index": index, "opening": opening_id, "conversation": conversation}
@@ -562,7 +569,7 @@ async def drive(case, fixtures, client, owner, folder, card):
                 {"kind": "option", "option_id": "approve"},
                 folder / f"turn-{index}-permission-{attempt}.sse",
             )
-            last_row = follow.done_payload.get("assistant_message") or follow.done_payload.get("follow_up")
+            last_row = response_target(follow.done_payload)
             for event, count in follow.event_counts.items():
                 telemetry.event_counts[event] = telemetry.event_counts.get(event, 0) + count
             telemetry.activities.extend(follow.activities)
@@ -574,7 +581,8 @@ async def drive(case, fixtures, client, owner, folder, card):
         rows = await history(client, conversation)
         from scripts.eval_chat_e2e import check_internal_id_leaks
 
-        visible = [r["content"] for r in rows if r["role"] == "assistant" and r["content"]]
+        visible = [r["final_reply"]["text"] for r in rows if r.get("final_reply")]
+        visible.extend(item["text"] for r in rows for item in (r.get("work") or {}).get("items", []) if item["kind"] == "note")
         leaks = [leak for line in visible for leak in check_internal_id_leaks(line)]
         card["overall_checks"][f"turn_{index}_history_no_id_leaks"] = not leaks
         if leaks:
@@ -603,14 +611,6 @@ async def drive(case, fixtures, client, owner, folder, card):
                     (folder / name).write_bytes(jpeg)
                     proof.setdefault("reference_sheets", {})[name] = ref["digest"]
         telemetry.activities.extend({"call_id": i["call_id"], "tool_name": i["tool"]} for i in items)
-        if last_row:
-            # eval_meta is deliberately removed from public SSE and transcript DTOs.
-            async with AsyncSessionLocal() as db:
-                settled = await db.get(Message, UUID(last_row["id"]))
-                meta = (settled.intent or {}).get("eval_meta") or {}
-            telemetry.done_payload = {**done, "assistant_message": {
-                **last_row, "intent": {**(last_row.get("intent") or {}), "eval_meta": meta},
-            }}
         score = score_chat_turn(
             turn_index=index, prompt=prompt, telemetry=telemetry, elapsed_seconds=time.monotonic() - started
         )
@@ -665,30 +665,8 @@ async def drive(case, fixtures, client, owner, folder, card):
     proof["ledger"] = charges
     front = await browser_evidence(client, project, conversation, folder)
     again = await history(client, conversation)
-    ids = [r["id"] for r in rows]
-
-    def replay_facts(items):
-        return [
-            (
-                r["id"],
-                r["seq"],
-                r["turn_state"],
-                r["display_role"],
-                r["content"],
-                r["steps"],
-                r["question"],
-                r["answer"],
-                (r.get("intent") or {}).get("output_refs"),
-            )
-            for r in items
-        ]
-
-    checks["hard_refresh"] = bool(
-        front
-        and replay_facts(rows) == replay_facts(again)
-        and len(ids) == len(set(ids))
-        and [r["seq"] for r in rows] == sorted({r["seq"] for r in rows})
-    )
+    ids = [r["turn_id"] for r in rows]
+    checks["hard_refresh"] = bool(front and rows == again and len(ids) == len(set(ids)))
     checks["refresh_kept_version"] = (await head(project)).id == versions[-1].id
     checks["refresh_kept_ledger"] = charges == await ledger(project)
     if last_row:

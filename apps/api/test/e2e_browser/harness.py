@@ -144,7 +144,7 @@ async def backend(monkeypatch, tmp_path, sock, cert, key, studio_origin):
         monkeypatch.setattr(settings, "minimax_warmup_enabled", False)
         monkeypatch.setattr(settings, "jwt_secret_key", uuid4().hex * 2)
         command.upgrade(Config("alembic.ini"), "head")
-        engine = create_async_engine(url)
+        engine = create_async_engine(url, pool_pre_ping=True)
         database = async_sessionmaker(engine, expire_on_commit=False)
         original = database_module.AsyncSessionLocal
         bind_test_database(monkeypatch, database)
@@ -195,6 +195,8 @@ class Studio:
     async def send(self, message):
         composer = self.page.get_by_role("textbox")
         await composer.fill(message)
+        send = self.page.locator('[data-slot="chat-composer"]').get_by_role("button", name="Send", exact=True)
+        await expect(send).to_be_enabled()
         async with self.page.expect_response(lambda r: r.url.endswith("/api/v1/chat")
                                             and r.request.method == "POST") as pending:
             await composer.press("Enter")

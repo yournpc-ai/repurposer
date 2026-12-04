@@ -62,7 +62,7 @@ async def _cmp_chat(database, monkeypatch, owner, project, args):
          tool("answer", {}, "Here are the differences.")],
         mentions=[{"type": "output", "id": oid, "label": "Film"} for oid in ids],
     )
-    assert all("I am comparing these frames now." not in json.dumps(payload) for _, payload in events)
+    assert any(i.get("text") == "I am comparing these frames now." for i in events[-1][1]["turn"]["work"]["items"])
     assert len(llm.calls) == 2
     assert len({json.dumps(c["tools"]).encode() for c in llm.calls}) == 1
     assert llm.calls[0]["messages"][0] == llm.calls[1]["messages"][0]
@@ -231,17 +231,14 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
                        for call in llm.calls[1:])
         else:
             assert facts["status"] == "available" and facts["delivered_to_chat"]
-        live = [value["row"] for _, value in events if (value.get("row") or {}).get("id") == str(receipt.id)]
-        assert live[-1]["intent"]["media_result"] == facts
+        live = events[-1][1]["turn"]
         async with full_api_client(database, user) as browser:
-            history = await browser.get(f"/api/v1/chat/conversations/{thread}/messages")
+            history = await browser.get(f"/api/v1/chat/conversations/{thread}")
             history.raise_for_status()
-        restored, = [row for row in history.json()["items"] if row["id"] == str(receipt.id)]
-        assert restored["intent"]["media_result"] == facts
-        assert restored["content"] == receipt.content
+        restored = history.json()["turns"][-1]
+        assert restored == live
         if blocked:
-            block, = restored["blocks"]
-            assert live[-1]["blocks"] == [block] and block["kind"] == "image_preview"
+            block, = [b["block"] for b in restored["delivery"]["blocks"] if b["block"]["kind"] == "image_preview"]
             assert block["digest"] == page["digest"]
             def preview_url(project):
                 return f"/api/v1/projects/{project}/image/{block['snapshot_id']}/preview"
@@ -268,7 +265,7 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
             tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
             tool("export_video", {}),
         ], conversation_id=thread)
-        quote = corrected[-1][1]["assistant_message"]
+        quote = corrected[-1][1]["turn"]["active_dock"]
         assert quote["question"]["options"][0]["id"] == "approve"
         async with database() as db:
             pending = await db.get(Message, UUID(quote["id"]))

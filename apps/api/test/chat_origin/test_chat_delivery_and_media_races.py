@@ -50,11 +50,11 @@ async def test_unrequested_paid_image_uses_exact_quote(database, monkeypatch, wo
             [tool("generate_image", args.model_dump(mode="json"), call_id="unrequested-image")],
             conversation_id=str(convo.id))
         terminal = frames[-1][1]
-        receipt = await db.get(Message, UUID(terminal["assistant_message"]["id"]))
+        receipt = await db.get(Message, UUID(terminal["turn"]["active_dock"]["id"]))
         assert receipt.question["options"][0]["id"] == "approve"
         assert receipt.intent["media_permission"]["quote"]["total"][1] > 0
         # Duplicate submission of the exact native call reuses the durable quote.
-        turn = SimpleNamespace(project=project, user_id=owner, turn_id=UUID(terminal["user_message"]["id"]),
+        turn = SimpleNamespace(project=project, user_id=owner, turn_id=UUID(terminal["turn_id"]),
                                conversation_id=convo.id)
         replay = await editor_media.submit_editor_media(turn, "generate_image", args, None, None, "unrequested-image")
         assert replay.id == receipt.id
@@ -84,7 +84,7 @@ async def test_existing_media_instruction_rejects_generation_before_any_receipt(
                                           conversation_id=str(convo.id))
         assert "excluded new media" in str(llm.calls[1]["messages"])
         assert "generate_image" in {t["function"]["name"] for t in llm.calls[0]["tools"]}
-        opening = await db.get(Message, UUID(frames[-1][1]["user_message"]["id"]))
+        opening = await db.get(Message, UUID(frames[-1][1]["turn_id"]))
         turn = SimpleNamespace(project=project, user_id=owner, turn_id=opening.id, conversation_id=convo.id)
         assert not await db.scalar(select(Message.id).where(
             Message.turn_id == opening.id, Message.intent.has_key("editor_media"),

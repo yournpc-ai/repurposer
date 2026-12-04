@@ -14,7 +14,7 @@ from app.chat import editor_media, service
 from app.chat.editor import ExtractSubjectArgs, InsertVisualArgs, edit_clip
 from app.config import settings
 from app.editing.store import content_of
-from app.models.schemas import ChatMessageResponse
+from app.chat.turn_projection import conversation_turns
 from app.models.tables import (
     Asset,
     CompositionVersion,
@@ -113,13 +113,10 @@ async def test_foreground_job_admission_publication_stop_and_replay(
     facts = receipt.intent["media_result"]
     assert facts["status"] == "available", facts
     assert facts["charged_credits"] == facts["reserved_credits"] == 0
-    public_result = ChatMessageResponse.model_validate(receipt).intent["media_result"]
-    assert public_result == {
-        "status": "available",
-        "role": "foreground",
-        "charged_credits": 0,
-        "reserved_credits": 0,
-    }
+    async with database() as db:
+        view, = await conversation_turns(db, convo.id)
+    call = next(call for item in view["work"]["items"] for call in item["calls"] if call["id"] == str(receipt.id))
+    assert call["receipt"] == {"status": "available", "role": "foreground", "charged_credits": 0, "reserved_credits": 0}
     assert not facts["added_to_composition"]
     async with database() as db:
         fixed = await db.get(SourceSnapshot, UUID(facts["snapshot_id"]))

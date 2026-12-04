@@ -156,10 +156,10 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
         assert (await client.post(url + "/export", json={})).status_code == 404
         response = await client.post("/api/v1/chat", json=body)
         assert response.status_code == 201, response.text
-        assert "template_reference" not in response.json()["user_message"]["intent"]
+        assert "template_reference" not in response.json()["turn"]["user"]
         assert (await client.post("/api/v1/chat", json=body)).status_code == 409
         async with database() as db:
-            opening = await db.scalar(select(Message).where(Message.id == UUID(response.json()["user_message"]["id"])))
+            opening = await db.scalar(select(Message).where(Message.id == UUID(response.json()["turn_id"])))
             skeleton = opening.intent["template_reference"]
             assert skeleton["version_id"] == version_id
             assert skeleton["scenes"] == [{"start": 0, "end": 30 * FRAME}]

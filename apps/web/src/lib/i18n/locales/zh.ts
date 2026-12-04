@@ -1863,6 +1863,9 @@ const zh: Resources = {
       awaiting_authorization: "等待授权",
     },
     activityFold: {
+      parameters: "参数",
+      result: "结果",
+      error: "错误",
       workedWithoutTime: "已工作",
       worked: "工作了 {{elapsed}}",
       failed: "这次没能完成 · {{elapsed}}",

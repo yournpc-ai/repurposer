@@ -50,7 +50,10 @@ async def test_composer_uploads_music_formats_as_audio(studio, tmp_path):
     from app.providers import storage
     from test.support.chat_http import tool
 
-    chooser = studio.page.locator('input[type="file"][multiple]').first
+    attach = studio.page.get_by_role("button", name="Attach files")
+    await attach.click()
+    panel = studio.page.get_by_role("dialog", name="Attach files")
+    chooser = panel.locator('input[type="file"][multiple]')
     for ext, mime in (("mp3", "audio/mpeg"), ("wav", "audio/wav"), ("m4a", "")):
         path = tmp_path / f"my-music.{ext}"
         subprocess.run([os.getenv("ROOKIE_FFMPEG", "ffmpeg"), "-loglevel", "error", "-f", "lavfi",
@@ -65,6 +68,7 @@ async def test_composer_uploads_music_formats_as_audio(studio, tmp_path):
         assert len(assets) == 3 and all(a.type == "audio" for a in assets)
         for asset in assets:
             assert await storage.read(asset.file_url) == (tmp_path / asset.title).read_bytes()
+    await panel.press("Escape")
     studio.script(tool("answer", {}, "The three recordings are attached."))
     response = await studio.send("Keep my music with this project.")
     attachments = response.request.post_data_json["attachments"]

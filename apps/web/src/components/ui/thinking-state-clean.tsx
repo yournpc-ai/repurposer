@@ -3,7 +3,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { formatElapsed, useNow } from "@/components/chat/workTiming";
+import { formatElapsed, useNow } from "@/lib/elapsed";
 import type { StepPlanItem } from "@/lib/workbench";
 
 /*

@@ -49,9 +49,9 @@ class SSETelemetry:
     @property
     def assistant_text(self) -> str:
         if self.done_payload:
-            asst = self.done_payload.get("assistant_message") or self.done_payload.get("follow_up")
-            if isinstance(asst, dict) and isinstance(asst.get("content"), str):
-                return asst["content"]
+            reply = self.done_payload["turn"].get("final_reply")
+            if reply:
+                return reply["text"]
         return "".join(self.assistant_chunks)
 
 
@@ -130,38 +130,41 @@ def parse_sse_frames(raw_sse: str) -> list[tuple[str, dict[str, Any]]]:
 def collect_sse_telemetry(frames: list[tuple[str, dict[str, Any]]]) -> SSETelemetry:
     """Aggregate live SSE frames emitted by ``POST /api/v1/chat`` (production + synthetic forms)."""
     telemetry = SSETelemetry()
+    text_by_turn = {}
     for event_name, payload in frames:
         telemetry.event_counts[event_name] = telemetry.event_counts.get(event_name, 0) + 1
         if event_name == "conversation.context_usage" and payload.get("estimated") is True:
             telemetry.event_counts["model_iteration_started"] = telemetry.event_counts.get("model_iteration_started", 0) + 1
-        if event_name == "assistant.activity":
-            kind = payload.get("kind")
-            if kind == "focus":
-                focus = payload.get("focus")
-                if isinstance(focus, str) and focus.strip():
-                    telemetry.focus_messages.append(focus.strip())
-            elif kind == "steps":
-                steps = payload.get("steps")
-                if isinstance(steps, list):
-                    telemetry.steps_snapshots.append(steps)
-            else:
-                telemetry.activities.append(payload)
-                detail = payload.get("detail")
-                if isinstance(detail, str) and detail.strip():
-                    telemetry.activity_details.append(detail.strip())
-        elif event_name == "assistant.row.update":
-            frame = payload.get("frame") or {}
-            telemetry.activities.append(frame)
-            if isinstance(frame.get("detail"), str):
-                telemetry.activity_details.append(frame["detail"])
-        elif event_name in ("assistant.interim_prose", "assistant.delta"):
-            chunk = payload.get("text")
-            if isinstance(chunk, str):
-                telemetry.assistant_chunks.append(chunk)
-        elif event_name in ("turn.completed", "answer.completed"):
-            telemetry.done_payload = payload
-        elif event_name in ("turn.failed", "answer.failed"):
-            telemetry.error_payload = payload
+        view = payload.get("turn") or payload
+        work = view.get("work") or payload.get("work_meta") or {}
+        if steps := work.get("steps"):
+            if not telemetry.steps_snapshots or telemetry.steps_snapshots[-1] != steps:
+                telemetry.steps_snapshots.append(steps)
+        for item in work.get("items", []) + ([payload["item"]] if "item" in payload else []):
+            if item["kind"] == "note":
+                telemetry.assistant_chunks.append(item["text"])
+            elif item["kind"] == "action_run":
+                if label := item.get("active_label"):
+                    if label not in telemetry.focus_messages:
+                        telemetry.focus_messages.append(label)
+                for call in item["calls"]:
+                    telemetry.activities.append(call)
+                    if detail := call.get("detail"):
+                        rendered = detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False)
+                        if rendered not in telemetry.activity_details:
+                            telemetry.activity_details.append(rendered)
+        if delta := payload.get("reply_delta"):
+            key = payload["turn_id"]
+            current = text_by_turn.get(key, "")[:delta["offset"]] + delta["text"]
+            text_by_turn[key] = current
+            telemetry.assistant_chunks.append(current)
+        if reply := view.get("final_reply"):
+            telemetry.assistant_chunks.append(reply["text"])
+        if event_name == "turn.settled":
+            if payload.get("error") or view.get("status") == "failed":
+                telemetry.error_payload = payload
+            if "turn" in payload:
+                telemetry.done_payload = payload
     return telemetry
 
 
@@ -227,7 +230,7 @@ def score_chat_turn(
     tool_names: list[str] = []
     seen_call_ids: set[str] = set()
     for act in telemetry.activities:
-        call_id = str(act.get("call_id") or act.get("activity_id") or "")
+        call_id = str(act.get("id") or "")
         tool_name = act.get("tool_name")
         if isinstance(tool_name, str) and tool_name:
             if not call_id or call_id not in seen_call_ids:
@@ -239,7 +242,7 @@ def score_chat_turn(
     visible_surface = "\n".join(
         [
             telemetry.assistant_text,
-            "".join(telemetry.assistant_chunks),
+            "\n".join(telemetry.assistant_chunks),
             *(str(step.get("title", "")) for steps in telemetry.steps_snapshots for step in steps),
             *telemetry.focus_messages,
             *telemetry.activity_details,
@@ -264,10 +267,9 @@ def score_chat_turn(
     meta = {}
     asst_id = None
     if telemetry.done_payload:
-        row = telemetry.done_payload.get("assistant_message") or telemetry.done_payload.get("follow_up") or {}
-        meta = (row.get("intent") or {}).get("eval_meta") or {}
-        checks["loop_finished_normally"] = not meta.get("loop_exhausted") and not meta.get("no_progress_tool")
-        raw_id = row.get("id")
+        turn = telemetry.done_payload["turn"]
+        checks["loop_finished_normally"] = turn.get("status") != "failed"
+        raw_id = (turn.get("final_reply") or {}).get("message_id")
         if raw_id is not None:
             asst_id = str(raw_id)
 

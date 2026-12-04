@@ -1,9 +1,9 @@
-import { Link, createFileRoute, useLocation, useNavigate } from "@tanstack/react-router"
+import { Link, createFileRoute, useLocation } from "@tanstack/react-router"
 import { PanelRight } from "@/components/ui/icons"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 
-import { AgentThread } from "@/components/chat/AgentThread"
+import { ThreadScreen } from "@/components/chat/ThreadScreen"
 import { ThreadLoadingSkeleton } from "@/components/chat/ThreadLoadingSkeleton"
 import { useStudioHeader } from "@/components/StudioHeaderContext"
 import { IconButton } from "@/components/ui/icon-button-clean"
@@ -48,7 +48,6 @@ function ProjectThreadPage({
   conversationId?: string
 }) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const location = useLocation()
   const firstMessage = (location.state as { firstMessage?: FirstMessageHandoff }).firstMessage
   const { isOpen: workbenchOpen, toggleWorkbench } = useWorkbench()
@@ -167,24 +166,14 @@ function ProjectThreadPage({
     return <div className="grid h-full place-items-center bg-background text-destructive">{error || "Project not found"}</div>
   }
 
-  const { prompt } = results
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-background">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <AgentThread
+        <ThreadScreen
           key={`${projectId}:${conversationId ?? "latest"}:${threadResetNonce}`}
           projectId={projectId}
           conversationId={conversationId}
-          prompt={firstMessage?.text ?? prompt ?? ""}
           firstMessage={conversationId ? undefined : firstMessage}
-          onFirstMessageRetracted={() => {
-            void navigate({
-              to: "/projects/$id",
-              params: { id: projectId },
-              replace: true,
-              state: {} as Record<string, unknown>,
-            })
-          }}
           onProjectChanged={fetchResults}
         />
       </div>

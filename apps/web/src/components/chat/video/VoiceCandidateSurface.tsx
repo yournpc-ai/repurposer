@@ -10,12 +10,8 @@ import { cn } from "@/lib/utils"
 import type {
   CandidateMemberPayload,
   CandidateSurface,
-} from "../timeline/types"
-import { shouldAnimateEntrance } from "../timeline/reveal"
-import {
-  useStructureVisibilityRegistration,
-  type RegisterStructureVisibility,
-} from "../structureVisibility"
+} from "../domainTypes"
+import { shouldAnimateEntrance } from "../video/presentation"
 
 const VISIBLE_COUNT = 3
 
@@ -63,9 +59,6 @@ function formatLanguageCode(lang: string): string {
 export interface VoiceCandidateSurfaceProps {
   surface: CandidateSurface
   hydrated?: boolean
-  serverMessageId?: string
-  turnId?: string
-  onStructureVisible?: RegisterStructureVisibility
   onSelectCandidate?: (message: string, memberIndex: number, surface: CandidateSurface) => void
   selectionDisabled?: boolean
 }
@@ -73,9 +66,6 @@ export interface VoiceCandidateSurfaceProps {
 export function VoiceCandidateSurface({
   surface,
   hydrated,
-  serverMessageId,
-  turnId,
-  onStructureVisible,
   onSelectCandidate,
   selectionDisabled = false,
 }: VoiceCandidateSurfaceProps) {
@@ -95,13 +85,6 @@ export function VoiceCandidateSurface({
   const activeIndexRef = useRef<number | null>(null)
   activeIndexRef.current = activeIndex
 
-  useStructureVisibilityRegistration({
-    open: surface.members.length > 0,
-    history: hydrated,
-    serverMessageId,
-    turnId,
-    register: onStructureVisible,
-  })
 
   const stopMeter = useCallback(() => {
     if (meterFrameRef.current) {

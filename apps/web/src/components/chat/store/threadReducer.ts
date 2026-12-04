@@ -1,0 +1,156 @@
+import type { ChatAttachment, Output } from "@/lib/types"
+import type { MessageFeedbackSummary, StepPlanItem } from "@/lib/workbench"
+import type { SkillReference } from "@/lib/skills"
+import type { CandidateSurface, FailureCheckpoint, MessageBlock, QuestionPayload } from "../domainTypes"
+
+export type ActionRun = {
+  kind: "action_run"
+  id: string
+  status: "running" | "thinking" | "done" | "failed" | "stopped"
+  active_label?: string
+  summary: string
+  elapsed_ms: number
+  started_at_ms: number
+  calls: {
+    id: string
+    label: string
+    key?: string
+    status: string
+    detail?: unknown
+    receipt?: unknown
+    duration_ms?: number
+    error?: string
+  }[]
+}
+export type WorkItem =
+  | ActionRun
+  | { kind: "note"; id: string; text: string }
+  | {
+      kind: "inline_ask"
+      id: string
+      question: string
+      answer_summary?: string
+      status: "awaiting_user" | "answered" | "skipped"
+    }
+
+export interface Turn {
+  turn_id: string
+  run_id: string
+  seq: number
+  status: "working" | "streaming_final" | "completed" | "stopped" | "awaiting_user_reply" | "failed"
+  user: {
+    text?: string
+    assets?: ChatAttachment[]
+    skill?: SkillReference
+    at: number
+    qa?: { question: string; answer: string; muted?: boolean }[]
+  }
+  work?: { collapsed: boolean; elapsed_ms: number; steps?: StepPlanItem[]; items: WorkItem[] }
+  delivery?: {
+    outputs: Output[]
+    candidates: CandidateSurface[]
+    blocks: { message_id: string; block: MessageBlock }[]
+  }
+  final_reply?: {
+    role: "final" | "framing" | "stopped" | "error"
+    message_id?: string
+    text: string
+    streaming?: boolean
+    feedback?: MessageFeedbackSummary
+    created_at?: string
+    credit_topup?: { balance: number; required: number }
+    error_checkpoint?: FailureCheckpoint
+  }
+  active_dock?: { id: string; approval: boolean; inline: boolean; question: QuestionPayload } | null
+}
+
+type Work = NonNullable<Turn["work"]>
+type Reply = NonNullable<Turn["final_reply"]>
+export type Frame = {
+  turn_id: string
+  seq: number
+  conversation_id?: string
+  turn?: Turn
+  item?: WorkItem
+  work_meta?: Partial<Omit<Work, "items">>
+  reply_delta?: { offset: number; text: string; meta: Omit<Reply, "text"> } | null
+} & Partial<Pick<Turn, "status" | "delivery" | "active_dock">>
+
+export type ThreadAction =
+  | { type: "history"; turns: Turn[] }
+  | { type: "frame"; frame: Frame }
+  | { type: "stop"; id: string; text: string }
+  | { type: "feedback"; messageId: string; feedback: MessageFeedbackSummary | null }
+export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
+  if (action.type === "history") return action.turns
+  if (action.type === "feedback") {
+    return turns.map((turn) =>
+      turn.final_reply?.message_id === action.messageId
+        ? {
+            ...turn,
+            final_reply: {
+              ...turn.final_reply,
+              feedback: action.feedback ?? undefined,
+            },
+          }
+        : turn,
+    )
+  }
+  if (action.type === "stop") {
+    return turns.map(
+      (turn): Turn =>
+        turn.turn_id !== action.id
+          ? turn
+          : {
+              ...turn,
+              status: "stopped",
+              active_dock: null,
+              final_reply: { role: "stopped", text: action.text, streaming: false },
+              work: turn.work && {
+                ...turn.work,
+                collapsed: false,
+                steps: turn.work.steps?.map((s) => (s.status === "in_progress" ? { ...s, status: "stopped" } : s)),
+                items: turn.work.items.map((i) =>
+                  i.kind === "action_run" && ["running", "thinking"].includes(i.status)
+                    ? { ...i, status: "stopped" }
+                    : i,
+                ),
+              },
+            },
+    )
+  }
+  const {
+    turn,
+    turn_id,
+    seq,
+    item,
+    work_meta,
+    reply_delta,
+    conversation_id: _conversation,
+    ...patch
+  } = action.frame
+  const index = turns.findIndex((t) => t.turn_id === turn_id)
+  if (index < 0) return turn ? [...turns, turn] : turns
+  const previous = turns[index]
+  if (seq < previous.seq) return turns
+  const next: Turn = turn ?? { ...previous, ...patch, seq }
+  if (work_meta) {
+    let items = previous.work?.items ?? []
+    if (item)
+      items = items.some((i) => i.id === item.id)
+        ? items.map((i) => (i.id === item.id ? item : i))
+        : [...items, item]
+    if (item?.kind === "note" && previous.final_reply?.streaming && previous.final_reply.message_id === item.id) {
+      delete next.final_reply
+    }
+    next.work = { collapsed: false, elapsed_ms: 0, ...previous.work, ...work_meta, items }
+  }
+  if (reply_delta === null) delete next.final_reply
+  else if (reply_delta) {
+    const prefix = Array.from(previous.final_reply?.text ?? "")
+      .slice(0, reply_delta.offset)
+      .join("")
+    next.final_reply = { ...reply_delta.meta, text: prefix + reply_delta.text }
+  }
+  return turns.map((t, i) => (i === index ? next : t))
+}

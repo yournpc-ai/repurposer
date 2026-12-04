@@ -94,7 +94,7 @@ async def test_measured_score_has_playable_receipt_across_cache_and_history(data
 
     from app.chat.editor_media import _record_audio
     from app.chat.service import _create_message
-    from app.models.schemas import ChatMessageResponse
+    from app.chat.turn_projection import conversation_turns
     from app.models.tables import Conversation, Message
     from app.providers import storage
     from app.tools.music.score import GenerateMusicArgs, instrumental_score
@@ -124,10 +124,10 @@ async def test_measured_score_has_playable_receipt_across_cache_and_history(data
         await db.commit()
     async with database() as db:
         row = await db.get(Message, receipt.id)
-        wire = ChatMessageResponse.model_validate(row)
-        assert wire.content == first.content
-        assert wire.intent["media_result"]["status"] == "available"
-        block, = wire.blocks
+        view, = await conversation_turns(db, conversation.id)
+        assert row.content == first.content and row.intent["media_result"]["status"] == "available"
+        wrapped, = view["delivery"]["blocks"]
+        block = wrapped["block"]
         item, = block["items"]
         assert block["kind"] == "audio_playback" and block["project_id"] == str(project.id)
         assert (item["role"], item["title"], item["duration_seconds"]) == ("music", "Evidence", 15)

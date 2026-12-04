@@ -83,8 +83,8 @@ async def ask_group(database, monkeypatch, user, project, conversation, mentions
         attachments=[{"id": "source", "name": "logo.png", "type": "image"}],
     )
     response = frames[-1][1]
-    question = response["assistant_message"]
-    return UUID(response["user_message"]["id"]), UUID(question["id"]), QuestionPayload.model_validate(question["question"])
+    question = response["turn"]["active_dock"]
+    return UUID(response["turn_id"]), UUID(question["id"]), QuestionPayload.model_validate(question["question"])
 
 
 @pytest.mark.asyncio
@@ -120,10 +120,10 @@ async def test_group_answer_settles_one_row_and_backfills_all_slots_atomically(
         assert continued_request.message == "给官网做一支宣传片"
         assert [m.label for m in continued_request.mentions] == ["logo.png"]
         from app.chat.service import _interim_prose_callback, _lock_turn_for_final_commit
-        assert kwargs["turn_id"] == opening_id
-        await _interim_prose_callback(args[0], conversation_id, turn_id=opening_id)("检查来源")
+        assert kwargs["turn_id"] != opening_id
+        await _interim_prose_callback(args[0], conversation_id, turn_id=kwargs["turn_id"])("检查来源")
         async with database() as writer:
-            assert (await _lock_turn_for_final_commit(writer, opening_id)).turn_state == "in_flight"
+            assert (await _lock_turn_for_final_commit(writer, kwargs["turn_id"])).turn_state == "in_flight"
         continuations.append(conversation_messages(kwargs["recent"]))
         return None, None
 
@@ -134,8 +134,7 @@ async def test_group_answer_settles_one_row_and_backfills_all_slots_atomically(
         response = await client.post(url, json=request.model_dump(mode="json"))
         assert response.status_code == 200, response.text
         answered = await db.get(Message, question_id)
-        follow_up = response.json()["follow_up"]
-        assert follow_up is None
+        assert response.json()["turn"].get("final_reply") is None
         assert answered.answer["kind"] == "group"
         assert len(answered.answer["answers"]) == len(request.answers)
         assert [m["role"] for m in continuations[0]] == ["user", "assistant", "user"]
@@ -253,7 +252,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         )
         music_id = str(music.id)
         user = await db.get(User, owner)
-    ask = tool("ask_user", {"slot": "soundtrack", "question": "要不要旁白，多久，怎么导出？",
+    ask = tool("ask_user", {"inline": True, "slot": "soundtrack", "question": "要不要旁白，多久，怎么导出？",
         "options": [{"id": "piano", "label": "Warm piano", "value": music_id, "description": "Soft piano bed"},
                     {"id": "silent", "label": "无音乐", "description": "不用旁白，不导出，90 秒"}],
         "recommended_id": "piano", "default_path": "Warm piano"})
@@ -265,18 +264,15 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         tool("prepare_video_materials", {"material_music_ids": [music_id]}, "这段钢琴的留白适合放第一句旁白。", call_id="materials"), ask,
     ])
     envelope = frames[-1][1]
-    prompt = envelope["assistant_message"]
-    assert prompt["steps"] == checklist
-    cid, opening_id = envelope["conversation_id"], envelope["user_message"]["id"]
-    rid = prompt["run_id"]
-    notes = [payload for event, payload in frames if event == "assistant.interim_prose"]
-    # Background research/prep tools stay quiet inside one unified work rail so
-    # discovery never shatters into fragmented pre-question bubbles.
-    assert notes == []
+    prompt = envelope["turn"]["active_dock"]
+    assert envelope["turn"]["work"]["steps"] == checklist
+    cid, opening_id = envelope["conversation_id"], envelope["turn_id"]
+    rid = envelope["turn"]["run_id"]
+    assert len([i for i in envelope["turn"]["work"]["items"] if i["kind"] == "note"]) == 2
     async with database() as db:
         persisted = list(await db.scalars(select(Message).where(
             Message.turn_id == UUID(opening_id), Message.intent["type"].astext == "interim_prose").order_by(Message.seq)))
-        assert persisted == []
+        assert len(persisted) == 2
         assert not await recover_interrupted_edits(db, UUID(cid))
         assert (await db.get(Message, UUID(opening_id))).turn_state == "in_flight"
     original_system = llm.calls[-1]["messages"][0]
@@ -303,7 +299,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         reply = await client.post(f"/api/v1/chat/messages/{prompt['id']}/answer", headers={"Accept": "text/event-stream"},
                                   json={"kind": "bail"})
         result = parse_sse_frames(reply.text)
-        assert result[-1][0] == "answer.completed", str(result[-1])[:600]
+        assert result[-1][0] == "turn.settled", str(result[-1])[:600]
         assert {"search_music", "prepare_video_materials", "load_skill"} <= {m["name"] for m in replayed_observations}
         assert any(music_id in m["content"] for m in replayed_observations if m["name"] == "search_music")
         replayed = next(m["content"] for m in replayed_observations if m["name"] == "load_skill")
@@ -313,18 +309,11 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         pack = SKILL_REGISTRY["minimalist-product-ad"]
         assert restored["source"] == "builtin" and restored["skill_id"] == pack.name
         assert restored["version"] == pack.metadata["version"] and restored["instructions"] == pack.body
-        final = result[-1][1]["follow_up"]
-        decision, = [payload for event, payload in result if event == "decision.committed"]
-        assert final["run_id"] == decision["run_id"] == rid
-        assert final["turn_id"] == decision["turn_id"] == opening_id
-        assert decision["answered_question"]["run_id"] == rid
-        resumed_notes = [p for event, p in result if event == "assistant.interim_prose"]
-        assert resumed_notes == []  # create_video stays inside Worked on resume.
-        assert final["steps"] == checklist and final["intent"]["review_pause"]
-        receipt, = [p["frame"]["receipt"] for e, p in result if e == "assistant.row.update"
-                    and p["id"] == prompt["intent"]["ask_activity_id"]]
-        assert receipt["decisions"][0]["mode"] == "bail"
-        assert receipt["decisions"][0]["value"] == music_id
+        final = result[-1][1]["turn"]
+        assert final["run_id"] == rid and final["turn_id"] == opening_id
+        answered, = [i for i in final["work"]["items"] if i["kind"] == "inline_ask"]
+        assert answered["status"] == "skipped" and answered["answer_summary"] == "Warm piano"
+        assert not final["active_dock"]
         async with database() as db:
             assert (await db.get(Music, UUID(music_id))).use_count >= 1
             version = (await db.scalars(select(CompositionVersion))).one()
@@ -334,7 +323,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
                 "conversation_id": cid, "message": text})
             assert response.status_code == 201, response.text[:600]
             assert continued[-1]["active_goal"]["wants_delivery"] is wants_delivery
-            assert continued[-1]["user_decisions"] == receipt["decisions"]
+            assert continued[-1]["user_decisions"][0]["value"] == music_id
     records = [json.loads(line) for line in (tmp_path / "turns" / cid / f"{opening_id}.jsonl").read_text().splitlines()]
     assert [r["phase"] for r in records if r["event"] == "mid_run_ask"] == ["suspend", "resume"]
     assert all(r["context_sources"]["working_context"] > 0 for r in records if r["event"] == "prompt_assembly")
@@ -351,27 +340,59 @@ async def test_stop_or_paid_action_after_creative_question(database, monkeypatch
         user = await db.get(User, owner)
     for stop in (True, False):
         llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Let's discuss visual directions.", [
-            tool("ask_user", {"question": "Which look?", "options": [{"id": "amber", "label": "Amber"}]}),
+            tool("ask_user", {"inline": True, "question": "Which look?", "options": [{"id": "amber", "label": "Amber"}]}),
             tool("generate_image", {"shots": [{"subject": "An amber circle", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}]}),
         ])
         result = frames[-1][1]
-        question = result["assistant_message"]
+        question = result["turn"]["active_dock"]
         path = f"/api/v1/chat/messages/{question['id']}/answer"
         async with full_api_client(database, user) as client, database() as db:
             if stop:
-                resp = await client.post(f"/api/v1/chat/turns/{result['user_message']['id']}/stop", json={})
-                assert resp.json()["turn_state"] == "cancelled"
+                resp = await client.post(f"/api/v1/chat/turns/{result['turn_id']}/stop", json={})
+                assert resp.json()["turn"]["status"] == "stopped"
                 saved = await db.get(Message, UUID(question["id"]))
                 assert saved.answer["kind"] == "bail" and saved.answer["text"] == "Stopped"
-                activity = await db.get(Message, UUID(question["intent"]["ask_activity_id"]))
-                assert activity.intent["run_id"] == question["run_id"]
-                assert activity.intent["frame"]["call_state"] == activity.intent["frame"]["status"] == "cancelled"
+                inline_ask, = [item for item in resp.json()["turn"]["work"]["items"] if item["kind"] == "inline_ask"]
+                assert inline_ask["id"] == question["id"] and inline_ask["status"] == "skipped"
             else:
                 response = await client.post(path, json={"kind": "option", "option_id": "amber"})
                 assert response.status_code == 200, response.text[:400]
-                permission = response.json()["follow_up"]
-                assert permission["answer"] is None
+                permission = response.json()["turn"]["active_dock"]
+                assert permission["approval"] and permission["inline"]
                 assert "media_permission" in (await db.get(Message, UUID(permission["id"]))).intent
                 assert await db.scalar(select(func.count()).select_from(MediaJob)) == 0
                 assert await db.scalar(select(func.count()).select_from(CreditTransaction).where(
                     CreditTransaction.kind.in_(["hold", "capture"]))) == 0
+
+
+@pytest.mark.parametrize("inline", [False, True])
+@pytest.mark.asyncio
+async def test_typed_dock_choice_and_json_turn_match_history(database, monkeypatch, inline):
+    from test.support.db_helpers import _user, _project
+
+    owner = await _user(database)
+    project = await _project(database, owner)
+    options = [{"id": "warm", "label": "Warm"}, {"id": "cool", "label": "Cool"}]
+    llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Choose the lighting.", [
+        tool("ask_user", {"inline": inline, "question": "Which lighting?", "options": options}),
+    ])
+    opening = frames[-1][1]
+    llm._generations.extend([tool("load_skill", {"skill_id": "kinetic-typography"}), tool("answer", {}, "Lights ready.")])
+    async with database() as db:
+        user = await db.get(User, owner)
+    async with full_api_client(database, user) as client:
+        result = await client.post("/api/v1/chat", json={"project_id": str(project),
+                                  "conversation_id": opening["conversation_id"], "message": "1"})
+        assert result.status_code == 201, result.text
+        view = result.json()["turn"]
+        history = (await client.get("/api/v1/chat/conversations/" + opening["conversation_id"])).json()["turns"]
+    assert view == history[-1] and len(history) == (1 if inline else 2)
+    assert (view["turn_id"] == opening["turn_id"]) == inline
+    assert view["final_reply"]["text"] == "Lights ready."
+    assert any(call.get("tool_name") == "load_skill" for item in view["work"]["items"] for call in item.get("calls", []))
+    if inline:
+        assert "qa" not in view["user"]
+        ask, = [item for item in view["work"]["items"] if item["kind"] == "inline_ask"]
+        assert ask["status"] == "answered" and ask["answer_summary"] == "Warm"
+    else:
+        assert view["user"]["qa"] == [{"question": "Which lighting?", "answer": "Warm", "muted": False}]

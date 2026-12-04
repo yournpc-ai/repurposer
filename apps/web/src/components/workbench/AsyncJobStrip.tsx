@@ -4,7 +4,7 @@ import { ChevronRight } from "@/components/ui/icons"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { useTranslation } from "react-i18next"
 
-import { formatElapsed, useNow } from "@/components/chat/workTiming"
+import { formatElapsed, useNow } from "@/lib/elapsed"
 import { Spinner } from "@/components/ui/spinner-clean"
 import type { WorkbenchActiveJob } from "@/lib/workbench"
 import { useOptionalWorkbench } from "./WorkbenchContext"

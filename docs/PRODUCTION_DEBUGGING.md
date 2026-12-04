@@ -10,12 +10,12 @@
 
 | 层 | 看什么 | 典型问题 |
 |---|---|---|
-| 浏览器 SSE | `turn.started` / `assistant.activity` / `decision.committed` / `assistant.row.append` / `turn.completed` / `turn.failed` | SSE 是否打开、终态是 `turn.completed`、`turn_stopped` 还是 `turn.failed` |
+| 浏览器 SSE | `turn.started`、`work.item.update`、`reply.delta`、`delivery.set`、`turn.settled` | 按 turn_id 和 seq 对照历史 TurnView |
 | API | `http_request` / `http_error` / `tool_loop_*` / `agent_call_*` / `llm_provider_ready` | 请求是否到达、工具 loop 是否结束、思考深度与模型参数是否正确 |
 | Worker | `asset_processed` / `web_capture_*` / `export_job_*` / `media_job_*` | 素材处理、网页采集、`ExportJob` / `MediaJob` 认领与上传是否正常 |
 | Render (+ `component-runner`) | `video-spec` render request / `GET /health` (`component_bake.enabled` & isolation mode) | Remotion 渲染或 TSX `visual_component` 隔离烘焙是否失败 |
 
-浏览器里的 `stream.error message="stream closed"` 不能单独判故障：正常完成后连接关闭也可能出现它。先看最后的业务帧是 `turn.completed` 还是 `turn.failed`，再对服务端日志。
+连接关闭前检查最后一帧的 turn.status，再按同一个 turn_id 对照服务端日志。
 
 ## 2. 时间线、ID 与本地 Trace
 
@@ -110,7 +110,7 @@ ssh volc-ide "docker exec repurposer-db-1 psql -U postgres -d repurposer -c '<sq
 3. 查关键环境变量（用 `docker inspect`，重点核对 `MINIMAX_MODEL`、`MINIMAX_BASE_URL`、`MINIMAX_REASONING_EFFORT`、`FREESOUND_API_KEY` 无前导空格、`STRIPE_WEBHOOK_SECRET` 为 `whsec_`）。
 4. 查 `render` `/health` 确认 `component_bake` 与隔离模式符合预期。
 5. 做一次最小运行时探针（Chromium `about:blank` 与只读 `capture_page`）。
-6. 走一次真实产品链路；同时看 API 与 worker 日志确认 `turn.completed`、导出上传与 Output 入库。
+6. 走一次真实产品链路；同时看 API 与 worker 日志确认 `turn.settled`、导出上传与 Output 入库。
 
 ## 8. 常用运维脚本（默认 dry-run，加 `--yes` 执行）
 

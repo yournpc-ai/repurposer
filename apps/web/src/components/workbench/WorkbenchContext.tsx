@@ -105,7 +105,7 @@ export interface WorkbenchContextValue {
   openArtifact: (artifact: WorkbenchArtifact) => void
   closeArtifact: (key: string) => void
   activateArtifact: (key: string) => void
-  /** Legacy / convenience projections kept synced with activeArtifact. */
+  /** Selections exposed to viewers and the shared composer. */
   activeTab: WorkbenchTab
   selectedVersionId: string | null
   selectedOutputId: string | null
@@ -122,7 +122,7 @@ export interface WorkbenchContextValue {
   /** Registered desktop pane width (px) so outer header tabs align flush over the pane. */
   paneWidth: number
   setPaneWidth: (width: number) => void
-  /** Register the active AgentThread composer mention-injection handler. */
+  /** Register the active Chat composer mention-injection handler. */
   registerMentionHandler: (handler: ((mention: ChatMention) => void) | null) => void
   /** Inject a mention (+ optional region selection) into the active composer. */
   registerTextHandler: (handler: ((text: string) => void) | null) => void
@@ -291,6 +291,26 @@ export function WorkbenchProvider({
     if (!defaultOpen) return null
     return pickPrimaryArtifact(initialData)?.key ?? null
   })
+  const paneStorageKey = `repurposer.workbench:${projectId}`
+  const [restored, setRestored] = useState(false)
+  useEffect(() => {
+    try {
+      const value = sessionStorage.getItem(paneStorageKey)
+      if (value) {
+        const pane = JSON.parse(value)
+        setIsOpen(pane.open === true)
+        if (Array.isArray(pane.artifacts)) setOpenArtifacts(pane.artifacts)
+        setActiveArtifactKey(pane.active ?? null)
+      }
+    } catch { /* Storage may be unavailable. */ }
+    setRestored(true)
+  }, [paneStorageKey])
+  useEffect(() => {
+    if (!restored) return
+    try {
+      sessionStorage.setItem(paneStorageKey, JSON.stringify({ open: isOpen, artifacts: openArtifacts, active: activeArtifactKey }))
+    } catch { /* Storage is optional in a private browsing session. */ }
+  }, [paneStorageKey, restored, isOpen, openArtifacts, activeArtifactKey])
   const [selectedVersionId, setSelectedVersionIdState] = useState<string | null>(
     () =>
       initialData?.compositions[0]?.current_version_id ??

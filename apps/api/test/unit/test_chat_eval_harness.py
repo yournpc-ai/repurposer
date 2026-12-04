@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from pathlib import Path
 
@@ -18,25 +19,11 @@ from test.support.media_helpers import encode_mp4
 
 
 def test_sse_parser_and_turn_scorer_clean_pass_and_leak_detection():
-    clean_sse = "\n".join(
-        [
-            'event: assistant.activity',
-            'data: {"kind":"focus","focus": "正在构思三幕动效节奏"}',
-            '',
-            'event: assistant.activity',
-            'data: {"kind":"steps","steps": [{"title": "创建三幕初稿", "status": "in_progress"}]}',
-            '',
-            'event: assistant.activity',
-            'data: {"call_id": "c1", "tool_name": "create_video", "detail": "创建三幕动效短片"}',
-            '',
-            'event: assistant.delta',
-            'data: {"text": "已为你创建三幕宣传片 [v1 草稿](#workbench:version/11111111-2222-3333-4444-555555555555)。"}',
-            '',
-            'event: turn.completed',
-            'data: {"conversation_id": "conv-1", "assistant_message": {"id":"msg-1", "content": "已为你创建三幕宣传片 [v1 草稿](#workbench:version/11111111-2222-3333-4444-555555555555)。"}}',
-            '',
-        ]
-    )
+    text = "已创建三幕 [草稿](#workbench:version/11111111-2222-3333-4444-555555555555)。"
+    work = {"steps": [{"title": "创建初稿", "status": "done"}], "items": [{
+        "kind": "action_run", "active_label": "创建初稿", "calls": [{"id": "c1", "tool_name": "create_video", "detail": "三幕"}]}]}
+    turn = {"status": "completed", "work": work, "final_reply": {"message_id": "msg-1", "role": "final", "text": text}}
+    clean_sse = "event: turn.settled\ndata: " + json.dumps({"turn": turn}, ensure_ascii=False) + "\n\n"
     frames = parse_sse_frames(clean_sse)
     telemetry = collect_sse_telemetry(frames)
     score = score_chat_turn(
@@ -138,8 +125,8 @@ def test_city_eval_rejects_duplicate_recordings_and_requires_real_figure(tmp_pat
 
 def test_streamed_leak_fails_even_if_final_reply_is_clean():
     telemetry = collect_sse_telemetry([
-        ("assistant.delta", {"text": "已更新 clp_intro_01"}),
-        ("turn.completed", {"assistant_message":{"content": "已改好标题。"}}),
+        ("reply.delta", {"turn_id":"t", "reply_delta": {"offset":0, "text": "已更新 clp_intro_01"}}),
+        ("turn.settled", {"turn": {"status": "completed", "final_reply": {"text": "已改好标题。"}}}),
     ])
     score = score_chat_turn(turn_index=1, prompt="改标题", telemetry=telemetry, elapsed_seconds=1)
     assert not score.passed and score.internal_id_leaks[0]["match"] == "clp_intro_01"
@@ -171,9 +158,9 @@ def test_studio_question_uses_the_requested_aspect_and_recorded_option():
 
 def test_production_row_updates_and_interim_prose_are_scored():
     telemetry = collect_sse_telemetry([
-        ("assistant.row.update", {"id": "row", "frame": {"tool_name": "inspect_clip", "call_id": "one"}}),
-        ("assistant.interim_prose", {"text": "修改 obj_title_01"}),
-        ("turn.completed", {"assistant_message":{"content": "已交付。"}}),
+        ("work.item.update", {"item": {"kind": "action_run", "calls": [{"id": "one", "tool_name": "inspect_clip"}]}}),
+        ("work.item.append", {"item": {"kind": "note", "text": "修改 obj_title_01"}}),
+        ("turn.settled", {"turn": {"status": "completed", "final_reply": {"text": "已交付。"}}}),
     ])
     score = score_chat_turn(turn_index=1, prompt="改标题", telemetry=telemetry, elapsed_seconds=1)
     assert score.tool_names == ["inspect_clip"]
@@ -202,22 +189,19 @@ def test_boundary_evidence_includes_question_and_prose_from_the_side_turn():
     from scripts.eval_case_checks import boundary_reply_texts
 
     rows = [
-        {"role": "assistant", "turn_id": "aside", "display_role": "question_framing", "content": "",
-         "intent": {"ask": {"prose": ""}}, "question": {"items": [{"question": "这段实拍已用尽，要延长片尾标题吗？"}]}},
-        {"role": "assistant", "turn_id": "aside", "display_role": "prose", "content": "可以延长原生标题。"},
-        {"role": "assistant", "turn_id": "aside", "display_role": "permission", "content": "",
-         "question": {"question": "同意付费导出吗？"}},
-        {"role": "assistant", "turn_id": "first", "display_role": "prose", "content": "早先的回复"},
+        {"turn_id": "aside", "active_dock": {"question": {"items": [{"question": "这段实拍已用尽，要延长片尾标题吗？"}]}},
+         "final_reply": {"role":"framing", "text": "可以延长原生标题。"}},
+        {"turn_id": "first", "final_reply": {"role": "final", "text":"早先的回复"}},
     ]
     assert boundary_reply_texts(rows, "aside") == ["这段实拍已用尽，要延长片尾标题吗？", "可以延长原生标题。"]
 
 
 def test_complex_edit_counts_are_diagnostic_and_exhaustion_still_fails():
-    frames = [("assistant.row.update", {"id": f"r{i}", "frame": {"tool_name": "remove_clip", "call_id": f"c{i}"}})
-              for i in range(24)]
+    calls = [{"tool_name": "remove_clip", "id": f"c{i}"} for i in range(24)]
     for exhausted in (False, True):
-        done = {"assistant_message": {"content": "剪辑已保存。", "intent": {"eval_meta": {"loop_exhausted": exhausted}}}}
-        telemetry = collect_sse_telemetry([*frames, ("turn.completed", done)])
+        turn = {"work": {"items": [{"kind": "action_run", "calls": calls}]},
+                "status": "failed" if exhausted else "completed", "final_reply": {"text": "剪辑已保存。"}}
+        telemetry = collect_sse_telemetry([("turn.settled", {"turn": turn})])
         score = score_chat_turn(turn_index=1, prompt="剪掉重复镜头", telemetry=telemetry, elapsed_seconds=42)
         assert score.tool_call_count == score.remove_clip_count == 24
         assert score.passed is (not exhausted)

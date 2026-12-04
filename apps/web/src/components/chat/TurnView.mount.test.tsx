@@ -1,0 +1,43 @@
+// @vitest-environment jsdom
+import { act, cleanup, render } from "@testing-library/react"
+import { afterEach, expect, it, vi } from "vitest"
+import type { Turn } from "./store/threadReducer"
+import { TurnView } from "./TurnView"
+
+vi.mock("./rows/MessageActionBar", () => ({ MessageActionBar: () => <div data-testid="actions" /> }))
+vi.mock("./rows/UserMessage", () => ({ UserBubble: () => <div /> }))
+vi.mock("./rows/AssistantText", () => ({ AssistantText: ({ text }: { text: string }) => <p>{text}</p> }))
+const turn: Turn = {
+  turn_id: "t",
+  run_id: "r",
+  seq: 1,
+  status: "completed",
+  user: { at: 0 },
+  final_reply: { role: "final", text: "The opening cut is ready." },
+}
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+it("mounts the actions after painting the last character of a completed final", () => {
+  vi.useFakeTimers()
+  const view = (t: Turn) => <TurnView turn={t} hydrated={false} onOpen={() => {}} onSelect={() => {}} />
+  const dom = render(view(turn))
+  expect(dom.queryByTestId("actions")).toBeNull()
+  act(() => vi.advanceTimersByTime(2000))
+  expect(dom.getByTestId("actions")).toBeTruthy()
+  dom.rerender(view({ ...turn, final_reply: { role: "framing", text: "Choose a style." } }))
+  act(() => vi.advanceTimersByTime(2000))
+  expect(dom.queryByTestId("actions")).toBeNull()
+})
+
+it("paints a workbench label while its URL is still arriving", () => {
+  const renderText = (text: string) =>
+    <TurnView turn={{ ...turn, status: "working", final_reply: { role: "final", text, streaming: true } }}
+      hydrated={false} onOpen={() => {}} onSelect={() => {}} />
+  const url = "#workbench:output/12"
+  const dom = render(renderText(`[视频详情](${url}`))
+  expect(dom.getByText("[视频详情]")).toBeTruthy()
+  dom.rerender(renderText(`[视频详情](${url})`))
+  expect(dom.getByText(`[视频详情](${url})`)).toBeTruthy()
+})

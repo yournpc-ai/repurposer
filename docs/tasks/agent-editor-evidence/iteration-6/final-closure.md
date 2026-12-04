@@ -160,7 +160,7 @@ B 两次导出各认领一次。六段原文旁白实扣 44 积分，导出实�
 - M `apps/api/test/core/test_website_promo_readiness.py`
 - M `apps/api/test/core/test_website_promo_wire.py`
 - M `apps/web/package.json`
-- M `apps/web/src/components/chat/ChatConversation.tsx`
+- 对话视图渲染调整
 - M `apps/web/src/components/chat/MessageScroller.tsx`
 - M `apps/web/src/components/landing/LandingSkills.tsx`
 - M `apps/web/src/components/landing/content.ts`

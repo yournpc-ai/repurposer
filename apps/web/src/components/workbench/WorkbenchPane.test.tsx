@@ -102,6 +102,7 @@ vi.mock("sonner", () => ({
 
 afterEach(() => {
   cleanup()
+  sessionStorage.clear()
   vi.restoreAllMocks()
 })
 

@@ -148,7 +148,7 @@ uv run python scripts/inspect_model_trace.py --id <project/conversation/turn/mod
 
 ### 4.2 授权、会话计量与配置
 
-Canonical：CHAT_ARCHITECTURE §3.1，BILLING §6.5/§7，ADR-117/139；Video 首稿按 VIDEO_PROJECT 的呈现与授权合同。
+Canonical：CHAT_ARCHITECTURE §4，BILLING §6.5/§7，ADR-117/139；Video 首稿按 VIDEO_PROJECT 的呈现与授权合同。
 
 - 设置读写覆盖缺席/非法值/部分键/同会话生效，确认控件只在 Settings「助手」，composer/dock 不出现偏好开关。
 - auto/ask × quote=0/正价 × 守卫线 × NULL × 有无制作意图：服务端矩阵与真实 Chat 各覆盖代表路径；在原生调用与回答费用问题两条入口验证确切操作、报价和授权范围。
@@ -159,7 +159,7 @@ Canonical：CHAT_ARCHITECTURE §3.1，BILLING §6.5/§7，ADR-117/139；Video �
 
 ### 4.3 素材理解与对话回放
 
-Canonical：CHAT_ARCHITECTURE §3.5/§8，ADR-102/113。
+Canonical：CHAT_ARCHITECTURE §3–4，ADR-102/113。
 
 - 当前素材/咨询旅程、相关核心测试与 Web 检查仍待完成；不恢复 material-wait 事故套件。
 - live：① 寒暄/能力问答零 worker 事件与素材处理；② 视频提问出现真实 read-active，等待实际 ASR 后同回合 grounded answer/诚实失败；③ 同素材追问 digest 命中、零等待。
@@ -184,7 +184,7 @@ Canonical：ADR-113/115、UI_GUIDELINES、VIDEO_EDITOR。源 transcript/extracte
 
 ### 5.5 消息数组、Checkpoint 与 Candidate Surface
 
-Canonical：CHAT_ARCHITECTURE §8、ADR-108/109/110。seq 可有间隙；首回合与 conversation 同事务分配，后续用独立计数器短事务。append 定位/update 原位，禁止时间戳重排；cancelled 留审计但不显示，failed 诚实告警，零 delta 走 settled/typewriter。
+Canonical：CHAT_ARCHITECTURE §2、§5。messages.seq 允许间隙。断线后按游标补齐 Turn 快照及更新。Stop 和失败保留最新一轮的 Steps，开始下一轮后收进 Worked。
 
 待裁决：candidates_log 聚合行是正式例外还是改细粒度行；不得默许豁免或为数组化破坏单卡 repaint。不增查询端点。覆盖 set/同集重发/selection/revise/失败/answer-turn 六类载荷的 live/replay 顺序、幂等/替换、selection 无空行、失败回滚与持久化一致、跨轮重选。event/sync 无 Activity 只作 parity 观察，不自动扩需求。
 

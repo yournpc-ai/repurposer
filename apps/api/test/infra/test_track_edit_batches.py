@@ -115,7 +115,7 @@ async def test_dense_onset_edit_compiles_previews_and_replays(database, monkeypa
     async with database() as db:
         user = await db.get(User, owner)
         project = await db.get(Project, pid)
-        opening = await db.get(Message, UUID(last["user_message"]["id"]))
+        opening = await db.get(Message, UUID(last["turn_id"]))
         versions = list(await db.scalars(select(CompositionVersion).where(
             CompositionVersion.composition_id == comp.id).order_by(CompositionVersion.version)))
         assert len(versions) == 4
@@ -133,11 +133,11 @@ async def test_dense_onset_edit_compiles_previews_and_replays(database, monkeypa
         assert preview["status"] == "ready" and preview["video_spec"]["duration_frames"] == 4 * fps
         assert len(saved.timeline.tracks) == 4
     async with full_api_client(database, user) as client:
-        url = f"/api/v1/chat/conversations/{opening.conversation_id}/messages"
-        history = (await client.get(url)).json()["items"]
-        assert history == (await client.get(url)).json()["items"]
-        details = [m["intent"]["frame"]["detail"] for m in history
-                   if ((m.get("intent") or {}).get("frame") or {}).get("tool_name") in dict(calls)]
+        url = f"/api/v1/chat/conversations/{opening.conversation_id}"
+        history = (await client.get(url)).json()["turns"]
+        assert history == (await client.get(url)).json()["turns"]
+        details = [call["detail"] for turn in history for item in turn["work"]["items"]
+                   for call in item.get("calls", []) if call.get("tool_name") in dict(calls)]
         assert details == [{"kind": "track_edits", "count": n} for n in map(len, (visuals, titles, effects))]
     async def apply(name, items, call_id, version=head):
         async with database() as db:

@@ -16,7 +16,7 @@ import {
   type DecisionCardLabels,
 } from "@/components/ui/decision-card-clean"
 import { VisualPreview } from "./video/VisualPreview"
-import type { BriefAnswerItem, BriefQuestionItem, VisualPreviewBlock } from "./timeline/types"
+import type { BriefAnswerItem, BriefQuestionItem, VisualPreviewBlock } from "./domainTypes"
 
 /** One option on a structured question (mirrors the API's Option). */
 export interface DockOption {
@@ -49,8 +49,6 @@ interface OptionDockProps {
   /** Freeform answer callback for single-question mode. */
   onFreeform?: (text: string) => void
   freeformDisabled?: boolean
-  /** Kept for caller compatibility; DecisionCard owns its Clean card chrome. */
-  plain?: boolean
 }
 
 function useDecisionLabels(bailLabel?: string): Partial<DecisionCardLabels> {

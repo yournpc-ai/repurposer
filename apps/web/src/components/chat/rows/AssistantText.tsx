@@ -13,7 +13,7 @@ import {
   type WorkbenchOpenTarget,
 } from "@/components/workbench/WorkbenchContext"
 import { cn } from "@/lib/utils"
-import { shouldAnimateEntrance } from "../timeline/reveal"
+import { shouldAnimateEntrance } from "../video/presentation"
 
 const workbenchSafeUrlTransform: UrlTransform = (url, key, node) => {
   if (typeof url === "string" && url.trim().startsWith("#workbench:")) {

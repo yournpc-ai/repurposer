@@ -153,7 +153,6 @@ def test_update_focus_emits_lightweight_sanitized_frame_without_persisting():
     assert projector.open_activity() is None
     assert not projector.has_active()
     assert projector.feed_event(ReadAccepted(tool_name="update_focus", ok=True)) == []
-    assert projector.settled_frames() == []
     assert sanitize_focus_text("a" * 80, max_len=20).endswith("…")
 
 
@@ -361,16 +360,6 @@ def test_extended_single_slot_backfill_preserves_slot_types_and_creative_state()
     assert stored.creative_state.content_digest
 
 
-@pytest.mark.asyncio
-async def test_streamed_ask_only_announces_activity():
-    import asyncio
-
-    from app.chat.routes import _make_tool_call_hook
-
-    queue = asyncio.Queue()
-    await _make_tool_call_hook(queue)("ask_user")
-    assert queue.qsize() == 1
-    assert queue.get_nowait().startswith("event: assistant.thinking")
 
 
 def test_group_digest_ignores_code_owned_material_bookkeeping():
@@ -525,25 +514,13 @@ async def test_stamp_video_presentation_skips_partial_preview_after_delivery():
 
 @pytest.mark.asyncio
 async def test_turn_steps_survive_user_and_assistant_projection_and_stamp_turn_prose():
-    from datetime import UTC, datetime
     from types import SimpleNamespace
     from app.chat.plan_turn import PlanTurn
-    from app.models.schemas import ChatMessageResponse, MessageRole
 
     steps = [
         {"title": "准备素材与配音", "status": "done"},
         {"title": "渲染并交付成片", "status": "in_progress"},
     ]
-    user_dto = ChatMessageResponse(
-        id=uuid4(),
-        conversation_id=uuid4(),
-        role=MessageRole.USER,
-        content="开工",
-        intent={"steps": steps},
-        created_at=datetime.now(UTC),
-    )
-    assert user_dto.steps == steps
-
     runner = object.__new__(PlanTurn)
     runner.turn_id = None
     runner._latest_steps = steps
@@ -559,53 +536,6 @@ async def test_turn_steps_survive_user_and_assistant_projection_and_stamp_turn_p
     ]
 
 
-@pytest.mark.asyncio
-async def test_sse_pump_detaches_without_cancelling_turn_and_explicit_stop_cancels():
-    import asyncio
-    from app.chat.routes import (
-        _DetachableQueue,
-        _cancel_active_turn_task,
-        _register_turn_task,
-        _sse_pump,
-    )
-
-    queue = _DetachableQueue()
-    finished = asyncio.Event()
-    started = asyncio.Event()
-
-    async def background_work():
-        started.set()
-        await queue.put("event: first\ndata: {}\n\n")
-        await asyncio.sleep(0.03)
-        # Writing after client disconnect must be a safe no-op
-        await queue.put(("completed", {"ok": True}))
-        finished.set()
-
-    task = asyncio.create_task(background_work())
-    turn_id = uuid4()
-    _register_turn_task(turn_id, task)
-
-    gen = _sse_pump(queue, task, "turn.completed", "turn.failed")
-    first = await anext(gen)
-    assert first.startswith("event: first")
-    # Simulate F5 refresh / tab close disconnecting the SSE generator early
-    await gen.aclose()
-    assert not task.cancelled()
-    await asyncio.wait_for(finished.wait(), timeout=1.0)
-    assert task.done() and not task.cancelled()
-
-    # Explicit /stop must still cancel an actively registered turn task immediately
-    blocker = asyncio.Event()
-    stop_turn_id = uuid4()
-
-    async def long_work():
-        await blocker.wait()
-
-    stop_task = asyncio.create_task(long_work())
-    _register_turn_task(stop_turn_id, stop_task)
-    assert _cancel_active_turn_task(stop_turn_id) is True
-    with pytest.raises(asyncio.CancelledError):
-        await stop_task
 
 
 def test_projector_sweep_settles_all_parallel_active_activities():

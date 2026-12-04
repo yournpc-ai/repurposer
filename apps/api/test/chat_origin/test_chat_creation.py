@@ -786,11 +786,10 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
             assert wb["compositions"][0]["versions"][0]["style_preset"] == "institutional_dark"
             assert wb["compositions"][0]["versions"][0]["is_head"] is True
 
-            # Verify GET /messages replays persisted steps & clean assistant reply
-            msgs_resp = await client.get(f"/api/v1/chat/conversations/{conv_id}/messages")
-            assert msgs_resp.status_code == 200
-            asst_items = [m for m in msgs_resp.json()["items"] if m["role"] == "assistant" and m.get("steps")]
-            assert len(asst_items) >= 1
-            assert asst_items[-1]["steps"][0]["status"] == "done"
+            history = await client.get(f"/api/v1/chat/conversations/{conv_id}")
+            assert history.status_code == 200
+            turn = history.json()["turns"][-1]
+            assert turn["work"]["steps"][0]["status"] == "done"
+            assert turn["final_reply"]["role"] == "final"
     finally:
         app.dependency_overrides.clear()

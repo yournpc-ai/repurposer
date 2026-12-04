@@ -329,13 +329,14 @@ async def test_multi_conversation_compact_feedback_and_workbench_api(database, m
                 assert snap["compact_summary"]["summary"] == compact_body["summary"]
 
             # GET messages returns full history + compact_summary + feedback + steps (no eval_meta)
-            r_msgs = await client.get(f"/api/v1/chat/conversations/{c1_id}/messages")
+            r_msgs = await client.get(f"/api/v1/chat/conversations/{c1_id}")
             assert r_msgs.status_code == 200
             msgs_body = r_msgs.json()
             assert msgs_body["compact_summary"]["compacted_through_seq"] == compact_body["compacted_through_seq"]
-            rated_item = next(m for m in msgs_body["items"] if m["id"] == str(asst_id))
+            rated = next(t for t in msgs_body["turns"] if (t.get("final_reply") or {}).get("message_id") == str(asst_id))
+            rated_item = rated["final_reply"]
             assert rated_item["feedback"]["rating"] == "bad"
-            assert rated_item["steps"] == [{"title": "生成三幕初稿", "status": "done"}]
+            assert rated["work"]["steps"] == [{"title": "生成三幕初稿", "status": "done"}]
             assert "eval_meta" not in (rated_item.get("intent") or {})
 
             # Feedback delete when rating=None

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { apiGet } from "@/lib/api"
-import type { AudioPlaybackBlock } from "../timeline/types"
+import type { AudioPlaybackBlock } from "../domainTypes"
 import { AudioPlaybackSurface } from "./AudioPlaybackSurface"
 
 vi.mock("@/lib/api", () => ({ apiGet: vi.fn() }))

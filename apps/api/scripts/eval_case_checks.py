@@ -115,7 +115,7 @@ async def publish_case_template(client, owner, project, version, folder):
 
 
 async def home_opening(client, index, prompt, value, library, folder, *, card_title=None):
-    # Exercise Gallery -> HomeComposer -> project launch -> AgentThread's first request.
+    # Exercise Gallery -> HomeComposer -> project launch -> the first Chat request.
     template = index == 3
     async with studio_page(client, "/home", folder) as page:
         composer = page.locator('[data-slot="home-composer"]')
@@ -191,13 +191,10 @@ async def browser_evidence(client, project, conversation, folder, edit_prompt=No
         composer = page.locator('[data-slot="chat-composer"]')
         await expect(composer).to_be_visible(timeout=30000)
         if edit_prompt is None:
-            user_lines = [r["content"] for r in rows if r["role"] == "user" and r["content"]]
-            if not user_lines:
+            if not rows:
                 raise ValueError("Empty replay transcript")
-            await expect(page.get_by_text(user_lines[-1], exact=True)).to_have_count(1)
-            for row in rows:
-                if row["role"] == "user" and row["content"]:
-                    await expect(page.locator(f'[data-message-id="{row["id"]}"]')).to_have_count(1)
+            for turn in rows:
+                await expect(page.locator(f'article[data-turn-minimap-id="{turn["turn_id"]}"]')).to_have_count(1)
             await page.screenshot(path=folder / "hard-refresh.png")
             return True
         version = json.loads((folder / "version-2.json").read_text())
@@ -347,7 +344,7 @@ async def stop_export(client, project, conversation, endpoint, body, folder, bud
                         break
                 if task.done() and not approval:
                     done = task.result().done_payload
-                    row = done.get("assistant_message")
+                    row = done["turn"].get("active_dock")
                     async with AsyncSessionLocal() as db:
                         receipt = await db.get(Message, UUID(row["id"])) if row else None
                         permission = (receipt.intent or {}).get("media_permission") if receipt else None
@@ -376,7 +373,7 @@ async def stop_export(client, project, conversation, endpoint, body, folder, bud
             client,
             "POST",
             f"/api/v1/chat/turns/{receipt.turn_id}/stop",
-            json={"activity_ids": [str(receipt.id)]},
+            json={},
         )
         await settle(project)
         async with AsyncSessionLocal() as db:
@@ -444,16 +441,15 @@ def onset_aligned_cut_count(videos, music, snaps, settings, exchanges):
 
 def boundary_reply_texts(history, opening):
     replies = []
-    for row in history:
-        if row["role"] != "assistant" or row["turn_id"] != opening:
+    for turn in history:
+        if turn["turn_id"] != opening:
             continue
-        if row["display_role"] in ("prose", "question_framing") and row["content"]:
-            replies.append(row["content"])
-        ask = (row.get("intent") or {}).get("ask") or {}
-        if ask:
-            question = row.get("question") or {}
-            replies.extend([ask.get("prose"), ask.get("question"), question.get("question")])
-            replies.extend(item.get("question") for item in question.get("items", []))
+        dock = turn.get("active_dock") or {}
+        if not dock.get("approval"):
+            question = dock.get("question") or {}
+            replies.append(question.get("question"))
+            replies.extend(item["question"] for item in question.get("items", []))
+        replies.append((turn.get("final_reply") or {}).get("text"))
     return list(dict.fromkeys(text for text in replies if text and text.strip()))
 
 

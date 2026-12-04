@@ -104,11 +104,11 @@ async def test_inspect_clip_and_reload_project_pinned_profile(database, monkeypa
         read = (await client.get(url, params={"include_waveforms": "true"})).json()
         assert read["waveforms"][str(snap.id)] == snap.meta["audio_profile"]["envelope"]
         assert "waveforms" not in (await client.get(url)).json()
-        history = f"/api/v1/chat/conversations/{complete['conversation_id']}/messages"
-        items = (await client.get(history)).json()["items"]
-        assert items == (await client.get(history)).json()["items"]
-        assert len({m["id"] for m in items}) == len(items)
-        assert all(str(snap.id) not in (m["content"] or "") for m in items)
+        history = f"/api/v1/chat/conversations/{complete['conversation_id']}"
+        items = (await client.get(history)).json()["turns"]
+        assert items == (await client.get(history)).json()["turns"]
+        assert len({m["turn_id"] for m in items}) == len(items)
+        assert all(str(snap.id) not in (m.get("final_reply") or {}).get("text", "") for m in items)
 
 
 @pytest.mark.parametrize("request_read", [False, True])

@@ -3,8 +3,7 @@ import { useState } from "react"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { QuestionDock } from "./QuestionDock"
-import { dockWorthyQuestion } from "./AgentThread"
-import type { BriefAnswerItem, BriefQuestionItem, QuestionMessage } from "./timeline/types"
+import type { BriefAnswerItem, BriefQuestionItem } from "./domainTypes"
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -42,7 +41,6 @@ function Harness({
   return (
     <QuestionDock
       kind="question"
-      plain
       question="Production setup"
       options={[]}
       items={fields}
@@ -118,7 +116,6 @@ it("renders media approval with affectUI ApprovalCard and inline dismiss without
   render(
     <QuestionDock
       kind="question"
-      plain
       mediaApproval
       question="允许生成旁白吗？最多使用 25 积分。"
       options={[
@@ -138,7 +135,7 @@ it("renders media approval with affectUI ApprovalCard and inline dismiss without
   expect(onBail).toHaveBeenCalledTimes(1)
 })
 
-it("keeps the legacy single-question form via AffectUI DecisionCard", () => {
+it("keeps a single question via AffectUI DecisionCard", () => {
   const onAnswer = vi.fn()
   render(
     <QuestionDock
@@ -151,36 +148,6 @@ it("keeps the legacy single-question form via AffectUI DecisionCard", () => {
   )
   fireEvent.click(screen.getByText("One"))
   expect(onAnswer).toHaveBeenCalledWith("1")
-})
-
-it("revives a grouped pending question instead of filtering it as plain text", () => {
-  const pending = {
-    id: "group-pending",
-    content: "",
-    answer: null,
-    workflow_run_id: null,
-    question: { kind: "question", options: [], items },
-  } as QuestionMessage
-  expect(dockWorthyQuestion(pending)).toBe(pending)
-})
-
-it("keeps legacy option docking and rejects options-empty plain text", () => {
-  const legacy = {
-    id: "legacy-pending",
-    content: "",
-    answer: null,
-    workflow_run_id: null,
-    question: { kind: "question", options: [{ id: "1", label: "One" }] },
-  } as QuestionMessage
-  const plainText = {
-    id: "plain-text",
-    content: "",
-    answer: null,
-    workflow_run_id: null,
-    question: { kind: "question", options: [], items: [] },
-  } as QuestionMessage
-  expect(dockWorthyQuestion(legacy)).toBe(legacy)
-  expect(dockWorthyQuestion(plainText)).toBeNull()
 })
 
 it("submits just the five questions, including a custom answer on the last page", () => {
