@@ -907,6 +907,7 @@ async def continue_media_turn(db, project, receipt, **hooks):
     from app.chat.service import _plan_turn, _prefers_zh, list_conversation_messages
     from app.metering import bind_conversation_turn, fold_conversation_usage
     from app.models.schemas import ChatRequest
+    from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
 
     turn_id = receipt.turn_id
     if not await db.scalar(select(func.pg_try_advisory_xact_lock(editor_lock_key(turn_id)))):
@@ -991,7 +992,11 @@ async def continue_media_turn(db, project, receipt, **hooks):
 
         durable, _ = persistent_activity_hooks(db, conversation.id, turn_id)
         hooks.update(durable)
-    with bind_conversation_turn(conversation_id=conversation.id, turn_id=turn_id, project_id=project.id) as usage:
+    with (
+        bind_conversation_turn(conversation_id=conversation.id, turn_id=turn_id, project_id=project.id) as usage,
+        bind_chat_model(intent.get("chat_model")),
+        bind_reasoning_effort(intent.get("reasoning_effort")),
+    ):
         follow_up, _ = await _plan_turn(
             db, project.user_id, conversation, project,
             ChatRequest(project_id=project.id, message=opening.content, mentions=opening.mentions or [],

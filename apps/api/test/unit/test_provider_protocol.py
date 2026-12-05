@@ -815,3 +815,22 @@ async def test_minimax_refused_sse_chunk_does_not_retry(monkeypatch, with_tools,
                 await llm.generate_stream(messages=[], response_model=BaseModel)
     assert error.value.user_key == "provider_content_blocked"
     assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_composer_model_and_effort_are_scoped_to_each_turn(monkeypatch):
+    import asyncio
+    from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
+    from app.providers.llm import minimax
+
+    flash = "MiniMax-M3.1-Flash"
+    monkeypatch.setattr(minimax.settings, "minimax_model", flash)
+    async def run(model, effort):
+        with bind_chat_model(model), bind_reasoning_effort(effort):
+            await asyncio.sleep(0)
+            return minimax.minimax_client.model, minimax._generation_options(1, True)["reasoning_effort"]
+
+    assert await asyncio.gather(run("MiniMax-M4", "max"), run(flash, "medium")) == [
+        ("MiniMax-M4", "max"), (flash, "medium"),
+    ]
+    assert minimax.minimax_client.model == flash

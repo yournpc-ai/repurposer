@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
-import { Plus, Upload } from "@/components/ui/icons"
+import { Upload } from "@/components/ui/icons"
 import { apiFetch } from "@/lib/api"
 import { chatAttachmentFromAsset, type FirstMessageHandoff } from "@/lib/chatAttachments"
 import { inferAssetType } from "@/lib/asset-type"
@@ -17,10 +17,10 @@ import { MentionEditor, type MentionEditorHandle } from "@/components/mentions/M
 import { Card } from "@/components/ui/card-clean"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { ContextRing } from "@/components/composer/ContextRing"
-import { AssetsPanel } from "@/components/composer/AssetsPanel"
-import { ComposerPanelButton } from "@/components/composer/ComposerPanelButton"
+import { ComposerUploadButton } from "@/components/composer/ComposerUploadButton"
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
-import { ReasoningEffortPill } from "@/components/composer/ReasoningEffortPill"
+import { ComposerModelPicker } from "@/components/composer/ComposerModelPicker"
+import type { useComposerModels } from "@/lib/composerModels"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { AssetChips } from "@/components/home/AssetChips"
 import type { Output } from "@/lib/types"
@@ -49,6 +49,7 @@ export function ThreadComposer({
   empty,
   handleStop,
   send,
+  selection,
   reasoningEffort,
   setReasoningEffort,
 }: {
@@ -61,6 +62,7 @@ export function ThreadComposer({
   empty: boolean
   handleStop: () => void
   send: (draft: FirstMessageHandoff) => Promise<boolean>
+  selection: ReturnType<typeof useComposerModels>
   reasoningEffort: ReasoningEffort
   setReasoningEffort: (value: ReasoningEffort) => void
 }) {
@@ -77,7 +79,6 @@ export function ThreadComposer({
 
   const [staged, setStaged] = useState<StagedUpload[]>([])
 
-  const [assetsOpen, setAssetsOpen] = useState(false)
   const [assets, setAssets] = useState<ProjectAsset[]>([])
 
   const fetchAssets = useCallback(async () => {
@@ -131,8 +132,12 @@ export function ThreadComposer({
   const mentionContext = useMemo<MentionContext>(() => {
     const assetNames = new Map(globalReferences.assets.map((asset) => [asset.id, asset.title]))
     const currentOutputIds = new Set(chatOutputs.map((output) => output.id))
+    const mentionAssets = new Map(assets.map(asset => [asset.id, asset]))
+    for (const item of staged) {
+      if (item.asset) mentionAssets.set(item.asset.id, item.asset)
+    }
     return {
-      assets: assets.map((asset) => {
+      assets: Array.from(mentionAssets.values(), (asset) => {
         const kind = assetTypeKind(asset.type)
         const name = asset.title || assetNames.get(asset.id)
         return { id: asset.id, kind, name: name && name !== asset.id ? name : t(`mentions.fileType.${kind}`) }
@@ -156,7 +161,7 @@ export function ThreadComposer({
         ).values(),
       ].filter((o) => currentOutputIds.has(o.id) && ["clip", "film", "video"].includes(o.kind)),
     }
-  }, [assets, chatOutputs, globalReferences, t])
+  }, [assets, staged, chatOutputs, globalReferences, t])
 
   const uploadStaged = async (localId: string, material: File) => {
     try {
@@ -214,14 +219,15 @@ export function ThreadComposer({
     for (const s of additions) void uploadStaged(s.localId, s.file)
   }
 
-  const { dragging: fileDragging, dropProps: fileDropProps } = useFileDrop((files) => {
+  function pickFiles(files: File[]) {
     const accepted = files.filter(acceptsStagedFile)
     if (accepted.length === 0) {
       if (files.length > 0) toast.error(t("composer.dropInvalid"))
       return
     }
     handleFilesPicked(accepted)
-  })
+  }
+  const { dragging: fileDragging, dropProps: fileDropProps } = useFileDrop(pickFiles)
 
   const removeStaged = (item: StagedUpload) => {
     setStaged((prev) => prev.filter((s) => s.localId !== item.localId))
@@ -284,33 +290,10 @@ export function ThreadComposer({
         className="block max-h-48 min-h-7 w-full p-0 text-sm thin-scroll"
       />
       <div className="flex items-center">
-        <ComposerPanelButton
-          icon={Plus}
-          label={t("generationOverlay.attachFiles")}
-          open={assetsOpen}
-          onOpenChange={setAssetsOpen}
-          popoverSide="top"
-          align="start"
-        >
-          <AssetsPanel
-            items={staged}
-            onAdd={handleFilesPicked}
-            onRemove={removeStaged}
-            onRetry={retryStaged}
-            onMention={(mention) => {
-              setAssetsOpen(false)
-              editorRef.current?.insertMention(mention)
-            }}
-          />
-        </ComposerPanelButton>
-        <ReasoningEffortPill
-          value={reasoningEffort}
-          onChange={setReasoningEffort}
-          disabled={chatBusy}
-          side="top"
-        />
+        <ComposerUploadButton label={t("generationOverlay.attachFiles")} onFiles={pickFiles} />
         <span className="min-w-0 flex-1" />
         <ContextRing conversationId={conversationId} newConversation={empty} />
+        <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort} disabled={chatBusy} side="top" />
         <ComposerSendButton
           stop={canStop}
           disabled={

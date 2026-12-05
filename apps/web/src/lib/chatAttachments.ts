@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import type { ChatMention } from "@/lib/mentions"
 import type { ChatAttachment } from "@/lib/types"
 import type { SkillOption, SkillReference } from "@/lib/skills"
@@ -10,6 +11,8 @@ export interface FirstMessageHandoff {
    * server binding. Keeps the Home chip's name intact across navigation. */
   skillOption?: SkillOption
   personaId?: string
+  chatModel?: string
+  reasoningEffort?: ReasoningEffort
   templateVersionId?: string
   attachments?: ChatAttachment[]
 }

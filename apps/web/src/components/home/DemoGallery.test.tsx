@@ -110,7 +110,7 @@ it("loads featured prompts in API order and hides the empty Templates tab", asyn
     "Discover", "Product & Demo", "Explainers & Talks",
   ])
   expect(tabs[0].getAttribute("aria-checked")).toBe("true")
-  const cards = await screen.findAllByRole("article")
+  const cards = within(screen.getByRole("region", { name: "Discover" })).getAllByRole("article")
   expect(cards).toHaveLength(3)
   expect(cards[0].classList.contains("aspect-square")).toBe(true)
   expect(cards[1].classList.contains("aspect-video")).toBe(true)
@@ -141,6 +141,22 @@ it("shows Chinese localized title and prompt when locale is zh, and includes non
   await waitFor(() => {
     expect(screen.getAllByRole("article")).toHaveLength(3)
   })
+})
+
+it("uses category shelves in Discover and shows subsection navigation inside a category", async () => {
+  gallery()
+  await screen.findByRole("radio", { name: "Discover" })
+  expect(screen.queryByRole("navigation")).toBeNull()
+  expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(["Product & Demo", "Explainers & Talks"])
+  const category = within(screen.getByRole("region", { name: "Product & Demo" }))
+  expect(category.getAllByRole("article")).toHaveLength(3)
+  expect(category.getByRole("button", { name: "Use prompt · Walkthrough Only" })).toBeTruthy()
+  fireEvent.click(category.getByRole("button", { name: "Product & Demo" }))
+  expect(screen.getByRole("radio", { name: "Product & Demo" }).getAttribute("aria-checked")).toBe("true")
+  expect(screen.getByRole("navigation", { name: "Product & Demo" })).toBeTruthy()
+  fireEvent.click(screen.getByRole("radio", { name: "Discover" }))
+  expect(screen.queryByRole("navigation")).toBeNull()
+  expect(screen.getByRole("region", { name: "Discover" })).toBeTruthy()
 })
 
 it("shows only populated sections in catalog order", async () => {
@@ -232,7 +248,7 @@ it.each([
   expect(tabs[1]).toBe(templateTab)
   for (const tab of tabs.filter(tab => tab !== templateTab)) {
     fireEvent.click(tab)
-    expect(screen.getAllByRole("button", { name: new RegExp(`^${usePrompt} ·`) })).toHaveLength(tab === tabs[0] ? 4 : 1)
+    expect(screen.getAllByRole("button", { name: new RegExp(`^${usePrompt} ·`) })).toHaveLength(tab === tabs[0] ? 8 : 1)
     expect(screen.queryByRole("button", { name: new RegExp(`^${useTemplate} ·`) })).toBeNull()
   }
   fireEvent.click(templateTab)

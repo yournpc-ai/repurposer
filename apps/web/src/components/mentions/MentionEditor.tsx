@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useId,
   useRef,
   useState,
   type ClipboardEvent,
@@ -22,6 +23,7 @@ import {
 import i18n from "@/lib/i18n"
 import { formatMediaTimeMs, type MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import { cn } from "@/lib/utils"
+import { AnimatePresence } from "motion/react"
 import { MentionPicker } from "@/components/mentions/MentionPicker"
 import { MENTION_CHIP_CLASS_NAME, REGION_CHIP_CLASS_NAME, REGION_META_CLASS_NAME } from "@/components/mentions/MentionChip"
 import {
@@ -182,9 +184,14 @@ export function MentionEditor({
   ref,
 }: MentionEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const listId = useId()
+  const [activeOption, setActiveOption] = useState<string>()
   const [picker, setPicker] = useState<{
     query: string
     rect: DOMRect
+    trigger: Range
+    range: Range
   } | null>(null)
 
   /** DOM → state: the single sync funnel every edit path calls. */
@@ -311,8 +318,11 @@ export function MentionEditor({
       setPicker(null)
       return
     }
-    const rect = sel.getRangeAt(0).getBoundingClientRect()
-    setPicker({ query: mentionMatch[1], rect })
+    const trigger = sel.getRangeAt(0).cloneRange()
+    trigger.setStart(sel.anchorNode, sel.anchorOffset - mentionMatch[1].length - 1)
+    trigger.collapse(true)
+    const rect = trigger.getBoundingClientRect()
+    setPicker({ query: mentionMatch[1], rect, trigger, range: sel.getRangeAt(0).cloneRange() })
   }, [])
 
   /** Card bindings display their name and serialize through the structured reference. */
@@ -356,6 +366,7 @@ export function MentionEditor({
       }
       range.deleteContents()
       const chip = buildChip(mention)
+      chip.classList.add("mention-chip-in")
       range.insertNode(chip)
       const spacer = document.createTextNode(" ")
       chip.after(spacer)
@@ -588,31 +599,63 @@ export function MentionEditor({
     syncNow()
   }, [buildSkillChip, selectedSkill, syncNow])
 
-  // Close the picker when the selection leaves the editor entirely.
+  const pickerOpen = picker !== null
   useEffect(() => {
-    const handler = () => {
-      const el = editorRef.current
-      const sel = window.getSelection()
-      if (el && sel?.anchorNode && !el.contains(sel.anchorNode)) setPicker(null)
+    if (!pickerOpen) return
+    const outside = (event: Event) => {
+      const target = event.target
+      if (target instanceof Node && !editorRef.current?.contains(target) && !panelRef.current?.contains(target)) {
+        setPicker(null)
+      }
     }
-    document.addEventListener("selectionchange", handler)
-    return () => document.removeEventListener("selectionchange", handler)
-  }, [])
+    const reposition = (event: Event) => {
+      if (event.target instanceof Node && panelRef.current?.contains(event.target)) return
+      setPicker(current => current && { ...current, rect: current.trigger.getBoundingClientRect() })
+    }
+    const viewport = window.visualViewport
+    window.addEventListener("resize", reposition)
+    window.addEventListener("scroll", reposition, true)
+    viewport?.addEventListener("resize", reposition)
+    viewport?.addEventListener("scroll", reposition)
+    document.addEventListener("pointerdown", outside, true)
+    document.addEventListener("focusin", outside, true)
+    return () => {
+      window.removeEventListener("resize", reposition)
+      window.removeEventListener("scroll", reposition, true)
+      viewport?.removeEventListener("resize", reposition)
+      viewport?.removeEventListener("scroll", reposition)
+      document.removeEventListener("pointerdown", outside, true)
+      document.removeEventListener("focusin", outside, true)
+    }
+  }, [pickerOpen])
+
+  function restorePickerCaret() {
+    const editor = editorRef.current
+    if (!picker || !editor?.contains(picker.range.startContainer)) return
+    editor.focus({ preventScroll: true })
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(picker.range)
+  }
 
   return (
     <>
-      {picker && (
-        <MentionPicker
-          query={picker.query}
-          position={picker.rect}
-          context={mentionContext ?? {}}
-          onSelect={(mention) => {
-            insertMention(mention)
-            setPicker(null)
-          }}
-          onClose={() => setPicker(null)}
-        />
-      )}
+      <AnimatePresence>
+        {picker && (
+          <MentionPicker key="mentions" listId={listId} onActiveOption={setActiveOption}
+            panelRef={panelRef}
+            query={picker.query}
+            position={picker.rect}
+            context={mentionContext}
+            onSelect={(mention) => {
+              restorePickerCaret()
+              insertMention(mention)
+              setPicker(null)
+            }}
+            onClose={() => { restorePickerCaret(); setPicker(null) }}
+          />
+        )}
+      </AnimatePresence>
       {/* React renders NO children here — the DOM owns text and inline chips. */}
       <div
         ref={editorRef}
@@ -622,6 +665,9 @@ export function MentionEditor({
         suppressContentEditableWarning
         role="textbox"
         aria-multiline="true"
+        aria-autocomplete="list"
+        aria-controls={picker ? listId : undefined}
+        aria-activedescendant={picker ? activeOption : undefined}
         data-slot="input-group-control"
         data-placeholder={placeholder}
         data-tour={dataTour}
@@ -637,9 +683,6 @@ export function MentionEditor({
         onKeyDown={handleKeyDown}
         onKeyUp={(event) => {
           if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) updatePicker()
-        }}
-        onBlur={() => {
-          setPicker(null)
         }}
         onClick={(event) => {
           const slot = (event.target as HTMLElement).closest("[data-brief-slot]")

@@ -1426,6 +1426,9 @@ async def answer_question(
             if turn_id:
                 opening = await _lock_turn_for_transcript_write(writer, turn_id)
                 if media_permission or (message.intent or {}).get("inline"):
+                    opening.intent = {**(opening.intent or {}), **data.model_dump(
+                        include={"chat_model", "reasoning_effort"}, exclude_none=True,
+                    )}
                     opening.turn_state = "in_flight"
                 else:
                     from app.chat.turn_projection import question_pairs
@@ -1433,7 +1436,7 @@ async def answer_question(
                     next_opening = await _create_message(writer, conversation.id, "user", message.answer["text"] or "",
                         mentions=opening.mentions, attachments=opening.attachments,
                         intent={**{key: value for key, value in (opening.intent or {}).items() if key in ("language", "skill")},
-                                "qa": question_pairs(message.question, message.answer), "reasoning_effort": data.reasoning_effort, "answered_question_id": str(message.id), "run_id": run_id})
+                                "qa": question_pairs(message.question, message.answer), "reasoning_effort": data.reasoning_effort, "chat_model": data.chat_model, "answered_question_id": str(message.id), "run_id": run_id})
                     next_opening.turn_state = "in_flight"
                     turn_id = next_opening.id
                     message.intent = {**(message.intent or {}), "answer_turn_id": str(turn_id)}
@@ -1495,7 +1498,7 @@ async def answer_question(
                     on_row_append=on_row_append,
                 )
     elif question.kind == "question":
-        from app.providers.llm.base import bind_reasoning_effort
+        from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
 
         activity_run_id = (source.intent or {}).get("run_id") if (source.intent or {}).get("inline") else None
         run_id = (activity_run_id if isinstance(activity_run_id, str) and activity_run_id else None) or run_id or str(turn_id)
@@ -1505,6 +1508,7 @@ async def answer_question(
                 project_id=conversation.project_id,
             ) as _usage_bind,
             bind_reasoning_effort(data.reasoning_effort),
+            bind_chat_model(data.chat_model),
         ):
             follow_up = (
                 await _continue_chat_answer(
@@ -1725,7 +1729,7 @@ async def prepare_chat_turn(
         ) from None
 
     from app.ui_locale import current_ui_language
-    intent = {"language": current_ui_language() or project.language or "en", "reasoning_effort": request.reasoning_effort}
+    intent = {"language": current_ui_language() or project.language or "en", "reasoning_effort": request.reasoning_effort, "chat_model": request.chat_model}
     if skill:
         intent["skill"] = skill.model_dump(mode="json")
     if runtime_objects:
@@ -2239,7 +2243,7 @@ async def execute_chat_turn(
     run_id: str | None = None,
 ) -> Message:
     """chat() phase 2: run the agent turn, commit once, assemble the response."""
-    from app.providers.llm.base import bind_reasoning_effort
+    from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
 
     with (
         bind_conversation_turn(
@@ -2247,6 +2251,7 @@ async def execute_chat_turn(
             project_id=prepared.project.id,
         ) as usage,
         bind_reasoning_effort(request.reasoning_effort),
+        bind_chat_model(request.chat_model),
     ):
         assistant_message, answered = await _plan_turn(
             db, prepared.user_id, prepared.conversation, prepared.project, request,

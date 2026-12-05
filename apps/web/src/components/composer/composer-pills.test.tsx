@@ -6,7 +6,7 @@ import { createRef } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ComposerIconButton } from "./ComposerIconButton"
-import { ComposerPanelButton } from "./ComposerPanelButton"
+import { ComposerUploadButton } from "./ComposerUploadButton"
 import { ComposerSendButton } from "./ComposerSendButton"
 import { HomeComposer } from "@/components/home/HomeComposer"
 import {
@@ -65,14 +65,7 @@ describe("Composer and scroll-to-bottom controls", () => {
         <ComposerIconButton icon={Plus} label="Attach" />
         <ComposerSendButton label="Send" />
         <ComposerSendButton label="Stop" stop />
-        <ComposerPanelButton
-          icon={Plus}
-          label="Assets"
-          open={false}
-          onOpenChange={() => {}}
-        >
-          <div>Panel</div>
-        </ComposerPanelButton>
+        <ComposerUploadButton label="Assets" onFiles={() => {}} />
       </div>,
     )
 
@@ -116,7 +109,7 @@ describe("Composer and scroll-to-bottom controls", () => {
       expect(shell?.className).toContain("rounded-[22px]")
       expect(shell?.style.getPropertyValue("--ui-crdc-radius")).toBe("22px")
 
-      const assetsBtn = screen.getByRole("button", { name: "composer.assets" })
+      const assetsBtn = screen.getByRole("button", { name: "composer.assetsUpload" })
       const sendBtn = screen.getByRole("button", { name: "chat.send" })
       expect(screen.queryByRole("button", { name: "composer.contextRemaining" })).toBeNull()
       expect(assetsBtn.className).toContain("composer-control")

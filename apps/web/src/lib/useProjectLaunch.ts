@@ -1,5 +1,6 @@
 "use client"
 
+import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { useCallback, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
@@ -18,6 +19,8 @@ export interface LaunchInput {
   prompt: string
   mentions: ChatMention[]
   skill?: SkillReference
+  chatModel?: string
+  reasoningEffort?: ReasoningEffort
   templateVersionId?: string
   skillOption?: SkillOption
   /** Already-uploaded staging items (useStagingUploads). Launch refuses to
@@ -176,6 +179,8 @@ export function useProjectLaunch() {
             state: {
               firstMessage: {
                 text,
+                chatModel: input.chatModel,
+                reasoningEffort: input.reasoningEffort,
                 mentions: input.mentions,
                 skill: input.skill,
                 skillOption: input.skillOption,

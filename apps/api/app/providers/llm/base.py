@@ -40,6 +40,23 @@ _reasoning_effort_var: contextvars.ContextVar[ReasoningEffort | None] = contextv
 )
 
 
+ChatModel = Literal["MiniMax-M3.1-Flash", "MiniMax-M4"]
+_chat_model_var: contextvars.ContextVar[ChatModel | None] = contextvars.ContextVar("chat_model", default=None)
+
+
+def current_chat_model() -> ChatModel | None:
+    return _chat_model_var.get()
+
+
+@contextmanager
+def bind_chat_model(model: ChatModel | None):
+    token = _chat_model_var.set(model or current_chat_model())
+    try:
+        yield
+    finally:
+        _chat_model_var.reset(token)
+
+
 def current_reasoning_effort() -> ReasoningEffort | None:
     return _reasoning_effort_var.get()
 

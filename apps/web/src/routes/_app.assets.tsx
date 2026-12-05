@@ -20,6 +20,7 @@ import {
   Play,
   Search,
   Sparkles,
+  Upload,
   Video as VideoIcon,
   X,
 } from "@/components/ui/icons"
@@ -37,7 +38,8 @@ import { TextField } from "@/components/ui/text-field-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { apiFetch } from "@/lib/api"
 import type { ChatMention } from "@/lib/mentions"
-import { formatFileSize } from "@/lib/stagedFiles"
+import { uploadLibraryMaterial } from "@/lib/libraryMaterials"
+import { ASSETS_ACCEPT, formatFileSize } from "@/lib/stagedFiles"
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils"
 
 interface LibraryProjectFolder {
@@ -225,6 +227,8 @@ export function AssetsPage() {
   const [previewEntry, setPreviewEntry] = useState<UnifiedAssetEntry | null>(null)
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null)
   const [playingAudioKey, setPlayingAudioKey] = useState<string | null>(null)
+  const uploadInput = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const requestRef = useRef<AbortController | null>(null)
 
@@ -651,6 +655,24 @@ export function AssetsPage() {
               <span className="tabular-nums">{filteredEntries.length}</span>
             ) : null}
           </h2>
+          <Button variant="secondary" size="sm" className="ml-auto" icon={<Upload />}
+            disabled={uploading} onClick={() => uploadInput.current?.click()}>
+            {t("composer.libraryUpload")}
+          </Button>
+          <input type="file" hidden ref={uploadInput} accept={ASSETS_ACCEPT} onChange={async event => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ""
+            if (!file) return
+            setUploading(true)
+            try {
+              await uploadLibraryMaterial(file)
+              await fetchLibrary()
+            } catch {
+              // apiFetch reports the upload failure.
+            } finally {
+              setUploading(false)
+            }
+          }} />
           {activeProjectFolder ? (
             <Badge tone="neutral" size="sm">
               {activeProjectFolder.title}

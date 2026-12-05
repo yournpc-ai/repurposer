@@ -58,23 +58,29 @@ function mapApiItem(item: ShowcaseDemoApiItem): Demo {
   }
 }
 
-const familiesInOrder = ["discover", "templates", "vlog", "visual-craft", "product-promo", "explainers"]
+const categoryIds = ["vlog", "visual-craft", "product-promo", "explainers"]
 
 function buildFamilies(demos: Demo[]) {
-  return familiesInOrder.map((id) => {
-    const groups = new Map<string, Demo[]>()
-    const groupBySection = id !== "discover" && id !== "templates"
-    for (const demo of demos) {
-      if (Boolean(demo.templateReference) !== (id === "templates")) continue
-      if (id === "discover" && demo.featured === false) continue
-      if (groupBySection && demo.category !== id) continue
-      const section = groupBySection ? demo.section : id
-      const group = groups.get(section)
-      if (group) group.push(demo)
-      else groups.set(section, [demo])
-    }
-    return { id, sections: Array.from(groups, ([id, demos]) => ({ id, demos })) }
-  }).filter((family) => family.sections.length)
+  const prompts = demos.filter((demo) => !demo.templateReference)
+  const featured = prompts.filter((demo) => demo.featured !== false)
+  const templates = demos.filter((demo) => demo.templateReference)
+  const categories = categoryIds.map((id) => ({ id, demos: prompts.filter((demo) => demo.category === id) }))
+    .filter((category) => category.demos.length)
+  const overview = featured.length ? [{ id: "discover", demos: featured }, ...categories] : categories
+
+  return [
+    { id: "discover", sections: overview },
+    { id: "templates", sections: templates.length ? [{ id: "templates", demos: templates }] : [] },
+    ...categories.map(({ id, demos }) => {
+      const groups = new Map<string, Demo[]>()
+      for (const demo of demos) {
+        const group = groups.get(demo.section)
+        if (group) group.push(demo)
+        else groups.set(demo.section, [demo])
+      }
+      return { id, sections: Array.from(groups, ([id, demos]) => ({ id, demos })) }
+    }),
+  ].filter((family) => family.sections.length)
 }
 
 const aspectClasses = {
@@ -197,7 +203,14 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
   )
 }
 
-function DemoShelf({ demos, onSelect }: { demos: Demo[]; onSelect: (demo: Demo) => void }) {
+function DemoShelf({ demos, onSelect, overview = false, twoRows = false }: {
+  demos: Demo[]
+  onSelect: (demo: Demo) => void
+  overview?: boolean
+  twoRows?: boolean
+}) {
+  const midpoint = Math.ceil(demos.length / 2)
+  const rows = twoRows && demos.length > 1 ? [demos.slice(0, midpoint), demos.slice(midpoint)] : [demos]
   const { t } = useTranslation()
   const track = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; left: number } | null>(null)
@@ -235,7 +248,7 @@ function DemoShelf({ demos, onSelect }: { demos: Demo[]; onSelect: (demo: Demo) 
     <div className="relative">
       <div
         ref={track}
-        className="no-scrollbar flex flex-col gap-3 rounded-lg md:flex-row md:select-none md:overflow-x-auto md:overscroll-x-contain"
+        className={`no-scrollbar grid gap-3 rounded-lg md:select-none md:overflow-x-auto md:overscroll-x-contain ${overview ? "overflow-x-auto overscroll-x-contain" : ""}`}
         onPointerDown={(event) => {
           dragged.current = false
           if (event.pointerType === "mouse" && event.button === 0 && (edges.back || edges.next)) {
@@ -265,8 +278,12 @@ function DemoShelf({ demos, onSelect }: { demos: Demo[]; onSelect: (demo: Demo) 
           }
         }}
       >
-        {demos.map((demo) => (
-          <DemoCard key={demo.id ?? demo.src} demo={demo} onSelect={onSelect} />
+        {rows.map((row) => (
+          <div key={row[0].id ?? row[0].src} className={overview
+            ? "flex w-max gap-3 max-md:[&>article]:h-36 max-md:[&>article]:w-auto"
+            : "flex flex-col gap-3 md:w-max md:flex-row"}>
+            {row.map((demo) => <DemoCard key={demo.id ?? demo.src} demo={demo} onSelect={onSelect} />)}
+          </div>
         ))}
       </div>
       {edges.back && (
@@ -336,7 +353,8 @@ export function DemoGallery({
   const families = useMemo(() => buildFamilies(demos), [demos])
   const [familyId, setFamilyId] = useState("discover")
   const family = families.find((f) => f.id === familyId) ?? families[0]
-  const showSubnav = !!family && family.sections.length > 1
+  const isOverview = family?.id === "discover"
+  const showSubnav = !!family && !isOverview && family.sections.length > 1
   const [activeSub, setActiveSub] = useState<string | undefined>()
   const tabs = useRef<HTMLDivElement>(null)
   const sections = useRef(new Map<string, HTMLElement>())
@@ -378,6 +396,17 @@ export function DemoGallery({
     }
   }, [family, scrollRef, showSubnav])
 
+  function selectFamily(id: string) {
+    const next = families.find((f) => f.id === id)
+    if (!next || next.id === family?.id) return
+    reposition.current =
+      !!scrollRef.current &&
+      (tabs.current?.getBoundingClientRect().top ?? Infinity) <=
+        scrollRef.current.getBoundingClientRect().top + 1
+    setFamilyId(id)
+    setActiveSub(next.sections[0]?.id)
+  }
+
   function goTo(sub: string) {
     const el = scrollRef.current
     const bar = tabs.current
@@ -418,16 +447,7 @@ export function DemoGallery({
           value={family.id}
           aria-label={t("landing.showcase.types")}
           options={families.map(({ id }) => ({ value: id, label: t(`recipes.shelf.tabs.${id}`) }))}
-          onChange={(id) => {
-            const next = families.find((f) => f.id === id)
-            if (!next || next.id === family.id) return
-            reposition.current =
-              !!scrollRef.current &&
-              (tabs.current?.getBoundingClientRect().top ?? Infinity) <=
-                scrollRef.current.getBoundingClientRect().top + 1
-            setFamilyId(next.id)
-            setActiveSub(next.sections[0]?.id)
-          }}
+          onChange={selectFamily}
         />
         {showSubnav && (
           <nav
@@ -450,7 +470,8 @@ export function DemoGallery({
       </div>
       {family.sections.map(({ id, demos: sectionDemos }) => (
         <section
-          key={id}
+          aria-label={isOverview ? t(`recipes.shelf.tabs.${id}`) : undefined}
+          key={`${family.id}/${id}`}
           ref={(el) => {
             if (el) sections.current.set(id, el)
             else sections.current.delete(id)
@@ -460,14 +481,23 @@ export function DemoGallery({
             minHeight:
               showSubnav && id === family.sections.at(-1)?.id ? "var(--demo-section-space)" : undefined,
           }}
-          className={showSubnav ? "pt-6 pb-2 last:min-h-[var(--demo-section-space)]" : "pt-3 pb-2 md:pt-5"}
+          className={showSubnav || (isOverview && id !== "discover") ? "pt-6 pb-2" : "pt-3 pb-2 md:pt-5"}
         >
+          {isOverview && id !== "discover" && (
+            <h2 className="mb-3 text-lg leading-6 font-semibold tracking-tight">
+              <button type="button" onClick={() => selectFamily(id)}
+                className="inline-flex items-center gap-1 rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                {t(`recipes.shelf.tabs.${id}`)}
+                <ChevronRight aria-hidden="true" className="size-4" />
+              </button>
+            </h2>
+          )}
           {showSubnav && (
             <h2 className="mb-3 text-lg leading-6 font-semibold tracking-tight">
               {t(`recipes.shelf.subs.${id}`)}
             </h2>
           )}
-          <DemoShelf demos={sectionDemos} onSelect={(demo) => {
+          <DemoShelf demos={sectionDemos} overview={isOverview} twoRows={isOverview && id === "discover"} onSelect={(demo) => {
             const text = isZh ? (demo.promptZh || demo.prompt) : demo.prompt
             if (demo.templateReference) onPrefill(text, { reference: demo.templateReference,
               name: isZh ? (demo.titleZh || demo.title) : demo.title })

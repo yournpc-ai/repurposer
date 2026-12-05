@@ -17,6 +17,7 @@
 
 import {
   Clapperboard,
+  Image, Video, Mic2, FileText,
   Layers,
   Paperclip,
   Scan,
@@ -71,6 +72,7 @@ export interface MentionCandidate {
   /** Serialized chip label when it carries more identity than the picker row. */
   chipLabel?: string
   hint?: string
+  kind: MentionFileKind
   group?: "project" | "library"
   icon?: AppIcon
 }
@@ -140,7 +142,7 @@ export type MentionTypeDef = {
    * replaces the previous chip of the same type. */
   exclusive?: boolean
 } & (
-  | { type: EntityMention["type"]; source: (ctx: MentionContext) => Promise<MentionCandidate[]> }
+  | { type: EntityMention["type"]; source: (ctx: MentionContext) => MentionCandidate[] }
   | { type: "runtime_object"; source?: never }
 )
 
@@ -148,17 +150,23 @@ export type MentionTypeDef = {
  * assets (chat surfaces). Effect family: context enrichment — the chip
  * serializes into the sentence as `@label`, so the intent agent reads which
  * file the instruction points at. */
-async function assetSource(ctx: MentionContext): Promise<MentionCandidate[]> {
+const assetIcons = { video: Video, image: Image, audio: Mic2, document: FileText }
+
+function assetSource(ctx: MentionContext): MentionCandidate[] {
   const project: MentionCandidate[] = [...(ctx.files ?? []), ...(ctx.assets ?? [])].map((f) => ({
     id: ("id" in f && typeof f.id === "string" ? f.id : undefined) || f.name,
     group: "project",
     label: f.name,
+    kind: f.kind,
+    icon: assetIcons[f.kind],
     hint: i18n.t(`mentions.fileType.${f.kind}`),
   }))
   return [...project, ...(ctx.library ?? []).map((asset): MentionCandidate => ({
     id: asset.id,
     group: "library",
     label: asset.title,
+    kind: assetTypeKind(asset.type),
+    icon: assetIcons[assetTypeKind(asset.type)],
     hint: i18n.t(`mentions.fileType.${assetTypeKind(asset.type)}`),
   }))]
 }
@@ -167,7 +175,7 @@ async function assetSource(ctx: MentionContext): Promise<MentionCandidate[]> {
  * §2): a pinned output id lands in ChatRequest.mentions and resolves the
  * revision target deterministically — the LLM never guesses which "second
  * clip" the user means. */
-async function outputSource(ctx: MentionContext): Promise<MentionCandidate[]> {
+function outputSource(ctx: MentionContext): MentionCandidate[] {
   return (ctx.outputs ?? [])
     .filter((o) => ["clip", "film", "video"].includes(o.kind))
     .map((o) => ({
@@ -175,6 +183,7 @@ async function outputSource(ctx: MentionContext): Promise<MentionCandidate[]> {
       label: o.label,
       chipLabel: o.chipLabel,
       hint: o.hint,
+      kind: "video",
       icon: Clapperboard,
     }))
 }
@@ -205,7 +214,7 @@ export const MENTION_REGISTRY: MentionTypeDef[] = [
     // node on the results canvas — the @ picker never lists steps (a user
     // doesn't type step names). The chip still serializes into the turn's
     // mentions and lands in the server context as a definite reference.
-    source: async () => [],
+    source: () => [],
   },
 ]
 

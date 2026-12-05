@@ -35,6 +35,7 @@ function applyInput(editor: HTMLElement, text: string, inputType = "insertText")
 }
 
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} })
   Object.defineProperty(Range.prototype, "getBoundingClientRect", { configurable: true, value: () => new DOMRect() })
 })
 
@@ -116,8 +117,12 @@ it("lets IME own the selection, Tab and Enter until its text is committed", () =
 it("keeps the mention picker in control and serializes mentions separately from skill bindings", async () => {
   const { editor, handle, onChange, onSkillChange } = setup(true)
   applyInput(editor, "@clip")
-  const option = await screen.findByRole("button", { name: /clip.mp4/ })
-  expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(true)
+  const option = await screen.findByRole("option", { name: /clip.mp4/ })
+  expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(false)
+  const search = screen.getByRole("searchbox")
+  expect(document.activeElement).toBe(search)
+  selection().removeAllRanges()
+  fireEvent.change(search, { target: { value: "mp4" } })
   fireEvent.click(option)
   expect(handle.getSubmitText()).toContain("@clip.mp4")
   expect(handle.getSubmitText()).not.toContain("kinetic-typography")

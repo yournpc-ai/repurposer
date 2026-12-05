@@ -24,6 +24,7 @@ from app.providers.llm.base import (
     LLMSchemaError,
     ProviderCapabilities,
     ToolGeneration,
+    current_chat_model,
 )
 from app.providers.llm.openai_chat import (
     _parse_tool_arguments as _parse_tool_arguments,
@@ -129,7 +130,7 @@ def price_tokens(
     one (provider+model 分家). An unknown model is a deployment-config error
     — it raises, never silently prices at zero (fabricated pricing is worse
     than a loud failure)."""
-    key = model or settings.minimax_model
+    key = model or minimax_client.model
     line = PRICING.get(key)
     if line is None:
         raise ValueError(f"no PRICING line for chat model {key!r}")
@@ -291,7 +292,7 @@ _MINIMAX_MAX_COMPLETION_TOKENS = 131072
 
 
 def _generation_options(temperature: float, thinking: bool | None) -> dict:
-    model = settings.minimax_model.casefold()
+    model = minimax_client.model.casefold()
     if model in {MINIMAX_FLASH_MODEL.casefold(), "minimax-m4"}:
         # Both models require adaptive thinking. Preserve the Composer setting on M4.
         from app.providers.llm.base import current_reasoning_effort
@@ -327,7 +328,7 @@ class MiniMaxClient:
 
     @property
     def model(self) -> str:
-        return settings.minimax_model
+        return current_chat_model() or settings.minimax_model
 
     # Capability declaration (ADR-077 判词④): M3's ONLY schema-following
     # channel is native tool_calls (spike 2026-09-11/12 — json_schema is
@@ -395,7 +396,7 @@ class MiniMaxClient:
             raise LLMError("MINIMAX_API_KEY not configured")
 
         payload: dict = {
-            "model": settings.minimax_model,
+            "model": self.model,
             "messages": messages,
             "response_format": {"type": "json_object"},
             **_generation_options(temperature, thinking),
@@ -403,11 +404,11 @@ class MiniMaxClient:
             "reasoning_split": True,
         }
 
-        trace_id = trace_start(payload, "generate", provider="minimax", model=settings.minimax_model)
+        trace_id = trace_start(payload, "generate", provider="minimax", model=self.model)
         t0 = time.monotonic()
         logger.info(
             "llm_request",
-            model=settings.minimax_model,
+            model=self.model,
             stream=False,
             payload_chars=_payload_chars(messages),
             timeout_s=timeout_s,
@@ -426,12 +427,12 @@ class MiniMaxClient:
                 _raise_for_status(response)
                 data = response.json()
                 _check_chat_safety(data)
-                trace_finish(trace_id, provider="minimax", model=settings.minimax_model, response=data)
+                trace_finish(trace_id, provider="minimax", model=self.model, response=data)
         except Exception as e:
-            trace_finish(trace_id, provider="minimax", model=settings.minimax_model, error=e)
+            trace_finish(trace_id, provider="minimax", model=self.model, error=e)
             logger.warning(
                 "llm_request_failed",
-                model=settings.minimax_model,
+                model=self.model,
                 stream=False,
                 duration_ms=int((time.monotonic() - t0) * 1000),
                 error=f"{type(e).__name__}: {str(e)[:200]}",
@@ -439,7 +440,7 @@ class MiniMaxClient:
             raise
         logger.info(
             "llm_response",
-            model=settings.minimax_model,
+            model=self.model,
             stream=False,
             duration_ms=int((time.monotonic() - t0) * 1000),
             content_chars=len(data["choices"][0]["message"].get("content") or ""),
@@ -505,7 +506,7 @@ class MiniMaxClient:
             raise LLMError("MINIMAX_API_KEY not configured")
 
         payload: dict = {
-            "model": settings.minimax_model,
+            "model": self.model,
             "messages": messages,
             "response_format": {"type": "json_object"},
             **_generation_options(temperature, thinking),
@@ -514,11 +515,11 @@ class MiniMaxClient:
             "reasoning_split": True,
         }
 
-        trace_id = trace_start(payload, "generate_stream", provider="minimax", model=settings.minimax_model)
+        trace_id = trace_start(payload, "generate_stream", provider="minimax", model=self.model)
         t0 = time.monotonic()
         logger.info(
             "llm_request",
-            model=settings.minimax_model,
+            model=self.model,
             stream=True,
             payload_chars=_payload_chars(messages),
         )
@@ -529,7 +530,7 @@ class MiniMaxClient:
             if attempt:
                 logger.warning(
                     "llm_stream_retry",
-                    model=settings.minimax_model,
+                    model=self.model,
                     attempt=attempt,
                     error=f"{type(last_exc).__name__}: {str(last_exc)[:200]}" if last_exc else None,
                 )
@@ -571,7 +572,7 @@ class MiniMaxClient:
                                 first_chunk_ms = int((time.monotonic() - t0) * 1000)
                                 logger.info(
                                     "llm_first_chunk",
-                                    model=settings.minimax_model,
+                                    model=self.model,
                                     stream=True,
                                     first_chunk_ms=first_chunk_ms,
                                 )
@@ -587,7 +588,7 @@ class MiniMaxClient:
                             now = time.monotonic()
                             if now - last_progress_at >= 15:
                                 logger.info(
-                                    "llm_stream_progress", model=settings.minimax_model,
+                                    "llm_stream_progress", model=self.model,
                                     attempt=attempt, duration_ms=int((now - t0) * 1000),
                                     content_chars=len(accumulated), reasoning_chars=reasoning_chars,
                                 )
@@ -621,10 +622,10 @@ class MiniMaxClient:
                     or attempt == 2
                     or not _retryable_provider_error(exc)
                 ):
-                    trace_finish(trace_id, provider="minimax", model=settings.minimax_model, error=exc)
+                    trace_finish(trace_id, provider="minimax", model=self.model, error=exc)
                     logger.warning(
                         "llm_request_failed",
-                        model=settings.minimax_model,
+                        model=self.model,
                         stream=True,
                         duration_ms=int((time.monotonic() - t0) * 1000),
                         first_chunk_ms=first_chunk_ms,
@@ -643,10 +644,10 @@ class MiniMaxClient:
                 raise last_exc
             raise LLMError(str(last_exc), user_key="provider_unreachable")
 
-        trace_finish(trace_id, provider="minimax", model=settings.minimax_model, response={"content": accumulated, "usage": usage})
+        trace_finish(trace_id, provider="minimax", model=self.model, response={"content": accumulated, "usage": usage})
         logger.info(
             "llm_response",
-            model=settings.minimax_model,
+            model=self.model,
             stream=True,
             duration_ms=int((time.monotonic() - t0) * 1000),
             first_chunk_ms=first_chunk_ms,
@@ -702,7 +703,7 @@ class MiniMaxClient:
             raise LLMError("MINIMAX_API_KEY not configured")
 
         payload: dict = {
-            "model": settings.minimax_model,
+            "model": self.model,
             "messages": messages,
             "tools": tools,
             "tool_choice": tool_choice,
@@ -710,7 +711,7 @@ class MiniMaxClient:
             "reasoning_split": True,
         }
 
-        trace_id = trace_start(payload, "generate_with_tools", provider="minimax", model=settings.minimax_model)
+        trace_id = trace_start(payload, "generate_with_tools", provider="minimax", model=self.model)
         try:
             async with _pooled_client() as client:
                 response = await client.post(
@@ -724,12 +725,12 @@ class MiniMaxClient:
                 _raise_for_status(response)
                 data = response.json()
                 _check_chat_safety(data)
-                trace_finish(trace_id, provider="minimax", model=settings.minimax_model, response=data)
+                trace_finish(trace_id, provider="minimax", model=self.model, response=data)
         except (httpx.HTTPError, LLMError, json.JSONDecodeError) as exc:
-            trace_finish(trace_id, provider="minimax", model=settings.minimax_model, error=exc)
+            trace_finish(trace_id, provider="minimax", model=self.model, error=exc)
             logger.warning(
                 "llm_request_failed",
-                model=settings.minimax_model,
+                model=self.model,
                 stream=False,
                 tool_calls=True,
                 error=f"{type(exc).__name__}: {str(exc)[:300]}",
@@ -799,7 +800,7 @@ class MiniMaxClient:
             raise LLMError("MINIMAX_API_KEY not configured")
 
         payload: dict = {
-            "model": settings.minimax_model,
+            "model": self.model,
             "messages": messages,
             "tools": tools,
             "tool_choice": tool_choice,
@@ -809,11 +810,11 @@ class MiniMaxClient:
             "reasoning_split": True,
         }
 
-        trace_id = trace_start(payload, "generate_stream_with_tools", provider="minimax", model=settings.minimax_model)
+        trace_id = trace_start(payload, "generate_stream_with_tools", provider="minimax", model=self.model)
         t0 = time.monotonic()
         logger.info(
             "llm_request",
-            model=settings.minimax_model,
+            model=self.model,
             stream=True,
             tool_calls=True,
             payload_chars=_payload_chars(messages),
@@ -825,7 +826,7 @@ class MiniMaxClient:
             if attempt:
                 logger.warning(
                     "llm_stream_retry",
-                    model=settings.minimax_model,
+                    model=self.model,
                     attempt=attempt,
                     error=f"{type(last_exc).__name__}: {str(last_exc)[:200]}" if last_exc else None,
                 )
@@ -867,7 +868,7 @@ class MiniMaxClient:
                                 first_chunk_ms = int((time.monotonic() - t0) * 1000)
                                 logger.info(
                                     "llm_first_chunk",
-                                    model=settings.minimax_model,
+                                    model=self.model,
                                     stream=True,
                                     first_chunk_ms=first_chunk_ms,
                                 )
@@ -922,10 +923,10 @@ class MiniMaxClient:
                     or attempt == 2
                     or not _retryable_provider_error(exc)
                 ):
-                    trace_finish(trace_id, provider="minimax", model=settings.minimax_model, error=exc)
+                    trace_finish(trace_id, provider="minimax", model=self.model, error=exc)
                     logger.warning(
                         "llm_request_failed",
-                        model=settings.minimax_model,
+                        model=self.model,
                         stream=True,
                         tool_calls=True,
                         duration_ms=int((time.monotonic() - t0) * 1000),
@@ -951,7 +952,7 @@ class MiniMaxClient:
             if result is not None:
                 await result
 
-        trace_finish(trace_id, provider="minimax", model=settings.minimax_model, response={
+        trace_finish(trace_id, provider="minimax", model=self.model, response={
             "content": accumulated,
             "tool_calls": accumulator.raw_calls(),
             "finish_reason": finish_reason,
@@ -959,7 +960,7 @@ class MiniMaxClient:
         })
         logger.info(
             "llm_response",
-            model=settings.minimax_model,
+            model=self.model,
             stream=True,
             tool_calls=True,
             duration_ms=int((time.monotonic() - t0) * 1000),

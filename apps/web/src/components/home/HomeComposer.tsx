@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
-import { Plus, Upload } from "@/components/ui/icons"
+import { Upload } from "@/components/ui/icons"
 
 import { useProjectLaunch } from "@/lib/useProjectLaunch"
 import { useStagingUploads } from "@/lib/stagingUploads"
@@ -20,11 +20,11 @@ import {
 
 import { Card } from "@/components/ui/card-clean"
 import { AssetChips } from "@/components/home/AssetChips"
-import { ComposerPanelButton } from "@/components/composer/ComposerPanelButton"
+import { ComposerUploadButton } from "@/components/composer/ComposerUploadButton"
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
-import { ReasoningEffortPill } from "@/components/composer/ReasoningEffortPill"
+import { ComposerModelPicker } from "@/components/composer/ComposerModelPicker"
+import { useComposerModels } from "@/lib/composerModels"
 import { useReasoningEffort } from "@/lib/reasoningEffort"
-import { AssetsPanel } from "@/components/composer/AssetsPanel"
 import { Tour, type TourStep } from "@/components/ui/tour"
 import {
   canOpenTour,
@@ -102,8 +102,8 @@ export function HomeComposer({
   // staging session (useStagingUploads) — Generate never waits on the wire;
   // the chips carry the upload lifecycle (spinner+% / retry / ×).
   const { staged, addFiles, removeStaged, retryStaged, clearStaged } = useStagingUploads()
+  const selection = useComposerModels()
   const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
-  const [assetsOpen, setAssetsOpen] = useState(false)
   const [tourOpen, setTourOpen] = useState(false)
 
   // Drag-drop upload (2026-09-24, user ruling — MiniMax/Lovart parity): the
@@ -112,14 +112,15 @@ export function HomeComposer({
   // (spinner+% → done/error) rides unchanged. The gesture machinery
   // (depth-counted enter/leave, files-only arming, the browser-default
   // guard) is the shared useFileDrop — the dock rides the same hook.
-  const { dragging, dropProps } = useFileDrop((files) => {
+  function pickFiles(files: File[]) {
     const accepted = files.filter(acceptsStagedFile)
     if (accepted.length === 0) {
       if (files.length > 0) toast.error(t("composer.dropInvalid"))
       return
     }
     addFiles(accepted)
-  }, isGenerating)
+  }
+  const { dragging, dropProps } = useFileDrop(pickFiles, isGenerating)
 
   // First-visit teaching: open the composer tour once per tour version, but
   // only behind the signed-in studio boundary. Read in an effect only —
@@ -195,6 +196,8 @@ export function HomeComposer({
       skill: template ? undefined : selectedSkill?.reference,
       skillOption: template ? undefined : selectedSkill ?? undefined,
       staged,
+      chatModel: selection.model ?? undefined,
+      reasoningEffort,
       onStart: onGenerateStart,
       onSent: () => {
         editorRef.current?.clear()
@@ -284,7 +287,7 @@ export function HomeComposer({
             </div>
           </div>
         )}
-        {staged.length > 0 && !assetsOpen && (
+        {staged.length > 0 && (
           <AssetChips items={staged} onRemove={removeStaged} onRetry={retryStaged} />
         )}
         <div
@@ -327,37 +330,19 @@ export function HomeComposer({
           />
         </div>
         <div className="flex items-center justify-between" onClick={focusEditor}>
-          <div className="flex items-center">
-            <ComposerPanelButton
-              icon={Plus}
-              label={t("composer.assets")}
-              open={assetsOpen}
-              onOpenChange={setAssetsOpen}
-              popoverSide="bottom"
-              align="start"
-              data-tour="composer-assets"
-            >
-              <AssetsPanel onMention={(mention) => {
-                setAssetsOpen(false)
-                editorRef.current?.insertMention(mention)
-              }} items={staged} onAdd={addFiles} onRemove={removeStaged} onRetry={retryStaged} />
-            </ComposerPanelButton>
-            <ReasoningEffortPill
-              value={reasoningEffort}
-              onChange={setReasoningEffort}
+          <ComposerUploadButton label={t("composer.assetsUpload")} onFiles={pickFiles}
+            disabled={isGenerating} data-tour="composer-assets" />
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort}
+              disabled={isGenerating} side="bottom" data-tour="composer-effort" />
+            <ComposerSendButton
+              data-tour="composer-send"
               disabled={isGenerating}
-              side="bottom"
-              data-tour="composer-effort"
+              generating={isGenerating}
+              onClick={handleGenerate}
+              label={t("chat.send")}
             />
           </div>
-          <ComposerSendButton
-            className="ml-auto"
-            data-tour="composer-send"
-            disabled={isGenerating}
-            generating={isGenerating}
-            onClick={handleGenerate}
-            label={t("chat.send")}
-          />
         </div>
       </Card>
 

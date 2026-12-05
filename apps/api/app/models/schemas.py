@@ -22,6 +22,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 import structlog
 
+from app.providers.llm.base import ChatModel
 from app.editing.edits import ClipEntityWrite
 from app.editing.revisions import RevisionOp
 from app.editing.schemas import CompositionContent, Scene, Track, Transition
@@ -660,6 +661,7 @@ class OptionAnswerRequest(BaseModel):
     kind: Literal["option"]
     option_id: str
     reasoning_effort: ReasoningEffortLevel | None = None
+    chat_model: ChatModel | None = None
 
 
 class FreeformAnswerRequest(BaseModel):
@@ -670,6 +672,7 @@ class FreeformAnswerRequest(BaseModel):
     kind: Literal["freeform"]
     text: str
     reasoning_effort: ReasoningEffortLevel | None = None
+    chat_model: ChatModel | None = None
 
 
 class GroupAnswerRequest(BaseModel):
@@ -681,6 +684,7 @@ class GroupAnswerRequest(BaseModel):
 
     answers: list[BriefAnswerItem] = Field(min_length=1, max_length=13)
     reasoning_effort: ReasoningEffortLevel | None = None
+    chat_model: ChatModel | None = None
 
 
 class BailAnswerRequest(BaseModel):
@@ -698,6 +702,7 @@ class BailAnswerRequest(BaseModel):
 
     answers: list[BriefAnswerItem] = Field(default_factory=list, max_length=13)
     reasoning_effort: ReasoningEffortLevel | None = None
+    chat_model: ChatModel | None = None
 
 
 # Request body for ``POST /chat/messages/{id}/answer`` — discriminated on
@@ -1540,6 +1545,7 @@ class ChatRequest(BaseModel):
     persona_id: UUID | None = None
     # Optional per-turn thinking depth override chosen in the composer pill.
     reasoning_effort: ReasoningEffortLevel | None = None
+    chat_model: ChatModel | None = None
 
 
     @property

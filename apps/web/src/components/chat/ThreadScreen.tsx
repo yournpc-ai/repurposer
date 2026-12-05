@@ -7,6 +7,7 @@ import type { FirstMessageHandoff } from "@/lib/chatAttachments"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import { asCreditsInsufficient } from "@/lib/credits"
 import { streamTurns, TurnRequestError } from "@/lib/chat-stream"
+import { useComposerModels } from "@/lib/composerModels"
 import { useReasoningEffort } from "@/lib/reasoningEffort"
 import { notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, type MessageFeedbackSummary } from "@/lib/workbench"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
@@ -108,6 +109,7 @@ export function ThreadScreen({
   const [entries, setEntries] = useState<ChatOutputEntry[]>([])
   const [viewing, setViewing] = useState<string | null>(null)
   const [answers, setAnswers] = useState<BriefAnswerItem[]>([])
+  const selection = useComposerModels()
   const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
   const live = useRef<AbortController | null>(null)
   const editorRef = useRef<MentionEditorHandle>(null)
@@ -250,7 +252,8 @@ export function ThreadScreen({
       skill: draft.skill,
       template_version_id: draft.templateVersionId,
       persona_id: draft.personaId,
-      reasoning_effort: reasoningEffort,
+      reasoning_effort: draft.reasoningEffort ?? reasoningEffort,
+      chat_model: draft.chatModel ?? selection.model ?? undefined,
     })
   }
   useEffect(() => {
@@ -291,7 +294,7 @@ export function ThreadScreen({
     }
   }
   const answer = (body: object) =>
-    dock && execute(`/api/v1/chat/messages/${dock.id}/answer`, { ...body, reasoning_effort: reasoningEffort })
+    dock && execute(`/api/v1/chat/messages/${dock.id}/answer`, { ...body, reasoning_effort: reasoningEffort, chat_model: selection.model ?? undefined })
   const open = (id: string) =>
     workbench ? workbench.openArtifact({ kind: "output", key: `output:${id}`, outputId: id }) : setViewing(id)
   return (
@@ -357,6 +360,7 @@ export function ThreadScreen({
           chatBusy={busy || active}
           canStop={(busy || active) && !stopRequested}
           editorRef={editorRef}
+          selection={selection}
           reasoningEffort={reasoningEffort}
           setReasoningEffort={setReasoningEffort}
           chatOutputs={chatOutputs}

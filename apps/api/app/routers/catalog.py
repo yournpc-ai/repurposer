@@ -1,6 +1,7 @@
 """Authenticated studio catalog outlines and bundled open-source font files."""
 
 from pathlib import Path
+from typing import get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
@@ -8,6 +9,8 @@ from fastapi.responses import FileResponse
 from app.catalog.search import SearchArgs, SoundArgs, search_catalog
 from app.catalog.showcase import list_showcase_demos
 from app.catalog.sync import ensure_builtin_catalog
+from app.config import settings
+from app.providers.llm.base import ChatModel
 from app.dependencies import DBDep, get_current_user_required
 from app.editing.fonts import TOP_FONTS_CATALOG, font_file_for_id
 from app.models.tables import User
@@ -62,6 +65,23 @@ async def get_font_file(font_id: str):
         media_type=media_type,
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )
+
+
+@router.get("/composer-models")
+async def composer_models():
+    from app.providers.llm.minimax import price_tokens
+    from app.pipeline.music import USER_MODEL
+    from app.providers.voice import tts_model
+
+    models = get_args(ChatModel)
+    enabled = settings.llm_provider == "minimax" and settings.minimax_model in models
+    return {
+        "models": models if enabled else [],
+        "default_model": settings.minimax_model if enabled else None,
+        "output_usd_per_million": {model: price_tokens(0, 1_000_000, model=model) for model in models} if enabled else {},
+        "media": {"music": USER_MODEL, "video": settings.minimax_video_model,
+                 "voice": tts_model(), "image": "image-01"},
+    }
 
 
 @router.get("/showcase-demos")

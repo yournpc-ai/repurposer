@@ -761,10 +761,11 @@ def _resume_stream(user_id, conversation_id, ui_language):
             )
             await db.commit()
             await stream.start(conversation_id, opening.id)
-            from app.providers.llm.base import bind_reasoning_effort
+            from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
 
             with (
                 bind_reasoning_effort(intent.get("reasoning_effort")),
+                bind_chat_model(intent.get("chat_model")),
                 bind_conversation_turn(
                     conversation_id=conversation_id, turn_id=opening.id, project_id=project.id
                 ) as usage,
@@ -840,7 +841,7 @@ async def send_chat_message(
             match = _match_option(data.message, question.options) if not question.items else None
             if match:
                 choice = OptionAnswerRequest(
-                    kind="option", option_id=match.id, reasoning_effort=data.reasoning_effort
+                    kind="option", option_id=match.id, reasoning_effort=data.reasoning_effort, chat_model=data.chat_model
                 )
                 return await answer_message(pending.id, choice, request, db, current_user)
     if "text/event-stream" not in request.headers.get("accept", ""):
