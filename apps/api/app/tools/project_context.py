@@ -44,6 +44,8 @@ def source_context(snapshot: Any) -> dict[str, Any]:
         "duration_ticks": snapshot.duration_ticks,
         "origin_project_id": str(snapshot.origin_project_id) if snapshot.origin_project_id else None,
     }
+    if meta.get("reference_role"):
+        resource.update(reference_role=meta["reference_role"], asset_id=str(snapshot.asset_id))
     if snapshot.kind == "web":
         from app.editing.director import recapturable_web_elements
         from app.tools.video.preparation import frozen_source_lines
@@ -116,7 +118,7 @@ def render_resources(resources: list[tuple[str, dict[str, Any]]]) -> ContextSnap
             if resource.get("snapshot_id"):
                 projections.append((key + ":summary", {
                     k: resource[k] for k in ("kind", "snapshot_id", "duration_ticks", "canonical_url",
-                                             "view_id", "width", "height", "web_snapshot_id") if k in resource
+                                             "view_id", "width", "height", "web_snapshot_id", "reference_role", "asset_id") if k in resource
                 }))
             omitted.append({"resource_key": key, "kind": str(resource.get("kind", "")),
                             "reason": "达到上下文大小上限，请显式读取资源以获取完整内容"})

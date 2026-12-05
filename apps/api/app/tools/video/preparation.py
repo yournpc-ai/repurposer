@@ -321,6 +321,8 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
         "height": meta.get("height") or (meta.get("media") or {}).get("height"),
         "origin": meta.get("origin"),
     })
+    if meta.get("reference_role"):
+        resource["reference_role"] = meta["reference_role"]
     if snapshot.kind == "video" and meta.get("origin") == "web_recording":
         resource["web_snapshot_id"] = meta["web_snapshot_id"]
     if snapshot.kind == "image" and meta.get("origin") == "web_view":
@@ -743,9 +745,9 @@ async def snapshot_video_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID
         "words": source_meta.get("words") or [],
         "language": source_meta.get("language"),
     }
-    origin = source_meta.get("origin")
-    if origin is not None:
-        meta["origin"] = origin
+    for key in ("origin", "reference_role"):
+        if source_meta.get(key) is not None:
+            meta[key] = source_meta[key]
     return await _snapshot_video_bytes(
         db,
         owner_id=owner_id,

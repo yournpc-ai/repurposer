@@ -7,11 +7,18 @@ no frontend code change or redeploy is required.
 
 from __future__ import annotations
 
+import asyncio
+import re
+from pathlib import Path
+
+import httpx
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models.tables import ShowcaseDemo
+from app.providers import storage
 
 DEMO_TOS_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs"
 
@@ -438,25 +445,61 @@ async def list_showcase_demos(db: AsyncSession) -> list[dict]:
             .order_by(ShowcaseDemo.sort_order.asc(), ShowcaseDemo.created_at.desc())
         )
     ).scalars().all()
-    items = []
-    for row in rows:
-        section = SECTION_ALIASES.get(row.section, row.section)
-        items.append({
-            "id": str(row.id),
-            "slug": row.slug,
-            "section": section,
-            "category": CATEGORY_FOR_SECTION.get(section),
-            "style_tag": row.style_tag,
-            "style_tag_zh": row.style_tag_zh,
-            "aspect": row.aspect,
-            "video_url": row.video_url,
-            "poster_url": row.poster_url,
-            "title": row.title,
-            "title_zh": row.title_zh,
-            "prompt": row.prompt,
-            "prompt_zh": row.prompt_zh,
-            "featured": bool(row.featured),
-            "sort_order": row.sort_order,
-            "template_reference": row.template_reference,
-        })
-    return items
+    return [serialize_showcase_demo(row) for row in rows]
+
+
+async def published_showcase_demo(db: AsyncSession, slug: str) -> ShowcaseDemo | None:
+    await ensure_showcase_demos(db)
+    return await db.scalar(select(ShowcaseDemo).where(
+        ShowcaseDemo.slug == slug, ShowcaseDemo.published.is_(True),
+    ))
+
+
+def _media_url(value: str | None) -> str | None:
+    if value and value.startswith("/gallery/showcase/"):
+        return value
+    return storage.resolve_stored_url(value)
+
+
+def serialize_showcase_demo(row: ShowcaseDemo) -> dict:
+    section = SECTION_ALIASES.get(row.section, row.section)
+    return {
+        "id": str(row.id),
+        "slug": row.slug,
+        "section": section,
+        "category": CATEGORY_FOR_SECTION.get(section),
+        "style_tag": row.style_tag,
+        "style_tag_zh": row.style_tag_zh,
+        "aspect": row.aspect,
+        "video_url": _media_url(row.video_url),
+        "poster_url": _media_url(row.poster_url),
+        "title": row.title,
+        "title_zh": row.title_zh,
+        "prompt": row.prompt,
+        "prompt_zh": row.prompt_zh,
+        "featured": bool(row.featured),
+        "sort_order": row.sort_order,
+        "template_reference": row.template_reference,
+    }
+
+
+async def showcase_video_bytes(row: ShowcaseDemo) -> bytes:
+    """Resolve a published catalog entry against the platform's media locations."""
+    url = row.video_url
+    if not url.startswith("/") and "://" not in url:
+        return await storage.read(url)
+    static = re.fullmatch(r"/gallery/showcase/([\w.-]+\.mp4)", url)
+    if static:
+        file = Path(__file__).resolve().parents[3] / "web/public/gallery/showcase" / static[1]
+        if file.is_file():
+            return await asyncio.to_thread(file.read_bytes)
+        url = settings.web_public_url.rstrip("/") + url
+    elif not url.startswith(DEMO_TOS_BASE + "/"):
+        prefix = settings.s3_public_url.rstrip("/") + "/"
+        if not url.startswith(prefix):
+            raise ValueError("Unavailable showcase video location")
+        return await storage.read(url.removeprefix(prefix))
+    async with httpx.AsyncClient(timeout=60) as client:
+        response = await client.get(url)
+        response.raise_for_status()
+        return response.content

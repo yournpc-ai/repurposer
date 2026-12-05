@@ -8,10 +8,9 @@ import { useNavigate, useRouterState } from "@tanstack/react-router"
 import { getUser, getToken, setAuth, isAuthenticated, type AuthUser } from "@/lib/auth"
 import { AccountSettingsProvider } from "./settings/AccountSettingsProvider"
 import { UNAUTHORIZED_EVENT } from "@/lib/api"
+import { consumeLandingCreate } from "@/lib/landingCreate"
 import { AuthContext } from "@/lib/auth-context"
 import { LoginDialog } from "@/components/LoginDialog"
-
-const PUBLIC_PATHS = new Set(["/"])
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null)
@@ -21,6 +20,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [mounted, setMounted] = useState(false)
   const routerState = useRouterState()
   const pathname = routerState.location.pathname
+  const isPublicPath = pathname === "/" || /^\/s\/[^/]+\/?$/.test(pathname)
   const navigate = useNavigate()
 
   const refreshAuth = useCallback(() => {
@@ -38,13 +38,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onUnauthorized = () => {
       refreshAuth()
-      if (!PUBLIC_PATHS.has(pathname)) {
+      if (!isPublicPath) {
         setLoginOpen(true)
       }
     }
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
-  }, [refreshAuth, pathname])
+  }, [refreshAuth, isPublicPath])
 
   const requireAuth = useCallback(
     async (callback?: () => void | Promise<void>) => {
@@ -57,7 +57,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     []
   )
 
-  const isPublicPath = PUBLIC_PATHS.has(pathname)
   const shouldBlock = mounted && !isPublicPath && !authed
 
   useEffect(() => {
@@ -73,11 +72,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // is stale here on the success path (setAuth → close → refreshAuth:
       // the authed state refreshes after this callback), so read the storage
       // synchronously — setAuth has already landed by the time we close.
-      if (!open && shouldBlock && !isAuthenticated()) {
-        navigate({ to: "/" })
+      if (!open && !isAuthenticated()) {
+        if (isPublicPath) consumeLandingCreate()
+        if (shouldBlock) navigate({ to: "/" })
       }
     },
-    [shouldBlock, navigate]
+    [isPublicPath, shouldBlock, navigate]
   )
 
   const handleLoginSuccess = useCallback(() => {
@@ -85,10 +85,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // The landing page is marketing-only — a fresh login there has nothing
     // to stay for, so carry the user into the studio. On protected pages the
     // close handler above already keeps the user in place.
-    if (PUBLIC_PATHS.has(pathname)) {
+    if (isPublicPath) {
       void navigate({ to: "/home" })
     }
-  }, [refreshAuth, navigate, pathname])
+  }, [refreshAuth, navigate, isPublicPath])
 
   return (
     <AuthContext.Provider

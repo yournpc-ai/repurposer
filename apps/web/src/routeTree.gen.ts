@@ -18,6 +18,7 @@ import { Route as AppPersonasRouteImport } from './routes/_app.personas'
 import { Route as AppPresetsRouteImport } from './routes/_app.presets'
 import { Route as AppProjectsRouteImport } from './routes/_app.projects'
 import { Route as AppSettingsRouteImport } from './routes/_app.settings'
+import { Route as SSlugRouteImport } from './routes/s.$slug'
 import { Route as AppPersonasIndexRouteImport } from './routes/_app.personas.index'
 import { Route as AppPersonasIdRouteImport } from './routes/_app.personas.$id'
 import { Route as AppProjectsIndexRouteImport } from './routes/_app.projects.index'
@@ -67,6 +68,11 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
+const SSlugRoute = SSlugRouteImport.update({
+  id: '/s/$slug',
+  path: '/s/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppPersonasIndexRoute = AppPersonasIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -97,6 +103,7 @@ export interface FileRoutesByFullPath {
   '/presets': typeof AppPresetsRoute
   '/projects': typeof AppProjectsRouteWithChildren
   '/settings': typeof AppSettingsRoute
+  '/s/$slug': typeof SSlugRoute
   '/personas/$id': typeof AppPersonasIdRoute
   '/projects/$id': typeof AppProjectsIdRoute
   '/personas/': typeof AppPersonasIndexRoute
@@ -109,6 +116,7 @@ export interface FileRoutesByTo {
   '/home': typeof AppHomeRoute
   '/presets': typeof AppPresetsRoute
   '/settings': typeof AppSettingsRoute
+  '/s/$slug': typeof SSlugRoute
   '/personas/$id': typeof AppPersonasIdRoute
   '/projects/$id': typeof AppProjectsIdRoute
   '/personas': typeof AppPersonasIndexRoute
@@ -125,6 +133,7 @@ export interface FileRoutesById {
   '/_app/presets': typeof AppPresetsRoute
   '/_app/projects': typeof AppProjectsRouteWithChildren
   '/_app/settings': typeof AppSettingsRoute
+  '/s/$slug': typeof SSlugRoute
   '/_app/personas/$id': typeof AppPersonasIdRoute
   '/_app/projects/$id': typeof AppProjectsIdRoute
   '/_app/personas/': typeof AppPersonasIndexRoute
@@ -141,6 +150,7 @@ export interface FileRouteTypes {
     | '/presets'
     | '/projects'
     | '/settings'
+    | '/s/$slug'
     | '/personas/$id'
     | '/projects/$id'
     | '/personas/'
@@ -153,6 +163,7 @@ export interface FileRouteTypes {
     | '/home'
     | '/presets'
     | '/settings'
+    | '/s/$slug'
     | '/personas/$id'
     | '/projects/$id'
     | '/personas'
@@ -168,6 +179,7 @@ export interface FileRouteTypes {
     | '/_app/presets'
     | '/_app/projects'
     | '/_app/settings'
+    | '/s/$slug'
     | '/_app/personas/$id'
     | '/_app/projects/$id'
     | '/_app/personas/'
@@ -177,6 +189,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AppRoute: typeof AppRouteWithChildren
+  SSlugRoute: typeof SSlugRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -243,6 +256,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/s/$slug': {
+      id: '/s/$slug'
+      path: '/s/$slug'
+      fullPath: '/s/$slug'
+      preLoaderRoute: typeof SSlugRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_app/personas/': {
       id: '/_app/personas/'
@@ -328,6 +348,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
+  SSlugRoute: SSlugRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

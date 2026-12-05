@@ -95,16 +95,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); play.mockClear() })
 
 function gallery(locale: "en" | "zh" = "en") {
-  const onPrefill = vi.fn()
+  const onSelect = vi.fn()
   const instance = locale === "en" ? i18n : createI18n("zh")
   render(<I18nextProvider i18n={instance}>
-    <DemoGallery scrollRef={createRef<HTMLDivElement>()} onPrefill={onPrefill} />
+    <DemoGallery scrollRef={createRef<HTMLDivElement>()} onSelect={onSelect} />
   </I18nextProvider>)
-  return onPrefill
+  return onSelect
 }
 
 it("loads featured prompts in API order and hides the empty Templates tab", async () => {
-  const onPrefill = gallery()
+  const onSelect = gallery()
   const tabs = await screen.findAllByRole("radio")
   expect(tabs.map(tab => tab.textContent)).toEqual([
     "Discover", "Product & Demo", "Explainers & Talks",
@@ -121,8 +121,10 @@ it("loads featured prompts in API order and hides the empty Templates tab", asyn
     expect(card.querySelector("video")?.classList.contains("object-cover")).toBe(true)
     expect(within(card).queryByText("Template")).toBeNull()
   }
-  fireEvent.click(within(cards[0]).getByRole("button", { name: /Use prompt/ }))
-  expect(onPrefill).toHaveBeenCalledWith("Make a square promo film for [website URL]")
+  fireEvent.click(within(cards[0]).getByRole("button", { name: /Make a similar video/ }))
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({
+    slug: SAMPLE_API_ITEMS[0].slug, poster: SAMPLE_API_ITEMS[0].poster_url, src: SAMPLE_API_ITEMS[0].video_url,
+  }))
 
   fireEvent.keyDown(tabs[0], { key: "ArrowRight" })
   expect(tabs[1].getAttribute("aria-checked")).toBe("true")
@@ -131,11 +133,11 @@ it("loads featured prompts in API order and hides the empty Templates tab", asyn
 })
 
 it("shows Chinese localized title and prompt when locale is zh, and includes non-featured demos in their category shelf", async () => {
-  const onPrefill = gallery("zh")
+  const onSelect = gallery("zh")
   const cards = await screen.findAllByRole("article")
-  expect(within(cards[0]).getByRole("button", { name: "复用提示词 · 方版社论风官网宣传" })).toBeTruthy()
-  fireEvent.click(within(cards[0]).getByRole("button", { name: "复用提示词 · 方版社论风官网宣传" }))
-  expect(onPrefill).toHaveBeenCalledWith("给 [网址] 做一部方版宣传片")
+  expect(within(cards[0]).getByRole("button", { name: "拍同款 · 方版社论风官网宣传" })).toBeTruthy()
+  fireEvent.click(within(cards[0]).getByRole("button", { name: "拍同款 · 方版社论风官网宣传" }))
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ slug: SAMPLE_API_ITEMS[0].slug, titleZh: "方版社论风官网宣传" }))
 
   fireEvent.click(screen.getByRole("radio", { name: "产品与演示" }))
   await waitFor(() => {
@@ -150,7 +152,7 @@ it("uses category shelves in Discover and shows subsection navigation inside a c
   expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(["Product & Demo", "Explainers & Talks"])
   const category = within(screen.getByRole("region", { name: "Product & Demo" }))
   expect(category.getAllByRole("article")).toHaveLength(3)
-  expect(category.getByRole("button", { name: "Use prompt · Walkthrough Only" })).toBeTruthy()
+  expect(category.getByRole("button", { name: "Make a similar video · Walkthrough Only" })).toBeTruthy()
   fireEvent.click(category.getByRole("button", { name: "Product & Demo" }))
   expect(screen.getByRole("radio", { name: "Product & Demo" }).getAttribute("aria-checked")).toBe("true")
   expect(screen.getByRole("navigation", { name: "Product & Demo" })).toBeTruthy()
@@ -187,26 +189,26 @@ it("previews with sound on mouse hover, supports the volume button and mutes on 
 it.each([["1:1", "aspect-square"], ["4:5", "aspect-[4/5]"]] as const)(
   "labels a bound %s card and preserves its exact reference", (aspect, aspectClass) => {
     const demo = {
-      section: "website", title: "Sample", prompt: "Brief", src: "/sample.mp4", aspect,
+      slug: "sample", section: "website", title: "Sample", prompt: "Brief", src: "/sample.mp4", aspect,
       templateReference: { kind: "external" as const, skill_version_id: "test-only" },
     }
-    const onPrefill = vi.fn()
-    render(<I18nextProvider i18n={i18n}><DemoCard demo={demo} onSelect={onPrefill} /></I18nextProvider>)
+    const onSelect = vi.fn()
+    render(<I18nextProvider i18n={i18n}><DemoCard demo={demo} onSelect={onSelect} /></I18nextProvider>)
     expect(screen.getByRole("article").classList.contains(aspectClass)).toBe(true)
     expect(screen.getByText("Template")).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Use template · Sample" }))
-    expect(onPrefill).toHaveBeenCalledWith(demo)
+    expect(onSelect).toHaveBeenCalledWith(demo)
   },
 )
 
 it("prefills the same editor with the selected template version and editable prompt", () => {
-  const onPrefill = vi.fn()
+  const onSelect = vi.fn()
   const reference = {kind: "external" as const, skill_version_id: "blueprint"}
-  render(<I18nextProvider i18n={i18n}><DemoGallery scrollRef={createRef()} onPrefill={onPrefill}
-    initialDemos={[{title:"Sample", section:"website", src:"/sample.mp4", prompt:"Adapt this film",
+  render(<I18nextProvider i18n={i18n}><DemoGallery scrollRef={createRef()} onSelect={onSelect}
+    initialDemos={[{slug:"sample", title:"Sample", section:"website", src:"/sample.mp4", prompt:"Adapt this film",
       templateReference:reference}]} /></I18nextProvider>)
   fireEvent.click(screen.getByRole("button", {name:"Use template · Sample"}))
-  expect(onPrefill).toHaveBeenCalledWith("Adapt this film", {reference, name:"Sample"})
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({prompt: "Adapt this film", templateReference: reference}))
   expect(fetch).not.toHaveBeenCalled()
 })
 
@@ -221,14 +223,14 @@ it("reveals newly populated Vlog and Visual Craft families from the catalog resp
     "Discover", "Vlog", "Visual Craft", "Product & Demo", "Explainers & Talks",
   ])
   fireEvent.click(screen.getByRole("radio", { name: "Vlog" }))
-  expect(screen.getByRole("button", { name: "Use prompt · Product Promo" })).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Make a similar video · Product Promo" })).toBeTruthy()
   expect(screen.queryByText(/Film travel/)).toBeNull()
   expect(screen.queryByText("Places & picture-in-picture")).toBeNull()
 })
 
 it.each([
-  ["en", "Templates", "Use template", "Use prompt"],
-  ["zh", "模板", "套用模板", "复用提示词"],
+  ["en", "Templates", "Use template", "Make a similar video"],
+  ["zh", "模板", "套用模板", "拍同款"],
 ] as const)("keeps templates on a single dedicated shelf in %s", async (locale, label, useTemplate, usePrompt) => {
   const prompts = [
     ["vlog", "travel"], ["visual-craft", "layered-masks"],

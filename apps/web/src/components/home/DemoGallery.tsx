@@ -6,57 +6,7 @@ import { ChevronLeft, ChevronRight, Volume2, VolumeX } from "@/components/ui/ico
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 
-import { apiFetch } from "@/lib/api"
-import type { ExternalSkillReference } from "@/lib/skills"
-
-export interface Demo {
-  id?: string
-  src: string
-  poster?: string
-  title: string
-  titleZh?: string | null
-  prompt: string
-  promptZh?: string | null
-  section: string
-  aspect?: "16:9" | "9:16" | "1:1" | "4:5"
-  featured?: boolean
-  category?: string | null
-  templateReference?: ExternalSkillReference
-}
-
-interface ShowcaseDemoApiItem {
-  id: string
-  slug: string
-  section: string
-  aspect?: "16:9" | "9:16" | "1:1" | "4:5"
-  video_url: string
-  poster_url?: string | null
-  title: string
-  title_zh?: string | null
-  prompt: string
-  prompt_zh?: string | null
-  featured?: boolean
-  sort_order?: number
-  category?: string | null
-  template_reference?: ExternalSkillReference | null
-}
-
-function mapApiItem(item: ShowcaseDemoApiItem): Demo {
-  return {
-    id: item.id,
-    section: item.section,
-    category: item.category,
-    aspect: item.aspect ?? "16:9",
-    src: item.video_url,
-    poster: item.poster_url ?? undefined,
-    title: item.title,
-    titleZh: item.title_zh ?? null,
-    prompt: item.prompt,
-    promptZh: item.prompt_zh ?? null,
-    featured: item.featured ?? true,
-    templateReference: item.template_reference ?? undefined,
-  }
-}
+import { fetchShowcaseDemos, type Demo } from "@/lib/showcase"
 
 const categoryIds = ["vlog", "visual-craft", "product-promo", "explainers"]
 
@@ -322,15 +272,14 @@ function ShelfSkeleton() {
 
 export function DemoGallery({
   scrollRef,
-  onPrefill,
+  onSelect,
   initialDemos,
 }: {
   scrollRef: RefObject<HTMLDivElement | null>
-  onPrefill: (promptText: string, template?: { reference: ExternalSkillReference; name: string }) => void
+  onSelect: (demo: Demo) => void
   initialDemos?: Demo[]
 }) {
-  const { t, i18n } = useTranslation()
-  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
+  const { t } = useTranslation()
   const [demos, setDemos] = useState<Demo[]>(initialDemos ?? [])
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(initialDemos === undefined)
@@ -338,11 +287,8 @@ export function DemoGallery({
   useEffect(() => {
     if (initialDemos !== undefined) return
     const controller = new AbortController()
-    apiFetch("/api/v1/catalog/showcase-demos", { signal: controller.signal, toast: false })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
-      .then((data: { items: ShowcaseDemoApiItem[] }) => {
-        setDemos(data.items.map(mapApiItem))
-      })
+    fetchShowcaseDemos(controller.signal)
+      .then(setDemos)
       .catch(() => { if (!controller.signal.aborted) setFailed(true) })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
@@ -497,12 +443,7 @@ export function DemoGallery({
               {t(`recipes.shelf.subs.${id}`)}
             </h2>
           )}
-          <DemoShelf demos={sectionDemos} overview={isOverview} twoRows={isOverview && id === "discover"} onSelect={(demo) => {
-            const text = isZh ? (demo.promptZh || demo.prompt) : demo.prompt
-            if (demo.templateReference) onPrefill(text, { reference: demo.templateReference,
-              name: isZh ? (demo.titleZh || demo.title) : demo.title })
-            else onPrefill(text)
-          }} />
+          <DemoShelf demos={sectionDemos} overview={isOverview} twoRows={isOverview && id === "discover"} onSelect={onSelect} />
         </section>
       ))}
     </section>

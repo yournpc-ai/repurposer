@@ -1,7 +1,7 @@
 """Read the selected runtime object, immutable cuts, actual cached files and stopped export."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 import json
 import os
 import re
@@ -131,13 +131,15 @@ async def home_opening(client, index, prompt, value, library, folder, *, card_ti
             catalog = (await request(client, "GET", "/api/v1/catalog/showcase-demos")).json()
             card_title = next(item["title"] for item in catalog["items"]
                               if item["section"] == "travel" and item["featured"] and not item["template_reference"])
-        action = "(Use template|套用模板)" if template else "(Use prompt|复用提示词)"
+        action = "(Use template|套用模板)" if template else "(Make a similar video|拍同款)"
         name = re.compile("^" + action + " · " + (re.escape(card_title) + "$" if card_title else ""))
         choice = page.get_by_role("button", name=name).first
         await choice.click()
         label = await choice.get_attribute("aria-label")
         initial = await editor.inner_text()
-        if not initial.strip():
+        if not template:
+            await expect(composer.get_by_text(re.compile("^(Reference|参考视频)$"))).to_be_visible()
+        elif not initial.strip():
             raise ValueError("Home card did not prefill the composer")
         slots = editor.locator('[data-brief-slot="required"]')
         for _ in range(await slots.count()):
@@ -154,7 +156,10 @@ async def home_opening(client, index, prompt, value, library, folder, *, card_ti
             asset = next(m for m in library if m["id"] == value)
             await page.get_by_role("button", name=asset["label"], exact=True).click()
         await page.screenshot(path=folder / f"home-opening-{index}.png")
-        async with page.expect_response(
+        mount = nullcontext() if template else page.expect_response(
+            lambda r: r.url.endswith("/assets/from-showcase") and r.request.method == "POST", timeout=120000
+        )
+        async with mount as reference, page.expect_response(
             lambda r: r.url.endswith("/api/v1/chat") and r.request.method == "POST", timeout=120000
         ) as pending:
             await composer.locator('[data-tour="composer-send"]').click()
@@ -169,6 +174,11 @@ async def home_opening(client, index, prompt, value, library, folder, *, card_ti
             raise ValueError("Home opening did not preserve the selected Chat contract")
         ids = [m["id"] for m in wire.get("mentions", []) if m["type"] == "asset"]
         ids.extend(m["id"] for m in wire.get("attachments", []))
+        if reference is not None:
+            mounted = await (await reference.value).json()
+            if not mounted.get("snapshot_id") or mounted["id"] not in ids:
+                raise ValueError("Home opening lost its reference video")
+            ids.remove(mounted["id"])
         if len(ids) != 1 or (isinstance(value, str) and ids[0] != value):
             raise ValueError("Home opening lost its selected source")
         launch = {

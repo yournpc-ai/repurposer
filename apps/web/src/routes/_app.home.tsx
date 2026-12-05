@@ -2,9 +2,11 @@ import { createFileRoute, useLocation } from "@tanstack/react-router"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
+import { toast } from "sonner"
+import { fetchShowcaseDemo, type Demo } from "@/lib/showcase"
 import type { ChatMention } from "@/lib/mentions"
 import { fetchChatSkills, skillOptionForReference, type SkillOption } from "@/lib/skills"
-import { consumeLandingCreate } from "@/lib/landingCreate"
+import { consumeLandingCreate, type LandingCreateHandoff } from "@/lib/landingCreate"
 
 import { DemoGallery } from "@/components/home/DemoGallery"
 import { HomeComposer } from "@/components/home/HomeComposer"
@@ -15,7 +17,7 @@ export const Route = createFileRoute("/_app/home")({
 })
 
 function Home() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const location = useLocation()
   const scrollRef = useRef<HTMLDivElement>(null)
   // The draft (prompt + mentions) is the editor's reported mirror — the DOM
@@ -25,6 +27,8 @@ function Home() {
   const [mentions, setMentions] = useState<ChatMention[]>([])
   const [skillOptions, setSkillOptions] = useState<SkillOption[]>([])
   const [selectedSkill, setSelectedSkill] = useState<SkillOption | null>(null)
+  const [referenceDemo, setReferenceDemo] = useState<Demo | null>(null)
+  const [handoff, setHandoff] = useState<LandingCreateHandoff | { demo: Demo | null } | null>(null)
   const editorRef = useRef<MentionEditorHandle>(null)
   useEffect(() => {
     fetchChatSkills()
@@ -34,38 +38,71 @@ function Home() {
 
   const lastPrefillRef = useRef<string | null>(null)
   const handlePrefill = useCallback(
-    (prefillKeyOrText: string, skill: SkillOption | null, brief = false) => {
+    (prefillKeyOrText: string, skill: SkillOption | null, literal = false) => {
       const editor = editorRef.current
       if (!editor) return
-      const text = brief ? prefillKeyOrText : t(prefillKeyOrText)
+      const text = literal ? prefillKeyOrText : t(prefillKeyOrText)
       const draft = prompt.trim()
       const replaceable = mentions.length === 0 && (draft === "" || draft === lastPrefillRef.current)
       if (replaceable) editor.clear({ preserveSkill: true })
       const insertion = replaceable ? text : `\n\n${text}`
-      if (brief && !skill?.capabilities.includes("composition_template_v1")) {
-        const inserted = editor.insertBrief(insertion)
-        lastPrefillRef.current = replaceable ? inserted.trim() : null
-      } else {
-        editor.insertText(insertion)
-        lastPrefillRef.current = replaceable ? text.trim() : null
-        editor.focus()
-      }
+      editor.insertText(insertion)
+      lastPrefillRef.current = replaceable ? text.trim() : null
+      editor.focus()
       setSelectedSkill(skill)
     },
     [t, prompt, mentions],
   )
 
-  // A landing product card survives the login detour and resolves against the
-  // live catalog here. Consumption is one-shot; it never sends the draft.
+  const selectDemo = useCallback((demo: Demo) => {
+    const zh = (i18n.resolvedLanguage ?? i18n.language).startsWith("zh")
+    if (demo.templateReference) {
+      setReferenceDemo(null)
+      handlePrefill(zh ? demo.promptZh || demo.prompt : demo.prompt, {
+        reference: demo.templateReference, skill_id: demo.templateReference.skill_version_id,
+        name: zh ? demo.titleZh || demo.title : demo.title, description: "",
+        capabilities: ["composition_template_v1"],
+      }, true)
+    } else {
+      if (selectedSkill?.capabilities.includes("composition_template_v1")) {
+        if (prompt.trim() === lastPrefillRef.current) editorRef.current?.clear()
+        setSelectedSkill(null)
+      }
+      setReferenceDemo(demo)
+      editorRef.current?.focus()
+    }
+    scrollRef.current?.scrollTo({ top: 0, behavior: "instant" })
+  }, [handlePrefill, i18n.language, i18n.resolvedLanguage, selectedSkill, prompt])
+
   useEffect(() => {
-    if (skillOptions.length === 0) return
-    const handoff = consumeLandingCreate()
-    if (!handoff) return
-    handlePrefill(
-      handoff.promptKey,
-      handoff.skill ? skillOptionForReference(handoff.skill, skillOptions) : null,
-    )
-  }, [handlePrefill, skillOptions])
+    const pending = consumeLandingCreate()
+    if (pending) setHandoff(pending)
+  }, [])
+
+  const sharing = handoff && "referenceDemoSlug" in handoff ? handoff : null
+  useEffect(() => {
+    if (!sharing) return
+    const controller = new AbortController()
+    fetchShowcaseDemo(sharing.referenceDemoSlug, controller.signal)
+      .catch(() => null)
+      .then((demo) => {
+        if (!controller.signal.aborted) setHandoff({ demo })
+      })
+    return () => controller.abort()
+  }, [sharing])
+
+  useEffect(() => {
+    if (!handoff || "referenceDemoSlug" in handoff) return
+    if ("demo" in handoff) {
+      setHandoff(null)
+      if (handoff.demo) selectDemo(handoff.demo)
+      else toast.error(t("recipes.shelf.unavailable"))
+      return
+    }
+    if (handoff.skill && !skillOptions.length) return
+    setHandoff(null)
+    handlePrefill(handoff.promptKey, handoff.skill ? skillOptionForReference(handoff.skill, skillOptions) : null)
+  }, [handlePrefill, handoff, selectDemo, skillOptions, t])
 
   // Prefill prompt, mention, or saved skill when arriving from /presets or /assets.
   const navState = location.state as
@@ -123,11 +160,12 @@ function Home() {
   }, [skillVersionPrefill, skillOptions, handlePrefill, t])
 
   return (
-    <div ref={scrollRef} className="h-full overflow-y-auto">
+    <div ref={scrollRef} inert={!!sharing} aria-busy={!!sharing} className="h-full overflow-y-auto">
       <section className="ui-as-start">
         <h1 className="ui-as-start__title">{t("home.heroQuestion")}</h1>
         <div className="ui-as-start__composer">
           <HomeComposer
+            reference={referenceDemo ? { demo: referenceDemo, remove: () => setReferenceDemo(null) } : undefined}
             prompt={prompt}
             mentions={mentions}
             onPromptChange={setPrompt}
@@ -138,16 +176,7 @@ function Home() {
           />
         </div>
       </section>
-      <DemoGallery
-        scrollRef={scrollRef}
-        onPrefill={(text, template) => {
-          const skill = template ? { ...template, skill_id: template.reference.skill_version_id,
-            description: "", capabilities: ["composition_template_v1"] }
-            : selectedSkill?.capabilities.includes("composition_template_v1") ? null : selectedSkill
-          handlePrefill(text, skill, true)
-          scrollRef.current?.scrollTo({ top: 0, behavior: "instant" })
-        }}
-      />
+      <DemoGallery scrollRef={scrollRef} onSelect={selectDemo} />
     </div>
   )
 }

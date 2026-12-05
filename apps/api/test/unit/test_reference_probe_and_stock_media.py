@@ -100,6 +100,35 @@ async def test_probe_rejects_foreign_snapshot_before_reading_storage(monkeypatch
     download.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_probe_reuses_real_evidence_across_snapshots_but_isolates_windows_and_words(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from app.models.tables import SourceSnapshot
+    from app.tools.video import reference_probe
+
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
+    data = encode_mp4(tmp_path / "source.mp4", width=120, height=80, fps=12, frames=24).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    project = Project(id=uuid4(), user_id=uuid4())
+    snap = SourceSnapshot(id=uuid4(), owner_id=project.user_id, origin_project_id=project.id,
+                          digest=digest, storage_key="inputs/clip.mp4", duration_ticks=180000, kind="video", meta={})
+    await storage.save(snap.storage_key, data)
+    db = AsyncMock(spec=AsyncSession)
+    db.get.return_value = snap
+    inspect = Mock(wraps=_inspect)
+    monkeypatch.setattr(reference_probe, "_inspect", inspect)
+    cold, images = await reference_probe.probe_reference_video(db, project=project, snapshot_id=snap.id)
+    snap.id = uuid4()
+    warm = await reference_probe.probe_reference_video(db, project=project, snapshot_id=snap.id)
+    assert warm == ({**cold, "snapshot_id": str(snap.id)}, images)
+    inspect.assert_called_once()
+    partial, _ = await reference_probe.probe_reference_video(db, project=project, snapshot_id=snap.id, end_seconds=1)
+    assert partial["window_seconds"] == [0, 1]
+    snap.meta = {"words": [{"word": "hello", "start": 0, "end": 0.5}]}
+    revised, _ = await reference_probe.probe_reference_video(db, project=project, snapshot_id=snap.id)
+    assert revised["asr"]["words"][0]["text"] == "hello" and inspect.call_count == 3
+
+
 def _candidate():
     return StockCandidate(
         provider="wikimedia",

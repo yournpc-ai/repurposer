@@ -6,6 +6,8 @@ import asyncio
 import hashlib
 import io
 import math
+from collections import OrderedDict
+from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.editing.source_selection import source_sentences
 from app.editing.sources import snapshot_accessible_in_project
+from app.models.schemas import canonical_json_hash
 from app.models.tables import Project, SourceSnapshot
 from app.providers import storage
 from app.tools.music.beats import audio_profile_summary
@@ -281,6 +284,11 @@ def _inspect(
             }, images
 
 
+# Per-process bounded cache. Snapshot IDs and titles vary by project, while
+# edited ASR and audio measurements can differ even for identical video bytes.
+_INSPECTIONS: OrderedDict[str, tuple[dict[str, Any], list[tuple[str, bytes]]]] = OrderedDict()
+
+
 async def probe_reference_video(
     db: AsyncSession,
     *,
@@ -294,13 +302,25 @@ async def probe_reference_video(
         snap, owner_id=project.user_id, project_id=project.id, kind="video"
     ):
         raise ValueError("Choose a reference video available in this project.")
-    path = await storage.download_to_temp(snap.storage_key)
-    if path is None:
-        raise ValueError("The reference snapshot has no stored video.")
-    try:
-        report, images = await asyncio.to_thread(
-            _inspect, path, snap.digest, snap.meta, snap.duration_ticks, start_seconds, end_seconds
-        )
-    finally:
-        path.unlink(missing_ok=True)
-    return {"snapshot_id": str(snap.id), "snapshot_digest": snap.digest, **report}, images
+    evidence = {k: snap.meta[k] for k in ("audio_profile", "words", "language") if k in snap.meta}
+    key = canonical_json_hash({
+        "digest": snap.digest, "duration_ticks": snap.duration_ticks, "evidence": evidence,
+        "start": float(start_seconds), "end": None if end_seconds is None else float(end_seconds),
+    })
+    cached = _INSPECTIONS.get(key)
+    if cached is None:
+        path = await storage.download_to_temp(snap.storage_key)
+        if path is None:
+            raise ValueError("The reference snapshot has no stored video.")
+        try:
+            cached = await asyncio.to_thread(
+                _inspect, path, snap.digest, evidence, snap.duration_ticks, start_seconds, end_seconds
+            )
+        finally:
+            path.unlink(missing_ok=True)
+        _INSPECTIONS[key] = cached
+        if len(_INSPECTIONS) > 16:
+            _INSPECTIONS.popitem(last=False)
+    _INSPECTIONS.move_to_end(key)
+    report, images = cached
+    return {"snapshot_id": str(snap.id), "snapshot_digest": snap.digest, **deepcopy(report)}, list(images)

@@ -21,6 +21,7 @@ export interface LaunchInput {
   skill?: SkillReference
   chatModel?: string
   reasoningEffort?: ReasoningEffort
+  referenceDemoSlug?: string
   templateVersionId?: string
   skillOption?: SkillOption
   /** Already-uploaded staging items (useStagingUploads). Launch refuses to
@@ -138,36 +139,32 @@ export function useProjectLaunch() {
           // prompt-only send creates NO asset: pasted text is promoted
           // server-side in the chat plan path when it IS the user's content
           // (LLM-judged, never a length heuristic).
-          const attachedAssets = await Promise.all(
-            input.staged.map(async (s) => {
-              const assetRes = await apiFetch(
-                `/api/v1/projects/${project.id}/assets/from-staging`,
-                {
-                  method: "POST",
-                  body: {
-                    type: inferAssetType(s.file),
-                    key: s.key,
-                    title: s.file.name,
-                    ...(s.dims ?? {}),
-                  },
+          const uploads = input.staged.map(async (s) => {
+            const assetRes = await apiFetch(
+              `/api/v1/projects/${project.id}/assets/from-staging`,
+              {
+                method: "POST",
+                body: {
+                  type: inferAssetType(s.file),
+                  key: s.key,
+                  title: s.file.name,
+                  ...(s.dims ?? {}),
                 },
-              )
-              if (!assetRes.ok) throw new Error("Failed to attach staged asset")
-              return assetRes.json() as Promise<{
-                id: string
-                type: string
-                file_url: string | null
-                stream_url?: string | null
-                title: string | null
-              }>
-            }),
-          )
-          const attachments = attachedAssets.map((asset, index) =>
-            chatAttachmentFromAsset(asset, {
-              name: input.staged[index].file.name,
-              size: input.staged[index].file.size,
-            }),
-          )
+              },
+            )
+            if (!assetRes.ok) throw new Error("Failed to attach staged asset")
+            return chatAttachmentFromAsset(await assetRes.json(), { name: s.file.name, size: s.file.size })
+          })
+          if (input.referenceDemoSlug) {
+            const reference = apiFetch(`/api/v1/projects/${project.id}/assets/from-showcase`, {
+              method: "POST", body: { slug: input.referenceDemoSlug },
+            }).then(async (res) => {
+              if (!res.ok) throw new Error("Failed to attach reference video")
+              return chatAttachmentFromAsset(await res.json(), { name: t("recipes.shelf.referenceVideo") })
+            })
+            uploads.push(reference)
+          }
+          const attachments = await Promise.all(uploads)
 
           // Send consumes the draft (chip law ②) — the caller clears its
           // editor/state, then we hand the draft to the project's chat dock.

@@ -19,7 +19,7 @@ import {
 } from "@/components/mentions/MentionEditor"
 
 import { Card } from "@/components/ui/card-clean"
-import { AssetChips } from "@/components/home/AssetChips"
+import { AssetChips, type ReferenceChipItem } from "@/components/home/AssetChips"
 import { ComposerUploadButton } from "@/components/composer/ComposerUploadButton"
 import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
 import { ComposerModelPicker } from "@/components/composer/ComposerModelPicker"
@@ -36,6 +36,7 @@ import {
 
 
 interface HomeComposerProps {
+  reference?: ReferenceChipItem
   onGenerateStart?: () => void
   /** The draft (prompt + mentions) is the editor's reported mirror — the DOM
    * owns the text (MentionEditor); Home keeps it only as the send payload. */
@@ -83,6 +84,7 @@ const TOUR_VERSION = tourVersionOf(COMPOSER_TOUR_STEPS, tourCopy.composer)
 const PLACEHOLDER_ROTATE_MS = 3500
 
 export function HomeComposer({
+  reference,
   onGenerateStart,
   prompt,
   onPromptChange,
@@ -196,12 +198,14 @@ export function HomeComposer({
       skill: template ? undefined : selectedSkill?.reference,
       skillOption: template ? undefined : selectedSkill ?? undefined,
       staged,
+      referenceDemoSlug: reference?.demo.slug,
       chatModel: selection.model ?? undefined,
       reasoningEffort,
       onStart: onGenerateStart,
       onSent: () => {
         editorRef.current?.clear()
         clearStaged()
+        reference?.remove()
       },
     })
   }
@@ -218,7 +222,7 @@ export function HomeComposer({
   // outgoing prompt rolls up and out while the incoming rolls in from
   // below, same direction, so the motion reads as one continuous scroll;
   // `prev` keeps the outgoing line mounted for the animation.
-  const placeholderPrompts = t("home.placeholderPrompts", {
+  const placeholderPrompts = reference ? [t("recipes.shelf.topic")] : t("home.placeholderPrompts", {
     returnObjects: true,
   }) as string[]
   const promptEmpty = prompt.trim() === "" && mentions.length === 0 && !selectedSkill
@@ -287,9 +291,8 @@ export function HomeComposer({
             </div>
           </div>
         )}
-        {staged.length > 0 && (
-          <AssetChips items={staged} onRemove={removeStaged} onRetry={retryStaged} />
-        )}
+        <AssetChips items={staged} onRemove={removeStaged} onRetry={retryStaged}
+          reference={reference} />
         <div
           className="relative flex min-h-7 min-w-0 cursor-text flex-col"
           data-tour="composer-prompt"
@@ -310,7 +313,7 @@ export function HomeComposer({
                   </span>
                 )}
                 <span key={`in-${placeholderRoll.idx}`} className="placeholder-roll-in inline-block">
-                  {placeholderPrompts[placeholderRoll.idx]}
+                  {placeholderPrompts[placeholderRoll.idx % placeholderPrompts.length]}
                 </span>
               </span>
             </div>

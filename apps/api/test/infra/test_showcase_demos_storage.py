@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 
 from app.catalog.showcase import DEFAULT_SHOWCASE_DEMOS, list_showcase_demos
+from app.config import settings
 from app.dependencies import get_db
 from app.main import app
-from app.models.tables import ShowcaseDemo
+from app.models.tables import Asset, Project, ShowcaseDemo, SourceSnapshot, User
+from app.providers import storage
+from app.tools.project_context import source_context
+from app.tools.video.reference_probe import probe_reference_video
+from test.support.db_helpers import _project, _user, full_api_client
+from test.support.media_helpers import encode_mp4
 
 
 def test_default_showcase_demos_lead_with_square_kaggle_film():
@@ -53,7 +61,14 @@ async def test_showcase_demos_api_respects_db_sort_order_and_published_flag(data
     app.dependency_overrides[get_db] = _override_db
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            res = await client.get("/api/v1/catalog/showcase-demos")
+            url = "/api/v1/catalog/showcase-demos"
+            res = await client.get(url)
+            detail = await client.get(f"{url}/product-promo-legitevi")
+            assert detail.status_code == 200 and detail.json() == res.json()["items"][0]
+            for slug in ("talking-head", "missing"):
+                assert (await client.get(f"{url}/{slug}")).status_code == 404
+            assert (await client.post("/api/v1/projects/00000000-0000-0000-0000-000000000001/assets/from-showcase",
+                                      json={"slug": "talking-head"})).status_code == 401
     finally:
         app.dependency_overrides.pop(get_db, None)
     assert res.status_code == 200
@@ -66,3 +81,45 @@ async def test_showcase_demos_api_respects_db_sort_order_and_published_flag(data
     assert slugs[0] == "product-promo-legitevi"
     assert slugs[1] == "product-promo-kaggle-editorial"
     assert "talking-head" not in slugs
+
+@pytest.mark.asyncio
+async def test_attach_published_showcase_as_immediately_readable_video(database, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}/objects")
+    data = encode_mp4(tmp_path / "clip.mp4", width=160, height=90, fps=10, frames=20).read_bytes()
+    key = "demo/test.mp4"
+    await storage.save(key, data, content_type="video/mp4")
+    owner = await _user(database)
+    project_id = await _project(database, owner)
+    other_project = await _project(database, await _user(database))
+    async with database() as db:
+        user = await db.get(User, owner)
+        db.add_all([
+            ShowcaseDemo(slug="sample", title="Film", title_zh="影片", section="travel", prompt="",
+                         video_url=key, published=True),
+            ShowcaseDemo(slug="offsite", title="Offsite", section="travel", prompt="",
+                         video_url="https://example.test/video.mp4", published=True),
+            ShowcaseDemo(slug="hidden", title="Hidden", section="travel", prompt="",
+                         video_url=storage.public_url(key), published=False),
+        ])
+        await db.commit()
+    url = f"/api/v1/projects/{project_id}/assets/from-showcase"
+    async with full_api_client(database, user) as client:
+        detail = await client.get("/api/v1/catalog/showcase-demos/sample")
+        assert detail.json()["video_url"] == storage.public_url(key)
+        for slug, code in (("hidden", 404), ("missing", 404), ("offsite", 502), ("https://example.com/a.mp4", 422)):
+            assert (await client.post(url, json={"slug": slug})).status_code == code
+        assert (await client.post(f"/api/v1/projects/{other_project}/assets/from-showcase",
+                                  json={"slug": "sample"})).status_code == 404
+        res = await client.post(url, json={"slug": "sample"})
+        assert res.status_code == 201, res.text
+        item = res.json()
+        assert item["title"] == "影片" and item["processing_status"] == "completed"
+    async with database() as db:
+        assert await db.scalar(select(func.count()).select_from(Asset)) == 1
+        snap = await db.get(SourceSnapshot, UUID(item["snapshot_id"]))
+        assert snap.asset_id == UUID(item["id"]) and snap.origin_project_id == project_id
+        assert source_context(snap)["reference_role"] == "showcase_reference"
+        assert snap.kind == "video" and snap.duration_ticks > 0
+        assert await storage.read(item["file_url"]) == await storage.read(snap.storage_key) == data
+        report, images = await probe_reference_video(db, project=await db.get(Project, project_id), snapshot_id=snap.id)
+        assert report["duration_seconds"] == 2 and report["width"] == 160 and images

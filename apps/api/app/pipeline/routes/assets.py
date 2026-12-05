@@ -3,8 +3,12 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+import httpx
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.catalog.showcase import published_showcase_demo, showcase_video_bytes
+from app.editing.timing import SOURCE_TIMEBASE
 from app.dependencies import DBDep, get_current_user, get_current_user_required
 from app.models.schemas import (
     AssetCreateRequest,
@@ -186,6 +190,57 @@ async def create_asset_from_key(
             detail="Uploaded file not found in storage; upload it first",
         )
     return await _insert_project_asset(db, project_id, current_user, request)
+
+
+class ShowcaseAssetRequest(BaseModel):
+    slug: str = Field(min_length=1, max_length=120, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+class ShowcaseAssetResponse(AssetResponse):
+    snapshot_id: UUID
+
+
+@router.post("/{project_id}/assets/from-showcase", status_code=201, response_model=ShowcaseAssetResponse)
+async def create_asset_from_showcase(
+    project_id: UUID, request: ShowcaseAssetRequest, db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+):
+    from app.models.tables import now_utc
+    from app.tools.video.preparation import snapshot_video_asset
+
+    await _get_user_project(project_id, current_user.id, db)
+    row = await published_showcase_demo(db, request.slug)
+    if row is None:
+        raise HTTPException(404, "Showcase video not found")
+    try:
+        data = await showcase_video_bytes(row)
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        raise HTTPException(502, "Showcase video unavailable") from exc
+
+    key = await get_upload_path(project_id, current_user.id, f"{row.slug}.mp4")
+    await storage.save(key, data, content_type="video/mp4")
+    try:
+        asset = Asset(user_id=current_user.id, project_id=project_id, type=AssetType.VIDEO,
+                      title=row.title_zh or row.title, file_url=key,
+                      meta={"reference_role": "showcase_reference"})
+        db.add(asset)
+        await db.flush()
+        snapshot = await snapshot_video_asset(db, asset, owner_id=current_user.id)
+        media = snapshot.meta["media"]
+        asset.meta = {**asset.meta, "width": media["width"], "height": media["height"]}
+        asset.duration_seconds = round(snapshot.duration_ticks / SOURCE_TIMEBASE)
+        asset.processing_status = AssetStatus.COMPLETED
+        asset.processed_at = now_utc()
+        response = ShowcaseAssetResponse(
+            **AssetResponse.model_validate(asset).model_dump(exclude={"width", "height", "stream_url"}),
+            width=media["width"], height=media["height"], snapshot_id=snapshot.id,
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        await storage.delete(key)
+        raise
+    return response
 
 
 @router.post(

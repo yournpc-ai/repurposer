@@ -1,0 +1,73 @@
+import { apiFetch } from "@/lib/api"
+import type { ExternalSkillReference } from "@/lib/skills"
+
+export interface Demo {
+  slug: string
+  styleTag?: string | null
+  styleTagZh?: string | null
+  id?: string
+  src: string
+  poster?: string
+  title: string
+  titleZh?: string | null
+  prompt: string
+  promptZh?: string | null
+  section: string
+  aspect?: "16:9" | "9:16" | "1:1" | "4:5"
+  featured?: boolean
+  category?: string | null
+  templateReference?: ExternalSkillReference
+}
+
+interface ShowcaseDemoApiItem {
+  id: string
+  slug: string
+  section: string
+  aspect?: "16:9" | "9:16" | "1:1" | "4:5"
+  style_tag?: string | null
+  style_tag_zh?: string | null
+  video_url: string
+  poster_url?: string | null
+  title: string
+  title_zh?: string | null
+  prompt: string
+  prompt_zh?: string | null
+  featured?: boolean
+  sort_order?: number
+  category?: string | null
+  template_reference?: ExternalSkillReference | null
+}
+
+function mapApiItem(item: ShowcaseDemoApiItem): Demo {
+  return {
+    id: item.id,
+    slug: item.slug,
+    styleTag: item.style_tag,
+    styleTagZh: item.style_tag_zh,
+    section: item.section,
+    category: item.category,
+    aspect: item.aspect ?? "16:9",
+    src: item.video_url,
+    poster: item.poster_url ?? undefined,
+    title: item.title,
+    titleZh: item.title_zh ?? null,
+    prompt: item.prompt,
+    promptZh: item.prompt_zh ?? null,
+    featured: item.featured ?? true,
+    templateReference: item.template_reference ?? undefined,
+  }
+}
+
+export async function fetchShowcaseDemo(slug: string, signal?: AbortSignal): Promise<Demo | null> {
+  const res = await apiFetch(`/api/v1/catalog/showcase-demos/${encodeURIComponent(slug)}`, { signal, toast: false })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error("Could not load showcase video")
+  return mapApiItem(await res.json())
+}
+
+export async function fetchShowcaseDemos(signal: AbortSignal): Promise<Demo[]> {
+  const res = await apiFetch("/api/v1/catalog/showcase-demos", { signal, toast: false })
+  if (!res.ok) throw new Error("Could not load showcase videos")
+  const { items }: { items: ShowcaseDemoApiItem[] } = await res.json()
+  return items.map(mapApiItem)
+}

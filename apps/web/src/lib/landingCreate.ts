@@ -5,6 +5,8 @@ const HANDOFF_KEY = "repurposer:landing-create"
 export type LandingCreateHandoff = {
   skill: BuiltInSkillReference | null
   promptKey: string
+} | {
+  referenceDemoSlug: string
 }
 
 /** The landing only stages a composer draft. Login/navigation never sends it. */
@@ -22,6 +24,10 @@ export function consumeLandingCreate(): LandingCreateHandoff | null {
     if (!raw) return null
     window.sessionStorage.removeItem(HANDOFF_KEY)
     const value = JSON.parse(raw) as Partial<LandingCreateHandoff>
+    if ("referenceDemoSlug" in value && typeof value.referenceDemoSlug === "string" && value.referenceDemoSlug) {
+      return { referenceDemoSlug: value.referenceDemoSlug }
+    }
+    if (!("promptKey" in value)) return null
     if (
       (value.skill !== null && (value.skill?.kind !== "builtin" ||
         typeof value.skill.skill_id !== "string" || typeof value.skill.version !== "string")) ||

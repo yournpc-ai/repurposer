@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 
 from app.catalog.search import SearchArgs, SoundArgs, search_catalog
-from app.catalog.showcase import list_showcase_demos
+from app.catalog.showcase import list_showcase_demos, published_showcase_demo, serialize_showcase_demo
 from app.catalog.sync import ensure_builtin_catalog
 from app.config import settings
 from app.providers.llm.base import ChatModel
@@ -89,3 +89,12 @@ async def get_showcase_demos(db: DBDep, response: Response):
     """Return published Home showcase demos ordered by DB sort_order."""
     response.headers["Cache-Control"] = "no-cache"
     return {"items": await list_showcase_demos(db)}
+
+
+@router.get("/showcase-demos/{slug}")
+async def showcase_demo(slug: str, db: DBDep, response: Response):
+    row = await published_showcase_demo(db, slug)
+    if row is None:
+        raise HTTPException(404, "Showcase video not found")
+    response.headers["Cache-Control"] = "no-cache"
+    return serialize_showcase_demo(row)
