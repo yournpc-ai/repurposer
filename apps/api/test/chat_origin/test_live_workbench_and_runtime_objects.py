@@ -203,7 +203,7 @@ async def test_owned_runtime_publication_and_scoped_resource_proxy(database, mon
         second.cookies.update(first.cookies)
         page = await second.get(path)
         assert page.status_code == 200 and page.content == files[entry][0]
-        assert page.headers["Content-Security-Policy"] == policy and page.headers["Content-Type"] == files[entry][1]
+        assert page.headers["Content-Security-Policy"] == policy + "; sandbox allow-scripts" and page.headers["Content-Type"] == files[entry][1]
         assert (await second.get(path, headers=foreign)).status_code == 404
         assert (await anonymous.get(path, headers=bearer)).status_code == 404
 

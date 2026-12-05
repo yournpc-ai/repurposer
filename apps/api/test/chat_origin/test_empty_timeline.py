@@ -189,6 +189,14 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
             ],
         ],
     )
+    caption_id = titles["added_clips"][0]
+    for patch in ({"text": "Frame and Enrich"}, {}):
+        revised = await edit("edit_text", scope="clip", clip_id=caption_id, **patch,
+                             spans=["Frame", {"text":"and", "color":"#FF0000"}, "Enrich"])
+        async with database() as db:
+            current = content_of(await db.get(CompositionVersion, UUID(revised["version_id"])))
+            caption = next(c.object for track in current.timeline.tracks for c in track.clips if c.clip_id == caption_id)
+            assert [span.text for span in caption.spans] == ["Frame", " ", "and", " ", "Enrich"]
     await edit("set_transition", from_clip_id=first, to_clip_id=second, duration_seconds=0.25)
     final = await edit(
         "animate_object",
@@ -244,6 +252,18 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
             return await db.get(Message, receipt.id, populate_existing=True)
 
     monkeypatch.setattr(editor_media, "wait_for_media_result", deliver)
+    from app.tools.video.review import ContentReviewAnswer
+
+    reviewer = AsyncMock(return_value=ContentReviewAnswer(summary="Checked sampled frames", findings=[]))
+    monkeypatch.setattr("app.tools.video.agents.video_reviewer.call", reviewer)
+    monkeypatch.setattr("app.tools.video.preview.save_playback", AsyncMock(return_value="/test/playback.mp4"))
+    monkeypatch.setattr("app.tools.video.preview.source_framing", AsyncMock(return_value=(None, None)))
+    for quick in ({"ranges": [{"start_seconds": 0, "end_seconds": 1}]}, {"emit_clip": True}):
+        _, frames = await scripted_chat(database, monkeypatch, owner, project, "Preview the saved cut.", [
+            tool("preview_range", quick), tool("answer", {}, "Preview ready."),
+        ])
+        assert frames[-1][1]["turn"]["status"] == "completed"
+        reviewer.assert_not_awaited()
     llm, _ = await scripted_chat(
         database,
         monkeypatch,
@@ -256,3 +276,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
         m.get("name") == "export_video" and "delivered_to_chat" in str(m["content"])
         for m in llm.calls[-1]["messages"]
     )
+    reviewer.assert_awaited_once()
+    assert reviewer.await_args.kwargs["frames"] == [image_input]
+    assert any("independent_review" in str(m.get("content")) and "layout_checks" in str(m.get("content"))
+               for call in llm.calls for m in call["messages"] if m.get("name") == "preview_range")

@@ -321,6 +321,8 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
         "height": meta.get("height") or (meta.get("media") or {}).get("height"),
         "origin": meta.get("origin"),
     })
+    if snapshot.kind == "video" and meta.get("origin") == "web_recording":
+        resource["web_snapshot_id"] = meta["web_snapshot_id"]
     if snapshot.kind == "image" and meta.get("origin") == "web_view":
         role = str(meta.get("artifact_role") or "view")
         full_canvas = bool(meta.get("full_canvas"))
@@ -755,6 +757,22 @@ async def snapshot_video_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID
     )
 
 
+async def snapshot_web_recordings(db, asset: Asset, web: SourceSnapshot, *, owner_id: UUID):
+    if asset.user_id != owner_id or web.owner_id != owner_id or web.asset_id != asset.id or web.kind != "web":
+        raise ValueError("Recording needs its project webpage snapshot")
+    result = []
+    for row in (asset.meta or {}).get("recordings", []):
+        video = await _snapshot_video_bytes(
+            db, owner_id=owner_id, asset=asset, directory=asset_snapshot_dir(asset), storage_key=row["key"],
+            identity=uuid5(web.id, row["clip_id"]), captured_at=web.captured_at,
+            meta={"title": row["clip_id"], "origin": "web_recording", "web_snapshot_id": str(web.id)},
+        )
+        if video.digest != row["digest"]:
+            raise ValueError("Web recording bytes differ from the capture")
+        result.append(video)
+    return result
+
+
 async def snapshot_video_output(db: AsyncSession, output: Output, *, owner_id: UUID) -> SourceSnapshot:
     """Use a delivered Output as material without targeting its Composition.
 
@@ -838,6 +856,8 @@ async def _snapshot_video_bytes(
                     asset.transcript = speech["transcript"]
                     asset.meta = {**(asset.meta or {}), "words": speech["words"], "language": speech["language"]}
             meta.update(transcript=asset.transcript, words=asset.meta["words"], language=asset.meta.get("language"))
+    if meta.get("origin") == "web_recording":
+        media["duration_seconds"] = float(duration)
     identity = uuid5(identity or asset.id, "video-facts:" + canonical_json_hash(
         {**{key: value for key, value in meta.items() if key != "audio_profile"}, "media": media}
     ))

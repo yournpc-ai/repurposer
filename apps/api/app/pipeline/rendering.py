@@ -35,6 +35,8 @@ def _resolve_url(value: str) -> str:
 
 def absolutize_video(spec: dict[str, Any]) -> dict[str, Any]:
     """Absolutize every video source/font key; digests stay unchanged."""
+    for asset in (spec.get("program_assets") or {}).values():
+        asset["url"] = _resolve_url(asset["url"])
     for font in spec.get("fonts") or []:
         if isinstance(font.get("url"), str):
             font["url"] = _resolve_url(font["url"])

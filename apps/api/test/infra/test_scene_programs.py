@@ -28,11 +28,14 @@ async def test_scene_graphics_edits_are_pinned_and_replay_once(database, rendere
     await _snapshots(database, owner)
     comp, version, _ = await _create(database, owner, pid)
     source = """import { speedGraph } from "@rookie/motion-math";
-export function draw(pen,frame,width,height) {
+export function render({root, frame, width, height}) {
   const t = speedGraph(frame % 60 / 59,0.2,0,0.8,1);
-  pen.line(0,height/2,width,height/2,2,"#ffffff");
-  pen.circle(width*t,height/2,12,"#ffaa00");
-  pen.text(20,30,18,"Distance over time","#ffffff");
+  const dot = document.createElementNS(root.namespaceURI, "circle");
+  dot.setAttribute("cx",width*t);
+  dot.setAttribute("cy",height/2);
+  dot.setAttribute("r",12);
+  dot.setAttribute("fill","#ffaa00");
+  root.append(dot);
 }"""
     args = SceneProgramArgs(scene_id="scn_open", kind="svg", source=source)
     async with database() as db:
@@ -49,6 +52,8 @@ export function draw(pen,frame,width,height) {
                                    call_id=call, args=arguments, base={"composition_id": str(comp.id),
                                    "composition_version_id": str(base.id), "content_digest": base.content_digest})
 
+        with pytest.raises(ValueError, match="accessible to this project"):
+            await edit("insert_scene_program", "missing-asset", version, args.model_copy(update={"asset_ids": [UUID(int=1)]}))
         saved = await edit("insert_scene_program", "insert", version, args)
         first = await db.get(CompositionVersion, UUID(saved["version_id"]))
         assert first.timeline["scene_programs"][0]["sha256"] == hashlib.sha256(source.encode()).hexdigest()
@@ -88,7 +93,7 @@ async def test_programs_can_start_an_empty_timeline_in_one_atomic_batch(database
         await db.commit()
         turn = SimpleNamespace(project=project, conversation_id=chat.id, turn_id=opening.id)
         base = {"composition_id": str(work.id), "composition_version_id": str(version.id), "content_digest": version.content_digest}
-        args = {"items": [{"kind": "svg", "source": "export function draw(pen,frame,width,height){}",
+        args = {"items": [{"kind": "svg", "source": "export function render({root}){root.replaceChildren()}",
                            "start_seconds": i, "end_seconds": i + 1} for i in range(2)]}
         first = await timeline_edit(db, turn, "insert_scene_program", args, base=base)
         repeated = await timeline_edit(db, turn, "insert_scene_program", args, base=base)

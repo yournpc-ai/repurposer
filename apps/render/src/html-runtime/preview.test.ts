@@ -237,7 +237,7 @@ test("published preview serves the export entry bytes and answers a real sandbox
   assert.ok(entryText.includes(`content="script-src 'sha256-${hash}'"`));
   const raw = await fetch(new URL(dynamic.manifest.scenes[0].program.asset_path, base + dynamic.entry_url));
   assert.equal(raw.headers.get("content-type"),"application/octet-stream");
-  assert.equal(await raw.text(),diagram.params.source);
+  assert.equal(sha(await raw.arrayBuffer().then(Buffer.from)),dynamic.manifest.scenes[0].program.sha256);
   // A single-origin frontend reverse proxy leaves the sandboxed child with an opaque origin.
   const host = createServer(async (req, res) => {
     if (req.url === "/layout-timeout") {
@@ -325,9 +325,11 @@ test("published preview serves the export entry bytes and answers a real sandbox
     });
     for (const kind of ["html","canvas2d","webgl"]) {
       await t.test(kind + " overlays retain the main clip through transparent pixels", async () => {
-        const operation = kind === "webgl" ? 'pen.triangle(32,12,64,12,48,50,"#ff6600")'
-          : 'pen.rect(32,12,32,38,"#ff6600")';
-        const source = "export function draw(pen,frame,width,height){" + operation + ";}";
+        const operation = kind === "webgl" ? `const gl=root.getContext("webgl2"); gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(32,14,32,38);gl.clearColor(1,.4,0,1);gl.clear(gl.COLOR_BUFFER_BIT)`
+          : kind === "canvas2d" ? 'root.fillStyle="#ff6600";root.fillRect(32,12,32,38)'
+          : `root.innerHTML='<div style="position:absolute;left:32px;top:12px;width:32px;height:38px;background:#ff6600"></div>'`;
+        const source = "export function render({root}){" + operation + ";}";
         const bundle = await post("/runtime-bundle",{...spec,scene_programs:[{scene_id:"opening",
           module:"authored-"+kind, params:{source}, sha256:sha(Buffer.from(source))}]});
         assert.equal(bundle.status,201,await bundle.clone().text());

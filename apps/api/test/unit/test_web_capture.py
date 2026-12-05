@@ -666,7 +666,7 @@ async def test_capture_outcome_aggregates_and_bounds_all_issues(monkeypatch):
         return "<title>Example</title>", plan.capture_url
 
     async def policy(*_args):
-        return [shot], None, issues
+        return [shot], None, issues, {}
 
     monkeypatch.setattr(capture_module, "_fetch_html", fetch)
     monkeypatch.setattr(capture_module, "resolve_chrome_path", lambda: "/fake/chrome")
@@ -691,7 +691,7 @@ async def test_zero_usable_views_fail_with_all_bounded_issues(monkeypatch):
         return "<title>Example</title>", plan.capture_url
 
     async def policy(*_args):
-        return [], None, issues
+        return [], None, issues, {}
 
     monkeypatch.setattr(capture_module, "_fetch_html", fetch)
     monkeypatch.setattr(capture_module, "resolve_chrome_path", lambda: "/fake/chrome")

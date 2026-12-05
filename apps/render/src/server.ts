@@ -1,4 +1,4 @@
-import { auditProgram } from "./html-runtime/programs/audit";
+import { auditProgram, compileProgram } from "./html-runtime/programs/audit";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -195,7 +195,9 @@ const synthesizeSfxRequestSchema = z.object({
 
 app.post("/audit-scene-program", (req, res) => {
   try {
-    res.json({sha256: auditProgram(req.body).sha256});
+    const program = auditProgram(req.body);
+    compileProgram(program);
+    res.json({sha256: program.sha256});
   } catch (error) {
     res.status(422).json({error: error instanceof Error ? error.message : "Invalid scene program"});
   }

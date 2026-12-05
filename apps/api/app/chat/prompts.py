@@ -27,7 +27,7 @@ def _creative_state_projection(creative_state) -> dict:
     return compact(creative_state.model_dump(mode="json", exclude={"director_ledger"}))
 
 
-def _source_creation_facts(resources) -> list[dict]:
+def _source_creation_facts(resources, other_resources=()) -> list[dict]:
     facts = []
     for _, resource in resources:
         if not resource.get("snapshot_id"):
@@ -51,6 +51,12 @@ def _source_creation_facts(resources) -> list[dict]:
                 for line in (resource.get("citable_lines") or [])[:4]
             ]
         facts.append(item)
+    visible = {item["snapshot_id"] for item in facts}
+    for _, resource in other_resources:
+        sid = resource.get("snapshot_id")
+        if sid and sid not in visible:
+            facts.append({"snapshot_id": sid, "kind": resource["kind"]})
+            visible.add(sid)
     # Keep every fixed source and view addressable. Spend remaining bytes on
     # representative targets across all views before adding more to any one.
     def byte_size(value):
@@ -61,6 +67,25 @@ def _source_creation_facts(resources) -> list[dict]:
         for item in facts:
             item.pop("citable_lines", None)
         remaining = 14_500 - byte_size(facts)
+        if remaining < 0:
+            # Reserve each address before spending bytes on per-source details.
+            compact = []
+            remaining = 14_500 - 2
+            for item in facts:
+                address = {key: item[key] for key in ("snapshot_id", "kind")}
+                cost = byte_size(address) + (2 if compact else 0)
+                if cost > remaining:
+                    break
+                compact.append(address)
+                remaining -= cost
+            for i, address in enumerate(compact):
+                extra = byte_size(facts[i]) - byte_size(address)
+                if extra <= remaining:
+                    compact[i] = facts[i]
+                    remaining -= extra
+            facts = compact
+            visible_views = {id(v) for item in facts for v in item.get("views", [])}
+            views = [(v, targets) for v, targets in views if id(v) in visible_views]
         for index in range(8):
             for view, targets in views:
                 if index >= len(targets):
@@ -225,12 +250,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 or canonical_url(str(resource.get("url") or resource.get("canonical_url") or "")) in urls
                 or str(resource.get("snapshot_id") or "") in source_ids
             ]
-        context["available_sources"] = _source_creation_facts(source_resources)
-        visible = {item["snapshot_id"] for item in context["available_sources"]}
-        context["available_sources"].extend(
-            {"snapshot_id": resource["snapshot_id"], "kind": resource["kind"]}
-            for _, resource in resources if resource.get("snapshot_id") and resource["snapshot_id"] not in visible
-        )
+        context["available_sources"] = _source_creation_facts(source_resources, resources)
     if facts.get("skill") is not None:
         reference = facts["skill"]
         context["skill_reference"] = (

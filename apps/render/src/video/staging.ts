@@ -60,6 +60,9 @@ export async function stageVideoSpecSources(
   const isHostStaging = stageFn === stageRemoteSource;
   return {
     ...spec,
+    ...(spec.program_assets && { program_assets:Object.fromEntries(await Promise.all(
+      Object.entries(spec.program_assets).map(async ([id, asset]) => [id, {...asset,url:await stageFn(asset.url,undefined,asset.digest)}]),
+    )) }),
     fonts: await Promise.all(
       spec.fonts.map(async (font) => ({
         ...font,

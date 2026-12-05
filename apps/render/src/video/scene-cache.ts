@@ -28,6 +28,7 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
   const active = transitions.filter(intersects);
   const neighbors = new Set(active.flatMap(t => [t.from_clip_id, t.to_clip_id]));
   const digests = new Set(spec.fonts.map(f => f.digest));
+  const programImages = new Set((scene.program?.params.asset_ids ?? []) as string[]);
   const visuals: SceneDigestInput["visuals"] = [];
   for (const track of spec.tracks.filter(t => t.kind === "visual").sort((a, b) => a.order - b.order)) {
     for (const clip of track.clips) {
@@ -42,12 +43,13 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
     runtime: engine, output: { width: spec.width, height: spec.height, fps: spec.fps, timebase: SOURCE_TICKS_PER_SECOND },
     scene, visuals, assets: [
       ...[...digests].map(d => ({ path: "assets/" + d, sha256: d })),
+      ...[...programImages].map(id => ({ path: "assets/program-images/" + id, sha256: spec.program_assets![id].digest })),
       ...(scene.program ? [{ path: scene.program.asset_path, sha256: scene.program.sha256 }] : []),
     ],
     transitions: active.map(t => ({ id: t.transition_id, start_frame: t.start_frame, end_frame: t.end_frame, properties: t })),
     global_visual_windows: [{ id: "composition", start_frame: scene.start_frame, end_frame: scene.end_frame,
       properties: JSON.parse(JSON.stringify({ background: spec.background, style: spec.style, color_grade: spec.color_grade,
-        duration_frames: spec.duration_frames, fonts: spec.fonts.map(({ url, ...font }) => font) })) }],
+        duration_frames: spec.duration_frames, program_duration_frames:spec.program_duration_frames, fonts: spec.fonts.map(({ url, ...font }) => font) })) }],
   });
 }
 

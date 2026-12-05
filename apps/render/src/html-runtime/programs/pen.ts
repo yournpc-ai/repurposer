@@ -1,70 +1,47 @@
-import { speedGraph } from "@rookie/motion-math";
-import { svg } from "../media";
-import type { triangleLayer } from "../particles";
+import * as motionMath from "@rookie/motion-math";
+import rough from "roughjs";
+import { canvasOf } from "../media";
 
-type Surface = SVGSVGElement | HTMLCanvasElement | HTMLDivElement;
-type MeshLayer = ReturnType<typeof triangleLayer>;
-export type Paint = (pen: ReturnType<typeof makePen>, frame: number, width: number, height: number, ease: typeof speedGraph, bound: typeof coordinate) => void;
+declare const ROOKIE_HEAVY: boolean;
+const d3 = require("./d3.js");
+const libs = {motionMath, rough, d3};
 
-function coordinate(value:number) {
-  if (!Number.isFinite(value) || Math.abs(value) > 100000) throw new RangeError("Drawing coordinate exceeds the surface budget");
-  return value;
-}
+export type Surface = SVGSVGElement | HTMLCanvasElement | HTMLDivElement;
+type Timing = {width:number; height:number; fps:number; durationFrames:number; assets:Record<string,string>};
+export type Paint = (ctx: Timing & {
+  root:Surface | CanvasRenderingContext2D; canvas?:HTMLCanvasElement;
+  frame:number; progress:number; libs:typeof libs & {THREE?:typeof import("three")};
+}) => void | Promise<void>;
 
-function makePen(surface: Surface, mesh?: MeshLayer) {
-  const ctx = surface instanceof HTMLCanvasElement ? surface.getContext("2d") : null;
-  if (surface instanceof HTMLCanvasElement && !ctx) throw new Error("Canvas unavailable");
-  function node(tag: "rect" | "circle" | "line" | "text", attrs: Record<string,string | number>) {
-    const el = svg(tag);
-    el.style.pointerEvents = "visiblePainted";
-    for (const [key,val] of Object.entries(attrs)) el.setAttribute(key,String(val));
-    surface.append(el);
-    return el;
-  }
-  function box(x:number,y:number,w:number,h:number,color:string) {
-    const el = document.createElement("div");
-    Object.assign(el.style,{pointerEvents:"auto",position:"absolute",left:x+"px",top:y+"px",width:w+"px",height:h+"px",backgroundColor:color});
-    surface.append(el);
-    return el;
-  }
-  return {
-    rect(x:number,y:number,w:number,h:number,c:string) {
-      if (ctx) { ctx.fillStyle=c; ctx.fillRect(x,y,w,h); }
-      else if (surface instanceof SVGSVGElement) node("rect",{x,y,width:w,height:h,fill:c});
-      else box(x,y,w,h,c);
-    },
-    circle(x:number,y:number,r:number,c:string) {
-      if (ctx) { ctx.fillStyle=c; ctx.beginPath(); ctx.arc(x,y,r,0,2*Math.PI); ctx.fill(); }
-      else if (surface instanceof SVGSVGElement) node("circle",{cx:x,cy:y,r,fill:c});
-      else box(x-r,y-r,r*2,r*2,c).style.borderRadius="50%";
-    },
-    line(x1:number,y1:number,x2:number,y2:number,w:number,c:string) {
-      if (ctx) { ctx.strokeStyle=c; ctx.lineWidth=w; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); }
-      else node("line",{x1,y1,x2,y2,stroke:c,"stroke-width":w});
-    },
-    text(x:number,y:number,size:number,label:string,c:string) {
-      if (ctx) { ctx.fillStyle=c; ctx.font=size+"px sans-serif"; ctx.fillText(label,x,y); }
-      else if (surface instanceof SVGSVGElement) node("text",{x,y,fill:c,"font-size":size}).textContent=label;
-      else {
-        const el = document.createElement("span");
-        Object.assign(el.style,{pointerEvents:"auto",position:"absolute",left:x+"px",top:y+"px",fontSize:size+"px",color:c});
-        el.textContent=label; surface.append(el);
-      }
-    },
-    triangle(x1:number,y1:number,x2:number,y2:number,x3:number,y3:number,color:string) {
-      if (!mesh) throw new Error("Missing WebGL surface");
-      mesh.triangle(x1,y1,x2,y2,x3,y3,color);
-    },
-  };
-}
-
-export function authoredDraw(surface: Surface, width:number, height:number, paint:Paint, mesh?:MeshLayer) {
-  const pen = makePen(surface,mesh);
-  return (frame:number) => {
-    if (mesh) mesh.begin();
-    else if (surface instanceof HTMLCanvasElement) surface.getContext("2d")!.clearRect(0,0,width,height);
-    else surface.replaceChildren();
-    paint(pen,frame,width,height,speedGraph,coordinate);
-    mesh?.commit();
+export function authoredDraw(surface:Surface, kind:string, timing:Timing, render:Paint) {
+  const canvas = surface instanceof HTMLCanvasElement ? surface : undefined;
+  const gpu = kind === "webgl" ? canvasOf(timing.width,timing.height) : undefined;
+  const context = canvas?.getContext("2d");
+  const libraries = gpu && ROOKIE_HEAVY ? {...libs, THREE:require("three")} : libs;
+  const images = Promise.all(Object.values(timing.assets).map(url => {
+    const image = new Image();
+    image.src = url;
+    return image.decode();
+  }));
+  return async (frame:number) => {
+    await images;
+    context?.reset();
+    // Use a fresh DOM root so frame-specific attributes, styles and children cannot leak.
+    const root = gpu ?? context ?? surface.cloneNode(false) as Surface;
+    if (!canvas) {
+      const child = root as SVGSVGElement | HTMLDivElement;
+      child.removeAttribute("data-object-id");
+      child.removeAttribute("data-clip-id");
+      child.style.zIndex = "";
+      surface.replaceChildren(child);
+    }
+    await render({...timing, root, canvas:gpu ?? canvas, frame,
+      progress:Math.min(1,frame / Math.max(1,timing.durationFrames-1)), libs:libraries});
+    for (const animation of surface.getAnimations({subtree:true})) {
+      animation.pause();
+      animation.currentTime = frame * 1000 / timing.fps;
+    }
+    if (gpu) context!.drawImage(gpu,0,0);
+    await Promise.all(Array.from(surface.querySelectorAll("img"), image => image.decode()));
   };
 }

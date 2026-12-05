@@ -689,8 +689,19 @@ def test_two_large_web_captures_keep_addressable_views_within_prompt_budget():
                                          "targets": [{"id": f"el-{j}", "label": "元素标签" * 25} for j in range(48)]}
                                         for i in range(16)]}))
     facts = _source_creation_facts(captures)
-    assert len(json.dumps(facts, ensure_ascii=False).encode()) <= 15 * 1024
+    assert len(json.dumps(facts, ensure_ascii=False).encode()) <= 14_500
     assert [f["snapshot_id"] for f in facts] == ["capture-0", "capture-1"]
     for fact in facts:
         assert len(fact["views"]) == 16 and fact["brand_colors"]["canvas_bg"] == "#cccccc"
         assert all(v["targets"][0]["element_id"] == "el-0" and v["width"] == 1440 for v in fact["views"])
+
+
+def test_recordings_and_additional_sources_share_one_prompt_budget():
+    from app.chat.prompts import _source_creation_facts
+
+    clips = [("", {"snapshot_id":str(i), "kind":"video", "width":1440, "height":810,
+                   "web_snapshot_id":"page", "title":"示例"*180}) for i in range(175)]
+    others = [("", {"snapshot_id":"cover", "kind":"image"})]
+    facts = _source_creation_facts(clips, others)
+    assert len(json.dumps(facts, ensure_ascii=False).encode()) <= 14_500
+    assert facts[-1] == {"snapshot_id":"cover", "kind":"image"}

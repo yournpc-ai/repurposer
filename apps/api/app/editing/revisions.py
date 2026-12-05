@@ -1160,6 +1160,8 @@ def _resolve_text_style_for_insert(
                 "background_radius": style.background_radius or default_rad,
             }
         )
+    if style.background and style.background_mode == "box" and style.background_padding == (0.0, 0.0):
+        style = style.model_copy(update={"background_padding": (18.0, 10.0)})
     return style
 
 
@@ -1946,6 +1948,8 @@ def edit_text_ops(
                     "background_radius": new_style.background_radius or default_rad,
                 }
             )
+        if new_style.background and new_style.background_mode == "box" and new_style.background_padding == (0.0, 0.0):
+            new_style = new_style.model_copy(update={"background_padding": (18.0, 10.0)})
         if new_style != obj.style:
             obj_updates["style"] = new_style
 

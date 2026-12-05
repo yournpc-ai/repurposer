@@ -11,6 +11,7 @@ can't run at the chain head here — a web_page is born with no file and no
 text, so this processor stamps ``meta.content_sha256`` from its own yield.
 """
 
+import hashlib
 import io
 import ipaddress
 from typing import Any
@@ -266,6 +267,15 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
             meta["capture_issues_truncated"] = (
                 outcome.capture_issues_truncated or issue_count > len(outcome.capture_issues)
             )
+
+    if outcome.recordings:
+        directory = get_project_output_dir(asset.project_id, asset.user_id)
+        meta["recordings"] = []
+        for clip_id, data in outcome.recordings.items():
+            digest = hashlib.sha256(data).hexdigest()
+            key = f"{directory}/web-recordings/{digest}.mp4"
+            await save(key, data, content_type="video/mp4")
+            meta["recordings"].append({"clip_id": clip_id, "key": key, "digest": digest})
 
     # Contract check on our own writeback (the meta schema's seat):
     WebPageMeta.model_validate(meta)

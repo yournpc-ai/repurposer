@@ -27,6 +27,9 @@ FAILED with the honest reason, never a silent empty.
 """
 
 import asyncio
+import base64
+import os
+import tempfile
 import contextlib
 import hashlib
 import ipaddress
@@ -446,7 +449,7 @@ def resolve_chrome_path() -> str | None:
     """THE Chrome-path seat (D1: spike / render / worker never re-derive):
     explicit setting first, then platform candidates, then PATH lookup.
     None = no browser on this host — the caller degrades honestly."""
-    override = settings.chrome_path.strip()
+    override = (os.environ.get("ROOKIE_CHROME") or settings.chrome_path).strip()
     if override:
         if Path(override).is_file():
             return override
@@ -1119,6 +1122,62 @@ class CaptureOutput(BaseModel):
         return self
 
 
+class WebRecordingAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    kind: Literal["scroll_to", "scroll_by", "click", "hover", "wait"]
+    start_seconds: float = Field(ge=0)
+    end_seconds: float = Field(gt=0)
+    x: float | None = None
+    y: float | None = None
+    target_id: str | None = Field(default=None, pattern=_CAPTURE_ID)
+    easing: Literal["linear", "ease_in_out"] = "ease_in_out"
+
+    @model_validator(mode="after")
+    def _action(self):
+        if self.end_seconds <= self.start_seconds:
+            raise ValueError("Recording action needs a positive time window")
+        if self.kind in {"click", "hover"}:
+            if self.target_id is None and (self.x is None or self.y is None):
+                raise ValueError("Pointer actions need a target_id or viewport coordinates x and y")
+            if self.target_id and (self.x is not None or self.y is not None):
+                raise ValueError("Choose a target_id or coordinates for the pointer")
+        if self.kind.startswith("scroll_") and self.y is None:
+            raise ValueError("Scrolling requires a CSS-pixel y coordinate or distance")
+        return self
+
+
+class WebRecordingSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    clip_id: str = Field(pattern=_CAPTURE_ID)
+    state_id: str = Field(pattern=_CAPTURE_ID)
+    duration_seconds: float = Field(ge=2, le=8)
+    fps: Literal[30, 60] = 60
+    actions: list[WebRecordingAction] = Field(default_factory=list, max_length=16)
+
+    @model_validator(mode="after")
+    def _windows(self):
+        last = 0.
+        for action in self.actions:
+            if action.start_seconds < last or action.end_seconds > self.duration_seconds:
+                raise ValueError("Recording actions must be ordered within the clip without overlap")
+            if round(action.end_seconds*self.fps) <= round(action.start_seconds*self.fps):
+                raise ValueError("Each action must span at least one recorded frame")
+            last = action.end_seconds
+        return self
+
+
+def _validate_recordings(clips, states, targets):
+    _unique_by_id(clips, "clip_id", "recording")
+    for clip in clips:
+        if clip.state_id not in states:
+            raise ValueError("Recording names an unknown state")
+        for action in clip.actions:
+            if action.target_id and (action.target_id not in targets or targets[action.target_id].all):
+                raise ValueError("Recording action needs one known target")
+
+
 class CaptureRequest(BaseModel):
     """提交给模型的最终网页采集请求，只使用这一种结构。"""
 
@@ -1131,7 +1190,9 @@ class CaptureRequest(BaseModel):
     viewport: CaptureViewport = CaptureViewport()
     states: list[CaptureState] = Field(min_length=1, max_length=4)
     targets: list[CaptureTarget] = Field(default_factory=list, max_length=_CAPTURE_MAX_TARGETS)
-    outputs: list[CaptureOutput] = Field(min_length=1, max_length=_CAPTURE_MAX_OUTPUTS)
+    outputs: list[CaptureOutput] = Field(default_factory=list, max_length=_CAPTURE_MAX_OUTPUTS)
+
+    record_clips: list[WebRecordingSpec] | None = Field(default=None, max_length=3, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _references(self) -> "CaptureRequest":
@@ -1141,6 +1202,7 @@ class CaptureRequest(BaseModel):
                 self.route = parsed_path
         states = _unique_by_id(self.states, "state_id", "state")
         targets = _unique_by_id(self.targets, "target_id", "target")
+        _validate_recordings(self.record_clips or [], states, targets)
         _unique_by_id(self.outputs, "output_id", "output")
         if sum(target.max_items if target.all else 1 for target in self.targets) > _CAPTURE_MAX_TARGET_MEMBERS:
             raise ValueError("capture targets exceed the 32-member request budget")
@@ -1152,6 +1214,8 @@ class CaptureRequest(BaseModel):
                         raise ValueError(f"action names unknown target {action.target_id!r}")
                     if target.all:
                         raise ValueError("click/fill/hover/scroll actions require a single-element target")
+        if not self.outputs and not self.record_clips:
+            raise ValueError("Select at least one output or recording")
         view_count = len({(output.state_id, output.scale) for output in self.outputs})
         for output in self.outputs:
             if output.state_id not in states:
@@ -1216,10 +1280,13 @@ class CapturePlan(BaseModel):
     targets: list[CaptureTarget] = Field(default_factory=list, max_length=_CAPTURE_MAX_TARGETS)
     artifacts: list[CaptureArtifact] = Field(min_length=1, max_length=_CAPTURE_MAX_VIEWS)
 
+    record_clips: list[WebRecordingSpec] | None = Field(default=None, max_length=3, exclude_if=lambda v: v is None)
+
     @model_validator(mode="after")
     def _references(self) -> "CapturePlan":
         states = _unique_by_id(self.states, "state_id", "state")
         targets = _unique_by_id(self.targets, "target_id", "target")
+        _validate_recordings(self.record_clips or [], states, targets)
         artifacts = _unique_by_id(self.artifacts, "artifact_id", "artifact")
         for state in self.states:
             for action in state.actions:
@@ -1338,6 +1405,9 @@ def compile_capture_request(
         key: f"baseline-{state_indexes[key[0]]}-x{key[1]}"
         for key in dict.fromkeys((output.state_id, output.scale) for output in request.outputs)
     }
+    for clip in request.record_clips or []:
+        if not any(state == clip.state_id for state, _ in baselines):
+            baselines[(clip.state_id, 2)] = f"baseline-{state_indexes[clip.state_id]}-x2"
     artifacts = [
         CaptureArtifact(
             artifact_id=artifact_id, state_id=state_id, role="view", required=False,
@@ -1373,7 +1443,7 @@ def compile_capture_request(
         source_snapshot_id=request.source_snapshot_id,
         source_snapshot_digest=request.source_snapshot_digest,
         route=request.route, viewport=request.viewport, states=request.states,
-        targets=request.targets, artifacts=artifacts,
+        targets=request.targets, artifacts=artifacts, record_clips=request.record_clips,
     )
     return bind_capture_plan(plan, snapshots=snapshots)
 
@@ -2196,6 +2266,17 @@ async def _assert_capture_route(page: Any, url: str) -> None:
         raise CaptureBlocked("a capture action attempted navigation outside the planned same-origin route")
 
 
+def _check_capture_click(facts):
+    tag, role = facts.get("tag"), facts.get("role")
+    allowed_anchor = tag == "a" and role == "tab" and str(facts.get("href") or "").startswith("#")
+    if not ((tag == "button" or role in {"button", "tab"}) and (tag != "a" or allowed_anchor)):
+        raise CaptureBlocked("click accepts only non-submit buttons, safe button roles, or same-page tab anchors")
+    if facts.get("in_form") or facts.get("type") in {"submit", "image"}:
+        raise CaptureBlocked("CapturePlan never submits a form")
+    if _CLICK_DANGER_RE.search(str(facts.get("label") or "")):
+        raise CaptureBlocked("capture click refused a consequential or credential action")
+
+
 async def _run_capture_action(page: Any, action: CaptureAction, targets: dict[str, CaptureTarget], url: str) -> None:
     if action.kind == "wait":
         await page.wait_for_timeout(int(action.milliseconds or 0))
@@ -2219,14 +2300,7 @@ async def _run_capture_action(page: Any, action: CaptureAction, targets: dict[st
                 raise CaptureBlocked("fill refuses credentials, secrets, files and non-text controls")
             await handle.fill(action.value or "", timeout=5000)
         elif action.kind == "click":
-            tag, role = facts.get("tag"), facts.get("role")
-            allowed_anchor = tag == "a" and role == "tab" and str(facts.get("href") or "").startswith("#")
-            if not ((tag == "button" or role in {"button", "tab"}) and (tag != "a" or allowed_anchor)):
-                raise CaptureBlocked("click accepts only non-submit buttons, safe button roles, or same-page tab anchors")
-            if facts.get("in_form") or facts.get("type") in {"submit", "image"}:
-                raise CaptureBlocked("CapturePlan never submits a form")
-            if _CLICK_DANGER_RE.search(str(facts.get("label") or "")):
-                raise CaptureBlocked("capture click refused a consequential or credential action")
+            _check_capture_click(facts)
             await handle.click(timeout=5000)
         else:  # typed union keeps this unreachable; fail closed at the network boundary
             raise CaptureBlocked(f"unsupported capture action {action.kind!r}")
@@ -2279,6 +2353,144 @@ def _member_view_id(output_id: str, index: int) -> str:
     return f"{output_id[:32]}-{hashlib.sha256(output_id.encode()).hexdigest()[:16]}-m{index:03d}"
 
 
+async def _settled_state_page(context, plan, state, url):
+    page = await context.new_page()
+    await page.clock.install()
+    await page.goto(url, wait_until="commit", timeout=_NAV_TIMEOUT_MS)
+    await _settle(page)
+    if _origin(page.url) != _origin(url):
+        raise CaptureBlocked("the final capture redirected to another origin")
+    route_url = page.url
+    await _dismiss_consent(page)
+    await _dismiss_overlays(page)
+    await _preload(page)
+    targets = {target.target_id: target for target in plan.targets}
+    for action in state.actions:
+        await _run_capture_action(page, action, targets, route_url)
+    await _dismiss_overlays(page)
+    await _settle(page)
+    await _assert_capture_route(page, route_url)
+    await page.clock.pause_at((await page.evaluate("Date.now()")) / 1000 + 0.1)
+    return page, targets
+
+
+async def _record_state(browser, plan, clip, url):
+    state = next(state for state in plan.states if state.state_id == clip.state_id)
+    context = await browser.new_context(viewport=plan.viewport.model_dump(), device_scale_factor=1)
+    try:
+        page, targets = await _settled_state_page(context, plan, state, url)
+        return await _record_frames(page, targets, clip)
+    finally:
+        await context.close()
+
+
+_RECORDING_POINTER = """([x,y]) => {
+    let dot = document.querySelector('[data-rookie-recording-pointer]');
+    if (!dot) {
+        dot = document.createElement('div');
+        dot.dataset.rookieRecordingPointer = '';
+        dot.style.cssText = 'position:fixed;width:16px;height:22px;background:#222;'
+            + 'clip-path:polygon(0 0,100% 65%,54% 67%,84% 100%,62% 100%,35% 72%,0 100%);'
+            + 'pointer-events:none;z-index:2147483647';
+        document.documentElement.append(dot);
+    }
+    dot.style.left = x+'px'; dot.style.top = y+'px';
+}"""
+
+_RECORDING_ANIMATIONS = """t => {
+    for (const a of document.getAnimations()) {
+        if (!window.__rookieAnimations.has(a)) {
+            window.__rookieAnimations.set(a, [t, a.currentTime || 0, a.playbackRate]);
+            a.pause();
+        }
+        const [start, offset, rate] = window.__rookieAnimations.get(a);
+        a.currentTime = offset + (t-start)*rate;
+    }
+}"""
+
+
+async def _pointer_target(page, targets, action):
+    if action.target_id is None:
+        point = (action.x, action.y)
+        handle = await page.evaluate_handle("""([x,y]) => {
+            const el = document.elementFromPoint(x,y);
+            return el?.closest("button, a, [role=tab], [role=button]") || el;
+        }""", list(point))
+        if handle.as_element() is None:
+            raise CaptureError("Recording pointer is outside the viewport")
+        return point, handle
+    handle = await _query_capture_target(page, targets[action.target_id])
+    box = await handle.bounding_box()
+    if not box:
+        raise CaptureError("Recording target is hidden")
+    return (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2), handle
+
+
+async def _record_frames(page, targets, clip):
+    """Encode one screenshot for every output frame. The encoder pipe supplies backpressure."""
+    cdp = await page.context.new_cdp_session(page)
+    cursor = (0., 0.)
+    route = page.url
+    count = round(clip.duration_seconds * clip.fps)
+    # Pause CSS/Web Animations at their sampled start, including effects created by a click.
+    await page.evaluate("window.__rookieAnimations = new WeakMap()")
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / "recording.mp4"
+        encoder = await asyncio.create_subprocess_exec(
+            os.environ.get("ROOKIE_FFMPEG") or "ffmpeg", "-nostdin", "-v", "error",
+            "-f", "image2pipe", "-framerate", str(clip.fps), "-c:v", "mjpeg", "-i", "pipe:0",
+            "-an", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-movflags", "+faststart", str(output),
+            stdin=asyncio.subprocess.PIPE,
+        )
+        try:
+            for frame in range(count):
+                now = round(frame * 1000 / clip.fps)
+                if frame:
+                    await page.clock.run_for(now - round((frame-1) * 1000 / clip.fps))
+                for action in clip.actions:
+                    first = round(action.start_seconds * clip.fps)
+                    last = round(action.end_seconds * clip.fps)-1
+                    if not first <= frame <= last or action.kind == "wait":
+                        continue
+                    if frame == first:
+                        if action.kind.startswith("scroll_"):
+                            initial = await page.evaluate("scrollY")
+                            end = action.y + (initial if action.kind == "scroll_by" else 0.)
+                        else:
+                            start = cursor
+                            dest, handle = await _pointer_target(page, targets, action)
+                    progress = (frame-first)/(last-first) if first != last else 1.
+                    if action.easing == "ease_in_out":
+                        progress = progress**2 * (3 - 2*progress)
+                    if action.kind.startswith("scroll_"):
+                        await page.evaluate("y => scrollTo({top:y,behavior:'instant'})", initial+(end-initial)*progress)
+                    else:
+                        cursor = tuple(a + (b-a)*progress for a,b in zip(start, dest))
+                        await page.mouse.move(*cursor)
+                        await page.evaluate(_RECORDING_POINTER, list(cursor))
+                        if action.kind == "click" and frame == last:
+                            _check_capture_click(await handle.evaluate(_JS_CAPTURE_TARGET))
+                            visible = await handle.evaluate("(el,[x,y])=>el.contains(document.elementFromPoint(x,y))", list(cursor))
+                            if not visible:
+                                raise CaptureError("Recording click target is occluded")
+                            await page.mouse.click(*cursor)
+                await _assert_capture_route(page, route)
+                await page.evaluate(_RECORDING_ANIMATIONS, now)
+                shot = await cdp.send("Page.captureScreenshot", {"format":"jpeg", "quality":93})
+                encoder.stdin.write(base64.b64decode(shot["data"]))
+                await encoder.stdin.drain()
+            encoder.stdin.close()
+            if await encoder.wait():
+                raise CaptureError("FFmpeg could not encode the webpage recording")
+            return output.read_bytes()
+        finally:
+            if encoder.returncode is None:
+                encoder.kill()
+                await encoder.wait()
+            await cdp.detach()
+
+
 async def _capture_plan_state(
     browser: Any,
     plan: CapturePlan,
@@ -2295,23 +2507,7 @@ async def _capture_plan_state(
     )
     issues: list[dict[str, str]] = []
     try:
-        page = await context.new_page()
-        await page.clock.install()
-        await page.goto(url, wait_until="commit", timeout=_NAV_TIMEOUT_MS)
-        await _settle(page)
-        if _origin(page.url) != _origin(url):
-            raise CaptureBlocked("the final capture redirected to another origin")
-        route_url = page.url
-        await _dismiss_consent(page)
-        await _dismiss_overlays(page)
-        await _preload(page)
-        targets = {target.target_id: target for target in plan.targets}
-        for action in state.actions:
-            await _run_capture_action(page, action, targets, route_url)
-        await _dismiss_overlays(page)
-        await _settle(page)
-        await _assert_capture_route(page, route_url)
-        await page.clock.pause_at((await page.evaluate("Date.now()")) / 1000 + 0.1)
+        page, targets = await _settled_state_page(context, plan, state, url)
         rendered_html = await page.content()
         body_text = await page.evaluate("() => document.body ? document.body.innerText : ''")
         research = extract_rendered_research(rendered_html, page.url, body_text)
@@ -2508,7 +2704,7 @@ async def _capture_plan_state(
 
 async def _capture_shots_with_policy(
     plan: CapturePlan, chrome: str, url: str
-) -> tuple[list[ShotCapture], WebPageResearch | None, list[dict[str, str]]]:
+) -> tuple[list[ShotCapture], WebPageResearch | None, list[dict[str, str]], dict[str, bytes]]:
     proxy = _PolicyProxy(
         max_requests=settings.web_capture_max_requests,
         max_bytes=settings.web_capture_max_bytes,
@@ -2565,7 +2761,13 @@ async def _capture_shots_with_policy(
                     (by_state[state.state_id][0] for state in plan.states if by_state.get(state.state_id, (None, [], []))[0]),
                     None,
                 )
-                return shots, research, issues
+                recordings: dict[str, bytes] = {}
+                for clip in plan.record_clips or []:
+                    try:
+                        recordings[clip.clip_id] = await _record_state(browser, plan, clip, url)
+                    except Exception as exc:
+                        issues.append(_capture_issue(clip.state_id, exc, output_id=clip.clip_id))
+                return shots, research, issues, recordings
             finally:
                 await browser.close()
     finally:
@@ -2594,6 +2796,7 @@ class CaptureOutcome:
     warnings: list[str] = field(default_factory=list)
     page: PageCapture | None = None
     element_images: dict[str, bytes] = field(default_factory=dict)
+    recordings: dict[str, bytes] = field(default_factory=dict)
     capture_plan: CapturePlan | None = None
     capture_issues: list[dict[str, str]] = field(default_factory=list)
     capture_issue_count: int = 0
@@ -2617,9 +2820,10 @@ async def capture_shots(plan: CapturePlan) -> CaptureOutcome:
     if chrome is None:
         raise CaptureError("a final CaptureRequest requires Chrome; reconnaissance-only text is insufficient")
     try:
-        shots, research, all_issues = await asyncio.wait_for(
+        shots, research, all_issues, recordings = await asyncio.wait_for(
             _capture_shots_with_policy(plan, chrome, url),
-            timeout=settings.web_capture_timeout_seconds,
+            # Each sequential recording opens its own page and encodes every requested frame.
+            timeout=settings.web_capture_timeout_seconds * (1 + len(plan.record_clips or [])),
         )
     except Exception as exc:
         if isinstance(exc, CaptureError):
@@ -2648,7 +2852,7 @@ async def capture_shots(plan: CapturePlan) -> CaptureOutcome:
         final_url=final_url,
         shots=shots,
         warnings=warnings,
-        capture_plan=plan,
+        recordings=recordings, capture_plan=plan,
         capture_issues=issues,
         capture_issue_count=issue_count,
         capture_issues_truncated=issues_truncated,

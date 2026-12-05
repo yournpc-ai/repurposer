@@ -856,11 +856,11 @@ async def capture_video_web(
     request: CaptureRequest,
 ) -> tuple[dict[str, Any], list[Any]]:
     """Bind and mechanically compile a generic CaptureRequest, then return partials."""
-    from app.tools.video.preparation import canonical_resource, snapshot_web_image_resources
+    from app.tools.video.preparation import canonical_resource, snapshot_web_image_resources, snapshot_web_recordings
 
     async with AsyncSessionLocal() as db:
         source = await db.get(SourceSnapshot, request.source_snapshot_id)
-        if source is None or source.owner_id != owner_id or source.kind != "web":
+        if source is None or source.owner_id != owner_id or source.kind != "web" or source.origin_project_id not in (None, project_id):
             raise DesignError("CaptureRequest source snapshot is not an accessible frozen webpage")
         bound = compile_capture_request(
             request,
@@ -879,6 +879,8 @@ async def capture_video_web(
         snapshots.extend(await snapshot_web_image_resources(
             db, owner_id=owner_id, web_snapshot=snapshot, issues=derivation_issues,
         ))
+        if bound.record_clips:
+            snapshots.extend(await snapshot_web_recordings(db, _asset, snapshot, owner_id=owner_id))
         await db.commit()
         omitted: list[dict[str, str]] = []
         views = _view_facts([snapshot])
@@ -900,6 +902,8 @@ async def capture_video_web(
             resource["capture_kind"] = {
                 "cutout": "elements", "blank_plate": "blank_plate",
             }.get(role, "page")
+            if item.kind == "video":
+                resource["capture_kind"] = "recording"
             if item.kind == "web":
                 resource.pop("lines", None)
                 for view in resource.get("views") or []:

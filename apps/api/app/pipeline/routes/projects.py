@@ -1005,6 +1005,9 @@ async def read_runtime_bundle(
         "content-security-policy", "content-type", "access-control-allow-origin", "x-content-type-options",
         "content-range", "accept-ranges", "content-length", "content-encoding",
     ) if name in upstream.headers}
+    # A directly opened authored entry has the same opaque origin as its Workbench iframe.
+    if entry:
+        headers["content-security-policy"] += "; sandbox allow-scripts"
     headers["cache-control"] = "no-store"
     return StreamingResponse(upstream.aiter_raw(), status_code=upstream.status_code, headers=headers,
                              background=BackgroundTask(upstream.aclose))

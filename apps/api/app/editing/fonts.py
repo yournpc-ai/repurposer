@@ -76,6 +76,7 @@ FontId = Literal[
     "oswald",
     "playfair-display",
     "jetbrains-mono",
+    "caveat",
 ]
 
 DISPLAY_FONTS: dict[str, dict[str, Any]] = {
@@ -143,6 +144,13 @@ DISPLAY_FONTS: dict[str, dict[str, Any]] = {
         "format": "truetype",
         "digest": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda",
     },
+    "caveat": {
+        "filename": "Caveat-Variable.ttf",
+        "family": "Caveat",
+        "weight": 400,
+        "format": "truetype",
+        "digest": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988",
+    },
     # The flagship showcase authors this face explicitly.
     "editorial-serif": {
         "filename": "DejaVuSerif.ttf",
@@ -174,6 +182,11 @@ TOP_FONTS_CATALOG: tuple[dict[str, Any], ...] = (
         "summary": "Cinematic editorial serif for film titles, essays, and storytelling.",
         "sample": "光影叙事 · Editorial Film",
         "variable": True,
+    },
+    {
+        "id": "caveat", "name": "Caveat", "name_zh": "Caveat 拉丁手写",
+        "family": "Caveat", "category": "handwritten", "variable": True,
+        "summary": "Latin handwriting for whiteboard diagrams and annotations.", "sample": "Distance over time",
     },
     {
         "id": "lxgw-wenkai",

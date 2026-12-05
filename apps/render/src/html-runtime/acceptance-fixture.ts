@@ -12,11 +12,11 @@ import { runFfmpeg } from "../ffmpeg";
 
 export function orbitDiagram(scene_id: string, color = "#ef7800") {
   const source = `import { speedGraph } from "@rookie/motion-math";
-export function draw(pen, frame, width, height) {
-  const progress = speedGraph(frame % 120 / 119, 0.3, 0, 0.7, 1);
-  pen.line(width * 0.6, height * 0.8, width * 0.95, height * 0.8, 2, "#ffffff");
-  pen.circle(width * (0.6 + progress * 0.35), height * 0.8, width * 0.03, "${color}");
-  pen.text(width * 0.6, height * 0.9, height * 0.04, "Distance over time", "#ffffff");
+export function render({root, frame, width, height}) {
+  const p = speedGraph(frame % 120 / 119, 0.3, 0, 0.7, 1);
+  root.innerHTML = '<line x1="60%" x2="95%" y1="80%" y2="80%" stroke="white" stroke-width="2"/>' +
+    '<circle cx="' + width*(0.6+p*0.35) + '" cy="80%" r="' + width*.03 + '" fill="${color}"/>' +
+    '<text x="60%" y="90%" font-size="' + height*.04 + '" fill="white">Distance over time</text>';
 }`;
   return {scene_id, module:"authored-svg", sha256:sha256(source), params:{source}};
 }

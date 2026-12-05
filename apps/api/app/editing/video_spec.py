@@ -17,7 +17,7 @@ from typing import Any
 from uuid import UUID
 
 from app.editing.animation import derive_text_part_families, derive_text_parts
-from app.editing.fonts import font_resources
+from app.editing.fonts import DISPLAY_DIGESTS, DISPLAY_FONTS, font_resources
 from app.editing.schemas import (
     Animation,
     AudioObject,
@@ -582,6 +582,11 @@ def _compile_fonts(content: CompositionContent) -> list[dict[str, Any]]:
                     resource["family"], resource["weight"],
                 )
                 resources[key] = resource
+    if any(p["module"].startswith("authored-") for p in content.timeline.scene_programs or []):
+        for font_id in ("caveat", "lxgw-wenkai"):
+            for face in font_resources(font_id, DISPLAY_DIGESTS[font_id], set()):
+                if face["family"] == DISPLAY_FONTS[font_id]["family"]:
+                    resources[(font_id, face["font_set_digest"], face["family"], face["weight"])] = face
     return [resources[key] for key in sorted(resources)]
 
 
@@ -657,6 +662,14 @@ def compile_video_spec(
         for animation in incoming["animations"]:
             for keyframe in animation["keyframes"]:
                 keyframe["at"] += before
+    bindings = {str(b.snapshot_id): b.snapshot_digest for b in content.sources}
+    program_assets = {}
+    for program in content.timeline.scene_programs or []:
+        for sid in program["params"].get("asset_ids", []):
+            facts = snapshots.get(UUID(sid))
+            if not facts or facts["kind"] != "image" or bindings.get(sid) != facts["digest"]:
+                raise CompileError(f"Scene program has an unresolved image snapshot {sid}")
+            program_assets[sid] = {"url": facts["storage_key"], "digest": facts["digest"]}
     return {
         "family": "video",
         "format": SPEC_FORMAT,
@@ -670,6 +683,7 @@ def compile_video_spec(
         "duration_frames": total_frames,
         **({"scene_cuts": [{"scene_id": s.scene_id, "start_frame": _quantize_frames(s.range.start, content)}
                            for s in content.scenes]} if content.scenes and all(s.derived for s in content.scenes) else {}),
+        **({"program_assets": program_assets} if program_assets else {}),
         "fonts": _compile_fonts(content),
         "tracks": tracks,
         **content.timeline.model_dump(mode="json", include={"scene_programs"}),

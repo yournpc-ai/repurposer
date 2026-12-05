@@ -414,3 +414,19 @@ def test_fractional_layout_from_portrait_title_has_exact_ratio(cut):
     slot = next(s for s in slots if s["clip_id"] == "title")
     assert slot["aspect_ratio"] == "63:40"
     assert Fraction(slot["dimensions"]["width"], slot["dimensions"]["height"]) == Fraction(63, 40)
+
+
+def test_authored_template_pins_source_and_checks_every_program_image(licensed_mix):
+    spec, facts, _ = licensed_mix
+    image_id = UUID(int=24)
+    fact = facts[image_id]
+    source = "export function render({root,frame}) { root.style.opacity = frame % 2; }"
+    program = {"scene_id":"scene", "module":"authored-html", "sha256":digest(source.encode()),
+               "params":{"source":source, "asset_ids":[str(image_id)]}}
+    spec["scene_programs"] = [program]
+    spec["program_assets"] = {str(image_id):{"url":fact["storage_key"], "digest":fact["digest"]}}
+    assert audit_template(spec, [], {}, facts)[0] == []
+    program["params"]["source"] += " "
+    assert any(issue["category"] == "unverified_program" for issue in audit_template(spec, [], {}, facts)[0])
+    spec["program_assets"][str(image_id)]["digest"] = "f" * 64
+    assert any(issue["category"] == "unverified_license" for issue in audit_template(spec, [], {}, facts)[0])

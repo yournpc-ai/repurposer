@@ -621,7 +621,39 @@ class ConfigureTimelineArgs(BaseModel):
     )
 
 
-class InsertTextArgs(OnsetWindow, TextTreatment):
+def _repair_text_spans(text, spans):
+    from app.editing.schemas import TextSpan
+
+    joined = "".join(span.text for span in spans)
+    if joined == text:
+        return spans
+    repaired = []
+    cursor = 0
+    for index, span in enumerate(spans):
+        start = text.find(span.text, cursor)
+        gap = text[cursor:start]
+        if start < 0 or (gap and not gap.isspace()):
+            raise ValueError(f"Span {index} at character {cursor}: expected {text!r}, joined {joined!r}")
+        if gap:
+            repaired.append(TextSpan(text=gap))
+        repaired.append(span)
+        cursor = start + len(span.text)
+    tail = text[cursor:]
+    if tail and not tail.isspace():
+        raise ValueError(f"Spans ended at character {cursor}: expected {text!r}, joined {joined!r}")
+    return repaired + ([TextSpan(text=tail)] if tail else [])
+
+
+class _EditorTextTreatment(TextTreatment):
+    @field_validator("spans", mode="before")
+    @classmethod
+    def _plain_spans(cls, value):
+        if isinstance(value, list):
+            return [{"text": span} if isinstance(span, str) else span for span in value]
+        return value
+
+
+class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
         default=None, min_length=1, max_length=600,
@@ -653,7 +685,7 @@ class InsertTextArgs(OnsetWindow, TextTreatment):
     )
     font_id: FontId | None = Field(
         default=None,
-        description="Optional independent font family ID (Top 10 curated fonts: noto-sans-sc, noto-serif-sc, lxgw-wenkai, smiley-sans, inter, montserrat, bebas-neue, oswald, playfair-display, jetbrains-mono).",
+        description="Optional independent font family ID (including caveat for Latin handwriting and lxgw-wenkai for Chinese).",
     )
 
     @field_validator("preset_id", mode="before")
@@ -677,39 +709,14 @@ class InsertTextArgs(OnsetWindow, TextTreatment):
         description="Optional scale factor for line 2+ in single-clip bilingual subtitles (e.g. 0.72).",
     )
 
-    @field_validator("spans", mode="before")
-    @classmethod
-    def _plain_spans(cls, value):
-        if isinstance(value, list):
-            return [{"text": span} if isinstance(span, str) else span for span in value]
-        return value
-
     @model_validator(mode="after")
     def _validate_mode(self):
         has_text = self.text is not None
         has_audio = self.from_audio_clip_id is not None
         if self.spans:
-            from app.editing.schemas import TextSpan
-
-            joined = "".join(span.text for span in self.spans)
             if not has_text:
                 raise ValueError("Spans require direct text.")
-            if joined != self.text:
-                repaired = []
-                cursor = 0
-                for index, span in enumerate(self.spans):
-                    start = (self.text or "").find(span.text, cursor)
-                    gap = (self.text or "")[cursor:start]
-                    if start < 0 or (gap and not gap.isspace()):
-                        raise ValueError(f"Span {index} at character {cursor}: expected {self.text!r}, joined {joined!r}")
-                    if gap:
-                        repaired.append(TextSpan(text=gap))
-                    repaired.append(span)
-                    cursor = start + len(span.text)
-                tail = self.text[cursor:]
-                if tail and not tail.isspace():
-                    raise ValueError(f"Spans ended at character {cursor}: expected {self.text!r}, joined {joined!r}")
-                self.spans = repaired + ([TextSpan(text=tail)] if tail else [])
+            self.spans = _repair_text_spans(self.text, self.spans)
         if has_text == has_audio:
             raise ValueError("Provide either direct text (with start_seconds/end_seconds) or from_audio_clip_id, not both.")
         if has_text:
@@ -721,7 +728,7 @@ class InsertTextArgs(OnsetWindow, TextTreatment):
         return self
 
 
-class EditTextArgs(TextTreatment):
+class EditTextArgs(_EditorTextTreatment):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     scope: Literal["clip", "clips", "scenes", "track", "all_derived_captions"] = Field(
         description="Target scope: 'clip' (single clip_id), 'clips' (batch clip_ids array), 'scenes' (all text/captions in scene_ids array), 'track' (all TextObjects on track_id), or 'all_derived_captions' (all derived captions only)."
@@ -756,7 +763,7 @@ class EditTextArgs(TextTreatment):
     )
     font_id: FontId | None = Field(
         default=None,
-        description="Optional independent font family ID (Top 10 curated fonts: noto-sans-sc, noto-serif-sc, lxgw-wenkai, smiley-sans, inter, montserrat, bebas-neue, oswald, playfair-display, jetbrains-mono).",
+        description="Optional independent font family ID (including caveat for Latin handwriting and lxgw-wenkai for Chinese).",
     )
 
     @field_validator("preset_id", mode="before")
@@ -812,6 +819,8 @@ class EditTextArgs(TextTreatment):
             raise ValueError("Spans require one target clip.")
         if self.text is not None and self.scope != "clip":
             raise ValueError("Editing text content requires scope='clip'.")
+        if self.spans and self.text is not None:
+            self.spans = _repair_text_spans(self.text, self.spans)
         if self.clear_background and self.background is not None:
             raise ValueError("Provide either background or clear_background=True, not both.")
         return self
@@ -1830,6 +1839,10 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
     elif isinstance(args, EditTextArgs):
         from app.editing.revisions import edit_text_ops
 
+        treatment = args.treatment_patch()
+        target = clips.get(args.clip_id)
+        if args.spans and args.text is None and target and target.object.kind == "text":
+            treatment["spans"] = _repair_text_spans(target.object.text, args.spans)
         ops, summary = edit_text_ops(
             content,
             scope=args.scope,
@@ -1839,7 +1852,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             track_id=args.track_id,
             text=args.text,
             keep_derived=args.keep_derived,
-            treatment=args.treatment_patch(),
+            treatment=treatment,
             preset_id=args.preset_id,
             font_id=args.font_id,
             color=args.color,
@@ -2123,6 +2136,16 @@ async def edit_clip(
         summaries = []
         for index, item in enumerate(items):
             try:
+                if not previous:
+                    from app.models.tables import SourceSnapshot
+
+                    for sid in item.asset_ids or []:
+                        snapshot = await db.get(SourceSnapshot, sid)
+                        if not snapshot_accessible_in_project(snapshot, owner_id=project.user_id, project_id=project.id,
+                                                              kind="image") or not snapshot.storage_key:
+                            raise ValueError("Select a fixed image snapshot accessible to this project.")
+                        if sid not in {binding.snapshot_id for binding in candidate.sources}:
+                            apply_op_in_place(candidate, BindSource(op="bind_source", snapshot_id=sid), {sid: snapshot.digest})
                 summary = await _stage_scene_program(candidate, item, name, uuid5(identity, str(index)), replay=bool(previous))
             except ValueError as exc:
                 if isinstance(args, TrackEditItems):
@@ -3090,6 +3113,7 @@ async def execute_editor(turn, name, args, *, statements=()):
             from app.tools.video.preview import (
                 enrich_video_scrub,
                 saved_preview_media,
+                review_draft_preview,
                 save_playback,
                 snap_preview_range_to_transitions,
                 source_framing,
@@ -3119,6 +3143,8 @@ async def execute_editor(turn, name, args, *, statements=()):
             await db.close()
             previews = [read["video_preview"] for read in reads]
             media, evidence = await saved_preview_media(previews, version.id)
+            if args.ranges is None and not args.emit_clip:
+                await review_draft_preview(reads[0], media, evidence, text)
             windows = [p["scope"]["source_range_seconds"] for p in previews]
             for i, snapped in enumerate(adjusted):
                 if snapped:

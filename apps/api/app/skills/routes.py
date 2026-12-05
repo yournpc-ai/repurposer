@@ -85,6 +85,7 @@ async def get_slot_preview(
     duration_s = spec["duration_frames"] * spec["fps"]["den"] / spec["fps"]["num"]
     preset = spec["style"]["preset_id"] if "style" in spec else None
     objects = {c["clip_id"]: c["object"] for t in spec["tracks"] for c in t["clips"]}
+    objects.update({p["scene_id"] + ":program": {"kind": "image"} for p in spec.get("scene_programs") or []})
     for cid, obj in tuple(objects.items()):
         if ":cue:" in cid:
             objects.setdefault(cid.rsplit(":cue:", 1)[0], obj)

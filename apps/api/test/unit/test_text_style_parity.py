@@ -405,7 +405,7 @@ def test_caption_creation_defaults_inherit_style_or_cinema_clean_without_black_b
     assert derived_style.background_padding == (20.0, 10.0)
 
 
-def test_catalog_prompt_index_exposes_top10_text_style_presets_and_top10_fonts():
+def test_catalog_prompt_index_exposes_top10_text_style_presets_and_bundled_fonts():
     import hashlib
     from pathlib import Path
     from app.editing.fonts import DISPLAY_FONTS, TOP_FONTS_CATALOG, font_file_for_id
@@ -419,7 +419,7 @@ def test_catalog_prompt_index_exposes_top10_text_style_presets_and_top10_fonts()
         assert item["use_for"]
         assert item["visual_signature"]
 
-    assert len(TOP_FONTS_CATALOG) == 10
+    assert len(TOP_FONTS_CATALOG) == 11
     fonts_dir = Path(__file__).resolve().parents[2] / "assets" / "fonts"
     for entry in TOP_FONTS_CATALOG:
         filename, _ = font_file_for_id(entry["id"])
@@ -521,6 +521,13 @@ def test_top10_presets_independent_fonts_and_py_ts_resolver_parity():
     )
     box_style = next(c for t in edited_box.timeline.tracks for c in t.clips if c.clip_id == "clp_guard_ins").object.style
     assert box_style.background_mode == "box"
+
+    box_ops, _ = insert_text_ops(base_dark, text="Handwritten box", start=0, end=180000,
+                                 clip_id="box", object_id="ink", role="title", font_id="caveat",
+                                 preset_id="cinema_clean", background="#FFFFFF", background_mode="box")
+    explicit = next(op.clip.object for op in box_ops if op.op == "add_clip")
+    assert explicit.style.background_padding == (18.0, 10.0)
+    assert explicit.style.font.font_id == "caveat"
 
     # 3. Verify Python <-> TS zero drift for resolve_text_preset_token across canonical IDs
     cases = [

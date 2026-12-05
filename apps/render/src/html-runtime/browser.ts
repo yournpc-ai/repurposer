@@ -8,7 +8,7 @@ import { authoredDraw, type Paint } from "./programs/pen";
 import { gradeLayer } from "./grade";
 import { browserAudio } from "./browser-audio";
 import { canvasOf, svg } from "./media";
-import { createLayer, particles, triangles, px } from "./visuals";
+import { createLayer, particles, px } from "./visuals";
 
 type Scene = RuntimeManifest["scenes"][number];
 type Surface = SVGSVGElement | HTMLCanvasElement;
@@ -18,7 +18,7 @@ declare global {
     __ROOKIE_EXPORT__?: boolean;
     __ROOKIE_FRAME_INDEX__?: Record<string,FrameOverrides>;
     __ROOKIE_PROGRAMS__: Record<string,Draw>;
-    __ROOKIE_PENS__: Partial<Record<string,Paint>>;
+    __ROOKIE_RENDER__: Partial<Record<string,Paint>>;
   }
 }
 const { spec, scenes, audioBuses, version, parentOrigin } = JSON.parse(document.getElementById("config")!.textContent!) as {
@@ -85,13 +85,16 @@ function mount(scene:Scene) {
     element.setAttribute("width",String(spec.width)); element.setAttribute("height",String(spec.height));
     Object.assign(element.style,{position:"absolute",inset:"0"});
     if (element instanceof SVGSVGElement) element.setAttribute("viewBox","0 0 "+spec.width+" "+spec.height);
-    const paint = window.__ROOKIE_PENS__[decl.asset_path];
-    const mesh = decl.kind==="webgl" && paint ? triangles(element as HTMLCanvasElement) : undefined;
+    const paint = window.__ROOKIE_RENDER__[decl.asset_path];
     const cloud = decl.kind==="webgl" && !paint && particles(element as HTMLCanvasElement);
     if (cloud) Object.assign(element,{drawParticles:cloud.draw});
     // Each program has a semantic surface even when no native clip is underneath its pixels.
     Object.assign(element.dataset,{clipId:scene.scene_id+":program",objectId:scene.scene_id+":program",objectKind:"program"});
-    const draw = paint ? authoredDraw(element,spec.width,spec.height,paint,mesh)
+    const draw = paint ? authoredDraw(element,decl.kind,{
+      width:spec.width, height:spec.height, fps:spec.fps.num/spec.fps.den,
+      durationFrames:spec.program_duration_frames ?? spec.duration_frames,
+      assets:Object.fromEntries((decl.params.asset_ids as string[]).map(id => [id,spec.program_assets![id].url])),
+    },paint)
       : (frame:number) => window.__ROOKIE_PROGRAMS__[decl.asset_path](element as Surface,frame,decl.params);
     if (paint) {
       const mainLayers = spec.tracks.filter(t => t.role === "main").flatMap(t => t.clips);
@@ -100,7 +103,7 @@ function mount(scene:Scene) {
     }
     stage.append(element);
     program={element, async draw(frame){ await draw(frame); },
-      dispose(){ if(cloud) cloud.dispose(); mesh?.dispose(); element.remove(); }};
+      dispose(){ if(cloud) cloud.dispose(); element.remove(); }};
   }
   mounted=scene;
 }
@@ -191,10 +194,15 @@ const runtime: RookieRuntime = window.__ROOKIE_RUNTIME__={
     const visible=hits(view);
     for (const e of pointed) {
       if (e instanceof HTMLCanvasElement && program?.element === e && mounted?.program &&
-          window.__ROOKIE_PENS__[mounted.program.asset_path]) {
+          window.__ROOKIE_RENDER__[mounted.program.asset_path]) {
         const column = Math.min(e.width-1, Math.floor(x*e.width));
         const row = Math.min(e.height-1, Math.floor(y*e.height));
-        if (!e.getContext("2d")!.getImageData(column,row,1,1).data[3]) continue;
+        try {
+          if (!e.getContext("2d")!.getImageData(column,row,1,1).data[3]) continue;
+        } catch (error) {
+          // An image drawn without CORS in the opaque iframe permits only a box hit.
+          if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;
+        }
       }
       const hit=visible.find(h=>h.clip_id===e!.dataset.clipId);
       if(hit) return hit;

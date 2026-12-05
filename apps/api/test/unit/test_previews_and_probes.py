@@ -795,3 +795,20 @@ async def test_preview_checks_only_fonts_pinned_by_the_saved_work(monkeypatch):
     assert result == {"item_count": 1, "reused_count": 1}
     with pytest.raises(ValueError, match="unregistered"):
         await preparation.ensure_font_resources({"f" * 64})
+
+
+@pytest.mark.asyncio
+async def test_draft_reviewer_failure_keeps_layout_evidence(monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.tools.video.preview import review_draft_preview
+
+    clip = {"clip_id": "a", "start_frame": 0, "end_frame": 30,
+            "object": {"kind": "text", "layout": {"x": 2, "y": 5, "width": 30, "height": 16}}}
+    spec = {"width": 28, "height": 28, "tracks": [{"clips": [clip, dict(clip, clip_id="b")]}]}
+    evidence = {"sample_seconds": [0], "windows": [{"audio": {"voice": -12}}]}
+    reviewer = AsyncMock(side_effect=RuntimeError("offline"))
+    monkeypatch.setattr("app.tools.video.agents.video_reviewer.call", reviewer)
+    await review_draft_preview({"video_preview": {"video_spec": spec}}, (), evidence, "")
+    assert [c["kind"] for c in evidence["layout_checks"]] == ["out_of_bounds", "out_of_bounds", "overlap"]
+    assert evidence["independent_review"] == {"status": "unavailable"}
+    assert "voice" in reviewer.await_args.kwargs["deterministic_checks"]

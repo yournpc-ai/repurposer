@@ -18,9 +18,9 @@
 
 预览通过 HTTPS 文档响应与 `<iframe sandbox="allow-scripts">` 挂载。额外的显式 HTTPS origin 仅加入 `img-src` 和 `media-src`（含非默认端口），保持 `connect-src 'none'`。媒体服务负责校验每个 URL 的签名、对象范围和过期时间。脚本限于已验证的内联代码与入口服务提供的受控包文件。
 
-每幕可声明一个程序。内置模块以注册名引用，编译器校验后端、参数与字节摘要。Chat 的 `insert_scene_program` 和 `update_scene_program` 接收 `scene_id`、`kind` 与模块源码；渲染服务审计 AST 后返回 SHA-256，编辑事务将 `authored-{kind}`、源码与摘要固定到普通 `timeline.scene_programs`。编译与挂载重新验证来源。清单的 `program` 含 `asset_path`、`sha256`、`kind`、`params` 与可选的预览窗口 `frame_offset`。原始创作模块以被动字节提供，入口 CSP meta 仅授权编译后内联脚本的精确哈希，同时受宿主响应头约束。
+每幕可声明一个程序。内置模块以注册名引用，编译器校验后端、参数与字节摘要。Chat 的 `insert_scene_program` 和 `update_scene_program` 接收 `scene_id`、`kind` 与模块源码；渲染服务审计 AST 后返回 SHA-256，编辑事务将 `authored-{kind}`、源码与摘要固定到普通 `timeline.scene_programs`。编译时重新审计源码，挂载时验证编译产物的字节摘要。清单的 `program` 含 `asset_path`、`sha256`、`kind`、`params` 与可选的预览窗口 `frame_offset`。自包含 ESM 产物以被动字节提供，入口 CSP meta 仅授权编译后内联脚本的精确哈希，同时受宿主响应头约束。
 
-创作模块导出 `draw(pen, frame, width, height)`。每帧从透明表面重绘，以作品绝对帧对齐字幕或词轴。可写数值常量、四则运算、取模、`Math.sin/cos/abs/min/max` 及从 `@rookie/motion-math` 显式导入的 `speedGraph`。HTML 支持矩形、圆与文字；SVG 和 Canvas2D 还支持线段；WebGL 支持共享渲染器中的彩色三角形。绘制方法参数见工具 Schema。审计限 16,384 字符、128 条语句、2,048 个数值表达式节点和 32 层表达式，颜色与文字使用字面值。绘制代码只接触上述接口。程序叠在主画面之上，通过 `inspect_clip` 的程序命中引用读取原始模块，版本与幕摘要随局部修改更新。
+创作模块导出 `render(ctx)`，源码上限为 32,768 字符。每帧从绝对帧号、作品总帧数、帧率和画布大小计算进度。HTML 与 SVG 提供透明 DOM 根，Canvas2D 提供 2D 上下文及画布，WebGL 提供独立画布。程序可使用 motion-math、RoughJS、D3 和 WebGL 专用的 Three.js。随机笔触需指定种子，绘制图片前需等待解码。工具可绑定最多八个项目图片快照，`ctx.assets[id]` 给出已验证的包内相对路径。程序叠在主画面之上，可通过 `inspect_clip` 读取源码。
 
 **锁定 Chrome 的行为**。在实际 iframe 文档响应上设置 CSP 时，内联脚本以及 `script-src 'self'` 下的相对路径 classic script 均能执行，子页 `self.origin` 与宿主收到的 `event.origin` 均为 `"null"`。独立 HTTPS 媒体源收到匿名 CORS 请求的 `Origin: null`，返回 `Access-Control-Allow-Origin: *` 后，带有效签名的 WAV 解码得到 0.100 秒。错误签名收到 403。未列入白名单的源触发 `media-src` 违规，服务器收到 0 个请求。沙箱内相对路径的包字体同样以 `Origin: null` 发起匿名 CORS 请求，静态挂载返回 `Access-Control-Allow-Origin: *`。
 

@@ -257,7 +257,7 @@ def _video_material_tools() -> list[ChatTool]:
             name="capture_web",
             terminal=False,
             batchable=True,
-            description="从已保存的网页快照中截取指定页面区域、元素或共享底图。描述状态、单个元素或限定集合以及所需输出，选择器、已填充的基准画面、缩放和来源关系由服务端提供。返回成功资源、真实图片及所有限定问题，部分成功的结果可立即使用。不接受浏览器脚本或执行角色。",
+            description="从已保存的网页快照中截取指定页面区域、元素或共享底图。描述状态、单个元素或限定集合以及所需输出，选择器、已填充的基准画面、缩放和来源关系由服务端提供。返回成功资源、真实图片及所有限定问题，部分成功的结果可立即使用。用 record_clips 声明滚动、点击或悬停时间窗，输出可直接入轨的 30/60fps 视频快照。",
             params_model=CaptureRequest,
             presentation=ToolPresentation(
                 kind="read", active_key="chat.activity.videoCapturePlan",

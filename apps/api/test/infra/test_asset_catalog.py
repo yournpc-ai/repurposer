@@ -107,7 +107,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
         fonts_resp = await client.get("/api/v1/catalog/fonts")
         assert fonts_resp.status_code == 200
         font_items = fonts_resp.json()["items"]
-        assert len(font_items) == 10
+        assert len(font_items) == 11
         assert any(f["id"] == "smiley-sans" and f["file_url"] == "/api/v1/catalog/fonts/smiley-sans/file" for f in font_items)
         font_bin = await client.get("/api/v1/catalog/fonts/bebas-neue/file")
         assert font_bin.status_code == 200 and len(font_bin.content) > 10_000

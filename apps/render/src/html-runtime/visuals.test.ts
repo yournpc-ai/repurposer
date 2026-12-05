@@ -181,3 +181,95 @@ test("scene-free tracks span the complete synthetic timeline", () => {
   assert.deepEqual(describeRuntimeScenes({...spec, tracks}).map(s => [s.scene_id,s.start_frame,s.end_frame]),
                    [["timeline",0,spec.duration_frames]]);
 });
+
+test("four authored surfaces match across opaque-origin preview and shuffled offline frames", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-authored-"));
+  const chrome = await launchChrome(path.join(dir, "profile"));
+  t.after(async () => { await chrome.close(); await rm(dir, {recursive:true, force:true}); });
+  const png = path.join(dir, "logo.png");
+  await promisify(execFile)((await mediaBinaries()).ffmpeg,
+    ["-v","error","-f","lavfi","-i","color=c=lime:s=8x8","-frames:v","1",png]);
+  const sha = (bytes:string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+  const asset = "cb901256-c551-4098-b03b-0ec6dfcf7c2f";
+  const sources = {
+    html: `export function render({root,frame,assets}) {
+      const logo = document.createElement("img"); logo.src = Object.values(assets)[0];
+      logo.style.marginLeft = frame+"px"; root.append(logo);
+    }`,
+    svg: `import {line} from "d3-shape";
+      export function render({root,frame,libs}) {
+        const path = line()([[0,8],[30,frame],[55,26]]);
+        root.append(libs.rough.svg(root).path(path,{seed:11,stroke:"#fed321"}));
+      }`,
+    canvas2d: `export async function render({root,frame,assets,libs}) {
+      const image = new Image(); image.crossOrigin = "anonymous";
+      image.src = Object.values(assets)[0]; await image.decode();
+      root.drawImage(image,frame,5);
+      for (let i=0; i<3; i++) libs.rough.canvas(root.canvas).circle(20+i*8,32,8,{seed:i+1,fill:"green"});
+    }`,
+    webgl: `export function render({root,frame,libs:{THREE}}) {
+      const renderer = new THREE.WebGLRenderer({canvas:root,alpha:true,preserveDrawingBuffer:true});
+      renderer.setClearColor(new THREE.Color(frame/12,.2,.7),1); renderer.clear();
+      renderer.dispose();
+    }`,
+  };
+  const scene = videoSpecSchema.parse({...spec, duration_frames:12,
+    scene_cuts:Object.keys(sources).map((scene_id,i)=>({scene_id,start_frame:3*i})),
+    program_assets:{[asset]:{url:"logo.png",digest:sha(await readFile(png))}},
+    scene_programs:Object.entries(sources).map(([kind,source])=>({scene_id:kind,module:"authored-"+kind,
+      sha256:sha(source),params:{source,asset_ids:[asset]}})),
+  });
+  const scenes = describeRuntimeScenes(scene).map(({seed, ...s})=>({...s,scene_digest:hash}));
+  // Reassigning template images affects the scene even when the same set of bytes is used.
+  const { sceneKey } = await import("../video/scene-cache");
+  const second = "cf83ab13-e270-4a0e-ba71-14bc546a8821";
+  const inputs = {...scene, program_assets:{...scene.program_assets, [second]:{url:"second.png",digest:hash}}};
+  const drawing = describeRuntimeScenes(scene)[0];
+  drawing.program!.params.asset_ids = [asset, second];
+  const engine = {contract_version:1 as const, runtime_digest:hash, compiler_digest:hash, renderer_digest:hash};
+  const firstKey = await sceneKey(inputs, drawing, engine);
+  assert.notEqual(await sceneKey({...inputs, program_assets:{
+    [asset]:inputs.program_assets[second], [second]:scene.program_assets![asset],
+  }}, drawing, engine), firstKey);
+  const samples = new Map<number, Buffer>();
+  for (const mode of ["preview_live","export_offline"] as const) {
+    const output = path.join(dir,mode);
+    const manifest = await compileRuntimeBundle(scene,output,{mode,scenes,audioBuses:defaultAudioBuses,
+      resolveAsset:()=>png, runtime:{contract_version:1,runtime_digest:hash,compiler_digest:hash,renderer_digest:hash}});
+    const handle = await bundleHandler(output,manifest);
+    const server = createServer((req,res) => {
+      if (req.url !== "/host") return handle(req,res);
+      res.writeHead(200,{"Content-Type":"text/html"}).end(`<!doctype html><style>*{margin:0;border:0}iframe{display:block}</style>
+        <script>
+        let ready, reply;
+        const envelope={channel:"rookie-runtime-v1",version_id:"${manifest.provenance.version_id}",content_digest:"${hash}"};
+        window.__ROOKIE_RUNTIME__={ready:new Promise(r=>ready=r),seek(frame){
+          return new Promise((resolve,reject)=>{
+            reply=m=>m.type==="seeked"?resolve():reject(Error(m.code));
+            document.querySelector("iframe").contentWindow.postMessage({...envelope,type:"seek",frame,request_id:"frame"},"*");
+          });
+        }};
+        onmessage=e=>{
+          if(e.origin!=="null" || e.source!==document.querySelector("iframe").contentWindow) return;
+          if(e.data.type==="ready") ready(); else reply(e.data);
+        };
+        </script><iframe width="64" height="64" sandbox="allow-scripts" src="/index.html"></iframe>`);
+    }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    try {
+      const live = mode === "preview_live";
+      const page = await createPage(chrome.endpoint,base+(live?"/host":"/index.html"),64,64,
+        live?"":"window.__ROOKIE_EXPORT__=true");
+      try {
+        for (const frame of live ? [0,2,3,5,6,8,9,11] : [11,2,8,0,3,9,6,5,2]) {
+          await page.evaluate(`window.__ROOKIE_RUNTIME__.seek(${frame})`);
+          const bytes = await page.screenshot();
+          if (live) samples.set(frame,bytes);
+          else assert.ok(samples.get(frame)!.equals(bytes), "pixel mismatch at frame " + frame);
+        }
+      } finally { await page.close(); }
+    } finally { server.closeAllConnections(); await new Promise<void>(r=>server.close(()=>r())); }
+  }
+  assert.equal(new Set([...samples.values()].map(sha)).size,8,"each tested frame paints different pixels");
+});

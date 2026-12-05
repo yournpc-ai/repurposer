@@ -10,7 +10,7 @@ import {
   runtimeManifestSchema, type AudioBusGroup, type RuntimeManifest, type RuntimeMode, type SceneDigestInput,
 } from "@rookie/html-runtime-contract";
 import { SOURCE_TICKS_PER_SECOND, videoSpecSchema, type VideoSpec } from "@rookie/video-spec";
-import { auditProgram } from "./programs/audit";
+import { auditProgram, compileProgram } from "./programs/audit";
 import { programs } from "./programs/registry";
 import { busFilters } from "../four-bus";
 import { prepareSourceFrames } from "./source-frames";
@@ -22,10 +22,12 @@ const compilerDigest = sha(Buffer.concat(["compiler.ts", "programs/audit.ts"].ma
 
 function resolveProgram(input: NonNullable<VideoSpec["scene_programs"]>[number]) {
   if (input.module.startsWith("authored-")) {
-    const result = auditProgram({ ...input.params, kind: input.module.slice("authored-".length) });
-    if (input.sha256 !== result.sha256 || Object.keys(input.params).length !== 1)
-      throw new Error("Authored program must pin its exact source");
-    return { ...result, params: {} };
+    const {source, asset_ids = [], ...extra} = input.params;
+    const result = auditProgram({ source, kind:input.module.slice("authored-".length) });
+    if (input.sha256 !== result.sha256 || Object.keys(extra).length || !Array.isArray(asset_ids) ||
+        asset_ids.length > 8 || asset_ids.some(id => typeof id !== "string"))
+      throw new Error("Authored program must pin its exact source and image IDs");
+    return {kind:result.kind, ...compileProgram(result), params:{asset_ids, source_sha256:result.sha256}};
   }
   const source = programs.find(p => p.id === input.module && (!input.sha256 || p.sha256 === input.sha256));
   if (!source) throw new Error("Unreviewed scene program or SHA-256: " + input.module);
@@ -145,6 +147,7 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
     assets.set(name, digest);
     source.url = name;
   }
+  for (const asset of Object.values(spec.program_assets ?? {})) await pin(asset);
   for (const font of spec.fonts) await pin(font);
   for (const t of spec.tracks) for (const c of t.clips) {
     if (c.source) await pin(c.source);
@@ -162,12 +165,13 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
     const program = resolveProgram(input);
     if (assets.has(program.asset_path)) continue;
     await write(program.asset_path, program.source);
-    if ("code" in program) {
-      bound.push("window.__ROOKIE_PENS__[" + json(program.asset_path) + "]=" + program.code + ";");
-      continue;
-    }
     const code = transformSync(program.source.toString(), { format: "iife", globalName: "program", minify: true }).code;
-    bound.push("{ " + code + ";window.__ROOKIE_PROGRAMS__[" + json(program.asset_path) + "]=program.draw; }");
+    const authored = input.module.startsWith("authored-");
+    const registry = authored ? "__ROOKIE_RENDER__" : "__ROOKIE_PROGRAMS__";
+    const binding = "window." + registry + "[" + json(program.asset_path) + "]";
+    // Reinitialize authored module-local state for each seek.
+    bound.push(authored ? binding + "=(ctx)=>{ " + code + ";return program.render(ctx); };"
+      : "{ " + code + ";" + binding + "=program.draw; }");
   }
   const version = {
     composition_id: spec.provenance.composition_id,
@@ -182,7 +186,7 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   }
   const config = { spec, scenes, audioBuses, version, parentOrigin: options.parentOrigin };
   const browser = await script(scenes.some(s => s.heavy_3d));
-  const executable = "window.__ROOKIE_PROGRAMS__=Object.create(null);window.__ROOKIE_PENS__=Object.create(null);"
+  const executable = "window.__ROOKIE_PROGRAMS__=Object.create(null);window.__ROOKIE_RENDER__=Object.create(null);"
     + bound.join("\n").replace(/<\/script/gi, "<\\/script") + "\n" + browser.replace(/<\/script/gi, "<\\/script");
   // This policy intersects the preview/export response policy. Only the lowered
   // executable has this hash, including on a direct navigation to the bundle.
@@ -192,7 +196,7 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<style>*{box-sizing:border-box}body,html{margin:0;width:100%;height:100%;overflow:hidden;background:black}' +
     'main{position:absolute;overflow:hidden;isolation:isolate;transform-origin:top left}section{position:absolute;inset:0;overflow:hidden}' +
-    '[hidden]{display:none!important}canvas,img,video,svg{display:block}</style></head><body><main></main>' +
+    '[data-object-kind="program"] div > *,[data-object-kind="program"] svg > *{pointer-events:auto}[hidden]{display:none!important}canvas,img,video,svg{display:block}</style></head><body><main></main>' +
     '<script type="application/json" id="config">' + json(config) + '</script><script>' + executable + '</script></body></html>';
   await write("index.html", html);
   const manifest = runtimeManifestSchema.parse({

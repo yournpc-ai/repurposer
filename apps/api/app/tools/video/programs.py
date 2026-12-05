@@ -1,5 +1,6 @@
 """Audited, deterministic drawings attached to one main scene."""
 import hashlib
+from uuid import UUID
 from typing import Literal
 
 import httpx
@@ -15,15 +16,14 @@ class SceneProgramArgs(BaseModel):
     start_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, ge=0, allow_inf_nan=False, description="Identify a scene by its timeline position.")
     end_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, gt=0, allow_inf_nan=False, description="End of the drawing when placing it first on an empty timeline.")
     kind: Literal["html", "svg", "canvas2d", "webgl"]
-    source: str = Field(min_length=1, max_length=16384, description=(
-        "Export function draw(pen, frame, width, height). Coordinates are pixels. Use numeric const, "
-        "+ - * / %, optionally import { speedGraph } from '@rookie/motion-math' (progress,x1,y1,x2,y2). "
-        "Use pen.rect(x,y,w,h,color), circle(x,y,r,color), text(x,y,size,label,color), "
-        "line(x1,y1,x2,y2,stroke,color) on SVG/Canvas. HTML supports rect/circle/text. "
-        "WebGL uses pen.triangle(x1,y1,x2,y2,x3,y3,color) in draw order. Math.sin/cos/abs/min/max are available. Colors are literal #rrggbb. "
-        "Each frame starts transparent. Put literal colors and labels directly in pen calls. "
-        "Example: export function draw(pen,frame,width,height){const p=Math.min(1,frame/12);"
-        "pen.rect(40,80,width*p,12,'#336699');} Up to 128 statements, no loops, DOM, URLs or timers."
+    asset_ids: list[UUID] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None,
+                                        description="Fixed image snapshot IDs available as ctx.assets[id].")
+    source: str = Field(min_length=1, max_length=32768, description=(
+        "Export function render(ctx). ctx provides root, frame (absolute), fps, durationFrames, width, height, "
+        "progress, assets and libs {motionMath, rough, d3, THREE (webgl only)}. HTML and SVG roots accept DOM, "
+        "CSS and SVG paths. Canvas2D root is a 2D context with ctx.canvas. WebGL root is a canvas. "
+        "Use frame-driven idempotent drawing and seeded rough options. For Canvas images set crossOrigin='anonymous' before src and await decode(). "
+        "Static imports: @rookie/motion-math, roughjs, d3 (scale, shape and interpolate), their separate packages and three (webgl)."
     ))
 
 
@@ -31,7 +31,7 @@ async def audited_program(args: SceneProgramArgs) -> dict:
     digest = hashlib.sha256(args.source.encode()).hexdigest()
     endpoint = settings.render_url.removesuffix("/render") + "/audit-scene-program"
     try:
-        async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             response = await client.post(endpoint, json={"kind": args.kind, "source": args.source})
             if response.status_code == 422:
                 raise ValueError(f"Scene program audit rejected the drawing: {response.json()['error']}")
@@ -41,4 +41,4 @@ async def audited_program(args: SceneProgramArgs) -> dict:
     if response.json() != {"sha256": digest}:
         raise ValueError("Scene program audit digest mismatch.")
     return {"scene_id": args.scene_id, "module": f"authored-{args.kind}",
-            "params": {"source": args.source}, "sha256": digest}
+            "params": {"source": args.source, **({"asset_ids": list(map(str, args.asset_ids))} if args.asset_ids else {})}, "sha256": digest}

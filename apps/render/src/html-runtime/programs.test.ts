@@ -1,17 +1,18 @@
-import assert from "node:assert/strict";
 import test from "node:test";
-import { auditProgram } from "./programs/audit";
+import assert from "node:assert/strict";
+import { auditProgram, compileProgram } from "./programs/audit";
 
-test("authored modules accept only bounded numerical expressions and surface operations", () => {
-  const wrap = (statement:string) => "export function draw(pen,frame,width,height){" + statement + "}";
+test("scene modules accept frame-driven JavaScript and reject external effects", () => {
+  const wrap = (statement:string) => "export function render({root, frame}){" + statement + "}";
   for (const source of [
-    "import {speedGraph} from 'other';" + wrap("pen.circle(0,0,1,'#123456')"),
-    wrap("while(frame){}"), wrap("pen.rect(0,0,width,height,frame)"),
-    wrap("pen.circle(0,0,Date.now(),'#123456')"), wrap("pen.clear()"),
-    wrap("const x = 1;".repeat(129)), wrap("pen.text(0,0,10,'ok','#123456'); return frame"),
+    "import x from 'other';" + wrap(""), "import 'three';" + wrap(""),
+    ...["fetch('x')","Date.now()","Math.random()","setTimeout(fn)","eval('x')","import('x')",
+        "new WebSocket('wss://outside.test')","window.open('about:blank')","navigator.sendBeacon('x')",
+        "crypto.getRandomValues(bytes)","requestAnimationFrame(fn)","performance.now()","new Function('x')",
+        "root.src='//outside.test/x'", "root.src=`https://outside.test/x`"].map(wrap),
   ]) assert.throws(() => auditProgram({kind:"svg",source}));
-  assert.throws(() => auditProgram({kind:"html",source:wrap("pen.line(0,0,1,1,2,'#123456')")}));
-  assert.throws(() => auditProgram({kind:"webgl",source:wrap("pen.circle(0,0,2,'#123456')")}));
-  const label = auditProgram({kind:"html",source:wrap("pen.text(0,0,10,'</script>','#abcdef')")});
-  assert.ok(!label.code.includes("<"));
+  const program = compileProgram(auditProgram({kind:"svg",source:
+    "import {line} from 'd3';" + wrap("for(let i=0;i<frame;i++) root.setAttribute('d',line()([[i,0],[1,2]]))")}));
+  assert.match(program.source,/export/);
+  assert.doesNotMatch(program.source,/WebGLRenderer/);
 });

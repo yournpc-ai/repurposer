@@ -815,6 +815,8 @@ export const videoSpecSchema = z
     fonts: z.array(fontResourceSchema),
     tracks: z.array(trackSchema).min(1),
     scene_cuts: z.array(z.object({scene_id: z.string().min(1), start_frame: z.number().int().nonnegative()}).strict()).optional(),
+    program_duration_frames: z.number().int().positive().optional(),
+    program_assets: z.record(z.string().uuid(), z.object({url:z.string().min(1), digest:z.string().regex(/^[a-f0-9]{64}$/)}).strict()).optional(),
     scene_programs: z.array(sceneProgramInput).optional(),
     transitions: z.array(z.object({
       transition_id: z.string().min(1),
@@ -846,6 +848,12 @@ export const videoSpecSchema = z
     if (new Set(programs.map(p => p.scene_id)).size !== programs.length ||
         programs.some(p => !sceneIds.has(p.scene_id)))
       ctx.addIssue({ code: "custom", path: ["scene_programs"], message: "Declare at most one program per scene with main footage or titles" });
+    for (const program of programs) {
+      const ids = program.params.asset_ids;
+      if (program.module.startsWith("authored-") && ids !== undefined &&
+          (!Array.isArray(ids) || ids.length > 8 || ids.some(id => typeof id !== "string" || !spec.program_assets?.[id])))
+        ctx.addIssue({code:"custom", path:["program_assets"], message:"Program image IDs must resolve to pinned assets"});
+    }
     const sourceFrame = (tick: number) => ticksToFrames(tick, SOURCE_TICKS_PER_SECOND, spec.fps.num, spec.fps.den);
     spec.tracks.forEach((track, ti) => track.clips.forEach((clip, ci) => {
       const curve = clip.source_time_curve;

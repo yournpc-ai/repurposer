@@ -8,6 +8,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
+import logging
+import math
 from copy import deepcopy
 from fractions import Fraction
 from typing import Any
@@ -272,6 +275,10 @@ def compile_video_scrub(
         )
     except (CompileError, ValueError):
         return {"status": "unavailable", "reason": "preview_compile_failed", "scope": scope}
+    if any(p["module"].startswith("authored-") for p in spec.get("scene_programs") or []):
+        full_end = max(c.range.end for track in content.timeline.tracks for c in track.clips)
+        spec["program_duration_frames"] = ticks_to_frames(
+            full_end, content.settings.timebase, content.settings.fps.num, content.settings.fps.den)
     return {"status": "ready", "video_spec": spec, "scope": scope}
 
 
@@ -619,7 +626,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
             img.thumbnail((width, height - 22))
             x, y = (i % columns) * width, (i // columns) * height
             sheet.paste(img, (x + (width - img.width) // 2, y))
-            draw.text((x + 4, y + height - 18), f"{seconds:g} s", fill="white")
+            draw.text((x + 4, y + height - 18), f"F{i + 1:02d}  {seconds:g} s", fill="white")
     out = io.BytesIO()
     sheet.save(out, format="PNG")
     data = out.getvalue()
@@ -632,6 +639,63 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
         "sample_frames": sampled_frame_facts(frames, background=spec["background"]),
         "audio_available_to_model": False,
     }
+
+
+def _layout_checks(spec):
+    """Compare native static layout boxes in their visible half-open frame windows."""
+    checks, texts = [], []
+    transitions = spec.get("transitions") or []
+    for track in spec.get("tracks", []):
+        for clip in track["clips"]:
+            obj = clip["object"]
+            if obj["kind"] not in {"text", "shape"} or obj.get("opacity") == 0:
+                continue
+            box, tr = obj["layout"], obj.get("transform", {})
+            x, y, w, h = (box[k] for k in ("x", "y", "width", "height"))
+            angle, scale = math.radians(tr.get("rotation", 0)), tr.get("scale", 1)
+            c, s = math.cos(angle)*scale, math.sin(angle)*scale
+            ox, oy = (w/2, h/2) if tr.get("origin", "center") == "center" else (0, 0)
+            corners = [(x+tr.get("x", 0)+ox+c*(i-ox)-s*(j-oy), y+tr.get("y", 0)+oy+s*(i-ox)+c*(j-oy))
+                       for i in (0, w) for j in (0, h)]
+            xs, ys = zip(*corners)
+            bounds = left, top, right, bottom = min(xs), min(ys), max(xs), max(ys)
+            cid, start, end = clip["clip_id"], clip["start_frame"], clip["end_frame"]
+            if (w, h) != (spec["width"], spec["height"]) and (
+                left < 0 or top < 0 or right > spec["width"] or bottom > spec["height"]
+            ):
+                checks.append({"kind":"out_of_bounds", "clip_id":cid, "frames":[start,end], "bbox":bounds})
+            if obj["kind"] == "text":
+                for other, lo, hi, (l,t,r,b) in texts:
+                    a, z = max(start,lo), min(end,hi)
+                    if a < z and left < r and l < right and top < b and t < bottom and not any(
+                        {other, cid} == {tr["from_clip_id"], tr["to_clip_id"]}
+                        and tr["start_frame"] <= a and z <= tr["end_frame"] for tr in transitions
+                    ):
+                        checks.append({"kind":"overlap", "clip_ids":[other,cid], "frames":[a,z]})
+                texts.append((cid,start,end,bounds))
+    return checks
+
+
+async def review_draft_preview(read, media, evidence, requirements):
+    from app.tools.video.agents import video_reviewer
+
+    spec = read["video_preview"]["video_spec"]
+    checks = evidence["layout_checks"] = _layout_checks(spec)
+    scenes = (read.get("storyboard") or {}).get("scenes", [])
+    try:
+        answer = await video_reviewer.call(
+            requirements=requirements, frames=list(media), presentation_mode="draft contact sheet",
+            output_facts=json.dumps({k:spec.get(k) for k in ("duration_frames", "fps")}),
+            storyboard=json.dumps([{k:s.get(k) for k in ("scene_id", "intent", "visual_description")} for s in scenes], ensure_ascii=False),
+            frame_facts=json.dumps({f"F{i:02d}": time for i,time in enumerate(evidence["sample_seconds"], 1)}),
+            editorial_rhythm=json.dumps(spec.get("scene_cuts") or []),
+            deterministic_checks=json.dumps({"layout_checks":checks, "audio_windows":evidence.get("windows", [])}),
+            motion_review="[]", previous_review_facts="[]",
+        )
+        evidence["independent_review"] = answer.model_dump(include={"summary", "findings"})
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Draft video reviewer unavailable: %s", type(exc).__name__)
+        evidence["independent_review"] = {"status":"unavailable"}
 
 
 async def save_playback(preview, version_id, prefix):
