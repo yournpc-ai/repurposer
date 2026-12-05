@@ -35,13 +35,18 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
   Object.assign(el.style, { width: "100%", height: "100%", position: "relative", overflow: "hidden", whiteSpace: "pre-wrap",
     fontFamily: font, fontSize: px(s.font_size), fontWeight: String(s.weight), textAlign: s.align, lineHeight: String(s.line_height),
     letterSpacing: s.letter_spacing + "em", color: s.color, textTransform: s.text_transform,
+    textWrap: "balance", paintOrder: "stroke fill",
     webkitTextStroke: s.stroke ? px(s.stroke.width) + " " + s.stroke.color : "",
     textShadow: s.shadow ? [...s.shadow.offset.map(px), px(s.shadow.blur), s.shadow.color].join(" ") : "" });
+  (el.style as CSSStyleDeclaration & { webkitFontSmoothing?: string }).webkitFontSmoothing = "antialiased";
   Object.assign(plate.style, {
     padding: [...s.background_padding].reverse().map(px).join(" "),
     borderRadius: px(s.background_mode === "pill" ? 999 : s.background_radius),
     backgroundColor: s.background ? s.background + Math.round(s.background_opacity * 255).toString(16).padStart(2, "0") : "",
     border: s.border ? px(s.border.width) + " solid " + s.border.color : "",
+    ...(compact && s.background && s.background_opacity < 1
+      ? { backdropFilter: "blur(12px) saturate(1.2)", webkitBackdropFilter: "blur(12px) saturate(1.2)", boxShadow: "0 8px 24px rgba(0, 0, 0, 0.14)" }
+      : {}),
   });
   if (s.finish === "chrome" || s.finish === "split_ink") {
     el.style.backgroundImage = s.finish === "chrome" ? "linear-gradient(#fff 8%,#dce6ed 44%,#80909d 50%,#e9f3fb 80%)" : "linear-gradient(100deg,#fff2dc 53%,#ff9e87 53%)";

@@ -320,8 +320,8 @@ def test_caption_creation_defaults_inherit_style_or_cinema_clean_without_black_b
     assert cap_style_none.background is None
     assert cap_style_none.color == "#FFFFFF"
     assert cap_style_none.weight == 600
-    assert cap_style_none.stroke == TextStroke(color="#0A0F16", width=1.0)
-    assert cap_style_none.shadow == TextShadow(color="#000000", offset=(0.0, 2.0), blur=10.0)
+    assert cap_style_none.stroke is None
+    assert cap_style_none.shadow == TextShadow(color="#000000", offset=(0.0, 2.0), blur=12.0)
 
     ops_vox = expand_preset(
         "caption-phrases",
@@ -345,8 +345,8 @@ def test_caption_creation_defaults_inherit_style_or_cinema_clean_without_black_b
     )
     src_cap_style = src_ops_none[1].clip.object.style
     assert src_cap_style.background is None
-    assert src_cap_style.stroke == TextStroke(color="#0A0F16", width=1.0)
-    assert src_cap_style.shadow == TextShadow(color="#000000", offset=(0.0, 2.0), blur=10.0)
+    assert src_cap_style.stroke is None
+    assert src_cap_style.shadow == TextShadow(color="#000000", offset=(0.0, 2.0), blur=12.0)
 
     src_ops_vox = source_caption_ops(
         _base_content(CompositionStyle(preset_id="vox_editorial")),

@@ -30,7 +30,7 @@ TextBackgroundMode = Literal["box", "pill", "line", "tape", "slant", "brush"]
 TextTransform = Literal["none", "uppercase"]
 
 KARAOKE_DEFAULT_HIGHLIGHT_COLOR = "#FACC15"
-KARAOKE_ACTIVE_SCALE = 1.08
+KARAOKE_ACTIVE_SCALE = 1.02
 
 class TextBorderToken(TypedDict):
     color: str
@@ -76,8 +76,8 @@ TEXT_STYLE_PRESETS: dict[TextStylePresetId, TextStylePresetToken] = {
         "background_padding": [0.0, 0.0],
         "background_radius": 0.0,
         "border": None,
-        "stroke": {"color": "#0A0F16", "width": 1.0},
-        "shadow": {"color": "#000000", "offset": [0.0, 2.0], "blur": 10.0},
+        "stroke": None,
+        "shadow": {"color": "#000000", "offset": [0.0, 2.0], "blur": 12.0},
         "text_transform": "none",
         "secondary_line_scale": 0.76,
         "secondary_line_opacity": 0.88,
@@ -144,15 +144,15 @@ TEXT_STYLE_PRESETS: dict[TextStylePresetId, TextStylePresetToken] = {
     },
     "karaoke_focus": {
         "color": "#FFFFFF",
-        "weight": 800,
+        "weight": 700,
         "background": None,
         "background_mode": "box",
         "background_opacity": 1.0,
         "background_padding": [0.0, 0.0],
         "background_radius": 0.0,
         "border": None,
-        "stroke": {"color": "#0A0F16", "width": 1.5},
-        "shadow": {"color": "#000000", "offset": [0.0, 2.0], "blur": 8.0},
+        "stroke": None,
+        "shadow": {"color": "#000000", "offset": [0.0, 2.0], "blur": 10.0},
         "text_transform": "none",
         "secondary_line_scale": 0.76,
         "secondary_line_opacity": 0.86,
@@ -382,6 +382,10 @@ def resolve_text_preset_token(
         return token
     if canonical == "lower_third_tag" and token["border"] is not None:
         token["border"]["color"] = style_tokens["accent"]
+    if canonical == "karaoke_focus" and style_tokens.get("theme") == "light":
+        token["color"] = "#161B22"
+        token["stroke"] = None
+        token["shadow"] = None
     return token
 
 
