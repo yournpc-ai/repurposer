@@ -356,10 +356,18 @@ class MiniMaxClient:
         understands_video_audio=False,
     )
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, *, generation_api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        *,
+        generation_api_key: str | None = None,
+        generation_base_url: str | None = None,
+    ) -> None:
         self.api_key = settings.minimax_api_key if api_key is None else api_key
         self.generation_api_key = settings.minimax_generation_api_key if generation_api_key is None else generation_api_key
         self.base_url = base_url or settings.minimax_base_url
+        self.generation_base_url = generation_base_url or settings.minimax_base_gen_url
 
     @retry(
         stop=stop_after_attempt(3),
@@ -1013,7 +1021,7 @@ class MiniMaxClient:
         content = [{"type": "text", "text": shot["prompt"]}, *frames]
         async with _pooled_client() as client:
             response = await client.post(
-                self.base_url.removesuffix("/v1") + "/v2/video_generation",
+                self.generation_base_url.removesuffix("/v1") + "/v2/video_generation",
                 headers={"Authorization": f"Bearer {self.generation_api_key}"},
                 json={"model": shot["model"], "content": content, "resolution": "768P",
                       "duration": shot["duration"], "ratio": shot["ratio"],
@@ -1034,7 +1042,7 @@ class MiniMaxClient:
             raise ValueError("MINIMAX_GENERATION_API_KEY not configured")
         async with _pooled_client() as client:
             response = await client.get(
-                self.base_url.removesuffix("/v1") + "/v2/query/video_generation/" + task_id,
+                self.generation_base_url.removesuffix("/v1") + "/v2/query/video_generation/" + task_id,
                 headers={"Authorization": f"Bearer {self.generation_api_key}"},
             )
             response.raise_for_status()
@@ -1085,7 +1093,7 @@ class MiniMaxClient:
         try:
             async with _pooled_client() as client:
                 response = await client.post(
-                    f"{self.base_url}/image_generation",
+                    f"{self.generation_base_url}/image_generation",
                     headers={
                         "Authorization": f"Bearer {self.generation_api_key}",
                         "Content-Type": "application/json",
@@ -1156,7 +1164,7 @@ class MiniMaxClient:
 
         async with _pooled_client() as client:
             response = await client.post(
-                f"{self.base_url}/music_generation",
+                f"{self.generation_base_url}/music_generation",
                 headers={
                     "Authorization": f"Bearer {self.generation_api_key}",
                     "Content-Type": "application/json",

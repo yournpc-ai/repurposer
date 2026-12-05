@@ -44,7 +44,7 @@ def _sine_wav_bytes(*, amplitude: float = 0.25, duration_s: float = 1.0, rate: i
 
 def test_design_voice_parses_hex_audio_and_errors(monkeypatch):
     monkeypatch.setattr(settings, "minimax_generation_api_key", "test-key")
-    monkeypatch.setattr(settings, "minimax_base_url", "https://api.example.test/v1")
+    monkeypatch.setattr(settings, "minimax_base_gen_url", "https://api.example.test/v1")
 
     sample_bytes = b"ID3-fake-mp3-voiceprint-audio"
     captured: dict = {}

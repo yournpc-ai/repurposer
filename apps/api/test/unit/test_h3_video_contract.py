@@ -64,12 +64,13 @@ async def test_minimax_routes_token_and_pay_as_you_go_keys(monkeypatch):
 
     monkeypatch.setattr(minimax.settings, "minimax_api_key", "token-plan")
     monkeypatch.setattr(minimax.settings, "minimax_generation_api_key", "pay-as-you-go")
-    provider = minimax.MiniMaxClient(base_url="https://example.invalid/v1")
+    monkeypatch.setattr(minimax.settings, "minimax_base_gen_url", "https://gen.example.invalid/v1")
+    provider = minimax.MiniMaxClient(base_url="https://chat.example.invalid/v1")
     seen = []
 
     def handle(request):
         path = request.url.path
-        seen.append((path, request.headers["Authorization"]))
+        seen.append((f"{request.url.host}{path}", request.headers["Authorization"]))
         if path.endswith("/chat/completions"):
             return httpx.Response(200, json={
                 "choices": [{"message": {"role": "assistant", "content": "ready"}, "finish_reason": "stop"}],
@@ -91,8 +92,9 @@ async def test_minimax_routes_token_and_pay_as_you_go_keys(monkeypatch):
     assert await provider.generate_image("ferry") == ["image"]
     await provider.generate_music("harbour")
     assert seen == [
-        ("/v1/chat/completions", "Bearer token-plan"), ("/v1/image_generation", "Bearer pay-as-you-go"),
-        ("/v1/music_generation", "Bearer pay-as-you-go"),
+        ("chat.example.invalid/v1/chat/completions", "Bearer token-plan"),
+        ("gen.example.invalid/v1/image_generation", "Bearer pay-as-you-go"),
+        ("gen.example.invalid/v1/music_generation", "Bearer pay-as-you-go"),
     ]
     assert voice._headers()["Authorization"] == "Bearer pay-as-you-go"
     unavailable = minimax.MiniMaxClient(api_key="token-plan", generation_api_key="")

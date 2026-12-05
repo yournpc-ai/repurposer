@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     minimax_model: str = MINIMAX_FLASH_MODEL
     minimax_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "xhigh"
     minimax_base_url: str = "https://api.minimax.io/v1"
+    minimax_base_gen_url: str = "https://api.minimax.chat/v1"
     # Startup prefix-cache warmup (批3): one throwaway call per chat agent at
     # API boot seeds the passive prefix cache on one backend pod (forensics
     # 2026-09-27). Fire-and-forget, never blocks startup.

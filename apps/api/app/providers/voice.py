@@ -98,7 +98,7 @@ def clone_voice(audio_path: Path) -> str | None:
     """Upload an audio sample and clone it; return a usable voice_id (or None)."""
     if not settings.minimax_generation_api_key:
         return None
-    base = settings.minimax_base_url
+    base = settings.minimax_base_gen_url
     # voice_id: >=8 chars, starts with a letter, alphanumeric.
     voice_id = "vc" + uuid.uuid4().hex[:14]
     try:
@@ -186,7 +186,7 @@ def design_voice(
     try:
         with httpx.Client(timeout=180) as client:
             resp = client.post(
-                f"{settings.minimax_base_url}/voice_design",
+                f"{settings.minimax_base_gen_url}/voice_design",
                 headers={**_headers(), "Content-Type": "application/json"},
                 json=payload,
             )
@@ -315,7 +315,7 @@ def _synthesize_t2a(
     try:
         with httpx.Client(timeout=180) as client:
             resp = client.post(
-                f"{settings.minimax_base_url}/t2a_v2",
+                f"{settings.minimax_base_gen_url}/t2a_v2",
                 headers={**_headers(), "Content-Type": "application/json"},
                 json=payload,
             )
