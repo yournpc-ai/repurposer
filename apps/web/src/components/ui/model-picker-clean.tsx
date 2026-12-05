@@ -482,15 +482,8 @@ export function ModelPicker({
         onClick={() => setOpen(!isOpen, isOpen ? undefined : "list")}
         onKeyDown={onTriggerKey}
       >
-        {chosen && <Glyph model={chosen} />}
         <span className="ui-mdpc__name" title={chosen?.name}>
           <Swap id={chosen?.id ?? "none"}>{chosen?.name ?? t("composer.modelPicker.title")}</Swap>
-        </span>
-        {/* A small bulb unfolds next to the name while extended thinking is on */}
-        <span className="ui-mdpc__flag" data-on={isThinking ? "" : undefined} aria-hidden="true">
-          <span>
-            <ThinkIcon />
-          </span>
         </span>
         <ChevronIcon />
       </button>
@@ -664,17 +657,12 @@ const css = /* css */ `
 .ui-mdpc b { font-weight: 500; color: var(--ui-mdpc-ink); }
 .ui-mdpc__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* ----- Trigger: a quiet button – glyph, name and a small chevron ----- */
+/* ----- Trigger: a quiet button – name and a small chevron ----- */
 .ui-mdpc__trigger { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 6px 0 6px; border-radius: calc(var(--aui-radius, 7px) - 1px); font-weight: 500; color: var(--ui-mdpc-text); white-space: nowrap; transition: background-color 160ms ease, color 160ms ease; }
 .ui-mdpc__trigger:hover, .ui-mdpc[data-open] .ui-mdpc__trigger { background: var(--ui-mdpc-wash); color: var(--ui-mdpc-ink); }
-.ui-mdpc__trigger .ui-mdpc__glyph { width: 18px; height: 18px; border-radius: 5px; font-size: 10px; }
-.ui-mdpc__trigger .ui-mdpc__glyph > svg { width: 10px; height: 10px; }
 .ui-mdpc__name { display: grid; min-width: 0; }
 .ui-mdpc__chevron { margin-left: -2px; color: var(--ui-mdpc-icon); transition: transform 300ms var(--ui-mdpc-ease); }
 .ui-mdpc[data-open] .ui-mdpc__trigger .ui-mdpc__chevron { transform: rotate(180deg); }
-.ui-mdpc__flag { display: grid; grid-template-columns: 0fr; margin-left: -6px; opacity: 0; color: var(--ui-mdpc-accent); transition: grid-template-columns 360ms var(--ui-mdpc-ease), margin 360ms var(--ui-mdpc-ease), opacity 220ms ease; }
-.ui-mdpc__flag > span { min-width: 0; overflow: hidden; }
-.ui-mdpc__flag[data-on] { grid-template-columns: 1fr; margin-left: -2px; opacity: 1; transition: grid-template-columns 360ms var(--ui-mdpc-ease), margin 360ms var(--ui-mdpc-ease), opacity 280ms ease 80ms; }
 
 /* Glyph: a small white tile with a hairline */
 .ui-mdpc__glyph { display: grid; flex: none; place-items: center; width: 20px; height: 20px; overflow: hidden; border-radius: 5px; background: var(--ui-mdpc-card); box-shadow: var(--ui-mdpc-shadow-tile); font-size: 10px; font-weight: 500; line-height: 1; color: var(--ui-mdpc-strong); }
