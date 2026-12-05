@@ -16,11 +16,10 @@ export function skillChipLabel(
 ): string {
   const name = displayName || option.name || externalLabel
   const version = option.version_number != null ? ` v${option.version_number}` : ""
-  return `/${name}${version}`
+  return `${name}${version}`
 }
 
-/** The visible inline Skill binding. Green `/name` distinguishes it from
- * neutral @mentions; both are deleted with ordinary text-editing gestures. */
+/** Localized label for a version bound by a Home card. */
 export function SkillChip({
   option,
   className,

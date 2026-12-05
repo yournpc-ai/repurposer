@@ -13,7 +13,7 @@ from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
 from app.agents.tool_progress import current_call_id, current_group_id
 from app.chat.editor_create import CreateVideoArgs
 from app.editing.revisions import music_clips_for_window
-from app.editing.sources import snapshot_accessible_in_project
+from app.editing.sources import snapshot_accessible_in_project, video_has_audio_stream
 from app.editing.catalog import SoundRecipeId, SoundTuneArgs
 from app.editing.color_grades import ColorGradePresetId
 from app.editing.edits import apply_op_in_place, AddClip, AddTrack, BindSource, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
@@ -96,7 +96,7 @@ class OnsetWindow(OnsetAnchor):
 
 class InsertAudioArgs(OnsetWindow):
     model_config = ConfigDict(extra="forbid")
-    source_id: UUID | None = Field(default=None, description="Owned fixed audio snapshot.")
+    source_id: UUID | None = Field(default=None, description="Accessible audio snapshot or video snapshot with a measured audio stream.")
     role: Literal["music"] | None = Field(default=None, exclude_if=lambda value: value is None,
         description="Use an uploaded audio snapshot as a music bed with looping, fades and dialogue ducking.")
     sfx_slug: str | None = Field(default=None, min_length=1, max_length=120, description="Permanent sample slug from search_sfx_library.")
@@ -585,7 +585,7 @@ class PreviewRangeArgs(BaseModel):
 class SetCompositionStyleArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     preset_id: StylePresetId = Field(
-        description="First-class orthogonal visual style preset: institutional_dark, swiss_paper, vox_editorial, or kinetic_anime."
+        default="custom", description="Use custom for an original palette and backdrop, or select a named starting point."
     )
     accent_color: str | None = Field(
         default=None,
@@ -599,7 +599,7 @@ class SetCompositionStyleArgs(BaseModel):
     )
     backdrop_style: BackdropStyle | None = Field(
         default=None,
-        description="Optional backdrop texture override (ambient_mesh, architectural_grid, editorial_paper, kinetic_diagonal, clean).",
+        description="Optional backdrop texture. Use clean for a flat canvas.",
     )
     theme: Literal["dark", "light"] | None = Field(
         default=None,
@@ -1019,7 +1019,7 @@ EDITOR_TOOLS = (
         InspectSourceFramesArgs, "inspectSourceFrames",
     ),
     _editor_tool(
-        "insert_audio", "Place fixed audio on the current timeline at original speed. Use narration_alignment_id for cross-scene dialogue, optionally with synced captions.",
+        "insert_audio", "Place audio from a fixed audio or video snapshot on the current timeline at original speed. Use narration_alignment_id for cross-scene dialogue, optionally with synced captions.",
         TrackEdit[InsertAudioArgs], "insertAudio",
     ),
     _editor_tool(
@@ -1037,7 +1037,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_composition_style",
-        "Atomically apply a first-class orthogonal visual style preset (institutional_dark, swiss_paper, vox_editorial, kinetic_anime) across the entire composition — updating canvas background, derived captions (never touching independent captions or non-caption text), and optional transitions while leaving all audio tracks untouched.",
+        "Apply a custom visual style or named starting point across the entire composition — updating canvas background, derived captions (never touching independent captions or non-caption text), and optional transitions while leaving all audio tracks untouched.",
         SetCompositionStyleArgs, "setCompositionStyle",
     ),
     _editor_tool(
@@ -1413,8 +1413,13 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
     }
 
 
-class _IdempotentNoOpEdit(Exception):
-    """Raised when an edit request already matches the current clip state."""
+def _require_audio_source(source, project):
+    if not snapshot_accessible_in_project(source, owner_id=project.user_id, project_id=project.id):
+        raise ValueError("Audio source not found in the current project or your library.")
+    if source.kind == "video" and not video_has_audio_stream(source.meta):
+        raise ValueError("The selected video has no confirmed audio stream.")
+    if source.kind not in {"audio", "video"} or not source.storage_key or (source.duration_ticks or 0) <= 0:
+        raise ValueError("Select prepared audio or video with a measured duration.")
 
 
 async def _track_insert_source(db, project, args, sources):
@@ -1451,8 +1456,7 @@ async def _track_insert_source(db, project, args, sources):
         from app.tools.video.library_sfx import freeze_library_sfx
         source = (await freeze_library_sfx(db, project, args.sfx_slug) if args.sfx_slug
                   else await db.get(SourceSnapshot, args.source_id))
-        if not snapshot_accessible_in_project(source, owner_id=project.user_id, project_id=project.id) or source.kind != "audio" or not source.duration_ticks:
-            raise ValueError("Select a fixed audio source from the current project.")
+        _require_audio_source(source, project)
     sources[key] = source
     return source
 
@@ -1806,8 +1810,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             secondary_line_scale=args.secondary_line_scale,
             position=args.position,
         )
-        if not ops:
-            raise ValueError("The target text already has these exact values.")
+        target = clips.get(args.clip_id)
         extra["text_summary"] = summary
     elif isinstance(args, SplitClipArgs):
         target = clips.get(args.clip_id)
@@ -2053,9 +2056,8 @@ async def edit_clip(
             **target.object.model_dump(), **(wire_args["geometry"] or {}),
             "layout": args.layout or target.object.layout,
         })
-        if updated == target.object:
-            raise ValueError("The selected shape already has these values.")
-        ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
+        if updated != target.object:
+            ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
     elif isinstance(args, SetClipSpeedArgs):
         from app.editing.advanced_ops import build_set_clip_speed_ops
 
@@ -2116,13 +2118,7 @@ async def edit_clip(
         if args.source_id is not None and new_source_id != old_source_id:
 
             snapshot = await db.get(SourceSnapshot, args.source_id)
-            if (
-                not snapshot_accessible_in_project(
-                    snapshot, owner_id=project.user_id, project_id=project.id, kind="audio"
-                )
-                or not snapshot.duration_ticks
-            ):
-                raise ValueError("Select a fixed audio source from the current project.")
+            _require_audio_source(snapshot, project)
             if snapshot.id not in {b.snapshot_id for b in content.sources}:
                 ops.append(BindSource(op="bind_source", snapshot_id=snapshot.id))
             limit = max([c.range.end for _, c in entries] + [scene.range.end for scene in content.scenes] + [0])
@@ -2168,13 +2164,12 @@ async def edit_clip(
                 extra["audio_gain_keyframes"] = len(gain_anim_dict["keyframes"]) if gain_anim_dict else 0
                 extra["fade_in_seconds"] = args.fade_in_seconds
                 extra["fade_out_seconds"] = args.fade_out_seconds
-        if not update_fields:
-            raise ValueError("The audio clip already has these settings.")
         extra["gain_db_before"] = target.object.gain_db
         extra["gain_db_after"] = updated_obj.gain_db
         extra["source_before"] = old_source_id
         extra["source_after"] = new_source_id
-        ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id, **update_fields))
+        if update_fields:
+            ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id, **update_fields))
     elif isinstance(args, SetTransitionArgs):
         items = (
             list(args.transitions)
@@ -2241,8 +2236,6 @@ async def edit_clip(
             update_captions=args.update_captions,
             update_transitions=args.update_transitions,
         )
-        if not ops:
-            raise ValueError("The composition already uses this exact visual style.")
         extra["style_summary"] = summary
         extra["style"] = summary["style"]
     elif isinstance(args, TemporalTargetArgs):
@@ -2346,6 +2339,23 @@ async def edit_clip(
                 end=end,
                 source_policy="crop_1x", ripple=args.ripple,
             )
+    attribute_edit = isinstance(args, (
+        EditShapeArgs, EditTextArgs, EditAudioClipArgs, SetCompositionStyleArgs, SetColorGradeArgs,
+    ))
+    unchanged_batch = isinstance(args, TrackEditItems) and name == "edit_text" and candidate == content
+    if not previous and ((attribute_edit and not ops) or unchanged_batch):
+        await db.refresh(composition, attribute_names=["current_version_id"], with_for_update={"read": True})
+        if composition.current_version_id != version.id:
+            raise StaleBase("The timeline changed since inspection. Inspect the current version again.")
+        if target is not None:
+            track = next(t for t, c in entries if c.clip_id == target.clip_id)
+            extra["current_clip"] = _clip_facts(track, target, content)
+        return {
+            "status": "unchanged", "noop": True, "note": "The requested values are already set. Continue with the next step.",
+            "composition_id": str(composition.id), "version_id": str(version.id),
+            "version": version.version, "content_digest": version.content_digest,
+            "changed_clips": [], **extra,
+        }
     if previous is None:
         # The pointer and the immutable version live in the same store transaction.
         # Neither becomes visible unless the version passes validation and CAS.
@@ -2678,30 +2688,21 @@ async def execute_editor(turn, name, args, *, statements=()):
                     await turn.db.execute(
                         select(func.pg_advisory_xact_lock(editor_lock_key(turn.turn_id)))
                     )
-                try:
-                    result = await edit_clip(
-                        db,
-                        name=name,
-                        project=turn.project,
-                        opening_id=turn.turn_id,
-                        conversation_id=turn.conversation_id,
-                        call_id=current_call_id(),
-                        base=base,
-                        args=args,
-                        observed_preview=getattr(turn, "_editor_last_preview", None),
-                        inspected_version=(base["composition_version_id"] if group and previous_write and previous_write[0] == group
-                                           else getattr(turn, "_inspected_version", None)),
-                    )
-                except _IdempotentNoOpEdit as noop:
-                    return ToolObservation(
-                        json.dumps({
-                            "status": "unchanged",
-                            "composition_id": base["composition_id"],
-                            "version_id": base["composition_version_id"],
-                            "note": f"{noop} No change needed.",
-                        }),
-                        ok=True,
-                    )
+                result = await edit_clip(
+                    db,
+                    name=name,
+                    project=turn.project,
+                    opening_id=turn.turn_id,
+                    conversation_id=turn.conversation_id,
+                    call_id=current_call_id(),
+                    base=base,
+                    args=args,
+                    observed_preview=getattr(turn, "_editor_last_preview", None),
+                    inspected_version=(base["composition_version_id"] if group and previous_write and previous_write[0] == group
+                                       else getattr(turn, "_inspected_version", None)),
+                )
+                if result.get("noop"):
+                    return ToolObservation(json.dumps(result), ok=True)
                 _remember_labels(
                     turn,
                     result["changed_clips"],

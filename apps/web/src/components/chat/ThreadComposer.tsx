@@ -5,7 +5,6 @@ import { Plus, Upload } from "@/components/ui/icons"
 import { apiFetch } from "@/lib/api"
 import { chatAttachmentFromAsset, type FirstMessageHandoff } from "@/lib/chatAttachments"
 import { inferAssetType } from "@/lib/asset-type"
-import { type SkillOption } from "@/lib/skills"
 import { cn } from "@/lib/utils"
 import {
   assetTypeKind,
@@ -69,7 +68,6 @@ export function ThreadComposer({
   const workbench = useOptionalWorkbench()
   const [input, setInput] = useState("")
   const [mentions, setMentions] = useState<ChatMention[]>([])
-  const [selectedSkill, setSelectedSkill] = useState<SkillOption | null>(null)
   const inputMirrorRef = useRef("")
   const handleEditorChange = useCallback((text: string, ms: ChatMention[]) => {
     inputMirrorRef.current = text
@@ -253,7 +251,6 @@ export function ThreadComposer({
     const draft = {
       text: input.trim(),
       mentions,
-      skill: selectedSkill?.reference,
       attachments: ready.map((s) =>
         chatAttachmentFromAsset(s.asset, { name: s.file.name, size: s.size ?? s.file.size }),
       ),
@@ -263,7 +260,6 @@ export function ThreadComposer({
     if (!(await send(draft)) && !inputMirrorRef.current) {
       editorRef.current?.insertText(draft.text)
       for (const mention of mentions) editorRef.current?.insertMention(mention)
-      setSelectedSkill(selectedSkill)
       setStaged((prev) => [...ready, ...prev])
     } else if (ready.length) {
       void fetchAssets()
@@ -283,8 +279,6 @@ export function ThreadComposer({
             : t("generationOverlay.chatPlaceholderAssets")
         }
         mentionContext={mentionContext}
-        selectedSkill={selectedSkill}
-        onSkillChange={setSelectedSkill}
         onChange={handleEditorChange}
         onSubmit={handleSend}
         className="block max-h-48 min-h-7 w-full p-0 text-sm thin-scroll"

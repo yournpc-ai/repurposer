@@ -26,6 +26,7 @@ from app.editing.text_presets import (
 )
 
 StylePresetId = Literal[
+    "custom",
     "institutional_dark",
     "swiss_paper",
     "vox_editorial",
@@ -70,7 +71,7 @@ class CompositionStyle(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    preset_id: StylePresetId
+    preset_id: StylePresetId = "custom"
     accent_color: str | None = Field(
         default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None
     )
@@ -309,12 +310,13 @@ def ensure_contrast_text(
     *,
     dark_surface: bool,
     min_ratio: float = 4.5,
+    dark_ink: str = "#111820",
 ) -> str:
     """Adjust an arbitrary accent hex until contrast >= min_ratio on both canvas and surface."""
     base = fg_hex.upper()
     if contrast_ratio(base, canvas_bg) >= min_ratio and contrast_ratio(base, surface_bg) >= min_ratio:
         return base
-    target = "#FFFFFF" if dark_surface else "#111820"
+    target = "#FFFFFF" if dark_surface else dark_ink
     for step in range(1, 21):
         candidate = mix_hex(base, target, step / 20.0)
         if (
@@ -325,8 +327,37 @@ def ensure_contrast_text(
     return target
 
 
+def _custom_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
+    canvas = (style.canvas_bg or _THEME_BASES[style.theme or "dark"]["canvas_bg"]).upper()
+    ink = pick_contrast_ink(canvas, dark_candidate="#000000")
+    dark = ink == "#FFFFFF"
+    theme = style.theme or ("dark" if dark else "light")
+    base = _THEME_BASES["dark" if dark else "light"]
+    # Keep both surfaces on the same side of the WCAG black/white crossover.
+    surface = mix_hex(canvas, "#000000" if dark else "#FFFFFF", 0.08) if style.canvas_bg else base["surface_bg"]
+    accent = (style.accent_color or base["secondary_ink"]).upper()
+
+    def readable(color: str) -> str:
+        return ensure_contrast_text(color, canvas, surface, dark_surface=dark, dark_ink="#000000")
+
+    caption = copy_text_preset_token(TEXT_STYLE_PRESETS["minimal_ink"])
+    caption["color"] = readable(base["ink"])
+    caption["secondary_line_opacity"] = 1.0
+    return {
+        "preset_id": "custom", "theme": theme, "backdrop_style": style.backdrop_style or "clean",
+        "canvas_bg": canvas, "surface_bg": surface, "ink": caption["color"],
+        "secondary_ink": readable(base["secondary_ink"]), "line_color": mix_hex(canvas, ink, 0.20),
+        "accent": accent, "accent_secondary": mix_hex(accent, ink, 0.25),
+        "accent_ink": pick_contrast_ink(accent, dark_candidate="#000000"), "accent_text": readable(accent),
+        "card_treatment": "minimal_hairline", "headline_treatment": "clean", "heading_weight": 700,
+        "default_transition": "crossfade", "caption_style": caption,
+    }
+
+
 def resolve_style_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
     """Deterministically expand a CompositionStyle into closed render tokens."""
+    if style.preset_id == "custom":
+        return _custom_tokens(style)
     preset = STYLE_PRESETS[style.preset_id]
     tokens: ResolvedStyleTokens = {
         **preset,

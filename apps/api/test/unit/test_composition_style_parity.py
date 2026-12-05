@@ -147,6 +147,33 @@ process.stdout.write(JSON.stringify({ presets: STYLE_PRESETS, results }));
     assert STYLE_PRESETS["vox_editorial"]["caption_style"]["color"] == "#FFFDF7"
 
 
+@pytest.mark.parity
+def test_custom_palettes_match_schema_and_wcag_on_both_surfaces():
+    cases = [{}, {"theme": "light"}, {"preset_id": "custom"}] + [
+        {"preset_id": "custom", "canvas_bg": canvas, "accent_color": accent,
+         "theme": theme, "backdrop_style": backdrop}
+        for canvas in ["#000000", "#747474", "#757575", "#777777", "#F2FFFE", "#f040a0"]
+        for accent in ["#777777", canvas, "#11Fe30"]
+        for theme, backdrop in [("light", "architectural_grid"), ("dark", "clean")]
+    ]
+    results = _node_eval_ts("""
+import { readFileSync } from "node:fs";
+import { videoStyleSchema } from "./src/schema.ts";
+import { resolveStyleTokens } from "./src/styles.ts";
+const cases = JSON.parse(readFileSync(0, "utf8"));
+process.stdout.write(JSON.stringify(cases.map(input => videoStyleSchema.parse(resolveStyleTokens(input)))));
+""", cases)
+    for case, ts_tokens in zip(cases, results, strict=True):
+        tokens = resolve_style_tokens(CompositionStyle.model_validate(case))
+        assert tokens == ts_tokens
+        assert tokens["preset_id"] == "custom"
+        assert tokens["backdrop_style"] == case.get("backdrop_style", "clean")
+        assert contrast_ratio(tokens["accent"], tokens["accent_ink"]) >= 4.5
+        for background in [tokens["canvas_bg"], tokens["surface_bg"]]:
+            for ink in [tokens["ink"], tokens["secondary_ink"], tokens["accent_text"], tokens["caption_style"]["color"]]:
+                assert contrast_ratio(ink, background) >= 4.5
+
+
 def test_optional_composition_style_round_trips_and_loads_title_weight():
     settings_legacy = VersionSettings(width=1920, height=1080, background="#000000")
     dumped = settings_legacy.model_dump(mode="json")

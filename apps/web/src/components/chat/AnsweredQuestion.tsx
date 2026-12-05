@@ -34,7 +34,7 @@ export function AnsweredQuestion({
 }: AnsweredQuestionProps) {
   const { t } = useTranslation()
   return (
-    <div className="ui-th-message items-end">
+    <div className="ui-th-message mb-2 items-end md:mb-3">
       {/* The settled choice belongs to the user's side of the transcript,
           including the question context quoted above it. The Q/A chips stay
           on the left, so the original optical padding does not mirror with

@@ -202,7 +202,7 @@ const en = {
     newChat: "New chat",
     heroQuestion: "Hi, I'm Rookie. What would you like to make?",
     placeholderPrompts: [
-      "Cut a 25s beat-led launch video from these product screenshots",
+      "Describe what you want to make, or type @ to reference assets.",
       "Make a warm obsidian studio promo from my website URL",
       "Turn this brand copy into a 15s high-contrast kinetic typography video",
     ],
@@ -697,11 +697,10 @@ const en = {
   },
   // @-mention system (MENTIONS §4): picker copy and type names.
   skills: {
-    external: "External Skill",
+    external: "Template",
     picker: {
-      creationModes: "Creation Modes",
-      templates: "Templates",
       styles: {
+        custom: "Custom",
         institutional_dark: "Institutional",
         swiss_paper: "Swiss",
         vox_editorial: "Vox",
@@ -720,7 +719,6 @@ const en = {
       loadError: "Failed to load slot preview",
       retry: "Retry",
     },
-    acceptPrompt: "Tab to insert",
     builtin: {
       "promo-video": {
         name: "Promotional video",
@@ -2176,11 +2174,8 @@ const en = {
     planVersion: "Plan v{{n}}",
     versionRestore: "Restore this version",
     versionRestored: "Plan v{{n}} restored — it's the current plan now.",
-    // The editing state's @ candidates include assets and outputs; the first-
-    // creation state has assets only. Both states expose the same / Skill picker.
-    chatPlaceholder: "Use '@' to mention assets or outputs, '/' to use skills.",
-    // Full form before the first run: the @ picker's candidates are assets only.
-    chatPlaceholderAssets: "Use '@' to mention assets, '/' to use skills.",
+    chatPlaceholder: "Describe your edit, or type @ to reference assets or outputs.",
+    chatPlaceholderAssets: "Describe what you want to make, or type @ to reference assets.",
     attachFiles: "Attach files",
     retryUpload: "Retry upload",
     removeAttachment: "Remove attachment",
@@ -2260,7 +2255,7 @@ const en = {
     composer: {
       promptTitle: "Describe your video or paste a URL",
       promptDesc:
-        "State your goal or paste a website link. Use @ to reference uploaded assets and / to pick a template.",
+        "State your goal or paste a website link. Use @ to reference uploaded assets.",
       assetsTitle: "Add material anytime",
       assetsDesc:
         "Attach video, audio, slides, photos, or a script — or skip uploading and start straight from a URL or idea.",

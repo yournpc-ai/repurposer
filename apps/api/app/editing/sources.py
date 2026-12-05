@@ -17,6 +17,15 @@ from app.models.ids import source_snapshot_id
 from app.models.tables import Asset, SourceSnapshot
 
 
+def video_has_audio_stream(meta: dict | None) -> bool:
+    meta = meta or {}
+    has_audio = (meta.get("media") or {}).get("has_audio", meta.get("has_audio"))
+    if has_audio is not None:
+        return has_audio is True
+    profile = meta.get("audio_profile")
+    return isinstance(profile, dict) and (profile.get("duration_s") or 0) > 0
+
+
 def is_catalog_music_snapshot(snapshot: SourceSnapshot) -> bool:
     """Return True for asset-less library music snapshots (catalog-scoped, reusable across the owner's projects)."""
     if snapshot.asset_id is not None or snapshot.kind != "audio":

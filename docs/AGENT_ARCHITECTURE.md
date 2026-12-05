@@ -15,7 +15,7 @@
 | 成片逐帧对比 | `compare_video_frames` 对两个已交付 Output 的对应时刻，或同片两个时刻，按请求顺序并排抽帧。工具逐侧核验 owner、项目和钉版，由 v5 解码与 Contact Sheet 共用的无裁切单元生成带时间和身份标牌的 JPEG，静默返回实际画面 | 两侧 Output、版本、实际帧时间、页摘要 |
 | 图片、旁白、音乐 | `MediaJob` 复用媒体领域实现，固定 `SourceSnapshot`，结算已有钱包 | 项目、opening、call、Job、claim_token |
 | 音效合成 | `generate_sfx` 经 `apps/render` 调 `@rookie/sound-engine` v3（24 类 80 配方）零积分确定性合成 48 kHz 立体声 WAV，固定为 `SourceSnapshot`；已有作品时支持传 `place_at_seconds` / `align_peak_at_seconds` / `gain_db` 原子一步落轨至 `effect` 音频轨 | owner、project、spec_sha256、wav_digest、可选版本回执 |
-| 整片风格换装 | `set_composition_style` 经 `apply_composition_edits` 原子切换 `settings.style`（4 套正交风格预设：`institutional_dark` / `swiss_paper` / `vox_editorial` / `kinetic_anime`）、画布底色与派生字幕（保护 `independent` 字幕与全部音频轨不动） | 原生调用、版本、风格回执 |
+| 整片风格换装 | `set_composition_style` 经 `apply_composition_edits` 原子切换 `settings.style`（`preset_id` 缺省为 `custom`，也可使用具名快捷风格）、画布底色与派生字幕（保护 `independent` 字幕与全部音频轨不动） | 原生调用、版本、风格回执。属性已满足时返回 `unchanged` 并沿用当前版本 |
 | 文字与字幕增改 | `insert_text`（直写花字/角标/双语字幕或由已对齐音频/ASR 生成派生字幕轨）与 `edit_text`（按 `clip`/`track`/`all_derived_captions` 原子编辑文案、安全区位置与 10 套行业预设，含 `karaoke_focus` 逐词动画自动重建与 `independent` 字幕/音频轨保护） | 原生调用、版本、文字回执 |
 | 模板固化与换料 | `POST /api/v1/skills/templatize` 审核、脱敏并保存通用模板。首页按编号替换图片、视频与文本，提交后得到可编辑版本。 | SkillVersion、资产摘要、CompositionVersion |
 | 正式导出与自动交付 | `ExportJob` 锁定版本，上传后用实物探针和确定性视听检查核验同一份 MP4。通过后提交 Output 并结算，Chat 依回执自动附卡。硬缺陷拦在成功结算前，原回执记录原因与关键帧，释放全部预占。修复后的付费重导需重新授权。历史成片可用 `review_video` 定向审阅 | 原 opening、版本、ExportJob、实际字节摘要、回执与费用流水 |
@@ -28,8 +28,8 @@
   - 视频编辑/导演轮默认开启 `thinking={"type": "adaptive"}`、`reasoning_effort="xhigh"`、`reasoning_split=True`；
   - Home 与 Chat 输入框均提供 Affect UI 风格的思考深度胶囊（`low` / `medium` / `high` / `xhigh` / `max`，默认 `xhigh`），通过 `ChatRequest.reasoning_effort` / `AnswerRequest.reasoning_effort` 透传并在服务层由 `contextvars`（`bind_reasoning_effort`）按轮生效（0 新 SQL 列）；
   - 轻量路由、`app/chat/warmup.py` 启动预热与尚未落稿的准备阶段收尾保持 `thinking=False`（`reasoning_effort="low"`）。
-- **风格与导演分工**。Reference Probe 提供带时点的证据。有实质分叉时一轮确认 1–3 项，随后冻结轻量导演总账本。Style v2 的 `auto`（Auto）与 `custom`（Add style）描述调色、字体、光照、运动曲线和参考素材；镜头、词尺、音轨与切点独立编排。工具参数以当轮暴露的 Schema 为准。
-- **七份导演 Skill**。品牌片从无旁白产品特写入场，发布片按音乐重拍剪蒙版和变速，字效片按词界驱动可编辑的字。生成动效用可寻帧的受控代码组织几何、相机与粒子。知识讲解让一句话跨图解与证据，Vlog 用现场声做 J/L-Cut，口播按实拍 ASR 剪停顿、用空镜盖住切口。缺素材时按许可固定 B-roll，局部精修依预览和已交付版本的同帧对比作判断。
+- **风格与导演分工**。Reference Probe 提供带时点的证据。有实质分叉时一轮确认 1–3 项，随后冻结轻量导演总账本。Style v2 的 `auto`（Auto）与 `custom`（Add style）描述调色、字体、光照、运动曲线和参考素材；镜头、词尺、音轨与切点独立编排。作品中的 `settings.style` 可单独指定画布色、强调色、明暗与底纹。自定风格从中性基线展开，画布与卡片上的正文、次级文字和强调文字均达到 4.5∶1 对比度。
+- **后台工艺索引**。每轮的 `available_skills` 供 Agent 静默按需 `load_skill`。Agent 依据用户描述、素材和参考片决定美学，在回复中用效果和剪辑动作说明选择。品牌片从无旁白产品特写入场，发布片按音乐重拍剪蒙版和变速，字效片按词界驱动可编辑的字。生成动效用可寻帧的受控代码组织几何、相机与粒子。知识讲解让一句话跨图解与证据，Vlog 用现场声做 J/L-Cut，口播按实拍 ASR 剪停顿、用空镜盖住切口。缺素材时按许可固定 B-roll，局部精修依预览和已交付版本的同帧对比作判断。
 - **双主时钟（Beat Sheet）核心骨架（跨一切风格生效）**：
   - 无论选哪种视觉风格，高级剪辑成片的底层骨架必须严格服从二选一主时钟：
     1. **旁白驱动型（产品宣传 / 知识讲解 / 口播）**：先定通顺完整的口播文稿并经 `create_video` 一次合成/对齐旁白，以实测词轨与自然气口定切点，完整语句可跨镜头连读；

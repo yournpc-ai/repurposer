@@ -194,3 +194,21 @@ test("dense per-frame gain automation survives the FFmpeg expression parser", as
   const ratio = rms(192000) / rms(48000);
   assert.ok(Math.abs(20 * Math.log10(ratio / 8)) < 0.5, `gain ratio ${ratio}`);
 });
+
+
+test("mixes the audio stream from a pinned MP4 as an independent clip", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-video-sound-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "camera.mp4");
+  await runFfmpeg(["-v", "error", "-f", "lavfi", "-i", "color=s=32x32:r=10:d=1",
+    "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1", "-c:v", "mpeg4", "-c:a", "aac", file]);
+  const digest = createHash("sha256").update(await fs.readFile(file)).digest("hex");
+  const mixed = path.join(dir, "location.m4a");
+  await mixFourBusAudio(spec(48000, [{ bus: "foley", source_sha256: digest, start_sample: 0,
+    duration_samples: 48000, source_in_sample: 0, source_out_sample: 48000, gain_db: 0,
+    fade_in_samples: 0, fade_out_samples: 0, ducking: false }]), new Map([[digest, file]]), mixed);
+  assert.ok(await verifyAudioWindow(mixed, 48000, "mux"));
+  const { stderr } = await runFfmpeg(["-i", mixed, "-af", "volumedetect", "-f", "null", "-"]);
+  const mean = stderr.match(/mean_volume: ([-.\d]+) dB/);
+  assert.ok(mean && Number(mean[1]) > -60);
+});

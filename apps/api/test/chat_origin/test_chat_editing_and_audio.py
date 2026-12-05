@@ -1811,7 +1811,7 @@ async def test_inspect_word_ruler_for_trimmed_asr_and_aligned_speech(database, m
 
 
 @pytest.mark.asyncio
-async def test_rich_text_and_shape_tools_commit_replay_and_stop(database):
+async def test_rich_text_and_shape_tools_commit_replay_and_stop(database, monkeypatch):
     from app.chat.editor import EditShapeArgs, EditTextArgs, InsertShapeArgs, InsertTextArgs
     from app.chat.service import TurnStopped
     from test.support.db_helpers import _create, _snapshots
@@ -1858,8 +1858,75 @@ async def test_rich_text_and_shape_tools_commit_replay_and_stop(database):
         assert revised["changed_clips"][0]["geometry"] == {**saved["geometry"], "fill": "#22AA00"}
         retried = await call("edit_shape", "recolor", change)
         assert retried["replayed"] and retried["version_id"] == revised["version_id"]
+        unchanged = await call("edit_shape", "same-fill", change)
+        assert unchanged["status"] == "unchanged" and unchanged["noop"]
+        assert unchanged["version_id"] == revised["version_id"] and unchanged["changed_clips"] == []
+        assert unchanged["current_clip"]["geometry"] == revised["changed_clips"][0]["geometry"]
         opening.turn_state = "cancelled"
         await db.flush()
         with pytest.raises(TurnStopped):
             await call("edit_shape", "late", change)
         assert len(opening.intent["editor_commits"]) == 4
+        await db.commit()
+
+    from test.support.chat_http import scripted_chat, tool
+
+    style = {"preset_id": "custom", "canvas_bg": "#777777", "accent_color": "#55AA00",
+             "theme": "dark", "backdrop_style": "clean"}
+    llm, _ = await scripted_chat(database, monkeypatch, owner, project_id, "Keep the green star and restyle the canvas.", [
+        tool("edit_shape", {"clip_id": saved["clip_id"], "geometry": {"fill": "#22AA00"}}),
+        tool("set_composition_style", style), tool("set_composition_style", style),
+        tool("answer", {}, "Updated the canvas.")])
+    receipts = {m["name"]: json.loads(m["content"]) for m in llm.calls[-1]["messages"]
+                if m.get("role") == "tool" and m["name"] in {"edit_shape", "set_composition_style"}}
+    assert receipts["edit_shape"]["status"] == "unchanged"
+    assert receipts["set_composition_style"]["status"] == "unchanged"
+    async with database() as db:
+        _, head = await get_video_version(db, owner_id=owner, composition_id=comp.id)
+        assert head.version == revised["version"] + 1
+        assert head.settings["style"] == style
+
+
+@pytest.mark.asyncio
+async def test_chat_clamps_video_tail_and_places_its_audio_independently(database, monkeypatch):
+    from test.support.chat_http import scripted_chat, tool, tool_result
+
+    owner = await _user(database)
+    project = await _project(database, owner)
+    source_id, silent_id = uuid4(), uuid4()
+    async with database() as db:
+        for sid, has_audio, digest in [(source_id, True, "e"), (silent_id, False, "f")]:
+            db.add(SourceSnapshot(id=sid, owner_id=owner, origin_project_id=project, kind="video",
+                                  storage_key=f"{sid}.mp4", duration_ticks=465000, digest=digest * 64,
+                                  meta={"media": {"has_audio": has_audio, "width": 320, "height": 180}}))
+        await db.commit()
+
+    shots = [{"snapshot_id": str(source_id), "source_muted": True, field: 5.17}
+             for field in ["source_end_seconds", "duration_seconds"]]
+    created, frames = await tool_result(database, monkeypatch, owner, project, "Cut two shots.", "create_video",
+                                        {"name": "Field recording", "shots": shots},
+                                        operation="app.chat.editor_create.create_video")
+    assert created["clamped_to_measured_end"] and created["clamped_scenes"] == ["scene_1", "scene_2"]
+    assert created["duration_seconds"] == pytest.approx(930000 / 90000)
+    chat = {"conversation_id": frames[-1][1]["conversation_id"]}
+
+    llm, _ = await scripted_chat(database, monkeypatch, owner, project, "Place the location sound.", [
+        tool("insert_audio", {"source_id": str(silent_id), "start_seconds": 1, "duration_seconds": 2}),
+        tool("insert_audio", {"source_id": str(source_id), "start_seconds": 1, "duration_seconds": 2}),
+        tool("answer", {}, "Placed.")], **chat)
+    receipts = [m["content"] for m in llm.calls[-1]["messages"]
+                if m.get("role") == "tool" and m.get("name") == "insert_audio"]
+    assert "no confirmed audio stream" in receipts[0]
+
+    async with database() as db:
+        comp, version = await get_video_version(db, owner_id=owner, composition_id=UUID(created["composition_id"]))
+        assert version.version == 2
+        content = content_of(version)
+        spec = compile_video_spec(content, await snapshot_facts(db, {source_id}), composition_id=comp.id,
+                                  version_id=version.id, content_digest=version.content_digest)
+        visual = [c for t in content.timeline.tracks if t.role == "main" for c in t.clips]
+        assert [c.source.source_range.end for c in visual] == [465000, 465000]
+        assert [c.range.end for c in visual] == [465000, 930000]
+        audio, = [c for t in spec["tracks"] if t["kind"] == "audio" for c in t["clips"]]
+        assert audio["object"]["kind"] == "audio" and audio["source"]["url"] == f"{source_id}.mp4"
+        assert (audio["start_frame"], audio["end_frame"]) == (30, 90)

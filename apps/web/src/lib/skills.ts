@@ -1,4 +1,4 @@
-import type { VideoSpec } from "@rookie/video-spec"
+import type { VideoSpec, VideoStyle } from "@rookie/video-spec"
 
 import { API_URL, apiFetch } from "@/lib/api"
 
@@ -17,11 +17,7 @@ export type ExternalSkillReference = {
 
 export type SkillReference = BuiltInSkillReference | ExternalSkillReference
 
-export type StylePresetId =
-  | "institutional_dark"
-  | "swiss_paper"
-  | "vox_editorial"
-  | "kinetic_anime"
+export type StylePresetId = VideoStyle["preset_id"]
 
 export interface SkillOption {
   reference: SkillReference
@@ -64,20 +60,10 @@ export interface SlotPreviewResponse {
   copyable_checklist: string
 }
 
-/** The picker presents a failed catalog read in place. */
 export async function fetchChatSkills(signal?: AbortSignal): Promise<ChatSkillsResponse> {
   const response = await apiFetch("/api/v1/chat/skills", { method: "GET", toast: false, signal })
   if (!response.ok) throw new Error(`Skill catalog request failed (HTTP ${response.status})`)
   return response.json()
-}
-
-/** A slash command starts only at a token boundary. Restricting the query to
- * one path-free token keeps URLs and multi-segment paths out of the picker. */
-const SKILL_TRIGGER = /(?:^|\s)\/([\p{L}\p{N}_-]*)$/u
-
-export function skillTriggerQuery(textBeforeCaret: string): string | null {
-  const match = textBeforeCaret.match(SKILL_TRIGGER)
-  return match ? match[1] : null
 }
 
 export function sameSkillReference(
@@ -110,22 +96,7 @@ export function skillOptionForReference(
   }
 }
 
-export function filterSkillOptions(
-  options: SkillOption[],
-  query: string,
-  displayName: (option: SkillOption) => string = (option) => option.name,
-): SkillOption[] {
-  const q = query.trim().toLowerCase()
-  if (!q) return options
-  return options.filter((option) =>
-    [displayName(option), option.name, option.skill_id, option.description, ...option.capabilities]
-      .join(" ")
-      .toLowerCase()
-      .includes(q),
-  )
-}
-
-/** One localized display face for picker, live chip, Home product tabs and
+/** One localized display face for the live chip, Home product tabs and
  * history fallback. The immutable reference and server name stay unchanged. */
 export function skillDisplayName(
   option: SkillOption,

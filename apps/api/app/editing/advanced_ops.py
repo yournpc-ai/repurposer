@@ -883,7 +883,8 @@ def build_set_color_grade_ops(
     if scope == "composition":
         new_grade = _resolve(content.settings.color_grade)
         new_settings = content.settings.model_copy(update={"color_grade": new_grade})
-        return [SetSettings(op="set_settings", settings=new_settings)], {
+        ops = [] if new_settings == content.settings else [SetSettings(op="set_settings", settings=new_settings)]
+        return ops, {
             "scope": "composition",
             "color_grade": new_grade.model_dump(mode="json") if new_grade else None,
         }
@@ -895,7 +896,8 @@ def build_set_color_grade_ops(
         raise ValueError("Clip-level color_grade applies only to video or image clips.")
     new_grade = _resolve(obj.color_grade)
     obj.color_grade = new_grade
-    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj)], {
+    ops = [] if obj == clip.object else [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj)]
+    return ops, {
         "scope": "clip",
         "clip_id": clip.clip_id,
         "color_grade": new_grade.model_dump(mode="json") if new_grade else None,

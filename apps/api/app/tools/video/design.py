@@ -46,6 +46,7 @@ from app.editing.schemas import (
 from app.editing.timing import (
     SOURCE_TIMEBASE,
     output_ticks_to_source_ticks,
+    source_ticks_to_output_ticks,
     seconds_to_ticks,
 )
 from app.editing.web_shots import ViewFact
@@ -838,15 +839,15 @@ def _scene_plan_write(
 def _scene_reading_ticks(
     scene: CompositionSceneAuthoring, settings: VersionSettings
 ) -> int:
-    if getattr(scene, "duration_seconds", None) is not None:
-        if scene.source_end_seconds is not None and abs(scene.source_end_seconds - (scene.source_start_seconds or 0) - scene.duration_seconds) > 1e-6:
-            raise DesignError("A video shot must retain its actual source duration.")
-        return seconds_to_ticks(scene.duration_seconds, settings.timebase)
+    duration = getattr(scene, "duration_seconds", None)
     if scene.source_end_seconds is not None:
-        return seconds_to_ticks(
-            scene.source_end_seconds - (scene.source_start_seconds or 0),
-            settings.timebase,
-        )
+        start = scene.source_start_seconds or 0
+        if duration is not None and abs(scene.source_end_seconds - start - duration) > 1e-6:
+            raise DesignError("A video shot must retain its actual source duration.")
+        source_ticks = seconds_to_ticks(scene.source_end_seconds, SOURCE_TIMEBASE) - seconds_to_ticks(start, SOURCE_TIMEBASE)
+        return source_ticks_to_output_ticks(source_ticks, settings.timebase)
+    if duration is not None:
+        return seconds_to_ticks(duration, settings.timebase)
     characters = len(scene.headline or "") + len(scene.supporting_text or "") + sum(
         len(item) for item in scene.items
     )
@@ -906,7 +907,7 @@ def _set_current_scene_timing(
         }
 
 
-async def _resolve_scene_source(
+async def _select_scene_source(
     scene: CompositionSceneAuthoring,
     facts: dict[UUID, dict[str, Any]],
 ) -> tuple[CompositionSceneAuthoring, tuple]:
@@ -945,6 +946,37 @@ async def _resolve_scene_source(
     )
 
 
+async def _resolve_scene_source(
+    scene: CompositionSceneAuthoring,
+    facts: dict[UUID, dict[str, Any]],
+    settings: VersionSettings,
+) -> tuple[CompositionSceneAuthoring, tuple, bool]:
+    scene, sentences = await _select_scene_source(scene, facts)
+    fact = facts.get(scene.snapshot_id) or {}
+    measured = fact.get("duration_ticks")
+    if fact.get("kind") != "video" or not measured:
+        return scene, sentences, False
+
+    start = seconds_to_ticks(scene.source_start_seconds or 0, SOURCE_TIMEBASE)
+    ends = []
+    if scene.source_end_seconds is not None:
+        ends.append(seconds_to_ticks(scene.source_end_seconds, SOURCE_TIMEBASE))
+    duration = getattr(scene, "duration_seconds", None)
+    if duration is not None:
+        ends.append(start + seconds_to_ticks(duration, SOURCE_TIMEBASE))
+    if not ends:
+        ends.append(start + output_ticks_to_source_ticks(_scene_reading_ticks(scene, settings), settings.timebase))
+
+    # Normalize only an end-of-file rounding discrepancy. Conflicting shorter
+    # windows and real overruns still pass through the strict 1x checks.
+    if start < measured and min(ends) >= measured and 0 < max(ends) - measured <= SOURCE_TIMEBASE // 20:
+        updates = {"source_start_seconds": start / SOURCE_TIMEBASE, "source_end_seconds": measured / SOURCE_TIMEBASE}
+        if duration is not None:
+            updates["duration_seconds"] = (measured - start) / SOURCE_TIMEBASE
+        return scene.model_copy(update=updates), sentences, True
+    return scene, sentences, False
+
+
 async def _expand_scene_authoring(
     content: dict[str, Any],
     scene: CompositionSceneAuthoring,
@@ -953,9 +985,9 @@ async def _expand_scene_authoring(
     *,
     caption_sentences: tuple | None = None,
 ) -> dict[str, Any]:
-    if caption_sentences is None:
-        scene, caption_sentences = await _resolve_scene_source(scene, facts)
     settings = VersionSettings.model_validate(content["settings"])
+    if caption_sentences is None:
+        scene, caption_sentences, _ = await _resolve_scene_source(scene, facts, settings)
     _set_current_scene_timing(content, scene.scene_id, _scene_reading_ticks(scene, settings))
     candidate = CompositionContent.model_validate(content)
     current = next(item for item in candidate.scenes if item.scene_id == scene.scene_id)
@@ -1032,9 +1064,7 @@ async def _expand_scene_authoring(
                 reject(f"Video source window exceeds the measured end at {duration_ticks / SOURCE_TIMEBASE}s. "
                        "Use that exact end for the full source at its original speed.",
                        ["scene", "source_end_seconds"], "source_too_short")
-            if source_end - source_start != output_ticks_to_source_ticks(
-                current.range.duration, settings.timebase,
-            ):
+            if source_ticks_to_output_ticks(source_end - source_start, settings.timebase) != current.range.duration:
                 reject("video source window must match the Scene duration at 1x", ["scene", "source_end_seconds"], "source_duration_mismatch")
             source_range = TimeRange(start=source_start, end=source_end)
         animations = []

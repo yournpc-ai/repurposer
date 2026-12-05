@@ -727,6 +727,7 @@ export function resolveAudioBus(role: AudioBus | "dialogue" | "effect"): AudioBu
 export const transitionKinds = ["crossfade", "whip_pan", "wipe_reveal", "zoom_through", "iris_focus"] as const;
 
 export const stylePresetIds = [
+  "custom",
   "institutional_dark",
   "swiss_paper",
   "vox_editorial",

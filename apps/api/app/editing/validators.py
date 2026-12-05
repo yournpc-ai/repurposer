@@ -14,6 +14,7 @@ from uuid import UUID
 
 from app.editing.alignment import clip_time_at_source_tick
 from app.editing.animation import derive_text_parts
+from app.editing.sources import video_has_audio_stream
 from app.editing.fonts import LAYOUT_VERSION, SEGMENTATION_VERSION, font_resources
 from app.editing.schemas import (
     Animation,
@@ -237,7 +238,8 @@ def _validate_clip_source(
         isinstance(obj, SpeechObject) and obj.alignment is not None
     ):
         expected_kind = "video" if isinstance(obj, VideoObject) else "audio"
-        if facts["kind"] != expected_kind:
+        extracted_audio = isinstance(obj, AudioObject) and facts["kind"] == "video" and video_has_audio_stream(facts.get("meta"))
+        if facts["kind"] != expected_kind and not extracted_audio:
             _fail(
                 problems,
                 f"clip {clip.clip_id}: {expected_kind} object bound to a {facts['kind']} snapshot",

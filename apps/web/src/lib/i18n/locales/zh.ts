@@ -190,7 +190,7 @@ const zh: Resources = {
     newChat: "新对话",
     heroQuestion: "你好，我是 Rookie，今天想做点什么？",
     placeholderPrompts: [
-      "用这几张产品截图，剪一支 25 秒无旁白强鼓点发布片",
+      "描述你想做的视频，或输入 @ 引用素材。",
       "根据我的官网链接，做一支暖黑影棚风产品宣传片",
       "把这段品牌文案做成 15 秒高对比动态文字短片",
     ],
@@ -679,11 +679,10 @@ const zh: Resources = {
   },
   // @-提及系统（MENTIONS §4）：picker 文案与类型名。
   skills: {
-    external: "外部 Skill",
+    external: "模板",
     picker: {
-      creationModes: "创作模式",
-      templates: "我的与精选模板",
       styles: {
+        custom: "自定义",
         institutional_dark: "深墨权威",
         swiss_paper: "瑞士纸面",
         vox_editorial: "Vox 报刊",
@@ -702,7 +701,6 @@ const zh: Resources = {
       loadError: "加载槽位预览失败",
       retry: "重试",
     },
-    acceptPrompt: "Tab 填入",
     builtin: {
       "promo-video": {
         name: "宣传视频制作",
@@ -2099,11 +2097,8 @@ const zh: Resources = {
     planVersion: "计划 v{{n}}",
     versionRestore: "恢复此版本",
     versionRestored: "已恢复为计划 v{{n}}——它是当前计划了。",
-    // 修改态的 @ 候选包括素材与产物；首次创作态只有素材。两种形态都提供
-    // 同一个 / Skill picker，不宣传不存在的 # 入口。
-    chatPlaceholder: "输入 @ 引用素材或产物，输入 / 选用创作模板。",
-    // full 形态（首次 run 前）专用：@ 候选只有素材。
-    chatPlaceholderAssets: "描述你想做什么，输入 @ 引用素材，输入 / 选用创作模板。",
+    chatPlaceholder: "描述你想怎么剪，或输入 @ 引用素材或作品。",
+    chatPlaceholderAssets: "描述你想做的视频，或输入 @ 引用素材。",
     attachFiles: "上传文件",
     retryUpload: "重试上传",
     removeAttachment: "移除附件",
@@ -2179,7 +2174,7 @@ const zh: Resources = {
     composer: {
       promptTitle: "说出想法或贴上官网链接",
       promptDesc:
-        "直接描述想要的成片或粘贴网站链接。输入 @ 引用已上传素材，输入 / 选用创作模板。",
+        "直接描述想要的成片或粘贴网站链接。输入 @ 引用已上传素材。",
       assetsTitle: "随时补充参考素材",
       assetsDesc:
         "支持视频、图片、音频或文稿；手头没有素材也可以跳过，直接发网址或想法开剪。",

@@ -161,12 +161,10 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     if selected and last_preview.get("version_id") == selected["version_id"]:
         context["observed_preview"] = last_preview
     from app.chat.editor_create import media_generation_forbidden, voice_generation_forbidden
-    from app.editing.catalog import editor_catalog_guidance
     from app.tools.video.design import explicit_design_constraints
 
     statements = facts.get("guard_statements", ())
     context["available_skills"] = facts.get("available_skills", [])
-    context["creative_catalog"] = {"style_presets": editor_catalog_guidance()["style_presets"]}
     context["has_composition"] = bool(work_count or facts.get("version_saved"))
     context["delivery_completed"] = bool((facts.get("delivered") or {}).get("delivered_to_chat"))
     context["constraints"] = {

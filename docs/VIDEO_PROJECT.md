@@ -10,7 +10,7 @@
 2. **CompositionVersion 在后台自动保存不可变修改历史。** 每次成功编辑经唯一写口推进当前指针，为 CAS、幂等重放、恢复与导出固定内容。设置、素材引用、Scenes 与 Timeline 均由版本承载。
 3. **Track 上是 Clip，Clip 内是 Object**；Animation 统一作用于 Object 属性，Transition 表达 Clip 之间的衔接。
 4. **Storyboard 是 CompositionVersion 的分镜读面**，不是第二份可独立修改的作品数据。
-5. 只有用户的显式 Skill 选择会产生 `request.skill`，自由对话由 Agent 从 `available_skills` 选择方法并用 `load_skill` 按需读取。**`/promo-video` 绑定部署方固定的 Shotcraft 版本**。技能方法通过 Chat 读取，共用作品版本与原生编辑工具。
+5. Home 样片可提交结构化参考或模板版本。自由对话从自然语言、附件和 @ 引用开始，Agent 从 `available_skills` 静默按需 `load_skill`，所有入口共用作品版本与编辑工具。
 6. **Chat 接收用户目标**。Agent 选择原生工具，Worker 执行各自领域的后台工作。
 7. **video-spec 是唯一在线渲染契约**，renderer-neutral；旧 ClipSpec 与 Film 实现已退出，不建设第三套永久视频架构。
 8. **不为旧 FilmStoryboard、film-spec、ClipSpec 或旧项目内容建设迁移层**。旧 Film 与 Clip 的实现已删除；保留新 CompositionVersion、素材和必要共享血缘，退役产物只做定向清理。
@@ -263,7 +263,7 @@ Object 负责内容、布局和表现，Clip 负责时间与轨道。
 - SpeechObject：`text` 是旁白原文唯一来源，另存声音绑定与合成 provenance；Scene 和分镜表引用该文本，制作后才解析成可渲染音频。
 - GeneratorObject：专用于需要上游烘焙或模型生成固定媒体的对象，保留可审阅来源及参数，准备后解析为图片/视频参与合成；当前承载受控 `draw-2d`、隔离部署下的 `remotion-project`与 `image-generation` 单图请求。生命周期见 §4.3.2/§8.1.1。
 
-每个 Object 有稳定 `object_id` 和类型 `kind`。视觉属性明确 layout box、transform origin、相对 position/scale/rotation、opacity、style/effects；音频使用 gain/pan/effects，不强套视觉 transform。素材绑定由 Clip.source 与版本 sources 共同确定；WebObject 的 view/元素/取景选择必须属于该快照，不另存会独立漂移的素材身份。
+每个 Object 有稳定 `object_id` 和类型 `kind`。视觉属性明确 layout box、transform origin、相对 position/scale/rotation、opacity、style/effects；音频使用 gain/pan/effects，不强套视觉 transform。`insert_audio` 可将有音频流和实测时长的可访问视频快照作为独立音轨来源。实拍幕按原速取段时，片尾舍入超出至多 0.05 秒可夹紧至实测末端，并同步校正输出刻度；起点到达末端或超出超过 0.05 秒时拒绝写入。素材绑定由 Clip.source 与版本 sources 共同确定；WebObject 的 view/元素/取景选择必须属于该快照，不另存会独立漂移的素材身份。
 
 ASR words/segments、源窗与来源关系属于素材快照或带输入 provenance 的派生事实。原片 ASR 与 READY 配音对齐分别生成普通 caption Track 上的原生 TextObject；冻结配音素材由普通 AudioObject 引用，默认使用 dialogue 轨。服务端按真实词轴派生并校验初始 source_range，Composition 保存固定 layout/fit/transform。旧式二次裁短不在本批实现，旧自动跟拍、说话人切镜、crop_track、独立 Clip 工具、编辑器与 ClipSpec 不再承接或产生新写入。
 
@@ -298,7 +298,7 @@ Scene 只组织叙事范围，不限定为“文字幕/网页幕/视频幕”，
 | --- | --- |
 | HTML/WebGL 渲染与动效内核 | 宿主按作品绝对帧定位。渲染器用 `@rookie/motion-math` 求几何与排印参数，同步提交 DOM/SVG 或显式绘制 WebGL 后完成 seek。对象身份与时间窗归属 `CompositionVersion`。 |
 | FCP 多轨原子时间轴与 Word Ruler | 视觉、人声、字幕、音乐和音效独立落位。逐词激活读取作品时间的半开窗 `[start_s, end_s)`。 |
-| Style System v2 | `StyleGuideV2` 记录调色、主题极性、字体轴、生图媒介、光影质感和运动曲线。`auto` 接受自动选风，`custom` 可通过 Add style 的 `reference_asset_ids` 引用素材。 |
+| Style System v2 | `StyleGuideV2` 记录调色、主题极性、字体轴、生图媒介、光影质感和运动曲线。`auto` 接受自动选风，`custom` 可通过 Add style 的 `reference_asset_ids` 引用素材。作品风格声明可用 `preset_id="custom"` 与自由画布色、强调色、明暗及底纹，Python 与 TypeScript 逐字段解析一致。 |
 | 导演总账本、Skills 与视觉自检 | 导演结合剧情逐段决定构图、切点和字幕密度，编排时间轴与原语。总账本记录决策，Contact Sheet 与版本对照用于审片。 |
 
 ### 4.3.3 原语组合
@@ -542,10 +542,10 @@ Composition 的持续修订使用一套与 Skill、模板和具体影片无关�
 
 VideoTemplate/Preset 实例化后展开进 CompositionVersion；之后修改 Skill 或 Template 不暗中改变旧作品，Renderer 也不依赖 Skill 仍存在。
 
-内部视频 Skill 保存创作方法、参考资源与固定来源；`/promo-video` 使用部署方选定的 Shotcraft 版本，不读取仓库自研 Promo 模板。Preset 只在原生对象不足以表达画面或用户明确选择时展开，音乐与配音以普通 AudioObject 落轨并参与时间内核。用户明确关闭声音不得被默认值重开；公开上架仍要求实际画面与声音均完成验收。
+内部视频 Skill 保存创作方法、参考资源与固定来源；`promo-video` 使用部署方选定的 Shotcraft 版本，不读取仓库自研 Promo 模板。Preset 只在原生对象不足以表达画面或用户明确选择时展开，音乐与配音以普通 AudioObject 落轨并参与时间内核。用户明确关闭声音不得被默认值重开；公开上架仍要求实际画面与声音均完成验收。
 
 
-### 7.2 `/promo-video` 使用部署方固定 Shotcraft
+### 7.2 `promo-video` 使用部署方固定 Shotcraft
 
 发布目录为 `<MANAGED_SKILL_ROOT>/promo-video/<version>/`，当前目录版本由 `MANAGED_SKILL_VERSIONS` 选择，已绑定作品沿用自己的版本引用。部署方内部完成安装和注册，用户不安装包，不恢复仓库自研 Promo，也不增加新的 Skill 商店或自助安装路径。
 
@@ -564,13 +564,13 @@ VideoTemplate/Preset 实例化后展开进 CompositionVersion；之后修改 Ski
 
 ### 7.4 Skill 调用与 Home 入口
 
-- 通过 `/` 打开 Skill picker，可选择内置创作方法或有权限访问的模板。选择项以可见标签随消息提交，服务端核验版本与访问权限。
+- Composer 接受自然语言、附件和 @ 引用。Home 样片绑定的参考随首条消息提交，服务端核验版本与访问权限。
 - **Composition 级脱敏（`templatize_composition`）**。所有者向 `POST /api/v1/skills/templatize` 提交 `composition_version_id`。默认审核全部保留资产，缺权返回 422 与逐 Clip 的 `blocking_issues`。`publish_ready_check=false` 可查看审核结果，`save=true` 仅将审核通过的包保存为不可变 `SkillVersion`。通用包采用 `composition_template_v1`，含真实 video/image/text 槽位、刻度级剪辑时间、署名和素材摘要。保存后的能力标识为 `composition_template_v1`。
 - **首页换料。** 有已发布模板时，`Templates` 独立标签中的 `Use template` 读取该 Skill 版本的 `slot-preview`，按编号上传视频、图片或填写文本。提交后按同一版本实例化可编辑作品。服务端核对模板包内资产的 SHA-256，冻结当前项目的替换媒体，并按原源窗、转场余量与变速曲线计算每个视频槽的最短时长。其他标签的 `Use prompt` 仅预填提示词。
 - 在 `apps/api` 下运行 `uv run python scripts/templatize_composition.py --owner-id UUID --composition-version-id UUID --out-dir DIR`，得到 `blueprint.json`、`demo_video_spec.json` 与 `assets/`。图片用编号 PNG，视频用同图的 PyAV 无声定帧 MP4 承载原源窗和变速。加 `--render` 可通过本地 Render 导出 `demo.mp4`。
-- 动态文字（`/text-animation`）以节拍/音乐网格作为主时钟（不强加旁白），可组合画风、排印动效与节拍音效。文字目录提供 10 套现役样式。纯观点、金句或宣发文案即可独立成片，严禁虚构引证/数据或仅为纯色抽象背景调用付费 `generate_image`。文字动画首稿支持 Scene 内独立时间窗、字号/字重、位置与入场的多个 text_beats，各自展开为原生 TextObject/Clip；逐字保留来源顺序，校验时间窗、画布范围与基本阅读时长。首稿使用 Agent 选定的原生文字/图形、配色、对齐与运动；不按 Skill 身份覆盖为固定深色舞台、第二幕关键词染色、末幕打字机或固定点击音。Preset 只在用户明确选择时展开，不自动混用 word/grapheme 层级。段落数不等于固定 Scene 数；既有版本保持不可变，新设计按当前方法生成。
+- 动态文字以节拍/音乐网格作为主时钟（不强加旁白），可组合画风、排印动效与节拍音效。文字目录提供 10 套现役样式。纯观点、金句或宣发文案即可独立成片，严禁虚构引证/数据或仅为纯色抽象背景调用付费 `generate_image`。文字动画首稿支持 Scene 内独立时间窗、字号/字重、位置与入场的多个 text_beats，各自展开为原生 TextObject/Clip；逐字保留来源顺序，校验时间窗、画布范围与基本阅读时长。首稿使用 Agent 选定的原生文字/图形、配色、对齐与运动；不按 Skill 身份覆盖为固定深色舞台、第二幕关键词染色、末幕打字机或固定点击音。Preset 只在用户明确选择时展开，不自动混用 word/grapheme 层级。段落数不等于固定 Scene 数；既有版本保持不可变，新设计按当前方法生成。
 - 每个作品至多绑定一个 Skill 版本。保存版保留不可变 Skill 引用、实际来源、声明 Generator 资源和用户明确约束的 provenance；完整重设计与普通修订继承出生血缘，历史空值不伪造回填。包内方法、幕纲与镜头卡只是按需读取的创作证据，不是另一套模型提交协议；Prompt 不复制包注册表。
-- Home 的叠图、构图与裁剪示例只预填可编辑文字，保留用户已选的 Skill。Agent 依据目标和素材自主判断，可从内置及本人导入的方法目录按需加载 Skill；显式选择锁定版本。公开展示某种 Skill 的实际成片时，须能追溯素材、版本、授权与交付，并实际检验所声称的画面、音乐、音效或旁白。
+- Home 的叠图、构图与裁剪示例只预填可编辑文字，保留卡片绑定的参考版本。Agent 依据目标和素材自主判断，可从内置及本人导入的方法目录按需加载 Skill；显式选择锁定版本。公开展示某种 Skill 的实际成片时，须能追溯素材、版本、授权与交付，并实际检验所声称的画面、音乐、音效或旁白。
 
 - 新 opening 只消费用户提交的 request.skill，服务端核验版本和访问权。未选择时，Agent 直接使用原生工具。历史版本保留创建时的 provenance。
 - Strict/Adaptive 只约束首版设计。CompositionVersion 出生后，后续时间、内容与 Generator 修订使用对应原生编辑工具，不重新执行 Skill；`skill_provenance` 仅保留来源血缘。制作完成由既有 delivery 正文 + Output 卡收口，不自动打开 Workbench/Inspector 或固定追加下一步建议；后续创作与修订动作仍回到普通 Chat。

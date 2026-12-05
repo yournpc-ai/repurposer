@@ -214,6 +214,22 @@ async def test_generic_scene_video_window_preserves_each_timebase_and_fails_clos
     assert clip["source"]["source_range"] == {"start": 90000, "end": 450000}
     assert clip["object"]["kind"] == "video"
 
+    # One source tick beyond 50 ms is a real overrun, even on a different output clock.
+    facts[VIDEO_ID]["duration_ticks"] = 465001
+    for overrun in [4500, 4501, 90000]:
+        near_end = scene.model_copy(update={"source_end_seconds": (465001 + overrun) / 90000})
+        if overrun <= 4500:
+            aligned = await _expand_scene_authoring(deepcopy(content), near_end, facts)
+            placed = aligned["timeline"]["tracks"][0]["clips"][0]
+            assert placed["source"]["source_range"]["end"] == 465001
+            assert placed["range"]["end"] == 187501
+        else:
+            with pytest.raises(CandidateDesignError, match="measured end"):
+                await _expand_scene_authoring(deepcopy(content), near_end, facts)
+    at_end = scene.model_copy(update={"source_start_seconds": 465001 / 90000, "source_end_seconds": 5.18})
+    with pytest.raises(CandidateDesignError, match="measured end"):
+        await _expand_scene_authoring(deepcopy(content), at_end, facts)
+
     original = deepcopy(content)
     with pytest.raises(CandidateDesignError) as raised:
         await _expand_scene_authoring(

@@ -57,7 +57,7 @@ Use Hugeicons (`@/components/ui/icons` or `@hugeicons/core-free-icons` for affec
 
 ## Composer、Chat 与产品定位
 
-Repurposer 是通过自然语言操作持久视频工程的专业 AI 剪辑师。用户提供目标与素材，Agent 定位对象、执行编辑、观察并续改。保留 MentionEditor、附件、显式 Skill、原问题、费用授权、Stop 和按版本回放。仅在必要决定阻塞时提问。分镜按需展示，历史交付始终钉住原 Output。通用 UI 用 Clean，布局用 Tailwind，过渡用 Motion。
+Repurposer 是通过自然语言操作持久视频工程的专业 AI 剪辑师。用户提供目标与素材，Agent 定位对象、执行编辑、观察并续改。Composer 以自然语言、附件和 @ 引用接收意图，Home 样片可随首条消息绑定结构化模板。保留原问题、费用授权、Stop 和按版本回放。仅在必要决定阻塞时提问。分镜按需展示，历史交付始终钉住原 Output。通用 UI 用 Clean，布局用 Tailwind，过渡用 Motion。
 
 正式产品能力按 Chat-Origin End-to-End 验收：同一真实 Chat 从 Provider 工具调用追到不可变版本、实际播放或交付，再验证续改与恢复。隔离测试只证明测到的边界。施工先按 [Agent 总合同](docs/tasks/new-agent.md) 扩展现有 ToolLoop。视觉来源与原生图层 边界见 [作品模型](docs/VIDEO_PROJECT.md)，共享纯 TS 音效引擎与声音合同见 [声音合同](docs/MUSIC_ARCHITECTURE.md)，当前视频引擎与全品类创作主规划见 [下一代视频引擎与创作主规划](docs/tasks/nextgen-video-engine-and-creation-plan.md)。禁止恢复 Plan、DAG 或 Graph 创作协议，也不为动效和音效另建执行、播放或交付链。
 
@@ -115,7 +115,7 @@ t("home.allProjects", { count: projects.length })
 
 ## Persona Skin Block (brand)
 
-历史 Persona 深链仍可编辑 `brand`、预览皮肤并保存，`brand: null` 使用系统默认。保留片头尾素材、曲库选择、归属与删除保护。Home 的普通剪辑示例仅预填文字，首条消息使用用户实际提交的素材及显式 Skill。
+历史 Persona 深链仍可编辑 `brand`、预览皮肤并保存，`brand: null` 使用系统默认。保留片头尾素材、曲库选择、归属与删除保护。Home 的普通剪辑示例仅预填文字，首条消息使用用户实际提交的素材与 Home 卡片绑定的参考版本。
 
 ## Persona Voice Block (voice)
 
@@ -125,7 +125,7 @@ t("home.allProjects", { count: projects.length })
 
 原生作品从 `video-spec` 编译为可寻帧 HTML。CDP 逐帧导出，Live Workbench 按版本和摘要挂载沙箱 iframe。画面按幕缓存，标准 FFmpeg 将人声（voice）、音乐（music）、设计音效（sfx）与实录拟音（foley）混合后独立缓存。生产链路使用运动数学包的蒙版、排印与运动曲线。当前正在按 [跨会话总进度章程](docs/tasks/nextgen-video-engine-and-creation-plan.md) 执行 Wave 0–3 新代收口：workspace 包统一使用 `@rookie/*`、彻底退役 Remotion / `GeneratorObject`（收敛到纯 HTML `SceneProgram` 与 Asset-first 生成入库）、TOS 严格区分 `{user_id}/library/` 用户永久资产库与 `{user_id}/projects/{project_id}/` 项目目录，并统一 `Use template` 与 `Use prompt` 入口。[渲染合同](docs/RENDERING.md)
 
-Agent 从参考片与许可明确的视觉素材取证，按导演总账本组合镜头；Skill 以细粒度具体场景拆解、提供 `/` 专属占位提示并坚持启发式参考菜单（不做死板禁令）。历史 Output 固定原版本与字节，原生文字、字幕、声音可独立修改。[当前总章程](docs/tasks/nextgen-video-engine-and-creation-plan.md)
+Agent 从参考片与许可明确的视觉素材取证，按导演总账本组合镜头；Agent 从后台工艺索引静默按需读取方法，用自然语言说明剪辑效果。Style v2 支持自定配色、明暗与底纹，Python 和 TypeScript 从同一风格声明解析可读文字色。历史 Output 固定原版本与字节，原生文字、字幕、声音可独立修改。[当前总章程](docs/tasks/nextgen-video-engine-and-creation-plan.md)
 
 
 ## Error Handling & Toasts

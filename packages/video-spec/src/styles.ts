@@ -7,6 +7,7 @@ import {
 } from "./textPresets";
 
 export type StylePresetId =
+  | "custom"
   | "institutional_dark"
   | "swiss_paper"
   | "vox_editorial"
@@ -42,7 +43,7 @@ export type StyleTransitionKind =
   | "iris_focus";
 
 export interface CompositionStyleInput {
-  preset_id: StylePresetId;
+  preset_id?: StylePresetId;
   accent_color?: string | null;
   canvas_bg?: string | null;
   backdrop_style?: BackdropStyle | null;
@@ -77,7 +78,7 @@ export interface ResolvedStyleTokens {
  * Mirrors apps/api/app/editing/styles.py STYLE_PRESETS verbatim.
  * Verified for exact zero-drift parity in Python core tests via Node subprocess.
  */
-export const STYLE_PRESETS: Record<StylePresetId, ResolvedStyleTokens> = {
+export const STYLE_PRESETS: Record<Exclude<StylePresetId, "custom">, ResolvedStyleTokens> = {
   institutional_dark: {
     preset_id: "institutional_dark",
     theme: "dark",
@@ -239,12 +240,13 @@ export function ensureContrastText(
   surfaceBg: string,
   darkSurface: boolean,
   minRatio = 4.5,
+  darkInk = "#111820",
 ): string {
   const base = fgHex.toUpperCase();
   if (contrastRatio(base, canvasBg) >= minRatio && contrastRatio(base, surfaceBg) >= minRatio) {
     return base;
   }
-  const target = darkSurface ? "#FFFFFF" : "#111820";
+  const target = darkSurface ? "#FFFFFF" : darkInk;
   for (let step = 1; step <= 20; step += 1) {
     const candidate = mixHex(base, target, step / 20);
     if (
@@ -258,6 +260,28 @@ export function ensureContrastText(
 }
 
 export function resolveStyleTokens(style: CompositionStyleInput): ResolvedStyleTokens {
+  if (style.preset_id == null || style.preset_id === "custom") {
+    const canvas = (style.canvas_bg ?? THEME_BASES[style.theme ?? "dark"].canvas_bg).toUpperCase();
+    const ink = pickContrastInk(canvas, "#000000");
+    const dark = ink === "#FFFFFF";
+    const theme = style.theme ?? (dark ? "dark" : "light");
+    const base = THEME_BASES[dark ? "dark" : "light"];
+    const surface = style.canvas_bg ? mixHex(canvas, dark ? "#000000" : "#FFFFFF", 0.08) : base.surface_bg;
+    const accent = (style.accent_color ?? base.secondary_ink).toUpperCase();
+    const readable = (color: string) => ensureContrastText(color, canvas, surface, dark, 4.5, "#000000");
+    const caption = cloneTextStylePresetToken(TEXT_STYLE_PRESETS.minimal_ink);
+    caption.color = readable(base.ink);
+    caption.secondary_line_opacity = 1;
+    return {
+      preset_id: "custom", theme, backdrop_style: style.backdrop_style ?? "clean",
+      canvas_bg: canvas, surface_bg: surface, ink: caption.color,
+      secondary_ink: readable(base.secondary_ink), line_color: mixHex(canvas, ink, 0.20),
+      accent, accent_secondary: mixHex(accent, ink, 0.25),
+      accent_ink: pickContrastInk(accent, "#000000"), accent_text: readable(accent),
+      card_treatment: "minimal_hairline", headline_treatment: "clean", heading_weight: 700,
+      default_transition: "crossfade", caption_style: caption,
+    };
+  }
   const preset = STYLE_PRESETS[style.preset_id];
   const tokens: ResolvedStyleTokens = {
     ...preset,

@@ -129,11 +129,7 @@ class CreateVideoArgs(BaseModel):
     style_preset: StylePresetId | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
-        description=(
-            "Orthogonal film visual grammar preset (institutional_dark, swiss_paper, vox_editorial, kinetic_anime). "
-            "Independent of website light/dark polarity: pick the preset matching the chosen creative direction; "
-            "it owns the film's default canvas polarity, typography feel, and surface rhythm."
-        ),
+        description="Use custom for an original palette, or choose a named visual starting point.",
     )
     accent_color: str | None = Field(
         default=None,
@@ -145,10 +141,7 @@ class CreateVideoArgs(BaseModel):
         default=None,
         pattern=r"^#[0-9A-Fa-f]{6}$",
         exclude_if=lambda v: v is None,
-        description=(
-            "Optional hex canvas background override ONLY when intentionally mirroring the website's exact surface color. "
-            "Omit to let style_preset own the film's canvas polarity (e.g. obsidian dark for institutional_dark, paper white for swiss_paper)."
-        ),
+        description="Optional hex canvas background for the chosen visual direction.",
     )
     voice_id: str | None = Field(
         default=None,
@@ -395,6 +388,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
 
     text = getattr(turn, "text", "") or opening.content or ""
     required = explicit_design_constraints(text, brief=turn.project.pending_brief, statements=statements)
+    clamped_scenes = marker.get("clamped_scenes", []) if marker else []
     narration_phrase_map = marker.get("narration_phrases", {}) if marker else {}
     if marker:
         if marker["fingerprint"] != fingerprint:
@@ -465,11 +459,11 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         width, height = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[args.aspect]
         comp_style = (
             CompositionStyle(
-                preset_id=args.style_preset,
+                preset_id=args.style_preset or "custom",
                 accent_color=args.accent_color,
                 canvas_bg=args.canvas_bg,
             )
-            if args.style_preset is not None
+            if args.style_preset or args.accent_color or args.canvas_bg
             else None
         )
         effective_bg = args.background
@@ -502,9 +496,11 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
 
         async def append_shot(content: dict, index: int, act: FirstShot) -> dict:
             nonlocal synthesized_shot_narration
-            shot, sentences = await _resolve_scene_source(act, facts)
+            shot, sentences, clamped = await _resolve_scene_source(act, facts, version_settings)
             source_duration = _scene_reading_ticks(shot, version_settings)
             scene_id = f"scene_{index + 1}"
+            if clamped:
+                clamped_scenes.append(scene_id)
             shot_rate = version_settings.timebase
             shot_narr_prep: dict[str, Any] | None = None
             shot_eff_lang: str | None = None
@@ -810,6 +806,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         opening.intent = {**(opening.intent or {}), "editor_commits": [*markers, {
             "request": identity, "tool": "create_video", "fingerprint": fingerprint,
             "activity_row": str(activity) if activity else None,
+            **({"clamped_scenes": clamped_scenes} if clamped_scenes else {}),
             **({"narration_phrases": narration_phrase_map} if narration_phrase_map else {}),
         }]}
         _, saved, _ = await apply_composition_edits(db, owner_id=owner, origin_project_id=project,
@@ -874,6 +871,7 @@ async def create_video(db, turn, args: CreateVideoArgs, *, statements=()):
         "version": saved.version,
         "content_digest": saved.content_digest,
         "duration_seconds": total_duration_seconds,
+        **({"clamped_to_measured_end": True, "clamped_scenes": clamped_scenes} if clamped_scenes else {}),
         "workbench_link": f"#workbench:version/{saved.id}",
         "storyboard_link": f"#workbench:storyboard/{saved.id}",
         "saved": True,

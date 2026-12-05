@@ -61,6 +61,7 @@ async def test_launch_from_free_text_through_saved_template(database, monkeypatc
     async with full_api_client(database, owner) as client:
         await post(client, pid, "按鼓点给产品做一条无旁白发布片。")
         assert "available_skills" in wire(llm, 0) and "minimalist-product-ad" in wire(llm, 0)
+        assert "creative_catalog" not in wire(llm, 0)
         pack = SKILL_REGISTRY["minimalist-product-ad"]
         assert all(pack.body not in str(m["content"]) for m in llm.calls[0]["messages"])
         loaded = json.loads(next(m["content"] for m in llm.calls[1]["messages"]

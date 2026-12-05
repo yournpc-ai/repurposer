@@ -4,9 +4,9 @@ import { resolveAudioBus, videoSpecSchema, videoStyleSchema } from "./schema";
 import { resolveStyleTokens, STYLE_PRESETS } from "./styles";
 
 test("all resolved caption presets retain their finish in the render contract", () => {
-  for (const { preset_id } of Object.values(STYLE_PRESETS)) {
-    const { caption_style } = videoStyleSchema.parse(resolveStyleTokens({ preset_id }));
-    assert.equal(caption_style.finish, STYLE_PRESETS[preset_id].caption_style.finish);
+  for (const preset of Object.values(STYLE_PRESETS)) {
+    const { caption_style } = videoStyleSchema.parse(resolveStyleTokens({ preset_id: preset.preset_id }));
+    assert.equal(caption_style.finish, preset.caption_style.finish);
   }
 });
 

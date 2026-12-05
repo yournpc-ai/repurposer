@@ -1,8 +1,6 @@
 "use client"
 
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -21,7 +19,6 @@ import {
   type RuntimeObjectTarget,
   type MentionContext,
 } from "@/lib/mentions"
-import { useTranslation } from "react-i18next"
 import i18n from "@/lib/i18n"
 import { formatMediaTimeMs, type MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import { cn } from "@/lib/utils"
@@ -31,18 +28,10 @@ import {
   SKILL_CHIP_CLASS_NAME,
   skillChipLabel,
 } from "@/components/composer/SkillChip"
-import { SkillPicker } from "@/components/composer/SkillPicker"
 import {
   skillDisplayName,
-  skillTriggerQuery,
   type SkillOption,
 } from "@/lib/skills"
-
-const LazySlotPreviewDialog = lazy(() =>
-  import("@/components/skills/SlotPreviewDialog").then((m) => ({
-    default: m.SlotPreviewDialog,
-  })),
-)
 
 /**
  * 提及编辑器 (MentionEditor) — the full-form mention input (docs/tasks/
@@ -180,14 +169,6 @@ function selectSlot(editor: HTMLElement, slot: Element) {
   selection?.addRange(range)
 }
 
-function caretBeforeHint(hint: HTMLElement, selection: Selection) {
-  if (!hint.isConnected || !selection.isCollapsed || !selection.rangeCount) return false
-  const before = document.createRange()
-  before.setStartBefore(hint)
-  before.collapse(true)
-  return before.compareBoundaryPoints(Range.START_TO_START, selection.getRangeAt(0)) === 0
-}
-
 export function MentionEditor({
   placeholder,
   disabled,
@@ -200,16 +181,8 @@ export function MentionEditor({
   "data-tour": dataTour,
   ref,
 }: MentionEditorProps) {
-  const { t, i18n: locale } = useTranslation()
   const editorRef = useRef<HTMLDivElement>(null)
-  const hintRef = useRef<HTMLSpanElement | null>(null)
-  const dismissHint = useCallback(() => {
-    editorRef.current?.removeAttribute("aria-description")
-    hintRef.current?.remove()
-    hintRef.current = null
-  }, [])
   const [picker, setPicker] = useState<{
-    kind: "mention" | "skill"
     query: string
     rect: DOMRect
   } | null>(null)
@@ -315,8 +288,6 @@ export function MentionEditor({
     [],
   )
 
-  /** Track the "@" and "/" triggers against the live selection: query = text
-   * between the trigger and the caret; either picker anchors to the caret. */
   const updatePicker = useCallback(() => {
     const el = editorRef.current
     const sel = window.getSelection()
@@ -336,22 +307,15 @@ export function MentionEditor({
       sel.anchorOffset,
     )
     const mentionMatch = beforeCaret.match(MENTION_TRIGGER)
-    const skillQuery = mentionMatch ? null : skillTriggerQuery(beforeCaret)
-    if (!mentionMatch && skillQuery === null) {
+    if (!mentionMatch) {
       setPicker(null)
       return
     }
     const rect = sel.getRangeAt(0).getBoundingClientRect()
-    setPicker(
-      mentionMatch
-        ? { kind: "mention", query: mentionMatch[1], rect }
-        : { kind: "skill", query: skillQuery ?? "", rect },
-    )
+    setPicker({ query: mentionMatch[1], rect })
   }, [])
 
-  /** Skill is also an inline non-editable node, but its green slash family is
-   * deliberately different from @. Serialization ignores the whole node: the
-   * structured reference rides selectedSkill, never the prompt or mentions. */
+  /** Card bindings display their name and serialize through the structured reference. */
   const buildSkillChip = useCallback(
     (option: SkillOption): HTMLSpanElement => {
       const chip = document.createElement("span")
@@ -370,41 +334,6 @@ export function MentionEditor({
       return chip
     },
     [],
-  )
-
-  const insertSkillChipAt = useCallback(
-    (range: Range, option: SkillOption) => {
-      const el = editorRef.current
-      el?.querySelectorAll(`[${SKILL_ATTR}]`).forEach((node) => node.remove())
-      dismissHint()
-      range.deleteContents()
-      const chip = buildSkillChip(option)
-      range.insertNode(chip)
-      const spacer = document.createTextNode(" ")
-      chip.after(spacer)
-      const prompt = option.prompt_placeholder?.[locale.language?.startsWith("zh") ? "zh" : "en"]
-      if (prompt) {
-        const hint = document.createElement("span")
-        hint.contentEditable = "false"
-        hint.setAttribute("aria-hidden", "true")
-        hint.className = "pointer-events-none select-none text-muted-foreground after:content-[attr(data-hint)]"
-        hint.dataset.prompt = prompt
-        hint.dataset.hint = `${prompt}  ·  ${t("skills.acceptPrompt")}`
-        spacer.after(hint)
-        hintRef.current = hint
-        el?.setAttribute("aria-description", hint.dataset.hint)
-      }
-      const sel = window.getSelection()
-      if (sel) {
-        const after = document.createRange()
-        after.setStartAfter(spacer)
-        after.collapse(true)
-        sel.removeAllRanges()
-        sel.addRange(after)
-      }
-      syncNow()
-    },
-    [buildSkillChip, dismissHint, locale.language, syncNow, t],
   )
 
   /** Insert a chip node at `range` (replacing its contents) and park the
@@ -533,55 +462,18 @@ export function MentionEditor({
     return true
   }, [])
 
-  const selectSkill = useCallback(
-    (option: SkillOption) => {
-      const el = editorRef.current
-      if (!el) return
-      el.focus()
-      normalizeEmpty(el)
-      const sel = window.getSelection()
-      let range: Range | null = null
-      if (
-        sel &&
-        sel.rangeCount > 0 &&
-        el.contains(sel.anchorNode) &&
-        sel.anchorNode?.nodeType === Node.TEXT_NODE
-      ) {
-        const node = sel.anchorNode as Text
-        const beforeCaret = (node.textContent ?? "").slice(0, sel.anchorOffset)
-        const query = skillTriggerQuery(beforeCaret)
-        if (query !== null) {
-          range = document.createRange()
-          range.setStart(node, sel.anchorOffset - query.length - 1)
-          range.setEnd(node, sel.anchorOffset)
-        }
-      }
-      if (!range) {
-        range = document.createRange()
-        range.selectNodeContents(el)
-        range.collapse(false)
-      }
-      insertSkillChipAt(range, option)
-      onSkillChange?.(option)
-      setPicker(null)
-      el.focus()
-    },
-    [insertSkillChipAt, onSkillChange],
-  )
-
   const clear = useCallback((options?: { preserveSkill?: boolean }) => {
     const el = editorRef.current
     const preserved = options?.preserveSkill
       ? el?.querySelector<HTMLElement>(`[${SKILL_ATTR}]`)
       : null
-    dismissHint()
     preserved?.remove()
     if (el) el.innerHTML = ""
     if (el && preserved) el.append(preserved, document.createTextNode(" "))
     setPicker(null)
     if (!options?.preserveSkill) onSkillChange?.(null)
     syncNow()
-  }, [dismissHint, onSkillChange, syncNow])
+  }, [onSkillChange, syncNow])
 
   /** Select a literal text run inside the editable (the recipe prefill's
    * visible blank). The DOM walker keeps this honest for the plain-text
@@ -646,20 +538,7 @@ export function MentionEditor({
       const el = e.currentTarget
       const selection = window.getSelection()
       if (!selection?.rangeCount) return
-      const hint = hintRef.current
       const caret = selection.getRangeAt(0).cloneRange()
-      if (hint?.dataset.prompt && caretBeforeHint(hint, selection)) {
-        e.preventDefault()
-        const text = document.createTextNode(hint.dataset.prompt)
-        hint.before(text)
-        dismissHint()
-        caret.setStartAfter(text)
-        caret.collapse(true)
-        selection.removeAllRanges()
-        selection.addRange(caret)
-        syncNow()
-        return
-      }
       caret.collapse(false)
       for (const slot of el.querySelectorAll("[data-brief-slot]")) {
         const next = document.createRange()
@@ -685,31 +564,29 @@ export function MentionEditor({
   }
 
   // Reconcile external bindings (Home card / rollback) without remounting or
-  // moving the caret. Picker selection has already inserted its exact node.
+  // moving the caret.
   useEffect(() => {
     const el = editorRef.current
     if (!el) return
     const existing = el.querySelector<HTMLElement>(`[${SKILL_ATTR}]`)
     if (!selectedSkill) {
       if (existing) {
-        dismissHint()
         existing.remove()
         syncNow()
       }
       return
     }
     if (existing?.dataset.skillChip === skillKey(selectedSkill)) return
-    dismissHint()
     const chip = buildSkillChip(selectedSkill)
     if (existing) {
       existing.replaceWith(chip)
     } else {
-      // A card-born binding leads the prefill: `/Skill prompt`. Do not move
+      // The card binding leads the prefill. Do not move
       // the selection — recipe placeholder selection belongs to the caller.
       el.prepend(chip, document.createTextNode(" "))
     }
     syncNow()
-  }, [buildSkillChip, dismissHint, selectedSkill, syncNow])
+  }, [buildSkillChip, selectedSkill, syncNow])
 
   // Close the picker when the selection leaves the editor entirely.
   useEffect(() => {
@@ -717,21 +594,14 @@ export function MentionEditor({
       const el = editorRef.current
       const sel = window.getSelection()
       if (el && sel?.anchorNode && !el.contains(sel.anchorNode)) setPicker(null)
-      const hint = hintRef.current
-      if (hint && (!sel || !caretBeforeHint(hint, sel))) dismissHint()
     }
     document.addEventListener("selectionchange", handler)
     return () => document.removeEventListener("selectionchange", handler)
-  }, [dismissHint])
-
-  const [slotPreviewTarget, setSlotPreviewTarget] = useState<{
-    skillVersionId: string
-    name: string
-  } | null>(null)
+  }, [])
 
   return (
     <>
-      {picker?.kind === "mention" && (
+      {picker && (
         <MentionPicker
           query={picker.query}
           position={picker.rect}
@@ -742,34 +612,6 @@ export function MentionEditor({
           }}
           onClose={() => setPicker(null)}
         />
-      )}
-      {picker?.kind === "skill" && (
-        <SkillPicker
-          query={picker.query}
-          position={picker.rect}
-          onSelect={selectSkill}
-          onClose={() => setPicker(null)}
-          onPreviewSlotPromo={(option) => {
-            if (option.reference.kind !== "external") return
-            setPicker(null)
-            setSlotPreviewTarget({
-              skillVersionId: option.reference.skill_version_id,
-              name: option.name,
-            })
-          }}
-        />
-      )}
-      {slotPreviewTarget && (
-        <Suspense fallback={null}>
-          <LazySlotPreviewDialog
-            open
-            onOpenChange={(nextOpen) => {
-              if (!nextOpen) setSlotPreviewTarget(null)
-            }}
-            skillVersionId={slotPreviewTarget.skillVersionId}
-            skillName={slotPreviewTarget.name}
-          />
-        </Suspense>
       )}
       {/* React renders NO children here — the DOM owns text and inline chips. */}
       <div
@@ -783,14 +625,11 @@ export function MentionEditor({
         data-slot="input-group-control"
         data-placeholder={placeholder}
         data-tour={dataTour}
-        onBeforeInput={dismissHint}
-        onCompositionStart={dismissHint}
         onCompositionEnd={() => {
           syncNow()
           updatePicker()
         }}
         onInput={(event) => {
-          dismissHint()
           if ((event.nativeEvent as InputEvent).isComposing) return
           syncNow()
           updatePicker()
@@ -800,7 +639,6 @@ export function MentionEditor({
           if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) updatePicker()
         }}
         onBlur={() => {
-          dismissHint()
           setPicker(null)
         }}
         onClick={(event) => {
