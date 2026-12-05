@@ -3143,7 +3143,13 @@ async def execute_editor(turn, name, args, *, statements=()):
             await db.close()
             previews = [read["video_preview"] for read in reads]
             media, evidence = await saved_preview_media(previews, version.id)
-            if args.ranges is None and not args.emit_clip:
+            full_duration = end_tick / content.settings.timebase
+            is_full_film = args.ranges is None or (
+                len(args.ranges) == 1
+                and args.ranges[0].start_seconds <= 0.05
+                and args.ranges[0].end_seconds >= full_duration - 0.1
+            )
+            if is_full_film and not args.emit_clip:
                 await review_draft_preview(reads[0], media, evidence, text)
             windows = [p["scope"]["source_range_seconds"] for p in previews]
             for i, snapped in enumerate(adjusted):

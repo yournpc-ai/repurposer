@@ -40,6 +40,11 @@ SHOWCASE_PRESENTATION = {
         "Pair the moving café detail with a still life in a split frame. Slow the movement under a bilingual title.",
         "把咖啡馆的动作细节与静物照片并置在竖屏里，慢放一个动作，配上双语小标题。",
     ),
+    "explainers-moon-phases": (
+        "Hand-drawn explainer", "手绘科普",
+        "Sketch the concept on warm white paper with hand-drawn diagrams, bilingual handwritten labels, gentle narration, and crisp dark-ink captions.",
+        "暖白纸面手绘动态图解，配中英文手写标注、清晰旁白与纯墨色字幕，步步拆解核心原理并纠偏常见误区。",
+    ),
     "explainers-visual-talk": (
         "Illustrated talk", "原声图解",
         "Keep the speaker's own voice clear. Bring in one keyword and an illustrated cutaway exactly when the idea is mentioned.",
@@ -139,6 +144,27 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         ),
         "featured": True,
         "sort_order": 10,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "explainers-moon-phases",
+        "section": "concepts",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/explainers-moon-phases-03bb3d3d.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/explainers-moon-phases-poster-6f6afd4a.webp",
+        "title": "Why the Moon Changes Shape",
+        "title_zh": "月亮为什么会有阴晴圆缺",
+        "prompt": (
+            "Explain [a science or math concept] as a warm paper hand-drawn explainer\n"
+            "Style & focus (optional): [optional:Hand-drawn animated diagram, bilingual handwritten labels, clear narration and dark-ink captions]"
+        ),
+        "prompt_zh": (
+            "用白底手绘动效科普解释：[你想讲清楚的科学或数学原理]\n"
+            "风格与重点（可选）：[optional:暖白纸面手绘图解、中英文手写标注、自然旁白与纯墨色字幕]"
+        ),
+        "featured": True,
+        "sort_order": 11,
         "published": True,
         "template_reference": None,
     },

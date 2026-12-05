@@ -373,6 +373,29 @@ def test_sampled_frame_facts_distinguish_static_source_from_rendered_movement():
     assert len({fact["frame_sha256"] for fact in facts}) == 2
 
 
+def test_slice_clip_preserves_hold_easing_for_text_color_animations():
+    from app.editing.schemas import Animation, Easing, Keyframe, TimeRange
+    from app.editing.temporal import slice_clip
+
+    content = valid_content()
+    clip = content.timeline.tracks[0].clips[0]
+    clip.range = TimeRange(start=0, end=180000)
+    clip.animations = [
+        Animation(
+            animation_id="karaoke_color",
+            target_object_id=clip.object.object_id,
+            property="text.color",
+            keyframes=[
+                Keyframe(at=0, value="#FFFFFF", easing=Easing(kind="hold")),
+                Keyframe(at=90000, value="#38BDF8", easing=Easing(kind="hold")),
+            ],
+        )
+    ]
+    sliced = slice_clip(content, clip, TimeRange(start=45000, end=135000))
+    assert sliced.animations
+    assert all(k.easing.kind == "hold" for k in sliced.animations[0].keyframes)
+
+
 # --- Rendered-artifact probe gate ---
 
 from pathlib import Path

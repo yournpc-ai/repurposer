@@ -360,6 +360,12 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
             response = await client.post(endpoint, json={"spec": spec, **fields})
             response.raise_for_status()
             return response
+    except httpx.HTTPStatusError as exc:
+        detail = (exc.response.text or "").strip()[:200]
+        raise ScrubTargetError(
+            f"Preview renderer request failed (HTTP {exc.response.status_code}: {detail})."
+            if detail else f"Preview renderer request failed (HTTP {exc.response.status_code})."
+        ) from exc
     except httpx.HTTPError as exc:
         raise ScrubTargetError(f"Preview renderer request failed ({type(exc).__name__}).") from exc
 
@@ -617,7 +623,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
             sampled_seconds.append(seconds)
         windows.append({"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": result["audio"]})
 
-    width, height = (640, 382) if len(frames) <= 3 else (320, 200)
+    width, height = 640, 382
     columns = min(len(frames), 2)
     sheet = Image.new("RGB", (width * columns, height * ((len(frames) + columns - 1) // columns)))
     draw = ImageDraw.Draw(sheet)

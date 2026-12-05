@@ -22,7 +22,8 @@ class SceneProgramArgs(BaseModel):
         "Export function render(ctx). ctx provides root, frame (absolute), fps, durationFrames, width, height, "
         "progress, assets and libs {motionMath, rough, d3, THREE (webgl only)}. HTML and SVG roots accept DOM, "
         "CSS and SVG paths. Canvas2D root is a 2D context with ctx.canvas. WebGL root is a canvas. "
-        "Use frame-driven idempotent drawing and seeded rough options. For Canvas images set crossOrigin='anonymous' before src and await decode(). "
+        "Use frame-driven idempotent drawing and seeded rough options (note: rough.circle(cx,cy,d) and rough.ellipse(cx,cy,w,h) take center cx,cy, not top-left). "
+        "For Canvas images set crossOrigin='anonymous' before src and await decode(). "
         "Static imports: @rookie/motion-math, roughjs, d3 (scale, shape and interpolate), their separate packages and three (webgl)."
     ))
 

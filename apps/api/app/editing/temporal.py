@@ -128,9 +128,10 @@ def slice_clip(content: CompositionContent, clip: Clip, kept: TimeRange, *, exte
                 anim.animation_id = uuid5(NAMESPACE_URL, f"slice:{animation.animation_id}:{part_id}").hex
                 anim.text_part.part_ids = [part_id]
                 anim.text_part.stagger = 0
+            easing_kind = "hold" if animation.property == "text.color" else "linear"
             anim.keyframes = [Keyframe(
                 at=frames_to_ticks(i, settings.timebase, settings.fps.num, settings.fps.den),
-                value=_value(keys, offset+i), easing=Easing(kind="linear"),
+                value=_value(keys, offset+i), easing=Easing(kind=easing_kind),
             ) for i in range(length+1)
                 if frames_to_ticks(i, settings.timebase, settings.fps.num, settings.fps.den) <= kept.duration]
             result.animations.append(anim)
