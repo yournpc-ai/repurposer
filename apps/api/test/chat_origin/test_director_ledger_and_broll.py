@@ -80,13 +80,12 @@ class DirectorClient(ScriptedToolClient):
         if name == "import_stock_media":
             found = observation(request["messages"], "search_stock_media")
             return tool(name, {"candidate_set_id": found["candidate_set_id"], "member_index": 0})
-        if name == "create_video":
+        if name == "insert_visual":
             fixed = observation(request["messages"], "import_stock_media")
             return tool(
                 name,
                 {
-                    "name": "山口",
-                    "shots": [{"snapshot_id": fixed["snapshot_id"], "duration_seconds": 2}],
+                    "source_id": fixed["snapshot_id"], "start_seconds": 0, "end_seconds": 2, "layout_preset": "fullscreen",
                 },
             )
         return generation
@@ -189,7 +188,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
                 "素材工具流水账",
             ),
             tool("import_stock_media", {}),
-            tool("create_video", {}),
+            tool("insert_visual", {}),
             tool("answer", {}, closing),
             tool("answer", {}, "山口全景用两秒。"),
         ],
@@ -229,7 +228,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
         assert pending.creative_state.content_digest == creative_state_digest(
             pending.creative_state
         )
-        version = (await db.scalars(select(CompositionVersion))).one()
+        version = await db.scalar(select(CompositionVersion).order_by(CompositionVersion.version.desc()))
         assert version.creative_state == pending.creative_state.model_dump(mode="json")
         opening = await db.get(Message, opening_id)
         assert opening.turn_state == "settled"
@@ -246,14 +245,14 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
                 "freeze_director_ledger",
                 "search_stock_media",
                 "import_stock_media",
-                "create_video",
+                "insert_visual",
             }
         ] == [
             "probe_reference_video",
             "freeze_director_ledger",
             "search_stock_media",
             "import_stock_media",
-            "create_video",
+            "insert_visual",
         ]
         search = next(
             json.loads(item["text"]) for item in items if item["tool"] == "search_stock_media"
@@ -305,7 +304,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
         "update_steps",
         "search_stock_media",
         "import_stock_media",
-        "create_video",
+        "insert_visual",
         "answer",
         "answer",
     ]
@@ -355,7 +354,7 @@ async def test_draft_observes_its_ledger_in_a_native_batch(database, monkeypatch
         "scene_material_plan": [{"scene": "开场", "materials": "原生标题"}],
     }
     batch = tool(
-        "create_video", {"name": "黑白开场", "shots": [{"headline": "山口", "duration_seconds": 2}]}
+        "insert_text", {"text": "山口", "start_seconds":0,"end_seconds":2}
     )
     batch.tool_calls.extend(tool("freeze_director_ledger", ledger).tool_calls)
     if freeze_first:
@@ -371,13 +370,10 @@ async def test_draft_observes_its_ledger_in_a_native_batch(database, monkeypatch
     async with database() as db:
         pending = ProjectBrief.model_validate((await db.get(Project, project_id)).pending_brief)
         assert pending.creative_state.director_ledger.model_dump(exclude_none=True) == ledger
-        version = (await db.scalars(select(CompositionVersion))).one_or_none()
-        if freeze_first:
-            assert version.creative_state == pending.creative_state.model_dump(mode="json")
-        else:
-            assert version is None
-            read = next(m for m in llm.calls[-1]["messages"] if m.get("name") == "create_video")
-            assert "after the director ledger freeze" in read["content"]
+        version = await db.scalar(select(CompositionVersion).order_by(CompositionVersion.version.desc()))
+        assert version is None
+        read = next(m for m in llm.calls[-1]["messages"] if m.get("name") == "insert_text")
+        assert "after the director ledger freeze" in read["content"]
 
 
 async def test_stop_precedes_director_ledger_commit(database, monkeypatch):

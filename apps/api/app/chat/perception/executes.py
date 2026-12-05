@@ -54,7 +54,7 @@ class SearchMusicParams(CatalogFilters):
     )
     style_preset: str | None = Field(
         default=None,
-        description="可选的视觉风格预设（institutional_dark, swiss_paper, vox_editorial, kinetic_anime），优先匹配兼容配乐。",
+        description="可选的情绪、调性或风格关键词，优先匹配兼容配乐。",
     )
     mood: str | None = Field(
         default=None,
@@ -78,7 +78,7 @@ class SearchVoicesParams(CatalogFilters):
     )
     style_preset: str | None = Field(
         default=None,
-        description="可选的视觉风格预设（institutional_dark, swiss_paper, vox_editorial, kinetic_anime）。",
+        description="可选的情绪、调性或风格关键词。",
     )
     tone: str | None = Field(
         default=None,

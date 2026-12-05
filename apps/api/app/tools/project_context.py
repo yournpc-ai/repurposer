@@ -49,10 +49,12 @@ def source_context(snapshot: Any) -> dict[str, Any]:
         from app.tools.video.preparation import frozen_source_lines
 
         resource.update({
+            "brand_colors": {k: v for k, v in (meta.get("css_facts") or {}).items()
+                             if k in {"canvas_bg", "surface_bg", "accent_colors"}},
             "canonical_url": meta.get("canonical_url"),
             "citable_lines": [
                 {key: line.get(key) for key in ("line_id", "kind", "text") if line.get(key) is not None}
-                for line in frozen_source_lines(snapshot)
+                for line in frozen_source_lines(snapshot)[:24]
             ],
             "views": [
                 {
@@ -69,7 +71,7 @@ def source_context(snapshot: Any) -> dict[str, Any]:
                             for key in ("id", "kind", "text", "label")
                             if element.get(key) is not None
                         }
-                        for element in view.get("elements") or []
+                        for element in (view.get("elements") or [])[:16]
                     ],
                 }
                 for view in meta.get("views") or []
@@ -104,15 +106,22 @@ def render_resources(resources: list[tuple[str, dict[str, Any]]]) -> ContextSnap
     used = len(sections[0])
     seen: set[str] = set()
     omitted: list[dict[str, str]] = []
+    projections = []
     for key, resource in resources:
         if key in seen:
             continue
         seen.add(key)
         text = json.dumps({"resource_key": key, **resource}, ensure_ascii=False, default=str)
         if len(text) > MAX_RESOURCE_CHARS or used + len(text) + 2 > MAX_CONTEXT_CHARS - 8_000:
+            if resource.get("snapshot_id"):
+                projections.append((key + ":summary", {
+                    k: resource[k] for k in ("kind", "snapshot_id", "duration_ticks", "canonical_url",
+                                             "view_id", "width", "height", "web_snapshot_id") if k in resource
+                }))
             omitted.append({"resource_key": key, "kind": str(resource.get("kind", "")),
                             "reason": "达到上下文大小上限，请显式读取资源以获取完整内容"})
             continue
+        projections.append((key, resource))
         sections.append(text)
         used += len(text) + 2
         keys.add(key)
@@ -123,7 +132,7 @@ def render_resources(resources: list[tuple[str, dict[str, Any]]]) -> ContextSnap
     return ContextSnapshot(
         "\n\n".join(sections),
         frozenset(keys),
-        resources=tuple((key, resource) for key, resource in resources if key in keys),
+        resources=tuple(projections),
     )
 
 
@@ -205,7 +214,6 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
         .where(Composition.origin_project_id == project_id, Composition.owner_id == owner_id)
         .order_by(Composition.created_at.desc())
     )).all()
-    compact_saved_work = bool(versions)
     bound_snapshot_ids: set[UUID] = set()
     for composition, version in versions:
         for source in version.sources or []:
@@ -213,6 +221,11 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
                 bound_snapshot_ids.add(UUID(str(source["snapshot_id"])))
         scenes = version.scenes or []
         tracks = (version.timeline or {}).get("tracks") or []
+        clip_count = sum(len(track.get("clips") or []) for track in tracks)
+        if clip_count and not scenes:
+            from app.editing.store import content_of
+
+            scenes = content_of(version, project_scenes=True).scenes
         raw_settings = version.settings or {}
         comp_style_summary = None
         if raw_settings.get("style"):
@@ -236,13 +249,13 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             "background": raw_settings.get("background", "#000000"),
             "composition_style": comp_style_summary,
             "composition_style_input": raw_settings.get("style"),
-            "clip_count": sum(len(track.get("clips") or []) for track in tracks),
+            "clip_count": clip_count,
             "scene_count": len(scenes),
             "duration_ticks": max((c["range"]["end"] for t in tracks for c in t.get("clips", [])), default=0),
         }))
     pages = (await db.scalars(select(PageReading).where(PageReading.project_id == project_id)
                               .order_by(PageReading.url))).all()
-    if not compact_saved_work:
+    if not versions or any(not resource["clip_count"] for _, resource in resources if resource["kind"] == "composition"):
         for page in pages:
             resources.append((page_context_key(project_id, page.url, page.text), {
                 "kind": "web_page", "url": page.url, "captured_at": page.fetched_at, "text": page.text,

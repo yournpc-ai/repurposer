@@ -144,6 +144,7 @@ def choose_visual_track_and_order(
     end: int,
     layer: str,
     identity: str,
+    layer_order: int | None = None,
 ) -> tuple[str, list[Any]]:
     visual_tracks = sorted(
         (t for t in content.timeline.tracks if t.kind == "visual"),
@@ -155,6 +156,27 @@ def choose_visual_track_and_order(
     def _free(track: Track) -> bool:
         return all(c.range.end <= start or end <= c.range.start for c in track.clips)
 
+    if layer == "main":
+        main = next((t for t in visual_tracks if t.role == "main" and _free(t)), None)
+        if main:
+            return main.track_id, []
+        upper = [t.order for t in visual_tracks if t.role in {"main", "caption", "title"}
+                 or any(c.object.kind in {"image", "video", "web"} for c in t.clips)]
+        order = min(upper, default=max((t.order for t in visual_tracks), default=-1) + 1)
+        ops = [SetTrackOrder(op="set_track_order", track_id=t.track_id, order=t.order + 1)
+               for t in reversed(visual_tracks) if t.order >= order]
+        track_id = f"main_{identity[:12]}"
+        ops.append(AddTrack(op="add_track", track=Track(track_id=track_id, kind="visual", role="main", order=order)))
+        return track_id, ops
+    if layer_order is not None:
+        at = next((t for t in visual_tracks if t.order == layer_order), None)
+        if at and at.role == "overlay" and _free(at):
+            return at.track_id, []
+        ops = [SetTrackOrder(op="set_track_order", track_id=t.track_id, order=t.order + 1)
+               for t in reversed(visual_tracks) if t.order >= layer_order]
+        track_id = f"overlay_{identity[:8]}"
+        ops.append(AddTrack(op="add_track", track=Track(track_id=track_id, kind="visual", role="overlay", order=layer_order)))
+        return track_id, ops
     if layer == "top":
         if visual_tracks and visual_tracks[-1].role == "overlay" and _free(visual_tracks[-1]):
             return visual_tracks[-1].track_id, []
@@ -345,7 +367,7 @@ def build_insert_visual_ops(
     if not any(b.snapshot_id == source_id for b in content.sources):
         ops.append(BindSource(op="bind_source", snapshot_id=source_id))
     track_id, track_ops = choose_visual_track_and_order(
-        content, start=start, end=end, layer=layer, identity=identity
+        content, start=start, end=end, layer="main" if layout_preset == "fullscreen" and layer == "below_captions" else layer, identity=identity
     )
     ops.extend(track_ops)
     ops.append(AddClip(op="add_clip", track_id=track_id, clip=clip))

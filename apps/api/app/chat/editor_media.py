@@ -21,7 +21,7 @@ from app.tools.video.audio_playback import playback_item
 
 
 def media_scope_error(name, text, statements=()):
-    from app.chat.editor_create import media_generation_forbidden, voice_generation_forbidden
+    from app.chat.media_guards import media_generation_forbidden, voice_generation_forbidden
     from app.chat.video_turn_seats import draft_only_scope
 
     if name in {"generate_video", "generate_image", "generate_music", "generate_sfx"} and media_generation_forbidden(text, statements=statements):
@@ -750,10 +750,15 @@ async def execute_generate_sfx(turn, args, composition, version):
                 placed.append({**row, "object_id": clip.object.object_id})
             facts = {"items": results, "status": "available", "role": "effect", "placed": bool(placed)} if batch else results[0]
             if placed:
+                from app.chat.editor import timeline_write_context
+                from app.models.schemas import CreativeState
+
+                provenance, state = await timeline_write_context(db, turn, version)
                 _, saved, _ = await apply_composition_edits(
                     db, owner_id=turn.user_id, composition_id=composition.id, base_version_id=version.id,
                     base_digest=version.content_digest, request_id=f"sfx_place:{identity}",
-                    skill_provenance=version.skill_provenance, content=candidate, commit=False)
+                    skill_provenance=provenance, creative_state=CreativeState.model_validate(state) if state else None,
+                    content=candidate, commit=False)
                 facts.update(composition_id=str(composition.id), version_id=str(saved.id),
                              version=saved.version, content_digest=saved.content_digest)
             facts["delivered_to_chat"] = bool(playback)

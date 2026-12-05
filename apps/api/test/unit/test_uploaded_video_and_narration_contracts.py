@@ -23,12 +23,12 @@ from app.editing.schemas import (
     Transform,
     VideoObject,
 )
-from app.editing.source_selection import SourceSelectionAnswer, resolve_selection, source_sentences
+from app.editing.source_selection import source_sentences
 from app.editing.timing import SOURCE_TIMEBASE
 from app.editing.validators import validate_content
 from app.editing.video_spec import compile_video_spec
 from app.pipeline.errors import user_error_line
-from app.tools.video.design import CompositionSceneAuthoring, _expand_scene_authoring
+from app.editing.source_captions import source_caption_ops
 from app.tools.video.media_analysis import LoudnessAnalysisError, analyze_audio_bytes
 
 pytestmark = pytest.mark.unit
@@ -106,29 +106,21 @@ def initial_content():
 
 
 async def expanded_content():
-    scene = CompositionSceneAuthoring(
-        scene_id="scn_pricing",
-        snapshot_id=VIDEO_ID,
-        source_query="the pricing argument; include the previous sentence too",
-        captions_asr=True,
-        source_fit="cover",
-        source_transform=Transform(x=12),
-        source_gain_db=-18,
-    )
-
-    async def select(*, query, sentences):
-        assert query and sentences
-        return SourceSelectionAnswer(sentence_ids=["asr_0003", "asr_0004", "asr_0005"])
-
-    from unittest.mock import patch
-
-    with patch("app.tools.video.agents.source_selector.call", new=select):
-        expanded = await _expand_scene_authoring(
-            initial_content().model_dump(mode="json"),
-            scene,
-            FACTS,
-        )
-        return CompositionContent.model_validate(expanded)
+    content = initial_content()
+    selected = source_sentences(WORDS, duration_ticks=FACT["duration_ticks"])[2:5]
+    window = TimeRange(start=12 * SOURCE_TIMEBASE, end=25 * SOURCE_TIMEBASE)
+    scene = content.scenes[0]
+    scene.range = TimeRange(start=0, end=window.duration)
+    content.sources.append(SourceBinding(snapshot_id=VIDEO_ID, snapshot_digest=VIDEO_DIGEST))
+    content.timeline.tracks[0].clips.append(Clip(
+        clip_id="clp_scn_pricing_source", scene_id=scene.scene_id, range=scene.range,
+        source={"snapshot_id": VIDEO_ID, "snapshot_digest": VIDEO_DIGEST, "source_range": window},
+        object=VideoObject(kind="video", object_id="pricing", layout={"x":0,"y":0,"width":1080,"height":1920},
+                           fit="cover", muted=False, gain_db=-18, transform=Transform(x=12)),
+    ))
+    ops = source_caption_ops(content, scene_id=scene.scene_id, snapshot_id=VIDEO_ID,
+                             snapshot_digest=VIDEO_DIGEST, source_range=window, sentences=selected)
+    return apply_ops(content, ops, {VIDEO_ID: VIDEO_DIGEST})
 
 
 def clip_by_id(content, clip_id):
@@ -255,20 +247,6 @@ async def test_hand_edited_caption_becomes_independent_without_changing_source_w
     source = clip_by_id(content, "clp_scn_pricing_source")
     assert source.source.source_range.duration == 13 * SOURCE_TIMEBASE
     assert source.range.duration == 13 * SOURCE_TIMEBASE
-
-
-def test_selection_rejects_disconnected_and_unknown_sentences():
-    sentences = source_sentences(WORDS, duration_ticks=FACT["duration_ticks"])
-    with pytest.raises(ValueError, match="contiguous"):
-        resolve_selection(
-            sentences,
-            SourceSelectionAnswer(sentence_ids=["asr_0002", "asr_0005"]),
-        )
-    with pytest.raises(ValueError, match="unknown"):
-        resolve_selection(
-            sentences,
-            SourceSelectionAnswer(sentence_ids=["not-a-sentence"]),
-        )
 
 
 def test_word_axis_preserves_zero_duration_token_text_with_real_sentence_bounds():

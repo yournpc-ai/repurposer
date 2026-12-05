@@ -65,3 +65,47 @@ export function draw(pen,frame,width,height) {
         assert second.timeline["scene_programs"][0]["params"] == {"source": changed.source}
         with pytest.raises(StaleBase):
             await edit("update_scene_program", "stale", first, args)
+
+
+
+@pytest.mark.infra
+@pytest.mark.asyncio
+async def test_programs_can_start_an_empty_timeline_in_one_atomic_batch(database, renderer_audit):
+    from types import SimpleNamespace
+    from app.editing.store import content_of, project_timeline
+    from test.support.db_helpers import timeline_edit
+
+    owner = await _user(database)
+    pid = await _project(database, owner)
+    async with database() as db:
+        project = await db.get(Project, pid)
+        work, version = await project_timeline(db, project)
+        chat = Conversation(user_id=owner, project_id=pid)
+        db.add(chat)
+        await db.flush()
+        opening = Message(conversation_id=chat.id, role="user", content="Draw two scenes", turn_state="in_flight")
+        db.add(opening)
+        await db.commit()
+        turn = SimpleNamespace(project=project, conversation_id=chat.id, turn_id=opening.id)
+        base = {"composition_id": str(work.id), "composition_version_id": str(version.id), "content_digest": version.content_digest}
+        args = {"items": [{"kind": "svg", "source": "export function draw(pen,frame,width,height){}",
+                           "start_seconds": i, "end_seconds": i + 1} for i in range(2)]}
+        first = await timeline_edit(db, turn, "insert_scene_program", args, base=base)
+        repeated = await timeline_edit(db, turn, "insert_scene_program", args, base=base)
+        assert repeated["replayed"] and first["scene_programs"] == repeated["scene_programs"]
+        saved = content_of(await db.get(CompositionVersion, UUID(first["version_id"])))
+        assert [s.scene_id for s in saved.scenes] == [p["scene_id"] for p in saved.timeline.scene_programs]
+        assert [p["window_seconds"] for p in first["scene_programs"]] == [[0, 1], [1, 2]]
+
+        # Later footage can span both drawings without erasing the second program.
+        from app.editing.schemas import Track
+        from app.editing.scenes import derive_scenes
+
+        surface, = saved.timeline.tracks
+        picture = surface.clips[0].model_copy(deep=True)
+        picture.clip_id = "continuous-picture"
+        picture.range.end = saved.scenes[-1].range.end
+        surface.order = 1
+        saved.timeline.tracks.append(Track(track_id="picture", kind="visual", role="main", order=0, clips=[picture]))
+        derive_scenes(saved)
+        assert [p["scene_id"] for p in saved.timeline.scene_programs] == [s["scene_id"] for s in first["scene_programs"]]

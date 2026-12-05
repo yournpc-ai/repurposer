@@ -40,7 +40,7 @@ from app.editing.validators import (
     SnapshotFacts,
     validate_content,
 )
-from app.models.schemas import canonical_json_hash
+from app.models.schemas import CreativeState, canonical_json_hash
 from app.models.tables import Composition, CompositionVersion, Project, SourceSnapshot
 
 
@@ -161,8 +161,8 @@ def _candidate_errors(exc: Exception) -> list[dict]:
     return [{"loc": [], "type": "content_validation", "msg": str(exc)}]
 
 
-def content_of(version: CompositionVersion) -> CompositionContent:
-    return CompositionContent(
+def content_of(version: CompositionVersion, *, project_scenes: bool = False) -> CompositionContent:
+    content = CompositionContent(
         schema_version=version.schema_version,
         settings=version.settings,
         creative_state=version.creative_state,
@@ -170,6 +170,11 @@ def content_of(version: CompositionVersion) -> CompositionContent:
         scenes=version.scenes,
         timeline=version.timeline,
     )
+    if project_scenes and not content.scenes:
+        from app.editing.scenes import derive_scenes
+
+        derive_scenes(content)
+    return content
 
 
 def content_digest_of(
@@ -281,6 +286,25 @@ async def _replay_request(
     return composition, existing, True
 
 
+async def project_timeline(db: AsyncSession, project: Project):
+    """Select the sole project work or initialize an empty timeline in this transaction."""
+    from sqlalchemy import func
+
+    await db.execute(select(func.pg_advisory_xact_lock(int.from_bytes(project.id.bytes[:8], "big", signed=True))))
+    works = (await db.scalars(select(Composition).where(
+        Composition.origin_project_id == project.id, Composition.owner_id == project.user_id,
+    ).limit(2))).all()
+    if len(works) > 1:
+        raise EditingError("Select the work to edit in this project.")
+    if works:
+        return works[0], await db.get(CompositionVersion, works[0].current_version_id)
+    composition, version, _ = await apply_composition_edits(
+        db, owner_id=project.user_id, origin_project_id=project.id, name=project.title,
+        content=CompositionContent(settings={"width": 1920, "height": 1080}), commit=False,
+    )
+    return composition, version
+
+
 async def apply_composition_edits(
     db: AsyncSession,
     *,
@@ -294,6 +318,7 @@ async def apply_composition_edits(
     origin_project_id: UUID | None = None,
     name: str = "",
     skill_provenance: dict | None = None,
+    creative_state: CreativeState | None = None,
     commit: bool = True,
 ) -> tuple[Composition, CompositionVersion, bool]:
     """The single content write door. Returns (composition, version, replayed).
@@ -320,6 +345,7 @@ async def apply_composition_edits(
             "origin_project_id": origin_project_id,
             "name": name,
             "skill_provenance": skill_provenance,
+            **({"creative_state": creative_state.model_dump(mode="json")} if creative_state else {}),
             "content": direct_content,
             "ops": [op.model_dump(mode="json") for op in ops] if ops is not None else None,
         })
@@ -398,7 +424,6 @@ async def apply_composition_edits(
             candidate = CompositionContent.model_validate(direct_content)
             candidate_ids = {b.snapshot_id for b in candidate.sources}
             candidate_facts = await snapshot_facts(db, candidate_ids)
-            validate_content(candidate, candidate_facts)
         else:
             assert ops is not None
             # --- internal deterministic op batch -----------------------------
@@ -414,7 +439,13 @@ async def apply_composition_edits(
             candidate = apply_ops(base_content, ops, bound_digests)
             candidate_ids = {b.snapshot_id for b in candidate.sources}
             candidate_facts = await snapshot_facts(db, candidate_ids)
-            validate_content(candidate, candidate_facts)
+
+        if not candidate.scenes or any(scene.derived for scene in candidate.scenes):
+            from app.editing.scenes import derive_scenes
+            derive_scenes(candidate)
+        if creative_state is not None:
+            candidate.creative_state = creative_state
+        validate_content(candidate, candidate_facts)
 
         # --- land the version + move the head (same transaction) -------------
         version = CompositionVersion(
@@ -450,6 +481,8 @@ async def apply_composition_edits(
                 return replay
             # An unrelated integrity failure must retain its original cause.
             raise
+        if candidate.settings.name is not None:
+            composition.name = candidate.settings.name
         composition.current_version_id = version.id
         if commit:
             await db.commit()

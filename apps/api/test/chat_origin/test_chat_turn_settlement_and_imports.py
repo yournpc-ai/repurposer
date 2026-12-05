@@ -30,7 +30,7 @@ async def owner(factory):
 
 async def test_unbound_opening_has_native_creation_without_skill_context(database, monkeypatch, installed_promo):
     monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
-    from app.chat.editor_create import CreateVideoArgs
+    from app.chat.editor import ConfigureTimelineArgs
     from app.chat.intent import intent_router
     from app.chat.service import (
         _create_message,
@@ -56,8 +56,8 @@ async def test_unbound_opening_has_native_creation_without_skill_context(databas
         opening = await db.get(Message, UUID(frames[-1][1]["turn_id"]))
         assert not (opening.intent or {}).get("skill")
         declared = {t["function"]["name"] for t in llm.calls[0]["tools"]}
-        assert next(t for t in intent_router.tools if t.name == "create_video").params_model is CreateVideoArgs
-        assert "create_video" in declared
+        assert next(t for t in intent_router.tools if t.name == "configure_timeline").params_model is ConfigureTimelineArgs
+        assert "configure_timeline" in declared
         assert not declared & {"list_skill_shots", "read_skill_reference", "read_skill_demo", "get_skill_preview"}
 
 

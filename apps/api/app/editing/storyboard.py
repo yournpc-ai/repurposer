@@ -217,7 +217,8 @@ def storyboard_payload(
     transitions_by_from = {tr.from_clip_id: tr.kind for tr in content.timeline.transitions}
     scenes = []
     for index, scene in enumerate(content.scenes):
-        scene_clips = [c for c in all_clips if c.scene_id == scene.scene_id]
+        scene_clips = [c for c in all_clips if (c.range.start < scene.range.end and scene.range.start < c.range.end
+                       if scene.derived else c.scene_id == scene.scene_id)]
         by_id = {c.clip_id: c for c in scene_clips}
         speech = [
             by_id[ref].object
@@ -317,6 +318,6 @@ def storyboard_payload(
             _clip_summary(c, content, track_id=clip_tracks[c.clip_id].track_id,
                     track_role=clip_tracks[c.clip_id].role, view_facts=view_facts)
             for c in all_clips
-            if c.scene_id is None
+            if c.scene_id is None and not any(s.derived for s in content.scenes)
         ],
     }

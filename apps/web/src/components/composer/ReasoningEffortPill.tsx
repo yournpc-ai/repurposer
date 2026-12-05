@@ -62,7 +62,7 @@ export function ReasoningEffortPill({
             )}
           >
             <span className="truncate">
-              {t(`composer.reasoningEffort.options.${value}.short`)}
+              {t(`composer.reasoningEffort.options.${value}.label`)}
             </span>
             <ChevronDown
               className={cn(

@@ -448,7 +448,7 @@ async def test_native_create_stops_after_save_or_reports_failure(database, monke
     import json
 
     from app.agents import tool_loop
-    from app.chat.editor_create import CreateVideoArgs
+    from app.chat.editor import ConfigureTimelineArgs
     from app.chat.plan_turn import PlanTurn
     from app.models.schemas import ChatRequest
     from app.providers.llm.base import ProviderCapabilities, ToolCall, ToolGeneration
@@ -464,8 +464,8 @@ async def test_native_create_stops_after_save_or_reports_failure(database, monke
         async def generate_with_tools(self, **_kwargs):
             self.rounds += 1
             return ToolGeneration("", [ToolCall(
-                id=f"call-{self.rounds}", name="create_video",
-                arguments={"name": "Title", "shots": [{"headline": "Hello", "duration_seconds": 3}]},
+                id=f"call-{self.rounds}", name="configure_timeline",
+                arguments={"name": "Title"},
             )])
 
     class Template:
@@ -481,8 +481,8 @@ async def test_native_create_stops_after_save_or_reports_failure(database, monke
         name=f"test-native-save-{save_version}-{uuid4().hex}",
         prompt="unused.j2", system="test", assemble=lambda **_kwargs: ({}, []),
         tools=[tool_loop.ChatTool(
-            name="create_video", description="Create the first version",
-            params_model=CreateVideoArgs, terminal=False,
+            name="configure_timeline", description="Create the first version",
+            params_model=ConfigureTimelineArgs, terminal=False,
         )], client=Client(), max_iterations=2,
     )
 
@@ -543,7 +543,7 @@ async def test_degrade_stamp_turn_metadata_does_not_deadlock_under_opening_lock(
     async with database() as commit_db:
         opening_row = await commit_db.get(Message, turn_id, with_for_update=True)
         opening_row.intent = {
-            "editor_commits": [{"tool": "create_video", "request": "req-1"}],
+            "editor_commits": [{"tool": "configure_timeline", "request": "req-1"}],
             "steps": [{"title": "打磨转场与音画平衡", "status": "in_progress"}],
         }
         await commit_db.commit()
@@ -568,7 +568,7 @@ async def test_degrade_stamp_turn_metadata_does_not_deadlock_under_opening_lock(
         persisted = await check_db.get(Message, turn_id)
         assert persisted.turn_state == "settled"
         assert persisted.intent["steps"] == [{"title": "打磨转场与音画平衡", "status": "stopped"}]
-        assert persisted.intent["editor_commits"] == [{"tool": "create_video", "request": "req-1"}]
+        assert persisted.intent["editor_commits"] == [{"tool": "configure_timeline", "request": "req-1"}]
 
     # Mid-turn _persist_live_steps must not clobber a cancelled turn's frozen steps.
     conversation_id2, turn_id2, project_id2 = await _open_turn(database, uid)

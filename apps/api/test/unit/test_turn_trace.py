@@ -14,7 +14,7 @@ from app.providers.llm import trace, turn_trace
 from app.providers.llm.base import ProviderCapabilities, ToolCall, ToolGeneration
 
 
-@pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("fail", [False, True, "validation"])
 async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_path, monkeypatch, fail):
     wire = tmp_path / "provider-exchange.jsonl"
     monkeypatch.setattr(settings, "llm_trace_path", str(wire))
@@ -25,7 +25,7 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
 
         async def generate_with_tools(self, *, messages, tools, **kwargs):
             iteration = current_model_prompt()["iteration"]
-            name = "create_video" if iteration == 0 else "answer"
+            name = "configure_timeline" if iteration == 0 else "answer"
             call = {"id": name, "name": name, "arguments": "{}"}
             usage = {"prompt_tokens": 400, "prompt_tokens_details": {"cached_tokens": iteration * 200},
                      "completion_tokens": 10}
@@ -51,7 +51,8 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
 
     async def execute(name, params, speech):
         nonlocal saved
-        if name == "create_video":
+        if name == "configure_timeline":
+            assert fail != "validation"
             await report_progress("save")
             if fail:
                 raise KeyError("missing timeline")
@@ -59,13 +60,15 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
             return ToolObservation('{"version":1,"version_id":"v1","output_id":"output-a"}', version_saved=True)
         return None
 
+    from app.chat.editor import ClipArgs
+
     with bind_conversation_turn(conversation_id=conversation, turn_id=turn, project_id=project):
         run = intent_router.call_loop(execute, message="make a video", refresh_context=refresh,
                                      round_assembler=assemble, tools=[
-            ChatTool(name="create_video", description="Create", params_model=None, terminal=False),
+            ChatTool(name="configure_timeline", description="Configure", params_model=ClipArgs if fail == "validation" else None, terminal=False),
             ChatTool(name="answer", description="Finish", params_model=None),
         ])
-        if fail:
+        if fail is True:
             with pytest.raises(KeyError, match="missing timeline"):
                 await run
         else:
@@ -78,11 +81,16 @@ async def test_trace_follows_real_assembly_provider_shapes_and_tool_exits(tmp_pa
         "chat/video_editor.j2",
     }
     assert "bound_skill_method" not in assembly["context_sources"]
-    assert assembly["offered_tools"] == ["create_video", "answer"]
+    assert assembly["offered_tools"] == ["configure_timeline", "answer"]
     assert assembly["project_resources"]["resource_counts"] == {"composition": 0}
     assert exchange["cached_tokens"] == 0 and exchange["prompt_tokens"] == 400
-    assert exchange["tool_calls"] == [{"id": "create_video", "name": "create_video"}]
-    assert span["tool_call_id"] == "create_video" and span["sub_steps"] == ["save"]
+    assert exchange["tool_calls"] == [{"id": "configure_timeline", "name": "configure_timeline"}]
+    if fail == "validation":
+        assert span["event"] == "tool_span" and not span["ok"]
+        assert span["tool_call_id"] == "configure_timeline"
+        assert span["error"]["type"] == "params_validation" and "clip_id" in span["error"]["message"]
+        return
+    assert span["tool_call_id"] == "configure_timeline" and span["sub_steps"] == ["save"]
     assert span["duration_ms"] >= 0 and span["ok"] == (not fail)
     summary = path.with_suffix(".summary.md").read_text()
     assert str(project) in summary and "chat/video_editor.j2" in summary and "cached_tokens=0" in summary

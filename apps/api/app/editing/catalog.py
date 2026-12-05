@@ -232,7 +232,7 @@ def editor_catalog_guidance() -> dict[str, Any]:
         },
         "directing_guidelines": {
             "audio_reuse_first": "Call search_voices and search_music before design_voice or generate_music so saved voiceprints and BGM tracks compound across projects.",
-            "narration": "Write a cohesive script and distribute it across shots in create_video.",
+            "narration": "Write a cohesive script and record it with generate_voice and place it with insert_audio.",
         },
     }
 

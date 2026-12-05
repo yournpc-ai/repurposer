@@ -209,7 +209,7 @@ class GenerateMusicArgs(BaseModel):
     compatible_styles: list[str] = Field(
         default_factory=list,
         max_length=8,
-        description="Optional compatible CompositionStyle presets (e.g. ['vox_editorial', 'swiss_paper']).",
+        description="Optional mood, tone and visual style keywords.",
     )
 
 

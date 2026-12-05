@@ -60,11 +60,9 @@ from app.editing.schemas import FontRef
 from app.editing.text_presets import (
     KARAOKE_ACTIVE_SCALE,
     KARAOKE_DEFAULT_HIGHLIGHT_COLOR,
-    TEXT_STYLE_PRESETS,
     TextBackgroundMode,
     TextStylePresetId,
     canonical_text_preset_id,
-    default_caption_text_style,
     resolve_text_preset_token,
     text_style_from_token,
     text_style_updates_from_token,
@@ -816,7 +814,7 @@ def expand_revision_op(
     return [RemoveClip(op="remove_clip", clip_id=operation.clip_id)]
 
 
-def set_composition_style_ops(
+def composition_style_ops(
     content: CompositionContent,
     *,
     preset_id: StylePresetId,
@@ -931,7 +929,7 @@ def apply_composition_style(
     update_transitions: bool = False,
 ) -> tuple[CompositionContent, dict[str, Any]]:
     """Pure deterministic composition style transformation returning (new_content, summary)."""
-    ops, summary = set_composition_style_ops(
+    ops, summary = composition_style_ops(
         content,
         preset_id=preset_id,
         accent_color=accent_color,
@@ -1104,7 +1102,14 @@ def _resolve_text_style_for_insert(
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
 ) -> TextStyle:
-    canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
+    from app.editing.styles import relative_luminance
+
+    if role == "caption":
+        font_id = font_id or content.settings.caption_font_id
+        preset_id = preset_id or content.settings.caption_preset
+    canonical_preset = canonical_text_preset_id(preset_id) if preset_id else (
+        "minimal_ink" if relative_luminance(content.settings.background) >= 0.35 else "cinema_clean"
+    )
     eff_size = font_size if font_size is not None else _default_font_size(
         content.settings.width, role, canonical_preset
     )
@@ -1115,27 +1120,8 @@ def _resolve_text_style_for_insert(
         else None
     )
 
-    if canonical_preset is not None:
-        token = resolve_text_preset_token(canonical_preset, style_tokens)
-        style = text_style_from_token(
-            token, font_size=eff_size, align=eff_align, line_height=1.3
-        )
-    elif role == "caption":
-        style = default_caption_text_style(
-            content.settings, font_size=eff_size, align=eff_align, line_height=1.3
-        )
-    else:
-        fallback_id: TextStylePresetId = (
-            "editorial_callout"
-            if style_tokens is not None and style_tokens["theme"] == "light"
-            else "cinema_clean"
-        )
-        style = text_style_from_token(
-            TEXT_STYLE_PRESETS[fallback_id],
-            font_size=eff_size,
-            align=eff_align,
-            line_height=1.25,
-        )
+    token = resolve_text_preset_token(canonical_preset, style_tokens)
+    style = text_style_from_token(token, font_size=eff_size, align=eff_align, line_height=1.3 if role == "caption" else 1.25)
 
     updates: dict[str, Any] = {}
     if font_id is not None:
@@ -1461,6 +1447,8 @@ def insert_text_ops(
     word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a direct native TextObject clip."""
+    if role == "caption":
+        preset_id = preset_id or content.settings.caption_preset
     canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
     eff_position = position if position is not None else _default_position(role, canonical_preset)
     layout = text_safe_layout(
@@ -1560,6 +1548,7 @@ def insert_aligned_captions_ops(
             loc=["from_audio_clip_id"],
             kind="target_not_found",
         )
+    preset_id = preset_id or content.settings.caption_preset
     canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
     eff_position = position if position is not None else _default_position("caption", canonical_preset)
     layout = text_safe_layout(
@@ -2070,7 +2059,7 @@ __all__ = [
     "expand_revision_op",
     "insert_aligned_captions_ops",
     "insert_text_ops",
-    "set_composition_style_ops",
+    "composition_style_ops",
     "set_narration_ops",
     "set_text_ops",
     "text_safe_layout",

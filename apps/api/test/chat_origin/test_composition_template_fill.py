@@ -136,10 +136,10 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
     reference = {"kind": "external", "skill_version_id": version_id}
     body = {"project_id": str(project), "first_message": True, "message": "Use two longer shots",
             "template_version_id": version_id}
-    shots = [{"headline": "Velocity", "duration_seconds": 2}, {"headline": "Distance", "duration_seconds": 3}]
+    items = [{"text": "Velocity", "start_seconds": 0, "end_seconds": 2}, {"text": "Distance", "start_seconds": 2, "end_seconds": 5}]
     llm = ScriptedToolClient([
-        ToolGeneration(content="", tool_calls=[ToolCall(id="create", name="create_video",
-            arguments={"name": "Motion", "shots": shots})]),
+        ToolGeneration(content="", tool_calls=[ToolCall(id="create", name="insert_text",
+            arguments={"items": items})]),
         ToolGeneration(content="Both shots are ready.", tool_calls=[ToolCall(id="done", name="answer", arguments={})]),
     ])
     monkeypatch.setattr(intent_router, "client", llm)
@@ -166,8 +166,8 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
             assert {s["kind"] for s in skeleton["slots"]} == {"text", "image", "video"}
             assert "template-media/" not in json.dumps(skeleton)
             work = (await db.scalars(select(Composition).where(Composition.origin_project_id == project))).one()
-            version = (await db.scalars(select(CompositionVersion).where(CompositionVersion.composition_id == work.id))).one()
-            assert len(version.scenes) == len(shots)
+            version = await db.get(CompositionVersion, work.current_version_id)
+            assert len(version.scenes) == len(items)
         first_prompt = str(llm.calls[0]["messages"])
         assert "template_reference" in first_prompt and all(slot["code"] in first_prompt for slot in skeleton["slots"])
         assert version_id not in first_prompt and "template-media/" not in first_prompt

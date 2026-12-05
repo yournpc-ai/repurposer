@@ -23,7 +23,7 @@ from uuid import UUID, uuid4
 import pytest
 
 
-from app.chat.editor import SetCompositionStyleArgs, edit_clip
+from app.chat.editor import ConfigureTimelineArgs, edit_clip
 
 
 
@@ -100,7 +100,7 @@ def _node_eval_ts(code: str, payload: dict) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_set_composition_style_atomic_commit_caption_and_audio_laws(database):
+async def test_configure_timeline_atomic_commit_caption_and_audio_laws(database):
     owner = await _user(database)
     project_id = await _project(database, owner, title="Style Switch Test")
     audio_id = uuid4()
@@ -269,13 +269,13 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
 
         res_vox = await edit_clip(
             db,
-            name="set_composition_style",
+            name="configure_timeline",
             project=project,
             opening_id=opening.id,
             conversation_id=chat.id,
             call_id="call_vox",
             base=base_ref,
-            args=SetCompositionStyleArgs(preset_id="vox_editorial"),
+            args=ConfigureTimelineArgs(style_preset="vox_editorial"),
         )
         assert res_vox["style_summary"]["captions_updated"] == 1
         assert res_vox["style_summary"]["independent_captions_preserved"] == 1
@@ -306,13 +306,13 @@ async def test_set_composition_style_atomic_commit_caption_and_audio_laws(databa
         }
         res_kin = await edit_clip(
             db,
-            name="set_composition_style",
+            name="configure_timeline",
             project=project,
             opening_id=opening.id,
             conversation_id=chat.id,
             call_id="call_kin",
             base=base_ref_v2,
-            args=SetCompositionStyleArgs(preset_id="kinetic_anime", update_transitions=True),
+            args=ConfigureTimelineArgs(style_preset="kinetic_anime", update_transitions=True),
         )
         _, v3 = await get_video_version(db, owner_id=owner, version_id=UUID(res_kin["version_id"]))
         c3 = content_of(v3)
@@ -863,7 +863,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
         assert len([a for a in clips_v2["clp_cap_en"].animations if a.property == "text.color"]) == 5
         assert len([a for a in clips_v2["clp_cap_zh"].animations if a.property == "text.color"]) == 5
         assert clips_v2["clp_cap_ind"].model_dump(mode="json") == independent_cap.model_dump(mode="json")
-        assert clips_v2["clp_title"].model_dump(mode="json") == plain_title.model_dump(mode="json")
+        assert clips_v2["clp_title"] == plain_title.model_copy(update={"scene_id": "timeline"})
         assert clips_v2["clp_vo"].model_dump(mode="json") == audio_clip.model_dump(mode="json")
 
         # 2. Edit text on active karaoke clip with keep_derived=True -> keeps derived & rebuilds karaoke with #00F0FF!
@@ -1059,7 +1059,7 @@ from app.chat.editor import (
 )
 
 
-from app.chat.editor_create import CreateVideoArgs, create_video
+from test.support.db_helpers import timeline_edit
 
 
 from app.chat.editor_media import execute_generate_sfx
@@ -1237,14 +1237,7 @@ async def test_h3_generate_sfx_atomic_placement_and_unplaced_next_step(database,
             on_row_append=None,
         )
         with bind_progress("create-for-sfx", None):
-            created = await create_video(
-                db,
-                turn,
-                CreateVideoArgs(
-                    name="SFX Base",
-                    shots=[{"headline": "Hello", "duration_seconds": 6.0}],
-                ),
-            )
+            created = await timeline_edit(db, turn, "insert_text", {"text":"Hello","start_seconds":0,"end_seconds":6})
         comp = await db.get(Composition, UUID(created["composition_id"]))
         ver = await db.get(CompositionVersion, UUID(created["version_id"]))
 
@@ -1273,7 +1266,7 @@ async def test_h3_generate_sfx_atomic_placement_and_unplaced_next_step(database,
         assert obs_placed.ok is True
         assert obs_placed.version_saved is True
         assert data_placed["placed"] is True
-        assert data_placed["version"] == 2
+        assert data_placed["version"] == ver.version + 1
         assert data_placed["start_seconds"] == pytest.approx(2.5)
         assert data_placed["end_seconds"] == pytest.approx(3.5)
         assert turn._video_base_ref["composition_version_id"] == data_placed["version_id"]
@@ -1299,7 +1292,7 @@ async def test_h3_generate_sfx_atomic_placement_and_unplaced_next_step(database,
             replay = await execute_generate_sfx(turn, batch, comp, v2)
         facts = json.loads(saved.text)
         assert json.loads(replay.text) == facts
-        assert facts["version"] == 3 and len({row["clip_id"] for row in facts["items"]}) == 2
+        assert facts["version"] == v2.version + 1 and len({row["clip_id"] for row in facts["items"]}) == 2
         v3 = await db.get(CompositionVersion, UUID(facts["version_id"]))
         assert len([c for t in content_of(v3).timeline.tracks if t.role == "effect" for c in t.clips]) == 3
         with bind_progress("outside-window", None), pytest.raises(ValueError, match="composition end"):
@@ -1468,12 +1461,8 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
                 tool_calls=[
                     ToolCall(
                         id="c_create_edit_1",
-                        name="create_video",
-                        arguments={
-                            "name": "Style Edit Cut",
-                            "style_preset": "institutional_dark",
-                            "shots": [{"headline": "初稿标题", "duration_seconds": 5.0}],
-                        },
+                        name="insert_text",
+                        arguments={"text":"初稿标题","start_seconds":0,"end_seconds":5},
                     )
                 ],
             ),
@@ -1505,8 +1494,8 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
                     tool_calls=[
                         ToolCall(
                             id="c_style_2",
-                            name="set_composition_style",
-                            arguments={"preset_id": "vox_editorial"},
+                            name="configure_timeline",
+                            arguments={"style_preset": "vox_editorial"},
                         )
                     ],
                 ),
@@ -1553,9 +1542,9 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
         wb = (await client.get(f"/api/v1/projects/{project_id}/workbench")).json()
         assert len(wb["compositions"]) == 1
         versions = wb["compositions"][0]["versions"]
-        assert len(versions) == 3
+        assert len(versions) == 4
         head = next(v for v in versions if v["is_head"])
-        assert head["version"] == 3
+        assert head["version"] == 4
         assert head["style_preset"] == "vox_editorial"
 
 
@@ -1657,10 +1646,8 @@ async def test_chat_global_dialogue_word_ruler_survives_visual_replacement_and_r
         await db.commit()
 
     _, frames = await scripted_chat(database, monkeypatch, owner, project, "Create a sequence of silent visual beats.", [
-        tool("create_video", {"name": "Breathing room", "shots": [
-            {"duration_seconds": duration, "headline": title}
-            for duration, title in [(3, "Hook"), (1.25, "In"), (1.75, "Out"), (2.5, "Hold"), (3.5, "End")]
-        ]}), tool("answer", {}, "Draft saved.")])
+        tool("insert_text", {"items":[{"text": text, "start_seconds": start, "end_seconds": end}
+                                     for text,start,end in [("Hook",0,3),("In",3,4.25),("Out",4.25,6),("Hold",6,8.5),("End",8.5,12)]]}), tool("answer", {}, "Draft saved.")])
     chat = {"conversation_id": frames[-1][1]["conversation_id"]}
 
     async def head():
@@ -1740,13 +1727,12 @@ process.stdout.write(JSON.stringify(spec.tracks.find(t => t.track_id === "trk_di
         assert await read_clocks() == clocks
         assert (await head()).id == version.id
 
-    assert version.version == 5
+    assert version.version == 6
     for overrides, reason in [
         ({"source_id": str(other.id), "narration_alignment_id": str(foreign.id)}, "current project"),
         ({"narration_alignment_id": str(foreign.id)}, "owner"),
         ({"source_id": str(pending.id), "narration_alignment_id": str(unaligned.id)}, "fixed narration alignment"),
         ({"source_start_seconds": 3.25}, "within the audio recording"),
-        ({"start_seconds": 11}, "current composition duration"),
         ({"start_seconds": 4}, "overlap"),
     ]:
         rejection = await read_or_reject("Place this recording.", "insert_audio",
@@ -1871,20 +1857,20 @@ async def test_rich_text_and_shape_tools_commit_replay_and_stop(database, monkey
 
     from test.support.chat_http import scripted_chat, tool
 
-    style = {"preset_id": "custom", "canvas_bg": "#777777", "accent_color": "#55AA00",
+    style = {"style_preset": "custom", "canvas_bg": "#777777", "accent_color": "#55AA00",
              "theme": "dark", "backdrop_style": "clean"}
     llm, _ = await scripted_chat(database, monkeypatch, owner, project_id, "Keep the green star and restyle the canvas.", [
         tool("edit_shape", {"clip_id": saved["clip_id"], "geometry": {"fill": "#22AA00"}}),
-        tool("set_composition_style", style), tool("set_composition_style", style),
+        tool("configure_timeline", style), tool("configure_timeline", style),
         tool("answer", {}, "Updated the canvas.")])
     receipts = {m["name"]: json.loads(m["content"]) for m in llm.calls[-1]["messages"]
-                if m.get("role") == "tool" and m["name"] in {"edit_shape", "set_composition_style"}}
+                if m.get("role") == "tool" and m["name"] in {"edit_shape", "configure_timeline"}}
     assert receipts["edit_shape"]["status"] == "unchanged"
-    assert receipts["set_composition_style"]["status"] == "unchanged"
+    assert receipts["configure_timeline"]["status"] == "unchanged"
     async with database() as db:
         _, head = await get_video_version(db, owner_id=owner, composition_id=comp.id)
         assert head.version == revised["version"] + 1
-        assert head.settings["style"] == style
+        assert head.settings["style"] == {**{k: v for k, v in style.items() if k != "style_preset"}, "preset_id": "custom"}
 
 
 @pytest.mark.asyncio
@@ -1901,13 +1887,12 @@ async def test_chat_clamps_video_tail_and_places_its_audio_independently(databas
                                   meta={"media": {"has_audio": has_audio, "width": 320, "height": 180}}))
         await db.commit()
 
-    shots = [{"snapshot_id": str(source_id), "source_muted": True, field: 5.17}
-             for field in ["source_end_seconds", "duration_seconds"]]
-    created, frames = await tool_result(database, monkeypatch, owner, project, "Cut two shots.", "create_video",
-                                        {"name": "Field recording", "shots": shots},
-                                        operation="app.chat.editor_create.create_video")
-    assert created["clamped_to_measured_end"] and created["clamped_scenes"] == ["scene_1", "scene_2"]
-    assert created["duration_seconds"] == pytest.approx(930000 / 90000)
+    duration = 465000 / 90000
+    items = [{"source_id": str(source_id), "layout_preset": "fullscreen", "start_seconds": i * duration,
+              "end_seconds": (i + 1) * duration, "source_start_seconds": 0, "source_end_seconds": duration}
+             for i in range(2)]
+    created, frames = await tool_result(database, monkeypatch, owner, project, "Cut two shots.", "insert_visual",
+                                        {"items": items}, operation="app.chat.editor.edit_clip")
     chat = {"conversation_id": frames[-1][1]["conversation_id"]}
 
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, "Place the location sound.", [
@@ -1920,7 +1905,7 @@ async def test_chat_clamps_video_tail_and_places_its_audio_independently(databas
 
     async with database() as db:
         comp, version = await get_video_version(db, owner_id=owner, composition_id=UUID(created["composition_id"]))
-        assert version.version == 2
+        assert version.version == 3
         content = content_of(version)
         spec = compile_video_spec(content, await snapshot_facts(db, {source_id}), composition_id=comp.id,
                                   version_id=version.id, content_digest=version.content_digest)

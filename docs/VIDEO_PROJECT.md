@@ -28,7 +28,7 @@
 1. **少量能力组合出丰富作品**：优先建设素材、时间、叠放、文字/图形、动画、声音与可再生产媒体等可复用能力。代表样片是阶段验收，不是永久模板上限；不为单条参考片预建完整 NLE、3D 引擎、特效库或通用插件平台。
 2. **原生内容与媒体生产互补**：需要精确独立修改的文字、图形等保留原生身份；复杂、特殊、变化快的画面可通过程序或模型生产为媒体，并保留可再次生产的来源。创作层统一用 `GeneratorObject` 表达后者，具体边界见 §4.3.2。
 3. **代码也是创作材料**：受控程序路线须允许 Agent 根据需求编写、修改视觉程序，经预览反馈改善结果，不能只调用开发者预置效果。`draw-2d` 承载受控 2D 绘制；`remotion-project` 允许 Agent 按讲稿、文案和素材编写完整 Remotion 工程，包括多文件、多组件、共享 helper、Composition 注册与内部时间线。现役工程在上游隔离烘焙为固定媒体，最终 video-spec 仍无 React/Remotion。程序的执行权限和资源上限由宿主校验，不能通过创作代码调度业务、计费、访问数据库或任意网络与文件。
-4. **当前稿自动保存，正式文件在导出时固定。** create_video 创建影片。原生编辑 Tool 持续修改 Working Draft，用户无需在操作间选版。明确授权后，ExportJob 钉住此刻内容与渲染规格；旧 Output 继续指向原文件。
+4. **当前稿自动保存，正式文件在导出时固定。** 创建工程时保存空时间线。原生编辑 Tool 持续修改 Working Draft，用户无需在操作间选版。明确授权后，ExportJob 钉住此刻内容与渲染规格；旧 Output 继续指向原文件。
    Agent 自主选取局部或接缝观察；用户指定范围时准确播放，要求按幕审片时依次推进。每次预览保留实际来源与时间窗。
 5. **模型独立是领域边界，不是全模型已支持的声明**：作品、Skill、编辑操作不绑定某个模型品牌；文本/代码创作模型与媒体生产模型可不同，provider 能力、私有参数和用量留在适配边界。按真实消费者接入和验证，不先搭全供应商框架，也不承诺任意模型都有相同能力与质量。
 6. **分开验收表达、执行、创作、编辑**：能保存不等于能渲染，能渲染不等于 Chat 能稳定创作，媒体可播放不等于内部元素可编辑。每批说明四层的实际出口、证据与未支持项；通过动态预览和必要试听判断结果，静帧/结构检查不代替视听验收。
@@ -113,7 +113,7 @@ Composition 使用独立 id 与 owner，`origin_project_id` 记录来源而不�
 
 ### 2.2 唯一写口与并发
 
-create_video 校验首稿、项目权限、素材快照和用户约束，保存 Composition 与第一版。每个编辑 Tool 以 opening、原生 call ID 和当前 base_ref 提交修改。服务端定位目标 Clip 与来源，使用 apply_composition_edits 校验内容、插入不可变版本并以 CAS 更新 head。失败时可以读取实际 head 再作决定。
+空 Composition 保存初始画布与帧率。configure_timeline 设置工程参数，insert_* 将固定素材和原生图文放入轨道。每个编辑 Tool 以 opening、原生 call ID 和当前 base_ref 提交修改。服务端定位目标 Clip 与来源，使用 apply_composition_edits 校验内容、插入不可变版本并以 CAS 更新 head。失败时可以读取实际 head 再作决定。
 
 预览绑定版本、摘要和时间窗。导出提交时固定版本与输入，后续编辑可以继续推进 head。审片与交付读取原 opening 的 Output 和版本。Skill、Renderer 与工具循环共用这套内容和版本事实。
 
@@ -330,7 +330,7 @@ draw-2d 的来源字段为 `producer/code/parameters/output`，program_digest �
 
 `remotion-project` 是当前受控 producer：Agent 根据真实讲稿、文案、素材与 Skill 方法编写完整 Remotion 工程，可自主组织多文件、多组件、共享 helper、Composition 注册与内部时间线。自由 component 设计把 1–6 个独立 Generator 顺序放进同一个普通 Composition；不同叙事阶段可分 Scene，连续变换也可保持一个长 Scene，每幕最长 30 秒、总长不超过 118 秒，不把多幕作品烘焙成一个不可定位来源的整体。CompositionVersion 保存每幕不可变文件集合及逐文件 digest、入口、Composition id、typed props/props_schema、固定图片资源、完整画布 30fps 输出与锁定依赖，digest 覆盖全部生产来源。用户显式 @ 的已处理 IMAGE Asset 先冻结为本人 SourceSnapshot，Director 只能逐字段回引服务端给出的资源身份；外部 SkillVersion 图片继续按包身份校验，URL、视频 Output、未声明媒体与网络资源不得进入。`staticFile` 的参数可以是字符串字面量、props、变量或计算表达式；bake 只改写临时执行副本，为直接调用注入运行时守卫，实际路径必须精确命中当前 Generator 的已声明资源，未声明路径、遍历、URL 与非字符串仍拒绝，CompositionVersion 中原始源码及 digest 不变。内联 SVG 可使用同文档 `url(#id)` 滤镜/遮罩引用；data-URI 与外部 URL 仍禁止，程序纹理由内联 SVG/普通元素生成。受控上游 runner 只允许审核后的声明 API、依赖和固定素材，禁止动态安装、未声明 import/eval、网络、业务文件、DB、调度与计费。本地 macOS 沿用 Seatbelt，Linux 可使用无网 Sidecar 或 bwrap。隔离检查及 FIFO 配置见 [渲染合同](RENDERING.md)。单 worker 的 CPU、墙钟、进程树 RSS、临时目录预算依次为 220 秒、240 秒、8 GiB 和 512 MiB。固定图片单资源 16 MiB、单组件合计 32 MiB，MP4 24 MiB、PNG 4 MiB、结果 40 MiB。普通 Chat 的代码画笔单幕限 0.5–15 秒，建议 2–8 秒。插入与修订在保存前校验整幕实际烘焙，匹配 digest 的固定媒体可复用。重要独立文字、字幕、旁白和音乐保留原生对象；图形关系必需的短标签可随代码画面烘焙，但不因此获得独立原生可编辑性。
 
-create_video 把首稿直接保存为不可变版本。空 props 与语义为空的 props_schema（包括仅含空 type/properties 的等价形态）规范化为封闭的零参数合同；受控 Generator 未给 output 时，服务端仅按所属 Composition 画布/fps/背景与 Clip 整数时间窗推导，不能精确整除为帧时仍拒绝。网页 Generator 图片只能复制准备结果中的 `fixed_resource` 完整身份，不能把 web Snapshot 与某个 view 的文件路径拼成资源。
+每次入轨保存为不可变版本。空 props 与语义为空的 props_schema（包括仅含空 type/properties 的等价形态）规范化为封闭的零参数合同；受控 Generator 未给 output 时，服务端仅按所属 Composition 画布/fps/背景与 Clip 整数时间窗推导，不能精确整除为帧时仍拒绝。网页 Generator 图片只能复制准备结果中的 `fixed_resource` 完整身份，不能把 web Snapshot 与某个 view 的文件路径拼成资源。
 
 旋转轨道消费者已验证 Agent 原创三轨道、几何符号及差速/反向运动；初版与 `speed_multiplier` 修订各有独立 program digest 和精确预览，固定媒体与原生 Text/Image 同版合成，重试准备复用同一固定媒体而不重新创作。该出口是 run-less 领域消费者证据，不代表正式 Chat 计费旅程已通过。
 
@@ -549,7 +549,7 @@ VideoTemplate/Preset 实例化后展开进 CompositionVersion；之后修改 Ski
 
 发布目录为 `<MANAGED_SKILL_ROOT>/promo-video/<version>/`，当前目录版本由 `MANAGED_SKILL_VERSIONS` 选择，已绑定作品沿用自己的版本引用。部署方内部完成安装和注册，用户不安装包，不恢复仓库自研 Promo，也不增加新的 Skill 商店或自助安装路径。
 
-通用 PackageReader 按需读取方法、镜头卡、Gallery 变体和实际存在的预览；它们是创作证据，不是运行期镜头注册表。宿主负责采集、grounding、素材权限、估价、授权、TTS、存储、渲染与失败恢复，作品经 `create_video` 与原生编辑工具调用唯一内容写口保存。固定 VideoTemplate 若被其他现役 Skill 使用，只能确定性展开到同一 CompositionVersion，不能形成第二生产链。
+通用 PackageReader 按需读取方法、镜头卡、Gallery 变体和实际存在的预览；它们是创作证据，不是运行期镜头注册表。宿主负责采集、grounding、素材权限、估价、授权、TTS、存储、渲染与失败恢复，作品经原生时间线编辑工具调用唯一内容写口保存。固定 VideoTemplate 若被其他现役 Skill 使用，只能确定性展开到同一 CompositionVersion，不能形成第二生产链。
 
 ### 7.3 外部 Skill 持久化与加载
 
@@ -568,12 +568,12 @@ VideoTemplate/Preset 实例化后展开进 CompositionVersion；之后修改 Ski
 - **Composition 级脱敏（`templatize_composition`）**。所有者向 `POST /api/v1/skills/templatize` 提交 `composition_version_id`。默认审核全部保留资产，缺权返回 422 与逐 Clip 的 `blocking_issues`。`publish_ready_check=false` 可查看审核结果，`save=true` 仅将审核通过的包保存为不可变 `SkillVersion`。通用包采用 `composition_template_v1`，含真实 video/image/text 槽位、刻度级剪辑时间、署名和素材摘要。保存后的能力标识为 `composition_template_v1`。
 - **首页换料。** 有已发布模板时，`Templates` 独立标签中的 `Use template` 读取该 Skill 版本的 `slot-preview`，按编号上传视频、图片或填写文本。提交后按同一版本实例化可编辑作品。服务端核对模板包内资产的 SHA-256，冻结当前项目的替换媒体，并按原源窗、转场余量与变速曲线计算每个视频槽的最短时长。其他标签的 `Use prompt` 仅预填提示词。
 - 在 `apps/api` 下运行 `uv run python scripts/templatize_composition.py --owner-id UUID --composition-version-id UUID --out-dir DIR`，得到 `blueprint.json`、`demo_video_spec.json` 与 `assets/`。图片用编号 PNG，视频用同图的 PyAV 无声定帧 MP4 承载原源窗和变速。加 `--render` 可通过本地 Render 导出 `demo.mp4`。
-- 动态文字以节拍/音乐网格作为主时钟（不强加旁白），可组合画风、排印动效与节拍音效。文字目录提供 10 套现役样式。纯观点、金句或宣发文案即可独立成片，严禁虚构引证/数据或仅为纯色抽象背景调用付费 `generate_image`。文字动画首稿支持 Scene 内独立时间窗、字号/字重、位置与入场的多个 text_beats，各自展开为原生 TextObject/Clip；逐字保留来源顺序，校验时间窗、画布范围与基本阅读时长。首稿使用 Agent 选定的原生文字/图形、配色、对齐与运动；不按 Skill 身份覆盖为固定深色舞台、第二幕关键词染色、末幕打字机或固定点击音。Preset 只在用户明确选择时展开，不自动混用 word/grapheme 层级。段落数不等于固定 Scene 数；既有版本保持不可变，新设计按当前方法生成。
-- 每个作品至多绑定一个 Skill 版本。保存版保留不可变 Skill 引用、实际来源、声明 Generator 资源和用户明确约束的 provenance；完整重设计与普通修订继承出生血缘，历史空值不伪造回填。包内方法、幕纲与镜头卡只是按需读取的创作证据，不是另一套模型提交协议；Prompt 不复制包注册表。
+- 动态文字以节拍/音乐网格作为主时钟（不强加旁白），可组合画风、排印动效与节拍音效。文字目录提供 10 套现役样式。纯观点、金句或宣发文案即可独立成片，严禁虚构引证/数据或仅为纯色抽象背景调用付费 `generate_image`。用 `insert_text.items` 给各段文字指定时间窗、字号、字重与位置，再用 `animate_object` 设置入场关键帧。每个文字片段均可单独编辑。首稿使用 Agent 选定的原生文字/图形、配色、对齐与运动；不按 Skill 身份覆盖为固定深色舞台、第二幕关键词染色、末幕打字机或固定点击音。Preset 只在用户明确选择时展开，不自动混用 word/grapheme 层级。段落数不等于固定 Scene 数；既有版本保持不可变，新设计按当前方法生成。
+- 每个不可变 CompositionVersion 记录本次写入采用的 Skill。时间线工具在提交时保存当前轮的内建或外部 Skill 引用及创作状态。未加载新 Skill 的修订继承基线版本的来源。包内方法、幕纲与镜头卡只是按需读取的创作证据，不是另一套模型提交协议；Prompt 不复制包注册表。
 - Home 的叠图、构图与裁剪示例只预填可编辑文字，保留卡片绑定的参考版本。Agent 依据目标和素材自主判断，可从内置及本人导入的方法目录按需加载 Skill；显式选择锁定版本。公开展示某种 Skill 的实际成片时，须能追溯素材、版本、授权与交付，并实际检验所声称的画面、音乐、音效或旁白。
 
 - 新 opening 只消费用户提交的 request.skill，服务端核验版本和访问权。未选择时，Agent 直接使用原生工具。历史版本保留创建时的 provenance。
-- Strict/Adaptive 只约束首版设计。CompositionVersion 出生后，后续时间、内容与 Generator 修订使用对应原生编辑工具，不重新执行 Skill；`skill_provenance` 仅保留来源血缘。制作完成由既有 delivery 正文 + Output 卡收口，不自动打开 Workbench/Inspector 或固定追加下一步建议；后续创作与修订动作仍回到普通 Chat。
+- Strict/Adaptive 只约束首版设计。空时间线与已有片段的版本都使用原生编辑工具。制作完成由既有 delivery 正文 + Output 卡收口，不自动打开 Workbench/Inspector 或固定追加下一步建议；后续创作与修订动作仍回到普通 Chat。
 
 ## 8. Chat、原生工具与正式导出
 

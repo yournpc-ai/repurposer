@@ -123,6 +123,8 @@ t("home.allProjects", { count: projects.length })
 
 ## Video Editor & Rendering
 
+工程从空 Composition 开始。Chat 用 `configure_timeline` 设置画幅、帧率与字幕默认值，按「加载素材 → 批量入轨 → 审片精修」循环制作。配乐和旁白可先入轨，画面与文字再按重拍或词轴定时。
+
 原生作品从 `video-spec` 编译为可寻帧 HTML。CDP 逐帧导出，Live Workbench 按版本和摘要挂载沙箱 iframe。画面按幕缓存，标准 FFmpeg 将人声（voice）、音乐（music）、设计音效（sfx）与实录拟音（foley）混合后独立缓存。生产链路使用运动数学包的蒙版、排印与运动曲线。当前正在按 [跨会话总进度章程](docs/tasks/nextgen-video-engine-and-creation-plan.md) 执行 Wave 0–3 新代收口：workspace 包统一使用 `@rookie/*`、彻底退役 Remotion / `GeneratorObject`（收敛到纯 HTML `SceneProgram` 与 Asset-first 生成入库）、TOS 严格区分 `{user_id}/library/` 用户永久资产库与 `{user_id}/projects/{project_id}/` 项目目录，并统一 `Use template` 与 `Use prompt` 入口。[渲染合同](docs/RENDERING.md)
 
 Agent 从参考片与许可明确的视觉素材取证，按导演总账本组合镜头；Agent 从后台工艺索引静默按需读取方法，用自然语言说明剪辑效果。Style v2 支持自定配色、明暗与底纹，Python 和 TypeScript 从同一风格声明解析可读文字色。历史 Output 固定原版本与字节，原生文字、字幕、声音可独立修改。[当前总章程](docs/tasks/nextgen-video-engine-and-creation-plan.md)

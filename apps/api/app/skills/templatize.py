@@ -394,8 +394,13 @@ def edit_timing(version) -> dict:
     def fields(record, *keys):
         return {key: record[key] for key in keys if key in record and record[key] is not None}
 
+    timeline, scenes = version.timeline, version.scenes
+    if not scenes:
+        projected = content_of(version, project_scenes=True)
+        timeline = projected.timeline.model_dump(mode="json")
+        scenes = [s.model_dump(mode="json") for s in projected.scenes]
     tracks = []
-    for track in version.timeline["tracks"]:
+    for track in timeline["tracks"]:
         clips = []
         for clip in track["clips"]:
             item = fields(clip, "clip_id", "scene_id", "linked_group_id", "playback_rate", "preserve_pitch",
@@ -422,7 +427,7 @@ def edit_timing(version) -> dict:
         "timebase": version.settings.get("timebase", DEFAULT_TIMEBASE),
         "fps": version.settings.get("fps", {"num": 30, "den": 1}),
         "scenes": [{"scene_id": scene["scene_id"], "range": fields(scene["range"], "start", "end")}
-                   for scene in version.scenes],
+                   for scene in scenes],
         "tracks": tracks,
         "transitions": [fields(t, "transition_id", "from_clip_id", "to_clip_id", "kind", "duration", "alignment")
                         for t in version.timeline.get("transitions", [])],
@@ -534,7 +539,7 @@ def _scene_program_allowed(program):
 def audit_template(spec, slots, files, facts):
     """Check every retained byte reference against frozen server evidence, never a name prefix alone."""
     root_fields = {"family", "format", "width", "height", "fps", "background", "color_grade", "style", "sample_rate",
-                   "duration_frames", "tracks", "fonts", "transitions", "scene_programs", "provenance"}
+                   "duration_frames", "tracks", "fonts", "transitions", "scene_cuts", "scene_programs", "provenance"}
     clip_fields = {"clip_id", "scene_id", "start_frame", "end_frame", "source", "object", "animations", "primitives",
                    "playback_rate", "preserve_pitch", "source_time_curve", "audio_override"}
     native = {k: model for k, model in (("text", TextObject), ("video", VideoObject), ("image", ImageObject),
@@ -710,7 +715,7 @@ async def _fixed_template_input(db, owner_id, composition, version, facts):
                     or not (output.files or {}).get("video")):
                 raise ValueError("Completed outputs disagree with the fixed version or its delivery record.")
         return {"timeline": version.timeline, "settings": version.settings}, spec
-    content = content_of(version)
+    content = content_of(version, project_scenes=True)
     if any(c.object.kind == "speech" for t in content.timeline.tracks for c in t.clips):
         from app.tools.video.export import fixed_export_spec
         project = await db.get(Project, composition.origin_project_id) if composition.origin_project_id else None

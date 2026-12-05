@@ -196,13 +196,13 @@ def project_video_scrub(
     scenes = []
     for scene in content.scenes:
         start, end = max(window.start, scene.range.start), min(window.end, scene.range.end)
-        if start >= end:
+        if start >= end or ticks_to_frames(start - window.start, *frame_clock) >= ticks_to_frames(end - window.start, *frame_clock):
             continue
         scenes.append(scene.model_copy(update={
             "range": TimeRange(start=start - window.start, end=end - window.start),
             "speech_clip_ids": [clip_id for clip_id in scene.speech_clip_ids if clip_id in selected],
         }, deep=True))
-    main_scenes = {c.scene_id for track in tracks if track.role == "main" for c in track.clips}
+    main_scenes = {scene.scene_id for scene in scenes}
     offset = ticks_to_frames(window.start, settings.timebase, settings.fps.num, settings.fps.den)
     programs = [{**program, "frame_offset": program.get("frame_offset", 0) + offset}
                 for program in content.timeline.scene_programs or []
@@ -326,7 +326,7 @@ async def enrich_video_scrub(
     composition, version = await get_video_version(
         db, owner_id=owner_id, version_id=UUID(read["composition_version_id"])
     )
-    content = content_of(version)
+    content = content_of(version, project_scenes=True)
     facts = await snapshot_facts(db, {binding.snapshot_id for binding in content.sources})
     preview = compile_video_scrub(
         content,

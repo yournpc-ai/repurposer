@@ -51,9 +51,7 @@ def video_rejection_stop(current: ToolRejected, previous: tuple[ToolRejected, ..
             event.kind == "schema_truncation" and event.tool_name == current.tool_name
             for event in (*previous, current)
         ) >= _SCHEMA_TRUNCATION_STOP
-    return current.tool_name == "create_video" and sum(
-        event.tool_name == current.tool_name for event in (*previous, current)
-    ) >= 3
+    return False
 
 
 _REVIEW_VIDEO_DESCRIPTION = (
@@ -100,7 +98,7 @@ _SELECT_MUSIC_TOOL = ChatTool(
     terminal=False,
     description=(
         "选择用户从先前已结算的 Music 候选卡按序号点名的曲目。只传 candidate_set_id 和从零起的 member_index。服务端解析本地曲库条目，返回 music_id，不下载、不修改版本。"
-        "将该 ID 传给 create_video 的 music_id 或 prepare_video_materials 的 material_music_ids，再把返回的固定音频快照用 insert_audio 放入当前作品。修改已保存版本使用当前编辑工具。"
+        "将该 ID 传给 insert_audio 的 music_id 或 prepare_video_materials 的 material_music_ids，再把返回的固定音频快照用 insert_audio 放入当前作品。修改已保存版本使用当前编辑工具。"
     ),
     params_model=SelectMusicArgs,
     presentation=ToolPresentation(
@@ -126,7 +124,7 @@ _SELECT_VOICE_TOOL = ChatTool(
     terminal=False,
     description=(
         "选择用户从先前已结算的音色候选卡（voice_set）按序号点名的永久音色。只传 candidate_set_id 和从零起的 member_index。"
-        "服务端校验当前所有者可见性并返回权威 voice_id 与音色元数据，可直接传给 create_video(voice_id=...) 或 generate_voice。"
+        "服务端校验当前所有者可见性并返回权威 voice_id 与音色元数据，可直接传给 generate_voice。"
     ),
     params_model=SelectVoiceArgs,
     presentation=ToolPresentation(

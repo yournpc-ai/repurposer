@@ -66,8 +66,7 @@ async def test_peak_placement_through_chat(database, monkeypatch, tmp_path, soun
         "tune": {"tone_pct": -17, "pitch_st": 2.5}, "align_peak_at_seconds": 1.375,
     }).tool_calls)
     llm = ScriptedToolClient([
-        tool("create_video", {"name": "Shutter cut", "shots": [
-            {"headline": 'Code Terminal', "duration_seconds": 3}]}),
+        tool("insert_text", {"text": "Code Terminal", "start_seconds": 0, "end_seconds": 3}),
         tool("answer", {}, "Draft ready."),
         tool("search_sfx_library", {"domain": "video", "category": "transitions"}),
         batch,

@@ -14,11 +14,8 @@ import numpy as np
 import pytest
 
 pytestmark = pytest.mark.chat_origin
-from sqlalchemy import select
 
 from app.agents.tool_progress import bind_progress
-from app.chat.editor_create import CreateVideoArgs, create_video
-from app.chat.intent import intent_router
 from app.chat.service import _create_message
 from app.config import settings
 from app.dependencies import get_current_user, get_current_user_required, get_db
@@ -26,13 +23,11 @@ from app.editing.store import content_of
 from app.main import app
 from app.models import database as database_module
 from app.models.tables import (
-    Composition,
     CompositionVersion,
     Conversation,
     Music,
     Project,
     User,
-    Voice,
 )
 from app.pipeline.music import (
     GeneratedMusic,
@@ -41,7 +36,7 @@ from app.pipeline.music import (
 )
 from app.providers import storage
 from app.providers import voice as voice_provider
-from app.providers.llm.base import ToolCall, ToolGeneration
+from app.providers.llm.base import ToolGeneration
 from app.providers.voice import T2AResult, VoiceDesignResult
 from test.support.db_helpers import _project, _user
 
@@ -153,6 +148,19 @@ async def test_rest_voices_and_upgraded_music_library_with_duplicate_moods_and_i
         by_ids = await search_music_library(db, owner_id=owner_b_id, ids=[str(m1.id), str(m2.id)])
         assert [m.id for m in by_ids] == [m1.id]
 
+    from test.support.chat_http import tool_result
+    from test.support.db_helpers import bind_test_database
+
+    bind_test_database(monkeypatch, database)
+    project = await _project(database, owner_b_id)
+    placed, _ = await tool_result(database, monkeypatch, owner_b_id, project, "Place the public music.",
+                                  "insert_audio", {"music_id": str(m1.id), "start_seconds": 0},
+                                  operation="app.chat.editor.edit_clip")
+    audio, = placed["audio_clips"]
+    assert audio["clip_id"] and "onsets" in audio["audio_profile"]
+    async with database() as db:
+        assert (await db.get(Music, m1.id)).use_count == 1
+
     # 2. REST endpoints: /api/v1/voices/design, /api/v1/voices, /api/v1/voices/{id}/audio, /api/v1/music
     designed_audio = _wav_bytes(duration_s=1.0, freq=300.0)
     monkeypatch.setattr(
@@ -217,7 +225,7 @@ async def test_rest_voices_and_upgraded_music_library_with_duplicate_moods_and_i
             assert m1_json["compatible_styles"] == ["vox_editorial", "swiss_paper"]
             assert m1_json["instrumental"] is True
             assert m1_json["lufs"] is not None
-            assert m1_json["use_count"] == 0
+            assert m1_json["use_count"] == 1
 
         # Privacy check: user_b MUST NOT see or stream user_a's private voice!
         async with _api_client(database, user_b) as client_b:
@@ -231,415 +239,8 @@ async def test_rest_voices_and_upgraded_music_library_with_duplicate_moods_and_i
         app.dependency_overrides.clear()
 
 
-@pytest.mark.asyncio
-async def test_chat_origin_permanent_audio_library_and_narrated_shots(
-    database, tmp_path, monkeypatch
-):
-    """End-to-end ASGI POST /api/v1/chat: search_voices -> design_voice -> search_music -> create_video(narration + music_id)."""
-    monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
-    monkeypatch.setattr("app.tools.project_context.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.chat.conversation_context.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.chat.editor.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.chat.editor_media.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.tools.video.design.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.tools.video.music_preparation.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.tools.world.AsyncSessionLocal", database)
-    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
-    monkeypatch.setattr(settings, "minimax_generation_api_key", "test-minimax-key")
-
-    owner_id = await _user(database)
-    project_id = await _project(database, owner_id)
-
-    bgm_wav = _wav_bytes(duration_s=4.0, freq=220.0, amplitude=0.18)
-    tts_wav_1 = _wav_bytes(duration_s=2.6, freq=340.0, amplitude=0.25)
-    tts_wav_2 = _wav_bytes(duration_s=2.2, freq=380.0, amplitude=0.25)
-    design_preview = _wav_bytes(duration_s=1.0, freq=310.0)
-
-    # Seed one permanent BGM track in the music library
-    async with database() as db:
-        bgm_track = await create_music_from_generation(
-            db,
-            prompt="Clean warm editorial instrumental bed",
-            generated=GeneratedMusic(
-                audio_bytes=bgm_wav,
-                ext="wav",
-                duration_seconds=4,
-                size_bytes=len(bgm_wav),
-                model="music-2.6-free",
-                generation_id="bgm-chat-1",
-            ),
-            mood="editorial-warm",
-            title="Editorial Warm Bed",
-            user_id=owner_id,
-            is_public=True,
-            tags=["editorial", "warm", "piano"],
-            compatible_styles=["vox_editorial"],
-            scope="user",
-            status="ready",
-        )
-        bgm_id = bgm_track.id
-        user = await db.get(User, owner_id)
-
-    # Mock MiniMax voice_design + T2A synthesis + sentence cues (zero live network!)
-    monkeypatch.setattr(
-        voice_provider,
-        "design_voice",
-        lambda prompt, preview_text, **kw: VoiceDesignResult(
-            voice_id="vd_chat_editorial_01",
-            trial_audio=design_preview,
-            trace_id="trace-design-chat",
-        ),
-    )
-
-    tts_calls: list[tuple[str, str]] = []
-
-    def _fake_t2a(text: str, voice_id: str, language: str = "en", speed: float = 1.0) -> T2AResult:
-        tts_calls.append((text, voice_id))
-        audio = tts_wav_1 if len(tts_calls) == 1 else tts_wav_2
-        return T2AResult(
-            audio=audio,
-            subtitle_file=f"https://cues.example.test/{len(tts_calls)}.json",
-            usage_characters=len(text),
-            trace_id=f"trace-t2a-{len(tts_calls)}",
-        )
-
-    def _fake_cues(subtitle_file: str, *, source_text: str) -> list[dict]:
-        dur_ms = 2600.0 if subtitle_file.endswith("1.json") else 2200.0
-        return [
-            {
-                "text": source_text,
-                "text_begin": 0,
-                "text_end": len(source_text),
-                "time_begin": 0.0,
-                "time_end": dur_ms,
-            }
-        ]
-
-    monkeypatch.setattr(voice_provider, "synthesize_detailed", _fake_t2a)
-    monkeypatch.setattr(voice_provider, "fetch_subtitle_cues", _fake_cues)
-
-    # Scripted agent calls:
-    # Turn iter 1: search_voices + search_music (reuse-first!)
-    # Turn iter 2: design_voice (creates permanent voiceprint)
-    # Turn iter 3: create_video(shots with narration and translations, voice_id=designed, music_id=bgm_id)
-    # Turn iter 4: answer
-    designed_voice_id_box: list[str] = []
-
-    class _DynamicScriptedClient(_ScriptedClient):
-        async def generate_with_tools(self, **kwargs):
-            self.calls.append(kwargs)
-            step = len(self.calls)
-            if step == 1:
-                return ToolGeneration(
-                    content="",
-                    tool_calls=[
-                        ToolCall(id="tc_sv", name="search_voices", arguments={"language": "en", "style_preset": "vox_editorial"}),
-                        ToolCall(id="tc_sm", name="search_music", arguments={"style_preset": "vox_editorial", "mood": "editorial-warm"}),
-                    ],
-                )
-            if step == 2:
-                return ToolGeneration(
-                    content="",
-                    tool_calls=[
-                        ToolCall(
-                            id="tc_dv",
-                            name="design_voice",
-                            arguments={
-                                "name": "Vox Editorial Narrator",
-                                "prompt": "Warm documentary narrator, clear articulation",
-                                "preview_text": "Cut videos at the speed of thought.",
-                                "languages": ["en"],
-                                "tone_tags": ["warm", "documentary"],
-                                "compatible_styles": ["vox_editorial"],
-                            },
-                        )
-                    ],
-                )
-            if step == 3:
-                # Extract the designed voice_id from the prior tool observation!
-                for msg in reversed(kwargs.get("messages") or []):
-                    content = str(msg.get("content") or "")
-                    if "vd_chat_editorial_01" in content:
-                        parsed = json.loads(content)
-                        designed_voice_id_box.append(parsed["voice_id"])
-                        break
-                assert designed_voice_id_box, "Expected design_voice tool observation with voice_id"
-                return ToolGeneration(
-                    content="",
-                    tool_calls=[
-                        ToolCall(
-                            id="tc_cv",
-                            name="create_video",
-                            arguments={
-                                "name": "Rookie Cut Commercial Draft",
-                                "style_preset": "vox_editorial",
-                                "voice_id": designed_voice_id_box[0],
-                                "narration_language": "en",
-                                "music_id": str(bgm_id),
-                                "caption_preset": "cinema_glass",
-                                "shots": [
-                                    {
-                                        "duration_seconds": 4.0,
-                                        "headline": "Cut by Chat",
-                                        "narration_language": "en",
-                                        "narration": "Cut flagship product videos in seconds by chatting.",
-                                        "caption_translations": ["用对话几秒剪出旗舰产品宣传片。"],
-                                    },
-                                    {
-                                        "duration_seconds": 2.0,
-                                        "headline": "Rookie Cut",
-                                        "narration_language": "en",
-                                        "narration": "Try Rookie Cut today.",
-                                    },
-                                ],
-                            },
-                        )
-                    ],
-                )
-            return ToolGeneration(
-                content="Created your voiced Vox Editorial commercial draft with tight-pill captions and ducked BGM.",
-                tool_calls=[],
-            )
-
-    scripted = _DynamicScriptedClient([])
-    monkeypatch.setattr(intent_router, "client", scripted)
-
-    try:
-        async with _api_client(database, user) as client:
-            resp = await client.post(
-                "/api/v1/chat",
-                json={
-                    "project_id": str(project_id),
-                    "message": "Make a Vox Editorial promo video with voiceover, bilingual captions, and warm BGM.",
-                },
-            )
-            assert resp.status_code == 201, resp.text
-    finally:
-        app.dependency_overrides.clear()
-
-    # Verify DB state: permanent voice saved + use_count incremented, music use_count incremented, composition tracks verified
-    async with database() as db:
-        voice_row = await db.get(Voice, UUID(designed_voice_id_box[0]))
-        assert voice_row is not None
-        assert voice_row.provider_voice_id == "vd_chat_editorial_01"
-        assert voice_row.use_count == 1
-        assert voice_row.reference_audio_key is not None
-        assert await storage.exists(voice_row.reference_audio_key)
-
-        refreshed_bgm = await db.get(Music, bgm_id)
-        assert refreshed_bgm is not None
-        assert refreshed_bgm.use_count == 1
-
-        comp = await db.scalar(select(Composition).where(Composition.origin_project_id == project_id))
-        assert comp is not None
-        version = await db.get(CompositionVersion, comp.current_version_id)
-        assert version is not None
-        content = content_of(version)
-        tb = content.settings.timebase
-
-        titles = [c for t in content.timeline.tracks if t.role == "title" for c in t.clips]
-        assert [c.object.text for c in titles] == ["Cut by Chat", "Rookie Cut"]
-        assert titles[0].range.duration / tb == 4.0
-        assert titles[1].range.duration / tb == pytest.approx(2.65)
-
-        # Dialogue track has 2 bound voiceover audio clips synthesized with the designed voice
-        dialogue_tracks = [t for t in content.timeline.tracks if t.kind == "audio" and t.role == "dialogue"]
-        assert len(dialogue_tracks) == 1
-        assert len(dialogue_tracks[0].clips) == 2
-        assert all(voice_id == "vd_chat_editorial_01" for _, voice_id in tts_calls)
-
-        # Both acts carry editable captions with the chosen bilingual style.
-        caption_tracks = [t for t in content.timeline.tracks if t.kind == "visual" and t.role == "caption"]
-        assert len(caption_tracks) == 1
-        assert len(caption_tracks[0].clips) == 3
-        from app.editing.text_presets import TEXT_STYLE_PRESETS
-
-        caption_style = TEXT_STYLE_PRESETS["cinema_glass"]
-        for cap in caption_tracks[0].clips:
-            assert cap.object.style.background_mode == "pill"
-            assert cap.object.style.background == caption_style["background"]
-            assert cap.object.style.background_padding == tuple(caption_style["background_padding"])
-            assert cap.object.style.background_radius == caption_style["background_radius"]
-            assert cap.object.style.secondary_line_scale == caption_style["secondary_line_scale"]
-        from app.chat.editor import EditTextArgs, SetCompositionStyleArgs, edit_clip
-        from app.editing.schemas import SourceCaptionDerivation, speech_text_digest
-        from app.editing.timing import source_ticks_to_output_ticks
-
-        caps = caption_tracks[0].clips
-        assert [len(c.object.text.splitlines()) for c in caps] == [2, 2, 1]
-        assert " ".join(c.object.text.splitlines()[0] for c in caps[:2]) == "Cut flagship product videos in seconds by chatting"
-        for cap in caps:
-            derivation = cap.object.caption
-            assert isinstance(derivation, SourceCaptionDerivation) and derivation.state == "derived"
-            assert derivation.alignment == "minimax-t2a-v2-sentence-v1"
-            assert derivation.source_text_digest == speech_text_digest(cap.object.text.splitlines()[0])
-            source = next(c for c in dialogue_tracks[0].clips if c.scene_id == cap.scene_id)
-            assert (derivation.snapshot_id, derivation.snapshot_digest) == (source.source.snapshot_id, source.source.snapshot_digest)
-            for edge in ("start", "end"):
-                assert getattr(cap.range, edge) == source.range.start + source_ticks_to_output_ticks(
-                    getattr(derivation.source_range, edge) - source.source.source_range.start, tb
-                )
-
-        chat = await db.scalar(select(Conversation).where(Conversation.project_id == project_id))
-        opening = await _create_message(db, chat.id, "user", "Restyle the captions and edit the opening line")
-        opening.turn_state = "in_flight"
-        await db.commit()
-        project = await db.get(Project, project_id)
-
-        async def edit(name, call_id, args):
-            nonlocal version
-            result = await edit_clip(
-                db, name=name, project=project, opening_id=opening.id, conversation_id=chat.id,
-                call_id=call_id, args=args, base={
-                    "composition_id": str(comp.id), "composition_version_id": str(version.id),
-                    "content_digest": version.content_digest,
-                },
-            )
-            version = await db.get(CompositionVersion, UUID(result["version_id"]))
-            return result
-
-        await edit("edit_text", "revise-headline", EditTextArgs(scope="clip", clip_id=titles[0].clip_id, text="Cut videos"))
-        revised = next(c for t in content_of(version).timeline.tracks for c in t.clips if c.clip_id == titles[0].clip_id)
-        assert revised.object.text == "Cut videos"
-        assert revised.range == titles[0].range
-        style = await edit("set_composition_style", "restyle", SetCompositionStyleArgs(preset_id="swiss_paper"))
-        assert style["style_summary"]["captions_updated"] == len(caps)
-        batch = await edit("edit_text", "preset", EditTextArgs(scope="all_derived_captions", preset_id="cinema_glass"))
-        assert set(batch["text_summary"]["updated_clip_ids"]) == {c.clip_id for c in caps}
-        await edit("edit_text", "review", EditTextArgs(scope="clip", clip_id=caps[0].clip_id, text="Reviewed wording"))
-        final = await edit("edit_text", "resize", EditTextArgs(scope="all_derived_captions", font_size=47))
-        assert set(final["text_summary"]["updated_clip_ids"]) == {c.clip_id for c in caps[1:]}
-        reviewed = next(c for t in content_of(version).timeline.tracks for c in t.clips if c.clip_id == caps[0].clip_id)
-        assert reviewed.object.text == "Reviewed wording" and reviewed.object.caption.state == "independent"
-
-        # Music track uses caller's explicit gain (0.0 dB unity default; no silent backend ducking).
-        music_tracks = [t for t in content.timeline.tracks if t.kind == "audio" and t.role == "music"]
-        assert len(music_tracks) == 1
-        assert len(music_tracks[0].clips) >= 1
-        assert music_tracks[0].clips[0].object.gain_db == pytest.approx(0.0)
-        assert any(a.property == "audio.gain" for c in music_tracks[0].clips for a in c.animations)
 
 
-@pytest.mark.asyncio
-async def test_create_video_native_shots_pending_speech_and_voice_forbidden_guard(
-    database, monkeypatch
-):
-    """When MiniMax is unconfigured, Shot narration builds pending SpeechObject + derived tight captions; forbidden voiceover raises ValueError."""
-    monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
-    monkeypatch.setattr(settings, "minimax_generation_api_key", "")
-
-    owner_id = await _user(database)
-    project_id = await _project(database, owner_id)
-
-    async with database() as db:
-        project = await db.get(Project, project_id)
-        conv = Conversation(user_id=owner_id, project_id=project_id, title="Pending speech test")
-        db.add(conv)
-        await db.commit()
-        opening = await _create_message(db, conv.id, "user", "Create a narrated 14-second promo")
-        opening.turn_state = "in_flight"
-        await db.commit()
-
-        turn = SimpleNamespace(
-            project=project,
-            conversation_id=conv.id,
-            turn_id=opening.id,
-            text=opening.content,
-        )
-        args = CreateVideoArgs(
-            name="Offline Narrated Promo",
-            style_preset="institutional_dark",
-            caption_preset="cinema_glass",
-            shots=[
-                {
-                    "duration_seconds": 5.0,
-                    "headline": "Fast Cuts",
-                    "narration_language": "zh",
-                    "narration": "过去剪一支产品宣传片，你要在时间线上反复对齐音频和画面。",
-                    "caption_translations": ["Editing a product film took hours, aligning audio with each frame."],
-                },
-                {
-                    "duration_seconds": 4.0,
-                    "headline": "Rookie Cut",
-                    "narration_language": "en",
-                    "narration": "Start creating now.",
-                },
-                {
-                    "headline": "Speed and coverage", "duration_seconds": 5,
-                },
-            ],
-        )
-        silent = args.model_copy(update={"shots": [
-            shot.model_copy(update={"narration": None, "narration_language": None, "caption_translations": [], "duration_seconds": 1})
-            for shot in args.shots
-        ]})
-        with bind_progress("silent-duration", None), pytest.raises(ValueError, match="target duration"):
-            await create_video(db, turn, silent)
-        with bind_progress("create-pending-vo-1", None):
-            result = await create_video(db, turn, args)
-
-        assert result["saved"] is True
-        assert [s["text"] for s in result["shots"] if s["text"] in {"Fast Cuts", "Rookie Cut", "Speed and coverage"}] == [
-            "Fast Cuts", "Rookie Cut", "Speed and coverage",
-        ]
-        with bind_progress("create-pending-vo-1", None):
-            replay = await create_video(db, turn, args)
-        assert replay == result
-        assert len(result["narration_clips"]) == 2
-        assert all(c["kind"] == "speech" for c in result["narration_clips"])
-
-        version = await db.get(CompositionVersion, UUID(result["version_id"]))
-        content = content_of(version)
-        speech_clips = [c for t in content.timeline.tracks for c in t.clips if c.object.kind == "speech"]
-        assert len(speech_clips) == 2
-        caption_clips = [
-            c for t in content.timeline.tracks if t.role == "caption" for c in t.clips
-        ]
-        assert len(caption_clips) == 2
-        assert all(c.object.caption is not None and c.object.caption.state == "derived" for c in caption_clips)
-        assert all(c.object.style.background_mode == "pill" for c in caption_clips)
-        from app.editing.video_spec import _compile_derived_caption
-
-        cap = caption_clips[0]
-        primary, secondary = cap.object.text.split("\n")
-        prepared = {
-            "request": {"speech_object_id": cap.object.caption.speech_object_id,
-                        "text_digest": cap.object.caption.source_text_digest},
-            "normalized_text": primary,
-            "cues": [{"text": primary, "text_begin": 0, "text_end": len(primary), "time_begin": 100, "time_end": 4000}],
-        }
-        from app.editing.caption_timing import format_caption_punctuation
-
-        compiled = _compile_derived_caption(cap, content, {cap.object.caption.speech_object_id: prepared})
-        assert len(compiled) == 2
-        lines = [c["object"]["text"].split("\n") for c in compiled]
-        assert " ".join(line[0] for line in lines) == format_caption_punctuation(primary)
-        assert " ".join(line[1] for line in lines) == " ".join(
-            format_caption_punctuation(seg) for seg in secondary.split(", ")
-        )
-        assert compiled[0]["start_frame"] == 3
-        assert compiled[0]["end_frame"] == compiled[1]["start_frame"]
-        assert compiled[1]["end_frame"] == 120
-
-    # Voice-forbidden guardrail check on a fresh project
-    project_id_2 = await _project(database, owner_id)
-    async with database() as db:
-        project_2 = await db.get(Project, project_id_2)
-        conv_2 = Conversation(user_id=owner_id, project_id=project_id_2, title="No voiceover test")
-        db.add(conv_2)
-        await db.commit()
-        opening_2 = await _create_message(db, conv_2.id, "user", "做一个产品宣传片，不要配音")
-        opening_2.turn_state = "in_flight"
-        await db.commit()
-        turn_2 = SimpleNamespace(
-            project=project_2,
-            conversation_id=conv_2.id,
-            turn_id=opening_2.id,
-            text=opening_2.content,
-        )
-        with bind_progress("create-no-vo-1", None):
-            with pytest.raises(ValueError, match="disallowed narration generation"):
-                await create_video(db, turn_2, args)
 
 
 @pytest.mark.asyncio
@@ -840,31 +441,22 @@ async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settin
             quote = await media_jobs.media_quote(db, "generate_voice", params, project=project)
             assert (quote.total[1] == 0) is cached
 
-@pytest.mark.asyncio
-async def test_music_only_keeps_planned_beats_and_unvoiced_mix(database, tmp_path, monkeypatch):
-    monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
-    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
-    owner = await _user(database)
-    project_id = await _project(database, owner)
-    async with database() as db:
-        project = await db.get(Project, project_id)
-        conv = Conversation(user_id=owner, project_id=project_id)
-        db.add(conv)
-        await db.commit()
-        opening = await _create_message(db, conv.id, "user", "Create a promo without narration")
-        opening.turn_state = "in_flight"
-        turn = SimpleNamespace(project=project, conversation_id=conv.id, turn_id=opening.id, text=opening.content)
-        wav = _wav_bytes()
-        music = await create_music_from_generation(db, prompt="Instrumental", generated=GeneratedMusic(
-            audio_bytes=wav, ext="wav", duration_seconds=2, size_bytes=len(wav),
-            model="music-2.6-free", generation_id="music-only"), mood="bright", title="Instrumental",
-            user_id=owner, is_public=False)
-        args = CreateVideoArgs(name="Music only", music_id=music.id, shots=[
-            {"headline": "On Air", "duration_seconds": 1.25}
-        ])
-        with bind_progress("music-only", None):
-            result = await create_video(db, turn, args)
-        assert result["narration_clips"] == []
-        assert [(s["text"], s["seconds"]) for s in result["shots"]] == [("On Air", 1.25)]
-        assert result["duration_seconds"] == 1.25
-        assert [clip["gain_db"] for clip in result["bgm_clips"]] == [0.0]
+        from test.support.db_helpers import timeline_edit
+
+        axis = [{"word": w["word"], "start": w["time_begin"] / 1000, "end": w["time_end"] / 1000}
+                for cue in cues for w in cue["words"]]
+        monkeypatch.setattr("app.providers.asr.transcribe", lambda path: {"words": axis})
+        async with database() as session:
+            claim = await alignment_store.claim_pending_alignment(session)
+        assert claim and str(claim[0]) == facts["alignment_id"]
+        await alignment_store.process_narration_alignment(*claim)
+        placement = await timeline_edit(db, turn, "insert_audio", {
+            "role": "dialogue", "snapshot_id": facts["snapshot_id"], "alignment_id": facts["alignment_id"],
+            "start_seconds": 0,
+        }, call_id="place-recording")
+        clip, = placement["audio_clips"]
+        captions = await timeline_edit(db, turn, "insert_text", {"from_audio_clip_id": clip["clip_id"]},
+                                       call_id="caption-recording")
+        saved = content_of(await db.get(CompositionVersion, UUID(captions["version_id"])))
+        assert len(saved.scenes) == 1
+        assert len([c for track in saved.timeline.tracks if track.role == "caption" for c in track.clips]) == 2

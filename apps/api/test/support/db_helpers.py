@@ -267,3 +267,17 @@ def disposable_postgres():
         with admin.connect() as conn:
             conn.execute(text(f'DROP DATABASE "{db_name}" WITH (FORCE)'))
         admin.dispose()
+
+
+async def timeline_edit(db, turn, name, args, *, base=None, call_id="edit"):
+    from app.chat.editor import WRITE_TOOLS, edit_clip
+    from app.editing.store import project_timeline
+
+    if base is None:
+        work, version = await project_timeline(db, turn.project)
+        await db.commit()
+        base = {"composition_id": str(work.id), "composition_version_id": str(version.id),
+                "content_digest": version.content_digest}
+    return await edit_clip(db, name=name, args=WRITE_TOOLS[name].params_model.model_validate(args),
+                           turn=turn, project=turn.project, opening_id=turn.turn_id,
+                           conversation_id=turn.conversation_id, call_id=call_id, base=base)

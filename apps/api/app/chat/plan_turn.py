@@ -112,6 +112,8 @@ class _RuntimeSelection(BaseModel):
 def _runtime_scene_starts(spec: dict) -> list[tuple[int, str]]:
     # The mounted scene owns the hit, including overlays spanning a cut.
     # Mirror describeRuntimeScenes: a centered transition switches at its editorial cut.
+    if spec.get("scene_cuts"):
+        return [(s["start_frame"], s["scene_id"]) for s in spec["scene_cuts"]]
     cuts = {t["to_clip_id"]: t["cut_frame"] for t in spec.get("transitions", [])}
     starts = {}
     clips = [clip for track in spec["tracks"] if track["kind"] == "visual" and track["role"] == "main"
@@ -784,7 +786,7 @@ class PlanTurn:
         to the family registry and ride back as a ToolObservation (the loop
         iterates — 终态工具一调即停 covers the terminal tools only)."""
         from app.agents.tool_progress import current_group_id
-        from app.chat.editor import EDITOR_NAMES, execute_editor
+        from app.chat.editor import EDITOR_NAMES, WRITE_TOOLS, execute_editor
 
         delivered = bool((getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"))
         if delivered and name not in {"answer", "update_steps", "set_step_status"}:
@@ -792,9 +794,10 @@ class PlanTurn:
         confirmation = getattr(self, "video_confirmation", None) or {}
         if not delivered and confirmation.get("action") in {"wait", "stale", "existing_export"} and name not in {"ask_user", "answer"}:
             return ToolObservation("Report the confirmation status before taking another action.", ok=False)
-        if name == "create_video" and self.pending_q and (self.pending_q.question or {}).get("items"):
+        first_write = name in WRITE_TOOLS and not getattr(self, "_timeline_has_clips", False)
+        if first_write and self.pending_q is not None:
             return ToolObservation("Resolve the pending creative choices before saving the first version.", ok=False)
-        if (name == "create_video" and self._freeze_group
+        if (first_write and self._freeze_group
                 and self._freeze_group == current_group_id()):
             return ToolObservation("Submit the first draft after the director ledger freeze completes.", ok=False)
         if name == "update_focus":
@@ -909,8 +912,6 @@ class PlanTurn:
             if self.pending_q is not None:
                 return ToolObservation("Resolve the open question before freezing the director ledger.", ok=False)
             frozen = await freeze_director_ledger_seat(self, params)
-            if frozen.ok:
-                self._freeze_group = None
             return frozen
         if name in {"search_stock_media", "import_stock_media"}:
             from app.models.database import AsyncSessionLocal
@@ -1806,6 +1807,7 @@ async def run_plan_turn(
         target = (assembly.caller_state or {}).get("video_target") or {}
         turn._video_preview_style = target.get("composition_style_input")
         turn._video_base_ref = target.get("base_ref")
+        turn._timeline_has_clips = bool(target.get("clip_count"))
         try:
             model_name = get_llm_client().model
         except Exception:  # noqa: BLE001

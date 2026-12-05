@@ -36,7 +36,7 @@ from app.chat.context import conversation_messages
 
 
 
-from app.chat.editor_create import CreateVideoArgs, create_video
+from test.support.db_helpers import timeline_edit
 
 
 
@@ -201,7 +201,7 @@ async def test_multi_conversation_compact_feedback_and_workbench_api(database, m
                 # (regression guard for PostgreSQL three-valued NULL NOT IN logic).
                 prep.user_message.intent = {
                     "editor_commits": [
-                        {"request": "prior-req-id", "tool": "create_video", "fingerprint": "prior-fp"}
+                        {"request": "prior-req-id", "tool": "configure_timeline", "fingerprint": "prior-fp"}
                     ]
                 }
                 await _create_message(
@@ -358,22 +358,13 @@ async def test_multi_conversation_compact_feedback_and_workbench_api(database, m
                     turn_id=user_msg_id,
                     text="Create workbench work",
                 )
-                # reopen turn briefly for create_video
+                # reopen turn briefly for configure_timeline
                 opening_row = await db.get(Message, user_msg_id)
                 opening_row.turn_state = "in_flight"
                 await db.commit()
                 with bind_progress("wb-create", None):
-                    created_wb = await create_video(
-                        db,
-                        turn_wb,
-                        CreateVideoArgs(
-                            name="Workbench Film",
-                            style_preset="institutional_dark",
-                            shots=[
-                                {"headline": "Workbench Ready", "duration_seconds": 4.0}
-                            ],
-                        ),
-                    )
+                    await timeline_edit(db, turn_wb, "configure_timeline", {"name":"Workbench Film","style_preset":"institutional_dark"}, call_id="configure")
+                    created_wb = await timeline_edit(db, turn_wb, "insert_text", {"text":"Workbench Ready","start_seconds":0,"end_seconds":4})
                 opening_row.turn_state = "settled"
 
                 asset_proc = Asset(

@@ -15,7 +15,6 @@ from app.agents.candidate_correction import (
     apply_correction,
 )
 from app.editing.revisions import RevisionTargetAmbiguityError, expand_revision_op, fixed_visual_ops
-from app.editing.schemas import CompositionContent
 from app.skills.package_session import SkillPackageSession
 from test.support.revision_fixtures import (
     VIDEO_DIGEST,
@@ -29,9 +28,9 @@ pytestmark = pytest.mark.unit
 
 
 def test_native_create_and_high_level_revision_wires_stay_closed():
-    from app.chat.editor_create import CreateVideoArgs
+    from app.chat.editor import ConfigureTimelineArgs
 
-    assert CreateVideoArgs.model_json_schema()["additionalProperties"] is False
+    assert ConfigureTimelineArgs.model_json_schema()["additionalProperties"] is False
 
     from app.chat.editor import InsertVisualArgs
 
@@ -176,81 +175,6 @@ def test_video_overlay_checks_the_source_window_and_aspect_before_adding_any_ops
     assert content == revision_content()
 
 
-@pytest.mark.asyncio
-async def test_generic_scene_video_window_preserves_each_timebase_and_fails_closed():
-    from app.tools.video.design import (
-        CandidateDesignError,
-        CompositionSceneAuthoring,
-        _expand_scene_authoring,
-    )
-
-    owner = uuid4()
-    facts = snapshot_facts(owner)
-    content = CompositionContent(
-        settings={"timebase": 45000, "width": 1920, "height": 1080},
-        scenes=[{
-            "scene_id": "proof",
-            "range": {"start": 0, "end": 180000},
-            "intent": "Show the source",
-            "speech_clip_ids": [],
-        }],
-        timeline={"tracks": [{
-            "track_id": "trk_main",
-            "kind": "visual",
-            "role": "main",
-            "order": 0,
-            "clips": [],
-        }], "transitions": []},
-    ).model_dump(mode="json")
-    scene = CompositionSceneAuthoring.model_validate({
-        "scene_id": "proof",
-        "snapshot_id": str(VIDEO_ID),
-        "source_start_seconds": 1,
-        "source_end_seconds": 5,
-    })
-    expanded = await _expand_scene_authoring(deepcopy(content), scene, facts)
-    clip = expanded["timeline"]["tracks"][0]["clips"][0]
-    assert clip["range"] == {"start": 0, "end": 180000}
-    assert clip["source"]["source_range"] == {"start": 90000, "end": 450000}
-    assert clip["object"]["kind"] == "video"
-
-    # One source tick beyond 50 ms is a real overrun, even on a different output clock.
-    facts[VIDEO_ID]["duration_ticks"] = 465001
-    for overrun in [4500, 4501, 90000]:
-        near_end = scene.model_copy(update={"source_end_seconds": (465001 + overrun) / 90000})
-        if overrun <= 4500:
-            aligned = await _expand_scene_authoring(deepcopy(content), near_end, facts)
-            placed = aligned["timeline"]["tracks"][0]["clips"][0]
-            assert placed["source"]["source_range"]["end"] == 465001
-            assert placed["range"]["end"] == 187501
-        else:
-            with pytest.raises(CandidateDesignError, match="measured end"):
-                await _expand_scene_authoring(deepcopy(content), near_end, facts)
-    at_end = scene.model_copy(update={"source_start_seconds": 465001 / 90000, "source_end_seconds": 5.18})
-    with pytest.raises(CandidateDesignError, match="measured end"):
-        await _expand_scene_authoring(deepcopy(content), at_end, facts)
-
-    original = deepcopy(content)
-    with pytest.raises(CandidateDesignError) as raised:
-        await _expand_scene_authoring(
-            deepcopy(content),
-            CompositionSceneAuthoring.model_validate({
-                "scene_id": "proof",
-                "snapshot_id": str(VIDEO_ID),
-                "source_start_seconds": 8,
-                "source_end_seconds": 12,
-            }),
-            facts,
-        )
-    assert raised.value.issues[0]["type"] == "source_too_short"
-    assert content == original
-    with pytest.raises(ValidationError):
-        CompositionSceneAuthoring.model_validate({
-            "scene_id": "proof",
-            "snapshot_id": str(VIDEO_ID),
-            "source_start_seconds": 5,
-            "source_end_seconds": 1,
-        })
 
 
 def test_add_audio_effect_expands_to_a_trimmed_audio_clip():

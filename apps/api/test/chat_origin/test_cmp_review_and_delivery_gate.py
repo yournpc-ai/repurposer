@@ -144,7 +144,7 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
         await db.commit()
 
     _, created = await scripted_chat(database, monkeypatch, owner, pid, "做一秒静音标题片。", [
-        tool("create_video", {"name": "Opening", "shots": [{"headline": "Opening", "duration_seconds": 1}]}),
+        tool("insert_text", {"text":"Opening","start_seconds":0,"end_seconds":1}),
         tool("answer", {}, "草稿已保存。"),
     ])
     thread = created[-1][1]["conversation_id"]

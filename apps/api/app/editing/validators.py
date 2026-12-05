@@ -482,12 +482,12 @@ def _validate_animation(
             )
 
 
-def source_caption_matches_clip(source: Clip, caption: Clip, timebase: int) -> bool:
+def source_caption_matches_clip(source: Clip, caption: Clip, timebase: int, *, derived_scenes: bool = False) -> bool:
     derivation = getattr(caption.object, "caption", None)
     if not isinstance(derivation, SourceCaptionDerivation) or not isinstance(source.object, (AudioObject, VideoObject)):
         return False
     src = source.source
-    if (source.scene_id != caption.scene_id or src is None or src.source_range is None
+    if ((not derived_scenes and source.scene_id != caption.scene_id) or src is None or src.source_range is None
             or src.snapshot_id != derivation.snapshot_id or src.snapshot_digest != derivation.snapshot_digest):
         return False
     ref = getattr(source.object, "alignment", None)
@@ -531,9 +531,6 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
         if dupes:
             _fail(problems, f"duplicate {label} ids: {sorted(dupes)}")
 
-    if not content.timeline.tracks:
-        _fail(problems, "a version needs at least one track")
-
     total_ticks = 0
     scene_ids = {scene.scene_id for scene in content.scenes}
     clips_by_id: dict[str, Clip] = {}
@@ -541,6 +538,7 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
     if content.timeline.scene_programs:
         main_scenes = {clip.scene_id for track in content.timeline.tracks
                        if track.kind == "visual" and track.role in {"main", "title"} for clip in track.clips}
+        main_scenes.update(scene.scene_id for scene in content.scenes if scene.derived)
         program_scenes = [program["scene_id"] for program in content.timeline.scene_programs]
         if len(set(program_scenes)) != len(program_scenes) or set(program_scenes) - main_scenes:
             _fail(problems, "declare at most one program per scene with main footage or titles")
@@ -623,7 +621,7 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
                 _fail(problems, f"clip {clip.clip_id}: source caption identity is invalid")
                 continue
             if not any(
-                source_caption_matches_clip(candidate, clip, content.settings.timebase)
+                source_caption_matches_clip(candidate, clip, content.settings.timebase, derived_scenes=any(s.derived for s in content.scenes))
                 for candidate in clips_by_id.values()
             ):
                 _fail(problems, f"clip {clip.clip_id}: ASR caption has no matching source and output window")
@@ -640,7 +638,7 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
         if speech_clip is None:
             _fail(problems, f"clip {clip.clip_id}: caption speech source does not exist")
             continue
-        if clip.scene_id != speech_clip.scene_id:
+        if clip.scene_id != speech_clip.scene_id and not any(scene.derived for scene in content.scenes):
             _fail(problems, f"clip {clip.clip_id}: caption and speech must belong to the same scene")
         if derivation.state == "derived" and derivation.text_start is None and clip.range != speech_clip.range:
             _fail(problems, f"clip {clip.clip_id}: derived sentence caption must share its speech window")
@@ -739,7 +737,5 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
         if (end <= 0 or ticks_to_frames(curve[0]["source_ticks"], SOURCE_TIMEBASE, fps.num, fps.den) != start
                 or ticks_to_frames(curve[-1]["source_ticks"], SOURCE_TIMEBASE, fps.num, fps.den) != end):
             _fail(problems, f"clip {clip.clip_id}: source time curve endpoints must match the source trim frames")
-    if total_ticks == 0:
-        _fail(problems, "a version needs at least one clip")
     if problems:
         raise ContentValidationError(problems)

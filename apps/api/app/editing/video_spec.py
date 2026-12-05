@@ -668,6 +668,8 @@ def compile_video_spec(
         **({"color_grade": settings.color_grade.model_dump(mode="json")} if settings.color_grade is not None else {}),
         "sample_rate": settings.sample_rate,
         "duration_frames": total_frames,
+        **({"scene_cuts": [{"scene_id": s.scene_id, "start_frame": _quantize_frames(s.range.start, content)}
+                           for s in content.scenes]} if content.scenes and all(s.derived for s in content.scenes) else {}),
         "fonts": _compile_fonts(content),
         "tracks": tracks,
         **content.timeline.model_dump(mode="json", include={"scene_programs"}),

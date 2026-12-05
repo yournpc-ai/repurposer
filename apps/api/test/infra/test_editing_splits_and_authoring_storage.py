@@ -266,8 +266,8 @@ async def test_edit_sequence_replay_and_safe_boundaries(database, monkeypatch):
     assert targets[0]["clip_id"] != targets[1]["clip_id"]
     assert targets[0]["object_id"] != targets[1]["object_id"]
     assert targets[0]["source"] == targets[1]["source"]
-    with pytest.raises(ValueError, match="window"):
-        await execute("insert_visual", "outside-window", **{**placement, "end_seconds": 10})
+    extended = await save("insert_visual", **{**placement, "end_seconds": 10})
+    assert extended["changed_clips"][0]["end_seconds"] == 10
     for name, native, args, saved in calls:
         replay = await execute(name, native, **args)
         assert replay["replayed"] and replay["version_id"] == saved
@@ -530,7 +530,7 @@ async def test_recovery_points_only_to_a_matching_visible_delivery(database):
         delivery = Message(conversation_id=conversation.id, seq=1, role="assistant",
                            intent={"output_refs": [str(video.id)], "delivered_version": ref})
         opening = Message(conversation_id=conversation.id, seq=2, role="user", content="再调一下",
-                          intent={"editor_commits": [{"request": request, "tool": "create_video"}]})
+                          intent={"editor_commits": [{"request": request, "tool": "configure_timeline"}]})
         db.add_all([delivery, opening])
         await db.flush()
 

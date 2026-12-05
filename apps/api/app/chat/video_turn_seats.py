@@ -527,7 +527,7 @@ async def analyze_brand_seat(*, project: Project, args: Any, user_text: str) -> 
         committed_brief = current_project.pending_brief
     # Sync the committed value onto the turn-scoped ORM instance without
     # marking it dirty on turn.db; otherwise turn.db's autoflush re-issues an
-    # uncommitted UPDATE projects before create_video's inner session locks
+    # uncommitted UPDATE projects before the editor's inner session locks
     # the same project row, causing a permanent self-deadlock.
     try:
         from sqlalchemy.orm.attributes import set_committed_value
@@ -803,7 +803,7 @@ async def select_voice_seat(
         )
     }
     return ToolObservation(
-        "事实：已解析保存的永久音色选择，未修改 CompositionVersion 或启动 Run。可将 voice_id 直接传给 create_video 或 generate_voice。\n"
+        "事实：已解析保存的永久音色选择，未修改 CompositionVersion 或启动 Run。可将 voice_id 直接传给 generate_voice。\n"
         + json.dumps(selection_facts, ensure_ascii=False),
         receipt=voice_selection_receipt(
             {

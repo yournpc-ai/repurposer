@@ -690,7 +690,7 @@ def apply_temporal_edit(content: CompositionContent, edit: TemporalEdit) -> Comp
         scene = final_scenes.get(clip.scene_id)
         if scene is None:
             raise TemporalEditError(f"clip {clip.clip_id!r} would retain a deleted Scene")
-        if clip.clip_id in changed_clip_ids or scene.scene_id in changed_scene_ids:
+        if not scene.derived and (clip.clip_id in changed_clip_ids or scene.scene_id in changed_scene_ids):
             if clip.range.start < scene.range.start or clip.range.end > scene.range.end:
                 raise TemporalEditError(
                     f"clip {clip.clip_id!r} would escape Scene {scene.scene_id!r}; "

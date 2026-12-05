@@ -48,7 +48,7 @@ export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"
     const cut = spec.transitions?.find(t => t.to_clip_id === clip.clip_id)?.cut_frame ?? clip.start_frame;
     starts.set(clip.scene_id, Math.max(0, Math.min(starts.get(clip.scene_id) ?? cut, cut)));
   }
-  const ordered = [...starts].sort((a, b) => a[1] - b[1]);
+  const ordered = spec.scene_cuts?.map(c => [c.scene_id, c.start_frame] as const) ?? [...starts].sort((a, b) => a[1] - b[1]);
   if (!ordered.length || ordered[0][1] > 0) {
     let synthetic = "timeline";
     while (starts.has(synthetic)) synthetic += "-";

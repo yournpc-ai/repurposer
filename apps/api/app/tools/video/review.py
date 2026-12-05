@@ -975,7 +975,7 @@ async def _user_review_requirements(db, *, opening_id: UUID, output: Output, own
         if parent and parent.composition_id == pinned.composition_id:
             durations = {}
             for label, version in (("parent", parent), ("exported", pinned)):
-                content = content_of(version)
+                content = content_of(version, project_scenes=True)
                 durations[label] = {"version": version.version,
                                     "seconds": timeline_duration(content) / content.settings.timebase}
             comparison["immutable_version_durations"] = durations

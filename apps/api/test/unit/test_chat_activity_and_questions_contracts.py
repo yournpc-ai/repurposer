@@ -165,7 +165,7 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
         GenerateSfxArgs,
         InsertShapeArgs,
         InsertTextArgs,
-        SetCompositionStyleArgs,
+        ConfigureTimelineArgs,
         SetTransitionArgs,
     )
 
@@ -178,8 +178,8 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
             {"kind": "shape_insert", "role": "sticker", "window": "0.5–2s"},
         ),
         (
-            "set_composition_style",
-            SetCompositionStyleArgs(preset_id="vox_editorial"),
+            "configure_timeline",
+            ConfigureTimelineArgs(style_preset="vox_editorial"),
             {"kind": "style", "preset": "vox_editorial"},
         ),
         (
@@ -558,7 +558,7 @@ def test_projector_sweep_settles_all_parallel_active_activities():
 
 def test_selected_creative_choices_alone_set_editor_guards():
     from datetime import UTC, datetime
-    from app.chat.editor_create import voice_generation_forbidden
+    from app.chat.media_guards import voice_generation_forbidden
     from app.chat.video_turn_seats import asks_for_export, guard_statements
     from app.tools.video.design import explicit_design_constraints
 

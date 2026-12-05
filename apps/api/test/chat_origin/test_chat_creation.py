@@ -35,7 +35,7 @@ from app.agents.tool_progress import bind_progress
 
 
 
-from app.chat.editor_create import CreateVideoArgs, create_video
+from test.support.db_helpers import timeline_edit
 
 
 
@@ -116,7 +116,7 @@ def _api_client(database, user: User):
     )
 
 
-# --- Native create_video concurrency, external skill & forbidden speech ---
+# --- Native configure_timeline concurrency, external skill & forbidden speech ---
 
 import asyncio
 
@@ -139,7 +139,7 @@ from sqlalchemy import func, select
 from app.agents.tool_progress import bind_progress
 
 
-from app.chat.editor_create import CreateVideoArgs, create_video
+from test.support.db_helpers import timeline_edit
 
 
 from app.chat.service import _create_message
@@ -171,12 +171,17 @@ async def test_concurrent_first_versions_and_native_call_replay(database, monkey
             turns.append(SimpleNamespace(project=project, conversation_id=conversation.id, turn_id=opening.id))
         await db.commit()
 
-    args = CreateVideoArgs(name="Title", shots=[{"headline": "Goodbye", "duration_seconds": 3}])
+    args = {"text": "Goodbye", "start_seconds": 0, "end_seconds": 3}
+    from app.editing.store import project_timeline
+    async with database() as db:
+        work, head = await project_timeline(db, project)
+        await db.commit()
+        base = {"composition_id": str(work.id), "composition_version_id": str(head.id), "content_digest": head.content_digest}
 
     async def submit(turn, params=args):
         async with database() as session:
             with bind_progress("first-card", None):
-                return await create_video(session, turn, params)
+                return await timeline_edit(session, turn, "insert_text", params, base=base)
 
     results = await asyncio.gather(*(submit(turn) for turn in turns), return_exceptions=True)
     saved = [index for index, result in enumerate(results) if isinstance(result, dict)]
@@ -185,17 +190,16 @@ async def test_concurrent_first_versions_and_native_call_replay(database, monkey
     assert isinstance(results[1 - winner], ValueError)
     assert (await submit(turns[winner]))["version_id"] == results[winner]["version_id"]
     with pytest.raises(RequestMismatch):
-        await submit(turns[winner], args.model_copy(update={"name": "Different work"}))
+        await submit(turns[winner], {**args, "text": "Different work"})
     async with database() as db:
         assert await db.scalar(select(func.count()).select_from(Composition)) == 1
-        assert await db.scalar(select(func.count()).select_from(CompositionVersion)) == 1
+        assert await db.scalar(select(func.count()).select_from(CompositionVersion)) == 2
 
 
 @pytest.mark.asyncio
-async def test_create_video_preserves_creative_state_and_external_skill(database, monkeypatch):
+async def test_configure_timeline_preserves_creative_state_and_external_skill(database, monkeypatch):
     monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
     from types import SimpleNamespace
-    from app.chat.editor_create import create_video
     from app.models.schemas import CreativeState, ExternalSkillReference, ProjectBrief
     from app.skills.external import SkillPolicy
 
@@ -227,13 +231,8 @@ async def test_create_video_preserves_creative_state_and_external_skill(database
         return skill
 
     monkeypatch.setattr("app.skills.loading.load_skill_creative_context", load_context)
-    args = CreateVideoArgs(
-        name="Skill first draft",
-        shots=[{"headline": "Fresh package evidence", "duration_seconds": 4}],
-    )
     async with database() as create_db:
-        with bind_progress("skill-create", None):
-            result = await create_video(create_db, turn, args)
+        result = await timeline_edit(create_db, turn, "insert_text", {"text": "Fresh package evidence", "start_seconds": 0, "end_seconds": 4})
         await create_db.commit()
     async with database() as db:
         saved = await db.get(CompositionVersion, uuid.UUID(result["version_id"]))
@@ -283,57 +282,17 @@ async def test_website_source_becomes_editable_version_with_user_constraints(dat
             project=project, conversation_id=conversation.id, turn_id=opening.id,
             text=text, skill=None,
         )
-        wrong = CreateVideoArgs(
-            name="Wrong duration", aspect="16:9", background="#010203",
-            shots=[{"snapshot_id": str(source.id), "view_id": "paper", "duration_seconds": 2}],
-        )
-        with bind_progress("wrong-duration", None), pytest.raises(ValueError, match="duration"):
-            await create_video(db, turn, wrong)
-        assert await db.scalar(select(func.count()).select_from(Composition)) == 0
-        turn.project = await db.get(Project, project_id)
-        args = CreateVideoArgs(
-            name="Website evidence", aspect="16:9", background="#010203",
-            shots=[{"snapshot_id": str(image.id), "text_color": "#FAFAFA",
-                    "headline": "Evidence for everyone", "supporting_text": "Read the paper", "duration_seconds": 3}],
-        )
-        with bind_progress("website-first", None):
-            result = await create_video(db, turn, args)
+        await timeline_edit(db, turn, "configure_timeline", {"aspect": "16:9", "background": "#010203"}, call_id="configure")
+        result = await timeline_edit(db, turn, "insert_visual", {"source_id": str(image.id), "start_seconds": 0, "end_seconds": 3, "layout_preset": "fullscreen"})
         saved = await db.get(CompositionVersion, uuid.UUID(result["version_id"]))
         assert saved.settings["background"] == "#010203"
         assert saved.creative_state["brief"]["target_seconds"]["value"] == 3
         clips = [clip for track in saved.timeline["tracks"] for clip in track["clips"]]
-        web = next(clip for clip in clips if clip["object"]["kind"] == "web")
-        assert all(clip["object"]["style"]["color"] == "#FAFAFA" for clip in clips if clip["object"]["kind"] == "text")
-        assert web["object"]["view_id"] == "paper"
-        assert web["source"] == {"snapshot_id": str(source.id), "snapshot_digest": source.digest, "source_range": None}
-        assert sum((clip["range"]["end"] - clip["range"]["start"]) / saved.settings["timebase"] for clip in clips if clip["object"]["kind"] == "web") == 3
+        assert len(clips) == 1 and clips[0]["source"]["snapshot_id"] == str(image.id)
+        assert clips[0]["range"]["end"] == 3 * saved.settings["timebase"]
         assert await db.scalar(select(func.count()).select_from(Output)) == 0
 
 
-@pytest.mark.asyncio
-async def test_first_draft_rejects_explicitly_forbidden_speech_before_saving(database, monkeypatch):
-    monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
-    owner = await _user(database)
-    project_id = await _project(database, owner)
-    text = "做一个 3 秒、16:9 的官网宣传片，不要生成图片、配音、旁白或新增语音，保留原声和配乐，不要导出。"
-    async with database() as db:
-        project = await db.get(Project, project_id)
-        conversation = Conversation(user_id=owner, project_id=project_id)
-        db.add(conversation)
-        await db.commit()
-        opening = await _create_message(db, conversation.id, "user", text)
-        opening.turn_state = "in_flight"
-        await db.commit()
-        turn = SimpleNamespace(project=project, conversation_id=conversation.id, turn_id=opening.id,
-                               text=text, skill=None)
-        args = CreateVideoArgs(name="Unexpected speech", shots=[{
-            "headline": "Evidence", "duration_seconds": 3,
-            "narration": "Unrequested speech", "narration_language": "en",
-        }])
-        with bind_progress("forbidden-speech", None), pytest.raises(ValueError, match="disallowed narration"):
-            await create_video(db, turn, args)
-        assert await db.scalar(select(func.count()).select_from(Composition)) == 0
-        assert await db.scalar(select(func.count()).select_from(CompositionVersion)) == 0
 
 
 @pytest.mark.asyncio
@@ -695,7 +654,7 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
     database, monkeypatch
 ):
     """Real user door: POST /api/v1/chat (Accept: text/event-stream) -> update_focus +
-    update_steps + create_video(shots, style_preset) -> SSE telemetry + DB + /workbench."""
+    update_steps + configure_timeline(shots, style_preset) -> SSE telemetry + DB + /workbench."""
     from scripts.eval_chat_e2e import collect_sse_telemetry, parse_sse_frames, score_chat_turn
     from test.support.db_helpers import ScriptedToolClient, bind_test_database, full_api_client
 
@@ -728,17 +687,13 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
                     ),
                     ToolCall(
                         id="c_create_1",
-                        name="create_video",
-                        arguments={
-                            "name": "Rookie Cut Launch",
-                            "style_preset": "institutional_dark",
-                            "shots": [
-                                {"headline": "写一句话，直接成片", "duration_seconds": 4.0},
-                                {"headline": 'Metric Grid', "duration_seconds": 5.0},
-                                {"headline": "Rookie Cut", "duration_seconds": 4.0},
-                            ],
-                        },
+                        name="configure_timeline",
+                        arguments={"name": "Rookie Cut Launch", "style_preset": "institutional_dark"},
                     ),
+                    ToolCall(id="titles", name="insert_text", arguments={"items": [
+                        {"text": "写一句话，直接成片", "start_seconds": 0, "end_seconds": 4},
+                        {"text": "Metric Grid", "start_seconds": 4, "end_seconds": 9},
+                        {"text": "Rookie Cut", "start_seconds": 9, "end_seconds": 13}]}                    ),
                 ],
             ),
             ToolGeneration(

@@ -25,7 +25,7 @@ SCENARIOS = {
                 "只把第三幕的视觉隐喻换成天平，前两幕和声音保持原样。",
                 EXPORT,
             ),
-            ("create_video", "preview_range", "export_video"),
+            ("insert_scene_program", "preview_range", "export_video"),
         ),
         EvalScenario(
             "CASE-02",
@@ -60,7 +60,7 @@ SCENARIOS = {
                 "这是另一部片子，复用同一个库里的维港与向导两条原片做六秒片头，标题改成「从海上见香港」，加一个轻提示音。",
                 EXPORT,
             ),
-            ("create_video", "export_video"),
+            ("insert_visual", "export_video"),
         ),
         EvalScenario(
             "CASE-05",

@@ -37,7 +37,7 @@ def test_h4_h5_redaction_catalog_guidance_and_local_storage(tmp_path, monkeypatc
         "version_saved": True,
         "editor_labels": turn._editor_labels,
     })
-    assert '"has_composition": true' in assembly.context
+    assert '"has_composition": false' in assembly.context
     assert assembly.project_reply is not None
     assert "27c839ec" not in assembly.project_reply("组合 27c839ec 已保存")
 
@@ -72,7 +72,7 @@ def test_assemble_video_round_preserves_editor_context_when_pending_without_work
         "pending_question": pending_card,
     })
     tool_names = {t.name for t in assembly.tools}
-    assert "create_video" in tool_names
+    assert "configure_timeline" in tool_names
     assert "answer" in tool_names
     assert "update_focus" in tool_names
     assert assembly.allow_bare_reply is True
@@ -89,7 +89,7 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
             content="",
             tool_calls=[
                 ToolCall(id="c_focus", name="update_focus", arguments={"focus": "正在编排 Vox 风格开场幕"}),
-                ToolCall(id="c_style", name="set_composition_style", arguments={"preset_id": "vox_editorial"}),
+                ToolCall(id="c_style", name="configure_timeline", arguments={"style_preset": "vox_editorial"}),
             ],
         ),
         ToolGeneration(
@@ -113,13 +113,13 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
         on_loop_event=events.append,
         message="换成 Vox 风格",
     )
-    assert result.calls == ["update_focus", "set_composition_style", "answer"]
-    assert executed == ["update_focus", "set_composition_style", "answer"]
+    assert result.calls == ["update_focus", "configure_timeline", "answer"]
+    assert executed == ["update_focus", "configure_timeline", "answer"]
     declared = [e for e in events if isinstance(e, BatchDeclared)]
     assert len(declared) == 1
-    assert [m.tool_name for m in declared[0].members] == ["set_composition_style"]
+    assert [m.tool_name for m in declared[0].members] == ["configure_timeline"]
     executing_tools = [e.tool_name for e in events if isinstance(e, ReadExecuting)]
-    assert executing_tools == ["update_focus", "set_composition_style"]
+    assert executing_tools == ["update_focus", "configure_timeline"]
 
 
 @pytest.mark.asyncio
@@ -127,7 +127,7 @@ async def test_update_focus_batched_with_editor_tool_omits_focus_from_batch_decl
 async def test_export_waits_for_iteration_after_batched_edit(export_first):
     from app.agents.tool_loop import ToolObservation
 
-    edit = ToolCall(id="edit", name="set_composition_style", arguments={"preset_id": "vox_editorial"})
+    edit = ToolCall(id="edit", name="configure_timeline", arguments={"style_preset": "vox_editorial"})
     export = ToolCall(id="old", name="export_video", arguments={})
     agent = copy(intent_router)
     agent.client = _PendingSideScriptedClient([
@@ -160,8 +160,8 @@ async def test_slow_provider_settles_loop_with_saved_edits():
             if not self._generations:
                 await asyncio.Event().wait()
             return await super().generate_with_tools(**kwargs)
-    agent.client = SlowClient([ToolGeneration("", [ToolCall(id="edit", name="set_composition_style",
-                                                           arguments={"preset_id": "vox_editorial"})])])
+    agent.client = SlowClient([ToolGeneration("", [ToolCall(id="edit", name="configure_timeline",
+                                                           arguments={"style_preset": "vox_editorial"})])])
     agent.turn_timeout_seconds = 0.2
     async def execute(name, params, speech):
         return ToolObservation("Saved", version_saved=True)

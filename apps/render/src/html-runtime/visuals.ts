@@ -27,20 +27,31 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
   const el = document.createElement("div");
   const s = obj.style;
   if (!font) throw new Error("No verified font for "+obj.object_id);
+  const compact = (s.background_mode === "pill" || s.background_mode === "box") && !!(s.background || s.border || s.finish === "gradient_pill");
+  const plate = compact ? document.createElement("div") : el;
+  if (compact) {
+    Object.assign(el.style, { display: "flex", alignItems: "center",
+      justifyContent: {left: "flex-start", center: "center", right: "flex-end"}[s.align] });
+    Object.assign(plate.style, { display: "inline-block", width: "fit-content", maxWidth: "100%", height: "auto", boxSizing: "border-box" });
+    el.append(plate);
+  }
   Object.assign(el.style, { width: "100%", height: "100%", position: "relative", overflow: "hidden", whiteSpace: "pre-wrap",
     fontFamily: font, fontSize: px(s.font_size), fontWeight: String(s.weight), textAlign: s.align, lineHeight: String(s.line_height),
     letterSpacing: s.letter_spacing + "em", color: s.color, textTransform: s.text_transform,
-    padding: [...s.background_padding].reverse().map(px).join(" "), borderRadius: px(s.background_mode === "pill" ? 999 : s.background_radius),
-    backgroundColor: s.background ? s.background + Math.round(s.background_opacity * 255).toString(16).padStart(2, "0") : "",
-    border: s.border ? px(s.border.width) + " solid " + s.border.color : "",
     webkitTextStroke: s.stroke ? px(s.stroke.width) + " " + s.stroke.color : "",
     textShadow: s.shadow ? [...s.shadow.offset.map(px), px(s.shadow.blur), s.shadow.color].join(" ") : "" });
+  Object.assign(plate.style, {
+    padding: [...s.background_padding].reverse().map(px).join(" "),
+    borderRadius: px(s.background_mode === "pill" ? 999 : s.background_radius),
+    backgroundColor: s.background ? s.background + Math.round(s.background_opacity * 255).toString(16).padStart(2, "0") : "",
+    border: s.border ? px(s.border.width) + " solid " + s.border.color : "",
+  });
   if (s.finish === "chrome" || s.finish === "split_ink") {
     el.style.backgroundImage = s.finish === "chrome" ? "linear-gradient(#fff 8%,#dce6ed 44%,#80909d 50%,#e9f3fb 80%)" : "linear-gradient(100deg,#fff2dc 53%,#ff9e87 53%)";
     el.style.backgroundClip="text"; el.style.webkitTextFillColor="transparent";
   }
   if (s.finish === "outline") el.style.webkitTextFillColor="transparent";
-  if (s.finish === "gradient_pill") el.style.backgroundImage="linear-gradient(110deg,#e2e9fd,#ebdaf5 60%,#f8e7ef)";
+  if (s.finish === "gradient_pill") plate.style.backgroundImage="linear-gradient(110deg,#e2e9fd,#ebdaf5 60%,#f8e7ef)";
   const animatedIds = new Set(clip.animations.map(a => a.target_text_part_id).filter(Boolean));
   const wordAnchors = clip.primitives?.typography?.word_windows ?? [];
   const motion = obj.motion;
@@ -57,7 +68,7 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
     .sort((a,b) => a.text_range.start-b.text_range.start || b.text_range.end-a.text_range.end ||
       ["line","word","grapheme"].indexOf(a.kind)-["line","word","grapheme"].indexOf(b.kind));
   const chars = Array.from(obj.text);
-  const paint = textPaint(el, obj, "type" + nextId++);
+  const paint = textPaint(plate, obj, "type" + nextId++);
   const spans: {el: HTMLSpanElement | SVGTSpanElement; id: string; word: number; line: number}[] = [];
   let index = 0, word = 0, line = 0;
   const runs = obj.spans ?? [{text: obj.text}];

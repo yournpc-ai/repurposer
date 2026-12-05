@@ -448,7 +448,7 @@ describe("HTML version previews", () => {
   const bundlePath = `/api/v1/projects/proj-1/compositions/${versionId}/runtime-bundle`
   const proxyEntry = bundlePath + "/test-lease/index.html"
 
-  function openPreview() {
+  function openPreview(duration = sampleWorkbench.compositions[0].versions[0].duration_seconds) {
     const composition = sampleWorkbench.compositions[0]
     const data: WorkbenchData = {
       ...sampleWorkbench,
@@ -458,7 +458,7 @@ describe("HTML version previews", () => {
         composition_id: compositionId,
         current_version_id: versionId,
         versions: [
-          { ...composition.versions[0], version_id: versionId, content_digest: digest },
+          { ...composition.versions[0], version_id: versionId, content_digest: digest, duration_seconds: duration },
           { ...composition.versions[1] },
         ],
       }],
@@ -474,6 +474,18 @@ describe("HTML version previews", () => {
     fireEvent.click(screen.getByRole("button", { name: "HTML draft" }))
     return { container: result.container, data, refresh: (snapshot: WorkbenchData) => result.rerender(viewer(snapshot)) }
   }
+
+  it("waits on an empty timeline and mounts playback when the first clip arrives", async () => {
+    const { data, container, refresh } = openPreview(0)
+    expect(await screen.findByText("workbench.player.emptyTimeline")).toBeTruthy()
+    expect(apiFetch).not.toHaveBeenCalled()
+    const composition = data.compositions[0]
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
+    refresh({ ...data, compositions: [{ ...composition, versions: [
+      { ...composition.versions[0], duration_seconds: 3 }, composition.versions[1],
+    ] }] })
+    await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy())
+  })
 
   it("requests the selected live bundle with credentials and mounts the API origin immediately", async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest, audio_events: [] }))

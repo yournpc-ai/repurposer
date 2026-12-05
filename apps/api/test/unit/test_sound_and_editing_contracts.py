@@ -166,14 +166,14 @@ def test_parse_tool_arguments_repairs_comma_slips_but_rejects_truncation():
     from app.providers.llm.openai_chat import _parse_tool_arguments
 
     repaired = _parse_tool_arguments(
-        "create_video",
+        "configure_timeline",
         '{"name":"OxValue" "fps":30,"items":[{"a":1 "b":"x, }"},],}',
         "tool_calls",
     )
     assert repaired == {"name": "OxValue", "fps": 30, "items": [{"a": 1, "b": "x, }"}]}
 
     with pytest.raises(LLMSchemaError):
-        _parse_tool_arguments("create_video", '{"name":"truncated', "tool_calls")
+        _parse_tool_arguments("configure_timeline", '{"name":"truncated', "tool_calls")
 
 
 def test_storyboard_payload_preserves_native_text_caption_narration_and_sound():

@@ -19,16 +19,13 @@ from sqlalchemy import select
 from app.chat.intent import intent_router
 from app.config import settings
 from app.dependencies import get_current_user, get_current_user_required, get_db
-from app.editing.store import content_of
 from app.main import app
 from app.models import database as database_module
-from app.models.tables import Composition, CompositionVersion, Message, Project, User, Voice
+from app.models.tables import Message, Project, User, Voice
 from app.pipeline.music import GeneratedMusic, create_music_from_generation
 from app.pipeline.voices import voice_reference_key
 from app.providers import storage
-from app.providers import voice as voice_provider
 from app.providers.llm.base import ToolCall, ToolGeneration
-from app.providers.voice import T2AResult
 from app.tools.video.voice_candidates import VoiceCandidateError, select_voice_candidate
 
 
@@ -425,141 +422,3 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
                     )
     finally:
         app.dependency_overrides.clear()
-
-
-@pytest.mark.asyncio
-async def test_chat_origin_create_video_verbatim_lockstep_and_bilingual_translations(
-    database, tmp_path, monkeypatch
-):
-    """End-to-end create_video splits multi-clause cues into verbatim timed phrases, aligns caption_translations, and ignores same-language paraphrases."""
-    monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
-    monkeypatch.setattr("app.tools.project_context.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.chat.conversation_context.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.chat.editor.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.chat.editor_media.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.tools.video.design.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.tools.video.music_preparation.AsyncSessionLocal", database)
-    monkeypatch.setattr("app.tools.world.AsyncSessionLocal", database)
-    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
-    monkeypatch.setattr(settings, "minimax_generation_api_key", "test-minimax-key")
-
-    user, project = await _make_user_and_project(database, "sync-test")
-    tts_wav_1 = _wav_bytes(duration_s=5.4, freq=330.0)
-    tts_wav_2 = _wav_bytes(duration_s=5.0, freq=360.0)
-
-    call_idx = 0
-
-    def _fake_t2a(text: str, voice_id: str, language: str = "en", speed: float = 1.0) -> T2AResult:
-        nonlocal call_idx
-        call_idx += 1
-        return T2AResult(
-            audio=tts_wav_1 if call_idx == 1 else tts_wav_2,
-            subtitle_file=f"https://cues.example.test/sync-{call_idx}.json",
-            usage_characters=len(text),
-            trace_id=f"trace-sync-{call_idx}",
-        )
-
-    def _fake_cues(subtitle_file: str, *, source_text: str) -> list[dict]:
-        dur_ms = 5400.0 if subtitle_file.endswith("1.json") else 5000.0
-        return [
-            {
-                "text": source_text,
-                "text_begin": 0,
-                "text_end": len(source_text),
-                "time_begin": 0.0,
-                "time_end": dur_ms,
-            }
-        ]
-
-    monkeypatch.setattr(voice_provider, "synthesize_detailed", _fake_t2a)
-    monkeypatch.setattr(voice_provider, "fetch_subtitle_cues", _fake_cues)
-
-    en_narration = "Every valuation model breaks down, when private IP data stays locked in silos."
-    zh_narration = "过去剪一支产品宣传片，你要在时间线上反复对齐音频和画面。"
-
-    async def _handler(step: int, kwargs: dict):
-        if step == 1:
-            return ToolGeneration(
-                content="",
-                tool_calls=[
-                    ToolCall(
-                        id="tc_cv_sync",
-                        name="create_video",
-                        arguments={
-                            "name": "Lockstep Sync Proof",
-                            "style_preset": "institutional_dark",
-                            "shots": [
-                                {"headline": "Audited Valuation", "duration_seconds": 6.0, "narration": en_narration},
-                                {"headline": "Rookie Cut", "duration_seconds": 5.8, "narration": zh_narration, "caption_translations": [
-                                        "Editing a product film used to take hours,",
-                                        "aligning audio and visuals on a timeline.",
-                                    ]},
-                            ],
-                        },
-                    )
-                ],
-            )
-        return ToolGeneration(content="Created lockstep synced composition.", tool_calls=[])
-
-    monkeypatch.setattr(intent_router, "client", _ScriptedClient(_handler))
-
-    try:
-        async with _api_client(database, user) as client:
-            resp = await client.post(
-                "/api/v1/chat",
-                json={
-                    "project_id": str(project.id),
-                    "message": "Create a 2-act narrated promo with synced subtitles.",
-                },
-            )
-            assert resp.status_code == 201, resp.text
-    finally:
-        app.dependency_overrides.clear()
-
-    async with database() as db:
-        comp = await db.scalar(select(Composition).where(Composition.origin_project_id == project.id))
-        assert comp is not None
-        version = await db.get(CompositionVersion, comp.current_version_id)
-        assert version is not None
-        content = content_of(version)
-        tb = content.settings.timebase
-
-        dialogue_clips = [
-            c for t in content.timeline.tracks if t.kind == "audio" and t.role == "dialogue" for c in t.clips
-        ]
-        caption_clips = [
-            c for t in content.timeline.tracks if t.kind == "visual" and t.role == "caption" for c in t.clips
-        ]
-        assert len(dialogue_clips) == 2
-
-        from app.editing.caption_timing import format_caption_punctuation
-
-        # Act 1 (EN): split into 2 verbatim phrases (display captions strip trailing clause punctuation)
-        s1_caps = [c for c in caption_clips if c.scene_id == "scene_1"]
-        assert len(s1_caps) == 2
-        assert " ".join(c.object.text for c in s1_caps) == format_caption_punctuation(
-            "Every valuation model breaks down"
-        ) + " " + format_caption_punctuation("when private IP data stays locked in silos.")
-        assert all("Better Data" not in c.object.text for c in s1_caps)
-        for c in s1_caps:
-            assert c.range.start >= dialogue_clips[0].range.start - round(0.05 * tb)
-            assert c.range.end <= dialogue_clips[0].range.end + round(0.05 * tb)
-
-        # Act 2 (ZH + caption_translations): split into 2 bilingual lockstep phrases!
-        s2_caps = [c for c in caption_clips if c.scene_id == "scene_2"]
-        assert len(s2_caps) == 2
-        assert "".join(c.object.text.split("\n", 1)[0] for c in s2_caps) == (
-            format_caption_punctuation("过去剪一支产品宣传片，")
-            + format_caption_punctuation("你要在时间线上反复对齐音频和画面。")
-        )
-        assert s2_caps[0].object.text.split("\n", 1)[1] == format_caption_punctuation(
-            "Editing a product film used to take hours,"
-        )
-        assert s2_caps[1].object.text.split("\n", 1)[1] == format_caption_punctuation(
-            "aligning audio and visuals on a timeline."
-        )
-        for c in s2_caps:
-            assert c.range.start >= dialogue_clips[1].range.start - round(0.05 * tb)
-            assert c.range.end <= dialogue_clips[1].range.end + round(0.05 * tb)
-            assert c.object.style.background_mode == "pill"
-            assert c.object.style.secondary_line_scale == 0.76

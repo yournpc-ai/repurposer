@@ -663,13 +663,14 @@ function VersionArtifactView({
     error?: string
   } | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
+  const emptyTimeline = activeVersion?.duration_seconds === 0
   const selectedId = activeVersion?.version_id
   const digest = activeVersion?.content_digest
   const resourceKey = JSON.stringify([projectId, selectedId, digest, reloadNonce])
   const current = loaded?.key === resourceKey ? loaded : null
 
   useEffect(() => {
-    if (!selectedId) return
+    if (!selectedId || emptyTimeline) return
     const controller = new AbortController()
     const { signal } = controller
     const load = async () => {
@@ -685,7 +686,7 @@ function VersionArtifactView({
     }
     void load()
     return () => controller.abort()
-  }, [projectId, selectedId, digest, resourceKey, t])
+  }, [projectId, selectedId, digest, resourceKey, emptyTimeline, t])
 
   if (!activeVersion) {
     return (
@@ -748,7 +749,11 @@ function VersionArtifactView({
 
       {/* Main Live Draft Stage */}
       <div className="shrink-0">
-        {htmlRuntime ? (
+        {emptyTimeline ? (
+          <div className="flex aspect-video w-full items-center justify-center bg-black text-sm text-white">
+            {t("workbench.player.emptyTimeline")}
+          </div>
+        ) : htmlRuntime ? (
           <LiveRuntimeIframePlayer
             preview={htmlRuntime}
             versionId={activeVersion.version_id}

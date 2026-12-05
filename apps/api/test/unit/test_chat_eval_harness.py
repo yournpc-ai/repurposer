@@ -21,7 +21,7 @@ from test.support.media_helpers import encode_mp4
 def test_sse_parser_and_turn_scorer_clean_pass_and_leak_detection():
     text = "已创建三幕 [草稿](#workbench:version/11111111-2222-3333-4444-555555555555)。"
     work = {"steps": [{"title": "创建初稿", "status": "done"}], "items": [{
-        "kind": "action_run", "active_label": "创建初稿", "calls": [{"id": "c1", "tool_name": "create_video", "detail": "三幕"}]}]}
+        "kind": "action_run", "active_label": "创建初稿", "calls": [{"id": "c1", "tool_name": "configure_timeline", "detail": "三幕"}]}]}
     turn = {"status": "completed", "work": work, "final_reply": {"message_id": "msg-1", "role": "final", "text": text}}
     clean_sse = "event: turn.settled\ndata: " + json.dumps({"turn": turn}, ensure_ascii=False) + "\n\n"
     frames = parse_sse_frames(clean_sse)
@@ -34,7 +34,7 @@ def test_sse_parser_and_turn_scorer_clean_pass_and_leak_detection():
         require_steps_or_focus=True,
     )
     assert score.passed is True
-    assert score.tool_names == ["create_video"]
+    assert score.tool_names == ["configure_timeline"]
     assert score.focus_count == 1
     assert score.steps_count == 1
     assert score.detail_count == 1

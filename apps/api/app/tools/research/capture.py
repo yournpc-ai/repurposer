@@ -427,7 +427,7 @@ async def _fetch_html(url: str) -> tuple[str, str]:
 # ---------------------------------------------------------------------------
 
 WINDOW_WIDTH = 1440
-WINDOW_HEIGHT = 900
+WINDOW_HEIGHT = 810
 # Dev-server HMR sockets never reach virtual-time quiescence (spike
 # forensics) — Chrome caps its own page wait with --timeout, never
 # --virtual-time-budget. The overall wall clock is ours (wait_for below).
@@ -999,7 +999,7 @@ class CaptureViewport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     width: int = Field(default=1440, ge=640, le=1920)
-    height: int = Field(default=900, ge=480, le=1200)
+    height: int = Field(default=WINDOW_HEIGHT, ge=480, le=1200)
 
 
 _CAPTURE_MAX_TARGETS = 8

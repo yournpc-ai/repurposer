@@ -251,7 +251,7 @@ def test_catalog_prompt_index_exposes_style_presets():
         assert len(item["sfx_palette"]) >= 5
 
 
-def test_set_composition_style_adapts_only_unreadable_unbacked_titles():
+def test_configure_timeline_adapts_only_unreadable_unbacked_titles():
     audio_id = uuid4()
     audio_digest = "f" * 64
     white_heading = Clip(

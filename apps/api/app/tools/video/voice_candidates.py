@@ -2,7 +2,7 @@
 
 Search emits message-borne ``voice_set`` candidates only so the user can audition
 voices directly in Chat. A later turn resolves the persisted member, re-verifies
-owner/scope visibility, and returns the authoritative ``voice_id`` for ``create_video``.
+owner/scope visibility, and returns the authoritative ``voice_id`` for ``generate_voice``.
 """
 
 from __future__ import annotations

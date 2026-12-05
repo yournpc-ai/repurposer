@@ -108,6 +108,8 @@ test("rich title, curved type and rough sticker render identical RGB on live and
       rough: {seed: 17, roughness: .7, bowing: 1, stroke_sketch: true}, layout: {x: 220, y: 10, width: 64, height: 64},
       fill: "#ff6699", stroke: "#332277", stroke_width: 2, corner_radius: 0, path: null, opacity: 1, transform},
   ];
+  objects.push({...title, object_id:"pill", text:"Hi", spans:[{text:"Hi",color:"#ffffff",background:"#000000"}],
+    layout:{x:8,y:120,width:200,height:40}, style:{...title.style,align:"center",background_mode:"pill"}})
   const scene = videoSpecSchema.parse({...spec, width: 300, height: 160, duration_frames: 12,
     fonts: [{font_id: "inter", family: "Inter", font_set_digest: digest, digest, url: "type.ttf", weight: 700, format: "truetype"}],
     tracks: objects.map((object, index) => ({track_id: "track" + index, order: index, role: index ? "overlay" : "main", kind: "visual",
@@ -138,6 +140,14 @@ test("rich title, curved type and rough sticker render identical RGB on live and
           if (mode === "preview_live") samples.set(frame, rgb);
           else assert.ok(rgb.equals(samples.get(frame)!), "all RGB pixels match at frame " + frame);
         }
+        const snug = await page.evaluate<boolean>(`(() => {
+          const outer = document.querySelector('[data-object-id="pill"] [style*="justify-content"]');
+          const inner = outer.firstElementChild;
+          const a = outer.getBoundingClientRect(), b = inner.getBoundingClientRect();
+          return b.width > 0 && b.width < a.width && Math.abs((a.left+a.right)-(b.left+b.right)) < 2 &&
+            Math.abs((a.top+a.bottom)-(b.top+b.bottom)) < 2 && inner.style.borderRadius === "999px";
+        })()`);
+        assert.ok(snug, "the centered pill fits its text");
         const hit = (x: number, y: number) => page.evaluate(`window.__ROOKIE_RUNTIME__.hitTest({x:${x/300},y:${y/160}})?.object_id`);
         assert.equal(await hit(45, 30), "flat");
         assert.equal(await hit(80, 108), "curved");
@@ -164,4 +174,10 @@ test("rich title, curved type and rough sticker render identical RGB on live and
       assert.ok(colors.has(color), `missing ${color.toString(16)} in title at y=${top}`);
     }
   }
+});
+
+test("scene-free tracks span the complete synthetic timeline", () => {
+  const tracks = spec.tracks.map(t => ({...t, clips:t.clips.map(c => ({...c, scene_id:null}))}));
+  assert.deepEqual(describeRuntimeScenes({...spec, tracks}).map(s => [s.scene_id,s.start_frame,s.end_frame]),
+                   [["timeline",0,spec.duration_frames]]);
 });

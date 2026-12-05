@@ -52,6 +52,7 @@ def _composition_resource(*, suffix="one", provenance=None):
         "version_id": version_id,
         "content_digest": "d" * 64,
         "name": f"Work {suffix}",
+        "clip_count": 1,
         "base_ref": {
             "composition_id": composition_id,
             "composition_version_id": version_id,
@@ -104,96 +105,28 @@ def test_editor_wire_is_stable_from_uncaptured_source_to_delivery():
     tools = tools_for_bound_skill(intent_router.tools, None)
     names = [tool.name for tool in tools]
     assert names == sorted(set(names))
-    assert {"insert_visual", "update_visual", "create_video", "ask_user"} <= set(names)
+    assert {"insert_visual", "update_visual", "configure_timeline", "ask_user"} <= set(names)
     rounds = [
         assemble_video_round({"tools": tools, "user_text": f"Create a promo for {url}", "iteration": i,
                               "snapshot": ContextSnapshot("", resources=resources),
+                              "template_reference": {"name": "Template", "shots": [1, 2]},
                               "version_saved": i >= 2, "delivered": {"delivered_to_chat": i == 3}})
-        for i, resources in enumerate([(), (source,), (source, work), (source, work)])
+        for i, resources in enumerate([(), (source, ("empty-work", {**work[1], "clip_count": 0})), (source, work), (source, work)])
     ]
     assert len({json.dumps([tool_spec(t) for t in r.tools], ensure_ascii=False).encode() for r in rounds}) == 1
     assert len({r.system for r in rounds}) == 1
     facts = [json.loads(r.context) for r in rounds]
     assert [f["source_readiness"]["required_views_ready"] for f in facts] == [False, True, True, True]
     assert [f["has_composition"] for f in facts] == [False, False, True, True]
+    assert facts[1]["template_reference"]["shots"] == [1, 2] and facts[1]["available_sources"][0]["snapshot_id"] == "source"
+    assert "template_reference" not in facts[2] and "available_sources" not in facts[2]
     assert [f["delivery_completed"] for f in facts] == [False, False, False, True]
 
 
-def test_scene_plan_and_explicit_count_have_no_six_scene_cap():
-    from app.skills.external import SkillPolicy
-    from app.chat.editor_create import CreateVideoArgs
-
-    args = CreateVideoArgs.model_validate({
-        "name": "Seven beats",
-        "shots": [{"headline": f"Beat {index}", "duration_seconds": 1} for index in range(7)],
-    })
-    assert len(args.shots) == 7
-    assert SkillPolicy(scene_count=7).scene_count == 7
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("fps", [24, 30, 60])
-async def test_scene_reading_and_reveal_use_physical_time(fps):
-    from app.editing.schemas import VersionSettings
-    from app.tools.video.design import CompositionScenePlan, CompositionSceneAuthoring, _expand_scene_authoring, _scene_plan_write
-
-    settings = VersionSettings(width=1920, height=1080, fps={"num": fps, "den": 1})
-    content = _scene_plan_write({
-        "schema_version": 1, "settings": settings.model_dump(mode="json"),
-        "sources": [], "scenes": [], "timeline": {"tracks": [], "transitions": []},
-    }, [CompositionScenePlan(scene_id="opening", intent="Opening title")])
-    assert content["scenes"][0]["range"]["end"] == 4 * settings.timebase
-    authored = await _expand_scene_authoring(content, CompositionSceneAuthoring(
-        scene_id="opening", items=["One", "Two"]), {})
-    assert authored["scenes"][0]["range"]["end"] == 3 * settings.timebase
-    animations = [a for t in authored["timeline"]["tracks"] for c in t["clips"] for a in c["animations"]]
-    times = {k["at"] / settings.timebase for a in animations for k in a["keyframes"]}
-    assert {0.4, 0.6, 1.0} <= times
 
 
-@pytest.mark.asyncio
-async def test_derived_web_view_infers_its_unique_view_id():
-    from uuid import uuid4
-
-    from app.editing.schemas import CompositionContent, VersionSettings
-    from app.editing.validators import validate_content
-    from app.tools.video.design import (
-        CompositionSceneAuthoring,
-        CompositionScenePlan,
-        _expand_scene_authoring,
-        _scene_plan_write,
-    )
-
-    parent_id, derived_id = uuid4(), uuid4()
-    facts = {
-        parent_id: {
-            "kind": "web", "digest": "p" * 64, "storage_key": "web.json",
-            "meta": {"views": [{
-                "view_id": "view-3", "storage_key": "view.png", "digest": "v" * 64,
-                "width": 1440, "height": 900, "elements": [],
-            }]},
-        },
-        derived_id: {
-            "kind": "image", "digest": "d" * 64, "storage_key": "derived.png",
-            "meta": {
-                "origin": "web_view", "web_snapshot_id": str(parent_id), "view_id": "view-3",
-                "width": 1440, "height": 900,
-            },
-        },
-    }
-    content = _scene_plan_write({
-        "schema_version": 1,
-        "settings": VersionSettings(width=1920, height=1080).model_dump(mode="json"),
-        "sources": [], "scenes": [], "timeline": {"tracks": [], "transitions": []},
-    }, [CompositionScenePlan(scene_id="feature", intent="Show the actual feature")])
-    expanded = await _expand_scene_authoring(content, CompositionSceneAuthoring(
-        scene_id="feature", snapshot_id=derived_id, source_motion="hold", headline="Feature",
-    ), facts)
-    candidate = CompositionContent.model_validate(expanded)
-    validate_content(candidate, facts)
-    web = next(clip for track in candidate.timeline.tracks for clip in track.clips if clip.object.kind == "web")
-    assert web.object.view_id == "view-3"
-    assert web.source.snapshot_id == parent_id
 
 
 def test_missing_package_session_uses_native_create_protocol(installed_promo):
@@ -210,10 +143,10 @@ def test_missing_package_session_uses_native_create_protocol(installed_promo):
         skill=skill,
         package_sessions={},
     )
-    create = next(tool for tool in projected.tools if tool.name == "create_video")
+    create = next(tool for tool in projected.tools if tool.name == "configure_timeline")
     properties = tool_spec(create)["function"]["parameters"]["properties"]
-    assert "shots" in properties and "scene_plan" not in properties
-    assert "create_video" in {tool.name for tool in projected.tools}
+    assert "fps" in properties and "scene_plan" not in properties
+    assert "configure_timeline" in {tool.name for tool in projected.tools}
 
 
 def test_saved_and_ambiguous_work_use_editor_without_legacy_draft_review():
@@ -242,14 +175,14 @@ def test_saved_and_ambiguous_work_use_editor_without_legacy_draft_review():
         for pos, id_ in [(1, "second"), (3, "first")]
     ]
     assert edited.caller_state["video_target"] == saved
-    assert (EDITOR_NAMES - {"create_video"}) <= {tool.name for tool in edited.tools}
+    assert EDITOR_NAMES <= {tool.name for tool in edited.tools}
     assert not {"design_video", "review_working_draft"} & {tool.name for tool in edited.tools}
     assert "complete project and an unrelated asset" not in edited.context
     assert "title-second" not in edited.context
     presenting = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True,
                               user_text="Review the draft and deliver the MP4")
     assert presenting.caller_state["video_target"] == saved
-    assert (EDITOR_NAMES - {"create_video"}) <= {tool.name for tool in presenting.tools}
+    assert EDITOR_NAMES <= {tool.name for tool in presenting.tools}
     draft_only = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True,
                              user_text="请保存初稿给我看。")
     assert draft_only.tools == presenting.tools
@@ -260,7 +193,7 @@ def test_saved_and_ambiguous_work_use_editor_without_legacy_draft_review():
         snapshot=ContextSnapshot("two", resources=(("one", saved), ("two", other))),
     )
     assert ambiguous.caller_state["video_target"] is None
-    assert (EDITOR_NAMES - {"create_video"}) <= {tool.name for tool in ambiguous.tools}
+    assert EDITOR_NAMES <= {tool.name for tool in ambiguous.tools}
     assert "ask_user" in {tool.name for tool in ambiguous.tools}
 
 
@@ -386,7 +319,7 @@ def test_editor_tools_do_not_depend_on_requested_action():
     first = _video_round(intent_router.tools, snapshot=snapshot, user_text="Split the second clip")
     second = _video_round(intent_router.tools, snapshot=snapshot, user_text="Change the title")
     assert {t.name for t in first.tools} == {t.name for t in second.tools}
-    assert (EDITOR_NAMES - {"create_video"}) <= {t.name for t in second.tools}
+    assert EDITOR_NAMES <= {t.name for t in second.tools}
     assert not {"start_run", "revise_video", "design_video"} & {t.name for t in second.tools}
     assert "clip_targets" not in second.context and "title-second" not in second.context
 
@@ -418,7 +351,7 @@ def test_video_rounds_allow_service_text_for_reads_and_edits():
 
 
 def test_existing_media_constraints_are_projected_with_static_creation_schema():
-    from app.agents.tool_loop import ContextSnapshot, tool_spec
+    from app.agents.tool_loop import ContextSnapshot
     from app.chat.intent import intent_router
     from app.chat.prompts import assemble_video_round
 
@@ -427,16 +360,15 @@ def test_existing_media_constraints_are_projected_with_static_creation_schema():
         "user_text": "Create a cut from the uploaded footage. No new media or export.",
     })
     tools = {tool.name: tool for tool in turn.tools}
-    assert {"create_video", "prepare_video_materials"} <= tools.keys()
+    assert {"configure_timeline", "prepare_video_materials"} <= tools.keys()
     assert "generate_music" not in tools
     assert {"generate_voice", "generate_image", "export_video"} <= tools.keys()
     assert all(json.loads(turn.context)["constraints"][k] for k in ("draft_only", "media_generation_forbidden", "voice_generation_forbidden"))
-    shot = tool_spec(tools["create_video"])["function"]["parameters"]["$defs"]["FirstShot"]["properties"]
-    assert "narration" in shot and "snapshot_id" in shot
+    assert "insert_audio" in tools
 
 
 def test_fixed_recording_is_available_before_word_alignment():
-    from app.agents.tool_loop import ContextSnapshot, tool_spec
+    from app.agents.tool_loop import ContextSnapshot
     from app.chat.intent import intent_router
 
     audio = {"kind": "audio", "snapshot_id": "fixed", "alignment": {"status": "PROCESSING"}}
@@ -448,8 +380,7 @@ def test_fixed_recording_is_available_before_word_alignment():
         "media_receipts": [{"role": "narration", "status": "available", "snapshot_id": "fixed"}],
     })
     tools = {tool.name: tool for tool in projected.tools}
-    shot = tool_spec(tools["create_video"])["function"]["parameters"]["$defs"]["FirstShot"]["properties"]
-    assert {"narration", "narration_alignment_id", "narration_snapshot_id"} <= shot.keys()
+    assert "insert_audio" in tools
     assert json.loads(projected.context)["fixed_media"] == [{**audio, "role": "narration"}]
     assert "fixed" in projected.context
 
@@ -463,7 +394,7 @@ def test_native_create_projection_keeps_skill_context(installed_promo):
     skill = SimpleNamespace(skill_id="promo-video")
     snapshot = ContextSnapshot("fresh", frozenset({"project:one"}))
     projected = _video_round(tools_for_bound_skill(intent_router.tools, skill), snapshot=snapshot, skill=skill)
-    assert "create_video" in {tool.name for tool in projected.tools}
+    assert "configure_timeline" in {tool.name for tool in projected.tools}
     assert "design_video" not in {tool.name for tool in projected.tools}
     assert json.loads(projected.context)["skill_reference"]["skill_id"] == "promo-video"
     assert "bound_skill_method" not in json.loads(projected.context)
@@ -471,7 +402,7 @@ def test_native_create_projection_keeps_skill_context(installed_promo):
 
 def test_explicit_constraints_use_native_create_parameters(installed_promo):
     from app.agents.tool_loop import ContextSnapshot, tool_spec
-    from app.chat.editor_create import CreateVideoArgs
+    from app.chat.editor import ConfigureTimelineArgs
     from app.chat.intent import intent_router
     from app.chat.turn_tools import tools_for_bound_skill
     from app.skills.resolution import get_builtin_skill_option
@@ -480,16 +411,14 @@ def test_explicit_constraints_use_native_create_parameters(installed_promo):
     tools = tools_for_bound_skill(intent_router.tools, skill)
     snapshot = ContextSnapshot("prepared", frozenset({"snapshot:source:digest"}))
     projected = _video_round(tools, snapshot=snapshot, skill=skill, user_text="做 3 幕，总时长 24 秒，画幅 9:16，背景 #A1b2C3")
-    create = next(tool for tool in projected.tools if tool.name == "create_video")
+    create = next(tool for tool in projected.tools if tool.name == "configure_timeline")
     properties = tool_spec(create)["function"]["parameters"]["properties"]
-    assert {"shots", "aspect", "background"} <= set(properties)
+    assert {"fps", "aspect", "canvas_bg"} <= set(properties)
     assert not {"scene_count", "target_seconds", "design_video"} & set(properties)
-    args = CreateVideoArgs.model_validate({
+    args = ConfigureTimelineArgs.model_validate({
         "name": "Constraint check", "aspect": "9:16", "background": "#A1B2C3",
-        "shots": [{"headline": "One", "duration_seconds": 8}, {"headline": "Two", "duration_seconds": 8}, {"headline": "Three", "duration_seconds": 8}],
     })
-    assert args.aspect == "9:16" and args.background == "#A1B2C3"
-    assert sum(shot.duration_seconds for shot in args.shots) == 24
+    assert args.aspect == "9:16" and args.canvas_bg == "#A1B2C3"
 
 
 def test_concurrent_head_keeps_confirmed_actions_but_expires_old_targets_and_preview():
@@ -591,14 +520,14 @@ def test_create_rejection_stops_repeated_or_unproductive_attempts():
     from app.agents.tool_loop import ToolRejected
     from app.chat.turn_tools import video_rejection_stop
 
-    first = ToolRejected(kind="params_validation", tool_name="create_video", iteration=0, detail="bad shot", duration_ms=0)
-    same = ToolRejected(kind="params_validation", tool_name="create_video", iteration=1, detail="bad shot", duration_ms=0)
+    first = ToolRejected(kind="params_validation", tool_name="configure_timeline", iteration=0, detail="bad shot", duration_ms=0)
+    same = ToolRejected(kind="params_validation", tool_name="configure_timeline", iteration=1, detail="bad shot", duration_ms=0)
     assert video_rejection_stop(first, ()) is False
     assert video_rejection_stop(same, (first,)) is True
-    other = ToolRejected(kind="execute_guardrail", tool_name="create_video", iteration=1, detail="other", duration_ms=0)
-    third = ToolRejected(kind="execute_guardrail", tool_name="create_video", iteration=2, detail="third", duration_ms=0)
+    other = ToolRejected(kind="execute_guardrail", tool_name="configure_timeline", iteration=1, detail="other", duration_ms=0)
+    third = ToolRejected(kind="execute_guardrail", tool_name="configure_timeline", iteration=2, detail="third", duration_ms=0)
     assert video_rejection_stop(other, (first,)) is False
-    assert video_rejection_stop(third, (first, other)) is True
+    assert video_rejection_stop(third, (first, other)) is False
     assert video_rejection_stop(ToolRejected(kind="execute_guardrail", tool_name="split_clip", iteration=0, detail="bad", duration_ms=0), (first, other)) is False
     preview = ToolRejected(kind="execute_guardrail", tool_name="preview_range", iteration=0, detail="The HTML renderer cannot yet draw the requested text or shape treatment.", duration_ms=0)
     assert video_rejection_stop(preview, ()) is False
@@ -628,7 +557,7 @@ def test_saved_version_offers_materials_and_blocking_clarification():
     snapshot = ContextSnapshot("saved", resources=(("work", resource),))
     assembly = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True)
     names = {tool.name for tool in assembly.tools}
-    assert "create_video" in names
+    assert "configure_timeline" in names
     assert {"ask_user", "prepare_video_materials", "insert_visual"} <= names
     assert "translate" in names
 
@@ -691,7 +620,7 @@ async def test_observed_version_wire_allows_clarification_without_recreating_wor
     assert result.calls == ["answer"]
     assert len(client.wires) == 1
     names = {tool["function"]["name"] for tool in client.wires[0]}
-    assert "ask_user" in names and "create_video" in names
+    assert "ask_user" in names and "configure_timeline" in names
 
 
 @pytest.mark.asyncio
@@ -1148,3 +1077,17 @@ async def test_update_steps_preserves_titles_and_allows_one_post_question_refine
     assert await update(("替换标题", "done"), ("重新编排", "done"), ("审阅成片", "in_progress")) == [
         ("查阅素材", "done"), ("编排分镜", "done"), ("审阅成片", "in_progress")]
     assert len(await update(("查阅素材", "done"), ("编排分镜", "done"))) == 3
+
+
+
+@pytest.mark.asyncio
+async def test_pending_choice_blocks_all_first_timeline_writes():
+    from types import SimpleNamespace
+    from app.chat.editor import WRITE_TOOLS
+    from app.chat.plan_turn import PlanTurn
+
+    turn = SimpleNamespace(pending_q=SimpleNamespace(question={"kind": "question", "question": "Which title?"}),
+                           _timeline_has_clips=False)
+    for name in WRITE_TOOLS:
+        result = await PlanTurn.execute(turn, name, None, "")
+        assert not result.ok and "pending creative choices" in result.text, name

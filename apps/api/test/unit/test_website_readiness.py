@@ -238,13 +238,13 @@ def test_website_creation_requires_real_source_and_leaves_method_to_agent():
     waiting = round_assembly(text, assets=[asset()])
     names = {tool.name for tool in waiting.tools}
     assert {"ask_user", "capture_web", "prepare_video_materials"} <= names
-    assert "create_video" in names
+    assert "configure_timeline" in names
     assert not json.loads(waiting.context)["source_readiness"]["required_views_ready"]
     captured = {**asset("completed"), "text_snapshot_id": "snapshot-1"}
     source = {**snapshot(), "canonical_url": None}
     ready = round_assembly(text, assets=[captured], snapshots=[source], material_pending=True)
     assert json.loads(ready.context)["available_sources"][0]["snapshot_id"] == "snapshot-1"
-    assert {"create_video", "ask_user", "analyze_brand"} <= {tool.name for tool in ready.tools}
+    assert {"configure_timeline", "ask_user", "analyze_brand"} <= {tool.name for tool in ready.tools}
     assert "required_next_action" not in ready.context and "bound_skill_method" not in ready.context
 
 
@@ -260,7 +260,7 @@ def test_round_projection_preserves_user_constraints_and_brand_evidence():
         state=CreativeState(brief=brief, brand_profile=profile()),
     )
     facts = json.loads(ready.context)
-    assert "create_video" in {tool.name for tool in ready.tools}
+    assert "configure_timeline" in {tool.name for tool in ready.tools}
     assert facts["creative_state"]["brand_profile"]["extractor_version"] == "website-brand-v1"
     assert "AVAILABLE VIDEO ROUTES" not in ready.system
     assert "promo-video" not in ready.system
@@ -275,14 +275,14 @@ def test_open_website_question_stays_pending_across_a_new_round():
         f"给 {URL} 做一只宣传片", assets=[asset("completed")], snapshots=[snapshot()],
         state=CreativeState(brand_profile=profile()), pending=question,
     )
-    assert {"create_video", "ask_user"} <= {tool.name for tool in waiting.tools}
+    assert {"configure_timeline", "ask_user"} <= {tool.name for tool in waiting.tools}
     assert json.loads(waiting.context)["pending_question"]["items"] == [{"slot": "aspect"}]
     assert "working_draft_recovery" not in waiting.context
 
 
 def test_non_website_round_keeps_existing_path():
     ordinary = round_assembly("Make a video from the attached interview", assets=[])
-    assert "create_video" in {tool.name for tool in ordinary.tools}
+    assert "configure_timeline" in {tool.name for tool in ordinary.tools}
     assert "design_video" not in {tool.name for tool in ordinary.tools}
 
 
@@ -676,5 +676,21 @@ def test_bare_domain_matches_www_captured_snapshot_for_readiness_and_creation():
         assets=[www_asset],
         snapshots=[www_snap],
     )
-    assert "create_video" in {tool.name for tool in assembly.tools}
+    assert "configure_timeline" in {tool.name for tool in assembly.tools}
 
+
+def test_two_large_web_captures_keep_addressable_views_within_prompt_budget():
+    from app.chat.prompts import _source_creation_facts
+
+    captures = []
+    for page in range(2):
+        captures.append(("", {"kind": "web", "snapshot_id": f"capture-{page}", "brand_colors": {"canvas_bg": "#cccccc"},
+                              "views": [{"view_id": f"view-{i}", "width": 1440, "height": 810,
+                                         "targets": [{"id": f"el-{j}", "label": "元素标签" * 25} for j in range(48)]}
+                                        for i in range(16)]}))
+    facts = _source_creation_facts(captures)
+    assert len(json.dumps(facts, ensure_ascii=False).encode()) <= 15 * 1024
+    assert [f["snapshot_id"] for f in facts] == ["capture-0", "capture-1"]
+    for fact in facts:
+        assert len(fact["views"]) == 16 and fact["brand_colors"]["canvas_bg"] == "#cccccc"
+        assert all(v["targets"][0]["element_id"] == "el-0" and v["width"] == 1440 for v in fact["views"])

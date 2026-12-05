@@ -30,7 +30,8 @@ from app.editing.color_grades import ColorGrade
 from app.editing.fonts import FONT_ID, FONT_SET_DIGEST, LAYOUT_VERSION, SEGMENTATION_VERSION
 from app.editing.primitives import PathData
 from app.editing.styles import CompositionStyle
-from app.editing.text_presets import TextBackgroundMode
+from app.editing.fonts import FontId
+from app.editing.text_presets import TextBackgroundMode, TextStylePresetId
 from app.editing.timing import DEFAULT_TIMEBASE
 
 if TYPE_CHECKING:
@@ -78,6 +79,9 @@ class VersionSettings(BaseModel):
     sample_rate: int = Field(default=48000, gt=0)
     channels: int = Field(default=2, gt=0)
     background: str = Field(default="#000000", pattern=r"^#[0-9a-fA-F]{6}$")
+    name: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
+    caption_preset: TextStylePresetId | None = Field(default=None, exclude_if=lambda v: v is None)
+    caption_font_id: FontId | None = Field(default=None, exclude_if=lambda v: v is None)
     style: CompositionStyle | None = Field(default=None, exclude_if=lambda v: v is None)
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
 
@@ -999,6 +1003,7 @@ class Scene(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     scene_id: str = _ID
+    derived: bool = Field(default=False, exclude_if=lambda v: not v)
     range: TimeRange = Field(description="以 settings.timebase 整数刻度表示的叙事成片范围。Scene 不持有 Track。")
     intent: str = ""
     visual_description: str | None = None

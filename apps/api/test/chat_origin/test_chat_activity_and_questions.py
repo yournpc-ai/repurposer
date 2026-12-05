@@ -290,8 +290,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
             assert wire[0] == original_system and "working_context" not in str(wire[0])
             replayed_observations.extend(m for m in wire if m["role"] == "tool")
             assert shared["active_goal"]["wants_delivery"]
-            return tool("create_video", {"name": "Piano launch", "music_id": pick["value"],
-                "shots": [{"headline": "Listen", "duration_seconds": 3}]}, "开头留给钢琴，标题随后出现。")
+            return tool("insert_audio", {"music_id":pick["value"],"start_seconds":0,"duration_seconds":3}, "开头留给钢琴，标题随后出现。")
         return tool("answer", {"awaiting_approval": len(continued) == 2}, "Please review the opening script.")
 
     monkeypatch.setattr(intent_router.client, "generate_with_tools", choose_from_context)
@@ -316,7 +315,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         assert not final["active_dock"]
         async with database() as db:
             assert (await db.get(Music, UUID(music_id))).use_count >= 1
-            version = (await db.scalars(select(CompositionVersion))).one()
+            version = await db.scalar(select(CompositionVersion).order_by(CompositionVersion.version.desc()))
             assert any(t["role"] == "music" for t in version.timeline["tracks"])
         for text, wants_delivery in [("Looks good", True), ("先只改第 3 幕不导出", False), ("先聊聊方案", False)]:
             response = await client.post("/api/v1/chat", json={"project_id": str(project),

@@ -111,11 +111,11 @@ _INTERNAL_ID_RE = re.compile(
 )
 _FILE_PATH_RE = re.compile(r"(?:(?:/[\w.-]+){2,}|(?:apps|packages|src)/[\w./-]+)")
 _SNAKE_TOOL_RE = re.compile(
-    r"\b(?:update_focus|update_steps|set_step_status|set_composition_style|"
+    r"\b(?:update_focus|update_steps|set_step_status|configure_timeline|"
     r"insert_scene_program|update_scene_program|"
     r"insert_shape|edit_shape|insert_visual|update_visual|set_layer_order|animate_object|"
     r"set_mask|set_clip_speed|set_color_grade|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
-    r"insert_text|edit_text|generate_image|generate_video|generate_sfx|edit_audio_clip|set_transition|create_video|"
+    r"insert_text|edit_text|generate_image|generate_video|generate_sfx|edit_audio_clip|set_transition|"
     r"preview_range|inspect_timeline|inspect_clip)\b"
 )
 
@@ -249,8 +249,8 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
     if isinstance(params, TrackEditItems):
         return {"kind": "track_edits", "count": len(params.items)}
 
-    if tool_name == "set_composition_style":
-        preset = getattr(params, "preset_id", None)
+    if tool_name == "configure_timeline":
+        preset = getattr(params, "style_preset", None)
         if isinstance(preset, str) and preset:
             return {"kind": "style", "preset": preset}
         return None

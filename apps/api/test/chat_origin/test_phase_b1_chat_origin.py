@@ -424,7 +424,7 @@ async def test_inspect_source_frames_pre_composition_via_chat_http(database, mon
 
 @pytest.mark.asyncio
 async def test_interrupted_turn_without_committed_edits_freezes_steps_and_writes_closing_reply(database, monkeypatch):
-    """Regression for mid-turn process reload/crash before create_video commits v1:
+    """Regression for mid-turn process reload/crash before configure_timeline commits v1:
     recover_interrupted_edits must freeze in_progress steps -> stopped, invoke the
     closing LLM path (compose_graceful_partial_reply), and persist an editor_recovery
     closing message so the thread never dead-ends on a bare 'Worked for ...' fold."""

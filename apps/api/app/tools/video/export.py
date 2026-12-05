@@ -26,7 +26,7 @@ async def fixed_export_spec(db, project, composition, version):
         or version.composition_id != composition.id
     ):
         raise ValueError("This video is outside the current project.")
-    content = content_of(version)
+    content = content_of(version, project_scenes=True)
     sources = {source.snapshot_id for source in content.sources}
     facts = await snapshot_facts(db, sources)
     if facts.keys() != sources or any(f["owner_id"] != project.user_id for f in facts.values()):

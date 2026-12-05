@@ -398,7 +398,7 @@ export function DemoGallery({
   return (
     <section
       aria-label={t("landing.showcase.label")}
-      className="mx-auto mt-3 w-full max-w-5xl px-4 sm:px-6 md:mt-5"
+      className="mt-3 w-full px-4 sm:px-6 md:mt-5"
       onVolumeChangeCapture={(event) => {
         const active = event.target
         if (!(active instanceof HTMLVideoElement) || active.muted) return

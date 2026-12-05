@@ -50,10 +50,15 @@ async def test_launch_from_free_text_through_saved_template(database, monkeypatc
                                   storage_key=f"screens/{i}.png", digest=str(i + 1) * 64))
         await db.commit()
 
-    shots = [{"headline": f"Beat {i}", "duration_seconds": 0.35 if i % 2 else 1.25} for i in range(30)]
+    items = []
+    start = 0
+    for i in range(30):
+        end = start + (0.35 if i % 2 else 1.25)
+        items.append({"text": f"Beat {i}", "start_seconds": start, "end_seconds": end})
+        start = end
     llm = ScriptedToolClient([
         call("load_skill", {"skill_id": "minimalist-product-ad"}),
-        call("create_video", {"name": "Beat launch", "shots": shots, "style_preset": "swiss_paper"}),
+        call("insert_text", {"items": items}),
         call("answer", {}, "初稿已保存。"),
     ], streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
@@ -70,19 +75,19 @@ async def test_launch_from_free_text_through_saved_template(database, monkeypatc
         assert loaded["version"] == pack.metadata["version"] and loaded["instructions"] == pack.body
         assert "load_skill" in methods(llm, 0) and "read_skill_reference" not in methods(llm, 0)
         async with database() as db:
-            version = (await db.scalars(select(CompositionVersion))).one()
+            version = await db.scalar(select(CompositionVersion).order_by(CompositionVersion.version.desc()))
             assert version.skill_provenance["skill_reference"]["skill_id"] == "minimalist-product-ad"
             assert len(version.scenes) == 30
             tracks = [t for t in version.timeline["tracks"] if t["role"] == "title"]
             clips = [c for t in tracks for c in t["clips"]]
-            assert [c["object"]["text"] for c in clips] == [shot["headline"] for shot in shots]
+            assert [c["object"]["text"] for c in clips] == [item["text"] for item in items]
             assert clips[1]["range"]["end"] - clips[1]["range"]["start"] == round(0.35 * version.settings["timebase"])
         response = await client.post("/api/v1/skills/templatize", json={"composition_version_id": str(version.id), "save": True})
         assert response.status_code == 200, response.text
         template_id = response.json()["skill_version_id"]
         preview = await client.get(f"/api/v1/skills/{template_id}/slot-preview")
         assert preview.status_code == 200
-        assert len(preview.json()["slots"]) == len(shots)
+        assert len(preview.json()["slots"]) == len(items)
 
 
 async def test_external_package_reads_require_binding_at_opening(database, monkeypatch):

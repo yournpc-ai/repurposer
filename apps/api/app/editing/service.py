@@ -96,7 +96,7 @@ async def video_version_read(
     composition, version = await get_video_version(
         db, owner_id=owner_id, version_id=version_id, composition_id=composition_id
     )
-    content = content_of(version)
+    content = content_of(version, project_scenes=True)
     facts = await snapshot_facts(db, {b.snapshot_id for b in content.sources})
     payload = storyboard_payload(
         content,
@@ -191,7 +191,7 @@ async def revise_video(
         skill_provenance=provenance,
         **write,
     )
-    new_content = content_of(version)
+    new_content = content_of(version, project_scenes=True)
     facts = await snapshot_facts(db, {b.snapshot_id for b in new_content.sources})
     payload = storyboard_payload(
         new_content,

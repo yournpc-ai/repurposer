@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from app.agents.base import Agent, AssembleResult
 from app.agents.tool_loop import ChatTool
-import json
 
-from app.editing.source_selection import SourceSelectionAnswer, SourceSentence
 from app.editing.director import (
     MgDirection,
     MixedDirection,
@@ -129,24 +127,6 @@ mixed_director: Agent[MixedDirection] = Agent(
 )
 
 
-def _assemble_source_selection(
-    query: str, sentences: tuple[SourceSentence, ...]
-) -> AssembleResult:
-    payload = [sentence.model_dump(mode="json") for sentence in sentences]
-    return {"query": query, "sentences_json": json.dumps(payload, ensure_ascii=False)}, []
-
-
-source_selector: Agent[SourceSelectionAnswer] = Agent(
-    name="source_selector",
-    prompt="video/source_selection.j2",
-    schema=SourceSelectionAnswer,
-    system="只返回结构化的连续句子选段结果。",
-    temperature=0.0,
-    assemble=_assemble_source_selection,
-    timeout_s=120,
-)
-
-
 def _assemble_review(
     *,
     requirements: str,
@@ -195,6 +175,5 @@ video_reviewer: Agent[ContentReviewAnswer] = Agent(
 __all__ = [
     "mg_director",
     "mixed_director",
-    "source_selector",
     "video_reviewer",
 ]

@@ -45,7 +45,7 @@ def test_journal_merges_reads_and_excludes_wait_from_the_final_timer():
     assert action["status"] == "thinking" and action["summary"] == "解析素材、检索配乐"
     assert len(action["calls"]) == 2
     rows.append(message(4, 4, {"type": "interim_prose"}, "先剪开头。"))
-    rows.append(read(5, "create_video"))
+    rows.append(read(5, "configure_timeline"))
     question = message(6, 6, {"inline": True}, question={"question": "继续吗？", "options": []})
     rows.append(question)
     waiting = project()

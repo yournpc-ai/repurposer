@@ -32,20 +32,45 @@ def _source_creation_facts(resources) -> list[dict]:
     for _, resource in resources:
         if not resource.get("snapshot_id"):
             continue
-        item = {
-            key: value for key, value in resource.items()
-            if key not in {"storage_key", "origin_project_id"}
-        }
-        if isinstance(item.get("origin"), dict) and item["origin"].get("kind") == "stock_media":
-            item["origin"] = {key: value for key, value in item["origin"].items() if key != "media_url"}
-        if item.get("kind") == "web":
-            item["citable_lines"] = (item.get("citable_lines") or [])[:120]
-            item["views"] = [
-                {**view, "targets": (view.get("targets") or [])[:80]}
-                for view in item.get("views") or []
+        item = {key: resource[key] for key in (
+            "snapshot_id", "kind", "title", "duration_ticks", "width", "height", "view_id",
+            "web_snapshot_id", "canonical_url", "brand_colors"
+        ) if resource.get(key) is not None}
+        if item["kind"] == "web":
+            item["views"] = []
+            for view in resource.get("views") or []:
+                brief = {key: view[key] for key in ("view_id", "width", "height", "artifact_role") if view.get(key)}
+                brief["heading"] = (view.get("heading") or "")[:64]
+                brief["targets"] = [
+                    {"element_id": target["id"], "label": (target.get("label") or target.get("text") or target.get("kind") or "")[:40]}
+                    for target in (view.get("targets") or [])[:8] if target.get("id")
+                ]
+                item["views"].append(brief)
+            item["citable_lines"] = [
+                {"line_id": line.get("line_id"), "text": (line.get("text") or "")[:80]}
+                for line in (resource.get("citable_lines") or [])[:4]
             ]
         facts.append(item)
-    return facts[-24:]
+    # Keep every fixed source and view addressable. Spend remaining bytes on
+    # representative targets across all views before adding more to any one.
+    def byte_size(value):
+        return len(json.dumps(value, ensure_ascii=False).encode())
+
+    if byte_size(facts) > 14_500:
+        views = [(view, view.pop("targets", [])) for item in facts for view in item.get("views", [])]
+        for item in facts:
+            item.pop("citable_lines", None)
+        remaining = 14_500 - byte_size(facts)
+        for index in range(8):
+            for view, targets in views:
+                if index >= len(targets):
+                    continue
+                target = targets[index]
+                cost = byte_size(target) + (14 if "targets" not in view else 2)
+                if cost <= remaining:
+                    view.setdefault("targets", []).append(target)
+                    remaining -= cost
+    return facts
 
 
 def _pending_question_context(pending) -> dict | None:
@@ -89,6 +114,8 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             named = [r for r in works if r["composition_id"] in user_text
                      or (r.get("name") and r["name"] in user_text)]
             selected = named[0] if len(named) == 1 else None
+    substantive = (selected.get("clip_count", 0) > 0 if selected
+                   else any(work.get("clip_count", 0) > 0 for work in works))
     context = {
         "works": [{k: r.get(k) for k in ("composition_id", "name", "version_id", "version")} for r in works],
         "referenced_output": hint if hint.get("output_id") else None,
@@ -98,7 +125,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         "assets": [{k: r[k] for k in ("asset_id", "type", "name", "audio_profile") if k in r}
                    for _, r in resources if r.get("kind") == "asset"][:24],
     }
-    if not work_count and (reference := facts.get("template_reference")):
+    if not substantive and (reference := facts.get("template_reference")):
         context["template_reference"] = {k: v for k, v in reference.items() if k != "version_id"}
     if targets := facts.get("runtime_objects"):
         context["runtime_objects"] = targets
@@ -128,7 +155,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     for _, resource in resources:
         if not resource.get("snapshot_id") or resource.get("kind") not in {"audio", "image", "video"}:
             continue
-        item = {k: resource[k] for k in ("snapshot_id", "kind", "duration_ticks", "title", "alignment", "audio_profile")
+        item = {k: resource[k] for k in ("snapshot_id", "kind", "duration_ticks", "title", "view_id", "web_snapshot_id", "width", "height", "alignment", "audio_profile")
                 if resource.get(k) is not None}
         if item.get("duration_ticks") is not None:
             item["duration_seconds"] = item["duration_ticks"] / SOURCE_TIMEBASE
@@ -150,7 +177,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             context["background"] = selected["background"]
         if selected.get("timebase") and selected.get("duration_ticks") is not None:
             context["duration_seconds"] = selected["duration_ticks"] / selected["timebase"]
-        if facts.get("version_saved") and selected.get("version") == 1:
+        if facts.get("version_saved") and substantive:
             context["draft_saved_this_turn"] = selected["base_ref"]
     recent = facts.get("recent_edit") or {}
     if selected and recent.get("composition_id") == selected["composition_id"]:
@@ -160,12 +187,12 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     last_preview = facts.get("last_preview") or {}
     if selected and last_preview.get("version_id") == selected["version_id"]:
         context["observed_preview"] = last_preview
-    from app.chat.editor_create import media_generation_forbidden, voice_generation_forbidden
+    from app.chat.media_guards import media_generation_forbidden, voice_generation_forbidden
     from app.tools.video.design import explicit_design_constraints
 
     statements = facts.get("guard_statements", ())
     context["available_skills"] = facts.get("available_skills", [])
-    context["has_composition"] = bool(work_count or facts.get("version_saved"))
+    context["has_composition"] = substantive
     context["delivery_completed"] = bool((facts.get("delivered") or {}).get("delivered_to_chat"))
     context["constraints"] = {
         **explicit_design_constraints(user_text, constraints=(project or {}).get("user_stated_constraints", ()),
@@ -176,7 +203,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     readiness = project_source_readiness(resources, user_text=user_text, source_text=facts.get("source_text"),
                                          creative_state=creative_state)
     context["source_readiness"] = readiness.model_dump()
-    if not works:
+    if not substantive:
         source_resources = resources
         if readiness.task_kind == "website_promo":
             from app.chat.readiness import canonical_url
@@ -199,6 +226,11 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 or str(resource.get("snapshot_id") or "") in source_ids
             ]
         context["available_sources"] = _source_creation_facts(source_resources)
+        visible = {item["snapshot_id"] for item in context["available_sources"]}
+        context["available_sources"].extend(
+            {"snapshot_id": resource["snapshot_id"], "kind": resource["kind"]}
+            for _, resource in resources if resource.get("snapshot_id") and resource["snapshot_id"] not in visible
+        )
     if facts.get("skill") is not None:
         reference = facts["skill"]
         context["skill_reference"] = (

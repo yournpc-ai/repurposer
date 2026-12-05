@@ -90,7 +90,11 @@ async def create_project(
             )
 
     project = Project(**data.model_dump(), user_id=current_user.id)
+    from app.editing.store import project_timeline
+
     db.add(project)
+    await db.flush()
+    await project_timeline(db, project)
     await db.commit()
     await db.refresh(project)
     return project

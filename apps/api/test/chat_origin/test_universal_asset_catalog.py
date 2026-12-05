@@ -98,9 +98,7 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
             call("search_text_presets", ids=["karaoke_focus", "bold_impact"]),
             call("search_sfx_library", ids=["foley_switch", "dsp_select_tick"]),
             call(
-                "create_video",
-                name="Console",
-                shots=[{"headline": "Console", "duration_seconds": 3}],
+                "insert_text", text="Console", start_seconds=0, end_seconds=3,
             ),
             call("answer"),
             call("insert_audio", sfx_slug="foley_switch", start_seconds=0.5, gain_db=-10),

@@ -814,6 +814,7 @@ export const videoSpecSchema = z
     duration_frames: z.number().int().positive(),
     fonts: z.array(fontResourceSchema),
     tracks: z.array(trackSchema).min(1),
+    scene_cuts: z.array(z.object({scene_id: z.string().min(1), start_frame: z.number().int().nonnegative()}).strict()).optional(),
     scene_programs: z.array(sceneProgramInput).optional(),
     transitions: z.array(z.object({
       transition_id: z.string().min(1),
@@ -836,6 +837,11 @@ export const videoSpecSchema = z
   })
   .strict().superRefine((spec, ctx) => {
     const sceneIds = new Set(spec.tracks.filter(t => t.kind === "visual" && (t.role === "main" || t.role === "title")).flatMap(t => t.clips.map(c => c.scene_id)));
+    for (const [index, cut] of (spec.scene_cuts ?? []).entries()) {
+      if (cut.start_frame >= spec.duration_frames || (index === 0 ? cut.start_frame !== 0 : cut.start_frame <= spec.scene_cuts![index-1].start_frame))
+        ctx.addIssue({code: "custom", path: ["scene_cuts", index], message: "Scene cuts must partition the timeline in frame order"});
+      sceneIds.add(cut.scene_id);
+    }
     const programs = spec.scene_programs ?? [];
     if (new Set(programs.map(p => p.scene_id)).size !== programs.length ||
         programs.some(p => !sceneIds.has(p.scene_id)))

@@ -218,6 +218,9 @@ async def send_selected_title(page, project, conversation, folder, edit_prompt, 
         await panel.get_by_role("button", name=re.compile(r"v\d+ · [\d.]+s$")).click()
     slider = panel.get_by_role("slider", name=re.compile("^(Draft frame|草稿帧)$"))
     await expect(slider).to_be_enabled()
+    if await slider.input_value() == "0":
+        await slider.press("ArrowRight")
+        await expect(slider).not_to_have_value("0")
     opening_frame = int(await slider.input_value())
     await picker.click()
     frame = page.frame_locator('iframe[title="Live draft preview"], iframe[title="实时草稿预览"]')
@@ -591,11 +594,9 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
         videos = [c for c in current.values() if c["object"]["kind"] == "video"]
         checks["atomic_batch"] = any(
             e["ok"]
-            and (
-                (e["tool"] == "create_video" and len(e["arguments"].get("shots", [])) > 1)
-                or (e["tool"] in {"insert_visual", "insert_text", "insert_audio", "split_clip", "animate_object", "set_mask"}
-                    and len(e["arguments"].get("items", [])) > 1)
-            )
+            and e["tool"] in {"insert_visual", "insert_text", "insert_audio", "insert_shape", "insert_scene_program",
+                              "split_clip", "animate_object", "set_mask"}
+            and len(e["arguments"].get("items", [])) > 1
             for turn in exchanges
             for e in turn
         )

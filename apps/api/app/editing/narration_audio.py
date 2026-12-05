@@ -162,7 +162,6 @@ def aligned_dialogue_ops(
     gain_db: float = 0, captions: bool = False,
 ) -> list[Op]:
     from app.editing.revisions import insert_aligned_captions_ops
-    from app.editing.temporal import timeline_duration
 
     if alignment.audio_snapshot_id != snapshot_id or alignment.audio_digest != snapshot_digest:
         raise ValueError("Narration alignment and fixed audio snapshot differ.")
@@ -171,7 +170,7 @@ def aligned_dialogue_ops(
     payload = NarrationPayload.model_validate(alignment.payload)
     if payload.source_timebase != SOURCE_TIMEBASE:
         raise ValueError("Expected a 90 kHz narration word axis.")
-    if not 0 <= start_ticks < end_ticks <= timeline_duration(content):
+    if not 0 <= start_ticks < end_ticks:
         raise ValueError("Dialogue must fit the current timeline.")
     rate = content.settings.timebase
     remaining = payload.duration_ticks - source_start_ticks

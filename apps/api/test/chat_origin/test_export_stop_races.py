@@ -172,7 +172,7 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
     owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
     project = await _project(database, owner)
     url = "https://site.example/"
-    work = {"name": "First cut", "shots": [{"headline": "Opening", "duration_seconds": 2}]}
+    work = {"text": "Opening", "start_seconds": 0, "end_seconds": 2}
 
     async def capture(**kwargs):
         async with database.begin() as db:
@@ -199,8 +199,8 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
     monkeypatch.setattr(editor_media, "wait_for_media_result", render)
     monkeypatch.setattr(intent_router, "max_iterations", 8)
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, f"Create a promo for {url} and export it.", [
-        tool("create_video", work), tool("prepare_video_materials", {"material_urls": [url]}),
-        tool("create_video", work), tool("create_video", work),
+        tool("inspect_timeline", {}), tool("prepare_video_materials", {"material_urls": [url]}),
+        tool("insert_text", work), tool("inspect_timeline", {}),
         tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("export_video", {}),
         tool("answer", {}, "Delivered."),
     ])
@@ -223,9 +223,6 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
     assert not facts[0]["source_readiness"]["required_views_ready"]
     assert facts[2]["source_readiness"]["required_views_ready"] and not facts[2]["has_composition"]
     assert facts[3]["has_composition"] and facts[6]["delivery_completed"]
-    errors = [m["content"] for m in llm.calls[-1]["messages"] if m["role"] == "tool"]
-    assert any("Call prepare_video_materials" in msg for msg in errors)
-    assert any("Use editing tools" in msg for msg in errors)
     assert "exact exported version is attached" in facts[6]["delivery_scope"]
     async with database() as db:
-        assert (await db.scalars(select(CompositionVersion.version))).all() == [1]
+        assert (await db.scalars(select(CompositionVersion.version))).all() == [1, 2]

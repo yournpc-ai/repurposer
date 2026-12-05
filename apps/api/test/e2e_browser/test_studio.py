@@ -19,9 +19,9 @@ READY = "Your launch draft is ready."
 
 def create_draft(studio):
     studio.script(tool("load_skill", {"skill_id": "kinetic-typography"}),
-                  tool("create_video", {"name": "Launch film", "shots": [
-                      {"headline": "Imagine, design, launch", "duration_seconds": 3},
-                  ]}), tool("answer", {}, READY))
+                  tool("configure_timeline", {"name": "Launch film"}),
+                  tool("insert_text", {"text": "Imagine, design, launch", "start_seconds": 0, "end_seconds": 3}),
+                  tool("answer", {}, READY))
 
 
 async def test_composer_context_usage_and_gallery_loading(studio):
@@ -70,6 +70,33 @@ async def test_composer_context_usage_and_gallery_loading(studio):
     finally:
         loaded.set()
     await expect(page.locator("[aria-busy=true] .ui-sklc")).to_have_count(0)
+
+
+async def test_reasoning_depth_selection_matches_the_trigger_and_request(studio):
+    page = studio.page
+    await page.context.add_cookies([{"name": "repurposer-lang", "value": "zh", "url": page.url.split("/projects/")[0]}])
+    await page.reload()
+    composer = page.locator('[data-slot="chat-composer"]')
+    menu = page.get_by_role("menu")
+    await expect(menu).to_have_count(0)
+    await composer.get_by_role("button", name="极深", exact=True).click()
+    checked = menu.get_by_role("menuitemradio", checked=True)
+    await expect(checked.get_by_text("极深", exact=True)).to_be_visible()
+    await expect(menu).not_to_contain_text("默认")
+    await menu.get_by_text("深度", exact=True).click()
+    await expect(menu).to_have_count(0)
+    await page.reload()
+    await composer.get_by_role("button", name="深度", exact=True).click()
+    await expect(checked.get_by_text("深度", exact=True)).to_be_visible()
+    await page.keyboard.press("Escape")
+
+    studio.script(tool("answer", {}, "准备好了。"))
+    editor = composer.get_by_role("textbox")
+    await editor.fill("回复准备好了。")
+    async with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/api/v1/chat")) as pending:
+        await editor.press("Enter")
+    assert (await pending.value).post_data_json["reasoning_effort"] == "high"
+    await expect(page.get_by_text("准备好了。", exact=True).last).to_be_visible()
 
 
 async def test_mobile_composer_send_and_stop_share_toolbar_geometry(studio):
@@ -210,14 +237,18 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
         {"sheet_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
     )))
     page = studio.page
-    studio.script(tool("create_video", {"name": "Bookends", "shots": [
-        {"duration_seconds": 3, "headline": title}
-        for title in ("Opening", "Ending")
+    studio.script(tool("insert_text", {"items": [
+        {"text": title, "start_seconds": i * 3, "end_seconds": (i + 1) * 3}
+        for i, title in enumerate(("Opening", "Ending"))
     ]}), tool("answer", {}, READY))
     await studio.send("Make an editable silent draft with two title scenes.")
     await expect(page.get_by_text(READY, exact=True)).to_be_visible()
     async with studio.database() as db:
         ledger_before = set(await db.scalars(select(CreditTransaction.id)))
+        draft = await db.scalar(select(CompositionVersion).join(
+            Composition, Composition.current_version_id == CompositionVersion.id
+        ).where(Composition.origin_project_id == studio.project))
+        titles = {c["object"]["text"]: c["clip_id"] for t in draft.timeline["tracks"] for c in t["clips"]}
     studio.script(tool("ask_user", {"question": "Which pair of titles?", "options": [
         {"id": "bookends", "label": "First light / After dark"},
         {"id": "journey", "label": "Here / Home"},
@@ -229,8 +260,8 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
     summary = "Both titles are in the cut."
     studio.script(
         tool("preview_range", {"ranges": [{"start_seconds": 1, "end_seconds": 2}]}),
-        tool("edit_text", {"scope": "clip", "clip_id": "clip_scene_1_title", "text": "First light"}),
-        tool("edit_text", {"scope": "clip", "clip_id": "clip_scene_2_title", "text": "After dark"}),
+        tool("edit_text", {"scope": "clip", "clip_id": titles["Opening"], "text": "First light"}),
+        tool("edit_text", {"scope": "clip", "clip_id": titles["Ending"], "text": "After dark"}),
         tool("preview_range", {"ranges": [{"start_seconds": 2, "end_seconds": 3}]}),
         tool("preview_range", {"ranges": ranges, "emit_clip": True}),
         tool("answer", {}, summary),
@@ -241,7 +272,7 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
     assert final["turn_id"] != envelope["turn_id"]
     assert final["user"]["qa"][0]["answer"] == "First light / After dark"
     async with studio.database() as db:
-        version = (await db.scalars(select(CompositionVersion).where(CompositionVersion.version == 3))).one()
+        version = (await db.scalars(select(CompositionVersion).where(CompositionVersion.version == draft.version + 2, CompositionVersion.composition_id == draft.composition_id))).one()
         assert [(b["composition_version_id"], b["content_digest"], b["scrub"]) for b in (entry["block"] for entry in final["delivery"]["blocks"])] == [
             (str(version.id), version.content_digest, {"kind": "range", **window}) for window in ranges
         ]
@@ -476,8 +507,9 @@ async def test_question_to_video(studio):
         assert len(compositions) == 1
         versions = list(await db.scalars(select(CompositionVersion).where(
             CompositionVersion.composition_id == compositions[0].id)))
-        assert len(versions) == 1 and versions[0].skill_provenance["skill_reference"]["skill_id"] == "kinetic-typography"
-        assert len(versions[0].scenes) == 1
+        head = next(v for v in versions if v.id == compositions[0].current_version_id)
+        assert len(versions) == 3 and head.skill_provenance["skill_reference"]["skill_id"] == "kinetic-typography"
+        assert len(head.scenes) == 1
         studio.report["pg"].update(compositions=len(compositions), composition_versions=len(versions))
     rows = await studio.messages()
     assert any(row.answer and row.answer.get("option_id") == "bold" for row in rows)
@@ -520,7 +552,7 @@ async def test_template_slot_preview(studio):
     await studio.capture("01-draft", reply)
     async with studio.database() as db:
         version = await db.scalar(select(CompositionVersion)
-                                  .join(Composition, Composition.id == CompositionVersion.composition_id)
+                                  .join(Composition, Composition.current_version_id == CompositionVersion.id)
                                   .where(Composition.origin_project_id == studio.project))
         version_id = str(version.id)
     saved = await page.evaluate("""async versionId => {
@@ -605,9 +637,7 @@ async def test_sound_lab_preview_and_citation(studio):
 async def test_live_title_selection_reaches_chat(studio):
     from scripts.eval_case_checks import send_selected_title
 
-    studio.script(tool("create_video", {"name": "Harbour", "shots": [
-        {"headline": "起航", "duration_seconds": 2, "title_motion": "entrance"},
-    ]}), tool("insert_text", {"text": "01 / 03", "start_seconds": 0, "end_seconds": 2,
+    studio.script(tool("insert_text", {"text":"起航","start_seconds":0,"end_seconds":2}), tool("insert_text", {"text": "01 / 03", "start_seconds": 0, "end_seconds": 2,
                               "position": "bottom_left", "font_size": 26}), tool("answer", {}, READY))
     opening = await studio.send("Make a two-second editable title card for 起航.")
     done = parse_sse_frames(await opening.text())[-1][1]

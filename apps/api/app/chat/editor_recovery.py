@@ -22,8 +22,7 @@ def editor_lock_key(turn_id):
 
 
 EDIT_LABELS = {
-    "create_video": ("创建初稿", "create draft"),
-    "set_composition_style": ("切换整片视觉风格", "apply visual style"),
+    "configure_timeline": ("设置时间线", "configure timeline"),
     "insert_text": ("添加文字或字幕", "insert text or captions"),
     "edit_text": ("编辑文字与字幕", "edit text and captions"),
     "edit_audio_clip": ("调整音频片段", "edit audio clip"),

@@ -127,15 +127,14 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
         assert preview.status_code == 200 and preview.json()["digest"] == snapshot.digest
         materials = await client.get("/api/v1/assets/library/materials")
         assert {"id": str(asset.id), "title": asset.title, "type": "video"} in materials.json()
-    # A new work starts through create_video before insert_visual is available.
+    # A new work starts through configure_timeline before insert_visual is available.
     from app.models.tables import Composition, CompositionVersion
 
     draft_project = await _project(database, owner, language="en")
     await scripted_chat(database, monkeypatch, owner, draft_project, "Make a draft using this saved ferry clip.", [
         tool("prepare_video_materials", {"material_asset_ids": [str(asset.id)]}),
-        tool("create_video", {"name": "Ferry crossing", "shots": [{
-            "snapshot_id": str(snapshot.id), "source_start_seconds": 0, "source_end_seconds": 5,
-        }]}),
+        tool("insert_visual", {"source_id": str(snapshot.id), "source_start_seconds":0,"source_end_seconds":5,
+                               "start_seconds":0,"end_seconds":5,"layout_preset":"fullscreen"}),
         tool("answer", {}, "Saved the ferry draft."),
     ], mentions=[{"type": "asset", "id": str(asset.id), "label": asset.title}])
     async with database() as db:

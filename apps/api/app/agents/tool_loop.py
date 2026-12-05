@@ -1380,7 +1380,7 @@ class ToolLoopAgent:
                 from app.chat.editor import WRITE_TOOLS
 
                 for call in result.tool_calls:
-                    if call.name in WRITE_TOOLS or call.name in {"create_video", "apply_composition_edits"}:
+                    if call.name in WRITE_TOOLS or call.name == "apply_composition_edits":
                         defer_export = True
                         break
                     if call.name == "generate_sfx":
@@ -1512,12 +1512,21 @@ class ToolLoopAgent:
                         if candidate_record is not None else None),
                 ))
 
+            def validation_span(call_id, name, raw, detail):
+                turn_trace.record_tool_span(
+                    iteration=iteration, tool_call_id=call_id, tool_name=name,
+                    args_summary=sorted(raw) if isinstance(raw, dict) else [], duration_ms=0,
+                    ok=False, error={"type": "params_validation", "message": detail},
+                )
+
             async def reject_candidate(call, call_id, record: CandidateRecord, *,
                                        include_candidate: bool, detail: str,
                                        kind: str = "params_validation",
                                        event_kind: str = "params_validation",
                                        correction_error: CorrectionError | None = None):
                 nonlocal repair_candidate_id
+                if event_kind == "params_validation":
+                    validation_span(call_id, call.name, record.arguments, detail)
                 candidates[record.candidate_id] = record
                 repair_candidate_id = record.candidate_id
                 rejected_candidates.append({
@@ -1632,19 +1641,7 @@ class ToolLoopAgent:
                     offered_names = [
                         t.name for t in (round_tools if assembled.enforce_offered_tools else active_tools)
                     ]
-                    if call.name == "create_video" and (
-                        version_saved or "edit_text" in offered_names or "apply_composition_edits" in offered_names
-                    ):
-                        unknown_feedback = (
-                            f"作品初稿已存在，当前阶段不再提供 {call.name} 重建。"
-                            "请直接对现有版本使用局部编辑工具（如 trim_clip、edit_text、"
-                            "apply_composition_edits、generate_sfx、preview_range、export_video）完成修改与交付。"
-                        )
-                    else:
-                        unknown_feedback = (
-                            f"未知工具 {call.name!r}。请从以下工具中选一个："
-                            + ", ".join(offered_names)
-                        )
+                    unknown_feedback = f"未知工具 {call.name!r}。请从以下工具中选一个：" + ", ".join(offered_names)
                     if not batched:
                         await remember(call, call_id, ToolObservation(unknown_feedback, ok=False))
                     logger.info(
@@ -1721,6 +1718,7 @@ class ToolLoopAgent:
                             feedback = json.dumps({"ok": False, "execution": "not executed", "saved": False,
                                 "correction_error": {"code": correction_error.code, "message": detail}}, ensure_ascii=False)
                             await remember(call, call_id, ToolObservation(feedback, ok=False))
+                            validation_span(call_id, call.name, raw, str(e))
                             stopped = await _reject(ToolRejected("params_validation", active_repair.tool_name if active_repair else call.name,
                                 iteration, detail[:200], 0), feedback=detail, iteration=iteration)
                         if stopped is not None:
@@ -1731,6 +1729,7 @@ class ToolLoopAgent:
                             feedback = json.dumps({"ok": False, "execution": "not executed", "saved": False,
                                 "correction_error": {"code": e.code, "message": str(e)}}, ensure_ascii=False)
                             await remember(call, call_id, ToolObservation(feedback, ok=False))
+                            validation_span(call_id, call.name, raw, str(e))
                             stopped = await _reject(ToolRejected("params_validation", call.name, iteration, str(e)[:200], 0),
                                 feedback=str(e), iteration=iteration)
                         else:
@@ -1771,6 +1770,7 @@ class ToolLoopAgent:
                             stopped = await reject_candidate(call, call_id, candidate_record,
                                 include_candidate=False, detail=str(e))
                         else:
+                            validation_span(call_id, call.name, raw, str(e))
                             rejected_candidates.append({
                                 "iteration": iteration, "call_id": call_id,
                                 "tool_name": call.name, "arguments": raw, "errors": errors,
@@ -1964,7 +1964,7 @@ class ToolLoopAgent:
                                 duration_ms=int((time.monotonic() - iteration_started) * 1000),
                                 candidate_digest=(
                                     rejection_arguments_digest(dispatch_name, call.arguments, params)
-                                    if dispatch_name in EDITOR_NAMES or dispatch_name == "create_video" else None
+                                    if dispatch_name in EDITOR_NAMES else None
                                 ),
                             ),
                             feedback=outcome.text, iteration=iteration,
@@ -2063,7 +2063,7 @@ class ToolLoopAgent:
                     candidate_progress_digest(candidate_record)
                     if candidate_record is not None and is_correction
                     else rejection_arguments_digest(dispatch_name, call.arguments, params)
-                    if dispatch_name in EDITOR_NAMES or dispatch_name == "create_video"
+                    if dispatch_name in EDITOR_NAMES
                     else None
                 )
                 stopped = await _reject(

@@ -36,6 +36,11 @@ def question_pairs(question, answer):
 
 
 _VERBS = (
+    (("get_web_page",), "读取网页", "Read the web page"),
+    (("capture_web",), "采集网页画面", "Capture the web page"),
+    (("analyze_brand",), "分析品牌", "Analyze the brand"),
+    (("freeze_director_ledger",), "确定导演方案", "Save the directing plan"),
+    (("configure_timeline",), "设置时间线", "Configure the timeline"),
     (("load_skill",), "查阅制作方法", "Read the editing guide"),
     (("extract_subject",), "人像抠像", "Cut out subject"),
     (("scene_program",), "制作动效", "Build motion scene"),

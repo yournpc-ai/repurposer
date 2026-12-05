@@ -212,7 +212,7 @@ async def test_progress_survives_reload_and_settles_the_original_message(databas
 async def test_semantic_detail_persists_through_activity_row_lifecycle(database, monkeypatch):
     import asyncio
 
-    from app.chat.editor import EDITOR_TOOLS, SetCompositionStyleArgs
+    from app.chat.editor import EDITOR_TOOLS, ConfigureTimelineArgs
     from app.chat.routes import _make_activity_persister, _make_loop_event_hook
 
     monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
@@ -233,12 +233,12 @@ async def test_semantic_detail_persists_through_activity_row_lifecycle(database,
     append, mirror, _cancel = _make_activity_persister(queue, projector, conversation_id)
     emit = _make_loop_event_hook(queue, projector, append, mirror)
 
-    projector.name_known("set_composition_style")
-    params = SetCompositionStyleArgs(
-        preset_id="vox_editorial"
+    projector.name_known("configure_timeline")
+    params = ConfigureTimelineArgs(
+        style_preset="vox_editorial"
     )
-    await emit(ReadExecuting("set_composition_style", params, "call-mb-1"))
-    await emit(ReadAccepted("set_composition_style", ok=True))
+    await emit(ReadExecuting("configure_timeline", params, "call-mb-1"))
+    await emit(ReadAccepted("configure_timeline", ok=True))
 
     async with database() as db:
         row = (await db.scalars(select(Message).where(Message.conversation_id == conversation_id))).one()

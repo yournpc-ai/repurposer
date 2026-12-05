@@ -11,7 +11,9 @@ from app.config import settings
 class SceneProgramArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    scene_id: str = Field(min_length=1, max_length=64, description="Scene with main footage or a title from inspect_timeline.")
+    scene_id: str | None = Field(default=None, min_length=1, max_length=64, description="Scene from inspect_timeline. Omit for a single scene.")
+    start_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, ge=0, allow_inf_nan=False, description="Identify a scene by its timeline position.")
+    end_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, gt=0, allow_inf_nan=False, description="End of the drawing when placing it first on an empty timeline.")
     kind: Literal["html", "svg", "canvas2d", "webgl"]
     source: str = Field(min_length=1, max_length=16384, description=(
         "Export function draw(pen, frame, width, height). Coordinates are pixels. Use numeric const, "
