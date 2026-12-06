@@ -531,6 +531,23 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             if name == "export_video":
                 from app.pipeline.export_jobs import enqueue_export
                 await enqueue_export(db, project, receipt, spec, estimate.total[1])
+            elif visual:
+                shots = params["shots"]
+                base_intent = dict(receipt.intent)
+                await enqueue_media(db, project, receipt, shots[0], estimate.per_task[0][1])
+                siblings = []
+                for index, shot in enumerate(shots[1:], start=1):
+                    sib_intent = dict(base_intent)
+                    sib_intent["editor_media"] = str(uuid5(UUID(identity), str(index)))
+                    sib_intent["native_call_id"] = f"{call_id}.{index + 1}"
+                    sib_intent.pop("activity_id", None)
+                    sib = await _create_message(
+                        db, turn.conversation_id, "assistant", "", turn_id=opening.id, intent=sib_intent,
+                    )
+                    await enqueue_media(db, project, sib, shot, estimate.per_task[index][1])
+                    siblings.append(sib)
+                if siblings:
+                    receipt.intent = {**receipt.intent, "sibling_receipts": [str(row.id) for row in siblings]}
             else:
                 await enqueue_media(db, project, receipt, params, estimate.total[1])
             await db.commit()
@@ -775,6 +792,59 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
             return ToolObservation("Awaiting authorization.", stop_after_observation=True, awaiting_authorization=True)
     if turn.on_row_append and (receipt.intent.get("export_job") or receipt.intent.get("media_job")) and not receipt.intent.get("media_result"):
         await turn.on_row_append(receipt)
+    sibling_ids = [UUID(sid) for sid in (receipt.intent.get("sibling_receipts") or [])]
+    if sibling_ids:
+        async with AsyncSessionLocal() as sib_db:
+            sib_rows = [await sib_db.get(Message, sid) for sid in sibling_ids]
+        all_rows = [receipt, *(row for row in sib_rows if row is not None)]
+        settled = list(await asyncio.gather(*(wait_for_media_result(row, on_progress=turn.on_row_append if row.id == receipt.id else None) for row in all_rows)))
+        receipt = settled[0]
+        if turn.on_row_append:
+            for row in settled:
+                await turn.on_row_append(row)
+        if version is not None:
+            turn._inspected_version = str(version.id)
+        shot_facts = [dict(row.intent["media_result"]) for row in settled]
+        role = shot_facts[0].get("role")
+        available_shots = [f for f in shot_facts if f.get("status") == "available"]
+        images = []
+        if role == "image" and available_shots:
+            from app.models.tables import SourceSnapshot
+            from app.tools.video.visual_assets import visual_asset_result_images
+
+            async with AsyncSessionLocal() as db:
+                image_entries = []
+                for idx, item in enumerate(available_shots):
+                    snapshot = await db.get(SourceSnapshot, UUID(item["snapshot_id"]))
+                    if snapshot:
+                        image_entries.append({
+                            "media": {"storage_key": snapshot.storage_key, "digest": item["digest"]},
+                            "scene_id": f"editor_image_{idx + 1}", "snapshot": {"snapshot_id": str(snapshot.id)},
+                        })
+            if image_entries:
+                images = await visual_asset_result_images(image_entries)
+        labels = turn.__dict__.setdefault("_editor_labels", {})
+        for item in shot_facts:
+            if current_group_id() and item.get("snapshot_id") and not item.get("cache_hit"):
+                turn.__dict__.setdefault("_generated_in_response", {})[item["snapshot_id"]] = current_group_id()
+            for key in ("snapshot_id", "asset_id", "digest"):
+                if item.get(key):
+                    for token in (item[key], item[key][:8], item[key][:12]):
+                        labels[token] = ("这份素材", "this media")
+        batch_facts = {
+            "status": "available" if available_shots else shot_facts[0].get("status", "failed"),
+            "role": role,
+            "shots": shot_facts,
+            "delivered_to_chat": bool(available_shots),
+            **({"error": shot_facts[0].get("error")} if not available_shots and shot_facts[0].get("error") else {}),
+        }
+        return ToolObservation(
+            json.dumps(batch_facts),
+            images=images,
+            ok=bool(available_shots),
+            user_error=batch_facts.get("error"),
+            provider_outcome_unknown=all(f.get("status") == "provider_unknown" for f in shot_facts),
+        )
     receipt = await wait_for_media_result(receipt, on_progress=turn.on_row_append)
     if turn.on_row_append:
         await turn.on_row_append(receipt)

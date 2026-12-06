@@ -7,7 +7,10 @@ import hashlib
 from datetime import timedelta
 from uuid import UUID, uuid4, uuid5
 
+import structlog
 from sqlalchemy import func, select, text, update
+
+logger = structlog.get_logger()
 
 from app.editing.schemas import SpeechObject
 from app.pipeline import job_lease
@@ -600,6 +603,7 @@ async def execute_media(job_id, token):
                         await _terminal(db, job, receipt, project, "succeeded", charged)
                         await db.commit()
         except Exception as exc:
+            logger.exception("media_job_failed", job_id=str(job_id), kind=job.kind)
             async with AsyncSessionLocal() as db:
                 job = await db.scalar(
                     select(MediaJob).where(*_authority(job_id, token)).with_for_update()
