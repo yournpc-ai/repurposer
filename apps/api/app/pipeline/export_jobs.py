@@ -453,7 +453,16 @@ async def execute_export(job_id, token):
             files = ({"video": key, "video_sha256": digest}
                      if digest and not violations and gate["status"] == "passed" else None)
         except Exception as exc:
-            log.warning("Video export %s failed (%s)", job_id, type(exc).__name__)
+            if isinstance(exc, httpx.HTTPStatusError):
+                try:
+                    body = exc.response.json()
+                    detail = body.get("detail") or body.get("message") or body.get("error") or ""
+                    if isinstance(detail, str) and detail.strip():
+                        first_line = detail.strip().splitlines()[0][:200]
+                        failure_message = f"The renderer could not deliver a verified MP4 ({first_line})."
+                except Exception:  # noqa: BLE001
+                    pass
+            log.warning("Video export %s failed (%s): %s", job_id, type(exc).__name__, failure_message)
             files = None
         async with AsyncSessionLocal() as db:
             # Stop and deletion acquire the project before the Job. Inserting an Output
