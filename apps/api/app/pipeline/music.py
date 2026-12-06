@@ -840,6 +840,144 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
             {"name": "outro", "label": "Clean Outro", "label_zh": "自然收尾", "start_seconds": 225, "end_seconds": 240, "energy": "calm", "voice_friendly": True, "note": "Gentle closing fade", "note_zh": "自然收尾"},
         ],
     ),
+    # ---- 3b. 节奏卡点新品发布 (Beat-Driven Launch：5 首清晰鼓点栅格 + 前奏铺垫 / Drop 爆发) ----
+    _m3_entry(
+        mood="launch-band-drive",
+        title="Flagship Band Drive",
+        title_zh="旗舰真鼓电贝斯发布",
+        category="product_promo",
+        format_kind="arc_90s",
+        energy="energetic",
+        style="Live Band Launch",
+        bpm=120,
+        target_duration_seconds=154,
+        summary="Organic flagship commercial groove with dry acoustic drum kit, gritty Fender bass riff, and palm-muted electric guitar stabs—built for zero-voiceover beat-driven launches.",
+        generation_prompt=(
+            "Instrumental flagship product launch commercial track, 120 BPM, strict 4/4 live band groove. "
+            "Tight dry studio acoustic drum kit with punchy kick and crisp snare, warm gritty Fender Precision electric bass riff, and clean palm-muted electric guitar stabs. "
+            "Opens with 4 bars of solo electric bass groove and closed hi-hat, a quick snare fill drops into the full driving drum-and-guitar beat. "
+            "Modern Apple Keynote and Nike commercial energy, organic analog studio mix, no electronic bleeps, no vocals."
+        ),
+        use_for=["无旁白新品发布大片与品牌卡点片", "Apple / Nike 风格真乐器节奏宣传片", "Zero-voiceover flagship beat-driven product launch"],
+        avoid=["抒情慢节奏口播", "轻柔科普垫乐"],
+        compatible_styles=["institutional_dark", "swiss_paper", "vox_editorial"],
+        tags=["launch", "beat-launch", "product-promo", "live-drums", "electric-bass", "electric-guitar", "flagship", "beat-driven"],
+        section_specs=[
+            {"name": "intro", "label": "Bass & Hi-Hat Intro", "label_zh": "贝斯踩镲起势", "start_seconds": 0, "end_seconds": 8, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Tight opening pocket for kinetic title typing", "note_zh": "适合开场大字打字机起势"},
+            {"name": "build", "label": "Snare Build", "label_zh": "鼓组推进", "start_seconds": 8, "end_seconds": 15, "energy": "medium", "voice_friendly": False, "note": "Building drum-and-bass tension into drop", "note_zh": "鼓组蓄力切入 Drop"},
+            {"name": "drop", "label": "Flagship Drive", "label_zh": "旗舰主律动爆发", "start_seconds": 15, "end_seconds": 75, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Full live band drive for alternating title cards & macro UI cuts", "note_zh": "大字卡与产品局部特写卡点主段"},
+            {"name": "encore", "label": "Peak Momentum", "label_zh": "后段持续推进", "start_seconds": 75, "end_seconds": 145, "energy": "energetic", "voice_friendly": False, "note": "Sustained commercial drive", "note_zh": "持续高能推进"},
+            {"name": "outro", "label": "Final Hit", "label_zh": "干脆收尾", "start_seconds": 145, "end_seconds": 154, "energy": "calm", "voice_friendly": True, "note": "Clean commercial resolve", "note_zh": "干净利落落版"},
+        ],
+    ),
+    _m3_entry(
+        mood="launch-funk-punch",
+        title="Indie Funk Launch Punch",
+        title_zh="干脆真鼓 Funk 贝斯发布",
+        category="product_promo",
+        format_kind="arc_90s",
+        energy="energetic",
+        style="Indie Funk Launch",
+        bpm=124,
+        target_duration_seconds=138,
+        summary="Crisp live drums, punchy funky electric bassline, snappy clean Telecaster chords, and tight acoustic claps—ideal for rapid 2s title card / UI crop beat cuts.",
+        generation_prompt=(
+            "Instrumental upbeat modern indie-funk product launch track, 124 BPM, tight 4/4 pocket. "
+            "Crisp dry live studio drums, punchy funky electric bassline, snappy clean Telecaster electric guitar chords, and tight acoustic handclaps. "
+            "Starts with dry kick, snare, and claps, then drops into an energetic groove with crisp 4-bar fills built for rapid video cuts. "
+            "Pure real instruments, no weird synths, no vocals."
+        ),
+        use_for=["高频卡点产品上新与功能轮播", "大字卡与界面局部特写快切", "Fast-cut indie-funk tech launch & feature reel"],
+        avoid=["安静访谈", "慢速抒情 Vlog"],
+        compatible_styles=["institutional_dark", "swiss_paper", "vox_editorial"],
+        tags=["launch", "beat-launch", "product-promo", "funk", "live-drums", "electric-bass", "handclaps", "fast-cut"],
+        section_specs=[
+            {"name": "intro", "label": "Drum & Clap Pocket", "label_zh": "鼓点拍手定拍", "start_seconds": 0, "end_seconds": 14, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Immediate crisp groove for opening kinetic title", "note_zh": "开场直接起拍，适合强节奏大字入场"},
+            {"name": "drop", "label": "Funk Punch Drop", "label_zh": "Funk 主律动爆发", "start_seconds": 14, "end_seconds": 60, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Sustained high-energy funk drive for fast UI cuts", "note_zh": "30–60s 高频卡点展示黄金段"},
+            {"name": "encore", "label": "Extended Groove", "label_zh": "后段高能律动", "start_seconds": 60, "end_seconds": 130, "energy": "energetic", "voice_friendly": False, "note": "Driving funk pocket with 4-bar fills", "note_zh": "后段持续律动推进"},
+            {"name": "outro", "label": "Crisp Stop", "label_zh": "干脆收束", "start_seconds": 130, "end_seconds": 138, "energy": "calm", "voice_friendly": True, "note": "Clean band stop", "note_zh": "干脆收尾"},
+        ],
+    ),
+    _m3_entry(
+        mood="launch-minimal-groove",
+        title="Minimal Studio Groove",
+        title_zh="极简科技卡点律动",
+        category="product_promo",
+        format_kind="arc_90s",
+        energy="energetic",
+        style="Minimal Tech Groove",
+        bpm=118,
+        target_duration_seconds=111,
+        summary="Sleek minimal tech-house groove with crisp kick, finger-snap percussion, warm bass riff, and open room for UI click & typing SFX—tailored for Vercel/Raycast-style launches.",
+        generation_prompt=(
+            "Instrumental minimal tech house groove for a software launch teaser, 118 BPM, razor-sharp 4/4 kick and crisp finger-snap percussion. "
+            "Starts sparse with a warm analog bass riff and clockwork hi-hats, drops into a bouncy ultra-clean modern groove with glassy accents. "
+            "Spacious mix with room for UI click SFX, no vocals."
+        ),
+        use_for=["Linear / Vercel / Raycast 风格深色软件发布", "留足 UI 点击与打字音效空间的节奏演示", "Minimal dark-mode SaaS & developer tool launch"],
+        avoid=["重金属摇滚", "长段情感独白"],
+        compatible_styles=["institutional_dark", "swiss_paper"],
+        tags=["launch", "beat-launch", "product-promo", "minimal-groove", "tech-house", "saas", "sfx-friendly"],
+        section_specs=[
+            {"name": "intro", "label": "Sparse Pulse", "label_zh": "极简脉冲开场", "start_seconds": 0, "end_seconds": 7, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Clean 7s opener before first groove hit", "note_zh": "前 7 秒极简起势，方便打字标题引入"},
+            {"name": "groove", "label": "Crisp Tech Groove", "label_zh": "利落主律动", "start_seconds": 7, "end_seconds": 65, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Bouncy minimal groove leaving clean pocket for UI SFX", "note_zh": "节奏清晰且不抢 UI 点击与转场音效"},
+            {"name": "encore", "label": "Late Groove", "label_zh": "后段推进", "start_seconds": 65, "end_seconds": 104, "energy": "energetic", "voice_friendly": False, "note": "Steady driving finish", "note_zh": "稳健高能收尾"},
+            {"name": "outro", "label": "Downbeat Stop", "label_zh": "落拍收束", "start_seconds": 104, "end_seconds": 111, "energy": "calm", "voice_friendly": True, "note": "Clean final stop", "note_zh": "干净收尾"},
+        ],
+    ),
+    _m3_entry(
+        mood="launch-bright-plucks",
+        title="Bright Plucks Showcase",
+        title_zh="明快拨弦产品上新",
+        category="product_promo",
+        format_kind="arc_90s",
+        energy="energetic",
+        style="Bright Indie Electro",
+        bpm=114,
+        target_duration_seconds=278,
+        summary="Fresh, airy indie-electronic showcase groove with muted electric plucks, warm Rhodes chords, and bouncy drums—tailored for light-mode & consumer app launches.",
+        generation_prompt=(
+            "Instrumental upbeat modern indie-electronic product promo track, 114 BPM, clean 4/4 beat grid. "
+            "Crisp muted electric plucks and warm Rhodes chords over a tight bouncy kick-and-snare groove. "
+            "Short playful intro into a fresh confident drop with shimmering momentum. Optimistic contemporary Apple-style showcase vibe, strictly instrumental."
+        ),
+        use_for=["浅色系 / 暖纸系设计工具与消费级 App 发布", "明快轻盈的功能上新与界面演示", "Light-mode consumer app & creative tool showcase"],
+        avoid=["暗黑硬核科技风", "悲伤叙事"],
+        compatible_styles=["swiss_paper", "vox_editorial"],
+        tags=["launch", "beat-launch", "product-promo", "bright", "plucks", "indie-electronic", "light-mode"],
+        section_specs=[
+            {"name": "intro", "label": "Pluck Opener", "label_zh": "清脆拨弦起势", "start_seconds": 0, "end_seconds": 9, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Playful 9s intro before drop", "note_zh": "明快 9 秒引入"},
+            {"name": "drop", "label": "Bright Showcase Drop", "label_zh": "明快主律动", "start_seconds": 9, "end_seconds": 90, "energy": "energetic", "voice_friendly": True, "recommended": True, "note": "Fresh bouncy groove for consumer app highlights", "note_zh": "消费级 App 上新黄金节奏段"},
+            {"name": "encore", "label": "Extended Showcase", "label_zh": "后段明快推进", "start_seconds": 90, "end_seconds": 265, "energy": "energetic", "voice_friendly": True, "note": "Long bright showcase momentum", "note_zh": "长段明快律动"},
+            {"name": "outro", "label": "Chord Resolve", "label_zh": "明亮收尾", "start_seconds": 265, "end_seconds": 278, "energy": "calm", "voice_friendly": True, "note": "Clean bright ending", "note_zh": "自然明亮收尾"},
+        ],
+    ),
+    _m3_entry(
+        mood="launch-kinetic-clap",
+        title="Kinetic Clap Percussion",
+        title_zh="强鼓点拍手文字卡点",
+        category="product_promo",
+        format_kind="arc_90s",
+        energy="energetic",
+        style="Kinetic Percussion",
+        bpm=126,
+        target_duration_seconds=173,
+        summary="Percussion-forward kinetic typography beat driven by dry kick, crisp handclaps, and staccato bass accents—built for snappy typographic launch teasers.",
+        generation_prompt=(
+            "Instrumental percussive kinetic typography beat, 126 BPM, tight 4/4 rhythm driven by dry kick, crisp handclaps, woodblock accents, and staccato bass. "
+            "Opens with rhythmic claps, then drops into a driving studio groove with clear 4-bar transitions for rapid cuts. Strictly instrumental."
+        ),
+        use_for=["强文字动效与快节奏宣言片", "拍手与重鼓点切镜的短平快 Teaser", "High-tempo kinetic typography & clap-driven launch teaser"],
+        avoid=["舒缓科普讲解", "抒情记录"],
+        compatible_styles=["swiss_paper", "institutional_dark", "vox_editorial"],
+        tags=["launch", "beat-launch", "product-promo", "kinetic-typography", "handclaps", "percussion", "fast-cut"],
+        section_specs=[
+            {"name": "intro", "label": "Clap Intro", "label_zh": "拍手定拍起势", "start_seconds": 0, "end_seconds": 9, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Dry percussive intro for bold opening words", "note_zh": "干脆打击乐开场，适合大字逐词亮相"},
+            {"name": "drop", "label": "Kinetic Drive", "label_zh": "强鼓点主律动", "start_seconds": 9, "end_seconds": 75, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Driving percussive pocket for rapid typography & UI cuts", "note_zh": "高频大字与界面切镜主段"},
+            {"name": "encore", "label": "Peak Percussion", "label_zh": "高能打击乐推进", "start_seconds": 75, "end_seconds": 165, "energy": "energetic", "voice_friendly": False, "note": "Sustained percussive momentum", "note_zh": "持续高能打击乐推进"},
+            {"name": "outro", "label": "Decisive Hit", "label_zh": "干脆重拍收尾", "start_seconds": 165, "end_seconds": 173, "energy": "calm", "voice_friendly": True, "note": "Decisive final hit", "note_zh": "干脆落拍收尾"},
+        ],
+    ),
     # ---- 4. 观点与视觉化口播 (世界级杂志/纪录片 Bloomberg / NYT / MasterClass 级：2 × 90s 旁白安全母曲) ----
     _m3_entry(
         mood="explainer-vox-pluck",
