@@ -822,7 +822,10 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
                             "scene_id": f"editor_image_{idx + 1}", "snapshot": {"snapshot_id": str(snapshot.id)},
                         })
             if image_entries:
-                images = await visual_asset_result_images(image_entries)
+                try:
+                    images = await visual_asset_result_images(image_entries)
+                except Exception:
+                    images = []
         labels = turn.__dict__.setdefault("_editor_labels", {})
         for item in shot_facts:
             if current_group_id() and item.get("snapshot_id") and not item.get("cache_hit"):
