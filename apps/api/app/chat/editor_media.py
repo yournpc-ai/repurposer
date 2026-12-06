@@ -893,16 +893,20 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
                 "end_s": round(group[-1].time_end_ms / 1000, 3),
             })
     images = await blocked_export_images(facts, turn.project) if facts.get("status") == "quality_blocked" else []
-    if facts.get("role") == "image":
+    if facts.get("role") == "image" and facts.get("status") == "available" and facts.get("snapshot_id"):
         from app.models.tables import SourceSnapshot
         from app.tools.video.visual_assets import visual_asset_result_images
 
         async with AsyncSessionLocal() as db:
             snapshot = await db.get(SourceSnapshot, UUID(facts["snapshot_id"]))
-            images = await visual_asset_result_images([{
-                "media": {"storage_key": snapshot.storage_key, "digest": facts["digest"]},
-                "scene_id": "editor_image", "snapshot": {"snapshot_id": str(snapshot.id)},
-            }])
+        if snapshot is not None:
+            try:
+                images = await visual_asset_result_images([{
+                    "media": {"storage_key": snapshot.storage_key, "digest": facts["digest"]},
+                    "scene_id": "editor_image", "snapshot": {"snapshot_id": str(snapshot.id)},
+                }])
+            except Exception:
+                images = []
     if current_group_id() and facts.get("snapshot_id") and not facts.get("cache_hit"):
         turn.__dict__.setdefault("_generated_in_response", {})[facts["snapshot_id"]] = current_group_id()
     if facts.get("role") == "foreground":
