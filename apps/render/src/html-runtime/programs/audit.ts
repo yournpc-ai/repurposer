@@ -18,7 +18,7 @@ const imports = new Set(["@rookie/motion-math", "roughjs", "d3", "d3-scale", "d3
 const forbidden = new Set(["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "importScripts",
   "eval", "Function", "require", "setTimeout", "setInterval", "requestAnimationFrame", "Date", "performance",
   "getRandomValues"]);
-const external = /(?:https?:|wss?:)?\/\//i;
+const external = /(?:https?:\/\/|wss?:\/\/|(?:^|[\s"'`(])\/\/[a-z0-9][a-z0-9.-]*\.[a-z]{2,})/i;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function auditProgram(input: unknown) {

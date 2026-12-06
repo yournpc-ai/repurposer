@@ -51,7 +51,7 @@ from app.editing.store import (
     get_video_version,
 )
 from app.editing.temporal import resolve_temporal_target, timeline_duration
-from app.editing.timing import SOURCE_TIMEBASE, seconds_to_ticks, ticks_to_frames
+from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, seconds_to_ticks, ticks_to_frames
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import CreativeState, PreviewWindow, VideoRangeScrubTarget, canonical_json_hash
 from app.pipeline.media_jobs import MAX_SHOTS_PER_BATCH
@@ -2470,8 +2470,17 @@ async def _stage_scene_program(content, item, name, identity, *, replay, surface
             else:
                 raise ValueError("First-class program clip mode requires start_seconds and end_seconds (or scene_id).")
         else:
-            start = _ticks(item.start_seconds, rate)
-            end = _ticks(item.end_seconds, rate)
+            settings = content.settings
+            raw_start = _ticks(item.start_seconds, rate)
+            raw_end = _ticks(item.end_seconds, rate)
+            start = frames_to_ticks(
+                ticks_to_frames(raw_start, rate, settings.fps.num, settings.fps.den),
+                rate, settings.fps.num, settings.fps.den,
+            )
+            end = frames_to_ticks(
+                ticks_to_frames(raw_end, rate, settings.fps.num, settings.fps.den),
+                rate, settings.fps.num, settings.fps.den,
+            )
         if end <= start:
             raise ValueError("end_seconds must exceed start_seconds.")
         clip_id = f"prog_{identity.hex[:12]}"
@@ -2479,6 +2488,15 @@ async def _stage_scene_program(content, item, name, identity, *, replay, surface
         if not replay:
             program = await audited_program(item.model_copy(update={"scene_id": item.scene_id or clip_id}))
             resolved_layer = item.layer or "main"
+            if resolved_layer == "main":
+                settings = content.settings
+                snap_tol = frames_to_ticks(2, rate, settings.fps.num, settings.fps.den)
+                for m_track in (t for t in content.timeline.tracks if t.kind == "visual" and t.role == "main"):
+                    for neighbor in m_track.clips:
+                        if 0 < abs(start - neighbor.range.end) <= snap_tol and neighbor.range.end < end:
+                            start = neighbor.range.end
+                        if 0 < abs(end - neighbor.range.start) <= snap_tol and neighbor.range.start > start:
+                            end = neighbor.range.start
             track_id, track_ops = choose_visual_track_and_order(
                 content, start=start, end=end, layer=resolved_layer, identity=identity.hex
             )
@@ -2696,11 +2714,36 @@ async def edit_clip(
             ]
         )
         applied_transitions: list[dict[str, Any]] = []
+        snap_tol = frames_to_ticks(2, rate, content.settings.fps.num, content.settings.fps.den)
+        snapped_ranges: dict[str, TimeRange] = {}
         for idx, item in enumerate(items):
             if item.from_clip_id not in clips or item.to_clip_id not in clips:
                 raise ValueError(
                     f"Both from_clip_id ({item.from_clip_id!r}) and to_clip_id ({item.to_clip_id!r}) must exist on the current timeline."
                 )
+            from_c = clips[item.from_clip_id]
+            to_c = clips[item.to_clip_id]
+            from_end = snapped_ranges.get(from_c.clip_id, from_c.range).end
+            to_rng = snapped_ranges.get(to_c.clip_id, to_c.range)
+            delta = to_rng.start - from_end
+            if delta != 0 and abs(delta) <= snap_tol and to_rng.end > from_end:
+                # Close sub-2-frame rounding gaps (e.g. 3 ticks / 0.03ms) between adjacent clips on the same visual track.
+                from_track = next((t for t in content.timeline.tracks if any(c.clip_id == from_c.clip_id for c in t.clips)), None)
+                to_track = next((t for t in content.timeline.tracks if any(c.clip_id == to_c.clip_id for c in t.clips)), None)
+                if from_track is not None and to_track is not None and from_track.track_id == to_track.track_id:
+                    new_to_rng = TimeRange(start=from_end, end=to_rng.end)
+                    snapped_ranges[to_c.clip_id] = new_to_rng
+                    snap_update: dict[str, Any] = {"range": new_to_rng}
+                    if to_c.source is not None and to_c.source.source_range is not None:
+                        from app.editing.timing import output_ticks_to_source_ticks
+
+                        src_delta = output_ticks_to_source_ticks(delta, rate)
+                        new_src_start = max(0, to_c.source.source_range.start - src_delta)
+                        if new_src_start < to_c.source.source_range.end:
+                            snap_update["source"] = to_c.source.model_copy(
+                                update={"source_range": TimeRange(start=new_src_start, end=to_c.source.source_range.end)}
+                            )
+                    ops.append(UpdateClip(op="update_clip", clip_id=to_c.clip_id, **snap_update))
             existing = next(
                 (
                     t for t in content.timeline.transitions
