@@ -22,10 +22,6 @@ from app.models.schemas import (
     AlignRecordingArgs,
     ReviewVideoArgs,
     CompareVideoFramesArgs,
-    SelectMusicArgs,
-    SelectVoiceArgs,
-    ShowMusicCandidatesArgs,
-    ShowVoiceCandidatesArgs,
 )
 
 _READ_OBSERVATION_TOOLS = frozenset({"preview_range", "inspect_timeline", "inspect_clip"})
@@ -80,58 +76,6 @@ _LOAD_SKILL_TOOL = ChatTool(
 )
 
 
-_SHOW_MUSIC_CANDIDATES_TOOL = ChatTool(
-    name="show_music_candidates",
-    terminal=False,
-    description=(
-        "按背景音乐需求从平台策展曲库展示最多五首可播放的真实曲目。候选在本轮结束时保存，不写素材、版本或 Run。"
-        "展示后结束本轮，不选择本轮刚产生的候选。曲库元数据不能作为试听依据。"
-    ),
-    params_model=ShowMusicCandidatesArgs,
-    presentation=ToolPresentation(
-        kind="read", active_key="chat.activity.musicSearch",
-        done_key="chat.activity.musicSearchDone", receipt_kind="music_search",
-    ),
-)
-_SELECT_MUSIC_TOOL = ChatTool(
-    name="select_music",
-    terminal=False,
-    description=(
-        "选择用户从先前已结算的 Music 候选卡按序号点名的曲目。只传 candidate_set_id 和从零起的 member_index。服务端解析本地曲库条目，返回 music_id，不下载、不修改版本。"
-        "将该 ID 传给 insert_audio 的 music_id 或 prepare_video_materials 的 material_music_ids，再把返回的固定音频快照用 insert_audio 放入当前作品。修改已保存版本使用当前编辑工具。"
-    ),
-    params_model=SelectMusicArgs,
-    presentation=ToolPresentation(
-        kind="read", active_key="chat.activity.musicSelection",
-        done_key="chat.activity.musicSelectionDone", receipt_kind="music_selection",
-    ),
-)
-_SHOW_VOICE_CANDIDATES_TOOL = ChatTool(
-    name="show_voice_candidates",
-    terminal=False,
-    description=(
-        "按语言、风格、语气或关键词从永久音色库展示最多五个可试听的真实音色候选（voice_set）。候选在本轮结束时保存，不写素材、版本或 Run。"
-        "展示后用户可在卡片中直接试听并按序号选择；音色元数据不能作为主观试听依据。"
-    ),
-    params_model=ShowVoiceCandidatesArgs,
-    presentation=ToolPresentation(
-        kind="read", active_key="chat.activity.voiceSearch",
-        done_key="chat.activity.voiceSearchDone", receipt_kind="voice_search",
-    ),
-)
-_SELECT_VOICE_TOOL = ChatTool(
-    name="select_voice",
-    terminal=False,
-    description=(
-        "选择用户从先前已结算的音色候选卡（voice_set）按序号点名的永久音色。只传 candidate_set_id 和从零起的 member_index。"
-        "服务端校验当前所有者可见性并返回权威 voice_id 与音色元数据，可直接传给 generate_voice。"
-    ),
-    params_model=SelectVoiceArgs,
-    presentation=ToolPresentation(
-        kind="read", active_key="chat.activity.voiceSelection",
-        done_key="chat.activity.voiceSelectionDone", receipt_kind="voice_selection",
-    ),
-)
 _ALIGN_RECORDING_TOOL = ChatTool(
     name="align_recording", description="Align the exact transcript with an explicitly referenced recording.",
     params_model=AlignRecordingArgs,
@@ -278,31 +222,11 @@ def tools_for_bound_skill(tools: list[ChatTool], skill: object | None) -> list[C
 
 
 _CATALOG_TOOL_KEYS: dict[str, tuple[str, str]] = {
-    "search_text_presets": ("chat.activity.searchTextPresets", "chat.activity.searchTextPresetsDone"),
-    "search_color_grades": ("chat.activity.searchColorGrades", "chat.activity.searchColorGradesDone"),
-    "search_transitions": ("chat.activity.searchTransitions", "chat.activity.searchTransitionsDone"),
-    "search_motion_presets": ("chat.activity.searchMotionPresets", "chat.activity.searchMotionPresetsDone"),
     "search_sfx_library": ("chat.activity.searchSfxLibrary", "chat.activity.searchSfxLibraryDone"),
 }
 
 
 _CATALOG_TOOL_DESCRIPTIONS: dict[str, str] = {
-    "search_text_presets": (
-        "Search the 13 optional text style presets (spoken captions, borderless launch headlines, editorial cards) "
-        "by keywords, categories or exact IDs. Pick one if it fits, or style font/color/size/motion freely yourself."
-    ),
-    "search_color_grades": (
-        "Search the Top 10 cinematic color grade presets by keywords, categories or exact IDs "
-        "and pass preset_id (plus optional overrides) to set_color_grade."
-    ),
-    "search_transitions": (
-        "Search the 13 Golden Transitions (cut_basics incl. luma_fade, montage_energy with motion blur, geometric_reveal) "
-        "by keywords, categories or IDs and pass kind + duration_seconds to set_transition."
-    ),
-    "search_motion_presets": (
-        "Search the 14 Golden Motion Presets (camera, entrance incl. mask_rise & tracking_expand, accent -> pass preset_id to animate_object) "
-        "and 3 FCP/Resolve Speed Ramps (speed_ramp -> pass ramp_preset to set_clip_speed). Optional starters compiled into editable keyframes/curves."
-    ),
     "search_sfx_library": (
         "Search the permanent SFX catalog by keywords, categories, domain or sync_cue and pass returned recipe/slug IDs to insert_sfx."
     ),
@@ -335,12 +259,7 @@ def _video_project_tools() -> list[ChatTool]:
             presentation=ToolPresentation(kind="read", active_key="chat.activity.videoReview",
                                           done_key="chat.activity.videoReviewDone"),
         ),
-        _SHOW_MUSIC_CANDIDATES_TOOL,
-        _SELECT_MUSIC_TOOL,
-        _SHOW_VOICE_CANDIDATES_TOOL,
-        _SELECT_VOICE_TOOL,
         _ALIGN_RECORDING_TOOL,
-        *perception_chat_tools("get_video_version"),
     ]
 
 PLAN_TOOLS = [
@@ -399,28 +318,30 @@ class StepItem(BaseModel):
     status: Literal["pending", "in_progress", "done", "skipped", "failed"]
 
 
-class UpdateStepsArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    steps: list[StepItem] = Field(
-        min_length=2,
-        max_length=10,
-        description="Full ordered checklist of steps for the current multi-phase request.",
-    )
-
-
 class StepStatusPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     step: int = Field(ge=1, le=10, description="1-based index of the step in the current roadmap.")
     status: Literal["pending", "in_progress", "done", "skipped", "failed"]
 
 
-class SetStepStatusArgs(BaseModel):
+class UpdateStepsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    updates: list[StepStatusPatch] = Field(
+    steps: list[StepItem] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=10,
+        description="Full ordered checklist of steps to establish a new roadmap.",
+    )
+    updates: list[StepStatusPatch] | None = Field(
+        default=None,
         min_length=1,
         max_length=10,
-        description="Status transitions by 1-based step index without rewriting step titles.",
+        description="Lightweight status transitions by 1-based step index on the existing roadmap without rewriting titles.",
     )
+
+    def model_post_init(self, __context) -> None:
+        if (self.steps is None) == (self.updates is None):
+            raise ValueError("Provide either steps (initial roadmap) or updates (status patch), not both.")
 
 
 UPDATE_STEPS_TOOL = ChatTool(
@@ -428,24 +349,9 @@ UPDATE_STEPS_TOOL = ChatTool(
     terminal=False,
     batchable=True,
     description=(
-        "用用户当前语言建立面向用户的阶段路线图（2–10 步）。在创作方向明确、准备正式开工时与首个制作工具并行调用"
-        "（前期读官网摸底或向用户确认方向前不要提前画路线图，以免提前押注尚未拍板的口播、音色等手法）。"
-        "路线图确立后，日常推进各步进度改用轻量的 set_step_status，具体小动作通过 update_focus 播报。单步问答无需路线图。"
+        "建立或推进面向用户的阶段路线图（2–10 步）。正式开工时传 steps 建立路线图；后续推进进度传 updates（按 1-based 序号改状态，不重写标题），与该阶段首个真实工具并行调用。"
     ),
     params_model=UpdateStepsArgs,
-    presentation=ToolPresentation(kind="steps", active_key="chat.activity.steps"),
-)
-
-SET_STEP_STATUS_TOOL = ChatTool(
-    name="set_step_status",
-    terminal=False,
-    batchable=True,
-    description=(
-        "按步骤序号（1-based）轻量推进已建立路线图的进度状态，绝不改写步骤标题。"
-        "每次完成一个阶段或进入下一阶段时，与该阶段首个实际工具并行调用，"
-        "例如 updates=[{\"step\": 2, \"status\": \"done\"}, {\"step\": 3, \"status\": \"in_progress\"}]。"
-    ),
-    params_model=SetStepStatusArgs,
     presentation=ToolPresentation(kind="steps", active_key="chat.activity.steps"),
 )
 
@@ -453,7 +359,6 @@ SET_STEP_STATUS_TOOL = ChatTool(
 PLAN_READ_TOOLS = [
     UPDATE_FOCUS_TOOL,
     UPDATE_STEPS_TOOL,
-    SET_STEP_STATUS_TOOL,
     *perception_chat_tools(
         "search_music", "search_voices", "get_web_page", "search_web",
     ),

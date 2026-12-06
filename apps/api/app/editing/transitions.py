@@ -292,7 +292,7 @@ def search_transition_catalog(
                 "tool": "set_transition",
                 "example_args": {
                     "kind": entry["id"],
-                    "duration": entry["default_duration_seconds"],
+                    "duration_seconds": entry["default_duration_seconds"],
                 },
             }
         items.append(row)

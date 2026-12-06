@@ -103,11 +103,11 @@ def _assemble_plan_turn(
                 "- constraints: "
                 + ", ".join(c.value for c in brief.constraints if c.value)
             )
-        # The material line always renders — the root judgment reads it.
-        lines.append(f"- material: {brief.material_state.value or 'none'}")
         if brief.asked:
             lines.append(f"- 已问字段：{', '.join(brief.asked)}")
-        brief_lines = lines
+        if lines:
+            lines.append(f"- material: {brief.material_state.value or 'none'}")
+            brief_lines = lines
     # Persona block (Memory 单向注入 — the consumer pulls): restrained on
     # purpose — enough for strategy ② to pick concrete one-word options
     # (audience / domain terms), NOT the whole identity card.

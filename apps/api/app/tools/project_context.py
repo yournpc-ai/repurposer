@@ -47,7 +47,7 @@ def source_context(snapshot: Any) -> dict[str, Any]:
     if meta.get("reference_role"):
         resource.update(reference_role=meta["reference_role"], asset_id=str(snapshot.asset_id))
     if snapshot.kind == "web":
-        from app.editing.director import recapturable_web_elements
+        from app.tools.video.design import recapturable_web_elements
         from app.tools.video.preparation import frozen_source_lines
 
         resource.update({

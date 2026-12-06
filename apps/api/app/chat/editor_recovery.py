@@ -32,22 +32,16 @@ EDIT_LABELS = {
     "insert_visual": ("插入画中画/视觉层", "insert visual overlay"),
     "update_visual": ("调整画面外观", "update visual styling"),
     "insert_scene_program": ("添加场景动效", "add scene graphics"),
-    "update_scene_program": ("修改场景动效", "update scene graphics"),
     "set_layer_order": ("调整图层顺序", "adjust layer order"),
     "animate_object": ("调整关键帧动效", "animate object keyframes"),
     "set_mask": ("设置几何蒙版", "apply geometric mask"),
     "set_clip_speed": ("调整片段变速", "adjust clip speed"),
     "set_color_grade": ("应用电影调色", "apply color grade"),
     "insert_audio": ("插入音频", "insert audio"),
-    "bind_clip_source": ("绑定固定素材", "bind fixed source"),
     "split_clip": ("分割", "split"),
     "remove_clip": ("移除片段", "remove clip"),
     "trim_clip": ("裁剪", "trim"),
-    "extend_still": ("延长片段", "extend clip"),
     "move_clip": ("移动片段", "move"),
-    "translate": ("平移画面", "translation"),
-    "set_keyframe": ("调整关键帧", "adjust keyframe"),
-    "scale": ("缩放", "scale"),
 }
 
 

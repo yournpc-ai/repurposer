@@ -655,7 +655,7 @@ async def _sfx_spec(args, version):
 
 
 async def execute_generate_sfx(turn, args, composition, version):
-    from app.chat.editor import InsertAudioArgs, TrackEditItems, _remember_labels, _track_item_ops
+    from app.chat.editor import InsertAudioArgs, TrackEdit, _remember_labels, _track_item_ops
     from app.chat.editor_recovery import editor_lock_key
     from app.chat.service import TurnStopped
     from app.editing.catalog import SOUND_RECIPE_CATALOG, sound_spec_digest
@@ -669,7 +669,7 @@ async def execute_generate_sfx(turn, args, composition, version):
     call_id = current_call_id()
     if not turn.turn_id or not call_id or turn.project is None:
         raise ValueError("A durable message, project, and native call identity are required.")
-    batch = isinstance(args, TrackEditItems)
+    batch = isinstance(args, TrackEdit)
     items = args.items if batch else [args]
     if version is None and any(i.place_at_seconds is not None or i.align_peak_at_seconds is not None for i in items):
         raise ValueError("Select a saved composition before placing effects.")

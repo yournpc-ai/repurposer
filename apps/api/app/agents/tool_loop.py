@@ -54,24 +54,20 @@ from pydantic import BaseModel, ValidationError
 
 from app.agents.arguments import normalize_numeric_arguments, numeric_string_changes
 from app.agents.base import AGENTS, jinja_env
-from app.agents.candidate_correction import (
-    candidate_progress_digest,
-    tool_progress_digest,
-    CORRECTION_TOOL_NAME,
-    CandidateCorrectionArgs,
-    CandidateRecord,
-    CandidateRejected,
-    CandidateScope,
-    CorrectionError,
-    RestoredCandidate,
-    apply_correction,
-    correction_tool,
-)
 from app.agents.tool_progress import ToolProgress, bind_progress
 from app.metering import bind_model_prompt
 from app.providers.llm import get_llm_client, turn_trace
 from app.providers.llm.base import LLMClient, LLMError, LLMSchemaError
 from app.providers.llm.trace import trace_argument_normalization
+
+
+def tool_progress_digest(tool_name: str, arguments: dict[str, Any], *, base_keys=()) -> str:
+    """Content-only retry identity for rejected tool calls."""
+    encoded = json.dumps(
+        {"target_tool": tool_name, "arguments": arguments, "base_keys": sorted(base_keys)},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 logger = structlog.get_logger()
 
@@ -130,18 +126,61 @@ class ChatTool:
     # Explicit opt-in for sequential multi-call batches; content writes and
     # terminal actions remain standalone even when non-terminal on the wire.
     batchable: bool = False
-    repairable: bool = False
     presentation: ToolPresentation | None = None
     independent_media: bool = False
     snapshot_read: bool = False
     finish_batch: Callable[[list[tuple[BaseModel, "ToolObservation"]]], Awaitable["ToolObservation | None"]] | None = None
 
 
+def compact_json_schema(schema: Any) -> Any:
+    """Strip Pydantic JSON Schema noise (titles, nullable anyOf wrappers, default: null)
+    while keeping types, enums, bounds, required fields and descriptions intact."""
+    if isinstance(schema, list):
+        return [compact_json_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+
+    # Collapse `anyOf: [T, {"type": "null"}]` (or reversed) into T directly.
+    if "anyOf" in schema and isinstance(schema["anyOf"], list):
+        non_null = [
+            branch for branch in schema["anyOf"]
+            if not (isinstance(branch, dict) and branch == {"type": "null"})
+        ]
+        if len(non_null) == 1 and len(non_null) < len(schema["anyOf"]):
+            merged = {k: v for k, v in schema.items() if k != "anyOf"}
+            inner = compact_json_schema(non_null[0])
+            if isinstance(inner, dict):
+                # Inner schema keys take precedence for structural fields; keep outer description if inner lacks one.
+                combined = {**merged, **inner}
+                if "description" in merged and "description" not in inner:
+                    combined["description"] = merged["description"]
+                return compact_json_schema(combined)
+
+    out: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "title":
+            continue
+        if key == "default" and value is None:
+            continue
+        if key == "additionalProperties" and value is False:
+            continue
+        if key == "minLength" and value == 1:
+            continue
+        if key == "format" and value == "uuid":
+            continue
+        if key == "properties" and isinstance(value, dict):
+            out[key] = {prop_name: compact_json_schema(prop_val) for prop_name, prop_val in value.items()}
+        elif key == "$defs" and isinstance(value, dict):
+            out[key] = {def_name: compact_json_schema(def_val) for def_name, def_val in value.items()}
+        else:
+            out[key] = compact_json_schema(value)
+    return out
+
+
 def tool_spec(tool: ChatTool) -> dict:
-    """The tool's OpenAI-compatible wire spec (the client seam's payload
-    shape — the same dict the 2026-09-11/12 spike verified)."""
+    """The tool's OpenAI-compatible wire spec (compacted for low prompt-token overhead)."""
     parameters = (
-        tool.params_model.model_json_schema()
+        compact_json_schema(tool.params_model.model_json_schema())
         if tool.params_model is not None
         else {"type": "object", "properties": {}}
     )
@@ -353,7 +392,6 @@ class ConversationHistory:
 
     messages: tuple[dict, ...] = ()
     audit: dict = field(default_factory=dict)
-    candidates: tuple[RestoredCandidate, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -590,7 +628,7 @@ RejectionStop = Callable[[ToolRejected, tuple[ToolRejected, ...]], bool]
 # All side effects belong to the executor; the loop writes nothing.
 LoopExecute = Callable[
     [str, BaseModel | None, str],
-    Awaitable[str | None | ToolObservation | TerminalRefusal | CandidateRejected],
+    Awaitable[str | None | ToolObservation | TerminalRefusal],
 ]
 
 
@@ -699,7 +737,6 @@ class ToolLoopAgent:
         refresh_context: Callable[[], Awaitable[ContextSnapshot]] | None = None,
         restore_context: Callable[..., Awaitable[ConversationHistory]] | None = None,
         on_context_event: _Hook | None = None,
-        candidate_scope: CandidateScope | None = None,
         tools: list[ChatTool] | None = None,
         round_assembler: Callable[..., RoundAssembly] | None = None,
         dialogue: list[dict] | None = None,
@@ -805,16 +842,12 @@ class ToolLoopAgent:
         if not active_tools:
             raise ValueError("a tool-loop call declares its tool set")
         specs = [tool_spec(t) for t in active_tools]
-        correction_declaration = correction_tool()
-        declared_by_name = {t.name: t for t in [*active_tools, correction_declaration]}
+        declared_by_name = {t.name: t for t in active_tools}
         declared_parameter_schemas = {
             t.name: t.params_model.model_json_schema()
-            for t in [*active_tools, correction_declaration]
+            for t in active_tools
             if t.params_model is not None
         }
-        scope = candidate_scope or CandidateScope(
-            owner_id=f"agent:{self.name}", conversation_id=f"loop:{self.name}"
-        )
         effective_system = self.system if system_prompt is None else system_prompt
         base_messages: list[dict] = [
             {"role": "system", "content": effective_system},
@@ -882,34 +915,8 @@ class ToolLoopAgent:
         # so ancient resolved retries never insta-kill a later stage.
         active_rejections: list[ToolRejected] = []
         rejected_candidates: list[dict] = []
-        candidates: dict[str, CandidateRecord] = {}
-        restored_live_ids: set[str] = set()
-        retired_candidate_ids: set[str] = set()
-        repair_candidate_id: str | None = None
         execution_by_name = dict(declared_by_name)
         parameter_schemas = dict(declared_parameter_schemas)
-
-        async def retire_failed_candidate(record: CandidateRecord, *, iteration: int, kind: str) -> None:
-            """A terminal design failure is a durable inactive fact, not a
-            candidate that a later turn may resurrect with an old digest."""
-            nonlocal repair_candidate_id
-            payload = record.diagnostic(kind=kind, correction_error=CorrectionError(
-                "candidate_retired", "The design turn ended without saving this candidate; start from current project facts.",
-            ))
-            await _emit(on_context_event, ToolExchange(
-                call_id=record.call_id, tool_name=record.tool_name, arguments={},
-                observation=ToolObservation(json.dumps(payload, ensure_ascii=False), ok=False),
-                base_keys=record.base_keys, iteration=iteration, call_index=0,
-                target_tool=record.tool_name,
-                candidate={"candidate_id": record.candidate_id,
-                    "candidate_digest": record.candidate_digest,
-                    "target_tool": record.tool_name, "base_keys": sorted(record.base_keys),
-                    "active": False},
-            ))
-            retired_candidate_ids.add(record.candidate_id)
-            candidates.pop(record.candidate_id, None)
-            if repair_candidate_id == record.candidate_id:
-                repair_candidate_id = None
 
         async def _reject(
             event: ToolRejected, *, feedback: str, iteration: int
@@ -931,9 +938,6 @@ class ToolLoopAgent:
                 and should_stop_rejection is not None
                 and should_stop_rejection(event, previous)
             ):
-                failed_candidate = candidates.get(repair_candidate_id or "")
-                if failed_candidate is not None:
-                    await retire_failed_candidate(failed_candidate, iteration=iteration, kind="no_progress")
                 logger.info(
                     "tool_loop_no_progress",
                     agent=self.name,
@@ -994,6 +998,57 @@ class ToolLoopAgent:
                 message = observation_tail[index]
                 observation_tail[index] = {**message, "content": summary_text}
                 summarized.append(message["tool_call_id"])
+
+            # Compact bulky superseded failed observations and rewritten SceneProgram sources
+            # on long turns so context stays lean without thrashing early prefix caches.
+            if iteration >= 4 and len(observation_tail) > 12:
+                cutoff = len(observation_tail) - 6
+                seen_program_scenes: set[str] = set()
+                for idx in range(len(observation_tail) - 1, -1, -1):
+                    msg = observation_tail[idx]
+                    if msg.get("role") == "assistant" and msg.get("tool_calls"):
+                        updated_calls = None
+                        for c_idx, tc in enumerate(msg["tool_calls"]):
+                            fn = tc.get("function") or {}
+                            if fn.get("name") == "insert_scene_program" and isinstance(fn.get("arguments"), str) and len(fn["arguments"]) > 1200:
+                                try:
+                                    parsed_arg = json.loads(fn["arguments"])
+                                except Exception:
+                                    continue
+                                items_list = parsed_arg.get("items") if isinstance(parsed_arg, dict) and isinstance(parsed_arg.get("items"), list) else [parsed_arg]
+                                scene_keys = [
+                                    str(it.get("scene_id") or f"t:{it.get('start_seconds')}")
+                                    for it in items_list if isinstance(it, dict)
+                                ]
+                                if idx < cutoff and scene_keys and all(k in seen_program_scenes for k in scene_keys):
+                                    if updated_calls is None:
+                                        updated_calls = list(msg["tool_calls"])
+                                    updated_calls[c_idx] = {
+                                        **tc,
+                                        "function": {
+                                            **fn,
+                                            "arguments": json.dumps({"compacted": True, "scenes": scene_keys}, ensure_ascii=False),
+                                        },
+                                    }
+                                seen_program_scenes.update(scene_keys)
+                        if updated_calls is not None:
+                            observation_tail[idx] = {**msg, "tool_calls": updated_calls}
+                    elif idx < cutoff and msg.get("role") == "tool" and isinstance(msg.get("content"), str) and len(msg["content"]) > 1200:
+                        content_str = msg["content"]
+                        if '"ok": false' in content_str or '"ok":false' in content_str:
+                            try:
+                                payload = json.loads(content_str)
+                                if isinstance(payload, dict) and payload.get("ok") is False:
+                                    compact_err = {
+                                        "ok": False,
+                                        "compacted": True,
+                                        "kind": payload.get("kind"),
+                                        "error": (payload.get("errors") or [{}])[0].get("msg") if isinstance(payload.get("errors"), list) and payload.get("errors") else str(payload.get("repair") or content_str[:200]),
+                                    }
+                                    observation_tail[idx] = {**msg, "content": json.dumps(compact_err, ensure_ascii=False)}
+                                    summarized.append(msg.get("tool_call_id", ""))
+                            except Exception:
+                                pass
             feedback = (
                 [{"role": "user", "content": pending_rejection_feedback}]
                 if pending_rejection_feedback is not None else []
@@ -1004,45 +1059,12 @@ class ToolLoopAgent:
             pending_rejection_feedback = None
             shared = [{"role": "user", "content": observation_wire_content(ToolObservation(snapshot.text, images=snapshot.images))}] if snapshot and (snapshot.text or snapshot.images) else []
             history = await restore_context(snapshot, [*base_messages, *(dialogue or []), *observation_tail, *feedback, *shared]) if restore_context is not None else ConversationHistory()
-            current_restored_ids: set[str] = set()
-            for restored in history.candidates:
-                target = declared_by_name.get(restored.tool_name)
-                if (
-                    restored.candidate_id in retired_candidate_ids
-                    or target is None or not target.repairable
-                    or (restored.base_keys and (snapshot is None or not restored.base_keys.issubset(snapshot.keys)))
-                ):
-                    continue
-                try:
-                    restored_record = CandidateRecord.restore(
-                        restored, schema=declared_parameter_schemas[restored.tool_name], scope=scope
-                    )
-                except CorrectionError as exc:
-                    history.audit.setdefault("candidate_rejections", []).append({
-                        "candidate_id": restored.candidate_id, "reason": str(exc),
-                    })
-                    continue
-                candidates[restored_record.candidate_id] = restored_record
-                current_restored_ids.add(restored_record.candidate_id)
-            for stale_id in restored_live_ids - current_restored_ids:
-                if stale_id != repair_candidate_id:
-                    candidates.pop(stale_id, None)
-            restored_live_ids = current_restored_ids
-            active_repair = candidates.get(repair_candidate_id or "")
-            restricted_tools = (
-                [correction_declaration]
-                if active_repair is not None
-                else [*active_tools, correction_declaration]
-                if candidates
-                else active_tools
-            )
             if round_assembler is not None:
                 has_new_result = len(observation_results) > assembled_result_count
                 new_result_ok = has_new_result and observation_results[-1][1]
                 assembled = round_assembler(
-                    tools=restricted_tools,
+                    tools=active_tools,
                     snapshot=snapshot,
-                    active_repair=active_repair,
                     iteration=iteration,
                     interim_prose_count=interim_proses_sent,
                     new_result=bool(new_result_ok),
@@ -1051,7 +1073,7 @@ class ToolLoopAgent:
                 )
                 assembled_result_count = len(observation_results)
             else:
-                assembled = RoundAssembly(tools=restricted_tools, system=effective_system)
+                assembled = RoundAssembly(tools=active_tools, system=effective_system)
             round_tools = assembled.tools
             # Soft-landing wrap-up on the final iteration of long agent turns:
             # Ask for a handoff in the tail without changing the tool prefix.
@@ -1181,11 +1203,6 @@ class ToolLoopAgent:
                                 "kind": r.kind, "detail": r.detail} for r in rejections],
                 "accepted_reads": list(accepted_reads),
                 "summarized_observation_ids": summarized,
-                "repair_tool": active_repair.tool_name if active_repair is not None else None,
-                "repair_candidate": ({"candidate_id": active_repair.candidate_id,
-                    "candidate_digest": active_repair.candidate_digest,
-                    "target_tool": active_repair.tool_name} if active_repair is not None else None),
-                "available_candidate_ids": sorted(candidates),
                 "retained_observation_ids": [m["tool_call_id"] for m in observation_tail if m.get("tool_call_id")],
                 "rejected_candidates": list(rejected_candidates),
                 "candidate_retained": (
@@ -1454,9 +1471,6 @@ class ToolLoopAgent:
                 # preventing the frontend from prematurely closing the previous work
                 # fold and exposing an orphan interim row with action buttons.
                 batch_will_reject = (
-                    active_repair is not None
-                    and any(c.name != CORRECTION_TOOL_NAME for c in result.tool_calls)
-                ) or (
                     batched
                     and not self.service_per_call
                     and any(
@@ -1480,10 +1494,7 @@ class ToolLoopAgent:
                 if members:
                     await _emit(on_loop_event, BatchDeclared(tuple(members.values())))
 
-            async def remember(call, call_id, observation, executed_arguments=None, *, deferred=False,
-                               candidate_record: CandidateRecord | None = None,
-                               candidate_active: bool = True,
-                               target_tool: str | None = None):
+            async def remember(call, call_id, observation, executed_arguments=None, *, deferred=False):
                 nonlocal prev_iteration_had_rejection
                 if not observation.ok and not deferred:
                     prev_iteration_had_rejection = True
@@ -1503,13 +1514,6 @@ class ToolLoopAgent:
                     call_id=call_id, tool_name=call.name, arguments=call.arguments,
                     observation=observation, base_keys=snapshot.keys if snapshot else frozenset(),
                     executed_arguments=executed_arguments, iteration=iteration, call_index=call_index, group_id=group_id,
-                    target_tool=target_tool,
-                    candidate=({"candidate_id": candidate_record.candidate_id,
-                        "candidate_digest": candidate_record.candidate_digest,
-                        "target_tool": candidate_record.tool_name,
-                        "base_keys": sorted(candidate_record.base_keys),
-                        "active": candidate_active}
-                        if candidate_record is not None else None),
                 ))
 
             def validation_span(call_id, name, raw, detail):
@@ -1517,40 +1521,6 @@ class ToolLoopAgent:
                     iteration=iteration, tool_call_id=call_id, tool_name=name,
                     args_summary=sorted(raw) if isinstance(raw, dict) else [], duration_ms=0,
                     ok=False, error={"type": "params_validation", "message": detail},
-                )
-
-            async def reject_candidate(call, call_id, record: CandidateRecord, *,
-                                       include_candidate: bool, detail: str,
-                                       kind: str = "params_validation",
-                                       event_kind: str = "params_validation",
-                                       correction_error: CorrectionError | None = None):
-                nonlocal repair_candidate_id
-                if event_kind == "params_validation":
-                    validation_span(call_id, call.name, record.arguments, detail)
-                candidates[record.candidate_id] = record
-                repair_candidate_id = record.candidate_id
-                rejected_candidates.append({
-                    "iteration": iteration, "call_id": call_id,
-                    "tool_name": record.tool_name, "candidate_id": record.candidate_id,
-                    "candidate_digest": record.candidate_digest,
-                    "arguments": deepcopy(record.arguments), "errors": record.errors,
-                })
-                payload = record.diagnostic(
-                    include_candidate=include_candidate, kind=kind,
-                    correction_error=correction_error,
-                )
-                encoded = json.dumps(payload, ensure_ascii=False)
-                await remember(
-                    call, call_id, ToolObservation(encoded, ok=False),
-                    executed_arguments=record.arguments, candidate_record=record,
-                    target_tool=record.tool_name,
-                )
-                return await _reject(
-                    ToolRejected(event_kind, record.tool_name, iteration, detail[:200], 0),
-                    feedback=(
-                        f"保留的 {record.tool_name} 候选尚未执行。请使用 {CORRECTION_TOOL_NAME}，传入 candidate_id={record.candidate_id} 及工具结果中的当前摘要，按诊断修正。不要重复准备资源。"
-                    ),
-                    iteration=iteration,
                 )
 
             unsafe = [call for call in result.tool_calls if call.name in by_name
@@ -1564,29 +1534,8 @@ class ToolLoopAgent:
                 calls.extend(call.name for call in result.tool_calls)
                 for call_index, call in enumerate(result.tool_calls):
                     await remember(call, wire_calls[call_index]["id"], ToolObservation(feedback, ok=False))
-                correction_call = next((c for c in result.tool_calls if c.name == CORRECTION_TOOL_NAME), None)
-                correction_candidate = candidates.get(str(correction_call.arguments.get("candidate_id") or "")) if correction_call is not None else None
-                rejection_owner = (
-                    active_repair.tool_name if active_repair is not None and correction_call is not None
-                    else correction_candidate.tool_name if correction_candidate is not None
-                    else result.tool_calls[0].name
-                )
-                stopped = await _reject(ToolRejected(kind="execute_guardrail", tool_name=rejection_owner,
+                stopped = await _reject(ToolRejected(kind="execute_guardrail", tool_name=result.tool_calls[0].name,
                     iteration=iteration, detail=feedback, duration_ms=0), feedback=feedback, iteration=iteration)
-                if stopped is not None:
-                    return stopped
-                continue
-
-            if active_repair is not None and any(call.name != CORRECTION_TOOL_NAME for call in result.tool_calls):
-                feedback = (
-                    f"本次回复中的调用均未执行。当前只可使用 {CORRECTION_TOOL_NAME}。请参照保留候选的诊断和 target_parameters_schema，选择 patch 或显式 replace，不得编造查询参数结构的工具。"
-                )
-                for call_index, call in enumerate(result.tool_calls):
-                    calls.append(call.name)
-                    await remember(call, wire_calls[call_index]["id"], ToolObservation(feedback, ok=False),
-                                   candidate_record=active_repair, target_tool=active_repair.tool_name)
-                stopped = await _reject(ToolRejected("execute_guardrail", active_repair.tool_name,
-                    iteration, feedback, 0), feedback=feedback, iteration=iteration)
                 if stopped is not None:
                     return stopped
                 continue
@@ -1674,128 +1623,43 @@ class ToolLoopAgent:
                 habit_prose = raw.pop("prose", None) or ""
                 if not defer_export and not prose_handled and not prose.strip() and isinstance(habit_prose, str):
                     prose = habit_prose
-                is_correction = call.name == CORRECTION_TOOL_NAME
-                if not is_correction:
-                    raw = _unwrap_item_dialect(raw, parameter_schemas.get(call.name))
+                raw = _unwrap_item_dialect(raw, parameter_schemas.get(call.name))
                 dispatch_name = call.name
                 dispatch_tool = tool
-                candidate_record = active_repair if is_correction else None
-                correction_merge = None
-                if tool.params_model is not None and not is_correction:
+                if tool.params_model is not None:
                     raw, changes = normalize_numeric_arguments(raw, parameter_schemas[call.name])
                     trace_argument_normalization(model_call_id=assembly.get("model_call_id"), tool_call_id=call_id, agent=self.name, iteration=iteration, changes=changes)
                 params: BaseModel | None = None
-                if is_correction:
-                    try:
-                        correction_params = CandidateCorrectionArgs.model_validate(raw)
-                        request = correction_params.root
-                        candidate_record = candidate_record or candidates.get(request.candidate_id)
-                        if candidate_record is None:
-                            raise CorrectionError("unknown_candidate", "candidate_id does not name a current retained candidate in this owner/conversation.")
-                        if candidate_record.base_keys and (
-                            snapshot is None or not candidate_record.base_keys.issubset(snapshot.keys)
-                        ):
-                            stale = CorrectionError(
-                                "stale_base", "The candidate's source/version facts are no longer current; it was retired without execution. Re-read current facts and create a new candidate.",
-                            )
-                            stopped = await reject_candidate(call, call_id, candidate_record,
-                                include_candidate=False, detail=str(stale), correction_error=stale)
-                            if stopped is None:
-                                await retire_failed_candidate(candidate_record, iteration=iteration, kind="stale_base")
-                                continue
-                            return stopped
-                        correction_merge = apply_correction(candidate_record, request)
-                        raw = correction_merge.arguments
-                        dispatch_name = candidate_record.tool_name
-                        dispatch_tool = by_name[dispatch_name]
-                    except ValidationError as e:
-                        detail = str(e)
-                        correction_error = CorrectionError("invalid_correction", detail)
-                        if candidate_record is not None:
-                            stopped = await reject_candidate(call, call_id, candidate_record,
-                                include_candidate=False, detail=detail, correction_error=correction_error)
-                        else:
-                            feedback = json.dumps({"ok": False, "execution": "not executed", "saved": False,
-                                "correction_error": {"code": correction_error.code, "message": detail}}, ensure_ascii=False)
-                            await remember(call, call_id, ToolObservation(feedback, ok=False))
-                            validation_span(call_id, call.name, raw, str(e))
-                            stopped = await _reject(ToolRejected("params_validation", active_repair.tool_name if active_repair else call.name,
-                                iteration, detail[:200], 0), feedback=detail, iteration=iteration)
-                        if stopped is not None:
-                            return stopped
-                        continue
-                    except CorrectionError as e:
-                        if candidate_record is None:
-                            feedback = json.dumps({"ok": False, "execution": "not executed", "saved": False,
-                                "correction_error": {"code": e.code, "message": str(e)}}, ensure_ascii=False)
-                            await remember(call, call_id, ToolObservation(feedback, ok=False))
-                            validation_span(call_id, call.name, raw, str(e))
-                            stopped = await _reject(ToolRejected("params_validation", call.name, iteration, str(e)[:200], 0),
-                                feedback=str(e), iteration=iteration)
-                        else:
-                            stopped = await reject_candidate(call, call_id, candidate_record,
-                                include_candidate=False, detail=str(e), correction_error=e)
-                        if stopped is not None:
-                            return stopped
-                        continue
-                    raw, changes = normalize_numeric_arguments(raw, parameter_schemas[dispatch_name])
-                    trace_argument_normalization(model_call_id=assembly.get("model_call_id"), tool_call_id=call_id,
-                        agent=self.name, iteration=iteration, changes=changes)
-                    try:
-                        params = dispatch_tool.params_model.model_validate(raw) if dispatch_tool.params_model is not None else None
-                        trace_argument_normalization(model_call_id=assembly.get("model_call_id"), tool_call_id=call_id, agent=self.name, iteration=iteration, changes=numeric_string_changes(raw, params.model_dump(mode="json") if params is not None else {}))
-                    except ValidationError as e:
-                        errors = json.loads(e.json(include_input=False, include_url=False))
-                        candidate_record = candidate_record.updated(raw, errors, call_id=call_id)
-                        stopped = await reject_candidate(call, call_id, candidate_record,
-                            include_candidate=not correction_merge.complete_arguments_in_call,
-                            detail=str(e))
-                        if stopped is not None:
-                            return stopped
-                        continue
-                elif tool.params_model is not None:
+                if tool.params_model is not None:
                     try:
                         params = tool.params_model.model_validate(raw)
                         trace_argument_normalization(model_call_id=assembly.get("model_call_id"), tool_call_id=call_id, agent=self.name, iteration=iteration, changes=numeric_string_changes(raw, params.model_dump(mode="json")))
                     except ValidationError as e:
                         errors = json.loads(e.json(include_input=False, include_url=False))
-                        if tool.repairable:
-                            candidate_record = CandidateRecord.create(
-                                tool_name=call.name, arguments=raw, errors=errors,
-                                schema=parameter_schemas[call.name], scope=scope,
-                                base_keys=snapshot.keys if snapshot else frozenset(), call_id=call_id,
-                            )
-                            logger.info("tool_loop_rejection", agent=self.name, iteration=iteration,
-                                kind="params_validation", tool=call.name, detail=str(e)[:200])
-                            stopped = await reject_candidate(call, call_id, candidate_record,
-                                include_candidate=False, detail=str(e))
-                        else:
-                            validation_span(call_id, call.name, raw, str(e))
-                            rejected_candidates.append({
-                                "iteration": iteration, "call_id": call_id,
-                                "tool_name": call.name, "arguments": raw, "errors": errors,
-                            })
-                            logger.info("tool_loop_rejection", agent=self.name, iteration=iteration,
-                                kind="params_validation", tool=call.name, detail=str(e)[:200])
-                            await remember(call, call_id, ToolObservation(json.dumps({
-                                "ok": False, "execution": "not executed", "saved": False,
-                                "kind": "params_validation", "errors": errors, "candidate": raw,
-                                "repair": "Return valid arguments for this tool.",
-                            }, ensure_ascii=False), ok=False))
-                            stopped = await _reject(ToolRejected("params_validation", call.name, iteration,
-                                str(e)[:200], int((time.monotonic() - iteration_started) * 1000)),
-                                feedback=str(e), iteration=iteration) if not batched else None
+                        validation_span(call_id, call.name, raw, str(e))
+                        rejected_candidates.append({
+                            "iteration": iteration, "call_id": call_id,
+                            "tool_name": call.name, "arguments": raw, "errors": errors,
+                        })
+                        logger.info("tool_loop_rejection", agent=self.name, iteration=iteration,
+                            kind="params_validation", tool=call.name, detail=str(e)[:200])
+                        await remember(call, call_id, ToolObservation(json.dumps({
+                            "ok": False, "execution": "not executed", "saved": False,
+                            "kind": "params_validation", "errors": errors, "candidate": raw,
+                            "repair": "Return valid arguments for this tool.",
+                        }, ensure_ascii=False), ok=False))
+                        stopped = await _reject(ToolRejected("params_validation", call.name, iteration,
+                            str(e)[:200], int((time.monotonic() - iteration_started) * 1000)),
+                            feedback=str(e), iteration=iteration) if not batched else None
                         if stopped is not None:
                             return stopped
                         continue
                 tool = dispatch_tool
-                if reuse_observation and not is_correction and not tool.terminal:
+                if reuse_observation and not tool.terminal:
                     previous = reuse_observation(dispatch_name, params)
                     if previous is not None:
                         await remember(call, call_id, previous)
                         continue
-                if is_correction:
-                    assert candidate_record is not None and correction_merge is not None
                 # Read speech lands before execution. Terminal speech belongs to its
                 # answer/card. With no delivery hook, the ledger keeps both.
                 prose_handled = True
@@ -1864,25 +1728,6 @@ class ToolLoopAgent:
                 else:
                     outcome = await _execute_call(execute, iteration=iteration, call_id=call_id,
                         name=dispatch_name, params=params, speech=speech, group_id=group_id, on_loop_event=on_loop_event)
-                if isinstance(outcome, CandidateRejected):
-                    if not tool.repairable:
-                        raise RuntimeError(f"{dispatch_name} returned candidate validation without repairable=True")
-                    if candidate_record is None:
-                        candidate_record = CandidateRecord.create(
-                            tool_name=dispatch_name, arguments=raw, errors=outcome.errors,
-                            schema=parameter_schemas[dispatch_name], scope=scope,
-                            base_keys=snapshot.keys if snapshot else frozenset(), call_id=call_id,
-                        )
-                    else:
-                        candidate_record = candidate_record.updated(raw, outcome.errors, call_id=call_id)
-                    stopped = await reject_candidate(
-                        call, call_id, candidate_record,
-                        include_candidate=is_correction and not correction_merge.complete_arguments_in_call,
-                        detail=outcome.reason, kind="content_validation", event_kind="execute_guardrail",
-                    )
-                    if stopped is not None:
-                        return stopped
-                    continue
                 if isinstance(outcome, ToolObservation):
                     if tool.terminal:
                         raise RuntimeError(
@@ -1890,10 +1735,6 @@ class ToolLoopAgent:
                             "— the declaration and the execute table skewed "
                             "(a terminal call ends the turn, never observes)"
                         )
-                    if is_correction:
-                        retired_candidate_ids.add(candidate_record.candidate_id)
-                        candidates.pop(candidate_record.candidate_id, None)
-                        repair_candidate_id = None
                     if outcome.ok:
                         active_rejections[:] = [
                             r for r in active_rejections if r.tool_name != dispatch_name
@@ -1905,9 +1746,6 @@ class ToolLoopAgent:
                     await remember(
                         call, call_id, outcome,
                         executed_arguments=params.model_dump(mode="json") if params is not None else {},
-                        candidate_record=candidate_record if is_correction else None,
-                        candidate_active=False,
-                        target_tool=dispatch_name if is_correction else None,
                     )
                     if group_id and call_id in members and not parallel_params and not outcome.ok and outcome.user_error:
                         await _emit(on_loop_event, replace(members[call_id],
@@ -1973,14 +1811,8 @@ class ToolLoopAgent:
                             return stopped
                     continue
                 if isinstance(outcome, TerminalRefusal):
-                    if is_correction:
-                        retired_candidate_ids.add(candidate_record.candidate_id)
-                        candidates.pop(candidate_record.candidate_id, None)
-                        repair_candidate_id = None
                     await remember(call, call_id, ToolObservation(outcome.reason, ok=False),
-                                   params.model_dump(mode="json") if params is not None else {},
-                                   candidate_record=candidate_record if is_correction else None,
-                                   candidate_active=False, target_tool=dispatch_name if is_correction else None)
+                                   params.model_dump(mode="json") if params is not None else {})
                     # The deterministic turn-ending refusal: the REJECTION facts
                     # all ride the existing seat (ToolRejected — the speech
                     # retracts, the half-started activity cancels), then the
@@ -2023,10 +1855,6 @@ class ToolLoopAgent:
                             "— the declaration and the execute table skewed "
                             "(a read never ends the turn)"
                         )
-                    if is_correction:
-                        retired_candidate_ids.add(candidate_record.candidate_id)
-                        candidates.pop(candidate_record.candidate_id, None)
-                        repair_candidate_id = None
                     await _emit(on_loop_event, TerminalAccepted(tool_name=dispatch_name))
                     return _finish(
                         LoopResult(
@@ -2045,24 +1873,16 @@ class ToolLoopAgent:
                     tool=dispatch_name,
                     detail=outcome[:200],
                 )
-                if is_correction:
-                    retired_candidate_ids.add(candidate_record.candidate_id)
-                    candidates.pop(candidate_record.candidate_id, None)
-                    repair_candidate_id = None
                 if batched:
                     await remember(call, call_id, ToolObservation(outcome, ok=False))
                     await _emit(on_loop_event, ReadAccepted(tool_name=dispatch_name, ok=False))
                     continue
                 await remember(call, call_id, ToolObservation(outcome, ok=False),
-                    params.model_dump(mode="json") if params is not None else {},
-                    candidate_record=candidate_record if is_correction else None,
-                    candidate_active=False, target_tool=dispatch_name if is_correction else None)
+                    params.model_dump(mode="json") if params is not None else {})
                 from app.chat.editor import EDITOR_NAMES
 
                 rejection_digest = (
-                    candidate_progress_digest(candidate_record)
-                    if candidate_record is not None and is_correction
-                    else rejection_arguments_digest(dispatch_name, call.arguments, params)
+                    rejection_arguments_digest(dispatch_name, call.arguments, params)
                     if dispatch_name in EDITOR_NAMES
                     else None
                 )
@@ -2096,9 +1916,6 @@ class ToolLoopAgent:
                         )
                         if stopped is not None:
                             return stopped
-        exhausted_candidate = candidates.get(repair_candidate_id or "")
-        if exhausted_candidate is not None:
-            await retire_failed_candidate(exhausted_candidate, iteration=self.max_iterations - 1, kind="exhausted")
         await _emit(on_loop_event, LoopExhausted(iterations=self.max_iterations))
         return _finish(
             LoopResult(

@@ -24,7 +24,6 @@ import structlog
 
 from app.providers.llm.base import ChatModel
 from app.editing.edits import ClipEntityWrite
-from app.editing.revisions import RevisionOp
 from app.editing.schemas import CompositionContent, Scene, Track, Transition
 
 logger = structlog.get_logger(__name__)
@@ -1155,34 +1154,6 @@ class ReviewVideoArgs(BaseModel):
         if self.at_seconds is not None and self.motion_scene_id is not None:
             raise ValueError("at_seconds and motion_scene_id are mutually exclusive")
         return self
-
-
-class ReviseVideoOpsArgs(BaseModel):
-    """One atomic batch of direct Ops; Chat binds the current work's base."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _read_tolerance(cls, data: Any) -> Any:
-        return tolerate_null_keys(data, "base_ref", "pending_disposition", "scrub")
-
-    base_ref: VideoVersionRef | None = Field(
-        default=None,
-        description="服务端根据已解析的当前作品绑定，Chat 调用省略。",
-    )
-    ops: list[RevisionOp] = Field(
-        min_length=1, max_length=64,
-        description="Ordered edits to one base version. All items commit in one CAS transaction or none do.",
-    )
-    scrub: VideoScrubTarget | None = Field(
-        default=None,
-        description="保存后可检查一个受影响的 Scene/Clip 时间窗或一个独立对象。仅有静态修改时省略，不指定整片。",
-    )
-    pending_disposition: Literal["answer", "skip", "none"] = Field(
-        default="none",
-        description="有待回答问题时，'answer' 表示回应原问题，'skip' 表示明确拒答，'none' 表示明显无关的插话。",
-    )
 
 
 class ReviseVideoArgs(BaseModel):

@@ -1,130 +1,9 @@
-"""Current video design agents and their bounded declarations."""
+"""Current video review agent declaration."""
 
 from __future__ import annotations
 
 from app.agents.base import Agent, AssembleResult
-from app.agents.tool_loop import ChatTool
-
-from app.editing.director import (
-    MgDirection,
-    MixedDirection,
-)
-from app.skills.package_session import (
-    GetSkillPreviewArgs,
-    ListSkillShotsArgs,
-    ReadSkillDemoArgs,
-    ReadSkillReferenceArgs,
-)
 from app.tools.video.review import ContentReviewAnswer
-
-
-SKILL_READ_TOOLS = [
-    ChatTool(
-        name="list_skill_shots",
-        description="列出绑定包的精简镜头索引、序列及模板标识。只读；大型索引可筛选或分页。",
-        params_model=ListSkillShotsArgs,
-        terminal=False,
-    ),
-    ChatTool(
-        name="read_skill_reference",
-        description="从绑定包中的 SKILL.md、镜头卡、序列或模板读取一个限定范围的片段。",
-        params_model=ReadSkillReferenceArgs,
-        terminal=False,
-    ),
-    ChatTool(
-        name="read_skill_demo",
-        description="从选定的演示源码或已声明的 demos/lib 依赖读取一个限定片段。源码只供参考，不执行。",
-        params_model=ReadSkillDemoArgs,
-        terminal=False,
-    ),
-    ChatTool(
-        name="get_skill_preview",
-        description="读取所选镜头的真实预览。默认优先使用声明的时间线图片，其次为 MP4。没有预览时如实返回 available=false。",
-        params_model=GetSkillPreviewArgs,
-        terminal=False,
-    ),
-]
-
-def _assemble_mg(
-    *,
-    text: str,
-    focus: str | None,
-    instruction: str | None,
-    language: str | None,
-    current: str | None,
-    scene_count: int | None = None,
-    target_seconds: float | None = None,
-    narration: str | None = None,
-    background: str | None = None,
-) -> AssembleResult:
-    return (
-        {
-            "text": text,
-            "focus": focus,
-            "instruction": instruction,
-            "language": language,
-            "current": current,
-            "scene_count": scene_count,
-            "target_seconds": target_seconds,
-            "narration": narration,
-            "background": background,
-        },
-        [],
-    )
-
-
-mg_director: Agent[MgDirection] = Agent(
-    name="mg_director",
-    prompt="video/mg_director.j2",
-    schema=MgDirection,
-    system=(
-        "你是动态图形设计师，负责有独立时序的文字块、视觉层级与原生图形。所有屏幕文案都逐字照录，不编造事实。只输出有效 JSON。"
-    ),
-    temperature=0.5,
-    assemble=_assemble_mg,
-    stream=True,
-    timeout_s=300,
-    read_tools=SKILL_READ_TOOLS,
-)
-
-
-def _assemble_mixed(
-    *,
-    materials_text: str,
-    focus: str | None,
-    instruction: str | None,
-    language: str | None,
-    current: str | None,
-    target_seconds: float | None,
-    repair_feedback: str | None = None,
-) -> AssembleResult:
-    return (
-        {
-            "materials_text": materials_text,
-            "focus": focus,
-            "instruction": instruction,
-            "language": language,
-            "current": current,
-            "target_seconds": target_seconds,
-            "repair_feedback": repair_feedback,
-        },
-        [],
-    )
-
-
-mixed_director: Agent[MixedDirection] = Agent(
-    name="mixed_director",
-    prompt="video/mixed_director.j2",
-    schema=MixedDirection,
-    system=(
-        "你是视频合成师，只使用已固定的真实录像。选取有依据的源片段，准确填写原生标题和字幕。结构、布局、渲染和音乐由系统负责。只输出有效 JSON。"
-    ),
-    temperature=0.4,
-    assemble=_assemble_mixed,
-    stream=True,
-    timeout_s=300,
-    read_tools=SKILL_READ_TOOLS,
-)
 
 
 def _assemble_review(
@@ -173,7 +52,5 @@ video_reviewer: Agent[ContentReviewAnswer] = Agent(
 
 
 __all__ = [
-    "mg_director",
-    "mixed_director",
     "video_reviewer",
 ]

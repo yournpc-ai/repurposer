@@ -13,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.candidate_correction import CandidateRejected, CandidateScope
 from app.agents.tool_loop import (
     BatchDeclared,
     ReadExecuting,
@@ -61,10 +60,6 @@ from app.models.schemas import (
     QuestionProposal,
     ReviewVideoArgs,
     CompareVideoFramesArgs,
-    SelectMusicArgs,
-    SelectVoiceArgs,
-    ShowMusicCandidatesArgs,
-    ShowVoiceCandidatesArgs,
     SkillReference,
     missing_brief_question_items,
     question_group_digest,
@@ -779,7 +774,7 @@ class PlanTurn:
         next_steps[-1]["status"] = "in_progress"
         return next_steps
 
-    async def execute(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal | CandidateRejected:
+    async def execute(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal:
         """The LoopExecute seat: validate → (reject: feedback, zero writes) →
         accept: writes + the outcome stashed → None (terminal stop). A
         PERCEPTION call short-circuits the seats above: reads are dispatched
@@ -789,7 +784,7 @@ class PlanTurn:
         from app.chat.editor import EDITOR_NAMES, WRITE_TOOLS, execute_editor
 
         delivered = bool((getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"))
-        if delivered and name not in {"answer", "update_steps", "set_step_status"}:
+        if delivered and name not in {"answer", "update_steps"}:
             return ToolObservation("The MP4 is attached. Close this turn.", ok=False)
         confirmation = getattr(self, "video_confirmation", None) or {}
         if not delivered and confirmation.get("action") in {"wait", "stale", "existing_export"} and name not in {"ask_user", "answer"}:
@@ -802,31 +797,29 @@ class PlanTurn:
             if focus_text:
                 await self._persist_live_focus(focus_text)
             return ToolObservation("Focus updated.", ok=True, context_lifetime="call", persist=False)
-        if name == "set_step_status":
-            if delivered and self._latest_steps:
-                return ToolObservation("The delivery checklist is complete.", ok=True, persist=False)
-            updated = self._apply_step_status(params.updates)
-            if not updated:
-                return ToolObservation("Call update_steps first to establish the roadmap before updating step status.", ok=False, persist=False)
-            self._latest_steps = updated
-            await self._persist_live_steps(updated)
-            return ToolObservation(
-                f"Step progress updated: {json.dumps(updated, ensure_ascii=False)}",
-                ok=True,
-                context_lifetime="turn",
-                persist=False,
-            )
         if name == "update_steps":
-            sanitized = self._steps_for_update(params.steps)
             if delivered and self._latest_steps:
                 return ToolObservation("The delivery checklist is complete.", ok=True, persist=False)
+            if getattr(params, "updates", None):
+                updated = self._apply_step_status(params.updates)
+                if not updated:
+                    return ToolObservation("Call update_steps(steps=...) first to establish the roadmap before updating step status.", ok=False, persist=False)
+                self._latest_steps = updated
+                await self._persist_live_steps(updated)
+                return ToolObservation(
+                    f"Step progress updated: {json.dumps(updated, ensure_ascii=False)}",
+                    ok=True,
+                    context_lifetime="turn",
+                    persist=False,
+                )
+            sanitized = self._steps_for_update(params.steps)
             if sanitized:
                 if self._latest_steps and len(sanitized) != len(self._latest_steps):
                     self._can_refine_steps = False
                 self._latest_steps = sanitized
                 await self._persist_live_steps(sanitized)
                 return ToolObservation(
-                    f"Roadmap set (advance progress later with set_step_status): {json.dumps(sanitized, ensure_ascii=False)}",
+                    f"Roadmap set (advance progress later with update_steps(updates=...)): {json.dumps(sanitized, ensure_ascii=False)}",
                     ok=True,
                     context_lifetime="turn",
                     persist=False,
@@ -837,12 +830,6 @@ class PlanTurn:
         if name == "read_conversation_context":
             return await self._conversation_context.read(params)
         if name in PERCEPTION_TOOLS:
-            if name == "get_video_version" and params.present:
-                from app.chat.video_turn_seats import read_video_for_presentation
-                read, feedback = await read_video_for_presentation(self.db, self.project, params)
-                if read is not None:
-                    self._video_presentation_pending = read
-                return feedback
             return await run_perception_tool(
                 self.db,
                 self.project,
@@ -897,7 +884,7 @@ class PlanTurn:
                 return ToolObservation("The selected videos were already prepared and sampled in this turn. Use their earlier snapshots and time-labelled sheets.", persist=False)
         return None
 
-    async def _dispatch(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal | CandidateRejected:
+    async def _dispatch(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal:
         if name == "probe_reference_video":
             from app.chat.video_turn_seats import probe_reference_seat
             result = await probe_reference_seat(self.db, self.project, params)
@@ -974,30 +961,6 @@ class PlanTurn:
         if name in catalog_tools:
             from app.chat.video_turn_seats import catalog_seat
             return await catalog_seat(self.project, name, params)
-        if name == "show_music_candidates":
-            assert isinstance(params, ShowMusicCandidatesArgs)
-            from app.chat.video_turn_seats import show_music_candidates_seat
-            return await show_music_candidates_seat(
-                project=self.project, args=params, on_candidates=self._emit_candidates
-            )
-        if name == "select_music":
-            assert isinstance(params, SelectMusicArgs)
-            from app.chat.video_turn_seats import select_music_seat
-            return await select_music_seat(
-                project=self.project, args=params, on_candidates=self._emit_candidates
-            )
-        if name == "show_voice_candidates":
-            assert isinstance(params, ShowVoiceCandidatesArgs)
-            from app.chat.video_turn_seats import show_voice_candidates_seat
-            return await show_voice_candidates_seat(
-                project=self.project, args=params, on_candidates=self._emit_candidates
-            )
-        if name == "select_voice":
-            assert isinstance(params, SelectVoiceArgs)
-            from app.chat.video_turn_seats import select_voice_seat
-            return await select_voice_seat(
-                project=self.project, args=params, on_candidates=self._emit_candidates
-            )
         if name == "align_recording":
             assert isinstance(params, AlignRecordingArgs)
             from app.chat.video_turn_seats import align_recording_seat
@@ -1704,10 +1667,10 @@ async def run_plan_turn(
         async def project_loop_event(event) -> None:
             if base_on_loop_event is not None:
                 if isinstance(event, ReadExecuting) and event.tool_name == "update_steps":
-                    steps = turn._steps_for_update(event.params.steps)
-                    event = replace(event, params=event.params.model_copy(update={"steps": steps}))
-                elif isinstance(event, ReadExecuting) and event.tool_name == "set_step_status":
-                    steps = turn._apply_step_status(event.params.updates)
+                    if getattr(event.params, "updates", None):
+                        steps = turn._apply_step_status(event.params.updates)
+                    else:
+                        steps = turn._steps_for_update(event.params.steps)
                     if steps:
                         from app.chat.turn_tools import UpdateStepsArgs
                         event = replace(event, params=UpdateStepsArgs(steps=steps))
@@ -1862,7 +1825,6 @@ async def run_plan_turn(
         refresh_context=context_reader,
         restore_context=restore_opening_history if conversation_context else None,
         on_context_event=conversation_context.record if conversation_context else None,
-        candidate_scope=CandidateScope(owner_id=str(user_id), conversation_id=str(turn.conversation_id)),
         **turn.infer_kwargs,
     )
     outcome = await turn.finish(result)

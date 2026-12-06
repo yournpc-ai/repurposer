@@ -749,6 +749,90 @@ def compile_speed_ramp_ops(
     }
 
 
+def compile_custom_speed_curve_ops(
+    content: CompositionContent,
+    clip: Clip,
+    *,
+    curve_points: list[dict[str, Any]],
+    preserve_pitch: bool | None = None,
+) -> tuple[list[Any], dict[str, Any]]:
+    """Compile custom normalized speed curve waypoints into validator-exact Clip.source_time_curve."""
+    if not isinstance(clip.object, (VideoObject, AudioObject)) or clip.source is None or clip.source.source_range is None:
+        raise ValueError("Custom speed curve requires a video or audio clip with a source_range.")
+    if len(curve_points) < 2:
+        raise ValueError("Custom speed curve requires at least 2 control points.")
+
+    settings = content.settings
+    fps = settings.fps
+    tb = settings.timebase
+    clip_frames = (
+        ticks_to_frames(clip.range.end, tb, fps.num, fps.den)
+        - ticks_to_frames(clip.range.start, tb, fps.num, fps.den)
+    )
+    head = 0
+    tail = 0
+    for tr in content.timeline.transitions:
+        dur_f = ticks_to_frames(tr.duration, tb, fps.num, fps.den)
+        half = dur_f // 2
+        if tr.to_clip_id == clip.clip_id:
+            head = half
+        if tr.from_clip_id == clip.clip_id:
+            tail = dur_f - half
+
+    total_out = clip_frames + head + tail
+    if total_out < 4:
+        raise ValueError("Clip is too short for a speed curve (needs at least 4 output frames).")
+
+    src = clip.source.source_range
+    start_src_frame = ticks_to_frames(src.start, SOURCE_TIMEBASE, fps.num, fps.den) - head
+    end_src_frame = ticks_to_frames(src.end, SOURCE_TIMEBASE, fps.num, fps.den) + tail
+    if start_src_frame < 0 or end_src_frame <= start_src_frame:
+        raise ValueError("Clip source window is too narrow for a speed curve.")
+
+    t0 = frames_to_ticks(start_src_frame, SOURCE_TIMEBASE, fps.num, fps.den)
+    t1 = frames_to_ticks(end_src_frame, SOURCE_TIMEBASE, fps.num, fps.den)
+    span = t1 - t0
+
+    ordered_pts = sorted(curve_points, key=lambda p: float(p["output_progress"]))
+    by_frame: dict[int, tuple[int, str]] = {0: (t0, ordered_pts[0].get("easing") or "ease_in_out")}
+    prev_src = t0
+    for pt in ordered_pts:
+        op = max(0.0, min(1.0, float(pt["output_progress"])))
+        sp = max(0.0, min(1.0, float(pt["source_progress"])))
+        f_idx = round(total_out * op)
+        if f_idx <= 0 or f_idx >= total_out:
+            continue
+        s_tick = max(prev_src, min(t1, t0 + round(span * sp)))
+        prev_src = s_tick
+        by_frame[f_idx] = (s_tick, pt.get("easing") or "ease_in_out")
+    by_frame[total_out] = (t1, "linear")
+
+    frames = sorted(by_frame)
+    curve: list[SourceTimePoint] = []
+    for idx, f_idx in enumerate(frames):
+        s_tick, easing = by_frame[f_idx]
+        entry: SourceTimePoint = {"out_frame": f_idx, "source_ticks": s_tick}
+        if idx < len(frames) - 1 and easing in {"linear", "ease_in", "ease_out", "ease_in_out"}:
+            entry["easing"] = easing  # type: ignore[typeddict-item]
+        curve.append(entry)
+
+    final_preserve = clip.preserve_pitch if preserve_pitch is None else preserve_pitch
+    return [
+        UpdateClip(
+            op="update_clip",
+            clip_id=clip.clip_id,
+            source_time_curve=curve,
+            preserve_pitch=final_preserve,
+        )
+    ], {
+        "clip_id": clip.clip_id,
+        "custom_curve": True,
+        "preserve_pitch": final_preserve,
+        "curve_points": len(curve),
+        "total_output_frames": total_out,
+    }
+
+
 def search_motion_preset_catalog(
     *,
     query: str | None = None,

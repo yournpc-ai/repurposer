@@ -279,7 +279,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "chat_delivery": delivered if delivered.get("composition_version_id") == selected["version_id"] else None,
             }
     if not wants_delivery and not hint.get("output_id") and not confirmation:
-        context["delivery_scope"] = "The opening does not explicitly request formal export. Batch the edits and hand the saved draft to Live Workbench for immediate playback. Use emit_clip when the user asks for playback in Chat. A separate formal export would require confirmation."
+        context["delivery_scope"] = "The opening does not explicitly request formal export. Batch the edits and hand the saved draft to Live Workbench for immediate playback. Use emit_clip when the user asks for playback in Chat. When the user later asks to export, call export_video directly (billing/confirmation is handled automatically by user settings)."
     if draft_only:
         context["delivery_scope"] = "Batch and save the edits for real-time Live Workbench playback. Use emit_clip when the user asks for playback in Chat. Formal export is outside this request."
         context.pop("revised_delivery", None)
@@ -296,7 +296,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         context["delivery_held"] = exported
         context["delivery_scope"] = (
             "The first delivery is blocked. Use the recorded defects and contact sheet to explain or repair "
-            "the draft. Ask for fresh export authorization after a repair."
+            "the draft, then call export_video again after fixing (system handles confirmation automatically)."
         )
     if confirmation:
         context["video_confirmation"] = confirmation
@@ -360,10 +360,10 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "This turn resumes an interrupted roadmap. All prior materials, brand reads, skill loads, and confirmed "
                 "user decisions are ALREADY in conversation context—do NOT repeat completed discovery or call update_steps "
                 "to invent a brand-new plan from scratch. Pick up directly from the current in_progress step and advance "
-                "progress with set_step_status."
+                "progress with update_steps(updates=...)."
                 if resumed_from_interrupted
                 else "Whenever a stage completes or you enter the next stage, "
-                "call set_step_status in parallel with your tool call to advance the checklist."
+                "call update_steps(updates=...) in parallel with your tool call to advance the checklist."
             ),
         }
     if context["delivery_completed"]:

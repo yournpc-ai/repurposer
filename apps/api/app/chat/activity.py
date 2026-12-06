@@ -243,12 +243,12 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
     if params is None:
         return None
 
-    from app.chat.editor import TrackEdit, TrackEditItems
+    from app.chat.editor import TrackEdit
 
     if isinstance(params, TrackEdit):
-        params = params.root
-    if isinstance(params, TrackEditItems):
-        return {"kind": "track_edits", "count": len(params.items)}
+        if len(params.items) > 1:
+            return {"kind": "track_edits", "count": len(params.items)}
+        params = params.items[0]
 
     if tool_name == "configure_timeline":
         preset = getattr(params, "style_preset", None)

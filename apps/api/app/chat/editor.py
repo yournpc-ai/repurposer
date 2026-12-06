@@ -85,6 +85,9 @@ class OnsetWindow(OnsetAnchor):
             if self.audio_clip_id:
                 raise ValueError("Derived captions use their recording's word times.")
             return self
+        if isinstance(self, InsertAudioArgs) and self.start_seconds is None and self.start_onset_index is None:
+            if self.role == "music" or self.music_id is not None:
+                self.start_seconds = 0.0
         if (self.start_seconds is None) == (self.start_onset_index is None):
             raise ValueError("Choose exactly one of start_seconds and start_onset_index.")
         if isinstance(self, InsertAudioArgs):
@@ -175,6 +178,21 @@ class EditShapeArgs(BaseModel):
     layout: LayoutBox | None = None
 
 
+class InlineMaskArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shape: Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon"]
+    center: tuple[float, float] | None = None
+    size: tuple[float, float] | None = None
+    corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
+    angle_deg: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False)
+    progress: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    feather_px: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
+    invert: bool | None = None
+    points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32)
+    wipe_in_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
+    wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
+
+
 class InsertVisualArgs(OnsetWindow):
     model_config = ConfigDict(extra="forbid")
     source_id: UUID | None = Field(default=None, description="An owned project or library visual snapshot.")
@@ -213,6 +231,10 @@ class InsertVisualArgs(OnsetWindow):
     gain_db: float = Field(default=0.0, ge=-60.0, le=12.0, allow_inf_nan=False)
     playback_rate: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False)
     preserve_pitch: bool = True
+    mask: InlineMaskArg | None = Field(default=None, description="Optional inline geometric mask applied on insert.")
+    motion_preset: MotionPresetId | None = Field(default=None, description="Optional inline motion preset compiled into keyframes on insert.")
+    motion_intensity: float = Field(default=1.0, ge=0.2, le=2.0, allow_inf_nan=False)
+    color_grade: ColorGradePresetId | None = Field(default=None, description="Optional inline color grade preset applied on insert.")
 
 
 class UpdateVisualArgs(BaseModel):
@@ -229,6 +251,10 @@ class UpdateVisualArgs(BaseModel):
     shadow: Literal["none", "soft", "elevated"] | None = None
     clear_frame: bool = False
     blend_mode: BlendMode | None = None
+    x: float | None = Field(default=None, allow_inf_nan=False, description="Static transform X offset in canvas px.")
+    y: float | None = Field(default=None, allow_inf_nan=False, description="Static transform Y offset in canvas px.")
+    scale: float | None = Field(default=None, gt=0.0, le=20.0, allow_inf_nan=False, description="Static transform scale multiplier (1.0 = original).")
+    rotation: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False, description="Static transform rotation in degrees.")
     flip_x: bool | None = None
     flip_y: bool | None = None
     opacity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
@@ -246,7 +272,7 @@ class SetLayerOrderArgs(BaseModel):
 class AnimateKeyframeArg(BaseModel):
     model_config = ConfigDict(extra="forbid")
     at_seconds: float = Field(ge=0.0, allow_inf_nan=False, description="Clip-local timestamp in seconds (0 = clip start).")
-    value: float | tuple[float, float] = Field(description="Target value: [dx, dy] canvas px for transform.position, [x, y] normalized for mask.center/mask.size, scalar for all other properties.")
+    value: float | str | tuple[float, float] = Field(description="Target value: [dx, dy] canvas px for transform.position, [x, y] normalized for mask.center/mask.size, '#RRGGBB' for text.color, scalar for all other properties.")
     easing: Literal["linear", "ease_in", "ease_out", "ease_in_out", "spring_soft", "hold"] | tuple[float, float, float, float] = "ease_out"
 
 
@@ -264,6 +290,11 @@ ObjectAnimatableProperty = Literal[
     "mask.center",
     "mask.size",
     "mask.feather",
+    "text.letter_spacing",
+    "text.color",
+    "text.weight",
+    "text.stroke_width",
+    "path.reveal",
     "audio.gain",
 ]
 
@@ -273,11 +304,11 @@ class AnimateObjectArgs(BaseModel):
     clip_id: str = Field(min_length=1, max_length=64)
     preset_id: MotionPresetId | None = Field(
         default=None,
-        description="Optional motion preset from search_motion_presets (compiles into editable keyframes/mask); omit to author custom keyframes directly.",
+        description="Optional motion preset compiled into editable keyframes/mask; omit to author custom keyframes directly.",
     )
     intensity: float = Field(
         default=1.0, ge=0.2, le=2.0, allow_inf_nan=False,
-        description="Optional preset intensity multiplier in [0.2, 2.0] when preset_id is provided (default 1.0).",
+        description="Optional preset intensity multiplier in [0.2, 2.0] when preset_id is provided.",
     )
     duration_seconds: float | None = Field(
         default=None, ge=0.08, le=30.0, allow_inf_nan=False,
@@ -295,7 +326,7 @@ class AnimateObjectArgs(BaseModel):
         if self.preset_id is not None and self.property is not None:
             raise ValueError("Provide either preset_id or custom property/keyframes in one call, not both.")
         if self.preset_id is None and self.property is None:
-            raise ValueError("Provide either preset_id (from search_motion_presets) or property + keyframes.")
+            raise ValueError("Provide either preset_id or property + keyframes.")
         return self
 
 
@@ -315,30 +346,40 @@ class SetMaskArgs(BaseModel):
     wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False, description="Auto-compile mask.progress 1->0 wipe-out keyframes.")
 
 
+class SpeedCurvePointArg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    output_progress: float = Field(ge=0.0, le=1.0, allow_inf_nan=False, description="Normalized clip output timeline progress [0..1].")
+    source_progress: float = Field(ge=0.0, le=1.0, allow_inf_nan=False, description="Normalized source window progress [0..1] (monotonically non-decreasing).")
+    easing: Literal["linear", "ease_in", "ease_out", "ease_in_out"] = "ease_in_out"
+
+
 class SetClipSpeedArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     clip_id: str = Field(min_length=1, max_length=64)
     playback_rate: float | None = Field(
         default=None, ge=0.25, le=4.0, allow_inf_nan=False,
-        description="Uniform speed multiplier [0.25..4.0]. 0.5 = half-speed slow motion, 2.0 = double speed. Omit when using ramp_preset.",
+        description="Uniform speed multiplier [0.25..4.0]. Omit when using ramp_preset or curve.",
     )
     ramp_preset: SpeedRampPresetId | None = Field(
         default=None,
-        description="Optional FCP/Resolve speed ramp curve ('ramp_in_slow', 'ramp_beat_dip', 'ramp_whip_out') compiled into a smooth source_time_curve without shifting clip duration.",
+        description="Optional speed ramp preset ('ramp_in_slow', 'ramp_beat_dip', 'ramp_whip_out').",
+    )
+    curve: list[SpeedCurvePointArg] | None = Field(
+        default=None, min_length=2, max_length=16,
+        description="Optional custom normalized speed curve waypoints [{output_progress, source_progress, easing}] compiled into source_time_curve.",
     )
     intensity: float = Field(
         default=1.0, ge=0.5, le=1.5, allow_inf_nan=False,
-        description="Optional curve intensity multiplier [0.5..1.5] when ramp_preset is provided (default 1.0).",
+        description="Optional curve intensity multiplier [0.5..1.5] when ramp_preset is provided.",
     )
     preserve_pitch: bool | None = Field(default=None, description="Keep audio pitch unchanged when speeding/slowing (default true).")
-    ripple: bool = Field(default=False, description="Shift downstream clips on the same track to close or open the duration delta (uniform playback_rate only).")
+    ripple: bool = Field(default=False, description="Shift downstream clips on the same track (uniform playback_rate only).")
 
     @model_validator(mode="after")
     def _validate_speed_mode(self):
-        if self.playback_rate is not None and self.ramp_preset is not None:
-            raise ValueError("Provide either uniform playback_rate or ramp_preset, not both.")
-        if self.playback_rate is None and self.ramp_preset is None:
-            raise ValueError("Provide either playback_rate or ramp_preset ('ramp_in_slow', 'ramp_beat_dip', 'ramp_whip_out').")
+        modes = sum(v is not None for v in (self.playback_rate, self.ramp_preset, self.curve))
+        if modes != 1:
+            raise ValueError("Provide exactly one of playback_rate, ramp_preset, or curve.")
         return self
 
 
@@ -346,7 +387,7 @@ class SetColorGradeArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scope: Literal["composition", "clip"] = "composition"
     clip_id: str | None = Field(default=None, min_length=1, max_length=64)
-    preset_id: ColorGradePresetId | None = Field(default=None, description="Optional Top 10 preset from search_color_grades.")
+    preset_id: ColorGradePresetId | None = Field(default=None, description="Optional cinematic color grade preset.")
     intensity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     exposure: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
     contrast: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
@@ -586,7 +627,7 @@ class TransitionPatch(BaseModel):
     to_clip_id: str = Field(min_length=1, max_length=64, description="Adjacent incoming clip_id on the same visual track.")
     kind: TransitionKind = Field(
         default="crossfade",
-        description="Transition style from the 13 Golden Transitions (call search_transitions to browse): 'crossfade', 'dip_to_black', 'dip_to_white', 'luma_fade', 'whip_pan', 'whip_pan_up', 'zoom_through', 'zoom_pull', 'film_flash', 'wipe_reveal', 'split_open', 'iris_focus', or 'glitch_slice'.",
+        description="Transition kind (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice).",
     )
     duration_seconds: float = Field(
         default=0.4, ge=0.1, le=2.0, allow_inf_nan=False,
@@ -600,7 +641,7 @@ class SetTransitionArgs(BaseModel):
     to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Adjacent incoming clip_id for a single transition.")
     kind: TransitionKind = Field(
         default="crossfade",
-        description="Transition style from the 13 Golden Transitions (call search_transitions to browse): 'crossfade', 'dip_to_black', 'dip_to_white', 'luma_fade', 'whip_pan', 'whip_pan_up', 'zoom_through', 'zoom_pull', 'film_flash', 'wipe_reveal', 'split_open', 'iris_focus', or 'glitch_slice'.",
+        description="Transition kind (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice).",
     )
     duration_seconds: float = Field(
         default=0.4, ge=0.1, le=2.0, allow_inf_nan=False,
@@ -736,7 +777,7 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
     )
     preset_id: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
         default=None,
-        description="Optional text style preset from search_text_presets—pick one if it fits the vibe, or omit completely and style font/color/size/motion freely yourself.",
+        description="Optional text style preset—omit to style font/color/size/motion freely.",
     )
     font_id: FontId | None = Field(
         default=None,
@@ -750,14 +791,20 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
             return canonical_text_preset_id(value)
         return value
     font_size: int | None = Field(default=None, gt=0, le=400, description="Optional font size in canvas pixels.")
+    weight: Literal[400, 500, 600, 700, 800, 900] | None = Field(default=None, description="Optional font weight (400..900).")
+    letter_spacing: float | None = Field(default=None, ge=-0.2, le=0.5, allow_inf_nan=False, description="Optional letter-spacing in em [-0.2..0.5].")
+    line_height: float | None = Field(default=None, gt=0.5, le=3.0, allow_inf_nan=False, description="Optional line-height multiplier (e.g. 1.15).")
+    text_transform: Literal["none", "uppercase"] | None = None
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional text fill hex color override.")
     highlight_color: str | None = Field(
         default=None, pattern=r"^#[0-9a-fA-F]{6}$",
-        description="Optional active-word highlight hex color for karaoke_focus (defaults to style accent or #FACC15).",
+        description="Optional active-word highlight hex color for karaoke_focus.",
     )
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional pill/chip background hex color.")
-    background_mode: TextBackgroundMode | None = Field(default=None, description="Backplate shape. Use line for individual caption lines or tape, slant or brush for a cut edge.")
+    background_mode: TextBackgroundMode | None = Field(default=None, description="Backplate shape: box, pill, line, tape, slant or brush.")
     background_opacity: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional background opacity in [0, 1].")
+    background_radius: float | None = Field(default=None, ge=0.0, le=999.0, allow_inf_nan=False, description="Optional background corner radius in px.")
+    background_padding: tuple[float, float] | None = Field(default=None, description="Optional [px_x, px_y] background padding.")
     align: Literal["left", "center", "right"] | None = Field(default=None, description="Optional horizontal text alignment.")
     secondary_line_scale: float | None = Field(
         default=None, ge=0.4, le=1.0,
@@ -766,6 +813,8 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
 
     @model_validator(mode="after")
     def _validate_mode(self):
+        if self.spans and self.text is None:
+            self.text = "".join(span.text for span in self.spans)
         has_text = self.text is not None
         has_audio = self.from_audio_clip_id is not None
         if self.spans:
@@ -814,7 +863,7 @@ class EditTextArgs(_EditorTextTreatment):
     )
     preset_id: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
         default=None,
-        description="Optional text style preset from search_text_presets—pick one if it fits the vibe, or omit completely and style font/color/size/motion freely yourself.",
+        description="Optional text style preset—omit to style font/color/size/motion freely.",
     )
     font_id: FontId | None = Field(
         default=None,
@@ -839,6 +888,10 @@ class EditTextArgs(_EditorTextTreatment):
         default=None, gt=0, le=400,
         description="Optional font size override in canvas pixels.",
     )
+    weight: Literal[400, 500, 600, 700, 800, 900] | None = None
+    letter_spacing: float | None = Field(default=None, ge=-0.2, le=0.5, allow_inf_nan=False)
+    line_height: float | None = Field(default=None, gt=0.5, le=3.0, allow_inf_nan=False)
+    text_transform: Literal["none", "uppercase"] | None = None
     background: str | None = Field(
         default=None, pattern=r"^#[0-9a-fA-F]{6}$",
         description="Optional background pill/chip hex color override.",
@@ -855,6 +908,8 @@ class EditTextArgs(_EditorTextTreatment):
         default=None, ge=0.0, le=1.0,
         description="Optional background opacity in [0, 1].",
     )
+    background_radius: float | None = Field(default=None, ge=0.0, le=999.0, allow_inf_nan=False)
+    background_padding: tuple[float, float] | None = None
     align: Literal["left", "center", "right"] | None = Field(
         default=None,
         description="Optional horizontal text alignment override.",
@@ -895,6 +950,7 @@ class EditTextArgs(_EditorTextTreatment):
 class InspectTimelineArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     offset: int = Field(default=0, ge=0, description="First clip index, starting at zero.")
+    version_id: UUID | None = Field(default=None, description="Optional specific saved composition_version_id to inspect instead of the current head.")
 
 
 class ClipArgs(BaseModel):
@@ -910,14 +966,6 @@ class InspectClipArgs(ClipArgs):
         description="Optional exclusive source-second end for measured audio events inside this clip.")
     include_word_timings: bool = Field(default=False,
         description="Read absolute composition seconds for every audible ASR or aligned narration word, gaps and speaking intervals.")
-
-
-class ExtendStillArgs(ClipArgs):
-    seconds: float = Field(gt=0, allow_inf_nan=False, description="Additional seconds of the final still.")
-
-
-class BindClipSourceArgs(ClipArgs):
-    source_id: UUID = Field(description="Fixed project snapshot to bind to this pending media clip.")
 
 
 class SplitClipArgs(ClipArgs, OnsetAnchor):
@@ -990,69 +1038,36 @@ class MoveClipArgs(TemporalTargetArgs):
     )
 
 
-class ObjectArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    id: str = Field(
-        min_length=1, max_length=64, description="Visual object_id returned by inspection."
-    )
-
-
-class TranslateArgs(ObjectArgs):
-    x: float = Field(
-        allow_inf_nan=False,
-        description="Absolute offset of the layout box in canvas pixels, positive right. 0 restores its layout x.",
-    )
-    y: float = Field(
-        allow_inf_nan=False,
-        description="Absolute offset of the layout box in canvas pixels, positive down. 0 restores its layout y.",
-    )
-
-
-class ScaleArgs(ObjectArgs):
-    value: float = Field(
-        gt=0,
-        allow_inf_nan=False,
-        description="Absolute scale relative to layout size, 1 = original. Preserve origin and position.",
-    )
-
-
-KeyframeNumber = Annotated[float, Field(strict=True, allow_inf_nan=False)]
-
-
-class SetKeyframeArgs(ClipArgs):
-    animation_id: str = Field(min_length=1, max_length=64)
-    at: int = Field(ge=0, strict=True, description="Existing clip-local tick from inspect_clip.")
-    value: KeyframeNumber | tuple[KeyframeNumber, KeyframeNumber] = Field(
-        description="Absolute scale multiplier or animated [x, y] offset added to the static transform. "
-                    "In canvas pixels, positive x moves the object right and positive y moves it down."
-    )
-
-
 EditItem = TypeVar("EditItem", bound=BaseModel)
 MAX_TRACK_EDIT_ITEMS = 64
 
 
-class TrackEditItems(BaseModel, Generic[EditItem]):
+class TrackEdit(BaseModel, Generic[EditItem]):
+    """Unified single-or-batch edit wrapper with a flat single-branch JSON schema."""
+
     model_config = ConfigDict(extra="forbid")
-    items: list[EditItem] = Field(min_length=1, max_length=MAX_TRACK_EDIT_ITEMS,
-        description="Edits in one call, committed atomically when placed on the timeline.")
-
-
-class TrackEdit(RootModel[EditItem | TrackEditItems[EditItem]], Generic[EditItem]):
-    model_config = ConfigDict(json_schema_extra={"type": "object"})
+    items: list[EditItem] = Field(
+        min_length=1,
+        max_length=MAX_TRACK_EDIT_ITEMS,
+        description="1–64 edits committed atomically in one version (a single flat edit object is also accepted).",
+    )
 
     @model_validator(mode="before")
     @classmethod
-    def _parse_batch(cls, value):
-        if isinstance(value, dict) and "items" in value:
-            item_type = cls.__pydantic_generic_metadata__["args"][0]
-            return TrackEditItems[item_type].model_validate(value)
+    def _parse_single_or_batch(cls, value):
+        if isinstance(value, dict) and "items" not in value:
+            return {"items": [value]}
+        if isinstance(value, BaseModel) and not isinstance(value, TrackEdit):
+            return {"items": [value]}
         return value
+
+
+TrackEditItems = TrackEdit
 
 
 def _editor_tool(name, description, args, key, *, receipt_kind=None):
     if issubclass(args, TrackEdit):
-        description += f" Supply one edit or an items array (1–{MAX_TRACK_EDIT_ITEMS}) for one atomic version. Inspect the saved timeline for individual clip handles."
+        description += f" Accepts a single edit or items[1..{MAX_TRACK_EDIT_ITEMS}] in one atomic version."
     return ChatTool(
         name,
         description,
@@ -1072,78 +1087,70 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
 
 EDITOR_TOOLS = (
     _editor_tool(
-        "extend_still", "Extend the closing static image, shape or title by additional seconds. Other tracks retain their duration.",
-        ExtendStillArgs, "extendStill",
-    ),
-    _editor_tool(
         "export_video", "Export the selected, previewed version as a formal 1080p MP4 and automatically deliver it directly to Chat.",
         ExportVideoArgs, "exportVideo",
     ),
-    _editor_tool("bind_clip_source", "Bind a verified aligned recording to its pending speech clip. Inspect the saved version before export.",
-                 BindClipSourceArgs, "bindClipSource"),
-    _editor_tool("insert_scene_program", "Add audited motion graphics by scene_id or start_seconds. For a new timeline, specify its first time window with end_seconds.",
-                 TrackEdit[SceneProgramArgs], "insertSceneProgram"),
-    _editor_tool("update_scene_program", "Replace the complete drawing on an existing scene program. Read its source with inspect_clip using the program clip_id.",
-                 TrackEdit[SceneProgramArgs], "updateSceneProgram"),
+    _editor_tool(
+        "insert_scene_program",
+        "Create or replace audited motion graphics (canvas2d/svg/webgl) by scene_id or start_seconds (upsert). For a new timeline, specify end_seconds.",
+        TrackEdit[SceneProgramArgs], "insertSceneProgram",
+    ),
     _editor_tool("insert_shape", "Place a vector annotation or Lucide sticker in a canvas-pixel box. Set rough for seeded hand drawing. Path coordinates are local pixels.",
                  TrackEdit[InsertShapeArgs], "insertShape"),
     _editor_tool("edit_shape", "Patch a shape or sticker in place. Omitted geometry, paint and layout are preserved.",
-                 EditShapeArgs, "editShape"),
+                 TrackEdit[EditShapeArgs], "editShape"),
     _editor_tool(
         "insert_visual",
-        "Place a fixed project image OR video snapshot above existing footage for a timeline window (supports PiP presets, split-screen, custom normalized box, source crop, rounded corners/border/shadow, blend_mode, mirror flip, video source window and playback_rate). Use the returned clip_id for later update_visual, animate_object, or set_mask refinements.",
+        "Place a fixed project image OR video snapshot for a timeline window (PiP/split/fullscreen/custom box, crop, rounded corners/border/shadow, blend_mode, flip, playback_rate, plus optional inline mask, motion_preset, color_grade).",
         TrackEdit[InsertVisualArgs], "insertVisual",
     ),
     _editor_tool(
         "update_visual",
-        "Patch appearance on one existing visual clip in place (layout_preset/box, crop, corner_radius, border, shadow, blend_mode, flip_x/flip_y, opacity, fit, or video muted/gain_db) without touching untouched fields, keyframes, or clip_id.",
+        "Patch appearance or static transform (layout_preset/box, crop, corner_radius/border/shadow, blend_mode, x/y/scale/rotation, flip_x/flip_y, opacity, fit, or video muted/gain_db) on existing visual clips in place.",
         TrackEdit[UpdateVisualArgs], "updateVisual",
     ),
     _editor_tool(
         "set_layer_order",
-        "Move a visual clip's stacking layer ('above'/'below' a reference_clip_id, 'to_back', or 'below_captions'), splitting its track automatically when needed while protecting subtitles.",
+        "Move a visual clip's stacking layer ('above'/'below' a reference_clip_id, 'to_back', or 'below_captions'), protecting subtitles.",
         TrackEdit[SetLayerOrderArgs], "setLayerOrder",
     ),
     _editor_tool(
         "animate_object",
-        "Apply a curated motion preset (preset_id from search_motion_presets, compiled into standard editable keyframes/mask) OR create/update/clear custom clip-local second-based keyframes on any visual/audio property (transform.position relative offset px, transform.scale/rotation absolute, opacity, filter.blur/motion_blur/bloom, color_grade.intensity/saturation, mask.progress/center/size/feather, audio.gain) with easing presets or cubic-bezier curves. Preserves other animated properties on the clip.",
+        "Apply an optional motion preset OR author clip-local keyframes on any property (transform.position/scale/rotation, opacity, filter.blur/motion_blur/bloom, color_grade.intensity/saturation, mask.progress/center/size/feather, text.letter_spacing/color/weight/stroke_width, path.reveal, audio.gain) with easing presets or cubic-bezier.",
         TrackEdit[AnimateObjectArgs], "animateObject",
     ),
     _editor_tool(
         "set_mask",
-        "Apply or clear a declarative geometric mask (rect, circle, ellipse, pill, linear_wipe, polygon, or none) with normalized center/size, feather_px, angle_deg, invert, and optional wipe_in_seconds/wipe_out_seconds compiled into standard mask.progress keyframes.",
+        "Apply or clear a declarative geometric mask (rect, circle, ellipse, pill, linear_wipe, polygon, or none) with normalized center/size, feather_px, angle_deg, invert, and optional wipe_in_seconds/wipe_out_seconds.",
         TrackEdit[SetMaskArgs], "setMask",
     ),
     _editor_tool(
         "set_clip_speed",
-        "Apply a uniform playback_rate (0.25x–4.0x with optional ripple) OR an FCP/Resolve speed ramp curve (ramp_preset: 'ramp_in_slow', 'ramp_beat_dip', 'ramp_whip_out', compiled into source_time_curve without shifting clip duration) with preserve_pitch (default true).",
-        SetClipSpeedArgs, "setClipSpeed",
+        "Apply uniform playback_rate (0.25x–4.0x, optional ripple), a speed ramp preset ('ramp_in_slow', 'ramp_beat_dip', 'ramp_whip_out'), or a custom normalized speed curve without shifting clip duration.",
+        TrackEdit[SetClipSpeedArgs], "setClipSpeed",
     ),
     _editor_tool(
         "set_color_grade",
-        "Apply, fine-tune, or clear parameterized film/cinematic color grading across the whole composition (scope='composition') or a single video/image clip (scope='clip'). Pass preset_id from search_color_grades and/or individual parameter tweaks (intensity, exposure, contrast, saturation, temperature, tint, vignette, grain) without overwriting untouched fields.",
-        SetColorGradeArgs, "setColorGrade",
+        "Apply, fine-tune, or clear cinematic color grading across the whole composition (scope='composition') or clips (scope='clip') via preset_id and/or exposure/contrast/saturation/temperature/tint/vignette/grain.",
+        TrackEdit[SetColorGradeArgs], "setColorGrade",
     ),
     _editor_tool(
         "inspect_source_frames",
-        "Sample up to 6 real frames with a normalized (0.25 / 0.5 / 0.75) coordinate grid from an uploaded project video asset or prepared video snapshot so you can inspect framing, subject centers (e.g. circular match-cut alignment), and bad takes before cutting.",
+        "Sample up to 6 real frames with a normalized (0.25 / 0.5 / 0.75) coordinate grid from an uploaded project video asset or prepared video snapshot.",
         InspectSourceFramesArgs, "inspectSourceFrames",
     ),
     _editor_tool(
-        "insert_audio", "Place audio from a fixed audio or video snapshot on the current timeline at original speed. Use narration_alignment_id for cross-scene dialogue, optionally with synced captions.",
+        "insert_audio", "Place audio from a fixed audio/video snapshot, library music_id, or sfx_slug. role='music' defaults start_seconds to 0 and loops to composition end. Use narration_alignment_id for cross-scene dialogue with optional synced captions.",
         TrackEdit[InsertAudioArgs], "insertAudio",
     ),
     _editor_tool(
         "edit_audio_clip",
-        "Update absolute gain_db (e.g. -24 to -26 dB for BGM under narration, -17 to -13 dB for SFX accents), replace source_id, and/or set smooth fade_in_seconds, fade_out_seconds, or duck_windows (compiled to audio.gain keyframes) on one existing audio clip only, preserving object_id and all other clips. "
-        "For relative gain requests (e.g. '-3 dB'), compute once from the pre-turn clip gain_db and check already_saved_this_turn so the delta is never applied twice.",
-        EditAudioClipArgs, "editAudioClip",
+        "Update absolute gain_db, replace source_id, and/or set fade_in_seconds, fade_out_seconds, or duck_windows on existing audio clips.",
+        TrackEdit[EditAudioClipArgs], "editAudioClip",
     ),
     _editor_tool(
         "insert_sfx",
-        "Add a built-in library sound effect (local, zero credits, no external AI) from search_sfx_library directly onto the timeline effect track. "
-        "When a composition already exists, pass either place_at_seconds for onset or align_peak_at_seconds to lock the peak to a cut (plus optional gain_db, typically -14 to -10 dB under narration). "
-        "Use target_duration_ms to fit a transition length, tune to shape pitch/envelope/room, or pass base_clip_id to tweak an existing SFX clip while inheriting its recipe and seed. Returns acoustic metrics (duration_ms, peak_offset_ms, spectral_centroid_hz, peak_dbfs).",
+        "Add a local zero-credit SFX from search_sfx_library onto the effect track with place_at_seconds or align_peak_at_seconds.",
         TrackEdit[GenerateSfxArgs], "insertSfx",
     ),
     _editor_tool(
@@ -1153,24 +1160,22 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_text",
-        "Insert timed native text or derive captions from aligned audio. Direct spans must concatenate to text. Combine strokes (outer to inner, widths in pixels per band), shadows, gradient, background, SVG path and staggered motion.",
+        "Insert timed native text (spans auto-derive text if omitted) or derive captions from aligned audio. Full control over font, size, weight, letter_spacing, line_height, text_transform, strokes, shadows, gradient, background, SVG path and staggered motion.",
         TrackEdit[InsertTextArgs], "insertText",
     ),
     _editor_tool(
         "edit_text",
-        "Edit native text or styling atomically. Spans and copy target a single clip. Omit treatment fields to keep them, pass null to clear. all_derived_captions preserves independent captions.",
+        "Edit native text or styling atomically across a clip, clip list, scenes, track, or all_derived_captions.",
         TrackEdit[EditTextArgs], "editText",
     ),
     _editor_tool(
         "set_transition",
-        "Add or update a centered transition from the 13 Golden Transitions (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice; browse with search_transitions) between two adjacent full-canvas opaque clips on the same visual track.",
+        "Add or update centered transitions (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice) between adjacent clips on the same visual track.",
         SetTransitionArgs, "setTransition",
     ),
     _editor_tool(
         "extract_subject",
-        "Extract people from a full fixed portrait image or video locally for zero credits. "
-        "Returns a transparent, silent library source (asset_id, snapshot_id, digest, dimensions). "
-        "Use insert_visual to place it. A clip selects its original source before edits.",
+        "Extract people from a fixed portrait image or video locally for zero credits. Returns a transparent source for insert_visual.",
         ExtractSubjectArgs, "extractSubject",
     ),
     _editor_tool(
@@ -1185,73 +1190,54 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "generate_voice",
-        "Record one standalone narration clip using a permanent library voice_id (from search_voices/design_voice). Use one continuous recording for cross-scene speech, then place it with insert_audio(role='dialogue').",
+        "Record one standalone narration clip using a permanent library voice_id (from search_voices/design_voice). Place with insert_audio(role='dialogue').",
         GenerateVoiceArgs,
         "recordVoice",
     ),
     _editor_tool(
         "design_voice",
-        "Design a new custom MiniMax voiceprint via /voice_design and persist it permanently into the user's voices library with reference audio backup. Call search_voices first and reuse an existing voice whenever suitable.",
+        "Design a new custom MiniMax voiceprint via /voice_design and persist it permanently into the user's voices library. Call search_voices first to reuse existing voices.",
         DesignVoiceArgs,
         "recordVoice",
     ),
     _editor_tool(
         "inspect_timeline",
-        "Read scenes with stable scene IDs and time windows, clips in timeline order, their tracks, scene numbers, source windows and spatial object IDs.",
+        "Read scenes, clips in timeline order, tracks, source windows and spatial object IDs on the current head (or optional version_id).",
         InspectTimelineArgs,
         "inspectClips",
     ),
     _editor_tool(
         "inspect_clip",
-        "Inspect one clip, its layout, transform, whole-object scale and position keyframes (clip-local ticks) and same-track neighbors on the current version. Bound audio/video clips include measured onsets and quiet intervals in source seconds.",
+        "Inspect one clip, its layout, transform, animations (clip-local ticks/seconds) and same-track neighbors. Bound audio/video clips include measured onsets and quiet intervals.",
         InspectClipArgs,
         "inspectClip",
     ),
     _editor_tool(
         "remove_clip",
-        "Remove clips or whole scenes in one version. Use scene_ids for complete acts and ripple='forward' "
-        "to close the gaps. Other clips keep their positions by default. Preview first when asked.",
+        "Remove clips or whole scenes in one version. Use ripple='forward' to close gaps.",
         TemporalTargetArgs, "removeClip",
     ),
     _editor_tool(
         "split_clip",
-        "Split a clip and its linked media at a clip-local second. Save one version.",
+        "Split clips and linked media at clip-local seconds or onset_index in one version.",
         TrackEdit[SplitClipArgs],
         "splitClip",
     ),
     _editor_tool(
         "trim_clip",
-        "Keep a subrange measured from this clip's start. Crop linked fixed sources at 1x. Use ripple='forward' to shift following clips. Reject broken transitions or loss of a linked member.",
+        "Trim a clip to [start, end] clip-local seconds (or extend an unanimated still/text/shape clip past its current duration). Use ripple='forward' to shift downstream clips.",
         TrimClipArgs,
         "trimClip",
     ),
     _editor_tool(
         "move_clip",
-        "Move a clip, complete scene, or selection to start_seconds as one unit. Preserve relative timing, linked media and valid cuts. Use ripple='forward' to shift downstream content.",
+        "Move a clip, scene, or selection to start_seconds as one unit. Use ripple='forward' to shift downstream content.",
         MoveClipArgs,
         "moveClip",
     ),
     _editor_tool(
-        "set_keyframe",
-        "Change the value of one existing whole-object scale or position keyframe on the inspected clip. "
-        "Inspect its animation ID and local tick first. Preview the affected motion before and after adjusting it.",
-        SetKeyframeArgs, "setKeyframe",
-    ),
-    _editor_tool(
-        "translate",
-        "Set one visual object's static offset relative to its layout box. Preserve other objects and time. Reject an animated position.",
-        TranslateArgs,
-        "translate",
-    ),
-    _editor_tool(
-        "scale",
-        "Set one visual object's static scale around its existing origin. Preserve other objects, including subtitles. Reject animated scale.",
-        ScaleArgs,
-        "scale",
-    ),
-    _editor_tool(
         "preview_range",
-        "Review the saved draft using a sampled contact sheet and measured voice, music, SFX and foley levels. Omit ranges for the whole film. For playback in Chat set emit_clip=true.",
+        "Review the saved draft using a sampled contact sheet and measured audio levels. Omit ranges for the whole film. Set emit_clip=true for Chat playback.",
         PreviewRangeArgs,
         "previewRange",
     ),
@@ -1261,11 +1247,7 @@ WRITE_TOOLS = {
     t.name: t
     for t in EDITOR_TOOLS
     if t.name == "remove_clip" or (issubclass(t.params_model, TrackEdit) and t.name != "insert_sfx") or t.params_model in (
-        TrimClipArgs, MoveClipArgs, TranslateArgs, ScaleArgs, SetKeyframeArgs,
-        SceneProgramArgs, InsertShapeArgs, EditShapeArgs, UpdateVisualArgs, SetLayerOrderArgs,
-        SetClipSpeedArgs, SetColorGradeArgs,
-        EditAudioClipArgs,
-        ConfigureTimelineArgs, EditTextArgs, SetTransitionArgs, ExtendStillArgs, BindClipSourceArgs,
+        TrimClipArgs, MoveClipArgs, ConfigureTimelineArgs, SetTransitionArgs,
     )
 }
 
@@ -1617,6 +1599,9 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             args.layer != "below_captions",
             args.source_start_seconds is not None,
             args.source_end_seconds is not None,
+            args.mask is not None,
+            args.motion_preset is not None,
+            args.color_grade is not None,
         ])
         if not has_advanced:
             start = _ticks(args.start_seconds, rate)
@@ -1669,6 +1654,56 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             )
             if args.end_onset_index is not None and ops[-1].clip.range.end != _ticks(args.end_seconds, rate):
                 raise ValueError("The video source window must fit the indexed end frame.")
+            if ops and isinstance(ops[-1], AddClip) and (args.color_grade or args.mask or args.motion_preset):
+                new_clip = ops[-1].clip
+                if args.color_grade is not None:
+                    from app.editing.color_grades import color_grade_from_preset
+
+                    new_clip = new_clip.model_copy(
+                        update={"object": new_clip.object.model_copy(update={"color_grade": color_grade_from_preset(args.color_grade)})}
+                    )
+                if args.mask is not None:
+                    from app.editing.advanced_ops import build_set_mask_ops
+
+                    mask_ops, mask_extra = build_set_mask_ops(
+                        content,
+                        new_clip,
+                        shape=args.mask.shape,
+                        center=args.mask.center,
+                        size=args.mask.size,
+                        corner_radius=args.mask.corner_radius,
+                        angle_deg=args.mask.angle_deg,
+                        progress=args.mask.progress,
+                        feather_px=args.mask.feather_px,
+                        invert=args.mask.invert,
+                        points=args.mask.points,
+                        wipe_in_seconds=args.mask.wipe_in_seconds,
+                        wipe_out_seconds=args.mask.wipe_out_seconds,
+                    )
+                    if mask_ops and isinstance(mask_ops[0], UpdateClip):
+                        upd = mask_ops[0]
+                        new_clip = new_clip.model_copy(update={
+                            **({"object": upd.object} if upd.object is not None else {}),
+                            **({"animations": upd.animations} if upd.animations is not None else {}),
+                        })
+                    visual_extra["mask"] = mask_extra.get("mask")
+                if args.motion_preset is not None:
+                    from app.editing.motion_presets import compile_motion_preset_ops
+
+                    mp_ops, mp_extra = compile_motion_preset_ops(
+                        content,
+                        new_clip,
+                        preset_id=args.motion_preset,
+                        intensity=args.motion_intensity,
+                    )
+                    if mp_ops and isinstance(mp_ops[0], UpdateClip):
+                        upd = mp_ops[0]
+                        new_clip = new_clip.model_copy(update={
+                            **({"object": upd.object} if upd.object is not None else {}),
+                            **({"animations": upd.animations} if upd.animations is not None else {}),
+                        })
+                    visual_extra["motion_preset"] = mp_extra.get("preset_id")
+                ops[-1] = AddClip(op="add_clip", track_id=ops[-1].track_id, clip=new_clip)
             extra.update(visual_extra)
     elif isinstance(args, InsertAudioArgs):
         from app.editing.revisions import fixed_audio_ops
@@ -1781,11 +1816,17 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 preset_id=args.preset_id,
                 font_id=args.font_id,
                 font_size=args.font_size,
+                weight=args.weight,
+                letter_spacing=args.letter_spacing,
+                line_height=args.line_height,
+                text_transform=args.text_transform,
                 color=args.color,
                 highlight_color=args.highlight_color,
                 background=args.background,
                 background_mode=args.background_mode,
                 background_opacity=args.background_opacity,
+                background_radius=args.background_radius,
+                background_padding=args.background_padding,
                 align=args.align,
                 secondary_line_scale=args.secondary_line_scale,
             )
@@ -1813,11 +1854,17 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 preset_id=args.preset_id,
                 font_id=args.font_id,
                 font_size=args.font_size,
+                weight=args.weight,
+                letter_spacing=args.letter_spacing,
+                line_height=args.line_height,
+                text_transform=args.text_transform,
                 color=args.color,
                 highlight_color=args.highlight_color,
                 background=args.background,
                 background_mode=args.background_mode,
                 background_opacity=args.background_opacity,
+                background_radius=args.background_radius,
+                background_padding=args.background_padding,
                 align=args.align,
                 secondary_line_scale=args.secondary_line_scale,
             )
@@ -1903,6 +1950,10 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             shadow=args.shadow,
             clear_frame=args.clear_frame,
             blend_mode=args.blend_mode,
+            x=args.x,
+            y=args.y,
+            scale=args.scale,
+            rotation=args.rotation,
             flip_x=args.flip_x,
             flip_y=args.flip_y,
             opacity=args.opacity,
@@ -1910,6 +1961,152 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             gain_db=args.gain_db,
         )
         extra.update(extra_patch)
+    elif isinstance(args, EditShapeArgs):
+        target = clips.get(args.clip_id)
+        if target is None or not isinstance(target.object, ShapeObject):
+            raise ValueError("Select an existing native shape or sticker.")
+        geo_patch: dict[str, Any] = {}
+        if args.geometry is not None:
+            dumped = args.geometry.model_dump(mode="json", exclude_unset=True)
+            geo_patch = {key: dumped.get(key) for key in args.geometry.model_fields_set}
+        updated = ShapeObject.model_validate({
+            **target.object.model_dump(),
+            **geo_patch,
+            "layout": args.layout or target.object.layout,
+        })
+        if updated != target.object:
+            ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
+    elif isinstance(args, SetClipSpeedArgs):
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
+        if args.ramp_preset is not None:
+            from app.editing.motion_presets import compile_speed_ramp_ops
+
+            ops, speed_extra = compile_speed_ramp_ops(
+                content,
+                target,
+                ramp_preset=args.ramp_preset,
+                intensity=args.intensity,
+                preserve_pitch=args.preserve_pitch,
+            )
+        elif args.curve is not None:
+            from app.editing.motion_presets import compile_custom_speed_curve_ops
+
+            ops, speed_extra = compile_custom_speed_curve_ops(
+                content,
+                target,
+                curve_points=[pt.model_dump() for pt in args.curve],
+                preserve_pitch=args.preserve_pitch,
+            )
+        else:
+            from app.editing.advanced_ops import build_set_clip_speed_ops
+
+            assert args.playback_rate is not None
+            ops, speed_extra = build_set_clip_speed_ops(
+                content,
+                target,
+                playback_rate=args.playback_rate,
+                preserve_pitch=args.preserve_pitch,
+                ripple=args.ripple,
+            )
+        extra.update(speed_extra)
+    elif isinstance(args, SetColorGradeArgs):
+        from app.editing.advanced_ops import build_set_color_grade_ops
+
+        target = clips.get(args.clip_id) if args.clip_id else None
+        if args.scope == "clip" and target is None:
+            raise ValueError("scope='clip' requires an existing clip_id.")
+        ops, grade_extra = build_set_color_grade_ops(
+            content,
+            scope=args.scope,
+            clip=target,
+            preset_id=args.preset_id,
+            clear=args.clear,
+            overrides={
+                "intensity": args.intensity,
+                "exposure": args.exposure,
+                "contrast": args.contrast,
+                "saturation": args.saturation,
+                "temperature": args.temperature,
+                "tint": args.tint,
+                "vignette": args.vignette,
+                "grain": args.grain,
+            },
+        )
+        extra.update(grade_extra)
+    elif isinstance(args, EditAudioClipArgs):
+        from app.editing.revisions import build_audio_gain_animation
+        from app.editing.timing import output_ticks_to_source_ticks, source_ticks_to_output_ticks
+        from app.models.tables import SourceSnapshot
+
+        target = clips.get(args.clip_id)
+        if target is None or target.object.kind != "audio":
+            raise ValueError("Select an existing audio clip to edit.")
+        updated_obj = (
+            target.object.model_copy(update={"gain_db": args.gain_db})
+            if args.gain_db is not None
+            else target.object
+        )
+        old_source_id = str(target.source.snapshot_id) if target.source else None
+        new_source_id = str(args.source_id) if args.source_id is not None else old_source_id
+        update_fields: dict[str, Any] = {}
+        if args.gain_db is not None and updated_obj.gain_db != target.object.gain_db:
+            update_fields["object"] = updated_obj
+        effective_range = target.range
+        if args.source_id is not None and new_source_id != old_source_id:
+            snapshot = await db.get(SourceSnapshot, args.source_id)
+            _require_audio_source(snapshot, project)
+            sources[snapshot.id] = snapshot
+            if snapshot.id not in {b.snapshot_id for b in content.sources}:
+                ops.append(BindSource(op="bind_source", snapshot_id=snapshot.id))
+            limit = max([c.range.end for _, c in entries] + [scene.range.end for scene in content.scenes] + [0])
+            new_out_dur = source_ticks_to_output_ticks(snapshot.duration_ticks, rate)
+            new_end = min(limit, target.range.start + new_out_dur)
+            if new_end <= target.range.start:
+                raise ValueError("The replacement audio does not fit at this clip's start time.")
+            used_source_end = min(
+                snapshot.duration_ticks,
+                output_ticks_to_source_ticks(new_end - target.range.start, rate),
+            )
+            update_fields["source"] = ClipSource(
+                snapshot_id=snapshot.id,
+                snapshot_digest=snapshot.digest,
+                source_range=TimeRange(start=0, end=used_source_end),
+            )
+            if new_end != target.range.end:
+                effective_range = TimeRange(start=target.range.start, end=new_end)
+                update_fields["range"] = effective_range
+        envelope_requested = (
+            args.fade_in_seconds is not None
+            or args.fade_out_seconds is not None
+            or args.duck_windows is not None
+        )
+        if envelope_requested:
+            gain_anim_dict = build_audio_gain_animation(
+                object_id=target.object.object_id,
+                clip_start_ticks=effective_range.start,
+                clip_end_ticks=effective_range.end,
+                timebase=rate,
+                fps_num=content.settings.fps.num,
+                fps_den=content.settings.fps.den,
+                fade_in_seconds=args.fade_in_seconds,
+                fade_out_seconds=args.fade_out_seconds,
+                duck_windows=[w.model_dump() for w in args.duck_windows] if args.duck_windows else None,
+            )
+            kept = [a for a in target.animations if a.property != "audio.gain"]
+            new_animations = [*kept, Animation.model_validate(gain_anim_dict)] if gain_anim_dict else kept
+            if [a.model_dump(mode="json") for a in new_animations] != [a.model_dump(mode="json") for a in target.animations]:
+                update_fields["animations"] = new_animations
+                extra["audio_gain_keyframes"] = len(gain_anim_dict["keyframes"]) if gain_anim_dict else 0
+                extra["fade_in_seconds"] = args.fade_in_seconds
+                extra["fade_out_seconds"] = args.fade_out_seconds
+        extra["gain_db_before"] = target.object.gain_db
+        extra["gain_db_after"] = updated_obj.gain_db
+        extra["source_before"] = old_source_id
+        extra["source_after"] = new_source_id
+        if update_fields:
+            ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id, **update_fields))
     elif isinstance(args, SetLayerOrderArgs):
         from app.editing.advanced_ops import build_set_layer_order_ops
 
@@ -1946,10 +2143,16 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             color=args.color,
             highlight_color=args.highlight_color,
             font_size=args.font_size,
+            weight=args.weight,
+            letter_spacing=args.letter_spacing,
+            line_height=args.line_height,
+            text_transform=args.text_transform,
             background=args.background,
             clear_background=args.clear_background,
             background_mode=args.background_mode,
             background_opacity=args.background_opacity,
+            background_radius=args.background_radius,
+            background_padding=args.background_padding,
             align=args.align,
             secondary_line_scale=args.secondary_line_scale,
             position=args.position,
@@ -2154,9 +2357,6 @@ async def _stage_scene_program(content, item, name, identity, *, replay, surface
         scene = next(s for s in content.scenes if s.scene_id == scene.scene_id)
     if not replay:
         programs = content.timeline.scene_programs or []
-        exists = any(p["scene_id"] == scene.scene_id for p in programs)
-        if exists != (name == "update_scene_program"):
-            raise ValueError("Select insert for an empty scene or update for an existing program.")
         program = await audited_program(item.model_copy(update={"scene_id": scene.scene_id}))
         content.timeline.scene_programs = [p for p in programs if p["scene_id"] != scene.scene_id] + [program]
         scene.visual_description = None
@@ -2176,7 +2376,8 @@ async def edit_clip(
         args = TemporalTargetArgs(clip_id=args.clip_id)
     tool = WRITE_TOOLS.get(name)
     if tool and issubclass(tool.params_model, TrackEdit):
-        args = tool.params_model.model_validate(args).root
+        validated = tool.params_model.model_validate(args)
+        args = validated.items[0] if len(validated.items) == 1 else validated
     elif not tool or not isinstance(args, tool.params_model):
         raise ValueError("Arguments do not match this editor operation.")
     identity = uuid5(opening_id, call_id)
@@ -2239,11 +2440,11 @@ async def edit_clip(
     ops = []
     target = None
     candidate = None
-    if name in {"insert_scene_program", "update_scene_program"}:
-        items = args.items if isinstance(args, TrackEditItems) else [args]
+    if name == "insert_scene_program":
+        items = args.items if isinstance(args, TrackEdit) else [args]
         candidate = content_of(previous) if previous else content.model_copy(deep=True)
         prepinned: set[int] = set()
-        if not previous and name == "insert_scene_program" and len(items) > 1:
+        if not previous and len(items) > 1:
             main_end = _main_visual_end(candidate)
             for index, item in enumerate(items):
                 if item.end_seconds is None:
@@ -2274,15 +2475,15 @@ async def edit_clip(
                     replay=bool(previous), surface_prepinned=index in prepinned,
                 )
             except ValueError as exc:
-                if isinstance(args, TrackEditItems):
+                if isinstance(args, TrackEdit):
                     raise ValueError(f"items[{index}]: {exc}") from exc
                 raise
             summaries.append(summary)
-        if isinstance(args, TrackEditItems):
+        if isinstance(args, TrackEdit):
             extra["scene_programs"] = summaries
         else:
             extra["scene_program"] = summaries[0]
-    elif isinstance(args, TrackEditItems):
+    elif isinstance(args, TrackEdit):
         # Replaying a committed batch needs only the original fingerprint and
         # immutable versions, even when the underlying asset has since changed.
         if previous:
@@ -2296,145 +2497,6 @@ async def edit_clip(
         ops, extra, target = await _track_item_ops(
             db, project, content, args, identity, {}, historical_split=bool(previous and not prior),
         )
-    elif isinstance(args, BindClipSourceArgs):
-        from app.tools.video.export import bind_clip_source_ops
-
-        target = clips.get(args.clip_id)
-        ops = await bind_clip_source_ops(db, project, content, target, args.source_id)
-    elif isinstance(args, EditShapeArgs):
-        target = clips.get(args.clip_id)
-        if target is None or not isinstance(target.object, ShapeObject):
-            raise ValueError("Select an existing native shape or sticker.")
-        updated = ShapeObject.model_validate({
-            **target.object.model_dump(), **(wire_args["geometry"] or {}),
-            "layout": args.layout or target.object.layout,
-        })
-        if updated != target.object:
-            ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
-    elif isinstance(args, SetClipSpeedArgs):
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        if args.ramp_preset is not None:
-            from app.editing.motion_presets import compile_speed_ramp_ops
-
-            ops, speed_extra = compile_speed_ramp_ops(
-                content,
-                target,
-                ramp_preset=args.ramp_preset,
-                intensity=args.intensity,
-                preserve_pitch=args.preserve_pitch,
-            )
-        else:
-            from app.editing.advanced_ops import build_set_clip_speed_ops
-
-            assert args.playback_rate is not None
-            ops, speed_extra = build_set_clip_speed_ops(
-                content,
-                target,
-                playback_rate=args.playback_rate,
-                preserve_pitch=args.preserve_pitch,
-                ripple=args.ripple,
-            )
-        extra.update(speed_extra)
-    elif isinstance(args, SetColorGradeArgs):
-        from app.editing.advanced_ops import build_set_color_grade_ops
-
-        target = clips.get(args.clip_id) if args.clip_id else None
-        if args.scope == "clip" and target is None:
-            raise ValueError("scope='clip' requires an existing clip_id.")
-        ops, grade_extra = build_set_color_grade_ops(
-            content,
-            scope=args.scope,
-            clip=target,
-            preset_id=args.preset_id,
-            clear=args.clear,
-            overrides={
-                "intensity": args.intensity,
-                "exposure": args.exposure,
-                "contrast": args.contrast,
-                "saturation": args.saturation,
-                "temperature": args.temperature,
-                "tint": args.tint,
-                "vignette": args.vignette,
-                "grain": args.grain,
-            },
-        )
-        extra.update(grade_extra)
-    elif isinstance(args, EditAudioClipArgs):
-        from app.editing.revisions import build_audio_gain_animation
-        from app.editing.timing import source_ticks_to_output_ticks
-        from app.models.tables import SourceSnapshot
-
-        target = clips.get(args.clip_id)
-        if target is None or target.object.kind != "audio":
-            raise ValueError("Select an existing audio clip to edit.")
-        updated_obj = (
-            target.object.model_copy(update={"gain_db": args.gain_db})
-            if args.gain_db is not None
-            else target.object
-        )
-        old_source_id = str(target.source.snapshot_id) if target.source else None
-        new_source_id = str(args.source_id) if args.source_id is not None else old_source_id
-        update_fields: dict[str, Any] = {}
-        if args.gain_db is not None and updated_obj.gain_db != target.object.gain_db:
-            update_fields["object"] = updated_obj
-        effective_range = target.range
-        if args.source_id is not None and new_source_id != old_source_id:
-
-            snapshot = await db.get(SourceSnapshot, args.source_id)
-            _require_audio_source(snapshot, project)
-            if snapshot.id not in {b.snapshot_id for b in content.sources}:
-                ops.append(BindSource(op="bind_source", snapshot_id=snapshot.id))
-            limit = max([c.range.end for _, c in entries] + [scene.range.end for scene in content.scenes] + [0])
-            new_out_dur = source_ticks_to_output_ticks(snapshot.duration_ticks, rate)
-            new_end = min(limit, target.range.start + new_out_dur)
-            if new_end <= target.range.start:
-                raise ValueError("The replacement audio does not fit at this clip's start time.")
-            from app.editing.timing import output_ticks_to_source_ticks
-
-            used_source_end = min(
-                snapshot.duration_ticks,
-                output_ticks_to_source_ticks(new_end - target.range.start, rate),
-            )
-            update_fields["source"] = ClipSource(
-                snapshot_id=snapshot.id,
-                snapshot_digest=snapshot.digest,
-                source_range=TimeRange(start=0, end=used_source_end),
-            )
-            if new_end != target.range.end:
-                effective_range = TimeRange(start=target.range.start, end=new_end)
-                update_fields["range"] = effective_range
-        envelope_requested = (
-            args.fade_in_seconds is not None
-            or args.fade_out_seconds is not None
-            or args.duck_windows is not None
-        )
-        if envelope_requested:
-            gain_anim_dict = build_audio_gain_animation(
-                object_id=target.object.object_id,
-                clip_start_ticks=effective_range.start,
-                clip_end_ticks=effective_range.end,
-                timebase=rate,
-                fps_num=content.settings.fps.num,
-                fps_den=content.settings.fps.den,
-                fade_in_seconds=args.fade_in_seconds,
-                fade_out_seconds=args.fade_out_seconds,
-                duck_windows=[w.model_dump() for w in args.duck_windows] if args.duck_windows else None,
-            )
-            kept = [a for a in target.animations if a.property != "audio.gain"]
-            new_animations = [*kept, Animation.model_validate(gain_anim_dict)] if gain_anim_dict else kept
-            if [a.model_dump(mode="json") for a in new_animations] != [a.model_dump(mode="json") for a in target.animations]:
-                update_fields["animations"] = new_animations
-                extra["audio_gain_keyframes"] = len(gain_anim_dict["keyframes"]) if gain_anim_dict else 0
-                extra["fade_in_seconds"] = args.fade_in_seconds
-                extra["fade_out_seconds"] = args.fade_out_seconds
-        extra["gain_db_before"] = target.object.gain_db
-        extra["gain_db_after"] = updated_obj.gain_db
-        extra["source_before"] = old_source_id
-        extra["source_after"] = new_source_id
-        if update_fields:
-            ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id, **update_fields))
     elif isinstance(args, SetTransitionArgs):
         items = (
             list(args.transitions)
@@ -2535,12 +2597,13 @@ async def edit_clip(
             op = TemporalEdit(op="temporal_edit", action="move", target=edit_target,
                               ripple=args.ripple, start=start)
         elif edit_target.kind == "clip" and args.ripple == "none":
-            # Preserve the single-clip safety contract and the original revision digest on replay.
-            from app.editing.revisions import RemoveClipOp, expand_revision_op
+            from app.editing.edits import RemoveClip
 
             if related.clip_ids != {args.clip_id}:
                 raise ValueError("Removing this clip would also remove linked clips or derived captions.")
-            ops = expand_revision_op(RemoveClipOp(op="remove_clip", clip_id=args.clip_id), content, facts={})
+            if sum(len(track.clips) for track in content.timeline.tracks) == 1:
+                raise ValueError("delete_clip cannot remove the version's only Clip.")
+            ops = [RemoveClip(op="remove_clip", clip_id=args.clip_id)]
             remaining_end = max((c.range.end for _, c in entries if c.clip_id != args.clip_id), default=0)
             for scene in content.scenes:
                 if scene.range.start < remaining_end < scene.range.end:
@@ -2550,63 +2613,11 @@ async def edit_clip(
             op = TemporalEdit(op="temporal_edit", action="delete", target=edit_target, ripple=args.ripple)
         if action == "delete" and edit_target.kind == "clip":
             extra["removed_clip_id"] = args.clip_id
-    elif isinstance(args, ObjectArgs):
-        target = next((clip for _, clip in entries if clip.object.object_id == args.id), None)
-        if target is None or not getattr(target.object, "transform", None):
-            raise ValueError("Select a visual object with an editable transform.")
-        prop = "transform.scale" if name == "scale" else "transform.position"
-        if any(a.property == prop and a.text_part is None for a in target.animations):
-            raise ValueError(
-                "Keyframes control this property. Its static transform cannot make this edit."
-            )
-        updates = {"scale": args.value} if name == "scale" else {"x": args.x, "y": args.y}
-        transform = target.object.transform.model_copy(update=updates)
-        extra["transform_before"] = target.object.transform.model_dump()
-        extra["transform_after"] = transform.model_dump()
-        if transform == target.object.transform:
-            raise ValueError("The object already has this transform.")
-        op = UpdateClip(
-            op="update_clip",
-            clip_id=target.clip_id,
-            object=target.object.model_copy(update={"transform": transform}),
-        )
     else:
         target = clips.get(args.clip_id)
         if target is None:
             raise ValueError("The selected clip does not exist in this version.")
-        if isinstance(args, SetKeyframeArgs):
-            animations = list(target.animations)
-            animation = next((a for a in animations if a.animation_id == args.animation_id), None)
-            if (animation is None or animation.target_object_id != target.object.object_id
-                    or animation.text_part is not None
-                    or animation.property not in {"transform.scale", "transform.position"}):
-                raise ValueError("Select a whole-object scale or position animation from this clip.")
-            frames = list(animation.keyframes)
-            frame = next((f for f in frames if f.at == args.at), None)
-            if frame is None:
-                raise ValueError("Select an existing keyframe tick from this animation.")
-            if frame.value == args.value:
-                raise ValueError("The keyframe already has this value.")
-            frames[frames.index(frame)] = frame.model_copy(update={"value": args.value})
-            animations[animations.index(animation)] = animation.model_copy(update={"keyframes": frames})
-            op = UpdateClip(op="update_clip", clip_id=target.clip_id, animations=animations)
-            extra["keyframe"] = {"animation_id": animation.animation_id, "property": animation.property,
-                                 "at": frame.at, "before": frame.value, "after": args.value}
-            extra["transform_animations"] = _transform_animations(animations)
-        elif isinstance(args, ExtendStillArgs):
-            if (target.object.kind not in {"text", "image", "shape"} or target.animations
-                    or target.linked_group_id or getattr(target.object, "caption", None)
-                    or (target.source and target.source.source_range)
-                    or target.range.end != timeline_duration(content)):
-                raise ValueError("Select an unanimated, unlinked closing still or title at the end of this work.")
-            end = target.range.end + _ticks(args.seconds, rate)
-            scene = next((s for s in content.scenes if s.scene_id == target.scene_id), None)
-            if scene:
-                ops.append(UpdateScene(op="update_scene", scene_id=scene.scene_id,
-                                       range=TimeRange(start=scene.range.start, end=end)))
-            ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id,
-                                  range=TimeRange(start=target.range.start, end=end)))
-        elif name == "trim_clip":
+        if name == "trim_clip":
             start = target.range.start + _ticks(args.start or 0, rate)
             end = (
                 target.range.start + _ticks(args.end, rate)
@@ -2615,18 +2626,38 @@ async def edit_clip(
             )
             if (start, end) == (target.range.start, target.range.end):
                 raise ValueError("The requested window already covers this clip.")
-            op = TemporalEdit(
-                op="temporal_edit",
-                action="trim",
-                target=EditTarget(kind="clip", id=target.clip_id),
-                start=start,
-                end=end,
-                source_policy="crop_1x", ripple=args.ripple,
-            )
+            # Allow trim_clip to extend unanimated static stills/text/shapes seamlessly.
+            if (
+                end > target.range.end
+                and start == target.range.start
+                and target.object.kind in {"text", "image", "shape"}
+                and not target.animations
+                and not target.linked_group_id
+                and not getattr(target.object, "caption", None)
+                and not (target.source and target.source.source_range)
+                and args.ripple == "none"
+            ):
+                scene = next((s for s in content.scenes if s.scene_id == target.scene_id), None)
+                if scene and end > scene.range.end:
+                    ops.append(UpdateScene(op="update_scene", scene_id=scene.scene_id,
+                                           range=TimeRange(start=scene.range.start, end=end)))
+                ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id,
+                                      range=TimeRange(start=start, end=end)))
+            else:
+                op = TemporalEdit(
+                    op="temporal_edit",
+                    action="trim",
+                    target=EditTarget(kind="clip", id=target.clip_id),
+                    start=start,
+                    end=end,
+                    source_policy="crop_1x", ripple=args.ripple,
+                )
     attribute_edit = isinstance(args, (
         EditShapeArgs, EditTextArgs, EditAudioClipArgs, ConfigureTimelineArgs, SetColorGradeArgs,
     ))
-    unchanged_batch = isinstance(args, TrackEditItems) and name == "edit_text" and candidate == content
+    unchanged_batch = isinstance(args, TrackEdit) and name in {
+        "edit_text", "edit_shape", "edit_audio_clip", "set_color_grade",
+    } and candidate == content
     if previous:
         provenance, creative_state = previous.skill_provenance, previous.creative_state
     else:
@@ -2701,17 +2732,22 @@ async def edit_clip(
         if c != clips.get(c.clip_id) or (old_layers and old_layers.get(c.clip_id) != (t.track_id, t.order))
     ]
     saved_clips = [c for _, c in changed_entries]
-    if isinstance(args, TrackEditItems):
-        changed = [{"clip_id": c.clip_id, "object_id": c.object.object_id, "kind": c.object.kind,
-                    "start_seconds": c.range.start / rate, "end_seconds": c.range.end / rate}
-                   for c in saved_clips]
+    if isinstance(args, TrackEdit):
+        changed = [{"clip_id": c.clip_id, "object_id": c.object.object_id, "track_id": t.track_id, "kind": c.object.kind,
+                    "start_seconds": round(c.range.start / rate, 4), "end_seconds": round(c.range.end / rate, 4)}
+                   for t, c in changed_entries]
         extra["batch_summary"] = {
             "items": len(args.items),
             "changed_clips": len(changed),
             "added_clips": sum(c.clip_id not in clips for c in saved_clips),
-            "window_seconds": [min(c.range.start for c in saved_clips) / rate,
-                               max(c.range.end for c in saved_clips) / rate] if saved_clips else None,
+            "window_seconds": [round(min(c.range.start for c in saved_clips) / rate, 4),
+                               round(max(c.range.end for c in saved_clips) / rate, 4)] if saved_clips else None,
         }
+        created = [row for row in changed if row["clip_id"] not in clips]
+        if created:
+            extra["created_clips"] = created
+        else:
+            extra["updated_clips"] = [row["clip_id"] for row in changed]
     else:
         origins = await _load_snapshot_origins(db, saved_clips)
         changed = [
@@ -2787,8 +2823,8 @@ async def _save_preview_fingerprint(db, turn):
 async def execute_editor(turn, name, args, *, statements=()):
     from app.chat.editor_media import media_scope_error
 
-    if isinstance(args, TrackEdit):
-        args = args.root
+    if isinstance(args, TrackEdit) and len(args.items) == 1:
+        args = args.items[0]
     text = getattr(turn, "text", "")
     if error := media_scope_error(name, text, statements):
         return ToolObservation(error, ok=False, user_error=error)
@@ -2966,8 +3002,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                 }
             if name in WRITE_TOOLS:
                 group = current_group_id()
-                items = args.items if isinstance(args, TrackEditItems) else [args]
-                if group and any(isinstance(item, (InsertAudioArgs, InsertVisualArgs, BindClipSourceArgs)) and
+                items = args.items if isinstance(args, TrackEdit) else [args]
+                if group and any(isinstance(item, (InsertAudioArgs, InsertVisualArgs)) and
                                  getattr(turn, "_generated_in_response", {}).get(str(item.source_id)) == group
                                  for item in items):
                     raise ValueError("Use the fixed source returned by generation in the next response.")
@@ -3046,8 +3082,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                     elif clip.get("kind") == "shape":
                         entry["geometry"] = clip["geometry"]
                     focused[clip["clip_id"]] = entry
-                if name == "set_keyframe":
-                    focused[args.clip_id]["transform_animations"] = result["transform_animations"]
                 applied = (
                     list(recent.get("applied", []))
                     if recent.get("composition_id") == result["composition_id"]
@@ -3058,17 +3092,15 @@ async def execute_editor(turn, name, args, *, statements=()):
                         "version": result["version"],
                         "tool": name,
                         **({"batch_summary": result["batch_summary"]} if "batch_summary" in result else
-                           {"arguments": args.model_dump(mode="json", exclude_none=True)}),
+                           {"changed_clip_ids": [c["clip_id"] for c in result["changed_clips"][:8]]}),
                     }
-                    if "batch_summary" not in result and name in {"split_clip", "trim_clip", "move_clip", "extend_still", "remove_clip"}:
+                    if "batch_summary" not in result and name in {"split_clip", "trim_clip", "move_clip", "remove_clip"}:
                         receipt["target_before_seconds"] = result["target_before_seconds"]
                         receipt["target_after_seconds"] = {
                             c["clip_id"]: [c["start_seconds"], c["end_seconds"]]
                             for c in result["changed_clips"]
                         }
-                    if name in {"translate", "scale"}:
-                        receipt.update(transform_before=result["transform_before"], transform_after=result["transform_after"])
-                    if name == "edit_audio_clip":
+                    if name == "edit_audio_clip" and "batch_summary" not in result:
                         g_before = result["gain_db_before"]
                         g_after = result["gain_db_after"]
                         receipt.update(
@@ -3076,32 +3108,28 @@ async def execute_editor(turn, name, args, *, statements=()):
                             gain_db_before=g_before,
                             gain_db_after=g_after,
                             gain_delta_db=round(g_after - g_before, 2),
-                            source_before=result["source_before"],
-                            source_after=result["source_after"],
                         )
-                        if "audio_gain_keyframes" in result:
-                            receipt["audio_gain_keyframes"] = result["audio_gain_keyframes"]
-                            receipt["fade_in_seconds"] = result.get("fade_in_seconds")
-                            receipt["fade_out_seconds"] = result.get("fade_out_seconds")
                     if "style_summary" in result:
-                        receipt["style_summary"] = result["style_summary"]
+                        receipt["style_preset"] = result["style_summary"].get("preset_id")
                     if "scene_program" in result:
                         receipt["scene_program"] = result["scene_program"]
                     if "scene_programs" in result:
-                        receipt["scene_programs"] = result["scene_programs"]
-                    if "text_summary" in result:
-                        receipt["text_summary"] = result["text_summary"]
+                        receipt["scene_programs"] = [{"scene_id": p["scene_id"], "clip_id": p["clip_id"]} for p in result["scene_programs"]]
+                    if "created_clips" in result:
+                        receipt["created_clip_ids"] = [c["clip_id"] for c in result["created_clips"][:12]]
                     if name == "set_transition":
                         if "transition" in result:
                             receipt["transition"] = result["transition"]
                         else:
-                            receipt["transitions"] = result.get("transitions", [])
+                            receipt["transitions_count"] = len(result.get("transitions", []))
                     if "right_clip_id" in result:
                         receipt["right_clip_id"] = result["right_clip_id"]
                     before = getattr(turn, "_editor_last_preview", None)
                     if before and before["version_id"] == result["base_version_id"] and before.get("window_seconds") is not None:
                         receipt["previewed_before_edit"] = before["window_seconds"]
                     applied.append(receipt)
+                    if len(applied) > 12:
+                        applied = applied[-12:]
                 turn._editor_recent = {
                     "composition_id": result["composition_id"],
                     "version_id": result["version_id"],
@@ -3121,7 +3149,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     turn._editor_output_pin["version_id"] = result["version_id"]
                 turn._video_presentation_pending = None
                 if "batch_summary" in result:
-                    result = {k: v for k, v in result.items() if k not in {"changed_clips", "added_clips", "target_before_seconds"}}
+                    result = {k: v for k, v in result.items() if k not in {"changed_clips", "target_before_seconds"}}
                 return ToolObservation(json.dumps(result), version_saved=True)
             # The round snapshot predates writes in this native call group.
             # Inspect, preview and place synthesized audio on that group’s latest committed version.
@@ -3132,14 +3160,19 @@ async def execute_editor(turn, name, args, *, statements=()):
                 and batch_commit[0] == current_group_id()
             ):
                 base = batch_commit[1]
+            inspect_version_id = (
+                args.version_id
+                if name == "inspect_timeline" and getattr(args, "version_id", None) is not None
+                else UUID(base["composition_version_id"])
+            )
             composition, version = await get_video_version(
                 db,
                 owner_id=turn.project.user_id,
-                version_id=UUID(base["composition_version_id"]),
+                version_id=inspect_version_id,
             )
             if (
                 composition.origin_project_id != turn.project.id
-                or version.content_digest != base["content_digest"]
+                or (inspect_version_id == UUID(base["composition_version_id"]) and version.content_digest != base["content_digest"])
                 or str(composition.id) != base["composition_id"]
             ):
                 raise ValueError("This version is outside the selected project.")
@@ -3343,6 +3376,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                 user_error="Another edit changed the saved work. This change was not applied.",
             )
         except ValueError as exc:
-            if isinstance(args, TrackEditItems):
+            if isinstance(args, TrackEdit):
                 return ToolObservation(str(exc), ok=False, user_error="The timeline edits could not be saved. No items were applied.")
             return ToolObservation(str(exc), ok=False, user_error=str(exc))

@@ -397,6 +397,10 @@ def build_update_visual_ops(
     shadow: str | None = None,
     clear_frame: bool = False,
     blend_mode: BlendMode | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    scale: float | None = None,
+    rotation: float | None = None,
     flip_x: bool | None = None,
     flip_y: bool | None = None,
     opacity: float | None = None,
@@ -426,13 +430,21 @@ def build_update_visual_ops(
     if blend_mode is not None:
         obj.blend_mode = blend_mode
         changed.append("blend_mode")
-    if flip_x is not None or flip_y is not None:
-        obj.transform = obj.transform.model_copy(
-            update={
-                **({"flip_x": flip_x} if flip_x is not None else {}),
-                **({"flip_y": flip_y} if flip_y is not None else {}),
-            }
-        )
+    tf_updates: dict[str, Any] = {}
+    if x is not None:
+        tf_updates["x"] = x
+    if y is not None:
+        tf_updates["y"] = y
+    if scale is not None:
+        tf_updates["scale"] = scale
+    if rotation is not None:
+        tf_updates["rotation"] = rotation
+    if flip_x is not None:
+        tf_updates["flip_x"] = flip_x
+    if flip_y is not None:
+        tf_updates["flip_y"] = flip_y
+    if tf_updates:
+        obj.transform = obj.transform.model_copy(update=tf_updates)
         changed.append("transform")
     if clear_crop or crop is not None:
         if not isinstance(obj, (VideoObject, ImageObject)):
@@ -570,6 +582,10 @@ def build_animate_object_ops(
         raise ValueError(f"{prop} requires a mask on the clip; call set_mask first.")
     if prop.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject)):
         raise ValueError(f"{prop} requires a video or image clip.")
+    if prop.startswith("text.") and obj.kind != "text":
+        raise ValueError(f"{prop} requires a text clip.")
+    if prop == "path.reveal" and obj.kind != "shape":
+        raise ValueError("path.reveal requires a shape clip.")
 
     kept_others = [
         copy.deepcopy(a)
@@ -606,8 +622,16 @@ def build_animate_object_ops(
             if not isinstance(val, (list, tuple)) or len(val) != 2:
                 raise ValueError(f"{prop} requires [x, y] pair values.")
             parsed_val: Any = (float(val[0]), float(val[1]))
-        else:
+        elif prop == "text.color":
+            if not isinstance(val, str) or not val.startswith("#") or len(val) != 7:
+                raise ValueError("text.color requires '#RRGGBB' hex color strings.")
+            parsed_val = val.upper()
+        elif prop == "text.weight":
             if isinstance(val, (list, tuple, bool)):
+                raise ValueError("text.weight requires a numeric font weight (e.g. 400..900).")
+            parsed_val = int(round(float(val)))
+        else:
+            if isinstance(val, (list, tuple, bool, str)):
                 raise ValueError(f"{prop} requires a numeric scalar value.")
             parsed_val = float(val)
         by_at[at_tick] = Keyframe(at=at_tick, value=parsed_val, easing=resolve_easing(raw.get("easing")))

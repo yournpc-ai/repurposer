@@ -90,105 +90,6 @@ class RevisionInputError(ValueError):
         self.issues = issues or [{"loc": loc or [], "type": kind, "msg": message}]
 
 
-class RevisionTargetAmbiguityError(RevisionInputError):
-    def __init__(self, message: str, *, candidates: list[dict[str, Any]]):
-        super().__init__(message, kind="target_ambiguous")
-        self.candidates = candidates
-
-
-class SetTextOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["set_text"]
-    clip_id: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=64,
-        description=(
-            "当前文字 Clip 的确切 ID。若用户指向不明确则省略，以便服务端返回候选。"
-        ),
-    )
-    text: str = Field(min_length=1, max_length=9000)
-
-
-class ApplyPresetOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["apply_preset"]
-    clip_id: str = Field(min_length=1, max_length=64)
-    preset_id: str = Field(min_length=1, max_length=64)
-
-
-class AddNarrationOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["add_narration"]
-    source_id: UUID = Field(description="来自 prepare_narration 的固定音频 SourceSnapshot。")
-    alignment_id: UUID = Field(description="与该音频精确对应且状态为 ALIGNED 或 READY 的 NarrationAlignment。")
-    scene_id: str | None = Field(
-        default=None,
-        description="接收旁白和对齐字幕的 Scene，仅在作品只有一个场景时可省略。",
-    )
-
-
-class AddAudioEffectOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["add_audio_effect"]
-    source_id: UUID = Field(description="已准备的音频 SourceSnapshot，例如已导入的 CC0 音效。")
-    scene_id: str | None = Field(
-        default=None,
-        description="接收音效的 Scene，仅在作品只有一个场景时可省略。",
-    )
-    start_seconds: float = Field(
-        ge=0,
-        allow_inf_nan=False,
-        description="目标 Scene 内的绝对成片起始秒数。",
-    )
-    source_start_seconds: float = Field(
-        default=0,
-        ge=0,
-        allow_inf_nan=False,
-        description="可选，在源音频内开始裁切的秒数。",
-    )
-    duration_seconds: float | None = Field(
-        default=None,
-        gt=0,
-        allow_inf_nan=False,
-        description="可选，按 1 倍速计算的源/成片时长。省略则使用余下的源音频。",
-    )
-    gain_db: float = Field(default=0.0, ge=-60, le=12)
-
-
-class SetNarrationOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["set_narration"]
-    clip_id: str | None = Field(
-        default=None,
-        description="待处理 Speech Clip 的确切 ID。仅有一个待处理语音片段时可省略。",
-    )
-    text: str = Field(min_length=1, max_length=9000)
-
-
-class RemoveClipOp(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    op: Literal["remove_clip"]
-    clip_id: str = Field(min_length=1, max_length=64)
-
-
-RevisionOp = Annotated[
-    SetTextOp
-    | ApplyPresetOp
-    | AddNarrationOp
-    | AddAudioEffectOp
-    | SetNarrationOp
-    | RemoveClipOp,
-    Field(discriminator="op"),
-]
-
-
 def _keyframe(at: int, value: Any, *, bezier: bool = False) -> dict[str, Any]:
     return {
         "at": at,
@@ -221,120 +122,6 @@ def _clip_locations(content: CompositionContent, clip_id: str) -> list[tuple[Any
         for clip in track.clips
         if clip.clip_id == clip_id
     ]
-
-
-def _one_clip(content: CompositionContent, clip_id: str | None) -> tuple[Any, Any]:
-    matches = (
-        _clip_locations(content, clip_id)
-        if clip_id is not None
-        else [
-            (track, clip)
-            for track in content.timeline.tracks
-            for clip in track.clips
-            if isinstance(clip.object, TextObject) and clip.object.caption is None
-        ]
-    )
-    if len(matches) != 1:
-        candidates = [
-            {
-                "clip_id": clip.clip_id,
-                "scene_id": clip.scene_id,
-                "track_id": track.track_id,
-                "text": clip.object.text if isinstance(clip.object, TextObject) else None,
-            }
-            for track, clip in matches
-        ]
-        if len(matches) > 1:
-            raise RevisionTargetAmbiguityError(
-                "clip target is not specified"
-                if clip_id is None
-                else f"clip target {clip_id!r} is not unique",
-                candidates=candidates,
-            )
-        raise RevisionInputError(
-            f"clip {clip_id!r} does not exist in the base version",
-            loc=["action", "clip_id"],
-            kind="target_not_found",
-        )
-    return matches[0]
-
-
-def set_text_ops(content: CompositionContent, action: SetTextOp) -> list[Op]:
-    _, clip = _one_clip(content, action.clip_id)
-    if not isinstance(clip.object, TextObject) or (
-        clip.object.caption is not None
-        and not isinstance(clip.object.caption, SourceCaptionDerivation)
-    ):
-        raise RevisionInputError(
-            "set_text supports native Text Clips and upload-ASR captions",
-            loc=["action", "clip_id"],
-            kind="unsupported_target",
-        )
-    try:
-        if isinstance(clip.object.caption, SourceCaptionDerivation):
-            clip = clip.model_copy(update={
-                "object": clip.object.model_copy(update={
-                    "caption": clip.object.caption.model_copy(update={"state": "independent"})
-                })
-            })
-        return replace_text_ops(clip, action.text)
-    except TextAnimationTargetLost as exc:
-        raise RevisionInputError(
-            str(exc),
-            loc=["action", "text"],
-            kind="animation_target_lost",
-        ) from exc
-
-
-
-
-
-
-def set_narration_ops(content: CompositionContent, action: SetNarrationOp) -> list[Op]:
-    matches = (
-        _clip_locations(content, action.clip_id)
-        if action.clip_id is not None
-        else [
-            (track, clip)
-            for track in content.timeline.tracks
-            for clip in track.clips
-            if isinstance(clip.object, SpeechObject) and clip.object.alignment is None
-        ]
-    )
-    if len(matches) != 1:
-        candidates = [
-            {
-                "clip_id": clip.clip_id,
-                "scene_id": clip.scene_id,
-                "track_id": track.track_id,
-                "text": clip.object.text if isinstance(clip.object, SpeechObject) else None,
-            }
-            for track, clip in matches
-        ]
-        if len(matches) > 1:
-            raise RevisionTargetAmbiguityError(
-                "narration clip target is not specified",
-                candidates=candidates,
-            )
-        raise RevisionInputError(
-            f"narration clip {action.clip_id!r} does not exist in the base version",
-            loc=["action", "clip_id"],
-            kind="target_not_found",
-        )
-    _, clip = matches[0]
-    if not isinstance(clip.object, SpeechObject) or clip.object.alignment is not None:
-        raise RevisionInputError(
-            "set_narration supports pending Speech Clips only; source-aligned narration is immutable",
-            loc=["action", "clip_id"],
-            kind="unsupported_target",
-        )
-    if clip.object.text == action.text:
-        return []
-    return [UpdateClip(
-        op="update_clip",
-        clip_id=clip.clip_id,
-        object=clip.object.model_copy(update={"text": action.text}),
-    )]
 
 
 def fixed_visual_ops(content: CompositionContent, fact: dict[str, Any], *, source_id: UUID,
@@ -423,74 +210,6 @@ def fixed_visual_ops(content: CompositionContent, fact: dict[str, Any], *, sourc
         )
     )
     return ops
-
-
-def _add_audio_effect(
-    content: CompositionContent,
-    action: AddAudioEffectOp,
-    fact: dict[str, Any] | None,
-) -> list[Op]:
-    if (
-        fact is None
-        or fact.get("kind") != "audio"
-        or not fact.get("storage_key")
-        or not fact.get("duration_ticks")
-    ):
-        raise RevisionInputError(
-            "audio effect source is not a prepared audio snapshot with real duration",
-            loc=["action", "source_id"],
-            kind="source_not_ready",
-        )
-    scene = next((item for item in content.scenes if item.scene_id == action.scene_id), None)
-    if scene is None and action.scene_id is None and len(content.scenes) == 1:
-        scene = content.scenes[0]
-    if scene is None:
-        candidates = [{"scene_id": item.scene_id} for item in content.scenes]
-        if action.scene_id is None:
-            raise RevisionTargetAmbiguityError(
-                "audio effect Scene is not uniquely specified", candidates=candidates,
-            )
-        raise RevisionInputError(
-            "audio effect scene does not exist in the base version",
-            loc=["action", "scene_id"],
-            kind="target_not_found",
-        )
-    source_start = seconds_to_ticks(action.source_start_seconds, content.settings.timebase)
-    available = fact["duration_ticks"] - source_start
-    duration = (
-        seconds_to_ticks(action.duration_seconds, content.settings.timebase)
-        if action.duration_seconds is not None
-        else available
-    )
-    if duration <= 0 or duration > available:
-        raise RevisionInputError(
-            "audio effect window exceeds the source audio's real duration",
-            loc=["action", "duration_seconds"],
-            kind="source_too_short",
-        )
-    start = seconds_to_ticks(action.start_seconds, content.settings.timebase)
-    end = start + duration
-    if start < scene.range.start or end > scene.range.end:
-        raise RevisionInputError(
-            "audio effect time window must stay inside its target Scene",
-            loc=["action", "start_seconds"],
-            kind="time_out_of_bounds",
-        )
-    track_id = "trk_audio_effect"
-    digest = hashlib.sha256(action.model_dump_json().encode("utf-8")).hexdigest()[:12]
-    clip_id = f"clp_audio_effect_{digest}"
-    if _clip_locations(content, clip_id):
-        raise RevisionInputError(
-            "this exact audio effect already exists in the base version",
-            kind="duplicate_audio_effect",
-        )
-    return fixed_audio_ops(
-        content, source_id=action.source_id, source_digest=fact["digest"], track_id=track_id,
-        role="effect", clip_id=clip_id, object_id=f"obj_audio_effect_{digest}", scene_id=scene.scene_id,
-        start=start, end=end, source_start=source_start,
-        source_end=source_start + output_ticks_to_source_ticks(duration, content.settings.timebase),
-        gain_db=action.gain_db,
-    )
 
 
 def music_clips_for_window(
@@ -709,46 +428,6 @@ def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_i
     return ops
 
 
-def _add_narration(
-    content: CompositionContent,
-    action: AddNarrationOp,
-    fact: dict[str, Any] | None,
-    alignment: Any,
-) -> list[Op]:
-    if fact is None or fact.get("kind") != "audio" or not fact.get("storage_key"):
-        raise RevisionInputError(
-            "narration source is not a prepared audio snapshot",
-            loc=["action", "source_id"], kind="source_not_ready",
-        )
-    scene = next((item for item in content.scenes if item.scene_id == action.scene_id), None)
-    if scene is None and action.scene_id is None and len(content.scenes) == 1:
-        scene = content.scenes[0]
-    if scene is None:
-        candidates = [{"scene_id": item.scene_id} for item in content.scenes]
-        if action.scene_id is None:
-            raise RevisionTargetAmbiguityError(
-                "narration Scene is not uniquely specified", candidates=candidates,
-            )
-        raise RevisionInputError(
-            "narration scene does not exist in the base version",
-            loc=["action", "scene_id"], kind="target_not_found",
-        )
-    from app.editing.narration_audio import narration_audio_ops
-
-    try:
-        return narration_audio_ops(
-            content,
-            scene_id=scene.scene_id,
-            snapshot_id=action.source_id,
-            snapshot_digest=fact["digest"],
-            alignment=alignment,
-        )
-    except ValueError as exc:
-        raise RevisionInputError(
-            str(exc), loc=["action", "alignment_id"], kind="source_not_ready",
-        ) from exc
-
-
 def _overlay_layout(
     content: CompositionContent, fact: dict[str, Any], position: str, width_ratio: float, margin_px: float
 ) -> LayoutBox:
@@ -781,38 +460,6 @@ def _overlay_layout(
         else content.settings.height - margin_px - box_height
     )
     return LayoutBox(x=x, y=y, width=box_width, height=box_height)
-
-
-def expand_revision_op(
-    operation: RevisionOp,
-    content: CompositionContent,
-    *,
-    facts: dict[UUID, dict[str, Any]],
-    narration_alignment: Any = None,
-) -> list[Op]:
-    from app.editing.presets import expand_preset_at_target
-
-    if isinstance(operation, SetTextOp):
-        return set_text_ops(content, operation)
-    if isinstance(operation, SetNarrationOp):
-        return set_narration_ops(content, operation)
-    if isinstance(operation, ApplyPresetOp):
-        _one_clip(content, operation.clip_id)
-        return expand_preset_at_target(
-            operation.preset_id, content, EditTarget(kind="clip", id=operation.clip_id)
-        )
-    if isinstance(operation, AddNarrationOp):
-        return _add_narration(content, operation, facts.get(operation.source_id), narration_alignment)
-    if isinstance(operation, AddAudioEffectOp):
-        return _add_audio_effect(content, operation, facts.get(operation.source_id))
-    _one_clip(content, operation.clip_id)
-    if sum(len(track.clips) for track in content.timeline.tracks) == 1:
-        raise RevisionInputError(
-            "remove_clip cannot remove the version's only Clip",
-            loc=["ops", "clip_id"],
-            kind="unsupported_op",
-        )
-    return [RemoveClip(op="remove_clip", clip_id=operation.clip_id)]
 
 
 def composition_style_ops(
@@ -916,32 +563,6 @@ def composition_style_ops(
         "transitions_updated": transitions_updated,
     }
     return ops, summary
-
-
-def apply_composition_style(
-    content: CompositionContent,
-    *,
-    preset_id: StylePresetId,
-    accent_color: str | None = None,
-    canvas_bg: str | None = None,
-    backdrop_style: BackdropStyle | None = None,
-    theme: Literal["dark", "light"] | None = None,
-    update_captions: bool = True,
-    update_transitions: bool = False,
-) -> tuple[CompositionContent, dict[str, Any]]:
-    """Pure deterministic composition style transformation returning (new_content, summary)."""
-    ops, summary = composition_style_ops(
-        content,
-        preset_id=preset_id,
-        accent_color=accent_color,
-        canvas_bg=canvas_bg,
-        backdrop_style=backdrop_style,
-        theme=theme,
-        update_captions=update_captions,
-        update_transitions=update_transitions,
-    )
-    updated = apply_ops(content, ops, {}) if ops else content.model_copy(deep=True)
-    return updated, summary
 
 
 TextPosition = Literal[
@@ -1096,10 +717,16 @@ def _resolve_text_style_for_insert(
     preset_id: str | None = None,
     font_id: FontId | None = None,
     font_size: int | None = None,
+    weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
+    letter_spacing: float | None = None,
+    line_height: float | None = None,
+    text_transform: Literal["none", "uppercase"] | None = None,
     color: str | None = None,
     background: str | None = None,
     background_mode: TextBackgroundMode | None = None,
     background_opacity: float | None = None,
+    background_radius: float | None = None,
+    background_padding: tuple[float, float] | None = None,
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
 ) -> TextStyle:
@@ -1122,11 +749,22 @@ def _resolve_text_style_for_insert(
     )
 
     token = resolve_text_preset_token(canonical_preset, style_tokens)
-    style = text_style_from_token(token, font_size=eff_size, align=eff_align, line_height=1.3 if role == "caption" else 1.25)
+    style = text_style_from_token(
+        token,
+        font_size=eff_size,
+        align=eff_align,
+        line_height=line_height if line_height is not None else (1.3 if role == "caption" else 1.25),
+    )
 
     updates: dict[str, Any] = {}
     if font_id is not None:
         updates["font"] = FontRef(**font_ref_for_id(font_id))
+    if weight is not None:
+        updates["weight"] = weight
+    if letter_spacing is not None:
+        updates["letter_spacing"] = letter_spacing
+    if text_transform is not None:
+        updates["text_transform"] = text_transform
     if color is not None:
         updates["color"] = color.upper()
     if background is not None:
@@ -1135,6 +773,10 @@ def _resolve_text_style_for_insert(
         updates["background_mode"] = background_mode
     if background_opacity is not None:
         updates["background_opacity"] = background_opacity
+    if background_radius is not None:
+        updates["background_radius"] = background_radius
+    if background_padding is not None:
+        updates["background_padding"] = background_padding
     if secondary_line_scale is not None:
         updates["secondary_line_scale"] = secondary_line_scale
     if updates:
@@ -1455,11 +1097,17 @@ def insert_text_ops(
     preset_id: str | None = None,
     font_id: FontId | None = None,
     font_size: int | None = None,
+    weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
+    letter_spacing: float | None = None,
+    line_height: float | None = None,
+    text_transform: Literal["none", "uppercase"] | None = None,
     color: str | None = None,
     highlight_color: str | None = None,
     background: str | None = None,
     background_mode: TextBackgroundMode | None = None,
     background_opacity: float | None = None,
+    background_radius: float | None = None,
+    background_padding: tuple[float, float] | None = None,
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
     word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
@@ -1481,10 +1129,16 @@ def insert_text_ops(
         preset_id=canonical_preset,
         font_id=font_id,
         font_size=font_size,
+        weight=weight,
+        letter_spacing=letter_spacing,
+        line_height=line_height,
+        text_transform=text_transform,
         color=color,
         background=background,
         background_mode=background_mode,
         background_opacity=background_opacity,
+        background_radius=background_radius,
+        background_padding=background_padding,
         align=align,
         secondary_line_scale=secondary_line_scale,
     )
@@ -1558,11 +1212,17 @@ def insert_aligned_captions_ops(
     preset_id: str | None = None,
     font_id: FontId | None = None,
     font_size: int | None = None,
+    weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
+    letter_spacing: float | None = None,
+    line_height: float | None = None,
+    text_transform: Literal["none", "uppercase"] | None = None,
     color: str | None = None,
     highlight_color: str | None = None,
     background: str | None = None,
     background_mode: TextBackgroundMode | None = None,
     background_opacity: float | None = None,
+    background_radius: float | None = None,
+    background_padding: tuple[float, float] | None = None,
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
@@ -1588,10 +1248,16 @@ def insert_aligned_captions_ops(
         preset_id=canonical_preset,
         font_id=font_id,
         font_size=font_size,
+        weight=weight,
+        letter_spacing=letter_spacing,
+        line_height=line_height,
+        text_transform=text_transform,
         color=color,
         background=background,
         background_mode=background_mode,
         background_opacity=background_opacity,
+        background_radius=background_radius,
+        background_padding=background_padding,
         align=align,
         secondary_line_scale=secondary_line_scale,
     )
@@ -1678,10 +1344,16 @@ def edit_text_ops(
     color: str | None = None,
     highlight_color: str | None = None,
     font_size: int | None = None,
+    weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
+    letter_spacing: float | None = None,
+    line_height: float | None = None,
+    text_transform: Literal["none", "uppercase"] | None = None,
     background: str | None = None,
     clear_background: bool = False,
     background_mode: TextBackgroundMode | None = None,
     background_opacity: float | None = None,
+    background_radius: float | None = None,
+    background_padding: tuple[float, float] | None = None,
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
     treatment: dict[str, Any] | None = None,
@@ -1727,9 +1399,15 @@ def edit_text_ops(
             color,
             highlight_color,
             font_size,
+            weight,
+            letter_spacing,
+            line_height,
+            text_transform,
             background,
             background_mode,
             background_opacity,
+            background_radius,
+            background_padding,
             align,
             secondary_line_scale,
             position,
@@ -1944,12 +1622,24 @@ def edit_text_ops(
             style_updates["color"] = color.upper()
         if font_size is not None:
             style_updates["font_size"] = font_size
+        if weight is not None:
+            style_updates["weight"] = weight
+        if letter_spacing is not None:
+            style_updates["letter_spacing"] = letter_spacing
+        if line_height is not None:
+            style_updates["line_height"] = line_height
+        if text_transform is not None:
+            style_updates["text_transform"] = text_transform
         if background is not None:
             style_updates["background"] = background.upper()
         if background_mode is not None:
             style_updates["background_mode"] = background_mode
         if background_opacity is not None:
             style_updates["background_opacity"] = background_opacity
+        if background_radius is not None:
+            style_updates["background_radius"] = background_radius
+        if background_padding is not None:
+            style_updates["background_padding"] = background_padding
         if align is not None:
             style_updates["align"] = align
         if secondary_line_scale is not None:
@@ -2072,35 +1762,12 @@ def edit_text_ops(
     return ops, summary
 
 
-def edit_text(
-    content: CompositionContent,
-    **kwargs: Any,
-) -> tuple[CompositionContent, dict[str, Any]]:
-    """Pure deterministic text/caption edit transformation returning (new_content, summary)."""
-    ops, summary = edit_text_ops(content, **kwargs)
-    updated = apply_ops(content, ops, {}) if ops else content.model_copy(deep=True)
-    return updated, summary
-
-
 __all__ = [
-    "AddAudioEffectOp",
-    "AddNarrationOp",
-    "ApplyPresetOp",
-    "RemoveClipOp",
-    "RevisionOp",
     "RevisionInputError",
-    "RevisionTargetAmbiguityError",
-    "SetNarrationOp",
-    "SetTextOp",
     "TextPosition",
-    "apply_composition_style",
-    "edit_text",
     "edit_text_ops",
-    "expand_revision_op",
     "insert_aligned_captions_ops",
     "insert_text_ops",
     "composition_style_ops",
-    "set_narration_ops",
-    "set_text_ops",
     "text_safe_layout",
 ]

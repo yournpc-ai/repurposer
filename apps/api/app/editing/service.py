@@ -19,12 +19,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.editing.edits import EditError, apply_ops
-from app.editing.revisions import (
-    AddAudioEffectOp as RevisionAddAudioEffectOp,
-    AddNarrationOp as RevisionAddNarrationOp,
-    expand_revision_op,
-)
+from app.editing.edits import EditError, apply_entity_writes
 from app.editing.schemas import Clip, CompositionContent
 from app.editing.storyboard import storyboard_payload
 from app.editing.store import (
@@ -35,7 +30,6 @@ from app.editing.store import (
     snapshot_facts,
 )
 from app.models.schemas import (
-    ReviseVideoOpsArgs,
     ReviseVideoArgs,
     canonical_json_hash,
 )
@@ -125,10 +119,10 @@ async def revise_video(
     db: AsyncSession,
     *,
     owner_id: UUID,
-    args: ReviseVideoArgs | ReviseVideoOpsArgs,
+    args: ReviseVideoArgs,
     request_id: str | None = None,
 ) -> dict[str, Any]:
-    """Apply direct Ops or complete entities to an exact base."""
+    """Apply complete entities to an exact base."""
     if args.base_ref is None:
         raise VideoServiceError("revise_video needs a resolved current work before execution")
     composition, base_version = await get_video_version(
@@ -139,48 +133,11 @@ async def revise_video(
     if composition.id != args.base_ref.composition_id:
         raise VideoServiceError(
             "base_ref's composition_id does not match the version's work — "
-            "re-read the version with get_video_version and echo its base_ref"
+            "re-read the version with inspect_timeline and echo its base_ref"
         )
     base_content = content_of(base_version)
     provenance = deepcopy(base_version.skill_provenance or {})
-    write: dict[str, Any]
-    if isinstance(args, ReviseVideoOpsArgs):
-        source_ids = {binding.snapshot_id for binding in base_content.sources}
-        source_ids.update(
-            operation.source_id
-            for operation in args.ops
-            if isinstance(operation, (RevisionAddAudioEffectOp, RevisionAddNarrationOp))
-        )
-        source_facts = await snapshot_facts(db, source_ids)
-        if any(fact.get("owner_id") != owner_id for fact in source_facts.values()):
-            raise PermissionDenied("a referenced source snapshot belongs to another user")
-        ops: list = []
-        candidate = base_content
-        bound_digests = {key: fact["digest"] for key, fact in source_facts.items()}
-        for index, operation in enumerate(args.ops):
-            narration_alignment = None
-            if isinstance(operation, RevisionAddNarrationOp):
-                from app.models.tables import NarrationAlignment
-
-                narration_alignment = await db.get(NarrationAlignment, operation.alignment_id)
-                if narration_alignment is None or narration_alignment.owner_id != owner_id:
-                    raise PermissionDenied("the narration alignment is not accessible to this user")
-            expanded = expand_revision_op(
-                operation,
-                candidate,
-                facts=source_facts,
-                narration_alignment=narration_alignment,
-            )
-            ops.extend(expanded)
-            if index + 1 < len(args.ops):
-                candidate = apply_ops(candidate, expanded, bound_digests)
-        if not ops:
-            raise VideoServiceError("the Op batch does not change the saved version")
-        write = {"ops": ops}
-    else:
-        from app.editing.edits import apply_entity_writes
-
-        write = {"content": apply_entity_writes(base_content, args.entity_writes())}
+    write = {"content": apply_entity_writes(base_content, args.entity_writes())}
     _, version, replayed = await apply_composition_edits(
         db,
         owner_id=owner_id,

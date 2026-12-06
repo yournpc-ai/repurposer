@@ -17,7 +17,6 @@ from sqlalchemy import select
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.agents.tool_loop import ConversationHistory, ToolExchange, ToolObservation
-from app.agents.candidate_correction import CORRECTION_TOOL_NAME, RestoredCandidate
 from app.chat.context import _estimate_text_tokens
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import MediaInput
@@ -59,11 +58,15 @@ def conversation_context_tool():
 
 @cache
 def _chat_prefix_cost():
+    from app.agents.base import jinja_env
     from app.agents.tool_loop import tool_spec
     from app.chat.intent import intent_router
+    from app.chat.turn_tools import tools_for_bound_skill
 
-    return text_cost(intent_router.system) + sum(
-        text_cost(tool_spec(tool)) for tool in [*intent_router.tools, conversation_context_tool()]
+    editor_system = jinja_env.get_template("chat/video_editor.j2").render()
+    runtime_tools = tools_for_bound_skill(intent_router.tools, None)
+    return text_cost(editor_system) + sum(
+        text_cost(tool_spec(tool)) for tool in [*runtime_tools, conversation_context_tool()]
     )
 
 
@@ -360,41 +363,8 @@ class ConversationContext:
                 "直接复用已保留的方法和结果，无需因为开始新回合就重读。历史图片只记录当时的观察，并非新渲染。只有附上的媒体能作为视觉证据。\n" + json.dumps({"omitted_count": len(omitted),
                 "omitted": omitted[:16], "omitted_catalog_truncated": len(omitted) > 16,
                 "media": media_notes}, ensure_ascii=False))})
-        restored_candidates = []
-        candidate_rejections = []
         for item in selected:
             wire_id = "history_" + hashlib.sha256(item["id"].encode()).hexdigest()[:24]
-            candidate = item.get("candidate") or {}
-            if candidate and candidate.get("active", True) and not item["ok"]:
-                try:
-                    diagnostic = json.loads(item["text"])
-                    candidate_id = candidate["candidate_id"]
-                    target_tool = candidate["target_tool"]
-                    if (diagnostic["candidate_id"] != candidate_id or
-                            diagnostic["candidate_digest"] != candidate["candidate_digest"]):
-                        raise ValueError("candidate metadata and diagnostic differ")
-                    arguments = item.get("executed_arguments") or item["arguments"]
-                    raw_errors = [{
-                        "loc": error.get("original_loc") or error.get("loc") or error.get("field_path") or error.get("operation_path") or [],
-                        "type": error.get("type", "value_error"),
-                        "msg": error.get("msg", error.get("message", "invalid candidate")),
-                        **({"relation": error["relation"]} if error.get("relation") else {}),
-                        **({"entity": error["entity"]} if error.get("entity") else {}),
-                    } for error in diagnostic.get("errors", [])]
-                    restored_candidates.append(RestoredCandidate(
-                        candidate_id=candidate_id, candidate_digest=candidate["candidate_digest"],
-                        tool_name=target_tool, arguments=arguments, errors=raw_errors,
-                        base_keys=frozenset(candidate.get("base_keys") or item.get("base_versions") or []), call_id=wire_id,
-                    ))
-                    if item["tool"] == CORRECTION_TOOL_NAME and item["arguments"].get("mode") != "replace":
-                        # A patch call does not contain the merged candidate. Project
-                        # exactly one current full body into its latest tool result;
-                        # older digests were omitted by select_items.
-                        diagnostic["candidate"] = arguments
-                        diagnostic["candidate_location"] = "this restored tool result's candidate field"
-                        item["text"] = json.dumps(diagnostic, ensure_ascii=False)
-                except (KeyError, ValueError, TypeError, json.JSONDecodeError) as exc:
-                    candidate_rejections.append({"item_id": item["id"], "reason": str(exc)})
             messages.append({"role": "assistant", "content": "", "tool_calls": [{
                 "id": wire_id, "type": "function", "function": {"name": item["tool"],
                     "arguments": json.dumps(item["arguments"], ensure_ascii=False)}}]})
@@ -404,10 +374,8 @@ class ConversationContext:
             messages.append({"role": "tool", "name": item["tool"], "tool_call_id": wire_id,
                 "content": observation_wire_content(ToolObservation(provenance + "\n" + item["text"], images=item_images))})
         audit = {"retained_ids": [item["id"] for item in selected], "omitted": omitted,
-                 "media": media_notes, "budget_tokens": budget, "available_tokens": max(0, budget - used),
-                 "restored_candidate_ids": [item.candidate_id for item in restored_candidates],
-                 "candidate_rejections": candidate_rejections}
-        return ConversationHistory(tuple(messages), audit, tuple(restored_candidates))
+                 "media": media_notes, "budget_tokens": budget, "available_tokens": max(0, budget - used)}
+        return ConversationHistory(tuple(messages), audit)
 
     async def read(self, args):
         items, valid_turns, _, skills = await self._load()

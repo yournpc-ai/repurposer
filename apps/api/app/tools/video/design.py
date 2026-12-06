@@ -7,6 +7,7 @@ import math
 import re
 import time
 from copy import deepcopy
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -15,7 +16,6 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.errors import AgentOutputError, AgentStopError
-from app.editing.web_shots import ViewFact
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import (
     AssetStatus,
@@ -298,11 +298,50 @@ async def _ready_web_pages(db, *, project_id, owner_id, asset_ids=None, urls=Non
     return ready
 
 
+@dataclass(frozen=True)
+class ViewFact:
+    snapshot_id: UUID
+    snapshot_digest: str
+    view_id: str
+    width: int
+    height: int
+    elements: list[dict[str, Any]]
+    heading: str
+    page: int
+    state_id: str | None = None
+    artifact_role: str | None = None
+    paired_view_id: str | None = None
+    target_id: str | None = None
+    target_element_id: str | None = None
+    route: str | None = None
+    actions: list[dict[str, Any]] = field(default_factory=list)
+    source_y: int = 0
+    css_width: int | None = None
+    css_height: int | None = None
+    device_scale_factor: float = 1.0
+    region_text: str | None = None
+    region_text_truncated: bool | None = None
+    region_visually_truncated: bool | None = None
+    source_url: str | None = None
+
+
+def recapturable_web_elements(meta: dict[str, Any]) -> frozenset[str]:
+    """DOM relocation capability, distinct from frozen-image visibility."""
+    if meta.get("capture_plan"):
+        return frozenset()
+    selectors: dict[str, set[str]] = {}
+    for view in meta.get("views") or []:
+        for element in view.get("elements") or []:
+            selector = element.get("selector")
+            if isinstance(selector, str) and selector and element.get("id"):
+                selectors.setdefault(str(element["id"]), set()).add(selector)
+    return frozenset(key for key, values in selectors.items() if len(values) == 1)
+
+
 def _view_facts(snapshots: list[SourceSnapshot]) -> list[ViewFact]:
     """Every captured view, in preference order (fold first per page, bind
     order across pages); a view with unreadable facts is skipped, never
     invented."""
-    from app.editing.director import recapturable_web_elements
     views: list[ViewFact] = []
     for page, snapshot in enumerate(snapshots):
         recapturable = recapturable_web_elements(snapshot.meta or {})

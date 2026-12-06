@@ -34,10 +34,6 @@ class SoundArgs(SearchArgs):
 
 
 TOOLS = {
-    "search_text_presets": ("text_preset", SearchArgs),
-    "search_color_grades": ("color_grade", SearchArgs),
-    "search_transitions": ("transition", SearchArgs),
-    "search_motion_presets": ("motion_preset", SearchArgs),
     "search_sfx_library": ("sfx", SoundArgs),
 }
 
