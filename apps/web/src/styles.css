@@ -557,19 +557,42 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   gap: 8px;
   margin-top: 8px;
 }
-.mention-menu__type { position: relative; display: grid; align-items: center; }
-.mention-menu__type select {
-  appearance: none;
-  height: 100%;
-  padding: 0 26px 0 10px;
+/* The panel owns the entrance. Counts update in place as library data arrives. */
+.mention-menu__header .ui-segc[data-size="sm"] .ui-segc__count {
+  animation: none;
+  min-width: calc(2ch + 6px);
+}
+.mention-menu__type {
+  position: relative;
+  display: grid;
   border: 1px solid var(--aui-border, var(--border));
   border-radius: var(--aui-radius);
   background: var(--aui-surface, var(--card));
   color: var(--aui-ink, var(--foreground));
   font-size: 12px;
 }
-.mention-menu__type select:focus-visible { outline: 2px solid var(--aui-focus, var(--ring)); }
-.mention-menu__type svg { position: absolute; right: 8px; pointer-events: none; color: var(--muted-foreground); }
+.mention-menu__type select {
+  appearance: none;
+  opacity: 0;
+  width: 100%;
+  min-height: 0;
+  padding-inline: 10px 30px;
+  font: inherit;
+  cursor: pointer;
+}
+.mention-menu__type:has(select:focus-visible) { outline: 2px solid var(--aui-focus, var(--ring)); }
+.mention-menu__type-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-inline: 10px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.mention-menu__type-face svg { flex: none; color: var(--muted-foreground); }
 .mention-menu__panel { position: relative; flex: 1; min-height: 0; }
 .mention-menu__empty {
   position: absolute;

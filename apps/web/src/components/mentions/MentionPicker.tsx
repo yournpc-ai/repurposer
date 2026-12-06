@@ -51,6 +51,10 @@ export function MentionPicker({
   const searchRef = useRef<HTMLInputElement>(null)
   const [tab, setTab] = useState<Tab>("all")
   const [kind, setKind] = useState("all")
+  const typeOptions = [
+    { value: "all", label: t("mentions.picker.allTypes") },
+    ...kinds.map(value => ({ value, label: t(`mentions.fileType.${value}`) })),
+  ]
   const [search, setSearch] = useState(query)
   const [editorQuery, setEditorQuery] = useState(query)
   if (editorQuery !== query) {
@@ -77,7 +81,7 @@ export function MentionPicker({
     value,
     label: t(`mentions.picker.${value === "project" && context.files ? "attached" : value}`),
     count: (value === "all" || value === "library") && library.state !== "ready"
-      ? undefined : matches.filter(row => value === "all" || row.group === value).length,
+      ? "–" : matches.filter(row => value === "all" || row.group === value).length,
     controls: `${listId}-panel`,
   }))
   const includesLibrary = tab === "all" || tab === "library"
@@ -167,10 +171,12 @@ export function MentionPicker({
               prefix={<Search className="size-4" aria-hidden="true" />} />
             <label className="mention-menu__type">
               <select value={kind} onChange={event => setKind(event.target.value)} aria-label={t("mentions.picker.allTypes")}>
-                <option value="all">{t("mentions.picker.allTypes")}</option>
-                {kinds.map(value => <option key={value} value={value}>{t(`mentions.fileType.${value}`)}</option>)}
+                {typeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
-              <ChevronDown aria-hidden="true" className="size-3.5" />
+              <span className="mention-menu__type-face" aria-hidden="true">
+                {typeOptions.find(option => option.value === kind)?.label}
+                <ChevronDown className="size-3.5" />
+              </span>
             </label>
           </div>
         </div>
