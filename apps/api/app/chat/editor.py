@@ -1074,11 +1074,11 @@ EDITOR_TOOLS = (
         EditAudioClipArgs, "editAudioClip",
     ),
     _editor_tool(
-        "generate_sfx",
-        "Synthesize a deterministic stereo sound effect using the recipe and parameters returned by search_sfx_library. "
-        "When a composition already exists, pass either place_at_seconds for onset or align_peak_at_seconds for a cut (and optional gain_db) to synthesize and place onto the effect track in one atomic step. "
-        "Use target_duration_ms to fit a shot or tune to transpose, shape the envelope, and adjust the room. Pass base_clip_id to revise an existing SFX clip while inheriting its recipe and seed. Returns acoustic metrics (duration_ms, peak_offset_ms, spectral_centroid_hz, peak_dbfs); align peak_offset_ms with visual sync cues (typical peak ~-2 dBFS; place at -14 to -10 dB under narration).",
-        TrackEdit[GenerateSfxArgs], "generateSfx",
+        "insert_sfx",
+        "Add a built-in library sound effect (local, zero credits, no external AI) from search_sfx_library directly onto the timeline effect track. "
+        "When a composition already exists, pass either place_at_seconds for onset or align_peak_at_seconds to lock the peak to a cut (plus optional gain_db, typically -14 to -10 dB under narration). "
+        "Use target_duration_ms to fit a transition length, tune to shape pitch/envelope/room, or pass base_clip_id to tweak an existing SFX clip while inheriting its recipe and seed. Returns acoustic metrics (duration_ms, peak_offset_ms, spectral_centroid_hz, peak_dbfs).",
+        TrackEdit[GenerateSfxArgs], "insertSfx",
     ),
     _editor_tool(
         "configure_timeline",
@@ -1189,7 +1189,7 @@ EDITOR_NAMES = frozenset(tool.name for tool in EDITOR_TOOLS)
 WRITE_TOOLS = {
     t.name: t
     for t in EDITOR_TOOLS
-    if t.name == "remove_clip" or (issubclass(t.params_model, TrackEdit) and t.name != "generate_sfx") or t.params_model in (
+    if t.name == "remove_clip" or (issubclass(t.params_model, TrackEdit) and t.name != "insert_sfx") or t.params_model in (
         TrimClipArgs, MoveClipArgs, TranslateArgs, ScaleArgs, SetKeyframeArgs,
         SceneProgramArgs, InsertShapeArgs, EditShapeArgs, UpdateVisualArgs, SetLayerOrderArgs,
         SetClipSpeedArgs, SetColorGradeArgs,
@@ -2835,7 +2835,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 ensure_ascii=False,
             ),
         )
-    if not base and turn.project is not None and name == "generate_sfx":
+    if not base and turn.project is not None and name == "insert_sfx":
         from app.chat.editor_media import execute_generate_sfx
 
         try:
@@ -3025,7 +3025,7 @@ async def execute_editor(turn, name, args, *, statements=()):
             # Inspect, preview and place synthesized audio on that group’s latest committed version.
             batch_commit = getattr(turn, "_batch_commit", None)
             if (
-                name in {"preview_range", "inspect_timeline", "inspect_clip", "generate_sfx"}
+                name in {"preview_range", "inspect_timeline", "inspect_clip", "insert_sfx"}
                 and batch_commit
                 and batch_commit[0] == current_group_id()
             ):
@@ -3131,7 +3131,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 )
             if name in {"preview_range", "export_video"} and not any(t.clips for t in content_of(version).timeline.tracks):
                 raise ValueError("The timeline is empty. Insert audio, a visual, a shape or text before preview or export.")
-            if name == "generate_sfx":
+            if name == "insert_sfx":
                 from app.chat.editor_media import execute_generate_sfx
 
                 await db.close()

@@ -181,7 +181,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
     class AnswerArgs(BaseModel):
         text: str = "done"
 
-    sfx_tool = ChatTool(name="generate_sfx", description="sfx", params_model=EmptyArgs, terminal=False)
+    sfx_tool = ChatTool(name="insert_sfx", description="sfx", params_model=EmptyArgs, terminal=False)
     preview_tool = ChatTool(name="preview_range", description="preview", params_model=EmptyArgs, terminal=False)
     edit_tool = ChatTool(name="edit_text", description="edit", params_model=EmptyArgs, terminal=False)
     answer_tool = ChatTool(name="answer", description="done", params_model=AnswerArgs, terminal=True)
@@ -198,7 +198,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
             observed_requests.append(messages)
             self.step += 1
             if self.step == 1:
-                return ToolGeneration(content="", tool_calls=[ToolCall(id="c1", name="generate_sfx", arguments={})])
+                return ToolGeneration(content="", tool_calls=[ToolCall(id="c1", name="insert_sfx", arguments={})])
             if self.step == 2:
                 return ToolGeneration(content="", tool_calls=[ToolCall(id="c2", name="preview_range", arguments={})])
             if self.step == 3:
@@ -211,7 +211,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
         return ContextSnapshot(text="ctx", keys=frozenset(current_version))
 
     async def execute(name, _params, _prose):
-        if name == "generate_sfx":
+        if name == "insert_sfx":
             current_version[0] = "composition:v2:d2"
             return ToolObservation('{"placed": true, "recipe_id": "deep_hit", "at": 0.15}', ok=True, version_saved=True)
         if name == "preview_range":
@@ -260,7 +260,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
     # On step 4 (after v3 saved), inspect what the model saw in tool messages:
     final_msgs = observed_requests[-1]
     tool_msgs = {m["tool_call_id"]: m for m in final_msgs if m.get("role") == "tool"}
-    # 1) generate_sfx write receipt survived v2 -> v3 version bump!
+    # 1) insert_sfx write receipt survived v2 -> v3 version bump!
     assert "c1" in tool_msgs
     assert "deep_hit" in str(tool_msgs["c1"]["content"])
     earlier = next(m for m in observed_requests[-2] if m.get("tool_call_id") == "c2")

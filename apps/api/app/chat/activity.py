@@ -115,7 +115,7 @@ _SNAKE_TOOL_RE = re.compile(
     r"insert_scene_program|update_scene_program|"
     r"insert_shape|edit_shape|insert_visual|update_visual|set_layer_order|animate_object|"
     r"set_mask|set_clip_speed|set_color_grade|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
-    r"insert_text|edit_text|generate_image|generate_video|generate_sfx|edit_audio_clip|set_transition|"
+    r"insert_text|edit_text|generate_image|generate_video|insert_sfx|edit_audio_clip|set_transition|"
     r"preview_range|inspect_timeline|inspect_clip)\b"
 )
 
@@ -363,7 +363,7 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
             detail["aspects"] = aspects
         return detail
 
-    if tool_name == "generate_sfx":
+    if tool_name == "insert_sfx":
         recipe = getattr(params, "recipe_id", None)
         if isinstance(recipe, str) and recipe:
             return {"kind": "sfx", "recipe": recipe}

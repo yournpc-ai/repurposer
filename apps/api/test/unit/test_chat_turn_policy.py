@@ -1041,7 +1041,7 @@ async def test_mixed_terminal_and_invalid_member_keep_the_valid_sibling(monkeypa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("name", "words", "reason"), [
-    ("generate_sfx", "No new media", "excluded new media"),
+    ("insert_sfx", "No new media", "excluded new media"),
     ("generate_music", "No new media", "excluded new media"),
     ("generate_image", "No new media", "excluded new media"),
     ("generate_voice", "不要旁白", "disallowed narration"),

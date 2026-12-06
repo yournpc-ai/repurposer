@@ -24,7 +24,7 @@ def media_scope_error(name, text, statements=()):
     from app.chat.media_guards import media_generation_forbidden, voice_generation_forbidden
     from app.chat.video_turn_seats import draft_only_scope
 
-    if name in {"generate_video", "generate_image", "generate_music", "generate_sfx"} and media_generation_forbidden(text, statements=statements):
+    if name in {"generate_video", "generate_image", "generate_music", "insert_sfx"} and media_generation_forbidden(text, statements=statements):
         return "The user excluded new media. Use existing project sources."
     if name in {"generate_voice", "design_voice"} and voice_generation_forbidden(text, statements=statements):
         return "The user explicitly disallowed narration generation."
@@ -611,7 +611,7 @@ async def execute_generate_sfx(turn, args, composition, version):
         for item, spec in zip(items, specs, strict=True)
     ]
     request = {"items": placements} if batch else placements[0]
-    fingerprint = canonical_json_hash({"tool": "generate_sfx", **request})
+    fingerprint = canonical_json_hash({"tool": "insert_sfx", **request})
 
     def observation(result):
         return ToolObservation(json.dumps(result), ok=result["status"] == "available",
@@ -668,8 +668,8 @@ async def execute_generate_sfx(turn, args, composition, version):
             receipt = await _create_message(db, turn.conversation_id, "assistant", "", turn_id=opening.id,
                 intent={"editor_media": str(identity), "native_call_id": call_id, "fingerprint": fingerprint,
                         "composition_id": str(composition.id) if composition else None,
-                        "version_id": str(version.id) if version else None, "tool": "generate_sfx",
-                        "operation": "generate_sfx", "activity_id": str(activity_id) if activity_id else None})
+                        "version_id": str(version.id) if version else None, "tool": "insert_sfx",
+                        "operation": "insert_sfx", "activity_id": str(activity_id) if activity_id else None})
             if failure:
                 facts = {"status": "failed", "role": "effect", "error": failure}
                 receipt.intent = {**receipt.intent, "media_result": facts}

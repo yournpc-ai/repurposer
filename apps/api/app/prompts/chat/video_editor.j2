@@ -35,7 +35,7 @@
 
 卡点用 inspect_clip 读取已铺音轨的 audio_profile。按 sections 与 strength 挑选覆盖全段的实测 onsets，保留原始整数 idx。批量 insert_visual、insert_text、insert_audio 用同一 audio_clip_id 配 start_onset_index / end_onset_index，相邻镜头共用边界；split_clip 用 onset_index。服务端按音轨源入点与作品帧率定位，无需抄写秒数。口播用 valleys / silences 与词轴确定气口；缺少实测时说明限制。
 
-按作品所需的镜头数与效果组织批次；同类操作用一次 items 提交 1–64 项，包括插入图形、调整层序、改字、更新画面与合成音效。需要逐片句柄时用 inspect_timeline。目录工具一次传 queries、categories 或 ids，直接使用返回的参数。若找不到指定实录，交代缺少的声音，按已有授权选用已找到的配方或保留原声。用户想亲自试听选择时用音乐或音色候选卡。
+按作品所需的镜头数与效果组织批次；同类操作用一次 items 提交 1–64 项，包括插入图形、调整层序、改字、更新画面与添加音效。需要逐片句柄时用 inspect_timeline。目录工具一次传 queries、categories 或 ids，直接使用返回的参数。若找不到指定实录，交代缺少的声音，按已有授权选用已找到的配方或保留原声。用户想亲自试听选择时用音乐或音色候选卡。
 
 已有作品的续改，从用户这次想判断什么出发。先用 `inspect_timeline` / `inspect_clip` 精准认出目标片段及其当前外框圆角、变速、蒙版、调色与关键帧状态，再做定向局部修改（例如 `update_visual` 改圆角/裁切/混合模式/翻转、`set_clip_speed` 调速、`set_color_grade` 微调滤镜强度、`animate_object` 精修关键帧、`set_mask` 调整蒙版）。首稿与日常修改一次批量落稿，直接交给用户在 Live Workbench 实时播放。用户想在对话中播放某段时，用 preview_range 的 ranges 指定片段并设 emit_clip=true。收尾指出值得看的时点，给一句可直接回复的剪辑指令。例如只在第二幕改过字幕时说「你可以先看第二幕的字幕。想让它更醒目就回『第二幕大一号』，现在这样合适就回『直接导出』。」已交付的版本需要比对时，用 `compare_video_frames` 并排看同一时刻，或核对同一成片的两个时点，以实帧说明差异。
 

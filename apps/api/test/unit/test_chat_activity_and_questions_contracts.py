@@ -229,7 +229,7 @@ def test_project_tool_detail_covers_all_high_frequency_editor_tools_without_inte
             {"kind": "text_edit", "scope": "all_derived_captions", "preset": "karaoke_focus"},
         ),
         (
-            "generate_sfx",
+            "insert_sfx",
             GenerateSfxArgs(recipe_id="sub_swell", base_clip_id="clp_sfx_01"),
             {"kind": "sfx", "recipe": "sub_swell"},
         ),

@@ -29,7 +29,7 @@ MEDIA = Path(__file__).resolve().parents[1] / "fixtures/video_project/media"
     ("insert_audio", {"source_id": str(uuid4()), "start_seconds": 0}),
     ("insert_text", {"text": "beat", "start_seconds": 0, "end_seconds": 1}),
     ("split_clip", {"clip_id": "opening", "time": 1}),
-    ("generate_sfx", {"recipe_id": "deep_hit"}),
+    ("insert_sfx", {"recipe_id": "deep_hit"}),
     ("insert_shape", {"start_seconds": 0, "end_seconds": 1, "geometry": {"shape": "rect"},
                       "layout": {"x": 0, "y": 0, "width": 80, "height": 40}}),
     ("set_layer_order", {"clip_id": "opening", "position": "to_back"}),

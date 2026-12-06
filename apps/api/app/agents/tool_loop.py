@@ -1383,7 +1383,7 @@ class ToolLoopAgent:
                     if call.name in WRITE_TOOLS or call.name == "apply_composition_edits":
                         defer_export = True
                         break
-                    if call.name == "generate_sfx":
+                    if call.name == "insert_sfx":
                         args = _unwrap_item_dialect(call.arguments, parameter_schemas.get(call.name))
                         items = args.get("items", [args])
                         if isinstance(items, list) and any(

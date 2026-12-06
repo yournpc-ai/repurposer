@@ -61,7 +61,7 @@ async def test_peak_placement_through_chat(database, monkeypatch, tmp_path, soun
         user = await db.get(User, owner)
         await sync_builtin_catalog(db)
     batch = tool("insert_text", {"text": "Shutter", "start_seconds": 1, "end_seconds": 2})
-    batch.tool_calls.extend(tool("generate_sfx", {
+    batch.tool_calls.extend(tool("insert_sfx", {
         "sfx_id": "dsp_trans_vinyl_pull", "target_duration_ms": 704,
         "tune": {"tone_pct": -17, "pitch_st": 2.5}, "align_peak_at_seconds": 1.375,
     }).tool_calls)

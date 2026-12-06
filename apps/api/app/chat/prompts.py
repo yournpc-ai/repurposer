@@ -327,7 +327,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "compacted_through_seq": compact.get("compacted_through_seq"),
             }
     media_ready = bool(facts.get("media_receipts")) or facts.get("new_result_tool") in {
-        "generate_voice", "generate_video", "generate_image", "generate_sfx", "extract_subject",
+        "generate_voice", "generate_video", "generate_image", "insert_sfx", "extract_subject",
     }
     bare_production_feedback = (
         "你刚才只输出了过程说明而没有调用工具，成片尚未完成交付。"
