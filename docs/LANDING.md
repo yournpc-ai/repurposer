@@ -1,12 +1,31 @@
 # LANDING — 落地页叙事与当前结构
 
-> Status: 活跃工作文档（2026-11-26）——落地页叙事、媒体与公开入口的唯一事实源；排期只引用 `PROGRESS.md`。
+> Status: 活跃工作文档（2026-12-06）——落地页叙事、视觉体系、媒体与公开入口的唯一事实源；排期只引用 `PROGRESS.md`。
 
-## 1. 当前结构
+## 1. 当前结构（Landing V2）
 
-首页为长页：`LandingHeader → LandingHero → CreationShowcase → CreationStory → LandingSkills → LandingFaq → EarlyAccess → Footer`。Hero 使用 `#f9f8f6` 暖纸色背景（只覆盖 Landing 的 `--landing-background`，不改全站背景）、眉标、主标题与主按钮，移除 ASCII 波场与光晕；缩短高度以在首屏露出演示。Header 吸附顶部，桌面为 64px 高、独立 1360px 容器，品牌图标 24px，中央导航使用等宽左右轨道保持真正居中，Header CTA 为 14px；主题与语言入口只留在 Header。当CreationStory 顶部到达 80px sticky 起点、故事舞台真正接管页面后，桌面 Header 在原 64px 占位内以 500ms 收缩为带 8px 顶部间距的 56px 居中全圆角玻璃浮条；浅色玻璃为 `#F2F1EE` 93% + 4px blur，深色为 `#171612` 93% + 4px blur，背景与模糊共用同一 pill 边界并隐藏主题/语言按钮，滚回上方恢复通栏实色，移动端保持原形态。App 沿用既有登录及 `/home` 链路。
+首页（`apps/web/src/routes/index.tsx` + `apps/web/src/components/landing/v2/`）采用 Devin 比例网格（`max-w-[1400px]`、无外侧 1px 竖轨）与**默认深色黑曜石主题（`#111113`，完整支持浅色 `#fcfcfc` 切换）**，自上而下由 8 个模块构成：
 
-旧的 VideoShowcase、Manifesto、AppShowcase、Channels、订阅 Pricing、FAQ、FinalCta、Testimonials、旧文本 Gallery 与社群 mock 已移除，不保留一套等待恢复的旧营销叙事。
+`LandingV2Header → LandingV2Hero (HeroOpticsCanvas + StudioShowcaseV2) → FilmsMarquee → CrewSection → CapabilitiesBento → WorkflowSteps → LandingV2Faq → LandingV2Footer`
+
+- **Header（`LandingV2Header.tsx`）**：52px 吸顶磨砂顶栏，左侧 `LogoMark` + Rookie 字标，中间锚点导航，右侧主题/语言切换与登录入口。
+- **Hero（`LandingV2Hero.tsx` + `HeroOpticsCanvas.tsx` + `StudioShowcaseV2.tsx`）**：36px 精炼主标题与交互式双窗叠放 Studio 演示台（支持 4 个真实样片场景切换与局部修订 Tab），背后为通栏 Three.js WebGL 连续平滑日蚀扩散光晕（零紫色、无棱刺条纹，上下柔和融入页面底色）。
+- **样片跑马灯（`FilmsMarquee.tsx`）**：紧接 Hero 演示台下方无缝横向轮播真实旗舰成片（`Sojourn in Japan`、`Swiss Dynamic Grid`、`LegitEvi Brand Film` 等），点击可打开带声 Lightbox 预览（无暂停按钮，移除旧 `talking-head` 素材）。
+- **专业分工网格（`CrewSection.tsx`）**：6 列错位 2×3 网格展示 6 项核心剪辑分工；每张卡片配备真实 **3D Rotate 硬件 OLED 徽章**（底部凸耳 + 3 穿透螺丝孔 + 黑玻璃 OLED 屏 + 11×11 发光 LED 点阵图标 + 指针随动 3D 倾斜与镜面高光）。
+- **能力 Bento 网格（`CapabilitiesBento.tsx`）**：上 2 宽卡 + 下 3 等宽卡（`gap-x-2`、`aspect-[4/3]`），覆盖「蒙版/抠像/画中画/关键帧」「四轨声音混音台」「交付前逐帧 QA」「自然语言局部精修」「`@ Studio` 节点总线与云端渲染」。
+- **四步工作流（`WorkflowSteps.tsx`）**：01–04 交替双列排版，底部对齐大号步骤编号与滚动聚焦点亮；内置滚动驱动连线脉冲（01）、滚动搓动多轨播放头与实时时间码（02）、字幕选区锁定（03）、顺序勾选质检交付卡（04）。
+- **FAQ（`LandingV2Faq.tsx`）**：原生互斥 `<details>` 分组，承载真实计费与使用说明；当前展开项顶部点亮 1px 冰青发丝光束 + 4px 左侧发光锚点。
+- **收尾 CTA 与 Footer（`LandingV2Footer.tsx`）**：纯页面底色上的**裸文字双色大标题**，`Rookie` 套上剪辑软件变换选框（`1920 × 1080 · 60fps` 标签 + 8 控制点 + 指针动画，使用 **1.25px 莫兰迪矿物渐变边框**），下方接真实链接的精简 Footer。
+
+### 1.1 视觉系统准则（莫兰迪矿物日蚀 + 黑白灰 UI）
+
+详见 `docs/UI_GUIDELINES.md` §11，核心原则如下：
+
+1. **莫兰迪低饱和矿物色系（Morandi / Muted Mineral，严禁紫色）**：所有卡片背景光晕采用混灰降饱和的矿物色（雾苔灰绿、北欧阴天岩蓝、徕卡银灰陶土、干沙陶土橙、锡灰石色），质感柔和耐看、不抢前景内容。
+2. **9 张卡片 × 9 种不重复黑色几何日蚀 Shape（`AtmosphereBackdrop.tsx`）**：延续 Hero 的 `Color Eclipse` 语汇，Bento 5 张卡（`prism` 棱镜三角、`orb` 偏心圆球、`hex` 六边形光圈、`diamond` 旋转菱形、`arch` 建筑拱门）与 Workflow 4 步卡（`chevron` 折角箭头、`triangle` 倒置大三角、`aperture` 倾斜画框、`crescent` 雕塑月牙）各自拥有独立纯黑圆角几何剪影、紧贴轮廓的多段莫兰迪渐变光晕与克制 35mm 胶片颗粒（暗色 `13.5` / 亮色 `11`，Canvas2D 按主题缓存渲染）。
+3. **前景纯黑白灰 UI + 极少量语义翡翠绿**：Bento 与 Workflow 内部软件窗口统一采用完全不透明的 `bg-[var(--lv2-card-bg)]` 与纯黑白灰层级，仅在「通过 / 就绪 / 运行中」极细微状态点或 `✓` 勾处点缀克制的翡翠绿（`emerald-500/600/400`）；全页卡片不铺设大面积鼠标扫光边框。
+
+> 下文 §3～§5 保留为早期 V1 叙事与素材来源的历史参考记录；现役公开落地页以 §1 与 `components/landing/v2/` 为准。
 
 ## 2. 叙事立场
 

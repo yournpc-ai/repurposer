@@ -84,83 +84,244 @@
   backdrop-filter: blur(14px);
 }
 
-/* Devin-style luminous atmospheric studio backdrops for Bento & Workflow cards (Light & Dark) */
+/* Vite-inspired Diagonal Optical Light Rays + Coarse Analog Film Grain backdrops
+ * NOTE: Intentionally omits `position` so Tailwind's `absolute -inset-4` on the parallax layer is never overridden. */
 .lv2-stage-bg {
-  position: relative;
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.045);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
   background:
-    radial-gradient(95% 85% at 14% 8%, #c7d9ec 0%, transparent 58%),
-    radial-gradient(80% 85% at 90% 92%, #dfd8ce 0%, transparent 60%),
-    radial-gradient(75% 65% at 62% 28%, #eef3f8 0%, transparent 65%),
-    linear-gradient(150deg, #dde6f0 0%, #cfdbe7 48%, #dfe3e8 100%);
+    radial-gradient(70% 75% at 88% 14%, rgba(255, 255, 255, 0.72) 0%, transparent 56%),
+    linear-gradient(
+      128deg,
+      #b7d4e6 0%,
+      #d6ebf5 13%,
+      #8cbcd6 24%,
+      #dcedf6 35%,
+      #a8cee2 47%,
+      #e9f6fc 59%,
+      #8bbbd6 72%,
+      #cde5f2 86%,
+      #b0d0e2 100%
+    );
 }
 
 .lv2-stage-bg--cool {
   background:
-    radial-gradient(95% 80% at 18% 12%, #bce0ea 0%, transparent 58%),
-    radial-gradient(85% 80% at 86% 86%, #c6d5eb 0%, transparent 60%),
-    radial-gradient(60% 60% at 50% 45%, #edf5f8 0%, transparent 70%),
-    linear-gradient(142deg, #d6e7ef 0%, #c3d6e5 52%, #d8e2ec 100%);
+    radial-gradient(72% 76% at 84% 18%, rgba(242, 255, 252, 0.74) 0%, transparent 58%),
+    linear-gradient(
+      132deg,
+      #a8d5d6 0%,
+      #d7f0ee 16%,
+      #7ebec5 29%,
+      #dff5f4 43%,
+      #9bcad3 56%,
+      #eaf9f8 70%,
+      #85bcc7 84%,
+      #c6e6e8 100%
+    );
 }
 
 .lv2-stage-bg--warm {
   background:
-    radial-gradient(90% 80% at 12% 84%, #e2cfc0 0%, transparent 60%),
-    radial-gradient(85% 85% at 86% 12%, #c9d8e8 0%, transparent 58%),
-    radial-gradient(65% 65% at 48% 42%, #f4efe9 0%, transparent 68%),
-    linear-gradient(152deg, #e7e4df 0%, #d8dadf 52%, #e6dfd7 100%);
+    radial-gradient(70% 74% at 18% 82%, rgba(255, 245, 232, 0.72) 0%, transparent 58%),
+    linear-gradient(
+      126deg,
+      #d7cbbd 0%,
+      #efe6dc 15%,
+      #b9c7d2 29%,
+      #f2ece4 44%,
+      #cbbda9 58%,
+      #e5ecf1 73%,
+      #b8c5cf 86%,
+      #ddd4c8 100%
+    );
 }
 
 .lv2-stage-bg--mist {
   background:
-    radial-gradient(90% 85% at 82% 14%, #c6daee 0%, transparent 58%),
-    radial-gradient(80% 85% at 14% 84%, #d6e2e8 0%, transparent 60%),
-    radial-gradient(65% 65% at 46% 42%, #eff4f7 0%, transparent 68%),
-    linear-gradient(158deg, #dfe7ef 0%, #cfdbe6 52%, #dde5eb 100%);
+    radial-gradient(72% 74% at 86% 20%, rgba(245, 251, 255, 0.78) 0%, transparent 56%),
+    linear-gradient(
+      134deg,
+      #b4cde0 0%,
+      #dceaf5 15%,
+      #8eb5d4 28%,
+      #e5f1fa 42%,
+      #a1c4de 56%,
+      #eef7fc 71%,
+      #94bcd9 85%,
+      #cddfec 100%
+    );
 }
 
+/* Dark mode: High-craft Vite-style sweeping diagonal caustic light beams (strictly zero purple) */
 .dark .lv2-stage-bg,
 [data-theme="dark"] .lv2-stage-bg {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   background:
-    radial-gradient(95% 85% at 16% 10%, rgba(72, 132, 208, 0.32) 0%, transparent 58%),
-    radial-gradient(80% 85% at 88% 90%, rgba(92, 124, 152, 0.22) 0%, transparent 62%),
-    linear-gradient(150deg, #141a24 0%, #11151d 52%, #161b22 100%);
+    radial-gradient(66% 72% at 92% 12%, rgba(212, 248, 255, 0.56) 0%, rgba(56, 189, 248, 0.22) 38%, transparent 70%),
+    radial-gradient(60% 60% at 8% 92%, rgba(16, 118, 158, 0.42) 0%, transparent 64%),
+    linear-gradient(
+      128deg,
+      #071b2a 0%,
+      #0e486c 12%,
+      #082133 21%,
+      #1b78a6 33%,
+      #0a2b42 42%,
+      #34a4cf 53%,
+      #0c334d 62%,
+      #60c8e8 74%,
+      #114b70 84%,
+      #071c2b 100%
+    );
 }
 
 .dark .lv2-stage-bg--cool,
 [data-theme="dark"] .lv2-stage-bg--cool {
   background:
-    radial-gradient(95% 80% at 18% 12%, rgba(56, 154, 184, 0.34) 0%, transparent 58%),
-    radial-gradient(85% 80% at 86% 86%, rgba(64, 108, 178, 0.28) 0%, transparent 62%),
-    linear-gradient(142deg, #131c24 0%, #10161e 54%, #151c26 100%);
+    radial-gradient(68% 72% at 88% 16%, rgba(204, 252, 246, 0.52) 0%, rgba(20, 184, 166, 0.24) 40%, transparent 70%),
+    radial-gradient(62% 62% at 14% 86%, rgba(14, 116, 144, 0.44) 0%, transparent 64%),
+    linear-gradient(
+      132deg,
+      #061c22 0%,
+      #0c545e 14%,
+      #07242c 24%,
+      #16858f 37%,
+      #092d36 48%,
+      #2bb5b8 59%,
+      #0b3944 69%,
+      #5ed6d0 80%,
+      #0d4d59 90%,
+      #061b22 100%
+    );
 }
 
 .dark .lv2-stage-bg--warm,
 [data-theme="dark"] .lv2-stage-bg--warm {
   background:
-    radial-gradient(90% 80% at 14% 84%, rgba(176, 124, 88, 0.28) 0%, transparent 60%),
-    radial-gradient(85% 85% at 86% 12%, rgba(78, 114, 168, 0.28) 0%, transparent 58%),
-    linear-gradient(152deg, #1a1920 0%, #14151b 52%, #1d1a1c 100%);
+    radial-gradient(66% 72% at 88% 14%, rgba(248, 232, 210, 0.46) 0%, rgba(196, 138, 86, 0.22) 38%, transparent 68%),
+    radial-gradient(64% 64% at 12% 88%, rgba(36, 108, 138, 0.36) 0%, transparent 64%),
+    linear-gradient(
+      126deg,
+      #121820 0%,
+      #3d4f5c 14%,
+      #182129 24%,
+      #7c6148 37%,
+      #1b252e 48%,
+      #a87f5a 59%,
+      #202b34 69%,
+      #d4b08c 80%,
+      #3b4b58 90%,
+      #11171e 100%
+    );
 }
 
 .dark .lv2-stage-bg--mist,
 [data-theme="dark"] .lv2-stage-bg--mist {
   background:
-    radial-gradient(90% 85% at 82% 14%, rgba(76, 136, 198, 0.30) 0%, transparent 58%),
-    radial-gradient(80% 85% at 16% 84%, rgba(68, 128, 156, 0.24) 0%, transparent 60%),
-    linear-gradient(158deg, #141a24 0%, #11151c 54%, #151c24 100%);
+    radial-gradient(68% 72% at 90% 14%, rgba(224, 246, 255, 0.56) 0%, rgba(56, 168, 224, 0.24) 38%, transparent 70%),
+    radial-gradient(60% 60% at 10% 88%, rgba(20, 96, 142, 0.40) 0%, transparent 64%),
+    linear-gradient(
+      134deg,
+      #081826 0%,
+      #134973 14%,
+      #0a2033 25%,
+      #2274a8 38%,
+      #0d2a42 49%,
+      #42a0d4 60%,
+      #103452 70%,
+      #7bc8ed 81%,
+      #164e78 90%,
+      #071724 100%
+    );
 }
 
+/* Layer 1: Fine secondary caustic light streaks crossing the diagonal beams */
+.lv2-stage-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.46;
+  mix-blend-mode: screen;
+  background:
+    repeating-linear-gradient(
+      128deg,
+      transparent 0px,
+      transparent 18px,
+      rgba(220, 248, 255, 0.14) 21px,
+      transparent 24px,
+      transparent 54px,
+      rgba(255, 255, 255, 0.22) 56px,
+      transparent 60px,
+      transparent 98px
+    );
+}
+
+/* Layer 2: Unmistakable coarse monochrome analog film-grain scattered across the light rays */
 .lv2-stage-bg::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: 0.42;
+  opacity: 0.48;
   mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='0.18'/></svg>");
+  background-size: 148px 148px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='148' height='148'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' seed='19' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncR type='linear' slope='2.5' intercept='-0.68'/><feFuncG type='linear' slope='2.5' intercept='-0.68'/><feFuncB type='linear' slope='2.5' intercept='-0.68'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>");
+}
+
+.dark .lv2-stage-bg::after,
+[data-theme="dark"] .lv2-stage-bg::after {
+  opacity: 0.56;
+}
+
+/* 3D-Rotating Hardware Crew Badges */
+.lv2-badge-stage {
+  perspective: 720px;
+}
+
+@keyframes lv2-badge-sway {
+  0%, 100% {
+    transform: rotateX(4deg) rotateY(-8deg) translateZ(0px);
+  }
+  50% {
+    transform: rotateX(-5deg) rotateY(8deg) translateZ(0px);
+  }
+}
+
+.lv2-badge-3d {
+  --rx: 0deg;
+  --ry: 0deg;
+  --gx: 50%;
+  --gy: 18%;
+  transform-style: preserve-3d;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.lv2-badge-3d--idle {
+  animation: lv2-badge-sway 6.8s ease-in-out infinite;
+}
+
+.lv2-badge-3d[data-hovered="true"] {
+  animation: none;
+  transform: rotateX(var(--rx)) rotateY(var(--ry)) scale3d(1.045, 1.045, 1.045);
+  transition: transform 110ms ease-out;
+}
+
+.lv2-badge-glare {
+  opacity: 0;
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    90px circle at var(--gx) var(--gy),
+    rgba(255, 255, 255, 0.26),
+    rgba(186, 238, 255, 0.08) 45%,
+    transparent 74%
+  );
+  mix-blend-mode: screen;
+}
+
+.lv2-badge-3d[data-hovered="true"] .lv2-badge-glare {
+  opacity: 1;
 }
 
 /* Subtle micro-motion for video-editor illustrations */
@@ -191,10 +352,273 @@
   animation: lv2-meter-breathe 2.4s ease-in-out infinite;
 }
 
+/* Pointer-tracked 1px ice-cyan optical spotlight border + subtle interior sheen.
+ * Driven purely by --mx / --my CSS variables (zero React re-renders). */
+.lv2-spotlight {
+  position: relative;
+  --mx: -999px;
+  --my: -999px;
+  --spot-alpha: 0;
+}
+
+.lv2-spotlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  opacity: var(--spot-alpha);
+  transition: opacity 280ms ease;
+  background: radial-gradient(
+    240px circle at var(--mx) var(--my),
+    rgba(24, 128, 178, 0.55),
+    rgba(56, 189, 248, 0.18) 45%,
+    transparent 74%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.lv2-spotlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--spot-alpha);
+  transition: opacity 320ms ease;
+  background: radial-gradient(
+    300px circle at var(--mx) var(--my),
+    rgba(56, 189, 248, 0.08),
+    transparent 70%
+  );
+}
+
+.dark .lv2-spotlight::before,
+[data-theme="dark"] .lv2-spotlight::before {
+  background: radial-gradient(
+    260px circle at var(--mx) var(--my),
+    rgba(216, 248, 255, 0.72),
+    rgba(86, 212, 238, 0.28) 42%,
+    transparent 74%
+  );
+}
+
+.dark .lv2-spotlight::after,
+[data-theme="dark"] .lv2-spotlight::after {
+  background: radial-gradient(
+    320px circle at var(--mx) var(--my),
+    rgba(130, 232, 248, 0.085),
+    transparent 70%
+  );
+}
+
+/* Closing CTA subtle eclipse ambient light bloom */
+.lv2-closing-glow {
+  background: radial-gradient(
+    55% 62% at 50% 54%,
+    rgba(32, 168, 198, 0.12) 0%,
+    rgba(56, 189, 248, 0.05) 45%,
+    transparent 76%
+  );
+}
+
+.dark .lv2-closing-glow,
+[data-theme="dark"] .lv2-closing-glow {
+  background: radial-gradient(
+    54% 62% at 50% 54%,
+    rgba(72, 214, 232, 0.16) 0%,
+    rgba(24, 118, 152, 0.08) 44%,
+    transparent 76%
+  );
+}
+
+/* Precision architectural canvas grid + sparse 45deg hatch texture (shaders.com motif) */
+.lv2-blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(0, 0, 0, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.04) 1px, transparent 1px);
+  background-size: 64px 64px;
+  -webkit-mask-image: radial-gradient(78% 72% at 50% 48%, black 22%, transparent 82%);
+  mask-image: radial-gradient(78% 72% at 50% 48%, black 22%, transparent 82%);
+}
+
+.dark .lv2-blueprint-grid,
+[data-theme="dark"] .lv2-blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+}
+
+.lv2-hatch-cell {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0px,
+    transparent 5px,
+    rgba(0, 0, 0, 0.055) 5px,
+    rgba(0, 0, 0, 0.055) 6px
+  );
+}
+
+.dark .lv2-hatch-cell,
+[data-theme="dark"] .lv2-hatch-cell {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0px,
+    transparent 5px,
+    rgba(255, 255, 255, 0.055) 5px,
+    rgba(255, 255, 255, 0.055) 6px
+  );
+}
+
+/* Transform bounding box around closing CTA brand wordmark — muted Morandi mineral gradient border */
+.lv2-transform-box {
+  position: relative;
+  background: linear-gradient(
+    135deg,
+    rgba(166, 134, 104, 0.08) 0%,
+    rgba(128, 152, 162, 0.03) 52%,
+    rgba(116, 142, 130, 0.08) 100%
+  );
+}
+
+.lv2-transform-box::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.25px;
+  pointer-events: none;
+  background: linear-gradient(
+    118deg,
+    #9e846c 0%,
+    #7e9098 38%,
+    #6c8894 70%,
+    #6b8278 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.dark .lv2-transform-box,
+[data-theme="dark"] .lv2-transform-box {
+  background: linear-gradient(
+    135deg,
+    rgba(202, 178, 152, 0.08) 0%,
+    rgba(156, 178, 188, 0.03) 48%,
+    rgba(126, 154, 142, 0.08) 100%
+  );
+  box-shadow: 0 0 38px -16px rgba(148, 176, 188, 0.28);
+}
+
+.dark .lv2-transform-box::before,
+[data-theme="dark"] .lv2-transform-box::before {
+  background: linear-gradient(
+    118deg,
+    #cbb398 0%,
+    #cbd3d6 30%,
+    #86a2b0 66%,
+    #849c90 100%
+  );
+}
+
+/* Active FAQ open item: 1px ice-cyan hairline beam + left glowing anchor dot */
+.lv2-faq-item {
+  position: relative;
+}
+
+.lv2-faq-item[open]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(14, 165, 233, 0.85) 0%,
+    rgba(56, 189, 248, 0.35) 45%,
+    transparent 92%
+  );
+  pointer-events: none;
+}
+
+.lv2-faq-item[open]::after {
+  content: "";
+  position: absolute;
+  top: -2.5px;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  background: #38bdf8;
+  box-shadow: 0 0 8px 1px rgba(56, 189, 248, 0.75);
+  pointer-events: none;
+}
+
+.dark .lv2-faq-item[open]::before,
+[data-theme="dark"] .lv2-faq-item[open]::before {
+  background: linear-gradient(
+    90deg,
+    rgba(224, 250, 255, 0.92) 0%,
+    rgba(56, 189, 248, 0.45) 45%,
+    transparent 92%
+  );
+}
+
+.dark .lv2-faq-item[open]::after,
+[data-theme="dark"] .lv2-faq-item[open]::after {
+  background: #e0faff;
+  box-shadow: 0 0 10px 2px rgba(125, 232, 252, 0.85);
+}
+
+/* Flowing pulse dot along Step 01 connector lines */
+@keyframes lv2-pulse-flow {
+  0% {
+    stroke-dashoffset: 68;
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: -16;
+    opacity: 0;
+  }
+}
+
+.lv2-connector-pulse {
+  stroke-dasharray: 12 72;
+  animation: lv2-pulse-flow 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lv2-playhead-glide,
-  .lv2-wave-bar {
+  .lv2-wave-bar,
+  .lv2-connector-pulse,
+  .lv2-badge-3d--idle {
     animation: none;
+  }
+  .lv2-spotlight::before,
+  .lv2-spotlight::after {
+    display: none;
   }
 }
 

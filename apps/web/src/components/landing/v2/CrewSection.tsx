@@ -1,131 +1,347 @@
+import { useRef, type PointerEvent } from "react"
+
 import { cn } from "@/lib/utils"
+import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy, type CrewIconId } from "./copy"
+import { RackFocusReveal } from "./scroll-motion"
 
 /**
- * Hardware-module style emblem inspired by Devin Bots' tactile badges,
- * tailored to Rookie's 6 professional video-editing disciplines.
+ * 11×11 luminous LED dot-matrix glyph bitmaps for each Rookie Crew hardware module.
+ * Each "#" lights up a crisp glowing micro-LED inside the recessed obsidian OLED screen.
  */
-function CrewBadge({ id }: { id: CrewIconId }) {
-  const palette: Record<
-    CrewIconId,
-    { bezel: string; edge: string; glow: string }
-  > = {
-    director: {
-      bezel: "from-[#35b6eb] to-[#1a8bc2]",
-      edge: "ring-[#1272a3]/45",
-      glow: "#7dd3fc",
-    },
-    compositor: {
-      bezel: "from-[#7364e6] to-[#5243c2]",
-      edge: "ring-[#3e319e]/45",
-      glow: "#c4b5fd",
-    },
-    keyframes: {
-      bezel: "from-[#2f5ef2] to-[#1d42bd]",
-      edge: "ring-[#143091]/45",
-      glow: "#93c5fd",
-    },
-    typography: {
-      bezel: "from-[#23c25e] to-[#159344]",
-      edge: "ring-[#0f7333]/45",
-      glow: "#86efac",
-    },
-    sound: {
-      bezel: "from-[#4b4d54] to-[#2e3036]",
-      edge: "ring-black/45",
-      glow: "#e4e4e7",
-    },
-    qa: {
-      bezel: "from-[#e3602b] to-[#b84418]",
-      edge: "ring-[#8f320f]/45",
-      glow: "#fdba74",
-    },
+const LED_MATRICES: Record<CrewIconId, readonly string[]> = {
+  director: [
+    ".##.##.##..",
+    "##.##.##.##",
+    "...........",
+    "###########",
+    "#.........#",
+    "#...##....#",
+    "#...####..#",
+    "#...##....#",
+    "#.........#",
+    "###########",
+    "...........",
+  ],
+  compositor: [
+    "###.....###",
+    "#.........#",
+    "#...###...#",
+    "...#####...",
+    "...#####...",
+    "....###....",
+    "..#######..",
+    ".#########.",
+    "#.##...##.#",
+    "#.........#",
+    "###.....###",
+  ],
+  keyframes: [
+    "........#..",
+    ".......###.",
+    "......#####",
+    ".....##.#..",
+    "....##.....",
+    "....#......",
+    "...##......",
+    "..#.##.....",
+    ".#####.....",
+    "..###......",
+    "...#.......",
+  ],
+  typography: [
+    "...........",
+    ".#########.",
+    ".#########.",
+    "....###....",
+    "....###....",
+    "....###....",
+    "....###....",
+    "....###....",
+    "....###....",
+    "..#######..",
+    "...........",
+  ],
+  sound: [
+    ".....#.....",
+    ".....#.....",
+    "...#.#.#...",
+    "...#.#.#...",
+    ".#.#.#.#.#.",
+    ".#.#.#.#.#.",
+    ".#.#.#.#.#.",
+    ".#.#.#.#.#.",
+    ".#.#.#.#.#.",
+    "...#.#.#...",
+    ".....#.....",
+  ],
+  qa: [
+    "###.....###",
+    "#.........#",
+    "#........##",
+    "........##.",
+    ".......##..",
+    ".##...##...",
+    "..##.##....",
+    "...###.....",
+    "#...#.....#",
+    "#.........#",
+    "###.....###",
+  ],
+}
+
+const BADGE_PALETTE: Record<
+  CrewIconId,
+  {
+    faceTop: string
+    faceBottom: string
+    rimLight: string
+    extrude: string
+    ledGlow: string
+    ledCore: string
+  }
+> = {
+  director: {
+    faceTop: "#27b1e6",
+    faceBottom: "#0f7ab0",
+    rimLight: "rgba(255,255,255,0.42)",
+    extrude: "#094e73",
+    ledGlow: "#7dd3fc",
+    ledCore: "#f0fdff",
+  },
+  compositor: {
+    faceTop: "#2f6af0",
+    faceBottom: "#1943b3",
+    rimLight: "rgba(255,255,255,0.38)",
+    extrude: "#0f2b78",
+    ledGlow: "#93c5fd",
+    ledCore: "#eff8ff",
+  },
+  keyframes: {
+    faceTop: "#14b59e",
+    faceBottom: "#0a7c6d",
+    rimLight: "rgba(255,255,255,0.40)",
+    extrude: "#065248",
+    ledGlow: "#5eead4",
+    ledCore: "#ecfeff",
+  },
+  typography: {
+    faceTop: "#22bf5d",
+    faceBottom: "#11873c",
+    rimLight: "rgba(255,255,255,0.38)",
+    extrude: "#0a5726",
+    ledGlow: "#86efac",
+    ledCore: "#f0fdf4",
+  },
+  sound: {
+    faceTop: "#484c56",
+    faceBottom: "#282b32",
+    rimLight: "rgba(255,255,255,0.30)",
+    extrude: "#15171c",
+    ledGlow: "#bae6fd",
+    ledCore: "#f4fcff",
+  },
+  qa: {
+    faceTop: "#ee5a28",
+    faceBottom: "#c43c12",
+    rimLight: "rgba(255,255,255,0.42)",
+    extrude: "#7d2308",
+    ledGlow: "#7dd3fc",
+    ledCore: "#eefcff",
+  },
+}
+
+/**
+ * Interactive 3D-rotating tactile hardware cartridge emblem:
+ * - Physical silhouette with bottom mounting tab & 3 punch-through screw holes
+ * - Recessed obsidian OLED glass with dynamic specular sweep + 11×11 glowing LED dot-matrix
+ * - True perspective 3D rotateX/rotateY following pointer, plus gentle ambient 3D sway
+ */
+function CrewBadge({ id, index }: { id: CrewIconId; index: number }) {
+  const stageRef = useRef<HTMLDivElement>(null)
+  const cardRef = useRef<HTMLDivElement>(null)
+  const reduce = useReducedMotion()
+  const p = BADGE_PALETTE[id]
+  const matrix = LED_MATRICES[id]
+
+  function handlePointerMove(e: PointerEvent<HTMLDivElement>) {
+    if (reduce) return
+    const stage = stageRef.current
+    const card = cardRef.current
+    if (!stage || !card) return
+    const rect = stage.getBoundingClientRect()
+    const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2 // -1..1
+    const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2 // -1..1
+    const rotY = nx * 20
+    const rotX = -ny * 20
+    card.dataset.hovered = "true"
+    card.style.setProperty("--rx", `${rotX.toFixed(2)}deg`)
+    card.style.setProperty("--ry", `${rotY.toFixed(2)}deg`)
+    card.style.setProperty("--gx", `${((nx + 1) * 50).toFixed(1)}%`)
+    card.style.setProperty("--gy", `${((ny + 1) * 50).toFixed(1)}%`)
   }
 
-  const p = palette[id]
+  function handlePointerLeave() {
+    const card = cardRef.current
+    if (!card) return
+    delete card.dataset.hovered
+    card.style.setProperty("--rx", "0deg")
+    card.style.setProperty("--ry", "0deg")
+    card.style.setProperty("--gx", "50%")
+    card.style.setProperty("--gy", "18%")
+  }
 
   return (
-    <div className="flex aspect-square w-full items-center justify-center rounded-[4px] bg-[var(--lv2-well)] p-[14%]">
+    <div
+      ref={stageRef}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      className="lv2-badge-stage relative flex aspect-square w-full items-center justify-center rounded-[8px] bg-[var(--lv2-well)] p-[10%] ring-1 ring-[var(--lv2-card-border)]"
+    >
       <div
+        ref={cardRef}
         className={cn(
-          "relative flex aspect-square w-full items-center justify-center rounded-[20%] bg-gradient-to-b p-[13%] shadow-[0_8px_18px_-8px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.4)] ring-1",
-          p.bezel,
-          p.edge,
+          "lv2-badge-3d relative h-full w-full select-none",
+          !reduce && "lv2-badge-3d--idle",
         )}
+        style={{
+          animationDelay: `${index * -0.9}s`,
+        }}
       >
-        {/* 4 corner micro-rivets */}
-        <span
+        {/* SVG Physical Cartridge Chassis with Bottom Tab & 3 True Punch-Through Mounting Holes */}
+        <svg
+          viewBox="0 0 120 126"
+          fill="none"
           aria-hidden="true"
-          className="absolute top-[9%] left-[9%] size-[5.5%] rounded-full bg-black/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]"
-        />
-        <span
-          aria-hidden="true"
-          className="absolute top-[9%] right-[9%] size-[5.5%] rounded-full bg-black/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]"
-        />
-        <span
-          aria-hidden="true"
-          className="absolute bottom-[9%] left-[9%] size-[5.5%] rounded-full bg-black/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]"
-        />
-        <span
-          aria-hidden="true"
-          className="absolute right-[9%] bottom-[9%] size-[5.5%] rounded-full bg-black/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]"
-        />
+          className="h-full w-full overflow-visible drop-shadow-[0_14px_20px_rgba(0,0,0,0.34)]"
+        >
+          <defs>
+            <linearGradient id={`lv2-chassis-${id}`} x1="60" y1="4" x2="60" y2="120" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor={p.faceTop} />
+              <stop offset="100%" stopColor={p.faceBottom} />
+            </linearGradient>
 
-        {/* Dark glass inner screen with crisp luminescent vector glyph */}
-        <div className="flex h-full w-full items-center justify-center rounded-[15%] bg-[#090a0d] shadow-[inset_0_2px_6px_rgba(0,0,0,0.85),0_1px_0_rgba(255,255,255,0.22)]">
-          <svg
-            viewBox="0 0 48 48"
-            fill="none"
-            className="h-[62%] w-[62%]"
-            aria-hidden="true"
-            style={{ filter: `drop-shadow(0 0 4px ${p.glow})` }}
-          >
-            {id === "director" && (
-              <>
-                <rect x="8" y="16" width="32" height="22" rx="3" stroke="#fff" strokeWidth="2.8" />
-                <path d="M8 16L14 9H38L34 16" stroke="#fff" strokeWidth="2.8" strokeLinejoin="round" />
-                <path d="M18 9L14 16M28 9L24 16" stroke="#fff" strokeWidth="2.4" />
-                <path d="M21 24L29 27.5L21 31V24Z" fill="#fff" />
-              </>
+            {/* True punch-through holes mask so the tile surface peeks cleanly through */}
+            <mask id={`lv2-holes-${id}`}>
+              <rect x="0" y="0" width="120" height="126" fill="white" />
+              <circle cx="19" cy="18" r="3.4" fill="black" />
+              <circle cx="101" cy="18" r="3.4" fill="black" />
+              <circle cx="60" cy="111.5" r="3.4" fill="black" />
+            </mask>
+
+            {/* Top curved glass reflection bar inside OLED screen */}
+            <linearGradient id={`lv2-oled-sheen-${id}`} x1="60" y1="21" x2="60" y2="42" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.34" />
+              <stop offset="55%" stopColor="#ffffff" stopOpacity="0.09" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+            </linearGradient>
+
+            {/* Luminous LED bloom filter */}
+            <filter id={`lv2-led-glow-${id}`} x="-35%" y="-35%" width="170%" height="170%">
+              <feGaussianBlur stdDeviation="2.4" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+
+          {/* 3D Extruded Back Lip (gives real physical thickness during 3D rotation) */}
+          <path
+            d="M19 9 H101 A11 11 0 0 1 112 20 V95 A11 11 0 0 1 101 106 H92 V114 A10 10 0 0 1 82 124 H38 A10 10 0 0 1 28 114 V106 H19 A11 11 0 0 1 8 95 V20 A11 11 0 0 1 19 9 Z"
+            fill={p.extrude}
+            mask={`url(#lv2-holes-${id})`}
+          />
+
+          {/* Main Matte Polycarbonate Hardware Face */}
+          <path
+            d="M19 5 H101 A11 11 0 0 1 112 16 V91 A11 11 0 0 1 101 102 H92 V110 A10 10 0 0 1 82 120 H38 A10 10 0 0 1 28 110 V102 H19 A11 11 0 0 1 8 91 V16 A11 11 0 0 1 19 5 Z"
+            fill={`url(#lv2-chassis-${id})`}
+            stroke={p.rimLight}
+            strokeWidth="1"
+            mask={`url(#lv2-holes-${id})`}
+          />
+
+          {/* Subtle bevel rims around the 3 mounting holes */}
+          <circle cx="19" cy="18" r="3.9" stroke="rgba(0,0,0,0.34)" strokeWidth="1" />
+          <circle cx="101" cy="18" r="3.9" stroke="rgba(0,0,0,0.34)" strokeWidth="1" />
+          <circle cx="60" cy="111.5" r="3.9" stroke="rgba(0,0,0,0.34)" strokeWidth="1" />
+
+          {/* Recessed Obsidian OLED Screen Well */}
+          <rect
+            x="23"
+            y="19"
+            width="74"
+            height="74"
+            rx="12"
+            fill="#06080c"
+            stroke="rgba(0,0,0,0.75)"
+            strokeWidth="2"
+          />
+
+          {/* Subtle OLED Dot-Matrix Micro-Grid */}
+          <g opacity="0.11">
+            {Array.from({ length: 11 }).map((_, row) =>
+              Array.from({ length: 11 }).map((__, col) => (
+                <rect
+                  key={`bg-${row}-${col}`}
+                  x={31.2 + col * 5.3}
+                  y={27.2 + row * 5.3}
+                  width="3.6"
+                  height="3.6"
+                  rx="0.9"
+                  fill="#94a3b8"
+                />
+              )),
             )}
-            {id === "compositor" && (
-              <>
-                <rect x="9" y="10" width="20" height="20" rx="3" stroke="#fff" strokeWidth="2.6" strokeDasharray="4 3" />
-                <rect x="19" y="18" width="20" height="20" rx="3" fill="#090a0d" stroke="#fff" strokeWidth="2.8" />
-                <circle cx="29" cy="25" r="3" stroke="#fff" strokeWidth="2.2" />
-                <path d="M24 34C24.8 31.2 26.8 30 29 30C31.2 30 33.2 31.2 34 34" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" />
-              </>
+          </g>
+
+          {/* Curved Top Glass Specular Bar (matches hardware OLED lens glare) */}
+          <rect
+            x="26.5"
+            y="21.5"
+            width="67"
+            height="14"
+            rx="6"
+            fill={`url(#lv2-oled-sheen-${id})`}
+          />
+
+          {/* Glowing 11×11 LED Dot-Matrix Icon */}
+          <g filter={`url(#lv2-led-glow-${id})`}>
+            {matrix.map((line, row) =>
+              line.split("").map((ch, col) =>
+                ch === "#" ? (
+                  <g key={`led-${row}-${col}`}>
+                    <rect
+                      x={30.8 + col * 5.3}
+                      y={26.8 + row * 5.3}
+                      width="4.4"
+                      height="4.4"
+                      rx="1.2"
+                      fill={p.ledGlow}
+                      opacity="0.88"
+                    />
+                    <rect
+                      x={31.7 + col * 5.3}
+                      y={27.7 + row * 5.3}
+                      width="2.6"
+                      height="2.6"
+                      rx="0.7"
+                      fill={p.ledCore}
+                    />
+                  </g>
+                ) : null,
+              ),
             )}
-            {id === "keyframes" && (
-              <>
-                <path d="M10 34C18 34 20 14 38 14" stroke="#fff" strokeWidth="2.8" strokeLinecap="round" />
-                <path d="M10 34H22M26 14H38" stroke="#fff" strokeWidth="1.8" strokeOpacity="0.55" />
-                <rect x="7" y="31" width="6" height="6" transform="rotate(45 10 34)" fill="#fff" />
-                <rect x="35" y="11" width="6" height="6" transform="rotate(45 38 14)" fill="#fff" />
-                <circle cx="24" cy="24" r="3" fill="#fff" />
-              </>
-            )}
-            {id === "typography" && (
-              <>
-                <path d="M11 35L19 13H22L30 35" stroke="#fff" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M14 27.5H27" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
-                <path d="M32 23.5C35.5 23.5 38 25.4 38 29V35M38 29.5H34C32.2 29.5 31 30.6 31 32.2C31 33.9 32.2 35 34 35C35.8 35 37.3 34 38 32.6" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-              </>
-            )}
-            {id === "sound" && (
-              <>
-                <path d="M12 20V28M18 14V34M24 10V38M30 16V32M36 21V27" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
-              </>
-            )}
-            {id === "qa" && (
-              <>
-                <path d="M11 17V12C11 11.4 11.4 11 12 11H17M31 11H36C36.6 11 37 11.4 37 12V17M37 31V36C37 36.6 36.6 37 36 37H31M17 37H12C11.4 37 11 36.6 11 36V31" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
-                <path d="M17.5 24.5L22 29L31 19.5" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-              </>
-            )}
-          </svg>
-        </div>
+          </g>
+        </svg>
+
+        {/* Dynamic pointer-driven specular glare layer across the 3D surface */}
+        <div
+          aria-hidden="true"
+          className="lv2-badge-glare pointer-events-none absolute inset-[14%] rounded-[14%]"
+        />
       </div>
     </div>
   )
@@ -154,7 +370,7 @@ export function CrewSection() {
       <div className="lv2-container">
         <div className="lv2-inner">
           {/* Header row: Two-tone H2 on left, dual pill CTAs on right */}
-          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+          <RackFocusReveal className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
             <h2
               id="lv2-crew-title"
               className="max-w-[780px] font-display text-[30px] leading-[1.2] font-normal tracking-[-0.03em] md:text-[36px]"
@@ -178,19 +394,20 @@ export function CrewSection() {
                 {copy.crew.secondaryCta}
               </a>
             </div>
-          </div>
+          </RackFocusReveal>
 
           {/* 2×3 Staggered Grid (matches Devin's 6-column alternating column offsets) */}
           <div className="mt-12 grid grid-cols-1 gap-y-8 md:grid-cols-2 md:gap-x-8 lg:mt-14 lg:grid-cols-6 lg:gap-x-6 lg:gap-y-6">
             {copy.crew.roles.map((role, index) => (
-              <div
+              <RackFocusReveal
                 key={role.id}
+                delay={(index % 2) * 0.08}
                 className={cn(
-                  "grid grid-cols-[108px_minmax(0,1fr)] items-start gap-5 sm:grid-cols-[136px_minmax(0,1fr)] lg:grid-cols-2 lg:gap-6",
+                  "group grid grid-cols-[108px_minmax(0,1fr)] items-start gap-5 sm:grid-cols-[136px_minmax(0,1fr)] lg:grid-cols-2 lg:gap-6",
                   STAGGER_COLS[index],
                 )}
               >
-                <CrewBadge id={role.id} />
+                <CrewBadge id={role.id} index={index} />
                 <div className="min-w-0 pt-0.5">
                   <h3 className="text-[15px] leading-[1.35] font-medium tracking-[-0.01em] text-foreground">
                     {role.title}
@@ -199,7 +416,7 @@ export function CrewSection() {
                     {role.description}
                   </p>
                 </div>
-              </div>
+              </RackFocusReveal>
             ))}
           </div>
         </div>

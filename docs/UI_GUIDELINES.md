@@ -3,7 +3,7 @@
 > 通用组件使用 affectUI Clean，Tailwind CSS v4 负责布局和响应式。Chat 使用单一原生滚动视口，跟随行为取自 Agent Thread，展开工具组时保存当前阅读位置。
 >
 > 以下为 2026-10-30 版交互约定与迁移前视觉记录。
-> **Scope**：studio（`_app` 路由 + 共享组件）。落地页（`/` + `components/landing/`）是营销面，自有视觉语言，其 `rounded-full` / `border-border` / `font-medium` 用法是模板原生，不受本文约束。
+> **Scope**：studio（`_app` 路由 + 共享组件）。落地页（`/` + `components/landing/v2/`）是营销面，自有视觉语言，其核心视觉规范见文末 **§11 营销面视觉语言** 与 `docs/LANDING.md`。
 > 行为层规格（chat 回合 / dock 状态机 / 画布数据面）归 `CHAT_ARCHITECTURE.md`；本文只管视觉与交互形态。整体风格：克制、轻量、统一。
 
 ## 1. 圆角与按钮
@@ -134,3 +134,23 @@ FlowView、ResultsCanvas 和多 Output 画廊的视觉规则已随默认入口�
 素材卡以 media/divider/transcript 共用 rounded-lg border-subtle，medialess 不造空槽；StageSkin 底缘3px、cue/停顿/播放针与真实源时间一致，点击只 seek 不自动发声；overlay 时隐藏不可靠时间皮、恢复原文回归。成片NLE轴是检视面：34px视频道、22px连续字幕道、26px修饰道，字幕块不塞残字；NLE_AXIS_PX=116 与 graph_store 镜像、port base/lanes/handles 同批。L0结构常驻、L1唯一HoverChip portal/overlay-surface且不遮挡、L2既有inspector；空间不足用折叠点击，不用hover藏结构。血缘只cross-highlight，视频边锚视频道中心，不新建子元素边。
 
 Chat 交付入口使用 `OutputDeliveryCard` 真实封面：横屏约 340px、竖屏有界高度，媒体 contain 不裁；名称与真实内容版本号在封面下，时长只在封面角出现一次，卡片不内嵌常态播放器。点击按 `output_id` 在 Studio 工作台打开对应成片。独立查看器使用共用 `MediaLightbox`。播放、翻页、缩略导航、下载、局部选择、引用此素材与继续修改都针对当前 Output；局部选择暂停当前帧，选区外使用暗化 mask，选区框/角点与实时源像素尺寸可见；「引用选区」把源像素/归一化坐标与毫秒媒体时间送入 dock 的 output chip 和本次消息，删除 chip 即删除全部选区草稿；「引用此素材」始终指认整个 Output。不再使用消息行局部 MediaLightbox 或 44px 文件胶囊。分镜审阅阶段不展示作品动态预览，也不进入成片查看器。新 Composition 预览走 VIDEO_PROJECT §10，现有面剩余验收归 VERIFICATION §5.4/§5.7。
+
+## 11. 营销面视觉语言：莫兰迪矿物日蚀与黑白灰 UI（Landing V2）
+
+> 适用范围：`/` 公开落地页及 `apps/web/src/components/landing/v2/`。默认主题为 **Dark（黑曜石 `#111113`）**，同时完整适配 **Light（暖纸白 `#fcfcfc`）**。
+
+- **莫兰迪低饱和矿物色系（Morandi / Muted Mineral，严格零紫色）**：
+  - 色彩基调来自往色相中混入灰、白与暖土色的低饱和矿物谱系（彩度克制在 15%～35%）：雾苔灰绿、北欧阴天岩蓝、徕卡银灰陶土、干沙暖土、锡灰石色。
+  - **严格禁用**高纯霓虹 RGB 渐变，以及红蓝叠加产生的脏紫/紫褐色。
+- **前景纯黑白灰 UI + 极少量语义翡翠绿**：
+  - 当卡片外围背景已承载色彩与几何光影时，前景软件面板（Bento 5 张卡、Workflow 01–04）保持**纯黑白灰多阶层级**（`foreground` / `muted` / `subtle` + 1px 细边框），面板底色使用**完全不透明**的 `bg-[var(--lv2-card-bg)]`（禁止半透明透底造成背景浑浊）。
+  - 仅在表达「通过 / 就绪 / 运行中」等极细微语义锚点（状态圆点、质检 `✓` 勾、`-16.0 LUFS` 锁定点）点缀克制的翡翠绿（`emerald-500` / `emerald-600` / `dark:emerald-400`），禁用面板内大面积彩虹色条或彩色头像块。
+- **统一「黑色几何日蚀（Color Eclipse）」背景语汇**：
+  - **Hero 舞台（`HeroOpticsCanvas.tsx`）**：通栏 Three.js WebGL 连续平滑径向扩散光晕（禁止棱刺或放射状尖锐条纹），上下自然熔入页面本底色。
+  - **内容卡片底图（`AtmosphereBackdrop.tsx`）**：Bento 5 张卡与 Workflow 4 步卡各自拥有**互不重复的 9 种纯黑圆角几何剪影**（`prism` 棱镜三角、`orb` 偏心圆球、`hex` 六边形光圈、`diamond` 旋转菱形、`arch` 建筑拱门、`chevron` 折角箭头、`triangle` 倒置大三角、`aperture` 倾斜画框、`crescent` 雕塑月牙）。外围紧贴几何轮廓做收窄的多段莫兰迪渐变日蚀光晕（径向半径 `0.68×`、`blur 15px / 6px`），叠加克制的 35mm 单色胶片微粒（Canvas2D 一次性渲染并按主题缓存，暗色强度 `13.5` / 亮色 `11`）。
+- **克制动效与精致细节**：
+  - **禁止大面积鼠标边框扫光**：Bento、Workflow、Crew 卡片均不铺设 pointer-follow 边框扫光，避免视觉干扰。
+  - **Crew 硬件徽章（`CrewSection.tsx`）**：6 枚错位卡片采用带底部卡扣凸耳与 3 枚穿透螺丝孔的硬件卡带造型，内嵌黑玻璃 OLED 屏 + 11×11 发光 LED 点阵图标，支持真实 CSS 3D `perspective(720px) rotateX/rotateY` 随动倾斜与镜面高光。
+  - **收尾 CTA 选框（`LandingV2Footer.tsx`）**：保持纯粹无背景的裸文字双色大标题，`Rookie` 字标套上剪辑软件风格变换选框（`1920 × 1080 · 60fps` 标签 + 8 枚控制点 + 动画指针），使用 1.25px **莫兰迪矿物渐变边框**（暖亚麻陶土 `#cbb398` → 雾银 `#cbd3d6` → 灰岩蓝 `#86a2b0` → 雾苔绿 `#849c90`，浅色模式同步压深适配）。
+  - **FAQ 展开锚点（`LandingV2Faq.tsx`）**：展开条目顶部呈现 1px 冰青渐隐发丝光束与左上角 4px 发光定位点。
+  - 所有 WebGL、视差、3D 倾斜与脉冲动效均强制遵守 `prefers-reduced-motion` 与 SSR 安全约束。

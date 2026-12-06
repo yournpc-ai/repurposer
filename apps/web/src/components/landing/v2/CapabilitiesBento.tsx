@@ -1,389 +1,640 @@
+import { motion } from "motion/react"
+import { useEffect, useState } from "react"
+
 import { LogoMark } from "@/components/LogoMark"
 import {
-  AtSign,
   AudioLines,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Film,
-  Layers,
+  Globe,
   Mic,
   Music2,
-  Scan,
   SlidersHorizontal,
   Sparkles,
-  Type,
 } from "@/components/ui/icons"
 import { cn } from "@/lib/utils"
+import { useReducedMotion } from "../motion"
 import { useLandingV2Copy, type BentoCardId, type Locale } from "./copy"
+import { DepthParallaxStage, RackFocusReveal } from "./scroll-motion"
 
 /**
- * Card 1 (Top-Left Wide): Macro-cropped Layered Canvas (Cutout + Mask + PiP)
- * overlapped by an elevated Bezier Keyframe Inspector.
+ * Card 1 (Top-Left Wide): Monochrome Macro-Cropped Rookie Studio Canvas Window
+ * Left: 16:9 layered cinema viewport (Cutout mask + PiP insert) + playback scrubber bar
+ * Right: Docked timestamped Layer & Keyframe stack
  */
 function CompositingVisual({ locale }: { locale: Locale }) {
   const zh = locale === "zh"
+  const keyframeEvents = zh
+    ? [
+        { t: "0:00", label: "主体边缘抠像", active: false },
+        { t: "0:04", label: "动效标题置后", active: false },
+        { t: "0:08", label: "画中画 · 38%", active: true },
+        { t: "0:12", label: "缓出推镜 1.14×", active: false },
+        { t: "0:18", label: "羽化过渡 12px", active: false },
+      ]
+    : [
+        { t: "0:00", label: "Subject cutout", active: false },
+        { t: "0:04", label: "Title behind mask", active: false },
+        { t: "0:08", label: "PiP insert · 38%", active: true },
+        { t: "0:12", label: "Ease-out zoom", active: false },
+        { t: "0:18", label: "Edge feather 12px", active: false },
+      ]
+
   return (
-    <div className="lv2-stage-bg relative aspect-[4/3] w-full">
-      {/* Main layered cinema viewport — generous macro crop anchored top-left */}
-      <div className="absolute top-6 right-[12%] bottom-[12%] left-6 overflow-hidden rounded-[14px] bg-[#0e1015] shadow-[var(--lv2-window-shadow)] ring-1 ring-white/12 sm:top-7 sm:left-7">
-        <img
-          src="https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/vlog-sojourn-japan-poster-603d7b8a.webp"
-          alt=""
-          className="h-full w-full object-cover opacity-80"
-        />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-black/70 via-black/15 to-black/30" />
+    <DepthParallaxStage variant="prism" spotlight={false}>
+      {({ floatY }) => (
+        <div className="absolute top-5 -right-3 bottom-6 left-5 flex overflow-hidden rounded-[14px] bg-[var(--lv2-card-bg)] shadow-[var(--lv2-window-shadow)] ring-1 ring-black/8 dark:ring-white/10 sm:top-6 sm:bottom-7 sm:left-6">
+          {/* Left main viewport + monochrome scrubber chrome */}
+          <div className="flex min-w-0 flex-[1.52] flex-col border-r border-[var(--lv2-card-border)]">
+            <div className="relative flex-1 overflow-hidden bg-[#0c0f14]">
+              <img
+                src="https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/vlog-sojourn-japan-poster-603d7b8a.webp"
+                alt=""
+                className="h-full w-full object-cover opacity-88"
+              />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-black/20" />
 
-        {/* Layer 02: Bold kinetic headline sandwiched behind the foreground mask */}
-        <div className="pointer-events-none absolute inset-x-5 top-[20%] select-none">
-          <p className="font-display text-[34px] leading-[0.95] font-semibold tracking-[-0.045em] text-white/92 sm:text-[44px]">
-            {zh ? "分层合成" : "DEPTH CUT"}
-          </p>
-        </div>
+              {/* Behind-subject kinetic typography */}
+              <div className="pointer-events-none absolute inset-x-4 top-[18%] select-none">
+                <p className="font-display text-[28px] leading-[0.95] font-semibold tracking-[-0.045em] text-white/92 sm:text-[36px]">
+                  {zh ? "分层合成" : "DEPTH CUT"}
+                </p>
+              </div>
 
-        {/* Layer 03: Dashed mask contour indicator on the subject */}
-        <div className="pointer-events-none absolute top-[14%] right-[24%] bottom-[16%] left-[38%] rounded-[22px] border border-dashed border-violet-400/75 bg-violet-500/[0.06]">
-          <span className="absolute -top-1 -left-1 size-2 rounded-xs bg-violet-400" />
-          <span className="absolute -top-1 -right-1 size-2 rounded-xs bg-violet-400" />
-          <span className="absolute -bottom-1 -left-1 size-2 rounded-xs bg-violet-400" />
-          <span className="absolute -right-1 -bottom-1 size-2 rounded-xs bg-violet-400" />
-        </div>
+              {/* Crisp monochrome mask contour reticle */}
+              <div className="pointer-events-none absolute top-[14%] right-[16%] bottom-[16%] left-[44%] rounded-[18px] border border-white/80 bg-white/[0.06]">
+                <span className="absolute -top-[3px] -left-[3px] size-[6px] rounded-[1px] bg-white" />
+                <span className="absolute -top-[3px] -right-[3px] size-[6px] rounded-[1px] bg-white" />
+                <span className="absolute -bottom-[3px] -left-[3px] size-[6px] rounded-[1px] bg-white" />
+                <span className="absolute -right-[3px] -bottom-[3px] size-[6px] rounded-[1px] bg-white" />
+              </div>
 
-        {/* Top-left layer stack pill */}
-        <div className="absolute top-3.5 left-3.5 flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-[10.5px] font-medium text-white backdrop-blur-md">
-            <Layers className="size-3 text-violet-300" />
-            <span>{zh ? "主体抠像 · 蒙版" : "Cutout · Mask"}</span>
-          </span>
-          <span className="rounded-full bg-white/15 px-2 py-1 font-mono text-[10px] text-white/90 backdrop-blur-md">
-            Z-Index 3
-          </span>
-        </div>
+              {/* Crisp Picture-in-Picture insert */}
+              <motion.div
+                style={{ y: floatY }}
+                className="absolute bottom-3 left-3 w-[42%] overflow-hidden rounded-[8px] border border-white/25 bg-black shadow-2xl"
+              >
+                <img
+                  src="/gallery/showcase/product-promo.webp"
+                  alt=""
+                  className="aspect-video w-full object-cover"
+                />
+                <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[8.5px] text-white/90">
+                  PiP · 38%
+                </span>
+              </motion.div>
+            </div>
 
-        {/* Picture-in-Picture (PiP) insert window */}
-        <div className="absolute bottom-3.5 left-3.5 w-[40%] overflow-hidden rounded-[9px] border border-white/25 bg-black shadow-xl">
-          <img
-            src="/gallery/showcase/product-promo.webp"
-            alt=""
-            className="aspect-video w-full object-cover"
-          />
-          <span className="absolute top-1.5 left-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9px] text-white/90">
-            PiP · 38%
-          </span>
-        </div>
-      </div>
-
-      {/* Floating Keyframe Curve Inspector Popover (bottom-right overlap, bleeding cleanly near edge) */}
-      <div className="absolute right-5 bottom-5 z-10 w-[52%] max-w-[272px] rounded-[14px] bg-[var(--lv2-card-bg)] p-4 shadow-[var(--lv2-float-shadow)] sm:right-6 sm:bottom-6">
-        <div className="flex items-center justify-between gap-2 text-[11.5px]">
-          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-            <SlidersHorizontal className="size-3.5 text-sky-500" />
-            <span>{zh ? "关键帧曲线" : "Keyframe Curve"}</span>
-          </span>
-          <span className="font-mono text-[10px] text-[var(--lv2-muted)]">ease-out-expo</span>
-        </div>
-
-        <div className="mt-2.5 rounded-[9px] bg-[var(--lv2-wash)] p-2.5">
-          <svg viewBox="0 0 180 60" className="h-[54px] w-full" aria-hidden="true">
-            <path
-              d="M12 50H168M12 10H168M12 30H168M90 10V50"
-              stroke="currentColor"
-              strokeOpacity="0.09"
-              strokeWidth="1"
-            />
-            <path
-              d="M14 50 C 48 50, 58 10, 166 10"
-              fill="none"
-              stroke="#317cff"
-              strokeWidth="2.6"
-              strokeLinecap="round"
-            />
-            <line x1="14" y1="50" x2="52" y2="50" stroke="#317cff" strokeOpacity="0.45" strokeWidth="1.2" />
-            <line x1="166" y1="10" x2="60" y2="10" stroke="#317cff" strokeOpacity="0.45" strokeWidth="1.2" />
-            <rect x="11" y="47" width="6" height="6" transform="rotate(45 14 50)" fill="#317cff" />
-            <rect x="163" y="7" width="6" height="6" transform="rotate(45 166 10)" fill="#317cff" />
-            <circle cx="72" cy="24" r="3.6" fill="#ffffff" stroke="#317cff" strokeWidth="2.2" />
-          </svg>
-        </div>
-
-        <div className="mt-2.5 grid grid-cols-2 gap-1.5 font-mono text-[10px]">
-          <div className="rounded-md bg-[var(--lv2-wash)] px-2 py-1 text-[var(--lv2-muted)]">
-            Scale <span className="text-foreground">1.0→1.14</span>
+            {/* Monochrome Studio Playback Scrubber Bar */}
+            <div className="bg-[var(--lv2-card-bg)] px-3.5 py-2.5">
+              <div className="relative flex h-3 items-center">
+                <div className="h-[3px] w-full rounded-full bg-foreground/12">
+                  <div className="h-full w-[46%] rounded-full bg-foreground/85" />
+                </div>
+                <span className="absolute left-[46%] size-2.5 -translate-x-1/2 rounded-full border-2 border-foreground bg-[var(--lv2-card-bg)] shadow-xs" />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-[var(--lv2-muted)]">
+                <div className="flex items-center gap-1.5 truncate">
+                  <span className="font-medium text-foreground">
+                    {zh ? "Rookie 合成画布" : "Rookie Canvas"}
+                  </span>
+                  <span className="text-[var(--lv2-subtle)]">·</span>
+                  <span className="truncate font-mono text-[10px]">1080p · 60fps</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1 text-[var(--lv2-subtle)]">
+                  <ChevronLeft className="size-3.5" />
+                  <ChevronRight className="size-3.5" />
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="rounded-md bg-[var(--lv2-wash)] px-2 py-1 text-[var(--lv2-muted)]">
-            Feather <span className="text-foreground">12px</span>
+
+          {/* Right docked monochrome Keyframe Event Rail */}
+          <div className="hidden w-[38%] shrink-0 flex-col justify-between bg-[var(--lv2-card-bg)] px-3.5 py-4 sm:flex">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-[10px] font-medium tracking-[0.04em] text-[var(--lv2-subtle)] uppercase">
+                <span>{zh ? "关键帧事件" : "Keyframes"}</span>
+                <span className="font-mono">ease-out</span>
+              </div>
+              <div className="space-y-1.5">
+                {keyframeEvents.map((ev) => (
+                  <div
+                    key={ev.t}
+                    className={cn(
+                      "flex items-center gap-2 rounded-md px-1.5 py-1 text-[11px]",
+                      ev.active
+                        ? "bg-[var(--lv2-wash)] text-foreground"
+                        : "text-[var(--lv2-muted)]",
+                    )}
+                  >
+                    <span className="w-7 shrink-0 font-mono text-[10px] text-[var(--lv2-subtle)]">
+                      {ev.t}
+                    </span>
+                    <span
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        ev.active
+                          ? "bg-foreground"
+                          : "border border-foreground/30",
+                      )}
+                    />
+                    <span className="truncate font-medium">{ev.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Compact monochrome bezier curve */}
+            <div className="rounded-lg border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/70 p-2 text-foreground">
+              <svg viewBox="0 0 120 32" className="h-7 w-full" aria-hidden="true">
+                <path
+                  d="M8 26 C 36 26, 44 6, 112 6"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeOpacity="0.82"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
+                <rect x="5.5" y="23.5" width="5" height="5" transform="rotate(45 8 26)" fill="currentColor" />
+                <rect x="109.5" y="3.5" width="5" height="5" transform="rotate(45 112 6)" fill="currentColor" />
+              </svg>
+            </div>
           </div>
         </div>
-      </div>
-    </div>
+      )}
+    </DepthParallaxStage>
   )
 }
 
 /**
- * Card 2 (Top-Right Wide): Macro-cropped 4-Track Sound Mix + Floating Master Loudness Popover
+ * Card 2 (Top-Right Wide): Monochrome 4-Track Audio Console + Overlapping Master Loudness Inspector
+ * Clean black / white / gray hierarchy so the dramatic eclipse backdrop owns all the color.
  */
-const WAVE_BARS = [28, 56, 84, 42, 72, 96, 58, 38, 78, 92, 50, 66, 34, 74, 86, 46, 62, 30, 52, 36]
+const VOICE_WAVE = [24, 62, 88, 74, 42, 92, 68, 30, 18, 22, 76, 94, 82, 48, 86, 60, 26, 20, 70, 52]
+const SCORE_WAVE = [76, 36, 32, 34, 38, 30, 34, 70, 84, 78, 34, 30, 32, 36, 34, 38, 74, 82, 42, 46]
+const SFX_WAVE = [12, 14, 92, 16, 12, 14, 12, 88, 16, 12, 14, 12, 94, 16, 12, 14, 12, 84, 14, 12]
+const FOLEY_WAVE = [28, 34, 30, 38, 32, 26, 36, 40, 34, 30, 28, 36, 32, 34, 38, 30, 28, 34, 32, 26]
 
 function AudioMixVisual({ locale }: { locale: Locale }) {
   const zh = locale === "zh"
-  const buses = [
-    { label: zh ? "人声" : "Voice", level: "-14 dB", pct: 86, color: "bg-sky-500", icon: Mic },
-    { label: zh ? "配乐" : "Music", level: zh ? "自动避让" : "Ducked", pct: 52, color: "bg-violet-500", icon: Music2 },
-    { label: zh ? "音效" : "SFX", level: zh ? "踩点同步" : "Synced", pct: 70, color: "bg-emerald-500", icon: AudioLines },
-    { label: zh ? "拟音" : "Foley", level: "-26 dB", pct: 38, color: "bg-amber-500", icon: Sparkles },
+  const channels = [
+    {
+      name: zh ? "人声主轨" : "Voice",
+      tag: "-14 dB",
+      icon: Mic,
+      barTone: "bg-foreground/80",
+      wave: VOICE_WAVE,
+    },
+    {
+      name: zh ? "背景配乐" : "Score",
+      tag: zh ? "闪避 -9 dB" : "Duck -9 dB",
+      icon: Music2,
+      barTone: "bg-foreground/48",
+      wave: SCORE_WAVE,
+      ducked: true,
+    },
+    {
+      name: zh ? "转场音效" : "SFX",
+      tag: "±6 ms",
+      icon: AudioLines,
+      barTone: "bg-foreground/65",
+      wave: SFX_WAVE,
+    },
+    {
+      name: zh ? "环境拟音" : "Foley",
+      tag: "-26 dB",
+      icon: Sparkles,
+      barTone: "bg-foreground/32",
+      wave: FOLEY_WAVE,
+    },
   ]
 
   return (
-    <div className="lv2-stage-bg lv2-stage-bg--cool relative aspect-[4/3] w-full">
-      {/* Back window: 4-Track mixer bleeding cleanly to bottom edge */}
-      <div className="absolute top-7 bottom-0 left-7 w-[58%] rounded-t-[14px] bg-[var(--lv2-card-bg)] p-4 shadow-[var(--lv2-window-shadow)]">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="font-medium text-[var(--lv2-subtle)]">
-            {zh ? "四轨声音混音" : "4-Track Sound Mix"}
-          </span>
-          <span className="font-mono text-[10px] text-[var(--lv2-subtle)]">48 kHz</span>
-        </div>
+    <DepthParallaxStage variant="orb" spotlight={false}>
+      {({ floatY }) => (
+        <>
+          <div className="absolute top-5 right-9 bottom-10 left-5 flex flex-col overflow-hidden rounded-[14px] bg-[var(--lv2-card-bg)] shadow-[var(--lv2-window-shadow)] ring-1 ring-black/8 dark:ring-white/12 sm:top-6 sm:right-12 sm:bottom-11 sm:left-6">
+            {/* Console Header */}
+            <div className="flex items-center justify-between border-b border-[var(--lv2-card-border)] px-4 py-2.5 text-[11.5px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                <SlidersHorizontal className="size-3.5 text-[var(--lv2-muted)]" />
+                <span>{zh ? "四轨声音混音台" : "4-Track Sound Console"}</span>
+              </span>
+              <span className="font-mono text-[10px] text-[var(--lv2-subtle)]">48 kHz · 24-bit</span>
+            </div>
 
-        <div className="mt-3 space-y-2.5">
-          {buses.map((bus) => {
-            const Icon = bus.icon
-            return (
-              <div
-                key={bus.label}
-                className="rounded-xl border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/75 px-3 py-2.5"
-              >
-                <div className="flex items-center gap-1.5 text-[11.5px]">
-                  <Icon className="size-3.5 shrink-0 opacity-75" />
-                  <span className="font-medium text-foreground">{bus.label}</span>
-                  <span className="truncate font-mono text-[10px] text-[var(--lv2-muted)]">
-                    · {bus.level}
-                  </span>
-                </div>
-                <div className="mt-2 h-1.5 w-[72%] overflow-hidden rounded-full bg-black/8 dark:bg-white/10">
-                  <div className={cn("h-full rounded-full", bus.color)} style={{ width: `${bus.pct}%` }} />
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </div>
+            {/* 4 Full-Width Monochrome Track Lanes */}
+            <div className="flex flex-1 flex-col justify-between divide-y divide-[var(--lv2-card-border)]/70 px-3.5 py-1.5">
+              {channels.map((ch) => {
+                const Icon = ch.icon
+                return (
+                  <div key={ch.name} className="grid grid-cols-[112px_1fr] items-center gap-3 py-2 sm:grid-cols-[126px_1fr]">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-foreground">
+                        <Icon className="size-3.5 shrink-0 text-[var(--lv2-muted)]" />
+                        <span className="truncate">{ch.name}</span>
+                      </div>
+                      <div className="mt-0.5 pl-5 font-mono text-[9.5px] text-[var(--lv2-subtle)]">
+                        <span className="truncate">{ch.tag}</span>
+                      </div>
+                    </div>
 
-      {/* Front overlapping Master Mix popover (mirrors Devin Fusion card) */}
-      <div className="absolute top-[19%] right-6 z-10 w-[52%] max-w-[280px] rounded-[14px] bg-[var(--lv2-card-bg)] p-4 shadow-[var(--lv2-float-shadow)]">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[13.5px] font-medium text-foreground">
-            {zh ? "母带响度平衡" : "Master Mix"}
-          </span>
-          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-            -16.0 LUFS
-          </span>
-        </div>
-        <p className="mt-1 text-[11.5px] leading-[1.45] text-[var(--lv2-muted)]">
-          {zh
-            ? "人声开口自动压低配乐，转场音效精准贴合切镜。"
-            : "Ducks score under speech and locks transition hits to cuts."}
-        </p>
-
-        {/* Living 20-bar waveform */}
-        <div className="mt-3.5 flex h-12 items-end gap-[3px] rounded-xl bg-[var(--lv2-wash)] px-3 py-2.5">
-          {WAVE_BARS.map((h, i) => (
-            <span
-              key={i}
-              className="lv2-wave-bar flex-1 rounded-full bg-foreground/70"
-              style={{
-                height: `${h}%`,
-                animationDelay: `${(i % 7) * 0.18}s`,
-              }}
-            />
-          ))}
-        </div>
-
-        <div className="mt-3">
-          <div className="flex items-center justify-between text-[10.5px] text-[var(--lv2-muted)]">
-            <span>{zh ? "动态余量" : "True Peak"}</span>
-            <span className="font-mono text-foreground">-1.0 dBTP</span>
+                    <div className="relative flex h-7 items-center gap-[2.5px] overflow-hidden rounded-md bg-[var(--lv2-wash)]/85 px-2 py-1 text-foreground">
+                      {ch.wave.map((h, i) => (
+                        <span
+                          key={i}
+                          className={cn("lv2-wave-bar flex-1 rounded-full", ch.barTone)}
+                          style={{
+                            height: `${Math.max(18, h)}%`,
+                            animationDelay: `${(i % 6) * 0.22}s`,
+                          }}
+                        />
+                      ))}
+                      {ch.ducked && (
+                        <svg
+                          viewBox="0 0 120 28"
+                          preserveAspectRatio="none"
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 h-full w-full"
+                        >
+                          <path
+                            d="M 0 6 L 14 19 L 44 19 L 54 6 L 66 6 L 76 19 L 102 19 L 112 7 L 120 7"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeOpacity="0.55"
+                            strokeWidth="1.2"
+                            strokeDasharray="3 2"
+                          />
+                        </svg>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
           </div>
-          <div className="mt-1.5 h-1.5 w-full rounded-full bg-gradient-to-r from-emerald-500 via-sky-500 to-amber-400" />
-        </div>
-      </div>
-    </div>
+
+          {/* Monochrome Floating Master Loudness Inspector */}
+          <motion.div
+            style={{ y: floatY }}
+            className="absolute right-4 bottom-4 z-10 w-[56%] max-w-[266px] rounded-[13px] bg-[var(--lv2-card-bg)] px-4 py-3.5 shadow-[var(--lv2-float-shadow)] ring-1 ring-black/10 dark:ring-white/14 sm:right-5 sm:bottom-5"
+          >
+            <div className="flex items-center justify-between gap-2 text-[11.5px]">
+              <span className="font-medium text-foreground">
+                {zh ? "母带广播响度锁" : "Master Broadcast Lock"}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--lv2-wash)] px-2 py-0.5 font-mono text-[10px] font-medium text-foreground ring-1 ring-[var(--lv2-card-border)]">
+                <span className="size-1.5 rounded-full bg-emerald-500" />
+                <span>-16.0 LUFS</span>
+              </span>
+            </div>
+
+            <div className="relative mt-2.5 flex h-4 items-center">
+              <div className="h-[5px] w-full rounded-full bg-foreground/12">
+                <div className="h-full w-[68%] rounded-full bg-foreground/82" />
+              </div>
+              <span className="absolute left-[68%] size-3 -translate-x-1/2 rounded-full border-2 border-foreground bg-[var(--lv2-card-bg)] shadow-sm" />
+            </div>
+
+            <div className="mt-2 flex items-center justify-between font-mono text-[9.5px] text-[var(--lv2-subtle)]">
+              <span>{zh ? "人声闪避已启用" : "Auto-ducking on"}</span>
+              <span className="text-foreground/80">-1.0 dBTP</span>
+            </div>
+          </motion.div>
+        </>
+      )}
+    </DepthParallaxStage>
   )
 }
 
 /**
- * Card 3 (Bottom-Left): Dual-layer Frame Sampler + Bleeding QA Checklist
+ * Card 3 (Bottom-Left): Monochrome Split-Pane Pre-Delivery Frame QA Queue
  */
 function QaReviewVisual({ locale }: { locale: Locale }) {
   const zh = locale === "zh"
-  const checks = zh
+  const rows = zh
     ? [
-        { t: "0:02", label: "主体抠像边缘干净无杂边" },
-        { t: "0:08", label: "亮底页面字幕已加托底" },
-        { t: "0:15", label: "鼓点切镜误差 ±8ms 内" },
+        { t: "0:02", title: "主体抠像边缘", meta: "无溢色 · 通过", active: false },
+        { t: "0:08", title: "字幕对比度托底", meta: "7.4:1 · 通过", active: false },
+        { t: "0:15", title: "鼓点切镜对齐", meta: "误差 ±6ms", active: true },
+        { t: "0:24", title: "安全区与裁切", meta: "1080p · 无遮挡", active: false },
+        { t: "0:38", title: "成片响度校验", meta: "-16.0 LUFS", active: false },
       ]
     : [
-        { t: "0:02", label: "Subject cutout edges clean" },
-        { t: "0:08", label: "Bright-bg caption contrast pass" },
-        { t: "0:15", label: "Downbeat cut locked ±8ms" },
+        { t: "0:02", title: "Cutout alpha edge", meta: "Clean · pass", active: false },
+        { t: "0:08", title: "Caption contrast", meta: "7.4:1 · pass", active: false },
+        { t: "0:15", title: "Downbeat cut lock", meta: "±6ms delta", active: true },
+        { t: "0:24", title: "Safe-zone bounds", meta: "1080p · clear", active: false },
+        { t: "0:38", title: "Loudness target", meta: "-16.0 LUFS", active: false },
       ]
 
   return (
-    <div className="lv2-stage-bg lv2-stage-bg--warm relative aspect-[4/3] w-full">
-      {/* Upper-back layer: Real sampled video frame with safe-margin overlay */}
-      <div className="absolute top-5 right-5 left-5 h-[56%] overflow-hidden rounded-[12px] bg-[#0f1014] p-2 shadow-[var(--lv2-window-shadow)] ring-1 ring-white/10">
-        <div className="relative h-full w-full overflow-hidden rounded-[8px]">
-          <img
-            src="/gallery/showcase/product-promo.webp"
-            alt=""
-            className="h-full w-full object-cover opacity-85"
-          />
-          {/* Title-safe margin dashed guide */}
-          <div className="pointer-events-none absolute inset-3 rounded-sm border border-dashed border-emerald-400/65" />
-          <span className="absolute top-2 left-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[9.5px] text-emerald-300 backdrop-blur-sm">
-            {zh ? "安全区校验 · 4/6 帧" : "Safe zone · 4/6 frames"}
-          </span>
-        </div>
-      </div>
-
-      {/* Lower-front overlapping QA Checklist bleeding to bottom edge */}
-      <div className="absolute right-4 bottom-0 left-4 z-10 rounded-t-[13px] bg-[var(--lv2-card-bg)] px-3.5 pt-3 pb-3.5 shadow-[var(--lv2-float-shadow)]">
-        <div className="flex items-center justify-between border-b border-[var(--lv2-card-border)] pb-2 text-[11.5px]">
-          <span className="font-medium text-foreground">
-            {zh ? "交付前抽帧审片" : "Pre-delivery QA"}
-          </span>
-          <span className="font-mono text-[10.5px] text-emerald-600 dark:text-emerald-400">
-            6 / 6 {zh ? "通过" : "passed"}
-          </span>
-        </div>
-        <div className="mt-2 space-y-1.5">
-          {checks.map((item) => (
-            <div key={item.label} className="flex items-center gap-2 text-[11px]">
-              <span className="w-7 shrink-0 font-mono text-[10px] text-[var(--lv2-subtle)]">
-                {item.t}
+    <DepthParallaxStage variant="hex" spotlight={false}>
+      {() => (
+        <div className="absolute top-6 -right-4 -bottom-3 left-5 flex overflow-hidden rounded-tl-[14px] bg-[var(--lv2-card-bg)] shadow-[var(--lv2-window-shadow)] ring-1 ring-black/8 dark:ring-white/10">
+          {/* Left QA Session List Pane */}
+          <div className="flex w-[64%] shrink-0 flex-col border-r border-[var(--lv2-card-border)] p-3">
+            <div className="flex items-center justify-between pb-2.5 text-[11px]">
+              <span className="font-medium text-foreground">
+                {zh ? "成片审片队列" : "Frame QA"}
               </span>
-              <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
-              <span className="truncate text-foreground">{item.label}</span>
+              <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                6/6 ✓
+              </span>
             </div>
-          ))}
+
+            <div className="space-y-1">
+              {rows.map((row) => (
+                <div
+                  key={row.t}
+                  className={cn(
+                    "rounded-lg px-2 py-1.5",
+                    row.active
+                      ? "bg-[var(--lv2-wash)] ring-1 ring-[var(--lv2-card-border)]"
+                      : "",
+                  )}
+                >
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        row.active ? "bg-foreground" : "bg-emerald-500/75",
+                      )}
+                    />
+                    <span className="truncate font-medium text-foreground">{row.title}</span>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 pl-3 font-mono text-[9.5px] text-[var(--lv2-subtle)]">
+                    <span>{row.t}</span>
+                    <span>·</span>
+                    <span className="truncate">{row.meta}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Right Frame Inspector Pane */}
+          <div className="flex min-w-0 flex-1 flex-col gap-2.5 p-3">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-foreground">
+              <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span className="truncate">0:15 · Frame #904</span>
+            </div>
+            <div className="overflow-hidden rounded-[8px] border border-[var(--lv2-card-border)] bg-black">
+              <img
+                src="/gallery/showcase/product-promo.webp"
+                alt=""
+                className="aspect-[4/3] w-full object-cover opacity-90"
+              />
+            </div>
+            <div className="space-y-1 text-[10px] leading-[1.4] text-[var(--lv2-muted)]">
+              <p className="font-medium text-foreground">
+                {zh ? "第 4 帧校验通过" : "Frame 4 verified"}
+              </p>
+              <p className="truncate">
+                {zh ? "音画同步与字幕安全区无异常" : "Sync & caption safe-zone clean"}
+              </p>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
+      )}
+    </DepthParallaxStage>
   )
 }
 
 /**
- * Card 4 (Bottom-Center): Dual-layer Frame Selection + Bleed-to-Bottom Revision Diff
+ * Card 4 (Bottom-Center): Monochrome Devin-style Macro Chat Thread for Targeted Revisions
  */
 function RevisionVisual({ locale }: { locale: Locale }) {
   const zh = locale === "zh"
   return (
-    <div className="lv2-stage-bg lv2-stage-bg--mist relative aspect-[4/3] w-full">
-      {/* Upper-back layer: Real video frame with blue region selection box */}
-      <div className="absolute top-5 right-5 left-5 h-[50%] overflow-hidden rounded-[12px] bg-[#0f1014] p-2 shadow-[var(--lv2-window-shadow)] ring-1 ring-white/10">
-        <div className="relative h-full w-full overflow-hidden rounded-[8px]">
-          <img
-            src="/gallery/showcase/text-animation.webp"
-            alt=""
-            className="h-full w-full object-cover opacity-90"
-          />
-          <div className="absolute top-[22%] right-[16%] bottom-[22%] left-[16%] rounded border-2 border-sky-400 bg-sky-400/15">
-            <span className="absolute -top-4 left-0 inline-flex items-center gap-1 rounded bg-sky-500 px-1.5 py-0.5 font-mono text-[9px] text-white">
-              <Scan className="size-2.5" />
-              <span>0:05</span>
-            </span>
+    <DepthParallaxStage variant="diamond" spotlight={false}>
+      {() => (
+        <div className="absolute top-6 -right-4 -bottom-3 left-5 flex flex-col overflow-hidden rounded-tl-[14px] bg-[var(--lv2-card-bg)] shadow-[var(--lv2-window-shadow)] ring-1 ring-black/8 dark:ring-white/10">
+          {/* Channel / Cut Session Header */}
+          <div className="flex items-center gap-1 border-b border-[var(--lv2-card-border)] px-4 py-2.5 text-[13px] font-medium text-foreground">
+            <span># cut-v1 · 0:05</span>
+            <ChevronDown className="size-3.5 text-[var(--lv2-subtle)]" />
           </div>
-        </div>
-      </div>
 
-      {/* Lower-front overlapping Chat Revision + Version Switcher bleeding to bottom */}
-      <div className="absolute right-4 bottom-0 left-4 z-10 rounded-t-[13px] bg-[var(--lv2-card-bg)] px-3.5 pt-3 pb-3.5 shadow-[var(--lv2-float-shadow)]">
-        <div className="ml-auto max-w-[94%] rounded-xl rounded-tr-xs bg-muted px-2.5 py-1.5 text-[11px] leading-[1.4] text-foreground">
-          {zh
-            ? "第 5 秒人物前置压在标题前，推镜放慢。"
-            : "Put speaker in front of title at 0:05, ease zoom slower."}
-        </div>
-        <div className="mt-2.5 flex items-start gap-2">
-          <LogoMark className="mt-0.5 size-4 shrink-0" />
-          <div className="min-w-0 flex-1 space-y-2">
-            <p className="text-[11px] leading-[1.4] text-[var(--lv2-muted)]">
-              {zh
-                ? "已局部精修第 2 幕抠像与关键帧。"
-                : "Patched scene 2 cutout & curve only."}
-            </p>
-            <div className="flex items-center gap-1.5 font-mono text-[10px]">
-              <span className="rounded-md border border-[var(--lv2-card-border)] px-2 py-0.5 text-[var(--lv2-muted)]">
-                v1 · {zh ? "已保留" : "kept"}
-              </span>
-              <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
-                v2 · {zh ? "当前" : "active"}
-              </span>
+          {/* Thread Messages */}
+          <div className="flex-1 space-y-3.5 px-4 pt-3.5">
+            {/* Director / User message */}
+            <div className="flex items-start gap-2.5">
+              <div className="grid size-7 shrink-0 place-items-center rounded-[7px] bg-[var(--lv2-wash)] text-[10.5px] font-semibold text-foreground ring-1 ring-[var(--lv2-card-border)]">
+                M
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-[12px] font-semibold text-foreground">
+                    {zh ? "林墨" : "Maya"}
+                  </span>
+                  <span className="font-mono text-[10px] text-[var(--lv2-subtle)]">11:55</span>
+                </div>
+                <p className="mt-0.5 text-[11.5px] leading-[1.48] text-foreground/85">
+                  {zh ? (
+                    <>
+                      第 5 秒人物前置压住标题，推镜再放慢一点。
+                      <span className="rounded bg-[var(--lv2-wash)] px-1 font-medium text-foreground">
+                        @Rookie
+                      </span>{" "}
+                      只改这一幕
+                    </>
+                  ) : (
+                    <>
+                      At 0:05 put speaker over the title and ease zoom slower.{" "}
+                      <span className="rounded bg-[var(--lv2-wash)] px-1 font-medium text-foreground">
+                        @Rookie
+                      </span>
+                    </>
+                  )}
+                </p>
+                <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)] px-2 py-0.5 font-mono text-[10px] text-[var(--lv2-muted)]">
+                  <span>0:05</span>
+                  <span className="text-foreground">1</span>
+                </span>
+              </div>
+            </div>
+
+            {/* Rookie Agent Reply */}
+            <div className="flex items-start gap-2.5">
+              <div className="grid size-7 shrink-0 place-items-center rounded-[7px] bg-foreground text-background">
+                <LogoMark className="size-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-[12px] font-semibold text-foreground">Rookie</span>
+                  <span className="font-mono text-[10px] text-[var(--lv2-subtle)]">11:55</span>
+                </div>
+                <p className="mt-0.5 text-[11.5px] leading-[1.48] text-[var(--lv2-muted)]">
+                  {zh
+                    ? "已局部重算第 2 幕抠像与关键帧，其余 10 幕未动。"
+                    : "Patched scene 2 cutout & ease curve. 10 other scenes untouched."}
+                </p>
+                <p className="mt-1 font-mono text-[11px] font-medium text-foreground">
+                  {zh ? "新版本：#cut-v2 · 1080p 就绪" : "Build: #cut-v2 · 1080p ready"}
+                </p>
+                <div className="mt-2 flex items-center gap-1.5 font-mono text-[10px] text-[var(--lv2-subtle)]">
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  <span>{zh ? "v1 已保留 · 随时回滚" : "v1 preserved · instant diff"}</span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </div>
+      )}
+    </DepthParallaxStage>
   )
 }
 
 /**
- * Card 5 (Bottom-Right): Dual-layer Cloud Render Queue + Overlapping @ Mention Popover
+ * Card 5 (Bottom-Right): Light + Dark Adaptive Monochrome Interactive `@ Studio` Node Bus
+ * Adapts cleanly to both themes, eliminates label truncation, and keeps strict B/W/Gray UI discipline.
  */
 function MentionsCloudVisual({ locale }: { locale: Locale }) {
   const zh = locale === "zh"
-  const mentions = [
-    { icon: Film, name: zh ? "@发布会录屏.mp4" : "@launch-demo.mp4", tag: "4K" },
-    { icon: Type, name: zh ? "@品牌字族 · Inter" : "@BrandFont · Inter", tag: "Type" },
-    { icon: Mic, name: zh ? "@专属品牌音色" : "@BrandVoice", tag: "Voice" },
+  const reduce = useReducedMotion()
+  const [activeNode, setActiveNode] = useState(0)
+  const [hoverLocked, setHoverLocked] = useState(false)
+
+  useEffect(() => {
+    if (reduce || hoverLocked) return
+    const timer = window.setInterval(() => {
+      setActiveNode((v) => (v + 1) % 3)
+    }, 2600)
+    return () => window.clearInterval(timer)
+  }, [reduce, hoverLocked])
+
+  const nodes = [
+    {
+      id: "url",
+      icon: Globe,
+      label: zh ? "官网直采" : "Website",
+      path: "M 152 110 H 170 Q 182 110 182 98 V 50 Q 182 38 194 38 H 214",
+      endY: 38,
+    },
+    {
+      id: "footage",
+      icon: Film,
+      label: zh ? "素材库" : "4K Clips",
+      path: "M 152 110 H 214",
+      endY: 110,
+    },
+    {
+      id: "voice",
+      icon: Mic,
+      label: zh ? "品牌规范" : "Brand Kit",
+      path: "M 152 110 H 170 Q 182 110 182 122 V 170 Q 182 182 194 182 H 214",
+      endY: 182,
+    },
   ]
 
-  return (
-    <div className="lv2-stage-bg relative aspect-[4/3] w-full">
-      {/* Upper-back layer: Parallel Cloud Render Sessions */}
-      <div className="absolute top-5 right-5 left-5 rounded-[12px] bg-[var(--lv2-card-bg)]/95 p-3 shadow-[var(--lv2-window-shadow)]">
-        <div className="flex items-center justify-between text-[10.5px]">
-          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-            <span className="size-1.5 rounded-full bg-sky-500" />
-            <span>{zh ? "云端并行渲染" : "Cloud render queue"}</span>
-          </span>
-          <span className="font-mono text-[10px] text-sky-600 dark:text-sky-400">84%</span>
-        </div>
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/8 dark:bg-white/10">
-          <div className="h-full w-[84%] rounded-full bg-sky-500" />
-        </div>
-        <div className="mt-2 flex items-center justify-between text-[10px] text-[var(--lv2-muted)]">
-          <span>{zh ? "口播切片 · v2 已交付" : "Podcast Cut · v2 delivered"}</span>
-          <span className="text-emerald-600 dark:text-emerald-400">✓</span>
-        </div>
-      </div>
+  const active = nodes[activeNode]
 
-      {/* Lower-front overlapping @ Mention Popover bleeding to bottom */}
-      <div className="absolute right-4 bottom-0 left-4 z-10 rounded-t-[13px] bg-[var(--lv2-card-bg)] px-3.5 pt-3 pb-3.5 shadow-[var(--lv2-float-shadow)]">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--lv2-muted)]">
-          <AtSign className="size-3.5 text-[var(--lv2-accent)]" />
-          <span>{zh ? "调取素材、字体与音色" : "Mention library & brand kit"}</span>
+  return (
+    <DepthParallaxStage variant="arch" spotlight={false}>
+      {() => (
+        <div
+          onPointerLeave={() => setHoverLocked(false)}
+          className="absolute inset-3.5 flex items-center justify-center overflow-hidden rounded-[12px] bg-[var(--lv2-card-bg)] px-3.5 py-4 text-foreground shadow-[var(--lv2-window-shadow)] ring-1 ring-[var(--lv2-card-border)]"
+        >
+          {/* Subtle architectural blueprint grid adapting automatically to Light & Dark */}
+          <div aria-hidden="true" className="lv2-blueprint-grid pointer-events-none absolute inset-0 opacity-75" />
+
+          <div className="relative z-10 flex w-full max-w-[320px] items-center justify-between gap-1">
+            <svg
+              viewBox="0 0 320 220"
+              fill="none"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full text-foreground"
+            >
+              {/* Left trunk wire: Rookie tile -> @ Studio pill */}
+              <path d="M 56 110 H 90" stroke="currentColor" strokeOpacity="0.65" strokeWidth="1.5" />
+
+              {/* All 3 quiet base wires */}
+              {nodes.map((node) => (
+                <path
+                  key={node.id}
+                  d={node.path}
+                  stroke="currentColor"
+                  strokeOpacity="0.16"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                />
+              ))}
+
+              {/* Active monochrome illuminated wire + pinpoint terminal dot */}
+              <path
+                d={active.path}
+                stroke="currentColor"
+                strokeOpacity="0.92"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+              <circle
+                cx="214"
+                cy={active.endY}
+                r="2.8"
+                fill="currentColor"
+              />
+            </svg>
+
+            {/* LEFT: Rookie App Tile */}
+            <div className="relative grid size-[52px] shrink-0 place-items-center overflow-hidden rounded-[13px] border border-[var(--lv2-card-border)] bg-foreground text-background shadow-sm">
+              <LogoMark className="relative z-10 size-6" />
+            </div>
+
+            {/* CENTER: @ Studio Pill */}
+            <div className="relative z-10 shrink-0 rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-2.5 py-1 font-mono text-[10px] font-medium tracking-wide text-foreground shadow-xs">
+              @ Studio
+            </div>
+
+            {/* RIGHT: 3 Interactive Source Tiles (wider so text never clips with "...") */}
+            <div className="relative z-10 flex flex-col gap-2.5">
+              {nodes.map((node, idx) => {
+                const Icon = node.icon
+                const isActive = activeNode === idx
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    onPointerEnter={() => {
+                      setHoverLocked(true)
+                      setActiveNode(idx)
+                    }}
+                    onFocus={() => {
+                      setHoverLocked(true)
+                      setActiveNode(idx)
+                    }}
+                    className={cn(
+                      "flex h-[42px] w-[104px] items-center gap-2 rounded-[10px] border px-2.5 text-left transition-all duration-200",
+                      isActive
+                        ? "border-foreground/45 bg-[var(--lv2-wash)] text-foreground shadow-xs"
+                        : "border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] text-[var(--lv2-muted)] hover:border-foreground/25 hover:text-foreground",
+                    )}
+                  >
+                    <Icon
+                      className={cn(
+                        "size-3.5 shrink-0 transition-colors",
+                        isActive ? "text-foreground" : "text-[var(--lv2-subtle)]",
+                      )}
+                    />
+                    <span className="whitespace-nowrap text-[11px] font-medium">{node.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="absolute bottom-2.5 left-3.5 flex items-center gap-1.5 font-mono text-[9.5px] text-[var(--lv2-muted)]">
+            <span className="size-1.5 rounded-full bg-emerald-500" />
+            <span>{zh ? "云端并行渲染 · 84%" : "Cloud render · 84%"}</span>
+          </div>
         </div>
-        <div className="mt-2 space-y-1">
-          {mentions.map((m, idx) => {
-            const Icon = m.icon
-            return (
-              <div
-                key={m.name}
-                className={cn(
-                  "flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px]",
-                  idx === 0
-                    ? "bg-[var(--lv2-wash)] font-medium text-foreground"
-                    : "text-[var(--lv2-muted)]",
-                )}
-              >
-                <span className="inline-flex min-w-0 items-center gap-2">
-                  <Icon className="size-3.5 shrink-0 opacity-75" />
-                  <span className="truncate">{m.name}</span>
-                </span>
-                <span className="font-mono text-[10px] opacity-70">{m.tag}</span>
-              </div>
-            )
-          })}
-        </div>
-      </div>
-    </div>
+      )}
+    </DepthParallaxStage>
   )
 }
 
@@ -415,44 +666,50 @@ export function CapabilitiesBento() {
     >
       <div className="lv2-container">
         <div className="lv2-inner">
-          <h2
-            id="lv2-bento-title"
-            className="mb-7 max-w-[740px] font-display text-[30px] leading-[1.2] font-normal tracking-[-0.03em] text-foreground sm:mb-[30px] md:text-[36px]"
-          >
-            {copy.bento.title}
-          </h2>
+          <RackFocusReveal>
+            <h2
+              id="lv2-bento-title"
+              className="mb-7 max-w-[740px] font-display text-[30px] leading-[1.2] font-normal tracking-[-0.03em] text-foreground sm:mb-[30px] md:text-[36px]"
+            >
+              {copy.bento.title}
+            </h2>
+          </RackFocusReveal>
 
           {/* Row 1: 2 wide cards (gap-x-2 matching Devin's crisp tight gutter) */}
           <div className="grid grid-cols-1 gap-y-12 md:grid-cols-2 md:gap-x-2">
-            {topCards.map((card) => (
-              <article key={card.id} className="flex flex-col">
-                <div className="mb-6 overflow-hidden rounded-[4px]">
-                  <BentoVisual id={card.id} locale={locale} />
-                </div>
-                <h3 className="mb-2 pr-4 font-display text-[20px] leading-[1.2] font-normal tracking-[-0.01em] text-foreground">
-                  {card.title}
-                </h3>
-                <p className="pr-4 text-[16px] leading-[1.45] tracking-[-0.01em] text-[var(--lv2-muted)]">
-                  {card.description}
-                </p>
-              </article>
+            {topCards.map((card, idx) => (
+              <RackFocusReveal key={card.id} delay={idx * 0.08} className="flex flex-col">
+                <article className="flex flex-col">
+                  <div className="mb-6">
+                    <BentoVisual id={card.id} locale={locale} />
+                  </div>
+                  <h3 className="mb-2 pr-4 font-display text-[20px] leading-[1.2] font-normal tracking-[-0.01em] text-foreground">
+                    {card.title}
+                  </h3>
+                  <p className="pr-4 text-[16px] leading-[1.45] tracking-[-0.01em] text-[var(--lv2-muted)]">
+                    {card.description}
+                  </p>
+                </article>
+              </RackFocusReveal>
             ))}
           </div>
 
           {/* Row 2: 3 equal cards */}
           <div className="mt-12 grid grid-cols-1 gap-y-12 sm:mt-[60px] md:grid-cols-3 md:gap-x-2">
-            {bottomCards.map((card) => (
-              <article key={card.id} className="flex flex-col">
-                <div className="mb-6 overflow-hidden rounded-[4px]">
-                  <BentoVisual id={card.id} locale={locale} />
-                </div>
-                <h3 className="mb-2 pr-3 font-display text-[20px] leading-[1.2] font-normal tracking-[-0.01em] text-foreground">
-                  {card.title}
-                </h3>
-                <p className="pr-3 text-[16px] leading-[1.45] tracking-[-0.01em] text-[var(--lv2-muted)]">
-                  {card.description}
-                </p>
-              </article>
+            {bottomCards.map((card, idx) => (
+              <RackFocusReveal key={card.id} delay={idx * 0.07} className="flex flex-col">
+                <article className="flex flex-col">
+                  <div className="mb-6">
+                    <BentoVisual id={card.id} locale={locale} />
+                  </div>
+                  <h3 className="mb-2 pr-3 font-display text-[20px] leading-[1.2] font-normal tracking-[-0.01em] text-foreground">
+                    {card.title}
+                  </h3>
+                  <p className="pr-3 text-[16px] leading-[1.45] tracking-[-0.01em] text-[var(--lv2-muted)]">
+                    {card.description}
+                  </p>
+                </article>
+              </RackFocusReveal>
             ))}
           </div>
         </div>

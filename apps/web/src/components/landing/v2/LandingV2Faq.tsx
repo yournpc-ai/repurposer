@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react"
 
 import { Plus } from "@/components/ui/icons"
 import { useLandingV2Copy } from "./copy"
+import { RackFocusReveal } from "./scroll-motion"
 
 export function LandingV2Faq() {
   const { copy } = useLandingV2Copy()
@@ -27,7 +28,7 @@ export function LandingV2Faq() {
       <div className="lv2-container">
         <div className="lv2-inner">
           <div className="grid gap-10 lg:grid-cols-[minmax(0,0.38fr)_minmax(0,0.62fr)] lg:gap-16">
-            <div>
+            <RackFocusReveal>
               <h2
                 id="lv2-faq-title"
                 className="font-display text-[30px] leading-[1.2] font-normal tracking-[-0.03em] text-foreground md:text-[36px]"
@@ -37,7 +38,7 @@ export function LandingV2Faq() {
               <p className="mt-3 max-w-[34ch] text-[16px] leading-[1.45] tracking-[-0.01em] text-[var(--lv2-muted)]">
                 {copy.faq.subtitle}
               </p>
-            </div>
+            </RackFocusReveal>
 
             <div className="divide-y divide-[var(--lv2-card-border)] border-t border-b border-[var(--lv2-card-border)]">
               {copy.faq.items.map((item, idx) => (
@@ -47,7 +48,7 @@ export function LandingV2Faq() {
                   ref={item.id === "pricing" ? pricingRef : undefined}
                   id={item.id === "pricing" ? "pricing" : undefined}
                   open={idx === 0}
-                  className="group scroll-mt-28 py-5 sm:py-6"
+                  className="lv2-faq-item group scroll-mt-28 py-5 sm:py-6"
                 >
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[16px] leading-[1.4] font-normal text-foreground [&::-webkit-details-marker]:hidden">
                     <span>{item.question}</span>
