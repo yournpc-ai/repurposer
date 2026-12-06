@@ -924,7 +924,9 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
         for row in settled:
             await turn.on_row_append(row)
     if version is not None:
-        turn._inspected_version = str(version.id)
+        current_base_vid = (getattr(turn, "_video_base_ref", None) or {}).get("composition_version_id")
+        if not current_base_vid or current_base_vid == str(version.id):
+            turn._inspected_version = str(version.id)
 
     settled_facts = [dict(row.intent["media_result"]) for row in settled]
     _register_media_labels(turn, settled_facts)
