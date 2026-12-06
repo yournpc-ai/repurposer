@@ -18,9 +18,13 @@
 
 预览通过 HTTPS 文档响应与 `<iframe sandbox="allow-scripts">` 挂载。额外的显式 HTTPS origin 仅加入 `img-src` 和 `media-src`（含非默认端口），保持 `connect-src 'none'`。媒体服务负责校验每个 URL 的签名、对象范围和过期时间。脚本限于已验证的内联代码与入口服务提供的受控包文件。
 
-每幕可声明一个程序。内置模块以注册名引用，编译器校验后端、参数与字节摘要。Chat 的 `insert_scene_program` 和 `update_scene_program` 接收 `scene_id`、`kind` 与模块源码；渲染服务审计 AST 后返回 SHA-256，编辑事务将 `authored-{kind}`、源码与摘要固定到普通 `timeline.scene_programs`。编译时重新审计源码，挂载时验证编译产物的字节摘要。清单的 `program` 含 `asset_path`、`sha256`、`kind`、`params` 与可选的预览窗口 `frame_offset`。自包含 ESM 产物以被动字节提供，入口 CSP meta 仅授权编译后内联脚本的精确哈希，同时受宿主响应头约束。
+每幕可声明一个场景级程序，亦可在视觉轨放置一等 `ProgramObject`（`kind: "program"`）片段。Chat 的 `insert_scene_program`（upsert 语义，传 `as_clip=true` 或 `layer`/`blend_mode`/`opacity` 时写入一等片段）接收 `kind` 与模块源码；渲染服务经 AST 静态审计 + 3 帧 Node `vm` 冒烟测试后返回 SHA-256，编辑事务将源码与摘要固定到 `timeline.scene_programs` 或对应视觉轨 `ProgramObject`。编译时重新审计源码，挂载时验证编译产物的字节摘要。清单的 `program` 含 `asset_path`、`sha256`、`kind`、`params` 与可选的预览窗口 `frame_offset`。自包含 ESM 产物以被动字节提供，入口 CSP meta 仅授权编译后内联脚本的精确哈希，同时受宿主响应头约束。
 
-创作模块导出 `render(ctx)`，源码上限为 32,768 字符。每帧从绝对帧号、作品总帧数、帧率和画布大小计算进度。HTML 与 SVG 提供透明 DOM 根，Canvas2D 提供 2D 上下文及画布，WebGL 提供独立画布。程序可使用 motion-math、RoughJS、D3 和 WebGL 专用的 Three.js。随机笔触需指定种子，绘制图片前需等待解码。工具可绑定最多八个项目图片快照，`ctx.assets[id]` 给出已验证的包内相对路径。程序叠在主画面之上，可通过 `inspect_clip` 读取源码。
+创作模块导出 `render(ctx)`。`ctx` 同时提供场景/片段局部时钟（`localFrame`、`localDurationFrames`、`localProgress`）与全局绝对时钟（`frame`、`durationFrames`、`progress`），以及 `fps`、`width`、`height`、`assets`、`libs`（`motionMath`、`rough`、`d3`、`THREE`）、`el`（DOM 根元素）与 `ctx2d`（Canvas2D 上下文）。HTML 与 SVG 提供透明 DOM 根，Canvas2D 提供 2D 上下文及画布，WebGL 提供独立画布。随机笔触需指定种子，绘制图片前需等待解码。工具可绑定最多八个项目图片快照，`ctx.assets[id]` 给出已验证的包内相对路径。一等 `ProgramObject` 支持与视频/图片相同的 `mask`（含跨层 AE Track Matte）、`color_grade`、`blend_mode`、转场与关键帧动画；`inspect_clip` 可读取已有源码。
+
+**专业合成与光学原语**。所有视觉图层采用亚像素 `translate3d` 变换；`whip_pan`/`whip_pan_up` 转场使用定向 SVG `feGaussianBlur` 动态模糊；`color_grade` 除基础曝光/反差/饱和度/色温/色调外，支持 17 阶确定性 SVG `feComponentTransfer` LUT（胶片 `s_curve` + 阴影/高光三路分离色调）、红橙高光 `halation` 叠加与横向 RGB `chromatic_aberration` 色散；`AdjustmentObject` 以 `backdrop-filter` 作用其下全部视觉层（叠加 `mask` 即为 Power Window）；`mask.shape === "matte"` 通过 SVG `<mask><foreignObject>` 驱动跨层 Alpha/Luma/反向轨道遮罩，并自动隐藏作为遮罩源的底层直接绘制。
+
+**统一实拍声画交错（J/L-Cut）**。未静音的 `VideoObject` 声明 `audio_lead_seconds`（J-Cut，音频提前入画）或 `audio_trail_seconds`（L-Cut，音频延后出画）时，`browser-audio.ts` 与 `audio-plan.ts` 共享同一展开窗口并施加 30ms 防爆音微淡入淡出，保持预览与离线导出一致。
 
 **锁定 Chrome 的行为**。在实际 iframe 文档响应上设置 CSP 时，内联脚本以及 `script-src 'self'` 下的相对路径 classic script 均能执行，子页 `self.origin` 与宿主收到的 `event.origin` 均为 `"null"`。独立 HTTPS 媒体源收到匿名 CORS 请求的 `Origin: null`，返回 `Access-Control-Allow-Origin: *` 后，带有效签名的 WAV 解码得到 0.100 秒。错误签名收到 403。未列入白名单的源触发 `media-src` 违规，服务器收到 0 个请求。沙箱内相对路径的包字体同样以 `Origin: null` 发起匿名 CORS 请求，静态挂载返回 `Access-Control-Allow-Origin: *`。
 

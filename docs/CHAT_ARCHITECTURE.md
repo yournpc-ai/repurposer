@@ -51,7 +51,7 @@ flowchart TD
 
 每轮按用户消息、工作手记、交付、回复顺序渲染。opening 入库即显示 Thinking 并开始计时。纯对话首字立即显示，Thinking 同时收为无箭头的 Worked。直播与刷新均按落库的首字时间定格耗时。直播中 Steps 位于完成项下方、活跃行上方。最终回复开始时整份手记用 460ms 网格折叠动画收进 Worked。展开后先读 Steps 摘要，再读原顺序的手记与回执。
 
-默认 ask_user 以 framing 收尾并显示 QuestionDock。提交后，新一轮以 AnsweredQuestion 开始。inline=true 和付费确认的答案写入原轮 inline_ask 并继续执行。积分授权走现有报价与结算流程。仅完成的 final 回复在打字机显示全部正文后渲染 MessageActionBar。AssistantText 负责流式 Markdown、表格横滚和工作台链接。
+默认 ask_user 以 framing 收尾并显示 QuestionDock；当选项附带 `audio_ref`（音乐或音色）时，服务端鉴权注水 `audio: {kind, id, url, duration_seconds}` 并经 `dock.update` 下发，用户在 `QuestionDock` / `DecisionCard` 选项行内即可单活试听拍板，不再使用过时的独立候选卡工具。提交后，新一轮以 AnsweredQuestion 开始。inline=true 和付费确认的答案写入原轮 inline_ask 并继续执行。积分授权走现有报价与结算流程。仅完成的 final 回复在打字机显示全部正文后渲染 MessageActionBar。AssistantText 负责流式 Markdown、表格横滚和工作台链接。
 
 ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿用 MentionEditor 与 Home 共享的 Composer 原语。
 

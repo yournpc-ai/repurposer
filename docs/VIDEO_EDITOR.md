@@ -1,6 +1,6 @@
 # 视频编辑与局部预览
 
-Agent 组织原生文字、可调整的图层、时间与几何原语。首稿由 `create_video` 保存，局部修改经编辑工具保存新版本。
+Agent 组织原生文字、可调整的图层（含 `AdjustmentObject` 调整层与一等 `ProgramObject` 片段）、时间与几何原语。工程自带空时间线，首稿与局部修改均经统一编辑工具（支持扁平单条或 `items[1..64]` 批量原子写入）保存新版本。
 
 > Status: Chat 修订现行，精确编辑验收开放。作品模型见 [VIDEO_PROJECT](VIDEO_PROJECT.md)，渲染见 [RENDERING](RENDERING.md)，当前引擎与创作主规划见 [下一代视频引擎与创作主规划](tasks/nextgen-video-engine-and-creation-plan.md)。
 
@@ -8,7 +8,7 @@ Agent 组织原生文字、可调整的图层、时间与几何原语。首稿�
 
 在同一 Chat 指认作品、版本、目标对象或时间范围。用户有明确引用时服务端必须钉该目标；定位有实质歧义时先问。修订基于当前版本，检查 owner、来源权限、时间窗、对象与 base_ref，通过唯一内容写口保存新的不可变 CompositionVersion。旧消息与交付继续打开原来钉定的版本；过期编辑请求保留冲突语义。
 
-原生文字、字幕、声音和视觉对象可以独立修改。播放源码必须可流式读取和寻址；字幕与口播选段依赖真实 ASR 词级时间。用户手工独立修改的字幕在派生更新时保留。inspect_clip 显示目标片段整对象的缩放和位移点，set_keyframe 可修改其中一个已有值。修改已有点的观察限于所选版本和时间窗。增删或移动关键帧、更换缓动、蒙版与跟踪均需对应的帧级验收。
+原生文字、字幕、声音和视觉对象可以独立修改。播放源码必须可流式读取和寻址；字幕与口播选段依赖真实 ASR 词级时间。用户手工独立修改的字幕在派生更新时保留。`inspect_timeline`（支持 `version_id` 查看任意历史版本）与 `inspect_clip`（含 `ProgramObject` 源码、全属性动画与音频 `audio_profile`）投影当前状态；`update_visual` 负责静态布局/变换（`x`/`y`/`scale`/`rotation`）与 J/L-Cut（`audio_lead_seconds`/`audio_trail_seconds`），`animate_object` 负责全属性关键帧与动效预设，`trim_clip` 同时支持裁切与延长无动画静态图片/文字/图形，`set_mask` 支持几何蒙版与跨层 AE Track Matte（`shape="matte"`），`insert_adjustment` 支持跨多镜头调整层与 Power Window 局部调色。增删或移动关键帧、更换缓动、蒙版与跟踪均需对应的帧级验收。
 
 参考视频须先固定为项目 SourceSnapshot。探测结果提供采样画面、估算切点和可辨识的音轨结构，实拍或三维资产的可复刻程度由画面证据与用户提供的源素材决定。缺少视觉空镜时可检索并导入许可明确的图片或视频。导入保留来源、署名和内容摘要；候选本身不占时间线。
 
@@ -22,7 +22,7 @@ Agent 组织原生文字、可调整的图层、时间与几何原语。首稿�
 
 ### 2.1 HTML 草稿点选与框选
 
-Workbench 列出每个版本的 `content_digest` 与 `supports_html_runtime`。打开支持 HTML 的草稿时，向该项目和版本的 `runtime-bundle` 发布端点发起 POST，一次取得 API 入口、v1 清单与音频事件。API 校验所有者并从不可变版本编译，Render 校验包内字节。含 `custom_component` 的草稿按窗口读取 Remotion spec。
+Workbench 列出每个版本的 `content_digest` 与 `supports_html_runtime`。打开草稿时，向该项目和版本的 `runtime-bundle` 发布端点发起 POST，一次取得 API 入口、v1 清单与音频事件。API 校验所有者并从不可变版本编译，Render 校验包内字节并在统一确定性 HTML 运行时中执行。
 
 浏览器凭限路径 HttpOnly Cookie 打开 API 代理入口。沙箱内的字体、媒体与宿主音频加载器凭短期票据读取包内资产。票据绑定登录会话和版本，最长有效 15 分钟，退出登录即失效。Render 通过 `ROOKIE_PREVIEW_MEDIA_ORIGINS` 配置远程素材的 HTTPS 源。代理透传入口的 CSP，沙箱 iframe 发出 `ready` 时即可在第 0 帧引用对象。[HTML 运行时契约](HTML_RUNTIME_CONTRACT.md#1-包入口身份与加载策略)
 

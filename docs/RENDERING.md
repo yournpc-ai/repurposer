@@ -18,23 +18,20 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 |---|---|
 | `apps/api/app/tools/video/export.py` | 固定版本的规格与报价 |
 | `apps/api/app/editing/video_spec.py` / `packages/video-spec` | Python 编译与共享 TS schema、定时/动画契约 |
-| `apps/render/src/html-runtime/` | 原生 HTML 编译、浏览器运行时、实拍 PTS 索引及 Node/CDP 帧核 |
-| `packages/video-remotion` | 模板播放器与完整自定义 TSX 工程的合成组件 |
-| `apps/render/src/server.ts` / `video/` | `/render`、`/preview`、`/component-validate` 与 `/upload`、单树渲染、上传与缓存 |
-| `apps/render/src/component-runtime/` | 受控 TSX 组件校验与单棵 React 树隔离渲染 |
+| `apps/render/src/html-runtime/` | 原生 HTML 编译、浏览器运行时（Resolve 光学 LUT/Halation/色散、Adjustment Layer/Power Window、AE Track Matte、一等 `ProgramObject`、亚像素 `translate3d`、定向模糊转场）、实拍 PTS 索引（含转场 edge-clamp）及 Node/CDP 帧核 |
+| `apps/render/src/server.ts` / `video/` | `/render`、`/preview`、`/runtime-bundle`、`/audit-scene-program`（含 3 帧 VM 冒烟审计）与 `/upload`、场景分片缓存与四总线音频混音 |
 | `apps/api/app/pipeline/rendering.py` / `render_probe.py` / `export_jobs.py` | 编排、探测、围栏、缓存重传与结果落库 |
 
-### 受控动态图形（零预烘焙 · 单棵 React 树隔离渲染）
+### 确定性代码动效（`SceneProgram` 与一等 `ProgramObject`）
 
-普通 Chat 可用 `create_video.shots[].visual_component` 创作首幕，或用 `insert_visual_component`（支持 `replace_clip_id` 原地替换并保留相邻转场、自动帧对齐、`items` 批量写入及 `background: "transparent"` 透明叠加）在视觉轨创作 0.5–15 秒的独立镜头；`update_visual_component` 支持 `props_patch` 参数化微调或替换源码。
+Chat 可用 `insert_scene_program` 创作场景级透明叠加层，或传 `as_clip=true`（或指定 `layer`/`blend_mode`/`opacity`）作为一等 `ProgramObject` 片段入轨——支持与实拍/图片相同的 `set_mask`、`set_transition`、`set_color_grade`、`animate_object` 与 `set_layer_order`。
 
-- **编辑态零预烘焙**：写入版本前只调用 `POST /component-validate` 做 Zod 契约、TypeScript AST 安全审计与语法/导入校验（不启动 Chromium、不生成中间 MP4/PNG），校验通过即保存不可变版本；错误以 `source_repairable=true` 秒级返回模型修复。
-- **预览/导出态单棵 React 树一次渲染**：`remotion-project` 在 `video-spec` 中编译为声明式 `kind: "custom_component"`（只含 `program_digest`、`props`、`resources` 与 `background`，不含原始 TSX 源码）。含任意 `custom_component` 时，API 随请求附带按 `program_digest` 校验一致的 `component_sources`（导出链路从 `ExportJob.composition_version_id` 读取不可变版本源码，0 新 SQL 列）。宿主 `render` 先经 `stageVideoSpecSources` 下载全部远程字体/音视频/图片/组件资源，再仅将该次任务的已 staging 文件只读暴露给断网隔离渲染器，与原生图层、字幕、转场在同一棵 React 树中按绝对帧绘制静音画面，透明前景在该次绘制中完成合成。整片音轨独立混音，最终流复制封装。每个自定义组件在沙箱内获得按 Clip 作用域隔离的 `useVideoConfig()`（返回该 Clip 精确画幅与帧数）与 `staticFile()` 白名单。
-- **隔离配置（自动探测、fail-closed）**：无需额外开关，`apps/render` 自动探测已验证的隔离后端（仅显式设 `COMPONENT_BAKE_ENABLED=false` 时强制关闭）。macOS 自动使用 Seatbelt；Linux 由主 `docker-compose.yml` 内置无网、只读、非 root 的 `component-runner` Sidecar（共享 Unix socket + 只读 per-job staged 卷，更新依赖锁时旋转 `COMPONENT_DEPS_REVISION`）；裸机可选 `COMPONENT_ISOLATION_MODE=bwrap`；`COMPONENT_BROWSER_EXECUTABLE` 指定浏览器路径。`/health.component_bake` 报告实际隔离后端、并发和排队上限（`COMPONENT_MAX_ACTIVE_BAKES` 默认 2，上限 4，FIFO 排队 8 项）。
+- **编辑态秒级静态 + 3 帧 VM 冒烟审计**：写入版本前调用 `POST /audit-scene-program` 做 AST 静态安全检查（禁止 `Math.random`/`Date`/`performance`/`fetch` 等非确定性源）并在 Node `vm` 中模拟 `localFrame = 0 / mid / end` 跑 3 帧冒烟测试，捕获运行时空指针/语法错并以真实错误堆栈秒级返回模型修复；通过即签发 SHA-256 并保存不可变版本。
+- **预览/导出态统一 HTML 运行时**：`ProgramObject` 与 `scene_programs` 均编译进同一份 `runtime-bundle` 沙箱，入口提供场景/片段局部时钟（`localFrame`、`localDurationFrames`、`localProgress`、`ctx2d`、`el`）与全局绝对帧时钟，预览与 CDP 导出像素级一致。
 
 ## 3. video-spec 字段契约
 
-字段与类型由 `packages/video-spec/src/schema.ts` 和 API 编译器定义。时间、画幅、动画、图像、自定义组件声明与音轨使用该合同；预览按确切版本切片。spec 只含最终合成需要的固定数据、声明式引用（`custom_component` 仅携带 `program_digest`/`props`/`resources`/`background`）与媒体引用，不含 React/Remotion 对象、原始 TSX 源码、业务数据库引用、生成请求或预签名上传控制字段。
+字段与类型由 `packages/video-spec/src/schema.ts` 和 API 编译器定义。时间、画幅、动画、图像、调色光学（`s_curve`/`shadows_tint`/`highlights_tint`/`halation`/`chromatic_aberration`）、调整层（`adjustment`）、跨层轨道遮罩（`mask.shape="matte"`）、声画交错（`audio_lead_seconds`/`audio_trail_seconds`）、一等代码动效（`program`）与音轨均由该合同定义；预览按确切版本切片。spec 只含最终合成需要的固定数据与媒体引用，不含业务数据库引用、生成请求或预签名上传控制字段。
 
 **网页状态仍是 WebObject**：CapturePlan 的 populated/full/cutout/blank_plate/hero 制品冻结为同一 web SourceSnapshot 下的独立 `view_id`；普通网页层仍由 `WebObject + view_id` 引用。受控 Generator 的显式派生 image Snapshot 资源由上游准备层校验 owner、原 web/view 与精确 digest，不能直接将 web 清单当 image 使用。共享相机的 RGBA cutout 按配对目标盒无缩放补齐透明全画布，保存原裁切与配对 digest；renderer 只消费固定 Generator 视频与独立原生文字，不拼采集坐标。selected 特写使用冻结元素盒与既有相机数学，before/after 使用普通 centered crossfade，原生 plate/cutout 使用普通 opacity/transform 动画；video-spec 不新增网页状态或 renderer 字段。
 
@@ -56,11 +53,11 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 
 - 渲染器不访问产品数据库。媒体 staging 在取帧前准备，音频响度处理由 `apps/render/src/audio.ts` 承担。
 - 成功提交需要适用的完整性 probe、`render_status=COMPLETED` 与实际 `files.video`；部分成功只统计可交付产物。
-- 商业发布前需核对实际运行方式下的 Remotion 许可，覆盖最终 Renderer 与上游 Generator runner，同时完成部署环境的隔离、能力、成本与动态视听验收。
+- 渲染主引擎已统一为确定性 HTML 运行时（无 Remotion 商业许可耦合），实时预览与离线 CDP 导出共享同一渲染管线。
 
 ## 7. 画面分片与整片音频
 
-原生作品走 HTML。渲染请求可带 `engine`（`auto`、`html` 或 `remotion`）。含 `custom_component` 的版本通过隔离 Remotion runner 合成；原生排印、蒙版和程序按 HTML 契约渲染。不兼容的显式选择会报错。HTML 的编译器、受信程序、像素相关代码、Chrome 与 FFmpeg 身份参与画面缓存。
+全部原生与代码动效作品统一走确定性 HTML 运行时。HTML 的编译器、受信程序、光学/合成代码、Chrome 与 FFmpeg 身份参与画面缓存。转场超出处实拍素材起止范围时，两态均自动 edge-clamp 首尾帧，确保单镜实拍也能零报错叠加居中转场。
 
 Live iframe 完成首帧绘制且舞台存在可测量的宽高后才向宿主发送 `ready`。视口为零时，定位和框选请求返回带请求 ID 的错误；视口恢复后可继续握手和框选。
 
