@@ -18,9 +18,11 @@ import {
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
+import { Pagination } from "@/components/ui/pagination-clean"
 import { Select } from "@/components/ui/select-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { API_URL, apiFetch } from "@/lib/api"
+import { usePresetPagination } from "./usePresetPagination"
 import { useOptionalWorkbench } from "./WorkbenchContext"
 
 export interface MusicSectionItem {
@@ -195,6 +197,8 @@ export default function MusicLibraryPanel({
   useEffect(() => {
     onCountChange?.(filtered.length)
   }, [filtered.length, onCountChange])
+
+  const pagination = usePresetPagination(filtered, 12)
 
   const activeTrack = useMemo(
     () => rows.find((r) => r.id === activeId) ?? null,
@@ -641,7 +645,7 @@ export default function MusicLibraryPanel({
               </tr>
             </thead>
             <tbody className="ui-th-table__body">
-              {filtered.map((row) => {
+              {pagination.pageItems.map((row) => {
                 const isActive = activeId === row.id
                 const rowPlaying = isActive && isPlaying
                 const duration =
@@ -723,7 +727,7 @@ export default function MusicLibraryPanel({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-          {filtered.map((row) => {
+          {pagination.pageItems.map((row) => {
             const isActive = activeId === row.id
             const rowPlaying = isActive && isPlaying
             const duration =
@@ -808,6 +812,18 @@ export default function MusicLibraryPanel({
             )
           })}
         </div>
+      )}
+
+      {state === "ready" && pagination.total > 0 && (
+        <Pagination
+          className="mt-1"
+          page={pagination.page}
+          onPageChange={pagination.setPage}
+          total={pagination.total}
+          pageSize={pagination.pageSize}
+          pageSizes={[12, 24, 48]}
+          onPageSizeChange={pagination.setPageSize}
+        />
       )}
 
       {/* Sticky Bottom Studio Audio Player Bar */}

@@ -6,9 +6,11 @@ import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
+import { Pagination } from "@/components/ui/pagination-clean"
 import { Select } from "@/components/ui/select-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { API_URL, apiFetch } from "@/lib/api"
+import { usePresetPagination } from "./usePresetPagination"
 import { useOptionalWorkbench } from "./WorkbenchContext"
 
 interface CuratedFont {
@@ -121,6 +123,8 @@ export default function FontLibraryPanel({
     if (state === "ready") onCountChange?.(filtered.length)
   }, [state, filtered.length, onCountChange])
 
+  const pagination = usePresetPagination(filtered, 12)
+
   const handleAction = (row: CuratedFont, title: string) => {
     const instruction = t("visualGallery.fontInstruction", { name: title, id: row.id })
     if (workbench) {
@@ -210,7 +214,7 @@ export default function FontLibraryPanel({
                 </tr>
               </thead>
               <tbody className="ui-th-table__body">
-                {filtered.map((row) => {
+                {pagination.pageItems.map((row) => {
                   const title = (zh && row.name_zh) || row.name
                   const alternate = zh ? row.name : row.name_zh
                   const stack = `"${row.family}", "Noto Sans SC", sans-serif`
@@ -249,7 +253,7 @@ export default function FontLibraryPanel({
           </div>
         ) : state === "ready" && filtered.length > 0 ? (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-3">
-            {filtered.map((row) => {
+            {pagination.pageItems.map((row) => {
               const title = (zh && row.name_zh) || row.name
               const alternate = zh ? row.name : row.name_zh
               const stack = `"${row.family}", "Noto Sans SC", sans-serif`
@@ -290,6 +294,18 @@ export default function FontLibraryPanel({
             })}
           </div>
         ) : null}
+
+        {state === "ready" && pagination.total > 0 && (
+          <Pagination
+            className="mt-4"
+            page={pagination.page}
+            onPageChange={pagination.setPage}
+            total={pagination.total}
+            pageSize={pagination.pageSize}
+            pageSizes={[12, 24, 48]}
+            onPageSizeChange={pagination.setPageSize}
+          />
+        )}
 
         {state === "loading" && <PresetLoading view={view} />}
       {state !== "loading" && (state === "failed" || !filtered.length) && (

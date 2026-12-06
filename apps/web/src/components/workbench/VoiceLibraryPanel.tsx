@@ -7,9 +7,11 @@ import { Copy, MessageSquarePlus, Mic, Pause, Play, Search, Sparkles } from "@/c
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
+import { Pagination } from "@/components/ui/pagination-clean"
 import { Select } from "@/components/ui/select-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { apiFetch } from "@/lib/api"
+import { usePresetPagination } from "./usePresetPagination"
 import { useOptionalWorkbench } from "./WorkbenchContext"
 
 export interface VoiceLibraryItem {
@@ -151,6 +153,8 @@ export default function VoiceLibraryPanel({
   useEffect(() => {
     onCountChange?.(filtered.length)
   }, [filtered.length, onCountChange])
+
+  const pagination = usePresetPagination(filtered, 12)
 
   function stopPlayback() {
     if (audioRef.current) {
@@ -353,7 +357,7 @@ export default function VoiceLibraryPanel({
               </tr>
             </thead>
             <tbody className="ui-th-table__body">
-              {filtered.map((row) => {
+              {pagination.pageItems.map((row) => {
                 const isPlaying = playingId === row.id
                 const progress =
                   isPlaying && duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0
@@ -445,7 +449,7 @@ export default function VoiceLibraryPanel({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {filtered.map((row) => {
+          {pagination.pageItems.map((row) => {
             const isPlaying = playingId === row.id
             const progress =
               isPlaying && duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0
@@ -531,6 +535,18 @@ export default function VoiceLibraryPanel({
             )
           })}
         </div>
+      )}
+
+      {state === "ready" && pagination.total > 0 && (
+        <Pagination
+          className="mt-1"
+          page={pagination.page}
+          onPageChange={pagination.setPage}
+          total={pagination.total}
+          pageSize={pagination.pageSize}
+          pageSizes={[12, 24, 48]}
+          onPageSizeChange={pagination.setPageSize}
+        />
       )}
     </section>
   )

@@ -6,11 +6,13 @@ import { toast } from "sonner"
 import { SOUND_RECIPES, TUNE_SCHEMA, type SoundDomain, type SoundTune } from "@rookie/sound-engine"
 import { Badge } from "@/components/ui/badge-clean"
 import { Button } from "@/components/ui/button-clean"
+import { Pagination } from "@/components/ui/pagination-clean"
 import { Select } from "@/components/ui/select-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { startSoundPreview } from "@/lib/sound-preview"
 import { API_URL, apiFetch } from "@/lib/api"
+import { usePresetPagination } from "./usePresetPagination"
 import { useOptionalWorkbench } from "./WorkbenchContext"
 
 interface SoundRow {
@@ -85,7 +87,9 @@ export default function SoundLabPanel({
   const label = (row: SoundRow) => i18n.language.startsWith("zh") && row.name_zh ? row.name_zh : row.name
   const filtered = rows.filter(row => (!category || category === row.category) &&
     [row.id, row.name, row.name_zh, ...row.moods, ...row.use_for, row.summary].join(" ").toLowerCase().includes(query.trim().toLowerCase()))
-  const active = filtered.find(row => row.id === selected) ?? filtered[0]
+  const pagination = usePresetPagination(filtered, 12)
+  const visibleRows = standalone ? pagination.pageItems : filtered
+  const active = filtered.find(row => row.id === selected) ?? visibleRows[0] ?? filtered[0]
   const resetSelection = () => { cancel(); setSelected(""); setTune({}); setStatus("") }
 
   async function preview(row: SoundRow, values: SoundTune) {
@@ -171,7 +175,7 @@ export default function SoundLabPanel({
               </tr>
             </thead>
             <tbody className="ui-th-table__body">
-              {filtered.map(row => (
+              {visibleRows.map(row => (
                 <tr key={row.id} className={`ui-th-table__row ${active?.id === row.id ? "bg-muted" : ""}`}>
                   <td className="ui-th-table__td">
                     <button type="button" aria-pressed={active?.id === row.id}
@@ -199,6 +203,17 @@ export default function SoundLabPanel({
         <span className="w-14 text-right text-[11px] tabular-nums text-muted-foreground">{row.duration_ms} ms</span>
       </button>)}
       {loading && <PresetLoading view="list" />}
+      {standalone && !loading && pagination.total > 0 && (
+        <Pagination
+          className="mt-4"
+          page={pagination.page}
+          onPageChange={pagination.setPage}
+          total={pagination.total}
+          pageSize={pagination.pageSize}
+          pageSizes={[12, 24, 48]}
+          onPageSizeChange={pagination.setPageSize}
+        />
+      )}
       {!loading && !filtered.length && <p role="status" className="p-3 text-xs text-muted-foreground">
         {t("soundLab." + (failed ? "failed" : "empty"))}
         {failed && <Button size="sm" variant="ghost" onClick={() => setRetry(v => v + 1)}>{t("soundLab.retry")}</Button>}

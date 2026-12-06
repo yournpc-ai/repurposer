@@ -24,7 +24,7 @@ DEMO_TOS_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs"
 
 SHOWCASE_SECTIONS = {
     "vlog": ("travel", "fitness", "everyday"),
-    "visual-craft": ("motion-design", "visual-effects", "festive"),
+    "visual-craft": ("motion-design", "visual-effects"),
     "product-promo": ("beat-launch", "brand-story", "walkthrough"),
     "explainers": ("concepts", "visual-talks"),
 }
