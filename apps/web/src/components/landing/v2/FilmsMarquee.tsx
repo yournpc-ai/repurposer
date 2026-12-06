@@ -3,10 +3,9 @@ import "./landing-v2.css"
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
-import { ArrowRight, Pause, Play, X } from "@/components/ui/icons"
+import { ArrowRight, Play, X } from "@/components/ui/icons"
 import { cn } from "@/lib/utils"
 import { LANDING_GALLERY } from "../content"
-import { LANDING_CONTAINER } from "../layout"
 import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy, type ShowcaseFilm } from "./copy"
@@ -92,7 +91,6 @@ export function FilmsMarquee() {
   const create = useLandingCreate()
   const sectionRef = useRef<HTMLElement>(null)
   const [inView, setInView] = useState(false)
-  const [paused, setPaused] = useState(false)
   const [selected, setSelected] = useState<ShowcaseFilm | null>(null)
 
   useEffect(() => {
@@ -134,44 +132,24 @@ export function FilmsMarquee() {
       ref={sectionRef}
       id="films"
       aria-labelledby="lv2-films-title"
-      className="scroll-mt-24 py-16 sm:py-24"
+      className="scroll-mt-20 py-10 sm:py-14 lg:py-[56px]"
     >
-      <div className={LANDING_CONTAINER}>
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div className="max-w-[600px]">
-            <p className="text-xs font-medium tracking-[0.12em] uppercase text-meta-foreground">
+      <div className="lv2-container">
+        <div className="lv2-inner">
+          <div className="max-w-[620px]">
+            <p className="text-[12px] font-medium tracking-[0.08em] uppercase text-[var(--lv2-subtle)]">
               {copy.films.eyebrow}
             </p>
             <h2
               id="lv2-films-title"
-              className="mt-2 font-display text-2xl font-normal tracking-tight text-foreground sm:text-4xl"
+              className="mt-1.5 font-display text-[26px] leading-[1.2] font-normal tracking-[-0.03em] text-foreground md:text-[32px]"
             >
               {copy.films.title}
             </h2>
-            <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground sm:text-base">
+            <p className="mt-2 text-[15px] leading-[1.45] text-[var(--lv2-muted)]">
               {copy.films.subtitle}
             </p>
           </div>
-          {!reduce && (
-            <button
-              type="button"
-              onClick={() => setPaused((v) => !v)}
-              aria-pressed={paused}
-              className="inline-flex h-9 w-fit shrink-0 items-center gap-2 rounded-full border border-subtle bg-card px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-            >
-              {paused ? (
-                <>
-                  <Play className="size-3.5 fill-current" />
-                  <span>{copy.films.playMarquee}</span>
-                </>
-              ) : (
-                <>
-                  <Pause className="size-3.5" />
-                  <span>{copy.films.pauseMarquee}</span>
-                </>
-              )}
-            </button>
-          )}
         </div>
       </div>
 
@@ -194,7 +172,7 @@ export function FilmsMarquee() {
           <div className="lv2-marquee-mask overflow-hidden py-1">
             <div
               className="lv2-marquee-track gap-4 pr-4"
-              data-paused={paused || !inView || Boolean(selected)}
+              data-paused={!inView || Boolean(selected)}
             >
               {doubled.map((film, idx) => (
                 <FilmCard

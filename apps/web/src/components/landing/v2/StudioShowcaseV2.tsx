@@ -24,6 +24,7 @@ import { LANDING_GALLERY, type LandingGalleryItem } from "../content"
 import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy } from "./copy"
+import { HeroOpticsCanvas } from "./HeroOpticsCanvas"
 
 interface Attachment {
   name: string
@@ -79,6 +80,10 @@ type RightTabKey = "v1" | "v2" | "storyboard"
 
 const LEGITEVI_PROMO_URL =
   "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-legitevi-49082075.mp4"
+const SOJOURN_JAPAN_URL =
+  "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/vlog-sojourn-japan-61b2f97d.mp4"
+const SOJOURN_JAPAN_POSTER =
+  "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/vlog-sojourn-japan-poster-603d7b8a.webp"
 
 const SCENARIOS_ZH: Scenario[] = [
   {
@@ -138,54 +143,57 @@ const SCENARIOS_ZH: Scenario[] = [
   },
   {
     id: "talking-head",
-    tabLabel: "观点与讲解 · 口播",
-    projectName: "播客竖屏切片",
-    aspect: "9:16",
-    aspectLabel: "9:16 · 竖屏",
-    videoUrl: "/gallery/showcase/talking-head.mp4",
-    posterUrl: "/gallery/showcase/talking-head.webp",
-    v2SeekSec: 1.5,
-    durationLabel: "0:15",
-    attachments: [{ name: "podcast-clip-04.mp4", kind: "video" }],
-    userPrompt: "保留原片和原声，顶部加栏目标签，开头滑入本期主题标题。",
-    v1ReceiptSummary: "已完成 3 项包装 · v1 已保存",
-    v1ReceiptElapsed: "3.6s",
-    v1Tools: [
-      { label: "对齐词级原声时间戳与气口停顿", meta: "自动字幕" },
-      { label: "叠加顶部栏目标签与滑入标题预设", meta: "标题样式" },
-      { label: "无损保留人声并生成竖屏预览", meta: "9:16 输出" },
+    tabLabel: "胶片旅拍",
+    projectName: "Sojourn in Japan",
+    aspect: "16:9",
+    aspectLabel: "16:9 · 富士胶片",
+    videoUrl: SOJOURN_JAPAN_URL,
+    posterUrl: SOJOURN_JAPAN_POSTER,
+    v2SeekSec: 4.0,
+    durationLabel: "0:28",
+    attachments: [
+      { name: "kyoto-bridge.mp4", kind: "video" },
+      { name: "street-train.mp4", kind: "video" },
     ],
-    v1Reply: "原片和原声完整保留，栏目标签固定在顶部安全区，主题标题在第 1.5 秒从下方滑入。",
+    userPrompt: "把实拍素材剪成一支胶片旅拍 Vlog：开场三连快切、局部慢放、居中竖屏画中画，再配富士胶片调色。",
+    v1ReceiptSummary: "已完成快切、画中画与胶片调色 · v1 已保存",
+    v1ReceiptElapsed: "18.4s",
+    v1Tools: [
+      { label: "按鼓点编排开场三连快切与桥面慢放曲线", meta: "关键帧" },
+      { label: "中段叠加居中竖屏画中画与胶片暗角蒙版", meta: "画中画" },
+      { label: "套用富士冷绿胶片调色并混入城市流行配乐", meta: "-16 LUFS" },
+    ],
+    v1Reply: "第一版做好了：开场三连快切接渡月桥慢放定场，中段切入居中竖屏画中画对比，全片已套富士胶片调色并踩准鼓点。",
     v1TabTitle: "初剪 · v1",
     v2TabTitle: "精修 · v2",
-    revisionPrompt: "入场标题提前到第 1 秒，位置再上移一点避开肩膀。",
-    revisionChip: "「标题提前 0.5 秒，上移避开人物」",
-    revisionWorking: "正在微调标题入点与安全边距…",
-    v2ReceiptSummary: "已更新标题入点与位置 · v2 已保存",
-    v2ReceiptElapsed: "1.8s",
+    revisionPrompt: "渡月桥那镜慢放再多留 1.5 秒，标题居中淡入，把街头原声保留 30% 混在配乐下面。",
+    revisionChip: "「渡月桥慢放延长 1.5 秒，保留 30% 街头原声」",
+    revisionWorking: "正在微调慢放曲线与人声/环境拟音混比…",
+    v2ReceiptSummary: "已延长慢放并混入环境原声 · v2 已保存",
+    v2ReceiptElapsed: "2.4s",
     v2Tools: [
-      { label: "入点移至 00:01.0 并上移至安全区", meta: "仅改标题层" },
-      { label: "局部刷新受影响片段预览", meta: "00:00 – 00:04" },
+      { label: "渡月桥主镜延长 1.5s 并柔化缓动入点", meta: "关键帧" },
+      { label: "环境拟音轨提升至 -18 dB 融入配乐底层", meta: "四轨混音" },
     ],
-    v2Reply: "已生成 v2：入场标题提前到 00:01 并避开肩膀，原声和其余镜头保持不变。",
-    v2Badge: "v2 · 标题上移",
+    v2Reply: "已生成 v2：渡月桥慢放延长 1.5 秒、标题居中柔和淡入，街头流水与脚步原声已按 30% 混入配乐下层。",
+    v2Badge: "v2 · 慢放与原声精修",
     scenes: [
-      { id: "s1", label: "01 栏目标签", note: "顶部安全区固定系列标识", startSec: 0, durationText: "1.5s" },
-      { id: "s2", label: "02 主题入场", note: "00:01.5 下方滑入本期标题", startSec: 1.5, durationText: "3.0s" },
-      { id: "s3", label: "03 原声金句", note: "原声无损直出，词级字幕跟随", startSec: 4.5, durationText: "4.5s" },
+      { id: "s1", label: "01 三连快切", note: "电车、街角与树影踩鼓点快切入场", startSec: 0, durationText: "3.2s" },
+      { id: "s2", label: "02 渡月桥定场", note: "局部慢放配合 SOJOURN IN JAPAN 居中大字", startSec: 3.2, durationText: "5.4s" },
+      { id: "s3", label: "03 竖屏画中画", note: "宽幅远景底片叠居中竖屏特写与胶片颗粒", startSec: 8.6, durationText: "6.8s" },
     ],
     v2Scenes: [
-      { id: "s1", label: "01 栏目标签", note: "顶部安全区固定系列标识", startSec: 0, durationText: "1.0s" },
+      { id: "s1", label: "01 三连快切", note: "电车、街角与树影踩鼓点快切入场", startSec: 0, durationText: "3.2s" },
       {
         id: "s2",
-        label: "02 主题入场",
-        note: "入点提前至 00:01.0，上移 48px 避开人物肩线",
-        startSec: 1.0,
-        durationText: "3.2s",
+        label: "02 渡月桥定场",
+        note: "慢放延长 1.5s，标题居中淡入并保留 30% 街头原声",
+        startSec: 3.2,
+        durationText: "6.9s",
         revised: true,
-        revisedNote: "00:01 · 安全区",
+        revisedNote: "+1.5s · 环境原声",
       },
-      { id: "s3", label: "03 原声金句", note: "原声无损直出，词级字幕跟随", startSec: 4.2, durationText: "4.8s" },
+      { id: "s3", label: "03 竖屏画中画", note: "宽幅远景底片叠居中竖屏特写与胶片颗粒", startSec: 10.1, durationText: "6.8s" },
     ],
   },
   {
@@ -355,54 +363,57 @@ const SCENARIOS_EN: Scenario[] = [
   },
   {
     id: "talking-head",
-    tabLabel: "Explainers · Talks",
-    projectName: "Podcast Vertical Clip",
-    aspect: "9:16",
-    aspectLabel: "9:16 · Vertical",
-    videoUrl: "/gallery/showcase/talking-head.mp4",
-    posterUrl: "/gallery/showcase/talking-head.webp",
-    v2SeekSec: 1.5,
-    durationLabel: "0:15",
-    attachments: [{ name: "podcast-clip-04.mp4", kind: "video" }],
-    userPrompt: "Keep my footage and voice untouched. Add a top series label and slide in the episode title.",
-    v1ReceiptSummary: "3 edits completed · v1 saved",
-    v1ReceiptElapsed: "3.6s",
-    v1Tools: [
-      { label: "Aligned word-level voice timestamps", meta: "Captions" },
-      { label: "Placed top series badge & sliding title preset", meta: "Title style" },
-      { label: "Preserved lossless voice in 9:16 preview", meta: "Vertical" },
+    tabLabel: "Travel Film",
+    projectName: "Sojourn in Japan",
+    aspect: "16:9",
+    aspectLabel: "16:9 · Fuji Grade",
+    videoUrl: SOJOURN_JAPAN_URL,
+    posterUrl: SOJOURN_JAPAN_POSTER,
+    v2SeekSec: 4.0,
+    durationLabel: "0:28",
+    attachments: [
+      { name: "kyoto-bridge.mp4", kind: "video" },
+      { name: "street-train.mp4", kind: "video" },
     ],
-    v1Reply: "Your footage and voice stay intact. The series badge sits in the top safe zone and the title slides in at 0:01.5.",
+    userPrompt: "Cut my travel clips into a film vlog with fast opening cuts, slow-mo bridge shot, centered vertical PiP, and Fuji film grade.",
+    v1ReceiptSummary: "Fast cuts, PiP & Fuji grade · v1 saved",
+    v1ReceiptElapsed: "18.4s",
+    v1Tools: [
+      { label: "Beat-locked 3 opening cuts into slow-mo bridge curve", meta: "Keyframes" },
+      { label: "Composited centered vertical PiP inset & vignette mask", meta: "PiP & Mask" },
+      { label: "Applied Fuji film grade & mixed city-pop score", meta: "-16 LUFS" },
+    ],
+    v1Reply: "First cut is ready — opens with three quick beat cuts into the slow-mo Kyoto bridge title shot, followed by a centered vertical PiP inset in Fuji film color.",
     v1TabTitle: "First cut · v1",
     v2TabTitle: "Revised · v2",
-    revisionPrompt: "Bring the title in 0.5s earlier and lift it slightly above the shoulder line.",
-    revisionChip: "“Title 0.5s earlier & higher safe zone”",
-    revisionWorking: "Updating title cue frame and safe margin…",
-    v2ReceiptSummary: "Updated title timing & position · v2 saved",
-    v2ReceiptElapsed: "1.8s",
+    revisionPrompt: "Hold the bridge slow-mo 1.5s longer, fade the title softly at center, and keep 30% street foley under the music.",
+    revisionChip: "“Extend slow-mo +1.5s & blend 30% street foley”",
+    revisionWorking: "Adjusting slow-mo curve and foley bus level…",
+    v2ReceiptSummary: "Extended slow-mo & blended foley · v2 saved",
+    v2ReceiptElapsed: "2.4s",
     v2Tools: [
-      { label: "Shifted title in-point to 00:01.0 (+48px up)", meta: "Title layer" },
-      { label: "Refreshed affected range preview", meta: "00:00 – 00:04" },
+      { label: "Extended bridge slow-mo +1.5s with softer ease-in", meta: "Keyframes" },
+      { label: "Lifted street foley bus to -18 dB under score", meta: "4-Track Mix" },
     ],
-    v2Reply: "Opened v2 — title now enters cleanly at 0:01 above the shoulder line while voice and captions stay untouched.",
-    v2Badge: "v2 · Title lifted",
+    v2Reply: "Opened v2 — bridge slow-mo now holds 1.5s longer with a softer title fade and 30% natural river & street ambiance blended under the score.",
+    v2Badge: "v2 · Slow-mo & foley",
     scenes: [
-      { id: "s1", label: "01 Series tag", note: "Top safe-zone badge establishes the show", startSec: 0, durationText: "1.5s" },
-      { id: "s2", label: "02 Title slide", note: "Episode headline enters cleanly at 0:01.5", startSec: 1.5, durationText: "3.0s" },
-      { id: "s3", label: "03 Key quote", note: "Original voice preserved with synced captions", startSec: 4.5, durationText: "4.5s" },
+      { id: "s1", label: "01 Opening Cuts", note: "Three rapid beat-synced street cuts establish motion", startSec: 0, durationText: "3.2s" },
+      { id: "s2", label: "02 Kyoto Bridge", note: "Slow-mo river bridge with centered SOJOURN IN JAPAN title", startSec: 3.2, durationText: "5.4s" },
+      { id: "s3", label: "03 Vertical PiP", note: "Widescreen backdrop layered with centered vertical inset", startSec: 8.6, durationText: "6.8s" },
     ],
     v2Scenes: [
-      { id: "s1", label: "01 Series tag", note: "Top safe-zone badge establishes the show", startSec: 0, durationText: "1.0s" },
+      { id: "s1", label: "01 Opening Cuts", note: "Three rapid beat-synced street cuts establish motion", startSec: 0, durationText: "3.2s" },
       {
         id: "s2",
-        label: "02 Title slide",
-        note: "Moved to 0:01.0 and lifted +48px above shoulder line",
-        startSec: 1.0,
-        durationText: "3.2s",
+        label: "02 Kyoto Bridge",
+        note: "Extended +1.5s slow-mo with softer title fade & 30% street foley",
+        startSec: 3.2,
+        durationText: "6.9s",
         revised: true,
-        revisedNote: "00:01 · Safe zone",
+        revisedNote: "+1.5s · Foley mix",
       },
-      { id: "s3", label: "03 Key quote", note: "Original voice preserved with synced captions", startSec: 4.2, durationText: "4.8s" },
+      { id: "s3", label: "03 Vertical PiP", note: "Widescreen backdrop layered with centered vertical inset", startSec: 10.1, durationText: "6.8s" },
     ],
   },
   {
@@ -755,420 +766,508 @@ export function StudioShowcaseV2() {
     window.setTimeout(() => seekVideos(startSec), 30)
   }
 
+  const progressPct =
+    duration > 0 && Number.isFinite(duration)
+      ? Math.min(100, Math.max(4, (currentTime / duration) * 100))
+      : 34
+
+  const sidebarCrew =
+    locale === "zh"
+      ? [
+          { name: "导演 · 分镜规划", status: "11 幕结构与节拍已锁定", dot: "bg-sky-500" },
+          { name: "合成 · 抠像与蒙版", status: "主体分层与画中画已对齐", dot: "bg-violet-500" },
+          { name: "混音 · 四轨响度", status: "人声避让与 -16 LUFS 达标", dot: "bg-emerald-500" },
+        ]
+      : [
+          { name: "Director · Storyboard", status: "11 scenes & pacing locked", dot: "bg-sky-500" },
+          { name: "Compositor · Masking", status: "Subject cutout & PiP synced", dot: "bg-violet-500" },
+          { name: "Mixer · 4-Bus Audio", status: "Ducking & -16 LUFS verified", dot: "bg-emerald-500" },
+        ]
+
   return (
     <section
       id="showcase"
       aria-label={ui.sectionLabel}
-      className={`landing-showcase scene-${active} relative scroll-mt-24 px-3 py-10 sm:px-8 sm:py-14 lg:py-16`}
+      className="relative scroll-mt-20 overflow-hidden py-14 sm:py-20 lg:py-[84px]"
     >
-      <div aria-hidden="true" className="landing-scene-wash absolute inset-0" />
+      {/* Full-width living grainy fluid shader backdrop */}
+      <HeroOpticsCanvas variant={active} />
 
-      <div className="relative mx-auto max-w-[1200px]">
-        {/* ============================================================
-            DESKTOP MODERN AGENT WORKSPACE (lg+)
-            Matches actual ui-as-app + StudioHeader + right-aligned WorkbenchTabStrip
-           ============================================================ */}
-        <div className="hidden overflow-hidden rounded-[20px] border border-subtle bg-[#f4f4f3] shadow-[0_24px_64px_-24px_rgba(0,0,0,0.18)] dark:bg-[#0e0e10] lg:block">
-          {/* Outer Agent Top Bar: Left breadcrumb over Chat | Right Artifact Tab Strip flush over Workbench */}
-          <div className="grid h-11 grid-cols-[410px_1fr] items-center gap-2 px-2">
-            {/* Left header segment */}
-            <div className="flex min-w-0 items-center gap-2 px-2 text-[13px]">
-              <PanelLeft className="size-4 shrink-0 text-meta-foreground" />
-              <LogoMark className="size-4.5 shrink-0" />
-              <span className="shrink-0 text-meta-foreground">{ui.breadcrumbRoot}</span>
-              <span className="text-meta-foreground/45">/</span>
-              <span className="truncate font-medium text-foreground">
-                {scenario.projectName}
-              </span>
-            </div>
-
-            {/* Right header segment — Real WorkbenchTabStrip flush over right panel */}
-            <div className="flex min-w-0 items-center justify-between gap-2 pr-1">
-              <div
-                role="tablist"
-                aria-label="Workbench artifacts"
-                className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1"
-              >
-                {rightTabs.map((tab) => {
-                  const selected = activeTab === tab.key
-                  return (
-                    <div
-                      key={tab.key}
-                      className={cn(
-                        "group flex h-7 max-w-[180px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
-                        selected
-                          ? "border-border/70 bg-card font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
-                          : "border-transparent text-muted-foreground hover:bg-accent/70 hover:text-foreground",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        onClick={() => {
-                          setActiveTab(tab.key)
-                          if (tab.key === "v1") seekVideos(0)
-                          if (tab.key === "v2") seekVideos(scenario.v2SeekSec)
-                        }}
-                        className="flex min-w-0 items-center gap-1.5"
-                      >
-                        {tab.icon === "film" ? (
-                          <Film className="size-3.5 shrink-0 opacity-75" />
-                        ) : (
-                          <FileText className="size-3.5 shrink-0 opacity-75" />
-                        )}
-                        <span className="truncate">{tab.label}</span>
-                      </button>
-                      {tab.key === "v2" && (
-                        <button
-                          type="button"
-                          aria-label="Close tab"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setHasRevised(false)
-                            setActiveTab("v1")
-                            seekVideos(0)
-                          }}
-                          className="rounded-sm p-0.5 text-muted-foreground opacity-60 transition-opacity hover:bg-accent hover:text-foreground hover:opacity-100"
-                        >
-                          <X className="size-3" />
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
+      <div className="lv2-container relative z-10">
+        <div className="lv2-inner">
+          {/* ============================================================
+              DESKTOP DEVIN-STYLE STACKED WORKSPACE (lg+)
+              Back window: Studio Sidebar + Live Rookie Chat
+              Foreground card: Overlapping Cut Delivery & Live Video Preview
+             ============================================================ */}
+          <div className="relative hidden min-h-[600px] pb-4 lg:block">
+            {/* BACK LAYER: Primary Studio Window (~77% width, left-anchored) */}
+            <div className="flex h-[584px] w-[77%] flex-col overflow-hidden rounded-[16px] bg-[var(--lv2-card-bg)] shadow-[var(--lv2-window-shadow)]">
+              {/* macOS Window Chrome + Breadcrumb */}
+              <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--lv2-card-border)] px-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div aria-hidden="true" className="flex items-center gap-1.5">
+                    <span className="size-2.5 rounded-full bg-[#ff5f57]/85" />
+                    <span className="size-2.5 rounded-full bg-[#febc2e]/85" />
+                    <span className="size-2.5 rounded-full bg-[#28c840]/85" />
+                  </div>
+                  <span className="h-3.5 w-px bg-[var(--lv2-card-border)]" />
+                  <div className="flex min-w-0 items-center gap-2 text-[12px]">
+                    <PanelLeft className="size-3.5 shrink-0 text-[var(--lv2-subtle)]" />
+                    <LogoMark className="size-4 shrink-0" />
+                    <span className="shrink-0 text-[var(--lv2-muted)]">{ui.breadcrumbRoot}</span>
+                    <span className="text-[var(--lv2-subtle)]">/</span>
+                    <span className="truncate font-medium text-foreground">
+                      {scenario.projectName}
+                    </span>
+                  </div>
+                </div>
+                <span className="hidden font-mono text-[11px] text-[var(--lv2-subtle)] xl:inline">
+                  {scenario.aspectLabel}
+                </span>
               </div>
 
-              <span className="grid size-7 shrink-0 place-items-center rounded-md text-meta-foreground">
-                <PanelRight className="size-4" />
-              </span>
-            </div>
-          </div>
-
-          {/* Inset Dual-Panel Body (8px frame gap matching studio.css) */}
-          <div className="grid h-[575px] grid-cols-[410px_1fr] gap-2 px-2 pb-2">
-            {/* LEFT PANEL: Clean Modern Agent Chat */}
-            <div className="flex min-h-0 flex-col overflow-hidden rounded-[14px] border border-subtle bg-card">
-              <div
-                ref={chatScrollRef}
-                className="thin-scroll flex-1 space-y-4 overflow-y-auto p-4"
-              >
-                {/* User Turn 1 */}
-                <div className="ml-auto flex max-w-[92%] flex-col items-end gap-1.5">
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    {scenario.attachments.map((att) => (
-                      <AttachmentBadge key={att.name} item={att} />
+              {/* Studio Body: Left Crew/Sessions Rail + Center Chat Stream */}
+              <div className="grid min-h-0 flex-1 grid-cols-[204px_minmax(0,1fr)]">
+                {/* Left Sidebar: Active Crew + Switchable Project Sessions */}
+                <aside className="flex min-h-0 flex-col border-r border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/55 p-3">
+                  <p className="px-2 text-[11px] font-medium text-[var(--lv2-subtle)]">
+                    {locale === "zh" ? "幕后工种" : "Active Crew"}
+                  </p>
+                  <div className="mt-1.5 space-y-1">
+                    {sidebarCrew.map((member) => (
+                      <div
+                        key={member.name}
+                        className="rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/60"
+                      >
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-foreground">
+                          <span className={cn("size-1.5 shrink-0 rounded-full", member.dot)} />
+                          <span className="truncate">{member.name}</span>
+                        </div>
+                        <p className="mt-0.5 truncate pl-3 text-[10.5px] text-[var(--lv2-muted)]">
+                          {member.status}
+                        </p>
+                      </div>
                     ))}
                   </div>
-                  <p className="rounded-2xl rounded-tr-sm bg-muted px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground">
-                    {scenario.userPrompt}
+
+                  <p className="mt-4 px-2 text-[11px] font-medium text-[var(--lv2-subtle)]">
+                    {locale === "zh" ? "剪辑工程" : "Sessions"}
                   </p>
-                </div>
-
-                {/* Activity Receipt + Reply + Clickable Artifact Delivery Pill */}
-                <div className="space-y-2.5">
-                  <ActivityReceipt
-                    summary={scenario.v1ReceiptSummary}
-                    elapsed={scenario.v1ReceiptElapsed}
-                    tools={scenario.v1Tools}
-                    expanded={v1Expanded}
-                    onToggle={() => setV1Expanded((v) => !v)}
-                  />
-                  <div className="flex items-start gap-2.5">
-                    <LogoMark className="mt-0.5 size-5 shrink-0" />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <p className="text-[13px] leading-[1.6] text-foreground">
-                        {scenario.v1Reply}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab("v1")
-                          seekVideos(0)
-                        }}
-                        className={cn(
-                          "inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
-                          activeTab === "v1"
-                            ? "border-strong bg-muted/70 font-medium text-foreground"
-                            : "border-subtle bg-background text-muted-foreground hover:border-strong hover:text-foreground",
-                        )}
-                      >
-                        <Film className="size-3.5 opacity-75" />
-                        <span>{scenario.v1TabTitle}</span>
-                        <span className="font-mono text-[10px] text-meta-foreground">
-                          {scenario.durationLabel}
-                        </span>
-                      </button>
-                    </div>
+                  <div className="mt-1.5 space-y-0.5">
+                    {scenarios.map((entry, idx) => {
+                      const isCurrent = active === idx
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => switchScenario(idx)}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors",
+                            isCurrent
+                              ? "bg-[var(--lv2-card-bg)] font-medium text-foreground shadow-xs"
+                              : "text-[var(--lv2-muted)] hover:bg-accent/60 hover:text-foreground",
+                          )}
+                        >
+                          <Film className="size-3.5 shrink-0 opacity-70" />
+                          <span className="truncate">{entry.projectName}</span>
+                        </button>
+                      )
+                    })}
                   </div>
-                </div>
+                </aside>
 
-                {/* 1-Click Interactive Revision */}
-                {!hasRevised && !revising && (
-                  <div className="rounded-2xl border border-dashed border-strong bg-muted/30 p-3">
-                    <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-meta-foreground">
-                      <Sparkles className="size-3" />
-                      <span>{ui.tryRevision}</span>
-                    </p>
-                    <button
-                      type="button"
-                      onClick={triggerRevision}
-                      className="group flex w-full items-center justify-between gap-2 rounded-xl border border-subtle bg-card px-3 py-2 text-left text-[13px] font-medium text-foreground transition-all hover:border-strong hover:shadow-xs"
-                    >
-                      <span className="truncate">{scenario.revisionChip}</span>
-                      <span className="grid size-6 shrink-0 place-items-center rounded-full bg-foreground text-background transition-transform group-hover:scale-105">
-                        <ArrowUp className="size-3.5" />
-                      </span>
-                    </button>
-                  </div>
-                )}
-
-                {(revising || hasRevised) && (
-                  <div className="space-y-3 pt-1">
-                    <div className="ml-auto max-w-[90%]">
-                      <p className="rounded-2xl rounded-tr-sm bg-muted px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground">
-                        {scenario.revisionPrompt}
-                      </p>
-                    </div>
-                    {revising ? (
-                      <div className="flex items-center gap-2 rounded-xl border border-subtle bg-muted/45 px-3 py-2.5 text-xs text-muted-foreground">
-                        <LogoMark className="size-4 shrink-0" />
-                        <span className="shimmer font-medium">
-                          {scenario.revisionWorking}
-                        </span>
+                {/* Center Conversation Column (leaves breathing room on right for overlapping card) */}
+                <div className="flex min-h-0 flex-col bg-[var(--lv2-card-bg)]">
+                  <div
+                    ref={chatScrollRef}
+                    className="thin-scroll flex-1 space-y-4 overflow-y-auto py-5 pr-[210px] pl-6 xl:pr-[240px]"
+                  >
+                    {/* User Turn 1 */}
+                    <div className="ml-auto flex max-w-[92%] flex-col items-end gap-1.5">
+                      <div className="flex flex-wrap justify-end gap-1.5">
+                        {scenario.attachments.map((att) => (
+                          <AttachmentBadge key={att.name} item={att} />
+                        ))}
                       </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        <ActivityReceipt
-                          summary={scenario.v2ReceiptSummary}
-                          elapsed={scenario.v2ReceiptElapsed}
-                          tools={scenario.v2Tools}
-                          expanded={v2Expanded}
-                          onToggle={() => setV2Expanded((v) => !v)}
-                          highlight
-                        />
-                        <div className="flex items-start gap-2.5">
-                          <LogoMark className="mt-0.5 size-5 shrink-0" />
-                          <div className="min-w-0 flex-1 space-y-2">
-                            <p className="text-[13px] leading-[1.6] text-foreground">
-                              {scenario.v2Reply}
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveTab("v2")
-                                seekVideos(scenario.v2SeekSec)
-                              }}
-                              className={cn(
-                                "inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
-                                activeTab === "v2"
-                                  ? "border-emerald-500/45 bg-emerald-500/[0.07] font-medium text-foreground"
-                                  : "border-subtle bg-background text-muted-foreground hover:border-strong hover:text-foreground",
-                              )}
-                            >
-                              <Film className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                              <span>{scenario.v2TabTitle}</span>
-                              <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
-                                {scenario.v2Badge}
-                              </span>
-                            </button>
-                          </div>
+                      <p className="rounded-2xl rounded-tr-sm bg-muted px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground">
+                        {scenario.userPrompt}
+                      </p>
+                    </div>
+
+                    {/* Activity Receipt + Reply + Clickable Delivery Card */}
+                    <div className="space-y-2.5">
+                      <ActivityReceipt
+                        summary={scenario.v1ReceiptSummary}
+                        elapsed={scenario.v1ReceiptElapsed}
+                        tools={scenario.v1Tools}
+                        expanded={v1Expanded}
+                        onToggle={() => setV1Expanded((v) => !v)}
+                      />
+                      <div className="flex items-start gap-2.5">
+                        <LogoMark className="mt-0.5 size-5 shrink-0" />
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <p className="text-[13px] leading-[1.6] text-foreground">
+                            {scenario.v1Reply}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab("v1")
+                              seekVideos(0)
+                            }}
+                            className={cn(
+                              "inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
+                              activeTab === "v1"
+                                ? "border-strong bg-muted/70 font-medium text-foreground"
+                                : "border-subtle bg-background text-muted-foreground hover:border-strong hover:text-foreground",
+                            )}
+                          >
+                            <Film className="size-3.5 opacity-75" />
+                            <span>{scenario.v1TabTitle}</span>
+                            <span className="font-mono text-[10px] text-meta-foreground">
+                              {scenario.durationLabel}
+                            </span>
+                          </button>
                         </div>
                       </div>
-                    )}
-                  </div>
-                )}
-              </div>
+                    </div>
 
-              {/* Minimal Modern Agent Composer */}
-              <div className="border-t border-subtle p-3">
-                <div className="rounded-2xl border border-subtle bg-background p-2.5">
-                  <button
-                    type="button"
-                    onClick={() => create(galleryItem)}
-                    className="block w-full px-1 text-left text-[13px] leading-5 text-meta-foreground transition-colors hover:text-foreground"
-                  >
-                    {ui.placeholder}
-                  </button>
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => create(galleryItem)}
-                      aria-label={ui.attach}
-                      className="grid size-7 place-items-center rounded-full border border-subtle bg-card text-muted-foreground transition-colors hover:text-foreground"
-                    >
-                      <Plus className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => create(galleryItem)}
-                      aria-label={ui.send}
-                      className="grid size-7 place-items-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85"
-                    >
-                      <ArrowUp className="size-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* RIGHT PANEL: Clean Tab-Driven Artifact Surface */}
-            <div className="flex min-h-0 flex-col overflow-hidden rounded-[14px] border border-subtle bg-card">
-              {/* TAB VIEW 1 & 2: Clean Video Artifact (v1 or v2) */}
-              {(activeTab === "v1" || activeTab === "v2") && (
-                <>
-                  <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/35 p-6">
-                    {activeTab === "v2" && (
-                      <div className="pointer-events-none absolute top-4 left-4 z-10 inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-950/75 px-3 py-1 text-[11px] font-medium text-emerald-200 backdrop-blur-md">
-                        <span className="size-1.5 rounded-full bg-emerald-400" />
-                        <span>{scenario.v2Badge}</span>
+                    {/* 1-Click Interactive Revision */}
+                    {!hasRevised && !revising && (
+                      <div className="rounded-xl border border-dashed border-strong bg-muted/30 p-3">
+                        <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-meta-foreground">
+                          <Sparkles className="size-3" />
+                          <span>{ui.tryRevision}</span>
+                        </p>
+                        <button
+                          type="button"
+                          onClick={triggerRevision}
+                          className="group flex w-full items-center justify-between gap-2 rounded-lg border border-subtle bg-card px-3 py-2 text-left text-[13px] font-medium text-foreground transition-all hover:border-strong hover:shadow-xs"
+                        >
+                          <span className="truncate">{scenario.revisionChip}</span>
+                          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-foreground text-background transition-transform group-hover:scale-105">
+                            <ArrowUp className="size-3.5" />
+                          </span>
+                        </button>
                       </div>
                     )}
 
-                    <div
-                      className={cn(
-                        "group relative overflow-hidden rounded-xl bg-black shadow-lg ring-1 ring-black/10 dark:ring-white/10",
-                        scenario.aspect === "9:16"
-                          ? "h-full max-h-[455px] aspect-[9/16]"
-                          : "w-full max-w-[660px] aspect-video",
-                      )}
-                    >
-                      <video
-                        ref={desktopVideoRef}
-                        key={scenario.id}
-                        src={scenario.videoUrl}
-                        poster={scenario.posterUrl}
-                        autoPlay={!reduce}
-                        muted={muted}
-                        loop
-                        playsInline
-                        preload="metadata"
-                        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-                        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                        onClick={() => setPlaying((p) => !p)}
-                        className="h-full w-full cursor-pointer object-cover"
-                      />
-
-                      {/* Clean floating overlay controls directly on media */}
-                      <span className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-black/60 px-2.5 py-1 font-mono text-[11px] text-white/90 backdrop-blur-md">
-                        {formatTime(currentTime)} / {duration > 0 ? formatTime(duration) : scenario.durationLabel}
-                      </span>
-                      <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setPlaying((p) => !p)}
-                          aria-label={playing ? ui.pause : ui.play}
-                          className="grid size-8 place-items-center rounded-full bg-black/60 text-white backdrop-blur-md transition-colors hover:bg-black/80"
-                        >
-                          {playing ? (
-                            <Pause className="size-3.5" />
-                          ) : (
-                            <Play className="ml-0.5 size-3.5 fill-current" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setMuted((m) => !m)}
-                          aria-label={muted ? ui.soundOn : ui.soundOff}
-                          className="grid size-8 place-items-center rounded-full bg-black/60 text-white backdrop-blur-md transition-colors hover:bg-black/80"
-                        >
-                          {muted ? (
-                            <VolumeX className="size-3.5" />
-                          ) : (
-                            <Volume2 className="size-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Quiet artifact meta footer */}
-                  <div className="flex items-center justify-between gap-4 border-t border-subtle px-5 py-3 text-xs">
-                    <div className="flex items-center gap-2 text-meta-foreground">
-                      <span className="size-1.5 rounded-full bg-emerald-500" />
-                      <span>{ui.readyStatus}</span>
-                      <span>·</span>
-                      <span className="font-mono">{scenario.aspectLabel}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => create(galleryItem)}
-                      className="inline-flex items-center gap-1.5 font-medium text-foreground transition-opacity hover:opacity-75"
-                    >
-                      <span>{ui.remix}</span>
-                      <ArrowRight className="size-3.5" />
-                    </button>
-                  </div>
-                </>
-              )}
-
-              {/* TAB VIEW 3: Real Storyboard Artifact */}
-              {activeTab === "storyboard" && (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <div className="thin-scroll flex-1 space-y-3 overflow-y-auto p-6">
-                    <div className="mb-4">
-                      <h3 className="text-base font-medium text-foreground">
-                        {scenario.projectName} · {ui.storyboardTab}
-                      </h3>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {ui.storyboardHint}
-                      </p>
-                    </div>
-                    {activeScenes.map((scene) => (
-                      <button
-                        key={scene.id}
-                        type="button"
-                        onClick={() => jumpToScene(scene.startSec)}
-                        className={cn(
-                          "group flex w-full items-start justify-between gap-4 rounded-xl border p-4 text-left transition-colors",
-                          scene.revised
-                            ? "border-emerald-500/40 bg-emerald-500/[0.05] hover:border-emerald-500/60"
-                            : "border-subtle bg-background hover:border-strong",
-                        )}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium text-foreground">
-                              {scene.label}
-                            </span>
-                            {scene.revised && scene.revisedNote && (
-                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                                {scene.revisedNote}
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                            {scene.note}
+                    {(revising || hasRevised) && (
+                      <div className="space-y-3 pt-1">
+                        <div className="ml-auto max-w-[90%]">
+                          <p className="rounded-2xl rounded-tr-sm bg-muted px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground">
+                            {scenario.revisionPrompt}
                           </p>
                         </div>
-                        <span className="shrink-0 rounded-md border border-subtle bg-card px-2 py-1 font-mono text-[11px] text-meta-foreground group-hover:text-foreground">
-                          {scene.durationText}
-                        </span>
-                      </button>
-                    ))}
+                        {revising ? (
+                          <div className="flex items-center gap-2 rounded-xl border border-subtle bg-muted/45 px-3 py-2.5 text-xs text-muted-foreground">
+                            <LogoMark className="size-4 shrink-0" />
+                            <span className="shimmer font-medium">
+                              {scenario.revisionWorking}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            <ActivityReceipt
+                              summary={scenario.v2ReceiptSummary}
+                              elapsed={scenario.v2ReceiptElapsed}
+                              tools={scenario.v2Tools}
+                              expanded={v2Expanded}
+                              onToggle={() => setV2Expanded((v) => !v)}
+                              highlight
+                            />
+                            <div className="flex items-start gap-2.5">
+                              <LogoMark className="mt-0.5 size-5 shrink-0" />
+                              <div className="min-w-0 flex-1 space-y-2">
+                                <p className="text-[13px] leading-[1.6] text-foreground">
+                                  {scenario.v2Reply}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveTab("v2")
+                                    seekVideos(scenario.v2SeekSec)
+                                  }}
+                                  className={cn(
+                                    "inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
+                                    activeTab === "v2"
+                                      ? "border-emerald-500/45 bg-emerald-500/[0.07] font-medium text-foreground"
+                                      : "border-subtle bg-background text-muted-foreground hover:border-strong hover:text-foreground",
+                                  )}
+                                >
+                                  <Film className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                                  <span>{scenario.v2TabTitle}</span>
+                                  <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
+                                    {scenario.v2Badge}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center justify-end border-t border-subtle px-5 py-3 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => create(galleryItem)}
-                      className="inline-flex items-center gap-1.5 font-medium text-foreground transition-opacity hover:opacity-75"
-                    >
-                      <span>{ui.remix}</span>
-                      <ArrowRight className="size-3.5" />
-                    </button>
+
+                  {/* Minimal Studio Composer Bar */}
+                  <div className="border-t border-[var(--lv2-card-border)] py-3 pr-[210px] pl-6 xl:pr-[240px]">
+                    <div className="rounded-xl border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/55 p-2.5">
+                      <button
+                        type="button"
+                        onClick={() => create(galleryItem)}
+                        className="block w-full px-1 text-left text-[13px] leading-5 text-[var(--lv2-muted)] transition-colors hover:text-foreground"
+                      >
+                        {ui.placeholder}
+                      </button>
+                      <div className="mt-2.5 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => create(galleryItem)}
+                          aria-label={ui.attach}
+                          className="grid size-7 place-items-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] text-[var(--lv2-muted)] transition-colors hover:text-foreground"
+                        >
+                          <Plus className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => create(galleryItem)}
+                          aria-label={ui.send}
+                          className="grid size-7 place-items-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85"
+                        >
+                          <ArrowUp className="size-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* FOREGROUND OVERLAPPING LAYER: Cut Delivery & Live Review Card (mirrors Devin PR Open card) */}
+            <div className="absolute top-[52px] right-0 z-20 flex w-[41%] max-w-[492px] flex-col overflow-hidden rounded-[16px] bg-[var(--lv2-card-bg)] shadow-[var(--lv2-float-shadow)]">
+              {/* Top Status + Artifact Tabs */}
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--lv2-card-border)] px-4 py-2.5">
+                <div className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap text-emerald-700 dark:text-emerald-400">
+                  <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                  <span className="truncate">{isV2Active ? scenario.v2Badge : ui.readyStatus}</span>
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="Workbench artifacts"
+                  className="no-scrollbar flex items-center gap-1 overflow-x-auto"
+                >
+                  {rightTabs.map((tab) => {
+                    const selected = activeTab === tab.key
+                    return (
+                      <div
+                        key={tab.key}
+                        className={cn(
+                          "flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
+                          selected
+                            ? "border-[var(--lv2-card-border)] bg-[var(--lv2-wash)] font-medium text-foreground"
+                            : "border-transparent text-[var(--lv2-muted)] hover:text-foreground",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setActiveTab(tab.key)
+                            if (tab.key === "v1") seekVideos(0)
+                            if (tab.key === "v2") seekVideos(scenario.v2SeekSec)
+                          }}
+                          className="flex items-center gap-1"
+                        >
+                          {tab.icon === "film" ? (
+                            <Film className="size-3 shrink-0 opacity-75" />
+                          ) : (
+                            <FileText className="size-3 shrink-0 opacity-75" />
+                          )}
+                          <span>{tab.label}</span>
+                        </button>
+                        {tab.key === "v2" && (
+                          <button
+                            type="button"
+                            aria-label="Close tab"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setHasRevised(false)
+                              setActiveTab("v1")
+                              seekVideos(0)
+                            }}
+                            className="rounded-sm p-0.5 text-[var(--lv2-muted)] hover:text-foreground"
+                          >
+                            <X className="size-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* Delivery Title & Summary */}
+              <div className="px-4 pt-3.5 pb-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h3 className="truncate text-[16px] leading-[1.3] font-medium tracking-[-0.01em] text-foreground">
+                    {scenario.projectName}
+                  </h3>
+                  <span className="shrink-0 font-mono text-[11px] text-[var(--lv2-subtle)]">
+                    {scenario.durationLabel} · -16 LUFS
+                  </span>
+                </div>
+                <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.5] text-[var(--lv2-muted)]">
+                  {isV2Active ? scenario.v2Reply : scenario.v1Reply}
+                </p>
+              </div>
+
+              {/* Embedded Live Video Stage or Storyboard View */}
+              {(activeTab === "v1" || activeTab === "v2") && (
+                <div className="px-4 pb-3.5">
+                  <div className="overflow-hidden rounded-[12px] border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]">
+                    <div className="flex items-center justify-between border-b border-[var(--lv2-card-border)] px-3 py-1.5 text-[11px] text-[var(--lv2-muted)]">
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <PanelRight className="size-3 shrink-0 opacity-70" />
+                        <span className="truncate">
+                          {locale === "zh" ? "实时审片预览" : "Live Studio preview"} ·{" "}
+                          {scenario.aspectLabel}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[10.5px]">
+                        {formatTime(currentTime)} /{" "}
+                        {duration > 0 ? formatTime(duration) : scenario.durationLabel}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-center bg-black/95 p-2.5">
+                      <div
+                        className={cn(
+                          "relative overflow-hidden rounded-[8px] bg-black",
+                          scenario.aspect === "9:16"
+                            ? "mx-auto aspect-[9/16] h-[272px]"
+                            : "aspect-video w-full",
+                        )}
+                      >
+                        <video
+                          ref={desktopVideoRef}
+                          key={scenario.id}
+                          src={scenario.videoUrl}
+                          poster={scenario.posterUrl}
+                          autoPlay={!reduce}
+                          muted={muted}
+                          loop
+                          playsInline
+                          preload="metadata"
+                          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+                          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                          onClick={() => setPlaying((p) => !p)}
+                          className="h-full w-full cursor-pointer object-cover"
+                        />
+
+                        <div className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPlaying((p) => !p)}
+                            aria-label={playing ? ui.pause : ui.play}
+                            className="grid size-7 place-items-center rounded-full bg-black/65 text-white backdrop-blur-md transition-colors hover:bg-black/85"
+                          >
+                            {playing ? (
+                              <Pause className="size-3" />
+                            ) : (
+                              <Play className="ml-0.5 size-3 fill-current" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMuted((m) => !m)}
+                            aria-label={muted ? ui.soundOn : ui.soundOff}
+                            className="grid size-7 place-items-center rounded-full bg-black/65 text-white backdrop-blur-md transition-colors hover:bg-black/85"
+                          >
+                            {muted ? (
+                              <VolumeX className="size-3" />
+                            ) : (
+                              <Volume2 className="size-3" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Timeline Scrubber Bar */}
+                    <div className="px-3 py-2">
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-[var(--lv2-accent)] transition-[width] duration-150"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
 
+              {activeTab === "storyboard" && (
+                <div className="thin-scroll max-h-[324px] space-y-2 overflow-y-auto px-4 pb-3.5">
+                  <p className="text-[11.5px] text-[var(--lv2-muted)]">{ui.storyboardHint}</p>
+                  {activeScenes.map((scene) => (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      onClick={() => jumpToScene(scene.startSec)}
+                      className={cn(
+                        "group flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors",
+                        scene.revised
+                          ? "border-emerald-500/40 bg-emerald-500/[0.06]"
+                          : "border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/55 hover:border-strong",
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[12.5px] font-medium text-foreground">
+                            {scene.label}
+                          </span>
+                          {scene.revised && scene.revisedNote && (
+                            <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                              {scene.revisedNote}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--lv2-muted)]">
+                          {scene.note}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--lv2-muted)]">
+                        {scene.durationText}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
+              {/* Card Footer CTA */}
+              <div className="flex items-center justify-between border-t border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/45 px-4 py-2.5 text-[12px]">
+                <span className="font-mono text-[11px] text-[var(--lv2-muted)]">
+                  QA 6/6 · 1080p MP4
+                </span>
+                <button
+                  type="button"
+                  onClick={() => create(galleryItem)}
+                  className="inline-flex items-center gap-1 font-medium text-foreground transition-opacity hover:opacity-75"
+                >
+                  <span>{ui.remix}</span>
+                  <ArrowRight className="size-3.5" />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
 
         {/* ============================================================
             MOBILE REAL CHAT-FIRST ROOKIE WORKSPACE (< lg)
            ============================================================ */}
-        <div className="mx-auto max-w-[460px] overflow-hidden rounded-[24px] border border-subtle bg-card shadow-[0_20px_50px_-20px_rgba(0,0,0,0.2)] lg:hidden">
+        <div className="relative z-10 mx-auto max-w-[460px] overflow-hidden rounded-[20px] border border-subtle bg-card shadow-[var(--lv2-window-shadow)] lg:hidden">
           <div className="flex items-center justify-between gap-2 border-b border-subtle bg-background/85 px-3.5 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
               <LogoMark className="size-5 shrink-0" />
@@ -1384,31 +1483,32 @@ export function StudioShowcaseV2() {
           </div>
         </div>
 
-        {/* Scenario Switcher Pill Bar */}
-        <div className="mt-5 flex justify-center sm:mt-6">
-          <div
-            role="tablist"
-            aria-label={ui.sectionLabel}
-            className="no-scrollbar inline-flex max-w-full gap-1 overflow-x-auto rounded-full bg-media-control p-1.5 text-media-control-foreground backdrop-blur-xl"
-          >
-            {scenarios.map((entry, index) => (
-              <button
-                key={entry.id}
-                type="button"
-                role="tab"
-                aria-selected={active === index}
-                onClick={() => switchScenario(index)}
-                className={cn(
-                  "shrink-0 rounded-full px-3.5 py-2 text-xs font-medium transition-colors sm:px-5 sm:text-sm",
-                  active === index
-                    ? "bg-card text-foreground shadow-xs"
-                    : "text-media-control-foreground hover:bg-media-control-hover",
-                )}
+            {/* Scenario Switcher Pill Bar */}
+            <div className="mt-6 flex justify-center sm:mt-7">
+              <div
+                role="tablist"
+                aria-label={ui.sectionLabel}
+                className="no-scrollbar inline-flex max-w-full gap-1 overflow-x-auto rounded-full border border-white/25 bg-[var(--lv2-card-bg)]/85 p-1 shadow-md backdrop-blur-xl dark:border-white/12"
               >
-                {entry.tabLabel}
-              </button>
-            ))}
-          </div>
+                {scenarios.map((entry, index) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active === index}
+                    onClick={() => switchScenario(index)}
+                    className={cn(
+                      "shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-normal transition-colors sm:px-4",
+                      active === index
+                        ? "bg-foreground text-background"
+                        : "text-[var(--lv2-muted)] hover:text-foreground",
+                    )}
+                  >
+                    {entry.tabLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
         </div>
       </div>
     </section>

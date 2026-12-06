@@ -5,8 +5,8 @@ import { useEffect, useState } from "react"
 import { LanguageSwitcher } from "@/components/language-switcher"
 import { LogoMark } from "@/components/LogoMark"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { Button } from "@/components/ui/button-clean"
 import { Menu, X } from "@/components/ui/icons"
+import { useAuth } from "@/lib/auth-context"
 import { cn } from "@/lib/utils"
 import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy } from "./copy"
@@ -14,6 +14,7 @@ import { useLandingV2Copy } from "./copy"
 export function LandingV2Header() {
   const { copy } = useLandingV2Copy()
   const create = useLandingCreate()
+  const { isAuthenticated, setLoginOpen } = useAuth()
   const [scrolled, setScrolled] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
 
@@ -21,7 +22,7 @@ export function LandingV2Header() {
     let raf = 0
     const onScroll = () => {
       cancelAnimationFrame(raf)
-      raf = requestAnimationFrame(() => setScrolled(window.scrollY > 24))
+      raf = requestAnimationFrame(() => setScrolled(window.scrollY > 12))
     }
     onScroll()
     window.addEventListener("scroll", onScroll, { passive: true })
@@ -41,97 +42,114 @@ export function LandingV2Header() {
   }, [mobileOpen])
 
   const links = [
-    { href: "#showcase", label: copy.nav.showcase },
     { href: "#films", label: copy.nav.films },
+    { href: "#crew", label: copy.nav.crew },
+    { href: "#capabilities", label: copy.nav.capabilities },
+    { href: "#workflow", label: copy.nav.workflow },
     { href: "#faq", label: copy.nav.faq },
   ]
 
   return (
-    <header className="pointer-events-none sticky top-0 z-50 px-3 pt-3 sm:px-6 sm:pt-4">
-      <div
-        className={cn(
-          "pointer-events-auto mx-auto flex h-13 max-w-[1160px] items-center justify-between gap-3 rounded-full px-3.5 transition-all duration-300 motion-reduce:transition-none sm:h-14 sm:px-5",
-          scrolled
-            ? "lv2-header-pill"
-            : "border border-transparent bg-transparent",
-        )}
-      >
-        <a
-          href="#top"
-          className="inline-flex shrink-0 items-center gap-2 text-base font-semibold tracking-tight text-foreground sm:text-lg"
-        >
-          <LogoMark className="size-6" />
-          <span>Rookie</span>
-        </a>
-
-        <nav
-          aria-label="Primary"
-          className="hidden items-center gap-7 md:flex"
-        >
-          {links.map((link) => (
+    <header
+      className={cn(
+        "sticky top-0 z-50 transition-colors duration-200",
+        scrolled
+          ? "lv2-header-bar border-b border-[var(--lv2-card-border)]"
+          : "border-b border-transparent bg-transparent",
+      )}
+    >
+      <div className="lv2-container">
+        <div className="lv2-inner flex h-[52px] items-center justify-between gap-4">
+          {/* Left: Brand + Primary Nav (Devin gap-10 rhythm) */}
+          <div className="flex items-center gap-10">
             <a
-              key={link.href}
-              href={link.href}
-              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+              href="#top"
+              className="inline-flex shrink-0 items-center gap-2 text-[16px] font-semibold tracking-[-0.02em] text-foreground"
             >
-              {link.label}
+              <LogoMark className="size-5" />
+              <span>Rookie</span>
             </a>
-          ))}
-        </nav>
 
-        <div className="flex items-center gap-1.5 sm:gap-2.5">
-          <div className="hidden items-center gap-1 sm:flex">
-            <ThemeToggle />
-            <LanguageSwitcher />
+            <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+              {links.map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  className="inline-flex h-7 items-center rounded-full px-3 text-[14px] leading-[1.4] font-normal text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  {link.label}
+                </a>
+              ))}
+            </nav>
           </div>
-          <Button
-            size="md"
-            className="landing-cta rounded-full"
-            onClick={() => create()}
-          >
-            {copy.nav.cta}
-          </Button>
-          <button
-            type="button"
-            aria-label={mobileOpen ? copy.nav.closeMenu : copy.nav.menu}
-            aria-expanded={mobileOpen}
-            onClick={() => setMobileOpen((v) => !v)}
-            className="inline-flex size-9 items-center justify-center rounded-full border border-subtle bg-card/80 text-foreground backdrop-blur-md md:hidden"
-          >
-            {mobileOpen ? <X className="size-4" /> : <Menu className="size-4" />}
-          </button>
+
+          {/* Right: Theme + Language + Log in + Get started */}
+          <div className="flex items-center gap-1.5">
+            <div className="hidden items-center gap-0.5 sm:flex">
+              <ThemeToggle />
+              <LanguageSwitcher />
+            </div>
+
+            {!isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => setLoginOpen(true)}
+                className="hidden h-[28px] items-center justify-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-3 text-[14px] leading-[1.4] font-normal text-foreground transition-colors hover:bg-accent sm:inline-flex"
+              >
+                {copy.nav.login}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => create()}
+              className="inline-flex h-[28px] items-center justify-center rounded-full bg-foreground px-3 text-[14px] leading-[1.4] font-normal text-background transition-opacity hover:opacity-88"
+            >
+              {copy.nav.cta}
+            </button>
+
+            <button
+              type="button"
+              aria-label={mobileOpen ? copy.nav.closeMenu : copy.nav.menu}
+              aria-expanded={mobileOpen}
+              onClick={() => setMobileOpen((v) => !v)}
+              className="inline-flex size-8 items-center justify-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] text-foreground md:hidden"
+            >
+              {mobileOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+            </button>
+          </div>
         </div>
       </div>
 
       {mobileOpen && (
-        <div className="lv2-header-pill pointer-events-auto mx-auto mt-2 max-w-[1160px] rounded-2xl p-4 md:hidden">
+        <div className="lv2-header-bar border-b border-[var(--lv2-card-border)] px-5 py-4 md:hidden">
           <nav className="flex flex-col gap-1" aria-label="Mobile navigation">
             {links.map((link) => (
               <a
                 key={link.href}
                 href={link.href}
                 onClick={() => setMobileOpen(false)}
-                className="flex h-11 items-center rounded-xl px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+                className="flex h-10 items-center rounded-lg px-2 text-[15px] text-foreground transition-colors hover:bg-accent"
               >
                 {link.label}
               </a>
             ))}
           </nav>
-          <div className="mt-3 flex items-center justify-between border-t border-subtle pt-3">
+          <div className="mt-3 flex items-center justify-between border-t border-[var(--lv2-card-border)] pt-3">
             <div className="flex items-center gap-1.5">
               <ThemeToggle />
               <LanguageSwitcher />
             </div>
-            <Button
-              size="md"
-              className="landing-cta rounded-full"
+            <button
+              type="button"
               onClick={() => {
                 setMobileOpen(false)
                 create()
               }}
+              className="inline-flex h-8 items-center justify-center rounded-full bg-foreground px-4 text-[14px] text-background"
             >
               {copy.nav.cta}
-            </Button>
+            </button>
           </div>
         </div>
       )}

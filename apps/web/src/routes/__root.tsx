@@ -58,7 +58,7 @@ export const Route = createRootRoute({
         children: `
           (function(){
             try {
-              const theme = localStorage.getItem('repurposer-theme') || 'system';
+              const theme = localStorage.getItem('repurposer-theme') || 'dark';
               const resolved = theme === 'system'
                 ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
                 : theme;
@@ -96,7 +96,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   // same (search engines / screen readers read this, never the i18n state).
   const { lang } = Route.useLoaderData()
   return (
-    <html lang={lang ?? "en"} suppressHydrationWarning>
+    <html lang={lang ?? "en"} className="dark" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>

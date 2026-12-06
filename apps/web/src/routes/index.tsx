@@ -4,12 +4,15 @@ import en from "@/lib/i18n/locales/en"
 import zhLocale from "@/lib/i18n/locales/zh"
 import { ReducedMotionProvider } from "@/components/landing/motion"
 import { SkipToContent } from "@/components/landing/SkipToContent"
+import { CapabilitiesBento } from "@/components/landing/v2/CapabilitiesBento"
+import { CrewSection } from "@/components/landing/v2/CrewSection"
 import { FilmsMarquee } from "@/components/landing/v2/FilmsMarquee"
 import { LandingV2Faq } from "@/components/landing/v2/LandingV2Faq"
 import { LandingV2Footer } from "@/components/landing/v2/LandingV2Footer"
 import { LandingV2Header } from "@/components/landing/v2/LandingV2Header"
 import { LandingV2Hero } from "@/components/landing/v2/LandingV2Hero"
 import { StudioShowcaseV2 } from "@/components/landing/v2/StudioShowcaseV2"
+import { WorkflowSteps } from "@/components/landing/v2/WorkflowSteps"
 
 export const Route = createFileRoute("/")({
   head: (ctx) => {
@@ -61,16 +64,16 @@ const SITE_URL = "https://repurposer.ai"
 function LandingPage() {
   return (
     <ReducedMotionProvider>
-      <div
-        id="top"
-        className="landing-surface min-h-svh bg-background"
-      >
+      <div id="top" className="lv2-page min-h-svh">
         <SkipToContent />
         <LandingV2Header />
         <main id="main-content">
           <LandingV2Hero />
           <StudioShowcaseV2 />
           <FilmsMarquee />
+          <CrewSection />
+          <CapabilitiesBento />
+          <WorkflowSteps />
           <LandingV2Faq />
         </main>
         <LandingV2Footer />

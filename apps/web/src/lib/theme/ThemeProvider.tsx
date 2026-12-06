@@ -51,13 +51,13 @@ type ViewTransitionDocument = Document & {
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // SSR-safe: render with `dark` and reconcile on mount. The anti-FOUC inline
   // script in __root.tsx has already applied the correct class before paint.
-  const [theme, setThemeState] = useState<Theme>("system")
+  const [theme, setThemeState] = useState<Theme>("dark")
   const [resolved, setResolved] = useState<ResolvedTheme>("dark")
 
   // On mount, read the stored preference and sync state with the DOM.
   useEffect(() => {
     const stored = localStorage.getItem(THEME_STORAGE_KEY) as Theme | null
-    const initial: Theme = stored === "light" || stored === "dark" || stored === "system" ? stored : "system"
+    const initial: Theme = stored === "light" || stored === "dark" || stored === "system" ? stored : "dark"
     setThemeState(initial)
     const r = resolveTheme(initial)
     setResolved(r)

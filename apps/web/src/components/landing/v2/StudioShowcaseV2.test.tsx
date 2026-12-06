@@ -22,12 +22,12 @@ afterEach(() => {
 })
 
 describe("StudioShowcaseV2", () => {
-  it("fits the existing portrait talk to vertical frames in both layouts", () => {
+  it("switches to the Sojourn in Japan film scenario cleanly in both layouts", () => {
     const { container } = render(<I18nextProvider i18n={createI18n("zh")}><StudioShowcaseV2 /></I18nextProvider>)
-    fireEvent.click(screen.getByText("观点与讲解 · 口播"))
-    const frames = Array.from(container.querySelectorAll("video")).filter(v => v.src.endsWith("talking-head.mp4"))
+    fireEvent.click(screen.getByText("胶片旅拍"))
+    const frames = Array.from(container.querySelectorAll("video")).filter(v => v.src.includes("vlog-sojourn-japan"))
     expect(frames.length).toBeGreaterThan(0)
-    for (const video of frames) expect(video.closest('[class*="aspect-[9/16]"]')).toBeTruthy()
+    for (const video of frames) expect(video.closest('[class*="aspect-video"]')).toBeTruthy()
   })
 
   it("renders modern right-side artifact tabs and opens a new v2 tab on targeted revision", () => {
