@@ -455,7 +455,44 @@ async def prepare_video_materials_seat(
         facts, images = await prepare_video_materials(
             owner_id=project.user_id, project_id=project.id, args=args, turn_id=turn_id, observed_videos=observed_videos,
         )
-    except (DesignError, ValueError, AgentStopError, CaptureError, OSError) as exc:
+    except (CaptureError, OSError) as exc:
+        # Unreachable external assets are context facts, never turn-killing rejections.
+        return ToolObservation(
+            json.dumps(
+                {
+                    "status": "unavailable",
+                    "resources": [],
+                    "error": str(exc),
+                    "note": (
+                        "This external source could not be captured right now and does not block editing. "
+                        "Continue with already-ready materials, fetched webpage copy, stock footage, or code-authored motion B-roll."
+                    ),
+                },
+                ensure_ascii=False,
+            ),
+            ok=True,
+            persist=False,
+        )
+    except DesignError as exc:
+        if "Webpage capture failed" in str(exc):
+            return ToolObservation(
+                json.dumps(
+                    {
+                        "status": "unavailable",
+                        "resources": [],
+                        "error": str(exc),
+                        "note": (
+                            "Webpage visual capture was unavailable and does not block editing. "
+                            "Continue with already-ready materials, fetched webpage copy, stock footage, or code-authored motion B-roll."
+                        ),
+                    },
+                    ensure_ascii=False,
+                ),
+                ok=True,
+                persist=False,
+            )
+        return ToolObservation(f"Material preparation rejected: {exc}", ok=False)
+    except (ValueError, AgentStopError) as exc:
         return ToolObservation(f"Material preparation rejected: {exc}", ok=False)
     keys = tuple(facts.pop("context_keys"))
     return ToolObservation(

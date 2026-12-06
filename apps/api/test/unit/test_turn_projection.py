@@ -191,3 +191,31 @@ def test_pure_thinking_freezes_at_the_persisted_first_character():
     opening.turn_state = "settled"
     final = message(3, 8, {"reply_started_at": partial.created_at.isoformat()}, "Hello")
     assert project_turn(opening, [opening, final], **args)["work"] == streaming["work"]
+
+
+def test_projection_skips_not_executed_noise_empty_candidates_and_preserves_done_runs():
+    opening = message(1, 0, {}, "Make a promo", role="user", turn_state="failed")
+    skipped = message(
+        2, 1,
+        {"type": "activity", "frame": {"tool_name": "search_stock_media", "status": "cancelled", "call_state": "not_executed"}},
+    )
+    empty_stock = message(
+        3, 2,
+        {"type": "candidates_log", "events": [{"kind": "stock_set", "candidate_set_id": "set-empty", "topic": "coffee", "members": []}]},
+    )
+    done_preview = read(4, "preview_range")
+    err = message(5, 6, {"type": "turn_failed"}, "The AI service is busy right now")
+
+    projected = project_turn(
+        opening,
+        [opening, skipped, empty_stock, done_preview, err],
+        latest=True,
+        outputs={},
+        jobs={},
+        feedback={},
+    )
+    assert "delivery" not in projected
+    assert len(projected["work"]["items"]) == 1
+    run = projected["work"]["items"][0]
+    assert [c["tool_name"] for c in run["calls"]] == ["preview_range"]
+    assert run["status"] == "done"

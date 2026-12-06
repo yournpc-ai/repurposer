@@ -214,12 +214,12 @@ def _video_material_tools() -> list[ChatTool]:
             presentation=NATIVE_PRESENTATION,
         ),
         ChatTool(
-            name="search_stock_media", terminal=False, params_model=SearchStockMediaArgs,
+            name="search_stock_media", terminal=False, batchable=True, params_model=SearchStockMediaArgs,
             description="Find licensed B-roll images or footage. Saves a candidate set and returns its ID and indexed members for immediate import.",
             presentation=ToolPresentation("read", "chat.activity.videoMaterials", "chat.activity.videoMaterialsDone"),
         ),
         ChatTool(
-            name="import_stock_media", terminal=False, params_model=ImportStockMediaArgs,
+            name="import_stock_media", terminal=False, batchable=True, params_model=ImportStockMediaArgs,
             description="Import one member of a saved B-roll set into this project. Returns the fixed source, verified license, attribution and digest.",
             presentation=ToolPresentation("read", "chat.activity.videoMaterials", "chat.activity.videoMaterialsDone"),
         ),

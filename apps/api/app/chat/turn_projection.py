@@ -101,8 +101,14 @@ def append_call(items, row_id, frame, start, zh):
 
 def seal(items, status="done"):
     if items and items[-1]["kind"] == "action_run":
-        items[-1]["status"] = status
-        items[-1].pop("active_label", None)
+        run = items[-1]
+        if status in ("failed", "stopped") and run.get("calls") and all(
+            c.get("status") == "completed" for c in run["calls"]
+        ):
+            run["status"] = "done"
+        else:
+            run["status"] = status
+        run.pop("active_label", None)
 
 
 def media_receipt(intent):
@@ -177,6 +183,8 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             steps = intent["steps"]
         if kind == "activity":
             if frame := intent.get("frame"):
+                if frame.get("call_state") == "not_executed":
+                    continue
                 key = (frame.get("tool_name"), frame.get("call_id"))
                 if key in media and key[1]:
                     frame = {**frame, **media[key]}
@@ -191,7 +199,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 if event["kind"] == "selection":
                     if key in candidates:
                         candidates[key]["selected"] = event["selected"]
-                else:
+                elif event.get("members"):
                     candidates[key] = {
                         "candidateSetId": key,
                         "kind": event["kind"],
