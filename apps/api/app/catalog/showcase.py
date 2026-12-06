@@ -52,6 +52,11 @@ SHOWCASE_PRESENTATION = {
         "Sketch the concept on warm white paper with hand-drawn diagrams, bilingual handwritten labels, gentle narration, and crisp dark-ink captions.",
         "暖白纸面手绘动态图解，配中英文手写标注、清晰旁白与纯墨色字幕，步步拆解核心原理并纠偏常见误区。",
     ),
+    "explainers-sky-blue": (
+        "Hand-drawn science", "英文手绘科普",
+        "Walk through a single causal chain on warm paper—hand-drawn diagrams, handwritten labels, English voiceover, and crisp word-by-word captions.",
+        "暖白纸面连续手绘图解，用一条清晰因果链配英文旁白、手写标注与逐词高亮字幕讲透一个科学原理。",
+    ),
     "explainers-visual-talk": (
         "Illustrated talk", "原声图解",
         "Keep the speaker's own voice clear. Bring in one keyword and an illustrated cutaway exactly when the idea is mentioned.",
@@ -193,6 +198,27 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         ),
         "featured": True,
         "sort_order": 12,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "explainers-sky-blue",
+        "section": "concepts",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/explainers-sky-blue-7ef963ec.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/explainers-sky-blue-poster-448ec718.webp",
+        "title": "Why Is the Sky Blue?",
+        "title_zh": "为什么天空是蓝色的？",
+        "prompt": (
+            "Explain [a science or everyday question] in an all-English warm paper hand-drawn explainer\n"
+            "Style & focus (optional): [optional:Continuous hand-drawn diagrams, handwritten labels, tight 30s pacing]"
+        ),
+        "prompt_zh": (
+            "用全英文暖纸手绘动效科普解释：[你想讲清楚的科学问题]\n"
+            "风格与重点（可选）：[optional:连续手绘图解、英文手写标注与旁白、30 秒紧凑因果链]"
+        ),
+        "featured": True,
+        "sort_order": 13,
         "published": True,
         "template_reference": None,
     },
