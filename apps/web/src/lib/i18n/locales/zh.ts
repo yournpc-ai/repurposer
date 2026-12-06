@@ -555,6 +555,7 @@ const zh: Resources = {
       unavailable: "这支样片暂时无法观看。",
       copyLink: "复制链接",
       linkCopied: "链接已复制",
+      openPage: "打开详情页播放",
       playSound: "播放声音",
       mute: "静音",
       slotValue: "数值",

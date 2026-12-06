@@ -567,6 +567,7 @@ const en = {
       unavailable: "This video is currently unavailable.",
       copyLink: "Copy link",
       linkCopied: "Link copied",
+      openPage: "Open full player",
       playSound: "Play sound",
       mute: "Mute",
       slotValue: "Value",

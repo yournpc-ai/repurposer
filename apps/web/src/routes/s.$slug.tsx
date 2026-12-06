@@ -3,7 +3,7 @@ import { getRouterInstance } from "@tanstack/react-start"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button-clean"
-import { Copy } from "@/components/ui/icons"
+import { ArrowLeft, Copy } from "@/components/ui/icons"
 import { useAuth } from "@/lib/auth-context"
 import { stageLandingCreate } from "@/lib/landingCreate"
 import { fetchShowcaseDemo, type Demo } from "@/lib/showcase"
@@ -82,8 +82,24 @@ export function ShowcasePage({ demo }: { demo: Demo }) {
     )
   }
 
+  const homePath = isAuthenticated ? "/home" : "/"
+
   return (
     <main className="mx-auto flex min-h-svh max-w-5xl flex-col justify-center gap-5 px-4 py-8 sm:px-8">
+      <div>
+        <a
+          href={homePath}
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            void navigate({ to: homePath })
+          }}
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" />
+          {t("nav.home")}
+        </a>
+      </div>
       <video src={demo.src} poster={demo.poster} controls playsInline preload="metadata"
         aria-label={title} className="max-h-[68svh] w-full rounded-lg bg-media-scrim object-contain" />
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
