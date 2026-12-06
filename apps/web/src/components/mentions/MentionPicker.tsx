@@ -7,7 +7,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { useLibraryMaterials } from "@/lib/libraryMaterials"
-import { motion, useIsPresent, useReducedMotion } from "motion/react"
+import { usePresence } from "motion/react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 
@@ -62,8 +62,18 @@ export function MentionPicker({
     setSearch(query)
   }
   const library = useLibraryMaterials()
-  const present = useIsPresent()
-  const reduceMotion = useReducedMotion()
+  const [present, safeToRemove] = usePresence()
+  const menuRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (present || !safeToRemove) return
+    // Let CSS own the timing, including interrupted exits and reduced motion.
+    let exiting = true
+    const transitions = menuRef.current?.getAnimations?.() ?? []
+    void Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
+      if (exiting) safeToRemove()
+    })
+    return () => { exiting = false }
+  }, [present, safeToRemove])
   const candidates = useMemo(() => MENTION_REGISTRY.flatMap(def =>
     def.source?.({ ...context, library: library.items }).map(candidate => ({
       type: def.type, candidate, group: candidate.group ?? "output",
@@ -152,13 +162,9 @@ export function MentionPicker({
     <div ref={panelRef} className="fixed z-50" inert={!present} aria-hidden={!present || undefined}
       style={{ width, left, top: openAbove ? anchorTop - 5 : anchorBottom + 5,
         transform: openAbove ? "translateY(-100%)" : undefined }}>
-      <motion.div className="mention-menu"
+      <div ref={menuRef} className="mention-menu" data-exiting={!present || undefined}
         style={{ height,
           transformOrigin: `${Math.max(8, position.left - left)}px ${openAbove ? "bottom" : "top"}` }}
-        initial={reduceMotion ? false : { opacity: 0, scale: 0.97, y: openAbove ? 3 : -3 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: reduceMotion ? 1 : 0.985 }}
-        transition={{ duration: reduceMotion ? 0 : present ? 0.17 : 0.09, ease: [0.32, 0.72, 0.24, 1] }}
       >
         <div className="mention-menu__header">
           <SegmentedControl options={options} value={tab} onChange={setTab} variant="underline"
@@ -238,7 +244,7 @@ export function MentionPicker({
             </div>
           )}
         </div>
-      </motion.div>
+      </div>
     </div>,
     document.body,
   )

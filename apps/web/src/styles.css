@@ -536,7 +536,9 @@ dialog.login-modal::backdrop {
 dialog.login-modal .ui-tfc,
 dialog.login-modal button[type="submit"] { --h: 44px; }
 
+.mention-menu, .mention-chip-in { --mention-duration: 160ms; }
 .mention-menu {
+  transition: opacity var(--mention-duration) var(--aui-ease), transform var(--mention-duration) var(--aui-ease);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -546,6 +548,17 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   box-shadow: var(--shadow-popover);
   color: var(--foreground);
 }
+.mention-menu[data-exiting] { opacity: 0; transform: scale(.97); }
+@starting-style {
+  .mention-menu { opacity: 0; transform: scale(.97); }
+}
+/* Keep each control's transition properties while sharing the panel's timing. */
+.mention-menu .mention-menu__header .ui-segc[data-variant] :is(.ui-segc__opt, .ui-segc__pill, .ui-segc__track, .ui-segc__scroller),
+.mention-menu .ui-tfc__box {
+  transition-duration: var(--mention-duration);
+  transition-timing-function: var(--aui-ease);
+}
+.mention-menu .ui-sklc-loading { animation: none; }
 .mention-menu__header {
   flex: none;
   padding: 5px 12px 10px;
@@ -631,7 +644,7 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   border-radius: var(--aui-radius);
   background: var(--muted);
   pointer-events: none;
-  transition: transform 160ms var(--aui-ease), height 160ms var(--aui-ease);
+  transition: transform var(--mention-duration) var(--aui-ease), height var(--mention-duration) var(--aui-ease);
 }
 .mention-list__option {
   position: relative;
@@ -659,7 +672,7 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 .mention-list__return {
   opacity: 0;
   color: var(--muted-foreground);
-  transition: opacity 120ms ease;
+  transition: opacity var(--mention-duration) var(--aui-ease);
 }
 .mention-list__option[aria-selected="true"] .mention-list__return { opacity: 1; }
 @media (pointer: coarse) {
@@ -667,11 +680,11 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   .mention-list__return { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .mention-chip-in { animation: mention-chip-in 160ms ease-out; }
+  .mention-chip-in { animation: mention-chip-in var(--mention-duration) var(--aui-ease); }
   @keyframes mention-chip-in { from { opacity: .5; } to { opacity: 1; } }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mention-list__highlight, .mention-list__return { transition: none; }
+  .mention-menu { --mention-duration: 0s; }
 }
 
 .composer-picker::-webkit-scrollbar {
