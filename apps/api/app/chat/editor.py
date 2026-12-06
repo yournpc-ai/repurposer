@@ -2012,28 +2012,43 @@ async def timeline_write_context(db, turn, version):
     return provenance, creative_state
 
 
-async def _stage_scene_program(content, item, name, identity, *, replay):
-    from app.editing.scenes import derive_scenes
+def _ensure_program_surface(content, *, start: int, end: int, identity) -> None:
     from app.editing.schemas import Track
+
+    tracks = content.timeline.tracks
+    surface = next((track for track in tracks if track.track_id == "program_surface"), None)
+    if surface is None:
+        for track in tracks:
+            if track.kind == "visual":
+                track.order += 1
+        surface = Track(track_id="program_surface", kind="visual", role="main", order=0, clips=[])
+        tracks.append(surface)
+    surface.clips.append(Clip(
+        clip_id=f"program_{identity.hex}", range=TimeRange(start=start, end=end),
+        object=ShapeObject(kind="shape", shape="rect", object_id=f"surface_{identity.hex}", opacity=0,
+                           layout=LayoutBox(x=0, y=0, width=content.settings.width, height=content.settings.height)),
+    ))
+
+
+def _main_visual_end(content) -> int:
+    return max(
+        (clip.range.end for track in content.timeline.tracks if track.kind == "visual" and track.role == "main" for clip in track.clips),
+        default=0,
+    )
+
+
+async def _stage_scene_program(content, item, name, identity, *, replay, surface_prepinned: bool = False):
+    from app.editing.scenes import derive_scenes
 
     rate = content.settings.timebase
     start = _ticks(item.start_seconds or 0, rate)
     end = _ticks(item.end_seconds, rate) if item.end_seconds is not None else None
-    tracks = content.timeline.tracks
-    surface = next((track for track in tracks if track.track_id == "program_surface"), None)
-    last_end = max((clip.range.end for track in tracks for clip in track.clips), default=0)
-    if not replay and name == "insert_scene_program" and end is not None and start >= last_end:
+    main_end = _main_visual_end(content)
+    if not replay and not surface_prepinned and name == "insert_scene_program" and end is not None and start >= main_end:
         if end <= start:
             raise ValueError("end_seconds must exceed start_seconds.")
-        if surface is None:
-            surface = Track(track_id="program_surface", kind="visual", role="main",
-                            order=max((t.order for t in tracks if t.kind == "visual"), default=-1) + 1, clips=[])
-            tracks.append(surface)
-        surface.clips.append(Clip(
-            clip_id=f"program_{identity.hex}", range=TimeRange(start=start, end=end),
-            object=ShapeObject(kind="shape", shape="rect", object_id=f"surface_{identity.hex}", opacity=0,
-                               layout=LayoutBox(x=0, y=0, width=content.settings.width, height=content.settings.height)),
-        ))
+        _ensure_program_surface(content, start=start, end=end, identity=identity)
+        main_end = max(main_end, end)
     if not replay:
         derive_scenes(content)
     matches = [scene for scene in content.scenes if (item.scene_id is None or scene.scene_id == item.scene_id)
@@ -2043,6 +2058,10 @@ async def _stage_scene_program(content, item, name, identity, *, replay):
     scene = matches[0]
     if end is not None and (scene.range.start != start or scene.range.end != end):
         raise ValueError("The requested window must match a scene. Inspect the timeline for its boundaries.")
+    if not replay and name == "insert_scene_program" and main_end == 0 and scene.derived:
+        _ensure_program_surface(content, start=scene.range.start, end=scene.range.end, identity=identity)
+        derive_scenes(content)
+        scene = next(s for s in content.scenes if s.scene_id == scene.scene_id)
     if not replay:
         programs = content.timeline.scene_programs or []
         exists = any(p["scene_id"] == scene.scene_id for p in programs)
@@ -2133,6 +2152,20 @@ async def edit_clip(
     if name in {"insert_scene_program", "update_scene_program"}:
         items = args.items if isinstance(args, TrackEditItems) else [args]
         candidate = content_of(previous) if previous else content.model_copy(deep=True)
+        prepinned: set[int] = set()
+        if not previous and name == "insert_scene_program" and len(items) > 1:
+            main_end = _main_visual_end(candidate)
+            for index, item in enumerate(items):
+                if item.end_seconds is None:
+                    continue
+                item_start = _ticks(item.start_seconds or 0, rate)
+                item_end = _ticks(item.end_seconds, rate)
+                if item_start >= main_end:
+                    if item_end <= item_start:
+                        raise ValueError(f"items[{index}]: end_seconds must exceed start_seconds.")
+                    _ensure_program_surface(candidate, start=item_start, end=item_end, identity=uuid5(identity, str(index)))
+                    main_end = max(main_end, item_end)
+                    prepinned.add(index)
         summaries = []
         for index, item in enumerate(items):
             try:
@@ -2146,7 +2179,10 @@ async def edit_clip(
                             raise ValueError("Select a fixed image snapshot accessible to this project.")
                         if sid not in {binding.snapshot_id for binding in candidate.sources}:
                             apply_op_in_place(candidate, BindSource(op="bind_source", snapshot_id=sid), {sid: snapshot.digest})
-                summary = await _stage_scene_program(candidate, item, name, uuid5(identity, str(index)), replay=bool(previous))
+                summary = await _stage_scene_program(
+                    candidate, item, name, uuid5(identity, str(index)),
+                    replay=bool(previous), surface_prepinned=index in prepinned,
+                )
             except ValueError as exc:
                 if isinstance(args, TrackEditItems):
                     raise ValueError(f"items[{index}]: {exc}") from exc
