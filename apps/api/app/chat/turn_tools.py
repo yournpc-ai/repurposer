@@ -286,10 +286,36 @@ _CATALOG_TOOL_KEYS: dict[str, tuple[str, str]] = {
 }
 
 
+_CATALOG_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "search_text_presets": (
+        "Search the 13 optional text style presets (spoken captions, borderless launch headlines, editorial cards) "
+        "by keywords, categories or exact IDs. Pick one if it fits, or style font/color/size/motion freely yourself."
+    ),
+    "search_color_grades": (
+        "Search the Top 10 cinematic color grade presets by keywords, categories or exact IDs "
+        "and pass preset_id (plus optional overrides) to set_color_grade."
+    ),
+    "search_transitions": (
+        "Search the 13 Golden Transitions (cut_basics incl. luma_fade, montage_energy with motion blur, geometric_reveal) "
+        "by keywords, categories or IDs and pass kind + duration_seconds to set_transition."
+    ),
+    "search_motion_presets": (
+        "Search the 14 Golden Motion Presets (camera, entrance incl. mask_rise & tracking_expand, accent -> pass preset_id to animate_object) "
+        "and 3 FCP/Resolve Speed Ramps (speed_ramp -> pass ramp_preset to set_clip_speed). Optional starters compiled into editable keyframes/curves."
+    ),
+    "search_sfx_library": (
+        "Search the permanent SFX catalog by keywords, categories, domain or sync_cue and pass returned recipe/slug IDs to insert_sfx."
+    ),
+}
+
+
 def _video_project_tools() -> list[ChatTool]:
     return [
         *(ChatTool(name=name, params_model=model, terminal=False, batchable=True,
-                   description=f"Search the permanent {kind} catalog by keywords, categories or exact IDs and return usable parameters.",
+                   description=_CATALOG_TOOL_DESCRIPTIONS.get(
+                       name,
+                       f"Search the permanent {kind} catalog by keywords, categories or exact IDs and return usable parameters.",
+                   ),
                    presentation=ToolPresentation(
                        kind="read",
                        active_key=_CATALOG_TOOL_KEYS[name][0],

@@ -274,6 +274,9 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
         return None
 
     if tool_name == "animate_object":
+        preset = getattr(params, "preset_id", None)
+        if isinstance(preset, str) and preset:
+            return {"kind": "animate", "property": preset}
         prop = getattr(params, "property", None)
         mode = getattr(params, "mode", None)
         if isinstance(prop, str) and prop:
@@ -281,6 +284,9 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
         return None
 
     if tool_name == "set_clip_speed":
+        ramp = getattr(params, "ramp_preset", None)
+        if isinstance(ramp, str) and ramp:
+            return {"kind": "speed", "rate": ramp}
         rate = getattr(params, "playback_rate", None)
         if isinstance(rate, (int, float)):
             return {"kind": "speed", "rate": f"{rate:g}x"}

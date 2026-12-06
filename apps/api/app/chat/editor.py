@@ -1506,6 +1506,7 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         "transform": transform.model_dump() if transform else None,
         **({"fit": obj.fit} if hasattr(obj, "fit") else {}),
         **({"playback_rate": clip.playback_rate, **({"preserve_pitch": clip.preserve_pitch} if not clip.preserve_pitch else {})} if clip.playback_rate != 1.0 else {}),
+        **({"has_speed_ramp": True, "source_time_curve_points": len(clip.source_time_curve)} if clip.source_time_curve else {}),
         **({"crop": obj.crop.model_dump(mode="json")} if getattr(obj, "crop", None) is not None else {}),
         **({"frame": obj.frame.model_dump(mode="json")} if getattr(obj, "frame", None) is not None else {}),
         **({"mask": obj.mask.model_dump(mode="json")} if getattr(obj, "mask", None) is not None else {}),
