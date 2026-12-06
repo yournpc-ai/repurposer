@@ -150,10 +150,11 @@ async def _saved_edit_reply(db, opening, reason, edits, zh):
         actions[action] += 1
         saved[version.composition_id] = version.id
 
-    changes = ("、" if zh else ", ").join(
-        action if count == 1 else f"{action} ×{count}" for action, count in actions.items()
-    )
-    lines = [f"草稿已保存。{changes}。" if zh else f"I saved this edit pass ({changes}) to your draft.", reason]
+    lines = [
+        "最新剪辑进度已保存到当前草稿，你可以先在右侧实时预览。"
+        if zh else "Your latest edit progress is saved to the draft and ready to preview in the Workbench.",
+        reason,
+    ]
     heads = await db.execute(select(Composition.id, Composition.current_version_id).where(Composition.id.in_(saved)))
     if any(head != saved[comp_id] for comp_id, head in heads):
         lines.append("此后作品还有其他已保存的修改。" if zh else "The draft has also changed since these edits.")

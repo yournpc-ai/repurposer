@@ -1471,6 +1471,13 @@ class PlanTurn:
             await self._stamp_presentation(self.outcome[0])
             await self._stamp_turn_metadata(self.outcome[0], completed=normal_completion)
             return self.outcome
+        if getattr(self, "_editor_delivery", None) and (not normal_completion or not result.prose.strip()):
+            message = await _create_message(
+                self.db, self.conversation_id, "assistant",
+                _design_no_progress_text(self.text, version_saved=True, delivered=True), turn_id=self.turn_id,
+            )
+            await self._stamp_turn_metadata(message, completed=True)
+            return message, self.settled_pending
         if self.turn_id and (result.no_progress_tool or result.exhausted or result.ended_by):
             from app.chat.editor_recovery import compose_graceful_partial_reply
             from app.chat.service import _lock_turn_for_transcript_write, _prefers_zh
@@ -1480,7 +1487,7 @@ class PlanTurn:
             opening = await _lock_turn_for_transcript_write(self.db, self.turn_id)
             zh = _prefers_zh(opening.content)
             if result.no_progress_tool:
-                reason = "后续调整未完成，重复尝试已停止。" if zh else "The follow-up edit did not finish. Repeated attempts have stopped."
+                reason = "后续微调暂时无法自动继续，我已保留当前草稿。" if zh else "The follow-up tweak couldn’t complete automatically, so I kept your saved draft intact."
             elif result.ended_by:
                 kind = (result.refusal_facts or {}).get("kind")
                 reasons = {
@@ -1489,20 +1496,13 @@ class PlanTurn:
                 }
                 reason = reasons.get(kind, ("后续操作未完成。", "The follow-up operation did not finish."))[0 if zh else 1]
             else:
-                reason = "已达到本轮处理上限，后续工作未完成。" if zh else "The turn reached its processing limit before the follow-up work finished."
+                reason = "本轮已达到处理时长上限，已保存当前最新草稿。" if zh else "This turn reached its time budget, and your latest draft is safely saved."
             partial = await compose_graceful_partial_reply(self.db, opening, reason)
             if partial:
                 message = await _create_message(self.db, self.conversation_id, "assistant", partial, turn_id=self.turn_id)
                 await self._stamp_video_presentation(message)
                 await self._stamp_turn_metadata(message, completed=False)
                 return message, self.settled_pending
-        if getattr(self, "_editor_delivery", None) and (not normal_completion or not result.prose.strip()):
-            message = await _create_message(
-                self.db, self.conversation_id, "assistant",
-                _design_no_progress_text(self.text, version_saved=True, delivered=True), turn_id=self.turn_id,
-            )
-            await self._stamp_turn_metadata(message, completed=True)
-            return message, self.settled_pending
         if result.no_progress_tool is not None:
             video_read = self._video_presentation_pending
             assistant_message = await _create_message(

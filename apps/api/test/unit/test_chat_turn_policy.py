@@ -648,9 +648,11 @@ async def test_failed_observations_stop_across_equivalent_arguments_and_other_re
             self.requests = 0
 
         async def generate_with_tools(self, **_kwargs):
-            result = ToolGeneration(content="", tool_calls=[calls[self.requests]])
+            idx = self.requests
             self.requests += 1
-            return result
+            if idx < len(calls):
+                return ToolGeneration(content="", tool_calls=[calls[idx]])
+            return ToolGeneration(content="Preview is unavailable, but I checked other_read and kept your draft ready.", tool_calls=[])
 
     agent = copy(intent_router)
     agent.client = Client()
@@ -667,9 +669,11 @@ async def test_failed_observations_stop_across_equivalent_arguments_and_other_re
 
     result = await agent.call_loop(execute, should_stop_rejection=video_rejection_stop,
                                   message="Preview the saved work")
-    assert result.no_progress_tool == "preview_range"
-    assert result.iterations == 5
-    assert agent.client.requests == 5
+    # Per-tool circuit breaker pauses preview_range after 4 failures WITHOUT killing the whole turn,
+    # allowing other_read and a clean human-readable wrap-up reply.
+    assert result.no_progress_tool is None
+    assert result.exhausted is False
+    assert "draft ready" in result.prose
     assert [event.tool_name for event in result.rejections] == ["preview_range"] * 4
 
 

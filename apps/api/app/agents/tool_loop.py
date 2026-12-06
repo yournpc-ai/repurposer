@@ -699,6 +699,7 @@ class ToolLoopAgent:
         client: LLMClient | None = None,
         packs: list[str] | None = None,
         service_per_call: bool = False,
+        per_tool_breaker: bool = False,
     ) -> None:
         if not tools:
             raise ValueError("a tool-loop agent declares its tool set")
@@ -716,6 +717,7 @@ class ToolLoopAgent:
         self.client = client or get_llm_client()
         self.packs = packs or []
         self.service_per_call = service_per_call
+        self.per_tool_breaker = per_tool_breaker
         if name in AGENTS:
             raise RuntimeError(f"Duplicate agent declaration: {name}")
         AGENTS[name] = self
@@ -915,20 +917,17 @@ class ToolLoopAgent:
         # so ancient resolved retries never insta-kill a later stage.
         active_rejections: list[ToolRejected] = []
         rejected_candidates: list[dict] = []
+        tripped_tools: dict[str, str] = {}
+        tripped_reattempts = 0
+        wrap_up_forced = False
         execution_by_name = dict(declared_by_name)
         parameter_schemas = dict(declared_parameter_schemas)
 
         async def _reject(
             event: ToolRejected, *, feedback: str, iteration: int
         ) -> LoopResult | None:
-            """Project one rejection, then either retry with feedback or stop.
-
-            The optional policy is caller-owned and synchronous. Returning a
-            result here never invents speech: the already-emitted rejection
-            retracts the failed iteration, and the chat finish seat writes
-            the honest terminal response.
-            """
-            nonlocal prev_rejected, pending_rejection_feedback
+            """Project one rejection, then either retry with feedback, trip a per-tool breaker, or stop."""
+            nonlocal prev_rejected, pending_rejection_feedback, wrap_up_forced
             await _emit(on_loop_event, event)
             previous = tuple(active_rejections)
             rejections.append(event)
@@ -938,6 +937,39 @@ class ToolLoopAgent:
                 and should_stop_rejection is not None
                 and should_stop_rejection(event, previous)
             ):
+                declared = execution_by_name.get(event.tool_name or "")
+                is_non_terminal = declared is not None and not declared.terminal
+                if (
+                    self.per_tool_breaker
+                    and is_non_terminal
+                    and event.tool_name is not None
+                    and iteration < self.max_iterations - 1
+                ):
+                    tripped_tools[event.tool_name] = (event.detail or feedback)[:180]
+                    active_rejections[:] = [r for r in active_rejections if r.tool_name != event.tool_name]
+                    logger.info(
+                        "tool_loop_tool_breaker_tripped",
+                        agent=self.name,
+                        tool=event.tool_name,
+                        iteration=iteration,
+                        tripped_count=len(tripped_tools),
+                    )
+                    if len(tripped_tools) >= 3 or len(active_rejections) >= 6:
+                        wrap_up_forced = True
+                        pending_rejection_feedback = (
+                            f"Multiple tools ({', '.join(tripped_tools)}) hit retry limits. "
+                            "Wrapping up this turn cleanly now."
+                        )
+                    else:
+                        pending_rejection_feedback = (
+                            f"Tool '{event.tool_name}' has been paused for the rest of this turn after repeated "
+                            f"identical failures ({(event.detail or feedback)[:180]}). Do NOT call '{event.tool_name}' "
+                            "again in this turn. Switch to another approach, call ask_user if missing/inaccessible "
+                            "materials need the user's decision, or proceed directly to preview_range / export_video / "
+                            "a clear final reply based on your current saved work."
+                        )
+                    prev_rejected = True
+                    return None
                 logger.info(
                     "tool_loop_no_progress",
                     agent=self.name,
@@ -1075,13 +1107,26 @@ class ToolLoopAgent:
             else:
                 assembled = RoundAssembly(tools=active_tools, system=effective_system)
             round_tools = assembled.tools
-            # Soft-landing wrap-up on the final iteration of long agent turns:
-            # Ask for a handoff in the tail without changing the tool prefix.
-            soft_landing = (
-                self.max_iterations >= 8
-                and iteration == self.max_iterations - 1
-                and bool(round_tools)
+            now_loop = asyncio.get_running_loop().time()
+            deadline_red = (
+                self.per_tool_breaker
+                and deadline is not None
+                and (deadline - now_loop) <= 60.0
             )
+            # Soft-landing wrap-up on the final iteration, Red-Zone deadline (<=60s left),
+            # or multi-tool breaker escalation: structurally narrow tools to [ask_user] (or [])
+            # with a dedicated 60s grace window so the model always writes a real director handoff.
+            soft_landing = bool(round_tools) and (
+                wrap_up_forced
+                or deadline_red
+                or (self.max_iterations >= 8 and iteration == self.max_iterations - 1)
+            )
+            if soft_landing and self.per_tool_breaker:
+                ask_tool = next(
+                    (t for t in round_tools if t.name == "ask_user" and "ask_user" not in tripped_tools),
+                    None,
+                )
+                round_tools = [ask_tool] if ask_tool is not None else []
             # The editor owns video_target even while creating the first draft.
             thinking = "video_target" in (assembled.caller_state or {})
             effective_system = assembled.system
@@ -1094,25 +1139,28 @@ class ToolLoopAgent:
                     ToolObservation(assembled.context, images=assembled.media)
                 )}]
             if deadline is not None and not soft_landing:
-                left = deadline - asyncio.get_running_loop().time()
+                left = deadline - now_loop
                 if 0 < left < min(180.0, self.turn_timeout_seconds / 2):
                     shared.append({"role": "user", "name": "application_context", "content": (
                         f"本轮剩余处理时间约 {int(left)} 秒。集中完成用户点名的交付。"
                         "已有初稿时，把必要局改合并提交，给最新版本留出审片、导出或用户授权的时间。"
                     )})
             if soft_landing:
-                shared = [
-                    *shared,
-                    {
-                        "role": "user",
-                        "content": (
-                            "[System notice] This turn has reached its final step. Do not call any tools. "
-                            "Reply concisely in the user's language like a senior creative editor: summarize "
-                            "what is already saved/ready on the current version, state clearly what remains "
-                            "(e.g. final export), and invite the user to reply '继续' or '导出' to complete it immediately."
-                        ),
-                    },
-                ]
+                wrap_hint = (
+                    "[System notice] This turn is wrapping up now — do not attempt further timeline edits. "
+                    "Reply concisely in the user's language like a senior creative editor: summarize what is "
+                    "already saved or delivered on the current version, honestly note anything remaining or blocked, "
+                    "and either invite the user to reply '继续' / '导出' OR call ask_user if missing/inaccessible "
+                    "materials require the user's decision."
+                    if round_tools
+                    else (
+                        "[System notice] This turn is wrapping up now. Do not call any tools. "
+                        "Reply concisely in the user's language like a senior creative editor: summarize what is "
+                        "already saved or delivered on the current version, state clearly what remains (if anything), "
+                        "and give one concrete next-step reply."
+                    )
+                )
+                shared = [*shared, {"role": "user", "content": wrap_hint}]
             history_messages = list(history.messages)
             opening = base_messages[1:]
             if assembled.opening_text is not None:
@@ -1234,7 +1282,12 @@ class ToolLoopAgent:
                 context_usage = ContextUsage(text_cost(messages) + text_cost(round_specs), estimated=True)
                 await _emit(on_loop_event, context_usage)
             try:
-                inference_timeout = asyncio.timeout_at(deadline)
+                effective_deadline = (
+                    max(deadline, asyncio.get_running_loop().time() + 60.0)
+                    if (soft_landing and self.per_tool_breaker and deadline is not None)
+                    else deadline
+                )
+                inference_timeout = asyncio.timeout_at(effective_deadline)
                 async with inference_timeout:
                     with bind_model_prompt(assembly):
                         if streaming:
@@ -1357,9 +1410,12 @@ class ToolLoopAgent:
                     if stopped is not None:
                         return stopped
                     continue
-                required_feedback = assembled.missing_tool_feedback
+                required_feedback = None if soft_landing else assembled.missing_tool_feedback
+                has_terminal_tool = any(t.terminal for t in round_tools)
                 editor_can_finish = (
                     assembled.allow_bare_reply
+                    or soft_landing
+                    or not has_terminal_tool
                     or (assembled.project_reply is not None and bool(observation_tail))
                 )
                 if self.service_per_call and not required_feedback and not editor_can_finish:
@@ -1575,6 +1631,16 @@ class ToolLoopAgent:
                 if collaboration_batch:
                     prose = response_prose if call.name in terminals else ""
                 calls.append(call.name)
+                if self.per_tool_breaker and call.name in tripped_tools:
+                    tripped_reattempts += 1
+                    await remember(call, call_id, ToolObservation(
+                        f"Tool '{call.name}' is paused for the rest of this turn ({tripped_tools[call.name]}). "
+                        "Do not call it again; choose another tool, call ask_user, or reply directly.",
+                        ok=False,
+                    ))
+                    if tripped_reattempts >= 2:
+                        wrap_up_forced = True
+                    continue
                 tool = by_name.get(call.name)
                 if defer_export and call.name == "export_video":
                     saved = "The new version is saved." if batch_saved else "Check the edit results."

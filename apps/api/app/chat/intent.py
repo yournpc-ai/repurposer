@@ -196,4 +196,5 @@ intent_router = ToolLoopAgent(
     # Generous turn budget for multi-shot generation, visual review, and final export.
     turn_timeout_seconds=2400,
     service_per_call=True,
+    per_tool_breaker=True,
 )

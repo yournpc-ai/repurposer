@@ -59,6 +59,8 @@ ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿�
 
 Stop 在客户端立即冻结活跃行、Steps 和已绘出的正文。POST /api/v1/chat/turns/{id}/stop 在 opening 行锁内截取服务端正文、冻结工作、关闭待决确认并取消关联作业。最新中断轮保留 Steps 外显，之后的新轮将其收进 Worked。继续执行先锁定中断的 opening，再从已有事实恢复。
 
+**三级熔断与优雅收口（取代一刀切硬截断）**：`intent_router` 开启单工具熔断器（`per_tool_breaker=True`）。单个非终结工具重复失败时仅暂停该工具本身并提醒模型换路、调用 `ask_user` 或推进审片/导出，绝不误杀整轮；仅在多工具熔断（≥3 个）或预算进入红区（剩余 ≤60s / 末轮）时切入带独立 60s 宽限期的收口轮（工具表结构性收窄为仅 `[ask_user]` 或 `[]`），保证模型产出人话级导演交代或补料提问。若本轮已完成成片交付（`_editor_delivery`），结算永远优先按 `completed=True` 交付收口，绝不被超时兜底文案覆写。
+
 上游内容安全拦截以普通本地化助手正文收尾。opening 在行锁内转为 `refused`，投影为 completed，工具帧正常收口。该轮没有错误卡或重试入口，整轮从后续模型对话、工具上下文与压缩摘要中排除。
 
 重连到 GET /api/v1/chat/conversations/{id}/events?after_seq=N。订阅与数据库快照配合补齐掉线期间的变化，reducer 依稳定 ID、修订序号及字符偏移应用更新。

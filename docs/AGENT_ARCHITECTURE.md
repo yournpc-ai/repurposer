@@ -8,7 +8,7 @@
 
 | 操作 | 写入或读取 | 恢复身份 |
 | --- | --- | --- |
-| 首稿与即时剪辑 | 新建工程即有空时间线，全部素材获取工具只进上下文，剪辑经扁平化 `TrackEdit`（单条或 `items[1..64]` 批量原子写入并返回 `created_clips` 句柄）直接铺轨；主轨具备 ±2 帧磁性吸附防误裂轨 | project、CompositionVersion、固定素材 |
+| 首稿与即时剪辑 | 新建工程即有空时间线，全部素材获取工具只进上下文，剪辑经扁平化 `TrackEdit`（单条或 `items[1..64]` 批量原子写入，含 `trim_clip` 批量裁切/延长，并返回 `created_clips` 句柄；`remove_clip` 明确保留项目资产与快照）直接铺轨；主轨具备 ±2 帧磁性吸附防误裂轨 | project、CompositionVersion、固定素材 |
 | 高级实拍剪辑与合成 | `insert_visual` / `update_visual`（画中画、分屏、裁剪、圆角/描边/阴影、`blend_mode`、`x/y/scale/rotation`、`flip_x/y`、声画交错 J/L-Cut `audio_lead_seconds`/`audio_trail_seconds`，插入时支持内联 `mask`/`motion_preset`/`color_grade`）、`set_layer_order`、`set_mask`（6 种几何蒙版 + 自动拉帘关键帧 + 跨层 AE Track Matte `shape="matte"`/`matte_clip_id`/`matte_mode`）、`animate_object`（动效预设或全属性关键帧含 `text.*`/`path.reveal`/`color_grade.*`/`mask.*`/`audio.gain`）、`set_clip_speed`（匀速 `0.25..4.0`、速度曲线预设或自定义 `curve` + FFmpeg `atempo` 保调）、`set_color_grade`（Top 10 电影调色 + Resolve 光学 `s_curve`/`shadows_tint`/`highlights_tint`/`halation`/`chromatic_aberration`）、`insert_adjustment`（跨镜头调整层 + 羽化 `mask` 即 Power Window）、`set_transition`（13 组黄金转场含 `luma_fade` 与定向动态模糊甩镜/穿镜，实拍边界自动 edge-clamp 补余量）、`insert_scene_program`（upsert 场景级或 `as_clip=true` 一等 `ProgramObject` 片段，入轨即 3 帧 VM 冒烟审计）、`inspect_source_frames` | 原生调用、版本、结果回执 |
 | 选曲与选音色协同 | `search_music` / `search_voices` 查库后统一经 `ask_user` 选项附带 `audio_ref: {kind, id}`，由服务端鉴权注水 `audio: {url, duration_seconds}` 在 `QuestionDock` 内联试听拍板，选中 ID 直接交给 `insert_audio` / `generate_voice` | 选项音频引用、消息与回执 |
 | 参考片与视觉空镜 | `probe_reference_video` 读取当前项目视频快照，返回节奏、采样构成、音轨与补料边界及一张联系表；`search_stock_media` 记录候选，`import_stock_media` 根据候选固定真实字节。Pexels 使用自身许可并需密钥，Commons 与 Internet Archive 仅接受可验证的 CC0、公版或 CC-BY | 快照、候选集与成员、许可、署名、SHA-256 |

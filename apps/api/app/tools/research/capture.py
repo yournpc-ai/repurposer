@@ -1065,6 +1065,18 @@ class CaptureAction(BaseModel):
         if out.get("kind") in {"scroll_to", "scroll_by"}:
             out["kind"] = "scroll"
         if out.get("kind") == "scroll":
+            for alias in ("delta_y", "scroll_y", "amount", "pixels", "offset", "distance"):
+                if alias in out:
+                    val = out.pop(alias)
+                    if out.get("y") is None and isinstance(val, (int, float)):
+                        out["y"] = max(0, min(30000, int(abs(val))))
+            if "value" in out:
+                raw_val = out.pop("value")
+                if out.get("y") is None:
+                    try:
+                        out["y"] = max(0, min(30000, int(abs(float(raw_val)))))
+                    except (TypeError, ValueError):
+                        pass
             if out.get("target_id") is not None and out.get("y") is not None:
                 out.pop("y", None)
             out.pop("milliseconds", None)

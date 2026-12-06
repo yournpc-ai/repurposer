@@ -1273,8 +1273,8 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "trim_clip",
-        "Trim a clip to [start, end] clip-local seconds (or extend an unanimated still/text/shape clip past its current duration). Use ripple='forward' to shift downstream clips.",
-        TrimClipArgs,
+        "Trim clip(s) to [start, end] clip-local seconds (or extend unanimated still/text/shape/program/adjustment clips past their current duration). Use ripple='forward' to shift downstream clips.",
+        TrackEdit[TrimClipArgs],
         "trimClip",
     ),
     _editor_tool(
@@ -2285,6 +2285,44 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         )
         target = clips.get(args.clip_id)
         extra["text_summary"] = summary
+    elif isinstance(args, TrimClipArgs):
+        target = clips.get(args.clip_id)
+        if target is None:
+            raise ValueError("The selected clip does not exist in this version.")
+        extra["target_before_seconds"] = [target.range.start / rate, target.range.end / rate]
+        start = target.range.start + _ticks(args.start or 0, rate)
+        end = (
+            target.range.start + _ticks(args.end, rate)
+            if args.end is not None
+            else target.range.end
+        )
+        if (start, end) == (target.range.start, target.range.end):
+            raise ValueError("The requested window already covers this clip.")
+        if (
+            end > target.range.end
+            and start == target.range.start
+            and target.object.kind in {"text", "image", "shape", "program", "adjustment"}
+            and not target.animations
+            and not target.linked_group_id
+            and not getattr(target.object, "caption", None)
+            and not (target.source and target.source.source_range)
+            and args.ripple == "none"
+        ):
+            scene = next((s for s in content.scenes if s.scene_id == target.scene_id), None)
+            if scene and end > scene.range.end:
+                ops.append(UpdateScene(op="update_scene", scene_id=scene.scene_id,
+                                       range=TimeRange(start=scene.range.start, end=end)))
+            ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id,
+                                  range=TimeRange(start=start, end=end)))
+        else:
+            ops = [TemporalEdit(
+                op="temporal_edit",
+                action="trim",
+                target=EditTarget(kind="clip", id=target.clip_id),
+                start=start,
+                end=end,
+                source_policy="crop_1x", ripple=args.ripple,
+            )]
     elif isinstance(args, SplitClipArgs):
         target = clips.get(args.clip_id)
         if target is None:
@@ -2839,47 +2877,16 @@ async def edit_clip(
                                            range=TimeRange(start=scene.range.start, end=remaining_end)))
         else:
             op = TemporalEdit(op="temporal_edit", action="delete", target=edit_target, ripple=args.ripple)
-        if action == "delete" and edit_target.kind == "clip":
-            extra["removed_clip_id"] = args.clip_id
-    else:
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError("The selected clip does not exist in this version.")
-        if name == "trim_clip":
-            start = target.range.start + _ticks(args.start or 0, rate)
-            end = (
-                target.range.start + _ticks(args.end, rate)
-                if args.end is not None
-                else target.range.end
+        if action == "delete":
+            if edit_target.kind == "clip":
+                extra["removed_clip_id"] = args.clip_id
+            extra["media_preserved"] = True
+            extra["note"] = (
+                "Timeline clip(s) removed; underlying project assets and SourceSnapshots remain intact "
+                "and available for reuse without re-fetching or regenerating."
             )
-            if (start, end) == (target.range.start, target.range.end):
-                raise ValueError("The requested window already covers this clip.")
-            # Allow trim_clip to extend unanimated static stills/text/shapes seamlessly.
-            if (
-                end > target.range.end
-                and start == target.range.start
-                and target.object.kind in {"text", "image", "shape"}
-                and not target.animations
-                and not target.linked_group_id
-                and not getattr(target.object, "caption", None)
-                and not (target.source and target.source.source_range)
-                and args.ripple == "none"
-            ):
-                scene = next((s for s in content.scenes if s.scene_id == target.scene_id), None)
-                if scene and end > scene.range.end:
-                    ops.append(UpdateScene(op="update_scene", scene_id=scene.scene_id,
-                                           range=TimeRange(start=scene.range.start, end=end)))
-                ops.append(UpdateClip(op="update_clip", clip_id=target.clip_id,
-                                      range=TimeRange(start=start, end=end)))
-            else:
-                op = TemporalEdit(
-                    op="temporal_edit",
-                    action="trim",
-                    target=EditTarget(kind="clip", id=target.clip_id),
-                    start=start,
-                    end=end,
-                    source_policy="crop_1x", ripple=args.ripple,
-                )
+    else:
+        raise ValueError(f"Unsupported editor operation {name!r}.")
     attribute_edit = isinstance(args, (
         EditShapeArgs, EditTextArgs, EditAudioClipArgs, ConfigureTimelineArgs, SetColorGradeArgs,
     ))
