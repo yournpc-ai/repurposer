@@ -1073,7 +1073,7 @@ class ToolLoopAgent:
                 )}]
             if deadline is not None and not soft_landing:
                 left = deadline - asyncio.get_running_loop().time()
-                if 0 < left < self.turn_timeout_seconds / 2:
+                if 0 < left < min(180.0, self.turn_timeout_seconds / 2):
                     shared.append({"role": "user", "name": "application_context", "content": (
                         f"本轮剩余处理时间约 {int(left)} 秒。集中完成用户点名的交付。"
                         "已有初稿时，把必要局改合并提交，给最新版本留出审片、导出或用户授权的时间。"

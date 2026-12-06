@@ -285,6 +285,52 @@ def _visual_question(params, estimate, zh):
     return "\n\n".join(lines)
 
 
+async def _enqueue_media_executions(
+    db,
+    *,
+    project,
+    base_intent: dict,
+    conversation_id,
+    turn_id,
+    is_export: bool,
+    params,
+    spec,
+    estimate,
+    first_receipt=None,
+):
+    """Single shared enqueue path for both auto-charge and approved media/export calls."""
+    visual = base_intent["tool"] in {"generate_image", "generate_video"}
+    members = params["shots"] if visual else [None]
+    executions = []
+    for index, member in enumerate(members):
+        if index == 0 and first_receipt is not None:
+            execution = first_receipt
+        else:
+            intent = dict(base_intent)
+            if index:
+                intent["editor_media"] = str(uuid5(UUID(base_intent["editor_media"]), str(index)))
+                intent["native_call_id"] = f"{base_intent['native_call_id']}.{index + 1}"
+                intent.pop("activity_id", None)
+            execution = await _create_message(db, conversation_id, "assistant", "", turn_id=turn_id, intent=intent)
+        if is_export:
+            from app.pipeline.export_jobs import enqueue_export
+            await enqueue_export(db, project, execution, spec, estimate.total[1])
+        else:
+            await enqueue_media(
+                db,
+                project,
+                execution,
+                member if visual else params,
+                estimate.per_task[index][1] if visual else estimate.total[1],
+            )
+        executions.append(execution)
+    primary = executions[0] if first_receipt is not None else executions[-1]
+    siblings = [str(row.id) for row in executions if row.id != primary.id]
+    if siblings or first_receipt is None:
+        primary.intent = {**primary.intent, "sibling_receipts": siblings}
+    return primary
+
+
 async def answer_media_permission(db, project, receipt, approved):
     """The answer row lock makes the exact quote and its answer single-use."""
     auth = receipt.intent["media_permission"]
@@ -332,25 +378,19 @@ async def answer_media_permission(db, project, receipt, approved):
     ):
         raise ValueError("A shot price has changed. Request a new quote.")
     base = {k: v for k, v in receipt.intent.items() if k != "media_permission"}
-    visual = base["tool"] in {"generate_image", "generate_video"}
-    members = params["shots"] if visual else [None]
-    executions = []
-    for index, member in enumerate(members):
-        intent = dict(base, authorization_ref=str(receipt.id))
-        if index:
-            intent["editor_media"] = str(uuid5(UUID(base["editor_media"]), str(index)))
-            intent["native_call_id"] = f"{base['native_call_id']}.{index + 1}"
-            intent.pop("activity_id", None)
-        execution = await _create_message(db, receipt.conversation_id, "assistant", "", turn_id=receipt.turn_id,
-                                          intent=intent)
-        if is_export:
-            from app.pipeline.export_jobs import enqueue_export
-            await enqueue_export(db, project, execution, spec, estimate.total[1])
-        else:
-            await enqueue_media(db, project, execution, member if visual else params,
-                                estimate.per_task[index][1] if visual else estimate.total[1])
-        executions.append(execution)
-    execution.intent = {**execution.intent, "sibling_receipts": [str(row.id) for row in executions[:-1]]}
+    base["authorization_ref"] = str(receipt.id)
+    execution = await _enqueue_media_executions(
+        db,
+        project=project,
+        base_intent=base,
+        conversation_id=receipt.conversation_id,
+        turn_id=receipt.turn_id,
+        is_export=is_export,
+        params=params,
+        spec=spec,
+        estimate=estimate,
+        first_receipt=None,
+    )
     receipt.intent = {"media_permission": auth, "native_call_id": base["native_call_id"],
                       "fingerprint": execution.intent["fingerprint"], "media_receipt_id": str(execution.id)}
     return execution
@@ -528,28 +568,18 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 receipt.intent = {**receipt.intent, "media_permission": {"quote": quote, "recovery_quote": recovering, **({"params": params} if name in KINDS else {})}}
                 await db.commit()
                 return receipt
-            if name == "export_video":
-                from app.pipeline.export_jobs import enqueue_export
-                await enqueue_export(db, project, receipt, spec, estimate.total[1])
-            elif visual:
-                shots = params["shots"]
-                base_intent = dict(receipt.intent)
-                await enqueue_media(db, project, receipt, shots[0], estimate.per_task[0][1])
-                siblings = []
-                for index, shot in enumerate(shots[1:], start=1):
-                    sib_intent = dict(base_intent)
-                    sib_intent["editor_media"] = str(uuid5(UUID(identity), str(index)))
-                    sib_intent["native_call_id"] = f"{call_id}.{index + 1}"
-                    sib_intent.pop("activity_id", None)
-                    sib = await _create_message(
-                        db, turn.conversation_id, "assistant", "", turn_id=opening.id, intent=sib_intent,
-                    )
-                    await enqueue_media(db, project, sib, shot, estimate.per_task[index][1])
-                    siblings.append(sib)
-                if siblings:
-                    receipt.intent = {**receipt.intent, "sibling_receipts": [str(row.id) for row in siblings]}
-            else:
-                await enqueue_media(db, project, receipt, params, estimate.total[1])
+            await _enqueue_media_executions(
+                db,
+                project=project,
+                base_intent=dict(receipt.intent),
+                conversation_id=turn.conversation_id,
+                turn_id=opening.id,
+                is_export=name == "export_video",
+                params=params,
+                spec=spec,
+                estimate=estimate,
+                first_receipt=receipt,
+            )
             await db.commit()
         return receipt
 

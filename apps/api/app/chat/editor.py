@@ -327,12 +327,12 @@ class InspectSourceFramesArgs(BaseModel):
 
 class VisualShot(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    subject: str = Field(min_length=1, max_length=650, description="Subject, action, setting and any spoken words.")
-    style: str = Field(min_length=1, max_length=180, description="Apply the work's visual style to this shot.")
-    framing: str = Field(min_length=1, max_length=180)
-    lighting: str = Field(min_length=1, max_length=180)
-    material: str = Field(min_length=1, max_length=180)
-    camera: str = Field(min_length=1, max_length=260, description="Camera position, trajectory and end framing.")
+    subject: str = Field(min_length=1, max_length=1200, description="Subject, action, setting and any spoken words.")
+    style: str = Field(min_length=1, max_length=1000, description="Visual style and color/film direction for this shot.")
+    framing: str = Field(min_length=1, max_length=1000)
+    lighting: str = Field(min_length=1, max_length=1000)
+    material: str = Field(min_length=1, max_length=1000)
+    camera: str = Field(min_length=1, max_length=1000, description="Camera position, trajectory and end framing.")
 
     def constructed_prompt(self) -> str:
         return "\n".join((self.subject, self.style, self.framing, self.lighting, self.material, self.camera))
@@ -372,12 +372,12 @@ class ExtractSubjectArgs(BaseModel):
 
 class GenerateImageArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    shots: list[ImageShot] = Field(min_length=1, max_length=4)
+    shots: list[ImageShot] = Field(min_length=1, max_length=8)
 
 
 class GenerateVideoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    shots: list[VideoShot] = Field(min_length=1, max_length=4)
+    shots: list[VideoShot] = Field(min_length=1, max_length=8)
 
 
 class GenerateVoiceArgs(BaseModel):

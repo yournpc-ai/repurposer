@@ -126,20 +126,20 @@ async def enqueue_media(db, project, receipt, params, credits):
     if kind == "generate_video":
         count = await db.scalar(select(func.count()).select_from(MediaJob).join(Message, MediaJob.receipt_id == Message.id)
                                 .where(MediaJob.kind == kind, Message.turn_id == receipt.turn_id))
-        if count >= 4:
-            raise ValueError("This turn already reached its four-shot video limit.")
+        if count >= 12:
+            raise ValueError("This turn already reached its video shot limit.")
     active = select(MediaJob.id).where(
         MediaJob.status.in_(("queued", "running")), MediaJob.kind == kind
     )
     owned = select(Project.id).where(Project.user_id == project.user_id)
     if (
-        await db.scalar(select(func.count()).select_from(active.subquery())) >= 32
+        await db.scalar(select(func.count()).select_from(active.subquery())) >= 64
         or await db.scalar(
             select(func.count()).select_from(
                 active.where(MediaJob.project_id.in_(owned)).subquery()
             )
         )
-        >= 4
+        >= 12
     ):
         raise ValueError("The media queue is full.")
     job_id = UUID(receipt.intent["editor_media"])
@@ -552,7 +552,7 @@ async def execute_media(job_id, token):
                 return
             project = await db.get(Project, job.project_id)
         try:
-            async with asyncio.timeout(900), AsyncExitStack() as resources:
+            async with asyncio.timeout(1800), AsyncExitStack() as resources:
                 if job.kind == "generate_voice":
                     result, units = await _voice(job, project, token)
                 elif job.kind == "extract_subject":

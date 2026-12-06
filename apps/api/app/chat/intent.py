@@ -192,8 +192,8 @@ intent_router = ToolLoopAgent(
     assemble=_assemble_plan_turn,
     # The current Composition authoring and production tools share one loop.
     tools=[*PLAN_TOOLS, *PLAN_READ_TOOLS],
-    max_iterations=42,
-    # Reserve time to persist a truthful close before the client’s twelve-minute turn deadline.
-    turn_timeout_seconds=660,
+    max_iterations=80,
+    # Generous turn budget for multi-shot generation, visual review, and final export.
+    turn_timeout_seconds=2400,
     service_per_call=True,
 )

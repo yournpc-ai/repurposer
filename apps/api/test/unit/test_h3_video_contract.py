@@ -50,9 +50,9 @@ async def test_h3_uses_v2_task_contract_and_pins_frames(monkeypatch, roles):
 def test_shot_bounds_and_structured_direction():
     shot = {"subject": "Ferry arrives", "framing": "Full shot", "style": "Documentary",
             "lighting": "Dusk", "material": "Weathered steel", "camera": "Pan right"}
-    valid = GenerateVideoArgs(shots=[shot] * 4)
+    valid = GenerateVideoArgs(shots=[shot] * 8)
     assert valid.shots[0].constructed_prompt().splitlines()[-1] == "Pan right"
-    for invalid in ([], [shot] * 5, [{"prompt": "Make a video"}], [{**shot, "duration": 15}],
+    for invalid in ([], [shot] * 9, [{"prompt": "Make a video"}], [{**shot, "duration": 15}],
                     [{**shot, "last_frame_id": "31c0fc62-7659-4836-a512-d17d2d4ea01b"}]):
         with pytest.raises(ValidationError):
             GenerateVideoArgs(shots=invalid)
