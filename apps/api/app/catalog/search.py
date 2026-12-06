@@ -36,6 +36,8 @@ class SoundArgs(SearchArgs):
 TOOLS = {
     "search_text_presets": ("text_preset", SearchArgs),
     "search_color_grades": ("color_grade", SearchArgs),
+    "search_transitions": ("transition", SearchArgs),
+    "search_motion_presets": ("motion_preset", SearchArgs),
     "search_sfx_library": ("sfx", SoundArgs),
 }
 
@@ -68,6 +70,36 @@ def _projection(kind, owner_id):
 
 
 async def search_catalog(db, owner_id, kind, args, *, offset=0, gallery=False):
+    if kind == "transition":
+        from app.editing.transitions import search_transition_catalog
+
+        return search_transition_catalog(
+            query=args.query,
+            queries=args.queries,
+            category=args.category,
+            categories=args.categories,
+            mood=args.mood,
+            energy=args.energy,
+            ids=args.ids,
+            limit=args.limit,
+            offset=offset,
+            gallery=gallery,
+        )
+    if kind == "motion_preset":
+        from app.editing.motion_presets import search_motion_preset_catalog
+
+        return search_motion_preset_catalog(
+            query=args.query,
+            queries=args.queries,
+            category=args.category,
+            categories=args.categories,
+            mood=args.mood,
+            energy=args.energy,
+            ids=args.ids,
+            limit=args.limit,
+            offset=offset,
+            gallery=gallery,
+        )
     model, key, stmt = _projection(kind, owner_id)
     categories = [*args.categories, *([args.category] if args.category else [])]
     if categories:

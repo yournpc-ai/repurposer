@@ -37,6 +37,7 @@ from app.editing.schemas import (
     VoiceEmotion,
 )
 from app.editing.fonts import FontId
+from app.editing.motion_presets import MotionPresetId
 from app.editing.styles import BackdropStyle, StylePresetId, resolve_style_tokens
 from app.editing.text_presets import TextBackgroundMode, TextStylePresetId, canonical_text_preset_id
 from app.editing.store import (
@@ -270,9 +271,32 @@ ObjectAnimatableProperty = Literal[
 class AnimateObjectArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     clip_id: str = Field(min_length=1, max_length=64)
-    property: ObjectAnimatableProperty
+    preset_id: MotionPresetId | None = Field(
+        default=None,
+        description="Optional motion preset from search_motion_presets (compiles into editable keyframes/mask); omit to author custom keyframes directly.",
+    )
+    intensity: float = Field(
+        default=1.0, ge=0.2, le=2.0, allow_inf_nan=False,
+        description="Optional preset intensity multiplier in [0.2, 2.0] when preset_id is provided (default 1.0).",
+    )
+    duration_seconds: float | None = Field(
+        default=None, ge=0.08, le=30.0, allow_inf_nan=False,
+        description="Optional preset duration override in seconds when preset_id is provided.",
+    )
+    property: ObjectAnimatableProperty | None = Field(
+        default=None,
+        description="Target property for custom keyframes (required when preset_id is omitted).",
+    )
     mode: Literal["replace", "upsert", "clear"] = "replace"
     keyframes: list[AnimateKeyframeArg] = Field(default_factory=list, max_length=64)
+
+    @model_validator(mode="after")
+    def _validate_motion_target(self):
+        if self.preset_id is not None and self.property is not None:
+            raise ValueError("Provide either preset_id or custom property/keyframes in one call, not both.")
+        if self.preset_id is None and self.property is None:
+            raise ValueError("Provide either preset_id (from search_motion_presets) or property + keyframes.")
+        return self
 
 
 class SetMaskArgs(BaseModel):
@@ -543,7 +567,7 @@ class TransitionPatch(BaseModel):
     to_clip_id: str = Field(min_length=1, max_length=64, description="Adjacent incoming clip_id on the same visual track.")
     kind: TransitionKind = Field(
         default="crossfade",
-        description="Transition style: 'crossfade', 'whip_pan', 'wipe_reveal', 'zoom_through', or 'iris_focus'.",
+        description="Transition style from the 12 Golden Transitions (call search_transitions to browse): 'crossfade', 'dip_to_black', 'dip_to_white', 'whip_pan', 'whip_pan_up', 'zoom_through', 'zoom_pull', 'film_flash', 'wipe_reveal', 'split_open', 'iris_focus', or 'glitch_slice'.",
     )
     duration_seconds: float = Field(
         default=0.4, ge=0.1, le=2.0, allow_inf_nan=False,
@@ -557,7 +581,7 @@ class SetTransitionArgs(BaseModel):
     to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Adjacent incoming clip_id for a single transition.")
     kind: TransitionKind = Field(
         default="crossfade",
-        description="Transition style: 'crossfade', 'whip_pan', 'wipe_reveal', 'zoom_through', or 'iris_focus'.",
+        description="Transition style from the 12 Golden Transitions (call search_transitions to browse): 'crossfade', 'dip_to_black', 'dip_to_white', 'whip_pan', 'whip_pan_up', 'zoom_through', 'zoom_pull', 'film_flash', 'wipe_reveal', 'split_open', 'iris_focus', or 'glitch_slice'.",
     )
     duration_seconds: float = Field(
         default=0.4, ge=0.1, le=2.0, allow_inf_nan=False,
@@ -1063,7 +1087,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "animate_object",
-        "Create, update, or clear clip-local second-based keyframes on any visual/audio property (transform.position relative offset px, transform.scale/rotation absolute, opacity, filter.blur/motion_blur/bloom, color_grade.intensity/saturation, mask.progress/center/size/feather, audio.gain) with easing presets or cubic-bezier curves. Preserves other animated properties on the clip.",
+        "Apply a curated motion preset (preset_id from search_motion_presets, compiled into standard editable keyframes/mask) OR create/update/clear custom clip-local second-based keyframes on any visual/audio property (transform.position relative offset px, transform.scale/rotation absolute, opacity, filter.blur/motion_blur/bloom, color_grade.intensity/saturation, mask.progress/center/size/feather, audio.gain) with easing presets or cubic-bezier curves. Preserves other animated properties on the clip.",
         TrackEdit[AnimateObjectArgs], "animateObject",
     ),
     _editor_tool(
@@ -1120,7 +1144,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_transition",
-        "Add or update a centered transition ('crossfade', 'whip_pan', 'wipe_reveal', 'zoom_through', or 'iris_focus') between two adjacent full-canvas opaque clips on the same visual track.",
+        "Add or update a centered transition from the 12 Golden Transitions (crossfade, dip_to_black, dip_to_white, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice; browse with search_transitions) between two adjacent full-canvas opaque clips on the same visual track.",
         SetTransitionArgs, "setTransition",
     ),
     _editor_tool(
@@ -1779,18 +1803,30 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             )
             extra["text_summary"] = summary
     elif isinstance(args, AnimateObjectArgs):
-        from app.editing.advanced_ops import build_animate_object_ops
-
         target = clips.get(args.clip_id)
         if target is None:
             raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        ops, anim_extra = build_animate_object_ops(
-            content,
-            target,
-            prop=args.property,
-            mode=args.mode,
-            keyframes=[kf.model_dump() for kf in args.keyframes],
-        )
+        if args.preset_id is not None:
+            from app.editing.motion_presets import compile_motion_preset_ops
+
+            ops, anim_extra = compile_motion_preset_ops(
+                content,
+                target,
+                preset_id=args.preset_id,
+                intensity=args.intensity,
+                duration_seconds=args.duration_seconds,
+            )
+        else:
+            from app.editing.advanced_ops import build_animate_object_ops
+
+            assert args.property is not None
+            ops, anim_extra = build_animate_object_ops(
+                content,
+                target,
+                prop=args.property,
+                mode=args.mode,
+                keyframes=[kf.model_dump() for kf in args.keyframes],
+            )
         extra.update(anim_extra)
     elif isinstance(args, SetMaskArgs):
         from app.editing.advanced_ops import build_set_mask_ops

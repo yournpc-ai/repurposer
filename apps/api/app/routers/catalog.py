@@ -38,6 +38,54 @@ for path, kind in (("text-presets", "text_preset"), ("color-grades", "color_grad
     )
 
 
+@router.get("/transitions")
+async def list_transitions(
+    filters: SearchArgs = Depends(SearchArgs),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(get_current_user_required),
+):
+    """Return the curated 12 Golden Transitions (Final Cut Pro / Montage 80/20 library)."""
+    del user
+    from app.editing.transitions import search_transition_catalog
+
+    return search_transition_catalog(
+        query=filters.query,
+        queries=filters.queries,
+        category=filters.category,
+        categories=filters.categories,
+        mood=filters.mood,
+        energy=filters.energy,
+        ids=filters.ids,
+        limit=max(filters.limit, 12),
+        offset=offset,
+        gallery=True,
+    )
+
+
+@router.get("/motions")
+async def list_motions(
+    filters: SearchArgs = Depends(SearchArgs),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(get_current_user_required),
+):
+    """Return the curated 12 Golden Motion Presets (compiled into standard editable keyframes/mask)."""
+    del user
+    from app.editing.motion_presets import search_motion_preset_catalog
+
+    return search_motion_preset_catalog(
+        query=filters.query,
+        queries=filters.queries,
+        category=filters.category,
+        categories=filters.categories,
+        mood=filters.mood,
+        energy=filters.energy,
+        ids=filters.ids,
+        limit=max(filters.limit, 12),
+        offset=offset,
+        gallery=True,
+    )
+
+
 @router.get("/fonts")
 async def list_fonts(user: User = Depends(get_current_user_required)):
     """Return the curated Top 10 independent open-source fonts."""

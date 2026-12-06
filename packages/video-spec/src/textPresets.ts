@@ -8,7 +8,10 @@ export type TextStylePresetId =
   | "vox_highlighter"
   | "vox_label"
   | "lower_third_tag"
-  | "bold_impact";
+  | "bold_impact"
+  | "launch_accent"
+  | "editorial_card_headline"
+  | "vertical_quote_stack";
 
 export type TextBackgroundMode = "box" | "pill" | "line";
 export type TextTransform = "none" | "uppercase";
@@ -201,6 +204,51 @@ export const TEXT_STYLE_PRESETS: Record<TextStylePresetId, TextStylePresetToken>
     text_transform: "none",
     secondary_line_scale: 0.85,
     secondary_line_opacity: 0.9,
+  },
+  launch_accent: {
+    color: "#F8FAFC",
+    weight: 800,
+    background: null,
+    background_mode: "box",
+    background_opacity: 1.0,
+    background_padding: [0.0, 0.0],
+    background_radius: 0.0,
+    border: null,
+    stroke: null,
+    shadow: { color: "#000000", offset: [0.0, 3.0], blur: 16.0 },
+    text_transform: "none",
+    secondary_line_scale: 0.68,
+    secondary_line_opacity: 0.82,
+  },
+  editorial_card_headline: {
+    color: "#111318",
+    weight: 800,
+    background: null,
+    background_mode: "box",
+    background_opacity: 1.0,
+    background_padding: [0.0, 0.0],
+    background_radius: 0.0,
+    border: null,
+    stroke: null,
+    shadow: null,
+    text_transform: "none",
+    secondary_line_scale: 0.72,
+    secondary_line_opacity: 0.78,
+  },
+  vertical_quote_stack: {
+    color: "#FFFFFF",
+    weight: 700,
+    background: null,
+    background_mode: "box",
+    background_opacity: 1.0,
+    background_padding: [0.0, 0.0],
+    background_radius: 0.0,
+    border: null,
+    stroke: null,
+    shadow: { color: "#000000", offset: [0.0, 2.0], blur: 8.0 },
+    text_transform: "none",
+    secondary_line_scale: 0.92,
+    secondary_line_opacity: 0.95,
   },
 };
 

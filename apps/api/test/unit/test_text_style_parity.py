@@ -125,6 +125,9 @@ process.stdout.write(JSON.stringify({ textPresets: TEXT_STYLE_PRESETS, styleCapt
         "vox_label",
         "lower_third_tag",
         "bold_impact",
+        "launch_accent",
+        "editorial_card_headline",
+        "vertical_quote_stack",
     ]
     assert list(TEXT_STYLE_PRESETS.keys()) == expected_ids
     assert ts_out["textPresets"] == TEXT_STYLE_PRESETS
@@ -412,7 +415,7 @@ def test_catalog_prompt_index_exposes_top10_text_style_presets_and_bundled_fonts
 
     index = catalog_prompt_index()
     ids = [item["id"] for item in index["text_style_presets"]]
-    assert len(ids) == 10
+    assert len(ids) == 13
     assert ids == list(TEXT_STYLE_PRESETS.keys())
     for item in index["text_style_presets"]:
         assert item["name"]

@@ -724,7 +724,20 @@ export function resolveAudioBus(role: AudioBus | "dialogue" | "effect"): AudioBu
   return role === "dialogue" ? "voice" : role === "effect" ? "sfx" : role;
 }
 
-export const transitionKinds = ["crossfade", "whip_pan", "wipe_reveal", "zoom_through", "iris_focus"] as const;
+export const transitionKinds = [
+  "crossfade",
+  "dip_to_black",
+  "dip_to_white",
+  "whip_pan",
+  "whip_pan_up",
+  "zoom_through",
+  "zoom_pull",
+  "film_flash",
+  "wipe_reveal",
+  "split_open",
+  "iris_focus",
+  "glitch_slice",
+] as const;
 
 export const stylePresetIds = [
   "custom",

@@ -448,7 +448,7 @@ def test_autonomous_promo_export_and_internal_error_filters():
     assert _is_internal_tool_error("Source unavailable") is False
 
     by_name = {t.name: t for t in PLAN_READ_TOOLS}
-    for name in ("search_text_presets", "search_sfx_library", "search_color_grades"):
+    for name in ("search_text_presets", "search_sfx_library", "search_color_grades", "search_transitions", "search_motion_presets"):
         pres = by_name[name].presentation
         assert pres is not None and pres.kind == "read" and pres.active_key and pres.done_key
 

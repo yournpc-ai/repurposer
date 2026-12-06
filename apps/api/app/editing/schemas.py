@@ -1015,7 +1015,20 @@ class Scene(BaseModel):
         return _list_wire(value)
 
 
-TransitionKind = Literal["crossfade", "whip_pan", "wipe_reveal", "zoom_through", "iris_focus"]
+TransitionKind = Literal[
+    "crossfade",
+    "dip_to_black",
+    "dip_to_white",
+    "whip_pan",
+    "whip_pan_up",
+    "zoom_through",
+    "zoom_pull",
+    "film_flash",
+    "wipe_reveal",
+    "split_open",
+    "iris_focus",
+    "glitch_slice",
+]
 
 
 class Transition(BaseModel):

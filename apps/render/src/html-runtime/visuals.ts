@@ -263,15 +263,49 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     let scale=number(prop(clip,"transform.scale",local),obj.transform.scale);
     const rot=number(prop(clip,"transform.rotation",local),obj.transform.rotation);
     root.style.clipPath="";
+    const transitionFilters: string[] = [];
     for (const t of spec.transitions ?? []) {
       if (t.start_frame>frame || frame>=t.end_frame || (t.to_clip_id!==clip.clip_id && t.from_clip_id!==clip.clip_id)) continue;
       const incoming=clip.clip_id===t.to_clip_id, p=unit((frame-t.start_frame)/(t.end_frame-t.start_frame)), fade=incoming ? p : 1-p;
+      const peak=1-Math.abs(2*p-1), s=p*p*(3-2*p);
       switch(t.kind) {
         case "crossfade": opacity*=fade; break;
+        case "dip_to_black": {
+          const level = incoming ? Math.max(0, 2*p-1) : Math.max(0, 1-2*p);
+          opacity *= level;
+          transitionFilters.push("brightness("+level.toFixed(3)+")");
+          break;
+        }
+        case "dip_to_white": {
+          opacity *= incoming ? (p >= 0.5 ? 1 : 0) : (p < 0.5 ? 1 : 0);
+          transitionFilters.push("brightness("+(1+4.5*peak).toFixed(3)+")");
+          break;
+        }
         case "whip_pan": left += (incoming ? 1-p : -p)*spec.width; break;
+        case "whip_pan_up": top += (incoming ? 1-s : -s)*spec.height; break;
         case "zoom_through": scale*=incoming ? 0.8+0.2*p : 1+0.25*p; opacity*=fade; break;
+        case "zoom_pull": scale*=incoming ? 1.28-0.28*s : 1-0.22*s; opacity*=fade; break;
+        case "film_flash": {
+          opacity *= incoming ? (p < 0.45 ? 0 : Math.min(1, (p-0.45)/0.15)) : (p < 0.55 ? 1 : Math.max(0, 1-(p-0.55)/0.15));
+          transitionFilters.push("brightness("+(1+2.2*peak).toFixed(3)+") saturate("+(1+0.9*peak).toFixed(3)+") sepia("+(0.45*peak).toFixed(3)+")");
+          break;
+        }
         case "wipe_reveal": if(incoming) root.style.clipPath="inset(0 "+(100*(1-p))+"% 0 0)"; break;
+        case "split_open": if(incoming) { const m=(50*(1-s)).toFixed(3); root.style.clipPath="inset(0 "+m+"% 0 "+m+"%)"; } break;
         case "iris_focus": if(incoming) root.style.clipPath="circle("+px(Math.hypot(obj.layout.width,obj.layout.height)/2*p)+" at center)"; break;
+        case "glitch_slice": {
+          const hash = Math.sin(frame * 12.9898 + (incoming ? 1.7 : 0.3)) * 43758.5453;
+          const rand = hash - Math.floor(hash);
+          left += (rand - 0.5) * spec.width * 0.08 * peak;
+          opacity *= incoming ? (p < 0.35 ? 0 : 1) : (p > 0.65 ? 0 : 1);
+          if (incoming && peak > 0.05) {
+            const topCut = Math.round(rand * 30 * peak);
+            const bottomCut = Math.round((1 - rand) * 20 * peak);
+            root.style.clipPath = "inset(" + topCut + "% 0 " + bottomCut + "% 0)";
+          }
+          transitionFilters.push("contrast("+(1+0.45*peak).toFixed(3)+") saturate("+(1+0.8*peak).toFixed(3)+")");
+          break;
+        }
       }
     }
     root.style.left=px(Math.round(left)); root.style.top=px(Math.round(top)); root.style.opacity=String(opacity);
@@ -280,6 +314,10 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     if(effects) effects.draw(frame,number(prop(clip,"color_grade.intensity",local),grade?.intensity ?? 1),
       number(prop(clip,"color_grade.saturation",local),grade?.saturation??0),number(prop(clip,"filter.blur",local),0),
       number(prop(clip,"filter.motion_blur",local),0), number(prop(clip,"filter.bloom",local),0));
+    else root.style.filter="";
+    if (transitionFilters.length) {
+      root.style.filter=(root.style.filter ? root.style.filter+" " : "")+transitionFilters.join(" ");
+    }
     mask?.draw(local,progress); innerMask?.draw(local,progress);
     if (text) text.draw(frame,local,progress);
     if (media) await media.draw(frame,override);

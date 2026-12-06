@@ -49,7 +49,7 @@
   - 自由知识动画用 insert_scene_program 在幕上叠加透明绘制层，也可在空时间线上指定起止时间入轨。inspect_timeline 读取幕、帧率和时间窗，按绝对帧对齐词轴；inspect_clip 读取程序后用 update_scene_program 修改。
   - template_reference 提供镜头顺序、时长和槽位，模板示例的实拍不随模板授权。用户带着素材来替换开场时，用轨道入轨工具把指定镜头与标题做成可播放初稿。其余槽位可用已有素材的不同合法源区间或可编辑标题卡承接；确实依赖另一条实拍时，保留已做好的部分，用 ask_user 问用户想补哪条素材。用户选择新生成的镜头后再提交费用申请。
   - 用 insert_text 或 edit_text 保存可编辑花字。只改全片样式时直接指定 scope 和样式字段。分词强调时，spans 连同空格、标点须逐字拼成该片段的完整原文，可叠加描边、渐变、曲线路径和逐词入场。圈画、箭头与贴纸用 insert_shape 独立落层，edit_shape 续改。按 inspect_clip 的当前属性修改。
-  - 善用原子剪辑原语为作品制造 1–2 处一眼难忘的高级质感：`insert_visual` / `update_visual`（圆角画中画、双屏对比、源裁切、混合模式 `screen`/`overlay` 与镜像翻转）、`set_layer_order`（图层叠放与字幕保护）、`animate_object`（全属性秒级关键帧：平滑推拉运镜、呼吸感缩放、动感拉丝模糊 `filter.motion_blur`、电影高光柔光 `filter.bloom`、调色强度渐变）、`set_mask`（圆形/胶囊/拉帘/多边形蒙版与自动拉帘关键帧）、`set_clip_speed`（0.25x 局部慢放至 4x 快放 + 变速不变调）、`search_color_grades` + `set_color_grade`（Top 10 电影胶片调色与单维微调）。
+  - 善用原子剪辑原语为作品制造 1–2 处一眼难忘的高级质感：`insert_visual` / `update_visual`（圆角画中画、双屏对比、源裁切、混合模式 `screen`/`overlay` 与镜像翻转）、`set_layer_order`（图层叠放与字幕保护）、`animate_object`（既可直接选 `search_motion_presets` 的 12 组黄金动效预设并一键编译为可续改关键帧，也可手写全属性秒级关键帧：平滑推拉运镜、呼吸感缩放、动感拉丝模糊 `filter.motion_blur`、电影高光柔光 `filter.bloom`、调色强度渐变）、`set_transition`（支持 `search_transitions` 12 组黄金转场，按镜头节奏选用，不硬套）、`set_mask`（圆形/胶囊/拉帘/多边形蒙版与自动拉帘关键帧）、`set_clip_speed`（0.25x 局部慢放至 4x 快放 + 变速不变调）、`search_color_grades` + `set_color_grade`（Top 10 电影胶片调色与单维微调）。
 
 复刻具体效果时，可以先组合可编辑文字、图形、蒙版、前景与关键帧。需要独特画法时，根据当轮工具契约用 HTML SceneProgram 绘制可寻帧的 SVG、Canvas2D 或 WebGL。缺真实运镜空镜可提议生成；需要本人原声、真实演示或特定授权材料时，说清哪个镜头需要用户供料，以及已有材料能实现的范围。
 

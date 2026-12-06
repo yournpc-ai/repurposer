@@ -3,11 +3,13 @@ import { createFileRoute } from "@tanstack/react-router"
 import {
   AudioLines,
   Languages,
+  Layers,
   LayoutGrid,
   List,
   Mic,
   Music2,
   Search,
+  Wand2,
 } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
@@ -19,6 +21,12 @@ import { TextField } from "@/components/ui/text-field-clean"
 const FontLibraryPanel = lazy(
   () => import("@/components/workbench/FontLibraryPanel"),
 )
+const TransitionLibraryPanel = lazy(
+  () => import("@/components/workbench/TransitionLibraryPanel"),
+)
+const MotionLibraryPanel = lazy(
+  () => import("@/components/workbench/MotionLibraryPanel"),
+)
 const MusicLibraryPanel = lazy(
   () => import("@/components/workbench/MusicLibraryPanel"),
 )
@@ -29,7 +37,7 @@ const SoundLabPanel = lazy(
   () => import("@/components/workbench/SoundLabPanel"),
 )
 
-type PresetSection = "fonts" | "music" | "voices" | "sounds"
+type PresetSection = "fonts" | "transitions" | "motions" | "music" | "voices" | "sounds"
 type PresetView = "list" | "grid"
 
 export const Route = createFileRoute("/_app/presets")({
@@ -85,6 +93,16 @@ function PresetsPage() {
                   value: "fonts",
                   label: t("visualGallery.fonts"),
                   icon: <Languages size={15} />,
+                },
+                {
+                  value: "transitions",
+                  label: t("visualGallery.transitions"),
+                  icon: <Layers size={15} />,
+                },
+                {
+                  value: "motions",
+                  label: t("visualGallery.motions"),
+                  icon: <Wand2 size={15} />,
                 },
                 {
                   value: "music",
@@ -172,6 +190,22 @@ function PresetsPage() {
               <SoundLabPanel standalone />
             ) : section === "fonts" ? (
               <FontLibraryPanel
+                view={view}
+                hideToolbar
+                query={query}
+                category={category}
+                onCategoriesChange={setCategories}
+              />
+            ) : section === "transitions" ? (
+              <TransitionLibraryPanel
+                view={view}
+                hideToolbar
+                query={query}
+                category={category}
+                onCategoriesChange={setCategories}
+              />
+            ) : section === "motions" ? (
+              <MotionLibraryPanel
                 view={view}
                 hideToolbar
                 query={query}

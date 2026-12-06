@@ -37,10 +37,17 @@ export type HeadlineTreatment =
 
 export type StyleTransitionKind =
   | "crossfade"
+  | "dip_to_black"
+  | "dip_to_white"
   | "whip_pan"
-  | "wipe_reveal"
+  | "whip_pan_up"
   | "zoom_through"
-  | "iris_focus";
+  | "zoom_pull"
+  | "film_flash"
+  | "wipe_reveal"
+  | "split_open"
+  | "iris_focus"
+  | "glitch_slice";
 
 export interface CompositionStyleInput {
   preset_id?: StylePresetId;

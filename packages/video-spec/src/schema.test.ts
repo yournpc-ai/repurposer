@@ -105,7 +105,20 @@ test("centered transitions preserve cinematic kinds and default to crossfade", (
     return videoSpecSchema.parse({ ...textSpec(), transitions: [{ ...transition, ...fields }] }).transitions?.[0];
   }
   assert.equal(parse({})?.kind, "crossfade");
-  for (const kind of ["crossfade", "whip_pan", "wipe_reveal", "zoom_through", "iris_focus"]) {
+  for (const kind of [
+    "crossfade",
+    "dip_to_black",
+    "dip_to_white",
+    "whip_pan",
+    "whip_pan_up",
+    "zoom_through",
+    "zoom_pull",
+    "film_flash",
+    "wipe_reveal",
+    "split_open",
+    "iris_focus",
+    "glitch_slice",
+  ]) {
     assert.equal(parse({ kind })?.kind, kind);
   }
   assert.throws(() => parse({ kind: "unknown" }));

@@ -60,10 +60,17 @@ HeadlineTreatment = Literal[
 
 StyleTransitionKind = Literal[
     "crossfade",
+    "dip_to_black",
+    "dip_to_white",
     "whip_pan",
-    "wipe_reveal",
+    "whip_pan_up",
     "zoom_through",
+    "zoom_pull",
+    "film_flash",
+    "wipe_reveal",
+    "split_open",
     "iris_focus",
+    "glitch_slice",
 ]
 
 class CompositionStyle(BaseModel):

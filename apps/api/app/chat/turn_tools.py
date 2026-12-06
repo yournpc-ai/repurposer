@@ -280,6 +280,8 @@ def tools_for_bound_skill(tools: list[ChatTool], skill: object | None) -> list[C
 _CATALOG_TOOL_KEYS: dict[str, tuple[str, str]] = {
     "search_text_presets": ("chat.activity.searchTextPresets", "chat.activity.searchTextPresetsDone"),
     "search_color_grades": ("chat.activity.searchColorGrades", "chat.activity.searchColorGradesDone"),
+    "search_transitions": ("chat.activity.searchTransitions", "chat.activity.searchTransitionsDone"),
+    "search_motion_presets": ("chat.activity.searchMotionPresets", "chat.activity.searchMotionPresetsDone"),
     "search_sfx_library": ("chat.activity.searchSfxLibrary", "chat.activity.searchSfxLibraryDone"),
 }
 
