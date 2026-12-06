@@ -1,5 +1,12 @@
-import { motion, useScroll, useTransform } from "motion/react"
-import { useRef } from "react"
+import {
+  motion,
+  useMotionValueEvent,
+  useScroll,
+  useSpring,
+  useTransform,
+  type MotionValue,
+} from "motion/react"
+import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { LogoMark } from "@/components/LogoMark"
@@ -8,56 +15,78 @@ import { LEGAL_LINKS, SOCIAL_CHANNELS } from "../content"
 import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy } from "./copy"
-import { EDITORIAL_EASE } from "./scroll-motion"
 
 type Entry = { label: string; href?: string; external?: boolean }
 
+const TRANSFORM_HANDLES = [
+  { pos: "-top-[3.5px] -left-[3.5px]", tone: "border-[#9e846c] dark:border-[#cbb398]" },
+  { pos: "-top-[3.5px] left-1/2 -translate-x-1/2", tone: "border-[#849298] dark:border-[#cbd3d6]" },
+  { pos: "-top-[3.5px] -right-[3.5px]", tone: "border-[#6e8994] dark:border-[#8faab6]" },
+  { pos: "top-1/2 -left-[3.5px] -translate-y-1/2", tone: "border-[#8f8980] dark:border-[#cbc3b8]" },
+  { pos: "top-1/2 -right-[3.5px] -translate-y-1/2", tone: "border-[#6b847c] dark:border-[#869f94]" },
+  { pos: "-bottom-[3.5px] -left-[3.5px]", tone: "border-[#7d8d94] dark:border-[#9eb4be]" },
+  { pos: "-bottom-[3.5px] left-1/2 -translate-x-1/2", tone: "border-[#6c8892] dark:border-[#86a2b0]" },
+  { pos: "-bottom-[3.5px] -right-[3.5px]", tone: "border-[#6b8278] dark:border-[#849c90]" },
+] as const
+
 /**
- * Video-editor transform bounding box wrapping "Rookie" in the closing headline
- * (inspired by shaders.com's `the [canvas]` bounding box + 8 handles + cursor).
+ * Scroll-driven transform bounding box dragged open diagonally (top-left -> bottom-right)
+ * by the studio cursor once the left-to-right text illumination finishes sweeping across Line 2.
  */
-function TransformWordmark({ label, reduce }: { label: string; reduce: boolean }) {
-  const handles = [
-    { pos: "-top-[3.5px] -left-[3.5px]", tone: "border-[#9e846c] dark:border-[#cbb398]" },
-    { pos: "-top-[3.5px] left-1/2 -translate-x-1/2", tone: "border-[#849298] dark:border-[#cbd3d6]" },
-    { pos: "-top-[3.5px] -right-[3.5px]", tone: "border-[#6e8994] dark:border-[#8faab6]" },
-    { pos: "top-1/2 -left-[3.5px] -translate-y-1/2", tone: "border-[#8f8980] dark:border-[#cbc3b8]" },
-    { pos: "top-1/2 -right-[3.5px] -translate-y-1/2", tone: "border-[#6b847c] dark:border-[#869f94]" },
-    { pos: "-bottom-[3.5px] -left-[3.5px]", tone: "border-[#7d8d94] dark:border-[#9eb4be]" },
-    { pos: "-bottom-[3.5px] left-1/2 -translate-x-1/2", tone: "border-[#6c8892] dark:border-[#86a2b0]" },
-    { pos: "-bottom-[3.5px] -right-[3.5px]", tone: "border-[#6b8278] dark:border-[#849c90]" },
-  ]
+function TransformBoxOverlay({
+  progress,
+  reduce,
+}: {
+  progress: MotionValue<number>
+  reduce: boolean
+}) {
+  const boxProgress = useTransform(progress, [0.52, 0.95], [0, 1])
+  const boxOpacity = useTransform(progress, [0.46, 0.54], [0, 1])
+  const telemetryOpacity = useTransform(progress, [0.54, 0.65], [0, 1])
+  const boxWidth = useTransform(boxProgress, [0, 1], ["0%", "100%"])
+  const boxHeight = useTransform(boxProgress, [0, 1], ["0%", "100%"])
+
+  const [telemetry, setTelemetry] = useState(reduce ? "1920 × 1080 · 60fps" : "0 × 0")
+
+  useMotionValueEvent(boxProgress, "change", (v) => {
+    if (reduce) return
+    const next =
+      v >= 0.97
+        ? "1920 × 1080 · 60fps"
+        : `${Math.round(v * 1920)} × ${Math.round(v * 1080)}`
+    setTelemetry((prev) => (prev === next ? prev : next))
+  })
 
   return (
-    <span className="lv2-transform-box mx-1.5 inline-block px-3 py-0.5 align-baseline sm:mx-2 sm:px-4">
-      {/* Top-left tiny dimension telemetry badge */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-5 left-0 font-mono text-[10px] leading-none font-normal tracking-[0.04em] whitespace-nowrap text-[#78746e] dark:text-[#b4bcc0]/80"
+    <motion.span
+      aria-hidden="true"
+      style={
+        reduce
+          ? { width: "100%", height: "100%", opacity: 1 }
+          : { width: boxWidth, height: boxHeight, opacity: boxOpacity }
+      }
+      className="lv2-transform-box pointer-events-none absolute top-0 left-0 z-20 block"
+    >
+      {/* Top-left live dimension telemetry badge */}
+      <motion.span
+        style={reduce ? { opacity: 1 } : { opacity: telemetryOpacity }}
+        className="pointer-events-none absolute -top-5 left-0 font-mono text-[10px] leading-none font-normal tracking-[0.04em] whitespace-nowrap tabular-nums text-[#78746e] dark:text-[#b4bcc0]/80"
       >
-        1920 × 1080 · 60fps
-      </span>
+        {telemetry}
+      </motion.span>
 
-      {/* 8 pixel-crisp resize handles tinted along the Morandi mineral gradient border */}
-      {handles.map((h) => (
+      {/* 8 pixel-crisp resize handles gliding outward cleanly along the growing edges */}
+      {TRANSFORM_HANDLES.map((h) => (
         <span
           key={h.pos}
-          aria-hidden="true"
           className={`pointer-events-none absolute size-[6px] border bg-[var(--background)] ${h.pos} ${h.tone}`}
         />
       ))}
 
-      <span>{label}</span>
-
-      {/* Minimalist studio pointer cursor settling cleanly at bottom-right handle */}
-      <motion.svg
-        aria-hidden="true"
+      {/* Studio pointer cursor locked to bottom-right corner, dragging the box open diagonally */}
+      <svg
         viewBox="0 0 20 22"
         fill="none"
-        initial={reduce ? undefined : { opacity: 0, x: 18, y: 14 }}
-        whileInView={reduce ? undefined : { opacity: 1, x: 0, y: 0 }}
-        viewport={{ once: true, amount: 0.6 }}
-        transition={{ duration: 0.72, delay: 0.22, ease: EDITORIAL_EASE }}
         className="pointer-events-none absolute -right-3 -bottom-5 size-5 drop-shadow-[0_3px_8px_rgba(0,0,0,0.45)] sm:-right-4 sm:-bottom-6 sm:size-6"
       >
         <path
@@ -66,8 +95,8 @@ function TransformWordmark({ label, reduce }: { label: string; reduce: boolean }
           strokeWidth="1.45"
           strokeLinejoin="round"
         />
-      </motion.svg>
-    </span>
+      </svg>
+    </motion.span>
   )
 }
 
@@ -80,10 +109,21 @@ export function LandingV2Footer() {
 
   const { scrollYProgress } = useScroll({
     target: ctaRef,
-    offset: ["start end", "center center"],
+    offset: ["start 0.92", "end 0.78"],
   })
-  const strongOpacity = useTransform(scrollYProgress, [0.15, 0.95], reduce ? [1, 1] : [0.28, 1])
-  const strongScale = useTransform(scrollYProgress, [0.15, 0.95], reduce ? [1, 1] : [0.985, 1])
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 150,
+    damping: 24,
+    mass: 0.32,
+  })
+
+  // Phase 1 (0.04 -> 0.58): Feathered left-to-right light sweep turning Line 2 from Line 1's muted tone to crisp foreground
+  const sweepPct = useTransform(smoothProgress, [0.04, 0.58], [-14, 114])
+  const sweepMask = useTransform(
+    sweepPct,
+    (v) =>
+      `linear-gradient(90deg, #000 0%, #000 ${Math.max(0, v - 14).toFixed(1)}%, transparent ${Math.max(0, v).toFixed(1)}%)`,
+  )
 
   const company: Entry[] = [
     { label: t("landing.footerItems.changelog") },
@@ -96,9 +136,29 @@ export function LandingV2Footer() {
     { label: "TikTok" },
   ]
 
+  const renderLineTwoContent = (withTransformBox: boolean) =>
+    locale === "zh" ? (
+      <>
+        把剪辑全部交给
+        <span className="relative mx-1.5 inline-block px-3 py-0.5 align-baseline sm:mx-2 sm:px-4">
+          <span>Rookie</span>
+          {withTransformBox && <TransformBoxOverlay progress={smoothProgress} reduce={reduce} />}
+        </span>
+      </>
+    ) : (
+      <>
+        Cut it all with
+        <span className="relative mx-1.5 inline-block px-3 py-0.5 align-baseline sm:mx-2 sm:px-4">
+          <span>Rookie</span>
+          {withTransformBox && <TransformBoxOverlay progress={smoothProgress} reduce={reduce} />}
+        </span>
+        .
+      </>
+    )
+
   return (
     <div>
-      {/* Closing CTA — Pure naked editorial typography + gradient-border [Rookie] transform box */}
+      {/* Closing CTA — Scroll-driven left-to-right illumination + cursor-dragged Morandi transform box */}
       <section
         ref={ctaRef}
         id="early-access"
@@ -109,25 +169,31 @@ export function LandingV2Footer() {
           <div className="lv2-inner flex flex-col items-center text-center">
             <h2
               id="early-access-title"
-              className="flex flex-col gap-5 font-display text-[34px] leading-[1.12] font-normal tracking-[-0.03em] md:text-[50px] lg:text-[62px]"
+              className="flex flex-col items-center gap-5 font-display text-[34px] leading-[1.12] font-normal tracking-[-0.03em] md:text-[50px] lg:text-[62px]"
             >
               <span className="text-[var(--lv2-subtle)]">{copy.closing.lineMuted}</span>
-              <motion.span
-                style={{ opacity: strongOpacity, scale: strongScale }}
-                className="text-foreground"
-              >
-                {locale === "zh" ? (
-                  <>
-                    把剪辑全部交给
-                    <TransformWordmark label="Rookie" reduce={reduce} />
-                  </>
-                ) : (
-                  <>
-                    Cut it all with
-                    <TransformWordmark label="Rookie" reduce={reduce} />.
-                  </>
-                )}
-              </motion.span>
+
+              {/* Dual-layer line: muted base matching Line 1 + left-to-right swept bright foreground + dragged transform box */}
+              <span className="relative inline-block">
+                <span className="text-[var(--lv2-subtle)]">
+                  {renderLineTwoContent(true)}
+                </span>
+
+                <motion.span
+                  aria-hidden="true"
+                  style={
+                    reduce
+                      ? undefined
+                      : {
+                          WebkitMaskImage: sweepMask,
+                          maskImage: sweepMask,
+                        }
+                  }
+                  className="pointer-events-none absolute inset-0 z-10 text-foreground"
+                >
+                  {renderLineTwoContent(false)}
+                </motion.span>
+              </span>
             </h2>
 
             <div className="mt-10 flex flex-wrap items-center justify-center gap-[10px]">

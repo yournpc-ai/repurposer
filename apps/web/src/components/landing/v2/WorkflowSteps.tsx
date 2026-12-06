@@ -132,30 +132,32 @@ function ComposeTimelineInner({
 
         {/* 5 Rich Monochrome Native Tracks */}
         <div className="mt-3 space-y-2.5">
-          {/* V3: Subject Cutout & Mask */}
+          {/* V3: Film Optics & Adjustment Layer */}
           <div className="grid grid-cols-[84px_1fr] items-center gap-3">
             <span className="truncate font-mono text-[10.5px] text-[var(--lv2-muted)]">
-              V3 · {zh ? "抠像" : "Cutout"}
+              V3 · {zh ? "光学层" : "Optics"}
             </span>
             <div className="relative h-9 rounded-lg bg-[var(--lv2-wash)]">
               <div className="absolute inset-y-1 left-[10%] flex w-[70%] items-center justify-between rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-2.5 text-[11px] font-medium text-foreground shadow-2xs">
                 <span className="truncate">
-                  {zh ? "前景人像抠像 · 羽化 12px" : "Subject cutout · 12px mask"}
+                  {zh ? "胶片光晕调整层 · 局部光影" : "Film halation · Power Window"}
                 </span>
-                <span className="hidden font-mono text-[9.5px] text-[var(--lv2-subtle)] sm:inline">ONNX</span>
+                <span className="hidden font-mono text-[9.5px] text-[var(--lv2-subtle)] sm:inline">
+                  {zh ? "调整层" : "Adj"}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* V2: Kinetic Title with real Diamond Keyframes (◆) */}
+          {/* V2: Code-Driven Visual & Track Matte with Diamond Keyframes (◆) */}
           <div className="grid grid-cols-[84px_1fr] items-center gap-3">
             <span className="truncate font-mono text-[10.5px] text-[var(--lv2-muted)]">
-              V2 · {zh ? "关键帧" : "Motion"}
+              V2 · {zh ? "动态视觉" : "Motion"}
             </span>
             <div className="relative h-9 rounded-lg bg-[var(--lv2-wash)]">
               <div className="absolute inset-y-1 left-[4%] flex w-[62%] items-center justify-between rounded-md border border-foreground/20 bg-foreground/[0.06] px-2.5 text-[11px] font-medium text-foreground">
                 <span className="truncate">
-                  {zh ? "动态标题推拉 · ease-out" : "Kinetic title · ease-out-expo"}
+                  {zh ? "代码视觉 · 跨层大字遮罩" : "Code visual · Text track matte"}
                 </span>
                 <span className="flex items-center gap-3 pr-1">
                   <span className="size-2 rotate-45 bg-foreground/80" />
@@ -166,10 +168,10 @@ function ComposeTimelineInner({
             </div>
           </div>
 
-          {/* V1: Picture-in-Picture with real visual filmstrip thumb */}
+          {/* V1: Footage + PiP + Speed Ramp */}
           <div className="grid grid-cols-[84px_1fr] items-center gap-3">
             <span className="truncate font-mono text-[10.5px] text-[var(--lv2-muted)]">
-              V1 · {zh ? "画中画" : "PiP"}
+              V1 · {zh ? "主画轨" : "Footage"}
             </span>
             <div className="relative h-10 rounded-lg bg-[var(--lv2-wash)]">
               <div className="absolute inset-y-1 left-[22%] flex w-[76%] items-center gap-2 overflow-hidden rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-1.5 text-[11px] font-medium text-foreground shadow-2xs">
@@ -179,13 +181,13 @@ function ComposeTimelineInner({
                   className="h-6 w-10 shrink-0 rounded-[4px] object-cover"
                 />
                 <span className="truncate">
-                  {zh ? "官网实拍分屏 · 缩放 38%" : "Website capture PiP · 38% scale"}
+                  {zh ? "实拍画中画 · 变速曲线 + 甩镜" : "Capture PiP · Speed ramp + Whip"}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* A1: Voice track with centered DAW waveform bars */}
+          {/* A1: Voice track with J-Cut overlap */}
           <div className="grid grid-cols-[84px_1fr] items-center gap-3">
             <span className="truncate font-mono text-[10.5px] text-[var(--lv2-muted)]">
               A1 · {zh ? "人声" : "Voice"}
@@ -199,6 +201,9 @@ function ComposeTimelineInner({
                     style={{ height: `${Math.max(22, h)}%` }}
                   />
                 ))}
+                <span className="ml-1 hidden shrink-0 font-mono text-[9px] text-[var(--lv2-subtle)] sm:inline">
+                  J-Cut
+                </span>
               </div>
             </div>
           </div>
@@ -352,16 +357,16 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
                   <div className="mt-3 space-y-2">
                     {(zh
                       ? [
-                          ["01 痛点开场", "0:00 – 0:07", "高对比大字 + 低频重击音效"],
-                          ["02 画中画对比", "0:07 – 0:20", "左右双屏 + 主体抠像前置"],
-                          ["03 官网实测", "0:20 – 0:38", "页面高亮框选 + 旁白逐句卡点"],
-                          ["04 品牌宣言", "0:38 – 0:46", "缓动推镜收束 + 尾声混响"],
+                          ["01 痛点开场", "0:00 – 0:07", "大字镂空遮罩 + J-Cut 声先入"],
+                          ["02 视觉展开", "0:07 – 0:20", "代码动态图形 + 甩镜转场"],
+                          ["03 官网实测", "0:20 – 0:38", "胶片光晕调整层 + 标注卡点"],
+                          ["04 品牌落版", "0:38 – 0:46", "变速慢放压鼓点 + 尾声混响"],
                         ]
                       : [
-                          ["01 Opening Hook", "0:00 – 0:07", "Bold type + bass impact hit"],
-                          ["02 Split Contrast", "0:07 – 0:20", "PiP split + foreground cutout"],
-                          ["03 Live Proof", "0:20 – 0:38", "UI callouts + voice word sync"],
-                          ["04 Brand Close", "0:38 – 0:46", "Eased zoom out + tail reverb"],
+                          ["01 Opening Hook", "0:00 – 0:07", "Text track matte + J-cut voice"],
+                          ["02 Visual Craft", "0:07 – 0:20", "Code motion scene + whip pan"],
+                          ["03 Live Proof", "0:20 – 0:38", "Film halation adj + UI callouts"],
+                          ["04 Brand Close", "0:38 – 0:46", "Beat speed ramp + tail reverb"],
                         ]
                     ).map(([title, time, note]) => (
                       <div
@@ -418,7 +423,7 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
                 >
                   <span className="absolute -top-5 left-0 inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[#111113] shadow-sm">
                     <Scan className="size-2.5" />
-                    <span>0:12 · {zh ? "字幕对比度" : "Caption zone"}</span>
+                    <span>0:12 · {zh ? "光晕与字幕" : "Optics & captions"}</span>
                   </span>
                   <span className="absolute -top-1 -right-1 size-2 rounded-xs bg-white ring-1 ring-black/40" />
                   <span className="absolute -bottom-1 -left-1 size-2 rounded-xs bg-white ring-1 ring-black/40" />
@@ -432,16 +437,16 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
             >
               <div className="ml-auto max-w-[92%] rounded-xl rounded-tr-xs bg-muted px-3 py-2 text-[11.5px] leading-[1.45] text-foreground">
                 {zh
-                  ? "白底页面字幕加深色胶囊托底，0:05 推镜放慢到 0.6s。"
-                  : "Add dark pill captions over light frames and ease the 0:05 zoom to 0.6s."}
+                  ? "0:08 高光加一点暖胶片光晕，慢放曲线刚好压在鼓点上。"
+                  : "Warm up the film halation at 0:08 and land the slow-mo ramp right on the downbeat."}
               </div>
               <div className="mt-3 flex items-start gap-2.5">
                 <LogoMark className="mt-0.5 size-5 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-[12px] leading-[1.5] text-foreground">
                     {zh
-                      ? "已只精修第 2 幕字幕托底与关键帧曲线，其余镜头节奏保持不变。"
-                      : "Patched scene 2 caption backing and easing curve only; the rest of the edit stays intact."}
+                      ? "已只精修第 2 幕胶片调整层与变速曲线，其余镜头节奏保持不变。"
+                      : "Patched scene 2 film adjustment layer and speed ramp only; the rest of the cut stays intact."}
                   </p>
                   <div className="mt-2.5 flex items-center gap-2 font-mono text-[10.5px]">
                     <span className="rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)] px-2 py-0.5 font-medium text-foreground">
@@ -587,10 +592,17 @@ function WorkflowStepRow({
   const numeralY = useTransform(scrollYProgress, [0, 1], reduce ? [0, 0] : [14, -14])
   const reversed = index % 2 === 1
 
+  const textOffsetX = reversed ? 18 : -18
+  const visualOffsetX = reversed ? -28 : 28
+
   return (
     <div ref={rowRef} className="grid items-stretch gap-8 lg:grid-cols-2 lg:gap-8">
-      {/* Text Column: bottom-aligned on desktop matching Devin Figure 4 */}
-      <div
+      {/* Text Column: bottom-aligned on desktop, gentle inward magnetic glide */}
+      <motion.div
+        initial={reduce ? undefined : { opacity: 0, x: textOffsetX, y: 8 }}
+        whileInView={reduce ? undefined : { opacity: 1, x: 0, y: 0 }}
+        viewport={{ once: true, amount: 0.22 }}
+        transition={{ duration: 0.72, delay: 0.06, ease: EDITORIAL_EASE }}
         className={cn(
           "flex flex-col justify-end gap-2 lg:min-h-[400px] lg:pb-2",
           reversed && "lg:order-2 lg:pl-8",
@@ -602,7 +614,7 @@ function WorkflowStepRow({
         >
           {step.numeral}
         </motion.span>
-        <RackFocusReveal delay={0.04}>
+        <div>
           <h3 className="font-display text-[24px] leading-[1.2] font-normal tracking-[-0.02em] text-foreground md:text-[32px]">
             {step.title}
           </h3>
@@ -617,13 +629,19 @@ function WorkflowStepRow({
             <span>{step.linkLabel}</span>
             <ChevronRight className="size-4" />
           </button>
-        </RackFocusReveal>
-      </div>
+        </div>
+      </motion.div>
 
-      {/* Visual Column */}
-      <div className={cn(reversed && "lg:order-1")}>
+      {/* Visual Column: mirrored short-distance editorial glide toward center spine */}
+      <motion.div
+        initial={reduce ? undefined : { opacity: 0, x: visualOffsetX, scale: 0.985 }}
+        whileInView={reduce ? undefined : { opacity: 1, x: 0, scale: 1 }}
+        viewport={{ once: true, amount: 0.2 }}
+        transition={{ duration: 0.78, ease: EDITORIAL_EASE }}
+        className={cn(reversed && "lg:order-1")}
+      >
         <StepVisual id={step.id} locale={locale} />
-      </div>
+      </motion.div>
     </div>
   )
 }
@@ -636,7 +654,7 @@ export function WorkflowSteps() {
     <section
       id="workflow"
       aria-labelledby="lv2-workflow-title"
-      className="scroll-mt-20 py-14 lg:py-[68px]"
+      className="scroll-mt-20 overflow-x-clip py-14 lg:py-[68px]"
     >
       <div className="lv2-container">
         <div className="lv2-inner">

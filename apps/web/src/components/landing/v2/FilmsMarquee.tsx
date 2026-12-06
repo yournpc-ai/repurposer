@@ -42,7 +42,11 @@ function FilmCard({
       aria-label={`${watchLabel}: ${film.title}`}
       className={cn(
         "group relative h-[200px] shrink-0 overflow-hidden rounded-2xl bg-muted text-left ring-1 ring-border/60 transition-transform duration-300 hover:scale-[1.015] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-[250px]",
-        film.aspect === "9:16" ? "aspect-[9/16]" : "aspect-video",
+        film.aspect === "9:16"
+          ? "aspect-[9/16]"
+          : film.aspect === "1:1"
+            ? "aspect-square"
+            : "aspect-video",
       )}
     >
       <video
@@ -231,7 +235,11 @@ export function FilmsMarquee() {
                   playsInline
                   className={cn(
                     "max-h-[64svh] rounded-xl bg-black",
-                    selected.aspect === "9:16" ? "aspect-[9/16] h-full" : "aspect-video w-full",
+                    selected.aspect === "9:16"
+                      ? "aspect-[9/16] h-full"
+                      : selected.aspect === "1:1"
+                        ? "aspect-square h-full"
+                        : "aspect-video w-full",
                   )}
                 />
               </div>

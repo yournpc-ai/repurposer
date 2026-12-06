@@ -1,3 +1,4 @@
+import { motion } from "motion/react"
 import { useEffect, useRef, useState } from "react"
 
 import { LogoMark } from "@/components/LogoMark"
@@ -25,6 +26,7 @@ import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy } from "./copy"
 import { HeroOpticsCanvas } from "./HeroOpticsCanvas"
+import { EDITORIAL_EASE } from "./scroll-motion"
 
 interface Attachment {
   name: string
@@ -630,7 +632,10 @@ export function StudioShowcaseV2() {
   const [playing, setPlaying] = useState(true)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  const [hovered, setHovered] = useState(false)
+  const [inView, setInView] = useState(true)
 
+  const sectionRef = useRef<HTMLElement>(null)
   const desktopVideoRef = useRef<HTMLVideoElement>(null)
   const mobileVideoRef = useRef<HTMLVideoElement>(null)
   const revisionTimerRef = useRef<number | null>(null)
@@ -695,6 +700,39 @@ export function StudioShowcaseV2() {
       if (revisionTimerRef.current) window.clearTimeout(revisionTimerRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    const el = sectionRef.current
+    if (!el || typeof IntersectionObserver === "undefined") return
+    const obs = new IntersectionObserver(
+      ([entry]) => setInView(entry.isIntersecting),
+      { threshold: 0.15 },
+    )
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [])
+
+  // Auto-advance to the next scenario tab every 3s with smooth transition;
+  // pauses politely on hover, active revision, unmuted playback, storyboard tab, or offscreen.
+  useEffect(() => {
+    if (
+      reduce ||
+      !inView ||
+      hovered ||
+      revising ||
+      hasRevised ||
+      activeTab !== "v1" ||
+      !muted ||
+      !playing
+    ) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      if (typeof document !== "undefined" && document.hidden) return
+      switchScenario((active + 1) % scenarios.length)
+    }, 3000)
+    return () => window.clearTimeout(timer)
+  }, [active, scenarios.length, reduce, inView, hovered, revising, hasRevised, activeTab, muted, playing])
 
   useEffect(() => {
     const videos = [desktopVideoRef.current, mobileVideoRef.current].filter(
@@ -774,20 +812,23 @@ export function StudioShowcaseV2() {
   const sidebarCrew =
     locale === "zh"
       ? [
-          { name: "导演 · 分镜规划", status: "11 幕结构与节拍已锁定", dot: "bg-sky-500" },
-          { name: "合成 · 抠像与蒙版", status: "主体分层与画中画已对齐", dot: "bg-violet-500" },
+          { name: "导演 · 节奏与错切", status: "11 幕结构与 J/L-Cut 已锁定", dot: "bg-foreground/65" },
+          { name: "动态视觉 · 光学合成", status: "代码动效、遮罩与胶片调色就绪", dot: "bg-foreground/45" },
           { name: "混音 · 四轨响度", status: "人声避让与 -16 LUFS 达标", dot: "bg-emerald-500" },
         ]
       : [
-          { name: "Director · Storyboard", status: "11 scenes & pacing locked", dot: "bg-sky-500" },
-          { name: "Compositor · Masking", status: "Subject cutout & PiP synced", dot: "bg-violet-500" },
+          { name: "Director · Pacing", status: "11 scenes & J/L-cuts locked", dot: "bg-foreground/65" },
+          { name: "Motion · Optics", status: "Code visuals, matte & grade synced", dot: "bg-foreground/45" },
           { name: "Mixer · 4-Bus Audio", status: "Ducking & -16 LUFS verified", dot: "bg-emerald-500" },
         ]
 
   return (
     <section
+      ref={sectionRef}
       id="showcase"
       aria-label={ui.sectionLabel}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
       className="relative scroll-mt-20 overflow-hidden py-14 sm:py-20 lg:py-[84px]"
     >
       {/* Full-width living grainy fluid shader backdrop */}
@@ -881,8 +922,15 @@ export function StudioShowcaseV2() {
                 <div className="flex min-h-0 flex-col bg-[var(--lv2-card-bg)]">
                   <div
                     ref={chatScrollRef}
-                    className="thin-scroll flex-1 space-y-4 overflow-y-auto py-5 pr-[210px] pl-6 xl:pr-[240px]"
+                    className="thin-scroll flex-1 overflow-y-auto py-5 pr-[210px] pl-6 xl:pr-[240px]"
                   >
+                    <motion.div
+                      key={scenario.id}
+                      initial={reduce ? undefined : { opacity: 0.35, y: 4 }}
+                      animate={reduce ? undefined : { opacity: 1, y: 0 }}
+                      transition={{ duration: 0.38, ease: EDITORIAL_EASE }}
+                      className="space-y-4"
+                    >
                     {/* User Turn 1 */}
                     <div className="ml-auto flex max-w-[92%] flex-col items-end gap-1.5">
                       <div className="flex flex-wrap justify-end gap-1.5">
@@ -1008,6 +1056,7 @@ export function StudioShowcaseV2() {
                         )}
                       </div>
                     )}
+                    </motion.div>
                   </div>
 
                   {/* Minimal Studio Composer Bar */}
@@ -1110,7 +1159,13 @@ export function StudioShowcaseV2() {
               </div>
 
               {/* Delivery Title & Summary */}
-              <div className="px-4 pt-3.5 pb-3">
+              <motion.div
+                key={scenario.id}
+                initial={reduce ? undefined : { opacity: 0.35 }}
+                animate={reduce ? undefined : { opacity: 1 }}
+                transition={{ duration: 0.38, ease: EDITORIAL_EASE }}
+                className="px-4 pt-3.5 pb-3"
+              >
                 <div className="flex items-baseline justify-between gap-3">
                   <h3 className="truncate text-[16px] leading-[1.3] font-medium tracking-[-0.01em] text-foreground">
                     {scenario.projectName}
@@ -1122,7 +1177,7 @@ export function StudioShowcaseV2() {
                 <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-[1.5] text-[var(--lv2-muted)]">
                   {isV2Active ? scenario.v2Reply : scenario.v1Reply}
                 </p>
-              </div>
+              </motion.div>
 
               {/* Embedded Live Video Stage or Storyboard View */}
               {(activeTab === "v1" || activeTab === "v2") && (
@@ -1498,13 +1553,24 @@ export function StudioShowcaseV2() {
                     aria-selected={active === index}
                     onClick={() => switchScenario(index)}
                     className={cn(
-                      "shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-normal transition-colors sm:px-4",
+                      "relative shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-normal transition-colors duration-300 sm:px-4",
                       active === index
-                        ? "bg-foreground text-background"
+                        ? "text-background"
                         : "text-[var(--lv2-muted)] hover:text-foreground",
                     )}
                   >
-                    {entry.tabLabel}
+                    {active === index && (
+                      <motion.span
+                        layoutId="lv2-showcase-tab-pill"
+                        transition={
+                          reduce
+                            ? { duration: 0 }
+                            : { duration: 0.42, ease: EDITORIAL_EASE }
+                        }
+                        className="absolute inset-0 rounded-full bg-foreground"
+                      />
+                    )}
+                    <span className="relative z-10">{entry.tabLabel}</span>
                   </button>
                 ))}
               </div>

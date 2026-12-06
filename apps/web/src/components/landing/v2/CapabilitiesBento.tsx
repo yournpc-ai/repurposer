@@ -29,18 +29,18 @@ function CompositingVisual({ locale }: { locale: Locale }) {
   const zh = locale === "zh"
   const keyframeEvents = zh
     ? [
-        { t: "0:00", label: "主体边缘抠像", active: false },
-        { t: "0:04", label: "动效标题置后", active: false },
+        { t: "0:00", label: "大字镂空遮罩", active: false },
+        { t: "0:04", label: "代码动态视觉", active: false },
         { t: "0:08", label: "画中画 · 38%", active: true },
-        { t: "0:12", label: "缓出推镜 1.14×", active: false },
-        { t: "0:18", label: "羽化过渡 12px", active: false },
+        { t: "0:12", label: "变速曲线 0.4×", active: false },
+        { t: "0:16", label: "胶片光晕调色", active: false },
       ]
     : [
-        { t: "0:00", label: "Subject cutout", active: false },
-        { t: "0:04", label: "Title behind mask", active: false },
+        { t: "0:00", label: "Text track matte", active: false },
+        { t: "0:04", label: "Code motion scene", active: false },
         { t: "0:08", label: "PiP insert · 38%", active: true },
-        { t: "0:12", label: "Ease-out zoom", active: false },
-        { t: "0:18", label: "Edge feather 12px", active: false },
+        { t: "0:12", label: "Speed ramp 0.4×", active: false },
+        { t: "0:16", label: "Film halation", active: false },
       ]
 
   return (
@@ -60,7 +60,7 @@ function CompositingVisual({ locale }: { locale: Locale }) {
               {/* Behind-subject kinetic typography */}
               <div className="pointer-events-none absolute inset-x-4 top-[18%] select-none">
                 <p className="font-display text-[28px] leading-[0.95] font-semibold tracking-[-0.045em] text-white/92 sm:text-[36px]">
-                  {zh ? "分层合成" : "DEPTH CUT"}
+                  {zh ? "跨层遮罩" : "TRACK MATTE"}
                 </p>
               </div>
 
@@ -183,7 +183,7 @@ function AudioMixVisual({ locale }: { locale: Locale }) {
   const channels = [
     {
       name: zh ? "人声主轨" : "Voice",
-      tag: "-14 dB",
+      tag: zh ? "J-Cut +0.4s" : "J-Cut +0.4s",
       icon: Mic,
       barTone: "bg-foreground/80",
       wave: VOICE_WAVE,
@@ -317,18 +317,18 @@ function QaReviewVisual({ locale }: { locale: Locale }) {
   const zh = locale === "zh"
   const rows = zh
     ? [
-        { t: "0:02", title: "主体抠像边缘", meta: "无溢色 · 通过", active: false },
-        { t: "0:08", title: "字幕对比度托底", meta: "7.4:1 · 通过", active: false },
-        { t: "0:15", title: "鼓点切镜对齐", meta: "误差 ±6ms", active: true },
-        { t: "0:24", title: "安全区与裁切", meta: "1080p · 无遮挡", active: false },
-        { t: "0:38", title: "成片响度校验", meta: "-16.0 LUFS", active: false },
+        { t: "0:00", title: "网页录屏体检", meta: "0 裂图 · 通过", active: false },
+        { t: "0:04", title: "跨层遮罩边缘", meta: "无杂边 · 通过", active: false },
+        { t: "0:15", title: "变速压鼓点对齐", meta: "误差 ±6ms", active: true },
+        { t: "0:24", title: "亮底字幕对比度", meta: "7.4:1 · 通过", active: false },
+        { t: "0:38", title: "四轨广播响度", meta: "-16.0 LUFS", active: false },
       ]
     : [
-        { t: "0:02", title: "Cutout alpha edge", meta: "Clean · pass", active: false },
-        { t: "0:08", title: "Caption contrast", meta: "7.4:1 · pass", active: false },
-        { t: "0:15", title: "Downbeat cut lock", meta: "±6ms delta", active: true },
-        { t: "0:24", title: "Safe-zone bounds", meta: "1080p · clear", active: false },
-        { t: "0:38", title: "Loudness target", meta: "-16.0 LUFS", active: false },
+        { t: "0:00", title: "Web capture check", meta: "0 broken · pass", active: false },
+        { t: "0:04", title: "Track matte edge", meta: "Clean · pass", active: false },
+        { t: "0:15", title: "Beat ramp lock", meta: "±6ms delta", active: true },
+        { t: "0:24", title: "Caption contrast", meta: "7.4:1 · pass", active: false },
+        { t: "0:38", title: "4-bus loudness", meta: "-16.0 LUFS", active: false },
       ]
 
   return (
@@ -436,7 +436,7 @@ function RevisionVisual({ locale }: { locale: Locale }) {
                 <p className="mt-0.5 text-[11.5px] leading-[1.48] text-foreground/85">
                   {zh ? (
                     <>
-                      第 5 秒人物前置压住标题，推镜再放慢一点。
+                      第 5 秒高光加一点暖胶片光晕，慢放压在鼓点上。
                       <span className="rounded bg-[var(--lv2-wash)] px-1 font-medium text-foreground">
                         @Rookie
                       </span>{" "}
@@ -444,7 +444,7 @@ function RevisionVisual({ locale }: { locale: Locale }) {
                     </>
                   ) : (
                     <>
-                      At 0:05 put speaker over the title and ease zoom slower.{" "}
+                      At 0:05 warm up the film halation and land the speed ramp on the beat.{" "}
                       <span className="rounded bg-[var(--lv2-wash)] px-1 font-medium text-foreground">
                         @Rookie
                       </span>
@@ -470,8 +470,8 @@ function RevisionVisual({ locale }: { locale: Locale }) {
                 </div>
                 <p className="mt-0.5 text-[11.5px] leading-[1.48] text-[var(--lv2-muted)]">
                   {zh
-                    ? "已局部重算第 2 幕抠像与关键帧，其余 10 幕未动。"
-                    : "Patched scene 2 cutout & ease curve. 10 other scenes untouched."}
+                    ? "已局部精修第 2 幕胶片调色与变速曲线，其余 10 幕未动。"
+                    : "Patched scene 2 film grade & speed curve. 10 other scenes untouched."}
                 </p>
                 <p className="mt-1 font-mono text-[11px] font-medium text-foreground">
                   {zh ? "新版本：#cut-v2 · 1080p 就绪" : "Build: #cut-v2 · 1080p ready"}

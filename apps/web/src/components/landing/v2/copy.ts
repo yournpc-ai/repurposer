@@ -9,7 +9,7 @@ export interface ShowcaseFilm {
   category: string
   title: string
   prompt: string
-  aspect: "16:9" | "9:16"
+  aspect: "16:9" | "9:16" | "1:1"
   videoUrl: string
   posterUrl?: string
   galleryItemId: LandingGalleryItem["id"]
@@ -138,12 +138,12 @@ const ZH_COPY: LandingKeptCopy = {
   hero: {
     title: "认识 Rookie，你的全自动 AI 视频剪辑师",
     subtitle:
-      "蒙版、抠像、画中画、关键帧与四轨混音——过去要堆满复杂轨道才做得出的专业效果，Rookie 在对话里一步到位，改到能直接发布为止。",
+      "电影胶片光学、大字镂空遮罩、代码级动态视觉、丝滑变速与四轨混音——集剪辑、调色与动态设计于一段对话，持续精修直到直接发布。",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
-    promoTag: "复杂轨道级能力",
+    promoTag: "剪辑 · 光学 · 动态设计",
     promoTitle: "认识 Rookie 幕后班底",
-    promoSubtitle: "导演、合成、排版、音效与审片协同出片",
+    promoSubtitle: "导演、动态视觉、胶片调色、混音与审片协同出片",
   },
   films: {
     eyebrow: "真实成片",
@@ -158,6 +158,72 @@ const ZH_COPY: LandingKeptCopy = {
     closeLightbox: "关闭预览",
     items: [
       {
+        id: "shaders-launch",
+        category: "节奏新品发布",
+        title: "Shaders 节奏新品发布大片",
+        prompt:
+          "为产品官网做一支 30 秒高能节奏新品发布片：无旁白、真鼓电贝斯踩拍、官网实采与代码动效 B-roll 交替、蒙版画中画与甩镜转场、大字逐词弹跳。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-shaders-launch-d6525251.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-d6475ac8.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "polymarket-walkthrough",
+        category: "数据平台演示",
+        title: "Polymarket 极简数据平台宣传片",
+        prompt:
+          "做一支 30 秒极简卡点产品亮点宣传片：极简科技律动与清脆 UI 音效、实时概率曲线与深度盘口代码动效、圆形聚光蒙版与利落大字卡点。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-4fbde4d9.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-poster-2b3c6f62.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "sojourn-japan",
+        category: "胶片旅拍",
+        title: "日本胶片旅拍 · Sojourn in Japan",
+        prompt:
+          "把实拍素材剪成一支胶片旅拍 Vlog：开场三连快切叠片名、局部慢放、居中圆角竖屏画中画叠加行进画面，套用富士日系胶片调色与柔光收尾。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/vlog-sojourn-japan-61b2f97d.mp4`,
+        posterUrl: `${DEMO_BASE}/vlog-sojourn-japan-poster-603d7b8a.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "sky-blue-explainer",
+        category: "手绘科普",
+        title: "为什么天空是蓝色的？",
+        prompt:
+          "用暖白纸面连续手绘图解讲透一个科学原理，配手写标注、英文旁白与逐词高亮字幕，30 秒紧凑因果链。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/explainers-sky-blue-7ef963ec.mp4`,
+        posterUrl: `${DEMO_BASE}/explainers-sky-blue-poster-448ec718.webp`,
+        galleryItemId: "knowledge-explainer",
+      },
+      {
+        id: "swiss-dynamic-grid",
+        category: "视觉设计",
+        title: "瑞士动态网格",
+        prompt:
+          "用实拍镜头做暖白纸面 3×3 细线红点网格随鼓点呼吸缩放，中段切入模糊满屏底片叠中央清晰视口与磨砂条。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/visual-craft-swiss-grid-f59bdd6e.mp4`,
+        posterUrl: `${DEMO_BASE}/visual-craft-swiss-grid-poster-0e278bcd.webp`,
+        galleryItemId: "text-animation",
+      },
+      {
+        id: "kaggle-editorial",
+        category: "暖纸社论",
+        title: "方版社论风官网宣传",
+        prompt:
+          "用暖纸色 1:1 方幅与社论网格做一支官网宣传片，无旁白，让大标题与界面细节跟随鼓点切换。",
+        aspect: "1:1",
+        videoUrl: `${DEMO_BASE}/product-promo-kaggle-editorial-af15201f.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-kaggle-editorial-poster-557219ed.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
         id: "legitevi-brand-promo",
         category: "品牌宣传片",
         title: "LegitEvi 品牌宣传片",
@@ -168,87 +234,21 @@ const ZH_COPY: LandingKeptCopy = {
         galleryItemId: "product-promo",
       },
       {
-        id: "agentveil",
-        category: "产品发布",
-        title: "AgentVeil 上线短片",
-        prompt: "用产品录屏和简介剪一支 AgentVeil 发布片，重点展示高风险操作如何审批。",
+        id: "oxvalue-swiss",
+        category: "瑞士极简演示",
+        title: "OxValue 瑞士极简风产品演示",
+        prompt:
+          "用瑞士纸面极简排版与克制留白节奏，每一拍聚焦一个核心产品界面细节，做一支清晰有说服力的演示片。",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-demo-agentveil-in-motion-420b7ffe.mp4`,
-        posterUrl: "/gallery/product-demo-agentveil-in-motion-420b7ffe.jpg",
-        galleryItemId: "product-promo",
-      },
-      {
-        id: "sojourn-japan",
-        category: "胶片旅拍",
-        title: "Sojourn in Japan",
-        prompt: "把实拍素材剪成一支胶片旅拍 Vlog：开场三连快切、局部慢放、居中竖屏画中画与富士日系胶片调色。",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/vlog-sojourn-japan-61b2f97d.mp4`,
-        posterUrl: `${DEMO_BASE}/vlog-sojourn-japan-poster-603d7b8a.webp`,
-        galleryItemId: "product-promo",
-      },
-      {
-        id: "swiss-dynamic-grid",
-        category: "蒙版与网格",
-        title: "瑞士动态网格",
-        prompt: "用实拍镜头做暖白纸面 3×3 细线红点网格，模糊满屏底片叠中央清晰视口与磨砂条。",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/visual-craft-swiss-grid-f59bdd6e.mp4`,
-        posterUrl: `${DEMO_BASE}/visual-craft-swiss-grid-poster-0e278bcd.webp`,
-        galleryItemId: "text-animation",
-      },
-      {
-        id: "genesis-type",
-        category: "文字动画",
-        title: "Genesis 品牌节奏片",
-        prompt: "把这段品牌宣言做成高对比动态文字短片，用鼓点推着文案走。",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/text-short-genesis-25aa61fa.mp4`,
-        posterUrl: "/gallery/text-short-genesis-25aa61fa.jpg",
-        galleryItemId: "text-animation",
-      },
-      {
-        id: "oxvalue-evidence",
-        category: "官网直采",
-        title: "OxValue 产品实证",
-        prompt: "根据官网链接提取核心卖点与界面画面，剪一支清晰有说服力的产品介绍。",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-oxvalue-product-evidence-e1e78348.mp4`,
-        galleryItemId: "product-promo",
-      },
-      {
-        id: "clear-rhythm",
-        category: "观点短片",
-        title: "清晰节拍文字表达",
-        prompt: "用简洁大字和明确重音，在 15 秒内讲透一个核心观点。",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/text-short-clear-rhythm-2d594025.mp4`,
-        galleryItemId: "text-animation",
-      },
-      {
-        id: "moon-explainer",
-        category: "知识讲解",
-        title: "月相为什么会变化",
-        prompt: "月球实拍配合三段简洁屏幕注释，零基础也能一眼看懂。",
-        aspect: "16:9",
-        videoUrl: "/gallery/showcase/knowledge-explainer.mp4",
-        posterUrl: "/gallery/showcase/knowledge-explainer.webp",
-        galleryItemId: "knowledge-explainer",
-      },
-      {
-        id: "oxvalue-arc",
-        category: "发布预告",
-        title: "OxValue 能量节奏篇",
-        prompt: "用更紧凑的剪切与转场音效，做一支适合社媒投放的快节奏发布预告。",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-oxvalue-energy-arc-6f210db6.mp4`,
+        videoUrl: `${DEMO_BASE}/product-promo-oxvalue-swiss-f2bc2a31.mp4`,
+        posterUrl: "/gallery/showcase/oxvalue-swiss.webp",
         galleryItemId: "product-promo",
       },
     ],
   },
   crew: {
     titleLead: "认识 Rookie 幕后班底。",
-    titleMuted: "导演、合成、混音与审片，全在一段对话里完成。",
+    titleMuted: "剪辑、动态视觉、电影调色与混音，全在一段对话里完成。",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
     roles: [
@@ -256,66 +256,66 @@ const ZH_COPY: LandingKeptCopy = {
         id: "director",
         title: "导演",
         description:
-          "读懂你的素材、文稿与官网链接，先把开场钩子、叙事结构与每一幕的视觉节奏定稳。",
+          "读懂你的素材、文稿与官网链接，先把开场钩子、叙事结构与自然声画错切（J/L-Cut）的节奏定稳。",
       },
       {
         id: "compositor",
-        title: "合成与抠像师",
+        title: "动态视觉与合成师",
         description:
-          "自动处理主体抠像、动态蒙版与画中画分屏，让人物自然前置在标题与产品画面之前。",
+          "把实拍素材与代码级动态图形、着色器视觉、跨层大字遮罩和画中画混编在同一条时间线上，直接做出发布会级画面。",
       },
       {
         id: "keyframes",
-        title: "精剪与关键帧师",
+        title: "精剪与节奏师",
         description:
-          "用丝滑的关键帧缓动曲线驱动推拉、缩放与踩点切镜，做出复杂多轨才有的镜头动感。",
+          "用非线性变速曲线、方向性动态模糊甩镜与丝滑关键帧驱动每一个切点，把动作高潮刚好压在鼓点上。",
       },
       {
         id: "typography",
-        title: "字体与排版师",
+        title: "胶片调色与排版师",
         description:
-          "按每幕明暗与景深搭配字体、分层标题与词级字幕，亮底自动加托底，每一帧清晰好读。",
+          "结合三段式电影色彩分离、红橙光晕、局部光影调整层与动态排版字幕，每一帧都有电影空气感且清晰好读。",
       },
       {
         id: "sound",
-        title: "音乐与音效师",
+        title: "声音与混音师",
         description:
-          "分别编排人声、配乐、转场音效与环境拟音，人声开口自动压低背景乐，成片响度平稳饱满。",
+          "独立编排人声、配乐、踩点音效与环境拟音，配合平滑跨切淡变与人声自动闪避，成片响度平稳饱满。",
       },
       {
         id: "qa",
         title: "审片质检员",
         description:
-          "交付前自动抽帧巡检抠像边缘、字幕对比度、画幅安全区与音量电平，先把穿帮修干净再交片。",
+          "自动体检网页录屏破图，并在交付前逐帧巡检遮罩边缘、字幕对比度、安全区与音量电平，先把穿帮修干净。",
       },
     ],
   },
   bento: {
-    title: "复杂轨道才有的效果，现在一句话就行",
+    title: "剪辑、电影光学与动态设计，现在一句话就行",
     cards: [
       {
         id: "compositing",
-        title: "蒙版、抠像、画中画与关键帧",
+        title: "代码级动态视觉、跨层遮罩与变速曲线",
         description:
-          "人物抠像前置穿插标题、画中画分屏与丝滑关键帧曲线——专业剪辑软件里最出效果的核心手法，对话里直接完成。",
+          "实拍视频与代码生成的动态视觉、大字镂空遮罩、画中画及自定义缓动曲线同轨混编——把后期工作室的看家手法搬进对话。",
       },
       {
         id: "audio-mix",
-        title: "人声、配乐、音效与拟音四轨精混",
+        title: "四轨精混、声画错切与自动闪避",
         description:
-          "四条声音轨独立控制：人声清晰突出、配乐自动避让、转场音效精准踩点，导出即达播出级响度。",
+          "人声、配乐、音效与拟音四条总线独立控制，原生支持 J/L-Cut 声画错切与鼓点踩点，导出即达播出级响度。",
       },
       {
         id: "qa-review",
-        title: "交付前自己先抽帧审片",
+        title: "素材自动体检，交付前逐帧审片",
         description:
-          "导出前自动抽帧巡检抠像边缘、亮底字幕可读性与音画同步，把明显瑕疵拦在交付之前。",
+          "采集网页自动排查破图与缺帧，导出前逐帧复核遮罩边缘、亮底字幕可读性与音画同步，把瑕疵拦在交付之前。",
       },
       {
         id: "revision",
-        title: "指哪改哪，保留每一版成片",
+        title: "指哪改哪，保留每一版不可变成片",
         description:
-          "直接说出时间点或框选画面微调标题、推镜速度或抠像，只改指定镜头，v1 与 v2 随时对照回放。",
+          "直接说出时间点或框选画面调整胶片光晕、变速曲线或遮罩细节，只重算指定一处，v1 与 v2 随时对照回放。",
       },
       {
         id: "mentions-cloud",
@@ -326,23 +326,23 @@ const ZH_COPY: LandingKeptCopy = {
     ],
   },
   workflow: {
-    titleLead: "从零散素材到复杂多轨成片，",
-    titleMuted: "Rookie 把繁琐剪辑都接过去。",
+    titleLead: "从零散素材到电影级成片，",
+    titleMuted: "Rookie 把剪辑、调色与动效一次接过去。",
     steps: [
       {
         id: "ingest",
         numeral: "01",
-        title: "读懂素材与创作目标",
+        title: "读懂素材、网页与节奏目标",
         description:
-          "上传实拍、录屏、图片、文稿或贴入官网链接。Rookie 先提炼重点卖点、品牌配色与人声气口，把整片结构理顺。",
+          "上传实拍、录屏、图片、文稿或贴入官网链接。Rookie 先做素材体检，提炼核心卖点、品牌配色与人声鼓点，把全片结构理顺。",
         linkLabel: "丢入素材试试",
       },
       {
         id: "compose",
         numeral: "02",
-        title: "编排叠层、关键帧与四轨声音",
+        title: "同轨编排实拍、代码视觉、光学与四轨声音",
         description:
-          "主体抠像、蒙版、画中画、动态字幕与四轨混音自动排布到位，快速拿出高完成度的第一版成片。",
+          "跨层大字遮罩、代码级动效视觉、胶片光晕调整层、变速曲线与四轨混音一次排布到位，快速拿出高完成度初剪。",
         linkLabel: "进入工作台",
       },
       {
@@ -350,7 +350,7 @@ const ZH_COPY: LandingKeptCopy = {
         numeral: "03",
         title: "在对话里逐帧精修",
         description:
-          "看完初剪，直接说「把人物抠出来压在标题前面」或「0:05 推镜慢一点」。Rookie 只改你指的那一处，旧版本完整留存。",
+          "看完初剪，直接说「0:08 叠一层暖胶片光晕」或「把这一段慢放刚好压在鼓点上」。Rookie 只改你指的那一处，旧版本完整留存。",
         linkLabel: "体验局部精修",
       },
       {
@@ -358,7 +358,7 @@ const ZH_COPY: LandingKeptCopy = {
         numeral: "04",
         title: "自动质检，高清 MP4 直接发布",
         description:
-          "导出前自动复核画幅安全区、字幕清晰度与音画响度，确认达标后一键下载 1080p MP4 带走发布。",
+          "导出前自动复核画幅安全区、字幕清晰度与四轨响度，确认达标后一键下载 1080p MP4 带走发布。",
         linkLabel: "开始第一支片",
       },
     ],
@@ -370,21 +370,21 @@ const ZH_COPY: LandingKeptCopy = {
     items: [
       {
         id: "experience",
-        question: "不懂剪辑软件里的蒙版、关键帧，也能做出复杂效果吗？",
+        question: "不懂剪辑、调色或动效软件，也能做出电影和发布会级效果吗？",
         answer:
-          "可以。把素材发到对话里，用大白话说想要的感觉——比如「把人物抠出来挡在大标题前面，鼓点一响切画中画对比」。蒙版、抠像、关键帧曲线和四轨混音由 Rookie 自动编排。",
+          "可以。把素材发到对话里，用大白话说想要的感觉——比如「大字镂空透出实拍画面、0:08 慢放压在鼓点上，再给高光加一点暖胶片光晕」。遮罩、动态视觉、胶片调色与四轨混音由 Rookie 自动编排。",
       },
       {
         id: "material",
         question: "手头只有链接、文字或零散片段，可以开始吗？",
         answer:
-          "可以。有现成视频、录屏、图片或文稿可以直接上传，做产品片也可以直接贴官网链接；只有一个想法也没关系，Rookie 会先和你对齐结构并说明还缺什么素材。",
+          "可以。有现成视频、录屏、图片或文稿可以直接上传，做产品片也可以直接贴官网链接；只有一个想法也没关系，Rookie 会先和你对齐结构，并用代码级动态视觉与画面设计补齐表现力。",
       },
       {
         id: "revision",
         question: "成片里只有一处不满意，可以单独改吗？",
         answer:
-          "可以在同一段对话里指出具体时间点或框选画面，比如「第 5 秒的标题换短一点，白底加个深色托底」或「把产品特写多留两秒」。其他镜头节奏保持不动，旧版本也会完整保留。",
+          "可以在同一段对话里指出具体时间点或框选画面，比如「第 5 秒加一点胶片光晕，白底字幕加深色托底」或「把这一段慢放推镜拉长一秒」。其他镜头节奏保持不动，旧版本也会完整保留。",
       },
       {
         id: "pricing",
@@ -424,12 +424,12 @@ const EN_COPY: LandingKeptCopy = {
   hero: {
     title: "Meet Rookie, your autonomous AI video editor",
     subtitle:
-      "Masks, cutouts, picture-in-picture, keyframes, and 4-bus sound — Rookie builds complex multi-track-grade edits in chat, and won't stop until the cut is ready to ship.",
+      "Film-grade optics, layered track mattes, code-driven motion visuals, speed ramps, and 4-bus sound—Rookie unites editing, grading, and motion design in one chat until the cut is ready to ship.",
     primaryCta: "Get started",
     secondaryCta: "Watch films",
-    promoTag: "Timeline-grade craft",
+    promoTag: "Edit · Grade · Motion",
     promoTitle: "Meet Rookie’s crew",
-    promoSubtitle: "Directing, compositing, typography, sound & QA in one chat",
+    promoSubtitle: "Directing, motion visuals, film optics, sound & QA in one chat",
   },
   films: {
     eyebrow: "Made with Rookie",
@@ -444,6 +444,72 @@ const EN_COPY: LandingKeptCopy = {
     closeLightbox: "Close preview",
     items: [
       {
+        id: "shaders-launch",
+        category: "Beat-Driven Launch",
+        title: "Shaders — Beat-Driven Launch",
+        prompt:
+          "Make a 30-second beat-driven product launch film with zero voiceover, live-band beat cuts, alternating live site captures and code-authored shader motion B-roll, masked PiP, whip-pan transitions, and kinetic type.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-shaders-launch-d6525251.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-d6475ac8.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "polymarket-walkthrough",
+        category: "Data Platform Promo",
+        title: "Polymarket — Live Data Platform",
+        prompt:
+          "Make a 30-second sleek promo walkthrough cut to a minimal tech groove with crisp UI clicks, alternating animated probability curves, order-book ladders, circular spotlight masks, and sharp editorial typography.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-4fbde4d9.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-poster-2b3c6f62.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "sojourn-japan",
+        category: "Film Travel Vlog",
+        title: "Sojourn in Japan",
+        prompt:
+          "Cut my travel clips into a film vlog with fast opening cuts, slow-mo scenic bridge, centered rounded vertical inset, and Fuji film grade with soft bloom.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/vlog-sojourn-japan-61b2f97d.mp4`,
+        posterUrl: `${DEMO_BASE}/vlog-sojourn-japan-poster-603d7b8a.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "sky-blue-explainer",
+        category: "Hand-Drawn Science",
+        title: "Why Is the Sky Blue?",
+        prompt:
+          "Walk through a single causal chain on warm paper—hand-drawn diagrams, handwritten labels, crisp voiceover, and word-by-word highlighted captions in a tight 30-second explainer.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/explainers-sky-blue-7ef963ec.mp4`,
+        posterUrl: `${DEMO_BASE}/explainers-sky-blue-poster-448ec718.webp`,
+        galleryItemId: "knowledge-explainer",
+      },
+      {
+        id: "swiss-dynamic-grid",
+        category: "Visual Craft",
+        title: "Swiss Dynamic Grid",
+        prompt:
+          "Frame my footage inside a warm paper 3x3 hairline grid with red accent dots that breathe on the beat, then cut to a blurred full-bleed backdrop with a crisp center viewport and frosted bar.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/visual-craft-swiss-grid-f59bdd6e.mp4`,
+        posterUrl: `${DEMO_BASE}/visual-craft-swiss-grid-poster-0e278bcd.webp`,
+        galleryItemId: "text-animation",
+      },
+      {
+        id: "kaggle-editorial",
+        category: "Warm Editorial",
+        title: "Square Editorial Website Promo",
+        prompt:
+          "Use warm paper, an editorial grid, and 1:1 square framing—cut bold headlines and site highlights directly to the music without narration.",
+        aspect: "1:1",
+        videoUrl: `${DEMO_BASE}/product-promo-kaggle-editorial-af15201f.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-kaggle-editorial-poster-557219ed.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
         id: "legitevi-brand-promo",
         category: "Brand Film",
         title: "LegitEvi Brand Promo",
@@ -454,87 +520,21 @@ const EN_COPY: LandingKeptCopy = {
         galleryItemId: "product-promo",
       },
       {
-        id: "agentveil",
-        category: "Product Launch",
-        title: "AgentVeil in Motion",
-        prompt: "Cut a short AgentVeil launch demo showing where a user approves a high-risk action.",
+        id: "oxvalue-swiss",
+        category: "Swiss Walkthrough",
+        title: "OxValue — Swiss Minimalist Walkthrough",
+        prompt:
+          "Use a Swiss grid, generous paper margins, and calm pacing—focusing on one product screen detail per beat.",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-demo-agentveil-in-motion-420b7ffe.mp4`,
-        posterUrl: "/gallery/product-demo-agentveil-in-motion-420b7ffe.jpg",
-        galleryItemId: "product-promo",
-      },
-      {
-        id: "sojourn-japan",
-        category: "Travel Film",
-        title: "Sojourn in Japan",
-        prompt: "Cut my travel clips into a film vlog with fast opening cuts, slow-mo scenic bridge, centered vertical inset, and Fuji film grade.",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/vlog-sojourn-japan-61b2f97d.mp4`,
-        posterUrl: `${DEMO_BASE}/vlog-sojourn-japan-poster-603d7b8a.webp`,
-        galleryItemId: "product-promo",
-      },
-      {
-        id: "swiss-dynamic-grid",
-        category: "Layered Masks",
-        title: "Swiss Dynamic Grid",
-        prompt: "Turn my footage into a warm paper 3x3 hairline grid with red dots, blurred backdrop, and crisp center viewport.",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/visual-craft-swiss-grid-f59bdd6e.mp4`,
-        posterUrl: `${DEMO_BASE}/visual-craft-swiss-grid-poster-0e278bcd.webp`,
-        galleryItemId: "text-animation",
-      },
-      {
-        id: "genesis-type",
-        category: "Kinetic Type",
-        title: "Genesis Brand Reel",
-        prompt: "Turn this brand manifesto into a high-contrast kinetic typography film led by percussion.",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/text-short-genesis-25aa61fa.mp4`,
-        posterUrl: "/gallery/text-short-genesis-25aa61fa.jpg",
-        galleryItemId: "text-animation",
-      },
-      {
-        id: "oxvalue-evidence",
-        category: "Website to Film",
-        title: "OxValue Product Proof",
-        prompt: "Pull key product visuals and proof points from our website into a crisp product story.",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-oxvalue-product-evidence-e1e78348.mp4`,
-        galleryItemId: "product-promo",
-      },
-      {
-        id: "clear-rhythm",
-        category: "Short Opinion",
-        title: "Clear Rhythm Type",
-        prompt: "Deliver one sharp idea in 15 seconds with decisive typography and beat-synced transitions.",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/text-short-clear-rhythm-2d594025.mp4`,
-        galleryItemId: "text-animation",
-      },
-      {
-        id: "moon-explainer",
-        category: "Explainer",
-        title: "Why Lunar Phases Shift",
-        prompt: "Pair Moon footage with three short on-screen notes anyone can follow at a glance.",
-        aspect: "16:9",
-        videoUrl: "/gallery/showcase/knowledge-explainer.mp4",
-        posterUrl: "/gallery/showcase/knowledge-explainer.webp",
-        galleryItemId: "knowledge-explainer",
-      },
-      {
-        id: "oxvalue-arc",
-        category: "Launch Teaser",
-        title: "OxValue Energy Arc",
-        prompt: "Cut a punchier, faster-paced launch teaser with studio sound cues for social feeds.",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-oxvalue-energy-arc-6f210db6.mp4`,
+        videoUrl: `${DEMO_BASE}/product-promo-oxvalue-swiss-f2bc2a31.mp4`,
+        posterUrl: "/gallery/showcase/oxvalue-swiss.webp",
         galleryItemId: "product-promo",
       },
     ],
   },
   crew: {
     titleLead: "Meet Rookie’s crew.",
-    titleMuted: "Cut, composite, score, and review in one chat.",
+    titleMuted: "Edit, animate, grade, and mix in one chat.",
     primaryCta: "Get started",
     secondaryCta: "Watch films",
     roles: [
@@ -542,66 +542,66 @@ const EN_COPY: LandingKeptCopy = {
         id: "director",
         title: "Director",
         description:
-          "Turns raw footage, scripts, and product links into a clear opening hook, scene structure, and visual rhythm before cutting a frame.",
+          "Turns raw footage, scripts, and product links into a sharp opening hook, scene arc, and natural J/L-cut pacing before cutting a frame.",
       },
       {
         id: "compositor",
-        title: "Compositor & Masking",
+        title: "Motion & Visual Coder",
         description:
-          "Builds subject cutouts, dynamic masks, and picture-in-picture layouts so speakers sit naturally in front of titles and product screens.",
+          "Composites live footage with code-driven motion graphics, shaders, text-reveal track mattes, and picture-in-picture splits on the same timeline.",
       },
       {
         id: "keyframes",
-        title: "Keyframe & Cut Editor",
+        title: "Rhythm & Speed Editor",
         description:
-          "Drives beat-locked cuts, smooth zooms, punch-ins, and eased keyframe curves—delivering complex multi-track motion without manual timeline work.",
+          "Drives beat-locked cuts, custom speed ramps, directional motion-blur whip pans, and eased keyframe curves—delivering real editorial flow.",
       },
       {
         id: "typography",
-        title: "Kinetic Typographer",
+        title: "Colorist & Typographer",
         description:
-          "Matches fonts, layered headlines, and word-level captions to each shot’s lighting and depth so every line stays sharp and readable.",
+          "Pairs split-toned film grades, halation glow, and localized light masks with layered titles and crisp captions that stay legible on every frame.",
       },
       {
         id: "sound",
         title: "Sound & Mix Designer",
         description:
-          "Mixes voice, music, transition SFX, and ambient foley on separate tracks—ducking music under speech and balancing loudness automatically.",
+          "Mixes voice, music, beat-synced SFX, and ambient foley on 4 separate buses—with smooth audio overlaps and automatic ducking to broadcast loudness.",
       },
       {
         id: "qa",
         title: "QA Reviewer",
         description:
-          "Checks frames across the cut for mask edges, caption contrast, safe margins, and audio levels—catching rough spots before delivery.",
+          "Flags broken web captures automatically and checks rendered frames for matte edges, caption contrast, safe margins, and loudness before delivery.",
       },
     ],
   },
   bento: {
-    title: "Complex multi-track edits, without the timeline",
+    title: "Cinema editing, film optics, and motion design—without the timeline",
     cards: [
       {
         id: "compositing",
-        title: "Masks, cutouts, PiP & keyframes",
+        title: "Code-driven visuals, track mattes & speed ramps",
         description:
-          "Subject cutouts in front of headlines, picture-in-picture splits, and smooth Bezier keyframe curves—all composed automatically from chat.",
+          "Mix live footage with code-generated motion visuals, text-reveal track mattes, picture-in-picture splits, and custom eased curves—keynote-grade craft from chat.",
       },
       {
         id: "audio-mix",
-        title: "Studio sound across voice, music, SFX & foley",
+        title: "4-bus sound, J/L-cuts & auto-ducking",
         description:
-          "Four separate audio layers with automatic ducking, beat-synced transition hits, and balanced broadcast loudness out of the box.",
+          "Four independent audio layers with natural J/L-cut overlaps, beat-synced hits, and automatic music ducking—balanced to broadcast loudness out of the box.",
       },
       {
         id: "qa-review",
-        title: "Reviews its own cuts before delivery",
+        title: "Capture health checks & frame-by-frame QA",
         description:
-          "Samples frames across the video to verify cutout edges, caption contrast on bright scenes, and audio sync before handing you the cut.",
+          "Catches broken web captures automatically and inspects rendered frames for matte edges, bright-scene caption contrast, and audio sync before delivery.",
       },
       {
         id: "revision",
-        title: "Point-and-revise with saved v1 / v2 versions",
+        title: "Point-and-revise with immutable v1 / v2 cuts",
         description:
-          "Call out a timestamp or region to adjust a title, zoom curve, or cutout—every earlier version stays pinned for side-by-side review.",
+          "Call out a timestamp or region to adjust film halation, speed curves, or matte details—only that moment updates while every earlier cut stays pinned.",
       },
       {
         id: "mentions-cloud",
@@ -612,23 +612,23 @@ const EN_COPY: LandingKeptCopy = {
     ],
   },
   workflow: {
-    titleLead: "From raw clips to finished cut,",
-    titleMuted: "Rookie gets the hard editing done.",
+    titleLead: "From raw clips to cinema-grade cut,",
+    titleMuted: "Rookie handles the edit, grade, and motion.",
     steps: [
       {
         id: "ingest",
         numeral: "01",
-        title: "Understand your footage and brief",
+        title: "Understand your footage, links, and pacing",
         description:
-          "Drop in footage, screen recordings, images, docs, or a website URL. Rookie pulls out key points, brand colors, and vocal beats to plan the cut.",
+          "Drop in footage, screen recordings, images, docs, or a website URL. Rookie checks capture quality, pulls key points, brand tones, and vocal beats to map the cut.",
         linkLabel: "Start with your material",
       },
       {
         id: "compose",
         numeral: "02",
-        title: "Build layers, keyframes, and sound",
+        title: "Compose footage, code visuals, film optics & sound",
         description:
-          "Subject cutouts, masks, picture-in-picture splits, kinetic typography, and four-track sound come together automatically in your first cut.",
+          "Layered track mattes, code-driven motion scenes, film halation adjustment layers, speed ramps, and four-bus sound come together automatically in your first cut.",
         linkLabel: "Open Studio",
       },
       {
@@ -636,7 +636,7 @@ const EN_COPY: LandingKeptCopy = {
         numeral: "03",
         title: "Review and refine in chat",
         description:
-          "Leave notes like “put the speaker in front of the title” or “ease the zoom slower at 0:05.” Rookie patches just that moment while keeping v1 intact.",
+          "Leave notes like “add warm halation on highlights at 0:08” or “land the speed ramp right on the downbeat.” Rookie patches just that moment while keeping v1 intact.",
         linkLabel: "Try targeted revision",
       },
       {
@@ -644,7 +644,7 @@ const EN_COPY: LandingKeptCopy = {
         numeral: "04",
         title: "Pass QA and export ready to publish",
         description:
-          "Automated frame checks verify framing, caption contrast, and audio loudness before exporting a crisp 1080p MP4 ready to publish.",
+          "Automated frame checks verify safe margins, caption contrast, and four-bus loudness before exporting a crisp 1080p MP4 ready to publish.",
         linkLabel: "Create your first cut",
       },
     ],
@@ -656,21 +656,21 @@ const EN_COPY: LandingKeptCopy = {
     items: [
       {
         id: "experience",
-        question: "Do I need to know masks, keyframes, or complex timelines?",
+        question: "Do I need to know editing, color grading, or motion software?",
         answer:
-          "No. Drop your footage into chat and describe the effect in plain language—like “cut out the speaker in front of the headline and switch to picture-in-picture on the downbeat.” Rookie builds the layers, motion curves, and audio mix for you.",
+          "No. Drop your footage into chat and describe the feel in plain language—like “reveal the live clip through bold title type, land a slow-mo speed ramp on the beat, and warm up the film highlights.” Rookie builds the layers, optics, curves, and 4-bus mix for you.",
       },
       {
         id: "material",
         question: "Can I start with just a link, script, or rough clips?",
         answer:
-          "Yes. Upload footage, screen recordings, images, or docs, or paste a website URL for a product film. If you only have an idea, Rookie helps structure the shots and tells you what material would help.",
+          "Yes. Upload footage, screen recordings, images, or docs, or paste a website URL for a product film. If you only have an idea, Rookie structures the scenes and generates code-driven motion visuals to carry the story.",
       },
       {
         id: "revision",
         question: "Can I change just one moment without re-cutting everything?",
         answer:
-          "Yes. Point to a timestamp or region in the same chat—for example, “add a dark pill behind the white-background captions at 0:12” or “hold the product close-up two seconds longer.” The rest of the edit stays intact and prior versions remain saved.",
+          "Yes. Point to a timestamp or region in the same chat—for example, “warm up the film halation at 0:05 and add dark pills behind bright captions” or “ease the speed ramp one second slower.” The rest of the edit stays intact and prior versions remain saved.",
       },
       {
         id: "pricing",

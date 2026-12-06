@@ -480,9 +480,9 @@
   );
 }
 
-/* Transform bounding box around closing CTA brand wordmark — muted Morandi mineral gradient border */
+/* Transform bounding box around closing CTA brand wordmark — muted Morandi mineral gradient border
+ * NOTE: Intentionally omits `position` so Tailwind's `absolute top-0 left-0` scroll-drag layer is never overridden. */
 .lv2-transform-box {
-  position: relative;
   background: linear-gradient(
     135deg,
     rgba(166, 134, 104, 0.08) 0%,

@@ -10,10 +10,10 @@
 
 - **Header（`LandingV2Header.tsx`）**：52px 吸顶磨砂顶栏，左侧 `LogoMark` + Rookie 字标，中间锚点导航，右侧主题/语言切换与登录入口。
 - **Hero（`LandingV2Hero.tsx` + `HeroOpticsCanvas.tsx` + `StudioShowcaseV2.tsx`）**：36px 精炼主标题与交互式双窗叠放 Studio 演示台（支持 4 个真实样片场景切换与局部修订 Tab），背后为通栏 Three.js WebGL 连续平滑日蚀扩散光晕（零紫色、无棱刺条纹，上下柔和融入页面底色）。
-- **样片跑马灯（`FilmsMarquee.tsx`）**：紧接 Hero 演示台下方无缝横向轮播真实旗舰成片（`Sojourn in Japan`、`Swiss Dynamic Grid`、`LegitEvi Brand Film` 等），点击可打开带声 Lightbox 预览（无暂停按钮，移除旧 `talking-head` 素材）。
+- **样片跑马灯（`FilmsMarquee.tsx`）**：紧接 Hero 演示台下方无缝横向轮播 `DEFAULT_SHOWCASE_DEMOS` 的 8 支最新旗舰成片（`Shaders`、`Polymarket`、`Sojourn in Japan`、`Why Is the Sky Blue?`、`Swiss Dynamic Grid`、`Square Editorial Promo`、`LegitEvi`、`OxValue Swiss`，全量配齐真实 `.webp` 封面与 `.mp4` 源，支持 `16:9` 与 `1:1` 真实画幅），点击可打开带声 Lightbox 预览。
 - **专业分工网格（`CrewSection.tsx`）**：6 列错位 2×3 网格展示 6 项核心剪辑分工；每张卡片配备真实 **3D Rotate 硬件 OLED 徽章**（底部凸耳 + 3 穿透螺丝孔 + 黑玻璃 OLED 屏 + 11×11 发光 LED 点阵图标 + 指针随动 3D 倾斜与镜面高光）。
-- **能力 Bento 网格（`CapabilitiesBento.tsx`）**：上 2 宽卡 + 下 3 等宽卡（`gap-x-2`、`aspect-[4/3]`），覆盖「蒙版/抠像/画中画/关键帧」「四轨声音混音台」「交付前逐帧 QA」「自然语言局部精修」「`@ Studio` 节点总线与云端渲染」。
-- **四步工作流（`WorkflowSteps.tsx`）**：01–04 交替双列排版，底部对齐大号步骤编号与滚动聚焦点亮；内置滚动驱动连线脉冲（01）、滚动搓动多轨播放头与实时时间码（02）、字幕选区锁定（03）、顺序勾选质检交付卡（04）。
+- **能力 Bento 网格（`CapabilitiesBento.tsx`）**：上 2 宽卡 + 下 3 等宽卡（`gap-x-2`、`aspect-[4/3]`），全面对齐终版产品架构（FCP 节奏 + Resolve 胶片光学 + AE 动态设计/代码原生视觉）：覆盖「代码级动态视觉、跨层大字遮罩与变速曲线」「四轨精混、J/L-Cut 声画错切与自动闪避」「网页录屏破图体检与交付前逐帧 QA」「自然语言定点精修（胶片光晕/变速曲线）与不可变 v1/v2」「`@ Studio` 节点总线与云端渲染」。
+- **四步工作流（`WorkflowSteps.tsx`）**：01–04 交替双列排版，底部对齐大号步骤编号与滚动聚焦点亮；内置滚动驱动连线脉冲（01）、滚动搓动多轨合成时间轴——展示 `Optics` 胶片光晕调整层 / `Motion` 代码视觉与跨层遮罩 / `Footage` 变速与甩镜 / `Voice` J-Cut / `Mix` 四轨响度（02）、光学与字幕选区锁定精修（03）、顺序勾选质检交付卡（04）。
 - **FAQ（`LandingV2Faq.tsx`）**：原生互斥 `<details>` 分组，承载真实计费与使用说明；当前展开项顶部点亮 1px 冰青发丝光束 + 4px 左侧发光锚点。
 - **收尾 CTA 与 Footer（`LandingV2Footer.tsx`）**：纯页面底色上的**裸文字双色大标题**，`Rookie` 套上剪辑软件变换选框（`1920 × 1080 · 60fps` 标签 + 8 控制点 + 指针动画，使用 **1.25px 莫兰迪矿物渐变边框**），下方接真实链接的精简 Footer。
 

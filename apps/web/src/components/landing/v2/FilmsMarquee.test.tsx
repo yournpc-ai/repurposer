@@ -41,10 +41,10 @@ describe("FilmsMarquee", () => {
       </I18nextProvider>,
     )
 
-    const cards = screen.getAllByRole("button", { name: /Watch film: AgentVeil/i })
+    const cards = screen.getAllByRole("button", { name: /Watch film: Shaders/i })
     fireEvent.click(cards[0])
 
-    const dialog = screen.getByRole("dialog", { name: "AgentVeil in Motion" })
+    const dialog = screen.getByRole("dialog", { name: "Shaders — Beat-Driven Launch" })
     expect(dialog.parentElement).toBe(document.body)
     const video = dialog.querySelector("video")
     expect(video?.controls).toBe(true)
