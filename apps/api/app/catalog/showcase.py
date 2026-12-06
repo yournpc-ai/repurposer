@@ -67,6 +67,11 @@ SHOWCASE_PRESENTATION = {
         "Open on the turntable, follow the stylus into the groove, then show the record size and the piece printed on its label.",
         "从唱盘硬件切入，跟随唱针进入音槽，收尾呈现唱片规格与盘标曲目。",
     ),
+    "product-promo-shaders-launch": (
+        "Beat-driven launch", "节奏新品发布",
+        "Zero voiceover—drive the cut on live-band drums and bass, alternating animated product canvases, parameter panels, live code splits, and a bold logo lockup.",
+        "零旁白，完全以真鼓电贝斯节拍驱动，交替呈现 3D 粒子主视觉、悬浮桌面端界面、参数面板与代码实时分屏，最终重拍品牌落版。",
+    ),
     "product-promo-kaggle-editorial": (
         "Warm editorial", "暖纸社论",
         "Use warm paper, an editorial grid and square framing. Cut headlines to the music without narration.",
@@ -146,6 +151,27 @@ SECTION_ALIASES = {
 
 
 DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
+    {
+        "slug": "product-promo-shaders-launch",
+        "section": "beat-launch",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-451f435f.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-poster-90322b72.webp",
+        "title": "Shaders — Beat-Driven Launch",
+        "title_zh": "Shaders 节奏新品发布大片",
+        "prompt": (
+            "Make a 30-second beat-driven product launch film for [website URL or product name]\n"
+            "Style & focus (optional): [optional:No voiceover, live-band launch music, animated product canvas, code/UI split, bold logo lockup]"
+        ),
+        "prompt_zh": (
+            "为 [官网网址或产品名] 做一支 30 秒节奏新品发布大片\n"
+            "风格与重点（可选）：[optional:无旁白、真鼓电贝斯踩拍、动态产品界面与代码分屏、重拍品牌落版]"
+        ),
+        "featured": True,
+        "sort_order": 9,
+        "published": True,
+        "template_reference": None,
+    },
     {
         "slug": "product-promo-kaggle-editorial",
         "section": "beat-launch",
