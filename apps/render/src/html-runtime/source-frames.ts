@@ -203,9 +203,14 @@ export async function prepareSourceFrames(bundleDir: string, spec: VideoSpec, as
     requested.set(source.digest, group);
     const mapping = { fps: spec.fps, source_start_ticks: Math.round((source.start_frame ?? 0) * SOURCE_TICKS_PER_SECOND * spec.fps.den / spec.fps.num),
       playback_rate: clip.playback_rate, source_time_curve: clip.source_time_curve };
-    const add = (frame: number) => group.refs.push({
-      frame, clipId: clip.clip_id, tick: evaluateSourceTicksAtFrame(mapping, frame - clip.start_frame),
-    });
+    const maxTicks = source.end_frame !== undefined
+      ? Math.max(0, Math.round(source.end_frame * SOURCE_TICKS_PER_SECOND * spec.fps.den / spec.fps.num) - 1)
+      : undefined;
+    const add = (frame: number) => {
+      const raw = evaluateSourceTicksAtFrame(mapping, frame - clip.start_frame);
+      const clamped = maxTicks !== undefined ? Math.max(0, Math.min(raw, maxTicks)) : Math.max(0, raw);
+      group.refs.push({ frame, clipId: clip.clip_id, tick: clamped });
+    };
     if (sampleFrames) {
       for (const frame of sampleFrames) if (clip.start_frame <= frame && frame < clip.end_frame) add(frame);
     } else {

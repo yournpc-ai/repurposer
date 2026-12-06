@@ -460,6 +460,26 @@ class SkillOption(BaseModel):
     version_number: int | None = None
 
 
+class OptionAudioRef(BaseModel):
+    """Reference to an owned/platform Music or Voice item for inline audio audition inside ask_user."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["music", "voice"]
+    id: UUID
+
+
+class OptionAudioPreview(BaseModel):
+    """Server-hydrated audio audition payload emitted to the frontend QuestionDock."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["music", "voice"]
+    id: str
+    url: str
+    duration_seconds: int | None = None
+
+
 class Option(BaseModel):
     """结构化问题中的一个选项。"""
 
@@ -480,6 +500,10 @@ class Option(BaseModel):
                 out = dict(out)
                 out.pop("description", None)
                 changed = True
+            if out.get("audio_ref") is None and "audio_ref" in out:
+                out = dict(out) if not changed else out
+                out.pop("audio_ref", None)
+                changed = True
             raw_id = out.get("id")
             if isinstance(raw_id, (int, float)) and not isinstance(raw_id, bool):
                 out = dict(out) if not changed else out
@@ -492,13 +516,18 @@ class Option(BaseModel):
         description="本题内的选项 ID。固定选项按当前工具规范使用数字，服务端管理的实体目标保留稳定 ID。"
     )
     label: str
-    # 一问拍一体化 (2026-09-27, Claude-Card parity): the option's one-line
-    # reason rides the card under the label — bare labels forced the
-    # "which do you recommend?" follow-up tax. "" on legacy rows and
-    # code-built options (asset_role) — 读容忍.
     description: str = Field(
         default="",
         description="用一行说明选择该项的理由，给出用户可以判断的结论，不展示推理过程。",
+    )
+    audio_ref: OptionAudioRef | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="可选：附带来自 search_music 或 search_voices 的音频试听引用 {kind: 'music'|'voice', id}，前端卡片直接提供内联播放按钮。",
+    )
+    audio: SkipJsonSchema[OptionAudioPreview | None] = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
     )
 
 

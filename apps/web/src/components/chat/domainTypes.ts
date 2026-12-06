@@ -33,10 +33,17 @@ export interface CandidateMemberPayload {
   instrumental?: boolean | null
 }
 
+export interface OptionAudioPreview {
+  kind: "music" | "voice"
+  id: string
+  url: string
+  duration_seconds?: number | null
+}
+
 export interface BriefQuestionItem {
   slot: string
   question: string
-  options?: { id: string; label: string; value: string | number | string[]; description?: string }[]
+  options?: { id: string; label: string; value: string | number | string[]; description?: string; audio?: OptionAudioPreview | null }[]
   recommended_id?: string | null
   allow_freeform?: boolean
   required?: boolean
@@ -142,7 +149,7 @@ export interface QuestionPayload {
   reference_images?: VisualPreviewBlock[]
   kind: "question"
   question: string
-  options?: { id: string; label: string; value?: string | null; description?: string }[]
+  options?: { id: string; label: string; value?: string | null; description?: string; audio?: OptionAudioPreview | null }[]
   allow_freeform?: boolean
   slot?: string | null
   default_path?: string

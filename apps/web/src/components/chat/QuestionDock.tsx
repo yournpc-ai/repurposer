@@ -16,7 +16,7 @@ import {
   type DecisionCardLabels,
 } from "@/components/ui/decision-card-clean"
 import { VisualPreview } from "./video/VisualPreview"
-import type { BriefAnswerItem, BriefQuestionItem, VisualPreviewBlock } from "./domainTypes"
+import type { BriefAnswerItem, BriefQuestionItem, OptionAudioPreview, VisualPreviewBlock } from "./domainTypes"
 
 /** One option on a structured question (mirrors the API's Option). */
 export interface DockOption {
@@ -24,6 +24,8 @@ export interface DockOption {
   label: string
   /** Optional one-line reason rendered muted under the label. */
   description?: string
+  /** Optional server-hydrated inline audio audition metadata (music or voice). */
+  audio?: OptionAudioPreview | null
 }
 
 interface OptionDockProps {
@@ -104,6 +106,7 @@ function OptionForm({
           title: option.label,
           summary: option.description,
           recommended: recommendedId === option.id,
+          audio: option.audio ?? undefined,
         })),
       },
     ],
@@ -163,6 +166,7 @@ function QuestionGroupForm(props: OptionDockProps) {
           title: option.label,
           summary: option.description,
           recommended: item.recommended_id === option.id,
+          audio: option.audio ?? undefined,
         })),
       })),
     [items, props.freeformDisabled, props.question],

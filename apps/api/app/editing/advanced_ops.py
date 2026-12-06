@@ -353,6 +353,45 @@ def build_insert_visual_ops(
             blend_mode=blend_mode,
         )
 
+    resolved_layer = "main" if layout_preset == "fullscreen" and layer == "below_captions" else layer
+    # Magnetic main track: absorb +/- 2-frame rounding overlaps against existing main-track neighbors
+    # instead of silently spawning a second main_2 track that breaks set_transition.
+    if resolved_layer == "main":
+        snap_tol = frames_to_ticks(2, rate, settings.fps.num, settings.fps.den)
+        main_tracks = [t for t in content.timeline.tracks if t.kind == "visual" and t.role == "main"]
+        for m_track in main_tracks:
+            prev_overlap = next(
+                (c for c in m_track.clips if c.range.start < start < c.range.end and (c.range.end - start) <= snap_tol),
+                None,
+            )
+            if prev_overlap is not None:
+                shift = prev_overlap.range.end - start
+                if end - prev_overlap.range.end > 0:
+                    start = prev_overlap.range.end
+                    if is_video and clip_source.source_range is not None:
+                        src_shift = output_ticks_to_source_ticks(shift, rate)
+                        new_src_start = clip_source.source_range.start + src_shift
+                        if new_src_start < clip_source.source_range.end:
+                            clip_source = clip_source.model_copy(
+                                update={"source_range": TimeRange(start=new_src_start, end=clip_source.source_range.end)}
+                            )
+            next_overlap = next(
+                (c for c in m_track.clips if c.range.start < end < c.range.end and (end - c.range.start) <= snap_tol),
+                None,
+            )
+            if next_overlap is not None and next_overlap.range.start > start:
+                trim_delta = end - next_overlap.range.start
+                end = next_overlap.range.start
+                if is_video and clip_source.source_range is not None:
+                    src_trim = output_ticks_to_source_ticks(trim_delta, rate)
+                    new_src_end = clip_source.source_range.end - src_trim
+                    if new_src_end > clip_source.source_range.start:
+                        clip_source = clip_source.model_copy(
+                            update={"source_range": TimeRange(start=clip_source.source_range.start, end=new_src_end)}
+                        )
+            if all(c.range.end <= start or end <= c.range.start for c in m_track.clips):
+                break
+
     clip = Clip(
         clip_id=clip_id,
         range=TimeRange(start=start, end=end),
@@ -367,7 +406,7 @@ def build_insert_visual_ops(
     if not any(b.snapshot_id == source_id for b in content.sources):
         ops.append(BindSource(op="bind_source", snapshot_id=source_id))
     track_id, track_ops = choose_visual_track_and_order(
-        content, start=start, end=end, layer="main" if layout_preset == "fullscreen" and layer == "below_captions" else layer, identity=identity
+        content, start=start, end=end, layer=resolved_layer, identity=identity
     )
     ops.extend(track_ops)
     ops.append(AddClip(op="add_clip", track_id=track_id, clip=clip))

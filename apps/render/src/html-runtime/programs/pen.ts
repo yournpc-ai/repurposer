@@ -7,23 +7,41 @@ const d3 = require("./d3.js");
 const libs = {motionMath, rough, d3};
 
 export type Surface = SVGSVGElement | HTMLCanvasElement | HTMLDivElement;
-type Timing = {width:number; height:number; fps:number; durationFrames:number; assets:Record<string,string>};
+type Timing = {
+  width: number;
+  height: number;
+  fps: number;
+  durationFrames: number;
+  sceneStartFrame?: number;
+  sceneEndFrame?: number;
+  assets: Record<string, string>;
+};
 export type Paint = (ctx: Timing & {
-  root:Surface | CanvasRenderingContext2D; canvas?:HTMLCanvasElement;
-  frame:number; progress:number; libs:typeof libs & {THREE?:typeof import("three")};
+  root: Surface | CanvasRenderingContext2D;
+  canvas?: HTMLCanvasElement;
+  ctx2d?: CanvasRenderingContext2D;
+  el: Surface;
+  frame: number;
+  progress: number;
+  localFrame: number;
+  localDurationFrames: number;
+  localProgress: number;
+  libs: typeof libs & { THREE?: typeof import("three") };
 }) => void | Promise<void>;
 
-export function authoredDraw(surface:Surface, kind:string, timing:Timing, render:Paint) {
+export function authoredDraw(surface: Surface, kind: string, timing: Timing, render: Paint) {
   const canvas = surface instanceof HTMLCanvasElement ? surface : undefined;
-  const gpu = kind === "webgl" ? canvasOf(timing.width,timing.height) : undefined;
-  const context = canvas?.getContext("2d");
-  const libraries = gpu && ROOKIE_HEAVY ? {...libs, THREE:require("three")} : libs;
+  const gpu = kind === "webgl" ? canvasOf(timing.width, timing.height) : undefined;
+  const context = canvas?.getContext("2d") ?? undefined;
+  const libraries = gpu && ROOKIE_HEAVY ? { ...libs, THREE: require("three") } : libs;
   const images = Promise.all(Object.values(timing.assets).map(url => {
     const image = new Image();
     image.src = url;
     return image.decode();
   }));
-  return async (frame:number) => {
+  const sceneStart = timing.sceneStartFrame ?? 0;
+  const sceneDur = Math.max(1, (timing.sceneEndFrame ?? timing.durationFrames) - sceneStart);
+  return async (frame: number) => {
     await images;
     context?.reset();
     // Use a fresh DOM root so frame-specific attributes, styles and children cannot leak.
@@ -35,13 +53,26 @@ export function authoredDraw(surface:Surface, kind:string, timing:Timing, render
       child.style.zIndex = "";
       surface.replaceChildren(child);
     }
-    await render({...timing, root, canvas:gpu ?? canvas, frame,
-      progress:Math.min(1,frame / Math.max(1,timing.durationFrames-1)), libs:libraries});
-    for (const animation of surface.getAnimations({subtree:true})) {
+    const localFrame = Math.max(0, frame - sceneStart);
+    const localProgress = Math.max(0, Math.min(1, localFrame / Math.max(1, sceneDur - 1)));
+    await render({
+      ...timing,
+      root,
+      canvas: gpu ?? canvas,
+      ctx2d: context,
+      el: gpu ?? surface,
+      frame,
+      progress: Math.min(1, frame / Math.max(1, timing.durationFrames - 1)),
+      localFrame,
+      localDurationFrames: sceneDur,
+      localProgress,
+      libs: libraries,
+    });
+    for (const animation of surface.getAnimations({ subtree: true })) {
       animation.pause();
       animation.currentTime = frame * 1000 / timing.fps;
     }
-    if (gpu) context!.drawImage(gpu,0,0);
+    if (gpu) context!.drawImage(gpu, 0, 0);
     await Promise.all(Array.from(surface.querySelectorAll("img"), image => image.decode()));
   };
 }

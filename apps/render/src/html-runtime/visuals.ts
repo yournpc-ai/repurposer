@@ -255,6 +255,31 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
   const grade="color_grade" in obj ? obj.color_grade : undefined;
   const effects=(grade || clip.animations.some(a=>a.property.startsWith("color_grade.") || a.property.startsWith("filter."))) &&
     gradeLayer(root,grade);
+  // Directional SVG motion blur filter for whip_pan / whip_pan_up transitions (deterministic, zero runtime alloc).
+  const hasWhipTransition = (spec.transitions ?? []).some(
+    t => (t.kind === "whip_pan" || t.kind === "whip_pan_up") && (t.from_clip_id === clip.clip_id || t.to_clip_id === clip.clip_id),
+  );
+  let dirBlurHost: SVGSVGElement | undefined;
+  let dirBlurEl: SVGFEGaussianBlurElement | undefined;
+  let dirBlurId = "";
+  if (hasWhipTransition) {
+    dirBlurId = "dirblur" + nextId++;
+    dirBlurHost = svg("svg");
+    Object.assign(dirBlurHost.style, { width: "0", height: "0", position: "absolute" });
+    const defs = svg("defs");
+    const filt = svg("filter");
+    filt.id = dirBlurId;
+    filt.setAttribute("x", "-20%");
+    filt.setAttribute("y", "-20%");
+    filt.setAttribute("width", "140%");
+    filt.setAttribute("height", "140%");
+    dirBlurEl = svg("feGaussianBlur");
+    dirBlurEl.setAttribute("stdDeviation", "0 0");
+    filt.append(dirBlurEl);
+    defs.append(filt);
+    dirBlurHost.append(defs);
+    parent.append(dirBlurHost);
+  }
   return { root, async draw(frame:number,override?:string) {
     const local=frame-clip.start_frame, progress=unit(local/Math.max(1,clip.end_frame-clip.start_frame-1));
     const offset=(prop(clip,"transform.position",local) ?? [0,0]) as Vec2;
@@ -293,11 +318,25 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
         }
         case "whip_pan":
           left += (incoming ? 1-s : -s)*spec.width;
-          if (peak > 0.04) transitionFilters.push("blur("+(5.5*peak).toFixed(2)+"px)");
+          if (peak > 0.04) {
+            if (dirBlurEl) {
+              dirBlurEl.setAttribute("stdDeviation", (18 * peak).toFixed(2) + " 0");
+              transitionFilters.push("url(#" + dirBlurId + ")");
+            } else {
+              transitionFilters.push("blur("+(5.5*peak).toFixed(2)+"px)");
+            }
+          }
           break;
         case "whip_pan_up":
           top += (incoming ? 1-s : -s)*spec.height;
-          if (peak > 0.04) transitionFilters.push("blur("+(5.5*peak).toFixed(2)+"px)");
+          if (peak > 0.04) {
+            if (dirBlurEl) {
+              dirBlurEl.setAttribute("stdDeviation", "0 " + (18 * peak).toFixed(2));
+              transitionFilters.push("url(#" + dirBlurId + ")");
+            } else {
+              transitionFilters.push("blur("+(5.5*peak).toFixed(2)+"px)");
+            }
+          }
           break;
         case "zoom_through":
           scale*=incoming ? 0.8+0.2*s : 1+0.25*s; opacity*=fade;
@@ -330,9 +369,9 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
         }
       }
     }
-    root.style.left=px(Math.round(left)); root.style.top=px(Math.round(top)); root.style.opacity=String(opacity);
+    root.style.left="0px"; root.style.top="0px"; root.style.opacity=String(opacity);
     const sx=scale*(obj.transform.flip_x?-1:1), sy=scale*(obj.transform.flip_y?-1:1);
-    root.style.transform=(sx!==1 || sy!==1 ? "scale("+sx+","+sy+")" : "")+(rot ? " rotate("+rot+"deg)" : "");
+    root.style.transform="translate3d("+left.toFixed(3)+"px,"+top.toFixed(3)+"px,0)"+(sx!==1 || sy!==1 ? " scale("+sx+","+sy+")" : "")+(rot ? " rotate("+rot+"deg)" : "");
     if(effects) effects.draw(frame,number(prop(clip,"color_grade.intensity",local),grade?.intensity ?? 1),
       number(prop(clip,"color_grade.saturation",local),grade?.saturation??0),number(prop(clip,"filter.blur",local),0),
       number(prop(clip,"filter.motion_blur",local),0), number(prop(clip,"filter.bloom",local),0));
@@ -349,5 +388,5 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
       path.style.strokeDasharray = "1";
       path.style.strokeDashoffset = String(1 - reveal);
     }
-  }, dispose(){ if(media) media.dispose(); if(effects) effects.dispose(); cloud?.dispose(); mask?.host.remove(); root.remove(); }};
+  }, dispose(){ if(media) media.dispose(); if(effects) effects.dispose(); cloud?.dispose(); mask?.host.remove(); dirBlurHost?.remove(); root.remove(); }};
 }

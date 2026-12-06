@@ -93,6 +93,7 @@ function mount(scene:Scene) {
     const draw = paint ? authoredDraw(element,decl.kind,{
       width:spec.width, height:spec.height, fps:spec.fps.num/spec.fps.den,
       durationFrames:spec.program_duration_frames ?? spec.duration_frames,
+      sceneStartFrame:scene.start_frame, sceneEndFrame:scene.end_frame,
       assets:Object.fromEntries((decl.params.asset_ids as string[]).map(id => [id,spec.program_assets![id].url])),
     },paint)
       : (frame:number) => window.__ROOKIE_PROGRAMS__[decl.asset_path](element as Surface,frame,decl.params);

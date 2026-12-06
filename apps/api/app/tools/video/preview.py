@@ -361,7 +361,15 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
             response.raise_for_status()
             return response
     except httpx.HTTPStatusError as exc:
-        detail = (exc.response.text or "").strip()[:200]
+        detail = ""
+        try:
+            body = exc.response.json()
+            if isinstance(body, dict) and body.get("error"):
+                detail = str(body["error"]).strip()[:600]
+        except Exception:
+            pass
+        if not detail:
+            detail = (exc.response.text or "").strip()[:600]
         raise ScrubTargetError(
             f"Preview renderer request failed (HTTP {exc.response.status_code}: {detail})."
             if detail else f"Preview renderer request failed (HTTP {exc.response.status_code})."

@@ -647,6 +647,7 @@ def compile_video_spec(
     from app.editing.transitions import transition_windows
     transitions = transition_windows(content, snapshots)
     by_id = {clip["clip_id"]: clip for track in tracks for clip in track["clips"]}
+    clip_by_id_raw = {c.clip_id: c for track in content.timeline.tracks for c in track.clips}
     for transition in transitions:
         cut = transition["cut_frame"]
         outgoing = by_id[transition["from_clip_id"]]
@@ -656,9 +657,18 @@ def compile_video_spec(
         outgoing["end_frame"] += after
         incoming["start_frame"] -= before
         if outgoing.get("source") and outgoing["source"].get("end_frame") is not None:
-            outgoing["source"]["end_frame"] += max(1, round(after * outgoing.get("playback_rate", 1.0))) if after else 0
+            raw_out = clip_by_id_raw.get(transition["from_clip_id"])
+            total_ticks = snapshots[raw_out.source.snapshot_id].get("duration_ticks") if raw_out and raw_out.source else None
+            max_end = (
+                ticks_to_frames(total_ticks, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den)
+                if total_ticks
+                else None
+            )
+            wanted_end = outgoing["source"]["end_frame"] + (max(1, round(after * outgoing.get("playback_rate", 1.0))) if after else 0)
+            outgoing["source"]["end_frame"] = min(wanted_end, max_end) if max_end is not None else wanted_end
         if incoming.get("source") and incoming["source"].get("start_frame") is not None:
-            incoming["source"]["start_frame"] -= max(1, round(before * incoming.get("playback_rate", 1.0))) if before else 0
+            wanted_start = incoming["source"]["start_frame"] - (max(1, round(before * incoming.get("playback_rate", 1.0))) if before else 0)
+            incoming["source"]["start_frame"] = max(0, wanted_start)
         for animation in incoming["animations"]:
             for keyframe in animation["keyframes"]:
                 keyframe["at"] += before

@@ -1,4 +1,4 @@
-import { auditProgram, compileProgram } from "./html-runtime/programs/audit";
+import { auditProgram, compileProgram, smokeTestProgram } from "./html-runtime/programs/audit";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -85,10 +85,12 @@ function failureBody(err: unknown) {
       },
     };
   }
+  const rawMessage = err instanceof Error ? err.message : "Video rendering failed";
+  const safeMessage = rawMessage.replace(/\s+/g, " ").trim().slice(0, 600) || "Video rendering failed";
   return {
     status: 500,
     body: {
-      error: err instanceof UploadError ? err.message : "Video rendering failed",
+      error: safeMessage,
       stage: err instanceof UploadError ? "upload" : "render",
       code: err instanceof UploadError ? err.code : "RENDER_FAILED",
     },
@@ -193,10 +195,11 @@ const synthesizeSfxRequestSchema = z.object({
   seed: z.number().int().min(0).max(0xffffffff).optional(),
 });
 
-app.post("/audit-scene-program", (req, res) => {
+app.post("/audit-scene-program", async (req, res) => {
   try {
     const program = auditProgram(req.body);
     compileProgram(program);
+    await smokeTestProgram(program);
     res.json({sha256: program.sha256});
   } catch (error) {
     res.status(422).json({error: error instanceof Error ? error.message : "Invalid scene program"});

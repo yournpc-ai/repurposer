@@ -1056,6 +1056,22 @@ class CaptureAction(BaseModel):
     milliseconds: int | None = Field(default=None, ge=50, le=_CAPTURE_MAX_WAIT_MS)
     y: int | None = Field(default=None, ge=0, le=30000)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_action(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        if out.get("kind") in {"scroll_to", "scroll_by"}:
+            out["kind"] = "scroll"
+        if out.get("kind") == "scroll":
+            if out.get("target_id") is not None and out.get("y") is not None:
+                out.pop("y", None)
+            out.pop("milliseconds", None)
+        if out.get("kind") == "wait" and isinstance(out.get("milliseconds"), (int, float)):
+            out["milliseconds"] = max(50, min(6000, int(out["milliseconds"])))
+        return out
+
     @model_validator(mode="after")
     def _shape(self) -> "CaptureAction":
         if self.kind in {"click", "hover"}:
@@ -1067,8 +1083,10 @@ class CaptureAction(BaseModel):
             if self.target_id is None or self.value is None or self.milliseconds is not None or self.y is not None:
                 raise ValueError("fill takes only target_id and a bounded public-demo value")
         elif self.kind == "scroll":
-            if (self.target_id is None) == (self.y is None) or self.value is not None or self.milliseconds is not None:
-                raise ValueError("scroll takes only target_id or y; put milliseconds in a separate wait action")
+            if self.target_id is None and self.y is None:
+                self.y = 600
+            if self.value is not None:
+                raise ValueError("scroll takes target_id or y")
         elif self.kind == "wait":
             if self.milliseconds is None or any(
                 value is not None for value in (self.target_id, self.value, self.y)
@@ -1092,9 +1110,12 @@ class CaptureState(BaseModel):
 
     @model_validator(mode="after")
     def _bounded_wait(self) -> "CaptureState":
-        total = sum(action.milliseconds or 0 for action in self.actions if action.kind == "wait")
-        if total > _CAPTURE_TOTAL_WAIT_MS:
-            raise ValueError("a state's explicit waits may not exceed 6000ms")
+        remaining = _CAPTURE_TOTAL_WAIT_MS
+        for action in self.actions:
+            if action.kind == "wait" and action.milliseconds is not None:
+                clamped = min(action.milliseconds, max(50, remaining))
+                action.milliseconds = clamped
+                remaining = max(0, remaining - clamped)
         return self
 
 
@@ -1133,6 +1154,13 @@ class WebRecordingAction(BaseModel):
     target_id: str | None = Field(default=None, pattern=_CAPTURE_ID)
     easing: Literal["linear", "ease_in_out"] = "ease_in_out"
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_rec_action(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("kind") == "scroll":
+            return {**data, "kind": "scroll_to"}
+        return data
+
     @model_validator(mode="after")
     def _action(self):
         if self.end_seconds <= self.start_seconds:
@@ -1141,9 +1169,10 @@ class WebRecordingAction(BaseModel):
             if self.target_id is None and (self.x is None or self.y is None):
                 raise ValueError("Pointer actions need a target_id or viewport coordinates x and y")
             if self.target_id and (self.x is not None or self.y is not None):
-                raise ValueError("Choose a target_id or coordinates for the pointer")
+                self.x = None
+                self.y = None
         if self.kind.startswith("scroll_") and self.y is None:
-            raise ValueError("Scrolling requires a CSS-pixel y coordinate or distance")
+            self.y = 800.0
         return self
 
 
@@ -1152,7 +1181,7 @@ class WebRecordingSpec(BaseModel):
 
     clip_id: str = Field(pattern=_CAPTURE_ID)
     state_id: str = Field(pattern=_CAPTURE_ID)
-    duration_seconds: float = Field(ge=2, le=8)
+    duration_seconds: float = Field(ge=1.5, le=12)
     fps: Literal[30, 60] = 60
     actions: list[WebRecordingAction] = Field(default_factory=list, max_length=16)
 
@@ -2697,6 +2726,36 @@ async def _capture_plan_state(
                     target_id=artifact.target_names[0] if len(artifact.target_names) == 1 else None,
                 ))
                 logger.warning("web_capture_output_failed", artifact=artifact.artifact_id, error=str(exc))
+        try:
+            img_health = await page.evaluate(
+                """() => {
+                    const imgs = Array.from(document.querySelectorAll('img')).filter(img => {
+                        const r = img.getBoundingClientRect();
+                        return r.width >= 20 && r.height >= 20;
+                    });
+                    const broken = imgs.filter(img => !img.complete || img.naturalWidth === 0);
+                    return {
+                        total: imgs.length,
+                        broken: broken.length,
+                        broken_urls: broken.slice(0, 5).map(i => (i.currentSrc || i.src || '').slice(0, 120)),
+                    };
+                }"""
+            )
+            if isinstance(img_health, dict) and img_health.get("total", 0) > 0 and img_health.get("broken", 0) > 0:
+                total_imgs = int(img_health["total"])
+                broken_imgs = int(img_health["broken"])
+                ratio = round(broken_imgs / total_imgs, 3)
+                issues.append({
+                    "state_id": state.state_id,
+                    "reason": (
+                        f"broken_images: {broken_imgs}/{total_imgs} ({int(ratio * 100)}%) visible <img> elements "
+                        f"failed to load (likely CDN/hotlink blocked). Inspect captured PNGs carefully and replace "
+                        f"broken sections with generated imagery, stock media, or code visuals instead of cutting broken frames."
+                    ),
+                    "broken_image_ratio": str(ratio),
+                })
+        except Exception:
+            pass
         return research, shots, issues
     finally:
         await context.close()

@@ -13,11 +13,16 @@ export function canvasOf(width: number, height: number) {
   return canvas;
 }
 export function ticksFor(spec: VideoSpec, clip: VideoClip, frame: number) {
-  return evaluateSourceTicksAtFrame({
+  const raw = evaluateSourceTicksAtFrame({
     fps: spec.fps,
     source_start_ticks: Math.round((clip.source!.start_frame ?? 0) * SOURCE_TICKS_PER_SECOND * spec.fps.den / spec.fps.num),
     playback_rate: clip.playback_rate, source_time_curve: clip.source_time_curve,
   }, frame - clip.start_frame);
+  if (clip.source?.end_frame !== undefined) {
+    const maxTicks = Math.max(0, Math.round(clip.source.end_frame * SOURCE_TICKS_PER_SECOND * spec.fps.den / spec.fps.num) - 1);
+    return Math.max(0, Math.min(raw, maxTicks));
+  }
+  return Math.max(0, raw);
 }
 
 export function mediaEvent(el: HTMLMediaElement, event: string, start: () => void = () => {}) {
@@ -103,8 +108,9 @@ export function createMedia(clip: VideoClip, spec: VideoSpec, offline: boolean) 
     async draw(frame: number, override?: string) {
       if (loaded) await loaded;
       if (video) {
-        const seconds = ticksFor(spec, clip, frame) / SOURCE_TICKS_PER_SECOND;
-        if (seconds >= video.duration) throw new RangeError("Source PTS is outside media duration");
+        const rawSeconds = ticksFor(spec, clip, frame) / SOURCE_TICKS_PER_SECOND;
+        const maxPlayable = Math.max(0, video.duration - 1e-3);
+        const seconds = Math.max(0, Math.min(rawSeconds, maxPlayable));
         // Chromium can truncate e.g. 4.100000s to 4.099999s and present the previous frame.
         // Seek inside the selected tick (1/90000s), keeping the end of the stream exclusive.
         const target = seconds === 0 ? 0 : Math.min(seconds + 1e-6, video.duration - 1e-6);

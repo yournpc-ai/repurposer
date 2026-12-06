@@ -1078,6 +1078,72 @@ class PlanTurn:
             await db.commit()
 
 
+    async def _hydrate_option_audio(self, options: list) -> tuple[list, str | None]:
+        """Validate ownership/visibility of audio_ref on ask_user options and attach playable URLs."""
+        refs = [opt.audio_ref for opt in options if getattr(opt, "audio_ref", None) is not None]
+        if not refs:
+            return options, None
+        from app.models.schemas import OptionAudioPreview
+        from app.models.tables import Music, Voice
+        from app.providers import storage
+
+        music_ids = {ref.id for ref in refs if ref.kind == "music"}
+        voice_ids = {ref.id for ref in refs if ref.kind == "voice"}
+        music_by_id: dict[UUID, Music] = {}
+        voice_by_id: dict[UUID, Voice] = {}
+        if music_ids:
+            rows = (
+                await self.db.scalars(
+                    select(Music).where(
+                        Music.id.in_(music_ids),
+                        or_(Music.scope == "platform", Music.owner_id == self.user_id),
+                    )
+                )
+            ).all()
+            music_by_id = {row.id: row for row in rows}
+        if voice_ids:
+            rows = (
+                await self.db.scalars(
+                    select(Voice).where(
+                        Voice.id.in_(voice_ids),
+                        or_(Voice.scope == "platform", Voice.owner_id == self.user_id),
+                    )
+                )
+            ).all()
+            voice_by_id = {row.id: row for row in rows}
+
+        hydrated = []
+        for opt in options:
+            ref = getattr(opt, "audio_ref", None)
+            if ref is None:
+                hydrated.append(opt)
+                continue
+            if ref.kind == "music":
+                track = music_by_id.get(ref.id)
+                if track is None or not track.file_path:
+                    return [], f"audio_ref music {ref.id} is not accessible; call search_music first and pass a valid music_id."
+                url = storage.public_url(track.file_path)
+                if not url:
+                    return [], f"audio_ref music {ref.id} has no playable preview URL."
+                preview = OptionAudioPreview(
+                    kind="music",
+                    id=str(track.id),
+                    url=url,
+                    duration_seconds=track.duration_seconds if isinstance(track.duration_seconds, int) else None,
+                )
+                hydrated.append(opt.model_copy(update={"audio": preview}))
+            else:
+                voice = voice_by_id.get(ref.id)
+                if voice is None:
+                    return [], f"audio_ref voice {ref.id} is not accessible; call search_voices first and pass a valid voice_id."
+                preview = OptionAudioPreview(
+                    kind="voice",
+                    id=str(voice.id),
+                    url=f"/api/v1/voices/{voice.id}/audio",
+                )
+                hydrated.append(opt.model_copy(update={"audio": preview}))
+        return hydrated, None
+
     async def _ask_user(self, params: PlanAskArgs, prose: str) -> str | None:
         """Dock one clarification interaction through the ask_user machinery."""
         stored = self._current_pending()
@@ -1086,6 +1152,11 @@ class PlanTurn:
         merged_brief = await self._absorb(
             params.brief, params.material_text, getattr(params, "material_urls", None),
         )
+        if params.options:
+            hydrated_opts, audio_err = await self._hydrate_option_audio(params.options)
+            if audio_err:
+                return audio_err
+            params = params.model_copy(update={"options": hydrated_opts})
         group_items = []
         group_digest = None
         if params.items:
@@ -1095,6 +1166,15 @@ class PlanTurn:
                 return str(exc)
             if not group_items:
                 return "every requested Brief field is already present; do not re-ask it"
+            hydrated_group = []
+            for item in group_items:
+                if item.options:
+                    h_opts, audio_err = await self._hydrate_option_audio(item.options)
+                    if audio_err:
+                        return audio_err
+                    item = item.model_copy(update={"options": h_opts})
+                hydrated_group.append(item)
+            group_items = hydrated_group
             group_digest = question_group_digest(group_items, merged_brief)
         if not params.question.strip():
             return "问题内容不能为空。请提供具体问题，或改用 answer 直接回复用户。"

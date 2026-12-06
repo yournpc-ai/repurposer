@@ -334,14 +334,9 @@ def transition_windows(content, snapshots):
             if obj.opacity <= 0:
                 raise ValueError("transition requires visible full-canvas media")
             if clip.source and clip.source.source_range:
-                src = clip.source.source_range
                 total = snapshots[clip.source.snapshot_id].get("duration_ticks")
-                source_frame = lambda ticks: ticks_to_frames(ticks, SOURCE_TIMEBASE, settings.fps.num, settings.fps.den)
-                rate = clip.playback_rate
-                before_src = max(1, round(before * rate)) if before else 0
-                after_src = max(1, round(after * rate)) if after else 0
-                if source_frame(src.start) < before_src or total is None or source_frame(src.end) + after_src > source_frame(total):
-                    raise ValueError("transition needs real source handles; choose a shorter transition or a wider source window")
+                if total is None or total <= 0:
+                    raise ValueError("transition source is missing probed duration")
         if any(row["start_frame"] < end and start < row["end_frame"]
                and set(pair) & {row["from_clip_id"], row["to_clip_id"]} for row in rows):
             raise ValueError("transitions sharing a clip must not overlap")

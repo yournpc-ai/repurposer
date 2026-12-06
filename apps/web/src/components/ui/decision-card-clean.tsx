@@ -19,6 +19,8 @@ import {
   ChevronRight,
   CircleHelp,
   Loader2,
+  Pause,
+  Play,
   X,
 } from "@/components/ui/icons";
 
@@ -46,6 +48,13 @@ export type DecisionBlock = {
   tone?: "ink" | "mid" | "soft";
 };
 
+export type DecisionAudio = {
+  kind: "music" | "voice";
+  id: string;
+  url: string;
+  duration_seconds?: number | null;
+};
+
 export type DecisionOption = {
   id: string;
   title: string;
@@ -53,6 +62,8 @@ export type DecisionOption = {
   summary?: string;
   /** Small neutral Recommended tag – focus starts on this row */
   recommended?: boolean;
+  /** Optional inline audio preview (music track or voice sample) */
+  audio?: DecisionAudio;
   /** pick: custom preview node or wireframe blocks */
   preview?: ReactNode;
   blocks?: DecisionBlock[];
@@ -152,6 +163,7 @@ type Row = {
   title: string;
   summary?: string;
   recommended?: boolean;
+  audio?: DecisionAudio;
   preview?: ReactNode;
   blocks?: DecisionBlock[];
   answer: DecisionAnswer;
@@ -460,6 +472,42 @@ function DecisionBody({
   });
   const box = useRef<HTMLDivElement>(null);
   const own = useRef<HTMLInputElement>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.src = "";
+        audioRef.current = null;
+      }
+    };
+  }, [d.id]);
+
+  const toggleAudio = (rowId: string, url: string) => {
+    if (playingAudioId === rowId && audioRef.current) {
+      audioRef.current.pause();
+      setPlayingAudioId(null);
+      return;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    const el = new Audio(url);
+    audioRef.current = el;
+    setPlayingAudioId(rowId);
+    el.addEventListener("ended", () => setPlayingAudioId((cur) => (cur === rowId ? null : cur)));
+    el.addEventListener("error", () => setPlayingAudioId((cur) => (cur === rowId ? null : cur)));
+    void el.play().catch(() => setPlayingAudioId((cur) => (cur === rowId ? null : cur)));
+  };
+
+  const formatAudioDuration = (seconds?: number | null) => {
+    if (!seconds || seconds <= 0) return null;
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, "0")}`;
+  };
 
   const focusRow = (i: number) => {
     setAt(i);
@@ -655,6 +703,36 @@ function DecisionBody({
                         </span>
                       )}
                     </span>
+                    {r.audio ? (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        aria-label={playingAudioId === r.id ? "Pause preview" : "Play preview"}
+                        title={playingAudioId === r.id ? "Pause" : "Preview"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          e.preventDefault();
+                          toggleAudio(r.id, r.audio!.url);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            toggleAudio(r.id, r.audio!.url);
+                          }
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-subtle,rgba(128,128,128,0.28))] bg-[var(--surface-raised,rgba(128,128,128,0.1))] px-2 py-0.5 text-[11px] font-medium text-current transition-colors hover:bg-[var(--surface-hover,rgba(128,128,128,0.2))]"
+                      >
+                        {playingAudioId === r.id ? (
+                          <Pause className="size-3" aria-hidden="true" />
+                        ) : (
+                          <Play className="size-3" aria-hidden="true" />
+                        )}
+                        {formatAudioDuration(r.audio.duration_seconds) ? (
+                          <span className="tabular-nums">{formatAudioDuration(r.audio.duration_seconds)}</span>
+                        ) : null}
+                      </span>
+                    ) : null}
                     {r.recommended && <span className="ui-dcc__tag ui-dcc__tag--row">{L.recommended}</span>}
                     {submitting && !isBatch && pickedRowId === r.id ? (
                       <Loader2 className="ui-dcc__check size-3.5 animate-spin" aria-hidden="true" />

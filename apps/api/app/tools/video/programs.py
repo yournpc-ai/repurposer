@@ -19,12 +19,12 @@ class SceneProgramArgs(BaseModel):
     asset_ids: list[UUID] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None,
                                         description="Fixed image snapshot IDs available as ctx.assets[id].")
     source: str = Field(min_length=1, max_length=524288, description=(
-        "Export function render(ctx). ctx provides root, frame (absolute), fps, durationFrames, width, height, "
-        "progress, assets and libs {motionMath, rough, d3, THREE (webgl only)}. HTML and SVG roots accept DOM, "
-        "CSS and SVG paths. Canvas2D root is a 2D context with ctx.canvas. WebGL root is a canvas. "
-        "Use frame-driven idempotent drawing and seeded rough options (note: rough.circle(cx,cy,d) and rough.ellipse(cx,cy,w,h) take center cx,cy, not top-left). "
-        "For Canvas images set crossOrigin='anonymous' before src and await decode(). "
-        "Static imports: @rookie/motion-math, roughjs, d3 (scale, shape and interpolate), their separate packages and three (webgl)."
+        "Export function render(ctx). ctx provides: localFrame (0..localDurationFrames-1, scene-local), localDurationFrames, "
+        "localProgress (0..1, scene-local — prefer these for scene animations!), plus global frame, durationFrames, progress, "
+        "fps, width, height, assets, libs {motionMath, rough, d3, THREE (webgl only)}, el (DOM element), and ctx2d (CanvasRenderingContext2D for canvas2d). "
+        "Note: for canvas2d, ctx.root === ctx.ctx2d (2D context) and ctx.canvas is the HTMLCanvasElement; for html/svg, ctx.root is the element; for webgl, ctx.root is the canvas. "
+        "Audited with a 3-frame smoke test on save. Use deterministic frame-driven drawing (no Math.random/Date/performance/fetch) and seeded rough options. "
+        "Static imports: @rookie/motion-math, roughjs, d3 (scale/shape/interpolate) and three (webgl)."
     ))
 
 
