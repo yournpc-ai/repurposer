@@ -25,6 +25,10 @@ from app.tools.video.params import narration_original_policy
 
 LEASE = timedelta(seconds=45)
 MAX_ATTEMPTS = 3
+MAX_SHOTS_PER_BATCH = 8
+MAX_VIDEO_SHOTS_PER_TURN = 12
+MAX_ACTIVE_MEDIA_JOBS_PER_USER = 12
+MAX_ACTIVE_MEDIA_JOBS_GLOBAL = 64
 VISUAL_KINDS = ("generate_image", "generate_video")
 KINDS = ("generate_voice", "generate_music", "extract_subject", *VISUAL_KINDS)
 
@@ -45,8 +49,8 @@ async def media_quote(db, kind, params, *, project):
         return PlanEstimate(total=[0, 0], per_task=[[0, 0]])
     if kind in VISUAL_KINDS and "shots" in params:
         shots = params["shots"]
-        if not 1 <= len(shots) <= 4:
-            raise ValueError("Select one to four shots.")
+        if not 1 <= len(shots) <= MAX_SHOTS_PER_BATCH:
+            raise ValueError(f"Select one to {MAX_SHOTS_PER_BATCH} shots.")
         prices = [(await media_quote(db, kind, shot, project=project)).total for shot in shots]
         return PlanEstimate(total=[sum(pair[i] for pair in prices) for i in (0, 1)], per_task=prices)
     units = {}
@@ -126,20 +130,20 @@ async def enqueue_media(db, project, receipt, params, credits):
     if kind == "generate_video":
         count = await db.scalar(select(func.count()).select_from(MediaJob).join(Message, MediaJob.receipt_id == Message.id)
                                 .where(MediaJob.kind == kind, Message.turn_id == receipt.turn_id))
-        if count >= 12:
+        if count >= MAX_VIDEO_SHOTS_PER_TURN:
             raise ValueError("This turn already reached its video shot limit.")
     active = select(MediaJob.id).where(
         MediaJob.status.in_(("queued", "running")), MediaJob.kind == kind
     )
     owned = select(Project.id).where(Project.user_id == project.user_id)
     if (
-        await db.scalar(select(func.count()).select_from(active.subquery())) >= 64
+        await db.scalar(select(func.count()).select_from(active.subquery())) >= MAX_ACTIVE_MEDIA_JOBS_GLOBAL
         or await db.scalar(
             select(func.count()).select_from(
                 active.where(MediaJob.project_id.in_(owned)).subquery()
             )
         )
-        >= 12
+        >= MAX_ACTIVE_MEDIA_JOBS_PER_USER
     ):
         raise ValueError("The media queue is full.")
     job_id = UUID(receipt.intent["editor_media"])

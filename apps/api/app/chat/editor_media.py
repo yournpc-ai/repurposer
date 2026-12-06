@@ -1,11 +1,13 @@
 """Execute media calls against the existing queue and return measured project media."""
 
 import asyncio
+from dataclasses import dataclass
 import json
-import re
+from typing import Any
 from uuid import UUID, uuid5
 
 from sqlalchemy import func, select
+import structlog
 
 from app.agents.tool_loop import ToolObservation
 from app.agents.tool_progress import current_call_id, current_group_id
@@ -16,8 +18,10 @@ from app.chat.service import (
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import canonical_json_hash
 from app.models.tables import Composition, Conversation, Message, Output, Project
-from app.pipeline.media_jobs import KINDS, enqueue_media, media_quote
+from app.pipeline.media_jobs import KINDS, MAX_VIDEO_SHOTS_PER_TURN, enqueue_media, media_quote
 from app.tools.video.audio_playback import playback_item
+
+logger = structlog.get_logger()
 
 
 def media_scope_error(name, text, statements=()):
@@ -31,26 +35,6 @@ def media_scope_error(name, text, statements=()):
     if name == "export_video" and draft_only_scope(text, statements):
         return "The request is limited to the editable draft and its preview."
     return None
-
-
-def _requests_paid_media(words, tool):
-    """Recognize a direct request for this medium; ambiguous scope uses its quote."""
-    medium_en, medium_zh = {
-        "generate_voice": (r"voiceover|voice-over|narration|recording", r"旁白|配音|录音"),
-        "generate_music": (r"music|score", r"音乐|配乐"),
-    }[tool]
-    # Conditional requests, existing material and quoted speech cannot grant
-    # a new paid operation. The user can authorize the exact quote instead.
-    if re.search(r"\b(?:if|unless|instead|existing|without|not|never|don't|avoid|whether)\b|[?？]|如果|除非|已经|不要|不用|不必|别", words, re.I):
-        return False
-    request = rf"^(?:please\s+)?(?:generate|create|record|make)\s+(?:(?:an?|the|short|new|english|chinese)\s+){{0,5}}(?:{medium_en})\b"
-    chinese = rf"^(?:请|帮我|请帮我)?(?:生成|制作|录制|录|画)(?:一(?:段|张|句)|新的|简短的|中文|英文){{0,4}}(?:{medium_zh})"
-    # Require an unambiguous end of the requested noun, e.g. “image of ...”.
-    # “Generate an image prompt” and “录制旁白的教程” ask for different work.
-    ending = r"(?:[.!。！]?\s*$|\s+(?:of|depicting|saying|reading)\s+)"
-    zh_ending = r"(?:[。！!]?\s*$|[：:，,])"
-    return bool(re.match(request + ending, words.strip(), re.I)
-                or re.match(chinese + zh_ending, words.strip()))
 
 
 async def _record_audio(db, project, receipt, result, request):
@@ -398,6 +382,67 @@ async def answer_media_permission(db, project, receipt, approved):
     return execution
 
 
+@dataclass(frozen=True)
+class _PreparedMediaSubmission:
+    params: dict[str, Any]
+    spec: Any = None
+    preview: dict[str, Any] | None = None
+    missing: list[Any] | None = None
+
+
+async def _prepare_media_submission(
+    db, *, turn, project, opening, name, args, raw_params, composition, version, version_id
+) -> _PreparedMediaSubmission:
+    if name == "export_video":
+        from app.tools.video.export import fixed_export_spec
+
+        preview = getattr(turn, "_editor_last_preview", None) or {}
+        spec, missing = await fixed_export_spec(db, project, composition, version)
+        if not missing and (
+            preview.get("composition_version_id") != version_id
+            or preview.get("content_digest") != version.content_digest
+            or not preview.get("sheet_sha256")
+            or current_group_id() and preview.get("decision") == current_group_id()
+        ):
+            raise ValueError("Inspect actual preview evidence for this version before deciding to export it.")
+        return _PreparedMediaSubmission(params=raw_params, spec=spec, preview=preview, missing=missing)
+    if name in {"generate_image", "generate_video"}:
+        if name == "generate_video":
+            from app.models.tables import MediaJob
+
+            submitted = await db.scalar(
+                select(func.count())
+                .select_from(MediaJob)
+                .join(Message, Message.id == MediaJob.receipt_id)
+                .where(Message.turn_id == opening.id, MediaJob.kind == name)
+            )
+            if submitted + len(args.shots) > MAX_VIDEO_SHOTS_PER_TURN:
+                raise ValueError(f"This turn permits at most {MAX_VIDEO_SHOTS_PER_TURN} video shots.")
+        return _PreparedMediaSubmission(params=await _visual_requests(db, project, opening, name, args.shots))
+    if name == "extract_subject":
+        from app.editing.sources import snapshot_accessible_in_project
+        from app.editing.store import content_of
+        from app.models.tables import SourceSnapshot
+
+        source_id, pinned_digest = args.source_id, None
+        if args.clip_id:
+            tracks = content_of(version).timeline.tracks if version else []
+            clip = next((c for t in tracks for c in t.clips if c.clip_id == args.clip_id), None)
+            if clip is None or not clip.source or clip.object.kind not in {"video", "image"}:
+                raise ValueError("Select a saved image or video clip with a fixed source.")
+            source_id, pinned_digest = clip.source.snapshot_id, clip.source.snapshot_digest
+        parent = await db.get(SourceSnapshot, source_id)
+        if (
+            not snapshot_accessible_in_project(parent, owner_id=turn.user_id, project_id=project.id)
+            or parent.kind not in {"video", "image"}
+            or not parent.storage_key
+            or (pinned_digest is not None and parent.digest != pinned_digest)
+        ):
+            raise ValueError("Select an accessible fixed portrait image or video.")
+        return _PreparedMediaSubmission(params={"parent_snapshot_id": str(parent.id), "digest": parent.digest})
+    return _PreparedMediaSubmission(params=raw_params)
+
+
 async def submit_editor_media(turn, name, args, composition, version, call_id, *, statements=()):
     if error := media_scope_error(name, getattr(turn, "text", ""), statements):
         raise ValueError(error)
@@ -465,46 +510,19 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             if pending and (pending.intent or {}).get("media_permission"):
                 raise ValueError("Resolve the outstanding authorization before generating more media.")
 
-            preview = None
-            spec = None
-            if name == "export_video":
-                preview = getattr(turn, "_editor_last_preview", None) or {}
-                from app.tools.video.export import export_quote, fixed_export_spec
-
-                spec, missing = await fixed_export_spec(db, project, composition, version)
-                if not missing and (preview.get("composition_version_id") != version_id
-                        or preview.get("content_digest") != version.content_digest
-                        or not preview.get("sheet_sha256")
-                        or current_group_id() and preview.get("decision") == current_group_id()):
-                    raise ValueError("Inspect actual preview evidence for this version before deciding to export it.")
-            elif name in {"generate_image", "generate_video"}:
-                if name == "generate_video":
-                    from app.models.tables import MediaJob
-
-                    submitted = await db.scalar(select(func.count()).select_from(MediaJob)
-                                                .join(Message, Message.id == MediaJob.receipt_id)
-                                                .where(Message.turn_id == opening.id, MediaJob.kind == name))
-                    if submitted + len(args.shots) > 12:
-                        raise ValueError("This turn permits at most twelve video shots.")
-                params = await _visual_requests(db, project, opening, name, args.shots)
-            elif name == "extract_subject":
-                from app.editing.sources import snapshot_accessible_in_project
-                from app.editing.store import content_of
-                from app.models.tables import SourceSnapshot
-
-                source_id, pinned_digest = args.source_id, None
-                if args.clip_id:
-                    tracks = content_of(version).timeline.tracks if version else []
-                    clip = next((c for t in tracks for c in t.clips if c.clip_id == args.clip_id), None)
-                    if clip is None or not clip.source or clip.object.kind not in {"video", "image"}:
-                        raise ValueError("Select a saved image or video clip with a fixed source.")
-                    source_id, pinned_digest = clip.source.snapshot_id, clip.source.snapshot_digest
-                parent = await db.get(SourceSnapshot, source_id)
-                if (not snapshot_accessible_in_project(parent, owner_id=turn.user_id, project_id=project.id)
-                        or parent.kind not in {"video", "image"} or not parent.storage_key
-                        or (pinned_digest is not None and parent.digest != pinned_digest)):
-                    raise ValueError("Select an accessible fixed portrait image or video.")
-                params = {"parent_snapshot_id": str(parent.id), "digest": parent.digest}
+            prepared = await _prepare_media_submission(
+                db,
+                turn=turn,
+                project=project,
+                opening=opening,
+                name=name,
+                args=args,
+                raw_params=params,
+                composition=composition,
+                version=version,
+                version_id=version_id,
+            )
+            params = prepared.params
             activity_id = await db.scalar(select(Message.id).where(
                 Message.turn_id == opening.id, Message.intent["frame"]["status"].astext == "active",
                 Message.intent["frame"]["call_id"].astext == call_id,
@@ -514,7 +532,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 intent={"editor_media": identity, "native_call_id": call_id, "fingerprint": fingerprint,
                         "composition_id": composition_id, "version_id": version_id, "tool": name,
                         **({"run_id": turn.run_id} if getattr(turn, "run_id", None) else {}),
-                        **({"export_preview": preview} if preview else {}),
+                        **({"export_preview": prepared.preview} if prepared.preview else {}),
                         "activity_id": str(activity_id) if activity_id else None},
             )
             if name == "extract_subject":
@@ -522,14 +540,16 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 await db.commit()
                 return receipt
             if name == "export_video":
-                if missing:
+                if prepared.missing:
                     receipt.intent = {**receipt.intent, "media_result": {
-                        "status": "dependencies_not_ready", "role": "export", "dependencies": missing,
+                        "status": "dependencies_not_ready", "role": "export", "dependencies": prepared.missing,
                         "error": "Resolve the missing sources, verify their timeline bindings, then preview the saved version.",
                     }}
                     await db.commit()
                     return receipt
-                estimate = await export_quote(db, spec)
+                from app.tools.video.export import export_quote
+
+                estimate = await export_quote(db, prepared.spec)
             else:
                 estimate = await media_quote(db, name, params, project=project)
             need = await resolve_confirmation_need(db, turn.user_id, estimate)
@@ -579,7 +599,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 turn_id=opening.id,
                 is_export=name == "export_video",
                 params=params,
-                spec=spec,
+                spec=prepared.spec,
                 estimate=estimate,
                 first_receipt=receipt,
             )
@@ -806,6 +826,63 @@ async def execute_generate_sfx(turn, args, composition, version):
     return observation(facts)
 
 
+async def _load_available_image_inputs(fact_items: list[dict[str, Any]]) -> list[Any]:
+    available = [
+        item
+        for item in fact_items
+        if item.get("role") == "image" and item.get("status") == "available" and item.get("snapshot_id")
+    ]
+    if not available:
+        return []
+    from app.models.tables import SourceSnapshot
+    from app.tools.video.visual_assets import visual_asset_result_images
+
+    image_entries = []
+    async with AsyncSessionLocal() as db:
+        for idx, item in enumerate(available):
+            snapshot = await db.get(SourceSnapshot, UUID(item["snapshot_id"]))
+            if snapshot is not None:
+                scene_id = "editor_image" if len(available) == 1 else f"editor_image_{idx + 1}"
+                image_entries.append({
+                    "media": {"storage_key": snapshot.storage_key, "digest": item["digest"]},
+                    "scene_id": scene_id,
+                    "snapshot": {"snapshot_id": str(snapshot.id)},
+                })
+    if not image_entries:
+        return []
+    try:
+        return await visual_asset_result_images(image_entries)
+    except Exception as exc:  # noqa: BLE001 — asset is already persisted; keep observation usable
+        logger.warning(
+            "visual_asset_preview_load_failed",
+            count=len(image_entries),
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        return []
+
+
+def _register_media_labels(turn, fact_items: list[dict[str, Any]]) -> None:
+    labels = turn.__dict__.setdefault("_editor_labels", {})
+    group_id = current_group_id()
+    for item in fact_items:
+        if group_id and item.get("snapshot_id") and not item.get("cache_hit"):
+            turn.__dict__.setdefault("_generated_in_response", {})[item["snapshot_id"]] = group_id
+        for key in (
+            "snapshot_id",
+            "asset_id",
+            "parent_snapshot_id",
+            "alignment_id",
+            "digest",
+            "music_id",
+            "analysis_digest",
+            "output_id",
+        ):
+            if value := item.get(key):
+                for token in (value, value[:8], value[:12]):
+                    labels[token] = ("这份素材", "this media")
+
+
 async def generate_media(turn, name, args, composition, version, *, statements=()):
     call_id = current_call_id()
     if not turn.turn_id or not call_id:
@@ -825,68 +902,52 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
             return ToolObservation("Awaiting authorization.", stop_after_observation=True, awaiting_authorization=True)
     if turn.on_row_append and (receipt.intent.get("export_job") or receipt.intent.get("media_job")) and not receipt.intent.get("media_result"):
         await turn.on_row_append(receipt)
+
     sibling_ids = [UUID(sid) for sid in (receipt.intent.get("sibling_receipts") or [])]
     if sibling_ids:
         async with AsyncSessionLocal() as sib_db:
             sib_rows = [await sib_db.get(Message, sid) for sid in sibling_ids]
         all_rows = [receipt, *(row for row in sib_rows if row is not None)]
-        settled = list(await asyncio.gather(*(wait_for_media_result(row, on_progress=turn.on_row_append if row.id == receipt.id else None) for row in all_rows)))
-        receipt = settled[0]
-        if turn.on_row_append:
-            for row in settled:
-                await turn.on_row_append(row)
-        if version is not None:
-            turn._inspected_version = str(version.id)
-        shot_facts = [dict(row.intent["media_result"]) for row in settled]
-        role = shot_facts[0].get("role")
-        available_shots = [f for f in shot_facts if f.get("status") == "available"]
-        images = []
-        if role == "image" and available_shots:
-            from app.models.tables import SourceSnapshot
-            from app.tools.video.visual_assets import visual_asset_result_images
+    else:
+        all_rows = [receipt]
 
-            async with AsyncSessionLocal() as db:
-                image_entries = []
-                for idx, item in enumerate(available_shots):
-                    snapshot = await db.get(SourceSnapshot, UUID(item["snapshot_id"]))
-                    if snapshot:
-                        image_entries.append({
-                            "media": {"storage_key": snapshot.storage_key, "digest": item["digest"]},
-                            "scene_id": f"editor_image_{idx + 1}", "snapshot": {"snapshot_id": str(snapshot.id)},
-                        })
-            if image_entries:
-                try:
-                    images = await visual_asset_result_images(image_entries)
-                except Exception:
-                    images = []
-        labels = turn.__dict__.setdefault("_editor_labels", {})
-        for item in shot_facts:
-            if current_group_id() and item.get("snapshot_id") and not item.get("cache_hit"):
-                turn.__dict__.setdefault("_generated_in_response", {})[item["snapshot_id"]] = current_group_id()
-            for key in ("snapshot_id", "asset_id", "digest"):
-                if item.get(key):
-                    for token in (item[key], item[key][:8], item[key][:12]):
-                        labels[token] = ("这份素材", "this media")
+    settled = list(
+        await asyncio.gather(
+            *(
+                wait_for_media_result(row, on_progress=turn.on_row_append if row.id == receipt.id else None)
+                for row in all_rows
+            )
+        )
+    )
+    receipt = settled[0]
+    if turn.on_row_append:
+        for row in settled:
+            await turn.on_row_append(row)
+    if version is not None:
+        turn._inspected_version = str(version.id)
+
+    settled_facts = [dict(row.intent["media_result"]) for row in settled]
+    _register_media_labels(turn, settled_facts)
+    images = await _load_available_image_inputs(settled_facts)
+
+    if len(settled_facts) > 1:
+        available_shots = [f for f in settled_facts if f.get("status") == "available"]
         batch_facts = {
-            "status": "available" if available_shots else shot_facts[0].get("status", "failed"),
-            "role": role,
-            "shots": shot_facts,
+            "status": "available" if available_shots else settled_facts[0].get("status", "failed"),
+            "role": settled_facts[0].get("role"),
+            "shots": settled_facts,
             "delivered_to_chat": bool(available_shots),
-            **({"error": shot_facts[0].get("error")} if not available_shots and shot_facts[0].get("error") else {}),
+            **({"error": settled_facts[0].get("error")} if not available_shots and settled_facts[0].get("error") else {}),
         }
         return ToolObservation(
             json.dumps(batch_facts),
             images=images,
             ok=bool(available_shots),
             user_error=batch_facts.get("error"),
-            provider_outcome_unknown=all(f.get("status") == "provider_unknown" for f in shot_facts),
+            provider_outcome_unknown=all(f.get("status") == "provider_unknown" for f in settled_facts),
         )
-    receipt = await wait_for_media_result(receipt, on_progress=turn.on_row_append)
-    if turn.on_row_append:
-        await turn.on_row_append(receipt)
-    if version is not None:
-        turn._inspected_version = str(version.id)
-    facts = dict(receipt.intent["media_result"])
+
+    facts = settled_facts[0]
     if facts.get("role") == "export":
         turn._editor_export = facts
         if facts.get("status") == "available" and facts.get("output_id"):
@@ -925,34 +986,14 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
                 "start_s": round(group[0].time_begin_ms / 1000, 3),
                 "end_s": round(group[-1].time_end_ms / 1000, 3),
             })
-    images = await blocked_export_images(facts, turn.project) if facts.get("status") == "quality_blocked" else []
-    if facts.get("role") == "image" and facts.get("status") == "available" and facts.get("snapshot_id"):
-        from app.models.tables import SourceSnapshot
-        from app.tools.video.visual_assets import visual_asset_result_images
-
-        async with AsyncSessionLocal() as db:
-            snapshot = await db.get(SourceSnapshot, UUID(facts["snapshot_id"]))
-        if snapshot is not None:
-            try:
-                images = await visual_asset_result_images([{
-                    "media": {"storage_key": snapshot.storage_key, "digest": facts["digest"]},
-                    "scene_id": "editor_image", "snapshot": {"snapshot_id": str(snapshot.id)},
-                }])
-            except Exception:
-                images = []
-    if current_group_id() and facts.get("snapshot_id") and not facts.get("cache_hit"):
-        turn.__dict__.setdefault("_generated_in_response", {})[facts["snapshot_id"]] = current_group_id()
+    if facts.get("status") == "quality_blocked":
+        images = await blocked_export_images(facts, turn.project)
     if facts.get("role") == "foreground":
         facts["delivered_to_chat"] = False  # The asset is in the library; the activity reports its status.
     elif facts.get("role") != "export":
         facts["delivered_to_chat"] = facts.get("status") == "available"
     else:
         facts.setdefault("delivered_to_chat", False)
-    labels = turn.__dict__.setdefault("_editor_labels", {})
-    for key in ("snapshot_id", "asset_id", "parent_snapshot_id", "alignment_id", "digest", "music_id", "analysis_digest", "output_id"):
-        if facts.get(key):
-            for token in (facts[key], facts[key][:8], facts[key][:12]):
-                labels[token] = ("这份素材", "this media")
     return ToolObservation(json.dumps(facts), images=images, ok=facts["status"] == "available",
                            user_error=facts.get("error"), provider_outcome_unknown=facts["status"] == "provider_unknown")
 

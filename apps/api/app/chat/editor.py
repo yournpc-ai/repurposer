@@ -50,6 +50,7 @@ from app.editing.temporal import resolve_temporal_target, timeline_duration
 from app.editing.timing import SOURCE_TIMEBASE, seconds_to_ticks, ticks_to_frames
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import CreativeState, PreviewWindow, VideoRangeScrubTarget, canonical_json_hash
+from app.pipeline.media_jobs import MAX_SHOTS_PER_BATCH
 from app.tools.video.programs import SceneProgramArgs, audited_program
 from app.models.tables import CompositionVersion, Message
 
@@ -372,12 +373,12 @@ class ExtractSubjectArgs(BaseModel):
 
 class GenerateImageArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    shots: list[ImageShot] = Field(min_length=1, max_length=8)
+    shots: list[ImageShot] = Field(min_length=1, max_length=MAX_SHOTS_PER_BATCH)
 
 
 class GenerateVideoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    shots: list[VideoShot] = Field(min_length=1, max_length=8)
+    shots: list[VideoShot] = Field(min_length=1, max_length=MAX_SHOTS_PER_BATCH)
 
 
 class GenerateVoiceArgs(BaseModel):
@@ -1108,10 +1109,15 @@ EDITOR_TOOLS = (
         ExtractSubjectArgs, "extractSubject",
     ),
     _editor_tool(
-        "generate_image", "Compose and quote up to four stills for approval. Saves reusable image assets and fixed sources.",
+        "generate_image",
+        f"Generate up to {MAX_SHOTS_PER_BATCH} still images in one batch. Saves reusable image assets and fixed sources.",
         GenerateImageArgs, "visualAssets",
     ),
-    _editor_tool("generate_video", "Compose and quote up to four 5–6 second H3 shots with optional first and last frames. Returns reusable library sources.", GenerateVideoArgs, "generateVideo"),
+    _editor_tool(
+        "generate_video",
+        f"Generate up to {MAX_SHOTS_PER_BATCH} 5–6 second video shots in one batch with optional first and last frames. Returns reusable library sources.",
+        GenerateVideoArgs, "generateVideo",
+    ),
     _editor_tool(
         "generate_voice",
         "Record one standalone narration clip using a permanent library voice_id (from search_voices/design_voice). Use one continuous recording for cross-scene speech, then place it with insert_audio(role='dialogue').",

@@ -905,22 +905,20 @@ async def prepare_visual_asset(
 
 
 async def visual_asset_result_images(results: list[dict[str, Any]]) -> list[Any]:
-    images = []
-    for result in results:
+    async def _load(result: dict[str, Any]) -> Any:
         media = result["media"]
         data = await storage.read(media["storage_key"])
         if hashlib.sha256(data).hexdigest() != media["digest"]:
             raise VisualAssetError("result media differs from its fixed digest")
-        images.append(
-            image_media_input(
-                data,
-                caption=(
-                    f"Actual fixed PNG for scene {result['scene_id']}; snapshot "
-                    f"{result['snapshot']['snapshot_id']}; digest {media['digest']}"
-                ),
-            )
+        return image_media_input(
+            data,
+            caption=(
+                f"Actual fixed PNG for scene {result['scene_id']}; snapshot "
+                f"{result['snapshot']['snapshot_id']}; digest {media['digest']}"
+            ),
         )
-    return images
+
+    return list(await asyncio.gather(*(_load(result) for result in results)))
 
 
 __all__ = [

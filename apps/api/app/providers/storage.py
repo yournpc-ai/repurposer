@@ -20,10 +20,12 @@ Key layout:
 
 import asyncio
 import base64
+import contextlib
 import mimetypes
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import UUID, uuid4
@@ -31,7 +33,8 @@ from uuid import UUID, uuid4
 import boto3
 import structlog
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
+from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
 from app.config import settings
 
@@ -39,6 +42,12 @@ logger = structlog.get_logger()
 
 _s3_client: Any | None = None
 _s3_download_client: Any | None = None
+
+_S3_CONNECT_TIMEOUT = 10
+_S3_READ_TIMEOUT = 25
+_S3_MAX_POOL_CONNECTIONS = 32
+_S3_RETRIES = {"max_attempts": 3, "mode": "standard"}
+_TRANSFER_MAX_ATTEMPTS = 3
 
 
 def is_local_storage() -> bool:
@@ -64,6 +73,18 @@ def local_storage_path(key: str) -> Path:
     return target
 
 
+def _s3_config(proxies: dict[str, str]) -> Config:
+    return Config(
+        signature_version="s3v4",
+        s3={"addressing_style": "virtual"},
+        proxies=proxies,
+        connect_timeout=_S3_CONNECT_TIMEOUT,
+        read_timeout=_S3_READ_TIMEOUT,
+        max_pool_connections=_S3_MAX_POOL_CONNECTIONS,
+        retries=_S3_RETRIES,
+    )
+
+
 def _get_s3_client() -> boto3.client:
     """Return a cached boto3 S3 client configured for Volcengine TOS.
 
@@ -80,11 +101,7 @@ def _get_s3_client() -> boto3.client:
             region_name=settings.s3_region,
             aws_access_key_id=settings.s3_access_key_id,
             aws_secret_access_key=settings.s3_secret_access_key,
-            config=Config(
-                signature_version="s3v4",
-                s3={"addressing_style": "virtual"},
-                proxies={},
-            ),
+            config=_s3_config({}),
         )
     return _s3_client
 
@@ -104,16 +121,85 @@ def _get_s3_download_client() -> boto3.client:
             region_name=settings.s3_region,
             aws_access_key_id=settings.s3_access_key_id,
             aws_secret_access_key=settings.s3_secret_access_key,
-            config=Config(
-                signature_version="s3v4",
-                s3={"addressing_style": "virtual"},
-                proxies={
+            config=_s3_config(
+                {
                     "http": settings.storage_get_proxy,
                     "https": settings.storage_get_proxy,
-                },
+                }
             ),
         )
     return _s3_download_client
+
+
+def _download_attempt_plan() -> list[tuple[str, Any]]:
+    """Ordered ``(route, client)`` attempts for object downloads.
+
+    When the dev-only ``storage_get_proxy`` is configured, try it first and
+    fall back to the direct client immediately if the proxy stalls or drops a
+    streaming response body (botocore never retries ``StreamingBody.read()``).
+    """
+    if settings.storage_get_proxy:
+        proxy = ("proxy", _get_s3_download_client())
+        direct = ("direct", _get_s3_client())
+        return [proxy, direct, direct]
+    direct = ("direct", _get_s3_client())
+    return [direct] * _TRANSFER_MAX_ATTEMPTS
+
+
+def _is_retryable_download_error(exc: Exception) -> bool:
+    if isinstance(exc, ClientError):
+        status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        return status in {408, 429, 500, 502, 503, 504}
+    return isinstance(exc, (BotoCoreError, Urllib3HTTPError, TimeoutError, ConnectionError))
+
+
+def _read_object_bytes(bucket: str, key: str) -> bytes:
+    plan = _download_attempt_plan()
+    for attempt, (route, client) in enumerate(plan, start=1):
+        try:
+            response = client.get_object(Bucket=bucket, Key=key)
+            with contextlib.closing(response["Body"]) as body:
+                return body.read()
+        except Exception as exc:
+            if attempt >= len(plan) or not _is_retryable_download_error(exc):
+                raise
+            next_route = plan[attempt][0]
+            logger.warning(
+                "storage_read_retry",
+                key=key,
+                route=route,
+                attempt=attempt,
+                next_route=next_route,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            if next_route == route:
+                time.sleep(0.3 * attempt)
+    raise RuntimeError("storage read retry plan exhausted")
+
+
+def _download_object_file(bucket: str, key: str, dest: str) -> None:
+    plan = _download_attempt_plan()
+    for attempt, (route, client) in enumerate(plan, start=1):
+        try:
+            client.download_file(bucket, key, dest)
+            return
+        except Exception as exc:
+            Path(dest).unlink(missing_ok=True)
+            if attempt >= len(plan) or not _is_retryable_download_error(exc):
+                raise
+            next_route = plan[attempt][0]
+            logger.warning(
+                "storage_download_retry",
+                key=key,
+                route=route,
+                attempt=attempt,
+                next_route=next_route,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            if next_route == route:
+                time.sleep(0.3 * attempt)
 
 
 def _sanitize_filename(filename: str) -> str:
@@ -458,13 +544,7 @@ async def read(key: str) -> bytes:
     """Read an object's bytes from storage."""
     if is_local_storage():
         return await asyncio.to_thread(local_storage_path(key).read_bytes)
-    client = _get_s3_download_client()
-    response = await asyncio.to_thread(
-        client.get_object,
-        Bucket=_bucket(key),
-        Key=_normalize_key(key),
-    )
-    return await asyncio.to_thread(response["Body"].read)
+    return await asyncio.to_thread(_read_object_bytes, _bucket(key), _normalize_key(key))
 
 
 async def download_to_temp(key: str | None) -> Path | None:
@@ -486,10 +566,9 @@ async def download_to_temp(key: str | None) -> Path | None:
         except Exception:
             Path(tmp_path).unlink(missing_ok=True)
             raise
-    client = _get_s3_download_client()
     try:
         await asyncio.to_thread(
-            client.download_file,
+            _download_object_file,
             _bucket(key),
             _normalize_key(key),
             tmp_path,
@@ -572,10 +651,9 @@ async def _populate_source_cache(normalized: str, dest: Path) -> Path | None:
             tmp.unlink(missing_ok=True)
             raise
     else:
-        client = _get_s3_download_client()
         try:
             await asyncio.to_thread(
-                client.download_file, _bucket(normalized), _normalize_key(normalized), str(tmp)
+                _download_object_file, _bucket(normalized), _normalize_key(normalized), str(tmp)
             )
             tmp.rename(dest)
         except Exception:
