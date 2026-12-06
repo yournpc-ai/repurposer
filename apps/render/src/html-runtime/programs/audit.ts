@@ -6,7 +6,7 @@ import { z } from "zod";
 
 export const programSubmission = z.object({
   kind: z.enum(["html", "svg", "canvas2d", "webgl"]),
-  source: z.string().min(1).max(32768),
+  source: z.string().min(1).max(524288),
 }).strict();
 
 const imports = new Set(["@rookie/motion-math", "roughjs", "d3", "d3-scale", "d3-shape", "d3-interpolate", "three"]);

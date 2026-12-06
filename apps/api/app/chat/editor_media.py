@@ -412,7 +412,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 raise ValueError(error)
             if opening.turn_state != "in_flight":
                 raise ValueError("This media request has ended.")
-            if composition:
+            if composition and name == "export_video":
                 head = await db.scalar(select(Composition.current_version_id).where(
                     Composition.id == composition.id, Composition.origin_project_id == project.id,
                     Composition.owner_id == turn.user_id,
@@ -422,7 +422,6 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             pending = await latest_pending_question(db, turn.conversation_id)
             if pending and (pending.intent or {}).get("media_permission"):
                 raise ValueError("Resolve the outstanding authorization before generating more media.")
-            from app.chat.video_turn_seats import asks_for_export
 
             preview = None
             if name == "export_video":
@@ -494,49 +493,14 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             quote = estimate.model_dump(mode="json") if estimate else None
             if not quote:
                 raise ValueError("A bounded media quote is unavailable.")
-            # Account auto-approval covers requested video/promo production
-            # (voiceover, music, visuals, and export). Non-production edits or
-            # questions still require explicit consent before spending credits.
+            # Global account confirmation preference is the single source of truth:
+            # when confirm_credits/confirm_execution is "auto" (and within the
+            # guardrail), charge and execute directly without per-tool regex gates.
             recovering = bool((opening.intent or {}).get("resumed_media"))
-            active_goal = (getattr(turn, "working", None) or {}).get("active_goal") or {}
-            resumed_delivery = bool(
-                getattr(turn, "_resumed_from_interrupted", False)
-                and active_goal.get("wants_delivery")
-                and not active_goal.get("delivered")
-            )
-            auto_production = (asks_for_export(opening.content or "") or resumed_delivery) and not recovering
-            export_needs_consent = False
-            if name == "export_video":
-                last_delivery_status = await db.scalar(
-                    select(Message.intent["media_result"]["status"].astext)
-                    .join(Conversation, Message.conversation_id == Conversation.id)
-                    .where(Conversation.project_id == project.id,
-                           Message.intent["media_result"]["composition_id"].astext == composition_id,
-                           Message.intent["media_result"]["status"].astext.in_(("quality_blocked", "available")),
-                           Message.intent["media_result"]["role"].astext == "export")
-                    .order_by(Message.created_at.desc(), Message.seq.desc()).limit(1)
-                )
-                export_needs_consent = last_delivery_status == "quality_blocked"
-            if name == "export_video" and not auto_production:
-                confirmed = (opening.intent or {}).get("video_confirmation") or {}
-                export_needs_consent = export_needs_consent or not (
-                    confirmed.get("action") == "produce" and confirmed.get("base_ref") == turn._video_base_ref
-                )
             paid = estimate.total[1] > 0
-            another_paid_call = False
-            if paid and (name == "export_video" or not auto_production):
-                another_paid_call = await db.scalar(select(Message.id).where(
-                    Message.turn_id == opening.id, Message.id != receipt.id,
-                    Message.intent["tool"].astext == name,
-                    (Message.intent.has_key("export_job") | Message.intent.has_key("media_job")
-                     | Message.intent.has_key("media_permission")),
-                ).limit(1)) is not None
             visual = name in {"generate_image", "generate_video"}
-            needs_media_consent = visual or (paid and name in KINDS and not auto_production and (
-                recovering or not _requests_paid_media(opening.content or "", name)
-            ))
             fixed_reuse = recovering and not paid and name in {"generate_voice", "generate_image"}
-            if another_paid_call or (recovering and paid) or needs_media_consent or export_needs_consent or (need.requires_confirmation and not fixed_reuse):
+            if need.requires_confirmation and not fixed_reuse:
                 zh = (project.language or "").startswith("zh")
                 text = (f"允许这次素材生成吗？最多使用 {need.quote_high} 积分。" if zh else
                         f"Authorize this media generation for up to {need.quote_high} credits?")

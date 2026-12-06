@@ -992,7 +992,7 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
         description,
         args,
         terminal=False,
-        batchable=True,
+        batchable=name != "export_video",
         independent_media=name in {"extract_subject", "generate_voice", "generate_video", "generate_image"},
         snapshot_read=name in {"inspect_timeline", "inspect_clip"},
         presentation=ToolPresentation(

@@ -797,9 +797,6 @@ class PlanTurn:
         first_write = name in WRITE_TOOLS and not getattr(self, "_timeline_has_clips", False)
         if first_write and self.pending_q is not None:
             return ToolObservation("Resolve the pending creative choices before saving the first version.", ok=False)
-        if (first_write and self._freeze_group
-                and self._freeze_group == current_group_id()):
-            return ToolObservation("Submit the first draft after the director ledger freeze completes.", ok=False)
         if name == "update_focus":
             focus_text = getattr(params, "focus", None)
             if focus_text:

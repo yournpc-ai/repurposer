@@ -18,7 +18,7 @@ class SceneProgramArgs(BaseModel):
     kind: Literal["html", "svg", "canvas2d", "webgl"]
     asset_ids: list[UUID] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None,
                                         description="Fixed image snapshot IDs available as ctx.assets[id].")
-    source: str = Field(min_length=1, max_length=32768, description=(
+    source: str = Field(min_length=1, max_length=524288, description=(
         "Export function render(ctx). ctx provides root, frame (absolute), fps, durationFrames, width, height, "
         "progress, assets and libs {motionMath, rough, d3, THREE (webgl only)}. HTML and SVG roots accept DOM, "
         "CSS and SVG paths. Canvas2D root is a 2D context with ctx.canvas. WebGL root is a canvas. "

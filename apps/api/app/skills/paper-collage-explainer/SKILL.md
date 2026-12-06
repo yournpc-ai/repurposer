@@ -1,14 +1,14 @@
 ---
 name: paper-collage-explainer
-description: Tell a story with layered clippings, handwritten marks and source excerpts.
+description: Explain concepts on warm paper with hand-drawn diagrams, layered visual motion, and bilingual handwritten annotations.
 license: Proprietary
 metadata:
   version: "1.0.0"
   prompt_placeholder:
-    en: "Turn these photos and excerpts into a paper collage that explains how they connect."
-    zh: "把这些照片和摘录剪成纸张拼贴，讲清它们之间的联系。"
+    en: "Explain this concept as a warm paper hand-drawn animated diagram."
+    zh: "用暖纸手绘动态图解讲清楚这个原理。"
 ---
 
-拼贴的说服力来自材料之间可辨认的关系。一张旧照片可以是地点证据，一行引文可以解释它；把二者摆在一起时先找到读者该看的一处细节。
+科普图解的说服力来自画面与讲解的因果同步。优先在同一舞台上让图形、光线、轨迹、标注随旁白自然生长与演变，让观众亲眼看到原理的动态过程。
 
-可试错落纸边、手写边注、分层揭页或一张安静的大图。照片用图像层，摘录用原生文字，Rough 圈画跟随口播里的指代词。需要让人像跨过纸边时，用 extract_subject 拆前景；通过 set_layer_order 调整遮挡，预览翻页时能否读完引文。
+可用暖纸底面、手写体双语标注、原生文字与动态 SceneProgram（充分利用 `rough`、`d3`、`motionMath`、`Canvas2D`/`SVG`）；若有实拍或资料照片再用图像层叠放，通过 `set_layer_order` 控制层级并全片预览核对阅读节奏。

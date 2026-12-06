@@ -75,7 +75,17 @@ def append_call(items, row_id, frame, start, zh):
     call = {
         k: frame[k] for k in ("tool_name", "detail", "receipt", "error", "duration_ms", "key") if k in frame
     }
-    call.update(id=row_id, label=label, status=frame.get("status", "completed"))
+    raw_status = frame.get("status", "completed")
+    if frame.get("call_state") == "awaiting_authorization":
+        raw_status = "awaiting_approval"
+    call.update(id=row_id, label=label, status=raw_status)
+    # Fold superseded internal retries of the same tool once a subsequent call succeeds.
+    tool_name = call.get("tool_name")
+    if tool_name and raw_status == "completed":
+        run["calls"] = [
+            c for c in run["calls"]
+            if not (c.get("tool_name") == tool_name and c.get("status") == "failed")
+        ]
     run["calls"].append(call)
     active = next((c for c in reversed(run["calls"]) if c["status"] == "active"), None)
     run["status"] = "running" if active else "thinking"

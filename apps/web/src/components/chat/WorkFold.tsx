@@ -18,11 +18,13 @@ function RunRow({ run }: { run: ActionRun }) {
         headerLabel={label}
         startedAtMs={live ? run.started_at_ms : undefined}
         elapsedLabel={!live ? formatElapsed(run.elapsed_ms) : undefined}
-        steps={run.calls.map((c) => ({
+        steps={run.calls.map((c) => {
+          const isError = c.status !== "awaiting_approval" && (Boolean(c.error) || c.status === "failed")
+          return {
           id: c.id,
           label: c.key ? t(c.key, { defaultValue: c.label }) : c.label,
-          kind: c.error || c.status === "failed" ? "error" : "step",
-          status: c.status === "active" && live ? "running" : c.error || c.status === "failed" ? "error" : "done",
+          kind: isError ? "error" : "step",
+          status: c.status === "active" && live ? "running" : isError ? "error" : "done",
           meta: c.duration_ms == null ? undefined : formatElapsed(c.duration_ms),
           detail:
             c.error || c.detail || c.receipt ? (
@@ -45,7 +47,7 @@ function RunRow({ run }: { run: ActionRun }) {
                   ))}
               </dl>
             ) : undefined,
-        }))}
+        }})}
       />
     </div>
   )

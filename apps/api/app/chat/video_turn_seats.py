@@ -565,6 +565,9 @@ async def freeze_director_ledger_seat(turn, ledger: DirectorLedger) -> ToolObser
 
 async def probe_reference_seat(db, project: Project, args: ProbeReferenceVideoArgs) -> ToolObservation:
     from app.models.schemas import MediaInput
+    from app.models.tables import SourceSnapshot
+    from app.providers import storage
+    from app.providers.llm import get_llm_client
     from app.tools.video.reference_probe import probe_reference_video
 
     try:
@@ -573,13 +576,41 @@ async def probe_reference_seat(db, project: Project, args: ProbeReferenceVideoAr
         return ToolObservation("The stored reference could not be read or decoded.", ok=False)
     except ValueError as exc:
         return ToolObservation(f"Reference video unavailable: {exc}", ok=False)
-    images = tuple(
-        MediaInput(type="image", mime="image/jpeg", caption=caption,
-                   data_url="data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"))
-        for caption, jpeg in frames
-    )
+
+    media: list[MediaInput] = []
+    sent_native_video = False
+    if (
+        get_llm_client().capabilities.supports_video_input
+        and args.start_seconds == 0
+        and args.end_seconds is None
+        and summary.get("duration_seconds", 0) <= 60
+    ):
+        snap = await db.get(SourceSnapshot, args.snapshot_id)
+        if snap and snap.storage_key:
+            try:
+                raw_video = await storage.read(snap.storage_key)
+                if raw_video and len(raw_video) <= 12 * 1024 * 1024:
+                    media.append(MediaInput(
+                        type="video",
+                        mime="video/mp4",
+                        caption="Full reference video stream (watch continuous motion, staging, and visual craft directly; read ASR words and audio_profile in JSON above for speech & rhythm).",
+                        data_url="data:video/mp4;base64," + base64.b64encode(raw_video).decode("ascii"),
+                    ))
+                    sent_native_video = True
+            except (OSError, BotoCoreError, ClientError):
+                sent_native_video = False
+
+    for caption, jpeg in frames:
+        if sent_native_video and caption.startswith("Chronological reference sheet"):
+            continue
+        media.append(MediaInput(
+            type="image", mime="image/jpeg", caption=caption,
+            data_url="data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"),
+        ))
+    if sent_native_video:
+        summary["visual_evidence_mode"] = "native_video_stream"
     text = json.dumps(summary, ensure_ascii=False)
-    return ToolObservation(text, images=images, context_lifetime="project",
+    return ToolObservation(text, images=tuple(media), context_lifetime="project",
                            context_keys=(f"snapshot:{args.snapshot_id}:{summary['snapshot_digest']}",), project_text=text)
 
 
