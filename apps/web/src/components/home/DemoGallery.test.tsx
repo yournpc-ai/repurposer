@@ -13,7 +13,7 @@ const SAMPLE_API_ITEMS = [
   {
     id: "demo-1",
     slug: "product-promo-kaggle-editorial",
-    section: "website",
+    section: "beat-launch",
     category: "product-promo",
     aspect: "1:1",
     video_url: "https://example.com/kaggle.mp4",
@@ -29,7 +29,7 @@ const SAMPLE_API_ITEMS = [
   {
     id: "demo-2",
     slug: "product-promo-legitevi",
-    section: "product-launch",
+    section: "brand-story",
     category: "product-promo",
     aspect: "16:9",
     video_url: "https://example.com/legitevi.mp4",
@@ -107,7 +107,7 @@ it("loads featured prompts in API order and hides the empty Templates tab", asyn
   const onSelect = gallery()
   const tabs = await screen.findAllByRole("radio")
   expect(tabs.map(tab => tab.textContent)).toEqual([
-    "Discover", "Product & Demo", "Explainers & Talks",
+    "Discover", "Product Promo", "Explainers & Talks",
   ])
   expect(tabs[0].getAttribute("aria-checked")).toBe("true")
   const cards = within(screen.getByRole("region", { name: "Discover" })).getAllByRole("article")
@@ -139,7 +139,7 @@ it("shows Chinese localized title and prompt when locale is zh, and includes non
   fireEvent.click(within(cards[0]).getByRole("button", { name: "拍同款 · 方版社论风官网宣传" }))
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ slug: SAMPLE_API_ITEMS[0].slug, titleZh: "方版社论风官网宣传" }))
 
-  fireEvent.click(screen.getByRole("radio", { name: "产品与演示" }))
+  fireEvent.click(screen.getByRole("radio", { name: "产品宣传" }))
   await waitFor(() => {
     expect(screen.getAllByRole("article")).toHaveLength(3)
   })
@@ -149,13 +149,13 @@ it("uses category shelves in Discover and shows subsection navigation inside a c
   gallery()
   await screen.findByRole("radio", { name: "Discover" })
   expect(screen.queryByRole("navigation")).toBeNull()
-  expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(["Product & Demo", "Explainers & Talks"])
-  const category = within(screen.getByRole("region", { name: "Product & Demo" }))
+  expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(["Product Promo", "Explainers & Talks"])
+  const category = within(screen.getByRole("region", { name: "Product Promo" }))
   expect(category.getAllByRole("article")).toHaveLength(3)
   expect(category.getByRole("button", { name: "Make a similar video · Walkthrough Only" })).toBeTruthy()
-  fireEvent.click(category.getByRole("button", { name: "Product & Demo" }))
-  expect(screen.getByRole("radio", { name: "Product & Demo" }).getAttribute("aria-checked")).toBe("true")
-  expect(screen.getByRole("navigation", { name: "Product & Demo" })).toBeTruthy()
+  fireEvent.click(category.getByRole("button", { name: "Product Promo" }))
+  expect(screen.getByRole("radio", { name: "Product Promo" }).getAttribute("aria-checked")).toBe("true")
+  expect(screen.getByRole("navigation", { name: "Product Promo" })).toBeTruthy()
   fireEvent.click(screen.getByRole("radio", { name: "Discover" }))
   expect(screen.queryByRole("navigation")).toBeNull()
   expect(screen.getByRole("region", { name: "Discover" })).toBeTruthy()
@@ -163,8 +163,8 @@ it("uses category shelves in Discover and shows subsection navigation inside a c
 
 it("shows only populated sections in catalog order", async () => {
   gallery()
-  fireEvent.click(await screen.findByRole("radio", { name: "Product & Demo" }))
-  const labels = ["Websites & brand films", "Product launches", "Picture-in-picture demos"]
+  fireEvent.click(await screen.findByRole("radio", { name: "Product Promo" }))
+  const labels = ["Beat-Driven Launch", "Narrated Brand Film", "Product Walkthrough"]
   expect(within(screen.getByRole("navigation")).getAllByRole("button").map(el => el.textContent)).toEqual(labels)
   expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(labels)
 })
@@ -215,17 +215,17 @@ it("prefills the same editor with the selected template version and editable pro
 it("reveals newly populated Vlog and Visual Craft families from the catalog response", async () => {
   const items = [...SAMPLE_API_ITEMS,
     { ...SAMPLE_API_ITEMS[1], id: "travel", category: "vlog", section: "travel", style_tag: "Film travel" },
-    { ...SAMPLE_API_ITEMS[1], id: "layers", category: "visual-craft", section: "layered-masks" }]
+    { ...SAMPLE_API_ITEMS[1], id: "layers", category: "visual-craft", section: "visual-effects" }]
   vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ items })))
   gallery()
   await screen.findByRole("radio", { name: "Vlog" })
   expect(screen.getAllByRole("radio").map(r => r.textContent)).toEqual([
-    "Discover", "Vlog", "Visual Craft", "Product & Demo", "Explainers & Talks",
+    "Discover", "Vlog", "Visual Craft", "Product Promo", "Explainers & Talks",
   ])
   fireEvent.click(screen.getByRole("radio", { name: "Vlog" }))
   expect(screen.getByRole("button", { name: "Make a similar video · Product Promo" })).toBeTruthy()
   expect(screen.queryByText(/Film travel/)).toBeNull()
-  expect(screen.queryByText("Places & picture-in-picture")).toBeNull()
+  expect(screen.queryByText("Fitness & Sports")).toBeNull()
 })
 
 it.each([
@@ -233,8 +233,8 @@ it.each([
   ["zh", "模板", "套用模板", "拍同款"],
 ] as const)("keeps templates on a single dedicated shelf in %s", async (locale, label, useTemplate, usePrompt) => {
   const prompts = [
-    ["vlog", "travel"], ["visual-craft", "layered-masks"],
-    ["product-promo", "website"], ["explainers", "visual-talks"],
+    ["vlog", "travel"], ["visual-craft", "visual-effects"],
+    ["product-promo", "beat-launch"], ["explainers", "visual-talks"],
   ].map(([category, section]) => ({ ...SAMPLE_API_ITEMS[0], id: category, category, section }))
   const templates = prompts.map((prompt, index) => ({
     ...prompt, id: `template-${prompt.id}`, title: prompt.category, title_zh: prompt.category,

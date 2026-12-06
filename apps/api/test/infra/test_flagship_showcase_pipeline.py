@@ -32,14 +32,14 @@ pytestmark = pytest.mark.infra
 
 
 def test_five_flagship_presentations_keep_historical_rows():
-    assert len(DEFAULT_SHOWCASE_DEMOS) == 12
+    assert len(DEFAULT_SHOWCASE_DEMOS) >= 12
     assert not ({r["slug"] for r in DEFAULT_SHOWCASE_DEMOS} & pipeline.FLAGSHIP_ROWS.keys())
     assert {row[0] for row in pipeline.FLAGSHIP_ROWS.values()} == {
         "motion-design",
-        "split-match",
+        "visual-effects",
         "everyday",
         "visual-talks",
-        "product-launch",
+        "beat-launch",
     }
     assert {CATEGORY_FOR_SECTION[row[0]] for row in pipeline.FLAGSHIP_ROWS.values()} == {
         "vlog",

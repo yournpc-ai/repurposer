@@ -1880,7 +1880,7 @@ FLAGSHIP_ROWS = {
         "用上传的镜头编排动态标题：[主标题]。",
     ),
     "visual-craft-split-match": (
-        "split-match",
+        "visual-effects",
         "16:9",
         "Circles in Motion",
         "圆形之间",
@@ -1904,7 +1904,7 @@ FLAGSHIP_ROWS = {
         "为原声讲解中的[一个核心观点]配上图解。",
     ),
     "product-promo-flagship-launch": (
-        "product-launch",
+        "beat-launch",
         "16:9",
         "Hardware in Focus",
         "设计细部发布",

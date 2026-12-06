@@ -23,10 +23,10 @@ from app.providers import storage
 DEMO_TOS_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs"
 
 SHOWCASE_SECTIONS = {
-    "vlog": ("travel", "everyday", "places"),
-    "visual-craft": ("motion-design", "layered-masks", "split-match"),
-    "product-promo": ("website", "walkthrough", "product-launch"),
-    "explainers": ("visual-talks", "concepts"),
+    "vlog": ("travel", "fitness", "everyday"),
+    "visual-craft": ("motion-design", "visual-effects", "festive"),
+    "product-promo": ("beat-launch", "brand-story", "walkthrough"),
+    "explainers": ("concepts", "visual-talks"),
 }
 CATEGORY_FOR_SECTION = {section: family for family, sections in SHOWCASE_SECTIONS.items() for section in sections}
 
@@ -132,15 +132,23 @@ SHOWCASE_PRESENTATION = {
 # Published rows may still carry the original curation identifiers. Translate on read
 # so an upgrade or downgrade never rewrites an operator's section assignment.
 SECTION_ALIASES = {
-    "opinion-talking-head": "visual-talks", "interviews": "visual-talks",
-    "research-report": "concepts", "announcements": "motion-design", "opinions": "motion-design",
+    "opinion-talking-head": "visual-talks",
+    "interviews": "visual-talks",
+    "research-report": "concepts",
+    "announcements": "motion-design",
+    "opinions": "motion-design",
+    "places": "everyday",
+    "layered-masks": "visual-effects",
+    "split-match": "visual-effects",
+    "product-launch": "beat-launch",
+    "website": "brand-story",
 }
 
 
 DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
     {
         "slug": "product-promo-kaggle-editorial",
-        "section": "website",
+        "section": "beat-launch",
         "aspect": "1:1",
         "video_url": f"{DEMO_TOS_BASE}/product-promo-kaggle-editorial-af15201f.mp4",
         "poster_url": f"{DEMO_TOS_BASE}/product-promo-kaggle-editorial-poster-557219ed.webp",
@@ -224,7 +232,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
     },
     {
         "slug": "visual-craft-swiss-grid",
-        "section": "layered-masks",
+        "section": "visual-effects",
         "aspect": "16:9",
         "video_url": f"{DEMO_TOS_BASE}/visual-craft-swiss-grid-f59bdd6e.mp4",
         "poster_url": f"{DEMO_TOS_BASE}/visual-craft-swiss-grid-poster-0e278bcd.webp",
@@ -245,7 +253,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
     },
     {
         "slug": "product-promo-legitevi",
-        "section": "product-launch",
+        "section": "brand-story",
         "aspect": "16:9",
         "video_url": f"{DEMO_TOS_BASE}/product-promo-legitevi-49082075.mp4",
         "poster_url": "/gallery/showcase/product-promo.webp",
@@ -350,7 +358,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
     },
     {
         "slug": "product-promo-oxvalue-product-evidence",
-        "section": "website",
+        "section": "walkthrough",
         "aspect": "16:9",
         "video_url": f"{DEMO_TOS_BASE}/product-promo-oxvalue-product-evidence-e1e78348.mp4",
         "poster_url": None,
@@ -371,7 +379,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
     },
     {
         "slug": "product-promo-oxvalue-energy-arc",
-        "section": "website",
+        "section": "beat-launch",
         "aspect": "16:9",
         "video_url": f"{DEMO_TOS_BASE}/product-promo-oxvalue-energy-arc-6f210db6.mp4",
         "poster_url": None,
