@@ -1,5 +1,5 @@
 """Centered transitions over adjacent opaque media, with real source handles."""
-from app.editing.schemas import ImageObject, Transform, VideoObject, WebObject
+from app.editing.schemas import ImageObject, VideoObject, WebObject
 from app.editing.timing import SOURCE_TIMEBASE, ticks_to_frames
 
 
@@ -35,10 +35,8 @@ def transition_windows(content, snapshots):
             box = obj.layout
             if (box.x, box.y, box.width, box.height) != (0, 0, settings.width, settings.height) or obj.fit != "cover":
                 raise ValueError("transition requires full-canvas opaque media with cover fit")
-            if obj.opacity != 1 or obj.transform != Transform() or any(
-                animation.property != "audio.gain" for animation in clip.animations
-            ):
-                raise ValueError("transition requires opaque full-canvas media without external visual transforms or opacity animation")
+            if obj.opacity <= 0:
+                raise ValueError("transition requires visible full-canvas media")
             if clip.source and clip.source.source_range:
                 src = clip.source.source_range
                 total = snapshots[clip.source.snapshot_id].get("duration_ticks")

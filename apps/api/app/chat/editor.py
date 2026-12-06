@@ -682,7 +682,7 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
     )
     preset_id: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
         default=None,
-        description="Text style ID selected with search_text_presets (Top 10 styles).",
+        description="Optional text style preset from search_text_presets—pick one if it fits the vibe, or omit completely and style font/color/size/motion freely yourself.",
     )
     font_id: FontId | None = Field(
         default=None,
@@ -760,7 +760,7 @@ class EditTextArgs(_EditorTextTreatment):
     )
     preset_id: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
         default=None,
-        description="Text style ID selected with search_text_presets (Top 10 styles).",
+        description="Optional text style preset from search_text_presets—pick one if it fits the vibe, or omit completely and style font/color/size/motion freely yourself.",
     )
     font_id: FontId | None = Field(
         default=None,
