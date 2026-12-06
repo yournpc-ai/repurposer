@@ -1096,7 +1096,12 @@ class PlanTurn:
                 await self.db.scalars(
                     select(Music).where(
                         Music.id.in_(music_ids),
-                        or_(Music.scope == "platform", Music.owner_id == self.user_id),
+                        Music.status != "archived",
+                        or_(
+                            Music.scope == "platform",
+                            Music.is_public.is_(True),
+                            Music.generated_by_user_id == self.user_id,
+                        ),
                     )
                 )
             ).all()
