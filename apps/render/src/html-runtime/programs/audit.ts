@@ -24,10 +24,11 @@ export function auditProgram(input: unknown) {
     throw new Error("Export a render(ctx) function");
 
   function checkLiteral(value:unknown) {
-    // DOM namespace identifiers do not resolve or request a resource.
-    if (typeof value === "string" && external.test(value) &&
-        value !== "http://www.w3.org/2000/svg" && value !== "http://www.w3.org/1999/xlink")
-      throw new Error("External URL in scene program");
+    // DOM namespace identifiers do not resolve or request a resource, including inline xmlns attributes.
+    if (typeof value === "string") {
+      const stripped = value.replaceAll("http://www.w3.org/2000/svg", "").replaceAll("http://www.w3.org/1999/xlink", "");
+      if (external.test(stripped)) throw new Error("External URL in scene program");
+    }
   }
   function visit(node: AnyNode) {
     switch (node.type) {
