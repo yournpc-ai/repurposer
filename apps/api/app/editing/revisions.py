@@ -44,6 +44,7 @@ from app.editing.schemas import (
     TextStyle,
     TimeRange,
     Track,
+    Transform,
     VideoObject,
     speech_text_digest,
 )
@@ -1424,6 +1425,19 @@ def _extract_karaoke_highlight_color(clip: Clip, base_color: str) -> str | None:
     return None
 
 
+def _normalized_text_layout(width: int, height: int, box: dict[str, float]) -> LayoutBox:
+    bx = max(0.0, min(1.0, float(box["x"])))
+    by = max(0.0, min(1.0, float(box["y"])))
+    bw = max(0.02, min(1.0 - bx, float(box["width"])))
+    bh = max(0.02, min(1.0 - by, float(box["height"])))
+    return LayoutBox(
+        x=round(bx * width, 2),
+        y=round(by * height, 2),
+        width=max(24.0, round(bw * width, 2)),
+        height=max(24.0, round(bh * height, 2)),
+    )
+
+
 def insert_text_ops(
     content: CompositionContent,
     *,
@@ -1436,6 +1450,8 @@ def insert_text_ops(
     role: Literal["title", "caption"] = "title",
     treatment: dict[str, Any] | None = None,
     position: TextPosition | None = None,
+    box: dict[str, float] | None = None,
+    rotation: float | None = None,
     preset_id: str | None = None,
     font_id: FontId | None = None,
     font_size: int | None = None,
@@ -1453,8 +1469,10 @@ def insert_text_ops(
         preset_id = preset_id or content.settings.caption_preset
     canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
     eff_position = position if position is not None else _default_position(role, canonical_preset)
-    layout = text_safe_layout(
-        content.settings.width, content.settings.height, eff_position, role=role
+    layout = (
+        _normalized_text_layout(content.settings.width, content.settings.height, box)
+        if box is not None
+        else text_safe_layout(content.settings.width, content.settings.height, eff_position, role=role)
     )
     style = _resolve_text_style_for_insert(
         content,
@@ -1470,6 +1488,9 @@ def insert_text_ops(
         align=align,
         secondary_line_scale=secondary_line_scale,
     )
+    text_kwargs: dict[str, Any] = dict(treatment or {})
+    if rotation is not None:
+        text_kwargs["transform"] = Transform(rotation=rotation)
     clip = Clip(
         clip_id=clip_id,
         range=TimeRange(start=start, end=end),
@@ -1481,7 +1502,7 @@ def insert_text_ops(
             text=text,
             layout=layout,
             style=style,
-            **(treatment or {}),
+            **text_kwargs,
         ),
         animations=[],
     )
@@ -1532,6 +1553,8 @@ def insert_aligned_captions_ops(
     id_prefix: str,
     treatment: dict[str, Any] | None = None,
     position: TextPosition | None = None,
+    box: dict[str, float] | None = None,
+    rotation: float | None = None,
     preset_id: str | None = None,
     font_id: FontId | None = None,
     font_size: int | None = None,
@@ -1553,8 +1576,10 @@ def insert_aligned_captions_ops(
     preset_id = preset_id or content.settings.caption_preset
     canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
     eff_position = position if position is not None else _default_position("caption", canonical_preset)
-    layout = text_safe_layout(
-        content.settings.width, content.settings.height, eff_position, role="caption"
+    layout = (
+        _normalized_text_layout(content.settings.width, content.settings.height, box)
+        if box is not None
+        else text_safe_layout(content.settings.width, content.settings.height, eff_position, role="caption")
     )
     style = _resolve_text_style_for_insert(
         content,
@@ -1661,6 +1686,8 @@ def edit_text_ops(
     secondary_line_scale: float | None = None,
     treatment: dict[str, Any] | None = None,
     position: TextPosition | None = None,
+    box: dict[str, float] | None = None,
+    rotation: float | None = None,
     word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to update text content, style, preset, or position.
@@ -1706,6 +1733,8 @@ def edit_text_ops(
             align,
             secondary_line_scale,
             position,
+            box,
+            rotation,
         )
     ) or clear_background or bool(treatment)
     if not has_change:
@@ -1874,7 +1903,11 @@ def edit_text_ops(
                     obj_updates["caption"] = obj.caption.model_copy(update={"state": "independent"})
                     promoted_independent += 1
 
-        if position is not None:
+        if box is not None:
+            obj_updates["layout"] = _normalized_text_layout(content.settings.width, content.settings.height, box)
+            if obj.transform.x != 0.0 or obj.transform.y != 0.0:
+                obj_updates["transform"] = obj.transform.model_copy(update={"x": 0.0, "y": 0.0})
+        elif position is not None:
             role_for_layout: Literal["title", "caption"] = (
                 "caption" if track.role == "caption" or obj.caption is not None else "title"
             )
@@ -1884,6 +1917,9 @@ def edit_text_ops(
             obj_updates["layout"] = new_layout
             if obj.transform.x != 0.0 or obj.transform.y != 0.0:
                 obj_updates["transform"] = obj.transform.model_copy(update={"x": 0.0, "y": 0.0})
+        if rotation is not None:
+            base_tf = obj_updates.get("transform", obj.transform)
+            obj_updates["transform"] = base_tf.model_copy(update={"rotation": rotation})
 
         style_updates: dict[str, Any] = {}
         canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None

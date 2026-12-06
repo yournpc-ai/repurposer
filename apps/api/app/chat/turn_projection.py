@@ -102,6 +102,10 @@ def append_call(items, row_id, frame, start, zh):
 def seal(items, status="done"):
     if items and items[-1]["kind"] == "action_run":
         run = items[-1]
+        for call in run.get("calls") or []:
+            if call.get("status") == "active":
+                call["status"] = "cancelled"
+                call.pop("key", None)
         if status in ("failed", "stopped") and run.get("calls") and all(
             c.get("status") == "completed" for c in run["calls"]
         ):

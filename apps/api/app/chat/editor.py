@@ -680,6 +680,17 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
         default=None,
         description="Safe-area placement ('bottom', 'top', 'center', 'bottom_left', 'top_left', 'bottom_right', 'top_right'). Defaults to 'bottom' for captions, 'bottom_left' for lower_third_tag, 'center' for titles.",
     )
+    box: NormalizedBoxArg | None = Field(
+        default=None,
+        description="Optional normalized [0..1] box (x, y, width, height) to place text anywhere on the frame (e.g. matching a user-selected region); overrides position.",
+    )
+    rotation: float | None = Field(
+        default=None,
+        ge=-180.0,
+        le=180.0,
+        allow_inf_nan=False,
+        description="Optional static text tilt/rotation in degrees (e.g. -6 for playful handwritten vlog titles).",
+    )
     preset_id: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
         default=None,
         description="Optional text style preset from search_text_presets—pick one if it fits the vibe, or omit completely and style font/color/size/motion freely yourself.",
@@ -812,6 +823,17 @@ class EditTextArgs(_EditorTextTreatment):
     position: TextPosition | None = Field(
         default=None,
         description="Optional safe-area position update ('bottom', 'top', 'center', 'bottom_left', 'top_left', 'bottom_right', 'top_right'); updates LayoutBox and resets static transform x/y to 0.",
+    )
+    box: NormalizedBoxArg | None = Field(
+        default=None,
+        description="Optional normalized [0..1] box (x, y, width, height) to reposition text anywhere on the frame; overrides position.",
+    )
+    rotation: float | None = Field(
+        default=None,
+        ge=-180.0,
+        le=180.0,
+        allow_inf_nan=False,
+        description="Optional static text tilt/rotation in degrees.",
     )
 
     @model_validator(mode="after")
@@ -1710,6 +1732,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 id_prefix=identity.hex[:10],
                 treatment=args.treatment_patch(),
                 position=args.position,
+                box=args.box.model_dump() if args.box else None,
+                rotation=args.rotation,
                 preset_id=args.preset_id,
                 font_id=args.font_id,
                 font_size=args.font_size,
@@ -1740,6 +1764,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 role=args.role,
                 treatment=args.treatment_patch(),
                 position=args.position,
+                box=args.box.model_dump() if args.box else None,
+                rotation=args.rotation,
                 preset_id=args.preset_id,
                 font_id=args.font_id,
                 font_size=args.font_size,
@@ -1871,6 +1897,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             align=args.align,
             secondary_line_scale=args.secondary_line_scale,
             position=args.position,
+            box=args.box.model_dump() if args.box else None,
+            rotation=args.rotation,
         )
         target = clips.get(args.clip_id)
         extra["text_summary"] = summary

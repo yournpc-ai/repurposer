@@ -219,3 +219,15 @@ def test_projection_skips_not_executed_noise_empty_candidates_and_preserves_done
     run = projected["work"]["items"][0]
     assert [c["tool_name"] for c in run["calls"]] == ["preview_range"]
     assert run["status"] == "done"
+
+
+def test_seal_closes_leftover_active_calls_on_settled_turn():
+    opening = message(1, 0, {}, "Make a promo", role="user", turn_state="settled")
+    dangling = message(
+        2, 1,
+        {"type": "activity", "frame": {"tool_name": "search_stock_media", "status": "active", "key": "chat.activity.videoMaterials"}},
+    )
+    projected = project_turn(opening, [opening, dangling], latest=True, outputs={}, jobs={}, feedback={})
+    call = projected["work"]["items"][0]["calls"][0]
+    assert call["status"] == "cancelled"
+    assert "key" not in call

@@ -69,8 +69,13 @@ SHOWCASE_PRESENTATION = {
     ),
     "product-promo-shaders-launch": (
         "Beat-driven launch", "节奏新品发布",
-        "Zero voiceover—drive the cut on live-band drums and bass, alternating animated product canvases, parameter panels, live code splits, and a bold logo lockup.",
-        "零旁白，完全以真鼓电贝斯节拍驱动，交替呈现 3D 粒子主视觉、悬浮桌面端界面、参数面板与代码实时分屏，最终重拍品牌落版。",
+        "Zero voiceover—drive the cut on live-band drums and bass, alternating real live website captures with code-authored shader motion B-roll, masked PiP, whip-pan transitions, and kinetic type.",
+        "零旁白，完全以真鼓电贝斯踩拍，交替呈现真实官网录屏与代码自绘动效 B-roll、蒙版画中画、甩镜转场与无底框大字逐词弹跳，最终重拍品牌落版。",
+    ),
+    "product-promo-polymarket-walkthrough": (
+        "Data platform promo", "极简数据平台演示",
+        "No voiceover—cut to a minimal tech groove with crisp UI clicks, alternating animated live probability curves, depth order-book ladders, circular spotlight masks, and sharp editorial typography.",
+        "零旁白，以极简科技律动与清脆 UI 音效驱动，交替呈现代码自绘实时概率曲线、红绿深度盘口跳价、移动圆形聚光蒙版扫盘与利落金融大字卡点。",
     ),
     "product-promo-kaggle-editorial": (
         "Warm editorial", "暖纸社论",
@@ -120,20 +125,41 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         "slug": "product-promo-shaders-launch",
         "section": "beat-launch",
         "aspect": "16:9",
-        "video_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-451f435f.mp4",
-        "poster_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-poster-90322b72.webp",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-d6525251.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-poster-d6475ac8.webp",
         "title": "Shaders — Beat-Driven Launch",
         "title_zh": "Shaders 节奏新品发布大片",
         "prompt": (
             "Make a 30-second beat-driven product launch film for [website URL or product name]\n"
-            "Style & focus (optional): [optional:No voiceover, live-band launch music, animated product canvas, code/UI split, bold logo lockup]"
+            "Style & craft (optional): [optional:No voiceover, live-band beat cuts, alternating live site captures and code-authored motion B-roll, masked picture-in-picture, whip-pan transitions, kinetic typography, bold logo lockup]"
         ),
         "prompt_zh": (
-            "为 [官网网址或产品名] 做一支 30 秒节奏新品发布大片\n"
-            "风格与重点（可选）：[optional:无旁白、真鼓电贝斯踩拍、动态产品界面与代码分屏、重拍品牌落版]"
+            "为 [官网网址或产品名] 做一支 30 秒高能节奏新品发布片\n"
+            "风格与手法（可选）：[optional:无旁白、真鼓电贝斯踩拍、官网实采与代码动效 B-roll 交替、蒙版画中画与甩镜转场、无底框大字逐词弹跳、重拍品牌落版]"
         ),
         "featured": True,
         "sort_order": 9,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "product-promo-polymarket-walkthrough",
+        "section": "walkthrough",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-polymarket-walkthrough-4fbde4d9.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-polymarket-walkthrough-poster-2b3c6f62.webp",
+        "title": "Polymarket — Live Data Platform Promo",
+        "title_zh": "Polymarket 极简数据平台宣传片",
+        "prompt": (
+            "Make a 30-second sleek promo walkthrough for [platform or app URL]\n"
+            "Style & craft (optional): [optional:No voiceover, minimal tech groove with crisp UI SFX, live site highlights and code-authored data/motion B-roll, circular spotlight masks, wipe reveals, snappy editorial typography]"
+        ),
+        "prompt_zh": (
+            "为 [平台或应用网址] 做一支 30 秒极简卡点产品亮点宣传片\n"
+            "风格与手法（可选）：[optional:无旁白、极简科技律动配乐与 UI 音效、实时数据界面与代码动效 B-roll 交替、圆形聚光蒙版聚焦核心指标、擦除转场与利落大字卡点]"
+        ),
+        "featured": True,
+        "sort_order": 10,
         "published": True,
         "template_reference": None,
     },

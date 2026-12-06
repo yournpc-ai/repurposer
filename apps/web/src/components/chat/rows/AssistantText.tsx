@@ -73,11 +73,11 @@ export function AssistantText({
               }
               title={t("workbench.openInWorkbench")}
               className={cn(
-                "mx-0.5 inline-flex items-center gap-1 rounded-md border border-subtle bg-muted px-1.5 py-0.5 align-baseline text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
+                "mx-0.5 inline-flex items-center gap-1 rounded-[5px] border border-border/70 bg-muted/65 px-1.5 py-[1px] align-baseline text-[12px] font-medium leading-[1.35] text-foreground/95 transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
                 !workbench && "cursor-default opacity-80",
               )}
             >
-              {chipIcon(target)}
+              <span className="inline-flex text-muted-foreground">{chipIcon(target)}</span>
               <span>{children}</span>
             </button>
           )
@@ -92,6 +92,27 @@ export function AssistantText({
           >
             {children}
           </a>
+        )
+      },
+      code: ({ children, className, ...rest }: ComponentPropsWithoutRef<"code">) => {
+        const isBlock = Boolean(className && /\blanguage-/.test(className))
+        if (isBlock) {
+          return (
+            <code className={className} {...rest}>
+              {children}
+            </code>
+          )
+        }
+        return (
+          <code
+            className={cn(
+              "mx-0.5 inline-flex items-center rounded-[5px] border border-border/55 bg-muted/55 px-1.5 py-[0.5px] font-mono text-[0.83em] font-normal leading-[1.35] text-foreground/90",
+              className,
+            )}
+            {...rest}
+          >
+            {children}
+          </code>
         )
       },
       table: ({ children, className, ...rest }) => {

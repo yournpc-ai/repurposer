@@ -82,3 +82,41 @@ def test_transition_allows_ken_burns_scale_keyframes_and_transforms():
     assert len(windows) == 1
     assert windows[0]["kind"] == "iris_focus"
     assert (windows[0]["start_frame"], windows[0]["cut_frame"], windows[0]["end_frame"]) == (84, 90, 96)
+
+
+def test_insert_and_edit_text_support_custom_box_and_rotation():
+    from app.editing.edits import apply_op_in_place
+    from app.editing.revisions import edit_text_ops, insert_text_ops
+
+    settings = VersionSettings(width=1080, height=1920, fps=Fps(num=30, den=1), timebase=30)
+    content = CompositionContent(settings=settings, timeline=Timeline(tracks=[]))
+    ops, _ = insert_text_ops(
+        content,
+        text="用美剧的方式打开我的一日vlog",
+        start=0,
+        end=90,
+        clip_id="clp_txt_1",
+        object_id="obj_txt_1",
+        box={"x": 0.15, "y": 0.08, "width": 0.7, "height": 0.12},
+        rotation=-6.0,
+    )
+    for op in ops:
+        apply_op_in_place(content, op, {})
+    clip = content.timeline.tracks[0].clips[0]
+    assert clip.object.layout.x == 162.0
+    assert clip.object.layout.y == 153.6
+    assert clip.object.transform.rotation == -6.0
+
+    eops, _ = edit_text_ops(
+        content,
+        scope="clip",
+        clip_id="clp_txt_1",
+        box={"x": 0.1, "y": 0.72, "width": 0.8, "height": 0.15},
+        rotation=4.5,
+    )
+    for op in eops:
+        apply_op_in_place(content, op, {})
+    updated = content.timeline.tracks[0].clips[0]
+    assert updated.object.layout.x == 108.0
+    assert updated.object.layout.y == 1382.4
+    assert updated.object.transform.rotation == 4.5
