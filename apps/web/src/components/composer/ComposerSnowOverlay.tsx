@@ -26,6 +26,8 @@ const CANVAS_HEIGHT = FALL_BAND_HEIGHT + BASELINE_OVERLAP
 const BIN_PX = 4
 const MAX_SNOW_HEIGHT = 8.5
 const CORNER_INSET = 18
+/** Maximum height delta between adjacent 4px bins before snow gently avalanches (preserves bumpy micro-relief!) */
+const ANGLE_OF_REPOSE = 1.45
 
 function readDocumentDark(): boolean {
   if (typeof document === "undefined") return true
@@ -38,13 +40,19 @@ function readReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches
 }
 
+/** Deterministic bin hash (0..1) so thin snow retains organic crystalline unevenness */
+function hashBin(i: number): number {
+  const x = Math.sin(i * 127.1 + 311.7) * 43758.5453123
+  return x - Math.floor(x)
+}
+
 /**
  * Lightweight Canvas2D snowfall + 1D snowbank accumulation + typing snow-burst overlay
  * for HomeComposer and ThreadComposer.
  * - Zero backdrop-filter (preserves MentionPicker blur contract)
  * - Zero React re-renders per frame or keystroke
- * - Typing kicks up snow particles above the caret and gradually clears the piled snow
- * - Respects prefers-reduced-motion, visibilitystate, and Light/Dark themes
+ * - Typing randomly shakes and clears snow across the ENTIRE composer rim (not just the left edge)
+ * - Angle-of-repose physics & per-bin micro-relief keep even thin snow organically uneven and patchy
  */
 export function ComposerSnowOverlay() {
   const uid = useId()
@@ -70,32 +78,10 @@ export function ComposerSnowOverlay() {
     let dpr = Math.min(window.devicePixelRatio || 1, 2)
     let bins = Math.max(24, Math.ceil(width / BIN_PX))
     let drift = new Float32Array(bins)
+    let microRelief = new Float32Array(bins)
 
     const flakes: Flake[] = []
     const bursts: BurstParticle[] = []
-
-    function initDrift(count: number, preserve?: Float32Array) {
-      const next = new Float32Array(count)
-      if (preserve && preserve.length > 0) {
-        for (let i = 0; i < count; i++) {
-          const srcIdx = Math.min(preserve.length - 1, Math.floor((i / count) * preserve.length))
-          next[i] = preserve[srcIdx]
-        }
-        return next
-      }
-      // Pre-seed a soft organic winter snow crust along the top rim so it looks alive immediately
-      for (let i = 0; i < count; i++) {
-        const x = i * BIN_PX
-        const edgeMask = cornerEnvelope(x, width)
-        const wave =
-          2.6 +
-          Math.sin(i * 0.24) * 0.9 +
-          Math.cos(i * 0.61 + 1.3) * 0.65 +
-          Math.sin(i * 1.15) * 0.35
-        next[i] = Math.max(0, wave * edgeMask)
-      }
-      return next
-    }
 
     function cornerEnvelope(x: number, totalW: number): number {
       const leftDist = x - CORNER_INSET
@@ -105,6 +91,45 @@ export function ComposerSnowOverlay() {
       if (d >= 26) return 1
       const t = d / 26
       return t * t * (3 - 2 * t)
+    }
+
+    /** Build irregular multi-frequency per-bin micro-relief so thin snow never looks flat */
+    function buildMicroRelief(count: number) {
+      const arr = new Float32Array(count)
+      for (let i = 0; i < count; i++) {
+        const wave =
+          0.5 +
+          0.22 * Math.sin(i * 0.37 + 0.6) +
+          0.16 * Math.cos(i * 0.93 + 2.1) +
+          0.12 * Math.sin(i * 1.87 + 4.0)
+        const grit = (hashBin(i) - 0.5) * 0.42
+        arr[i] = Math.max(0.32, Math.min(1.55, wave + 0.48 + grit))
+      }
+      return arr
+    }
+
+    function initDrift(count: number, relief: Float32Array<ArrayBuffer>, preserve?: Float32Array<ArrayBuffer>) {
+      const next = new Float32Array(count)
+      if (preserve && preserve.length > 0) {
+        for (let i = 0; i < count; i++) {
+          const srcIdx = Math.min(preserve.length - 1, Math.floor((i / count) * preserve.length))
+          next[i] = preserve[srcIdx]
+        }
+        return next
+      }
+      // Pre-seed an uneven, organically undulating thin winter snow crust along the top rim
+      for (let i = 0; i < count; i++) {
+        const x = i * BIN_PX
+        const edgeMask = cornerEnvelope(x, width)
+        const macroMound =
+          2.1 +
+          Math.sin(i * 0.14 + 0.5) * 1.05 +
+          Math.cos(i * 0.41 + 1.9) * 0.85 +
+          Math.sin(i * 0.89 + 0.2) * 0.52
+        const textured = macroMound * (0.68 + 0.38 * relief[i])
+        next[i] = Math.max(0, textured * edgeMask)
+      }
+      return next
     }
 
     function spawnFlake(randomY: boolean): Flake {
@@ -132,98 +157,107 @@ export function ComposerSnowOverlay() {
       canvas!.height = Math.round(CANVAS_HEIGHT * dpr)
       const nextBins = Math.max(24, Math.ceil(width / BIN_PX))
       if (nextBins !== bins) {
-        drift = initDrift(nextBins, drift)
+        microRelief = buildMicroRelief(nextBins)
+        drift = initDrift(nextBins, microRelief, drift)
         bins = nextBins
       }
       syncFlakeCount()
     }
 
-    drift = initDrift(bins)
+    microRelief = buildMicroRelief(bins)
+    drift = initDrift(bins, microRelief)
     resize()
 
-    function resolveCaretLocalX(): number {
-      const rect = host!.getBoundingClientRect()
-      try {
-        const sel = window.getSelection()
-        if (sel && sel.rangeCount > 0) {
-          const range = sel.getRangeAt(0).cloneRange()
-          range.collapse(true)
-          const cRect = range.getBoundingClientRect()
-          if (cRect && (cRect.left > 0 || cRect.top > 0)) {
-            const localX = cRect.left - rect.left
-            if (localX >= CORNER_INSET && localX <= rect.width - CORNER_INSET) {
-              return localX
-            }
-          }
-        }
-      } catch {
-        // Ignore selection edge cases in non-DOM / jsdom environments
+    /** Pick a random X along the full rim, weighted toward positions that currently hold snow */
+    function pickRandomSnowBin(): number {
+      const minBin = Math.max(0, Math.ceil(CORNER_INSET / BIN_PX))
+      const maxBin = Math.min(bins - 1, Math.floor((width - CORNER_INSET) / BIN_PX))
+      if (maxBin <= minBin) return minBin
+
+      let totalWeight = 0
+      for (let i = minBin; i <= maxBin; i++) {
+        // Non-zero base weight keeps light snow puffs alive even when nearly cleared
+        totalWeight += drift[i] * 1.6 + 0.08
       }
-      return CORNER_INSET + 24 + Math.random() * Math.max(20, width - CORNER_INSET * 2 - 48)
+      let r = Math.random() * totalWeight
+      for (let i = minBin; i <= maxBin; i++) {
+        r -= drift[i] * 1.6 + 0.08
+        if (r <= 0) return i
+      }
+      return minBin + Math.floor(Math.random() * (maxBin - minBin + 1))
     }
 
-    function disturbSnow(centerX: number, radiusPx: number, clearRatio: number, particleCount: number) {
+    /**
+     * Shake and randomly clear snow across the ENTIRE composer rim on each keystroke,
+     * leaving irregular bumpy micro-peaks instead of flattening or clearing only the left edge.
+     */
+    function shakeWholeRim(pockets: number, pocketClear: number, globalJitter: number, totalParticles: number) {
       if (reduced) return
-      const centerBin = Math.floor(centerX / BIN_PX)
-      const radiusBins = Math.max(3, Math.ceil(radiusPx / BIN_PX))
 
-      let totalRemoved = 0
-      for (let i = Math.max(0, centerBin - radiusBins); i <= Math.min(bins - 1, centerBin + radiusBins); i++) {
-        const dist = Math.abs(i - centerBin) / radiusBins
-        const falloff = Math.exp(-dist * dist * 2.4)
-        const removed = drift[i] * clearRatio * falloff
-        drift[i] = Math.max(0, drift[i] - removed)
-        totalRemoved += removed
-      }
-
-      // Subtle whole-rim settle so sustained typing smoothly clears the entire composer
+      // 1. Non-uniform micro-erosion across the whole rim (varies bin-by-bin so thin snow stays ragged)
       for (let i = 0; i < bins; i++) {
-        drift[i] = Math.max(0, drift[i] * (1 - clearRatio * 0.14))
+        if (drift[i] <= 0.01) continue
+        const unevenLoss = globalJitter * (0.35 + Math.random() * 1.35)
+        drift[i] = Math.max(0, drift[i] - drift[i] * unevenLoss)
       }
 
-      // Spawn crisp jumping snow-spray particles right off the disturbed crest
-      const spawnCount = totalRemoved > 0.15 ? particleCount : Math.max(3, Math.floor(particleCount * 0.45))
-      for (let k = 0; k < spawnCount; k++) {
-        const offsetX = (Math.random() - 0.5) * radiusPx * 1.15
-        const px = Math.max(CORNER_INSET, Math.min(width - CORNER_INSET, centerX + offsetX))
-        const bIdx = Math.min(bins - 1, Math.max(0, Math.floor(px / BIN_PX)))
-        const surfaceY = FALL_BAND_HEIGHT - Math.max(1, drift[bIdx])
-        bursts.push({
-          x: px,
-          y: surfaceY,
-          vx: (Math.random() - 0.5) * 3.1 + (offsetX / Math.max(1, radiusPx)) * 1.2,
-          vy: -(1.3 + Math.random() * 2.6),
-          r: 0.9 + Math.random() * 1.5,
-          life: 0,
-          maxLife: 24 + Math.random() * 24,
-        })
+      // 2. Carve randomized pockets scattered across the entire width + launch jumping particles
+      const particlesPerPocket = Math.max(2, Math.ceil(totalParticles / Math.max(1, pockets)))
+      for (let p = 0; p < pockets; p++) {
+        const centerBin = pickRandomSnowBin()
+        const centerX = centerBin * BIN_PX
+        const radiusPx = 22 + Math.random() * 34
+        const radiusBins = Math.max(3, Math.ceil(radiusPx / BIN_PX))
+
+        let removedSum = 0
+        for (let i = Math.max(0, centerBin - radiusBins); i <= Math.min(bins - 1, centerBin + radiusBins); i++) {
+          const dist = Math.abs(i - centerBin) / radiusBins
+          const falloff = Math.exp(-dist * dist * 2.2)
+          // Random per-bin grain factor keeps carved edge organically jagged
+          const localFactor = pocketClear * falloff * (0.6 + Math.random() * 0.8)
+          const removed = drift[i] * localFactor
+          drift[i] = Math.max(0, drift[i] - removed)
+          removedSum += removed
+        }
+
+        const spawnCount =
+          removedSum > 0.12 ? particlesPerPocket : Math.max(1, Math.floor(particlesPerPocket * 0.45))
+        for (let k = 0; k < spawnCount; k++) {
+          const offsetX = (Math.random() - 0.5) * radiusPx * 1.3
+          const px = Math.max(CORNER_INSET, Math.min(width - CORNER_INSET, centerX + offsetX))
+          const bIdx = Math.min(bins - 1, Math.max(0, Math.floor(px / BIN_PX)))
+          const surfaceY = FALL_BAND_HEIGHT - Math.max(0.8, drift[bIdx])
+          bursts.push({
+            x: px,
+            y: surfaceY,
+            vx: (Math.random() - 0.5) * 3.0 + (offsetX / Math.max(1, radiusPx)) * 1.0,
+            vy: -(1.25 + Math.random() * 2.55),
+            r: 0.85 + Math.random() * 1.45,
+            life: 0,
+            maxLife: 22 + Math.random() * 24,
+          })
+        }
       }
 
-      // Cap burst buffer for guaranteed constant-time rendering
-      if (bursts.length > 140) {
-        bursts.splice(0, bursts.length - 140)
+      if (bursts.length > 150) {
+        bursts.splice(0, bursts.length - 150)
       }
     }
 
     const onInput = () => {
-      const cx = resolveCaretLocalX()
-      disturbSnow(cx, 44, 0.24, 9)
+      // 3 random pockets across the whole rim per character typed -> even, organic full-width clearing
+      shakeWholeRim(3, 0.22, 0.032, 9)
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === "Enter" && !e.shiftKey) {
         // Gentle celebratory snow puff across the whole rim on send
-        const spots = 4
-        for (let s = 0; s < spots; s++) {
-          const sx = CORNER_INSET + ((width - CORNER_INSET * 2) * (s + 0.5)) / spots
-          disturbSnow(sx, 78, 0.48, 7)
-        }
+        shakeWholeRim(6, 0.44, 0.16, 26)
         return
       }
       if (e.key === "Backspace" || e.key === "Delete") {
-        const cx = resolveCaretLocalX()
-        disturbSnow(cx, 38, 0.18, 6)
+        shakeWholeRim(2, 0.16, 0.022, 6)
       }
     }
 
@@ -257,11 +291,24 @@ export function ComposerSnowOverlay() {
         : null
     visObs?.observe(host)
 
-    function relaxDrift() {
-      // Gentle avalanche smoothing so piled snow stays organically rounded
+    /**
+     * Angle-of-repose relaxation: only transfers snow when a steep spike exceeds ANGLE_OF_REPOSE,
+     * preserving natural irregular bumps and fine unevenness even when snow is very thin!
+     */
+    function relaxSteepSpikes() {
       for (let i = 1; i < bins - 1; i++) {
-        const avg = (drift[i - 1] + drift[i] * 2 + drift[i + 1]) * 0.25
-        drift[i] += (avg - drift[i]) * 0.06
+        const diffL = drift[i] - drift[i - 1]
+        if (diffL > ANGLE_OF_REPOSE) {
+          const shift = (diffL - ANGLE_OF_REPOSE) * 0.22
+          drift[i] -= shift
+          drift[i - 1] += shift
+        }
+        const diffR = drift[i] - drift[i + 1]
+        if (diffR > ANGLE_OF_REPOSE) {
+          const shift = (diffR - ANGLE_OF_REPOSE) * 0.22
+          drift[i] -= shift
+          drift[i + 1] += shift
+        }
       }
     }
 
@@ -273,7 +320,7 @@ export function ComposerSnowOverlay() {
       ctx.scale(dpr, dpr)
       ctx.clearRect(0, 0, width, CANVAS_HEIGHT)
 
-      // 1. Update & draw falling snowflakes (fade softly near top so no hard ceiling cut)
+      // 1. Update & draw falling snowflakes
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i]
         if (!reduced) {
@@ -287,25 +334,27 @@ export function ComposerSnowOverlay() {
         const snowSurfaceY = FALL_BAND_HEIGHT - drift[binIdx]
 
         if (!reduced && f.y >= snowSurfaceY) {
-          // Deposit onto snowbank if inside the rounded top rim
           const env = cornerEnvelope(f.x, width)
           if (env > 0.05) {
-            const deposit = (0.34 + f.r * 0.18) * env
-            drift[binIdx] = Math.min(MAX_SNOW_HEIGHT * env, drift[binIdx] + deposit)
+            // Multiply by per-bin microRelief so even fresh thin accumulation builds uneven tufts
+            const deposit = (0.32 + f.r * 0.19) * env * (0.62 + 0.48 * microRelief[binIdx])
+            const cap = MAX_SNOW_HEIGHT * env * (0.76 + 0.24 * microRelief[binIdx])
+            drift[binIdx] = Math.min(cap, drift[binIdx] + deposit)
             if (binIdx > 0) {
+              const envL = cornerEnvelope((binIdx - 1) * BIN_PX, width)
               drift[binIdx - 1] = Math.min(
-                MAX_SNOW_HEIGHT * cornerEnvelope((binIdx - 1) * BIN_PX, width),
-                drift[binIdx - 1] + deposit * 0.45,
+                MAX_SNOW_HEIGHT * envL,
+                drift[binIdx - 1] + deposit * 0.34,
               )
             }
             if (binIdx < bins - 1) {
+              const envR = cornerEnvelope((binIdx + 1) * BIN_PX, width)
               drift[binIdx + 1] = Math.min(
-                MAX_SNOW_HEIGHT * cornerEnvelope((binIdx + 1) * BIN_PX, width),
-                drift[binIdx + 1] + deposit * 0.45,
+                MAX_SNOW_HEIGHT * envR,
+                drift[binIdx + 1] + deposit * 0.34,
               )
             }
           }
-          // Recycle flake back to top
           flakes[i] = spawnFlake(false)
           continue
         }
@@ -323,51 +372,72 @@ export function ComposerSnowOverlay() {
       }
 
       if (!reduced) {
-        relaxDrift()
+        relaxSteepSpikes()
       }
 
-      // 2. Draw organic accumulated snowbank along the composer's top edge
+      // 2. Draw organic uneven snowbank patches (breaks into natural tufts when thin!)
       let sumSnow = 0
       for (let i = 0; i < bins; i++) sumSnow += drift[i]
       const avgSnow = sumSnow / bins
 
-      if (avgSnow > 0.08) {
-        ctx.beginPath()
-        ctx.moveTo(CORNER_INSET, FALL_BAND_HEIGHT + 1)
-        for (let i = 0; i < bins; i++) {
-          const x = i * BIN_PX
-          if (x < CORNER_INSET || x > width - CORNER_INSET) continue
-          const y = FALL_BAND_HEIGHT - drift[i]
-          const nextIdx = Math.min(bins - 1, i + 1)
-          const nx = Math.min(width - CORNER_INSET, nextIdx * BIN_PX)
-          const ny = FALL_BAND_HEIGHT - drift[nextIdx]
-          ctx.quadraticCurveTo(x, y, (x + nx) * 0.5, (y + ny) * 0.5)
-        }
-        ctx.lineTo(width - CORNER_INSET, FALL_BAND_HEIGHT + 1)
-        ctx.closePath()
-
+      if (avgSnow > 0.04) {
         const grad = ctx.createLinearGradient(0, FALL_BAND_HEIGHT - MAX_SNOW_HEIGHT, 0, FALL_BAND_HEIGHT + 2)
         if (isDark) {
           grad.addColorStop(0, "rgba(244, 249, 253, 0.94)")
           grad.addColorStop(0.65, "rgba(214, 226, 236, 0.84)")
-          grad.addColorStop(1, "rgba(182, 198, 210, 0.35)")
+          grad.addColorStop(1, "rgba(182, 198, 210, 0.32)")
         } else {
           grad.addColorStop(0, "rgba(255, 255, 255, 0.96)")
           grad.addColorStop(0.7, "rgba(218, 229, 238, 0.92)")
           grad.addColorStop(1, "rgba(154, 174, 190, 0.36)")
         }
         ctx.fillStyle = grad
-        ctx.fill()
-
-        // Delicate rim highlight along the snow crest
         ctx.strokeStyle = isDark
-          ? "rgba(255, 255, 255, 0.45)"
+          ? "rgba(255, 255, 255, 0.44)"
           : "rgba(136, 158, 176, 0.42)"
         ctx.lineWidth = 0.85
-        ctx.stroke()
+
+        const minBin = Math.max(0, Math.ceil(CORNER_INSET / BIN_PX))
+        const maxBin = Math.min(bins - 1, Math.floor((width - CORNER_INSET) / BIN_PX))
+
+        // Render contiguous non-empty snow runs so thin patches separate organically
+        let i = minBin
+        while (i <= maxBin) {
+          while (i <= maxBin && drift[i] < 0.16) i++
+          if (i > maxBin) break
+          const runStart = i
+          while (i <= maxBin && drift[i] >= 0.16) i++
+          const runEnd = i - 1
+
+          const startX = Math.max(CORNER_INSET, (runStart - 0.5) * BIN_PX)
+          const endX = Math.min(width - CORNER_INSET, (runEnd + 0.5) * BIN_PX)
+
+          ctx.beginPath()
+          ctx.moveTo(startX, FALL_BAND_HEIGHT + 1)
+          for (let j = runStart; j <= runEnd; j++) {
+            const x = j * BIN_PX
+            // Subtle micro-crest modulation keeps even low 0.4–2px drifts delicately ragged
+            const crestH = drift[j] * (0.84 + 0.28 * microRelief[j])
+            const y = FALL_BAND_HEIGHT - crestH
+            if (j === runStart) {
+              ctx.quadraticCurveTo(startX, FALL_BAND_HEIGHT - crestH * 0.45, x, y)
+            } else {
+              const prevX = (j - 1) * BIN_PX
+              const prevH = drift[j - 1] * (0.84 + 0.28 * microRelief[j - 1])
+              const prevY = FALL_BAND_HEIGHT - prevH
+              ctx.quadraticCurveTo(prevX, prevY, (prevX + x) * 0.5, (prevY + y) * 0.5)
+            }
+          }
+          const lastX = runEnd * BIN_PX
+          const lastH = drift[runEnd] * (0.84 + 0.28 * microRelief[runEnd])
+          ctx.quadraticCurveTo(lastX, FALL_BAND_HEIGHT - lastH, endX, FALL_BAND_HEIGHT + 1)
+          ctx.closePath()
+          ctx.fill()
+          ctx.stroke()
+        }
       }
 
-      // 3. Update & draw jumping snow particles kicked up by typing
+      // 3. Update & draw jumping snow particles kicked up across the rim by typing
       for (let i = bursts.length - 1; i >= 0; i--) {
         const b = bursts[i]
         b.life += 1
@@ -377,7 +447,7 @@ export function ComposerSnowOverlay() {
         }
         b.x += b.vx
         b.y += b.vy
-        b.vy += 0.115 // crisp light snow gravity
+        b.vy += 0.115
         b.vx *= 0.985
 
         const t = 1 - b.life / b.maxLife
@@ -390,7 +460,7 @@ export function ComposerSnowOverlay() {
         ctx.fill()
       }
 
-      // 4. Modulate subtle corner frost opacity gently with snowbank level (thaws as you type!)
+      // 4. Modulate subtle corner frost opacity gently with snowbank level
       if (frostRef.current) {
         const frostNorm = Math.min(1, avgSnow / 3.8)
         const baseFrost = isDark ? 0.22 : 0.16
