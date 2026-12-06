@@ -281,10 +281,32 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
           transitionFilters.push("brightness("+(1+4.5*peak).toFixed(3)+")");
           break;
         }
-        case "whip_pan": left += (incoming ? 1-p : -p)*spec.width; break;
-        case "whip_pan_up": top += (incoming ? 1-s : -s)*spec.height; break;
-        case "zoom_through": scale*=incoming ? 0.8+0.2*p : 1+0.25*p; opacity*=fade; break;
-        case "zoom_pull": scale*=incoming ? 1.28-0.28*s : 1-0.22*s; opacity*=fade; break;
+        case "luma_fade": {
+          if (incoming) {
+            opacity *= Math.pow(s, 0.8);
+            transitionFilters.push("contrast("+(1+1.35*(1-s)).toFixed(3)+") brightness("+(1+0.45*(1-s)).toFixed(3)+")");
+          } else {
+            opacity *= Math.pow(1-s, 1.35);
+            transitionFilters.push("contrast("+(1+1.15*s).toFixed(3)+") brightness("+(1-0.35*s).toFixed(3)+")");
+          }
+          break;
+        }
+        case "whip_pan":
+          left += (incoming ? 1-s : -s)*spec.width;
+          if (peak > 0.04) transitionFilters.push("blur("+(5.5*peak).toFixed(2)+"px)");
+          break;
+        case "whip_pan_up":
+          top += (incoming ? 1-s : -s)*spec.height;
+          if (peak > 0.04) transitionFilters.push("blur("+(5.5*peak).toFixed(2)+"px)");
+          break;
+        case "zoom_through":
+          scale*=incoming ? 0.8+0.2*s : 1+0.25*s; opacity*=fade;
+          if (peak > 0.04) transitionFilters.push("blur("+(4.2*peak).toFixed(2)+"px)");
+          break;
+        case "zoom_pull":
+          scale*=incoming ? 1.28-0.28*s : 1-0.22*s; opacity*=fade;
+          if (peak > 0.04) transitionFilters.push("blur("+(3.6*peak).toFixed(2)+"px)");
+          break;
         case "film_flash": {
           opacity *= incoming ? (p < 0.45 ? 0 : Math.min(1, (p-0.45)/0.15)) : (p < 0.55 ? 1 : Math.max(0, 1-(p-0.55)/0.15));
           transitionFilters.push("brightness("+(1+2.2*peak).toFixed(3)+") saturate("+(1+0.9*peak).toFixed(3)+") sepia("+(0.45*peak).toFixed(3)+")");

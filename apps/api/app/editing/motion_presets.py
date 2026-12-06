@@ -22,10 +22,13 @@ from app.editing.schemas import (
     CompositionContent,
     Easing,
     Keyframe,
+    SourceTimePoint,
     SpeechObject,
+    TextObject,
+    VideoObject,
     VisualMask,
 )
-from app.editing.timing import frames_to_ticks, seconds_to_ticks, ticks_to_frames
+from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, seconds_to_ticks, ticks_to_frames
 
 MotionPresetId = Literal[
     "ken_burns_in",
@@ -33,6 +36,8 @@ MotionPresetId = Literal[
     "handheld_drift",
     "beat_punch",
     "editorial_rise",
+    "mask_rise",
+    "tracking_expand",
     "spring_pop",
     "slide_blur_in",
     "focus_rack_in",
@@ -42,7 +47,13 @@ MotionPresetId = Literal[
     "camera_shake",
 ]
 
-MotionCategory = Literal["camera", "entrance", "accent"]
+SpeedRampPresetId = Literal[
+    "ramp_in_slow",
+    "ramp_beat_dip",
+    "ramp_whip_out",
+]
+
+MotionCategory = Literal["camera", "entrance", "accent", "speed_ramp"]
 
 _EASE_OUT = Easing(kind="cubic_bezier", params=(0.16, 1.0, 0.3, 1.0))
 _EASE_IN_OUT = Easing(kind="cubic_bezier", params=(0.42, 0.0, 0.58, 1.0))
@@ -124,6 +135,36 @@ MOTION_PRESET_CATALOG: dict[MotionPresetId, dict[str, Any]] = {
         "avoid": ["Avoid on ultra-short (<0.3s) flash cuts"],
         "tags": ["rise", "fade_up", "slide_up", "entrance", "clean", "editorial"],
         "properties": ["opacity", "transform.position"],
+    },
+    "mask_rise": {
+        "id": "mask_rise",
+        "name": "Mask Rise",
+        "name_zh": "基线遮罩切出",
+        "category": "entrance",
+        "energy": "medium",
+        "default_duration_seconds": 0.5,
+        "moods": ["keynote", "apple", "clean", "editorial"],
+        "summary": "Apple/Stripe keynote-grade masked baseline reveal slicing typography or cards sharply up into view.",
+        "summary_zh": "苹果与 Stripe 发布会标配的无形基线遮罩切出，字块与卡片利落滑出画框。",
+        "use_for": ["Hero headlines, section titles, and crisp UI cards", "Modern SaaS/product launch intros"],
+        "avoid": ["Avoid stacking on clips that already carry a circular spotlight mask"],
+        "tags": ["mask", "rise", "keynote", "apple", "baseline", "track_matte", "ae", "entrance"],
+        "properties": ["mask.progress", "transform.position", "opacity"],
+    },
+    "tracking_expand": {
+        "id": "tracking_expand",
+        "name": "Tracking Expand",
+        "name_zh": "字距优雅展开",
+        "category": "entrance",
+        "energy": "subtle",
+        "default_duration_seconds": 0.65,
+        "moods": ["cinematic", "luxury", "minimal", "title"],
+        "summary": "After Effects cinematic title classic: expands letter-spacing smoothly while fading cleanly into focus.",
+        "summary_zh": "After Effects 电影片头经典字距拉开动效，配合柔和淡入营造品牌大片开场感（仅限文字片段）。",
+        "use_for": ["Opening brand titles, luxury hero slogans, and end-card lockups", "Minimal dark-mode typography"],
+        "avoid": ["Text clips only; avoid on dense multi-line spoken subtitles"],
+        "tags": ["tracking", "letter_spacing", "typography", "title", "ae", "cinema", "entrance"],
+        "properties": ["text.letter_spacing", "opacity"],
     },
     "spring_pop": {
         "id": "spring_pop",
@@ -229,6 +270,54 @@ MOTION_PRESET_CATALOG: dict[MotionPresetId, dict[str, Any]] = {
         "avoid": ["Avoid on calm corporate explainers or subtle lifestyle reels"],
         "tags": ["shake", "impact", "quake", "hit", "drop", "explosive", "accent"],
         "properties": ["transform.scale", "transform.position", "transform.rotation"],
+    },
+}
+
+SPEED_RAMP_CATALOG: dict[SpeedRampPresetId, dict[str, Any]] = {
+    "ramp_in_slow": {
+        "id": "ramp_in_slow",
+        "name": "Speed Ramp · Fast In → Slow",
+        "name_zh": "快冲慢落曲线",
+        "category": "speed_ramp",
+        "energy": "high",
+        "default_duration_seconds": None,
+        "moods": ["cinematic", "fcp", "resolve", "montage"],
+        "summary": "Rushes rapidly into the shot (~2x) then eases smoothly into buttery slow motion (~0.6x) for the payoff.",
+        "summary_zh": "FCP / 达芬奇商业片招牌变速：开场快速冲入镜头，随即顺滑落入慢动作定格细节，不改变片段总时长。",
+        "use_for": ["Product reveals, café pours, travel B-roll, and action landings", "Beat-drop visual hero shots"],
+        "avoid": ["Avoid on talking-head dialogue where voice cadence must stay 1x"],
+        "tags": ["speed_ramp", "time_remap", "slow_mo", "fast_in", "fcp", "resolve", "curve"],
+        "properties": ["source_time_curve"],
+    },
+    "ramp_beat_dip": {
+        "id": "ramp_beat_dip",
+        "name": "Speed Ramp · Beat Dip",
+        "name_zh": "中段踩点慢放",
+        "category": "speed_ramp",
+        "energy": "high",
+        "default_duration_seconds": None,
+        "moods": ["rhythmic", "montage", "bold", "fcp"],
+        "summary": "Fast entry into dramatic mid-clip slow motion, then accelerates cleanly out into the next cut.",
+        "summary_zh": "快进→中段高光慢放→快出三段式速度曲线，让高潮动作正好悬停在鼓点上。",
+        "use_for": ["Hero action peaks, motion showcase spins, and music-synced B-roll"],
+        "avoid": ["Avoid on static tripod clips with no motion to emphasize"],
+        "tags": ["speed_ramp", "time_remap", "dip", "beat", "slow_mo", "fcp", "resolve"],
+        "properties": ["source_time_curve"],
+    },
+    "ramp_whip_out": {
+        "id": "ramp_whip_out",
+        "name": "Speed Ramp · Whip Out",
+        "name_zh": "末尾加速甩出",
+        "category": "speed_ramp",
+        "energy": "high",
+        "default_duration_seconds": None,
+        "moods": ["energetic", "kinetic", "transition", "fcp"],
+        "summary": "Holds calm composed pacing through the subject, then ramps sharply (~2.5x) right into the outgoing cut.",
+        "summary_zh": "前半段从容展示画面，结尾平滑加速冲向切点，搭配甩镜或硬切衔接极度丝滑。",
+        "use_for": ["Leading into whip_pan or zoom_through cuts", "Building momentum at the end of a scenic beat"],
+        "avoid": ["Avoid on final closing hero shots meant to linger"],
+        "tags": ["speed_ramp", "time_remap", "whip_out", "fast_out", "accelerate", "fcp", "resolve"],
+        "properties": ["source_time_curve"],
     },
 }
 
@@ -374,6 +463,45 @@ def compile_motion_preset_ops(
         compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
             (0.0, (0.0, dy), _EASE_OUT),
             (dur_s, (0.0, 0.0), _LINEAR),
+        ])
+
+    elif preset_id == "mask_rise":
+        dy = round(h * 0.052 * strength, 2)
+        if getattr(obj, "mask", None) is None:
+            updated_obj = copy.deepcopy(obj)
+            updated_obj.mask = VisualMask(
+                shape="rect",
+                center=(0.5, 0.5),
+                size=(1.0, 1.0),
+                progress=1.0,
+                feather_px=0.0,
+            )
+        compiled["mask.progress"] = _make_keyframes(content, clip_ticks, [
+            (0.0, 0.0, _EASE_OUT),
+            (dur_s, 1.0, _LINEAR),
+        ])
+        compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
+            (0.0, (0.0, dy), _EASE_OUT),
+            (dur_s, (0.0, 0.0), _LINEAR),
+        ])
+        compiled["opacity"] = _make_keyframes(content, clip_ticks, [
+            (0.0, 0.0, _EASE_OUT),
+            (dur_s * 0.4, 1.0, _LINEAR),
+        ])
+
+    elif preset_id == "tracking_expand":
+        if not isinstance(obj, TextObject):
+            raise ValueError("Motion preset 'tracking_expand' applies only to text clips.")
+        base_ls = float(obj.style.letter_spacing)
+        start_ls = round(max(-0.2, min(0.5, base_ls - 0.06 * strength)), 4)
+        end_ls = round(max(-0.2, min(0.5, base_ls + 0.06 * strength)), 4)
+        compiled["text.letter_spacing"] = _make_keyframes(content, clip_ticks, [
+            (0.0, start_ls, _EASE_OUT),
+            (dur_s, end_ls, _LINEAR),
+        ])
+        compiled["opacity"] = _make_keyframes(content, clip_ticks, [
+            (0.0, 0.0, _EASE_OUT),
+            (dur_s * 0.6, 1.0, _LINEAR),
         ])
 
     elif preset_id == "spring_pop":
@@ -522,6 +650,105 @@ def compile_motion_preset_ops(
     }
 
 
+def compile_speed_ramp_ops(
+    content: CompositionContent,
+    clip: Clip,
+    *,
+    ramp_preset: SpeedRampPresetId,
+    intensity: float = 1.0,
+    preserve_pitch: bool | None = None,
+) -> tuple[list[Any], dict[str, Any]]:
+    """Compile an FCP/Resolve speed ramp preset into a validator-exact Clip.source_time_curve."""
+    if ramp_preset not in SPEED_RAMP_CATALOG:
+        raise ValueError(f"Unsupported speed ramp preset {ramp_preset!r}.")
+    if not isinstance(clip.object, (VideoObject, AudioObject)) or clip.source is None or clip.source.source_range is None:
+        raise ValueError(f"Speed ramp preset {ramp_preset!r} requires a video or audio clip with a source_range.")
+
+    settings = content.settings
+    fps = settings.fps
+    tb = settings.timebase
+    clip_frames = (
+        ticks_to_frames(clip.range.end, tb, fps.num, fps.den)
+        - ticks_to_frames(clip.range.start, tb, fps.num, fps.den)
+    )
+    # Match validators.py transition handle accounting so curves on transition-adjacent clips stay exact.
+    head = 0
+    tail = 0
+    for tr in content.timeline.transitions:
+        dur_f = ticks_to_frames(tr.duration, tb, fps.num, fps.den)
+        half = dur_f // 2
+        if tr.to_clip_id == clip.clip_id:
+            head = half
+        if tr.from_clip_id == clip.clip_id:
+            tail = dur_f - half
+
+    total_out = clip_frames + head + tail
+    if total_out < 6:
+        raise ValueError("Clip is too short for a speed ramp curve (needs at least 6 output frames).")
+
+    src = clip.source.source_range
+    start_src_frame = ticks_to_frames(src.start, SOURCE_TIMEBASE, fps.num, fps.den) - head
+    end_src_frame = ticks_to_frames(src.end, SOURCE_TIMEBASE, fps.num, fps.den) + tail
+    if start_src_frame < 0 or end_src_frame <= start_src_frame:
+        raise ValueError("Clip source window is too narrow for a speed ramp curve.")
+
+    t0 = frames_to_ticks(start_src_frame, SOURCE_TIMEBASE, fps.num, fps.den)
+    t1 = frames_to_ticks(end_src_frame, SOURCE_TIMEBASE, fps.num, fps.den)
+    span = t1 - t0
+    strength = max(0.5, min(1.5, float(intensity)))
+
+    def _lerp_ratio(base: float, target: float) -> float:
+        val = base + (target - base) * strength
+        return max(0.08, min(0.92, val))
+
+    if ramp_preset == "ramp_in_slow":
+        mid_f = max(2, min(total_out - 2, round(total_out * 0.28)))
+        mid_t = t0 + round(span * _lerp_ratio(0.28, 0.56))
+        curve: list[SourceTimePoint] = [
+            {"out_frame": 0, "source_ticks": t0, "easing": "ease_out"},
+            {"out_frame": mid_f, "source_ticks": mid_t, "easing": "ease_in_out"},
+            {"out_frame": total_out, "source_ticks": t1},
+        ]
+    elif ramp_preset == "ramp_beat_dip":
+        f1 = max(2, min(total_out - 4, round(total_out * 0.22)))
+        f2 = max(f1 + 2, min(total_out - 2, round(total_out * 0.78)))
+        s1 = t0 + round(span * _lerp_ratio(0.22, 0.38))
+        s2 = t0 + round(span * _lerp_ratio(0.78, 0.62))
+        if s2 < s1:
+            s1, s2 = s2, s1
+        curve = [
+            {"out_frame": 0, "source_ticks": t0, "easing": "ease_out"},
+            {"out_frame": f1, "source_ticks": s1, "easing": "ease_in_out"},
+            {"out_frame": f2, "source_ticks": s2, "easing": "ease_in"},
+            {"out_frame": total_out, "source_ticks": t1},
+        ]
+    else:  # ramp_whip_out
+        mid_f = max(2, min(total_out - 2, round(total_out * 0.72)))
+        mid_t = t0 + round(span * _lerp_ratio(0.72, 0.44))
+        curve = [
+            {"out_frame": 0, "source_ticks": t0, "easing": "ease_in_out"},
+            {"out_frame": mid_f, "source_ticks": mid_t, "easing": "ease_in"},
+            {"out_frame": total_out, "source_ticks": t1},
+        ]
+
+    final_preserve = clip.preserve_pitch if preserve_pitch is None else preserve_pitch
+    return [
+        UpdateClip(
+            op="update_clip",
+            clip_id=clip.clip_id,
+            source_time_curve=curve,
+            preserve_pitch=final_preserve,
+        )
+    ], {
+        "clip_id": clip.clip_id,
+        "ramp_preset": ramp_preset,
+        "intensity": strength,
+        "preserve_pitch": final_preserve,
+        "curve_points": len(curve),
+        "total_output_frames": total_out,
+    }
+
+
 def search_motion_preset_catalog(
     *,
     query: str | None = None,
@@ -531,17 +758,18 @@ def search_motion_preset_catalog(
     mood: str | None = None,
     energy: str | None = None,
     ids: list[str] | None = None,
-    limit: int = 12,
+    limit: int = 20,
     offset: int = 0,
     gallery: bool = False,
 ) -> dict[str, Any]:
-    """Filter and rank the 12 Golden Motion Presets for both Agent search and Presets UI."""
+    """Filter and rank all Motion & Speed Ramp Presets for both Agent search and Presets UI."""
     cat_filter = set([*(categories or []), *([category] if category else [])])
     id_filter = list(dict.fromkeys(ids or []))
     tokens = list(dict.fromkeys(re.findall(r"\w+", " ".join([query or "", *(queries or [])]).lower())))
 
+    combined = (*MOTION_PRESET_CATALOG.values(), *SPEED_RAMP_CATALOG.values())
     scored: list[tuple[float, int, dict[str, Any]]] = []
-    for idx, item in enumerate(MOTION_PRESET_CATALOG.values()):
+    for idx, item in enumerate(combined):
         if id_filter and item["id"] not in id_filter:
             continue
         if cat_filter and item["category"] not in cat_filter:
@@ -583,6 +811,7 @@ def search_motion_preset_catalog(
 
     items = []
     for entry in sliced:
+        is_ramp = entry["category"] == "speed_ramp"
         row: dict[str, Any] = {
             "id": entry["id"],
             "name": entry["name"],
@@ -598,12 +827,22 @@ def search_motion_preset_catalog(
             "avoid": list(entry["avoid"]),
         }
         if not gallery:
-            row["usage"] = {
-                "tool": "animate_object",
-                "example_args": {
-                    "preset_id": entry["id"],
-                    "intensity": 1.0,
-                },
-            }
+            row["usage"] = (
+                {
+                    "tool": "set_clip_speed",
+                    "example_args": {
+                        "ramp_preset": entry["id"],
+                        "intensity": 1.0,
+                    },
+                }
+                if is_ramp
+                else {
+                    "tool": "animate_object",
+                    "example_args": {
+                        "preset_id": entry["id"],
+                        "intensity": 1.0,
+                    },
+                }
+            )
         items.append(row)
     return {"items": items}

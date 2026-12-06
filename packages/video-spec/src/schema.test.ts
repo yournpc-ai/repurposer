@@ -109,6 +109,7 @@ test("centered transitions preserve cinematic kinds and default to crossfade", (
     "crossfade",
     "dip_to_black",
     "dip_to_white",
+    "luma_fade",
     "whip_pan",
     "whip_pan_up",
     "zoom_through",

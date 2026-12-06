@@ -51,6 +51,7 @@ from app.editing.schemas import (
     Scene,
     SourceBinding,
     SourceCaptionDerivation,
+    SourceTimePoint,
     SpeechObject,
     TextObject,
     TimeRange,
@@ -162,6 +163,7 @@ class UpdateClip(BaseModel):
     source: ClipSource | None = None
     object: Object | None = None
     animations: list[Animation] | None = None
+    source_time_curve: list[SourceTimePoint] | None = None
     playback_rate: float | None = Field(default=None, ge=0.25, le=4.0, allow_inf_nan=False)
     preserve_pitch: bool | None = None
 
@@ -694,7 +696,7 @@ def apply_op_in_place(content: CompositionContent, op: Op, bound_digests: dict[U
                 or (isinstance(op.object, TextObject) and op.object.caption is not None)
             )
         )
-        if not audio_only and not caption_only and op.model_fields_set & {"range", "scene_id", "source", "object", "animations", "playback_rate"}:
+        if not audio_only and not caption_only and op.model_fields_set & {"range", "scene_id", "source", "object", "animations", "playback_rate", "source_time_curve"}:
             _invalidate_visual_description(content, old_scene_id)
         if "range" in op.model_fields_set and op.range is not None:
             clip.range = op.range
@@ -706,8 +708,15 @@ def apply_op_in_place(content: CompositionContent, op: Op, bound_digests: dict[U
             clip.object = op.object
         if "animations" in op.model_fields_set:
             clip.animations = list(op.animations or [])
+        if "source_time_curve" in op.model_fields_set:
+            clip.source_time_curve = copy.deepcopy(op.source_time_curve)
+            if op.source_time_curve is not None:
+                clip.playback_rate = 1.0
+                clip.model_fields_set.discard("playback_rate")
         if "playback_rate" in op.model_fields_set and op.playback_rate is not None:
             clip.playback_rate = op.playback_rate
+            if op.playback_rate != 1.0 and "source_time_curve" not in op.model_fields_set:
+                clip.source_time_curve = None
         if "preserve_pitch" in op.model_fields_set and op.preserve_pitch is not None:
             clip.preserve_pitch = op.preserve_pitch
         if "scene_id" in op.model_fields_set and clip.scene_id != old_scene_id:

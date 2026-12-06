@@ -37,7 +37,7 @@ from app.editing.schemas import (
     VoiceEmotion,
 )
 from app.editing.fonts import FontId
-from app.editing.motion_presets import MotionPresetId
+from app.editing.motion_presets import MotionPresetId, SpeedRampPresetId
 from app.editing.styles import BackdropStyle, StylePresetId, resolve_style_tokens
 from app.editing.text_presets import TextBackgroundMode, TextStylePresetId, canonical_text_preset_id
 from app.editing.store import (
@@ -318,9 +318,28 @@ class SetMaskArgs(BaseModel):
 class SetClipSpeedArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     clip_id: str = Field(min_length=1, max_length=64)
-    playback_rate: float = Field(ge=0.25, le=4.0, allow_inf_nan=False, description="Speed multiplier [0.25..4.0]. 0.5 = half-speed slow motion, 2.0 = double speed.")
+    playback_rate: float | None = Field(
+        default=None, ge=0.25, le=4.0, allow_inf_nan=False,
+        description="Uniform speed multiplier [0.25..4.0]. 0.5 = half-speed slow motion, 2.0 = double speed. Omit when using ramp_preset.",
+    )
+    ramp_preset: SpeedRampPresetId | None = Field(
+        default=None,
+        description="Optional FCP/Resolve speed ramp curve ('ramp_in_slow', 'ramp_beat_dip', 'ramp_whip_out') compiled into a smooth source_time_curve without shifting clip duration.",
+    )
+    intensity: float = Field(
+        default=1.0, ge=0.5, le=1.5, allow_inf_nan=False,
+        description="Optional curve intensity multiplier [0.5..1.5] when ramp_preset is provided (default 1.0).",
+    )
     preserve_pitch: bool | None = Field(default=None, description="Keep audio pitch unchanged when speeding/slowing (default true).")
-    ripple: bool = Field(default=False, description="Shift downstream clips on the same track to close or open the duration delta.")
+    ripple: bool = Field(default=False, description="Shift downstream clips on the same track to close or open the duration delta (uniform playback_rate only).")
+
+    @model_validator(mode="after")
+    def _validate_speed_mode(self):
+        if self.playback_rate is not None and self.ramp_preset is not None:
+            raise ValueError("Provide either uniform playback_rate or ramp_preset, not both.")
+        if self.playback_rate is None and self.ramp_preset is None:
+            raise ValueError("Provide either playback_rate or ramp_preset ('ramp_in_slow', 'ramp_beat_dip', 'ramp_whip_out').")
+        return self
 
 
 class SetColorGradeArgs(BaseModel):
@@ -567,7 +586,7 @@ class TransitionPatch(BaseModel):
     to_clip_id: str = Field(min_length=1, max_length=64, description="Adjacent incoming clip_id on the same visual track.")
     kind: TransitionKind = Field(
         default="crossfade",
-        description="Transition style from the 12 Golden Transitions (call search_transitions to browse): 'crossfade', 'dip_to_black', 'dip_to_white', 'whip_pan', 'whip_pan_up', 'zoom_through', 'zoom_pull', 'film_flash', 'wipe_reveal', 'split_open', 'iris_focus', or 'glitch_slice'.",
+        description="Transition style from the 13 Golden Transitions (call search_transitions to browse): 'crossfade', 'dip_to_black', 'dip_to_white', 'luma_fade', 'whip_pan', 'whip_pan_up', 'zoom_through', 'zoom_pull', 'film_flash', 'wipe_reveal', 'split_open', 'iris_focus', or 'glitch_slice'.",
     )
     duration_seconds: float = Field(
         default=0.4, ge=0.1, le=2.0, allow_inf_nan=False,
@@ -581,7 +600,7 @@ class SetTransitionArgs(BaseModel):
     to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Adjacent incoming clip_id for a single transition.")
     kind: TransitionKind = Field(
         default="crossfade",
-        description="Transition style from the 12 Golden Transitions (call search_transitions to browse): 'crossfade', 'dip_to_black', 'dip_to_white', 'whip_pan', 'whip_pan_up', 'zoom_through', 'zoom_pull', 'film_flash', 'wipe_reveal', 'split_open', 'iris_focus', or 'glitch_slice'.",
+        description="Transition style from the 13 Golden Transitions (call search_transitions to browse): 'crossfade', 'dip_to_black', 'dip_to_white', 'luma_fade', 'whip_pan', 'whip_pan_up', 'zoom_through', 'zoom_pull', 'film_flash', 'wipe_reveal', 'split_open', 'iris_focus', or 'glitch_slice'.",
     )
     duration_seconds: float = Field(
         default=0.4, ge=0.1, le=2.0, allow_inf_nan=False,
@@ -1097,7 +1116,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_clip_speed",
-        "Change a clip's playback_rate (0.25x slow-motion to 4.0x fast-forward) with preserve_pitch (default true) and optional ripple shift. Works uniformly across video, audio, text, image and shape clips while scaling clip keyframes.",
+        "Apply a uniform playback_rate (0.25x–4.0x with optional ripple) OR an FCP/Resolve speed ramp curve (ramp_preset: 'ramp_in_slow', 'ramp_beat_dip', 'ramp_whip_out', compiled into source_time_curve without shifting clip duration) with preserve_pitch (default true).",
         SetClipSpeedArgs, "setClipSpeed",
     ),
     _editor_tool(
@@ -1144,7 +1163,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_transition",
-        "Add or update a centered transition from the 12 Golden Transitions (crossfade, dip_to_black, dip_to_white, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice; browse with search_transitions) between two adjacent full-canvas opaque clips on the same visual track.",
+        "Add or update a centered transition from the 13 Golden Transitions (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice; browse with search_transitions) between two adjacent full-canvas opaque clips on the same visual track.",
         SetTransitionArgs, "setTransition",
     ),
     _editor_tool(
@@ -2292,18 +2311,30 @@ async def edit_clip(
         if updated != target.object:
             ops = [UpdateClip(op="update_clip", clip_id=target.clip_id, object=updated)]
     elif isinstance(args, SetClipSpeedArgs):
-        from app.editing.advanced_ops import build_set_clip_speed_ops
-
         target = clips.get(args.clip_id)
         if target is None:
             raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        ops, speed_extra = build_set_clip_speed_ops(
-            content,
-            target,
-            playback_rate=args.playback_rate,
-            preserve_pitch=args.preserve_pitch,
-            ripple=args.ripple,
-        )
+        if args.ramp_preset is not None:
+            from app.editing.motion_presets import compile_speed_ramp_ops
+
+            ops, speed_extra = compile_speed_ramp_ops(
+                content,
+                target,
+                ramp_preset=args.ramp_preset,
+                intensity=args.intensity,
+                preserve_pitch=args.preserve_pitch,
+            )
+        else:
+            from app.editing.advanced_ops import build_set_clip_speed_ops
+
+            assert args.playback_rate is not None
+            ops, speed_extra = build_set_clip_speed_ops(
+                content,
+                target,
+                playback_rate=args.playback_rate,
+                preserve_pitch=args.preserve_pitch,
+                ripple=args.ripple,
+            )
         extra.update(speed_extra)
     elif isinstance(args, SetColorGradeArgs):
         from app.editing.advanced_ops import build_set_color_grade_ops

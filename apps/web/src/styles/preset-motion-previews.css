@@ -82,6 +82,25 @@
   100% { opacity: 0; filter: brightness(1); }
 }
 
+.preset-preview-host:hover .preset-tr-luma_fade-a,
+.preset-preview-host:focus-within .preset-tr-luma_fade-a {
+  animation: tr-luma-a 1.8s ease-in-out infinite;
+}
+.preset-preview-host:hover .preset-tr-luma_fade-b,
+.preset-preview-host:focus-within .preset-tr-luma_fade-b {
+  animation: tr-luma-b 1.8s ease-in-out infinite;
+}
+@keyframes tr-luma-a {
+  0%, 15% { opacity: 1; filter: contrast(1) brightness(1); }
+  52%, 85% { opacity: 0; filter: contrast(2.1) brightness(0.65); }
+  100% { opacity: 1; filter: contrast(1) brightness(1); }
+}
+@keyframes tr-luma-b {
+  0%, 15% { opacity: 0; filter: contrast(2.3) brightness(1.45); }
+  55%, 85% { opacity: 1; filter: contrast(1) brightness(1); }
+  100% { opacity: 0; filter: contrast(2.3) brightness(1.45); }
+}
+
 .preset-preview-host:hover .preset-tr-whip_pan-a,
 .preset-preview-host:focus-within .preset-tr-whip_pan-a {
   animation: tr-whip-a 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
@@ -91,14 +110,16 @@
   animation: tr-whip-b 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 @keyframes tr-whip-a {
-  0%, 20% { transform: translateX(0); }
-  42%, 82% { transform: translateX(-100%); }
-  100% { transform: translateX(0); }
+  0%, 20% { transform: translateX(0); filter: blur(0); }
+  31% { filter: blur(4px); }
+  42%, 82% { transform: translateX(-100%); filter: blur(0); }
+  100% { transform: translateX(0); filter: blur(0); }
 }
 @keyframes tr-whip-b {
-  0%, 20% { opacity: 1; transform: translateX(100%); }
-  42%, 82% { opacity: 1; transform: translateX(0); }
-  100% { opacity: 1; transform: translateX(100%); }
+  0%, 20% { opacity: 1; transform: translateX(100%); filter: blur(0); }
+  31% { filter: blur(4px); }
+  42%, 82% { opacity: 1; transform: translateX(0); filter: blur(0); }
+  100% { opacity: 1; transform: translateX(100%); filter: blur(0); }
 }
 
 .preset-preview-host:hover .preset-tr-whip_pan_up-a,
@@ -354,4 +375,56 @@
   20% { transform: scale(1.05) translate(-4px, 3px) rotate(-1.6deg); }
   30% { transform: scale(1.03) translate(3px, 2px) rotate(1deg); }
   42% { transform: scale(1.01) translate(-2px, -1px) rotate(-0.4deg); }
+}
+
+.preset-preview-host:hover .preset-mp-mask_rise,
+.preset-preview-host:focus-within .preset-mp-mask_rise {
+  animation: mp-mask-rise 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+@keyframes mp-mask-rise {
+  0% { opacity: 0.2; transform: translateY(18px); clip-path: inset(0 0 100% 0); }
+  46%, 85% { opacity: 1; transform: translateY(0); clip-path: inset(0 0 0 0); }
+  100% { opacity: 0.2; transform: translateY(18px); clip-path: inset(0 0 100% 0); }
+}
+
+.preset-preview-host:hover .preset-mp-tracking_expand,
+.preset-preview-host:focus-within .preset-mp-tracking_expand {
+  animation: mp-tracking 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+@keyframes mp-tracking {
+  0% { opacity: 0; letter-spacing: -0.06em; transform: scale(0.98); }
+  50%, 85% { opacity: 1; letter-spacing: 0.28em; transform: scale(1); }
+  100% { opacity: 0; letter-spacing: -0.06em; transform: scale(0.98); }
+}
+
+.preset-preview-host:hover .preset-mp-ramp_in_slow,
+.preset-preview-host:focus-within .preset-mp-ramp_in_slow {
+  animation: mp-ramp-in 1.9s linear infinite;
+}
+@keyframes mp-ramp-in {
+  0% { transform: translateX(-34px) scale(0.96); filter: blur(3px); }
+  24% { transform: translateX(4px) scale(1.04); filter: blur(0); }
+  88% { transform: translateX(18px) scale(1.06); filter: blur(0); }
+  100% { transform: translateX(-34px) scale(0.96); filter: blur(0); }
+}
+
+.preset-preview-host:hover .preset-mp-ramp_beat_dip,
+.preset-preview-host:focus-within .preset-mp-ramp_beat_dip {
+  animation: mp-ramp-dip 2s linear infinite;
+}
+@keyframes mp-ramp-dip {
+  0% { transform: translateX(-32px); filter: blur(3px); }
+  20% { transform: translateX(-4px) scale(1.04); filter: blur(0); }
+  78% { transform: translateX(6px) scale(1.05); filter: blur(0); }
+  96%, 100% { transform: translateX(34px); filter: blur(3px); }
+}
+
+.preset-preview-host:hover .preset-mp-ramp_whip_out,
+.preset-preview-host:focus-within .preset-mp-ramp_whip_out {
+  animation: mp-ramp-out 1.9s linear infinite;
+}
+@keyframes mp-ramp-out {
+  0% { transform: translateX(-14px); filter: blur(0); }
+  70% { transform: translateX(4px) scale(1.03); filter: blur(0); }
+  96%, 100% { transform: translateX(38px) scale(0.95); filter: blur(4px); }
 }

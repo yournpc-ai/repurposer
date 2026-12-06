@@ -56,7 +56,7 @@ async def list_transitions(
         mood=filters.mood,
         energy=filters.energy,
         ids=filters.ids,
-        limit=max(filters.limit, 12),
+        limit=max(filters.limit, 20),
         offset=offset,
         gallery=True,
     )
@@ -68,7 +68,7 @@ async def list_motions(
     offset: int = Query(default=0, ge=0),
     user: User = Depends(get_current_user_required),
 ):
-    """Return the curated 12 Golden Motion Presets (compiled into standard editable keyframes/mask)."""
+    """Return the curated Golden Motion & Speed Ramp Presets (compiled into standard editable keyframes/mask/curves)."""
     del user
     from app.editing.motion_presets import search_motion_preset_catalog
 
@@ -80,7 +80,7 @@ async def list_motions(
         mood=filters.mood,
         energy=filters.energy,
         ids=filters.ids,
-        limit=max(filters.limit, 12),
+        limit=max(filters.limit, 20),
         offset=offset,
         gallery=True,
     )

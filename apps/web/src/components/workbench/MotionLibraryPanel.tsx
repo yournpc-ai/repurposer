@@ -131,7 +131,9 @@ export default function MotionLibraryPanel({
   const pagination = usePresetPagination(filtered, 12)
 
   const buildInstruction = (row: CuratedMotionPreset, title: string) =>
-    t("visualGallery.motionInstruction", { name: title, id: row.id })
+    row.category === "speed_ramp"
+      ? t("visualGallery.speedRampInstruction", { name: title, id: row.id })
+      : t("visualGallery.motionInstruction", { name: title, id: row.id })
 
   const handleAction = (row: CuratedMotionPreset, title: string) => {
     const instruction = buildInstruction(row, title)

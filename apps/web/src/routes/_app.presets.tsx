@@ -8,7 +8,9 @@ import {
   List,
   Mic,
   Music2,
+  Palette,
   Search,
+  Type,
   Wand2,
 } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
@@ -20,6 +22,12 @@ import { TextField } from "@/components/ui/text-field-clean"
 
 const FontLibraryPanel = lazy(
   () => import("@/components/workbench/FontLibraryPanel"),
+)
+const TextStyleLibraryPanel = lazy(
+  () => import("@/components/workbench/TextStyleLibraryPanel"),
+)
+const ColorGradeLibraryPanel = lazy(
+  () => import("@/components/workbench/ColorGradeLibraryPanel"),
 )
 const TransitionLibraryPanel = lazy(
   () => import("@/components/workbench/TransitionLibraryPanel"),
@@ -37,7 +45,15 @@ const SoundLabPanel = lazy(
   () => import("@/components/workbench/SoundLabPanel"),
 )
 
-type PresetSection = "fonts" | "transitions" | "motions" | "music" | "voices" | "sounds"
+type PresetSection =
+  | "fonts"
+  | "textStyles"
+  | "colorGrades"
+  | "transitions"
+  | "motions"
+  | "music"
+  | "voices"
+  | "sounds"
 type PresetView = "list" | "grid"
 
 export const Route = createFileRoute("/_app/presets")({
@@ -93,6 +109,16 @@ function PresetsPage() {
                   value: "fonts",
                   label: t("visualGallery.fonts"),
                   icon: <Languages size={15} />,
+                },
+                {
+                  value: "textStyles",
+                  label: t("visualGallery.textStyles"),
+                  icon: <Type size={15} />,
+                },
+                {
+                  value: "colorGrades",
+                  label: t("visualGallery.colorGrades"),
+                  icon: <Palette size={15} />,
                 },
                 {
                   value: "transitions",
@@ -190,6 +216,22 @@ function PresetsPage() {
               <SoundLabPanel standalone />
             ) : section === "fonts" ? (
               <FontLibraryPanel
+                view={view}
+                hideToolbar
+                query={query}
+                category={category}
+                onCategoriesChange={setCategories}
+              />
+            ) : section === "textStyles" ? (
+              <TextStyleLibraryPanel
+                view={view}
+                hideToolbar
+                query={query}
+                category={category}
+                onCategoriesChange={setCategories}
+              />
+            ) : section === "colorGrades" ? (
+              <ColorGradeLibraryPanel
                 view={view}
                 hideToolbar
                 query={query}
