@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type CSSProperties } from "react";
+import { Select } from "./select-clean";
 
 /*
  * Pagination – a single self-contained file, clean style.
@@ -128,30 +129,25 @@ export function Pagination({
 
       <div className="ui-pgnc__info">
         {sizes && (
-          <label className="ui-pgnc__size">
-            <span className="ui-pgnc__size-label">Rows per page</span>
-            <span className="ui-pgnc__select">
-              <select
-                id={`${uid}-size`}
-                value={size}
-                disabled={disabled}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  onPageSizeChange?.(next);
-                  // Keep the first row you saw on screen
-                  const keep = Math.floor(((page - 1) * size) / next) + 1;
-                  if (keep !== page) onPageChange(keep);
-                }}
-              >
-                {sizes.map((s) => (
-                  <option key={s} value={s}>
-                    {fmt.format(s)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDownIcon />
-            </span>
-          </label>
+          <div className="ui-pgnc__size">
+            <span className="ui-pgnc__size-label" id={`${uid}-size-label`}>Rows per page</span>
+            <Select
+              id={`${uid}-size`}
+              size="sm"
+              className="ui-pgnc__select"
+              aria-label="Rows per page"
+              disabled={disabled}
+              value={String(size)}
+              options={sizes.map((s) => ({ value: String(s), label: fmt.format(s) }))}
+              onChange={(val) => {
+                const next = Number(val);
+                onPageSizeChange?.(next);
+                // Keep the first row you saw on screen
+                const keep = Math.floor(((page - 1) * size) / next) + 1;
+                if (keep !== page) onPageChange(keep);
+              }}
+            />
+          </div>
         )}
         <span className="ui-pgnc__range" aria-live="polite" aria-atomic="true">
           {rows != null ? (
@@ -241,13 +237,6 @@ function ChevronIcon({ dir }: { dir: "left" | "right" }) {
     </svg>
   );
 }
-function ChevronDownIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" focusable="false" aria-hidden="true">
-      <path d="M18 9s-4.42 6-6 6-6-6-6-6" />
-    </svg>
-  );
-}
 
 /* ---------- Styles ---------- */
 
@@ -289,28 +278,10 @@ const css = /* css */ `
 .ui-pgnc__range { color: var(--ui-pgnc-text); }
 .ui-pgnc__of { color: var(--ui-pgnc-muted); }
 
-/* Rows per page: a quiet label and a small white field – the browser's own list opens from it */
+/* Rows per page: uses Affect UI Select so there is zero native <select> arrow/alignment drift */
 .ui-pgnc__size { display: inline-flex; align-items: center; gap: 8px; cursor: default; }
-.ui-pgnc__select { position: relative; display: inline-flex; align-items: center; }
-.ui-pgnc__select > select {
-  appearance: none;
-  height: var(--ui-pgnc-h);
-  margin: 0;
-  padding: 0 26px 0 10px;
-  border: 0;
-  border-radius: var(--ui-pgnc-radius);
-  background: var(--ui-pgnc-surface);
-  box-shadow: var(--ui-pgnc-shadow);
-  font: inherit;
-  font-weight: 500;
-  color: var(--ui-pgnc-ink);
-  cursor: pointer;
-  transition: box-shadow 140ms ease;
-}
-.ui-pgnc__select > select:hover:not(:disabled) { box-shadow: var(--ui-pgnc-shadow-hover); }
-.ui-pgnc__select > svg { position: absolute; right: 8px; width: 12px; height: 12px; color: var(--ui-pgnc-muted); pointer-events: none; }
-.ui-pgnc__select > select:dir(rtl) { padding: 0 10px 0 26px; }
-.ui-pgnc__select > select:dir(rtl) + svg { right: auto; left: 8px; }
+.ui-pgnc__select { width: auto; min-width: 60px; }
+.ui-pgnc__select .ui-selc__trigger { gap: 6px; padding: 0 8px 0 10px; font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* The arrows and the numbers: one row, every number as wide as the longest */
 .ui-pgnc__pages { display: flex; align-items: center; gap: 2px; margin: 0 0 0 auto; padding: 0; list-style: none; }

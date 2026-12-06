@@ -46,7 +46,7 @@ async def test_showcase_demos_api_respects_db_sort_order_and_published_flag(data
         )
         await db.execute(
             update(ShowcaseDemo)
-            .where(ShowcaseDemo.slug == "explainers-moon-phases")
+            .where(ShowcaseDemo.slug == "explainers-sky-blue")
             .values(published=False)
         )
         template = {"kind": "external", "skill_version_id": "af416bfb-2cce-4256-a9e6-c25ff913ce2c"}
@@ -65,10 +65,10 @@ async def test_showcase_demos_api_respects_db_sort_order_and_published_flag(data
             res = await client.get(url)
             detail = await client.get(f"{url}/product-promo-legitevi")
             assert detail.status_code == 200 and detail.json() == res.json()["items"][0]
-            for slug in ("explainers-moon-phases", "missing"):
+            for slug in ("explainers-sky-blue", "missing"):
                 assert (await client.get(f"{url}/{slug}")).status_code == 404
             assert (await client.post("/api/v1/projects/00000000-0000-0000-0000-000000000001/assets/from-showcase",
-                                      json={"slug": "explainers-moon-phases"})).status_code == 401
+                                      json={"slug": "explainers-sky-blue"})).status_code == 401
     finally:
         app.dependency_overrides.pop(get_db, None)
     assert res.status_code == 200
@@ -80,7 +80,7 @@ async def test_showcase_demos_api_respects_db_sort_order_and_published_flag(data
     slugs = [item["slug"] for item in res.json()["items"]]
     assert slugs[0] == "product-promo-legitevi"
     assert slugs[1] == "product-promo-shaders-launch"
-    assert "explainers-moon-phases" not in slugs
+    assert "explainers-sky-blue" not in slugs
 
 @pytest.mark.asyncio
 async def test_attach_published_showcase_as_immediately_readable_video(database, tmp_path, monkeypatch):
