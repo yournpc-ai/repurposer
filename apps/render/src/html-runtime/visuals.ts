@@ -4,6 +4,7 @@ import { canvasOf, createMedia, svg } from "./media";
 import { textPaint, type Inline } from "./text-paint";
 import { shapeLayer } from "./shapes";
 import { gradeLayer } from "./grade";
+import { authoredDraw, type Paint, type Surface } from "./programs/pen";
 import type { particleLayer } from "./particles";
 
 declare const ROOKIE_HEAVY: boolean;
@@ -163,7 +164,7 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
   }};
 }
 
-function maskLayer(clip: VideoClip, root: HTMLElement, nativeOnly = false) {
+function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline: boolean, nativeOnly = false) {
   const obj = clip.object;
   if (obj.kind === "audio") return;
   const mask = obj.mask;
@@ -171,46 +172,91 @@ function maskLayer(clip: VideoClip, root: HTMLElement, nativeOnly = false) {
   if (!mask && !primitive) return;
   const { width, height } = obj.layout;
   const id = "mask" + nextId++;
-  const host = svg("svg"), defs = svg("defs"), m = svg("mask"), bg = svg("rect"), path = svg("path");
+  const host = svg("svg"), defs = svg("defs"), m = svg("mask");
+  Object.assign(host.style, { width: "0", height: "0", position: "absolute", pointerEvents: "none" });
+  m.id = id;
+  m.setAttribute("x", "0"); m.setAttribute("y", "0");
+  m.setAttribute("maskUnits", "userSpaceOnUse");
+  m.setAttribute("width", String(width)); m.setAttribute("height", String(height));
+
+  // AE Cross-Layer Track Matte: use another clip (text, shape, image, video, program) as alpha/luma matte!
+  if (mask?.shape === "matte" && mask.matte_clip_id) {
+    const matteClip = spec.tracks.flatMap(t => t.clips).find(c => c.clip_id === mask.matte_clip_id && c.object.kind !== "audio");
+    if (matteClip && matteClip.clip_id !== clip.clip_id) {
+      const mode = mask.matte_mode ?? "alpha";
+      m.style.maskType = mode === "luma" ? "luminance" : "alpha";
+      const fo = svg("foreignObject");
+      fo.setAttribute("x", "0"); fo.setAttribute("y", "0");
+      fo.setAttribute("width", String(spec.width)); fo.setAttribute("height", String(spec.height));
+      if (mode === "alpha_inverted") {
+        const invFilter = svg("filter");
+        invFilter.id = id + "-inv";
+        const cm = svg("feColorMatrix");
+        cm.setAttribute("type", "matrix");
+        cm.setAttribute("values", "1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 -1 1");
+        invFilter.append(cm);
+        defs.append(invFilter);
+        fo.setAttribute("filter", "url(#" + invFilter.id + ")");
+      }
+      const foBody = document.createElement("div");
+      Object.assign(foBody.style, { position: "relative", width: px(spec.width), height: px(spec.height), overflow: "hidden" });
+      fo.append(foBody);
+      const matteLayer = createLayer(matteClip, spec, foBody, offline);
+      m.append(fo);
+      defs.append(m);
+      host.append(defs);
+      root.style.maskImage = "url(#" + id + ")";
+      (root.style as CSSStyleDeclaration & { webkitMaskImage?: string }).webkitMaskImage = "url(#" + id + ")";
+      return {
+        host,
+        async draw(local: number, _p: number, frame = clip.start_frame + local) {
+          await matteLayer.draw(frame);
+        },
+        dispose() { matteLayer.dispose(); host.remove(); },
+      };
+    }
+  }
+
+  const bg = svg("rect"), path = svg("path");
   const filter = svg("filter"), blur = svg("feGaussianBlur");
-  Object.assign(host.style,{ width:"0", height:"0", position:"absolute" });
-  m.id = id; m.style.maskType = "luminance"; m.setAttribute("x","0"); m.setAttribute("y","0"); m.setAttribute("maskUnits","userSpaceOnUse"); m.setAttribute("width",String(width)); m.setAttribute("height",String(height));
-  bg.setAttribute("width",String(width)); bg.setAttribute("height",String(height));
-  bg.setAttribute("fill",mask?.invert ? "white" : "black"); path.setAttribute("fill",mask?.invert ? "black" : "white");
-  path.setAttribute("fill-rule","evenodd"); filter.id = id+"-blur"; filter.append(blur);
-  m.append(bg,path); defs.append(filter,m); host.append(defs);
-  root.style.maskImage="url(#"+id+")";
+  m.style.maskType = "luminance";
+  bg.setAttribute("width", String(width)); bg.setAttribute("height", String(height));
+  bg.setAttribute("fill", mask?.invert ? "white" : "black"); path.setAttribute("fill", mask?.invert ? "black" : "white");
+  path.setAttribute("fill-rule", "evenodd"); filter.id = id + "-blur"; filter.append(blur);
+  m.append(bg, path); defs.append(filter, m); host.append(defs);
+  root.style.maskImage = "url(#" + id + ")";
+  (root.style as CSSStyleDeclaration & { webkitMaskImage?: string }).webkitMaskImage = "url(#" + id + ")";
   const geometry = primitive && (primitive.kind === "svg_path_mask" ? primitive :
     { ...primitive, canvas: [Math.max(1, Math.round(width)), Math.max(1, Math.round(height))] as Vec2 });
   const morph = geometry?.kind === "svg_path_mask" && subpathMorph(geometry.from_path, geometry.to_path);
-  return { host, draw(local:number,p:number) {
+  return { host, async draw(local: number, p: number) {
     if (geometry) {
-      const progress = unit(number(prop(clip,"mask.progress",local),p));
+      const progress = unit(number(prop(clip, "mask.progress", local), p));
       path.setAttribute("d", morph ? morph(progress) : maskAt(progress, geometry));
       return;
     }
     const k = mask!;
-    const center = (prop(clip,"mask.center",local) ?? k.center) as Vec2;
-    const size = (prop(clip,"mask.size",local) ?? k.size) as Vec2;
-    const progress = number(prop(clip,"mask.progress",local), k.progress ?? 1);
-    const cx=center[0]*width, cy=center[1]*height, rx=size[0]*width*progress/2, ry=size[1]*height*progress/2;
-    const feather = number(prop(clip,"mask.feather",local),k.feather_px ?? 0);
-    blur.setAttribute("stdDeviation",String(feather/2));
-    path.setAttribute("filter",feather ? "url(#"+filter.id+")" : "none");
-    path.setAttribute("transform","rotate("+(k.angle_deg ?? 0)+" "+cx+" "+cy+")");
+    const center = (prop(clip, "mask.center", local) ?? k.center) as Vec2;
+    const size = (prop(clip, "mask.size", local) ?? k.size) as Vec2;
+    const progress = number(prop(clip, "mask.progress", local), k.progress ?? 1);
+    const cx = center[0] * width, cy = center[1] * height, rx = size[0] * width * progress / 2, ry = size[1] * height * progress / 2;
+    const feather = number(prop(clip, "mask.feather", local), k.feather_px ?? 0);
+    blur.setAttribute("stdDeviation", String(feather / 2));
+    path.setAttribute("filter", feather ? "url(#" + filter.id + ")" : "none");
+    path.setAttribute("transform", "rotate(" + (k.angle_deg ?? 0) + " " + cx + " " + cy + ")");
     let d: string;
     if (k.shape === "ellipse" || k.shape === "circle") {
-      const x = k.shape === "circle" ? Math.min(rx,ry) : rx, y = k.shape === "circle" ? x : ry;
-      d = "M"+(cx-x)+" "+cy+"a"+x+" "+y+" 0 1 0 "+(2*x)+" 0a"+x+" "+y+" 0 1 0 "+(-2*x)+" 0Z";
-    } else if (k.shape === "polygon") d="M"+k.points!.map(([x,y]) => (cx+(x*width-cx)*progress)+" "+(cy+(y*height-cy)*progress)).join("L")+"Z";
+      const x = k.shape === "circle" ? Math.min(rx, ry) : rx, y = k.shape === "circle" ? x : ry;
+      d = "M" + (cx - x) + " " + cy + "a" + x + " " + y + " 0 1 0 " + (2 * x) + " 0a" + x + " " + y + " 0 1 0 " + (-2 * x) + " 0Z";
+    } else if (k.shape === "polygon") d = "M" + k.points!.map(([x, y]) => (cx + (x * width - cx) * progress) + " " + (cy + (y * height - cy) * progress)).join("L") + "Z";
     else {
-      const diag = Math.hypot(width,height)*1.25, wipe=k.shape === "linear_wipe";
-      const l=wipe?cx-diag/2:cx-rx,t=wipe?cy-diag/2:cy-ry,w=wipe?diag*progress:2*rx,h=wipe?diag:2*ry;
-      const r=Math.min(w/2,h/2,k.shape === "pill" ? Math.min(rx,ry) : k.corner_radius ?? 0);
-      d="M"+(l+r)+" "+t+"h"+(w-2*r)+"q"+r+" 0 "+r+" "+r+"v"+(h-2*r)+"q0 "+r+" "+(-r)+" "+r+"h"+(2*r-w)+"q"+(-r)+" 0 "+(-r)+" "+(-r)+"v"+(2*r-h)+"q0 "+(-r)+" "+r+" "+(-r)+"Z";
+      const diag = Math.hypot(width, height) * 1.25, wipe = k.shape === "linear_wipe";
+      const l = wipe ? cx - diag / 2 : cx - rx, t = wipe ? cy - diag / 2 : cy - ry, w = wipe ? diag * progress : 2 * rx, h = wipe ? diag : 2 * ry;
+      const r = Math.min(w / 2, h / 2, k.shape === "pill" ? Math.min(rx, ry) : k.corner_radius ?? 0);
+      d = "M" + (l + r) + " " + t + "h" + (w - 2 * r) + "q" + r + " 0 " + r + " " + r + "v" + (h - 2 * r) + "q0 " + r + " " + (-r) + " " + r + "h" + (2 * r - w) + "q" + (-r) + " 0 " + (-r) + " " + (-r) + "v" + (2 * r - h) + "q0 " + (-r) + " " + r + " " + (-r) + "Z";
     }
-    path.setAttribute("d",d);
-  }};
+    path.setAttribute("d", d);
+  }, dispose() { host.remove(); } };
 }
 
 export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElement, offline: boolean) {
@@ -221,7 +267,7 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
   Object.assign(root.style,{position:"absolute",width:px(obj.layout.width),height:px(obj.layout.height),
     transformOrigin:obj.transform.origin === "center" ? "center" : "top left",mixBlendMode:obj.blend_mode ?? "normal"});
   const combinedMask = obj.mask && clip.primitives?.mask;
-  const mask = maskLayer(clip,root, Boolean(combinedMask));
+  const mask = maskLayer(clip,root,spec,offline,Boolean(combinedMask));
   if (mask) parent.append(mask.host);
   parent.append(root);
   const text = obj.kind === "text" && textLayer(obj,clip,spec.fps,spec.fonts
@@ -232,7 +278,28 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
   const canvas = particle && canvasOf(obj.layout.width,obj.layout.height);
   const cloud = canvas && particles(canvas);
   const shape = !canvas && obj.kind === "shape" && shapeLayer(obj);
-  if (canvas) root.append(canvas);
+  const isAdjustment = obj.kind === "adjustment";
+  let programDraw: ((frame: number) => Promise<void>) | undefined;
+  let programEl: Surface | undefined;
+  if (obj.kind === "program") {
+    const paint = obj.asset_path ? (window as unknown as { __ROOKIE_RENDER__?: Record<string, Paint> }).__ROOKIE_RENDER__?.[obj.asset_path] : undefined;
+    if (!paint) throw new Error("Missing compiled program render for " + clip.clip_id);
+    programEl = obj.program_kind === "html" ? document.createElement("div") : obj.program_kind === "svg" ? svg("svg") : canvasOf(obj.layout.width, obj.layout.height);
+    programEl.setAttribute("width", String(Math.round(obj.layout.width)));
+    programEl.setAttribute("height", String(Math.round(obj.layout.height)));
+    Object.assign(programEl.style, { position: "absolute", inset: "0", width: "100%", height: "100%" });
+    if (programEl instanceof SVGSVGElement) programEl.setAttribute("viewBox", "0 0 " + obj.layout.width + " " + obj.layout.height);
+    const assetMap = Object.fromEntries((obj.asset_ids ?? []).map(id => [id, spec.program_assets![id].url]));
+    programDraw = authoredDraw(programEl, obj.program_kind, {
+      width: obj.layout.width, height: obj.layout.height, fps: spec.fps.num / spec.fps.den,
+      durationFrames: spec.duration_frames, sceneStartFrame: clip.start_frame, sceneEndFrame: clip.end_frame,
+      assets: assetMap,
+    }, paint);
+    root.append(programEl);
+  }
+  if (isAdjustment) {
+    root.style.pointerEvents = "none";
+  } else if (canvas) root.append(canvas);
   else if (text) root.append(text.element);
   else if (media) root.append(media.element);
   else if (shape) {
@@ -249,12 +316,12 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     const content = document.createElement("div");
     Object.assign(content.style,{width:"100%",height:"100%"});
     content.append(...Array.from(root.childNodes));
-    innerMask=maskLayer(clip,content);
+    innerMask=maskLayer(clip,content,spec,offline);
     root.append(innerMask!.host,content);
   }
   const grade="color_grade" in obj ? obj.color_grade : undefined;
-  const effects=(grade || clip.animations.some(a=>a.property.startsWith("color_grade.") || a.property.startsWith("filter."))) &&
-    gradeLayer(root,grade);
+  const effects=(grade || isAdjustment || clip.animations.some(a=>a.property.startsWith("color_grade.") || a.property.startsWith("filter."))) &&
+    gradeLayer(root,grade,{backdrop:isAdjustment});
   // Directional SVG motion blur filter for whip_pan / whip_pan_up transitions (deterministic, zero runtime alloc).
   const hasWhipTransition = (spec.transitions ?? []).some(
     t => (t.kind === "whip_pan" || t.kind === "whip_pan_up") && (t.from_clip_id === clip.clip_id || t.to_clip_id === clip.clip_id),
@@ -372,14 +439,18 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     root.style.left="0px"; root.style.top="0px"; root.style.opacity=String(opacity);
     const sx=scale*(obj.transform.flip_x?-1:1), sy=scale*(obj.transform.flip_y?-1:1);
     root.style.transform="translate3d("+left.toFixed(3)+"px,"+top.toFixed(3)+"px,0)"+(sx!==1 || sy!==1 ? " scale("+sx+","+sy+")" : "")+(rot ? " rotate("+rot+"deg)" : "");
+    const adjBlur = obj.kind === "adjustment" ? (obj.blur_px ?? 0) : 0;
+    const adjBloom = obj.kind === "adjustment" ? (obj.bloom ?? 0) : 0;
     if(effects) effects.draw(frame,number(prop(clip,"color_grade.intensity",local),grade?.intensity ?? 1),
-      number(prop(clip,"color_grade.saturation",local),grade?.saturation??0),number(prop(clip,"filter.blur",local),0),
-      number(prop(clip,"filter.motion_blur",local),0), number(prop(clip,"filter.bloom",local),0));
+      number(prop(clip,"color_grade.saturation",local),grade?.saturation??0),number(prop(clip,"filter.blur",local),adjBlur),
+      number(prop(clip,"filter.motion_blur",local),0), number(prop(clip,"filter.bloom",local),adjBloom));
     else root.style.filter="";
     if (transitionFilters.length) {
       root.style.filter=(root.style.filter ? root.style.filter+" " : "")+transitionFilters.join(" ");
     }
-    mask?.draw(local,progress); innerMask?.draw(local,progress);
+    if (mask) await mask.draw(local,progress,frame);
+    if (innerMask) await innerMask.draw(local,progress,frame);
+    if (programDraw) await programDraw(frame);
     if (text) text.draw(frame,local,progress);
     if (media) await media.draw(frame,override);
     if (cloud && particle) cloud.draw(particle,progress);
@@ -388,5 +459,5 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
       path.style.strokeDasharray = "1";
       path.style.strokeDashoffset = String(1 - reveal);
     }
-  }, dispose(){ if(media) media.dispose(); if(effects) effects.dispose(); cloud?.dispose(); mask?.host.remove(); dirBlurHost?.remove(); root.remove(); }};
+  }, dispose(){ if(media) media.dispose(); if(effects) effects.dispose(); cloud?.dispose(); mask?.dispose(); innerMask?.dispose(); dirBlurHost?.remove(); programEl?.remove(); root.remove(); }};
 }

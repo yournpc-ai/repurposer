@@ -64,7 +64,7 @@ export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"
     const program = resolved && {kind: resolved.kind, sha256: resolved.sha256, asset_path: resolved.asset_path,
       params: resolved.params, ...(input?.frame_offset !== undefined && { frame_offset: input.frame_offset })};
     const heavy_3d = program?.kind === "webgl" || spec.tracks.some(t => t.clips.some(c =>
-      c.primitives?.particles && c.start_frame < end_frame && start_frame < c.end_frame));
+      ((c.primitives?.particles || (c.object.kind === "program" && c.object.program_kind === "webgl")) && c.start_frame < end_frame && start_frame < c.end_frame)));
     return { scene_id, start_frame, end_frame, heavy_3d, seed: 0, ...(program && { program }) };
   });
 }
@@ -172,6 +172,20 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
     // Reinitialize authored module-local state for each seek.
     bound.push(authored ? binding + "=(ctx)=>{ " + code + ";return program.render(ctx); };"
       : "{ " + code + ";" + binding + "=program.draw; }");
+  }
+  for (const track of spec.tracks) {
+    for (const clip of track.clips) {
+      if (clip.object.kind !== "program") continue;
+      const audited = auditProgram({ kind: clip.object.program_kind, source: clip.object.source });
+      if (audited.sha256 !== clip.object.sha256) throw new Error("Program clip sha256 mismatch: " + clip.clip_id);
+      const compiled = compileProgram(audited);
+      clip.object.asset_path = compiled.asset_path;
+      if (assets.has(compiled.asset_path)) continue;
+      await write(compiled.asset_path, compiled.source);
+      const code = transformSync(compiled.source, { format: "iife", globalName: "program", minify: true }).code;
+      const binding = "window.__ROOKIE_RENDER__[" + json(compiled.asset_path) + "]";
+      bound.push(binding + "=(ctx)=>{ " + code + ";return program.render(ctx); };");
+    }
   }
   const version = {
     composition_id: spec.provenance.composition_id,

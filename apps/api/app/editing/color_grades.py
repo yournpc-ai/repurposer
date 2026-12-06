@@ -42,9 +42,14 @@ class ColorGrade(BaseModel):
     tint: float = Field(default=0.0, ge=-1.0, le=1.0, allow_inf_nan=False)
     vignette: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
     grain: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    s_curve: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    shadows_tint: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None)
+    highlights_tint: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None)
+    halation: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    chromatic_aberration: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
 
 
-COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
+COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, Any]] = {
     "fuji_classic": {
         "intensity": 0.85,
         "exposure": 0.04,
@@ -54,6 +59,10 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": 0.16,
         "vignette": 0.18,
         "grain": 0.22,
+        "s_curve": 0.24,
+        "shadows_tint": "#1B3B3A",
+        "highlights_tint": "#FFF6E8",
+        "halation": 0.16,
     },
     "kodak_warm": {
         "intensity": 0.85,
@@ -64,6 +73,10 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": -0.06,
         "vignette": 0.2,
         "grain": 0.24,
+        "s_curve": 0.3,
+        "shadows_tint": "#2A1F1B",
+        "highlights_tint": "#FFE5B8",
+        "halation": 0.34,
     },
     "cinema_teal_orange": {
         "intensity": 0.9,
@@ -74,6 +87,10 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": -0.18,
         "vignette": 0.34,
         "grain": 0.12,
+        "s_curve": 0.42,
+        "shadows_tint": "#0E3D4B",
+        "highlights_tint": "#FFB36B",
+        "halation": 0.22,
     },
     "soft_pastel": {
         "intensity": 0.8,
@@ -84,6 +101,7 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": 0.08,
         "vignette": 0.08,
         "grain": 0.1,
+        "halation": 0.18,
     },
     "editorial_mono": {
         "intensity": 1.0,
@@ -94,6 +112,7 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": 0.0,
         "vignette": 0.28,
         "grain": 0.3,
+        "s_curve": 0.45,
     },
     "moody_forest": {
         "intensity": 0.85,
@@ -104,6 +123,8 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": 0.2,
         "vignette": 0.4,
         "grain": 0.18,
+        "s_curve": 0.32,
+        "shadows_tint": "#122B24",
     },
     "clean_studio": {
         "intensity": 0.75,
@@ -114,6 +135,7 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": 0.0,
         "vignette": 0.04,
         "grain": 0.0,
+        "s_curve": 0.12,
     },
     "golden_hour": {
         "intensity": 0.9,
@@ -124,6 +146,9 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": -0.1,
         "vignette": 0.24,
         "grain": 0.14,
+        "s_curve": 0.25,
+        "highlights_tint": "#FFD48A",
+        "halation": 0.42,
     },
     "vintage_vhs": {
         "intensity": 0.9,
@@ -134,6 +159,8 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": 0.12,
         "vignette": 0.44,
         "grain": 0.48,
+        "halation": 0.36,
+        "chromatic_aberration": 0.55,
     },
     "cyber_neon": {
         "intensity": 0.9,
@@ -144,6 +171,11 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, float]] = {
         "tint": -0.28,
         "vignette": 0.32,
         "grain": 0.1,
+        "s_curve": 0.38,
+        "shadows_tint": "#12174A",
+        "highlights_tint": "#FF75D8",
+        "halation": 0.48,
+        "chromatic_aberration": 0.32,
     },
 }
 

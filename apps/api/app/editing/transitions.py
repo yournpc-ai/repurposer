@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.editing.schemas import ImageObject, TransitionKind, VideoObject, WebObject
+from app.editing.schemas import ImageObject, ProgramObject, TransitionKind, VideoObject, WebObject
 from app.editing.timing import SOURCE_TIMEBASE, ticks_to_frames
 
 TRANSITION_CATALOG: dict[TransitionKind, dict[str, Any]] = {
@@ -326,10 +326,10 @@ def transition_windows(content, snapshots):
         used_pairs.add(pair)
         for clip, before, after in ((a, 0, end-cut), (b, cut-start, 0)):
             obj = clip.object
-            if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
-                raise ValueError("transition requires fixed image, web or video media")
+            if not isinstance(obj, (VideoObject, ImageObject, WebObject, ProgramObject)):
+                raise ValueError("transition requires fixed image, web, video or program media")
             box = obj.layout
-            if (box.x, box.y, box.width, box.height) != (0, 0, settings.width, settings.height) or obj.fit != "cover":
+            if (box.x, box.y, box.width, box.height) != (0, 0, settings.width, settings.height) or (hasattr(obj, "fit") and obj.fit != "cover"):
                 raise ValueError("transition requires full-canvas opaque media with cover fit")
             if obj.opacity <= 0:
                 raise ValueError("transition requires visible full-canvas media")

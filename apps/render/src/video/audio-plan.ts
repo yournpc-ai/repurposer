@@ -56,12 +56,28 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioB
     // Compiled visual transitions extend the incoming/outgoing source windows across the cut.
     const incoming = object.kind === "video" && spec.transitions?.find(t => t.to_clip_id === clip.clip_id);
     const outgoing = object.kind === "video" && spec.transitions?.find(t => t.from_clip_id === clip.clip_id);
+    // Declarative J-Cut (audio_lead_seconds) and L-Cut (audio_trail_seconds) on VideoObject.
+    const leadSamples = object.kind === "video" && object.audio_lead_seconds
+      ? Math.min(start, sourceIn, Math.round(object.audio_lead_seconds * 48000))
+      : 0;
+    const maxEndSample = sample(spec.duration_frames);
+    const trailSamples = object.kind === "video" && object.audio_trail_seconds
+      ? Math.min(Math.max(0, maxEndSample - (start + outputLength)), Math.round(object.audio_trail_seconds * 48000))
+      : 0;
+    const adjStart = start - leadSamples;
+    const adjLength = outputLength + leadSamples + trailSamples;
+    const adjSourceIn = Math.max(0, sourceIn - Math.round(leadSamples * (rate ?? 1)));
+    const adjSourceOut = sourceOut + Math.round(trailSamples * (rate ?? 1));
+    // 30ms anti-click crossfade on unmuted video cuts when no transition fade is already active.
+    const antiClick = object.kind === "video" ? Math.min(Math.floor(adjLength / 4), 1440) : 0;
+    const fadeIn = incoming ? Math.min(adjLength, sample(incoming.end_frame) - sample(incoming.start_frame)) : antiClick;
+    const fadeOut = outgoing ? Math.min(adjLength, sample(outgoing.end_frame) - sample(outgoing.start_frame)) : antiClick;
     sources.set(sha, file);
     events.push({
-      bus, source_sha256: sha, start_sample: start, duration_samples: outputLength,
-      source_in_sample: sourceIn, source_out_sample: sourceOut, gain_db: object.gain_db,
-      fade_in_samples: incoming ? Math.min(outputLength, sample(incoming.end_frame) - sample(incoming.start_frame)) : 0,
-      fade_out_samples: outgoing ? Math.min(outputLength, sample(outgoing.end_frame) - sample(outgoing.start_frame)) : 0,
+      bus, source_sha256: sha, start_sample: adjStart, duration_samples: adjLength,
+      source_in_sample: adjSourceIn, source_out_sample: adjSourceOut, gain_db: object.gain_db,
+      fade_in_samples: fadeIn,
+      fade_out_samples: fadeOut,
       ducking: bus === "music",
       ...(automation && { gain_automation: automation }), ...(curve && { source_time_curve: curve }),
       ...(rate !== undefined && { playback_rate: rate }),

@@ -18,12 +18,15 @@ from app.editing.color_grades import ColorGradePresetId
 from app.editing.edits import apply_op_in_place, AddClip, AddTrack, BindSource, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
 from app.editing.revisions import TextPosition
 from app.editing.schemas import (
+    AdjustmentObject,
     Animation,
     AudioObject,
     BlendMode,
     Clip,
     ClipSource,
     LayoutBox,
+    MatteMode,
+    ProgramObject,
     ShapeGeometry,
     ShapePatch,
     ShapeObject,
@@ -180,7 +183,7 @@ class EditShapeArgs(BaseModel):
 
 class InlineMaskArg(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    shape: Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon"]
+    shape: Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "matte"]
     center: tuple[float, float] | None = None
     size: tuple[float, float] | None = None
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
@@ -189,6 +192,8 @@ class InlineMaskArg(BaseModel):
     feather_px: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
     invert: bool | None = None
     points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32)
+    matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Required when shape='matte': visual clip_id used as AE Track Matte source (auto-hidden from direct stage).")
+    matte_mode: MatteMode | None = Field(default=None, description="Matte channel when shape='matte': 'alpha', 'luma', or 'alpha_inverted'.")
     wipe_in_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
     wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
 
@@ -229,6 +234,8 @@ class InsertVisualArgs(OnsetWindow):
     source_end_seconds: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Video source out-point in seconds. Omit when end_onset_index determines the source duration.")
     muted: bool = Field(default=True, description="For video overlays: mute embedded audio by default.")
     gain_db: float = Field(default=0.0, ge=-60.0, le=12.0, allow_inf_nan=False)
+    audio_lead_seconds: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="J-Cut: start this video clip's audio up to 5s before the visual cut.")
+    audio_trail_seconds: float = Field(default=0.0, ge=0.0, le=5.0, allow_inf_nan=False, description="L-Cut: trail this video clip's audio up to 5s past the visual cut.")
     playback_rate: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False)
     preserve_pitch: bool = True
     mask: InlineMaskArg | None = Field(default=None, description="Optional inline geometric mask applied on insert.")
@@ -260,6 +267,8 @@ class UpdateVisualArgs(BaseModel):
     opacity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     muted: bool | None = None
     gain_db: float | None = Field(default=None, ge=-60.0, le=12.0, allow_inf_nan=False)
+    audio_lead_seconds: float | None = Field(default=None, ge=0.0, le=5.0, allow_inf_nan=False, description="J-Cut: start this video clip's audio before the visual cut.")
+    audio_trail_seconds: float | None = Field(default=None, ge=0.0, le=5.0, allow_inf_nan=False, description="L-Cut: trail this video clip's audio past the visual cut.")
 
 
 class SetLayerOrderArgs(BaseModel):
@@ -333,7 +342,7 @@ class AnimateObjectArgs(BaseModel):
 class SetMaskArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     clip_id: str = Field(min_length=1, max_length=64)
-    shape: Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "none"]
+    shape: Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "matte", "none"]
     center: tuple[float, float] | None = Field(default=None, description="Normalized [x, y] center (0.5, 0.5 = canvas center).")
     size: tuple[float, float] | None = Field(default=None, description="Normalized [w, h] mask size in [0.0, 2.0] (2.0 covers full canvas).")
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
@@ -342,6 +351,8 @@ class SetMaskArgs(BaseModel):
     feather_px: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
     invert: bool | None = None
     points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32)
+    matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Required when shape='matte': another visual clip_id (e.g. bold title text or shape) used as an AE Track Matte.")
+    matte_mode: MatteMode | None = Field(default=None, description="Matte channel when shape='matte': 'alpha', 'luma', or 'alpha_inverted'.")
     wipe_in_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False, description="Auto-compile mask.progress 0->1 wipe-in keyframes.")
     wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False, description="Auto-compile mask.progress 1->0 wipe-out keyframes.")
 
@@ -394,9 +405,41 @@ class SetColorGradeArgs(BaseModel):
     saturation: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
     temperature: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
     tint: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    s_curve: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="Filmic toe/shoulder S-curve roll-off [0..1].")
+    shadows_tint: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="3-way split-toning shadow tint hex (e.g. #103A4A).")
+    highlights_tint: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="3-way split-toning highlight tint hex (e.g. #FFE8CC).")
+    halation: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="Film highlight red-orange halation glow [0..1].")
+    chromatic_aberration: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False, description="Optical RGB edge fringing [0..1].")
     vignette: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     grain: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     clear: bool = False
+
+
+class InsertAdjustmentArgs(OnsetWindow):
+    model_config = ConfigDict(extra="forbid")
+    start_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    preset_id: ColorGradePresetId | None = Field(default=None, description="Optional color grade preset applied to all layers below.")
+    intensity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    exposure: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    contrast: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    saturation: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    temperature: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    tint: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    s_curve: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    shadows_tint: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    highlights_tint: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    halation: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    chromatic_aberration: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    vignette: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    grain: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    blur_px: float = Field(default=0.0, ge=0.0, le=80.0, allow_inf_nan=False, description="Backdrop Gaussian blur in px (e.g. frosted glass or blurred background behind titles).")
+    bloom: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    mask: InlineMaskArg | None = Field(default=None, description="Optional mask to turn this adjustment layer into a Resolve Power Window (e.g. feathered oval spotlight).")
+    opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
+    blend_mode: BlendMode = "normal"
+    layer: Literal["above_main", "below_captions", "top"] = "below_captions"
+    layer_order: int | None = Field(default=None, ge=0)
 
 
 class InspectSourceFramesArgs(BaseModel):
@@ -1121,7 +1164,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_mask",
-        "Apply or clear a declarative geometric mask (rect, circle, ellipse, pill, linear_wipe, polygon, or none) with normalized center/size, feather_px, angle_deg, invert, and optional wipe_in_seconds/wipe_out_seconds.",
+        "Apply or clear a declarative geometric mask (rect, circle, ellipse, pill, linear_wipe, polygon, none) OR cross-layer AE Track Matte (shape='matte', matte_clip_id, matte_mode='alpha'|'luma'|'alpha_inverted').",
         TrackEdit[SetMaskArgs], "setMask",
     ),
     _editor_tool(
@@ -1131,8 +1174,13 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "set_color_grade",
-        "Apply, fine-tune, or clear cinematic color grading across the whole composition (scope='composition') or clips (scope='clip') via preset_id and/or exposure/contrast/saturation/temperature/tint/vignette/grain.",
+        "Apply, fine-tune, or clear Resolve-grade color & optics across the composition or clips via preset_id and/or exposure/contrast/saturation/temperature/tint/s_curve/shadows_tint/highlights_tint/halation/chromatic_aberration/vignette/grain.",
         TrackEdit[SetColorGradeArgs], "setColorGrade",
+    ),
+    _editor_tool(
+        "insert_adjustment",
+        "Insert a timed Adjustment Layer spanning multiple shots below it (color grade, optics, backdrop blur, bloom). Combine with mask (feathered circle/ellipse) for a Resolve Power Window spotlight or animate opacity for beat flashes.",
+        TrackEdit[InsertAdjustmentArgs], "insertAdjustment",
     ),
     _editor_tool(
         "inspect_source_frames",
@@ -1494,6 +1542,10 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         **({"mask": obj.mask.model_dump(mode="json")} if getattr(obj, "mask", None) is not None else {}),
         **({"color_grade": obj.color_grade.model_dump(mode="json")} if getattr(obj, "color_grade", None) is not None else {}),
         **({"blend_mode": obj.blend_mode} if getattr(obj, "blend_mode", "normal") != "normal" else {}),
+        **({"audio_lead_seconds": obj.audio_lead_seconds} if isinstance(obj, VideoObject) and obj.audio_lead_seconds else {}),
+        **({"audio_trail_seconds": obj.audio_trail_seconds} if isinstance(obj, VideoObject) and obj.audio_trail_seconds else {}),
+        **({"blur_px": obj.blur_px, "bloom": obj.bloom} if isinstance(obj, AdjustmentObject) else {}),
+        **({"program_kind": obj.program_kind, "asset_ids": obj.asset_ids, "sha256": obj.sha256} if isinstance(obj, ProgramObject) else {}),
         "animated_properties": sorted({a.property for a in clip.animations if a.text_part is None}),
         **(
             {
@@ -1649,6 +1701,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 source_end_seconds=source_out,
                 muted=args.muted,
                 gain_db=args.gain_db,
+                audio_lead_seconds=args.audio_lead_seconds,
+                audio_trail_seconds=args.audio_trail_seconds,
                 playback_rate=args.playback_rate,
                 preserve_pitch=args.preserve_pitch,
             )
@@ -1677,6 +1731,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                         feather_px=args.mask.feather_px,
                         invert=args.mask.invert,
                         points=args.mask.points,
+                        matte_clip_id=args.mask.matte_clip_id,
+                        matte_mode=args.mask.matte_mode,
                         wipe_in_seconds=args.mask.wipe_in_seconds,
                         wipe_out_seconds=args.mask.wipe_out_seconds,
                     )
@@ -1913,6 +1969,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             feather_px=args.feather_px,
             invert=args.invert,
             points=args.points,
+            matte_clip_id=args.matte_clip_id,
+            matte_mode=args.matte_mode,
             wipe_in_seconds=args.wipe_in_seconds,
             wipe_out_seconds=args.wipe_out_seconds,
         )
@@ -1959,6 +2017,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             opacity=args.opacity,
             muted=args.muted,
             gain_db=args.gain_db,
+            audio_lead_seconds=args.audio_lead_seconds,
+            audio_trail_seconds=args.audio_trail_seconds,
         )
         extra.update(extra_patch)
     elif isinstance(args, EditShapeArgs):
@@ -2030,11 +2090,75 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 "saturation": args.saturation,
                 "temperature": args.temperature,
                 "tint": args.tint,
+                "s_curve": args.s_curve,
+                "shadows_tint": args.shadows_tint,
+                "highlights_tint": args.highlights_tint,
+                "halation": args.halation,
+                "chromatic_aberration": args.chromatic_aberration,
                 "vignette": args.vignette,
                 "grain": args.grain,
             },
         )
         extra.update(grade_extra)
+    elif isinstance(args, InsertAdjustmentArgs):
+        from app.editing.advanced_ops import build_insert_adjustment_ops, build_set_mask_ops
+
+        ops, adj_extra = build_insert_adjustment_ops(
+            content,
+            identity=identity.hex,
+            start_seconds=args.start_seconds,
+            end_seconds=args.end_seconds,
+            preset_id=args.preset_id,
+            grade_overrides={
+                "intensity": args.intensity,
+                "exposure": args.exposure,
+                "contrast": args.contrast,
+                "saturation": args.saturation,
+                "temperature": args.temperature,
+                "tint": args.tint,
+                "s_curve": args.s_curve,
+                "shadows_tint": args.shadows_tint,
+                "highlights_tint": args.highlights_tint,
+                "halation": args.halation,
+                "chromatic_aberration": args.chromatic_aberration,
+                "vignette": args.vignette,
+                "grain": args.grain,
+            },
+            blur_px=args.blur_px,
+            bloom=args.bloom,
+            opacity=args.opacity,
+            blend_mode=args.blend_mode,
+            layer=args.layer,
+            layer_order=args.layer_order,
+        )
+        if args.mask is not None and ops and isinstance(ops[-1], AddClip):
+            new_clip = ops[-1].clip
+            mask_ops, mask_extra = build_set_mask_ops(
+                content,
+                new_clip,
+                shape=args.mask.shape,
+                center=args.mask.center,
+                size=args.mask.size,
+                corner_radius=args.mask.corner_radius,
+                angle_deg=args.mask.angle_deg,
+                progress=args.mask.progress,
+                feather_px=args.mask.feather_px,
+                invert=args.mask.invert,
+                points=args.mask.points,
+                matte_clip_id=args.mask.matte_clip_id,
+                matte_mode=args.mask.matte_mode,
+                wipe_in_seconds=args.mask.wipe_in_seconds,
+                wipe_out_seconds=args.mask.wipe_out_seconds,
+            )
+            if mask_ops and isinstance(mask_ops[0], UpdateClip):
+                upd = mask_ops[0]
+                new_clip = new_clip.model_copy(update={
+                    **({"object": upd.object} if upd.object is not None else {}),
+                    **({"animations": upd.animations} if upd.animations is not None else {}),
+                })
+                ops[-1] = AddClip(op="add_clip", track_id=ops[-1].track_id, clip=new_clip)
+            adj_extra["mask"] = mask_extra.get("mask")
+        extra.update(adj_extra)
     elif isinstance(args, EditAudioClipArgs):
         from app.editing.revisions import build_audio_gain_animation
         from app.editing.timing import output_ticks_to_source_ticks, source_ticks_to_output_ticks
@@ -2331,9 +2455,70 @@ def _main_visual_end(content) -> int:
 
 
 async def _stage_scene_program(content, item, name, identity, *, replay, surface_prepinned: bool = False):
+    from app.editing.advanced_ops import choose_visual_track_and_order
     from app.editing.scenes import derive_scenes
 
     rate = content.settings.timebase
+    clip_mode = bool(item.as_clip or item.layer is not None or item.blend_mode is not None or item.opacity is not None)
+    if clip_mode:
+        if item.start_seconds is None or item.end_seconds is None:
+            if item.scene_id is not None:
+                scene = next((s for s in content.scenes if s.scene_id == item.scene_id), None)
+                if scene is None:
+                    raise ValueError(f"Scene {item.scene_id!r} was not found.")
+                start, end = scene.range.start, scene.range.end
+            else:
+                raise ValueError("First-class program clip mode requires start_seconds and end_seconds (or scene_id).")
+        else:
+            start = _ticks(item.start_seconds, rate)
+            end = _ticks(item.end_seconds, rate)
+        if end <= start:
+            raise ValueError("end_seconds must exceed start_seconds.")
+        clip_id = f"prog_{identity.hex[:12]}"
+        object_id = f"obj_prog_{identity.hex[:12]}"
+        if not replay:
+            program = await audited_program(item.model_copy(update={"scene_id": item.scene_id or clip_id}))
+            resolved_layer = item.layer or "main"
+            track_id, track_ops = choose_visual_track_and_order(
+                content, start=start, end=end, layer=resolved_layer, identity=identity.hex
+            )
+            for op in track_ops:
+                apply_op_in_place(content, op, {})
+            scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+            obj = ProgramObject(
+                kind="program",
+                object_id=object_id,
+                program_kind=item.kind,
+                source=item.source,
+                sha256=program["sha256"],
+                asset_ids=[str(sid) for sid in (item.asset_ids or [])],
+                layout=LayoutBox(x=0.0, y=0.0, width=float(content.settings.width), height=float(content.settings.height)),
+                opacity=item.opacity if item.opacity is not None else 1.0,
+                blend_mode=item.blend_mode or "normal",
+            )
+            apply_op_in_place(
+                content,
+                AddClip(
+                    op="add_clip",
+                    track_id=track_id,
+                    clip=Clip(
+                        clip_id=clip_id,
+                        range=TimeRange(start=start, end=end),
+                        scene_id=scene.scene_id if scene else None,
+                        object=obj,
+                    ),
+                ),
+                {},
+            )
+            derive_scenes(content)
+        return {
+            "clip_id": clip_id,
+            "object_id": object_id,
+            "kind": "program",
+            "program_kind": item.kind,
+            "window_seconds": [start / rate, end / rate],
+        }
+
     start = _ticks(item.start_seconds or 0, rate)
     end = _ticks(item.end_seconds, rate) if item.end_seconds is not None else None
     main_end = _main_visual_end(content)
@@ -2447,7 +2632,7 @@ async def edit_clip(
         if not previous and len(items) > 1:
             main_end = _main_visual_end(candidate)
             for index, item in enumerate(items):
-                if item.end_seconds is None:
+                if item.end_seconds is None or item.as_clip or item.layer is not None or item.blend_mode is not None or item.opacity is not None:
                     continue
                 item_start = _ticks(item.start_seconds or 0, rate)
                 item_end = _ticks(item.end_seconds, rate)
@@ -3051,7 +3236,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                 )
                 for summary in result.get("scene_programs", []) or ([result["scene_program"]] if "scene_program" in result else []):
                     turn._editor_labels[summary["clip_id"]] = ("场景动效", "the scene graphics")
-                    turn._editor_labels[summary["scene_id"]] = ("选中的幕", "the selected scene")
+                    if summary.get("scene_id"):
+                        turn._editor_labels[summary["scene_id"]] = ("选中的幕", "the selected scene")
                 recent = getattr(turn, "_editor_recent", {})
                 focused = (
                     dict(recent.get("clips", {}))
@@ -3114,7 +3300,10 @@ async def execute_editor(turn, name, args, *, statements=()):
                     if "scene_program" in result:
                         receipt["scene_program"] = result["scene_program"]
                     if "scene_programs" in result:
-                        receipt["scene_programs"] = [{"scene_id": p["scene_id"], "clip_id": p["clip_id"]} for p in result["scene_programs"]]
+                        receipt["scene_programs"] = [
+                            {**({"scene_id": p["scene_id"]} if p.get("scene_id") else {}), "clip_id": p["clip_id"]}
+                            for p in result["scene_programs"]
+                        ]
                     if "created_clips" in result:
                         receipt["created_clip_ids"] = [c["clip_id"] for c in result["created_clips"][:12]]
                     if name == "set_transition":
@@ -3199,6 +3388,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                         "target_clip_id": args.clip_id,
                         "transform_animations": _transform_animations(target[1].animations),
                         "object_animations": _object_animations(target[1].animations, content.settings.timebase),
+                        **({"program_source": target[1].object.source} if isinstance(target[1].object, ProgramObject) else {}),
                     }
                     profile = await _inspect_clip_audio(db, turn.project, content, target[1], args)
                     if profile is not None:

@@ -17,6 +17,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from app.editing.color_grades import ColorGrade, ColorGradePresetId, color_grade_from_preset
 from app.editing.edits import AddClip, AddTrack, BindSource, RemoveClip, SetSettings, SetTrackOrder, UpdateClip, UpdateScene
 from app.editing.schemas import (
+    AdjustmentObject,
     Animation,
     AudioObject,
     BlendMode,
@@ -29,6 +30,8 @@ from app.editing.schemas import (
     Keyframe,
     LayoutBox,
     MaskShape,
+    MatteMode,
+    ProgramObject,
     SpeechObject,
     TimeRange,
     Track,
@@ -245,6 +248,8 @@ def build_insert_visual_ops(
     source_end_seconds: float | None = None,
     muted: bool = True,
     gain_db: float = 0.0,
+    audio_lead_seconds: float = 0.0,
+    audio_trail_seconds: float = 0.0,
     playback_rate: float = 1.0,
     preserve_pitch: bool = True,
 ) -> tuple[list[Any], dict[str, Any]]:
@@ -326,6 +331,8 @@ def build_insert_visual_ops(
     object_id = f"obj_{identity[:12]}"
     scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
 
+    if not is_video and (audio_lead_seconds > 0 or audio_trail_seconds > 0):
+        raise ValueError("audio_lead_seconds / audio_trail_seconds (J-Cut / L-Cut) apply only to video clips.")
     if is_video:
         obj: ImageObject | VideoObject = VideoObject(
             kind="video",
@@ -336,6 +343,8 @@ def build_insert_visual_ops(
             opacity=opacity,
             gain_db=gain_db,
             muted=muted,
+            audio_lead_seconds=audio_lead_seconds,
+            audio_trail_seconds=audio_trail_seconds,
             crop=crop_obj,
             frame=frame_obj,
             blend_mode=blend_mode,
@@ -445,6 +454,8 @@ def build_update_visual_ops(
     opacity: float | None = None,
     muted: bool | None = None,
     gain_db: float | None = None,
+    audio_lead_seconds: float | None = None,
+    audio_trail_seconds: float | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     obj = copy.deepcopy(clip.object)
     if isinstance(obj, (AudioObject, SpeechObject)):
@@ -507,13 +518,17 @@ def build_update_visual_ops(
                 existing["shadow"] = shadow
             obj.frame = VisualFrame(**existing)
         changed.append("frame")
-    if muted is not None or gain_db is not None:
+    if any(v is not None for v in (muted, gain_db, audio_lead_seconds, audio_trail_seconds)):
         if not isinstance(obj, VideoObject):
-            raise ValueError("muted/gain_db in update_visual apply only to video clips.")
+            raise ValueError("muted/gain_db/audio_lead_seconds/audio_trail_seconds in update_visual apply only to video clips.")
         if muted is not None:
             obj.muted = muted
         if gain_db is not None:
             obj.gain_db = gain_db
+        if audio_lead_seconds is not None:
+            obj.audio_lead_seconds = audio_lead_seconds
+        if audio_trail_seconds is not None:
+            obj.audio_trail_seconds = audio_trail_seconds
         changed.append("audio")
     if not changed:
         raise ValueError("Specify at least one visual property to update.")
@@ -619,8 +634,8 @@ def build_animate_object_ops(
         raise ValueError(f"{prop} cannot animate an audio clip.")
     if prop.startswith("mask.") and getattr(obj, "mask", None) is None:
         raise ValueError(f"{prop} requires a mask on the clip; call set_mask first.")
-    if prop.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject)):
-        raise ValueError(f"{prop} requires a video or image clip.")
+    if prop.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject, AdjustmentObject, ProgramObject)):
+        raise ValueError(f"{prop} requires a video, image, adjustment, or program clip.")
     if prop.startswith("text.") and obj.kind != "text":
         raise ValueError(f"{prop} requires a text clip.")
     if prop == "path.reveal" and obj.kind != "shape":
@@ -720,6 +735,8 @@ def build_set_mask_ops(
     feather_px: float | None = None,
     invert: bool | None = None,
     points: list[tuple[float, float]] | None = None,
+    matte_clip_id: str | None = None,
+    matte_mode: MatteMode | None = None,
     wipe_in_seconds: float | None = None,
     wipe_out_seconds: float | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
@@ -763,6 +780,12 @@ def build_set_mask_ops(
         mask_kwargs["invert"] = existing.invert
     if shape == "polygon":
         mask_kwargs["points"] = points if points is not None else (existing.points if existing else None)
+    if shape == "matte":
+        resolved_matte = matte_clip_id if matte_clip_id is not None else (existing.matte_clip_id if existing else None)
+        if not resolved_matte:
+            raise ValueError("shape='matte' requires matte_clip_id referencing another visual clip.")
+        mask_kwargs["matte_clip_id"] = resolved_matte
+        mask_kwargs["matte_mode"] = matte_mode if matte_mode is not None else (existing.matte_mode if existing else "alpha")
 
     obj.mask = VisualMask(**mask_kwargs)
     anims = [copy.deepcopy(a) for a in clip.animations]
@@ -977,8 +1000,8 @@ def build_set_color_grade_ops(
     if clip is None:
         raise ValueError("scope='clip' requires clip_id.")
     obj = copy.deepcopy(clip.object)
-    if not isinstance(obj, (VideoObject, ImageObject)):
-        raise ValueError("Clip-level color_grade applies only to video or image clips.")
+    if not isinstance(obj, (VideoObject, ImageObject, AdjustmentObject, ProgramObject)):
+        raise ValueError("Clip-level color_grade applies only to video, image, adjustment, or program clips.")
     new_grade = _resolve(obj.color_grade)
     obj.color_grade = new_grade
     ops = [] if obj == clip.object else [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj)]
@@ -986,6 +1009,73 @@ def build_set_color_grade_ops(
         "scope": "clip",
         "clip_id": clip.clip_id,
         "color_grade": new_grade.model_dump(mode="json") if new_grade else None,
+    }
+
+
+def build_insert_adjustment_ops(
+    content: CompositionContent,
+    *,
+    identity: str,
+    start_seconds: float,
+    end_seconds: float,
+    preset_id: ColorGradePresetId | None = None,
+    grade_overrides: dict[str, Any] | None = None,
+    blur_px: float = 0.0,
+    bloom: float = 0.0,
+    opacity: float = 1.0,
+    blend_mode: BlendMode = "normal",
+    layer: str = "below_captions",
+    layer_order: int | None = None,
+) -> tuple[list[Any], dict[str, Any]]:
+    settings = content.settings
+    rate = settings.timebase
+    start = _snap_local_ticks(start_seconds, content, max(seconds_to_ticks(start_seconds, rate), 0))
+    end = frames_to_ticks(
+        ticks_to_frames(seconds_to_ticks(end_seconds, rate), rate, settings.fps.num, settings.fps.den),
+        rate,
+        settings.fps.num,
+        settings.fps.den,
+    )
+    if end <= start:
+        raise ValueError("end_seconds must be after start_seconds.")
+
+    clean_overrides = {k: v for k, v in (grade_overrides or {}).items() if v is not None}
+    grade: ColorGrade | None = None
+    if preset_id is not None:
+        grade = color_grade_from_preset(preset_id, **clean_overrides)
+    elif clean_overrides:
+        grade = ColorGrade(**clean_overrides)
+
+    clip_id = f"adj_{identity[:12]}"
+    object_id = f"obj_adj_{identity[:12]}"
+    scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+    obj = AdjustmentObject(
+        kind="adjustment",
+        object_id=object_id,
+        layout=LayoutBox(x=0.0, y=0.0, width=float(settings.width), height=float(settings.height)),
+        opacity=opacity,
+        blend_mode=blend_mode,
+        color_grade=grade,
+        blur_px=blur_px,
+        bloom=bloom,
+    )
+    clip = Clip(
+        clip_id=clip_id,
+        range=TimeRange(start=start, end=end),
+        scene_id=scene.scene_id if scene else None,
+        object=obj,
+    )
+    track_id, ops = choose_visual_track_and_order(
+        content, start=start, end=end, layer=layer, identity=identity, layer_order=layer_order
+    )
+    ops.append(AddClip(op="add_clip", track_id=track_id, clip=clip))
+    return ops, {
+        "clip_id": clip_id,
+        "object_id": object_id,
+        "kind": "adjustment",
+        "track_id": track_id,
+        "start_seconds": start / rate,
+        "end_seconds": end / rate,
     }
 
 

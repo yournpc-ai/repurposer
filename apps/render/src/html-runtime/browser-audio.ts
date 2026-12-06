@@ -77,15 +77,23 @@ export function browserAudio(spec: VideoSpec, groups: AudioBusGroup[], offline: 
       if (!playing || !context) return;
       const seconds=spec.fps.den/spec.fps.num;
       await Promise.all(members.map(async ({clip,audio,gainDb}) => {
-        if (frame<clip.start_frame || frame>=clip.end_frame) { audio.pause(); return; }
-        const local=frame-clip.start_frame;
-        const at = clip.audio_override ? (local+(clip.audio_override.start_frame??0))*seconds : ticksFor(spec,clip,frame)/90000;
-        const rate = clip.audio_override ? 1 : (ticksFor(spec,clip,frame+1)/90000-at)/seconds;
-        const gain=evaluateProperty(clip.animations,clip.object.object_id,"audio.gain",local) as number | undefined;
-        gains.get(audio)!.gain.value=Math.pow(10,gainDb/20)*(gain??1);
-        if (audio.paused || Math.abs(audio.currentTime-at)>2*seconds) audio.currentTime=at;
-        if (rate<=0) { audio.pause(); return; }
-        audio.playbackRate=Math.max(0.0625,Math.min(16,rate));
+        const leadFrames = clip.object.kind === "video" && clip.object.audio_lead_seconds
+          ? Math.round(clip.object.audio_lead_seconds / seconds) : 0;
+        const trailFrames = clip.object.kind === "video" && clip.object.audio_trail_seconds
+          ? Math.round(clip.object.audio_trail_seconds / seconds) : 0;
+        const audioStart = Math.max(0, clip.start_frame - leadFrames);
+        const audioEnd = Math.min(spec.duration_frames, clip.end_frame + trailFrames);
+        if (frame < audioStart || frame >= audioEnd) { audio.pause(); return; }
+        const local = frame - clip.start_frame;
+        const at = clip.audio_override
+          ? Math.max(0, (local + (clip.audio_override.start_frame ?? 0)) * seconds)
+          : Math.max(0, ticksFor(spec, clip, frame) / 90000);
+        const rate = clip.audio_override ? 1 : (ticksFor(spec, clip, frame + 1) / 90000 - at) / seconds;
+        const gain = evaluateProperty(clip.animations, clip.object.object_id, "audio.gain", Math.max(0, local)) as number | undefined;
+        gains.get(audio)!.gain.value = Math.pow(10, gainDb / 20) * (gain ?? 1);
+        if (audio.paused || Math.abs(audio.currentTime - at) > 2 * seconds) audio.currentTime = at;
+        if (rate <= 0) { audio.pause(); return; }
+        audio.playbackRate = Math.max(0.0625, Math.min(16, rate));
         if (audio.paused) await audio.play();
       }));
     }};

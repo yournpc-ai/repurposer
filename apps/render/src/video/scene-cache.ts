@@ -14,7 +14,7 @@ function visualClip(clip: VideoClip) {
   const { audio_override, preserve_pitch, source, animations, object, ...timing } = clip;
   let painted: unknown = object;
   if (object.kind === "video") {
-    const { gain_db, muted, ...visual } = object;
+    const { gain_db, muted, audio_lead_seconds, audio_trail_seconds, ...visual } = object;
     painted = visual;
   }
   const pinned = source && { digest: source.digest, start_frame: source.start_frame, end_frame: source.end_frame };
@@ -33,6 +33,9 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
   for (const track of spec.tracks.filter(t => t.kind === "visual").sort((a, b) => a.order - b.order)) {
     for (const clip of track.clips) {
       if (clip.object.kind === "audio" || (!intersects(clip) && !neighbors.has(clip.clip_id))) continue;
+      if (clip.object.kind === "program") {
+        for (const id of clip.object.asset_ids ?? []) programImages.add(id);
+      }
       if (clip.source) digests.add(clip.source.digest);
       const linked = transitions.filter(t => t.from_clip_id === clip.clip_id || t.to_clip_id === clip.clip_id);
       visuals.push({ clip_id: clip.clip_id, object_id: clip.object.object_id, object_kind: clip.object.kind,

@@ -19,6 +19,7 @@ from uuid import UUID
 from app.editing.animation import derive_text_part_families, derive_text_parts
 from app.editing.fonts import DISPLAY_DIGESTS, DISPLAY_FONTS, font_resources
 from app.editing.schemas import (
+    AdjustmentObject,
     Animation,
     AudioObject,
     CaptionDerivation,
@@ -26,6 +27,7 @@ from app.editing.schemas import (
     CompositionContent,
     Easing,
     ImageObject,
+    ProgramObject,
     ShapeObject,
     SpeechObject,
     TextObject,
@@ -203,6 +205,30 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "opacity": obj.opacity,
             **_visual_extras(obj),
         }
+    if isinstance(obj, AdjustmentObject):
+        return {
+            "kind": "adjustment",
+            "object_id": obj.object_id,
+            "layout": obj.layout.model_dump(mode="json"),
+            "transform": obj.transform.model_dump(mode="json"),
+            "opacity": obj.opacity,
+            **({"blur_px": obj.blur_px} if obj.blur_px else {}),
+            **({"bloom": obj.bloom} if obj.bloom else {}),
+            **_visual_extras(obj),
+        }
+    if isinstance(obj, ProgramObject):
+        return {
+            "kind": "program",
+            "object_id": obj.object_id,
+            "program_kind": obj.program_kind,
+            "source": obj.source,
+            "sha256": obj.sha256,
+            **({"asset_ids": list(obj.asset_ids)} if obj.asset_ids else {}),
+            "layout": obj.layout.model_dump(mode="json"),
+            "transform": obj.transform.model_dump(mode="json"),
+            "opacity": obj.opacity,
+            **_visual_extras(obj),
+        }
     if isinstance(obj, VideoObject):
         return {
             "kind": "video",
@@ -213,6 +239,8 @@ def _compile_object(clip: Clip) -> dict[str, Any]:
             "opacity": obj.opacity,
             "gain_db": obj.gain_db,
             "muted": obj.muted,
+            **({"audio_lead_seconds": obj.audio_lead_seconds} if obj.audio_lead_seconds else {}),
+            **({"audio_trail_seconds": obj.audio_trail_seconds} if obj.audio_trail_seconds else {}),
             **_visual_extras(obj),
         }
     if isinstance(obj, AudioObject):
@@ -680,6 +708,14 @@ def compile_video_spec(
             if not facts or facts["kind"] != "image" or bindings.get(sid) != facts["digest"]:
                 raise CompileError(f"Scene program has an unresolved image snapshot {sid}")
             program_assets[sid] = {"url": facts["storage_key"], "digest": facts["digest"]}
+    for track in content.timeline.tracks:
+        for clip in track.clips:
+            if isinstance(clip.object, ProgramObject):
+                for sid in clip.object.asset_ids:
+                    facts = snapshots.get(UUID(sid))
+                    if not facts or facts["kind"] != "image" or bindings.get(sid) != facts["digest"]:
+                        raise CompileError(f"Program clip {clip.clip_id} has an unresolved image snapshot {sid}")
+                    program_assets[sid] = {"url": facts["storage_key"], "digest": facts["digest"]}
     return {
         "family": "video",
         "format": SPEC_FORMAT,

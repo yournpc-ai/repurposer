@@ -130,11 +130,17 @@ async function paint(frame:number, supplied?:FrameOverrides) {
   const scene=scenes.find(s=>s.start_frame<=frame && frame<s.end_frame)!;
   mount(scene);
   const visible=clips.filter(c=>c.start_frame<=frame && frame<c.end_frame);
-  const ids=new Set(visible.map(c=>c.clip_id));
+  const matteSources=new Set(
+    visible
+      .map(c=>c.object.kind!=="audio" && c.object.mask?.shape==="matte" ? c.object.mask.matte_clip_id : undefined)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const directVisible=visible.filter(c=>!matteSources.has(c.clip_id));
+  const ids=new Set(directVisible.map(c=>c.clip_id));
   for(const [id,layer] of layers) if(!ids.has(id)){ layer.dispose(); layers.delete(id); }
   const work: Promise<void>[]=[];
   if(program) work.push(program.draw(frame + (scene.program?.frame_offset ?? 0)));
-  for(const clip of visible) {
+  for(const clip of directVisible) {
     let layer=layers.get(clip.clip_id);
     if(!layer) {
       layer=createLayer(clip,spec,stage,offline); layers.set(clip.clip_id,layer);

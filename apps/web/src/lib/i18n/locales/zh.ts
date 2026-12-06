@@ -1540,6 +1540,8 @@ const zh: Resources = {
       setClipSpeedDone: "已调整片段变速",
       setColorGrade: "正在进行电影调色…",
       setColorGradeDone: "已完成调色",
+      insertAdjustment: "正在添加调整层…",
+      insertAdjustmentDone: "已添加调整层",
       inspectSourceFrames: "正在抽帧观察源画面…",
       referenceProbe: "正在拆解参考片…",
       referenceProbeDone: "已查看参考片的画面与节奏",

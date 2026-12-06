@@ -1604,6 +1604,8 @@ const en = {
       setClipSpeedDone: "Adjusted clip speed",
       setColorGrade: "Grading color…",
       setColorGradeDone: "Applied color grade",
+      insertAdjustment: "Adding adjustment layer…",
+      insertAdjustmentDone: "Added adjustment layer",
       inspectSourceFrames: "Inspecting source frames…",
       referenceProbe: "Inspecting the reference edit…",
       referenceProbeDone: "Inspected the reference edit",

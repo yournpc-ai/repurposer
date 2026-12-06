@@ -17,11 +17,13 @@ from app.editing.animation import derive_text_parts
 from app.editing.sources import video_has_audio_stream
 from app.editing.fonts import LAYOUT_VERSION, SEGMENTATION_VERSION, font_resources
 from app.editing.schemas import (
+    AdjustmentObject,
     Animation,
     AudioObject,
     Clip,
     CompositionContent,
     ImageObject,
+    ProgramObject,
     ShapeObject,
     CaptionDerivation,
     SourceCaptionDerivation,
@@ -155,10 +157,10 @@ def _validate_clip_source(
 ) -> None:
     obj = clip.object
     src = clip.source
-    if isinstance(obj, (TextObject, ShapeObject)):
+    if isinstance(obj, (TextObject, ShapeObject, AdjustmentObject, ProgramObject)):
         if src is not None:
             _fail(problems, f"clip {clip.clip_id}: {obj.kind} objects take no media source")
-        if isinstance(obj, ShapeObject):
+        if isinstance(obj, (ShapeObject, AdjustmentObject, ProgramObject)):
             return
         if obj.segmentation_version != SEGMENTATION_VERSION:
             _fail(problems, f"clip {clip.clip_id}: unsupported text segmentation version")
@@ -351,8 +353,8 @@ def _validate_animation(
         _fail(problems, f"animation {anim.animation_id}: visual property on an audio object")
     if anim.property.startswith("mask.") and getattr(obj, "mask", None) is None:
         _fail(problems, f"animation {anim.animation_id}: {anim.property} requires a mask on the object")
-    if anim.property.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject)):
-        _fail(problems, f"animation {anim.animation_id}: {anim.property} requires a video or image object")
+    if anim.property.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject, AdjustmentObject, ProgramObject)):
+        _fail(problems, f"animation {anim.animation_id}: {anim.property} requires a video, image, adjustment or program object")
     if anim.narration_anchor is not None:
         anchor = anim.narration_anchor
         caption = obj.caption if isinstance(obj, TextObject) else None
@@ -611,6 +613,19 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
         for clip in clips_by_id.values()
         if isinstance(clip.object, SpeechObject)
     }
+    for clip in clips_by_id.values():
+        mask = getattr(clip.object, "mask", None)
+        if mask is not None and mask.shape == "matte":
+            if not mask.matte_clip_id:
+                _fail(problems, f"clip {clip.clip_id}: matte mask requires matte_clip_id")
+            elif mask.matte_clip_id == clip.clip_id:
+                _fail(problems, f"clip {clip.clip_id}: matte_clip_id cannot reference itself")
+            else:
+                matte_clip = clips_by_id.get(mask.matte_clip_id)
+                if matte_clip is None:
+                    _fail(problems, f"clip {clip.clip_id}: matte_clip_id {mask.matte_clip_id!r} does not exist")
+                elif isinstance(matte_clip.object, (AudioObject, SpeechObject)):
+                    _fail(problems, f"clip {clip.clip_id}: matte_clip_id {mask.matte_clip_id!r} must be a visual clip")
     for clip in clips_by_id.values():
         if not isinstance(clip.object, TextObject) or clip.object.caption is None:
             continue

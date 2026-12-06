@@ -162,7 +162,8 @@ class Transform(BaseModel):
 
 
 BlendMode = Literal["normal", "screen", "multiply", "overlay", "lighten"]
-MaskShape = Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon"]
+MaskShape = Literal["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "matte"]
+MatteMode = Literal["alpha", "luma", "alpha_inverted"]
 
 
 class CropBox(BaseModel):
@@ -207,6 +208,8 @@ class VisualMask(BaseModel):
     feather_px: float = Field(default=0.0, ge=0.0, le=200.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     invert: bool = Field(default=False, exclude_if=lambda v: not v)
     points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32, exclude_if=lambda v: v is None)
+    matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda v: v is None)
+    matte_mode: MatteMode = Field(default="alpha", exclude_if=lambda v: v == "alpha")
 
     @model_validator(mode="after")
     def _validate_geometry(self) -> VisualMask:
@@ -225,6 +228,8 @@ class VisualMask(BaseModel):
                     raise ValueError("polygon mask points must be finite coordinates in [-0.5, 1.5]")
         elif self.points is not None:
             raise ValueError("only polygon masks carry points")
+        if self.shape == "matte" and not self.matte_clip_id:
+            raise ValueError("matte mask requires matte_clip_id")
         return self
 
 
@@ -504,6 +509,8 @@ class VideoObject(BaseModel):
     opacity: float = _OPACITY
     gain_db: float = Field(default=0.0, ge=-60, le=12)
     muted: bool = False
+    audio_lead_seconds: float = Field(default=0.0, ge=0.0, le=10.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    audio_trail_seconds: float = Field(default=0.0, ge=0.0, le=10.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     crop: CropBox | None = Field(default=None, exclude_if=lambda v: v is None)
     frame: VisualFrame | None = Field(default=None, exclude_if=lambda v: v is None)
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -554,6 +561,42 @@ class ShapeObject(ShapeGeometry):
     layout: LayoutBox
     transform: Transform = Transform()
     opacity: float = _OPACITY
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+
+
+class AdjustmentObject(BaseModel):
+    """FCP Adjustment Layer / DaVinci Resolve Power Window: grades & filters every visual layer underneath."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["adjustment"]
+    object_id: str = _ID
+    layout: LayoutBox
+    transform: Transform = Transform()
+    opacity: float = _OPACITY
+    color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
+    blur_px: float = Field(default=0.0, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    bloom: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+
+
+class ProgramObject(BaseModel):
+    """First-class audited HTML/SVG/Canvas2D/WebGL clip participating fully in masks, layer order, grades & transitions."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["program"]
+    object_id: str = _ID
+    program_kind: Literal["html", "svg", "canvas2d", "webgl"]
+    source: str = Field(min_length=1, max_length=524288)
+    sha256: str = Field(min_length=64, max_length=64)
+    asset_ids: list[str] = Field(default_factory=list, max_length=8, exclude_if=lambda v: not v)
+    layout: LayoutBox
+    transform: Transform = Transform()
+    opacity: float = _OPACITY
+    color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
@@ -651,7 +694,7 @@ class SpeechObject(BaseModel):
 
 
 Object = Annotated[
-    TextObject | ShapeObject | ImageObject | WebObject | VideoObject
+    TextObject | ShapeObject | AdjustmentObject | ProgramObject | ImageObject | WebObject | VideoObject
     | AudioObject | SpeechObject,
     Field(discriminator="kind"),
 ]

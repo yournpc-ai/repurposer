@@ -35,7 +35,8 @@ const transformSchema = z
   .strict();
 
 export const blendModes = ["normal", "screen", "multiply", "overlay", "lighten"] as const;
-export const maskShapes = ["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon"] as const;
+export const maskShapes = ["rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "matte"] as const;
+export const matteModes = ["alpha", "luma", "alpha_inverted"] as const;
 export const colorGradePresetIds = [
   "fuji_classic",
   "kodak_warm",
@@ -81,6 +82,11 @@ export const colorGradeSchema = z
     tint: z.number().finite().min(-1).max(1),
     vignette: z.number().finite().min(0).max(1),
     grain: z.number().finite().min(0).max(1),
+    s_curve: z.number().finite().min(0).max(1).optional(),
+    shadows_tint: hexColor.optional(),
+    highlights_tint: hexColor.optional(),
+    halation: z.number().finite().min(0).max(1).optional(),
+    chromatic_aberration: z.number().finite().min(0).max(1).optional(),
   })
   .strict();
 
@@ -100,6 +106,8 @@ export const visualMaskSchema = z
     progress: z.number().finite().min(0).max(1).optional(),
     feather_px: z.number().finite().min(0).max(200).optional(),
     invert: z.boolean().optional(),
+    matte_clip_id: z.string().min(1).max(64).optional(),
+    matte_mode: z.enum(matteModes).optional(),
     points: z
       .array(
         z.tuple([
@@ -118,6 +126,9 @@ export const visualMaskSchema = z
     }
     if (mask.shape !== "polygon" && mask.points !== undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "only polygon masks carry points" });
+    }
+    if (mask.shape === "matte" && !mask.matte_clip_id) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "matte mask requires matte_clip_id" });
     }
   });
 
@@ -330,6 +341,8 @@ const videoObjectSchema = z
     opacity: z.number().min(0).max(1),
     gain_db: z.number().finite().min(-60).max(12),
     muted: z.boolean(),
+    audio_lead_seconds: z.number().finite().min(0).max(10).optional(),
+    audio_trail_seconds: z.number().finite().min(0).max(10).optional(),
     ...mediaVisualExtras,
   })
   .strict();
@@ -375,6 +388,37 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string
 const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
   z.string(), z.number().finite(), z.boolean(), z.null(), z.array(jsonValue), z.record(jsonValue),
 ]));
+const adjustmentObjectSchema = z
+  .object({
+    kind: z.literal("adjustment"),
+    object_id: z.string().min(1),
+    layout: layoutBoxSchema,
+    transform: transformSchema,
+    opacity: z.number().min(0).max(1),
+    color_grade: colorGradeSchema.optional(),
+    blur_px: z.number().finite().min(0).max(60).optional(),
+    bloom: z.number().finite().min(0).max(1).optional(),
+    ...visualCommonExtras,
+  })
+  .strict();
+
+const programObjectSchema = z
+  .object({
+    kind: z.literal("program"),
+    object_id: z.string().min(1),
+    program_kind: z.enum(["html", "svg", "canvas2d", "webgl"]),
+    source: z.string().min(1).max(524288),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    asset_ids: z.array(z.string().min(1)).max(8).optional(),
+    asset_path: z.string().min(1).optional(),
+    layout: layoutBoxSchema,
+    transform: transformSchema,
+    opacity: z.number().min(0).max(1),
+    color_grade: colorGradeSchema.optional(),
+    ...visualCommonExtras,
+  })
+  .strict();
+
 const audioObjectSchema = z
   .object({
     kind: z.literal("audio"),
@@ -389,6 +433,8 @@ const objectSchema = z.discriminatedUnion("kind", [
   webObjectSchema,
   videoObjectSchema,
   shapeObjectSchema,
+  adjustmentObjectSchema,
+  programObjectSchema,
   audioObjectSchema,
 ]);
 

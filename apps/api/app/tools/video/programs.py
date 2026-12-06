@@ -7,17 +7,41 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
+from app.editing.schemas import BlendMode
 
 
 class SceneProgramArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     scene_id: str | None = Field(default=None, min_length=1, max_length=64, description="Scene from inspect_timeline. Omit for a single scene.")
-    start_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, ge=0, allow_inf_nan=False, description="Identify a scene by its timeline position.")
-    end_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, gt=0, allow_inf_nan=False, description="End of the drawing when placing it first on an empty timeline.")
+    start_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, ge=0, allow_inf_nan=False, description="Identify a scene or clip start time in seconds.")
+    end_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, gt=0, allow_inf_nan=False, description="End of the drawing (required for first-class clip mode or placing first on an empty timeline).")
     kind: Literal["html", "svg", "canvas2d", "webgl"]
     asset_ids: list[UUID] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None,
                                         description="Fixed image snapshot IDs available as ctx.assets[id].")
+    as_clip: bool = Field(
+        default=False,
+        exclude_if=lambda v: not v,
+        description="Place as a first-class ProgramObject clip on a visual track (supports set_mask, set_transition, blend_mode, set_color_grade, animate_object, set_layer_order).",
+    )
+    layer: Literal["main", "above_main", "below_captions", "top"] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Visual track layer for first-class ProgramObject clip mode (implies as_clip=true; defaults to 'main').",
+    )
+    blend_mode: BlendMode | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="CSS mix-blend-mode for first-class ProgramObject clip mode (implies as_clip=true).",
+    )
+    opacity: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+        exclude_if=lambda v: v is None,
+        description="Clip opacity for first-class ProgramObject clip mode (implies as_clip=true).",
+    )
     source: str = Field(min_length=1, max_length=524288, description=(
         "Export function render(ctx). ctx provides: localFrame (0..localDurationFrames-1, scene-local), localDurationFrames, "
         "localProgress (0..1, scene-local — prefer these for scene animations!), plus global frame, durationFrames, progress, "
