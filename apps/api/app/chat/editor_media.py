@@ -354,6 +354,8 @@ async def answer_media_permission(db, project, receipt, approved):
         if str(head) != receipt.intent["version_id"]:
             raise ValueError("The work changed before authorization.")
     is_export = receipt.intent.get("tool") == "export_video"
+    spec = None
+    params = None
     if is_export:
         from app.editing.store import get_video_version
         from app.tools.video.export import export_quote, fixed_export_spec
@@ -464,6 +466,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 raise ValueError("Resolve the outstanding authorization before generating more media.")
 
             preview = None
+            spec = None
             if name == "export_video":
                 preview = getattr(turn, "_editor_last_preview", None) or {}
                 from app.tools.video.export import export_quote, fixed_export_spec
@@ -481,8 +484,8 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                     submitted = await db.scalar(select(func.count()).select_from(MediaJob)
                                                 .join(Message, Message.id == MediaJob.receipt_id)
                                                 .where(Message.turn_id == opening.id, MediaJob.kind == name))
-                    if submitted + len(args.shots) > 4:
-                        raise ValueError("This turn permits at most four video shots.")
+                    if submitted + len(args.shots) > 12:
+                        raise ValueError("This turn permits at most twelve video shots.")
                 params = await _visual_requests(db, project, opening, name, args.shots)
             elif name == "extract_subject":
                 from app.editing.sources import snapshot_accessible_in_project
