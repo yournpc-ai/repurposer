@@ -29,15 +29,13 @@ from app.editing.alignment import NarrationPayload, NarrationSentence, Narration
 
 
 from app.editing.catalog import catalog_prompt_index
+from app.editing.edits import apply_ops
+from app.editing.revisions import edit_text_ops
 
 
-from app.editing.narration_audio import narration_audio_ops
-
-
-from app.editing.presets import expand_preset
-
-
-from app.editing.revisions import edit_text
+def edit_text(content, **kwargs):
+    ops, summary = edit_text_ops(content, **kwargs)
+    return apply_ops(content, ops, {}), summary
 
 
 from app.editing.schemas import (
@@ -57,9 +55,6 @@ from app.editing.schemas import (
     Track,
     VersionSettings,
 )
-
-
-from app.editing.source_captions import source_caption_ops
 
 
 from app.editing.source_selection import SourceSentence
@@ -234,178 +229,6 @@ process.stdout.write(JSON.stringify({
         "secondary_line_scale": 1,
         "secondary_line_opacity": 1,
     }
-
-
-def test_caption_creation_defaults_inherit_style_or_cinema_clean_without_black_box():
-    audio_id = uuid4()
-    audio_digest = "b" * 64
-    alignment_id = uuid4()
-    alignment_digest = "c" * 64
-
-    def _base_content(style: CompositionStyle | None) -> CompositionContent:
-        return CompositionContent(
-            settings=VersionSettings(width=1920, height=1080, background="#0A0F16", style=style),
-            sources=[SourceBinding(snapshot_id=audio_id, snapshot_digest=audio_digest)],
-            scenes=[Scene(scene_id="scn_1", range=TimeRange(start=0, end=270000), intent="demo")],
-            timeline=Timeline(
-                tracks=[
-                    Track(
-                        track_id="trk_speech",
-                        kind="audio",
-                        role="dialogue",
-                        order=0,
-                        clips=[
-                            Clip(
-                                clip_id="clp_speech",
-                                range=TimeRange(start=0, end=180000),
-                                scene_id="scn_1",
-                                source=ClipSource(
-                                    snapshot_id=audio_id,
-                                    snapshot_digest=audio_digest,
-                                    source_range=TimeRange(start=0, end=180000),
-                                ),
-                                object=SpeechObject(
-                                    kind="speech",
-                                    object_id="obj_speech",
-                                    text="Hello Rookie Cut.",
-                                    provider=None,
-                                    model=None,
-                                    voice_id=None,
-                                    alignment={
-                                        "alignment_id": alignment_id,
-                                        "content_digest": alignment_digest,
-                                        "audio_snapshot_id": audio_id,
-                                        "audio_digest": audio_digest,
-                                    },
-                                ),
-                            )
-                        ],
-                    ),
-                    Track(track_id="trk_cap", kind="visual", role="caption", order=0, clips=[]),
-                ]
-            ),
-        )
-
-    payload = NarrationPayload(
-        source_timebase=90000,
-        duration_ticks=180000,
-        sentences=[
-            NarrationSentence(
-                sentence_id="s1",
-                text="Hello Rookie Cut.",
-                text_start=0,
-                text_end=17,
-                start_tick=0,
-                end_tick=180000,
-                match=1.0,
-                status="aligned",
-                words=[
-                    NarrationWord(word_id="w1", text="Hello", text_start=0, text_end=5, start_tick=0, end_tick=60000, timing="anchored"),
-                    NarrationWord(word_id="w2", text="Rookie", text_start=6, text_end=12, start_tick=60000, end_tick=120000, timing="anchored"),
-                    NarrationWord(word_id="w3", text="Cut.", text_start=13, text_end=17, start_tick=120000, end_tick=180000, timing="anchored"),
-                ],
-            )
-        ],
-    )
-    alignment_ref = {
-        "alignment_id": alignment_id,
-        "content_digest": alignment_digest,
-        "audio_snapshot_id": audio_id,
-        "audio_digest": audio_digest,
-    }
-
-    ops_none = expand_preset(
-        "caption-phrases",
-        _base_content(None),
-        {"track_id": "trk_cap", "payload": payload, "alignment": alignment_ref, "cue": "sentence"},
-    )
-    cap_style_none = ops_none[0].clip.object.style
-    assert cap_style_none.background is None
-    assert cap_style_none.color == "#FFFFFF"
-    assert cap_style_none.weight == 600
-    assert cap_style_none.stroke is None
-    assert cap_style_none.shadow == TextShadow(color="#000000", offset=(0.0, 2.0), blur=12.0)
-
-    ops_vox = expand_preset(
-        "caption-phrases",
-        _base_content(CompositionStyle(preset_id="vox_editorial")),
-        {"track_id": "trk_cap", "payload": payload, "alignment": alignment_ref, "cue": "sentence"},
-    )
-    cap_style_vox = ops_vox[0].clip.object.style
-    assert cap_style_vox.background == "#141413"
-    assert cap_style_vox.background_mode == "line"
-    assert cap_style_vox.background_padding == (20.0, 8.0)
-    assert cap_style_vox.background_radius == 4.0
-    assert cap_style_vox.color == "#FFFDF7"
-
-    src_ops_none = source_caption_ops(
-        _base_content(None),
-        scene_id="scn_1",
-        snapshot_id=audio_id,
-        snapshot_digest=audio_digest,
-        source_range=TimeRange(start=0, end=180000),
-        sentences=(SourceSentence(sentence_id="s1", text="Real ASR line", start=0.0, end=2.0),),
-    )
-    src_cap_style = src_ops_none[1].clip.object.style
-    assert src_cap_style.background is None
-    assert src_cap_style.stroke is None
-    assert src_cap_style.shadow == TextShadow(color="#000000", offset=(0.0, 2.0), blur=12.0)
-
-    src_ops_vox = source_caption_ops(
-        _base_content(CompositionStyle(preset_id="vox_editorial")),
-        scene_id="scn_1",
-        snapshot_id=audio_id,
-        snapshot_digest=audio_digest,
-        source_range=TimeRange(start=0, end=180000),
-        sentences=(SourceSentence(sentence_id="s1", text="Vox ASR line", start=0.0, end=2.0),),
-    )
-    assert src_ops_vox[1].clip.object.style.background_mode == "line"
-    assert src_ops_vox[1].clip.object.style.background == "#141413"
-
-    nar_alignment = SimpleNamespace(
-        id=alignment_id,
-        audio_snapshot_id=audio_id,
-        audio_digest=audio_digest,
-        status="READY",
-        content_digest=alignment_digest,
-        algorithm="faster-whisper-script-v1",
-        payload=payload.model_dump(mode="json"),
-    )
-    nar_base = CompositionContent(
-        settings=VersionSettings(
-            width=1920, height=1080, background="#0A0F16",
-            style=CompositionStyle(preset_id="swiss_paper"),
-        ),
-        scenes=[Scene(scene_id="scn_1", range=TimeRange(start=0, end=270000), intent="demo")],
-        timeline=Timeline(tracks=[Track(track_id="trk_main", kind="visual", role="main", order=0, clips=[])]),
-    )
-    nar_ops = narration_audio_ops(
-        nar_base,
-        scene_id="scn_1",
-        snapshot_id=audio_id,
-        snapshot_digest=audio_digest,
-        alignment=nar_alignment,
-    )
-    nar_cap_clip = next(op.clip for op in nar_ops if op.op == "add_clip" and op.clip.object.kind == "text")
-    assert nar_cap_clip.object.style.color == "#111820"
-    assert nar_cap_clip.object.style.background == "#FFFFFF"
-    assert nar_cap_clip.object.style.background_mode == "pill"
-    assert nar_cap_clip.object.style.background_padding == (22.0, 9.0)
-    assert nar_cap_clip.object.style.background_radius == 10.0
-    assert nar_cap_clip.object.style.stroke is None
-
-    # Derived-caption edits upgrade accidental background_mode='box' to tight 'pill'
-    from app.editing.edits import apply_ops
-    derived_base = apply_ops(nar_base, nar_ops, {audio_id: audio_digest})
-    derived_bg_edited, _ = edit_text(
-        derived_base, scope="all_derived_captions", preset_id="cinema_clean", background="#F6F5F0", background_mode="box"
-    )
-    derived_style = next(
-        c for t in derived_bg_edited.timeline.tracks for c in t.clips if c.object.kind == "text"
-    ).object.style
-    assert derived_style.background == "#F6F5F0"
-    assert derived_style.background_mode == "pill"
-    assert derived_style.background_padding == (20.0, 10.0)
 
 
 def test_catalog_prompt_index_exposes_top10_text_style_presets_and_bundled_fonts():

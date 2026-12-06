@@ -4,7 +4,6 @@ from __future__ import annotations
 from uuid import UUID
 
 from app.editing.schemas import CompositionContent
-from app.models.schemas import ReviseVideoOpsArgs
 
 WEB_ID = UUID("11111111-1111-1111-1111-111111111111")
 
@@ -119,16 +118,3 @@ def revision_content():
             "transitions": [],
         },
     })
-
-
-def revision_args(version, action):
-    return ReviseVideoOpsArgs.model_validate(
-        {
-            "base_ref": {
-                "composition_id": str(version.composition_id),
-                "composition_version_id": str(version.id),
-                "content_digest": version.content_digest,
-            },
-            "ops": [action],
-        }
-    )

@@ -45,10 +45,7 @@ from app.tools.research.capture import (
 from app.tools.video import preparation
 
 
-from app.tools.video.design import _view_media_inputs
-
-
-from app.editing.web_shots import ViewFact
+from app.tools.video.design import ViewFact, _view_media_inputs
 
 
 BASIC_PAGE = """

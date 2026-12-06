@@ -120,12 +120,11 @@ def test_mixed_material_steps_update_one_row_and_ignore_stale_progress(ok):
 
 
 def test_all_chat_tool_registries_declare_a_presentation():
-    from app.agents.candidate_correction import correction_tool
     from app.chat.conversation_context import conversation_context_tool
     from app.chat.intent import intent_router
 
     tools = intent_router.tools
-    for tool in [*tools, conversation_context_tool(), correction_tool()]:
+    for tool in [*tools, conversation_context_tool()]:
         assert tool.presentation is not None, tool.name
         assert tool.presentation.kind == "native" or tool.presentation.active_key, tool.name
 
@@ -448,7 +447,7 @@ def test_autonomous_promo_export_and_internal_error_filters():
     assert _is_internal_tool_error("Source unavailable") is False
 
     by_name = {t.name: t for t in PLAN_READ_TOOLS}
-    for name in ("search_text_presets", "search_sfx_library", "search_color_grades", "search_transitions", "search_motion_presets"):
+    for name in ("search_sfx_library",):
         pres = by_name[name].presentation
         assert pres is not None and pres.kind == "read" and pres.active_key and pres.done_key
 

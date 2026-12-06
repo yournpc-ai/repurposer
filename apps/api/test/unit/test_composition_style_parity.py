@@ -25,7 +25,13 @@ import pytest
 from app.editing.catalog import catalog_prompt_index
 
 
-from app.editing.revisions import apply_composition_style
+from app.editing.edits import apply_ops
+from app.editing.revisions import composition_style_ops
+
+
+def apply_composition_style(content, **kwargs):
+    ops, summary = composition_style_ops(content, **kwargs)
+    return apply_ops(content, ops, {}), summary
 
 
 from app.editing.schemas import (

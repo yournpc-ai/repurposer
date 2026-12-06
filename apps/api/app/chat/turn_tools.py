@@ -171,7 +171,7 @@ def _video_material_tools() -> list[ChatTool]:
             name="prepare_video_materials",
             terminal=False,
             batchable=True,
-            description="准备所选网页，并导入选定素材（图片/视频/音频固定为不可变 SourceSnapshot，PDF/PPT/文稿等参考资料同批返回可读文本）、已交付视频或曲库音乐以供剪辑。等待处理完成后返回。结果含当前所有者范围内的 SourceSnapshot 标识与参考文档文本，可用作工具参数。短视频提供时间联系表、规格、音频特征和可用词轴。长视频或需要放大具体秒数时调用 inspect_source_frames。仅用户明确要求连续检查源视频时用 video_observation=continuous。search_music 或 select_music 返回的 Music ID 传入 material_music_ids，不传 material_asset_ids。只读现有媒体，不合成或渲染。",
+            description="准备所选网页，并导入选定素材（图片/视频/音频固定为不可变 SourceSnapshot，PDF/PPT/文稿等参考资料同批返回可读文本）、已交付视频或曲库音乐以供剪辑。等待处理完成后返回。结果含当前所有者范围内的 SourceSnapshot 标识与参考文档文本，可用作工具参数。短视频提供时间联系表、规格、音频特征和可用词轴。长视频或需要放大具体秒数时调用 inspect_source_frames。仅用户明确要求连续检查源视频时用 video_observation=continuous。search_music 返回的 Music ID 传入 material_music_ids，不传 material_asset_ids。只读现有媒体，不合成或渲染。",
             params_model=PrepareVideoMaterialsArgs,
             presentation=ToolPresentation(
                 kind="read", active_key="chat.activity.videoMaterials",

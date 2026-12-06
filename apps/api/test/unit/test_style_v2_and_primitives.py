@@ -16,7 +16,6 @@ from app.editing.primitives import (
     ParticleTransitionPrimitive,
     TypographyPrimitive,
 )
-from app.editing.style_v2 import StyleGuideV2
 
 PACKAGE = Path(__file__).resolve().parents[4] / "packages" / "motion-math"
 SOURCE = "M 0 0 H 20 V 12 H 0 Z"
@@ -52,35 +51,9 @@ PARTICLE = {
 }
 
 
-def test_auto_and_reference_guidance_serialize_independently_of_composition():
-    assert StyleGuideV2().mode == "auto"
-    assert "preset_id" not in json.dumps(StyleGuideV2.model_json_schema())
-    reference_id = "37d00118-a51c-4081-ab14-bb23233450b1"
-    raw = {
-        "mode": "custom",
-        "palette": {"ink": "#ab1204"},
-        "theme": "light",
-        "font_families": ["Editorial"],
-        "axis_ranges": {"wdth": {"minimum": 80, "maximum": 110}},
-        "image_medium": "ink on paper",
-        "lighting": "soft side light",
-        "texture": "linen",
-        "motion_curve": {"x1": 0.2, "y1": -0.1, "x2": 0.7, "y2": 1.2},
-        "reference_asset_ids": [reference_id],
-    }
-    assert StyleGuideV2.model_validate(raw).model_dump(mode="json") == raw
-
-
 @pytest.mark.parametrize(
     ("model", "wire"),
     [
-        (StyleGuideV2, {"mode": "preset"}),
-        (StyleGuideV2, {"preset_id": "kinetic_anime"}),
-        (StyleGuideV2, {"default_transition": "wipe"}),
-        (StyleGuideV2, {"palette": {"ink": "#XYZ123"}}),
-        (StyleGuideV2, {"reference_asset_ids": ["typo"]}),
-        (StyleGuideV2, {"axis_ranges": {"wdth": {"minimum": 59, "maximum": 58}}}),
-        (StyleGuideV2, {"motion_curve": {"x1": 2, "y1": 0, "x2": 1, "y2": 1}}),
         (TypographyPrimitive, {**TYPOGRAPHY, "wght": [True, 400]}),
         (TypographyPrimitive, {**TYPOGRAPHY, "word_windows": [{"start_s": 0.2, "end_s": 0.2}]}),
         (TypographyPrimitive, {**TYPOGRAPHY, "will_change": "transform"}),
@@ -159,10 +132,17 @@ def test_svg_wire_allows_implicit_groups_compact_flags_and_original_spelling():
 
 @pytest.mark.parity
 def test_node_consumes_validated_wire_and_matches_independent_python_geometry(capsys):
+    from pydantic import BaseModel
+
+    class _Curve(BaseModel):
+        x1: float
+        y1: float
+        x2: float
+        y2: float
+
     progress = 0.375
     point = [13.25, -7.5]
-    guide = StyleGuideV2(motion_curve={"x1": 0.2, "y1": -0.1, "x2": 0.85, "y2": 1.3})
-    curve = guide.motion_curve
+    curve = _Curve(x1=0.2, y1=-0.1, x2=0.85, y2=1.3)
     t = 0.42
 
     def bezier_value(a, b):

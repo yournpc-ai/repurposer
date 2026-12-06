@@ -104,7 +104,7 @@ export const visualMaskSchema = z
     corner_radius: z.number().finite().min(0).max(500).optional(),
     angle_deg: z.number().finite().min(-360).max(360).optional(),
     progress: z.number().finite().min(0).max(1).optional(),
-    feather_px: z.number().finite().min(0).max(200).optional(),
+    feather_px: z.number().finite().min(0).max(400).optional(),
     invert: z.boolean().optional(),
     matte_clip_id: z.string().min(1).max(64).optional(),
     matte_mode: z.enum(matteModes).optional(),
@@ -555,8 +555,8 @@ const animationSchema = z
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "mask.progress must stay in [0, 1]", path: ["keyframes", index, "value"] });
       }
       if (animation.property === "mask.feather" &&
-          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 200)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "mask.feather must stay in [0, 200]", path: ["keyframes", index, "value"] });
+          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 400)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "mask.feather must stay in [0, 400]", path: ["keyframes", index, "value"] });
       }
       if (animation.property === "mask.center" &&
           (!Array.isArray(keyframe.value) || keyframe.value[0] < -0.5 || keyframe.value[0] > 1.5 || keyframe.value[1] < -0.5 || keyframe.value[1] > 1.5)) {

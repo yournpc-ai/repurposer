@@ -558,8 +558,7 @@ def test_saved_version_offers_materials_and_blocking_clarification():
     assembly = _video_round(intent_router.tools, snapshot=snapshot, version_saved=True)
     names = {tool.name for tool in assembly.tools}
     assert "configure_timeline" in names
-    assert {"ask_user", "prepare_video_materials", "insert_visual"} <= names
-    assert "translate" in names
+    assert {"ask_user", "prepare_video_materials", "insert_visual", "update_visual", "insert_adjustment"} <= names
 
 
 def test_completed_delivery_does_not_reopen_optional_questionnaire():

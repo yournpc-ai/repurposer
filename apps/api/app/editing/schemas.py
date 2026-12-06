@@ -205,7 +205,7 @@ class VisualMask(BaseModel):
     corner_radius: float = Field(default=0.0, ge=0.0, le=500.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     angle_deg: float = Field(default=0.0, ge=-360.0, le=360.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     progress: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 1.0)
-    feather_px: float = Field(default=0.0, ge=0.0, le=200.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    feather_px: float = Field(default=0.0, ge=0.0, le=400.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     invert: bool = Field(default=False, exclude_if=lambda v: not v)
     points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32, exclude_if=lambda v: v is None)
     matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda v: v is None)

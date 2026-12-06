@@ -31,7 +31,7 @@ Worker 分别领取 Asset、NarrationAlignment、MediaJob、ExportJob、Publicat
 
 `app/catalog` 将代码注册表同步到 PostgreSQL 的 `visual_presets` 与 `sound_effects`。
 `music` 与 `voices` 保存各自的导演语义、使用频次和检索文本。Studio 的只读目录和 Chat 共用可见性、状态与排序规则。
-`search_color_grades`、`search_text_presets`、`search_sfx_library` 返回轻量大纲。对应的 `get_*` 一次读取 1–8 个 ID 的参数。
+`search_sfx_library`、`search_music`、`search_voices` 返回轻量大纲；视觉预设（调色、动效、文字、转场）的枚举直接内嵌在编辑器原子工具 Schema 中，无需额外先查目录。
 目录元数据只参与检索。作品内容只记录展开的渲染参数以及经所有者校验的不可变素材引用。
 
 常驻音效包通过 API 目录下的 `uv run python scripts/seed_sfx_library.py manifest.json` 导入。

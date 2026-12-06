@@ -189,7 +189,7 @@ class InlineMaskArg(BaseModel):
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
     angle_deg: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False)
     progress: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
-    feather_px: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
+    feather_px: float | None = Field(default=None, ge=0.0, le=400.0, allow_inf_nan=False)
     invert: bool | None = None
     points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32)
     matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Required when shape='matte': visual clip_id used as AE Track Matte source (auto-hidden from direct stage).")
@@ -348,7 +348,7 @@ class SetMaskArgs(BaseModel):
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
     angle_deg: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False)
     progress: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
-    feather_px: float | None = Field(default=None, ge=0.0, le=200.0, allow_inf_nan=False)
+    feather_px: float | None = Field(default=None, ge=0.0, le=400.0, allow_inf_nan=False)
     invert: bool | None = None
     points: list[tuple[float, float]] | None = Field(default=None, min_length=3, max_length=32)
     matte_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Required when shape='matte': another visual clip_id (e.g. bold title text or shape) used as an AE Track Matte.")

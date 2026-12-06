@@ -8,9 +8,9 @@
 
 | 内容 | 如何取得来源 | 如何进入作品 |
 |---|---|---|
-| BGM 配乐 | 从可访问的 Music 库搜索，或用 `show_music_candidates` 试听、`select_music` 解析持久化的候选。需要原创配乐时，`generate_music` 经 MediaJob 将受控乐谱合成为 WAV | 库曲经 `prepare_video_materials(material_music_ids=…)` 固定音频并映射为 `music` 轨；短于作品总长的 BGM 自动按连续标准 `Clip` 无缝循环铺满，首段淡入、末段淡出（保存为 Skill 时保留首尾淡变）。旁白下 BGM 常规压低至 `−24 ~ −26 dB` |
-| Voice 旁白 | `generate_voice` 经 MediaJob 调用现役 MiniMax `speech-2.6-hd`（支持 `en/zh/fr/de/es/it` 与 11 组商业/学术音色）合成语音，回执含固定音频、台词和对齐身份 | 独立录音可用 `insert_audio`，多幕旁白留 `0.4–0.6s` 呼吸气口避免撞车。已有待配音 Clip 可用 `bind_clip_source` 绑定匹配来源，SpeechObject 保留台词和对齐语义 |
-| SFX 音效 | **主力来源**：洁净室共享纯 TS 分层引擎 `@rookie/sound-engine` v3（80 个配方，24 个分类）经 `generate_sfx` 确定性合成 48 kHz 立体声 WAV 并固定为项目 `SourceSnapshot`（0 新 SQL 表）。`search_sfx_library` 一次返回可合成的配方参数或 CC0 实录的固定 slug | 固定快照经 `insert_audio` 落入空闲 `effect` 轨（支持同幕多音效重叠不撞轨）；单实例调增益或仅替换目标音效音源走 `edit_audio_clip`，保留其他同源实例与旧版本 |
+| BGM 配乐 | 从可访问的 Music 库调用 `search_music` 搜索，需要用户试听比较时在 `ask_user` 选项中附带 `audio_ref={kind:"music", id}` 内联试听拍板。需要原创配乐时，`generate_music` 经 MediaJob 将受控乐谱合成为 WAV | 选中 `music_id` 直接交给 `insert_audio(role="music")`（或 `prepare_video_materials(material_music_ids=…)` 固定音频）；短于作品总长的 BGM 自动按连续标准 `Clip` 无缝循环铺满，首段淡入、末段淡出（保存为 Skill 时保留首尾淡变）。旁白下 BGM 常规压低至 `−24 ~ −26 dB` |
+| Voice 旁白 | 先用 `search_voices` 检索永久音色库（如需试听比较在 `ask_user` 选项中附带 `audio_ref={kind:"voice", id}`），再用 `generate_voice` 经 MediaJob 调用现役 MiniMax `speech-2.6-hd`（支持 `en/zh/fr/de/es/it`）合成语音，回执含固定音频、台词和对齐身份 | 独立录音可用 `insert_audio(role="dialogue")` 并配 `narration_alignment_id` 生成词轴字幕，多幕旁白留 `0.4–0.6s` 呼吸气口避免撞车 |
+| SFX 音效 | **主力来源**：洁净室共享纯 TS 分层引擎 `@rookie/sound-engine` v3（80 个配方，24 个分类）经 `insert_sfx` 确定性合成 48 kHz 立体声 WAV 并固定为项目 `SourceSnapshot`（0 新 SQL 表）。`search_sfx_library` 一次返回可合成的配方参数或 CC0 实录的固定 slug | 固定快照经 `insert_audio` 或 `insert_sfx(place_at_seconds=...)` 落入空闲 `effect` 轨（支持同幕多音效重叠不撞轨）；单实例调增益或仅替换目标音效音源走 `edit_audio_clip`，保留其他同源实例与旧版本 |
 
 ## 共享纯 TS 分层音效引擎（`@rookie/sound-engine` v3）
 

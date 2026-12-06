@@ -1414,7 +1414,7 @@ class ToolLoopAgent:
                 prose = ""
             terminals = {"ask_user", "answer"}
             collaboration_batch = (batched and sum(c.name in terminals for c in result.tool_calls) == 1
-                                   and all(c.name in terminals | {"update_steps", "set_step_status", "update_focus"} for c in result.tool_calls))
+                                   and all(c.name in terminals | {"update_steps", "update_focus"} for c in result.tool_calls))
             response_prose = prose
             prose_handled = False
             wire_calls = [

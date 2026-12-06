@@ -428,8 +428,8 @@ def _validate_animation(
                 _fail(problems, f"animation {anim.animation_id}: color_grade.saturation out of [-1, 1]")
             elif anim.property == "mask.progress" and not 0 <= kf.value <= 1:
                 _fail(problems, f"animation {anim.animation_id}: mask.progress out of [0, 1]")
-            elif anim.property == "mask.feather" and not 0 <= kf.value <= 200:
-                _fail(problems, f"animation {anim.animation_id}: mask.feather out of [0, 200] px")
+            elif anim.property == "mask.feather" and not 0 <= kf.value <= 400:
+                _fail(problems, f"animation {anim.animation_id}: mask.feather out of [0, 400] px")
             elif anim.property == "text.letter_spacing" and not -0.2 <= kf.value <= 0.5:
                 _fail(
                     problems,

@@ -238,37 +238,6 @@ def test_measured_phrases_keep_word_boundaries_and_silent_gaps(language, tokens)
     assert cursor == len(words)
 
 
-@pytest.mark.parametrize("with_words", [True, False])
-def test_upload_captions_use_safe_layout_and_selected_source_clock(with_words):
-    from app.editing.revisions import text_safe_layout
-    from app.editing.schemas import TimeRange
-    from app.editing.source_captions import source_caption_ops
-    from app.editing.source_selection import source_sentences
-    from test.support.composition_fixtures import AUDIO_DIGEST, AUDIO_SNAPSHOT, valid_content
-
-    tokens = "Studio editors follow the exact spoken words, while the captions stay inside their safe area.".split()
-    words = [{"word": " " + token, "start": 1 + i / 5, "end": 1.1 + i / 5} for i, token in enumerate(tokens)]
-    sentences = source_sentences(words, duration_ticks=450000)
-    if not with_words:
-        sentences = tuple(s.model_copy(update={"words": []}) for s in sentences)
-    content = valid_content()
-    ops = source_caption_ops(
-        content, scene_id="scn_open", snapshot_id=AUDIO_SNAPSHOT, snapshot_digest=AUDIO_DIGEST,
-        source_range=TimeRange(start=90000, end=450000), sentences=sentences,
-    )
-    clips = [op.clip for op in ops if op.op == "add_clip"]
-    assert len(clips) > 1
-    assert " ".join(c.object.text for c in clips) == " ".join(tokens)
-    for clip in clips:
-        assert 2 <= len(clip.object.text.split()) <= 8 and len(clip.object.text) <= 46
-        assert clip.object.layout == text_safe_layout(1920, 1080, "bottom", role="caption")
-        assert clip.range.start == clip.object.caption.source_range.start - 90000
-        assert clip.range.end == clip.object.caption.source_range.end - 90000
-        if with_words:
-            assert clip.object.caption.source_range.start in {round(w["start"] * 90000) for w in words}
-            assert clip.object.caption.source_range.end in {round(w["end"] * 90000) for w in words}
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["speech", "asr"])
 async def test_insert_captions_slice_the_bound_word_axis_and_keep_local_offsets(source):

@@ -283,8 +283,9 @@ def test_animate_and_speed_args_validation():
 
 @pytest.mark.asyncio
 async def test_catalog_search_dispatches_transitions_motions_and_speed_ramps():
-    assert "search_transitions" in TOOLS
-    assert "search_motion_presets" in TOOLS
+    assert "search_sfx_library" in TOOLS
+    assert "search_transitions" not in TOOLS
+    assert "search_motion_presets" not in TOOLS
 
     tr_res = await search_catalog(None, uuid4(), "transition", SearchArgs(query="luma"))
     assert tr_res["items"][0]["id"] == "luma_fade"
