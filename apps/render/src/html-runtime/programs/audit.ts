@@ -4,6 +4,10 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { buildSync } from "esbuild";
 import { z } from "zod";
+import * as motionMath from "@rookie/motion-math";
+import rough from "roughjs";
+// @ts-expect-error — local JS re-export of d3-scale/d3-shape/d3-interpolate
+import * as d3 from "./d3.js";
 
 export const programSubmission = z.object({
   kind: z.enum(["html", "svg", "canvas2d", "webgl"]),
@@ -95,7 +99,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
   const cjs = buildSync({
     stdin: { contents: program.source, resolveDir: fileURLToPath(new URL("../../../", import.meta.url)), sourcefile: "scene.mjs" },
     alias: { d3: fileURLToPath(new URL("./d3.js", import.meta.url)) },
-    write: false, platform: "node", target: "node20", bundle: true, format: "cjs",
+    write: false, platform: "browser", target: "es2022", bundle: true, format: "cjs",
     logLevel: "silent",
   }).outputFiles[0].text;
 
@@ -182,11 +186,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
   const render = mod.exports?.render;
   if (typeof render !== "function") throw new Error("Scene program did not export a callable render(ctx) function");
 
-  const libs = {
-    motionMath: require("@rookie/motion-math"),
-    rough: require("roughjs"),
-    d3: require("./d3.js"),
-  };
+  const libs = { motionMath, rough, d3 };
   for (const frame of [0, 45, 89]) {
     const el = makeEl(program.kind === "canvas2d" ? "canvas" : program.kind === "svg" ? "svg" : "div");
     const ctx2d = program.kind === "canvas2d" ? makeCtx2d(el) : undefined;
@@ -202,12 +202,17 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
       assets: new Proxy({}, { get: () => "data:image/png;base64," }),
       libs,
     };
-    const res = render(ctx);
-    if (res && typeof res.then === "function") {
-      await Promise.race([
-        res,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Scene program smoke test timed out (>200ms)")), 200)),
-      ]);
+    try {
+      const res = render(ctx);
+      if (res && typeof res.then === "function") {
+        await Promise.race([
+          res,
+          new Promise((_, reject) => setTimeout(() => reject(new Error("Scene program smoke test timed out (>200ms)")), 200)),
+        ]);
+      }
+    } catch (err: unknown) {
+      const msg = err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : String(err);
+      throw new Error(`Scene program runtime error at localFrame=${frame}: ${msg}`);
     }
   }
 }

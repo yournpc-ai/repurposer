@@ -202,7 +202,10 @@ app.post("/audit-scene-program", async (req, res) => {
     await smokeTestProgram(program);
     res.json({sha256: program.sha256});
   } catch (error) {
-    res.status(422).json({error: error instanceof Error ? error.message : "Invalid scene program"});
+    const msg = error && typeof error === "object" && "message" in error
+      ? String((error as { message: unknown }).message)
+      : "Invalid scene program";
+    res.status(422).json({error: msg});
   }
 });
 
