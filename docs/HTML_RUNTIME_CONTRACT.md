@@ -22,7 +22,7 @@
 
 创作模块导出 `render(ctx)`。`ctx` 同时提供场景/片段局部时钟（`localFrame`、`localDurationFrames`、`localProgress`）与全局绝对时钟（`frame`、`durationFrames`、`progress`），以及 `fps`、`width`、`height`、`assets`、`libs`（`motionMath`、`rough`、`d3`、`THREE`）、`el`（DOM 根元素）与 `ctx2d`（Canvas2D 上下文）。HTML 与 SVG 提供透明 DOM 根，Canvas2D 提供 2D 上下文及画布，WebGL 提供独立画布。随机笔触需指定种子，绘制图片前需等待解码。工具可绑定最多八个项目图片快照，`ctx.assets[id]` 给出已验证的包内相对路径。一等 `ProgramObject` 支持与视频/图片相同的 `mask`（含跨层 AE Track Matte）、`color_grade`、`blend_mode`、转场与关键帧动画；`inspect_clip` 可读取已有源码。
 
-**专业合成与光学原语**。所有视觉图层采用亚像素 `translate3d` 变换；`whip_pan`/`whip_pan_up` 转场使用定向 SVG `feGaussianBlur` 动态模糊；`color_grade` 除基础曝光/反差/饱和度/色温/色调外，支持 17 阶确定性 SVG `feComponentTransfer` LUT（胶片 `s_curve` + 阴影/高光三路分离色调）、红橙高光 `halation` 叠加与横向 RGB `chromatic_aberration` 色散；`AdjustmentObject` 以 `backdrop-filter` 作用其下全部视觉层（叠加 `mask` 即为 Power Window）；`mask.shape === "matte"` 通过 SVG `<mask><foreignObject>` 驱动跨层 Alpha/Luma/反向轨道遮罩，并自动隐藏作为遮罩源的底层直接绘制。
+**专业合成与光学原语**。所有视觉图层采用亚像素 `translate3d` 变换；所有非曲线路径（`!text_path`）的 `TextObject`（含无底色/无边框透明文字层）在 `layout` 盒内统一 `display: flex; align-items: center` 垂直居中，确保叠放在胶囊/卡片等 `ShapeObject` 上时严丝合缝不偏上；`whip_pan`/`whip_pan_up` 转场使用定向 SVG `feGaussianBlur` 动态模糊；`color_grade` 除基础曝光/反差/饱和度/色温/色调外，支持 17 阶确定性 SVG `feComponentTransfer` LUT（胶片 `s_curve` + 阴影/高光三路分离色调）、红橙高光 `halation` 叠加与横向 RGB `chromatic_aberration` 色散；`AdjustmentObject` 以 `backdrop-filter` 作用其下全部视觉层（叠加 `mask` 即为 Power Window）；`mask.shape === "matte"` 通过 SVG `<mask><foreignObject>` 驱动跨层 Alpha/Luma/反向轨道遮罩，并自动隐藏作为遮罩源的底层直接绘制。
 
 **统一实拍声画交错（J/L-Cut）**。未静音的 `VideoObject` 声明 `audio_lead_seconds`（J-Cut，音频提前入画）或 `audio_trail_seconds`（L-Cut，音频延后出画）时，`browser-audio.ts` 与 `audio-plan.ts` 共享同一展开窗口并施加 30ms 防爆音微淡入淡出，保持预览与离线导出一致。
 

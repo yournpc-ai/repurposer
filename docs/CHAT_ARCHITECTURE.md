@@ -53,7 +53,7 @@ flowchart TD
 
 默认 ask_user 以 framing 收尾并显示 QuestionDock；当选项附带 `audio_ref`（音乐或音色）时，服务端鉴权注水 `audio: {kind, id, url, duration_seconds}` 并经 `dock.update` 下发，用户在 `QuestionDock` / `DecisionCard` 选项行内即可单活试听拍板，不再使用过时的独立候选卡工具。提交后，新一轮以 AnsweredQuestion 开始。inline=true 和付费确认的答案写入原轮 inline_ask 并继续执行。积分授权走现有报价与结算流程。仅完成的 final 回复在打字机显示全部正文后渲染 MessageActionBar。AssistantText 负责流式 Markdown、表格横滚和工作台链接。
 
-ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿用 MentionEditor 与 Home 共享的 Composer 原语。
+ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿用 MentionEditor 与 Home 共享的 Composer 原语。Home 画廊点击 Demo「拍同款」时挂载 Reference 视频芯片（保持 `probe_reference_video` 真实参考能力）并将输入框 `placeholder` 动态切换为该 Demo 的真实提示词；模型选择器底部通过 `/api/v1/catalog/composer-models` 返回的 `output_credits_per_million`（经 `credits_at_ratio` 与 `credits.per_cost_usd` 统一换算）展示每百万输出 token 的积分成本。
 
 ## 5. Stop、继续与断线
 
