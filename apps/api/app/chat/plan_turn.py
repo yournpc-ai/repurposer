@@ -351,8 +351,8 @@ class PlanTurn:
                         None,
                     )
                     prev_steps = sanitize_steps(
-                        ((prev_settled_msg.intent or {}).get("steps") if prev_settled_msg else None)
-                        or (prev_opening.intent or {}).get("steps")
+                        (prev_opening.intent or {}).get("steps")
+                        or ((prev_settled_msg.intent or {}).get("steps") if prev_settled_msg else None)
                     )
                     has_interrupted_step = bool(
                         prev_steps

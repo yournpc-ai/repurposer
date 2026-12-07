@@ -135,6 +135,24 @@ def test_stopped_plan_stays_visible_until_the_next_opening():
     assert past["final_reply"]["role"] == "stopped"
 
 
+def test_resumed_opening_steps_are_never_overwritten_by_stale_recovery_row():
+    resumed_steps = [
+        {"title": "搭出初版时间线", "status": "done"},
+        {"title": "审片并按重拍精修", "status": "in_progress"},
+    ]
+    stale_recovery_steps = [
+        {"title": "搭出初版时间线", "status": "done"},
+        {"title": "审片并按重拍精修", "status": "stopped"},
+    ]
+    opening = message(
+        1, 0, {"steps": resumed_steps, "resume_after_seq": 3}, "继续", role="user", turn_state="in_flight"
+    )
+    recovery = message(2, 5, {"type": "editor_recovery", "steps": stale_recovery_steps}, "本轮已中断。")
+    projected = project_turn(opening, [opening, recovery], latest=True, outputs={}, jobs={}, feedback={})
+    assert projected["status"] == "working"
+    assert projected["work"]["steps"] == resumed_steps
+
+
 @pytest.mark.asyncio
 async def test_meta_tools_and_ask_user_hold_framing_prose_until_question_settles():
     notes, deltas = [], []

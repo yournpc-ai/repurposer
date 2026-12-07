@@ -183,7 +183,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 and (intent.get("media_result") or {}).get("delivered_to_chat")
             ):
                 cards[str(job.id)] = outputs[str(job.id)]
-        if intent.get("steps"):
+        if steps is None and intent.get("steps"):
             steps = intent["steps"]
         if kind == "activity":
             if frame := intent.get("frame"):

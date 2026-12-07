@@ -27,7 +27,7 @@ flowchart TD
 
 ## 2. TurnView 协议
 
-每次用户发起的工作由一条 opening 标识。服务端以 `turn_id` 归组，按 `messages.seq` 顺序读取事实，将工具回执、确认、输出及反馈投影为同一份视图。已有行更新使用会话序列分配器记录修订游标。异步导出在交付回执确认后附上所属项目的 Output。
+每次用户发起的工作由一条 opening 标识。`opening` 持有轮级活态真理（`turn_state`、`steps`、`focus`、`resume_after_seq`），子消息行是按 `messages.seq` 追加的不可变事件与历史快照，投影层只以 `opening.intent["steps"]` 为活态主真理，子行快照永不反盖 `opening`。服务端以 `turn_id` 归组，按 `messages.seq` 顺序读取事实，将工具回执、确认、输出及反馈投影为同一份视图。已有行更新使用会话序列分配器记录修订游标。异步导出在交付回执确认后附上所属项目的 Output。
 
 | 字段 | 含义 |
 | --- | --- |

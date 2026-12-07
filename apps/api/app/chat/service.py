@@ -1825,8 +1825,8 @@ async def prepare_chat_turn(
     previous = working["active_goal"]
     prior = next((m for m in reversed(history) if m.role == "assistant" and m.content), None)
     prev_opening = next((m for m in reversed(history) if m.role == "user"), None)
-    prev_steps = ((prior.intent or {}).get("steps") if prior else None) or (
-        (prev_opening.intent or {}).get("steps") if prev_opening else None
+    prev_steps = ((prev_opening.intent or {}).get("steps") if prev_opening else None) or (
+        (prior.intent or {}).get("steps") if prior else None
     )
     prev_interrupted = bool(
         (prev_opening is not None and prev_opening.turn_state in {"failed", "cancelled"})
@@ -2885,7 +2885,7 @@ async def upsert_message_feedback(
             "message_id": str(message.id),
             "content": message.content or "",
             "blocks": message.blocks or [],
-            "steps": msg_intent.get("steps"),
+            "steps": opening_intent.get("steps") or msg_intent.get("steps"),
         },
         "prompt_meta": {
             "model_name": eval_meta.get("model_name"),
