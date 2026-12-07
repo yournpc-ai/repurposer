@@ -35,11 +35,16 @@ _BUILTIN_VIDEO_CAPABILITIES = {
         "native_motion_graphics",
         "progressive_skill_package",
     ),
+    "data-visualization-craft": ("native_motion_graphics", "insert_shape"),
 }
 
 # Managed external CLI packs (like Shotcraft promo-video) are only activated on
 # explicit user selection via `/promo-video`, never auto-discovered in free chat.
 _EXPLICIT_ONLY_BUILTIN_SKILLS = frozenset({"promo-video"})
+
+# Internal craft reference skills: hidden from user-facing picker, visible in LLM
+# available_skills, and co-loadable alongside any user-selected video Skill.
+INTERNAL_CRAFT_SKILLS = frozenset({"data-visualization-craft"})
 
 class SkillResolutionError(ValueError):
     """An explicit reference is unknown, foreign, stale or undeclared."""
@@ -116,6 +121,8 @@ def _latest_methods(owner_id: UUID):
 async def resolve_method(
     db: AsyncSession, *, owner_id: UUID, skill_id: str, binding: SkillReference | None = None,
 ) -> SkillOption:
+    if skill_id in INTERNAL_CRAFT_SKILLS:
+        return get_builtin_skill_option(skill_id)
     if isinstance(binding, ExternalSkillReference):
         version = await get_skill_version(db, owner_id=owner_id, skill_version_id=binding.skill_version_id)
         skill = await db.get(UserSkill, version.skill_id)
@@ -164,6 +171,7 @@ async def list_available_skills(
         for skill_id in sorted(_BUILTIN_VIDEO_CAPABILITIES)
         if (skill_id in SKILL_REGISTRY or skill_id in settings.managed_skill_versions)
         and not (methods_only and skill_id in _EXPLICIT_ONLY_BUILTIN_SKILLS)
+        and not (not methods_only and skill_id in INTERNAL_CRAFT_SKILLS)
     ]
     if methods_only:
         rows = (await db.execute(_latest_methods(owner_id).limit(16 - len(options)))).all()

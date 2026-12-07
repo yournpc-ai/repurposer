@@ -305,7 +305,7 @@ async def load_skill_seat(db, project, turn, args: LoadSkillArgs) -> ToolObserva
     from app.skills.loading import load_skill_creative_context
     from app.skills.package_reader import SkillPackageError, open_builtin_skill_package
     from app.skills.package_session import SkillPackageSession
-    from app.skills.resolution import SkillResolutionError, resolve_method
+    from app.skills.resolution import INTERNAL_CRAFT_SKILLS, SkillResolutionError, resolve_method
     from app.skills.store import SkillNotFoundError
 
     try:
@@ -331,9 +331,11 @@ async def load_skill_seat(db, project, turn, args: LoadSkillArgs) -> ToolObserva
         instructions = await package.read_initial(["SKILL.md"]) if package else SKILL_REGISTRY[option.skill_id].body
     except (SkillResolutionError, SkillNotFoundError, SkillPackageError):
         return ToolObservation("Skill is unavailable for this opening.", ok=False)
-    turn.skill = reference
-    if getattr(turn, "_conversation_context", None) is not None:
-        turn._conversation_context.skill_reference = reference.model_dump(mode="json")
+    is_internal_craft = option.skill_id in INTERNAL_CRAFT_SKILLS
+    if not is_internal_craft or turn.skill is None:
+        turn.skill = reference
+        if getattr(turn, "_conversation_context", None) is not None:
+            turn._conversation_context.skill_reference = reference.model_dump(mode="json")
     if creative is not None:
         turn.skill_creative_contexts[reference.skill_version_id] = creative
     if package:

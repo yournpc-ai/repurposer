@@ -14,7 +14,13 @@ export const programSubmission = z.object({
   source: z.string().min(1).max(524288),
 }).strict();
 
-const imports = new Set(["@rookie/motion-math", "roughjs", "d3", "d3-scale", "d3-shape", "d3-interpolate", "three"]);
+const imports = new Set([
+  "@rookie/motion-math", "roughjs", "three",
+  "d3", "d3-array", "d3-axis", "d3-chord", "d3-color", "d3-contour", "d3-delaunay",
+  "d3-ease", "d3-force", "d3-format", "d3-geo", "d3-hierarchy", "d3-interpolate",
+  "d3-path", "d3-polygon", "d3-quadtree", "d3-scale", "d3-scale-chromatic",
+  "d3-selection", "d3-shape", "d3-time", "d3-time-format",
+]);
 const forbidden = new Set(["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "importScripts",
   "eval", "Function", "require", "setTimeout", "setInterval", "requestAnimationFrame", "Date", "performance",
   "getRandomValues"]);
@@ -103,14 +109,47 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
     logLevel: "silent",
   }).outputFiles[0].text;
 
-  const makeEl = (tag: string): any => {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const doc: any = {
+    documentElement: null as any,
+    createElement: (t: string) => makeEl(t, "http://www.w3.org/1999/xhtml"),
+    createElementNS: (ns: string, t: string) => makeEl(t, ns || SVG_NS),
+    createTextNode: (t: string) => ({ nodeType: 3, nodeValue: String(t ?? ""), parentNode: null }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    fonts: { ready: Promise.resolve() },
+  };
+  const makeEl = (tag: string, ns = SVG_NS): any => {
     const styleObj: Record<string, string> = {};
     const children: any[] = [];
     const attrs: Record<string, string> = {};
+    const link = (node: any) => {
+      if (node && typeof node === "object") node.parentNode = el;
+      return node;
+    };
     const el: any = {
-      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      tagName: ns === SVG_NS ? tag : tag.toUpperCase(),
+      nodeName: ns === SVG_NS ? tag : tag.toUpperCase(),
+      localName: tag.toLowerCase(),
+      namespaceURI: ns,
+      ownerDocument: doc,
+      parentNode: null,
+      get firstChild() { return children[0] ?? null; },
+      get lastChild() { return children[children.length - 1] ?? null; },
+      get nextSibling() {
+        const siblings = el.parentNode?.childNodes;
+        if (!Array.isArray(siblings)) return null;
+        const idx = siblings.indexOf(el);
+        return idx >= 0 && idx + 1 < siblings.length ? siblings[idx + 1] : null;
+      },
       style: new Proxy(styleObj, {
-        get: (t, p) => (p === "setProperty" ? (k: string, v: string) => { t[k] = String(v); } : t[String(p)] ?? ""),
+        get: (t, p) => {
+          if (p === "setProperty") return (k: string, v: string) => { t[k] = String(v); };
+          if (p === "removeProperty") return (k: string) => { const prev = t[k] ?? ""; delete t[k]; return prev; };
+          if (p === "getPropertyValue") return (k: string) => t[k] ?? "";
+          return t[String(p)] ?? "";
+        },
         set: (t, p, v) => { t[String(p)] = String(v); return true; },
       }),
       dataset: {},
@@ -122,15 +161,34 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
       width: 1920,
       height: 1080,
       setAttribute(k: string, v: string) { attrs[k] = String(v); },
+      setAttributeNS(_ns: string | null, k: string, v: string) { attrs[k] = String(v); },
       getAttribute(k: string) { return attrs[k] ?? null; },
+      getAttributeNS(_ns: string | null, k: string) { return attrs[k] ?? null; },
       removeAttribute(k: string) { delete attrs[k]; },
-      append(...nodes: any[]) { children.push(...nodes); },
-      appendChild(n: any) { children.push(n); return n; },
-      replaceChildren(...nodes: any[]) { children.length = 0; children.push(...nodes); },
-      remove() {},
+      removeAttributeNS(_ns: string | null, k: string) { delete attrs[k]; },
+      hasAttribute(k: string) { return k in attrs; },
+      append(...nodes: any[]) { for (const n of nodes) children.push(link(n)); },
+      appendChild(n: any) { children.push(link(n)); return n; },
+      insertBefore(n: any, ref: any) {
+        link(n);
+        const idx = ref ? children.indexOf(ref) : -1;
+        if (idx >= 0) children.splice(idx, 0, n);
+        else children.push(n);
+        return n;
+      },
+      removeChild(n: any) {
+        const idx = children.indexOf(n);
+        if (idx >= 0) children.splice(idx, 1);
+        if (n && typeof n === "object") n.parentNode = null;
+        return n;
+      },
+      replaceChildren(...nodes: any[]) { children.length = 0; for (const n of nodes) children.push(link(n)); },
+      remove() { el.parentNode?.removeChild?.(el); },
+      matches: () => false,
       querySelector: () => null,
       querySelectorAll: () => [],
       getBoundingClientRect: () => ({ x: 0, y: 0, width: 1920, height: 1080, top: 0, left: 0, right: 1920, bottom: 1080 }),
+      getBBox: () => ({ x: 0, y: 0, width: 100, height: 24 }),
       getTotalLength: () => 100,
       getComputedTextLength: () => 100,
       getAnimations: () => [],
@@ -138,6 +196,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
     };
     return el;
   };
+  doc.documentElement = makeEl("html", "http://www.w3.org/1999/xhtml");
 
   const makeGradient = () => ({ addColorStop() {} });
   const makeCtx2d = (canvasEl: any): any => ({
@@ -159,14 +218,6 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
     putImageData() {},
   });
 
-  const doc = {
-    createElement: (t: string) => makeEl(t),
-    createElementNS: (_ns: string, t: string) => makeEl(t),
-    createTextNode: (t: string) => ({ nodeValue: t }),
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    fonts: { ready: Promise.resolve() },
-  };
   const ImageMock = class {
     src = ""; crossOrigin = ""; width = 1920; height = 1080; naturalWidth = 1920; naturalHeight = 1080; complete = true;
     decode() { return Promise.resolve(); }
@@ -174,10 +225,20 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
   const Path2DMock = class {
     addPath() {} moveTo() {} lineTo() {} bezierCurveTo() {} quadraticCurveTo() {} arc() {} arcTo() {} ellipse() {} rect() {} roundRect() {} closePath() {}
   };
+  const DOMParserMock = class {
+    parseFromString(str: string, mime?: string) {
+      const isSvg = typeof mime === "string" && mime.includes("svg");
+      const rootNode = makeEl(isSvg ? "svg" : "div", isSvg ? "http://www.w3.org/2000/svg" : "http://www.w3.org/1999/xhtml");
+      rootNode.innerHTML = String(str ?? "");
+      const placeholder = makeEl(isSvg ? "g" : "div", rootNode.namespaceURI);
+      rootNode.appendChild(placeholder);
+      return { documentElement: rootNode, body: rootNode, firstChild: rootNode, childNodes: [rootNode], children: [rootNode] };
+    }
+  };
   const mod = { exports: {} as any };
   const sandbox = vm.createContext({
     module: mod, exports: mod.exports, console: { log() {}, warn() {}, error() {} },
-    document: doc, window: { devicePixelRatio: 1 }, Image: ImageMock, Path2D: Path2DMock,
+    document: doc, window: { devicePixelRatio: 1, DOMParser: DOMParserMock }, Image: ImageMock, Path2D: Path2DMock, DOMParser: DOMParserMock,
     SVGElement: Object, HTMLElement: Object, HTMLCanvasElement: Object,
     Math, Number, String, Boolean, Array, Object, Map, Set, JSON, RegExp, Error, TypeError, RangeError,
     Uint8ClampedArray, Uint8Array, Float32Array, Float64Array, Int32Array, Promise,
@@ -204,11 +265,24 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
     };
     try {
       const res = render(ctx);
+      let out: unknown = res;
       if (res && typeof res.then === "function") {
-        await Promise.race([
+        out = await Promise.race([
           res,
           new Promise((_, reject) => setTimeout(() => reject(new Error("Scene program smoke test timed out (>200ms)")), 200)),
         ]);
+      }
+      if (
+        frame === 45 &&
+        (program.kind === "svg" || program.kind === "html") &&
+        el.children.length === 0 &&
+        !String(el.innerHTML ?? "").trim() &&
+        !String(el.textContent ?? "").trim() &&
+        !(typeof out === "string" && out.trim().length > 0)
+      ) {
+        throw new Error(
+          `Rendered empty ${program.kind} output at midpoint: mutate ctx.root (e.g. d3.select(ctx.root) or ctx.root.innerHTML = ...) or return an ${program.kind.toUpperCase()} markup string.`,
+        );
       }
     } catch (err: unknown) {
       const msg = err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : String(err);

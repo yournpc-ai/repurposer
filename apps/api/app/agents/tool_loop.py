@@ -1645,7 +1645,7 @@ class ToolLoopAgent:
                 if collaboration_batch:
                     prose = response_prose if call.name in terminals else ""
                 elif status_paired_batch:
-                    prose = response_prose if call.name not in status_tools else ""
+                    prose = response_prose if (not prose_handled and call.name not in status_tools) else ""
                 calls.append(call.name)
                 if self.per_tool_breaker and call.name in tripped_tools:
                     tripped_reattempts += 1

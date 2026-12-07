@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import io
+import math
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -728,9 +729,14 @@ def build_animate_object_ops(
                 raise ValueError("text.weight requires a numeric font weight (e.g. 400..900).")
             parsed_val = int(round(float(val)))
         else:
-            if isinstance(val, (list, tuple, bool, str)):
+            if isinstance(val, (list, tuple, bool)):
                 raise ValueError(f"{prop} requires a numeric scalar value.")
-            parsed_val = float(val)
+            try:
+                parsed_val = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{prop} requires a numeric scalar value.") from exc
+            if not math.isfinite(parsed_val):
+                raise ValueError(f"{prop} requires a finite numeric scalar value.")
         by_at[at_tick] = Keyframe(at=at_tick, value=parsed_val, easing=resolve_easing(raw.get("easing")))
 
     sorted_kfs = [by_at[t] for t in sorted(by_at)]

@@ -27,7 +27,7 @@ export type Paint = (ctx: Timing & {
   localDurationFrames: number;
   localProgress: number;
   libs: typeof libs & { THREE?: typeof import("three") };
-}) => void | Promise<void>;
+}) => void | string | Promise<void | string>;
 
 export function authoredDraw(surface: Surface, kind: string, timing: Timing, render: Paint) {
   const canvas = surface instanceof HTMLCanvasElement ? surface : undefined;
@@ -55,7 +55,7 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
     }
     const localFrame = Math.max(0, frame - sceneStart);
     const localProgress = Math.max(0, Math.min(1, localFrame / Math.max(1, sceneDur - 1)));
-    await render({
+    const out = await render({
       ...timing,
       root,
       canvas: gpu ?? canvas,
@@ -68,9 +68,19 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
       localProgress,
       libs: libraries,
     });
+    if (typeof out === "string" && !canvas && out.trim()) {
+      const child = root as SVGSVGElement | HTMLDivElement;
+      const trimmed = out.trim();
+      if (child instanceof SVGSVGElement) {
+        const match = trimmed.match(/^<svg\b[^>]*>([\s\S]*)<\/svg>$/i);
+        child.innerHTML = match ? match[1] : trimmed;
+      } else {
+        child.innerHTML = trimmed;
+      }
+    }
     for (const animation of surface.getAnimations({ subtree: true })) {
       animation.pause();
-      animation.currentTime = frame * 1000 / timing.fps;
+      animation.currentTime = localFrame * 1000 / timing.fps;
     }
     if (gpu) context!.drawImage(gpu, 0, 0);
     await Promise.all(Array.from(surface.querySelectorAll("img"), image => image.decode()));
