@@ -44,7 +44,7 @@ async def list_transitions(
     offset: int = Query(default=0, ge=0),
     user: User = Depends(get_current_user_required),
 ):
-    """Return the curated 12 Golden Transitions (Final Cut Pro / Montage 80/20 library)."""
+    """Return the curated 13 Golden Transitions (Final Cut Pro / Montage 80/20 library)."""
     del user
     from app.editing.transitions import search_transition_catalog
 

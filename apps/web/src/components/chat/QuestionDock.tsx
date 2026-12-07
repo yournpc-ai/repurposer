@@ -51,6 +51,8 @@ interface OptionDockProps {
   /** Freeform answer callback for single-question mode. */
   onFreeform?: (text: string) => void
   freeformDisabled?: boolean
+  /** Notifies parent when the user folds/unfolds the dock. */
+  onFoldedChange?: (folded: boolean) => void
 }
 
 function useDecisionLabels(bailLabel?: string): Partial<DecisionCardLabels> {
@@ -91,6 +93,7 @@ function OptionForm({
   bailLabel,
   onFreeform,
   freeformDisabled,
+  onFoldedChange,
 }: OptionDockProps) {
   const { t } = useTranslation()
   const labels = useDecisionLabels(bailLabel)
@@ -136,6 +139,7 @@ function OptionForm({
         mode="immediate"
         submitting={answering}
         onDismiss={onBail}
+        onFoldedChange={onFoldedChange}
         labels={mediaApproval ? { ...labels, own: t("questionDock.reviseShots") } : labels}
         onDecide={(_id, answer) => {
           if (typeof answer === "object" && answer.option) {
@@ -215,6 +219,7 @@ function QuestionGroupForm(props: OptionDockProps) {
       canSubmit={canSubmit}
       submitting={props.answering}
       onDismiss={props.onBail}
+      onFoldedChange={props.onFoldedChange}
       labels={labels}
     />
   )

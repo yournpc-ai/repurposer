@@ -1296,7 +1296,10 @@ button.ui-tclc__head[aria-expanded="true"] .ui-tclc__chevron {
   .ui-tclc__chevron { opacity: 0.55; }
 }
 @media (pointer: coarse) {
-  .ui-tclc__head { height: 52px; }
+  .ui-tclc__head { height: 32px; }
+}
+@media (max-width: 767px) {
+  .ui-tclc__head { height: 26px; }
 }
 .ui-tclc__chevron svg {
   display: block;

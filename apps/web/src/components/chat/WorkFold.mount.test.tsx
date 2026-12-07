@@ -70,7 +70,7 @@ it("keeps Steps anchored above a stopped or failed trailing action run", () => {
 })
 
 
-it("ticks during pure thinking, freezes on Stop and renders Worked without a disclosure", () => {
+it("ticks during pure thinking, freezes on Stop and omits empty Worked on pure text reply", () => {
   vi.useFakeTimers()
   vi.setSystemTime(10_250)
   const work = { items: [], collapsed: false, started_at_ms: 10_000, elapsed_ms: 0 }
@@ -83,7 +83,20 @@ it("ticks during pure thinking, freezes on Stop and renders Worked without a dis
   dom.rerender(<WorkFold status="stopped" work={{ ...work, elapsed_ms: 3250 }} />)
   act(() => vi.advanceTimersByTime(5000))
   expect(dom.getByText("3s")).toBeTruthy()
-  dom.rerender(<WorkFold status="streaming_final" work={{ ...work, collapsed: true, elapsed_ms: 3250 }} />)
-  expect(dom.getByText("Worked for 3s")).toBeTruthy()
-  expect(dom.container.querySelector("button, [aria-expanded], svg, .ui-tclc__body")).toBeNull()
+  dom.rerender(<WorkFold status="completed" work={{ ...work, collapsed: true, elapsed_ms: 3250 }} />)
+  expect(dom.container.innerHTML).toBe("")
+})
+
+it("shows live Thinking below a trailing note while the turn is still working", () => {
+  const work: NonNullable<Turn["work"]> = {
+    items: [{ kind: "note", id: "n1", text: "重来一次，只抓整屏和滚动录像。" }],
+    collapsed: false,
+    started_at_ms: Date.now(),
+    elapsed_ms: 1000,
+  }
+  const dom = render(<WorkFold status="working" work={work} />)
+  expect(dom.getByText("重来一次，只抓整屏和滚动录像。")).toBeTruthy()
+  expect(dom.getByText("Thinking").className).toContain("shimmer")
+  dom.rerender(<WorkFold status="awaiting_user_reply" work={{ ...work, collapsed: true }} />)
+  expect(dom.queryByText("Thinking")).toBeNull()
 })

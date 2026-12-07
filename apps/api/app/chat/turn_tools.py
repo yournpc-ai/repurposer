@@ -24,7 +24,7 @@ from app.models.schemas import (
     CompareVideoFramesArgs,
 )
 
-_READ_OBSERVATION_TOOLS = frozenset({"preview_range", "inspect_timeline", "inspect_clip"})
+_READ_OBSERVATION_TOOLS = frozenset({"preview", "inspect_timeline", "inspect_clip"})
 _READ_OBSERVATION_IDENTICAL_STOP = 4  # stop on 4th identical rejection
 _READ_OBSERVATION_TOTAL_STOP = 6      # stop on 6th unresolved rejection
 _SCHEMA_TRUNCATION_STOP = 3           # stop on 3rd truncated-JSON rejection for the same tool

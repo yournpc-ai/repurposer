@@ -132,6 +132,8 @@ export type DecisionCardProps = {
   resetKey?: string | null;
   /** Start folded to one line. */
   defaultFolded?: boolean;
+  /** Called whenever the folded/expanded state toggles. */
+  onFoldedChange?: (folded: boolean) => void;
   /** Increment to unfold, pulse once, and focus the active row. */
   reveal?: number;
   labels?: Partial<DecisionCardLabels>;
@@ -208,6 +210,7 @@ export function DecisionCard({
   submitting = false,
   resetKey,
   defaultFolded = false,
+  onFoldedChange,
   reveal,
   labels,
   className,
@@ -276,11 +279,12 @@ export function DecisionCard({
     if (reveal === firstReveal.current) return;
     firstReveal.current = reveal;
     setFolded(false);
+    onFoldedChange?.(false);
     want.current = "row";
     setPulse(true);
     const t = window.setTimeout(() => setPulse(false), 700);
     return () => window.clearTimeout(t);
-  }, [reveal]);
+  }, [reveal, onFoldedChange]);
 
   const pageTo = (nextIndex: number, keepArrowFocus?: "prev" | "next") => {
     if (open.length < 2) return;
@@ -325,6 +329,7 @@ export function DecisionCard({
   const later = () => {
     if (!current) return;
     setFolded(true);
+    onFoldedChange?.(true);
     want.current = "show";
     announce(`${L.later} – ${L.waiting(open.length)}`);
     onLater?.(current.id);
@@ -332,6 +337,7 @@ export function DecisionCard({
 
   const show = () => {
     setFolded(false);
+    onFoldedChange?.(false);
     want.current = "row";
   };
 

@@ -1893,6 +1893,7 @@ const zh: Resources = {
       bind_clip_source: "绑定素材",
       translate: "平移画面",
       scale: "缩放画面",
+      preview: "预览全片",
       preview_range: "预览选段",
       align_recording: "对齐旁白",
       get_narration_alignment: "读取旁白对齐",

@@ -305,7 +305,7 @@ class RoundSpeech:
 
     def __init__(self, *, working, project, emit, on_tool, note=None, tools=(), sensitive=()):
         self.working = working
-        self.final = not working
+        self.final = False
         self.project = project
         self.emit = emit
         self.on_tool = on_tool
@@ -347,8 +347,6 @@ class RoundSpeech:
         self.text += fragment
         if self.has_tool:
             return
-        if len(self.text) > 80 or "\n\n" in self.text or self._list.search(self.text):
-            self.final = True
         if self.final:
             await self._release()
 
@@ -360,7 +358,7 @@ class RoundSpeech:
         await _emit(self.on_tool, name)
 
     async def finish(self, calls):
-        if not calls or all(call.name not in self.reads for call in calls):
+        if not calls or all(call.name not in self.reads and call.name != "ask_user" for call in calls):
             await self._release(end=True)
 
 
@@ -965,7 +963,7 @@ class ToolLoopAgent:
                             f"Tool '{event.tool_name}' has been paused for the rest of this turn after repeated "
                             f"identical failures ({(event.detail or feedback)[:180]}). Do NOT call '{event.tool_name}' "
                             "again in this turn. Switch to another approach, call ask_user if missing/inaccessible "
-                            "materials need the user's decision, or proceed directly to preview_range / export_video / "
+                            "materials need the user's decision, or proceed directly to preview / export_video / "
                             "a clear final reply based on your current saved work."
                         )
                     prev_rejected = True
@@ -1716,8 +1714,12 @@ class ToolLoopAgent:
                         }, ensure_ascii=False), ok=False))
                         stopped = await _reject(ToolRejected("params_validation", call.name, iteration,
                             str(e)[:200], int((time.monotonic() - iteration_started) * 1000)),
-                            feedback=str(e), iteration=iteration) if not batched else None
+                            feedback=str(e), iteration=iteration)
                         if stopped is not None:
+                            if batched:
+                                for rem_idx, rem_call in execution_order[position + 1:]:
+                                    await remember(rem_call, wire_calls[rem_idx]["id"], ToolObservation(
+                                        "Not executed. Repeated failures stopped this batch.", ok=False))
                             return stopped
                         continue
                 tool = dispatch_tool
@@ -1942,6 +1944,22 @@ class ToolLoopAgent:
                 if batched:
                     await remember(call, call_id, ToolObservation(outcome, ok=False))
                     await _emit(on_loop_event, ReadAccepted(tool_name=dispatch_name, ok=False))
+                    stopped = await _reject(
+                        ToolRejected(
+                            kind="execute_guardrail",
+                            tool_name=dispatch_name,
+                            iteration=iteration,
+                            detail=outcome[:200],
+                            duration_ms=int((time.monotonic() - iteration_started) * 1000),
+                        ),
+                        feedback=outcome,
+                        iteration=iteration,
+                    )
+                    if stopped is not None:
+                        for rem_idx, rem_call in execution_order[position + 1:]:
+                            await remember(rem_call, wire_calls[rem_idx]["id"], ToolObservation(
+                                "Not executed. Repeated failures stopped this batch.", ok=False))
+                        return stopped
                     continue
                 await remember(call, call_id, ToolObservation(outcome, ok=False),
                     params.model_dump(mode="json") if params is not None else {})

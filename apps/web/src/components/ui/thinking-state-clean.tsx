@@ -934,10 +934,13 @@ a.ui-thinkc__source:hover {
   .ui-thinkc__head { padding: 0 8px 0 0; }
   .ui-thinkc__list { padding: 6px 0 0; }
 }
-/* Touch screens: bigger tap targets */
+/* Touch screens & mobile: keep status row compact vertically */
 @media (pointer: coarse) {
-  .ui-thinkc__head { height: 52px; }
+  .ui-thinkc__head { height: 32px; }
   .ui-thinkc__source { height: 32px; }
+}
+@media (max-width: 767px) {
+  .ui-thinkc__head { height: 26px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-thinkc *,

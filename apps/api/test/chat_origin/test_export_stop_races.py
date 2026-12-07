@@ -40,7 +40,7 @@ async def test_stop_queued_export_releases_hold_and_fences_delivery(database, mo
     monkeypatch.setattr("app.tools.video.preview.saved_preview_media", preview)
     client = ScriptedToolClient([
         tool("edit_audio_clip", {"clip_id": "clp_bed", "gain_db": -24}),
-        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
+        tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
         tool("export_video", {}),
         tool("answer", {}, "The export was stopped."),
     ], streaming=True)
@@ -116,7 +116,7 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
         (media,), {"sheet_sha256": hashlib.sha256(bytes(1)).hexdigest(), "sample_seconds": [0], "audio_available_to_model": False},
     )))
     _, preview = await scripted_chat(database, monkeypatch, owner, project, "Preview this edit.", [
-        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("answer", {}, "Preview ready."),
+        tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("answer", {}, "Preview ready."),
     ])
     cid = UUID(preview[-1][1]["conversation_id"])
     async with database() as db:
@@ -137,7 +137,7 @@ async def test_preview_across_openings_and_export_auto_delivery(database, monkey
     llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Export this video.", [
         tool("update_steps", {"steps": [{"title": "Preview", "status": "done"}, {"title": "Export and deliver", "status": "in_progress"}]}),
         tool("export_video", {}),
-        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
+        tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
         tool("answer", {}, "Your export is ready."),
     ], conversation_id=str(cid))
     import json
@@ -201,7 +201,7 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, f"Create a promo for {url} and export it.", [
         tool("inspect_timeline", {}), tool("prepare_video_materials", {"material_urls": [url]}),
         tool("insert_text", work), tool("inspect_timeline", {}),
-        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("export_video", {}),
+        tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("export_video", {}),
         tool("answer", {}, "Delivered."),
     ])
     assert len(llm.calls) == 7
@@ -214,7 +214,7 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
         end = next(i for i, m in enumerate(messages) if m.get("name") in {"tool_feedback", "project_evidence"})
         prefix = messages[:end]
         for old, new in zip(previous, prefix):
-            if old.get("name") == "preview_range" and isinstance(old.get("content"), list):
+            if old.get("name") == "preview" and isinstance(old.get("content"), list):
                 assert new["tool_call_id"] == old["tool_call_id"] and json.loads(new["content"])["frames_omitted"]
             else:
                 assert new == old

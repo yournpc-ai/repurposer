@@ -41,6 +41,7 @@ function Journal({
   send,
   resume,
   onFeedbackChange,
+  onReplyDrained,
 }: {
   turns: Turn[]
   history: Set<string>
@@ -48,6 +49,7 @@ function Journal({
   send: (message: string) => void
   resume: () => void
   onFeedbackChange: (messageId: string, next: MessageFeedbackSummary | null) => void
+  onReplyDrained: (turnId: string) => void
 }) {
   const { viewport, scrollToEnd } = useMessageScroller()
   const newestId = turns.at(-1)?.turn_id
@@ -73,6 +75,7 @@ function Journal({
               onSelect={send}
               onRetry={i === turns.length - 1 ? resume : undefined}
               onFeedbackChange={onFeedbackChange}
+              onReplyDrained={onReplyDrained}
             />
           ))}
         </MessageScrollerContent>
@@ -112,6 +115,7 @@ export function ThreadScreen({
   const selection = useComposerModels()
   const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
   const live = useRef<AbortController | null>(null)
+  const announcedCid = useRef<string | null>(conversationId ?? null)
   const editorRef = useRef<MentionEditorHandle>(null)
   const pendingStop = useRef(false)
   const [stopRequested, setStopRequested] = useState(false)
@@ -119,19 +123,42 @@ export function ThreadScreen({
   const firstSent = useRef(false)
   const stopping = useRef<string | null>(null)
   const latest = turns.at(-1)
-  const dock = [...turns].reverse().find((turn) => turn.active_dock)?.active_dock
+  const dockTurn = [...turns].reverse().find((turn) => turn.active_dock)
+  const dock = dockTurn?.active_dock
+  const [dockFolded, setDockFolded] = useState(false)
+  const [drainedTurnId, setDrainedTurnId] = useState<string | null>(null)
+  useEffect(() => {
+    setDockFolded(false)
+  }, [dock?.id])
+  const waitForFraming = Boolean(
+    dock &&
+      !dock.inline &&
+      dockTurn &&
+      !history.current.has(dockTurn.turn_id) &&
+      dockTurn.final_reply?.text &&
+      drainedTurnId !== dockTurn.turn_id,
+  )
+  const showDock = Boolean(dock && !waitForFraming)
+  const showComposer = !dock || (showDock && dockFolded)
   const active = latest?.status === "working" || latest?.status === "streaming_final"
   const receive = useCallback((frame: Frame) => {
     if (stopping.current === frame.turn_id && frame.turn?.status !== "stopped") return
-    if (frame.conversation_id) setCid(frame.conversation_id)
+    if (frame.conversation_id) {
+      setCid(frame.conversation_id)
+      if (announcedCid.current !== frame.conversation_id) {
+        announcedCid.current = frame.conversation_id
+        notifyConversationsChanged(projectId)
+      }
+    }
     dispatch({ type: "frame", frame })
     if (pendingStop.current && frame.turn?.status === "working") {
       pendingStop.current = false
       void stopTurn(frame.turn)
     }
-  }, [])
+  }, [projectId])
 
   useEffect(() => {
+    announcedCid.current = conversationId ?? null
     const controller = new AbortController()
     const options = { signal: controller.signal, toast: false as const }
     async function load() {
@@ -157,6 +184,7 @@ export function ThreadScreen({
       )
       dispatch({ type: "history", turns: loaded })
       if (snapshot.context_usage) rememberContextUsage(snapshot.context_usage)
+      announcedCid.current = id
       setCid(id)
       setLoading(false)
     }
@@ -316,12 +344,13 @@ export function ThreadScreen({
                 void execute(`/api/v1/chat/conversations/${cid}/resume`, {})
               }}
               onFeedbackChange={(messageId, feedback) => dispatch({ type: "feedback", messageId, feedback })}
+              onReplyDrained={setDrainedTurnId}
             />
           </MessageScrollerProvider>
         )}
       </div>
       <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 md:px-6">
-        {dock && (
+        {showDock && dock && (
           <div data-slot="question-dock" className="-mx-2 p-2">
             <QuestionDock
               key={dock.id}
@@ -341,6 +370,7 @@ export function ThreadScreen({
               onGroupSubmit={(items) =>
                 void answer({ kind: "group", answers: items, group_digest: dock.question.group_digest })
               }
+              onFoldedChange={setDockFolded}
               onFreeform={
                 dock.question.allow_freeform
                   ? (text) => {
@@ -353,24 +383,26 @@ export function ThreadScreen({
           </div>
         )}
         <AsyncJobStrip />
-        <ThreadComposer
-          projectId={projectId}
-          conversationId={cid}
-          empty={!turns.length}
-          chatBusy={busy || active}
-          canStop={(busy || active) && !stopRequested}
-          editorRef={editorRef}
-          selection={selection}
-          reasoningEffort={reasoningEffort}
-          setReasoningEffort={setReasoningEffort}
-          chatOutputs={chatOutputs}
-          handleStop={() => {
-            setStopRequested(true)
-            if (active && latest) void stopTurn(latest)
-            else pendingStop.current = true
-          }}
-          send={send}
-        />
+        {showComposer && (
+          <ThreadComposer
+            projectId={projectId}
+            conversationId={cid}
+            empty={!turns.length}
+            chatBusy={busy || active}
+            canStop={(busy || active) && !stopRequested}
+            editorRef={editorRef}
+            selection={selection}
+            reasoningEffort={reasoningEffort}
+            setReasoningEffort={setReasoningEffort}
+            chatOutputs={chatOutputs}
+            handleStop={() => {
+              setStopRequested(true)
+              if (active && latest) void stopTurn(latest)
+              else pendingStop.current = true
+            }}
+            send={send}
+          />
+        )}
       </div>
       <ChatOutputViewer
         onMention={(output, region) => {

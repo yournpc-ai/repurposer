@@ -6,7 +6,7 @@
 
 ## 1. 一条链
 
-`CompositionVersion → preview_range → export_video → ExportJob → Renderer → 实物校验 → Output 与原 Chat 回执自动交付`
+`CompositionVersion → preview → export_video → ExportJob → Renderer → 实物校验 → Output 与原 Chat 回执自动交付`
 
 export_video 在事务内固定版本、digest、授权上限与原生回执。Worker 按 token 和租约执行，编译后的 video-spec 只引用已固定的来源。上传后验证真实字节与流信息，成功时同事务提交成片与账本。
 

@@ -25,7 +25,7 @@
 - **调音与贴拍**共用七维 `SoundTune`。工作台在浏览器中合成试听并引用参数。Agent 可用 `target_duration_ms` 伸缩包络，用 `align_peak_at_seconds` 将实测峰值落在切点。原有配方保留 `params` 和 seed。
 - **统一二级分类 Catalog 与 TS↔Python 零漂移校验**：每个配方声明 `domain`（`video` | `interface`）、`category`、`name`、`desc`、`use_for`、`avoid`、`suggested_duration_ms`、`sync_cue`（`onset` / `energy_peak` / `end_peak`）。**发现元数据绝不参与 WAV/spec 摘要哈希**；核心测试通过一次 Node 子进程强制校验 TS 与 Python 侧全部 80 个目录项、边界舍入及 canonical JSON SHA-256 逐字节一致。
 - **商业级多轨声音堆叠规范**：避免 1 条平铺 BGM 配 2–3 声孤立滴答的单薄感；60 秒旗舰片与首页模板推荐按节拍分层叠加（`BGM 铺底 + 切点前 1.0–1.5s 长 Riser/Sub Swell 铺垫 + 切点第 0 帧 Deep Hit/转场音效砸点 + 幕内 Callout Ping/Metric Chime/Soft Pop 跟随字幕微点缀 + 痛点转折 Sub Drop 配合 BGM 短暂闪避留白`），旁白下常规点缀控制在 `−14 ~ −10 dB`。
-- **结构化声学特征（解决无原生听觉模型的盲剪问题）**：回执携带 `duration_ms`、`peak_offset_ms`、`peak_dbfs`、`rms_dbfs`、`lufs`、`spectral_centroid_hz` 与 32 段波形包络；`preview_range` 同步输出音频能量窗与掩蔽警告。确定性指标不冒充主观听感，成片仍须实听验收。
+- **结构化声学特征（解决无原生听觉模型的盲剪问题）**：回执携带 `duration_ms`、`peak_offset_ms`、`peak_dbfs`、`rms_dbfs`、`lufs`、`spectral_centroid_hz` 与 32 段波形包络；`preview` 同步输出音频能量窗、掩蔽警告与 `sfx_count` 等确定性体检指标。确定性指标不冒充主观听感，成片仍须实听验收。
 
 ReactBits Sound Lab 仅作交互、分类与分层参数设计参考。其 MIT + Commons Clause 限制独立再分发声音包及托管实质相似工具，**严禁复制其源码、音效或预设进入生产**。原有 3 配方 Python 研究证据保留归档于 [audio-study](experiments/renderer-aac/audio-study/REPLAY.md)。已有乐谱合成、快照、播放器和导出按需复用，音效沿用同一音轨模型与 ToolLoop。[现有配乐合成](../apps/api/app/tools/music/score.py) · [固定音频及乐谱来源](../apps/api/app/tools/video/music_preparation.py)
 

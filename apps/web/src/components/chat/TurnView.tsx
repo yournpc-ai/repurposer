@@ -37,11 +37,13 @@ function FinalReply({
   hydrated,
   onRetry,
   onFeedbackChange,
+  onDrained,
 }: {
   turn: Turn
   hydrated: boolean
   onRetry?: () => void
   onFeedbackChange?: (messageId: string, next: MessageFeedbackSummary | null) => void
+  onDrained?: (turnId: string) => void
 }) {
   const { t } = useTranslation()
   const reply = turn.final_reply!
@@ -64,6 +66,9 @@ function FinalReply({
     )
     return () => clearInterval(timer)
   }, [drained, total, immediate])
+  useEffect(() => {
+    if (drained && !reply.streaming) onDrained?.(turn.turn_id)
+  }, [drained, reply.streaming, onDrained, turn.turn_id])
   const painted = drained ? reply.text : characters.slice(0, length).join("")
   // Streamdown can synthesize a blocked link while the typewriter is inside
   // a target. Show the label until its complete workbench address is visible.
@@ -113,6 +118,7 @@ export function TurnView({
   onSelect,
   onRetry,
   onFeedbackChange,
+  onReplyDrained,
 }: {
   turn: Turn
   hydrated: boolean
@@ -120,6 +126,7 @@ export function TurnView({
   onSelect: (message: string) => void
   onRetry?: () => void
   onFeedbackChange?: (messageId: string, next: MessageFeedbackSummary | null) => void
+  onReplyDrained?: (turnId: string) => void
 }) {
   const { user, work, delivery } = turn
   return (
@@ -180,6 +187,7 @@ export function TurnView({
           hydrated={hydrated}
           onRetry={onRetry}
           onFeedbackChange={onFeedbackChange}
+          onDrained={onReplyDrained}
         />
       )}
     </article>

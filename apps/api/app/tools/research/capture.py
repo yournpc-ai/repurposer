@@ -40,7 +40,8 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
+from urllib.request import getproxies, proxy_bypass
 from uuid import UUID
 
 import httpx
@@ -353,13 +354,59 @@ def check_url_policy(url: str) -> str:
     return host
 
 
+# RFC 2544 benchmarking block commonly used as Fake-IP pool by explicit TUN proxies
+# (Surge/Clash/Mihomo). Never permitted for literal IPs or direct-connect production;
+# allowed ONLY for non-internal hostnames when an explicit proxy is configured.
+_BENCHMARK_FAKE_IP_NET = ipaddress.IPv4Network("198.18.0.0/15")
+
+
+def _configured_proxies() -> dict[str, str]:
+    """Return configured proxies matching httpx(trust_env=True): env vars first,
+    falling back to OS system proxy (e.g. macOS Surge) when none are set."""
+    return {k.lower(): v.strip() for k, v in getproxies().items() if v and v.strip()}
+
+
+def _explicit_proxy_configured() -> bool:
+    proxies = _configured_proxies()
+    return any(proxies.get(k) for k in ("https", "http", "all"))
+
+
+def _resolve_upstream_http_proxy(host: str) -> tuple[str, int, str | None] | None:
+    """Resolve an upstream HTTP CONNECT proxy (if configured and not bypassed
+    for ``host``) so browser traffic behind ``_PolicyProxy`` follows the same
+    outbound proxy path as ``_fetch_html`` (``httpx(trust_env=True)``)."""
+    proxies = _configured_proxies()
+    raw = proxies.get("https") or proxies.get("http")
+    if not raw:
+        return None
+    if proxy_bypass(host):
+        return None
+    if "://" not in raw:
+        raw = f"http://{raw}"
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() != "http" or not parsed.hostname:
+        return None
+    port = parsed.port or 80
+    auth_header: str | None = None
+    if parsed.username is not None:
+        user = unquote(parsed.username)
+        pwd = unquote(parsed.password or "")
+        token = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
+        auth_header = f"Proxy-Authorization: Basic {token}\r\n"
+    return parsed.hostname, port, auth_header
+
+
 async def _resolve_verified_ips(host: str) -> list[str]:
     """DNS re-verification seam (network): resolve the host ourselves and
     refuse if ANY answer is non-global — a host resolving partly-private is
     an attack shape. Returns the verified IP literals for the caller to dial
     DIRECTLY (never re-resolving), closing the rebinding window."""
+    if _host_blocked(f"//{host}"):
+        raise CaptureBlocked(f"internal host: {host}")
     literal = _parse_ip_literal(host)
     if literal is not None:
+        if not _ip_allowed(literal):
+            raise CaptureBlocked(f"internal address: {host}")
         return [str(literal)]
     try:
         infos = await asyncio.to_thread(
@@ -374,8 +421,11 @@ async def _resolve_verified_ips(host: str) -> list[str]:
             ips.append(ip)
     if not ips:
         raise CaptureError(f"dns lookup empty: {host}")
+    allow_proxy_fake_ip = _explicit_proxy_configured()
     for ip in ips:
         if not _ip_allowed(ip):
+            if allow_proxy_fake_ip and isinstance(ip, ipaddress.IPv4Address) and ip in _BENCHMARK_FAKE_IP_NET:
+                continue
             raise CaptureBlocked(f"dns resolved to internal address: {host} → {ip}")
     return [str(ip) for ip in ips]
 
@@ -530,11 +580,39 @@ class _PolicyProxy:
     async def _dial(
         self, host: str, port: int
     ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        """Policy + verified dial shared by tunnel and forward: resolve,
-        verify, then dial the VERIFIED literal (never the hostname — the
-        rebinding window stays closed)."""
+        """Policy + verified dial shared by tunnel and forward: always resolve
+        and verify the target against SSRF policy first. In direct-connect
+        environments dial the VERIFIED literal IP directly (closing DNS
+        rebinding). When an upstream HTTP proxy is configured (e.g. local
+        Surge/corporate proxy), chain through it via HTTP CONNECT so headless
+        Chrome shares the same outbound proxy path as ``_fetch_html``."""
+        if "\r" in host or "\n" in host:
+            raise CaptureBlocked(f"invalid host: {host}")
         ips = await _resolve_verified_ips(host)
-        return await asyncio.open_connection(ips[0], port)
+        upstream = _resolve_upstream_http_proxy(host)
+        if upstream is None:
+            return await asyncio.open_connection(ips[0], port)
+        proxy_host, proxy_port, auth_header = upstream
+        reader, writer = await asyncio.open_connection(proxy_host, proxy_port)
+        try:
+            target = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            req = (
+                f"CONNECT {target} HTTP/1.1\r\n"
+                f"Host: {target}\r\n"
+                f"{auth_header or ''}"
+                f"Proxy-Connection: keep-alive\r\n\r\n"
+            ).encode("latin-1")
+            writer.write(req)
+            await writer.drain()
+            resp_head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=10)
+            status_line = resp_head.split(b"\r\n", 1)[0].decode("latin-1", errors="replace")
+            parts = status_line.split(" ", 2)
+            if len(parts) < 2 or parts[1] != "200":
+                raise CaptureError(f"upstream proxy CONNECT failed: {status_line}")
+            return reader, writer
+        except Exception:
+            writer.close()
+            raise
 
     async def _tunnel(
         self,

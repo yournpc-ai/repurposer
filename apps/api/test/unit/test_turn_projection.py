@@ -87,13 +87,14 @@ async def test_round_classifies_at_tool_name_and_releases_final_at_window():
     )
     first = make(False)
     await first.delta("Checking ")
-    assert deltas == ["Checking "]
+    assert deltas == []  # iter 0 holds prose until tool vs final is known (no fake Worked flash)
     await first.tool("read")
     assert notes == ["Checking"]
     working = make(True)
     await working.delta("一" * 80)
-    assert len(deltas) == 1
     await working.delta("字")
+    assert deltas == []  # held while working so WorkFold stays live until settled
+    await working.finish([])
     assert deltas[-1] == "一" * 80 + "字"
     brief = make(True)
     await brief.delta("完成")
@@ -135,7 +136,7 @@ def test_stopped_plan_stays_visible_until_the_next_opening():
 
 
 @pytest.mark.asyncio
-async def test_meta_tools_do_not_swallow_framing_prose_into_work_note():
+async def test_meta_tools_and_ask_user_hold_framing_prose_until_question_settles():
     notes, deltas = [], []
     tools = [
         SimpleNamespace(name="update_steps", terminal=False, presentation=SimpleNamespace(kind="steps")),
@@ -150,12 +151,13 @@ async def test_meta_tools_do_not_swallow_framing_prose_into_work_note():
         on_tool=None,
         tools=tools,
     )
-    await speech.delta("三个风格方向供你选择。")
+    await speech.delta("三个风格方向供你选择。" + "细节说明" * 30)
     await speech.tool("update_steps")
     await speech.tool("ask_user")
     await speech.finish([SimpleNamespace(name="update_steps"), SimpleNamespace(name="ask_user")])
     assert notes == []
-    assert deltas == ["三个风格方向供你选择。"]
+    # ask_user settles framing prose + dock atomically once validated, so no partial delta leaks early
+    assert deltas == []
 
 
 def test_live_focus_surfaces_on_running_work_and_yields_to_export():

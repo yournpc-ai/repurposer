@@ -183,7 +183,7 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
         call("update_focus", "focus", focus="检查镜头"),
         call("update_steps", "steps", steps=[{"title": "检查镜头", "status": "in_progress"}, {"title": "复核结果", "status": "pending"}]),
     ])]
-    generations.extend(ToolGeneration("", [call("preview_range", i, ranges=[{"start_seconds": i, "end_seconds": i+1}])])
+    generations.extend(ToolGeneration("", [call("preview", i, ranges=[{"start_seconds": i, "end_seconds": i+1}])])
                        for i in range(count))
     generations.append(ToolGeneration("Done", [call("answer", "end")]))
     agent = copy(intent_router)
@@ -191,7 +191,7 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
     image = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,AA==")
 
     async def execute(name, args, _speech):
-        if name == "preview_range":
+        if name == "preview":
             text = "观" * 120_001 if large_text and args.ranges[0].start_seconds == 0 else "Preview"
             return ToolObservation(text, images=(image,), project_text="Observed window")
         if name != "answer":

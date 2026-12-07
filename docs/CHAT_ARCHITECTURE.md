@@ -43,13 +43,13 @@ flowchart TD
 
 ## 3. 判断正文归属
 
-首段安全字符立即进入正文。出现非终结工具调用时，同一段正文落入工作手记。已有工作项时先暂存短文，非终结工具名首包确定过程说明；超过 80 字、出现段落或列表、或模型结束正文时开始最终回复。ID 检查扫描 24 字符尾窗，保留跨包的未完成标识符。受支持的 Markdown 工作台链接保留原目标。
+每步模型输出先暂存正文并保持 `Thinking` / 工作手记处于 live 状态，不提前猜终答、不闪现假 `Worked`。非终结工具名首包确定过程说明；遇到 `ask_user` 时不提前吐 `partial`，等参数校验通过且问题卡落库后原子收起为 `Worked` 并按顺序打字机播完引言后弹出 `QuestionDock`。ID 检查扫描 24 字符尾窗，保留跨包的未完成标识符。受支持的 Markdown 工作台链接保留原目标。
 
 过程说明由 Agent 自主决定，单行至多 50 字。连续调用合并为末尾同一个 action_run，明细按调用排序。调用结束等待模型时该行转为 thinking。下一段说明将它封口。长制作可使用 update_steps，首步写实际制作动作。
 
 ## 4. 页面与交互
 
-每轮按用户消息、工作手记、交付、回复顺序渲染。opening 入库即显示 Thinking 并开始计时。纯对话首字立即显示，Thinking 同时收为无箭头的 Worked。直播与刷新均按落库的首字时间定格耗时。直播中 Steps 位于完成项下方、活跃行上方。最终回复开始时整份手记用 460ms 网格折叠动画收进 Worked。展开后先读 Steps 摘要，再读原顺序的手记与回执。
+每轮按用户消息、工作手记、交付、回复顺序渲染。opening 入库即显示 Thinking 并开始计时。无工具调用的纯文字直答在落定后直接移除 Thinking 并播正文（不留空壳 Worked）。有工具调用的大 Turn 直播中 Steps 位于完成项下方、活跃行上方，且末尾总保留活跃状态行或 Thinking；整轮最终回复或 `ask_user` 落定时，才将整份工作手记用 460ms 网格折叠动画收进 Worked。展开后先读 Steps 摘要，再读原顺序的手记与回执。
 
 默认 ask_user 以 framing 收尾并显示 QuestionDock；当选项附带 `audio_ref`（音乐或音色）时，服务端鉴权注水 `audio: {kind, id, url, duration_seconds}` 并经 `dock.update` 下发，用户在 `QuestionDock` / `DecisionCard` 选项行内即可单活试听拍板，不再使用过时的独立候选卡工具。提交后，新一轮以 AnsweredQuestion 开始。inline=true 和付费确认的答案写入原轮 inline_ask 并继续执行。积分授权走现有报价与结算流程。仅完成的 final 回复在打字机显示全部正文后渲染 MessageActionBar。AssistantText 负责流式 Markdown、表格横滚和工作台链接。
 

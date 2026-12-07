@@ -195,7 +195,7 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
     monkeypatch.setattr(editor_media, "wait_for_media_result", drive_worker)
 
     await scripted_chat(database, monkeypatch, owner, pid, "先看这一秒。", [
-        tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("answer", {}, "看这一秒。")
+        tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("answer", {}, "看这一秒。")
     ], conversation_id=thread)
     actions = [tool("export_video", {}), tool("answer", {}, "我检查了这一秒画面。")]
     if blocked:
@@ -262,7 +262,7 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
         _, corrected = await scripted_chat(database, monkeypatch, owner, pid, "把亮色标题补到这版，然后导出。", [
             tool("inspect_timeline", {}),
             tool("insert_text", {"text": "Ready", "start_seconds": 0, "end_seconds": 1}),
-            tool("preview_range", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
+            tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}),
             tool("export_video", {}),
         ], conversation_id=thread)
         quote = corrected[-1][1]["turn"]["active_dock"]

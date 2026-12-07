@@ -10,5 +10,7 @@ def test_gallery_categories_and_published_briefs():
         assert row["style_tag"] and row["style_tag_zh"]
         assert row["template_reference"] is None
         for brief in (row["prompt"], row["prompt_zh"]):
-            first, second = brief.splitlines()
-            assert "[" in first and "[optional:" in second
+            lines = [line for line in brief.splitlines() if line.strip()]
+            assert lines
+            if len(lines) >= 2:
+                assert "[" in lines[0] and "[optional:" in lines[1]

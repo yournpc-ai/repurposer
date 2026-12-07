@@ -577,6 +577,10 @@ export function ProjectConversationsTree({
           const isCurrentProject = proj.id === projectId
           const items = conversationsByProject[proj.id] ?? []
           const isLoaded = conversationsByProject[proj.id] !== undefined
+          const hasPendingFirstChat =
+            isCurrentProject &&
+            items.length === 0 &&
+            activityState.busy.has(`${proj.id}:__active__`)
           const resolvedActiveId = isCurrentProject
             ? (activeConversationId ?? items[0]?.id)
             : undefined
@@ -686,7 +690,27 @@ export function ProjectConversationsTree({
               {/* Indented Conversations under this Project — pl-8 + 1px border aligns flush with project title (1px + px-2 + size-4 + gap-2 = 33px) */}
               {isExpanded ? (
                 <div className="flex flex-col gap-0.5">
-                  {isLoaded && items.length === 0 ? (
+                  {hasPendingFirstChat ? (
+                    <div
+                      data-slot="pending-conversation-row"
+                      data-active="true"
+                      className="flex h-8 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-8 pr-2.5 text-foreground"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-foreground">
+                        {t("conversations.defaultTitle")}
+                      </span>
+                      <span
+                        title={t("conversations.activeJob")}
+                        aria-label={t("conversations.activeJob")}
+                        className="ui-conv-dots shrink-0"
+                      >
+                        <i className="bg-foreground/85" style={{ animationDelay: "0ms" }} />
+                        <i className="bg-foreground/85" style={{ animationDelay: "180ms" }} />
+                        <i className="bg-foreground/85" style={{ animationDelay: "180ms" }} />
+                        <i className="bg-foreground/85" style={{ animationDelay: "360ms" }} />
+                      </span>
+                    </div>
+                  ) : isLoaded && items.length === 0 ? (
                     <p className="py-1 pl-[33px] pr-2 text-xs text-muted-foreground/60">
                       {t("conversations.empty")}
                     </p>

@@ -820,18 +820,123 @@ async def test_preview_checks_only_fonts_pinned_by_the_saved_work(monkeypatch):
         await preparation.ensure_font_resources({"f" * 64})
 
 
-@pytest.mark.asyncio
-async def test_draft_reviewer_failure_keeps_layout_evidence(monkeypatch):
-    from unittest.mock import AsyncMock
-    from app.tools.video.preview import review_draft_preview
+def test_composition_diagnostics_reports_deterministic_layout_and_compositing_facts():
+    from app.editing.schemas import (
+        AdjustmentObject,
+        AudioObject,
+        Clip,
+        ColorGrade,
+        CompositionContent,
+        LayoutBox,
+        TimeRange,
+        Timeline,
+        Track,
+        Transition,
+        VersionSettings,
+        VideoObject,
+        VisualMask,
+    )
+    from app.tools.video.preview import composition_diagnostics
 
     clip = {"clip_id": "a", "start_frame": 0, "end_frame": 30,
             "object": {"kind": "text", "layout": {"x": 2, "y": 5, "width": 30, "height": 16}}}
     spec = {"width": 28, "height": 28, "tracks": [{"clips": [clip, dict(clip, clip_id="b")]}]}
-    evidence = {"sample_seconds": [0], "windows": [{"audio": {"voice": -12}}]}
-    reviewer = AsyncMock(side_effect=RuntimeError("offline"))
-    monkeypatch.setattr("app.tools.video.agents.video_reviewer.call", reviewer)
-    await review_draft_preview({"video_preview": {"video_spec": spec}}, (), evidence, "")
-    assert [c["kind"] for c in evidence["layout_checks"]] == ["out_of_bounds", "out_of_bounds", "overlap"]
-    assert evidence["independent_review"] == {"status": "unavailable"}
-    assert "voice" in reviewer.await_args.kwargs["deterministic_checks"]
+    content = CompositionContent(
+        settings=VersionSettings(
+            width=1920, height=1080,
+            color_grade=ColorGrade(s_curve=0.25, halation=0.18),
+        ),
+        timeline=Timeline(
+            tracks=[
+                Track(track_id="v1", kind="visual", role="main", order=0, clips=[
+                    Clip(
+                        clip_id="c1",
+                        range=TimeRange(start=0, end=90000),
+                        object=VideoObject(
+                            kind="video",
+                            object_id="o1",
+                            layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                            mask=VisualMask(shape="matte", matte_clip_id="c2", matte_mode="alpha"),
+                        ),
+                    ),
+                ]),
+                Track(track_id="adj", kind="visual", role="overlay", order=1, clips=[
+                    Clip(
+                        clip_id="a1",
+                        range=TimeRange(start=0, end=90000),
+                        object=AdjustmentObject(
+                            kind="adjustment",
+                            object_id="oa1",
+                            layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                        ),
+                    ),
+                ]),
+                Track(track_id="sfx", kind="audio", role="effect", order=0, clips=[
+                    Clip(clip_id="s1", range=TimeRange(start=0, end=30000), object=AudioObject(kind="audio", object_id="os1")),
+                ]),
+            ],
+            transitions=[Transition(transition_id="tr_1", from_clip_id="c1", to_clip_id="c2", kind="whip_pan", duration=18000)],
+        ),
+    )
+    diag = composition_diagnostics(content, spec)
+    assert [c["kind"] for c in diag["layout_checks"]] == ["out_of_bounds", "out_of_bounds", "overlap"]
+    assert diag["transition_count"] == 1
+    assert diag["sfx_count"] == 1
+    assert diag["has_color_grade_or_optics"] is True
+    assert diag["optics_active"] is True
+    assert diag["has_adjustment_layer"] is True
+    assert diag["track_matte_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_saved_preview_media_prefers_full_video_stream_and_falls_back(monkeypatch):
+    import base64
+    import hashlib
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from app.tools.video import preview
+
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    mp4_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+
+    class _Resp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    async def fake_preview_request(route, spec, **fields):
+        assert route == "preview-frames"
+        return _Resp({
+            "frames": [{"frame": f, "png": base64.b64encode(png_bytes).decode()} for f in fields["frames"]],
+            "audio": {"buses": {"music": -16.0}},
+        })
+
+    async def fake_render_preview(_spec):
+        return mp4_bytes
+
+    caps = SimpleNamespace(supports_tool_result_images=True, supports_video_input=True, understands_video_audio=False)
+    monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: SimpleNamespace(capabilities=caps))
+    monkeypatch.setattr(preview, "_preview_request", fake_preview_request)
+    monkeypatch.setattr(preview, "render_preview", fake_render_preview)
+
+    spec = {"duration_frames": 90, "fps": {"num": 30, "den": 1}, "background": "#000000", "tracks": []}
+    item = {"video_spec": spec, "scope": {"source_range_seconds": {"start": 0.0, "end": 3.0}}}
+
+    media, evidence = await preview.saved_preview_media([item], uuid4())
+    assert len(media) == 1
+    assert media[0].type == "video" and media[0].mime == "video/mp4"
+    assert evidence["visual_evidence_mode"] == "native_video_stream"
+    assert evidence["sheet_sha256"] == hashlib.sha256(mp4_bytes).hexdigest()
+
+    async def failing_render(_spec):
+        raise preview.ScrubTargetError("offline")
+
+    monkeypatch.setattr(preview, "render_preview", failing_render)
+    fb_media, fb_evidence = await preview.saved_preview_media([item], uuid4())
+    assert len(fb_media) == 1
+    assert fb_media[0].type == "image" and fb_media[0].mime == "image/png"
+    assert fb_evidence["visual_evidence_mode"] == "contact_sheet"

@@ -529,19 +529,19 @@ def test_create_rejection_stops_repeated_or_unproductive_attempts():
     assert video_rejection_stop(other, (first,)) is False
     assert video_rejection_stop(third, (first, other)) is False
     assert video_rejection_stop(ToolRejected(kind="execute_guardrail", tool_name="split_clip", iteration=0, detail="bad", duration_ms=0), (first, other)) is False
-    preview = ToolRejected(kind="execute_guardrail", tool_name="preview_range", iteration=0, detail="The HTML renderer cannot yet draw the requested text or shape treatment.", duration_ms=0)
+    preview = ToolRejected(kind="execute_guardrail", tool_name="preview", iteration=0, detail="The HTML renderer cannot yet draw the requested text or shape treatment.", duration_ms=0)
     assert video_rejection_stop(preview, ()) is False
     assert video_rejection_stop(preview, (preview,)) is False
     assert video_rejection_stop(preview, (preview, preview)) is False
     assert video_rejection_stop(preview, (preview, preview, preview)) is True
-    pending = ToolRejected(kind="execute_guardrail", tool_name="preview_range", iteration=0,
+    pending = ToolRejected(kind="execute_guardrail", tool_name="preview", iteration=0,
                            detail="pending_media", duration_ms=0, candidate_digest="same-window")
     animated = ToolRejected(kind="execute_guardrail", tool_name="translate", iteration=1,
                             detail="Keyframes control this property. Its static transform cannot make this edit.",
                             duration_ms=0, candidate_digest="same-transform")
-    changed = ToolRejected(kind="execute_guardrail", tool_name="preview_range", iteration=2,
+    changed = ToolRejected(kind="execute_guardrail", tool_name="preview", iteration=2,
                            detail="pending_media", duration_ms=0, candidate_digest="another-window")
-    # Write tools still stop on 2nd identical failure; read-only preview_range allows up to 3 identical retries (stops on 4th) or 6 total.
+    # Write tools still stop on 2nd identical failure; read-only preview allows up to 3 identical retries (stops on 4th) or 6 total.
     assert video_rejection_stop(pending, (pending, animated)) is False
     assert video_rejection_stop(pending, (pending, pending, pending, animated)) is True
     assert video_rejection_stop(animated, (pending, animated, changed)) is True
@@ -633,11 +633,11 @@ async def test_failed_observations_stop_across_equivalent_arguments_and_other_re
     from app.providers.llm.base import ToolCall, ToolGeneration
 
     calls = [
-        ToolCall(id="first", name="preview_range", arguments={"start_seconds": 0, "end_seconds": 2}),
+        ToolCall(id="first", name="preview", arguments={"start_seconds": 0, "end_seconds": 2}),
         ToolCall(id="other", name="other_read", arguments={"start_seconds": 0, "end_seconds": 2}),
-        ToolCall(id="second", name="preview_range", arguments={"kind": "range", "start_seconds": 0, "end_seconds": 2}),
-        ToolCall(id="third", name="preview_range", arguments={"start_seconds": 0, "end_seconds": 2}),
-        ToolCall(id="fourth", name="preview_range", arguments={"kind": "range", "start_seconds": 0, "end_seconds": 2}),
+        ToolCall(id="second", name="preview", arguments={"kind": "range", "start_seconds": 0, "end_seconds": 2}),
+        ToolCall(id="third", name="preview", arguments={"start_seconds": 0, "end_seconds": 2}),
+        ToolCall(id="fourth", name="preview", arguments={"kind": "range", "start_seconds": 0, "end_seconds": 2}),
         ToolCall(id="unexpected", name="other_read", arguments={"start_seconds": 0, "end_seconds": 2}),
     ]
 
@@ -657,7 +657,7 @@ async def test_failed_observations_stop_across_equivalent_arguments_and_other_re
     agent = copy(intent_router)
     agent.client = Client()
     agent.tools = [
-        ChatTool(name="preview_range", description="Preview", params_model=VideoRangeScrubTarget, terminal=False),
+        ChatTool(name="preview", description="Preview", params_model=VideoRangeScrubTarget, terminal=False),
         ChatTool(name="other_read", description="Read", params_model=VideoRangeScrubTarget, terminal=False),
     ]
     agent.max_iterations = 8
@@ -665,16 +665,16 @@ async def test_failed_observations_stop_across_equivalent_arguments_and_other_re
     async def execute(name, _params, _speech):
         from app.agents.tool_loop import ToolObservation
 
-        return ToolObservation("pending_media" if name == "preview_range" else "{}", ok=name != "preview_range")
+        return ToolObservation("pending_media" if name == "preview" else "{}", ok=name != "preview")
 
     result = await agent.call_loop(execute, should_stop_rejection=video_rejection_stop,
                                   message="Preview the saved work")
-    # Per-tool circuit breaker pauses preview_range after 4 failures WITHOUT killing the whole turn,
+    # Per-tool circuit breaker pauses preview after 4 failures WITHOUT killing the whole turn,
     # allowing other_read and a clean human-readable wrap-up reply.
     assert result.no_progress_tool is None
     assert result.exhausted is False
     assert "draft ready" in result.prose
-    assert [event.tool_name for event in result.rejections] == ["preview_range"] * 4
+    assert [event.tool_name for event in result.rejections] == ["preview"] * 4
 
 
 @pytest.mark.asyncio

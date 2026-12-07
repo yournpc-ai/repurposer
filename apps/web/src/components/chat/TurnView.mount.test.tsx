@@ -42,3 +42,25 @@ it("paints a workbench label while its URL is still arriving", () => {
   dom.rerender(renderText(`[视频详情](${url})`))
   expect(dom.getByText(`[视频详情](${url})`)).toBeTruthy()
 })
+
+it("notifies onReplyDrained only after framing prose finishes typewriting", () => {
+  vi.useFakeTimers()
+  const onReplyDrained = vi.fn()
+  render(
+    <TurnView
+      turn={{
+        ...turn,
+        status: "awaiting_user_reply",
+        work: { collapsed: true, items: [], elapsed_ms: 4200 },
+        final_reply: { role: "framing", text: "在开工前有三件事想先跟你对一下。" },
+      }}
+      hydrated={false}
+      onOpen={() => {}}
+      onSelect={() => {}}
+      onReplyDrained={onReplyDrained}
+    />,
+  )
+  expect(onReplyDrained).not.toHaveBeenCalled()
+  act(() => vi.advanceTimersByTime(2000))
+  expect(onReplyDrained).toHaveBeenCalledWith("t")
+})

@@ -42,17 +42,7 @@ function formatStepSummary(value: unknown, zh: boolean): string {
   } else if (typeof obj.reserved_credits === "number" && obj.reserved_credits > 0) {
     parts.push(zh ? `预占 ${obj.reserved_credits} 积分` : `${obj.reserved_credits} credits held`)
   }
-  if (typeof obj.preset === "string" && obj.preset) {
-    parts.push(zh ? `预设：${obj.preset}` : `Preset: ${obj.preset}`)
-  }
-  if (typeof obj.kind === "string" && obj.kind && !obj.role && !obj.preset) {
-    parts.push(obj.kind)
-  }
-  if (parts.length > 0) return parts.join(" · ")
-  return Object.entries(obj)
-    .filter(([, v]) => v != null && v !== "" && v !== false && v !== 0)
-    .map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
-    .join(" · ")
+  return parts.join(" · ")
 }
 
 function RunRow({ run }: { run: ActionRun }) {
@@ -71,7 +61,6 @@ function RunRow({ run }: { run: ActionRun }) {
           const isError = c.status !== "awaiting_approval" && (Boolean(c.error) || c.status === "failed")
           const rows = (
             [
-              [t("chat.activityFold.parameters"), c.detail],
               [t("chat.activityFold.result"), c.receipt],
               [t("chat.activityFold.error"), c.error],
             ] as const
@@ -127,9 +116,7 @@ export function WorkFold({ work, status }: { work: NonNullable<Turn["work"]>; st
     : undefined
   const hasDetails = work.items.length > 0 || Boolean(work.steps?.length)
   if (!hasDetails) {
-    if (work.collapsed) {
-      return <ToolCallGroup label={label} open={false} expandable={false} onOpenChange={() => {}}>{null}</ToolCallGroup>
-    }
+    if (work.collapsed) return null
     const live = status === "working"
     return (
       <ThinkingState live={live} headerLabel={t("chat.thinking")} steps={[]}
@@ -139,13 +126,17 @@ export function WorkFold({ work, status }: { work: NonNullable<Turn["work"]>; st
   }
   return (
     <ToolCallGroup label={label} open={open} onOpenChange={(open) => setChoice({ collapsed: true, open })}>
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1.5 md:gap-3">
         {work.collapsed && plan}
         {(active ? work.items.slice(0, -1) : work.items).map((item) => (
           <WorkEntry key={item.id} item={item} />
         ))}
         {!work.collapsed && plan}
-        {active && <RunRow run={active} />}
+        {active ? (
+          <RunRow run={active} />
+        ) : !work.collapsed && status === "working" ? (
+          <ThinkingState live headerLabel={t("chat.thinking")} steps={[]} />
+        ) : null}
       </div>
     </ToolCallGroup>
   )

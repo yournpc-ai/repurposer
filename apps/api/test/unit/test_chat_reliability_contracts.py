@@ -226,7 +226,7 @@ async def test_preview_range_pending_media_error_names_unready_clips(monkeypatch
         },
     )
 
-    obs = await execute_editor(turn, "preview_range", args)
+    obs = await execute_editor(turn, "preview", args)
     assert not obs.ok
     assert obs.text.startswith("pending_media")
     assert "clp_speech_scene_1[speech]" in obs.text
@@ -292,3 +292,246 @@ def test_normalize_arguments_coerces_stringified_objects_and_respects_unions():
     assert untouched_norm["props_schema"] == '{"x": NaN}'
     assert untouched_norm["req_non_null"] == ""
     assert untouched_changes == []
+
+
+@pytest.mark.asyncio
+async def test_insert_scene_program_upserts_in_place_and_isolates_layers(monkeypatch):
+    from app.editing.schemas import (
+        CompositionContent,
+        ProgramObject,
+        Timeline,
+        Transition,
+        VersionSettings,
+    )
+    from app.tools.video.programs import SceneProgramArgs
+
+    async def fake_audit(args):
+        return {
+            "scene_id": args.scene_id,
+            "module": f"authored-{args.kind}",
+            "params": {"source": args.source},
+            "sha256": "a" * 64,
+        }
+
+    monkeypatch.setattr(editor, "audited_program", fake_audit)
+    content = CompositionContent(settings=VersionSettings(width=1920, height=1080), timeline=Timeline(tracks=[]))
+
+    # 1. Create two adjacent main ProgramObject clips + transition
+    first = await editor._stage_scene_program(
+        content,
+        SceneProgramArgs(start_seconds=0.0, end_seconds=4.0, kind="canvas2d", as_clip=True, source="export function render(){ /* v1 */ }"),
+        "insert_scene_program",
+        uuid4(),
+        replay=False,
+    )
+    second = await editor._stage_scene_program(
+        content,
+        SceneProgramArgs(start_seconds=4.0, end_seconds=8.0, kind="canvas2d", as_clip=True, source="export function render(){ /* s2 */ }"),
+        "insert_scene_program",
+        uuid4(),
+        replay=False,
+    )
+    content.timeline.transitions.append(
+        Transition(transition_id="tr_1", from_clip_id=first["clip_id"], to_clip_id=second["clip_id"], kind="luma_fade", duration=18000)
+    )
+
+    # 2. Same layer + ±2f window without clip_id and without kind updates IN PLACE, preserving clip_id & transition
+    updated = await editor._stage_scene_program(
+        content,
+        SceneProgramArgs(start_seconds=0.0, end_seconds=4.02, as_clip=True, source="export function render(){ /* v2 */ }"),
+        "insert_scene_program",
+        uuid4(),
+        replay=False,
+    )
+    assert updated["updated_in_place"] is True
+    assert updated["clip_id"] == first["clip_id"]
+    assert updated["program_kind"] == "canvas2d"
+    main_tracks = [t for t in content.timeline.tracks if t.kind == "visual" and t.role == "main"]
+    assert len(main_tracks) == 1
+    assert len(main_tracks[0].clips) == 2
+    assert main_tracks[0].clips[0].object.source == "export function render(){ /* v2 */ }"
+    assert content.timeline.transitions[0].from_clip_id == first["clip_id"]
+
+    # 3. Foreground layer="above_main" on the exact same [0, 4.0] window MUST NOT overwrite main background
+    fg = await editor._stage_scene_program(
+        content,
+        SceneProgramArgs(start_seconds=0.0, end_seconds=4.0, kind="svg", layer="above_main", source="export function render(){ /* fg */ }"),
+        "insert_scene_program",
+        uuid4(),
+        replay=False,
+    )
+    assert fg.get("updated_in_place") is None
+    assert fg["clip_id"] != first["clip_id"]
+    assert main_tracks[0].clips[0].object.source == "export function render(){ /* v2 */ }"
+
+    # 4. Explicit clip_id updates the foreground overlay in place
+    fg_v2 = await editor._stage_scene_program(
+        content,
+        SceneProgramArgs(clip_id=fg["clip_id"], source="export function render(){ /* fg_v2 */ }"),
+        "insert_scene_program",
+        uuid4(),
+        replay=False,
+    )
+    assert fg_v2["updated_in_place"] is True
+    assert fg_v2["clip_id"] == fg["clip_id"]
+    assert fg_v2["program_kind"] == "svg"
+    overlay_clips = [c for t in content.timeline.tracks if t.role == "overlay" for c in t.clips if isinstance(c.object, ProgramObject)]
+    assert len(overlay_clips) == 1 and overlay_clips[0].object.source == "export function render(){ /* fg_v2 */ }"
+
+
+@pytest.mark.asyncio
+async def test_capture_fake_ip_allowed_only_under_explicit_proxy_for_public_hosts(monkeypatch):
+    import socket
+    from app.tools.research import capture
+
+    def _fake_getaddrinfo(ip_str):
+        def _resolve(host, _port, type=0):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip_str, 0))]
+        return _resolve
+
+    for var in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(capture, "getproxies", lambda: {})
+
+    # 1. Direct connect (no proxy): 198.18.1.212 MUST be blocked
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo("198.18.1.212"))
+    with pytest.raises(capture.CaptureBlocked, match="internal address"):
+        await capture._resolve_verified_ips("linear.app")
+
+    # 2. Explicit proxy configured (env or OS system proxy): public hostname -> 198.18.1.212 allowed
+    monkeypatch.setattr(capture, "getproxies", lambda: {"https": "http://127.0.0.1:7890"})
+    assert await capture._resolve_verified_ips("linear.app") == ["198.18.1.212"]
+
+    # 3. Literal IP 198.18.1.212 STILL blocked even under proxy
+    with pytest.raises(capture.CaptureBlocked, match="internal address"):
+        await capture._resolve_verified_ips("198.18.1.212")
+
+    # 4. Internal hostnames and private/loopback DNS answers STILL blocked under proxy
+    with pytest.raises(capture.CaptureBlocked, match="internal host"):
+        await capture._resolve_verified_ips("localhost")
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo("127.0.0.1"))
+    with pytest.raises(capture.CaptureBlocked, match="internal address"):
+        await capture._resolve_verified_ips("evil.example")
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo("10.0.0.5"))
+    with pytest.raises(capture.CaptureBlocked, match="internal address"):
+        await capture._resolve_verified_ips("evil.example")
+
+
+@pytest.mark.asyncio
+async def test_policy_proxy_chains_upstream_http_proxy_after_ssrf_check(monkeypatch):
+    import asyncio
+    import socket
+    from app.tools.research import capture
+
+    seen_connect: list[bytes] = []
+
+    async def _fake_upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            head = await reader.readuntil(b"\r\n\r\n")
+            seen_connect.append(head)
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            await writer.drain()
+            payload = await reader.read(64)
+            writer.write(b"echo:" + payload)
+            await writer.drain()
+        finally:
+            writer.close()
+
+    upstream_server = await asyncio.start_server(_fake_upstream, "127.0.0.1", 0)
+    upstream_port = upstream_server.sockets[0].getsockname()[1]
+    try:
+        monkeypatch.setattr(
+            capture,
+            "getproxies",
+            lambda: {"https": f"http://127.0.0.1:{upstream_port}"},
+        )
+        monkeypatch.setattr(capture, "proxy_bypass", lambda _host: False)
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda host, _port, type=0: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+        )
+
+        proxy = capture._PolicyProxy(max_requests=10, max_bytes=1024 * 1024)
+
+        # SSRF still blocks internal hosts BEFORE touching upstream proxy
+        with pytest.raises(capture.CaptureBlocked, match="internal host"):
+            await proxy._dial("localhost", 443)
+        assert seen_connect == []
+
+        # Public host chains via HTTP CONNECT through upstream proxy
+        r, w = await proxy._dial("polymarket.com", 443)
+        try:
+            w.write(b"hello")
+            await w.drain()
+            assert await r.read(32) == b"echo:hello"
+        finally:
+            w.close()
+        assert len(seen_connect) == 1
+        assert seen_connect[0].startswith(b"CONNECT polymarket.com:443 HTTP/1.1\r\n")
+    finally:
+        upstream_server.close()
+        await upstream_server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_batched_params_validation_trips_per_tool_breaker():
+    from copy import copy
+    from app.agents.tool_loop import ChatTool, ToolObservation
+    from app.chat.intent import intent_router
+    from app.chat.turn_tools import video_rejection_stop
+    from app.providers.llm.base import ToolCall, ToolGeneration
+
+    class _StrictArgs(BaseModel):
+        required_field: str
+
+    class _OtherArgs(BaseModel):
+        pass
+
+    class _Client:
+        capabilities = SimpleNamespace(supports_native_tools=True)
+
+        def __init__(self):
+            self.step = 0
+
+        async def generate_with_tools(self, **_kwargs):
+            self.step += 1
+            if self.step <= 2:
+                return ToolGeneration(content="", tool_calls=[
+                    ToolCall(id=f"b_{self.step}", name="strict_tool", arguments={}),
+                    ToolCall(id=f"o_{self.step}", name="other_tool", arguments={}),
+                ])
+            return ToolGeneration(content="Wrapped up cleanly.", tool_calls=[])
+
+    agent = copy(intent_router)
+    agent.client = _Client()
+    agent.tools = [
+        ChatTool(name="strict_tool", description="Strict", params_model=_StrictArgs, terminal=False, batchable=True),
+        ChatTool(name="other_tool", description="Other", params_model=_OtherArgs, terminal=False, batchable=True),
+    ]
+    agent.max_iterations = 6
+
+    async def execute(_name, _params, _speech):
+        return ToolObservation("ok", ok=True)
+
+    result = await agent.call_loop(execute, should_stop_rejection=video_rejection_stop, message="Run batch")
+    assert result.exhausted is False
+    assert "Wrapped up cleanly" in result.prose
+    assert [r.tool_name for r in result.rejections] == ["strict_tool", "strict_tool"]
+
+
+def test_prompts_include_language_agnostic_reply_rule():
+    import json
+    from app.agents.tool_loop import ContextSnapshot
+    from app.chat.intent import intent_router
+    from app.chat.prompts import assemble_video_round
+
+    assembly = assemble_video_round({
+        "tools": intent_router.tools,
+        "snapshot": ContextSnapshot("empty", resources=()),
+        "user_text": "Crée une vidéo produit de 20 secondes",
+    })
+    ctx = json.loads(assembly.context)
+    rule = ctx["reply_language_rule"]
+    assert "same language as the user's latest message" in rule
+    assert "zh" not in rule.lower()

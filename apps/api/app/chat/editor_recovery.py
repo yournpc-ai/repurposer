@@ -37,6 +37,7 @@ EDIT_LABELS = {
     "set_mask": ("设置几何蒙版", "apply geometric mask"),
     "set_clip_speed": ("调整片段变速", "adjust clip speed"),
     "set_color_grade": ("应用电影调色", "apply color grade"),
+    "insert_adjustment": ("添加调整层", "insert adjustment layer"),
     "insert_audio": ("插入音频", "insert audio"),
     "split_clip": ("分割", "split"),
     "remove_clip": ("移除片段", "remove clip"),
@@ -113,29 +114,8 @@ async def _recent_completed_activity_summary(db, opening: Message) -> list[str]:
 
 
 def _saved_action(tool, version, base, zh):
-    from app.editing.store import content_of
-
-    label = EDIT_LABELS.get(tool, ("调整剪辑", "edit the draft"))[0 if zh else 1]
-    if tool != "extend_still" or base is None:
-        return label
-
-    before = content_of(base)
-    after = content_of(version)
-    ends = {c.clip_id: c.range.end for t in before.timeline.tracks for c in t.clips}
-    for track in after.timeline.tracks:
-        for clip in track.clips:
-            previous = ends.get(clip.clip_id)
-            if previous is None or previous >= clip.range.end:
-                continue
-            seconds = (clip.range.end - previous) / after.settings.timebase
-            names = {"image": ("图片", "image"), "shape": ("图形", "shape"), "text": ("文字", "text")}
-            name = ("字幕", "caption") if track.role == "caption" else names.get(clip.object.kind, ("片段", "clip"))
-            action = f"{name[0]}延长了 {seconds:g} 秒" if zh else f"extended the {name[1]} by {seconds:g} seconds"
-            main_picture = [c for t in after.timeline.tracks if t.kind == "visual" and t.role == "main" for c in t.clips]
-            if main_picture and all(ends.get(c.clip_id) == c.range.end for c in main_picture):
-                action += "，没有延长主画面" if zh else ", without extending the main picture"
-            return action
-    return label
+    del version, base
+    return EDIT_LABELS.get(tool, ("调整剪辑", "edit the draft"))[0 if zh else 1]
 
 
 async def _saved_edit_reply(db, opening, reason, edits, zh):
@@ -145,13 +125,12 @@ async def _saved_edit_reply(db, opening, reason, edits, zh):
     saved = {}
     for marker, version in edits:
         tool = marker["tool"]
-        base = await db.get(CompositionVersion, version.base_version_id) if tool == "extend_still" else None
-        action = _saved_action(tool, version, base, zh)
+        action = _saved_action(tool, version, None, zh)
         actions[action] += 1
         saved[version.composition_id] = version.id
 
     lines = [
-        "最新剪辑进度已保存到当前草稿，你可以先在右侧实时预览。"
+        "最新剪辑进度已保存到当前草稿，你可以先在工作台实时预览。"
         if zh else "Your latest edit progress is saved to the draft and ready to preview in the Workbench.",
         reason,
     ]

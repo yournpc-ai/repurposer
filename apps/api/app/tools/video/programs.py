@@ -13,16 +13,26 @@ from app.editing.schemas import BlendMode
 class SceneProgramArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    clip_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        exclude_if=lambda v: v is None,
+        description="Existing ProgramObject clip_id to update in place (preserves track order, masks, color grade, and adjacent transitions).",
+    )
     scene_id: str | None = Field(default=None, min_length=1, max_length=64, description="Scene from inspect_timeline. Omit for a single scene.")
     start_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, ge=0, allow_inf_nan=False, description="Identify a scene or clip start time in seconds.")
-    end_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, gt=0, allow_inf_nan=False, description="End of the drawing (required for first-class clip mode or placing first on an empty timeline).")
-    kind: Literal["html", "svg", "canvas2d", "webgl"]
+    end_seconds: float | None = Field(default=None, exclude_if=lambda v: v is None, gt=0, allow_inf_nan=False, description="End of the drawing (required when creating a new first-class clip or placing first on an empty timeline).")
+    kind: Literal["html", "svg", "canvas2d", "webgl"] | None = Field(
+        default=None,
+        description="Renderer kind. Required when creating; optional when updating an existing ProgramObject in place (inherits current kind).",
+    )
     asset_ids: list[UUID] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None,
                                         description="Fixed image snapshot IDs available as ctx.assets[id].")
     as_clip: bool = Field(
         default=False,
         exclude_if=lambda v: not v,
-        description="Place as a first-class ProgramObject clip on a visual track (supports set_mask, set_transition, blend_mode, set_color_grade, animate_object, set_layer_order).",
+        description="Place or update as a first-class ProgramObject clip on a visual track (supports set_mask, set_transition, blend_mode, set_color_grade, animate_object, set_layer_order).",
     )
     layer: Literal["main", "above_main", "below_captions", "top"] | None = Field(
         default=None,

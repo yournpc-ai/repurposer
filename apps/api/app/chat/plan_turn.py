@@ -1714,14 +1714,14 @@ async def run_plan_turn(
             turn._editor_recent = {
                 "composition_id": str(latest.composition_id), "version_id": str(latest.id), "clips": {},
                 "applied": [{"tool": marker["tool"], "version": version.version} for marker, version in committed
-                            if version.composition_id == latest.composition_id],
+                            if version.composition_id == latest.composition_id][-12:],
             }
     if turn.working["latest_preview"]:
         from app.chat.conversation_context import context_items
 
         preview = turn.working["latest_preview"]
         for item in reversed(context_items(conversation.context)):
-            if item["tool"] != "preview_range" or not item["ok"] or not item["media_refs"]:
+            if item["tool"] not in {"preview", "preview_range"} or not item["ok"] or not item["media_refs"]:
                 continue
             try:
                 evidence = json.loads(item["text"])

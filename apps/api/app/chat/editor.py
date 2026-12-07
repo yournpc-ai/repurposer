@@ -706,11 +706,14 @@ class SetTransitionArgs(BaseModel):
         return self
 
 
-class PreviewRangeArgs(BaseModel):
+class PreviewArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ranges: list[PreviewWindow] | None = Field(default=None, min_length=1,
-        description="Composition windows in seconds. Omit to review the entire saved work.")
-    emit_clip: bool = Field(default=False, description="Publish playable MP4 excerpts when the user requests playback in Chat.")
+        description="Omit to watch the entire saved film from start to finish (recommended for review). Supply specific windows only when the user explicitly asks to play an excerpt in Chat.")
+    emit_clip: bool = Field(default=False, description="Publish playable MP4 in Chat when the user asks for inline playback.")
+
+
+PreviewRangeArgs = PreviewArgs
 
 
 class ConfigureTimelineArgs(BaseModel):
@@ -1135,7 +1138,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_scene_program",
-        "Create or replace audited motion graphics (canvas2d/svg/webgl) by scene_id or start_seconds (upsert). For a new timeline, specify end_seconds.",
+        "Create or replace audited motion graphics (canvas2d/svg/webgl) in place. Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update an existing ProgramObject without duplicating tracks or breaking transitions.",
         TrackEdit[SceneProgramArgs], "insertSceneProgram",
     ),
     _editor_tool("insert_shape", "Place a vector annotation or Lucide sticker in a canvas-pixel box. Set rough for seeded hand drawing. Path coordinates are local pixels.",
@@ -1284,9 +1287,9 @@ EDITOR_TOOLS = (
         "moveClip",
     ),
     _editor_tool(
-        "preview_range",
-        "Review the saved draft using a sampled contact sheet and measured audio levels. Omit ranges for the whole film. Set emit_clip=true for Chat playback.",
-        PreviewRangeArgs,
+        "preview",
+        "Watch the entire saved film from start to finish (full-film video stream + deterministic layout, audio, and compositing diagnostics) to judge story, pacing, visuals, and mix. Omit ranges for the full film. Set emit_clip=true only when the user requests playback in Chat.",
+        PreviewArgs,
         "previewRange",
     ),
 )
@@ -2497,18 +2500,25 @@ async def _stage_scene_program(content, item, name, identity, *, replay, surface
     from app.editing.scenes import derive_scenes
 
     rate = content.settings.timebase
-    clip_mode = bool(item.as_clip or item.layer is not None or item.blend_mode is not None or item.opacity is not None)
+    settings = content.settings
+    snap_tol = frames_to_ticks(2, rate, settings.fps.num, settings.fps.den)
+    clip_mode = bool(item.clip_id or item.as_clip or item.layer is not None or item.blend_mode is not None or item.opacity is not None)
     if clip_mode:
-        if item.start_seconds is None or item.end_seconds is None:
-            if item.scene_id is not None:
-                scene = next((s for s in content.scenes if s.scene_id == item.scene_id), None)
-                if scene is None:
-                    raise ValueError(f"Scene {item.scene_id!r} was not found.")
-                start, end = scene.range.start, scene.range.end
-            else:
-                raise ValueError("First-class program clip mode requires start_seconds and end_seconds (or scene_id).")
-        else:
-            settings = content.settings
+        existing_clip = None
+        if item.clip_id is not None:
+            existing_clip = next(
+                (
+                    c
+                    for t in content.timeline.tracks
+                    if t.kind == "visual"
+                    for c in t.clips
+                    if c.clip_id == item.clip_id and isinstance(c.object, ProgramObject)
+                ),
+                None,
+            )
+            if existing_clip is None and not replay:
+                raise ValueError(f"Program clip {item.clip_id!r} was not found.")
+        if item.start_seconds is not None and item.end_seconds is not None:
             raw_start = _ticks(item.start_seconds, rate)
             raw_end = _ticks(item.end_seconds, rate)
             start = frames_to_ticks(
@@ -2519,16 +2529,77 @@ async def _stage_scene_program(content, item, name, identity, *, replay, surface
                 ticks_to_frames(raw_end, rate, settings.fps.num, settings.fps.den),
                 rate, settings.fps.num, settings.fps.den,
             )
+        elif existing_clip is not None:
+            start, end = existing_clip.range.start, existing_clip.range.end
+        elif item.scene_id is not None:
+            scene = next((s for s in content.scenes if s.scene_id == item.scene_id), None)
+            if scene is None:
+                raise ValueError(f"Scene {item.scene_id!r} was not found.")
+            start, end = scene.range.start, scene.range.end
+        else:
+            raise ValueError("First-class program clip mode requires start_seconds and end_seconds (or clip_id / scene_id).")
         if end <= start:
             raise ValueError("end_seconds must exceed start_seconds.")
+
+        resolved_layer = item.layer or "main"
+        target_role = "main" if resolved_layer == "main" else "overlay"
+
+        # Without an explicit clip_id, update an existing ProgramObject in place ONLY when
+        # it is on the same layer role AND aligned to the same [start, end) window (±2 frames)
+        # and matches uniquely — preventing accidental overwrite of intentionally stacked overlays.
+        if existing_clip is None and not replay:
+            same_layer_matches = [
+                c
+                for t in content.timeline.tracks
+                if t.kind == "visual" and t.role == target_role
+                for c in t.clips
+                if isinstance(c.object, ProgramObject)
+                and abs(c.range.start - start) <= snap_tol
+                and abs(c.range.end - end) <= snap_tol
+            ]
+            if len(same_layer_matches) == 1:
+                existing_clip = same_layer_matches[0]
+
+        resolved_kind = item.kind or (existing_clip.object.program_kind if existing_clip is not None else None)
+        if resolved_kind is None:
+            raise ValueError("kind is required when creating a new program clip.")
+
+        if existing_clip is not None:
+            clip_id = existing_clip.clip_id
+            object_id = existing_clip.object.object_id
+            if not replay:
+                program = await audited_program(item.model_copy(update={"kind": resolved_kind, "scene_id": item.scene_id or clip_id}))
+                existing_clip.object.program_kind = resolved_kind
+                existing_clip.object.source = item.source
+                existing_clip.object.sha256 = program["sha256"]
+                if item.asset_ids is not None:
+                    existing_clip.object.asset_ids = [str(sid) for sid in item.asset_ids]
+                if item.opacity is not None:
+                    existing_clip.object.opacity = item.opacity
+                if item.blend_mode is not None:
+                    existing_clip.object.blend_mode = item.blend_mode
+                if item.start_seconds is not None and item.end_seconds is not None:
+                    if abs(existing_clip.range.start - start) > snap_tol or abs(existing_clip.range.end - end) > snap_tol:
+                        existing_clip.range = TimeRange(start=start, end=end)
+                if resolved_layer == "main" and item.scene_id and content.timeline.scene_programs:
+                    content.timeline.scene_programs = [
+                        p for p in content.timeline.scene_programs if p.get("scene_id") != item.scene_id
+                    ] or None
+                derive_scenes(content)
+            return {
+                "clip_id": clip_id,
+                "object_id": object_id,
+                "kind": "program",
+                "program_kind": resolved_kind,
+                "updated_in_place": True,
+                "window_seconds": [existing_clip.range.start / rate, existing_clip.range.end / rate],
+            }
+
         clip_id = f"prog_{identity.hex[:12]}"
         object_id = f"obj_prog_{identity.hex[:12]}"
         if not replay:
-            program = await audited_program(item.model_copy(update={"scene_id": item.scene_id or clip_id}))
-            resolved_layer = item.layer or "main"
+            program = await audited_program(item.model_copy(update={"kind": resolved_kind, "scene_id": item.scene_id or clip_id}))
             if resolved_layer == "main":
-                settings = content.settings
-                snap_tol = frames_to_ticks(2, rate, settings.fps.num, settings.fps.den)
                 for m_track in (t for t in content.timeline.tracks if t.kind == "visual" and t.role == "main"):
                     for neighbor in m_track.clips:
                         if 0 < abs(start - neighbor.range.end) <= snap_tol and neighbor.range.end < end:
@@ -2544,7 +2615,7 @@ async def _stage_scene_program(content, item, name, identity, *, replay, surface
             obj = ProgramObject(
                 kind="program",
                 object_id=object_id,
-                program_kind=item.kind,
+                program_kind=resolved_kind,
                 source=item.source,
                 sha256=program["sha256"],
                 asset_ids=[str(sid) for sid in (item.asset_ids or [])],
@@ -2566,14 +2637,21 @@ async def _stage_scene_program(content, item, name, identity, *, replay, surface
                 ),
                 {},
             )
+            if resolved_layer == "main" and item.scene_id and content.timeline.scene_programs:
+                content.timeline.scene_programs = [
+                    p for p in content.timeline.scene_programs if p.get("scene_id") != item.scene_id
+                ] or None
             derive_scenes(content)
         return {
             "clip_id": clip_id,
             "object_id": object_id,
             "kind": "program",
-            "program_kind": item.kind,
+            "program_kind": resolved_kind,
             "window_seconds": [start / rate, end / rate],
         }
+
+    if item.kind is None:
+        raise ValueError("kind is required when authoring a scene program.")
 
     start = _ticks(item.start_seconds or 0, rate)
     end = _ticks(item.end_seconds, rate) if item.end_seconds is not None else None
@@ -3394,7 +3472,7 @@ async def execute_editor(turn, name, args, *, statements=()):
             # Inspect, preview and place synthesized audio on that group’s latest committed version.
             batch_commit = getattr(turn, "_batch_commit", None)
             if (
-                name in {"preview_range", "inspect_timeline", "inspect_clip", "insert_sfx"}
+                name in {"preview", "inspect_timeline", "inspect_clip", "insert_sfx"}
                 and batch_commit
                 and batch_commit[0] == current_group_id()
             ):
@@ -3504,7 +3582,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     ),
                     valid_for_key=version_key,
                 )
-            if name in {"preview_range", "export_video"} and not any(t.clips for t in content_of(version).timeline.tracks):
+            if name in {"preview", "export_video"} and not any(t.clips for t in content_of(version).timeline.tracks):
                 raise ValueError("The timeline is empty. Insert audio, a visual, a shape or text before preview or export.")
             if name == "insert_sfx":
                 from app.chat.editor_media import execute_generate_sfx
@@ -3517,14 +3595,15 @@ async def execute_editor(turn, name, args, *, statements=()):
                 # Submission rechecks ownership and head in its own transaction.
                 await db.close()
                 return await generate_media(turn, name, args, composition, version, statements=statements)
-            if name != "preview_range":
+            if name != "preview":
                 raise ValueError("Unknown editor operation.")
+            import base64
             from app.editing.service import storyboard_block, video_version_read
             from app.providers.storage import get_project_output_dir
             from app.tools.video.preview import (
+                composition_diagnostics,
                 enrich_video_scrub,
                 saved_preview_media,
-                review_draft_preview,
                 save_playback,
                 snap_preview_range_to_transitions,
                 source_framing,
@@ -3554,14 +3633,9 @@ async def execute_editor(turn, name, args, *, statements=()):
             await db.close()
             previews = [read["video_preview"] for read in reads]
             media, evidence = await saved_preview_media(previews, version.id)
-            full_duration = end_tick / content.settings.timebase
-            is_full_film = args.ranges is None or (
-                len(args.ranges) == 1
-                and args.ranges[0].start_seconds <= 0.05
-                and args.ranges[0].end_seconds >= full_duration - 0.1
-            )
-            if is_full_film and not args.emit_clip:
-                await review_draft_preview(reads[0], media, evidence, text)
+            diagnostics = composition_diagnostics(content, previews[0]["video_spec"])
+            evidence["layout_checks"] = diagnostics["layout_checks"]
+            evidence["diagnostics"] = diagnostics
             windows = [p["scope"]["source_range_seconds"] for p in previews]
             for i, snapped in enumerate(adjusted):
                 if snapped:
@@ -3585,9 +3659,15 @@ async def execute_editor(turn, name, args, *, statements=()):
             blocks = []
             if args.emit_clip:
                 prefix = f"{get_project_output_dir(turn.project.id, turn.project.user_id)}/previews"
-                for read in reads:
+                cached_mp4: bytes | None = None
+                if len(reads) == 1 and media and media[0].mime == "video/mp4" and media[0].data_url.startswith("data:video/mp4;base64,"):
+                    cached_mp4 = base64.b64decode(media[0].data_url.split(",", 1)[1])
+                for idx, read in enumerate(reads):
                     block = storyboard_block(read)
-                    block["playback_url"] = await save_playback(read["video_preview"], version.id, prefix)
+                    block["playback_url"] = await save_playback(
+                        read["video_preview"], version.id, prefix,
+                        video_bytes=cached_mp4 if idx == 0 else None,
+                    )
                     blocks.append(block)
             evidence.update(base, model_media=[item.type for item in media], playable_clips=len(blocks))
             previous = getattr(turn, "_editor_last_preview", {}) or {}
@@ -3599,7 +3679,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 **base, "version_id": str(version.id), "sheet_sha256": evidence["sheet_sha256"],
                 "decision": current_group_id(), "window_seconds": windows[-1], "windows": observed,
                 "sample_seconds": evidence["sample_seconds"], "model_media": evidence["model_media"],
-                "audio_available_to_model": False,
+                "audio_available_to_model": evidence["audio_available_to_model"],
             }
             await _save_preview_fingerprint(db, turn)
             if blocks:
@@ -3617,5 +3697,5 @@ async def execute_editor(turn, name, args, *, statements=()):
             )
         except ValueError as exc:
             if isinstance(args, TrackEdit):
-                return ToolObservation(str(exc), ok=False, user_error="The timeline edits could not be saved. No items were applied.")
+                return ToolObservation(str(exc), ok=False, user_error=f"Timeline edit failed ({str(exc)[:220]}). No items were applied.")
             return ToolObservation(str(exc), ok=False, user_error=str(exc))

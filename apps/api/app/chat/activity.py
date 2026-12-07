@@ -117,7 +117,7 @@ _SNAKE_TOOL_RE = re.compile(
     r"set_mask|set_clip_speed|set_color_grade|insert_adjustment|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
     r"search_transitions|search_motion_presets|search_text_presets|search_sfx_library|"
     r"insert_text|edit_text|generate_image|generate_video|insert_sfx|edit_audio_clip|set_transition|"
-    r"preview_range|inspect_timeline|inspect_clip)\b"
+    r"preview|preview_range|inspect_timeline|inspect_clip)\b"
 )
 
 _MOTION_ASPECT_MAP: tuple[tuple[frozenset[str], str], ...] = (

@@ -1102,7 +1102,15 @@ class MiniMaxClient:
                     json=payload,
                 )
                 if response.status_code in {400, 401, 402, 403, 422, 429}:
-                    raise MediaGenerationRejected(f"MiniMax declined the image request (HTTP {response.status_code}).")
+                    reason = (
+                        "rate_limit" if response.status_code == 429
+                        else "quota_or_auth" if response.status_code in {401, 402, 403}
+                        else "invalid_request"
+                    )
+                    raise MediaGenerationRejected(
+                        f"MiniMax declined the image request ({reason}, HTTP {response.status_code}). "
+                        "Rephrase the prompt or use another visual source."
+                    )
                 _raise_for_status(response)
                 data = response.json()
         except (httpx.RequestError, json.JSONDecodeError) as exc:
@@ -1120,7 +1128,20 @@ class MiniMaxClient:
         if base_resp.get("status_code") is None:
             raise LLMError("MiniMax returned no image generation status.", user_key="provider_image_outcome_unknown")
         if base_resp["status_code"] != 0:
-            raise MediaGenerationRejected("MiniMax declined the image request.")
+            code = base_resp.get("status_code")
+            msg = str(base_resp.get("status_msg") or "").strip()[:120]
+            lowered = msg.lower()
+            category = (
+                "safety_policy" if code in {1026, 1027} or any(w in lowered for w in ("sensitive", "safety", "policy", "nsfw", "violat"))
+                else "rate_limit" if code in {1002, 2045} or "rate" in lowered or "limit" in lowered
+                else "quota_or_auth" if code in {1004, 1008} or "balance" in lowered or "insufficient" in lowered
+                else "provider_rejected"
+            )
+            detail = f": {msg}" if msg else ""
+            raise MediaGenerationRejected(
+                f"MiniMax declined the image request ({category}, code={code}{detail}). "
+                "Adjust the prompt (avoid sensitive or trademarked wording) or use another visual source."
+            )
 
         if response_format == "base64":
             return data.get("data", {}).get("image_base64", []) or []

@@ -57,7 +57,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
         "Inspect, preview and export.",
         [
             tool("inspect_timeline", {}),
-            tool("preview_range", {}),
+            tool("preview", {}),
             tool("export_video", {}),
             tool("answer", {}, "Empty."),
         ],
@@ -66,7 +66,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
         m["name"]: m["content"] for m in llm.calls[-1]["messages"] if m["role"] == "tool"
     }
     assert json.loads(observations["inspect_timeline"])["tracks"] == []
-    assert "empty" in observations["preview_range"] and "empty" in observations["export_video"]
+    assert "empty" in observations["preview"] and "empty" in observations["export_video"]
 
     async def edit(name, **args):
         result, _ = await tool_result(
@@ -260,7 +260,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
     monkeypatch.setattr("app.tools.video.preview.source_framing", AsyncMock(return_value=(None, None)))
     for quick in ({"ranges": [{"start_seconds": 0, "end_seconds": 1}]}, {"emit_clip": True}):
         _, frames = await scripted_chat(database, monkeypatch, owner, project, "Preview the saved cut.", [
-            tool("preview_range", quick), tool("answer", {}, "Preview ready."),
+            tool("preview", quick), tool("answer", {}, "Preview ready."),
         ])
         assert frames[-1][1]["turn"]["status"] == "completed"
         reviewer.assert_not_awaited()
@@ -270,13 +270,12 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
         owner,
         project,
         "Review and export the MP4.",
-        [tool("preview_range", {}), tool("export_video", {}), tool("answer", {}, "Delivered.")],
+        [tool("preview", {}), tool("export_video", {}), tool("answer", {}, "Delivered.")],
     )
     assert any(
         m.get("name") == "export_video" and "delivered_to_chat" in str(m["content"])
         for m in llm.calls[-1]["messages"]
     )
-    reviewer.assert_awaited_once()
-    assert reviewer.await_args.kwargs["frames"] == [image_input]
-    assert any("independent_review" in str(m.get("content")) and "layout_checks" in str(m.get("content"))
-               for call in llm.calls for m in call["messages"] if m.get("name") == "preview_range")
+    reviewer.assert_not_awaited()
+    assert any("diagnostics" in str(m.get("content")) and "layout_checks" in str(m.get("content"))
+               for call in llm.calls for m in call["messages"] if m.get("name") == "preview")

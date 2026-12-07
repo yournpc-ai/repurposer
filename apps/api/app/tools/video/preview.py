@@ -595,12 +595,18 @@ def sampled_frame_facts(frames, *, background):
 
 
 async def saved_preview_media(previews: list[dict], version_id: UUID):
-    """Take at most six samples across all windows. Each window still receives an audio measurement."""
+    """Return full-film MP4 video stream when supported and within budget, falling back to a 6-frame contact sheet.
+
+    Each preview window always receives deterministic audio loudness and sampled frame pixel facts.
+    """
     from PIL import Image, ImageDraw
     from app.providers.llm import get_llm_client
 
-    if not get_llm_client().capabilities.supports_tool_result_images:
-        raise ScrubTargetError("The configured model cannot inspect preview frames.")
+    caps = get_llm_client().capabilities
+    supports_images = bool(getattr(caps, "supports_tool_result_images", False))
+    supports_video = bool(getattr(caps, "supports_video_input", False))
+    if not supports_images and not supports_video:
+        raise ScrubTargetError("The configured model cannot inspect preview media.")
     candidates = []
     for i, preview in enumerate(previews):
         spec = preview["video_spec"]
@@ -631,6 +637,39 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
             sampled_seconds.append(seconds)
         windows.append({"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": result["audio"]})
 
+    evidence: dict[str, Any] = {
+        "version_id": str(version_id),
+        "windows": windows,
+        "window_count": len(windows),
+        "sample_seconds": [s for _, s in frames],
+        "sample_frames": sampled_frame_facts(frames, background=previews[-1]["video_spec"]["background"]),
+        "audio_available_to_model": bool(getattr(caps, "understands_video_audio", False)),
+    }
+
+    if len(previews) == 1 and supports_video:
+        spec = previews[0]["video_spec"]
+        bounds = previews[0]["scope"]["source_range_seconds"]
+        duration_seconds = float(bounds["end"] - bounds["start"])
+        if duration_seconds <= 60.0:
+            try:
+                video_bytes = await render_preview(spec)
+            except ScrubTargetError:
+                video_bytes = b""
+            if video_bytes and len(video_bytes) <= 12 * 1024 * 1024:
+                video_sha = hashlib.sha256(video_bytes).hexdigest()
+                video_media = MediaInput(
+                    type=MediaInputType.VIDEO,
+                    mime="video/mp4",
+                    caption=(
+                        "Full saved composition video (watch continuous narrative flow, motion, transitions, "
+                        "and readability from start to finish; read audio_windows and diagnostics in JSON for loudness and sound)."
+                    ),
+                    data_url="data:video/mp4;base64," + base64.b64encode(video_bytes).decode("ascii"),
+                )
+                evidence["sheet_sha256"] = video_sha
+                evidence["visual_evidence_mode"] = "native_video_stream"
+                return (video_media,), evidence
+
     width, height = 640, 382
     columns = min(len(frames), 2)
     sheet = Image.new("RGB", (width * columns, height * ((len(frames) + columns - 1) // columns)))
@@ -647,11 +686,75 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
     media = MediaInput(type=MediaInputType.IMAGE, mime="image/png",
                        caption="Saved composition, sampled at the labelled times.",
                        data_url="data:image/png;base64," + base64.b64encode(data).decode("ascii"))
-    return (media,), {
-        "version_id": str(version_id), "windows": windows, "window_count": len(windows),
-        "sheet_sha256": hashlib.sha256(data).hexdigest(), "sample_seconds": [s for _, s in frames],
-        "sample_frames": sampled_frame_facts(frames, background=spec["background"]),
-        "audio_available_to_model": False,
+    evidence["sheet_sha256"] = hashlib.sha256(data).hexdigest()
+    evidence["visual_evidence_mode"] = "contact_sheet"
+    return (media,), evidence
+
+
+def _grade_has_optics(grade: Any) -> bool:
+    if grade is None:
+        return False
+    return bool(
+        getattr(grade, "s_curve", 0.0)
+        or getattr(grade, "halation", 0.0)
+        or getattr(grade, "chromatic_aberration", 0.0)
+        or getattr(grade, "shadows_tint", None)
+        or getattr(grade, "highlights_tint", None)
+        or getattr(grade, "grain", 0.0)
+        or getattr(grade, "vignette", 0.0)
+    )
+
+
+def composition_diagnostics(content: CompositionContent, spec: dict[str, Any]) -> dict[str, Any]:
+    """Pure deterministic visual/audio/compositing facts handed directly to the main model."""
+    layout_checks = _layout_checks(spec)
+    clip_counts: dict[str, int] = {}
+    sfx_count = 0
+    music_count = 0
+    dialogue_count = 0
+    has_color_grade = content.settings.color_grade is not None
+    optics_active = _grade_has_optics(content.settings.color_grade)
+    has_adjustment_layer = False
+    mask_count = 0
+    track_matte_count = 0
+
+    for track in content.timeline.tracks:
+        for clip in track.clips:
+            kind = clip.object.kind
+            clip_counts[kind] = clip_counts.get(kind, 0) + 1
+            if track.kind == "audio":
+                if track.role == "effect":
+                    sfx_count += 1
+                elif track.role == "music":
+                    music_count += 1
+                elif track.role in ("dialogue", "speech"):
+                    dialogue_count += 1
+            else:
+                if kind == "adjustment":
+                    has_adjustment_layer = True
+                grade = getattr(clip.object, "color_grade", None)
+                if grade is not None:
+                    has_color_grade = True
+                    if _grade_has_optics(grade):
+                        optics_active = True
+                mask = getattr(clip.object, "mask", None)
+                if mask is not None:
+                    mask_count += 1
+                    if getattr(mask, "shape", None) == "matte":
+                        track_matte_count += 1
+
+    return {
+        "layout_checks": layout_checks,
+        "clip_counts": clip_counts,
+        "transition_count": len(content.timeline.transitions),
+        "sfx_count": sfx_count,
+        "music_count": music_count,
+        "dialogue_count": dialogue_count,
+        "has_color_grade_or_optics": has_color_grade or optics_active,
+        "optics_active": optics_active,
+        "has_adjustment_layer": has_adjustment_layer,
+        "mask_count": mask_count,
+        "track_matte_count": track_matte_count,
     }
 
 
@@ -690,33 +793,11 @@ def _layout_checks(spec):
     return checks
 
 
-async def review_draft_preview(read, media, evidence, requirements):
-    from app.tools.video.agents import video_reviewer
-
-    spec = read["video_preview"]["video_spec"]
-    checks = evidence["layout_checks"] = _layout_checks(spec)
-    scenes = (read.get("storyboard") or {}).get("scenes", [])
-    try:
-        answer = await video_reviewer.call(
-            requirements=requirements, frames=list(media), presentation_mode="draft contact sheet",
-            output_facts=json.dumps({k:spec.get(k) for k in ("duration_frames", "fps")}),
-            storyboard=json.dumps([{k:s.get(k) for k in ("scene_id", "intent", "visual_description")} for s in scenes], ensure_ascii=False),
-            frame_facts=json.dumps({f"F{i:02d}": time for i,time in enumerate(evidence["sample_seconds"], 1)}),
-            editorial_rhythm=json.dumps(spec.get("scene_cuts") or []),
-            deterministic_checks=json.dumps({"layout_checks":checks, "audio_windows":evidence.get("windows", [])}),
-            motion_review="[]", previous_review_facts="[]",
-        )
-        evidence["independent_review"] = answer.model_dump(include={"summary", "findings"})
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Draft video reviewer unavailable: %s", type(exc).__name__)
-        evidence["independent_review"] = {"status":"unavailable"}
-
-
-async def save_playback(preview, version_id, prefix):
+async def save_playback(preview, version_id, prefix, *, video_bytes: bytes | None = None):
     from botocore.exceptions import BotoCoreError, ClientError
     from app.providers import storage
 
-    video = await render_preview(preview["video_spec"])
+    video = video_bytes if video_bytes else await render_preview(preview["video_spec"])
     if not video:
         raise ScrubTargetError("The renderer returned an empty playback clip.")
     key = f"{prefix}/{version_id}/{hashlib.sha256(video).hexdigest()}.mp4"

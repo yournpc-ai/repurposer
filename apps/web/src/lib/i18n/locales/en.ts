@@ -1958,6 +1958,7 @@ const en = {
       bind_clip_source: "Bind media source",
       translate: "Move object",
       scale: "Scale object",
+      preview: "Preview film",
       preview_range: "Preview range",
       align_recording: "Align narration",
       get_narration_alignment: "Read narration alignment",

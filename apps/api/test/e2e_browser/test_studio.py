@@ -259,11 +259,11 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
     ranges = [{"start_seconds": 0, "end_seconds": 2}, {"start_seconds": 4, "end_seconds": 6}]
     summary = "Both titles are in the cut."
     studio.script(
-        tool("preview_range", {"ranges": [{"start_seconds": 1, "end_seconds": 2}]}),
+        tool("preview", {"ranges": [{"start_seconds": 1, "end_seconds": 2}]}),
         tool("edit_text", {"scope": "clip", "clip_id": titles["Opening"], "text": "First light"}),
         tool("edit_text", {"scope": "clip", "clip_id": titles["Ending"], "text": "After dark"}),
-        tool("preview_range", {"ranges": [{"start_seconds": 2, "end_seconds": 3}]}),
-        tool("preview_range", {"ranges": ranges, "emit_clip": True}),
+        tool("preview", {"ranges": [{"start_seconds": 2, "end_seconds": 3}]}),
+        tool("preview", {"ranges": ranges, "emit_clip": True}),
         tool("answer", {}, summary),
     )
     async with page.expect_response(lambda r: r.url.endswith(f"/{question['id']}/answer")) as resumed:
