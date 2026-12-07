@@ -1120,11 +1120,10 @@ class ToolLoopAgent:
                 or (self.max_iterations >= 8 and iteration == self.max_iterations - 1)
             )
             if soft_landing and self.per_tool_breaker:
-                ask_tool = next(
-                    (t for t in round_tools if t.name == "ask_user" and "ask_user" not in tripped_tools),
-                    None,
-                )
-                round_tools = [ask_tool] if ask_tool is not None else []
+                round_tools = [
+                    t for t in round_tools
+                    if t.name in ("ask_user", "export_video") and t.name not in tripped_tools
+                ]
             # The editor owns video_target even while creating the first draft.
             thinking = "video_target" in (assembled.caller_state or {})
             effective_system = assembled.system
