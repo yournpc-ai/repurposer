@@ -95,7 +95,7 @@ export function HomeComposer({
   onSkillChange,
   editorRef,
 }: HomeComposerProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { isAuthenticated, loginOpen } = useAuth()
   const { launching: isGenerating, launch } = useProjectLaunch()
   const { modalOpen } = useSettingsDialog()
@@ -223,14 +223,24 @@ export function HomeComposer({
   // outgoing prompt rolls up and out while the incoming rolls in from
   // below, same direction, so the motion reads as one continuous scroll;
   // `prev` keeps the outgoing line mounted for the animation.
-  const placeholderPrompts = reference ? [t("recipes.shelf.topic")] : t("home.placeholderPrompts", {
-    returnObjects: true,
-  }) as string[]
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
+  const referencePrompt = reference
+    ? ((isZh ? reference.demo.promptZh || reference.demo.prompt : reference.demo.prompt) ?? "")
+        .split(/\r?\n/)[0]
+        .replace(/\[optional:([^\]]*)\]/g, "$1")
+        .trim()
+    : ""
+  const placeholderPrompts = reference
+    ? [referencePrompt || t("recipes.shelf.topic")]
+    : (t("home.placeholderPrompts", { returnObjects: true }) as string[])
   const promptEmpty = prompt.trim() === "" && mentions.length === 0 && !selectedSkill
   const [placeholderRoll, setPlaceholderRoll] = useState<{
     idx: number
     prev: number | null
   }>({ idx: 0, prev: null })
+  useEffect(() => {
+    setPlaceholderRoll({ idx: 0, prev: null })
+  }, [reference?.demo.slug])
   useEffect(() => {
     if (!promptEmpty || placeholderPrompts.length < 2) return
     const id = window.setInterval(
@@ -296,7 +306,7 @@ export function HomeComposer({
         <AssetChips items={staged} onRemove={removeStaged} onRetry={retryStaged}
           reference={reference} />
         <div
-          className="relative flex min-h-7 min-w-0 cursor-text flex-col"
+          className={`relative flex min-w-0 cursor-text flex-col ${reference && promptEmpty ? "min-h-12" : "min-h-7"}`}
           data-tour="composer-prompt"
           onClick={focusEditor}
         >
@@ -305,19 +315,25 @@ export function HomeComposer({
               aria-hidden
               className="pointer-events-none absolute inset-0 overflow-hidden text-sm text-meta-foreground"
             >
-              <span className="relative block truncate">
-                {placeholderRoll.prev !== null && (
-                  <span
-                    key={`out-${placeholderRoll.prev}`}
-                    className="placeholder-roll-out absolute left-0 top-0"
-                  >
-                    {placeholderPrompts[placeholderRoll.prev]}
-                  </span>
-                )}
-                <span key={`in-${placeholderRoll.idx}`} className="placeholder-roll-in inline-block">
-                  {placeholderPrompts[placeholderRoll.idx % placeholderPrompts.length]}
+              {reference ? (
+                <span className="block line-clamp-2 leading-6">
+                  {placeholderPrompts[0]}
                 </span>
-              </span>
+              ) : (
+                <span className="relative block truncate">
+                  {placeholderRoll.prev !== null && (
+                    <span
+                      key={`out-${placeholderRoll.prev}`}
+                      className="placeholder-roll-out absolute left-0 top-0"
+                    >
+                      {placeholderPrompts[placeholderRoll.prev]}
+                    </span>
+                  )}
+                  <span key={`in-${placeholderRoll.idx}`} className="placeholder-roll-in inline-block">
+                    {placeholderPrompts[placeholderRoll.idx % placeholderPrompts.length]}
+                  </span>
+                </span>
+              )}
             </div>
           )}
           <MentionEditor
