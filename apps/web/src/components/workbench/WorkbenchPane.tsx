@@ -19,6 +19,7 @@ import {
   Film,
   Image as ImageIcon,
   MessageSquarePlus,
+  Music2,
   Play,
   RefreshCw,
   SlidersHorizontal,
@@ -78,7 +79,7 @@ interface RawStoryboardScene {
   visual_description?: string | null
   description?: string | null
   narration?: string | null
-  block_id?: string | null
+  on_screen_text?: string[] | null
   visual_highlights?: string[] | null
   transition_after?: string | null
   sfx_count?: number | null
@@ -92,16 +93,21 @@ interface NormalizedScene {
   id: string
   number: number
   title: string
-  blockId: string | null
-  blockRole: string | null
   summary: string | null
   narration: string | null
+  onScreenText: string[]
   visualHighlights: string[]
   transitionAfter: string | null
   sfxCount: number
   startSeconds: number
   endSeconds: number
   durationSeconds: number
+}
+
+interface StoryboardMusic {
+  title?: string | null
+  bpm?: number | null
+  duration_seconds?: number | null
 }
 
 type SpokenWord = { text: string; start: number; end: number; clip_id: string }
@@ -118,8 +124,10 @@ interface StoryboardResponse {
   }
   storyboard?: {
     duration_seconds?: number
+    music?: StoryboardMusic | null
     scenes?: RawStoryboardScene[]
   }
+  music?: StoryboardMusic | null
   scenes?: RawStoryboardScene[]
 }
 
@@ -184,35 +192,37 @@ function normalizeScenes(
     cursor = Math.max(cursor, end)
 
     const number = typeof scene.number === "number" ? scene.number : idx + 1
-    const blockId = scene.block_id?.trim() || null
-    const rawRole =
-      blockId && opts?.translate
-        ? opts.translate(`workbench.storyboard.blockRoles.${blockId}`, {
-            defaultValue: "",
-          })
-        : ""
-    const blockRole =
-      rawRole && !rawRole.startsWith("workbench.storyboard.blockRoles.")
-        ? rawRole
-        : null
-
     const rawTitle = scene.label?.trim() || scene.intent?.trim() || ""
     const isRedundantCompName =
       Boolean(normalizedCompName) &&
       rawTitle.toLowerCase() === normalizedCompName
     const title =
-      (!isRedundantCompName && rawTitle) ||
-      blockRole ||
-      `${fallbackScenePrefix} ${number}`
+      (!isRedundantCompName && rawTitle) || `${fallbackScenePrefix} ${number}`
     const summary =
       scene.visual_description?.trim() ||
       scene.description?.trim() ||
       null
     const narration = scene.narration?.trim() || null
-    const visualHighlights = Array.isArray(scene.visual_highlights)
-      ? scene.visual_highlights.filter(
+    const onScreenText = Array.isArray(scene.on_screen_text)
+      ? scene.on_screen_text.filter(
           (item): item is string => typeof item === "string" && item.trim().length > 0,
         )
+      : []
+    const visualHighlights = Array.isArray(scene.visual_highlights)
+      ? scene.visual_highlights
+          .filter(
+            (item): item is string => typeof item === "string" && item.trim().length > 0,
+          )
+          .map((item) => {
+            const translated = opts?.translate
+              ? opts.translate(`workbench.storyboard.highlights.${item}`, {
+                  defaultValue: item,
+                })
+              : item
+            return translated && !translated.startsWith("workbench.storyboard.highlights.")
+              ? translated
+              : item
+          })
       : []
     const transitionRaw = scene.transition_after?.trim() || null
     const transitionTranslated =
@@ -231,10 +241,9 @@ function normalizeScenes(
       id: scene.scene_id ?? `scene-${number}`,
       number,
       title,
-      blockId,
-      blockRole,
       summary,
       narration,
+      onScreenText,
       visualHighlights,
       transitionAfter,
       sfxCount: typeof scene.sfx_count === "number" ? scene.sfx_count : 0,
@@ -249,6 +258,254 @@ function formatTimeRange(start: number, end: number): string {
   return `${formatTimestamp(Math.max(0, start))}–${formatTimestamp(Math.max(start, end))}`
 }
 
+function SceneBreakdownSection({
+  title,
+  versionNum,
+  durationSeconds,
+  scenes,
+  activeSceneId,
+  music,
+  onSeek,
+  onCiteScene,
+  hasTranscript = false,
+  viewMode = "scenes",
+  onViewModeChange,
+}: {
+  title: string
+  versionNum?: number
+  durationSeconds: number
+  scenes: NormalizedScene[]
+  activeSceneId: string | null
+  music: StoryboardMusic | null
+  onSeek: (seconds: number) => void
+  onCiteScene: (scene: NormalizedScene) => void
+  hasTranscript?: boolean
+  viewMode?: "scenes" | "transcript"
+  onViewModeChange?: (mode: "scenes" | "transcript") => void
+}) {
+  const { t } = useTranslation()
+  const [copied, setCopied] = useState(false)
+
+  const markdown = useMemo(() => {
+    const lines: string[] = [
+      `# ${title}${versionNum != null ? ` (v${versionNum})` : ""}`,
+      "",
+      `- **${t("workbench.storyboard.durationLabel")}**: ${Math.round(durationSeconds * 10) / 10}s`,
+      `- **${t("workbench.player.scenesHeading")}**: ${scenes.length}`,
+      ...(music?.title
+        ? [
+            `- **Music**: ${music.title}${music.bpm ? ` (${Math.round(music.bpm)} BPM)` : ""}`,
+          ]
+        : []),
+      "",
+    ]
+    for (const scene of scenes) {
+      lines.push(
+        `### ${String(scene.number).padStart(2, "0")} · ${scene.title} \`${formatTimeRange(scene.startSeconds, scene.endSeconds)}\``,
+      )
+      lines.push("")
+      if (scene.summary) {
+        lines.push(scene.summary)
+        lines.push("")
+      }
+      if (scene.onScreenText.length > 0) {
+        lines.push(scene.onScreenText.map((line) => `「${line}」`).join(" · "))
+        lines.push("")
+      }
+      if (scene.visualHighlights.length > 0) {
+        lines.push(`- ${scene.visualHighlights.join(" · ")}`)
+        lines.push("")
+      }
+      if (scene.narration) {
+        lines.push(`> ${scene.narration}`)
+        lines.push("")
+      }
+    }
+    return lines.join("\n")
+  }, [title, versionNum, durationSeconds, scenes, music, t])
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(markdown)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  }
+
+  if (scenes.length === 0 && !music) return null
+
+  return (
+    <section
+      aria-label={t("workbench.player.scenesHeading")}
+      className="flex flex-col gap-2.5 pt-1"
+    >
+      {music && (music.title || music.bpm) ? (
+        <div className="flex items-center gap-1.5 rounded-lg border border-subtle bg-card/50 px-3 py-1.5 text-[11px] text-muted-foreground">
+          <Music2 className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate font-medium text-foreground/85">
+            {music.title || t("visualGallery.music")}
+          </span>
+          {typeof music.bpm === "number" ? (
+            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+              {`· ${Math.round(music.bpm)} BPM`}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {hasTranscript && onViewModeChange ? (
+            <SegmentedControl
+              size="sm"
+              value={viewMode}
+              onChange={(val) => onViewModeChange(val as "scenes" | "transcript")}
+              options={[
+                {
+                  value: "scenes",
+                  label: `${t("workbench.player.scenesHeading")} (${scenes.length})`,
+                },
+                {
+                  value: "transcript",
+                  label: t("workbench.player.transcript"),
+                },
+              ]}
+            />
+          ) : (
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="font-medium text-foreground">
+                {t("workbench.player.scenesHeading")}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {t("workbench.storyboard.scenesSummary", { count: scenes.length })}
+              </span>
+              {versionNum != null ? (
+                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {`· v${versionNum}`}
+                </span>
+              ) : null}
+            </div>
+          )}
+        </div>
+        {scenes.length > 0 ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            onClick={handleCopy}
+          >
+            {t(copied ? "common.copied" : "workbench.storyboard.copyMarkdown")}
+          </Button>
+        ) : null}
+      </div>
+
+      {viewMode === "scenes" && scenes.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          {scenes.map((scene) => {
+            const timeRange = formatTimeRange(scene.startSeconds, scene.endSeconds)
+            const isActive = scene.id === activeSceneId
+            const hasDetails =
+              scene.visualHighlights.length > 0 ||
+              Boolean(scene.transitionAfter) ||
+              scene.sfxCount > 0
+            return (
+              <div
+                key={scene.id}
+                onClick={() => onSeek(scene.startSeconds)}
+                className={cn(
+                  "group cursor-pointer rounded-lg border px-3 py-2.5 transition-colors",
+                  isActive
+                    ? "border-foreground/25 bg-accent/45"
+                    : "border-subtle bg-card hover:border-foreground/20 hover:bg-card/90",
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+                      {String(scene.number).padStart(2, "0")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onSeek(scene.startSeconds)
+                      }}
+                      title={t("workbench.storyboard.jumpToScene", { range: timeRange })}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <Play className="size-2.5" />
+                      <span>{timeRange}</span>
+                    </button>
+                    <span className="truncate text-[13px] font-medium text-foreground">
+                      {scene.title}
+                    </span>
+                  </div>
+                  <div
+                    className="flex shrink-0 items-center gap-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      icon={<MessageSquarePlus className="size-3.5" />}
+                      label={t("workbench.player.citeScene")}
+                      onClick={() => onCiteScene(scene)}
+                      className="opacity-0 transition-opacity group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 max-md:opacity-100"
+                    />
+                  </div>
+                </div>
+
+                {scene.summary ? (
+                  <p className="mt-2 text-xs leading-relaxed text-foreground/85">
+                    {scene.summary}
+                  </p>
+                ) : null}
+
+                {scene.onScreenText.length > 0 ? (
+                  <p className="mt-1.5 text-xs leading-relaxed text-foreground/80">
+                    {scene.onScreenText.join(" · ")}
+                  </p>
+                ) : null}
+
+                {scene.narration ? (
+                  <p className="mt-2 border-l-2 border-foreground/15 pl-2.5 text-xs leading-relaxed text-muted-foreground">
+                    {scene.narration}
+                  </p>
+                ) : null}
+
+                {hasDetails ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {scene.visualHighlights.map((chip) => (
+                      <span
+                        key={chip}
+                        className="inline-flex max-w-[200px] truncate rounded bg-muted/80 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                      >
+                        {chip}
+                      </span>
+                    ))}
+                    {scene.transitionAfter ? (
+                      <span className="inline-flex rounded bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        {`→ ${scene.transitionAfter}`}
+                      </span>
+                    ) : null}
+                    {scene.sfxCount > 0 ? (
+                      <span className="inline-flex rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+                        {t("workbench.storyboard.sfxCount", { count: scene.sfxCount })}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
 function OutputArtifactView({
   outputId,
   initialSelectRegion = false,
@@ -261,7 +518,7 @@ function OutputArtifactView({
   seekNonce?: number
 }) {
   const { t } = useTranslation()
-  const { workbench, openArtifact, citeMention } = useWorkbench()
+  const { workbench, openArtifact, citeMention, citeText } = useWorkbench()
 
   const output = useMemo(
     () => (workbench?.outputs ?? []).find((o) => o.id === outputId) ?? null,
@@ -290,6 +547,7 @@ function OutputArtifactView({
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
   const [openWord, setOpenWord] = useState<SpokenWord | null>(null)
   const [currentTime, setCurrentTime] = useState(0)
+  const [detailMode, setDetailMode] = useState<"scenes" | "transcript" | null>(null)
   const [loaded, setLoaded] = useState<{ outputId: string; versionId: string; data: StoryboardResponse } | null>(null)
 
   useEffect(() => {
@@ -297,6 +555,7 @@ function OutputArtifactView({
     setSelecting(initialSelectRegion)
     setOpenWord(null)
     setCurrentTime(0)
+    setDetailMode(null)
   }, [outputId, initialSelectRegion])
 
   useEffect(() => {
@@ -352,9 +611,12 @@ function OutputArtifactView({
     )
   }, [scenes, currentTime])
 
+  const music = data?.storyboard?.music ?? data?.music ?? null
   const totalSceneDuration = useMemo(
-    () => scenes.reduce((acc, s) => Math.max(acc, s.endSeconds), 0),
-    [scenes],
+    () =>
+      data?.storyboard?.duration_seconds ??
+      scenes.reduce((acc, s) => Math.max(acc, s.endSeconds), 0),
+    [data?.storyboard?.duration_seconds, scenes],
   )
 
   const label = matchingComp?.name || t("workbench.chip.output")
@@ -390,15 +652,19 @@ function OutputArtifactView({
     [output, citeMention, label, region, t],
   )
 
-  const openStoryboardTab = useCallback(() => {
-    if (!output?.composition_version_id) return
-    openArtifact({
-      key: `storyboard:${output.composition_version_id}`,
-      kind: "storyboard",
-      versionId: output.composition_version_id,
-      title: t("workbench.storyboard.shortTabTitle"),
-    })
-  }, [output?.composition_version_id, openArtifact, t])
+  const handleCiteScene = useCallback(
+    (scene: NormalizedScene) => {
+      const citation = t("workbench.player.sceneCitation", {
+        number: scene.number,
+        range: formatTimeRange(scene.startSeconds, scene.endSeconds),
+        title: scene.title,
+      })
+      if (citeText(citation)) {
+        toast.success(t("workbench.inspector.regionCited"))
+      }
+    },
+    [citeText, t],
+  )
 
   if (!output || !videoUrl) {
     return (
@@ -525,16 +791,6 @@ function OutputArtifactView({
                 : "workbench.inspector.selectRegion",
             )}
           </Button>
-          {output.composition_version_id ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<FileText className="size-3.5" />}
-              onClick={openStoryboardTab}
-            >
-              {t("workbench.storyboard.openAction")}
-            </Button>
-          ) : null}
         </div>
         <a
           href={videoUrl}
@@ -558,9 +814,30 @@ function OutputArtifactView({
           {t("workbench.inspector.dragRegionHint")}
         </p>
       ) : null}
-      {paragraphs.length > 0 && (
-        <section aria-label={t("workbench.player.transcript")} className="min-h-0 overflow-y-auto thin-scroll py-2">
-          <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("workbench.player.transcript")}</h3>
+
+      <SceneBreakdownSection
+        title={label}
+        versionNum={data?.version}
+        durationSeconds={totalSceneDuration}
+        scenes={scenes}
+        activeSceneId={activeScene?.id ?? null}
+        music={music}
+        onSeek={(s) => seek(s)}
+        onCiteScene={handleCiteScene}
+        hasTranscript={paragraphs.length > 0}
+        viewMode={
+          paragraphs.length === 0
+            ? "scenes"
+            : scenes.length === 0
+              ? "transcript"
+              : (detailMode ?? "transcript")
+        }
+        onViewModeChange={setDetailMode}
+      />
+
+      {paragraphs.length > 0 &&
+        (scenes.length === 0 || (detailMode ?? "transcript") === "transcript") && (
+        <section aria-label={t("workbench.player.transcript")} className="py-1">
           {paragraphs.map((words, paragraph) => (
             <div key={paragraph} className="mb-2 text-sm leading-7">
               {words.map((word, index) => {
@@ -623,7 +900,7 @@ function VersionArtifactView({
   initialEndSeconds?: number
 }) {
   const { t } = useTranslation()
-  const { projectId, workbench, setSelectedVersionId, openArtifact, citeMention } =
+  const { projectId, workbench, setSelectedVersionId, openArtifact, citeMention, citeText } =
     useWorkbench()
 
   const allVersions = useMemo(() => {
@@ -663,11 +940,75 @@ function VersionArtifactView({
     error?: string
   } | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
+  const [currentTime, setCurrentTime] = useState(initialStartSeconds ?? 0)
+  const [seekTarget, setSeekTarget] = useState<{ seconds: number; nonce: number } | null>(null)
+  const [storyboardLoaded, setStoryboardLoaded] = useState<{ versionId: string; data: StoryboardResponse } | null>(null)
   const emptyTimeline = activeVersion?.duration_seconds === 0
   const selectedId = activeVersion?.version_id
   const digest = activeVersion?.content_digest
   const resourceKey = JSON.stringify([projectId, selectedId, digest, reloadNonce])
   const current = loaded?.key === resourceKey ? loaded : null
+
+  const htmlRuntime = current?.bundle
+  const runtimeMatchesSelected = Boolean(
+    htmlRuntime &&
+      htmlRuntime.manifest?.provenance?.version_id === selectedId &&
+      (!digest || htmlRuntime.manifest?.provenance?.content_digest === digest),
+  )
+
+  useEffect(() => {
+    if (!selectedId || emptyTimeline || !runtimeMatchesSelected) return
+    const abort = new AbortController()
+    void apiFetch(`/api/v1/chat/video/versions/${selectedId}/storyboard`, {
+      toast: false,
+      signal: abort.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return
+        const payload = (await res.json()) as StoryboardResponse
+        if (!abort.signal.aborted) {
+          setStoryboardLoaded({ versionId: selectedId, data: payload })
+        }
+      })
+      .catch(() => {})
+    return () => abort.abort()
+  }, [selectedId, emptyTimeline, runtimeMatchesSelected])
+
+  const storyboardData =
+    storyboardLoaded && storyboardLoaded.versionId === selectedId
+      ? storyboardLoaded.data
+      : null
+  const scenes = useMemo(
+    () =>
+      normalizeScenes(
+        storyboardData?.storyboard?.scenes ?? storyboardData?.scenes,
+        t("workbench.player.scenePrefix"),
+        { compName: activeVersion?.compositionName, translate: t },
+      ),
+    [storyboardData, activeVersion?.compositionName, t],
+  )
+  const music = storyboardData?.storyboard?.music ?? storyboardData?.music ?? null
+  const activeScene = useMemo(() => {
+    if (scenes.length === 0) return null
+    return (
+      scenes.find(
+        (s) => currentTime >= s.startSeconds && currentTime < s.endSeconds,
+      ) ?? scenes[0]
+    )
+  }, [scenes, currentTime])
+  const handleCiteScene = useCallback(
+    (scene: NormalizedScene) => {
+      const citation = t("workbench.player.sceneCitation", {
+        number: scene.number,
+        range: formatTimeRange(scene.startSeconds, scene.endSeconds),
+        title: scene.title,
+      })
+      if (citeText(citation)) {
+        toast.success(t("workbench.inspector.regionCited"))
+      }
+    },
+    [citeText, t],
+  )
 
   useEffect(() => {
     if (!selectedId || emptyTimeline) return
@@ -701,7 +1042,6 @@ function VersionArtifactView({
     )
   }
 
-  const htmlRuntime = current?.bundle
   const exactOutputMatches =
     matchingOutput?.composition_version_id === activeVersion.version_id
 
@@ -760,6 +1100,9 @@ function VersionArtifactView({
             compositionId={activeVersion.compositionId}
             contentDigest={activeVersion.content_digest}
             startSeconds={initialStartSeconds}
+            seekSeconds={seekTarget?.seconds}
+            seekNonce={seekTarget?.nonce}
+            onTimeChange={setCurrentTime}
             onCite={citeMention}
           />
         ) : !current ? (
@@ -786,346 +1129,43 @@ function VersionArtifactView({
         )}
       </div>
 
-      {/* Window Hint + Quick Actions */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
-        <span />
-        <div className="flex items-center gap-1.5">
-          {matchingOutput ? (
-            <Button
-              size="sm"
-              variant={exactOutputMatches ? "primary" : "secondary"}
-              icon={<Play className="size-3.5" />}
-              onClick={() =>
-                openArtifact({
-                  key: `output:${matchingOutput.id}`,
-                  kind: "output",
-                  outputId: matchingOutput.id,
-                  title: activeVersion.compositionName,
-                })
-              }
-            >
-              {t("workbench.player.watchFullMp4")}
-            </Button>
-          ) : null}
+      {/* Quick Actions */}
+      {matchingOutput ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-xs">
           <Button
             size="sm"
-            variant="ghost"
-            icon={<FileText className="size-3.5" />}
+            variant={exactOutputMatches ? "primary" : "secondary"}
+            icon={<Play className="size-3.5" />}
             onClick={() =>
               openArtifact({
-                key: `storyboard:${activeVersion.version_id}`,
-                kind: "storyboard",
-                versionId: activeVersion.version_id,
-                title: t("workbench.storyboard.shortTabTitle"),
+                key: `output:${matchingOutput.id}`,
+                kind: "output",
+                outputId: matchingOutput.id,
+                title: activeVersion.compositionName,
               })
             }
           >
-            {t("workbench.storyboard.openAction")}
+            {t("workbench.player.watchFullMp4")}
           </Button>
         </div>
-      </div>
+      ) : null}
 
-    </div>
-  )
-}
-
-function StoryboardMarkdownView({ versionId }: { versionId: string }) {
-  const { t } = useTranslation()
-  const { workbench, openArtifact, citeText } = useWorkbench()
-  const [data, setData] = useState<StoryboardResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [copied, setCopied] = useState(false)
-
-  const versionMeta = useMemo(() => {
-    for (const comp of workbench?.compositions ?? []) {
-      const hit = comp.versions.find((v) => v.version_id === versionId)
-      if (hit) {
-        return {
-          compId: comp.composition_id,
-          compName: comp.name || t("workbench.tabs.player"),
-          ver: hit,
+      <SceneBreakdownSection
+        title={activeVersion.compositionName}
+        versionNum={storyboardData?.version ?? activeVersion.version}
+        durationSeconds={
+          storyboardData?.storyboard?.duration_seconds ??
+          activeVersion.duration_seconds
         }
-      }
-    }
-    return null
-  }, [workbench?.compositions, versionId, t])
-
-  const matchingOutput = useMemo(() => {
-    const outputs = (workbench?.outputs ?? []).filter((o) =>
-      Boolean(resolveOutputVideoUrl(o)),
-    )
-    return (
-      outputs.find((o) => o.composition_version_id === versionId) ??
-      (versionMeta?.compId
-        ? outputs.find((o) => o.composition_id === versionMeta.compId)
-        : null) ??
-      null
-    )
-  }, [workbench?.outputs, versionId, versionMeta?.compId])
-
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    void apiFetch(`/api/v1/chat/video/versions/${versionId}/storyboard`, {
-      toast: false,
-    })
-      .then(async (res) => {
-        if (!res.ok) return
-        const payload = (await res.json()) as StoryboardResponse
-        if (!cancelled) {
-          setData(payload)
-          setLoading(false)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [versionId])
-
-  const scenes = useMemo(
-    () =>
-      normalizeScenes(
-        data?.storyboard?.scenes ?? data?.scenes,
-        t("workbench.player.scenePrefix"),
-        { compName: versionMeta?.compName, translate: t },
-      ),
-    [data, versionMeta?.compName, t],
-  )
-
-  const title = versionMeta?.compName || t("workbench.storyboard.defaultTitle")
-  const versionNum = data?.version ?? versionMeta?.ver.version
-  const durationSeconds =
-    data?.storyboard?.duration_seconds ??
-    versionMeta?.ver.duration_seconds ??
-    scenes.reduce((acc, s) => Math.max(acc, s.endSeconds), 0)
-
-  const markdown = useMemo(() => {
-    const lines: string[] = [
-      `# ${title}${versionNum != null ? ` (v${versionNum})` : ""}`,
-      "",
-      `- **${t("workbench.storyboard.durationLabel")}**: ${Math.round(durationSeconds * 10) / 10}s`,
-      `- **${t("workbench.player.scenesHeading")}**: ${scenes.length}`,
-      "",
-    ]
-    for (const scene of scenes) {
-      const roleSuffix =
-        scene.blockRole && scene.blockRole !== scene.title
-          ? ` · ${scene.blockRole}`
-          : ""
-      lines.push(
-        `### ${String(scene.number).padStart(2, "0")} · ${scene.title}${roleSuffix} \`${formatTimeRange(scene.startSeconds, scene.endSeconds)}\``,
-      )
-      lines.push("")
-      if (scene.summary) {
-        lines.push(scene.summary)
-        lines.push("")
-      }
-      if (scene.visualHighlights.length > 0) {
-        lines.push(`- ${scene.visualHighlights.join(" · ")}`)
-        lines.push("")
-      }
-      if (scene.narration) {
-        lines.push(`> ${scene.narration}`)
-        lines.push("")
-      }
-    }
-    return lines.join("\n")
-  }, [title, versionNum, durationSeconds, scenes, t])
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(markdown)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1800)
-    } catch {
-      // Ignore clipboard permission errors
-    }
-  }
-
-  const handleJumpToScene = useCallback(
-    (scene: NormalizedScene) => {
-      if (matchingOutput) {
-        openArtifact({
-          key: `output:${matchingOutput.id}`,
-          kind: "output",
-          outputId: matchingOutput.id,
-          title: versionMeta?.compName,
-          seekSeconds: scene.startSeconds,
-          seekNonce: Date.now(),
-        })
-        return
-      }
-      openArtifact({
-        key: `version:${versionId}`,
-        kind: "version",
-        versionId,
-        title: versionMeta?.compName,
-        startSeconds: scene.startSeconds,
-        endSeconds: Math.min(durationSeconds || scene.endSeconds, Math.max(scene.endSeconds, scene.startSeconds + 6)),
-      })
-    },
-    [matchingOutput, openArtifact, versionId, versionMeta?.compName, durationSeconds],
-  )
-
-  const handleCiteScene = useCallback(
-    (scene: NormalizedScene) => {
-      const citation = t("workbench.player.sceneCitation", {
-        number: scene.number,
-        range: formatTimeRange(scene.startSeconds, scene.endSeconds),
-        title: scene.title,
-      })
-      if (citeText(citation)) {
-        toast.success(t("workbench.inspector.regionCited"))
-      }
-    },
-    [citeText, t],
-  )
-
-  if (loading) {
-    return (
-      <Loading label={t("common.loading")} className="flex flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-2.5">
-          <Skeleton width={132} height={18} radius={6} />
-          <Skeleton width={68} height={24} radius={6} />
-        </div>
-        <div className="flex flex-col gap-3 p-4">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="flex flex-col gap-2 rounded-lg border border-subtle p-3">
-              <Skeleton width="55%" height={14} radius={4} />
-              <Skeleton line width="92%" height={10} />
-              <Skeleton line width="68%" height={10} />
-            </div>
-          ))}
-        </div>
-      </Loading>
-    )
-  }
-
-  return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-2.5">
-        <div className="min-w-0">
-          <div className="truncate text-[13px] font-semibold text-foreground">
-            {title}
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
-            <span>{`${Math.round(durationSeconds * 10) / 10}s`}</span>
-            <span>·</span>
-            <span>{t("workbench.storyboard.scenesSummary", { count: scenes.length })}</span>
-            {versionNum != null ? (
-              <>
-                <span>·</span>
-                <span>{`v${versionNum}`}</span>
-              </>
-            ) : null}
-          </div>
-        </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-          onClick={handleCopy}
-        >
-          {t(copied ? "common.copied" : "workbench.storyboard.copyMarkdown")}
-        </Button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-3.5 thin-scroll">
-        <div className="flex flex-col gap-2">
-          {scenes.map((scene) => {
-            const timeRange = formatTimeRange(scene.startSeconds, scene.endSeconds)
-            const showRole =
-              Boolean(scene.blockRole) && scene.blockRole !== scene.title
-            const hasDetails =
-              scene.visualHighlights.length > 0 ||
-              Boolean(scene.transitionAfter) ||
-              scene.sfxCount > 0
-            return (
-              <div
-                key={scene.id}
-                className="group rounded-lg border border-subtle bg-card px-3 py-2.5 transition-colors hover:border-foreground/20"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
-                      {String(scene.number).padStart(2, "0")}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleJumpToScene(scene)}
-                      title={t("workbench.storyboard.jumpToScene", { range: timeRange })}
-                      className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <Play className="size-2.5" />
-                      <span>{timeRange}</span>
-                    </button>
-                    <span className="truncate text-[13px] font-medium text-foreground">
-                      {scene.title}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {showRole ? (
-                      <Badge tone="neutral" size="sm">
-                        {scene.blockRole}
-                      </Badge>
-                    ) : null}
-                    <IconButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<MessageSquarePlus className="size-3.5" />}
-                      label={t("workbench.player.citeScene")}
-                      onClick={() => handleCiteScene(scene)}
-                      className="opacity-0 transition-opacity group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 max-md:opacity-100"
-                    />
-                  </div>
-                </div>
-
-                {scene.summary ? (
-                  <p className="mt-2 text-xs leading-relaxed text-foreground/85">
-                    {scene.summary}
-                  </p>
-                ) : null}
-
-                {scene.narration ? (
-                  <p className="mt-2 border-l-2 border-foreground/15 pl-2.5 text-xs leading-relaxed text-muted-foreground">
-                    {scene.narration}
-                  </p>
-                ) : scene.blockId ? (
-                  <p className="mt-1.5 text-[11px] italic text-muted-foreground">
-                    {t("workbench.storyboard.silentBeat")}
-                  </p>
-                ) : null}
-
-                {hasDetails ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    {scene.visualHighlights.map((chip) => (
-                      <span
-                        key={chip}
-                        className="inline-flex max-w-[200px] truncate rounded bg-muted/80 px-1.5 py-0.5 text-[10px] text-muted-foreground"
-                      >
-                        {chip}
-                      </span>
-                    ))}
-                    {scene.transitionAfter ? (
-                      <span className="inline-flex rounded bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                        {`→ ${scene.transitionAfter}`}
-                      </span>
-                    ) : null}
-                    {scene.sfxCount > 0 ? (
-                      <span className="inline-flex rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
-                        {t("workbench.storyboard.sfxCount", { count: scene.sfxCount })}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            )
-          })}
-        </div>
-      </div>
+        scenes={scenes}
+        activeSceneId={activeScene?.id ?? null}
+        music={music}
+        onSeek={(seconds) => {
+          setCurrentTime(seconds)
+          setSeekTarget({ seconds, nonce: Date.now() })
+        }}
+        onCiteScene={handleCiteScene}
+      />
     </div>
   )
 }
@@ -1533,7 +1573,6 @@ function artifactTabIcon(artifact: WorkbenchArtifact) {
       return <Play className="size-3.5 shrink-0" />
     case "version":
       return <Film className="size-3.5 shrink-0" />
-    case "storyboard":
     case "markdown":
       return <FileText className="size-3.5 shrink-0" />
     case "asset":
@@ -1565,9 +1604,6 @@ function useResolveArtifactLabel() {
           if (v) return comp.name ? `${comp.name} · v${v.version}` : `v${v.version}`
         }
         return t("workbench.tabs.player")
-      }
-      if (artifact.kind === "storyboard") {
-        return t("workbench.storyboard.defaultTitle")
       }
       if (artifact.kind === "asset") {
         const asset = workbench?.assets.find((a) => a.id === artifact.assetId)
@@ -1779,18 +1815,6 @@ export function WorkbenchPane({
           title,
         },
       })
-      items.push({
-        key: `storyboard:${head.version_id}`,
-        label: t("workbench.storyboard.shortTabTitle"),
-        meta: `v${head.version}`,
-        icon: <FileText className="size-3.5 shrink-0 text-muted-foreground" />,
-        artifact: {
-          key: `storyboard:${head.version_id}`,
-          kind: "storyboard",
-          versionId: head.version_id,
-          title: t("workbench.storyboard.shortTabTitle"),
-        },
-      })
     }
 
     const visualAssets = (workbench?.assets ?? []).filter(
@@ -1913,8 +1937,6 @@ export function WorkbenchPane({
             initialStartSeconds={activeArtifact.startSeconds}
             initialEndSeconds={activeArtifact.endSeconds}
           />
-        ) : activeArtifact.kind === "storyboard" ? (
-          <StoryboardMarkdownView versionId={activeArtifact.versionId} />
         ) : activeArtifact.kind === "markdown" ? (
           <MarkdownArtifactView
             title={activeArtifact.title}

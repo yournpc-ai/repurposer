@@ -369,11 +369,12 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     if context["delivery_completed"]:
         context["delivery_scope"] = (
             "The exact exported version is attached and the checklist is already complete. "
-            "Do not call any tools—write your brief director’s closing note now, and weave both "
-            "[视频详情](#workbench:output/<output_id>) and [分镜表](#workbench:storyboard/<version_id>) "
-            "(localized to the user's language) naturally inside one conversational sentence—never dump "
-            "bare links on a standalone line separated by '|'. Ground the next step in this cut and give "
-            "the user a short reply they can send."
+            "Do not call any tools—write your brief director’s closing note now, and weave "
+            "[视频详情](#workbench:output/<output_id>) (localized to the user's language, e.g. "
+            "[Video details](#workbench:output/<output_id>) in English; it already includes the "
+            "player, scene breakdown, and region selection) naturally inside one conversational "
+            "sentence—never dump bare links on a standalone line. Ground the next step in this "
+            "cut and give the user a short reply they can send."
         )
     if creative_state and creative_state.director_ledger:
         context["director_ledger"] = creative_state.director_ledger.model_dump(mode="json", exclude_none=True)

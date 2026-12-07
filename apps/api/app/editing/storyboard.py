@@ -20,11 +20,13 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from app.editing.scenes import compute_derived_scenes
 from app.editing.schemas import (
     AudioObject,
     Clip,
     CompositionContent,
     ImageObject,
+    ProgramObject,
     ShapeObject,
     SpeechObject,
     TextObject,
@@ -156,10 +158,73 @@ def _clip_summary(
         summary["role"] = track_role
         if obj.alignment is not None:
             summary["narration_alignment"] = obj.alignment.model_dump(mode="json")
+    elif isinstance(obj, ProgramObject):
+        summary["program_kind"] = obj.program_kind
+        summary["layout"] = obj.layout.model_dump(mode="json")
+        if obj.label:
+            summary["label"] = obj.label
     elif isinstance(obj, AudioObject):
         summary["gain_db"] = obj.gain_db
         summary["role"] = track_role
     return summary
+
+
+def _scene_body_clips(scene_clips: list[Clip], scene_start: int, scene_end: int) -> list[Clip]:
+    """Clips whose main body belongs to this scene (excludes boundary-grazing flashes)."""
+    body: list[Clip] = []
+    for clip in scene_clips:
+        dur = max(1, clip.range.end - clip.range.start)
+        overlap = max(0, min(clip.range.end, scene_end) - max(clip.range.start, scene_start))
+        if overlap / dur >= 0.5 or overlap >= min(dur, (scene_end - scene_start) // 2):
+            body.append(clip)
+    return body
+
+
+def _scene_visual_highlights(
+    body_clips: list[Clip],
+    *,
+    source_facts: dict[UUID, dict[str, Any]],
+    view_facts: dict[tuple[UUID, str], dict[str, Any]],
+    timebase: int,
+) -> list[str]:
+    highlights: list[str] = []
+
+    def add(tag: str) -> None:
+        cleaned = tag.strip()
+        if cleaned and cleaned not in highlights:
+            highlights.append(cleaned)
+
+    min_main_ticks = int(round(0.8 * timebase))
+    for clip in body_clips:
+        obj = clip.object
+        if isinstance(obj, ProgramObject):
+            if clip.range.end - clip.range.start < min_main_ticks:
+                continue
+            if obj.label:
+                add(obj.label)
+            else:
+                add("motion_graphics")
+        elif isinstance(obj, WebObject):
+            view = view_facts.get((clip.source.snapshot_id, obj.view_id)) if clip.source else None
+            heading = _clean_str(view.get("heading")) if view else ""
+            if heading and not (heading.startswith("(") and heading.endswith(")")):
+                add(heading)
+            else:
+                add("web_capture")
+        elif isinstance(obj, ImageObject):
+            facts = source_facts.get(clip.source.snapshot_id) if clip.source else None
+            origin = _clean_str((facts.get("meta") or {}).get("origin")) if facts else ""
+            if origin == "web_view":
+                add("web_capture")
+            elif origin == "generated":
+                add("generated_visual")
+            else:
+                add("image_clip")
+        elif isinstance(obj, VideoObject):
+            add("video_clip")
+        elif isinstance(obj, ShapeObject):
+            add("graphic_overlay")
+    return highlights[:4]
 
 
 def storyboard_payload(
@@ -215,11 +280,22 @@ def storyboard_payload(
         if isinstance(c.object, AudioObject)
     ]
     transitions_by_from = {tr.from_clip_id: tr.kind for tr in content.timeline.transitions}
+    short_program_clips = [
+        c
+        for c in all_clips
+        if isinstance(c.object, ProgramObject) and (c.range.end - c.range.start) < int(round(0.8 * timebase))
+    ]
+    effective_scenes = (
+        compute_derived_scenes(content)
+        if content.scenes and all(s.derived for s in content.scenes)
+        else content.scenes
+    )
     scenes = []
-    for index, scene in enumerate(content.scenes):
+    for index, scene in enumerate(effective_scenes):
         scene_clips = [c for c in all_clips if (c.range.start < scene.range.end and scene.range.start < c.range.end
                        if scene.derived else c.scene_id == scene.scene_id)]
         by_id = {c.clip_id: c for c in scene_clips}
+        body_clips = _scene_body_clips(scene_clips, scene.range.start, scene.range.end)
         speech = [
             by_id[ref].object
             for ref in scene.speech_clip_ids
@@ -239,10 +315,38 @@ def storyboard_payload(
             narration = _join_caption_lines(
                 [c.object.text.split("\n", 1)[0] for c in caption_clips]
             )
+        on_screen_text: list[str] = []
+        for clip in sorted(body_clips, key=lambda c: c.range.start):
+            if isinstance(clip.object, TextObject) and clip.object.caption is None:
+                line = _clean_str(clip.object.text).replace("\n", " · ")
+                if line and line not in on_screen_text:
+                    on_screen_text.append(line)
+        program_label = next(
+            (
+                _clean_str(c.object.label)
+                for c in body_clips
+                if isinstance(c.object, ProgramObject) and _clean_str(c.object.label)
+            ),
+            "",
+        )
+        scene_label = _clean_str(scene.intent) or program_label or (
+            on_screen_text[0][:48] if on_screen_text else ""
+        )
         transition_after = next(
             (transitions_by_from[cid] for cid in by_id if cid in transitions_by_from),
             None,
         )
+        if transition_after is None and index + 1 < len(effective_scenes):
+            if any(c.range.start < scene.range.end < c.range.end for c in short_program_clips):
+                transition_after = "flash"
+        visual_highlights = _scene_visual_highlights(
+            body_clips,
+            source_facts=source_facts,
+            view_facts=view_facts,
+            timebase=timebase,
+        )
+        if scene_label and scene_label in visual_highlights:
+            visual_highlights = [h for h in visual_highlights if h != scene_label]
         sfx_count = sum(
             1
             for eff in effect_clips
@@ -259,10 +363,12 @@ def storyboard_payload(
                 "start": ticks_to_frames(scene.range.start, timebase, fps_num, fps_den),
                 "end": ticks_to_frames(scene.range.end, timebase, fps_num, fps_den),
             },
-            "label": scene.intent,
+            "label": scene_label,
             "intent": scene.intent,
             "visual_description": scene.visual_description,
             "narration": narration,
+            "on_screen_text": on_screen_text,
+            "visual_highlights": visual_highlights,
             "transition_after": transition_after,
             "sfx_count": sfx_count,
             "clips": [
@@ -284,6 +390,26 @@ def storyboard_payload(
                 for obj in speech
             ]
         scenes.append(scene_payload)
+    music_clip = next(
+        (
+            c
+            for t in content.timeline.tracks
+            if t.role == "music"
+            for c in t.clips
+            if isinstance(c.object, AudioObject)
+        ),
+        None,
+    )
+    music_summary: dict[str, Any] | None = None
+    if music_clip is not None:
+        music_facts = source_facts.get(music_clip.source.snapshot_id) if music_clip.source else None
+        music_meta = ((music_facts or {}).get("meta") or {}).get("music") or {}
+        music_grid = ((music_facts or {}).get("meta") or {}).get("beat_grid") or {}
+        music_summary = {
+            "title": _clean_str(music_meta.get("title")) or None,
+            "bpm": music_grid.get("bpm"),
+            "duration_seconds": (music_clip.range.end - music_clip.range.start) / timebase,
+        }
     return {
         "composition_id": str(composition_id),
         "composition_version_id": str(version_id),
@@ -296,6 +422,7 @@ def storyboard_payload(
             "background": settings.background,
         },
         "duration_seconds": timeline_duration(content) / timebase,
+        "music": music_summary,
         "sources": [
             {
                 "snapshot_id": str(binding.snapshot_id),

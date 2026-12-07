@@ -590,6 +590,7 @@ class ProgramObject(BaseModel):
     kind: Literal["program"]
     object_id: str = _ID
     program_kind: Literal["html", "svg", "canvas2d", "webgl"]
+    label: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
     source: str = Field(min_length=1, max_length=524288)
     sha256: str = Field(min_length=64, max_length=64)
     asset_ids: list[str] = Field(default_factory=list, max_length=8, exclude_if=lambda v: not v)

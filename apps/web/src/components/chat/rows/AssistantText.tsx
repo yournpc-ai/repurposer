@@ -3,7 +3,7 @@
  * message share one renderer. */
 
 import { isValidElement, useMemo, type ComponentPropsWithoutRef, type ReactNode } from "react"
-import { FileText, Film, Image as ImageIcon, Play, SlidersHorizontal, Sparkles } from "@/components/ui/icons"
+import { Film, Image as ImageIcon, Play, SlidersHorizontal, Sparkles } from "@/components/ui/icons"
 import { defaultUrlTransform, Streamdown, type Components, type UrlTransform } from "streamdown"
 import { useTranslation } from "react-i18next"
 
@@ -24,12 +24,11 @@ const workbenchSafeUrlTransform: UrlTransform = (url, key, node) => {
 
 function chipIcon(target: WorkbenchOpenTarget) {
   if (target.tab === "slots") return <Sparkles className="size-3 shrink-0" />
-  if (target.tab === "storyboard") return <FileText className="size-3 shrink-0" />
   if (target.tab === "inspector") return <ImageIcon className="size-3 shrink-0" />
   if (target.tab === "sounds") {
     return <SlidersHorizontal className="size-3 shrink-0" />
   }
-  if (target.outputId) return <Play className="size-3 shrink-0" />
+  if (target.outputId || target.preferOutput) return <Play className="size-3 shrink-0" />
   return <Film className="size-3 shrink-0" />
 }
 
@@ -73,11 +72,11 @@ export function AssistantText({
               }
               title={t("workbench.openInWorkbench")}
               className={cn(
-                "mx-0.5 inline-flex items-center gap-1 rounded-[5px] border border-border/70 bg-muted/65 px-1.5 py-[1px] align-baseline text-[12px] font-medium leading-[1.35] text-foreground/95 transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+                "mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 align-baseline text-[13px] font-medium leading-[1.35] text-sky-600 transition-colors hover:bg-sky-500/10 hover:text-sky-500 focus-visible:outline-2 focus-visible:outline-ring dark:text-sky-400 dark:hover:bg-sky-400/12 dark:hover:text-sky-300",
                 !workbench && "cursor-default opacity-80",
               )}
             >
-              <span className="inline-flex text-muted-foreground">{chipIcon(target)}</span>
+              <span className="inline-flex opacity-85">{chipIcon(target)}</span>
               <span>{children}</span>
             </button>
           )

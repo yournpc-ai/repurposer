@@ -321,6 +321,180 @@ def test_storyboard_payload_preserves_native_text_caption_narration_and_sound():
     assert sc["sfx_count"] == 1
 
 
+def test_derived_scenes_and_storyboard_fill_main_gaps_without_shattering():
+    from app.editing.schemas import (
+        AudioObject,
+        Clip,
+        ClipSource,
+        CompositionContent,
+        ImageObject,
+        LayoutBox,
+        ProgramObject,
+        Scene,
+        SourceBinding,
+        TimeRange,
+        Track,
+    )
+    from app.editing.storyboard import storyboard_payload
+
+    tb = 90000
+    music_sid = uuid4()
+    img_sid = uuid4()
+    digest = "b" * 64
+
+    # Simulates a multi-track composition where main covers [0-5s] and [14-20s],
+    # overlay fills gap [5-9s] and [9-14s], a staggered overlay starts at 0.2s inside
+    # main [0-5s] (must NOT shatter Act 1), and a 0.34s flash straddles the 5.0s cut.
+    content = CompositionContent(
+        settings={"width": 1920, "height": 1080, "timebase": tb},
+        sources=[
+            SourceBinding(snapshot_id=music_sid, snapshot_digest=digest),
+            SourceBinding(snapshot_id=img_sid, snapshot_digest=digest),
+        ],
+        # Legacy persisted 2-scene derived list (must be upgraded on read without mutation)
+        scenes=[
+            Scene(scene_id="timeline", derived=True, range=TimeRange(start=0, end=14 * tb)),
+            Scene(scene_id="cut_end", derived=True, range=TimeRange(start=14 * tb, end=20 * tb)),
+        ],
+        timeline={
+            "tracks": [
+                Track(
+                    track_id="trk_music",
+                    kind="audio",
+                    role="music",
+                    order=0,
+                    clips=[
+                        Clip(
+                            clip_id="clp_music",
+                            range=TimeRange(start=0, end=20 * tb),
+                            source=ClipSource(snapshot_id=music_sid, snapshot_digest=digest),
+                            object=AudioObject(kind="audio", object_id="obj_music"),
+                        )
+                    ],
+                ),
+                Track(
+                    track_id="trk_main",
+                    kind="visual",
+                    role="main",
+                    order=1,
+                    clips=[
+                        Clip(
+                            clip_id="prog_open",
+                            range=TimeRange(start=0, end=5 * tb),
+                            object=ProgramObject(
+                                kind="program",
+                                object_id="obj_open",
+                                program_kind="canvas2d",
+                                label="Opening curve",
+                                source="export function render() {}",
+                                sha256=digest,
+                                layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                            ),
+                        ),
+                        Clip(
+                            clip_id="prog_close",
+                            range=TimeRange(start=14 * tb, end=20 * tb),
+                            object=ProgramObject(
+                                kind="program",
+                                object_id="obj_close",
+                                program_kind="canvas2d",
+                                label="Closing CTA",
+                                source="export function render() {}",
+                                sha256=digest,
+                                layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                            ),
+                        ),
+                    ],
+                ),
+                Track(
+                    track_id="trk_overlay",
+                    kind="visual",
+                    role="overlay",
+                    order=2,
+                    clips=[
+                        Clip(
+                            clip_id="prog_stagger",
+                            range=TimeRange(start=int(0.2 * tb), end=5 * tb),
+                            object=ProgramObject(
+                                kind="program",
+                                object_id="obj_stagger",
+                                program_kind="canvas2d",
+                                source="export function render() {}",
+                                sha256=digest,
+                                layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                            ),
+                        ),
+                        Clip(
+                            clip_id="img_act2",
+                            range=TimeRange(start=5 * tb, end=9 * tb),
+                            source=ClipSource(snapshot_id=img_sid, snapshot_digest=digest),
+                            object=ImageObject(
+                                kind="image",
+                                object_id="obj_img2",
+                                layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                            ),
+                        ),
+                        Clip(
+                            clip_id="prog_act3",
+                            range=TimeRange(start=9 * tb, end=14 * tb),
+                            object=ProgramObject(
+                                kind="program",
+                                object_id="obj_act3",
+                                program_kind="canvas2d",
+                                source="export function render() {}",
+                                sha256=digest,
+                                layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                            ),
+                        ),
+                    ],
+                ),
+                Track(
+                    track_id="trk_flash",
+                    kind="visual",
+                    role="overlay",
+                    order=3,
+                    clips=[
+                        Clip(
+                            clip_id="prog_flash_1",
+                            range=TimeRange(start=int(4.83 * tb), end=int(5.17 * tb)),
+                            object=ProgramObject(
+                                kind="program",
+                                object_id="obj_flash_1",
+                                program_kind="canvas2d",
+                                source="export function render() {}",
+                                sha256=digest,
+                                layout=LayoutBox(x=0, y=0, width=1920, height=1080),
+                            ),
+                        ),
+                    ],
+                ),
+            ]
+        },
+    )
+
+    payload = storyboard_payload(
+        content,
+        composition_id=uuid4(),
+        version_id=uuid4(),
+        version=3,
+        content_digest=digest,
+        source_facts={
+            music_sid: {"kind": "audio", "meta": {"music": {"title": "Signal & Evidence"}, "beat_grid": {"bpm": 135.7}}},
+            img_sid: {"kind": "image", "meta": {"origin": "web_view"}},
+        },
+    )
+    # Persisted content.scenes must remain untouched (read-only projection)
+    assert len(content.scenes) == 2
+    assert payload["music"] == {"title": "Signal & Evidence", "bpm": 135.7, "duration_seconds": 20.0}
+    ranges = [(s["range_seconds"]["start"], s["range_seconds"]["end"]) for s in payload["scenes"]]
+    assert ranges == [(0.0, 5.0), (5.0, 9.0), (9.0, 14.0), (14.0, 20.0)]
+    assert payload["scenes"][0]["label"] == "Opening curve"
+    assert payload["scenes"][0]["transition_after"] == "flash"
+    assert payload["scenes"][1]["visual_highlights"] == ["web_capture"]
+    assert payload["scenes"][2]["visual_highlights"] == ["motion_graphics"]
+    assert payload["scenes"][3]["label"] == "Closing CTA"
+
+
 def test_review_visual_targets_avoid_transition_windows():
     from app.tools.video.review import _active_transitions, _visual_targets
 

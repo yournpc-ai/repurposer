@@ -24,6 +24,9 @@ type Props = {
   compositionId: string
   contentDigest?: string
   startSeconds?: number
+  seekSeconds?: number
+  seekNonce?: number
+  onTimeChange?: (seconds: number) => void
   onCite: (mention: ChatMention) => boolean
 }
 
@@ -55,12 +58,13 @@ interface Controls {
   select(pointOrBox: RuntimePoint | RuntimeBox): void
 }
 
-function PlayerMount({ preview, startSeconds, onCite }: Props) {
+function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChange, onCite }: Props) {
   const { t } = useTranslation()
   // A workbench refresh can return a fresh JSON object for the same immutable mount.
   const [bound] = useState(preview)
   const manifest = bound.manifest
   const { width, height, fps } = manifest.output
+  const fpsRatio = fps.num / fps.den
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const controls = useRef<Controls | null>(null)
   const [frame, setFrame] = useState(0)
@@ -72,6 +76,17 @@ function PlayerMount({ preview, startSeconds, onCite }: Props) {
   const [hits, setHits] = useState<RuntimeHit[] | null>(null)
 
   const reportAudioCleanupError = useEffectEvent(() => toast.error(t(audioError)))
+  const reportTimeChange = useEffectEvent((seconds: number) => onTimeChange?.(seconds))
+
+  useEffect(() => {
+    reportTimeChange(frame / fpsRatio)
+  }, [frame, fpsRatio])
+
+  useEffect(() => {
+    if (!ready || seekSeconds === undefined || seekNonce === undefined) return
+    const target = Math.max(0, Math.min(manifest.duration_frames - 1, Math.round(seekSeconds * fpsRatio)))
+    controls.current?.seek(target)
+  }, [ready, seekSeconds, seekNonce, manifest.duration_frames, fpsRatio])
 
   useEffect(() => {
     const iframe = iframeRef.current!

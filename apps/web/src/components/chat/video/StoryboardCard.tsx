@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { ArrowUpRight, FileText, Film } from "@/components/ui/icons"
+import { ArrowUpRight, Film } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
@@ -257,23 +257,6 @@ export function StoryboardCard({
             aria-hidden
             className="mr-0.5 size-4 shrink-0 text-muted-foreground/70 transition-transform duration-150 group-hover/sb:translate-x-0.5 group-hover/sb:-translate-y-0.5 group-hover/sb:text-foreground"
           />
-        </button>
-        <span aria-hidden className="h-5 w-px shrink-0 bg-border/60" />
-        <button
-          type="button"
-          title={t("workbench.storyboard.openAction")}
-          aria-label={t("workbench.storyboard.openAction")}
-          onClick={() =>
-            workbench.openArtifact({
-              key: `storyboard:${read.composition_version_id}`,
-              kind: "storyboard",
-              versionId: read.composition_version_id,
-              title: t("workbench.storyboard.tabTitle", { name: compName }),
-            })
-          }
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <FileText className="size-4" />
         </button>
       </div>
     )

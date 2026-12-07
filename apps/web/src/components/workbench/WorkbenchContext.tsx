@@ -20,7 +20,6 @@ import {
 
 export type WorkbenchTab =
   | "player"
-  | "storyboard"
   | "inspector"
   | "slots"
   | "sounds"
@@ -44,12 +43,6 @@ export type WorkbenchArtifact =
       title?: string
       startSeconds?: number
       endSeconds?: number
-    }
-  | {
-      key: string
-      kind: "storyboard"
-      versionId: string
-      title?: string
     }
   | {
       key: string
@@ -83,11 +76,11 @@ export type WorkbenchOpenTarget =
       tab: "player"
       versionId?: string
       outputId?: string
+      preferOutput?: boolean
       title?: string
       startSeconds?: number
       endSeconds?: number
     }
-  | { tab: "storyboard"; versionId: string; title?: string }
   | { tab: "inspector"; assetId?: string; outputId?: string; title?: string }
   | { tab: "slots"; skillVersionId?: string; title?: string }
   | { tab: "sounds"; title?: string }
@@ -165,7 +158,7 @@ export function parseWorkbenchHref(
     case "output":
       return { tab: "player", outputId: id }
     case "storyboard":
-      return { tab: "storyboard", versionId: id }
+      return { tab: "player", versionId: id, preferOutput: true }
     case "asset":
       return { tab: "inspector", assetId: id }
     case "skill":
@@ -252,10 +245,8 @@ function artifactToTab(artifact: WorkbenchArtifact | null): WorkbenchTab {
   switch (artifact.kind) {
     case "output":
     case "version":
-      return "player"
-    case "storyboard":
     case "markdown":
-      return "storyboard"
+      return "player"
     case "asset":
       return "inspector"
     case "skill":
@@ -299,8 +290,25 @@ export function WorkbenchProvider({
       if (value) {
         const pane = JSON.parse(value)
         setIsOpen(pane.open === true)
-        if (Array.isArray(pane.artifacts)) setOpenArtifacts(pane.artifacts)
-        setActiveArtifactKey(pane.active ?? null)
+        if (Array.isArray(pane.artifacts)) {
+          const valid: WorkbenchArtifact[] = pane.artifacts.filter(
+            (item: unknown): item is WorkbenchArtifact =>
+              Boolean(
+                item &&
+                  typeof item === "object" &&
+                  "kind" in item &&
+                  (item as { kind?: unknown }).kind !== "storyboard",
+              ),
+          )
+          setOpenArtifacts(valid)
+          const active =
+            typeof pane.active === "string" && valid.some((a) => a.key === pane.active)
+              ? pane.active
+              : (valid[valid.length - 1]?.key ?? null)
+          setActiveArtifactKey(active)
+        } else {
+          setActiveArtifactKey(pane.active ?? null)
+        }
       }
     } catch { /* Storage may be unavailable. */ }
     setRestored(true)
@@ -495,8 +503,6 @@ export function WorkbenchProvider({
       setSelectedVersionIdState(null)
     } else if (artifact.kind === "version") {
       setSelectedVersionIdState(artifact.versionId)
-    } else if (artifact.kind === "storyboard") {
-      setSelectedVersionIdState(artifact.versionId)
     } else if (artifact.kind === "asset") {
       setSelectedAssetIdState(artifact.assetId)
     } else if (artifact.kind === "skill") {
@@ -552,17 +558,9 @@ export function WorkbenchProvider({
         }
         return { key: "skill:__empty__", kind: "skill", skillVersionId: "" }
       }
-      if (tab === "storyboard") {
-        const vid =
-          selectedVersionId ??
-          data?.compositions[0]?.current_version_id ??
-          data?.compositions[0]?.versions[0]?.version_id ??
-          null
-        return vid ? { key: `storyboard:${vid}`, kind: "storyboard", versionId: vid } : null
-      }
       return pickPrimaryArtifact(data)
     },
-    [selectedAssetId, selectedSkillVersionId, selectedVersionId],
+    [selectedAssetId, selectedSkillVersionId],
   )
 
   const openWorkbench = useCallback(
@@ -591,6 +589,22 @@ export function WorkbenchProvider({
           return
         }
         if (target.versionId) {
+          if (target.preferOutput) {
+            const matchingOutput = workbenchRef.current?.outputs.find(
+              (o) =>
+                o.composition_version_id === target.versionId &&
+                hasPlayableVideoOutput(o.files),
+            )
+            if (matchingOutput) {
+              openArtifact({
+                key: `output:${matchingOutput.id}`,
+                kind: "output",
+                outputId: matchingOutput.id,
+                title: target.title,
+              })
+              return
+            }
+          }
           openArtifact({
             key: `version:${target.versionId}`,
             kind: "version",
@@ -607,15 +621,6 @@ export function WorkbenchProvider({
         } else {
           setIsOpen(true)
         }
-        return
-      }
-      if (target.tab === "storyboard") {
-        openArtifact({
-          key: `storyboard:${target.versionId}`,
-          kind: "storyboard",
-          versionId: target.versionId,
-          title: target.title,
-        })
         return
       }
       if (target.tab === "inspector") {
@@ -787,7 +792,7 @@ export function WorkbenchProvider({
 
   // Sync active artifact's ids back to convenience selectors
   const effectiveVersionId =
-    activeArtifact?.kind === "version" || activeArtifact?.kind === "storyboard"
+    activeArtifact?.kind === "version"
       ? activeArtifact.versionId
       : selectedVersionId
   const effectiveOutputId =

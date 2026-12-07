@@ -2570,6 +2570,8 @@ async def _stage_scene_program(content, item, name, identity, *, replay, surface
             if not replay:
                 program = await audited_program(item.model_copy(update={"kind": resolved_kind, "scene_id": item.scene_id or clip_id}))
                 existing_clip.object.program_kind = resolved_kind
+                if item.label is not None:
+                    existing_clip.object.label = item.label
                 existing_clip.object.source = item.source
                 existing_clip.object.sha256 = program["sha256"]
                 if item.asset_ids is not None:
@@ -2616,6 +2618,7 @@ async def _stage_scene_program(content, item, name, identity, *, replay, surface
                 kind="program",
                 object_id=object_id,
                 program_kind=resolved_kind,
+                label=item.label,
                 source=item.source,
                 sha256=program["sha256"],
                 asset_ids=[str(sid) for sid in (item.asset_ids or [])],

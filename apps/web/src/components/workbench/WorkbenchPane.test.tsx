@@ -203,8 +203,9 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       outputId: "out-9",
     })
     expect(parseWorkbenchHref("#workbench:storyboard/ver-2")).toEqual({
-      tab: "storyboard",
+      tab: "player",
       versionId: "ver-2",
+      preferOutput: true,
     })
     expect(parseWorkbenchHref("#workbench:asset/asset-1")).toEqual({
       tab: "inspector",
@@ -251,13 +252,10 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("asset:asset-img-1")
     expect(screen.getAllByRole("tab")).toHaveLength(2)
 
-    // Clicking Markdown #workbench:storyboard/ver-2 opens the readable Markdown Script viewer
+    // Legacy #workbench:storyboard/ver-2 routes straight into the unified video review view (no separate Storyboard tab)
     fireEvent.click(screen.getByRole("button", { name: "分镜脚本.md" }))
-    expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("storyboard:ver-2")
-    expect(screen.getAllByRole("tab")).toHaveLength(3)
-    await waitFor(() => {
-      expect(screen.getByText(/专利和无形资产的价值/)).toBeTruthy()
-    })
+    expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("version:ver-2")
+    expect(screen.getAllByRole("tab")).toHaveLength(2)
   })
 
   it("defaults to full rendered MP4 when available and switches outputs via chat link", async () => {
@@ -425,7 +423,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     const video = container.querySelector("video")
     expect(video).toBeTruthy()
     expect(video?.parentElement?.className).toContain("shrink-0")
-    expect(await screen.findByText("0:00–0:05")).toBeTruthy()
+    expect((await screen.findAllByText("0:00–0:05")).length).toBeGreaterThanOrEqual(1)
   })
 })
 
@@ -491,7 +489,8 @@ describe("HTML version previews", () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest, audio_events: [] }))
     const { container } = openPreview()
     await waitFor(() => expect(container.querySelector("iframe")?.src).toBe("http://localhost:8000" + proxyEntry))
-    expect(apiFetch).toHaveBeenCalledTimes(1)
+    const bundleCalls = vi.mocked(apiFetch).mock.calls.filter(([url]) => url === bundlePath)
+    expect(bundleCalls).toHaveLength(1)
     expect(apiFetch).toHaveBeenCalledWith(bundlePath, expect.objectContaining({ method: "POST", credentials: "include" }))
   })
 
@@ -506,7 +505,7 @@ describe("HTML version previews", () => {
     expect(container.querySelector("iframe")).toBeNull()
     refresh({ ...data, compositions: [{ ...composition, versions: [composition.versions[1]] }] })
     expect(await screen.findByText("workbench.player.emptyTitle")).toBeTruthy()
-    expect(apiFetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(apiFetch).mock.calls.filter(([url]) => url === bundlePath)).toHaveLength(1)
   })
 
   it("uses the listed digest and renderer when version capabilities change", async () => {
@@ -518,7 +517,7 @@ describe("HTML version previews", () => {
     refresh({ ...data, compositions: [{ ...composition, versions: [{ ...version, content_digest: "" }] }] })
     expect(await screen.findByText("workbench.player.loadError")).toBeTruthy()
     expect(container.querySelector("iframe")).toBeNull()
-    expect(apiFetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(apiFetch).mock.calls.filter(([url]) => url === bundlePath)).toHaveLength(1)
   })
 
   it("keeps a failed live preview on the live path for retry", async () => {
@@ -528,7 +527,7 @@ describe("HTML version previews", () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ entry_url: proxyEntry, manifest }))
     fireEvent.click(retry)
     await waitFor(() => expect(container.querySelector("iframe")?.src).toBe("http://localhost:8000" + proxyEntry))
-    expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual([bundlePath, bundlePath])
+    expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url).filter((u) => !String(u).endsWith("/storyboard"))).toEqual([bundlePath, bundlePath])
   })
 
 

@@ -27,6 +27,13 @@ class SceneProgramArgs(BaseModel):
         default=None,
         description="Renderer kind. Required when creating; optional when updating an existing ProgramObject in place (inherits current kind).",
     )
+    label: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        exclude_if=lambda v: v is None,
+        description="Optional short human-readable title for this graphic/scene in the video breakdown (e.g. 'Opening price curve').",
+    )
     asset_ids: list[UUID] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None,
                                         description="Fixed image snapshot IDs available as ctx.assets[id].")
     as_clip: bool = Field(
