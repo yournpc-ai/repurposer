@@ -61,16 +61,8 @@ function FilmCard({
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-black/40 opacity-85 transition-opacity group-hover:opacity-100"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent opacity-85 transition-opacity group-hover:opacity-95"
       />
-      {film.prompt && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-2.5 right-14 left-2.5 rounded-xl bg-black/60 px-2.5 py-2 text-[11px] leading-relaxed text-white/95 opacity-0 backdrop-blur-md transition-opacity duration-200 group-hover:opacity-100 sm:top-3 sm:left-3 sm:text-xs"
-        >
-          <p className="line-clamp-3">{film.prompt}</p>
-        </div>
-      )}
       <span
         aria-hidden="true"
         className="pointer-events-none absolute top-3 right-3 grid size-9 scale-95 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-md transition-all duration-200 group-hover:scale-100 group-hover:opacity-100"

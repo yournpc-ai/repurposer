@@ -41,20 +41,11 @@ const aspectClasses = {
   "4:5": "aspect-[4/5]",
 }
 
-function formatHoverPrompt(raw: string | null | undefined): string {
-  if (!raw) return ""
-  return raw
-    .replace(/\[optional:([^\]]*)\]/g, "$1")
-    .replace(/\s*\n+\s*/g, " ")
-    .trim()
-}
-
 export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo) => void }) {
   const { t, i18n } = useTranslation()
   const video = useRef<HTMLVideoElement>(null)
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
   const displayTitle = isZh ? (demo.titleZh || demo.title) : demo.title
-  const hoverPrompt = formatHoverPrompt(isZh ? (demo.promptZh || demo.prompt) : demo.prompt)
 
   const action = t(demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")
   const [muted, setMuted] = useState(true)
@@ -141,18 +132,10 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
           onSelect(demo)
         }}
       >
-        <span className={`demo-preview__overlay absolute inset-0 flex flex-col justify-between bg-media-scrim/35 ${demo.templateReference ? "items-start p-3 pb-12" : "p-3 pb-12"}`}>
-          {hoverPrompt ? (
-            <span className="demo-preview__prompt pointer-events-none block w-full rounded-md bg-black/55 px-2.5 py-1.5 text-left text-xs leading-relaxed text-white/95 backdrop-blur-sm line-clamp-3">
-              {hoverPrompt}
-            </span>
-          ) : (
-            <span aria-hidden="true" />
-          )}
-          <span className={`rounded-md bg-background px-4 py-2 text-sm font-medium text-foreground shadow-sm ${demo.templateReference ? "self-start" : "self-center"}`}>
+        <span className={`demo-preview__overlay absolute inset-0 grid bg-media-scrim/25 ${demo.templateReference ? "items-end justify-items-start p-3 pb-12" : ""}`}>
+          <span className={`rounded-md bg-background px-4 py-2 text-sm font-medium text-foreground ${demo.templateReference ? "" : "place-self-center"}`}>
             {action}
           </span>
-          <span aria-hidden="true" />
         </span>
       </button>
       <div className="demo-preview__audio absolute bottom-2 left-2">

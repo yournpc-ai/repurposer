@@ -164,8 +164,8 @@ const ZH_COPY: LandingKeptCopy = {
         prompt:
           "帮我做一支 20 秒的个人效率工具 App 上线宣传片，名字叫 PulseFlow，主打极速日程与深度专注，高级极简风格，直接帮我做完导出。",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-e5a5480d.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-poster-e0cb5b34.webp`,
+        videoUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-76d890b3.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-poster-cbda11db.webp`,
         galleryItemId: "product-promo",
       },
       {
@@ -461,8 +461,8 @@ const EN_COPY: LandingKeptCopy = {
         prompt:
           "Make a 20-second launch promo film for a personal productivity app called PulseFlow, highlighting fast scheduling and deep focus in a sleek minimalist style—finish and export it directly.",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-e5a5480d.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-poster-e0cb5b34.webp`,
+        videoUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-76d890b3.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-poster-cbda11db.webp`,
         galleryItemId: "product-promo",
       },
       {

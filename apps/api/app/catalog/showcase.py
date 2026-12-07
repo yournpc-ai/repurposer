@@ -125,8 +125,8 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         "slug": "product-promo-pulseflow-launch",
         "section": "beat-launch",
         "aspect": "16:9",
-        "video_url": f"{DEMO_TOS_BASE}/product-promo-pulseflow-launch-e5a5480d.mp4",
-        "poster_url": f"{DEMO_TOS_BASE}/product-promo-pulseflow-launch-poster-e0cb5b34.webp",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-pulseflow-launch-76d890b3.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-pulseflow-launch-poster-cbda11db.webp",
         "title": "PulseFlow — Minimal App Launch",
         "title_zh": "PulseFlow 极简 App 上线宣传片",
         "prompt": (
