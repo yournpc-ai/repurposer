@@ -43,7 +43,7 @@ class ConfigDef:
 
 CONFIG_REGISTRY: dict[str, ConfigDef] = {
     "wallet.signup_grant": ConfigDef(
-        default=1000,
+        default=3000,
         type=int,
         desc="Credits granted when a wallet is opened on first login "
         "(kind=grant, ref.source=signup).",
