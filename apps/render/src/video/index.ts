@@ -21,6 +21,7 @@ export interface VideoRenderOptions {
   sceneCacheDir?: string;
   audioCacheDir?: string;
   observer?: CdpObserver;
+  preview?: boolean;
 }
 
 export interface VideoRenderResult {
@@ -103,6 +104,20 @@ export async function renderVideo(
     const renderPicture = async () => {
       const directory = path.join(work, "bundle");
       const plan = await htmlScenePlan(staged);
+      if (options.preview) {
+        const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);
+        renderer = await createCdpRenderer(directory, manifest, staged, options.observer);
+        const fpsVal = staged.fps.num / staged.fps.den;
+        const scale = Math.min(1, 960 / Math.max(staged.width, staged.height));
+        const frameStep = fpsVal >= 24 && staged.duration_frames >= 12 ? 2 : 1;
+        await renderer.renderRange(0, staged.duration_frames, silent, {
+          scale,
+          crf: 28,
+          preset: "ultrafast",
+          frameStep,
+        });
+        return [] as SceneCacheResult[];
+      }
       return renderCachedScenes(picture, silent, async (start, end, file) => {
         if (!renderer) {
           const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);

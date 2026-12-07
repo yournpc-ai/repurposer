@@ -1919,11 +1919,13 @@ def _choose_stops(anchors: list[dict], page_height: int) -> list[tuple[int, str]
 
 
 async def _settle(page: Any) -> None:
-    """networkidle + a beat (skill settle); dev-server HMR sockets never
-    reach quiescence, so the wait is capped and its failure swallowed."""
+    """Wait for DOM ready + bounded networkidle; live WebSocket/streaming pages
+    never reach quiescence, so cap wait tightly to avoid burning 15s per load."""
     with contextlib.suppress(Exception):
-        await page.wait_for_load_state("networkidle", timeout=15000)
-    await page.wait_for_timeout(600)
+        await page.wait_for_load_state("domcontentloaded", timeout=10000)
+    with contextlib.suppress(Exception):
+        await page.wait_for_load_state("networkidle", timeout=4500)
+    await page.wait_for_timeout(450)
 
 
 async def _dismiss_consent(page: Any) -> str | None:
@@ -1986,18 +1988,18 @@ async def _preload(page: Any) -> int:
         height = await page.evaluate("() => document.documentElement.scrollHeight")
         y += _PRELOAD_STEP_PX
     with contextlib.suppress(Exception):
-        await page.wait_for_load_state("networkidle", timeout=8000)
+        await page.wait_for_load_state("networkidle", timeout=3000)
     with contextlib.suppress(Exception):
         await page.evaluate(
             "() => Promise.race([Promise.all([...document.images]"
             ".filter(i => !i.complete).map(i => new Promise(r => {"
             " i.onload = i.onerror = r; }))),"
-            " new Promise(r => setTimeout(r, 5000))])"
+            " new Promise(r => setTimeout(r, 2500))])"
         )
     with contextlib.suppress(Exception):
         await page.evaluate(
             "() => Promise.race([document.fonts ? document.fonts.ready : Promise.resolve(),"
-            " new Promise(r => setTimeout(r, 5000))])"
+            " new Promise(r => setTimeout(r, 2000))])"
         )
     await page.evaluate("() => window.scrollTo(0, 0)")
     await page.wait_for_timeout(400)
@@ -2484,10 +2486,11 @@ async def _settled_state_page(context, plan, state, url):
     await _dismiss_overlays(page)
     await _preload(page)
     targets = {target.target_id: target for target in plan.targets}
-    for action in state.actions:
-        await _run_capture_action(page, action, targets, route_url)
-    await _dismiss_overlays(page)
-    await _settle(page)
+    if state.actions:
+        for action in state.actions:
+            await _run_capture_action(page, action, targets, route_url)
+        await _dismiss_overlays(page)
+        await _settle(page)
     await _assert_capture_route(page, route_url)
     await page.clock.pause_at((await page.evaluate("Date.now()")) / 1000 + 0.1)
     return page, targets

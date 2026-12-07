@@ -1466,9 +1466,19 @@ class ToolLoopAgent:
                             break
             if defer_export:
                 prose = ""
+            status_tools = {"update_steps", "update_focus"}
             terminals = {"ask_user", "answer"}
             collaboration_batch = (batched and sum(c.name in terminals for c in result.tool_calls) == 1
-                                   and all(c.name in terminals | {"update_steps", "update_focus"} for c in result.tool_calls))
+                                   and all(c.name in terminals | status_tools for c in result.tool_calls))
+            non_status_calls = [c for c in result.tool_calls if c.name not in status_tools]
+            status_paired_batch = (
+                batched and not collaboration_batch and not defer_export
+                and any(c.name in status_tools for c in result.tool_calls)
+                and len(non_status_calls) == 1
+                and non_status_calls[0].name in by_name
+                and not by_name[non_status_calls[0].name].terminal
+                and not by_name[non_status_calls[0].name].batchable
+            )
             response_prose = prose
             prose_handled = False
             wire_calls = [
@@ -1486,7 +1496,11 @@ class ToolLoopAgent:
             if batched:
                 observation_tail.append(assistant_message)
 
-            group_id = (assembly.get("model_call_id") or wire_calls[0]["id"]) if batched and self.service_per_call and not collaboration_batch else None
+            group_id = (
+                (assembly.get("model_call_id") or wire_calls[0]["id"])
+                if batched and self.service_per_call and not collaboration_batch and not status_paired_batch
+                else None
+            )
             if len({wire["id"] for wire in wire_calls}) != len(wire_calls):
                 raise ValueError("The provider returned ambiguous duplicate native call IDs.")
             members = {}
@@ -1582,7 +1596,7 @@ class ToolLoopAgent:
             group = by_name.get(result.tool_calls[0].name)
             finish_batch = group.finish_batch if group and all(call.name == group.name for call in result.tool_calls) else None
             batch_observations = []
-            if batched and unsafe and not self.service_per_call and not collaboration_batch:
+            if batched and unsafe and not self.service_per_call and not collaboration_batch and not status_paired_batch:
                 # Reject BEFORE any work: no first write, silent drops or forked starts.
                 feedback = "本批未执行。内容写入和终结操作必须单独提交，只有声明为可批量执行的读取或资源准备可以合并。"
                 calls.extend(call.name for call in result.tool_calls)
@@ -1620,6 +1634,8 @@ class ToolLoopAgent:
             execution_order = list(enumerate(result.tool_calls))
             if collaboration_batch:
                 execution_order.sort(key=lambda pair: pair[1].name in terminals)
+            elif status_paired_batch:
+                execution_order.sort(key=lambda pair: pair[1].name not in status_tools)
             elif defer_export:
                 execution_order.sort(key=lambda pair: pair[1].name == "export_video")
             batch_saved = False
@@ -1628,6 +1644,8 @@ class ToolLoopAgent:
                 prose = response_prose if not prose_handled else ""
                 if collaboration_batch:
                     prose = response_prose if call.name in terminals else ""
+                elif status_paired_batch:
+                    prose = response_prose if call.name not in status_tools else ""
                 calls.append(call.name)
                 if self.per_tool_breaker and call.name in tripped_tools:
                     tripped_reattempts += 1

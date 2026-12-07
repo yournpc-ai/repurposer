@@ -28,6 +28,13 @@ _READ_OBSERVATION_TOOLS = frozenset({"preview", "inspect_timeline", "inspect_cli
 _READ_OBSERVATION_IDENTICAL_STOP = 4  # stop on 4th identical rejection
 _READ_OBSERVATION_TOTAL_STOP = 6      # stop on 6th unresolved rejection
 _SCHEMA_TRUNCATION_STOP = 3           # stop on 3rd truncated-JSON rejection for the same tool
+_CORE_EDIT_TOOLS = frozenset({
+    "insert_text", "edit_text", "insert_visual", "update_visual", "insert_shape", "edit_shape",
+    "insert_audio", "edit_audio_clip", "insert_sfx", "insert_scene_program", "insert_adjustment",
+    "animate_object", "set_mask", "set_transition", "set_color_grade", "set_clip_speed",
+    "set_layer_order", "trim_clip", "split_clip", "move_clip", "remove_clip",
+})
+_CORE_EDIT_PARAMS_IDENTICAL_STOP = 3  # stop on 3rd identical params_validation failure
 
 
 def video_rejection_stop(current: ToolRejected, previous: tuple[ToolRejected, ...]) -> bool:
@@ -40,6 +47,10 @@ def video_rejection_stop(current: ToolRejected, previous: tuple[ToolRejected, ..
         ):
             return True
         return sum(event.tool_name == current.tool_name for event in (*previous, current)) >= _READ_OBSERVATION_TOTAL_STOP
+    if current.tool_name in _CORE_EDIT_TOOLS and current.kind == "params_validation":
+        return len(same) >= _CORE_EDIT_PARAMS_IDENTICAL_STOP - 1 and (
+            current.candidate_digest is not None or (bool(previous) and previous[-1] is same[-1])
+        )
     if same and (current.candidate_digest is not None or previous[-1] is same[-1]):
         return True
     if current.kind == "schema_truncation":

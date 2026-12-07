@@ -278,8 +278,8 @@ app.post("/preview", async (req, res) => {
   }
   try {
     const { videoPath } = await renderArtifacts(
-      { preview: await artifactInput(parsed.data) },
-      (outDir) => renderVideo(parsed.data.spec, outDir, "video", parsed.data.audio_buses),
+      { preview: "lite-v1", ...await artifactInput(parsed.data) },
+      (outDir) => renderVideo(parsed.data.spec, outDir, "video", parsed.data.audio_buses, { preview: true }),
     );
     res.type("video/mp4").sendFile(path.basename(videoPath), { root: path.dirname(videoPath) });
   } catch (err) {

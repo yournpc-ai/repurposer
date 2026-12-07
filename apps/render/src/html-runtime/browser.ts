@@ -27,8 +27,57 @@ const { spec, scenes, audioBuses, version, parentOrigin } = JSON.parse(document.
 const offline = window.__ROOKIE_EXPORT__ === true;
 const root = document.querySelector("main")!;
 const stage = document.createElement("section");
+const canvasBg = spec.style?.canvas_bg ?? spec.background;
+Object.assign(root.style,{width:px(spec.width),height:px(spec.height),background:canvasBg});
+const backdropStyle = spec.style?.backdrop_style ?? "clean";
+if (backdropStyle !== "clean") {
+  const backdrop = document.createElement("div");
+  backdrop.dataset.rookieBackdrop = backdropStyle;
+  const dark = spec.style?.theme === "dark";
+  const accent = spec.style?.accent ?? (dark ? "#38BDF8" : "#2E5CFF");
+  const line = dark ? "rgba(255,255,255,0.065)" : "rgba(15,23,42,0.055)";
+  const accentSoft = accent + (dark ? "24" : "18");
+  const accentFaint = accent + (dark ? "14" : "0E");
+  Object.assign(backdrop.style, { position: "absolute", inset: "0", pointerEvents: "none", zIndex: "0" });
+  if (backdropStyle === "architectural_grid") {
+    Object.assign(backdrop.style, {
+      backgroundImage: `linear-gradient(to right, ${line} 1px, transparent 1px), linear-gradient(to bottom, ${line} 1px, transparent 1px)`,
+      backgroundSize: "64px 64px",
+      maskImage: "radial-gradient(ellipse 92% 92% at 50% 50%, #000 55%, rgba(0,0,0,0.35) 100%)",
+      webkitMaskImage: "radial-gradient(ellipse 92% 92% at 50% 50%, #000 55%, rgba(0,0,0,0.35) 100%)",
+    });
+  } else if (backdropStyle === "ambient_mesh") {
+    backdrop.style.backgroundImage =
+      `radial-gradient(ellipse 68% 58% at 16% 18%, ${accentSoft}, transparent 72%), ` +
+      `radial-gradient(ellipse 62% 54% at 86% 84%, ${accentFaint}, transparent 74%)`;
+  } else if (backdropStyle === "editorial_paper") {
+    const grainLine = dark ? "rgba(255,255,255,0.032)" : "rgba(44,36,28,0.035)";
+    Object.assign(backdrop.style, {
+      backgroundImage:
+        `repeating-linear-gradient(0deg, ${grainLine} 0px, ${grainLine} 1px, transparent 1px, transparent 28px), ` +
+        `radial-gradient(ellipse 100% 90% at 50% 0%, ${accentFaint}, transparent 68%)`,
+    });
+  } else if (backdropStyle === "kinetic_diagonal") {
+    const stripe = dark ? "rgba(255,255,255,0.045)" : "rgba(15,23,42,0.04)";
+    Object.assign(backdrop.style, {
+      backgroundImage:
+        `repeating-linear-gradient(-45deg, ${stripe} 0px, ${stripe} 1px, transparent 1px, transparent 24px), ` +
+        `radial-gradient(ellipse 65% 55% at 88% 16%, ${accentSoft}, transparent 70%)`,
+    });
+  } else if (backdropStyle === "studio_spotlight") {
+    backdrop.style.backgroundImage =
+      `radial-gradient(ellipse 72% 62% at 50% 34%, ${accentSoft}, transparent 72%)`;
+  } else if (backdropStyle === "warm_obsidian") {
+    backdrop.style.backgroundImage =
+      `radial-gradient(ellipse 65% 55% at 24% 20%, rgba(217,155,102,0.14), transparent 72%), ` +
+      `radial-gradient(ellipse 70% 60% at 82% 86%, ${accentFaint}, transparent 76%)`;
+  } else if (backdropStyle === "editorial_studio") {
+    backdrop.style.backgroundImage =
+      `linear-gradient(180deg, ${accentFaint} 0%, transparent 45%, ${line} 100%)`;
+  }
+  root.append(backdrop);
+}
 root.append(stage);
-Object.assign(root.style,{width:px(spec.width),height:px(spec.height),background:spec.style?.canvas_bg ?? spec.background});
 const globalGrade=spec.color_grade && gradeLayer(root,spec.color_grade);
 let announceReady: (() => void) | undefined;
 function fitViewport(): DOMRect | null {

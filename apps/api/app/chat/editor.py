@@ -790,6 +790,13 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
         default=None, min_length=1, max_length=600,
         description="Direct text content (supports '\\n' for single-clip bilingual subtitles). Mutually exclusive with from_audio_clip_id.",
     )
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def _coerce_scalar_text(cls, value: Any) -> Any:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return str(value)
+        return value
     start_seconds: float | None = Field(
         default=None, ge=0, allow_inf_nan=False,
         description="Required in direct text mode: inclusive start time on timeline.",
@@ -903,6 +910,13 @@ class EditTextArgs(_EditorTextTreatment):
         default=None, min_length=1, max_length=600,
         description="Optional updated text content (scope='clip' only; supports '\\n' for bilingual subtitles). Automatically rebuilds karaoke word animations if active.",
     )
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def _coerce_scalar_text(cls, value: Any) -> Any:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return str(value)
+        return value
     keep_derived: bool = Field(
         default=False,
         description="When editing text on a derived caption, set false (default) to promote it to independent (protecting manual edits), or true to keep it derived (e.g. appending a bilingual translation line that still follows style switches).",
@@ -3652,9 +3666,10 @@ async def execute_editor(turn, name, args, *, statements=()):
                     })
                 ]
             if args.ranges and len(previews) == 1:
-                framing, source = await source_framing(
-                    db, turn.project.user_id, content, covered, evidence["sample_seconds"][0]
-                )
+                async with AsyncSessionLocal() as framing_db:
+                    framing, source = await source_framing(
+                        framing_db, turn.project.user_id, content, covered, evidence["sample_seconds"][0]
+                    )
                 if framing:
                     evidence["source_framing"] = framing
                 if source:
@@ -3684,7 +3699,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                 "sample_seconds": evidence["sample_seconds"], "model_media": evidence["model_media"],
                 "audio_available_to_model": evidence["audio_available_to_model"],
             }
-            await _save_preview_fingerprint(db, turn)
+            async with AsyncSessionLocal() as fp_db:
+                await _save_preview_fingerprint(fp_db, turn)
             if blocks:
                 turn._video_presentation_pending = {**reads[-1], "range_blocks": blocks}
             return ToolObservation(json.dumps(evidence), images=media, valid_for_key=version_key,

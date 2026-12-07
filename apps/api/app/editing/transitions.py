@@ -328,11 +328,8 @@ def transition_windows(content, snapshots):
             obj = clip.object
             if not isinstance(obj, (VideoObject, ImageObject, WebObject, ProgramObject)):
                 raise ValueError("transition requires fixed image, web, video or program media")
-            box = obj.layout
-            if (box.x, box.y, box.width, box.height) != (0, 0, settings.width, settings.height) or (hasattr(obj, "fit") and obj.fit != "cover"):
-                raise ValueError("transition requires full-canvas opaque media with cover fit")
             if obj.opacity <= 0:
-                raise ValueError("transition requires visible full-canvas media")
+                raise ValueError("transition requires visible media")
             if clip.source and clip.source.source_range:
                 total = snapshots[clip.source.snapshot_id].get("duration_ticks")
                 if total is None or total <= 0:

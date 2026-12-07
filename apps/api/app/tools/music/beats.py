@@ -316,3 +316,21 @@ def audio_profile_summary(profile: dict, start: float = 0, end: float | None = N
         result[key] = intervals[:limit]
         result[key + "_count"] = len(intervals)
     return result
+
+
+def working_audio_profile_summary(
+    profile: dict,
+    *,
+    window_seconds: float = 45.0,
+    limit: int = 24,
+) -> dict:
+    """Return dense measured onsets for the front working window while preserving full-track sections."""
+    duration_s = float(profile.get("duration_s") or 0.0)
+    window_end = min(duration_s, window_seconds) if duration_s > window_seconds else None
+    summary = audio_profile_summary(profile, 0.0, window_end, limit=limit)
+    if window_end is not None:
+        sections = profile.get("sections") or []
+        summary["sections"] = sections[:limit]
+        summary["sections_count"] = len(sections)
+        summary["onset_window_seconds"] = [0.0, round(window_end, 3)]
+    return summary

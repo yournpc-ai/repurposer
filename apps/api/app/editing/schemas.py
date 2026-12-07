@@ -379,6 +379,13 @@ def speech_text_digest(text: str) -> str:
 class TextSpan(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1)
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def _coerce_scalar_text(cls, value: Any) -> Any:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return str(value)
+        return value
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     font_size: float | None = Field(default=None, gt=0, le=400)

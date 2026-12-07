@@ -273,3 +273,94 @@ test("four authored surfaces match across opaque-origin preview and shuffled off
   }
   assert.equal(new Set([...samples.values()].map(sha)).size,8,"each tested frame paints different pixels");
 });
+
+test("backdrop_style architectural_grid and non-full-canvas rounded card transitions render cleanly", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-card-trans-"));
+  const chrome = await launchChrome(path.join(dir, "profile"));
+  t.after(async () => { await chrome.close(); await rm(dir, { recursive: true, force: true }); });
+  const cardA = path.join(dir, "card-a.png");
+  const cardB = path.join(dir, "card-b.png");
+  const { ffmpeg } = await mediaBinaries();
+  await promisify(execFile)(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=c=#2E5CFF:s=160x90", "-frames:v", "1", cardA]);
+  await promisify(execFile)(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=c=#04AF52:s=160x90", "-frames:v", "1", cardB]);
+  const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+  const dA = sha(await readFile(cardA));
+  const dB = sha(await readFile(cardB));
+
+  const { resolveStyleTokens } = await import("@rookie/video-spec");
+  const cardSpec = videoSpecSchema.parse({
+    family: "video", format: 1, width: 320, height: 180, duration_frames: 50,
+    background: "#FFFFFF", sample_rate: 48000, fps: { num: 20, den: 1 }, fonts: [],
+    style: resolveStyleTokens({ preset_id: "swiss_paper" }),
+    tracks: [{
+      track_id: "cards", kind: "visual", role: "overlay", order: 1,
+      clips: [
+        { clip_id: "c1", scene_id: null, start_frame: 0, end_frame: 10, animations: [],
+          source: { url: "card-a.png", digest: dA },
+          object: { kind: "image", object_id: "o1", fit: "contain", opacity: 1,
+            layout: { x: 40, y: 25, width: 240, height: 130 },
+            transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+            frame: { corner_radius: 12, border_color: "#E2E8F0", border_width: 1, shadow: "soft" } } },
+        { clip_id: "c2", scene_id: null, start_frame: 10, end_frame: 20, animations: [],
+          source: { url: "card-b.png", digest: dB },
+          object: { kind: "image", object_id: "o2", fit: "contain", opacity: 1,
+            layout: { x: 40, y: 25, width: 240, height: 130 },
+            transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+            frame: { corner_radius: 12, border_color: "#E2E8F0", border_width: 1, shadow: "soft" } } },
+        { clip_id: "c3", scene_id: null, start_frame: 20, end_frame: 30, animations: [],
+          source: { url: "card-a.png", digest: dA },
+          object: { kind: "image", object_id: "o3", fit: "contain", opacity: 1,
+            layout: { x: 40, y: 25, width: 240, height: 130 },
+            transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+            frame: { corner_radius: 12, border_color: "#E2E8F0", border_width: 1, shadow: "soft" } } },
+        { clip_id: "c4", scene_id: null, start_frame: 30, end_frame: 40, animations: [],
+          source: { url: "card-b.png", digest: dB },
+          object: { kind: "image", object_id: "o4", fit: "contain", opacity: 1,
+            layout: { x: 40, y: 25, width: 240, height: 130 },
+            transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+            frame: { corner_radius: 12, border_color: "#E2E8F0", border_width: 1, shadow: "soft" } } },
+        { clip_id: "c5", scene_id: null, start_frame: 40, end_frame: 50, animations: [],
+          source: { url: "card-a.png", digest: dA },
+          object: { kind: "image", object_id: "o5", fit: "contain", opacity: 1,
+            layout: { x: 40, y: 25, width: 240, height: 130 },
+            transform: { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" },
+            frame: { corner_radius: 12, border_color: "#E2E8F0", border_width: 1, shadow: "soft" } } },
+      ],
+    }],
+    transitions: [
+      { transition_id: "t1", kind: "crossfade", from_clip_id: "c1", to_clip_id: "c2", start_frame: 8, end_frame: 12, cut_frame: 10 },
+      { transition_id: "t2", kind: "dip_to_white", from_clip_id: "c2", to_clip_id: "c3", start_frame: 18, end_frame: 22, cut_frame: 20 },
+      { transition_id: "t3", kind: "whip_pan", from_clip_id: "c3", to_clip_id: "c4", start_frame: 28, end_frame: 32, cut_frame: 30 },
+      { transition_id: "t4", kind: "zoom_through", from_clip_id: "c4", to_clip_id: "c5", start_frame: 38, end_frame: 42, cut_frame: 40 },
+    ],
+    provenance: {
+      composition_id: "00000000-0000-4000-8000-000000000001",
+      composition_version_id: "00000000-0000-4000-8000-000000000002",
+      content_digest: hash,
+    },
+  });
+  const scenes = describeRuntimeScenes(cardSpec).map(({ seed, ...s }) => ({ ...s, scene_digest: hash }));
+  const output = path.join(dir, "bundle");
+  const manifest = await compileRuntimeBundle(cardSpec, output, {
+    mode: "export_offline", scenes, audioBuses: defaultAudioBuses,
+    resolveAsset: (url) => url === "card-a.png" ? cardA : cardB,
+    runtime: { contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash },
+  });
+  const handle = await bundleHandler(output, manifest);
+  const server = createServer((req, res) => handle(req, res)).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+    const page = await createPage(chrome.endpoint, base + "/index.html", 320, 180, "window.__ROOKIE_EXPORT__=true");
+    try {
+      const hasBackdrop = await page.evaluate<boolean>(`Boolean(document.querySelector('[data-rookie-backdrop="architectural_grid"]'))`);
+      assert.ok(hasBackdrop, "architectural_grid backdrop layer mounted");
+      const hashes = new Set<string>();
+      for (const frame of [2, 10, 20, 30, 40, 46]) {
+        await page.evaluate(`window.__ROOKIE_RUNTIME__.seek(${frame})`);
+        hashes.add(sha(await page.screenshot()));
+      }
+      assert.ok(hashes.size >= 5, "all transition midpoints and card states render distinct clean frames");
+    } finally { await page.close(); }
+  } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); }
+});

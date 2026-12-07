@@ -621,6 +621,51 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
     if len(candidates) > 6:
         candidates = [candidates[round(i * (len(candidates) - 1) / 5)] for i in range(6)]
 
+    if len(previews) == 1 and supports_video:
+        spec = previews[0]["video_spec"]
+        bounds = previews[0]["scope"]["source_range_seconds"]
+        duration_seconds = float(bounds["end"] - bounds["start"])
+        if duration_seconds <= 60.0:
+            import asyncio
+
+            fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
+            indices = [frame for window, frame in candidates if window == 0]
+            sampled_seconds = [round(bounds["start"] + float(frame / fps), 6) for frame in indices]
+
+            async def _fetch_video() -> bytes:
+                try:
+                    return await render_preview(spec)
+                except ScrubTargetError:
+                    return b""
+
+            async def _fetch_audio_only() -> dict[str, Any]:
+                # Pure-CPU 4-bus loudness & masking diagnostics (frames=[] skips Chrome completely).
+                resp = (await _preview_request("preview-frames", spec, frames=[])).json()
+                return resp.get("audio") or {}
+
+            video_bytes, audio_levels = await asyncio.gather(_fetch_video(), _fetch_audio_only())
+            if video_bytes and len(video_bytes) <= 12 * 1024 * 1024:
+                video_sha = hashlib.sha256(video_bytes).hexdigest()
+                video_media = MediaInput(
+                    type=MediaInputType.VIDEO,
+                    mime="video/mp4",
+                    caption=(
+                        "Full saved composition video (watch continuous narrative flow, motion, transitions, "
+                        "and readability from start to finish; read audio_windows and diagnostics in JSON for loudness and sound)."
+                    ),
+                    data_url="data:video/mp4;base64," + base64.b64encode(video_bytes).decode("ascii"),
+                )
+                evidence: dict[str, Any] = {
+                    "version_id": str(version_id),
+                    "windows": [{"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": audio_levels}],
+                    "window_count": 1,
+                    "sample_seconds": sampled_seconds,
+                    "audio_available_to_model": bool(getattr(caps, "understands_video_audio", False)),
+                    "sheet_sha256": video_sha,
+                    "visual_evidence_mode": "native_video_stream",
+                }
+                return (video_media,), evidence
+
     frames, windows = [], []
     for i, preview in enumerate(previews):
         spec = preview["video_spec"]
@@ -637,7 +682,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
             sampled_seconds.append(seconds)
         windows.append({"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": result["audio"]})
 
-    evidence: dict[str, Any] = {
+    evidence = {
         "version_id": str(version_id),
         "windows": windows,
         "window_count": len(windows),
@@ -645,30 +690,6 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
         "sample_frames": sampled_frame_facts(frames, background=previews[-1]["video_spec"]["background"]),
         "audio_available_to_model": bool(getattr(caps, "understands_video_audio", False)),
     }
-
-    if len(previews) == 1 and supports_video:
-        spec = previews[0]["video_spec"]
-        bounds = previews[0]["scope"]["source_range_seconds"]
-        duration_seconds = float(bounds["end"] - bounds["start"])
-        if duration_seconds <= 60.0:
-            try:
-                video_bytes = await render_preview(spec)
-            except ScrubTargetError:
-                video_bytes = b""
-            if video_bytes and len(video_bytes) <= 12 * 1024 * 1024:
-                video_sha = hashlib.sha256(video_bytes).hexdigest()
-                video_media = MediaInput(
-                    type=MediaInputType.VIDEO,
-                    mime="video/mp4",
-                    caption=(
-                        "Full saved composition video (watch continuous narrative flow, motion, transitions, "
-                        "and readability from start to finish; read audio_windows and diagnostics in JSON for loudness and sound)."
-                    ),
-                    data_url="data:video/mp4;base64," + base64.b64encode(video_bytes).decode("ascii"),
-                )
-                evidence["sheet_sha256"] = video_sha
-                evidence["visual_evidence_mode"] = "native_video_stream"
-                return (video_media,), evidence
 
     width, height = 640, 382
     columns = min(len(frames), 2)
@@ -760,12 +781,12 @@ def composition_diagnostics(content: CompositionContent, spec: dict[str, Any]) -
 
 def _layout_checks(spec):
     """Compare native static layout boxes in their visible half-open frame windows."""
-    checks, texts = [], []
+    checks, texts, cards = [], [], []
     transitions = spec.get("transitions") or []
     for track in spec.get("tracks", []):
         for clip in track["clips"]:
             obj = clip["object"]
-            if obj["kind"] not in {"text", "shape"} or obj.get("opacity") == 0:
+            if obj["kind"] not in {"text", "shape", "image", "web"} or obj.get("opacity") == 0:
                 continue
             box, tr = obj["layout"], obj.get("transform", {})
             x, y, w, h = (box[k] for k in ("x", "y", "width", "height"))
@@ -777,6 +798,10 @@ def _layout_checks(spec):
             xs, ys = zip(*corners)
             bounds = left, top, right, bottom = min(xs), min(ys), max(xs), max(ys)
             cid, start, end = clip["clip_id"], clip["start_frame"], clip["end_frame"]
+            if obj["kind"] in {"image", "web"}:
+                if (w, h) != (spec["width"], spec["height"]) and (w * h) < (spec["width"] * spec["height"] * 0.85):
+                    cards.append((cid, start, end, bounds))
+                continue
             if (w, h) != (spec["width"], spec["height"]) and (
                 left < 0 or top < 0 or right > spec["width"] or bottom > spec["height"]
             ):
@@ -790,6 +815,13 @@ def _layout_checks(spec):
                     ):
                         checks.append({"kind":"overlap", "clip_ids":[other,cid], "frames":[a,z]})
                 texts.append((cid,start,end,bounds))
+    for tid, tstart, tend, (tl, tt, tr_, tb) in texts:
+        for cid, cstart, cend, (cl, ct, cr, cb) in cards:
+            a, z = max(tstart, cstart), min(tend, cend)
+            ix = min(tr_, cr) - max(tl, cl)
+            iy = min(tb, cb) - max(tt, ct)
+            if a < z and ix > 8 and iy > 8:
+                checks.append({"kind": "text_over_card", "clip_ids": [tid, cid], "frames": [a, z]})
     return checks
 
 

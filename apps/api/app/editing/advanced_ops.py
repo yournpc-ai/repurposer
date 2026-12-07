@@ -326,7 +326,49 @@ def build_insert_visual_ops(
         )
     crop_obj = CropBox(**crop) if crop is not None else None
     transform = Transform(flip_x=flip_x, flip_y=flip_y)
-    resolved_fit = fit or ("cover" if (layout_preset in {"fullscreen", "split_left", "split_right", "split_top", "split_bottom"} or frame_obj or crop_obj) else ("cover" if not is_video else "cover"))
+    is_web_image = not is_video and bool(
+        source_meta.get("web_snapshot_id")
+        or source_meta.get("view_id")
+        or source_meta.get("origin") in {"web_view", "web_capture"}
+    )
+    media_w = source_meta.get("width") or (source_meta.get("media") or {}).get("width")
+    media_h = source_meta.get("height") or (source_meta.get("media") or {}).get("height")
+    crop_warning: str | None = None
+    if is_web_image and fit is None and crop_obj is None and layout_preset != "fullscreen":
+        resolved_fit = "contain"
+        # Shrink/center framed card box to match screenshot natural aspect ratio so rounded border & shadow hug the UI cleanly.
+        if frame_obj is not None and media_w and media_h and media_h > 0 and layout.height > 0:
+            nat_ar = float(media_w) / float(media_h)
+            box_ar = float(layout.width) / float(layout.height)
+            if abs(nat_ar - box_ar) / max(nat_ar, box_ar) > 0.02:
+                if box_ar > nat_ar:
+                    fitted_w = max(16.0, round(layout.height * nat_ar, 2))
+                    layout = LayoutBox(
+                        x=round(layout.x + (layout.width - fitted_w) / 2.0, 2),
+                        y=layout.y,
+                        width=fitted_w,
+                        height=layout.height,
+                    )
+                else:
+                    fitted_h = max(16.0, round(layout.width / nat_ar, 2))
+                    layout = LayoutBox(
+                        x=layout.x,
+                        y=round(layout.y + (layout.height - fitted_h) / 2.0, 2),
+                        width=layout.width,
+                        height=fitted_h,
+                    )
+    else:
+        resolved_fit = fit or "cover"
+        if is_web_image and resolved_fit == "cover" and crop_obj is None and media_w and media_h and media_h > 0 and layout.height > 0:
+            nat_ar = float(media_w) / float(media_h)
+            box_ar = float(layout.width) / float(layout.height)
+            mismatch = max(nat_ar / box_ar, box_ar / nat_ar)
+            if mismatch > 1.2:
+                crop_warning = (
+                    f"Web UI image ({int(media_w)}x{int(media_h)}, AR={nat_ar:.2f}) placed with fit='cover' into "
+                    f"box AR={box_ar:.2f} (mismatch {mismatch:.2f}x); top/bottom or side UI headers may be cropped. "
+                    "Prefer omitting fit or using fit='contain'."
+                )
     clip_id = f"visual_{identity[:12]}"
     object_id = f"obj_{identity[:12]}"
     scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
@@ -427,6 +469,7 @@ def build_insert_visual_ops(
         "start_seconds": start / rate,
         "end_seconds": end / rate,
         "playback_rate": playback_rate,
+        **({"crop_warning": crop_warning} if crop_warning else {}),
     }
 
 

@@ -33,12 +33,29 @@ async function withPageSlot<T>(run: () => Promise<T>) {
   }
 }
 
-async function encode(file: string, fps: VideoSpec["fps"], draw: (write: (png: Buffer) => Promise<void>) => Promise<void>) {
+export type RenderRangeOptions = {
+  scale?: number;
+  crf?: number;
+  preset?: string;
+  frameStep?: number;
+};
+
+async function encode(
+  file: string,
+  fps: VideoSpec["fps"],
+  draw: (write: (png: Buffer) => Promise<void>) => Promise<void>,
+  options: Pick<RenderRangeOptions, "crf" | "preset" | "scale"> = {},
+) {
   const { ffmpeg } = await mediaBinaries();
+  const vf = options.scale && options.scale < 1
+    ? "scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709"
+    : "scale=out_color_matrix=bt709";
+  const crf = String(options.crf ?? 18);
+  const preset = options.preset ?? "veryfast";
   const child = spawn(ffmpeg, ["-nostdin", "-hide_banner", "-v", "error", "-f", "image2pipe", "-c:v", "png",
     "-framerate", `${fps.num}/${fps.den}`, "-threads", "1", "-i", "pipe:0", "-an",
-    "-vf", "scale=out_color_matrix=bt709", "-c:v", "libx264", "-threads", "2", "-bf", "0", "-preset", "veryfast",
-    "-crf", "18", "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+    "-vf", vf, "-c:v", "libx264", "-threads", "2", "-bf", "0", "-preset", preset,
+    "-crf", crf, "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
     "-movie_timescale", String(fps.num), "-video_track_timescale", String(fps.num), "-y", file],
   { stdio: ["pipe", "ignore", "pipe"] });
   let stderr = "", streamError: Error | undefined;
@@ -137,28 +154,33 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
   function capture(...args: Parameters<typeof captureWindows>) {
     return withPageSlot(() => captureWindows(...args));
   }
-  async function renderRange(start: number, end: number, file: string) {
+  async function renderRange(start: number, end: number, file: string, options: RenderRangeOptions = {}) {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start || start < 0 || end > manifest.duration_frames)
       throw new RangeError("Invalid render range");
+    const step = Math.max(1, Math.floor(options.frameStep ?? 1));
+    const allFrames: number[] = [];
+    for (let f = start; f < end; f += step) allFrames.push(f);
+    if (!allFrames.length) allFrames.push(start);
+    const outFps = { num: spec.fps.num, den: spec.fps.den * step };
     const temp = await fs.mkdtemp(path.join(scratch, "shards-"));
     try {
-      const count = Math.min(pageLimit, Math.ceil((end - start) / 30));
-      const shards = Array.from({ length: count }, (_, i) => ({
-        first: start + Math.floor(i * (end - start) / count), last: start + Math.floor((i + 1) * (end - start) / count),
-        name: "shard-" + i + ".mp4",
-      }));
-      const jobs = await Promise.allSettled(shards.map(shard => {
-        const frames = Array.from({ length: shard.last - shard.first }, (_, i) => i + shard.first);
-        return withPageSlot(() => encode(path.join(temp, shard.name), spec.fps, write =>
-          captureWindows(frames, async (frame, png) => {
+      const count = Math.min(pageLimit, Math.max(1, Math.ceil(allFrames.length / 30)));
+      const shards = Array.from({ length: count }, (_, i) => {
+        const lo = Math.floor(i * allFrames.length / count);
+        const hi = Math.floor((i + 1) * allFrames.length / count);
+        return { frames: allFrames.slice(lo, hi), name: "shard-" + i + ".mp4" };
+      }).filter(s => s.frames.length > 0);
+      const jobs = await Promise.allSettled(shards.map(shard =>
+        withPageSlot(() => encode(path.join(temp, shard.name), outFps, write =>
+          captureWindows(shard.frames, async (frame, png) => {
             await observe.frame?.(frame, png);
             await write(png);
-          })));
-      }));
+          }, { scale: options.scale }), { crf: options.crf, preset: options.preset, scale: options.scale })),
+      ));
       for (const job of jobs) if (job.status === "rejected") throw job.reason;
-      const { num, den } = spec.fps;
-      const us = (f: number) => Math.round(f * den * 1e6 / num);
-      const lines = shards.map(s => `file ${s.name}\nduration ${(us(s.last) - us(s.first)) / 1e6}`);
+      const { num, den } = outFps;
+      const us = (n: number) => Math.round(n * den * 1e6 / num);
+      const lines = shards.map(s => `file ${s.name}\nduration ${us(s.frames.length) / 1e6}`);
       await fs.writeFile(path.join(temp, "list"), lines.join("\n") + "\n");
       await runFfmpeg(["-v", "error", "-f", "concat", "-safe", "1", "-i", "list", "-c:v", "copy", "-an",
         "-video_track_timescale", String(num), "-movie_timescale", String(num), "-y", path.resolve(file)], temp);

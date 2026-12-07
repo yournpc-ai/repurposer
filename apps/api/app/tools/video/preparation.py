@@ -316,9 +316,12 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
                 "view": view,
             }
         return resource
+    width = meta.get("width") or (meta.get("media") or {}).get("width")
+    height = meta.get("height") or (meta.get("media") or {}).get("height")
     resource.update({
-        "width": meta.get("width") or (meta.get("media") or {}).get("width"),
-        "height": meta.get("height") or (meta.get("media") or {}).get("height"),
+        "width": width,
+        "height": height,
+        **({"aspect_ratio": round(float(width) / float(height), 3)} if width and height else {}),
         "origin": meta.get("origin"),
     })
     if meta.get("reference_role"):
@@ -361,7 +364,16 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
     else:
         resource["consumption"] = f"{snapshot.kind}_object"
     if "audio_profile" in meta:
-        resource["audio_profile"] = audio_profile_summary(meta["audio_profile"])
+        profile = meta["audio_profile"]
+        duration_s = float(profile.get("duration_s") or 0.0)
+        window_end = min(duration_s, 45.0) if duration_s > 45.0 else None
+        summary = audio_profile_summary(profile, 0.0, window_end, limit=24)
+        if window_end is not None:
+            sections = profile.get("sections") or []
+            summary["sections"] = sections[:24]
+            summary["sections_count"] = len(sections)
+            summary["onset_window_seconds"] = [0.0, round(window_end, 3)]
+        resource["audio_profile"] = summary
     if snapshot.kind in {"audio", "video"} and snapshot.duration_ticks:
         # The source range uses the fixed media clock.
         resource["clip_source"] = {

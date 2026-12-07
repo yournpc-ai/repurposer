@@ -342,17 +342,38 @@ class ConversationContext:
         selected, omitted = select_items(items, current_turn=self.turn_id, valid_turns=valid_turns,
             keys=snapshot.keys if snapshot else frozenset(), skill_reference=self.skill_reference,
             budget=max(0, budget - used - 3000), held_calls=self.held_calls, active_skills=skills)
-        # History and fresh tool results share a two-observation image budget.
-        slots = 2 - sum(
+        # History and fresh tool results share a bounded media budget.
+        # Never re-hydrate obsolete preview media from superseded composition versions,
+        # and drop historical preview media whenever the current turn already holds fresh media.
+        current_keys = snapshot.keys if snapshot else frozenset()
+        has_current_composition = any(k.startswith("composition:") for k in current_keys)
+        fresh_media_count = sum(
             message.get("role") == "tool" and isinstance(message.get("content"), list)
             for message in assembled_messages
         )
+        slots = 2 - fresh_media_count
+        preview_media_retained = 0
         for item in reversed(selected):
             if item.get("media_refs"):
-                if slots <= 0:
+                is_preview = item.get("tool") in {"preview", "preview_range"}
+                base_versions = item.get("base_versions") or []
+                obsolete_preview = (
+                    is_preview
+                    and has_current_composition
+                    and bool(base_versions)
+                    and not set(base_versions).issubset(current_keys)
+                )
+                drop_preview = (
+                    is_preview
+                    and (obsolete_preview or fresh_media_count > 0 or preview_media_retained >= 1)
+                )
+                if drop_preview or slots <= 0:
                     item["media_refs"] = []
                     item["text"] = item.get("project_text") or item["text"]
-                slots -= 1
+                else:
+                    slots -= 1
+                    if is_preview:
+                        preview_media_retained += 1
         images, media_notes = await self._media(selected)
         # Reuse the single wire projection for actual media content parts.
         from app.agents.tool_loop import observation_wire_content
