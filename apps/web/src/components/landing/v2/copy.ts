@@ -158,6 +158,17 @@ const ZH_COPY: LandingKeptCopy = {
     closeLightbox: "关闭预览",
     items: [
       {
+        id: "pulseflow-launch",
+        category: "极简 App 发布",
+        title: "PulseFlow 极简 App 上线宣传片",
+        prompt:
+          "帮我做一支 20 秒的个人效率工具 App 上线宣传片，名字叫 PulseFlow，主打极速日程与深度专注，高级极简风格，直接帮我做完导出。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-e5a5480d.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-poster-e0cb5b34.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
         id: "shaders-launch",
         category: "节奏新品发布",
         title: "Shaders 节奏新品发布大片",
@@ -443,6 +454,17 @@ const EN_COPY: LandingKeptCopy = {
     promptLabel: "Starting direction",
     closeLightbox: "Close preview",
     items: [
+      {
+        id: "pulseflow-launch",
+        category: "Minimal App Launch",
+        title: "PulseFlow — Minimal App Launch",
+        prompt:
+          "Make a 20-second launch promo film for a personal productivity app called PulseFlow, highlighting fast scheduling and deep focus in a sleek minimalist style—finish and export it directly.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-e5a5480d.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-poster-e0cb5b34.webp`,
+        galleryItemId: "product-promo",
+      },
       {
         id: "shaders-launch",
         category: "Beat-Driven Launch",

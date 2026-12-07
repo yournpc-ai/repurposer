@@ -62,6 +62,11 @@ SHOWCASE_PRESENTATION = {
         "Open on the turntable, follow the stylus into the groove, then show the record size and the piece printed on its label.",
         "从唱盘硬件切入，跟随唱针进入音槽，收尾呈现唱片规格与盘标曲目。",
     ),
+    "product-promo-pulseflow-launch": (
+        "Minimal app launch", "极简 App 发布",
+        "Zero external footage—cut five acts to measured beats with emerald pulse graphics, dark glass scheduling UI, a breathing 25:00 focus ring, a 3-column feature lockup, and a crisp launch CTA.",
+        "零外部素材，全程代码动效踩实测重拍：翡翠脉冲开场、暗黑玻璃态极速日程界面、25:00 同心呼吸专注环、三栏能力并置与 App Store 胶囊落版。",
+    ),
     "product-promo-shaders-launch": (
         "Beat-driven launch", "节奏新品发布",
         "Zero voiceover—drive the cut on live-band drums and bass, alternating real live website captures with code-authored shader motion B-roll, masked PiP, whip-pan transitions, and kinetic type.",
@@ -116,6 +121,27 @@ SECTION_ALIASES = {
 
 
 DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
+    {
+        "slug": "product-promo-pulseflow-launch",
+        "section": "beat-launch",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-pulseflow-launch-e5a5480d.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-pulseflow-launch-poster-e0cb5b34.webp",
+        "title": "PulseFlow — Minimal App Launch",
+        "title_zh": "PulseFlow 极简 App 上线宣传片",
+        "prompt": (
+            "Make a 20-second launch promo film for a personal productivity app called PulseFlow, "
+            "highlighting fast scheduling and deep focus in a sleek minimalist style—finish and export it directly."
+        ),
+        "prompt_zh": (
+            "帮我做一支 20 秒的个人效率工具 App 上线宣传片，名字叫 PulseFlow，主打极速日程与深度专注，高级极简风格，直接帮我做完导出。"
+        ),
+        "preserve_prompt": True,
+        "featured": True,
+        "sort_order": 8,
+        "published": True,
+        "template_reference": None,
+    },
     {
         "slug": "product-promo-shaders-launch",
         "section": "beat-launch",
@@ -289,8 +315,11 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
 
 def showcase_seed_row(row: dict) -> dict:
     tag, tag_zh, technique, technique_zh = SHOWCASE_PRESENTATION[row["slug"]]
+    data = {k: v for k, v in row.items() if k != "preserve_prompt"}
+    if row.get("preserve_prompt"):
+        return {**data, "style_tag": tag, "style_tag_zh": tag_zh}
     return {
-        **row, "style_tag": tag, "style_tag_zh": tag_zh,
+        **data, "style_tag": tag, "style_tag_zh": tag_zh,
         "prompt": row["prompt"].splitlines()[0] + "\nEdit (optional): [optional:" + technique + "]",
         "prompt_zh": row["prompt_zh"].splitlines()[0] + "\n剪辑方式（可选）：[optional:" + technique_zh + "]",
     }

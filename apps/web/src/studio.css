@@ -167,7 +167,8 @@
   pointer-events: auto;
 }
 @media (hover: none) {
-  .demo-preview__overlay { opacity: 1; background: transparent; place-items: end; padding: 8px; }
+  .demo-preview__overlay { opacity: 1; background: transparent; justify-content: flex-end; padding: 8px; }
+  .demo-preview__prompt { display: none; }
   .demo-preview__audio { opacity: 1; pointer-events: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
