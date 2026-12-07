@@ -159,10 +159,17 @@ function Home() {
     }
   }, [skillVersionPrefill, skillOptions, handlePrefill, t])
 
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
+
   return (
     <div ref={scrollRef} inert={!!sharing} aria-busy={!!sharing} className="h-full overflow-y-auto">
       <section className="ui-as-start">
-        <h1 className="ui-as-start__title">{t("home.heroQuestion")}</h1>
+        <h1 className="ui-as-start__title">
+          <span>{t("home.heroGreeting")}</span>
+          <br className="sm:hidden" />
+          {!isZh && <span className="hidden sm:inline"> </span>}
+          <span>{t("home.heroPrompt")}</span>
+        </h1>
         <div className="ui-as-start__composer">
           <HomeComposer
             reference={referenceDemo ? { demo: referenceDemo, remove: () => setReferenceDemo(null) } : undefined}

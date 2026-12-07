@@ -75,6 +75,7 @@ import {
   ScanIcon,
   Search01Icon,
   Settings01Icon,
+  Share08Icon,
   SidebarLeftIcon,
   SidebarRightIcon,
   SlidersHorizontalIcon,
@@ -200,6 +201,7 @@ export const Save = createAppIcon(FloppyDiskIcon, "Save")
 export const Scan = createAppIcon(ScanIcon, "Scan")
 export const Search = createAppIcon(Search01Icon, "Search")
 export const Settings = createAppIcon(Settings01Icon, "Settings")
+export const Share2 = createAppIcon(Share08Icon, "Share2")
 export const SlidersHorizontal = createAppIcon(SlidersHorizontalIcon, "SlidersHorizontal")
 export const Sparkles = createAppIcon(SparklesIcon, "Sparkles")
 export const Square = createAppIcon(StopIcon, "Square")

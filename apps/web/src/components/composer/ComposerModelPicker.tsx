@@ -27,6 +27,7 @@ export function ComposerModelPicker({ selection, effort, onEffortChange, disable
   const models = catalog.models.map(id => {
     const flash = id === "MiniMax-M3.1-Flash"
     const rate = catalog.output_usd_per_million[id]
+    const creditsRate = catalog.output_credits_per_million?.[id]
     return {
       id,
       name: flash ? "M3.1 Flash" : "M4",
@@ -37,6 +38,7 @@ export function ComposerModelPicker({ selection, effort, onEffortChange, disable
       quality: flash ? 4 : 5,
       cost: Math.max(1, Math.round(5 * rate / maxRate)),
       pricePerM: rate,
+      creditsPerM: creditsRate,
     }
   })
   return <ModelPicker

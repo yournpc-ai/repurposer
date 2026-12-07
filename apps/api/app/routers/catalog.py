@@ -116,17 +116,29 @@ async def get_font_file(font_id: str):
 
 
 @router.get("/composer-models")
-async def composer_models():
+async def composer_models(db: DBDep):
+    from app.platform.billing import credits_at_ratio
+    from app.platform.configs import get_config
     from app.providers.llm.minimax import price_tokens
     from app.pipeline.music import USER_MODEL
     from app.providers.voice import tts_model
 
     models = get_args(ChatModel)
     enabled = settings.llm_provider == "minimax" and settings.minimax_model in models
+    usd_per_million = (
+        {model: price_tokens(0, 1_000_000, model=model) for model in models} if enabled else {}
+    )
+    ratio = await get_config(db, "credits.per_cost_usd") if enabled else 0
+    credits_per_million = (
+        {model: credits_at_ratio(usd, ratio) for model, usd in usd_per_million.items()}
+        if enabled
+        else {}
+    )
     return {
         "models": models if enabled else [],
         "default_model": settings.minimax_model if enabled else None,
-        "output_usd_per_million": {model: price_tokens(0, 1_000_000, model=model) for model in models} if enabled else {},
+        "output_usd_per_million": usd_per_million,
+        "output_credits_per_million": credits_per_million,
         "media": {"music": USER_MODEL, "video": settings.minimax_video_model,
                  "voice": tts_model(), "image": "image-01"},
     }

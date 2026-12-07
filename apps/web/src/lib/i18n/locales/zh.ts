@@ -189,6 +189,8 @@ const zh: Resources = {
   home: {
     newChat: "新对话",
     heroQuestion: "你好，我是 Rookie，今天想做点什么？",
+    heroGreeting: "你好，我是 Rookie，",
+    heroPrompt: "今天想做点什么？",
     placeholderPrompts: [
       "描述你想做的视频，或输入 @ 引用素材。",
       "根据我的官网链接，做一支暖黑影棚风产品宣传片",
@@ -462,6 +464,7 @@ const zh: Resources = {
       extended: "增强思考",
       relative: "模型定位的相对分档",
       rate: "{{price}} / 百万输出 tokens",
+      creditRate: "{{credits}} 积分 / 百万输出 tokens",
       varies: "依任务而定",
       empty: "暂无可用模型",
       title: "对话模型",
@@ -554,6 +557,7 @@ const zh: Resources = {
       topic: "你想做什么主题？",
       unavailable: "这支样片暂时无法观看。",
       copyLink: "复制链接",
+      share: "分享",
       linkCopied: "链接已复制",
       openPage: "打开详情页播放",
       playSound: "播放声音",

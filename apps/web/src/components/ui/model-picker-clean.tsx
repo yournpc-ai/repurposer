@@ -30,6 +30,8 @@ export type PickerModel = {
   cost?: number;
   /** Price per million output tokens, in dollars */
   pricePerM?: number;
+  /** Price per million output tokens, in platform credits */
+  creditsPerM?: number;
 };
 
 export type ModelEffort = "medium" | "high" | "xhigh" | "max";
@@ -269,7 +271,7 @@ export function ModelPicker({
   side = "bottom",
   className,
 }: ModelPickerProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const uid = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -444,10 +446,20 @@ export function ModelPicker({
 
   /* ---------- What the last row says ---------- */
 
+  const credits = finite(lit?.creditsPerM);
   const price = finite(lit?.pricePerM);
-  const rolled = useRolling({ price: price ?? 0 }, 560);
-  const caption = price === undefined ? lit?.description : t("composer.modelPicker.rate", { price: dollars(rolled.price ?? price, price) });
-  const spoken = price === undefined ? lit?.description : t("composer.modelPicker.rate", { price: dollars(price, price) });
+  const rolled = useRolling({ credits: credits ?? 0, price: price ?? 0 }, 560);
+  const fmtCredits = (value: number) => new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language).format(Math.round(value));
+  const caption = credits !== undefined
+    ? t("composer.modelPicker.creditRate", { credits: fmtCredits(rolled.credits ?? credits) })
+    : price === undefined
+      ? lit?.description
+      : t("composer.modelPicker.rate", { price: dollars(rolled.price ?? price, price) });
+  const spoken = credits !== undefined
+    ? t("composer.modelPicker.creditRate", { credits: fmtCredits(credits) })
+    : price === undefined
+      ? lit?.description
+      : t("composer.modelPicker.rate", { price: dollars(price, price) });
 
   // Ids by position – a model id may hold spaces or slashes, which an element id can't
   const activeId = models[active] ? `${uid}-opt-${active}` : undefined;

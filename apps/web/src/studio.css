@@ -162,6 +162,10 @@
   transition: opacity 150ms ease;
 }
 .demo-preview__audio { pointer-events: none; }
+.demo-preview__audio .ui-icbc { --ui-icbc-pressed: var(--ui-icbc-surface); }
+.demo-preview__audio .ui-icbc[data-variant="secondary"][aria-pressed="true"] {
+  box-shadow: var(--ui-icbc-shadow);
+}
 .demo-preview:is(:hover, :focus-within) :is(.demo-preview__overlay, .demo-preview__audio) {
   opacity: 1;
   pointer-events: auto;

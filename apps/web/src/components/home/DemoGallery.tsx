@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 
-import { ChevronLeft, ChevronRight, Copy, Maximize2, Volume2, VolumeX } from "@/components/ui/icons"
+import { ChevronLeft, ChevronRight, Share2, Volume2, VolumeX } from "@/components/ui/icons"
 import { toast } from "sonner"
 
 import { IconButton } from "@/components/ui/icon-button-clean"
@@ -168,32 +168,30 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
         />
       </div>
       {demo.slug && (
-        <div className="demo-preview__audio absolute right-2 bottom-2 flex items-center gap-1.5">
+        <div className="demo-preview__audio absolute right-2 bottom-2">
           <IconButton
-            label={t("recipes.shelf.copyLink")}
+            label={t("recipes.shelf.share")}
             variant="secondary"
-            icon={<Copy />}
-            onClick={(event) => {
-              event.stopPropagation()
-              const url = `${window.location.origin}/s/${encodeURIComponent(demo.slug)}`
-              if (!navigator.clipboard) return
-              void navigator.clipboard.writeText(url).then(
-                () => toast.success(t("recipes.shelf.linkCopied")),
-                () => {},
-              )
-            }}
-          />
-          <a
-            href={`/s/${encodeURIComponent(demo.slug)}`}
-            aria-label={`${t("recipes.shelf.openPage")} · ${displayTitle}`}
+            icon={<Share2 />}
             onClick={(event) => {
               event.stopPropagation()
               if (video.current) video.current.muted = true
+              const url = `${window.location.origin}/s/${encodeURIComponent(demo.slug)}`
+              const openSharePage = () => {
+                window.open(url, "_blank", "noopener,noreferrer")
+              }
+              if (navigator.clipboard) {
+                void navigator.clipboard.writeText(url).then(
+                  () => toast.success(t("recipes.shelf.linkCopied"), {
+                    action: { label: t("recipes.shelf.openPage"), onClick: openSharePage },
+                  }),
+                  openSharePage,
+                )
+              } else {
+                openSharePage()
+              }
             }}
-            className="inline-flex size-8 items-center justify-center rounded-md border border-subtle bg-background/90 text-foreground shadow-xs backdrop-blur-sm transition-colors hover:bg-background focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <Maximize2 className="size-4" />
-          </a>
+          />
         </div>
       )}
     </article>

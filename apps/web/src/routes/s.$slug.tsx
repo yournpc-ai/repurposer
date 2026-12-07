@@ -108,8 +108,7 @@ export function ShowcasePage({ demo }: { demo: Demo }) {
           {tag && <p className="mt-1 text-sm text-muted-foreground">{tag}</p>}
         </header>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button type="button" variant="secondary" disabled={!hydrated} onClick={handleCopyLink}>
-            <Copy className="size-4" />
+          <Button type="button" variant="secondary" icon={<Copy />} disabled={!hydrated} onClick={handleCopyLink}>
             {t("recipes.shelf.copyLink")}
           </Button>
           <Button type="button" disabled={!hydrated} onClick={handleMakeSimilar}>

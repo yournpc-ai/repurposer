@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/api"
 export interface ComposerModelCatalog {
   models: string[]
   output_usd_per_million: Record<string, number>
+  output_credits_per_million?: Record<string, number>
   default_model: string | null
   media: Record<"music" | "video" | "voice" | "image", string>
 }

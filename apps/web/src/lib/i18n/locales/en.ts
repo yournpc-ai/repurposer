@@ -201,6 +201,8 @@ const en = {
   home: {
     newChat: "New chat",
     heroQuestion: "Hi, I'm Rookie. What would you like to make?",
+    heroGreeting: "Hi, I'm Rookie.",
+    heroPrompt: "What would you like to make?",
     placeholderPrompts: [
       "Describe what you want to make, or type @ to reference assets.",
       "Make a warm obsidian studio promo from my website URL",
@@ -475,6 +477,7 @@ const en = {
       extended: "Extended thinking",
       relative: "Relative model tiers",
       rate: "{{price}} / 1M output tokens",
+      creditRate: "{{credits}} credits / 1M output tokens",
       varies: "Varies",
       empty: "No models available",
       title: "Chat model",
@@ -566,6 +569,7 @@ const en = {
       topic: "What’s your video about?",
       unavailable: "This video is currently unavailable.",
       copyLink: "Copy link",
+      share: "Share",
       linkCopied: "Link copied",
       openPage: "Open full player",
       playSound: "Play sound",
