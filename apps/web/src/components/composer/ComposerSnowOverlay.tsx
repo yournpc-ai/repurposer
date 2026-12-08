@@ -24,7 +24,7 @@ const FALL_BAND_HEIGHT = 156
 const BASELINE_OVERLAP = 10
 const CANVAS_HEIGHT = FALL_BAND_HEIGHT + BASELINE_OVERLAP
 const BIN_PX = 4
-const MAX_SNOW_HEIGHT = 8.5
+const MAX_SNOW_HEIGHT = 4.8
 const CORNER_INSET = 18
 /** Maximum height delta between adjacent 4px bins before snow gently avalanches (preserves bumpy micro-relief!) */
 const ANGLE_OF_REPOSE = 1.45
@@ -45,6 +45,16 @@ function hashBin(i: number): number {
   const x = Math.sin(i * 127.1 + 311.7) * 43758.5453123
   return x - Math.floor(x)
 }
+
+// Fixed grains taper into the glass from each corner. One SVG path keeps the texture still.
+const frostGrains = Array.from({ length: 280 }, (_, i) => {
+  const angle = hashBin(i * 4) * Math.PI / 2
+  const distance = hashBin(i * 4 + 1)
+  const x = Math.cos(angle) * distance * 118
+  const y = Math.sin(angle) * distance * 62
+  const size = 0.45 + hashBin(i * 4 + 2) * (1.1 - distance * 0.8)
+  return `M${x.toFixed(1)} ${y.toFixed(1)}l${size.toFixed(2)} -0.3v${size.toFixed(2)}z`
+}).join(" ")
 
 /**
  * Lightweight Canvas2D snowfall + 1D snowbank accumulation + typing snow-burst overlay
@@ -122,9 +132,9 @@ export function ComposerSnowOverlay() {
         const x = i * BIN_PX
         const edgeMask = cornerEnvelope(x, width)
         const macroMound =
-          2.1 +
-          Math.sin(i * 0.14 + 0.5) * 1.05 +
-          Math.cos(i * 0.41 + 1.9) * 0.85 +
+          1.65 +
+          Math.sin(i * 0.14 + 0.5) * 0.65 +
+          Math.cos(i * 0.41 + 1.9) * 0.52 +
           Math.sin(i * 0.89 + 0.2) * 0.52
         const textured = macroMound * (0.68 + 0.38 * relief[i])
         next[i] = Math.max(0, textured * edgeMask)
@@ -133,19 +143,21 @@ export function ComposerSnowOverlay() {
     }
 
     function spawnFlake(randomY: boolean): Flake {
+      // Near flakes catch more light and settle a little faster (CSS pixels per second).
+      const depth = Math.random()
       return {
         x: Math.random() * width,
         y: randomY ? Math.random() * FALL_BAND_HEIGHT : -4 - Math.random() * 28,
-        r: 0.85 + Math.random() * 1.45,
-        vy: 0.26 + Math.random() * 0.52,
-        vx: (Math.random() - 0.5) * 0.22,
+        r: 0.55 + depth * 1.05,
+        vy: 6 + depth * 12,
+        vx: (Math.random() - 0.5) * 4,
         phase: Math.random() * Math.PI * 2,
-        alpha: 0.35 + Math.random() * 0.55,
+        alpha: 0.52 + depth * 0.36 + Math.random() * 0.12,
       }
     }
 
     function syncFlakeCount() {
-      const target = Math.max(28, Math.min(68, Math.round(width / 12)))
+      const target = Math.max(18, Math.min(55, Math.round(width / 15)))
       while (flakes.length < target) flakes.push(spawnFlake(true))
       if (flakes.length > target) flakes.length = target
     }
@@ -277,7 +289,10 @@ export function ComposerSnowOverlay() {
     })
 
     const resizeObs =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => resize()) : null
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+            resize()
+            if (reduced) drawFrame(0)
+          }) : null
     resizeObs?.observe(host)
 
     const visObs =
@@ -312,7 +327,7 @@ export function ComposerSnowOverlay() {
       }
     }
 
-    function drawFrame(timeSec: number) {
+    function drawFrame(timeSec: number, elapsed = 0) {
       const ctx = canvas!.getContext("2d")
       if (!ctx) return
 
@@ -324,8 +339,8 @@ export function ComposerSnowOverlay() {
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i]
         if (!reduced) {
-          f.y += f.vy
-          f.x += f.vx + Math.sin(timeSec * 0.9 + f.phase) * 0.18
+          f.y += f.vy * elapsed
+          f.x += (f.vx + Math.sin(timeSec * 0.55 + f.phase) * 4) * elapsed
           if (f.x < -4) f.x = width + 4
           if (f.x > width + 4) f.x = -4
         }
@@ -359,14 +374,14 @@ export function ComposerSnowOverlay() {
           continue
         }
 
-        const topFade = Math.min(1, Math.max(0, f.y / 38))
+        const topFade = Math.min(1, Math.max(0, f.y / 24))
         const alpha = f.alpha * topFade
         if (alpha <= 0.01) continue
 
         ctx.beginPath()
         ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2)
         ctx.fillStyle = isDark
-          ? `rgba(236, 244, 250, ${(alpha * 0.85).toFixed(3)})`
+          ? `rgba(255, 255, 255, ${alpha.toFixed(3)})`
           : `rgba(126, 148, 166, ${(alpha * 0.55).toFixed(3)})`
         ctx.fill()
       }
@@ -383,9 +398,9 @@ export function ComposerSnowOverlay() {
       if (avgSnow > 0.04) {
         const grad = ctx.createLinearGradient(0, FALL_BAND_HEIGHT - MAX_SNOW_HEIGHT, 0, FALL_BAND_HEIGHT + 2)
         if (isDark) {
-          grad.addColorStop(0, "rgba(244, 249, 253, 0.94)")
-          grad.addColorStop(0.65, "rgba(214, 226, 236, 0.84)")
-          grad.addColorStop(1, "rgba(182, 198, 210, 0.32)")
+          grad.addColorStop(0, "rgb(255, 255, 255)")
+          grad.addColorStop(0.72, "rgb(244, 248, 252)")
+          grad.addColorStop(1, "rgba(184, 204, 222, 0.82)")
         } else {
           grad.addColorStop(0, "rgba(255, 255, 255, 0.96)")
           grad.addColorStop(0.7, "rgba(218, 229, 238, 0.92)")
@@ -462,8 +477,8 @@ export function ComposerSnowOverlay() {
 
       // 4. Modulate subtle corner frost opacity gently with snowbank level
       if (frostRef.current) {
-        const frostNorm = Math.min(1, avgSnow / 3.8)
-        const baseFrost = isDark ? 0.22 : 0.16
+        const frostNorm = Math.min(1, avgSnow / 2.5)
+        const baseFrost = isDark ? 0.55 : 0.34
         frostRef.current.style.opacity = (frostNorm * baseFrost).toFixed(3)
       }
 
@@ -471,10 +486,13 @@ export function ComposerSnowOverlay() {
     }
 
     const start = performance.now()
+    let previousFrame = start
     const tick = (now: number) => {
       if (disposed) return
+      const elapsed = Math.max(0, Math.min((now - previousFrame) / 1000, 0.05))
+      previousFrame = now
       if (visible && (typeof document === "undefined" || !document.hidden)) {
-        drawFrame((now - start) / 1000)
+        drawFrame((now - start) / 1000, elapsed)
       }
       if (!reduced) {
         rafId = requestAnimationFrame(tick)
@@ -510,7 +528,7 @@ export function ComposerSnowOverlay() {
         }}
       />
 
-      {/* Delicate crystalline frost veins clinging inside top-right & bottom-right corners */}
+      {/* Delicate crystalline frost veins clinging inside the composer corners */}
       <div
         ref={frostRef}
         className="pointer-events-none absolute inset-0 overflow-hidden rounded-[22px] transition-opacity duration-500"
@@ -522,16 +540,21 @@ export function ComposerSnowOverlay() {
           className="h-full w-full text-slate-400 dark:text-slate-100"
         >
           <defs>
-            <radialGradient id={`${uid}-tr`} cx="98%" cy="10%" r="34%">
-              <stop offset="0%" stopColor="currentColor" stopOpacity="0.65" />
+            <g id={`${uid}-crystals`} fill="currentColor">
+              <path d={frostGrains} />
+              <path fill="none" stroke="currentColor" strokeWidth=".55" strokeOpacity=".72"
+                d="M3 2l28 21m-13-10 5 11m-9-14 12 2m-2 6 12-1M0 19l16 8m-7-4 2 7M19 0l14 14m-7-8 9 2m-4 3 1 6" />
+            </g>
+            <radialGradient id={`${uid}-tr`} cx="98%" cy="5%" r="22%">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.38" />
               <stop offset="55%" stopColor="currentColor" stopOpacity="0.16" />
               <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
             </radialGradient>
             <radialGradient id={`${uid}-br`} cx="98%" cy="94%" r="28%">
-              <stop offset="0%" stopColor="currentColor" stopOpacity="0.45" />
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.19" />
               <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
             </radialGradient>
-            <radialGradient id={`${uid}-tl`} cx="2%" cy="10%" r="22%">
+            <radialGradient id={`${uid}-tl`} cx="2%" cy="98%" r="22%">
               <stop offset="0%" stopColor="currentColor" stopOpacity="0.34" />
               <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
             </radialGradient>
@@ -539,13 +562,8 @@ export function ComposerSnowOverlay() {
           <rect width="600" height="120" fill={`url(#${uid}-tr)`} />
           <rect width="600" height="120" fill={`url(#${uid}-br)`} />
           <rect width="600" height="120" fill={`url(#${uid}-tl)`} />
-          {/* Fine crystalline frost filaments on right rim */}
-          <g stroke="currentColor" strokeOpacity="0.32" strokeWidth="0.6" fill="none">
-            <path d="M598 8 L576 24 M584 18 L580 34 M588 15 L566 16" />
-            <path d="M596 32 L572 48 M582 41 L570 40 M586 38 L584 56" />
-            <path d="M598 102 L578 88 M586 94 L574 98 M588 92 L586 78" />
-            <path d="M2 10 L20 22 M12 16 L16 30" />
-          </g>
+          <use href={`#${uid}-crystals`} transform="translate(600 0) scale(-1 1)" />
+          <use href={`#${uid}-crystals`} transform="translate(0 120) scale(.7 -.7)" opacity=".85" />
         </svg>
       </div>
     </div>
