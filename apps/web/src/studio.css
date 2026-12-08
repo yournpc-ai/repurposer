@@ -147,6 +147,7 @@
 }
 
 .home-gallery-categories[data-size="lg"][data-variant="tray"] {
+  --aui-radius: 999px;
   --ui-segc-fs: 14px;
   --ui-segc-pad: 4px;
   --ui-segc-px: 16px;

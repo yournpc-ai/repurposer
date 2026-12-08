@@ -297,7 +297,7 @@ function ShelfSkeleton() {
     <Loading className={galleryLayout} label={t("common.loading")}>
       <div className="flex justify-center py-3">
         <div className="h-10 w-full max-w-lg pointer-coarse:h-[52px]">
-          <Skeleton height="100%" radius="var(--radius-lg)" />
+          <Skeleton height="100%" radius={999} />
         </div>
       </div>
       <div className="grid gap-3 pt-3 pb-2 md:pt-5">
