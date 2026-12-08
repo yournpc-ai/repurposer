@@ -327,6 +327,22 @@ export function ComposerSnowOverlay() {
       }
     }
 
+    function paintFlake(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number, darkColor = "#fff") {
+      ctx.globalAlpha = alpha
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.fillStyle = isDark ? darkColor : "#c8c8c8"
+      ctx.fill()
+      if (!isDark) {
+        // A shaded lower edge makes the white face legible against the daylight canvas.
+        ctx.beginPath()
+        ctx.arc(x - r * 0.1, y - r * 0.22, r * 0.75, 0, Math.PI * 2)
+        ctx.fillStyle = "#f2f2f2"
+        ctx.fill()
+      }
+      ctx.globalAlpha = 1
+    }
+
     function drawFrame(timeSec: number, elapsed = 0) {
       const ctx = canvas!.getContext("2d")
       if (!ctx) return
@@ -378,12 +394,7 @@ export function ComposerSnowOverlay() {
         const alpha = f.alpha * topFade
         if (alpha <= 0.01) continue
 
-        ctx.beginPath()
-        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2)
-        ctx.fillStyle = isDark
-          ? `rgba(255, 255, 255, ${alpha.toFixed(3)})`
-          : `rgba(126, 148, 166, ${(alpha * 0.55).toFixed(3)})`
-        ctx.fill()
+        paintFlake(ctx, f.x, f.y, f.r, alpha)
       }
 
       if (!reduced) {
@@ -397,19 +408,21 @@ export function ComposerSnowOverlay() {
 
       if (avgSnow > 0.04) {
         const grad = ctx.createLinearGradient(0, FALL_BAND_HEIGHT - MAX_SNOW_HEIGHT, 0, FALL_BAND_HEIGHT + 2)
+        ctx.save()
         if (isDark) {
           grad.addColorStop(0, "rgb(255, 255, 255)")
           grad.addColorStop(0.72, "rgb(244, 248, 252)")
           grad.addColorStop(1, "rgba(184, 204, 222, 0.82)")
         } else {
-          grad.addColorStop(0, "rgba(255, 255, 255, 0.96)")
-          grad.addColorStop(0.7, "rgba(218, 229, 238, 0.92)")
-          grad.addColorStop(1, "rgba(154, 174, 190, 0.36)")
+          grad.addColorStop(0, "#fff")
+          grad.addColorStop(0.58, "#f6f6f6")
+          grad.addColorStop(1, "#d6d6d6")
+          ctx.shadowColor = "rgba(0, 0, 0, 0.12)"
+          ctx.shadowBlur = 1.3 * dpr
+          ctx.shadowOffsetY = 0.55 * dpr
         }
         ctx.fillStyle = grad
-        ctx.strokeStyle = isDark
-          ? "rgba(255, 255, 255, 0.44)"
-          : "rgba(136, 158, 176, 0.42)"
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.44)"
         ctx.lineWidth = 0.85
 
         const minBin = Math.max(0, Math.ceil(CORNER_INSET / BIN_PX))
@@ -448,8 +461,9 @@ export function ComposerSnowOverlay() {
           ctx.quadraticCurveTo(lastX, FALL_BAND_HEIGHT - lastH, endX, FALL_BAND_HEIGHT + 1)
           ctx.closePath()
           ctx.fill()
-          ctx.stroke()
+          if (isDark) ctx.stroke()
         }
+        ctx.restore()
       }
 
       // 3. Update & draw jumping snow particles kicked up across the rim by typing
@@ -467,12 +481,7 @@ export function ComposerSnowOverlay() {
 
         const t = 1 - b.life / b.maxLife
         const alpha = Math.pow(t, 0.75)
-        ctx.beginPath()
-        ctx.arc(b.x, b.y, b.r * (0.65 + 0.35 * t), 0, Math.PI * 2)
-        ctx.fillStyle = isDark
-          ? `rgba(248, 252, 255, ${(alpha * 0.95).toFixed(3)})`
-          : `rgba(116, 142, 162, ${(alpha * 0.78).toFixed(3)})`
-        ctx.fill()
+        paintFlake(ctx, b.x, b.y, b.r * (0.65 + 0.35 * t), alpha * 0.95, "#f8fcff")
       }
 
       // 4. Modulate subtle corner frost opacity gently with snowbank level
@@ -537,7 +546,7 @@ export function ComposerSnowOverlay() {
         <svg
           viewBox="0 0 600 120"
           preserveAspectRatio="none"
-          className="h-full w-full text-slate-400 dark:text-slate-100"
+          className="h-full w-full text-neutral-400 dark:text-slate-100"
         >
           <defs>
             <g id={`${uid}-crystals`} fill="currentColor">
