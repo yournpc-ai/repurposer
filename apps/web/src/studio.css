@@ -158,6 +158,16 @@
   .home-gallery-categories[data-size="lg"][data-variant="tray"] { --ui-segc-h: 52px; }
 }
 
+/* A shared row height keeps every video in its native aspect ratio. */
+[data-demo-row="portrait"] {
+  --demo-row-height: min(62svh, clamp(20rem, 50cqw, 28rem));
+  --demo-overview-height: min(38svh, 18rem);
+}
+[data-demo-row="mixed"] {
+  --demo-row-height: min(56svh, clamp(18rem, 34cqw, 22rem));
+  --demo-overview-height: min(32svh, 15rem);
+}
+
 .demo-preview__overlay, .demo-preview__audio {
   opacity: 0;
   transition: opacity 150ms ease;

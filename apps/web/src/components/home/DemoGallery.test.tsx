@@ -112,12 +112,12 @@ it("loads featured prompts in API order and hides the empty Templates tab", asyn
   expect(tabs[0].getAttribute("aria-checked")).toBe("true")
   const cards = within(screen.getByRole("region", { name: "Discover" })).getAllByRole("article")
   expect(cards).toHaveLength(3)
+  expect(cards.map(card => card.closest("[data-demo-row]")?.getAttribute("data-demo-row"))).toEqual(["standard", "standard", "portrait"])
   expect(cards[0].classList.contains("aspect-square")).toBe(true)
   expect(cards[1].classList.contains("aspect-video")).toBe(true)
   expect(cards[2].classList.contains("aspect-[9/16]")).toBe(true)
   for (const card of cards) {
     expect(card.classList.contains("w-full")).toBe(true)
-    expect(card.classList.contains("md:h-[15rem]")).toBe(true)
     expect(card.querySelector("video")?.classList.contains("object-cover")).toBe(true)
     expect(within(card).queryByText("Template")).toBeNull()
   }

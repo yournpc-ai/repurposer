@@ -42,6 +42,16 @@ const aspectClasses = {
   "4:5": "aspect-[4/5]",
 }
 
+function isPortrait(demo: Demo) {
+  return demo.aspect === "9:16" || demo.aspect === "4:5"
+}
+
+function rowFormat(row: Demo[]) {
+  if (row.every(isPortrait)) return "portrait"
+  if (row.some(isPortrait)) return "mixed"
+  return "standard"
+}
+
 export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo) => void }) {
   const { t, i18n } = useTranslation()
   const video = useRef<HTMLVideoElement>(null)
@@ -95,7 +105,7 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
 
   return (
     <article
-      className={`demo-preview group relative w-full overflow-hidden rounded-lg bg-media-scrim md:h-[15rem] md:w-auto md:shrink-0 ${aspectClasses[demo.aspect ?? "16:9"]} ${demo.aspect === "9:16" ? "max-h-[30rem] md:max-h-none" : ""}`}
+      className={`demo-preview group relative w-full overflow-hidden rounded-lg bg-media-scrim md:h-[var(--demo-row-height,15rem)] md:w-auto md:shrink-0 ${aspectClasses[demo.aspect ?? "16:9"]} ${demo.aspect === "9:16" ? "max-md:max-w-[42svh]" : demo.aspect === "4:5" ? "max-md:max-w-[60svh]" : ""}`}
       onPointerEnter={(event) => {
         if (event.pointerType === "mouse" && !matchMedia("(prefers-reduced-motion: reduce)").matches)
           previewWithSound()
@@ -224,7 +234,7 @@ function DemoShelf({ demos, onSelect, overview = false, twoRows = false }: {
   }
 
   return (
-    <div className="relative">
+    <div className="@container relative">
       <div
         ref={track}
         className={`no-scrollbar grid gap-3 rounded-lg md:select-none md:overflow-x-auto md:overscroll-x-contain ${overview ? "overflow-x-auto overscroll-x-contain" : ""}`}
@@ -258,8 +268,8 @@ function DemoShelf({ demos, onSelect, overview = false, twoRows = false }: {
         }}
       >
         {rows.map((row) => (
-          <div key={row[0].id ?? row[0].src} className={overview
-            ? "flex w-max gap-3 max-md:[&>article]:h-36 max-md:[&>article]:w-auto"
+          <div key={row[0].id ?? row[0].src} data-demo-row={rowFormat(row)} className={overview
+            ? "flex w-max gap-3 max-md:[&>article]:h-[var(--demo-overview-height,9rem)] max-md:[&>article]:w-auto"
             : "flex flex-col gap-3 md:w-max md:flex-row"}>
             {row.map((demo) => <DemoCard key={demo.id ?? demo.src} demo={demo} onSelect={onSelect} />)}
           </div>
