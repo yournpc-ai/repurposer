@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Share2, Volume2, VolumeX } from "@/component
 import { toast } from "sonner"
 
 import { IconButton } from "@/components/ui/icon-button-clean"
+import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 
 import { fetchShowcaseDemos, type Demo } from "@/lib/showcase"
@@ -288,13 +289,32 @@ function DemoShelf({ demos, onSelect, overview = false, twoRows = false }: {
   )
 }
 
+const galleryLayout = "mt-3 w-full px-4 sm:px-6 md:mt-5"
+
 function ShelfSkeleton() {
+  const { t } = useTranslation()
   return (
-    <div className="flex flex-col gap-3 md:flex-row md:overflow-hidden" aria-busy="true">
-      <div className="aspect-square w-full animate-pulse rounded-lg bg-muted/40 md:h-[15rem] md:w-auto md:shrink-0" />
-      <div className="aspect-video w-full animate-pulse rounded-lg bg-muted/40 md:h-[15rem] md:w-auto md:shrink-0" />
-      <div className="aspect-video w-full animate-pulse rounded-lg bg-muted/40 md:h-[15rem] md:w-auto md:shrink-0" />
-    </div>
+    <Loading className={galleryLayout} label={t("common.loading")}>
+      <div className="flex justify-center py-3">
+        <div className="h-10 w-full max-w-lg pointer-coarse:h-[52px]">
+          <Skeleton height="100%" radius="var(--radius-lg)" />
+        </div>
+      </div>
+      <div className="grid gap-3 pt-3 pb-2 md:pt-5">
+        {[
+          "grid-cols-[1fr_1.6fr] md:grid-cols-[1fr_1.6fr_1.6fr_1fr]",
+          "grid-cols-[1.6fr_1fr] md:grid-cols-[1.6fr_1fr_1fr_1.6fr]",
+        ].map(columns => (
+          <div key={columns} className={`grid h-36 gap-3 md:h-[15rem] ${columns}`}>
+            {[0, 1, 2, 3].map(index => (
+              <div key={index} className={index >= 2 ? "hidden md:block" : undefined}>
+                <Skeleton height="100%" radius="var(--radius-lg)" />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </Loading>
   )
 }
 
@@ -401,7 +421,7 @@ export function DemoGallery({
   return (
     <section
       aria-label={t("landing.showcase.label")}
-      className="mt-3 w-full px-4 sm:px-6 md:mt-5"
+      className={galleryLayout}
       onVolumeChangeCapture={(event) => {
         const active = event.target
         if (!(active instanceof HTMLVideoElement) || active.muted) return

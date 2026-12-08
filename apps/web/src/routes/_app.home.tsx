@@ -162,7 +162,7 @@ function Home() {
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
 
   return (
-    <div ref={scrollRef} inert={!!sharing} aria-busy={!!sharing} className="h-full overflow-y-auto">
+    <div ref={scrollRef} inert={!!sharing} aria-busy={!!sharing} className="h-full overflow-y-auto [scrollbar-gutter:stable]">
       <section className="ui-as-start">
         <h1 className="ui-as-start__title">
           <span>{t("home.heroGreeting")}</span>
