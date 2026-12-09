@@ -176,7 +176,7 @@ def _video_material_tools() -> list[ChatTool]:
         ),
         ChatTool(
             name="import_stock_media", terminal=False, batchable=True, params_model=ImportStockMediaArgs,
-            description="Import one member of a saved B-roll set into this project. Returns the fixed source, verified license, attribution and digest.",
+            description="Import one member (member_index) or batch-import multiple members concurrently (member_indices=[0, 2, 5]) from a saved B-roll set into this project. Prefer member_indices when importing multiple images from the same set. Returns fixed sources, verified licenses, attributions and digests.",
             presentation=ToolPresentation("read", "chat.activity.videoMaterials", "chat.activity.videoMaterialsDone"),
         ),
         ChatTool(

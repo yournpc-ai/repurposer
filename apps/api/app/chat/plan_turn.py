@@ -931,6 +931,7 @@ class PlanTurn:
                 StockMediaError,
                 build_stock_contact_sheet,
                 import_stock_candidate,
+                import_stock_candidates_batch,
                 search_stock_candidates,
             )
 
@@ -955,6 +956,19 @@ class PlanTurn:
                         ]}
                         if preview_images:
                             result["visual_contact_sheet"] = True
+                    elif params.member_indices:
+                        result = await import_stock_candidates_batch(
+                            db, project=self.project, conversation_id=self.conversation_id,
+                            candidate_set_id=params.candidate_set_id,
+                            member_indices=params.member_indices, turn_id=self.turn_id,
+                        )
+                        result = {
+                            **result,
+                            "imported": [
+                                {**item, "origin": {k: v for k, v in item["origin"].items() if k != "media_url"}}
+                                for item in result["imported"]
+                            ],
+                        }
                     else:
                         result = await import_stock_candidate(
                             db, project=self.project, conversation_id=self.conversation_id,

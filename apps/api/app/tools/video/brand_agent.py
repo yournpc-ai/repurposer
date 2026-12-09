@@ -231,7 +231,9 @@ brand_profile_agent: Agent[BrandProfileExtraction] = Agent(
     temperature=0.2,
     assemble=_assemble_brand_profile,
     media_text_fallback=False,
-    stream=False,
+    # Streaming keeps httpx's read timeout honest during long xhigh reasoning
+    # instead of killing a live generation at 180s and retrying from scratch.
+    stream=True,
     timeout_s=180,
 )
 

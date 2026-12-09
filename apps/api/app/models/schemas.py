@@ -1364,7 +1364,27 @@ class ImportStockMediaArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     candidate_set_id: UUID
-    member_index: int = Field(ge=0, strict=True, description="Zero-based index in the saved set.")
+    member_index: int | None = Field(
+        default=None, ge=0, strict=True, description="Zero-based index in the saved set (single import)."
+    )
+    member_indices: list[int] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=12,
+        description="Batch-import multiple zero-based indices from the same saved set concurrently in one call.",
+    )
+
+    @model_validator(mode="after")
+    def _validate_member_selection(self) -> "ImportStockMediaArgs":
+        if self.member_index is None and not self.member_indices:
+            raise ValueError("Provide member_index or member_indices.")
+        if self.member_index is not None and self.member_indices is not None:
+            raise ValueError("Specify either member_index or member_indices, not both.")
+        if self.member_indices is not None:
+            for idx in self.member_indices:
+                if type(idx) is not int or idx < 0:
+                    raise ValueError("Each entry in member_indices must be a non-negative integer.")
+        return self
 
 
 class ShowMusicCandidatesArgs(BaseModel):

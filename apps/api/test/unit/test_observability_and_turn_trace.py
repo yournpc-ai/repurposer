@@ -197,3 +197,76 @@ async def test_track_insert_source_accepts_burst_source_item():
     item = BurstSourceItem(source_id=sid, source_start_seconds=0.5)
     got = await _track_insert_source(_FakeDB(), SimpleNamespace(id=proj_id, user_id=owner_id), item, {})
     assert got is snap
+
+
+def test_brand_profile_agent_uses_streaming_transport():
+    from app.tools.video.brand_agent import brand_profile_agent
+
+    assert brand_profile_agent.stream is True
+    assert brand_profile_agent.timeout_s == 180
+
+
+def test_import_stock_media_args_supports_single_and_batch():
+    from pydantic import ValidationError
+    from app.models.schemas import ImportStockMediaArgs
+
+    cid = uuid4()
+    single = ImportStockMediaArgs(candidate_set_id=cid, member_index=2)
+    assert single.member_index == 2 and single.member_indices is None
+
+    batch = ImportStockMediaArgs(candidate_set_id=cid, member_indices=[0, 2, 5])
+    assert batch.member_index is None and batch.member_indices == [0, 2, 5]
+
+    with pytest.raises(ValidationError):
+        ImportStockMediaArgs(candidate_set_id=cid)
+    with pytest.raises(ValidationError):
+        ImportStockMediaArgs(candidate_set_id=cid, member_index=0, member_indices=[1])
+    with pytest.raises(ValidationError):
+        ImportStockMediaArgs(candidate_set_id=cid, member_indices=[-1])
+
+
+@pytest.mark.asyncio
+async def test_insert_visual_video_defaults_source_window_when_omitted():
+    from types import SimpleNamespace
+    from app.chat.editor import InsertVisualArgs, _track_item_ops
+    from app.editing.schemas import CompositionContent, VersionSettings
+    from app.editing.timing import SOURCE_TIMEBASE
+
+    sid = uuid4()
+    owner_id = uuid4()
+    proj_id = uuid4()
+    snap = SimpleNamespace(
+        id=sid,
+        owner_id=owner_id,
+        origin_project_id=proj_id,
+        kind="video",
+        digest="a" * 64,
+        storage_key="k.mp4",
+        duration_ticks=int(5.0 * SOURCE_TIMEBASE),
+        meta={"width": 1920, "height": 1080},
+    )
+
+    class _FakeDB:
+        async def get(self, _model, _id):
+            return snap
+
+    content = CompositionContent(settings=VersionSettings(width=1920, height=1080))
+    args = InsertVisualArgs(
+        source_id=sid,
+        start_seconds=1.0,
+        end_seconds=3.5,
+        playback_rate=1.2,
+    )
+    ops, _extra, _target = await _track_item_ops(
+        _FakeDB(),
+        SimpleNamespace(id=proj_id, user_id=owner_id),
+        content,
+        args,
+        uuid4(),
+        {},
+    )
+    dumped = [op.model_dump(mode="json") for op in ops]
+    insert_op = next(op for op in dumped if op.get("op") == "add_clip")
+    src = insert_op["clip"]["source"]
+    assert src["source_range"]["start"] == 0
+    assert src["source_range"]["end"] == int(3.0 * SOURCE_TIMEBASE)

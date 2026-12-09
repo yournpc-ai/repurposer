@@ -2148,10 +2148,15 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                                    position=args.position, width_ratio=args.width_ratio, margin_px=margin)
         else:
             source_in, source_out = args.source_start_seconds, args.source_end_seconds
-            if source.kind == "video" and args.end_onset_index is not None:
-                source_in = source_in or 0
-                if source_out is None:
-                    source_out = source_in + (args.end_seconds - args.start_seconds) * args.playback_rate
+            if source.kind == "video":
+                clip_need = max(1.0 / 60.0, (args.end_seconds - args.start_seconds) * args.playback_rate)
+                video_dur = (source.duration_ticks / SOURCE_TIMEBASE) if source.duration_ticks else None
+                if source_in is None and source_out is None:
+                    source_in = 0.0
+                    source_out = round(min(video_dur, clip_need), 4) if video_dur else round(clip_need, 4)
+                elif source_in is not None and source_out is None:
+                    target_out = source_in + clip_need
+                    source_out = round(min(video_dur, target_out), 4) if video_dur else round(target_out, 4)
             ops, visual_extra = build_insert_visual_ops(
                 content,
                 source_id=source.id,

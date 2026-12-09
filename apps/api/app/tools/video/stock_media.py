@@ -246,6 +246,7 @@ def _import_facts(asset, snapshot):
 async def import_stock_candidate(
     db: AsyncSession, *, project: Project, conversation_id: UUID, candidate_set_id: UUID,
     member_index: int, turn_id: UUID | None = None,
+    _prefetched: tuple[bytes, str, str] | None = None,
 ) -> dict:
     archive = await db.scalar(_set_query(project, conversation_id, candidate_set_id))
     if not archive:
@@ -280,9 +281,12 @@ async def import_stock_candidate(
         await db.commit()
         return facts
 
-    current = await stock_media.refresh_candidate(member)
-    data = await stock_media.download_candidate(current)
-    suffix, mime = await asyncio.to_thread(_media_format, data, member.kind)
+    if _prefetched is not None:
+        data, suffix, mime = _prefetched
+    else:
+        current = await stock_media.refresh_candidate(member)
+        data = await stock_media.download_candidate(current)
+        suffix, mime = await asyncio.to_thread(_media_format, data, member.kind)
     await _fence_turn(db, turn_id, conversation_id)
     digest = hashlib.sha256(data).hexdigest()
     origin["sha256"] = digest
@@ -308,3 +312,65 @@ async def import_stock_candidate(
     facts = _import_facts(asset, snapshot)
     await db.commit()
     return facts
+
+
+async def import_stock_candidates_batch(
+    db: AsyncSession, *, project: Project, conversation_id: UUID, candidate_set_id: UUID,
+    member_indices: list[int], turn_id: UUID | None = None,
+) -> dict:
+    """Concurrently download & decode multiple stock members from one saved set, then persist."""
+    unique_indices = list(dict.fromkeys(member_indices))
+    archive = await db.scalar(_set_query(project, conversation_id, candidate_set_id))
+    if not archive:
+        raise StockMediaError("no persisted stock candidate set in this project conversation")
+    event = archive["events"][0]
+
+    # Resolve all requested members upfront; skip network download for already-imported assets.
+    resolved: list[tuple[int, StockCandidate, bool]] = []
+    for idx in unique_indices:
+        member = _resolve_member(event, candidate_set_id, idx)
+        asset_id = uuid5(project.id, f"stock:{candidate_set_id}:{idx}")
+        already_exists = (await db.get(Asset, asset_id)) is not None
+        resolved.append((idx, member, already_exists))
+
+    sem = asyncio.Semaphore(6)
+
+    async def _prefetch(idx: int, member: StockCandidate) -> tuple[int, tuple[bytes, str, str] | Exception]:
+        async with sem:
+            try:
+                current = await stock_media.refresh_candidate(member)
+                data = await stock_media.download_candidate(current)
+                suffix, mime = await asyncio.to_thread(_media_format, data, member.kind)
+                return idx, (data, suffix, mime)
+            except Exception as exc:  # noqa: BLE001
+                return idx, exc
+
+    prefetch_tasks = [_prefetch(idx, member) for idx, member, exists in resolved if not exists]
+    prefetched_map: dict[int, tuple[bytes, str, str] | Exception] = {}
+    if prefetch_tasks:
+        for idx, res in await asyncio.gather(*prefetch_tasks):
+            prefetched_map[idx] = res
+
+    imported: list[dict] = []
+    failed: list[dict] = []
+    for idx, _member, exists in resolved:
+        pf = prefetched_map.get(idx)
+        if isinstance(pf, Exception):
+            failed.append({"member_index": idx, "error": str(pf) or type(pf).__name__})
+            continue
+        try:
+            facts = await import_stock_candidate(
+                db, project=project, conversation_id=conversation_id,
+                candidate_set_id=candidate_set_id, member_index=idx, turn_id=turn_id,
+                _prefetched=None if exists else pf,
+            )
+            imported.append(facts)
+        except StockMediaError as exc:
+            failed.append({"member_index": idx, "error": str(exc)})
+    if not imported and failed:
+        raise StockMediaError(f"batch stock import failed: {failed[0]['error']}")
+    return {
+        "candidate_set_id": str(candidate_set_id),
+        "imported": imported,
+        **({"failed": failed} if failed else {}),
+    }
