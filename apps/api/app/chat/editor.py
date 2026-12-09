@@ -3601,18 +3601,35 @@ async def edit_clip(
             slice_count = len(args.sources)
             cut_frames = cut_frames[: slice_count + 1]
 
+        burst_sources_cache: dict[tuple[str, Any], Any] = {}
         burst_items: list[InsertVisualArgs] = []
         for idx in range(slice_count):
             src_item = args.sources[idx % len(args.sources)]
             s_sec = frames_to_ticks(cut_frames[idx], rate, fps.num, fps.den) / rate
             e_sec = frames_to_ticks(cut_frames[idx + 1], rate, fps.num, fps.den) / rate
+            snap = await _track_insert_source(db, project, src_item, burst_sources_cache)
+            source_window_kwargs: dict[str, float] = {}
+            if snap.kind == "video":
+                slice_dur = max(1.0 / 60.0, e_sec - s_sec)
+                video_dur = (snap.duration_ticks / SOURCE_TIMEBASE) if snap.duration_ticks else slice_dur
+                src_start = float(src_item.source_start_seconds) if src_item.source_start_seconds is not None else 0.0
+                if video_dur > 0 and src_start + slice_dur > video_dur:
+                    src_start = max(0.0, video_dur - slice_dur)
+                src_end = min(video_dur, src_start + slice_dur) if video_dur > 0 else src_start + slice_dur
+                if src_end <= src_start:
+                    src_start = 0.0
+                    src_end = max(1.0 / 60.0, min(video_dur, slice_dur) if video_dur > 0 else slice_dur)
+                source_window_kwargs = {
+                    "source_start_seconds": round(src_start, 4),
+                    "source_end_seconds": round(src_end, 4),
+                }
             burst_items.append(
                 InsertVisualArgs(
                     source_id=src_item.source_id,
                     asset_id=src_item.asset_id,
                     start_seconds=s_sec,
                     end_seconds=e_sec,
-                    **({"source_start_seconds": src_item.source_start_seconds} if src_item.source_start_seconds is not None else {}),
+                    **source_window_kwargs,
                     fit=src_item.fit,
                     crop=src_item.crop,
                     layout_preset=args.layout_preset,
@@ -4626,7 +4643,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                     if "right_clip_id" in result:
                         receipt["right_clip_id"] = result["right_clip_id"]
                     before = getattr(turn, "_editor_last_preview", None)
-                    if before and before["version_id"] == result["base_version_id"] and before.get("window_seconds") is not None:
+                    before_vid = (before.get("version_id") or before.get("composition_version_id")) if isinstance(before, dict) else None
+                    if before and before_vid == result["base_version_id"] and before.get("window_seconds") is not None:
                         receipt["previewed_before_edit"] = before["window_seconds"]
                     applied.append(receipt)
                     if len(applied) > 12:

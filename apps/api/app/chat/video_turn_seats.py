@@ -329,16 +329,19 @@ async def review_video_seat(
                     "sample_seconds": sample_seconds,
                     "visual_evidence_mode": visual_mode,
                 }
-                # Ensure export_video recognizes that this version was visually reviewed.
+                # Ensure export_video and subsequent edits share the exact same preview contract.
                 prev_last = getattr(turn, "_editor_last_preview", None) or {}
-                if prev_last.get("composition_version_id") != str(version_id):
+                if prev_last.get("composition_version_id") != str(version_id) or not prev_last.get("version_id"):
+                    scope_window = preview_obj["scope"]["source_range_seconds"]
                     turn._editor_last_preview = {
                         "composition_id": str(ver.composition_id),
+                        "version_id": str(version_id),
                         "composition_version_id": str(version_id),
                         "content_digest": ver.content_digest,
                         "sheet_sha256": evidence.get("sheet_sha256"),
+                        "window_seconds": scope_window,
                         "model_media": [item.type for item in media],
-                        "windows": [preview_obj["scope"]["source_range_seconds"]],
+                        "windows": [scope_window],
                     }
 
             current_req = str(

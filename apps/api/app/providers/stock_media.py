@@ -352,6 +352,39 @@ async def fetch_candidate_thumbnail(candidate: StockCandidate) -> bytes | None:
         return None
 
 
+_QUERY_FILLER_WORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "with", "and", "or", "for", "to", "at", "by", "from",
+    "close", "closeup", "up", "detail", "details", "shot", "view", "photo", "image", "video",
+    "clip", "footage", "background", "aesthetic", "cinematic", "editorial", "lifestyle",
+    "style", "mood", "vibe", "scene", "texture", "macro", "wide", "high", "resolution",
+})
+
+
+def _wikimedia_fallback_queries(query: str) -> list[str]:
+    """Build progressively shorter core queries when Wikimedia's strict-AND search misses long phrases."""
+    raw_words = [w for w in re.findall(r"[A-Za-z0-9\u4e00-\u9fff]+", query) if len(w) >= 2]
+    if len(raw_words) <= 2:
+        return []
+    core = [w for w in raw_words if w.lower() not in _QUERY_FILLER_WORDS]
+    if not core:
+        core = raw_words
+    candidates: list[str] = []
+    if len(core) >= 2:
+        candidates.append(f"{core[0]} {core[1]}")
+    if core:
+        candidates.append(core[0])
+    if len(core) >= 2 and core[1].lower() != core[0].lower():
+        candidates.append(core[1])
+    seen_q = {query.strip().lower()}
+    out: list[str] = []
+    for q in candidates:
+        low = q.strip().lower()
+        if low and low not in seen_q:
+            seen_q.add(low)
+            out.append(q)
+    return out
+
+
 async def _search(provider, query, kind, *, orientation: str = "any"):
     if provider == "wikimedia":
         media_filter = {"video": " filetype:video", "image": " filetype:bitmap", "any": ""}
@@ -368,28 +401,39 @@ async def _search(provider, query, kind, *, orientation: str = "any"):
                 seen.add(candidate.provider_id)
                 members.append(candidate)
 
-        # For images, prioritize CC0 Unsplash editorial photography archived on Wikimedia Commons
-        # (zero API key, far higher photographic quality than encyclopedia diagrams), then top up
-        # with general Commons results so niche subjects still resolve cleanly.
-        if kind in {"image", "any"} and "unsplash" not in query.lower():
-            try:
-                unsplash_pages = await _commons_pages(
-                    generator="search", gsrnamespace=6, gsrlimit=12,
-                    gsrsearch=f"Unsplash {query} filetype:bitmap",
-                )
-                _collect(unsplash_pages, enforce_quality=True)
-            except StockMediaError:
-                pass
+        async def _run_commons_query(q: str) -> None:
+            # For images, prioritize CC0 Unsplash editorial photography archived on Wikimedia Commons
+            # (zero API key, far higher photographic quality than encyclopedia diagrams), then top up
+            # with general Commons results so niche subjects still resolve cleanly.
+            if kind in {"image", "any"} and "unsplash" not in q.lower():
+                try:
+                    unsplash_pages = await _commons_pages(
+                        generator="search", gsrnamespace=6, gsrlimit=12,
+                        gsrsearch=f"Unsplash {q} filetype:bitmap",
+                    )
+                    _collect(unsplash_pages, enforce_quality=True)
+                except StockMediaError:
+                    pass
 
-        if len(members) < 6:
-            pages = await _commons_pages(
-                generator="search", gsrnamespace=6, gsrlimit=16,
-                gsrsearch=query + media_filter[kind],
-            )
-            _collect(pages, enforce_quality=(kind == "image"))
-            # Relax orientation/resolution gate only if strict pass found nothing.
-            if not members:
-                _collect(pages, enforce_quality=False)
+            if len(members) < 6:
+                pages = await _commons_pages(
+                    generator="search", gsrnamespace=6, gsrlimit=16,
+                    gsrsearch=q + media_filter[kind],
+                )
+                _collect(pages, enforce_quality=(kind == "image"))
+                # Relax orientation/resolution gate only if strict pass found nothing.
+                if not members:
+                    _collect(pages, enforce_quality=False)
+
+        await _run_commons_query(query)
+        if len(members) < 4:
+            for fallback_q in _wikimedia_fallback_queries(query):
+                try:
+                    await _run_commons_query(fallback_q)
+                except StockMediaError:
+                    continue
+                if len(members) >= 6:
+                    break
 
         return members[:8]
     if provider == "pexels":

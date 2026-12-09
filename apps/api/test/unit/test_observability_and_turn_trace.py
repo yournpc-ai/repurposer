@@ -156,3 +156,23 @@ def test_turn_trace_local_file_mode_unchanged(tmp_path, monkeypatch):
     assert turn_jsonl.exists()
     assert summary_md.exists()
     assert f"# Turn {turn_id}" in summary_md.read_text(encoding="utf-8")
+
+
+def test_wikimedia_fallback_queries_strip_filler_words():
+    from app.providers.stock_media import _wikimedia_fallback_queries
+
+    assert _wikimedia_fallback_queries("denim") == []
+    assert _wikimedia_fallback_queries("denim jeans") == []
+    fallbacks = _wikimedia_fallback_queries("denim fabric jeans close up texture detail")
+    assert fallbacks[0] == "denim fabric"
+    assert "denim" in fallbacks
+    assert "close" not in " ".join(fallbacks)
+
+
+def test_review_video_preview_contract_has_version_id():
+    from pathlib import Path
+
+    seats_src = Path("/Users/sylas/repurposer/apps/api/app/chat/video_turn_seats.py").read_text(encoding="utf-8")
+    editor_src = Path("/Users/sylas/repurposer/apps/api/app/chat/editor.py").read_text(encoding="utf-8")
+    assert '"version_id": str(version_id),' in seats_src
+    assert 'before.get("version_id") or before.get("composition_version_id")' in editor_src

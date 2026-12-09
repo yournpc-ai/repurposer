@@ -155,8 +155,9 @@ async def build_report(
         if bad_assets:
             for a in bad_assets:
                 lines.append(
-                    f"- `{a.id}` [{a.type}] status=`{a.processing_status}` "
-                    f"file=`{a.original_filename or a.file_path}` error={_clip_str(getattr(a, 'error_message', None), 240) or '—'}"
+                    f"- `{a.id}` [{a.type}] status=`{getattr(a.processing_status, 'value', a.processing_status)}` "
+                    f"file=`{getattr(a, 'filename', None) or getattr(a, 'file_path', None) or '—'}` "
+                    f"error={_clip_str(getattr(a, 'error_message', None), 240) or '—'}"
                 )
         else:
             lines.append("- All project assets are ready.")
