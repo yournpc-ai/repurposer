@@ -175,9 +175,9 @@ SHOWCASE_PRESENTATION = {
         "虚化底片加完整头肩圆框画中画钩子开场，纯人声去气口配 3 档景别微跳、结构化要点卡片、透明人像抠像叠加方法论清单与黑底圆框关注收尾。",
     ),
     "holiday-2026-story-journal": (
-        "2026 Photo Story Journal", "2026 拍立得照片手账",
-        "Open on archival cotton paper with a live-lighting 365-day dot calendar blooming on Dec 25, spring in four honest family Wrapped cards on waltz beats, turn through two tilted 35mm Polaroid photo spreads with handwritten captions, and break into an emerald-gold Christmas finale.",
-        "暖棉纸 365 天活版印刷年鉴开场并在 12 月 25 日绽放火漆红印，随三拍华尔兹依次弹入 4 张幽默年度账本卡，翻开两页轻斜 35mm 拍立得实拍跨页配手写短注，最后破纸切入翡翠金圣诞夜幕落版。",
+        "2026 Holiday Collage Zine", "2026 圣诞动态拼贴画册",
+        "Open on warm archival cotton paper with a pet medallion and crimson wax seal, turn through six beat-synced seasonal spreads pairing full-bleed photo backdrops, 3D angled cards, distinct circular highlights, playful holiday stickers, and personal handwritten memories, and close on a glowing animated crimson pine-garland finale with twinkling fairy lights, warm bokeh, heartfelt blessing, and a 12-photo contact strip.",
+        "暖棉纸与火漆红印封面开场，随华尔兹重拍翻开六幕四季与圣诞实拍跨页——每幕融合满屏氛围底图、大倾角 3D 卡片、独立圆章特写、节日手绘贴纸与真实回忆手写注，最终以暖灯闪烁的圣诞红松枝花环、流动丝带微光、年终寄语与 12 格年度缩略带温润落版。",
     ),
     "holiday-2026-cinema-montage": (
         "365 Days Cinema Montage", "365 天电影故事混剪",
@@ -258,8 +258,8 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "为 [品牌名或核心概念词] 做一支 15 秒 60fps 建筑感瑞士动态排版短片\n"
             "风格与手法（可选）：[optional:暖纸白底配纯黑字与单点瑞士红、90° 竖排垂直追字、12×4 细网格、单轴 90° 翻牌、硬切黑底反相交错字墙]"
         ),
-        "featured": True,
-        "sort_order": 9,
+        "featured": False,
+        "sort_order": 16,
         "published": True,
         "template_reference": None,
     },
@@ -279,7 +279,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "为 [品牌名或创作者署名] 做一支 15 秒 9:16 竖屏全中文高能快节奏宣言片\n"
             "风格与手法（可选）：[optional:18 拍鼓点爆击硬切、词际刚体撞击、单帧单炽红锚、7 行全幅描边字墙、1 帧白底反相闪切与可编辑落版]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 7,
         "published": True,
         "template_reference": None,
@@ -301,7 +301,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "风格与手法（可选）：[optional:文字本身即主角、鼓点闪电换词、词际物理撞击推挤、逐字可变字重波浪、四行实心与空心描边文字墙、穿字母转场与黑底酸性黄强反差]"
         ),
         "featured": True,
-        "sort_order": 16,
+        "sort_order": 10,
         "published": True,
         "template_reference": None,
     },
@@ -321,7 +321,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "为 [展览名或品牌主题] 做一支 16 秒 9:16 竖屏当代东方杂志风动态文字海报\n"
             "风格与手法（可选）：[optional:宣纸米白与徽墨黑高反差、朱砂印章点睛、锋利基线切字、超大原生汉字轨道遮罩镂空透出流动光影]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 11,
         "published": True,
         "template_reference": None,
@@ -342,7 +342,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "帮我做一支 20 秒的个人效率工具 App 上线宣传片，名字叫 PulseFlow，主打极速日程与深度专注，高级极简风格，直接帮我做完导出。"
         ),
         "preserve_prompt": True,
-        "featured": True,
+        "featured": False,
         "sort_order": 12,
         "published": True,
         "template_reference": None,
@@ -363,8 +363,8 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "为 [官网网址或产品名] 做一支 30 秒英文配音产品发布大片\n"
             "风格与手法（可选）：[optional:英文旁白与逐词字幕、代码自绘粒子光球视觉、真实桌面操作录屏、左图右码分屏、卡点微音效与暗黑品牌落版]"
         ),
-        "featured": True,
-        "sort_order": 1,
+        "featured": False,
+        "sort_order": 11,
         "published": True,
         "template_reference": None,
     },
@@ -405,7 +405,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "为 [官网网址或 SaaS 产品名] 做一支 30 秒暗黑极简产品发布片\n"
             "风格与手法（可选）：[optional:利落英文旁白、克制暗黑界面美学、真实工作流滑屏演示、高反差排版与干净品牌落版]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 10,
         "published": True,
         "template_reference": None,
@@ -427,7 +427,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "风格与手法（可选）：[optional:温暖实拍氛围空镜、品牌色分屏单品展示、质感特写穿插、慢动作主角镜头配华尔兹配乐收尾]"
         ),
         "featured": True,
-        "sort_order": 2,
+        "sort_order": 1,
         "published": True,
         "template_reference": None,
     },
@@ -490,7 +490,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "风格与手法（可选）：[optional:零外部实拍、纯白画布像素级重绘品牌核心界面、品牌色与墨黑高反差硬切、可变字重动态排版、物理推门转场、格阵与 3D 点阵地球数字实证、卡点微音效]"
         ),
         "featured": True,
-        "sort_order": 8,
+        "sort_order": 7,
         "published": True,
         "template_reference": None,
     },
@@ -510,7 +510,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "给 [网址] 做一部方版宣传片\n"
             "风格与重点（可选）：[optional:暖纸社论排版、无旁白配乐卡点、1:1 方幅]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 13,
         "published": True,
         "template_reference": None,
@@ -532,7 +532,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "剪辑方式（可选）：[optional:第 0 帧主角拉镜开场、重拍高频连闪、对角斜切分屏、清爽交替地点标签、纯黑抠像落版]"
         ),
         "featured": True,
-        "sort_order": 14,
+        "sort_order": 9,
         "published": True,
         "template_reference": None,
     },
@@ -552,7 +552,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "把上传的实拍素材剪成一支胶片旅拍 Vlog，主题与片名：[旅程名称或目的地]\n"
             "剪辑方式（可选）：[optional:开场三连快切、局部慢放、居中竖屏画中画、富士日系胶片调色]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 15,
         "published": True,
         "template_reference": None,
@@ -573,7 +573,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "用全英文暖纸手绘动效科普解释：[你想讲清楚的科学问题]\n"
             "风格与重点（可选）：[optional:连续手绘图解、英文手写标注与旁白、30 秒紧凑因果链]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 14,
         "published": True,
         "template_reference": None,
@@ -594,7 +594,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "用上传的实拍镜头制作瑞士动态网格短片，关键词与短句：[3 个关键词及简短配文]\n"
             "剪辑方式（可选）：[optional:暖白纸面 3×3 细线红点网格、模糊满屏底片叠中央清晰视口与磨砂条]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 17,
         "published": True,
         "template_reference": None,
@@ -616,7 +616,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "剪辑方式（可选）：[optional:痛点反差钩子与环境音 L-Cut、全屏代码参数实证 B-roll、口语化商业配音配轻快律动、高转化价格与试用 CTA]"
         ),
         "featured": True,
-        "sort_order": 18,
+        "sort_order": 2,
         "published": True,
         "template_reference": None,
     },
@@ -637,7 +637,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "剪辑方式（可选）：[optional:纯人声无 BGM 配克制轻音效、3 段全屏代码动态隐喻 B-roll 切场、破框抠像加滚动数据、结尾纯真人裸镜收口]"
         ),
         "featured": True,
-        "sort_order": 19,
+        "sort_order": 8,
         "published": True,
         "template_reference": None,
     },
@@ -657,7 +657,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "把我的竖屏实拍口播精剪成高完播商业短视频，核心主题：[你的分享主题]\n"
             "剪辑方式（可选）：[optional:虚化底加圆框画中画钩子、纯人声去气口跳剪、要点卡片与透明人像抠像清单、清晰关注收尾]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 20,
         "published": True,
         "template_reference": None,
@@ -666,19 +666,19 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         "slug": "holiday-2026-story-journal",
         "section": "year-in-review",
         "aspect": "16:9",
-        "video_url": f"{DEMO_TOS_BASE}/holiday-2026-story-journal-653d3304.mp4",
-        "poster_url": f"{DEMO_TOS_BASE}/holiday-2026-story-journal-poster-dcc20641.webp",
-        "title": "Our 2026 Story Journal — Photo Scrapbook",
-        "title_zh": "我们的 2026 故事手账 · 拍立得回忆录",
+        "video_url": f"{DEMO_TOS_BASE}/holiday-2026-story-journal-2db871de.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/holiday-2026-story-journal-poster-d982eda3.webp",
+        "title": "Our 2026 Holiday Zine — Tactile Collage",
+        "title_zh": "我们的 2026 圣诞画册 · 动态拼贴回忆录",
         "prompt": (
-            "Turn my uploaded photos and [3–4 fun 2026 highlights & family/sender sign-off] into an English 2026 Story Journal Christmas video\n"
-            "Style & craft (optional): [optional:Warm archival cotton paper, 365-day calendar, 4 honest Wrapped cards, tilted 35mm Polaroid spreads, emerald-gold Christmas finale]"
+            "Turn my uploaded 2026 photos and [our favorite seasonal memories & heartfelt Christmas sign-off] into a 16:9 English Holiday Collage Zine video\n"
+            "Style & craft (optional): [optional:Warm archival paper cover, 3D angled photo spreads over full-bleed seasonal backdrops, circular highlights & holiday stickers, handwritten memory notes, glowing animated crimson pine-garland finale with 12-photo strip]"
         ),
         "prompt_zh": (
-            "用我上传的照片和 [3–4 个 2026 年度趣事数字与落款署名]，制作一支全英文 2026 圣诞故事手账回忆录\n"
-            "风格与手法（可选）：[optional:暖棉纸纹理、365 天点阵年鉴、4 张幽默数据卡、双页 35mm 拍立得跨页与翡翠金圣诞落版]"
+            "用我上传的 2026 实拍照片和 [四季回忆短句与圣诞年终寄语落款]，制作一支 16:9 全英文圣诞动态拼贴画册短片\n"
+            "风格与手法（可选）：[optional:暖棉纸火漆封面、满屏四季氛围底图叠 3D 透视斜卡与独立圆章、节日贴纸与手写回忆卡、红绒松枝暖灯动态辉光落版配 12 格缩略带]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 1,
         "published": True,
         "template_reference": None,
@@ -699,7 +699,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "把我这一年的照片和短片剪成一支电影感英文 2026 年度回顾圣诞片，年度故事与署名：[你的年度主线与落款]\n"
             "风格与手法（可选）：[optional:实拍 B-roll 配简短故事字幕、无边距 2/4 电影分屏叠居中 2026、冬日慢放与极简黑金落版]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 2,
         "published": True,
         "template_reference": None,
@@ -720,7 +720,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "制作一支全英文 4K 奢华香槟金圣诞与 2027 新年贺卡短片，收件人与祝福：[收件人、一句祝福与落款]\n"
             "风格与手法（可选）：[optional:翡翠金丝圣诞树、黑金柳叶瀑布烟花、香槟金浮雕大字与欧陆管弦华尔兹]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 3,
         "published": True,
         "template_reference": None,
@@ -741,7 +741,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "制作一支经典欧陆皇家绯红丝绒圣诞与 2027 贺卡短片，收件人与祝福：[收件人、温暖祝福与署名]\n"
             "风格与手法（可选）：[optional:松枝浆果与暖灯外框、蓝调月夜雪橇剪影、展开金线红丝绒缎带落版]"
         ),
-        "featured": True,
+        "featured": False,
         "sort_order": 4,
         "published": True,
         "template_reference": None,
@@ -822,6 +822,7 @@ def serialize_showcase_demo(row: ShowcaseDemo) -> dict:
         "prompt_zh": row.prompt_zh,
         "featured": bool(row.featured),
         "sort_order": row.sort_order,
+        "template_id": str(row.template_id) if getattr(row, "template_id", None) else None,
         "template_reference": row.template_reference,
     }
 

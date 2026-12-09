@@ -55,24 +55,15 @@ function Home() {
   )
 
   const selectDemo = useCallback((demo: Demo) => {
-    const zh = (i18n.resolvedLanguage ?? i18n.language).startsWith("zh")
-    if (demo.templateReference) {
-      setReferenceDemo(null)
-      handlePrefill(zh ? demo.promptZh || demo.prompt : demo.prompt, {
-        reference: demo.templateReference, skill_id: demo.templateReference.skill_version_id,
-        name: zh ? demo.titleZh || demo.title : demo.title, description: "",
-        capabilities: ["composition_template_v1"],
-      }, true)
-    } else {
-      if (selectedSkill?.capabilities.includes("composition_template_v1")) {
-        if (prompt.trim() === lastPrefillRef.current) editorRef.current?.clear()
-        setSelectedSkill(null)
-      }
-      setReferenceDemo(demo)
-      editorRef.current?.focus()
+    // Both templates and style references mount cleanly as a top poster chip (zero inline skill pill).
+    if (selectedSkill?.capabilities.includes("composition_template_v1")) {
+      if (prompt.trim() === lastPrefillRef.current) editorRef.current?.clear()
+      setSelectedSkill(null)
     }
+    setReferenceDemo(demo)
+    editorRef.current?.focus()
     scrollRef.current?.scrollTo({ top: 0, behavior: "instant" })
-  }, [handlePrefill, i18n.language, i18n.resolvedLanguage, selectedSkill, prompt])
+  }, [selectedSkill, prompt])
 
   useEffect(() => {
     const pending = consumeLandingCreate()

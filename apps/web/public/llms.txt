@@ -1,0 +1,46 @@
+# Rookie
+
+> Rookie is an autonomous AI video editor operated through natural language. It combines multi-track video editing, film-grade color and optics, code-driven 60fps motion design, four-bus audio mixing, and automated frame-level QA inside a single chat workflow—supporting surgical revisions without regenerating the entire video.
+
+## What Rookie Does
+
+- **Website URL to Product Launch Film**: Paste a product URL (or attach footage, screenshots, images, or scripts) to capture real UI views and assemble launch films, product demos, and editorial promos.
+- **Code-Driven Motion Design & Compositing**: Mixes live footage, screen captures, SVG/D3 data visuals, Canvas2D, WebGL/Three.js shaders, kinetic typography, Swiss dynamic grids, layered track mattes, motion tracking, corner-pin homography, and local subject matting on the same timeline.
+- **Film Optics & Pacing**: Supports speed ramps, whip transitions, three-way color grading, film halation, bloom, grain, tactile paper textures, and localized power-window adjustments.
+- **Four-Bus Sound Design**: Independently orchestrates voice/narration, music (beat-onset synced), synthesized/library SFX, and foley with J/L-cut audio overlap and automatic voice ducking.
+- **Surgical Chat Revisions & Immutable Versions**: Edit a single moment by timestamp or screen region (for example, "add warm halation at 0:08" or "land the slow-mo on the beat") while preserving the rest of the cut and keeping immutable v1/v2 versions for side-by-side review.
+- **Pre-Export Visual QA**: Inspects frames before final 1080p MP4 export to catch layout overlaps, safe-zone violations, caption contrast issues, and A/V sync drift.
+
+## How Rookie Differs from Other AI Video Tools
+
+- **Unlike pure text-to-video generators (e.g., Sora, Veo, Runway)**: Rookie edits a persistent, versioned multi-track composition rather than regenerating pixels from scratch, so targeted changes do not break unaffected scenes or distort UI/text.
+- **Unlike auto-caption clip cutters (e.g., OpusClip, Submagic)**: Rookie is a full creative editing and motion-design agent capable of launch films, kinetic typography, data explainers, and film-graded vlogs—not only talking-head clip slicing.
+
+## Primary Use Cases
+
+- SaaS and indie product launch videos from a landing page URL
+- Kinetic typography and Swiss-grid brand promos
+- Film-graded travel vlogs and montage edits
+- Hand-drawn and editorial knowledge explainers
+- Talking-head edits with beat-synced motion overlays and captions
+
+## Pricing Model
+
+- **Pay-as-you-go credits**: Brainstorming, planning storyboards, and discussing edits are free.
+- **Transparent quotes**: Billable operations (rendering, voice/media generation) show upfront credit estimates before execution; failed jobs that produce no deliverable are not charged.
+- **No forced subscription during beta**: One-time credit top-ups via Stripe (EUR) and free signup credits with no card required.
+
+## AI Agent & MCP Integration
+
+Rookie can be driven programmatically from external AI agents (OpenClaw, Claude Code, Codex, WorkBuddy, Cursor, and any MCP-compatible host):
+
+- **Authentication**: Personal API keys (`rookie_...`) created in Studio → Settings → API Keys.
+- **Remote MCP Endpoint**: `/api/v1/mcp` (Streamable HTTP JSON-RPC 2.0) exposing project creation, presigned media upload, editing instructions, output listing, and wallet checks.
+- **Agent Skill Manual**: `/api/v1/agent/skill.md`
+
+## Key Pages
+
+- [Home / Showcase](https://repurposer.yournpc.ai/): Live interactive Studio showcase, real rendered films, capabilities, workflow, and FAQ.
+- [Terms of Service](https://repurposer.yournpc.ai/terms): Usage rules, content ownership, credits, and refund contact.
+- [Privacy Policy](https://repurposer.yournpc.ai/privacy): Data handling, third-party processors, and user rights.
+- [Agent Skill Document](https://repurposer.yournpc.ai/api/v1/agent/skill.md): Ready-to-install `SKILL.md` for AI agents.

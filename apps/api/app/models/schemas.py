@@ -605,11 +605,34 @@ def _infer_missing_brief_option_value(slot: Any, option: dict[str, Any]) -> str 
     return label or raw_id
 
 
+class UploadQuestionSpec(BaseModel):
+    """Structured file upload specification for an ask_user upload question."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    accept: Literal["image", "video", "audio", "media"] = Field(
+        default="image",
+        description="Allowed file category: 'image' (photos/logos/screenshots), 'video', 'audio', or 'media' (images + videos).",
+    )
+    min_files: int = Field(default=0, ge=0, le=20, description="Soft minimum file count hint (0 allows skipping or fallback option).")
+    max_files: int = Field(default=12, ge=1, le=20, description="Maximum files accepted in this dropzone.")
+    recommended_count: int | None = Field(default=None, ge=1, le=20, description="Recommended file count for best creative quality.")
+    hint: str = Field(default="", max_length=240, description="Concise user-facing hint shown inside the dropzone explaining what to drop and why it helps.")
+
+
 class BriefQuestionItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     slot: TopicKey
     question: str = Field(min_length=1)
+    input_kind: Literal["choice", "upload"] = Field(
+        default="choice",
+        description="Question widget variant: 'choice' (default option cards + freeform) or 'upload' (inline multi-file Dropzone + optional fallback options).",
+    )
+    upload: UploadQuestionSpec | None = Field(
+        default=None,
+        description="Upload widget config when input_kind='upload' (accept category, max_files, recommended_count, hint).",
+    )
     options: list[BriefQuestionOption] = Field(default_factory=list)
     recommended_id: str | None = None
     allow_freeform: bool = True
@@ -624,6 +647,10 @@ class BriefQuestionItem(BaseModel):
         out = dict(data)
         if out.get("default_path") is None:
             out["default_path"] = ""
+        if out.get("input_kind") is None:
+            out["input_kind"] = "upload" if out.get("upload") is not None else "choice"
+        elif out.get("input_kind") == "upload" and out.get("upload") is None:
+            out["upload"] = {}
         rec = out.get("recommended_id")
         if isinstance(rec, (int, float)) and not isinstance(rec, bool):
             out["recommended_id"] = str(int(rec) if isinstance(rec, float) and rec.is_integer() else rec)
@@ -651,9 +678,10 @@ class BriefAnswerItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     slot: TopicKey
-    kind: Literal["option", "freeform"]
+    kind: Literal["option", "freeform", "upload"]
     option_id: str | None = None
     text: str | None = None
+    asset_ids: list[UUID] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
     def _value_matches_kind(self) -> "BriefAnswerItem":
@@ -661,6 +689,8 @@ class BriefAnswerItem(BaseModel):
             raise ValueError("an option answer needs option_id")
         if self.kind == "freeform" and not (self.text or "").strip():
             raise ValueError("a freeform answer needs non-empty text")
+        if self.kind == "upload" and not self.asset_ids:
+            raise ValueError("an upload answer needs at least one asset_id")
         return self
 
 
@@ -668,9 +698,10 @@ class AnswerPayload(BaseModel):
     """A user decision on one persistent question."""
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["option", "freeform", "bail", "group"]
+    kind: Literal["option", "freeform", "upload", "bail", "group"]
     option_id: str | None = None
     text: str | None = None
+    asset_ids: list[UUID] = Field(default_factory=list)
     group_digest: str | None = None
     _index_answers = field_validator("answers", mode="before")(_index_topics)
 
@@ -699,6 +730,18 @@ class FreeformAnswerRequest(BaseModel):
 
     kind: Literal["freeform"]
     text: str
+    reasoning_effort: ReasoningEffortLevel | None = None
+    chat_model: ChatModel | None = None
+
+
+class UploadAnswerRequest(BaseModel):
+    """Inline file upload answer (upload widget questions)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["upload"]
+    asset_ids: list[UUID] = Field(min_length=1, max_length=20)
+    text: str | None = Field(default=None, max_length=4000)
     reasoning_effort: ReasoningEffortLevel | None = None
     chat_model: ChatModel | None = None
 
@@ -738,6 +781,7 @@ class BailAnswerRequest(BaseModel):
 AnswerRequest = Annotated[
     OptionAnswerRequest
     | FreeformAnswerRequest
+    | UploadAnswerRequest
     | GroupAnswerRequest
     | BailAnswerRequest,
     Field(discriminator="kind"),
@@ -786,6 +830,8 @@ class QuestionProposal(BaseModel):
     # has no silent dock).
     prose: str = ""
     question: str
+    input_kind: Literal["choice", "upload"] = "choice"
+    upload: UploadQuestionSpec | None = None
     # Options (提问策略 ② mirror): 3 concrete one-word values sourced from the
     # user's persona / project context, TRANSLATED into the interface language
     # (drop to 2 only for a genuinely binary choice); empty only when no
@@ -869,16 +915,28 @@ class PlanAskArgs(BaseModel):
     @classmethod
     def _read_tolerance(cls, data: Any) -> Any:
         cleaned = _drop_bad_brief(
-            tolerate_null_keys(data, "options", "items", "default_path", "slot", "material_text", "material_urls", "recommended_id", "pending_disposition")
+            tolerate_null_keys(data, "options", "items", "default_path", "slot", "material_text", "material_urls", "recommended_id", "pending_disposition", "input_kind", "upload")
         )
         if isinstance(cleaned, dict):
             rec = cleaned.get("recommended_id")
             if isinstance(rec, (int, float)) and not isinstance(rec, bool):
                 cleaned = {**cleaned, "recommended_id": str(int(rec) if isinstance(rec, float) and rec.is_integer() else rec)}
+            if cleaned.get("upload") is not None and cleaned.get("input_kind") is None:
+                cleaned = {**cleaned, "input_kind": "upload"}
+            elif cleaned.get("input_kind") == "upload" and cleaned.get("upload") is None:
+                cleaned = {**cleaned, "upload": {}}
         return cleaned
 
     question: str = Field(
         description="仅用界面语言写问题或问题组标题，不附引言或默认路径说明。"
+    )
+    input_kind: Literal["choice", "upload"] = Field(
+        default="choice",
+        description="单题组件形态：'choice'（默认选项卡）或 'upload'（卡片内嵌多文件拖拽上传区，适合补传照片/视频/Logo，同时可附兜底选项如用免费图库补齐）。",
+    )
+    upload: UploadQuestionSpec | None = Field(
+        default=None,
+        description="当 input_kind='upload' 时的上传配置（accept、max_files、recommended_count、hint）。",
     )
     options: list[Option] = Field(
         default_factory=list,
@@ -1539,6 +1597,7 @@ class ChatRequest(BaseModel):
     project_id: UUID
     conversation_id: UUID | None = None
     first_message: bool = False
+    template_id: UUID | None = None
     template_version_id: UUID | None = None
     message: str
     attachments: list[ChatAttachment] = Field(default_factory=list)
@@ -1954,6 +2013,8 @@ class QuestionPayload(BaseModel):
 
     kind: Literal["question"]
     question: str = ""
+    input_kind: Literal["choice", "upload"] = "choice"
+    upload: UploadQuestionSpec | None = None
     reference_images: list[QuoteReferenceImage] = Field(default_factory=list, max_length=8)
     options: list[Option] = Field(default_factory=list)
     allow_freeform: bool = True
@@ -1989,7 +2050,7 @@ def missing_brief_question_items(
             continue
         if len({option.id for option in item.options}) != len(item.options):
             raise ValueError(f"{item.slot} needs unique option ids")
-        if item.required and not item.options and not item.allow_freeform:
+        if item.required and item.input_kind != "upload" and not item.options and not item.allow_freeform:
             raise ValueError(f"required slot {item.slot} needs options or freeform")
         # Use the destination Brief field's type before issuing any selectable value.
         slot_type = Brief.model_fields[item.slot].annotation if item.slot in BRIEF_QUESTION_SLOTS else None

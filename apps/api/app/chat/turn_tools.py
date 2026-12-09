@@ -29,6 +29,7 @@ _READ_OBSERVATION_IDENTICAL_STOP = 4  # stop on 4th identical rejection
 _READ_OBSERVATION_TOTAL_STOP = 6      # stop on 6th unresolved rejection
 _SCHEMA_TRUNCATION_STOP = 3           # stop on 3rd truncated-JSON rejection for the same tool
 _CORE_EDIT_TOOLS = frozenset({
+    "instantiate_template",
     "insert_text", "edit_text", "insert_visual", "update_visual", "insert_shape", "edit_shape",
     "insert_audio", "edit_audio_clip", "insert_sfx", "insert_scene_program", "insert_adjustment",
     "animate_object", "set_mask", "set_transition", "set_color_grade", "set_post_process", "set_clip_speed",
@@ -222,13 +223,15 @@ def _video_material_tools() -> list[ChatTool]:
     ]
 
 
-def tools_for_bound_skill(tools: list[ChatTool], skill: object | None) -> list[ChatTool]:
+def tools_for_bound_skill(tools: list[ChatTool], skill: object | None, *, has_template: bool = False) -> list[ChatTool]:
     """Build the stable editor surface once for the bound package and deployment."""
     from app.models.schemas import ExternalSkillReference
 
     excluded = set()
     if not isinstance(skill, ExternalSkillReference):
-        excluded = {tool.name for tool in _skill_authoring_read_tools()}
+        excluded.update(tool.name for tool in _skill_authoring_read_tools())
+    if not has_template:
+        excluded.add("instantiate_template")
     return sorted((tool for tool in tools if tool.name not in excluded), key=lambda tool: tool.name)
 
 

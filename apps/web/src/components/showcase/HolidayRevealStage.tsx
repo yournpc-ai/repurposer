@@ -310,7 +310,7 @@ export function HolidayRevealStage({
               {t("recipes.shelf.copyLink")}
             </Button>
             <Button type="button" disabled={!hydrated} onClick={onUseTemplate}>
-              {t(demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")}
+              {t(demo.templateId || demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")}
             </Button>
           </div>
         </div>

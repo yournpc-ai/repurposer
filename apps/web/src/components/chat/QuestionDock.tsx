@@ -1,11 +1,11 @@
 /** QuestionDock — the pending question's home, docked above the input.
  *
  * Thin adapter projecting Repurposer's pending ask_user payload (single
- * option question, multi-item brief group, or media credit approval) onto
- * AffectUI Clean's DecisionCard and ApprovalCard components.
+ * option/upload question, multi-item polymorphic brief group, or media credit approval)
+ * onto AffectUI Clean's DecisionCard, Dropzone, and ApprovalCard components.
  */
 
-import { useMemo } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { ApprovalCard } from "@/components/ui/approval-card-clean"
@@ -15,8 +15,16 @@ import {
   type DecisionAnswer,
   type DecisionCardLabels,
 } from "@/components/ui/decision-card-clean"
+import { Dropzone, type DropzoneLabels, type UploadItem } from "@/components/ui/dropzone-clean"
+import { uploadProjectAsset } from "@/lib/uploadAsset"
 import { VisualPreview } from "./video/VisualPreview"
-import type { BriefAnswerItem, BriefQuestionItem, OptionAudioPreview, VisualPreviewBlock } from "./domainTypes"
+import type {
+  BriefAnswerItem,
+  BriefQuestionItem,
+  OptionAudioPreview,
+  UploadQuestionSpec,
+  VisualPreviewBlock,
+} from "./domainTypes"
 
 /** One option on a structured question (mirrors the API's Option). */
 export interface DockOption {
@@ -30,10 +38,13 @@ export interface DockOption {
 
 interface OptionDockProps {
   kind: "question"
+  projectId?: string
   referenceImages?: VisualPreviewBlock[]
   mediaApproval?: boolean
   /** The question's human text (LLM-written user data, shown as-is). */
   question: string
+  inputKind?: "choice" | "upload"
+  upload?: UploadQuestionSpec | null
   options: DockOption[]
   items?: BriefQuestionItem[]
   groupDigest?: string | null
@@ -43,6 +54,7 @@ interface OptionDockProps {
   /** At most one option id the agent recommends. */
   recommendedId?: string | null
   onAnswer: (optionId: string) => void
+  onUploadAnswer?: (assetIds: string[], text?: string) => void
   answering: boolean
   /** Bail/skip channel — the × in header or Skip in footer. */
   onBail?: () => void
@@ -53,6 +65,97 @@ interface OptionDockProps {
   freeformDisabled?: boolean
   /** Notifies parent when the user folds/unfolds the dock. */
   onFoldedChange?: (folded: boolean) => void
+}
+
+const IMAGE_EXTS = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".avif", ".gif"]
+const VIDEO_EXTS = [".mp4", ".mov", ".webm", ".m4v"]
+const AUDIO_EXTS = [".mp3", ".wav", ".m4a", ".aac", ".ogg"]
+
+function extensionsForAccept(accept?: UploadQuestionSpec["accept"]): string[] {
+  if (accept === "video") return VIDEO_EXTS
+  if (accept === "audio") return AUDIO_EXTS
+  if (accept === "media") return [...IMAGE_EXTS, ...VIDEO_EXTS]
+  return IMAGE_EXTS
+}
+
+function useDropzoneLabels(): Partial<DropzoneLabels> {
+  const { t } = useTranslation()
+  return useMemo(
+    () => ({
+      dropHere: t("questionDock.uploadDropHere"),
+      browse: t("questionDock.uploadBrowse"),
+      tapChoose: t("questionDock.uploadTapChoose"),
+      releaseFiles: (count: number) => t("questionDock.uploadRelease", { count }),
+      noFiles: t("questionDock.uploadNoFiles"),
+      clear: t("questionDock.uploadClear"),
+      uploadingSummary: (active: number, total: number) => t("questionDock.uploadUploading", { active, total }),
+      uploadedSummary: (done: number, total: number, hasFailed: boolean) =>
+        hasFailed ? t("questionDock.uploadPartial", { done, total }) : t("questionDock.uploadDone", { done }),
+      tooMany: (max: number) => t("questionDock.uploadTooMany", { max }),
+      tooLarge: (limit: string) => t("questionDock.uploadTooLarge", { limit }),
+      unsupportedType: () => t("questionDock.uploadUnsupported"),
+    }),
+    [t],
+  )
+}
+
+function UploadQuestionWidget({
+  projectId,
+  spec,
+  assetByItemMap,
+  initialItems,
+  onItemsSnapshot,
+  onUploadedChange,
+}: {
+  projectId?: string
+  spec?: UploadQuestionSpec | null
+  assetByItemMap?: Map<string, string>
+  initialItems?: UploadItem[]
+  onItemsSnapshot?: (items: UploadItem[]) => void
+  onUploadedChange: (assetIds: string[], uploading: boolean) => void
+}) {
+  const labels = useDropzoneLabels()
+  const localMapRef = useRef<Map<string, string>>(new Map())
+  const map = assetByItemMap ?? localMapRef.current
+  const accept = useMemo(() => extensionsForAccept(spec?.accept), [spec?.accept])
+
+  const handleUpload = useCallback(
+    async (file: File, onProgress: (p: number) => void, itemId: string) => {
+      if (!projectId) throw new Error("Project unavailable for upload")
+      const asset = await uploadProjectAsset(projectId, file, onProgress)
+      map.set(itemId, asset.id)
+    },
+    [map, projectId],
+  )
+
+  const handleChange = useCallback(
+    (items: UploadItem[]) => {
+      onItemsSnapshot?.(items)
+      const uploading = items.some((i) => i.status === "uploading")
+      const ids: string[] = []
+      for (const item of items) {
+        if (item.status === "done") {
+          const aid = map.get(item.id)
+          if (aid) ids.push(aid)
+        }
+      }
+      onUploadedChange(ids, uploading)
+    },
+    [map, onItemsSnapshot, onUploadedChange],
+  )
+
+  return (
+    <Dropzone
+      accept={accept}
+      maxFiles={spec?.max_files ?? 12}
+      maxSize={spec?.accept === "video" || spec?.accept === "media" ? 200 * 1024 * 1024 : 25 * 1024 * 1024}
+      hint={spec?.hint || undefined}
+      labels={labels}
+      initialItems={initialItems}
+      onUpload={projectId ? handleUpload : undefined}
+      onChange={handleChange}
+    />
+  )
 }
 
 function useDecisionLabels(bailLabel?: string): Partial<DecisionCardLabels> {
@@ -82,12 +185,16 @@ function useDecisionLabels(bailLabel?: string): Partial<DecisionCardLabels> {
 }
 
 function OptionForm({
+  projectId,
   question,
+  inputKind,
+  upload,
   mediaApproval,
   referenceImages,
   options,
   recommendedId,
   onAnswer,
+  onUploadAnswer,
   answering,
   onBail,
   bailLabel,
@@ -97,12 +204,38 @@ function OptionForm({
 }: OptionDockProps) {
   const { t } = useTranslation()
   const labels = useDecisionLabels(bailLabel)
+  const [uploadedIds, setUploadedIds] = useState<string[]>([])
+  const [isUploading, setIsUploading] = useState(false)
+  const isUploadQuestion = inputKind === "upload"
+
+  const handleUploadedChange = useCallback((ids: string[], uploading: boolean) => {
+    setUploadedIds(ids)
+    setIsUploading(uploading)
+  }, [])
+
+  const uploadWidget = useMemo(
+    () =>
+      isUploadQuestion ? (
+        <UploadQuestionWidget projectId={projectId} spec={upload} onUploadedChange={handleUploadedChange} />
+      ) : undefined,
+    [handleUploadedChange, isUploadQuestion, projectId, upload],
+  )
 
   const decisions = useMemo<Decision[]>(
     () => [
       {
         id: "single-question",
         question,
+        kind: isUploadQuestion ? "upload" : "decision",
+        content: uploadWidget,
+        customReady: isUploadQuestion && uploadedIds.length > 0 && !isUploading,
+        onCustomSubmit: isUploadQuestion
+          ? (draftText: string) => {
+              if (uploadedIds.length > 0 && !isUploading) {
+                onUploadAnswer?.(uploadedIds, draftText || undefined)
+              }
+            }
+          : undefined,
         allowOwn: Boolean(onFreeform) && !freeformDisabled,
         options: options.map((option) => ({
           id: option.id,
@@ -113,7 +246,18 @@ function OptionForm({
         })),
       },
     ],
-    [freeformDisabled, onFreeform, options, question, recommendedId],
+    [
+      freeformDisabled,
+      isUploadQuestion,
+      isUploading,
+      onFreeform,
+      onUploadAnswer,
+      options,
+      question,
+      recommendedId,
+      uploadWidget,
+      uploadedIds,
+    ],
   )
 
   if (mediaApproval && !onFreeform) {
@@ -157,23 +301,68 @@ function QuestionGroupForm(props: OptionDockProps) {
   const items = props.items ?? []
   const answers = props.groupAnswers ?? []
   const labels = useDecisionLabels(props.bailLabel)
+  const [uploadingSlots, setUploadingSlots] = useState<Record<string, boolean>>({})
+  const answersRef = useRef(answers)
+  answersRef.current = answers
+  const slotAssetMapsRef = useRef<Record<string, Map<string, string>>>({})
+  const slotItemsRef = useRef<Record<string, UploadItem[]>>({})
+
+  const getSlotAssetMap = (slot: string) => {
+    if (!slotAssetMapsRef.current[slot]) {
+      slotAssetMapsRef.current[slot] = new Map()
+    }
+    return slotAssetMapsRef.current[slot]
+  }
+
+  const handleSlotUploadChange = useCallback(
+    (slot: string, assetIds: string[], uploading: boolean) => {
+      setUploadingSlots((prev) => (prev[slot] === uploading ? prev : { ...prev, [slot]: uploading }))
+      const current = answersRef.current
+      const existing = current.find((entry) => entry.slot === slot)
+      const next = current.filter((entry) => entry.slot !== slot)
+      if (assetIds.length > 0) {
+        next.push({ slot, kind: "upload", asset_ids: assetIds })
+        props.onGroupAnswersChange?.(next)
+      } else if (existing?.kind === "upload") {
+        props.onGroupAnswersChange?.(next)
+      }
+    },
+    [props.onGroupAnswersChange],
+  )
 
   const decisions = useMemo<Decision[]>(
     () =>
-      items.map((item) => ({
-        id: item.slot,
-        task: props.question || undefined,
-        question: item.question,
-        allowOwn: item.allow_freeform !== false && !props.freeformDisabled,
-        options: (item.options ?? []).map((option) => ({
-          id: option.id,
-          title: option.label,
-          summary: option.description,
-          recommended: item.recommended_id === option.id,
-          audio: option.audio ?? undefined,
-        })),
-      })),
-    [items, props.freeformDisabled, props.question],
+      items.map((item) => {
+        const isUpload = item.input_kind === "upload"
+        return {
+          id: item.slot,
+          task: props.question || undefined,
+          question: item.question,
+          kind: isUpload ? "upload" : "decision",
+          content: isUpload ? (
+            <UploadQuestionWidget
+              key={`upload-${item.slot}`}
+              projectId={props.projectId}
+              spec={item.upload}
+              assetByItemMap={getSlotAssetMap(item.slot)}
+              initialItems={slotItemsRef.current[item.slot]}
+              onItemsSnapshot={(nextItems) => {
+                slotItemsRef.current[item.slot] = nextItems
+              }}
+              onUploadedChange={(ids, uploading) => handleSlotUploadChange(item.slot, ids, uploading)}
+            />
+          ) : undefined,
+          allowOwn: item.allow_freeform !== false && !props.freeformDisabled,
+          options: (item.options ?? []).map((option) => ({
+            id: option.id,
+            title: option.label,
+            summary: option.description,
+            recommended: item.recommended_id === option.id,
+            audio: option.audio ?? undefined,
+          })),
+        }
+      }),
+    [handleSlotUploadChange, items, props.freeformDisabled, props.projectId, props.question],
   )
 
   const answerMap = useMemo<Record<string, DecisionAnswer | undefined>>(() => {
@@ -181,6 +370,8 @@ function QuestionGroupForm(props: OptionDockProps) {
     for (const item of answers) {
       if (item.kind === "option" && item.option_id) {
         map[item.slot] = { option: item.option_id }
+      } else if (item.kind === "upload" && item.asset_ids?.length) {
+        map[item.slot] = { asset_ids: item.asset_ids }
       } else if (item.kind === "freeform" && item.text) {
         map[item.slot] = { text: item.text }
       }
@@ -188,17 +379,22 @@ function QuestionGroupForm(props: OptionDockProps) {
     return map
   }, [answers])
 
+  const anyUploading = Object.values(uploadingSlots).some(Boolean)
   const answered = (slot: string) => {
     const candidate = answers.find((entry) => entry.slot === slot)
-    return candidate?.kind === "option" ? !!candidate.option_id : !!(candidate?.text ?? "").trim()
+    if (candidate?.kind === "option") return !!candidate.option_id
+    if (candidate?.kind === "upload") return (candidate.asset_ids?.length ?? 0) > 0
+    return !!(candidate?.text ?? "").trim()
   }
-  const canSubmit = items.every((item) => item.required === false || answered(item.slot))
+  const canSubmit = !anyUploading && items.every((item) => item.required === false || answered(item.slot))
 
   const handleSelect = (slot: string, answer: DecisionAnswer | null) => {
     const next = answers.filter((entry) => entry.slot !== slot)
     if (answer && typeof answer === "object") {
       if (answer.option) {
         next.push({ slot, kind: "option", option_id: answer.option })
+      } else if (answer.asset_ids?.length) {
+        next.push({ slot, kind: "upload", asset_ids: answer.asset_ids })
       } else if (answer.text) {
         next.push({ slot, kind: "freeform", text: answer.text })
       }

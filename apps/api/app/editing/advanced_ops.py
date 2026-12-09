@@ -203,17 +203,29 @@ def choose_visual_track_and_order(
         track_id = f"overlay_{identity[:8]}"
         return track_id, [AddTrack(op="add_track", track=Track(track_id=track_id, kind="visual", role="overlay", order=new_order, clips=[]))]
 
-    # above_main or below_captions: place above main tracks, strictly below captions if captions exist.
+    # above_main or below_captions: monotonic Painter's Order on overlapping windows —
+    # strictly above any existing main/overlay clip overlapping [start, end], and
+    # strictly below captions if captions exist.
     main_max = max((t.order for t in visual_tracks if t.role == "main"), default=-1)
+    overlap_floor = max(
+        (
+            t.order
+            for t in visual_tracks
+            if t.role in {"main", "overlay"}
+            and (lowest_caption_order is None or t.order < lowest_caption_order)
+            and not _free(t)
+        ),
+        default=main_max,
+    )
     reusable = [
         t for t in visual_tracks
         if t.role == "overlay"
-        and t.order > main_max
+        and t.order > overlap_floor
         and (lowest_caption_order is None or t.order < lowest_caption_order)
         and _free(t)
     ]
     if reusable:
-        return reusable[-1].track_id, []
+        return reusable[0].track_id, []
 
     ops: list[Any] = []
     if lowest_caption_order is not None:

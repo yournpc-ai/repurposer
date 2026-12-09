@@ -1,11 +1,11 @@
 # Home 示例、画廊编排与 Chat 首发
 
-> 更新于 2026-12-09。画廊目录数据由 `showcase_demos` 表与 `apps/api/app/catalog/showcase.py` 驱动，前端展示实现见 [DemoGallery.tsx](../apps/web/src/components/home/DemoGallery.tsx)、[HolidayRevealStage.tsx](../apps/web/src/components/showcase/HolidayRevealStage.tsx) 与 [_app.home.tsx](../apps/web/src/routes/_app.home.tsx)。
+> 更新于 2026-12-10。画廊目录数据由 `showcase_demos` 表与 `apps/api/app/catalog/showcase.py` 驱动，前端展示实现见 [DemoGallery.tsx](../apps/web/src/components/home/DemoGallery.tsx)、[HolidayRevealStage.tsx](../apps/web/src/components/showcase/HolidayRevealStage.tsx) 与 [_app.home.tsx](../apps/web/src/routes/_app.home.tsx)。
 
 Home 与画廊卡片按复用方式分为两类入口。[首页与模板](VIDEO_PROJECT.md#74-skill-调用与-home-入口)
 
 1. **`Use prompt`（拍同款 / 开放式制作类似影片）**：点击只预填可编辑的提示词到 Composer，保留已有的显式 Skill 选择。草稿为空或仍是上次的预填原文时可替换；已有用户文字或 @ 引用时追加。Landing 带来的提示词与显式 Skill 可在登录后回填同一 Composer，用户点击发送才创建项目并提交附件。
-2. **`Use template`（套用模板 / 确定性换料复刻）**：针对绑定 `composition_template_v1` 蓝图的模板卡，点击**不向输入框填充提示词**，而是弹出**模板槽位填充弹窗**，引导用户上传并填入各编号槽位素材与文案，确认后直接按蓝图确定性换料成片。
+2. **`Use template`（套用模板 / 一等模板一键复刻）**：针对绑定一等 `CompositionTemplate`（`showcase_demos.template_id`）的模板卡，点击后在 Composer 顶部 `AssetChips` 挂载带海报缩略图与 `Template` 标签的模板芯片（不插行内 mention 胶囊、保留用户已上传照片、支持零正文直接发送），随 `ChatRequest.template_id` 提交后，Agent 若发现素材不足可通过多态 `ask_user(input_kind="upload")` 弹出 AffectUI Clean `Dropzone` 一次性收集照片，再经原生 `instantiate_template` 工具并发拉取母版并一击换料成稿。
 
 ## 画廊一级 Tab、二级子 Tab 与模板同台规则
 
@@ -17,7 +17,7 @@ Home 与画廊卡片按复用方式分为两类入口。[首页与模板](VIDEO_
   - `ads-creator`：`performance-ads`（Performance Ads / 信息流广告，锚定 9:16 竖屏直接转化投放）· `visual-talks`（Talking Head / 视觉化口播，已承接旧 `explainers` 迁出的 `opinion-talking-head`/`interviews` 别名）。当前已上线 3 支 9:16 1080p 样片（`ads-creator-kova-one-ad` KOVA ONE 极简降噪耳机信息流广告 · `ads-creator-fortitude-talking-head` 英文破框与全屏代码 B-roll 口播 · `ads-creator-creator-cut-zh` 中文九幕高完播商业口播）。
   - `explainers`：`concepts`（Visual Explainers / 科普与概念图解）· `data-stories`（Data Stories / 数据叙事）。
   - `vlog`：`travel` · `fitness` · `everyday`。
-- **模板与普通样片同台展示**：带 `templateReference` 的样片不再被 `Discover` 或品类 Tab 互斥过滤——既汇总在 `Templates` 专属 Tab，也按 `section` 与 `featured` 正常同台出现在 `Discover` 和所属品类货架中（卡片右上角显示 `Template` 徽章，按钮文案为 `Use template` / `套用模板`）。
+- **模板与普通样片同台展示**：带 `templateId`（或历史 `templateReference`）的样片不再被 `Discover` 或品类 Tab 互斥过滤——既汇总在 `Templates` 专属 Tab，也按 `section` 与 `featured` 正常同台出现在 `Discover` 和所属品类货架中（卡片右上角显示 `Template` 徽章，按钮文案为 `Use template` / `套用模板`）。
 - **纯 DB 运营**：新增、下架、调序（`sort_order ASC`）或控流首页精选（`featured`）均直接通过 `showcase_demos` 表完成，无需改前端代码或重新部署。
 
 新 opening 只凭用户提交的 `request.skill` 绑定经权限核验的方法版本。示例不指定用户未要求的渠道、配音或画幅。工具活动、费用授权、预览与交付沿用项目 Chat。[创作合同](tasks/new-agent.md) · [费用与授权](BILLING.md)

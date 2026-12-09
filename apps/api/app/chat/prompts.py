@@ -151,7 +151,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                    for _, r in resources if r.get("kind") == "asset"][:24],
     }
     if not substantive and (reference := facts.get("template_reference")):
-        context["template_reference"] = {k: v for k, v in reference.items() if k != "version_id"}
+        context["template_reference"] = {k: v for k, v in reference.items() if k not in ("version_id", "template_id")}
     if targets := facts.get("runtime_objects"):
         context["runtime_objects"] = targets
     if facts.get("opening_references"):

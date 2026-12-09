@@ -33,7 +33,7 @@ import {
  *   · keyboard: 1–5 selects, ↑/↓ moves across rows and into the custom field, Esc folds to one line
  */
 
-export type DecisionKind = "decision" | "pick" | "approval";
+export type DecisionKind = "decision" | "pick" | "approval" | "upload";
 
 export type DecisionBlock = {
   x: number;
@@ -72,12 +72,18 @@ export type Decision = {
   task?: string;
   kind?: DecisionKind;
   options?: DecisionOption[];
+  /** Polymorphic custom interactive body (e.g. Dropzone for kind='upload') */
+  content?: ReactNode;
+  /** Whether a custom widget currently has a submittable value (single immediate mode) */
+  customReady?: boolean;
+  /** Optional submit callback for custom widget in single immediate mode */
+  onCustomSubmit?: (draftText: string) => void;
   facts?: { label: string; value: string }[];
   /** Whether to show the custom freeform input row (default true) */
   allowOwn?: boolean;
 };
 
-export type DecisionAnswer = { option?: string; text?: string } | "approve" | "decline";
+export type DecisionAnswer = { option?: string; text?: string; asset_ids?: string[] } | "approve" | "decline";
 
 export type DecisionCardLabels = {
   needsYou: string;
@@ -547,6 +553,10 @@ function DecisionBody({
       }
       return;
     }
+    if (d.customReady && d.onCustomSubmit) {
+      d.onCustomSubmit(draft.trim());
+      return;
+    }
     const text = draft.trim();
     if (!text) return own.current?.focus();
     onAnswer({ text });
@@ -671,6 +681,8 @@ function DecisionBody({
             ))}
           </dl>
         )}
+
+        {d.content ? <div className="ui-dcc__custom mb-2">{d.content}</div> : null}
 
         {rows.length > 0 && (
           <div
@@ -829,11 +841,11 @@ function DecisionBody({
                 <button
                   type="button"
                   className="ui-dcc__cta"
-                  aria-label={L.send}
-                  disabled={!draft.trim() || submitting}
+                  aria-label={d.customReady ? L.submit : L.send}
+                  disabled={(!draft.trim() && !d.customReady) || submitting}
                   onClick={commitOwn}
                 >
-                  <span>{L.send}</span>
+                  <span>{d.customReady ? L.submit : L.send}</span>
                   {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <ReturnArrow />}
                 </button>
               )}
@@ -841,7 +853,7 @@ function DecisionBody({
           </div>
         )}
 
-        {!allowOwn && (isBatch || onDismiss) && (
+        {!allowOwn && (isBatch || onDismiss || d.onCustomSubmit) && (
           <div className="ui-dcc__foot">
             {onDismiss ? (
               <button
@@ -853,7 +865,17 @@ function DecisionBody({
                 {L.skip}
               </button>
             ) : null}
-            {isBatch ? (
+            {!isBatch && d.onCustomSubmit ? (
+              <button
+                type="button"
+                className="ui-dcc__cta"
+                disabled={!d.customReady || submitting}
+                onClick={() => d.onCustomSubmit?.("")}
+              >
+                <span>{L.submit}</span>
+                {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <ReturnArrow />}
+              </button>
+            ) : isBatch ? (
               isLastPage ? (
                 <button
                   type="button"

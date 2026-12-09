@@ -97,7 +97,7 @@ async def get_slot_preview(
         slots.append(SlotManifestItem(
             **{k: item[k] for k in ("slot_number", "code", "kind", "label_zh", "label_en", "aspect_ratio", "example_value")},
             act_index=scenes.setdefault(group, len(scenes)), act_id=group,
-            block_id=obj["kind"], slot_key=item["slot_path"],
+            block_id="image" if obj["kind"] == "program" else obj["kind"], slot_key=item["slot_path"],
         ))
     checklist = format_slot_checklist(slots, locale=locale, template_name=name)
     return SlotPreviewResponse(

@@ -716,6 +716,10 @@ const EN_COPY: LandingKeptCopy = {
   },
 }
 
+export function getLandingV2Copy(locale: Locale): LandingKeptCopy {
+  return locale === "zh" ? ZH_COPY : EN_COPY
+}
+
 export function useLandingV2Copy(): { copy: LandingKeptCopy; locale: Locale } {
   const { i18n } = useTranslation()
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "en").toLowerCase().startsWith("zh")

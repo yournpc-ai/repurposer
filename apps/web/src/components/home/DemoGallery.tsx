@@ -22,7 +22,7 @@ const sectionOrder: Record<string, readonly string[]> = {
 
 function buildFamilies(demos: Demo[]) {
   const featured = demos.filter((demo) => demo.featured !== false)
-  const templates = demos.filter((demo) => demo.templateReference)
+  const templates = demos.filter((demo) => Boolean(demo.templateId || demo.templateReference))
   const categories = categoryIds.map((id) => ({ id, demos: demos.filter((demo) => demo.category === id) }))
     .filter((category) => category.demos.length)
   const overview = featured.length ? [{ id: "discover", demos: featured }, ...categories] : categories
@@ -75,7 +75,8 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
   const displayTitle = isZh ? (demo.titleZh || demo.title) : demo.title
 
   const styleTag = isZh ? demo.styleTagZh : demo.styleTag
-  const action = t(demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")
+  const isTemplate = Boolean(demo.templateId || demo.templateReference)
+  const action = t(isTemplate ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")
   const [muted, setMuted] = useState(true)
 
   function playMuted(el: HTMLVideoElement) {
@@ -146,7 +147,7 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
         preload="metadata"
         onVolumeChange={(event) => setMuted(event.currentTarget.muted)}
       />
-      {demo.templateReference && (
+      {isTemplate && (
         <span className="pointer-events-none absolute top-2 right-2 rounded bg-background/90 px-2 py-0.5 text-xs text-foreground">
           {t("recipes.shelf.template")}
         </span>

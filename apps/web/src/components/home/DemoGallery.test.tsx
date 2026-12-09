@@ -228,7 +228,7 @@ it("reveals newly populated Holiday, Visual Craft, and Vlog families in peak-sea
   gallery()
   await screen.findByRole("radio", { name: "Vlog" })
   expect(screen.getAllByRole("radio").map(r => r.textContent)).toEqual([
-    "Discover", "Year in Review & Holiday", "Product & Brand", "Kinetic & Visuals", "Ads & Creator", "Vlog",
+    "Discover", "Holiday", "Product & Brand", "Kinetic & Visuals", "Ads & Creator", "Vlog",
   ])
   fireEvent.click(screen.getByRole("radio", { name: "Vlog" }))
   expect(screen.getByRole("button", { name: "Make a similar video · Product Promo" })).toBeTruthy()

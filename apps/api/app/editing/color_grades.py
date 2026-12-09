@@ -315,6 +315,9 @@ def color_grade_from_preset(
     **overrides: Any,
 ) -> ColorGrade:
     """Expand a registered preset into deterministic ColorGrade parameters."""
+    if preset_id not in COLOR_GRADE_PRESETS:
+        valid = ", ".join(sorted(COLOR_GRADE_PRESETS))
+        raise ValueError(f"Unknown color grade preset {preset_id!r}. Valid presets: {valid}.")
     base = dict(COLOR_GRADE_PRESETS[preset_id])
     for key, value in overrides.items():
         if value is not None:

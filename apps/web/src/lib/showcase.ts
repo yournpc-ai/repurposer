@@ -16,7 +16,12 @@ export interface Demo {
   aspect?: "16:9" | "9:16" | "1:1" | "4:5"
   featured?: boolean
   category?: string | null
+  templateId?: string
   templateReference?: ExternalSkillReference
+}
+
+export function isTemplateDemo(demo: Demo): boolean {
+  return Boolean(demo.templateId || demo.templateReference)
 }
 
 interface ShowcaseDemoApiItem {
@@ -35,6 +40,7 @@ interface ShowcaseDemoApiItem {
   featured?: boolean
   sort_order?: number
   category?: string | null
+  template_id?: string | null
   template_reference?: ExternalSkillReference | null
 }
 
@@ -55,6 +61,7 @@ function mapApiItem(item: ShowcaseDemoApiItem): Demo {
     prompt: item.prompt,
     promptZh: item.prompt_zh ?? null,
     featured: item.featured ?? true,
+    templateId: item.template_id ?? undefined,
     templateReference: item.template_reference ?? undefined,
   }
 }

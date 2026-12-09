@@ -68,7 +68,7 @@
 | 积分 | `credit`（复数 credits） | 用户面唯一计价单位（ADR-055）：估价 / 扣费 / 余额全部同一单位；序列化派生不落列（fold × `credits.per_cost_usd`）；zh 界面词 = 积分 | 不是 USD（内部成本层永不上 UI）；不是 token |
 | 钱包 | `wallet`（`wallets` 表） | 用户积分余额 + 够不够花判定（ADR-055）：首登 lazy 开户 + grant；`balance` 是台账的物化缓存（允许为负），`version` 乐观锁 | 不往 `users` 加列；不是支付账户（支付订单 = `payment_orders`，PAYMENTS） |
 | 台账行 | `credit_transactions`（表） | 积分余额变动唯一事实源（ADR-055）：append-only，kind ∈ grant / purchase / hold / capture / release / refund / adjust；`idempotency_key` UNIQUE 一等列；ledger 是子系统概念名不上表名 | 不叫 entry（双 entry 会计第三层用不到）；不叫裸 `transactions`（撞 DB 事务语境） |
-| 消耗比例 | `credits.per_cost_usd`（configs key） | 每 $1 provider 成本的积分价（默认 1000）：报价 fold 与实扣同源单点，调参不发版、不动历史账 | 不是购买比例（钱→积分汇率 = 积分包定价决策，PAYMENTS，解耦） |
+| 消耗比例 | `credits.per_cost_usd`（configs key） | 每 $1 provider 成本的积分价（默认 100）：报价 fold、实扣与会话 token 计费同源单点，调参不发版、不动历史账 | 不是购买比例（钱→积分汇率 = 积分包定价决策，PAYMENTS，解耦） |
 | 支付订单 | `payment_orders`（表） | 一次法币购买的内部订单：用户、套餐、金额/币种/积分快照、provider Session、状态与对应 purchase 台账行；Owner = 平台层，字段与状态机归 PAYMENTS | 不是 credit_transaction（积分事实）；不是 Stripe Session 本身；不是订阅 |
 | 积分包 | credit package（`PACKAGE_REGISTRY` / `package_key`） | 服务端可售白名单：当前环境 Price、金额、币种与应授积分；客户端只选 key，永不能自报价格或积分 | 不是订阅 plan；不是前端价格常量；不是消耗比例 |
 | 公共参数表 | `configs`（表）/ `get_config()` | 运营参数的统一家（ADR-055）：`CONFIG_REGISTRY`（key → default/类型/desc）是唯一事实源，表只存覆盖值，启动 reconcile 补插；读取一个漏斗，未知 key 报错 | 工程参数禁入（连接串/密钥/保险丝留 env `config.py`）；模块禁直查表 |

@@ -1293,6 +1293,8 @@ class PlanTurn:
         ask = QuestionProposal(
             prose=prose or "",
             question=params.question,
+            input_kind=params.input_kind,
+            upload=params.upload,
             options=params.options,
             allow_freeform=params.allow_freeform,
             recommended_id=recommended_id,
@@ -1302,10 +1304,12 @@ class PlanTurn:
         assistant_message = await _dock_question(
             self.db,
             self.conversation_id,
-            _ask_content(ask, has_dock_options=bool(group_items)),
+            _ask_content(ask, has_dock_options=bool(group_items) or params.input_kind == "upload"),
             QuestionPayload(
                 kind="question",
                 question=params.question,
+                input_kind=params.input_kind,
+                upload=params.upload,
                 options=params.options,
                 allow_freeform=params.allow_freeform,
                 recommended_id=recommended_id,
@@ -1725,6 +1729,7 @@ async def run_plan_turn(
             Message.conversation_id == conversation.id, Message.role == "user",
             Message.intent.has_key("template_reference"),
         ).order_by(Message.seq).limit(1))
+    turn._template_reference = template_reference
     context_reader = project_context_reader(
         project.id, project.user_id, skill.model_dump(mode="json") if skill else None,
     ) if project else None
@@ -1957,7 +1962,7 @@ async def run_plan_turn(
         turn.execute,
         dialogue=dialogue,
         speech_language_hint=speech_language,
-        tools=tools_for_bound_skill(available_tools, turn.explicit_skill),
+        tools=tools_for_bound_skill(available_tools, turn.explicit_skill, has_template=bool(template_reference)),
         round_assembler=assemble_round,
         on_delta=on_delta,
         on_reasoning=on_reasoning,

@@ -1418,6 +1418,11 @@ class ShowcaseDemo(Base):
     featured = Column(Boolean, nullable=False, default=True, server_default="true")
     sort_order = Column(Integer, nullable=False, default=100, server_default="100")
     published = Column(Boolean, nullable=False, default=True, server_default="true")
+    template_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("composition_templates.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     template_reference = Column(JSONB, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=now_utc, server_default=text("now()"))
     updated_at = Column(DateTime(timezone=True), nullable=True, onupdate=now_utc)
@@ -1429,4 +1434,38 @@ class ShowcaseDemo(Base):
             name="ck_showcase_demos_style_tags",
         ),
         Index("ix_showcase_demos_published_order", "published", "sort_order"),
+    )
+
+
+class CompositionTemplate(Base):
+    """First-class reusable video composition template (decoupled from Skill methodology packages)."""
+
+    __tablename__ = "composition_templates"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    slug = Column(String(128), unique=True, nullable=True)
+    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_composition_id = Column(UUID(as_uuid=True), nullable=True)
+    source_composition_version_id = Column(UUID(as_uuid=True), nullable=True)
+    name = Column(String(160), nullable=False)
+    name_zh = Column(String(160), nullable=True)
+    description = Column(Text, nullable=True)
+    category = Column(String(64), nullable=True)
+    aspect = Column(String(16), nullable=False, default="16:9", server_default="16:9")
+    duration_seconds = Column(Float, nullable=False, default=0.0, server_default="0")
+    poster_url = Column(String(512), nullable=True)
+    preview_video_url = Column(String(512), nullable=True)
+    visibility = Column(String(16), nullable=False, default="private", server_default="private")
+    use_count = Column(Integer, nullable=False, default=0, server_default="0")
+    blueprint = Column(JSONB, nullable=False)
+    demo_video_spec = Column(JSONB, nullable=False)
+    template_composition = Column(JSONB, nullable=False)
+    content_hash = Column(String(64), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now_utc, server_default=text("now()"))
+    updated_at = Column(DateTime(timezone=True), nullable=True, onupdate=now_utc)
+
+    __table_args__ = (
+        CheckConstraint("visibility IN ('private', 'public')", name="ck_composition_templates_visibility"),
+        CheckConstraint("aspect IN ('16:9', '9:16', '1:1', '4:5')", name="ck_composition_templates_aspect"),
+        Index("ix_composition_templates_visibility_created", "visibility", "created_at"),
     )

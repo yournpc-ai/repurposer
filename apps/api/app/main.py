@@ -36,6 +36,7 @@ from app.platform.oauth import oauth_router
 from app.platform.payment_routes import router as payment_router
 from app.platform.routes import auth_router, files_router, notifications_router, wallet_router
 from app.skills.routes import skills_router
+from app.templates.routes import templates_router
 from app.ui_locale import capture_ui_language
 
 logger = logging.getLogger(__name__)
@@ -282,6 +283,7 @@ app.include_router(api_keys_router, prefix="/api/v1/api-keys", tags=["api-keys"]
 app.include_router(agent_gateway_router, prefix="/api/v1", tags=["agent-gateway"])
 app.include_router(payment_router, prefix="/api/v1/payments", tags=["payments"])
 app.include_router(skills_router, prefix="/api/v1/skills", tags=["skills"])
+app.include_router(templates_router, prefix="/api/v1/templates", tags=["templates"])
 
 
 @app.get("/health")

@@ -355,27 +355,36 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
         from app.tools.video.preparation import ensure_font_resources
         await ensure_font_resources({font["digest"] for font in spec["fonts"]})
     endpoint = settings.render_url.removesuffix("/render") + "/" + route
-    try:
-        async with httpx.AsyncClient(timeout=settings.render_timeout_seconds, trust_env=False) as client:
-            response = await client.post(endpoint, json={"spec": spec, **fields})
-            response.raise_for_status()
-            return response
-    except httpx.HTTPStatusError as exc:
-        detail = ""
+    # Bound preview calls tightly so a stalled Chromium/render socket never hangs a live chat turn.
+    preview_timeout = min(60.0, float(settings.render_timeout_seconds))
+    last_exc: httpx.HTTPError | None = None
+    for attempt in range(2):
         try:
-            body = exc.response.json()
-            if isinstance(body, dict) and body.get("error"):
-                detail = str(body["error"]).strip()[:600]
-        except Exception:
-            pass
-        if not detail:
-            detail = (exc.response.text or "").strip()[:600]
-        raise ScrubTargetError(
-            f"Preview renderer request failed (HTTP {exc.response.status_code}: {detail})."
-            if detail else f"Preview renderer request failed (HTTP {exc.response.status_code})."
-        ) from exc
-    except httpx.HTTPError as exc:
-        raise ScrubTargetError(f"Preview renderer request failed ({type(exc).__name__}).") from exc
+            async with httpx.AsyncClient(timeout=preview_timeout, trust_env=False) as client:
+                response = await client.post(endpoint, json={"spec": spec, **fields})
+                response.raise_for_status()
+                return response
+        except httpx.HTTPStatusError as exc:
+            detail = ""
+            try:
+                body = exc.response.json()
+                if isinstance(body, dict) and body.get("error"):
+                    detail = str(body["error"]).strip()[:600]
+            except Exception:
+                pass
+            if not detail:
+                detail = (exc.response.text or "").strip()[:600]
+            raise ScrubTargetError(
+                f"Preview renderer request failed (HTTP {exc.response.status_code}: {detail})."
+                if detail else f"Preview renderer request failed (HTTP {exc.response.status_code})."
+            ) from exc
+        except httpx.HTTPError as exc:
+            last_exc = exc
+            if attempt == 0:
+                await asyncio.sleep(1.0)
+                continue
+            raise ScrubTargetError(f"Preview renderer request failed ({type(exc).__name__}).") from exc
+    raise ScrubTargetError(f"Preview renderer request failed ({type(last_exc).__name__}).")
 
 
 async def render_preview(spec: dict) -> bytes:
@@ -1065,10 +1074,14 @@ def composition_diagnostics(
         "speech_words_count": len(rhythm.get("speech_words") or []),
     }
     macro = _macro_craft_diagnostics(content, spec, source_metas=source_metas)
+    anchor_drifts = _track_anchor_drift(content)
+    occlusions = _partial_occlusion_checks(content)
     return {
         "layout_checks": layout_checks,
         "rhythm_summary": rhythm_summary,
         **({"av_sync_deltas": av_sync} if av_sync else {}),
+        **({"track_anchor_drift": anchor_drifts} if anchor_drifts else {}),
+        **({"partial_occlusion": occlusions} if occlusions else {}),
         "clip_counts": clip_counts,
         "transition_count": len(content.timeline.transitions),
         "sfx_count": sfx_count,
@@ -1082,6 +1095,94 @@ def composition_diagnostics(
         "track_matte_count": track_matte_count,
         **macro,
     }
+
+
+def _track_anchor_drift(content) -> list[dict[str, Any]]:
+    """Flag unintended small coordinate jitter (8-60px) across sequential matching titles on the same track."""
+    findings: list[dict[str, Any]] = []
+    for track in content.timeline.tracks:
+        if track.kind != "visual" or track.role not in {"title", "caption"}:
+            continue
+        groups: dict[tuple[Any, ...], list[tuple[str, float, float]]] = {}
+        for clip in track.clips:
+            obj = clip.object
+            if obj.kind != "text" or getattr(obj, "layout", None) is None:
+                continue
+            style = getattr(obj, "style", None)
+            key = (
+                getattr(style, "font_id", None),
+                round(float(getattr(style, "font_size", 0) or 0), 1),
+                getattr(style, "align", None),
+            )
+            groups.setdefault(key, []).append((clip.clip_id, float(obj.layout.x), float(obj.layout.y)))
+        for entries in groups.values():
+            if len(entries) < 3:
+                continue
+            xs = [x for _, x, _ in entries]
+            ys = [y for _, _, y in entries]
+            dx = max(xs) - min(xs)
+            dy = max(ys) - min(ys)
+            if (8.0 <= dx <= 60.0) or (8.0 <= dy <= 60.0):
+                findings.append({
+                    "track_id": track.track_id,
+                    "clip_ids": [cid for cid, _, _ in entries],
+                    **({"x_range_px": [round(min(xs), 1), round(max(xs), 1)]} if 8.0 <= dx <= 60.0 else {}),
+                    **({"y_range_px": [round(min(ys), 1), round(max(ys), 1)]} if 8.0 <= dy <= 60.0 else {}),
+                })
+    return findings
+
+
+def _partial_occlusion_checks(content) -> list[dict[str, Any]]:
+    """Flag small overlay elements partially clipped (15%-95%) by a larger overlay on a higher track."""
+    canvas_area = float(max(1, content.settings.width * content.settings.height))
+    overlays: list[tuple[int, str, int, int, float, float, float, float]] = []
+    for track in content.timeline.tracks:
+        if track.kind != "visual" or track.role != "overlay":
+            continue
+        for clip in track.clips:
+            obj = clip.object
+            if obj.kind not in {"image", "video", "shape"} or getattr(obj, "layout", None) is None:
+                continue
+            lb = obj.layout
+            if lb.width <= 0 or lb.height <= 0:
+                continue
+            overlays.append((
+                track.order,
+                clip.clip_id,
+                clip.range.start,
+                clip.range.end,
+                float(lb.x),
+                float(lb.y),
+                float(lb.x + lb.width),
+                float(lb.y + lb.height),
+            ))
+    findings: list[dict[str, Any]] = []
+    for i, (ord_a, cid_a, s_a, e_a, x1_a, y1_a, x2_a, y2_a) in enumerate(overlays):
+        area_a = (x2_a - x1_a) * (y2_a - y1_a)
+        if area_a <= 0 or (area_a / canvas_area) > 0.18:
+            continue
+        for j, (ord_b, cid_b, s_b, e_b, x1_b, y1_b, x2_b, y2_b) in enumerate(overlays):
+            if i == j or ord_b <= ord_a:
+                continue
+            if e_a <= s_b or e_b <= s_a:
+                continue
+            area_b = (x2_b - x1_b) * (y2_b - y1_b)
+            if area_b <= area_a * 1.5:
+                continue
+            ix = max(0.0, min(x2_a, x2_b) - max(x1_a, x1_b))
+            iy = max(0.0, min(y2_a, y2_b) - max(y1_a, y1_b))
+            frac = (ix * iy) / area_a
+            if 0.15 <= frac <= 0.95:
+                findings.append({
+                    "clip_id": cid_a,
+                    "track_order": ord_a,
+                    "occluded_by": cid_b,
+                    "occluder_order": ord_b,
+                    "occluded_pct": round(frac * 100.0, 1),
+                    "start_seconds": round(max(s_a, s_b) / content.settings.timebase, 2),
+                })
+                break
+    return findings[:8]
 
 
 def _layout_checks(spec):

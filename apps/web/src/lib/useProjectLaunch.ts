@@ -22,6 +22,7 @@ export interface LaunchInput {
   chatModel?: string
   reasoningEffort?: ReasoningEffort
   referenceDemoSlug?: string
+  templateId?: string
   templateVersionId?: string
   skillOption?: SkillOption
   /** Already-uploaded staging items (useStagingUploads). Launch refuses to
@@ -182,6 +183,7 @@ export function useProjectLaunch() {
                 skill: input.skill,
                 skillOption: input.skillOption,
                 attachments,
+                templateId: input.templateId,
                 templateVersionId: input.templateVersionId,
               },
             } as Record<string, unknown>,

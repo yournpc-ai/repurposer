@@ -1,6 +1,6 @@
 # BILLING — 积分与计费架构
 
-> Status: 当前规范（2026-10-29）。积分、钱包与 hold/capture/release 是当前能力；Stripe 一次性积分充值首批已落码、真实验收未运行，支付架构归 `PAYMENTS.md`，订阅经济仍按 `PROGRESS.md` 挂起。
+> Status: 当前规范（2026-12-10）。积分、钱包、hold/capture/release 与按实测 LLM token 换算积分扣费均为当前能力；Stripe 一次性积分充值首批已落码、真实验收未运行，支付架构归 `PAYMENTS.md`，订阅经济仍按 `PROGRESS.md` 挂起。
 > 本文是积分 / 钱包 / 计费架构的**唯一事实源**：概念、表、扣费时序、比例参数、负余额语义、API 与边界。参数的当前生效值以 `app/platform/configs.py` 注册表为准（本文只写默认）。
 
 ## 1. 概念层（三个词，两层货币）
@@ -67,9 +67,11 @@ MediaJob 与 ExportJob 先取得有上限的报价。批准绑定原 opening、�
 
 ```python
 # configs 表注册项（app/platform/configs.py CONFIG_REGISTRY）
-"credits.per_cost_usd" = 1000   # 每 $1 provider 成本 = 1000 积分（默认）
-# 估价侧: estimate(量) × PRICING × 比例 → credits [low, high]
-# 实扣侧: cost(量)     × PRICING × 比例 → credits 精确值
+"credits.per_cost_usd" = 100          # 每 $1 provider 成本 = 100 积分（默认）
+"credits.chat_token_multiplier" = 1.1 # 会话层实测 token 成本倍率（0.0 = 关闭 token 计费）
+# 媒体/导出估价侧: estimate(量) × PRICING × per_cost_usd → credits [low, high]
+# 媒体/导出实扣侧: cost(量)     × PRICING × per_cost_usd → credits 精确值
+# 会话 token 实扣侧: round(cost_usd × chat_token_multiplier × per_cost_usd) → credits
 ```
 
 - 报价 fold 与实扣读同一个值，结构性同源；调消费比例 = 改 config 一行，不用发版。
@@ -82,7 +84,7 @@ MediaJob 与 ExportJob 先取得有上限的报价。批准绑定原 opening、�
 2. **读取只有一个漏斗**：`get_config(key)` 类型化取值（进程内缓存 + 写失效）；其他模块永不直接查表；未知 key 直接报错。
 3. **两分界**：**运营参数（改了不该要发版）→ config 表**；**工程参数（改错会炸部署）→ env `config.py` 不动**（连接串 / 密钥 / DB 保险丝）。
 
-首批住户：`wallet.signup_grant` / `credits.per_cost_usd` / `billing.always_confirm_above`（确认守卫线；ops 参数，永不是用户设置）/ `chat.context_budget_tokens`（装配预算）/ `video.usd_per_second`（video-spec 成片秒费率）：ProduceVideo 报价与实际秒数计量共用 `price_units` 的 `video_seconds` 价目线；Clip 的 `render_seconds` 仍是零价计量单位。
+首批住户：`wallet.signup_grant` / `credits.per_cost_usd` / `credits.chat_token_multiplier` / `billing.always_confirm_above`（确认守卫线；ops 参数，永不是用户设置）/ `chat.context_budget_tokens`（装配预算）/ `video.usd_per_second`（video-spec 成片秒费率）：ProduceVideo 报价与实际秒数计量共用 `price_units` 的 `video_seconds` 价目线；Clip 的 `render_seconds` 仍是零价计量单位。
 
 ## 5. 余额与并发
 
@@ -92,16 +94,15 @@ MediaJob 与 ExportJob 先取得有上限的报价。批准绑定原 opening、�
 
 导出成功提交和 Stop 争用同一 ExportJob。如果 Stop 先提交，未确认的外部上传须保留凭据和预占。核清后全额 release，capture 为零，无交付。成功先提交则保留合法 Output 和扣款。项目存在未安全终结的 Job、未决台账或外部发帖时，删除返回 409。
 
-## 6.5 会话层计量与 context 预算（ADR-117 §5）
+## 6.5 会话层计量、按 token 换算扣费与 context 预算
 
-**会话层 LLM 调用（路由 / 理解 / 规划 / 应答 / 探索 / 触发回合）只计量、不收费。** 对话是产品界面本身——按回合计价 = 出租车计价器焦虑，无一主流 agent 产品这么做；但成本是真实的（按当前文本模型的实际 token、缓存与价格表入账），必须入账可见。
+**会话层 LLM 调用按实测 token 成本换算积分结算，同时全量入账 `conversation_usage`。** 每回合按真实模型 token、缓存命中与价格表汇总出 `cost_usd`，回合结束时通过 `charge_chat_tokens` 以幂等键 `chat_turn:{turn_id}` 写入 `credit_transactions`（`credits = round(cost_usd × credits.chat_token_multiplier × credits.per_cost_usd)`，默认 `1.1 × 100`；将 `credits.chat_token_multiplier` 设为 `0.0` 可无缝切回只计量不收费）。
 
 - **`conversation_usage` 表**（owner = 平台层）：每回合一行（user / project / prompt_tokens / completion_tokens / cached_tokens / cost_usd 写入时定型 / model / created_at）。chat 回合入口绑 `bind_conversation_turn()` contextvar，复用 `record_usage` 唯一咽喉（`providers/llm` 边界），tool loop 多轮迭代聚合为一行；写纪律 = 与回合 assistant 消息同一 commit；计量永不打断生成。
 - MiniMax-M4 每百万 token 的人民币成本为普通输入 5.00 元、缓存读取 0.30 元、输出 20.00 元。普通输入扣除缓存命中量后计价，按 `MINIMAX_CNY_PER_USD` 折算入账。
-- 会话计量按真实调用聚合；空回合无调用时零 usage 行，记录失败不能打断回复。取证级 agent_calls envelope 是独立需求，不由 conversation_usage 冒充。真实 tokens/cache/cost/model/project 归属与窗口边界验收仍开放，见验证登记 §4.2。
-- **永不上用户账单、永不上 UI**。用途三：COGS 可见性（会话/生产成本比）/ 商业化 fair-use 配额的数据基础 / context 预算校准数据源。
+- 会话计量按真实调用聚合；空回合无调用时零 usage 行，记录失败不能打断回复。取证级 agent_calls envelope 是独立需求，不由 conversation_usage 冒充。
+- **token 数字与 USD 永不上用户 UI**：用户面只展示积分（credit），钱包流水按语义归集，内部 `conversation_usage` 服务于 COGS 可见性、倍率校准与 context 预算观察。
 - **context 预算**（纯后端零 UI）：装配超 `chat.context_budget_tokens`（ops 参数）→ 消息历史滑动窗口收编（现有 `history[-n:]` 散座归一预算谓词）；世界状态（图快照 / 资产元数据）不走消息窗，天然幸存。LLM 滚动摘要 = 缓做项（真实溢出率由台账观察后再评）。prefix cache 友好装配顺序不动。
-- token 是内部计量单位，credit 是用户面唯一货币——token 数字与 USD 一样永不上 UI。
 
 ## 7. API 与展示
 

@@ -40,9 +40,19 @@ export interface OptionAudioPreview {
   duration_seconds?: number | null
 }
 
+export interface UploadQuestionSpec {
+  accept?: "image" | "video" | "audio" | "media"
+  min_files?: number
+  max_files?: number
+  recommended_count?: number | null
+  hint?: string
+}
+
 export interface BriefQuestionItem {
   slot: string
   question: string
+  input_kind?: "choice" | "upload"
+  upload?: UploadQuestionSpec | null
   options?: { id: string; label: string; value: string | number | string[]; description?: string; audio?: OptionAudioPreview | null }[]
   recommended_id?: string | null
   allow_freeform?: boolean
@@ -52,9 +62,10 @@ export interface BriefQuestionItem {
 
 export interface BriefAnswerItem {
   slot: string
-  kind: "option" | "freeform"
+  kind: "option" | "freeform" | "upload"
   option_id?: string | null
   text?: string | null
+  asset_ids?: string[]
 }
 
 /** The typed answer payload mirrored from the API (messages.answer). */
@@ -149,6 +160,8 @@ export interface QuestionPayload {
   reference_images?: VisualPreviewBlock[]
   kind: "question"
   question: string
+  input_kind?: "choice" | "upload"
+  upload?: UploadQuestionSpec | null
   options?: { id: string; label: string; value?: string | null; description?: string; audio?: OptionAudioPreview | null }[]
   allow_freeform?: boolean
   slot?: string | null

@@ -585,6 +585,14 @@ def _validate_group_answers(
             if option is None:
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Unknown option for slot '{answer.slot}'")
             answer = answer.model_copy(update={"text": option.label})
+        elif answer.kind == "upload":
+            if item.input_kind != "upload":
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Slot '{answer.slot}' does not accept file uploads")
+            max_files = item.upload.max_files if item.upload else 20
+            if not answer.asset_ids or len(answer.asset_ids) > max_files:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Invalid upload file count for slot '{answer.slot}'")
+            extra_note = (answer.text or "").strip()
+            answer = answer.model_copy(update={"text": extra_note or None})
         else:
             text = (answer.text or "").strip()
             if not item.allow_freeform:
@@ -603,6 +611,8 @@ def _backfill_brief_group(project: Project, question: QuestionPayload, answers: 
     stored = ProjectBrief.model_validate(project.pending_brief or {})
     by_slot = {item.slot: item for item in question.items}
     for answer in answers:
+        if answer.kind == "upload":
+            continue
         update = Brief()
         item = by_slot[answer.slot]
         if item.slot not in BRIEF_QUESTION_SLOTS:
@@ -1287,6 +1297,39 @@ async def _continue_chat_answer(
     return follow_up
 
 
+async def _resolve_upload_answer_assets(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    project_id: UUID | None,
+    asset_ids: list[UUID],
+    note: str | None = None,
+) -> tuple[list[Asset], str]:
+    """Verify owner/project access for every uploaded asset in a Q&A answer and format its display summary."""
+    unique_ids = list(dict.fromkeys(asset_ids))
+    rows = (
+        await db.scalars(
+            select(Asset).where(
+                Asset.id.in_(unique_ids),
+                Asset.user_id == user_id,
+            )
+        )
+    ).all()
+    by_id = {row.id: row for row in rows}
+    resolved: list[Asset] = []
+    for aid in unique_ids:
+        asset = by_id.get(aid)
+        if asset is None or (project_id is not None and asset.project_id not in (None, project_id)):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Uploaded asset '{aid}' is not accessible in this project.")
+        resolved.append(asset)
+    names = [a.title or str(a.id)[:8] for a in resolved]
+    preview = ", ".join(names[:4]) + (f" +{len(names) - 4}" if len(names) > 4 else "")
+    summary = f"Uploaded {len(resolved)} file{'s' if len(resolved) != 1 else ''}: {preview}"
+    if note and note.strip():
+        summary = f"{summary} — {note.strip()}"
+    return resolved, summary
+
+
 async def _claim_question_answer(db, user_id, message_id, data):
     source = await db.get(Message, message_id)
     if source is not None and source.turn_id:
@@ -1316,8 +1359,19 @@ async def _claim_question_answer(db, user_id, message_id, data):
             status.HTTP_409_CONFLICT, {"code": "question.already_answered"}
         )
     option_label: str | None = None
+    upload_label: str | None = None
+    uploaded_assets: list[Asset] = []
     if data.kind == "freeform" and not question.allow_freeform:
         raise HTTPException(422, "Select an option from this question.")
+    if data.kind == "upload":
+        if question.input_kind != "upload":
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "This question does not accept file uploads.")
+        max_files = question.upload.max_files if question.upload else 20
+        if len(data.asset_ids) > max_files:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Too many uploaded files (max {max_files}).")
+        uploaded_assets, upload_label = await _resolve_upload_answer_assets(
+            db, user_id=user_id, project_id=conversation.project_id, asset_ids=data.asset_ids, note=data.text,
+        )
     if data.kind == "option":
         if not question.options:
             raise HTTPException(
@@ -1343,13 +1397,29 @@ async def _claim_question_answer(db, user_id, message_id, data):
         else []
     )
     if group_answers:
+        hydrated_group = []
+        for item_ans in group_answers:
+            if item_ans.kind == "upload":
+                item_assets, item_summary = await _resolve_upload_answer_assets(
+                    db,
+                    user_id=user_id,
+                    project_id=conversation.project_id,
+                    asset_ids=item_ans.asset_ids,
+                    note=item_ans.text,
+                )
+                uploaded_assets.extend(item_assets)
+                item_ans = item_ans.model_copy(update={"text": item_summary})
+            hydrated_group.append(item_ans)
+        group_answers = hydrated_group
         data = data.model_copy(update={"answers": group_answers})
     group_text = " · ".join(answer.text or answer.option_id or "" for answer in group_answers)
+    dedup_asset_ids = list(dict.fromkeys(a.id for a in uploaded_assets))
     message.answer = AnswerPayload(
         kind=data.kind,
         option_id=data.option_id if data.kind == "option" else None,
         # The answered question shows the option's human label, not its bare id.
-        text=(data.text if data.kind == "freeform" else None) or option_label or group_text or None,
+        text=(data.text if data.kind == "freeform" else None) or upload_label or option_label or group_text or None,
+        asset_ids=dedup_asset_ids,
         group_digest=(
             data.group_digest
             if data.kind == "group" or (data.kind == "bail" and question.items)
@@ -1359,7 +1429,7 @@ async def _claim_question_answer(db, user_id, message_id, data):
         answered_at=datetime.now(UTC),
     ).model_dump(mode="json")
 
-    return message, conversation, question, data
+    return message, conversation, question, data, uploaded_assets
 
 
 async def answer_question(
@@ -1396,15 +1466,16 @@ async def answer_question(
     revise_visual = media_permission and data.kind == "freeform" and source.intent.get("tool") in {
         "generate_image", "generate_video",
     }
+    uploaded_assets: list[Asset] = []
     if media_permission and not revise_visual:
-        message, conversation, question, data = await _claim_question_answer(db, user_id, message_id, data)
+        message, conversation, question, data, uploaded_assets = await _claim_question_answer(db, user_id, message_id, data)
     else:
         # Keep the opening lease on the continuation session while the independent
         # writer commits the decision. A recovery worker must not start a second quote.
         if turn_id:
             await db.execute(select(func.pg_advisory_xact_lock(editor_lock_key(turn_id))))
         async with AsyncSessionLocal() as writer:
-            message, conversation, question, data = await _claim_question_answer(writer, user_id, message_id, data)
+            message, conversation, question, data, uploaded_assets = await _claim_question_answer(writer, user_id, message_id, data)
             project = await writer.get(Project, conversation.project_id)
             if revise_visual:
                 from app.chat.editor_media import answer_media_permission
@@ -1421,11 +1492,25 @@ async def answer_question(
                             await _settle_default_role_pins(writer, project)
                         else:
                             await _settle_role_answer(writer, project, data, say)
-                    elif question.slot is not None and data.kind != "bail":
+                    elif question.slot is not None and data.kind not in ("bail", "upload"):
                         _backfill_brief_slot(project, question.slot, say)
             if turn_id:
                 opening = await _lock_turn_for_transcript_write(writer, turn_id)
+                merged_attachments = list(opening.attachments or [])
+                if uploaded_assets:
+                    seen_att = {str(a.get("id")) for a in merged_attachments if isinstance(a, dict)}
+                    for asset in uploaded_assets:
+                        aid = str(asset.id)
+                        if aid not in seen_att:
+                            seen_att.add(aid)
+                            merged_attachments.append({
+                                "id": aid,
+                                "name": asset.title or aid[:8],
+                                "type": asset.type,
+                                "status": "uploaded",
+                            })
                 if media_permission or (message.intent or {}).get("inline"):
+                    opening.attachments = merged_attachments or opening.attachments
                     opening.intent = {**(opening.intent or {}), **data.model_dump(
                         include={"chat_model", "reasoning_effort"}, exclude_none=True,
                     )}
@@ -1434,8 +1519,9 @@ async def answer_question(
                     from app.chat.turn_projection import question_pairs
                     opening.turn_state = "settled"
                     next_opening = await _create_message(writer, conversation.id, "user", message.answer["text"] or "",
-                        mentions=opening.mentions, attachments=opening.attachments,
-                        intent={**{key: value for key, value in (opening.intent or {}).items() if key in ("language", "skill")},
+                        mentions=opening.mentions, attachments=merged_attachments or None,
+                        intent={**{key: value for key, value in (opening.intent or {}).items() if key in ("language", "skill", "template_reference")},
+                                **({"answered_upload_asset_ids": [str(a.id) for a in uploaded_assets]} if uploaded_assets else {}),
                                 "qa": question_pairs(message.question, message.answer), "reasoning_effort": data.reasoning_effort, "chat_model": data.chat_model, "answered_question_id": str(message.id), "run_id": run_id})
                     next_opening.turn_state = "in_flight"
                     turn_id = next_opening.id
@@ -1538,6 +1624,8 @@ async def answer_question(
             user_id=user_id,
             project_id=_usage_project_id,
             accrued=_usage_bind.accrued,
+            turn_id=turn_id,
+            billing_phase="answer",
         )
 
     await db.commit()
@@ -1734,7 +1822,16 @@ async def prepare_chat_turn(
         intent["skill"] = skill.model_dump(mode="json")
     if runtime_objects:
         intent["runtime_objects"] = runtime_objects
-    if request.template_version_id is not None:
+    if request.template_id is not None:
+        from app.templates.service import get_accessible_template, template_context_for_chat
+
+        if not request.first_message:
+            raise HTTPException(422, "Select the template when starting a conversation.")
+        template = await get_accessible_template(db, owner_id=user_id, template_id=request.template_id)
+        if template is None:
+            raise HTTPException(404, "Template unavailable.")
+        intent["template_reference"] = template_context_for_chat(template)
+    elif request.template_version_id is not None:
         from app.skills.store import get_fill_template_version
         from app.skills.templatize import template_reference_context
 
@@ -1763,7 +1860,7 @@ async def prepare_chat_turn(
     history = await list_conversation_messages(db, conversation_id)
     from app.chat.video_turn_seats import short_video_confirmation
 
-    if not (request.attachments or request.mentions or request.skill or request.template_version_id or runtime_objects):
+    if not (request.attachments or request.mentions or request.skill or request.template_id or request.template_version_id or runtime_objects):
         confirmation = await short_video_confirmation(
             db, project, conversation_id, request.message, pending,
         )
@@ -2265,7 +2362,12 @@ async def execute_chat_turn(
         if answered is not None:
             prepared.answered_question = answered
     await fold_conversation_usage(
-        db, user_id=prepared.user_id, project_id=prepared.project.id, accrued=usage.accrued,
+        db,
+        user_id=prepared.user_id,
+        project_id=prepared.project.id,
+        accrued=usage.accrued,
+        turn_id=prepared.user_message.id,
+        billing_phase="turn",
     )
 
     # Stop and settlement serialize on the opening row. If Stop won, raising

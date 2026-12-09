@@ -259,19 +259,20 @@ async def fold_conversation_usage(
     user_id: UUID,
     project_id: UUID | None,
     accrued: dict | None,
-) -> None:
+    turn_id: UUID | str | None = None,
+    billing_phase: str = "turn",
+) -> float:
     """Fold one conversation turn's accrued ledger into ONE
     ``conversation_usage`` row, added to the turn's own session so the row
     rides the SAME commit as the assistant message (billing write
-    discipline). An empty turn (no LLM call — typed answers, canned
-    replies) writes NO row. Pricing runs at write time and must never break
-    the turn: a price-list failure degrades to ``cost_usd=0.0`` plus a
-    warning (the token counts stay truthful).
+    discipline). When ``turn_id`` is supplied on a real DB session, also
+    idempotently bills ``actual_cost_usd * credits.chat_token_multiplier``
+    as user credits. An empty turn writes NO row.
     """
     if not accrued or not (
         accrued.get("prompt_tokens") or accrued.get("completion_tokens")
     ):
-        return
+        return 0.0
     from app.models.tables import ConversationUsage  # deferred: model edge
     from app.providers.llm import get_llm_client, price_text_tokens
 
@@ -294,21 +295,41 @@ async def fold_conversation_usage(
         except Exception as e:  # noqa: BLE001 — metering must never break the turn
             logger.warning("conversation_usage_price_failed", error=str(e))
             cost = 0.0
+    cached_val = (
+        int(accrued["cached_tokens"])
+        if accrued.get("cached_tokens") is not None
+        else None
+    )
     db.add(
         ConversationUsage(
             user_id=user_id,
             project_id=project_id,
             prompt_tokens=prompt,
             completion_tokens=completion,
-            cached_tokens=(
-                int(accrued["cached_tokens"])
-                if accrued.get("cached_tokens") is not None
-                else None
-            ),
+            cached_tokens=cached_val,
             cost_usd=round(cost, 6),
             model=model,
         )
     )
+    if turn_id is not None and cost > 0 and hasattr(db, "execute"):
+        try:
+            from app.platform.billing import charge_chat_tokens
+
+            await charge_chat_tokens(
+                db,
+                user_id=user_id,
+                turn_id=turn_id,
+                cost_usd=cost,
+                project_id=project_id,
+                prompt_tokens=prompt,
+                completion_tokens=completion,
+                cached_tokens=cached_val,
+                model=model,
+                billing_phase=billing_phase,
+            )
+        except Exception as e:  # noqa: BLE001 — billing write must never break a settled turn
+            logger.warning("chat_token_billing_failed", turn_id=str(turn_id), error=str(e))
+    return round(cost, 6)
 
 
 async def record_media_usage(units: dict[str, float]) -> None:

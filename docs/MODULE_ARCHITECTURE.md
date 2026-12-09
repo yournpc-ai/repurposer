@@ -15,7 +15,7 @@ Studio 经项目会话向 Agent 提交用户意图。Agent 通过原生 Tool Cal
 | HTML 运行时与动效 | 预览与导出共用清单、来源、消息协议、音频总线及确定性运动、几何和排印函数 | packages/html-runtime-contract、packages/motion-math |
 | 独立后台业务 | 上传素材处理、旁白对齐、社交发布、发布异常邮件、支付告警及 staging 清理 | app/worker.py、app/pipeline、app/distribution、app/platform |
 | 资金与账户 | 账户、LoginSession、用户设置、权限、配置、Wallet 与 CreditTransaction；钱包写入使用原生 Job 幂等键 | app/platform/billing.py、app/platform/routes.py |
-| Skill 与创作参考 | 外部 Skill 固定版本和权限。通用模板脱敏并审核保留资产，按编号换料后生成可编辑作品 | apps/api/app/skills/templatize.py、app/skills/slot_fill.py、app/skills、app/tools/video |
+| 模板与 Skill 创作参考 | 一等 `CompositionTemplate`（`composition_templates` 表，与 `SkillVersion` 解耦；脱敏并审核保留含 Wave B 贴纸在内的公开资产、按页聚合 `pages` 与跨页 `source_group`，经原生 `instantiate_template` 工具一键克隆换料成稿）；外部/内置 Skill 固定版本和权限 | app/templates/service.py、app/templates/routes.py、app/skills/templatize.py、app/skills、app/tools/video |
 | Studio | 按持久消息与领域 ID 呈现工具、授权和成片。Live Workbench 按版本挂载沙箱 iframe | apps/web/src/components/chat、apps/web/src/components/workbench |
 
 ## 执行权与事务

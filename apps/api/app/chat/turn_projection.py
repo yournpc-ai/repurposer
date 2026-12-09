@@ -25,10 +25,11 @@ def question_pairs(question, answer):
         if pick.get("kind") == "bail":
             option_id = question_item.get("recommended_id")
         label = next((o["label"] for o in question_item.get("options", []) if o["id"] == option_id), None)
+        upload_text = pick.get("text") if pick.get("kind") == "upload" else None
         pairs.append(
             {
                 "question": question_item["question"],
-                "answer": label or pick.get("text") or question_item.get("default_path") or "",
+                "answer": label or upload_text or pick.get("text") or question_item.get("default_path") or "",
                 "muted": answer["kind"] == "bail",
             }
         )
@@ -40,6 +41,7 @@ _VERBS = (
     (("capture_web",), "采集网页画面", "Capture the web page"),
     (("analyze_brand",), "分析品牌", "Analyze the brand"),
     (("freeze_director_ledger",), "确定导演方案", "Save the directing plan"),
+    (("instantiate_template",), "载入模板", "Apply template"),
     (("configure_timeline",), "设置时间线", "Configure the timeline"),
     (("load_skill",), "查阅制作方法", "Read the editing guide"),
     (("extract_subject",), "主体抠像", "Cut out subject"),

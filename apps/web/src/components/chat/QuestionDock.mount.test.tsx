@@ -190,3 +190,27 @@ it("submits just the five questions, including a custom answer on the last page"
     { slot: "aspect", kind: "freeform", text: "9:16" },
   ])
 })
+
+it("renders AffectUI Dropzone inside a polymorphic upload question alongside fallback options", () => {
+  const onAnswer = vi.fn()
+  const onUploadAnswer = vi.fn()
+  render(
+    <QuestionDock
+      kind="question"
+      projectId="proj-1"
+      question="补充 4–8 张年度照片让每个季节画面不重复"
+      inputKind="upload"
+      upload={{ accept: "image", max_files: 12, recommended_count: 8, hint: "JPG / PNG photos for seasonal spreads" }}
+      options={[{ id: "stock", label: "用免费图库自动补齐" }]}
+      onAnswer={onAnswer}
+      onUploadAnswer={onUploadAnswer}
+      answering={false}
+    />,
+  )
+  // Dropzone renders inside the DecisionCard body with its custom hint and file input
+  expect(screen.getByText("JPG / PNG photos for seasonal spreads")).toBeTruthy()
+  expect(screen.getByText("questionDock.uploadNoFiles")).toBeTruthy()
+  // Fallback option still works cleanly if the user chooses not to upload
+  fireEvent.click(screen.getByRole("option", { name: /用免费图库自动补齐/ }))
+  expect(onAnswer).toHaveBeenCalledWith("stock")
+})

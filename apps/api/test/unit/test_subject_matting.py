@@ -60,5 +60,5 @@ def test_foreground_keeps_vfr_clock_and_rebuilds_identical_bytes(tmp_path, monke
 
     empty = tmp_path / "empty.png"
     Image.new("RGB", (48, 32), "black").save(empty)
-    with pytest.raises(ValueError, match="No clear portrait"):
+    with pytest.raises(ValueError, match="No clear subject was detected"):
         matting.render_foreground(empty, tmp_path / "foreground.png", model, lambda: False)

@@ -190,16 +190,24 @@ export function HomeComposer({
       toast.message(t("recipes.shelf.requiredSlot"))
       return
     }
-    const template = selectedSkill?.reference.kind === "external" && selectedSkill.capabilities.includes("composition_template_v1")
-      ? selectedSkill.reference : undefined
+    const legacySkillTemplate =
+      selectedSkill?.reference.kind === "external" && selectedSkill.capabilities.includes("composition_template_v1")
+        ? selectedSkill.reference
+        : undefined
+    const refTemplateId = reference?.demo.templateId
+    const refLegacyTemplateVersionId = reference?.demo.templateReference?.skill_version_id
+    const isRefTemplate = Boolean(refTemplateId || refLegacyTemplateVersionId)
+    const rawPrompt = (editorRef.current?.getSubmitText() ?? prompt).trim()
+    const submitPrompt = rawPrompt || (isRefTemplate ? referencePrompt : "")
     launch({
-      prompt: editorRef.current?.getSubmitText() ?? prompt,
+      prompt: submitPrompt,
       mentions,
-      templateVersionId: template?.skill_version_id,
-      skill: template ? undefined : selectedSkill?.reference,
-      skillOption: template ? undefined : selectedSkill ?? undefined,
+      templateId: refTemplateId,
+      templateVersionId: refTemplateId ? undefined : (refLegacyTemplateVersionId ?? legacySkillTemplate?.skill_version_id),
+      skill: legacySkillTemplate ? undefined : selectedSkill?.reference,
+      skillOption: legacySkillTemplate ? undefined : selectedSkill ?? undefined,
       staged,
-      referenceDemoSlug: reference?.demo.slug,
+      referenceDemoSlug: isRefTemplate ? undefined : reference?.demo.slug,
       chatModel: selection.model ?? undefined,
       reasoningEffort,
       onStart: onGenerateStart,

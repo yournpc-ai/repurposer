@@ -277,14 +277,20 @@ Load the returned entry URL in the sandboxed iframe. The GET streams the entry o
 
 ### Composition templates and numbered slots
 
+First-class `CompositionTemplate` resources live under `/api/v1/templates` (backed by `composition_templates` and referenced by `showcase_demos.template_id` and `ChatRequest.template_id`):
+
 ```http
-POST /api/v1/skills/templatize
-GET /api/v1/skills/{skill_version_id}/slot-preview
+GET  /api/v1/templates?include_public=true
+POST /api/v1/templates
+GET  /api/v1/templates/{template_id}
+GET  /api/v1/templates/{template_id}/slot-preview?locale=zh|en
+GET  /api/v1/templates/{template_id}/slot-preview/media
 ```
 
-`templatize` accepts `composition_version_id`, optional `publish_ready_check` (default `true`) and optional `save` (default `false`). It returns the redacted `demo_video_spec`, `blueprint`, numbered `slots`, `assets` with SHA-256, `attributions`, `public_eligible`, `blocking_issues` and a nullable `skill_version_id`. Set `publish_ready_check=false` to inspect rights issues. A failed rights check with `publish_ready_check=true` or `save=true` returns 422. When the audit passes, the route stages the approved demo assets in object storage. A successful save creates or reuses an immutable Skill version with capability `composition_template_v1`. A missing or unowned composition version returns 404.
-
-The authenticated `slot-preview` GET accepts an owned Skill version or a published showcase template. A saved `composition_template_v1` returns a `video_spec`, `duration_s`, numbered `slots` and `copyable_checklist` in the requested `locale` (`zh` or `en`). Composition templates use the saved demo and expose video, image and text slots for the Home **Use template** form.
+- `POST /api/v1/templates` accepts `composition_version_id`, optional metadata (`name`, `name_zh`, `description`, `category`, `slug`, `poster_url`, `preview_video_url`), `visibility` (`"private"` | `"public"`), and `include_public_sample_copy` (default `false`; only applied when `visibility="public"`). It audits, redacts, retains public Wave B decorative stickers, rewrites `ProgramObject` inline asset UUIDs, groups slots by spread into `pages` and cross-spread `source_group`s, and stores a single-source `template_composition`.
+- `GET /api/v1/templates/{template_id}` returns template summary plus `context` (page-grouped slot inventory and optional public `sample_text`).
+- `GET /api/v1/templates/{template_id}/slot-preview` returns `video_spec`, `duration_s`, numbered `slots`, spread-grouped `pages`, and `copyable_checklist` in the requested `locale` (`zh` or `en`). `GET .../slot-preview/media` streams the rendered preview media.
+- Legacy Skill-version endpoints (`POST /api/v1/skills/templatize` and `GET /api/v1/skills/{skill_version_id}/slot-preview`) remain available for backward compatibility.
 
 ## 7. Asset Upload
 
@@ -412,11 +418,13 @@ Request (common fields):
   "attachments": [],
   "mentions": [{"type": "output", "id": "uuid", "label": "Current cut"}],
   "persona_id": null,
+  "template_id": null,
+  "reasoning_effort": "xhigh",
   "suggestion_ref": null
 }
 ```
 
-ChatRequest rejects unknown fields. Attachments and mentions are persisted on the opening message. Optional skill, persona_id and suggestion_ref carry the explicit selections on this request.
+ChatRequest rejects unknown fields. Attachments and mentions are persisted on the opening message. Optional `template_id` (first-class `CompositionTemplate`), `skill`, `persona_id`, `reasoning_effort` (`low` | `medium` | `high` | `xhigh` | `max`) and `suggestion_ref` carry explicit selections on this request. When `template_id` is supplied, `message` may be empty to launch directly from the selected template and uploaded assets.
 
 With `Accept: text/event-stream`, the opening arrives as `turn.started`. Work items, steps, delivery and the pending dock update in place. `reply.delta` carries the Unicode offset, new text and reply metadata. `turn.settled` carries the current TurnView at the end of execution. The independent context-usage event updates the composer. JSON command callers receive the same TurnView in a turn envelope (201).
 
@@ -448,7 +456,7 @@ POST /api/v1/chat/messages/{id}/answer
 
 Answer the original persisted question using its message ID. Paid calls accept an option with option_id approve or decline. Approval reuses that call's arguments and ceiling.
 
-Default questions hand control to the user. Their submitted answers start a new Turn. Inline questions and paid confirmations continue the current Turn. A group carries `items: BriefQuestionItem[]` and a server-issued `group_digest`. Each item declares `slot`, `question`, `options`, `recommended_id`, `allow_freeform`, `required` and `default_path`. A grouped answer is submitted once for the entire pending row:
+Default questions hand control to the user. Their submitted answers start a new Turn. Inline questions and paid confirmations continue the current Turn. Each question item declares `input_kind` (`"choice"` | `"upload"`, default `"choice"`). For `"upload"` questions, `upload_spec` specifies `accept`, `min_files`, `max_files`, and optional `slot_hints`; the client uploads files to project assets first and submits `{"kind": "upload", "asset_ids": [...]}` (or inside a group `answers[]` item with `{"slot": "...", "kind": "upload", "asset_ids": [...]}`), which the server verifies for owner/project membership and attaches to the resumed opening turn. A group carries `items: BriefQuestionItem[]` and a server-issued `group_digest`. Each choice item declares `slot`, `question`, `options`, `recommended_id`, `allow_freeform`, `required` and `default_path`. A grouped answer is submitted once for the entire pending row:
 
 ```json
 {

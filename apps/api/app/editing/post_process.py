@@ -163,6 +163,9 @@ def post_process_from_preset(
     **overrides: Any,
 ) -> PostProcessStack:
     """Expand a registered post-processing preset into deterministic PostProcessStack parameters."""
+    if preset_id not in POST_PROCESS_PRESETS:
+        valid = ", ".join(sorted(POST_PROCESS_PRESETS))
+        raise ValueError(f"Unknown post-process preset {preset_id!r}. Valid presets: {valid}.")
     base = dict(POST_PROCESS_PRESETS[preset_id])
     for key, value in overrides.items():
         if value is not None:

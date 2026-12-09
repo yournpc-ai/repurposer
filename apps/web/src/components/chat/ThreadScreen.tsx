@@ -280,6 +280,7 @@ export function ThreadScreen({
       mentions: draft.mentions?.filter((m) => m.type !== "runtime_object"),
       attachments: draft.attachments,
       skill: draft.skill,
+      template_id: draft.templateId,
       template_version_id: draft.templateVersionId,
       persona_id: draft.personaId,
       reasoning_effort: draft.reasoningEffort ?? reasoningEffort,
@@ -357,8 +358,11 @@ export function ThreadScreen({
             <QuestionDock
               key={dock.id}
               kind="question"
+              projectId={projectId}
               answering={busy}
               question={dock.question.question ?? ""}
+              inputKind={dock.question.input_kind}
+              upload={dock.question.upload}
               options={dock.question.options ?? []}
               items={dock.question.items}
               mediaApproval={dock.approval}
@@ -368,6 +372,9 @@ export function ThreadScreen({
               groupAnswers={answers}
               onGroupAnswersChange={changeAnswers}
               onAnswer={(option_id) => void answer({ kind: "option", option_id })}
+              onUploadAnswer={(asset_ids, text) =>
+                void answer({ kind: "upload", asset_ids, ...(text ? { text } : {}) })
+              }
               onBail={() => void answer({ kind: "bail", answers, group_digest: dock.question.group_digest })}
               onGroupSubmit={(items) =>
                 void answer({ kind: "group", answers: items, group_digest: dock.question.group_digest })

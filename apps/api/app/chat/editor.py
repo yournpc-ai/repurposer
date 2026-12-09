@@ -1500,6 +1500,57 @@ def _editor_tool(name, description, args, key, *, receipt_kind=None):
     )
 
 
+class TemplateSlotBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    slot: str = Field(
+        min_length=1,
+        max_length=80,
+        description="Slot code ('[01]'), clip_id, or shared media source_group ('media_01'). Binding a source_group updates every linked slot sharing that photo (e.g. cover mosaic, seasonal spread, and finale filmstrip).",
+    )
+    asset_id: UUID | None = Field(
+        default=None,
+        description="Uploaded project/library visual Asset ID to bind into this media slot.",
+    )
+    source_id: UUID | None = Field(
+        default=None,
+        description="Prepared SourceSnapshot ID to bind into this media slot (from fixed_media, import_stock_media, or extract_subject).",
+    )
+    text: str | None = Field(
+        default=None,
+        max_length=400,
+        description="Replacement copy for a text slot.",
+    )
+    font_family: str | None = Field(
+        default=None,
+        max_length=80,
+        description="Optional font_family override for a text slot (e.g. 'Noto Serif SC' or 'LXGW WenKai' when replacing English copy with Chinese).",
+    )
+    remove: bool = Field(
+        default=False,
+        description="Set true to cleanly remove an optional clip slot instead of keeping its placeholder.",
+    )
+
+
+class InstantiateTemplateArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional title for the instantiated composition.",
+    )
+    slot_bindings: list[TemplateSlotBinding] = Field(
+        default_factory=list,
+        max_length=120,
+        description="List of slot or source_group replacements applied atomically during instantiation (photos/videos via asset_id or source_id, text via text, or remove=true).",
+    )
+    propagate_shared: bool = Field(
+        default=True,
+        description="When true (default), binding a media slot automatically propagates to sibling slots sharing the same source_group unless overridden.",
+    )
+
+
 EDITOR_TOOLS = (
     _editor_tool(
         "export_video", "Export the selected, previewed version as a formal 1080p MP4 and automatically deliver it directly to Chat.",
@@ -1587,6 +1638,11 @@ EDITOR_TOOLS = (
         "insert_sfx",
         "Add one or a batch (items=[...]) of zero-credit DSP SFX onto the effect track with place_at_seconds or align_peak_at_seconds. Use a library sfx_id/recipe_id preset OR synthesize bespoke SFX directly via declarative SoundGraph `graph` (oscillator/noise/fm/pluck/modal layers + filters/reverb/drive/pan).",
         TrackEdit[GenerateSfxArgs], "insertSfx",
+    ),
+    _editor_tool(
+        "instantiate_template",
+        "Instantiate the conversation's bound composition template into a real editable timeline in one atomic version, preserving all ProgramObjects, decorative stickers, music, SFX, post-processing, transitions, and keyframes while mapping user photos/videos (by slot code or shared source_group) and text copy via slot_bindings.",
+        InstantiateTemplateArgs, "instantiateTemplate",
     ),
     _editor_tool(
         "configure_timeline",
@@ -1961,9 +2017,9 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         **({"audio_trail_seconds": obj.audio_trail_seconds} if isinstance(obj, VideoObject) and obj.audio_trail_seconds else {}),
         **(
             {
-                "blur_px": obj.blur_px,
-                "bloom": obj.bloom,
-                **({"anamorphic_streak": obj.anamorphic_streak} if obj.anamorphic_streak else {}),
+                "blur_px": getattr(obj, "blur_px", 0),
+                "bloom": getattr(obj, "bloom", 0),
+                **({"anamorphic_streak": getattr(obj, "anamorphic_streak", 0)} if getattr(obj, "anamorphic_streak", 0) else {}),
             }
             if isinstance(obj, AdjustmentObject)
             else {}
@@ -4217,6 +4273,107 @@ async def execute_editor(turn, name, args, *, statements=()):
             ),
             images=images,
         )
+    if name == "instantiate_template":
+        from app.models.tables import Project
+        from app.skills.store import SkillNotFoundError, get_fill_template_version
+        from app.skills.templatize import instantiate_composition_template
+        from app.templates.service import get_accessible_template, instantiate_template_record
+
+        if not turn.project:
+            return ToolObservation("A project is required to instantiate a template.", ok=False)
+        tpl_ref = getattr(turn, "_template_reference", None) or {}
+        tpl_id_raw = tpl_ref.get("template_id")
+        tpl_version_raw = tpl_ref.get("version_id")
+        if not tpl_id_raw and not tpl_version_raw:
+            return ToolObservation("No composition template is bound to this conversation.", ok=False)
+        async with AsyncSessionLocal() as db:
+            project_row = await db.get(Project, turn.project.id)
+            if project_row is None:
+                return ToolObservation("Project not found.", ok=False)
+            existing_comp_id = None
+            existing_ver_id = None
+            base_ref = getattr(turn, "_video_base_ref", None) or {}
+            if base_ref.get("composition_id"):
+                try:
+                    existing_comp_id = UUID(str(base_ref["composition_id"]))
+                except ValueError:
+                    existing_comp_id = None
+            if base_ref.get("composition_version_id"):
+                try:
+                    existing_ver_id = UUID(str(base_ref["composition_version_id"]))
+                except ValueError:
+                    existing_ver_id = None
+            try:
+                if tpl_id_raw:
+                    template_row = await get_accessible_template(
+                        db, owner_id=turn.project.user_id, template_id=UUID(str(tpl_id_raw))
+                    )
+                    if template_row is None:
+                        return ToolObservation("Bound composition template is no longer accessible.", ok=False)
+                    result = await instantiate_template_record(
+                        db,
+                        owner_id=turn.project.user_id,
+                        project=project_row,
+                        template=template_row,
+                        composition_id=existing_comp_id,
+                        base_version_id=existing_ver_id,
+                        name=args.name,
+                        slot_bindings=[b.model_dump(mode="json") for b in args.slot_bindings],
+                        propagate_shared=args.propagate_shared,
+                    )
+                else:
+                    try:
+                        tpl_version = await get_fill_template_version(
+                            db, owner_id=turn.project.user_id, skill_version_id=UUID(str(tpl_version_raw))
+                        )
+                    except SkillNotFoundError:
+                        return ToolObservation("Bound composition template is no longer accessible.", ok=False)
+                    result = await instantiate_composition_template(
+                        db,
+                        owner_id=turn.project.user_id,
+                        project=project_row,
+                        template_version=tpl_version,
+                        composition_id=existing_comp_id,
+                        base_version_id=existing_ver_id,
+                        name=args.name,
+                        slot_bindings=[b.model_dump(mode="json") for b in args.slot_bindings],
+                        propagate_shared=args.propagate_shared,
+                    )
+                await db.commit()
+            except ValueError as exc:
+                return ToolObservation(str(exc), ok=False, user_error=str(exc))
+        new_comp_id = result["composition_id"]
+        new_ver_id = result["version_id"]
+        turn._video_base_ref = {
+            "composition_id": new_comp_id,
+            "composition_version_id": new_ver_id,
+            "version": result["version"],
+        }
+        turn._inspected_version = new_ver_id
+        turn._timeline_has_clips = result["clip_count"] > 0
+        recent = getattr(turn, "_editor_recent", {})
+        applied = list(recent.get("applied", [])) if recent.get("composition_id") == new_comp_id else []
+        applied.append({
+            "version": result["version"],
+            "tool": "instantiate_template",
+            "filled_slot_count": result["filled_slot_count"],
+            "unfilled_slot_count": result["unfilled_slot_count"],
+        })
+        turn._editor_recent = {
+            "composition_id": new_comp_id,
+            "version_id": new_ver_id,
+            "version": result["version"],
+            "clips": {},
+            "applied": applied[-12:],
+        }
+        group = current_group_id()
+        if group:
+            turn._batch_commit = (
+                group,
+                {"composition_id": new_comp_id, "composition_version_id": new_ver_id},
+                set(),
+            )
+        return ToolObservation(json.dumps(result, ensure_ascii=False))
     if name == "inspect_source_frames":
         import base64
 

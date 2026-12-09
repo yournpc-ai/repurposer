@@ -124,7 +124,7 @@ export function ShowcasePage({ demo }: { demo: Demo }) {
                 {t("recipes.shelf.copyLink")}
               </Button>
               <Button type="button" disabled={!hydrated} onClick={handleMakeSimilar}>
-                {t(demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")}
+                {t(demo.templateId || demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")}
               </Button>
             </div>
           </div>

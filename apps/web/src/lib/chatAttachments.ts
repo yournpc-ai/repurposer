@@ -13,6 +13,7 @@ export interface FirstMessageHandoff {
   personaId?: string
   chatModel?: string
   reasoningEffort?: ReasoningEffort
+  templateId?: string
   templateVersionId?: string
   attachments?: ChatAttachment[]
 }

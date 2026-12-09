@@ -249,6 +249,10 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
             return {"kind": "track_edits", "count": len(params.items)}
         params = params.items[0]
 
+    if tool_name == "instantiate_template":
+        bindings = getattr(params, "slot_bindings", None) or []
+        return {"kind": "template", "count": len(bindings)}
+
     if tool_name == "configure_timeline":
         preset = getattr(params, "style_preset", None)
         if isinstance(preset, str) and preset:

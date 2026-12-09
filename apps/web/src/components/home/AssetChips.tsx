@@ -48,18 +48,24 @@ export function AssetChips<T extends StagedChipItem>({
   reference?: ReferenceChipItem
   className?: string
 }) {
-  const { i18n } = useTranslation()
+  const { t, i18n } = useTranslation()
   if (!reference && items.length === 0) return null
   const demo = reference?.demo
+  const isTemplate = Boolean(demo && (demo.templateId || demo.templateReference))
   const title = demo && ((i18n.resolvedLanguage ?? i18n.language).startsWith("zh") ? demo.titleZh || demo.title : demo.title)
   return (
     <div className={cn("mb-3 flex flex-wrap gap-2", className)}>
       {reference && demo && title && (
-        <ChipFrame name={title} onRemove={reference.remove} kind="reference">
+        <ChipFrame name={title} onRemove={reference.remove} kind={isTemplate ? "template" : "reference"}>
           {demo.poster
             ? <img src={demo.poster} className={thumbClass} alt="" />
             : <video src={demo.src + "#t=0.001"} className={thumbClass} muted playsInline preload="metadata" aria-hidden />}
           <span className="min-w-0 truncate" title={title}>{title}</span>
+          {isTemplate && (
+            <span className="shrink-0 rounded bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              {t("recipes.shelf.template")}
+            </span>
+          )}
         </ChipFrame>
       )}
       {items.map((item) => (

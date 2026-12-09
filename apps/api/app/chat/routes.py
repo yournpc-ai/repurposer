@@ -789,7 +789,14 @@ def _resume_stream(user_id, conversation_id, ui_language):
                     run_id=str(opening.id),
                     **stream.hooks(db),
                 )
-            await fold_conversation_usage(db, user_id=user_id, project_id=project.id, accrued=usage.accrued)
+            await fold_conversation_usage(
+                db,
+                user_id=user_id,
+                project_id=project.id,
+                accrued=usage.accrued,
+                turn_id=opening.id,
+                billing_phase="resume",
+            )
             opening = await _lock_turn_for_final_commit(db, opening.id)
             await settle_streamed_prose(db, opening, msg)
             opening.turn_state = opening_state_after(msg)
@@ -832,6 +839,7 @@ async def send_chat_message(
         or data.mentions
         or data.attachments
         or data.skill
+        or data.template_id
         or data.template_version_id
         or data.persona_id
     )

@@ -43,7 +43,7 @@ services:
       - DEEPSEEK_CNY_PER_USD=${DEEPSEEK_CNY_PER_USD:-7.2}
       - DEEPSEEK_OFFPEAK_DATES=${DEEPSEEK_OFFPEAK_DATES:-}
       - RESEND_API_KEY=${RESEND_API_KEY:-}
-      - FROM_EMAIL=${FROM_EMAIL:-Rookie <repurposer@yournpc.ai>}
+      - FROM_EMAIL=${FROM_EMAIL:-Rookie <rookie@yournpc.ai>}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - JWT_EXPIRE_DAYS=${JWT_EXPIRE_DAYS:-30}
       # Google OAuth Login
@@ -105,7 +105,7 @@ services:
       - DEEPSEEK_CNY_PER_USD=${DEEPSEEK_CNY_PER_USD:-7.2}
       - DEEPSEEK_OFFPEAK_DATES=${DEEPSEEK_OFFPEAK_DATES:-}
       - RESEND_API_KEY=${RESEND_API_KEY:-}
-      - FROM_EMAIL=${FROM_EMAIL:-Rookie <repurposer@yournpc.ai>}
+      - FROM_EMAIL=${FROM_EMAIL:-Rookie <rookie@yournpc.ai>}
       - PAYMENT_ALERT_RECIPIENTS=${PAYMENT_ALERT_RECIPIENTS:-}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - JWT_EXPIRE_DAYS=${JWT_EXPIRE_DAYS:-30}

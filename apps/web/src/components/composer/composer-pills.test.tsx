@@ -137,7 +137,7 @@ describe("Composer and scroll-to-bottom controls", () => {
       range.insertNode(document.createTextNode("Moonrise"))
       fireEvent.input(screen.getByRole("textbox"))
       fireEvent.click(send)
-      expect(launch).toHaveBeenCalledWith(expect.objectContaining({ prompt: "Animate: Moonrise\\nPacing: " }))
+      expect(launch).toHaveBeenCalledWith(expect.objectContaining({ prompt: "Animate: Moonrise\\nPacing:" }))
     } finally {
       vi.unstubAllGlobals()
     }
@@ -159,6 +159,55 @@ describe("Composer and scroll-to-bottom controls", () => {
       expect(launch).toHaveBeenCalledWith(expect.objectContaining({prompt:"Use two longer shots",
         templateVersionId:"selected-version", skill:undefined, staged:[]}))
     } finally { vi.unstubAllGlobals() }
+  })
+
+  it("mounts a first-class template as a top poster chip and sends templateId with empty text", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    try {
+      const editorRef = createRef<MentionEditorHandle>()
+      const remove = vi.fn()
+      render(
+        <HomeComposer
+          reference={{
+            demo: {
+              slug: "holiday-2026-story-journal",
+              styleTag: "Tactile Collage Zine",
+              styleTagZh: "手账拼贴",
+              src: "/demo.mp4",
+              poster: "/poster.webp",
+              title: "2026 Photo Story Journal",
+              prompt: "Use this template",
+              category: "holiday",
+              section: "year-in-review",
+              aspect: "16:9",
+              templateId: "86ed1be2-a576-4021-bb77-340c545b71ec",
+            },
+            remove,
+          }}
+          prompt=""
+          onPromptChange={() => {}}
+          mentions={[]}
+          onMentionsChange={() => {}}
+          selectedSkill={null}
+          onSkillChange={() => {}}
+          editorRef={editorRef}
+        />,
+      )
+      const editor = screen.getByRole("textbox")
+      expect(editor.querySelector("[data-skill-chip]")).toBeNull()
+      expect(screen.getByText("2026 Photo Story Journal")).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "chat.send" }))
+      expect(launch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: "Use this template",
+          templateId: "86ed1be2-a576-4021-bb77-340c545b71ec",
+          referenceDemoSlug: undefined,
+          skill: undefined,
+        }),
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("renders MessageScrollerButton as a circular monochrome floating pill when scrolled up", () => {

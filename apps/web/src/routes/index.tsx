@@ -2,9 +2,11 @@ import { createFileRoute } from "@tanstack/react-router"
 
 import en from "@/lib/i18n/locales/en"
 import zhLocale from "@/lib/i18n/locales/zh"
+import { SOCIAL_CHANNELS } from "@/components/landing/content"
 import { ReducedMotionProvider } from "@/components/landing/motion"
 import { SkipToContent } from "@/components/landing/SkipToContent"
 import { CapabilitiesBento } from "@/components/landing/v2/CapabilitiesBento"
+import { getLandingV2Copy } from "@/components/landing/v2/copy"
 import { CrewSection } from "@/components/landing/v2/CrewSection"
 import { FilmsMarquee } from "@/components/landing/v2/FilmsMarquee"
 import { LandingV2Faq } from "@/components/landing/v2/LandingV2Faq"
@@ -13,6 +15,79 @@ import { LandingV2Header } from "@/components/landing/v2/LandingV2Header"
 import { LandingV2Hero } from "@/components/landing/v2/LandingV2Hero"
 import { StudioShowcaseV2 } from "@/components/landing/v2/StudioShowcaseV2"
 import { WorkflowSteps } from "@/components/landing/v2/WorkflowSteps"
+
+const configuredDomain =
+  typeof import.meta.env.VITE_PUBLIC_DOMAIN === "string"
+    ? import.meta.env.VITE_PUBLIC_DOMAIN.trim().replace(/\/+$/, "")
+    : ""
+const SITE_URL = configuredDomain || "https://repurposer.yournpc.ai"
+
+function buildStructuredData(zh: boolean, description: string): string {
+  const landingCopy = getLandingV2Copy(zh ? "zh" : "en")
+  const sameAs = [
+    SOCIAL_CHANNELS.x,
+    SOCIAL_CHANNELS.discord,
+    SOCIAL_CHANNELS.youtube,
+    SOCIAL_CHANNELS.tiktok,
+    SOCIAL_CHANNELS.threads,
+    SOCIAL_CHANNELS.reddit,
+  ].filter(Boolean)
+
+  const graph = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": `${SITE_URL}/#website`,
+        name: "Rookie",
+        url: SITE_URL,
+        inLanguage: zh ? "zh-CN" : "en-US",
+        description,
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": `${SITE_URL}/#software`,
+        name: "Rookie",
+        alternateName: "Rookie AI Video Editor",
+        url: SITE_URL,
+        image: `${SITE_URL}/og.png`,
+        applicationCategory: "MultimediaApplication",
+        applicationSubCategory: "AI Video Editor",
+        operatingSystem: "Web",
+        description,
+        featureList: [
+          "Conversational multi-track video editing with immutable versioned revisions",
+          "Website URL capture to product launch films and demos",
+          "Code-driven 60fps motion graphics, kinetic typography, Swiss grids, and data visuals",
+          "Film-grade color grading, halation, bloom, grain, speed ramps, and layered track mattes",
+          "Four-bus audio mixing (dialogue, music, SFX, foley) with J/L-cut and voice ducking",
+          "Automated pre-export frame QA and 1080p MP4 delivery",
+          "Remote MCP server and Agent Skill integration for external AI agents",
+        ],
+        offers: {
+          "@type": "Offer",
+          price: "0",
+          priceCurrency: "EUR",
+          description: "Free signup credits with pay-as-you-go top-ups; no subscription required during beta.",
+        },
+        ...(sameAs.length > 0 ? { sameAs } : {}),
+      },
+      {
+        "@type": "FAQPage",
+        "@id": `${SITE_URL}/#faq`,
+        mainEntity: landingCopy.faq.items.map((item) => ({
+          "@type": "Question",
+          name: item.question,
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: item.answer,
+          },
+        })),
+      },
+    ],
+  }
+  return JSON.stringify(graph).replace(/</g, "\\u003c")
+}
 
 export const Route = createFileRoute("/")({
   head: (ctx) => {
@@ -48,18 +123,23 @@ export const Route = createFileRoute("/")({
       ],
       links: [
         { rel: "canonical", href: SITE_URL },
+        { rel: "alternate", type: "text/plain", href: `${SITE_URL}/llms.txt`, title: "LLM Summary" },
         // The locale rides a cookie, not the URL — alternates point at the
         // same page so crawlers know both languages live here.
         { rel: "alternate", hrefLang: "en", href: SITE_URL },
         { rel: "alternate", hrefLang: "zh", href: SITE_URL },
         { rel: "alternate", hrefLang: "x-default", href: SITE_URL },
       ],
+      scripts: [
+        {
+          type: "application/ld+json",
+          children: buildStructuredData(zh, copy.description),
+        },
+      ],
     }
   },
   component: LandingPage,
 })
-
-const SITE_URL = "https://repurposer.ai"
 
 function LandingPage() {
   return (

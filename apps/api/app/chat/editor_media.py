@@ -1213,7 +1213,14 @@ async def continue_media_turn(db, project, receipt, **hooks):
             recent=await list_conversation_messages(db, conversation.id), turn_id=turn_id,
             authorized_media=receipt, **hooks,
         )
-    await fold_conversation_usage(db, user_id=project.user_id, project_id=project.id, accrued=usage.accrued)
+    await fold_conversation_usage(
+        db,
+        user_id=project.user_id,
+        project_id=project.id,
+        accrued=usage.accrued,
+        turn_id=turn_id,
+        billing_phase="media_resume",
+    )
     finished = await _lock_turn_for_transcript_write(db, turn_id, require_in_flight=True)
     from app.chat.service import settle_streamed_prose
     await settle_streamed_prose(db, finished, follow_up)

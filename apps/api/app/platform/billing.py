@@ -160,6 +160,81 @@ async def balance(db: AsyncSession, user_id: UUID) -> int:
     return int(wallet.balance)
 
 
+async def charge_chat_tokens(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    turn_id: UUID | str,
+    cost_usd: float,
+    project_id: UUID | None = None,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    cached_tokens: int | None = None,
+    model: str | None = None,
+    billing_phase: str = "turn",
+) -> int:
+    """Idempotently bill actual Chat LLM token cost * configurable multiplier as credits.
+
+    Runs inside the caller's session/commit alongside ``ConversationUsage`` so the
+    wallet ledger and usage ledger stay atomically consistent. Floors balance at 0
+    on post-turn settlement so an already-completed turn never crashes at commit.
+    """
+    if cost_usd <= 0:
+        return 0
+    multiplier = float(await get_config(db, "credits.chat_token_multiplier"))
+    if multiplier <= 0:
+        return 0
+    ratio = int(await get_config(db, "credits.per_cost_usd"))
+    credits = credits_at_ratio(cost_usd * multiplier, ratio)
+    if credits <= 0:
+        return 0
+
+    idem_key = f"chat_turn:{turn_id}:{billing_phase}:llm_tokens"
+    existing = await db.scalar(
+        select(CreditTransaction.id).where(CreditTransaction.idempotency_key == idem_key)
+    )
+    if existing is not None:
+        return 0
+
+    await get_or_create_wallet(db, user_id)
+    wallet = (
+        await db.execute(select(Wallet).where(Wallet.user_id == user_id).with_for_update())
+    ).scalar_one()
+    deducted = min(int(wallet.balance), credits) if int(wallet.balance) > 0 else 0
+    if deducted <= 0:
+        logger.warning(
+            "chat_token_charge_zero_balance",
+            user_id=str(user_id),
+            turn_id=str(turn_id),
+            owed_credits=credits,
+        )
+        return 0
+    wallet.balance = int(wallet.balance) - deducted
+    db.add(
+        CreditTransaction(
+            user_id=user_id,
+            kind="capture",
+            amount=-deducted,
+            balance_after=wallet.balance,
+            ref={
+                "turn_id": str(turn_id),
+                "phase": billing_phase,
+                **({"project_id": str(project_id)} if project_id is not None else {}),
+                **({"model": model} if model else {}),
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                **({"cached_tokens": cached_tokens} if cached_tokens is not None else {}),
+                "cost_usd": round(cost_usd, 6),
+                "multiplier": multiplier,
+                "credits_per_usd": ratio,
+            },
+            idempotency_key=idem_key,
+            note="AI chat tokens",
+        )
+    )
+    return deducted
+
+
 async def _list_outgoing_events(
     db: AsyncSession,
     user_id: UUID,
