@@ -1,4 +1,4 @@
-.PHONY: test-fast test-shared test-chat test-infra test-api test-web test-render test-all test-e2e eval-chat eval-list clean-logs
+.PHONY: test-fast test-shared test-chat test-infra test-api test-web test-render test-all test-e2e eval-chat eval-list clean-logs sync-env sync-env-apply
 
 PYTEST_RUN = cd apps/api && uv run --extra dev python scripts/run_pytest.py
 
@@ -60,3 +60,10 @@ eval-chat:
 # Local hygiene: preview/clean LLM trace files & truncate /tmp/rep-*.log safely
 clean-logs:
 	@python3 scripts/clean_local_logs.py --yes
+
+# Env sync: preview or non-destructively append missing .env.example keys into .env
+sync-env:
+	@python3 scripts/sync_env.py
+
+sync-env-apply:
+	@python3 scripts/sync_env.py --apply

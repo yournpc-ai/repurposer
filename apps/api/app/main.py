@@ -30,7 +30,9 @@ from app.pipeline.routes import (
     staging,
     voices,
 )
+from app.platform.api_keys import agent_gateway_router, api_keys_router
 from app.platform.configs import reconcile_configs
+from app.platform.oauth import oauth_router
 from app.platform.payment_routes import router as payment_router
 from app.platform.routes import auth_router, files_router, notifications_router, wallet_router
 from app.skills.routes import skills_router
@@ -255,6 +257,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 app.include_router(catalog_router, prefix="/api/v1/catalog", tags=["catalog"])
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
+app.include_router(oauth_router, prefix="/api/v1/auth", tags=["auth"])
 app.include_router(personas_router, prefix="/api/v1/personas", tags=["personas"])
 app.include_router(projects, prefix="/api/v1/projects", tags=["projects"])
 app.include_router(chat_router, prefix="/api/v1/chat", tags=["chat"])
@@ -275,6 +278,8 @@ app.include_router(voices, prefix="/api/v1/voices", tags=["voices"])
 app.include_router(distribution_router, prefix="/api/v1", tags=["distribution"])
 app.include_router(notifications_router, prefix="/api/v1", tags=["notifications"])
 app.include_router(wallet_router, prefix="/api/v1", tags=["wallet"])
+app.include_router(api_keys_router, prefix="/api/v1/api-keys", tags=["api-keys"])
+app.include_router(agent_gateway_router, prefix="/api/v1", tags=["agent-gateway"])
 app.include_router(payment_router, prefix="/api/v1/payments", tags=["payments"])
 app.include_router(skills_router, prefix="/api/v1/skills", tags=["skills"])
 

@@ -99,7 +99,7 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
         PerceptionTool(
             name="search_web",
             description=(
-                "当答复或计划中的文案需要最新事实时，按主题搜索网页。"
+                "需要核实最新事实、查询特定发布社区的规则/视频硬规格，或用户明确要求调研某类近期视频编导趋势时，按主题搜索网页。"
             ),
             params_model=SearchWebParams,
             execute=executes.search_web,

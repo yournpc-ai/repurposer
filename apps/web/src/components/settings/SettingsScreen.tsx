@@ -2,6 +2,7 @@ import { useRef, useLayoutEffect } from "react"
 import { useTranslation } from "react-i18next"
 import {
   CreditCardIcon,
+  Key01Icon,
   Notification01Icon,
   Share01Icon,
   Shield01Icon,
@@ -17,6 +18,7 @@ import { PreferencesSection } from "./PreferencesSection"
 import { NotificationsSection, SessionsSection } from "./AccountActivity"
 import { ChannelsSection } from "./ChannelsSection"
 import { CreditsSection } from "./CreditsSection"
+import { ApiKeysSection } from "./ApiKeysSection"
 import type { SettingsSectionId } from "./settings-dialog-context"
 
 const sections = {
@@ -56,11 +58,17 @@ const sections = {
     icon: CreditCardIcon,
     body: CreditsSection,
   },
+  apiKeys: {
+    title: "settings.apiKeys",
+    subtitle: "settings.apiKeysDescription",
+    icon: Key01Icon,
+    body: ApiKeysSection,
+  },
 } as const
 
 const groups = [
   { title: "settings.personalGroup", ids: ["profile", "personal", "notifications", "security"] },
-  { title: "settings.studioGroup", ids: ["channels", "credits"] },
+  { title: "settings.studioGroup", ids: ["channels", "credits", "apiKeys"] },
 ] as const
 
 export default function SettingsScreen({

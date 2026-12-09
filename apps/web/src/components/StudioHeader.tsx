@@ -7,6 +7,7 @@ import { PanelLeft } from "@/components/ui/icons"
 
 import { CreditsPill } from "@/components/credits/CreditsPill"
 import { NotificationBell } from "@/components/notifications/NotificationBell"
+import { AgentConnectPill } from "@/components/settings/AgentConnectPill"
 import { useStudioHeaderSlot } from "@/components/StudioHeaderContext"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { WorkbenchTabStrip } from "@/components/workbench/WorkbenchPane"
@@ -74,7 +75,12 @@ export function StudioHeader() {
           <div className="hidden min-w-0 flex-1 md:block" />
         ) : null}
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!desktopPanelOpen ? (
+            <div className="hidden md:flex">
+              <AgentConnectPill />
+            </div>
+          ) : null}
           <div className="hidden md:flex">
             <CreditsPill refreshKey={pathname} />
           </div>

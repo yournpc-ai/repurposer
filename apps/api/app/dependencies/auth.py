@@ -31,6 +31,10 @@ def _header_token(authorization: str | None = Header(None)) -> str | None:
 
 
 async def _get_user_from_token(db: AsyncSession, token: str, agent: str) -> User | None:
+    if token.startswith("rookie_"):
+        from app.platform.api_keys import resolve_api_key_user
+
+        return await resolve_api_key_user(db, token)
     claims = session_claims(token)
     if claims is None:
         return None

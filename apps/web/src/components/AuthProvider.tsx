@@ -1,26 +1,36 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react"
 import { useNavigate, useRouterState } from "@tanstack/react-router"
+import { useTranslation } from "react-i18next"
+import { toast } from "sonner"
 import { getUser, getToken, setAuth, isAuthenticated, type AuthUser } from "@/lib/auth"
 import { AccountSettingsProvider } from "./settings/AccountSettingsProvider"
-import { UNAUTHORIZED_EVENT } from "@/lib/api"
+import { apiPost, UNAUTHORIZED_EVENT } from "@/lib/api"
 import { consumeLandingCreate } from "@/lib/landingCreate"
 import { AuthContext } from "@/lib/auth-context"
 import { LoginDialog } from "@/components/LoginDialog"
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const { t } = useTranslation()
   const [token, setToken] = useState<string | null>(null)
   const [user, setUser] = useState<AuthUser | null>(null)
   const authed = !!token
   const [loginOpen, setLoginOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
+  const [exchangingOAuth, setExchangingOAuth] = useState(false)
+  const exchangingRef = useRef(false)
+  const oauthStartedRef = useRef(false)
   const routerState = useRouterState()
   const pathname = routerState.location.pathname
-  const isPublicPath = pathname === "/" || /^\/s\/[^/]+\/?$/.test(pathname)
+  const isPublicPath =
+    pathname === "/" ||
+    /^\/s\/[^/]+\/?$/.test(pathname) ||
+    /^\/(terms|privacy)\/?$/.test(pathname)
   const navigate = useNavigate()
 
   const refreshAuth = useCallback(() => {
@@ -28,15 +38,73 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(getUser())
   }, [])
 
+  // Mount + social OAuth callback (?oauth_code=...) in one atomic step so
+  // `exchangingOAuth` is raised in the exact same batch as `mounted` and never
+  // flashes LoginDialog for a single frame (including under React StrictMode).
   useEffect(() => {
-    setMounted(true)
     refreshAuth()
-  }, [refreshAuth])
+    if (typeof window === "undefined") {
+      setMounted(true)
+      return
+    }
+    const url = new URL(window.location.href)
+    const oauthCode = url.searchParams.get("oauth_code")
+    const authError = url.searchParams.get("auth_error")
+
+    if (!oauthCode && !authError) {
+      setMounted(true)
+      return
+    }
+
+    url.searchParams.delete("oauth_code")
+    url.searchParams.delete("auth_error")
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`)
+
+    if (authError) {
+      setMounted(true)
+      if (authError !== "cancelled") {
+        toast.error(t("login.oauthFailed"))
+      }
+      return
+    }
+    if (!oauthCode || oauthStartedRef.current) {
+      setMounted(true)
+      return
+    }
+
+    oauthStartedRef.current = true
+    exchangingRef.current = true
+    setExchangingOAuth(true)
+    setMounted(true)
+
+    void (async () => {
+      try {
+        const res = await apiPost("/api/v1/auth/oauth/exchange", { code: oauthCode }, { toast: false })
+        if (!res.ok) {
+          toast.error(t("login.oauthFailed"))
+          return
+        }
+        const data = (await res.json()) as { token: string; user: AuthUser }
+        setAuth(data.token, data.user)
+        refreshAuth()
+        setLoginOpen(false)
+        if (window.location.pathname === "/") {
+          void navigate({ to: "/home" })
+        }
+      } catch {
+        toast.error(t("login.oauthFailed"))
+      } finally {
+        exchangingRef.current = false
+        setExchangingOAuth(false)
+      }
+    })()
+  }, [navigate, refreshAuth, t])
 
   // Any API call that answers 401 (expired/invalid token) clears auth silently
   // on public landing pages; only protected studio routes force re-login.
   useEffect(() => {
     const onUnauthorized = () => {
+      if (exchangingRef.current) return
       refreshAuth()
       if (!isPublicPath) {
         setLoginOpen(true)
@@ -57,7 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     []
   )
 
-  const shouldBlock = mounted && !isPublicPath && !authed
+  const shouldBlock = mounted && !isPublicPath && !authed && !exchangingOAuth
 
   useEffect(() => {
     if (shouldBlock) {

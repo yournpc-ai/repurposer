@@ -4,7 +4,20 @@ import { createContext, useContext } from "react"
 import type { CreditTopupRequest } from "@/lib/credits"
 import type { PaymentOrder } from "@/lib/payments"
 
-export type SettingsSectionId = "personal" | "profile" | "channels" | "credits" | "notifications" | "security"
+export type SettingsSectionId =
+  | "personal"
+  | "profile"
+  | "channels"
+  | "credits"
+  | "apiKeys"
+  | "notifications"
+  | "security"
+
+export type ApiKeysSubTab = "keys" | "docs"
+
+export interface OpenSettingsOptions {
+  apiKeysTab?: ApiKeysSubTab
+}
 
 export type CheckoutReturnSurface = "inline" | "settings"
 
@@ -28,7 +41,9 @@ export interface CheckoutReturnState {
 export interface SettingsDialogHandle {
   modalOpen: boolean
   settingsOpen: boolean
-  openSettings: (section?: SettingsSectionId) => void
+  apiKeysTab: ApiKeysSubTab
+  setApiKeysTab: (tab: ApiKeysSubTab) => void
+  openSettings: (section?: SettingsSectionId, options?: OpenSettingsOptions) => void
   openCreditTopup: (shortfall?: CreditTopupRequest) => void
   handleCheckoutReturn: (checkoutReturn: CheckoutReturn) => void
   checkoutState: CheckoutReturnState | null

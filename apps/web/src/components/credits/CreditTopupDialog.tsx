@@ -1,9 +1,10 @@
 "use client"
 
-import { useTranslation } from "react-i18next"
+import { Trans, useTranslation } from "react-i18next"
 
 import { CreditPackagePicker } from "@/components/credits/CreditPackagePicker"
 import { formatCredits } from "@/components/credits/tx-row"
+import { LEGAL_LINKS } from "@/components/landing/content"
 import { Dialog } from "@/components/ui/dialog-clean"
 import type { CreditTopupRequest } from "@/lib/credits"
 
@@ -36,7 +37,34 @@ export function CreditTopupDialog({
         })
       }
     >
-      {open && <CreditPackagePicker shortfall={shortfall} onCancel={onClose} />}
+      {open && (
+        <>
+          <CreditPackagePicker shortfall={shortfall} onCancel={onClose} />
+          <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
+            <Trans
+              i18nKey="login.legalNotice"
+              components={{
+                terms: (
+                  <a
+                    href={LEGAL_LINKS.terms}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2 transition-colors hover:text-foreground"
+                  />
+                ),
+                privacy: (
+                  <a
+                    href={LEGAL_LINKS.privacy}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2 transition-colors hover:text-foreground"
+                  />
+                ),
+              }}
+            />
+          </p>
+        </>
+      )}
     </Dialog>
   )
 }

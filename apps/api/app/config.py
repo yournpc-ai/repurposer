@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     )
 
     modnet_model_path: Path = Path.home() / ".cache/rookie/models/modnet.onnx"
+    object_matting_model_path: Path = Path.home() / ".cache/rookie/models/isnet-general-use.onnx"
 
     # Text/code LLM provider. Media generation stays with its own providers.
     llm_provider: Literal["minimax", "deepseek", "gemini"] = "minimax"
@@ -186,6 +187,14 @@ class Settings(BaseSettings):
     from_email: str = "Rookie <no-reply@repurposer.local>"
     jwt_secret_key: str = "dev-secret-change-in-production"
     jwt_expire_days: int = 1
+    # Google OAuth Login (toggle + credentials; disabled or empty = button hidden in LoginDialog)
+    google_login_enabled: bool = False
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    # GitHub OAuth Login
+    github_login_enabled: bool = False
+    github_client_id: str = ""
+    github_client_secret: str = ""
 
     # Distribution — channel OAuth (presence-gating: empty = channel hidden in
     # UI, docs/DISTRIBUTION.md §4.1; no feature flags)

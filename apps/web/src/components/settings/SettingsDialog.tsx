@@ -21,8 +21,10 @@ import { CreditTopupDialog } from "@/components/credits/CreditTopupDialog"
 import { CheckoutReturnDialog } from "@/components/credits/CheckoutReturnDialog"
 import {
   SettingsDialogContext,
+  type ApiKeysSubTab,
   type CheckoutReturn,
   type CheckoutReturnState,
+  type OpenSettingsOptions,
   type SettingsSectionId,
 } from "./settings-dialog-context"
 
@@ -46,6 +48,7 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
   const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
   const [section, setSection] = useState<SettingsSectionId>("personal")
+  const [apiKeysTab, setApiKeysTab] = useState<ApiKeysSubTab>("keys")
   const [topupOpen, setTopupOpen] = useState(false)
   const [topupRequest, setTopupRequest] = useState<CreditTopupRequest | null>(null)
   const [checkoutState, setCheckoutState] = useState<CheckoutReturnState | null>(null)
@@ -76,8 +79,13 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
     [t],
   )
 
-  const openSettings = useCallback((s: SettingsSectionId = "personal") => {
+  const openSettings = useCallback((s: SettingsSectionId = "personal", options?: OpenSettingsOptions) => {
     setSection(s)
+    if (options?.apiKeysTab) {
+      setApiKeysTab(options.apiKeysTab)
+    } else if (s === "apiKeys") {
+      setApiKeysTab("keys")
+    }
     setTopupOpen(false)
     setTopupRequest(null)
     setOpen(true)
@@ -288,6 +296,8 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
     () => ({
       modalOpen: open || topupOpen || inlineCheckoutOpen,
       settingsOpen: open,
+      apiKeysTab,
+      setApiKeysTab,
       openSettings,
       openCreditTopup,
       handleCheckoutReturn,
@@ -299,6 +309,7 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
       open,
       topupOpen,
       inlineCheckoutOpen,
+      apiKeysTab,
       openSettings,
       openCreditTopup,
       handleCheckoutReturn,

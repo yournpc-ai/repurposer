@@ -52,13 +52,16 @@ export const SOCIAL_CHANNELS = {
   discord: publicUrl(import.meta.env.VITE_DISCORD_URL),
   youtube: publicUrl(import.meta.env.VITE_YOUTUBE_URL),
   x: publicUrl(import.meta.env.VITE_X_URL),
+  tiktok: publicUrl(import.meta.env.VITE_TIKTOK_URL),
+  threads: publicUrl(import.meta.env.VITE_THREADS_URL),
+  reddit: publicUrl(import.meta.env.VITE_REDDIT_URL),
   wechatQr: publicUrl(import.meta.env.VITE_WECHAT_GROUP_QR_URL),
 } as const
 
 export const SUPPORT_EMAIL = publicUrl(import.meta.env.VITE_SUPPORT_EMAIL)
 
 export const LEGAL_LINKS = {
-  terms: publicUrl(import.meta.env.VITE_TERMS_URL),
-  privacy: publicUrl(import.meta.env.VITE_PRIVACY_URL),
+  terms: publicUrl(import.meta.env.VITE_TERMS_URL) || "/terms",
+  privacy: publicUrl(import.meta.env.VITE_PRIVACY_URL) || "/privacy",
   refund: publicUrl(import.meta.env.VITE_REFUND_POLICY_URL),
 } as const

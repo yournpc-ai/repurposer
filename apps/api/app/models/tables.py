@@ -1110,6 +1110,25 @@ class LoginSession(Base):
     revoked_at = Column(DateTime(timezone=True))
 
 
+class ApiKey(Base):
+    """Personal API key for external AI agents, CLI skills, and MCP clients.
+
+    Only the SHA-256 hex digest and a short display prefix are stored; the
+    plaintext secret is returned once on creation and never persisted.
+    """
+
+    __tablename__ = "api_keys"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    key_prefix = Column(String(24), nullable=False)
+    key_hash = Column(String(64), nullable=False, unique=True)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+
+
 class Notification(Base):
     """User-facing notification (platform-layer table, MODULE_ARCHITECTURE §4).
 

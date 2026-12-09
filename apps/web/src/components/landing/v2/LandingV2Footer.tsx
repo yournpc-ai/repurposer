@@ -133,7 +133,10 @@ export function LandingV2Footer() {
   const social: Entry[] = [
     { label: "X", href: SOCIAL_CHANNELS.x || undefined, external: true },
     { label: "Discord", href: SOCIAL_CHANNELS.discord || undefined, external: true },
-    { label: "TikTok" },
+    { label: "TikTok", href: SOCIAL_CHANNELS.tiktok || undefined, external: true },
+    ...(SOCIAL_CHANNELS.youtube ? [{ label: "YouTube", href: SOCIAL_CHANNELS.youtube, external: true }] : []),
+    ...(SOCIAL_CHANNELS.threads ? [{ label: "Threads", href: SOCIAL_CHANNELS.threads, external: true }] : []),
+    ...(SOCIAL_CHANNELS.reddit ? [{ label: "Reddit", href: SOCIAL_CHANNELS.reddit, external: true }] : []),
   ]
 
   const renderLineTwoContent = (withTransformBox: boolean) =>
