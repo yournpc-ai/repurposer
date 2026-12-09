@@ -56,6 +56,46 @@ const frostGrains = Array.from({ length: 280 }, (_, i) => {
   return `M${x.toFixed(1)} ${y.toFixed(1)}l${size.toFixed(2)} -0.3v${size.toFixed(2)}z`
 }).join(" ")
 
+// Cache the soft edges at high resolution so each frame only scales and rotates a sprite.
+function daylightSprite(crystal: boolean) {
+  const sprite = document.createElement("canvas")
+  sprite.width = sprite.height = 64
+  const brush = sprite.getContext("2d")
+  if (!brush) return sprite
+  brush.translate(32, 32)
+  if (!crystal) {
+    const powder = brush.createRadialGradient(-3, -6, 0, 0, 0, 28)
+    powder.addColorStop(0, "#bfd5e8")
+    powder.addColorStop(0.48, "#b3cde2")
+    powder.addColorStop(0.68, "rgba(174, 201, 222, 0.65)")
+    powder.addColorStop(1, "rgba(151, 184, 211, 0)")
+    brush.fillStyle = powder
+    brush.fillRect(-32, -32, 64, 64)
+    return sprite
+  }
+
+  brush.lineCap = "round"
+  for (let arm = 0; arm < 6; arm++) {
+    brush.moveTo(0, 0)
+    brush.lineTo(0, -20)
+    brush.moveTo(-5, -15)
+    brush.lineTo(0, -10)
+    brush.lineTo(5, -15)
+    brush.rotate(Math.PI / 3)
+  }
+  brush.shadowColor = "rgba(61, 111, 160, 0.3)"
+  brush.shadowBlur = 7
+  brush.shadowOffsetY = 3
+  brush.strokeStyle = "#94b4d0"
+  brush.lineWidth = 6
+  brush.stroke()
+  brush.shadowColor = "transparent"
+  brush.strokeStyle = "#fff"
+  brush.lineWidth = 2.5
+  brush.stroke()
+  return sprite
+}
+
 /**
  * Lightweight Canvas2D snowfall + 1D snowbank accumulation + typing snow-burst overlay
  * for HomeComposer and ThreadComposer.
@@ -327,18 +367,28 @@ export function ComposerSnowOverlay() {
       }
     }
 
-    function paintFlake(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number, darkColor = "#fff") {
+    let powder: HTMLCanvasElement | undefined
+    let crystal: HTMLCanvasElement | undefined
+
+    function paintFlake(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number, darkColor = "#fff", rotation?: number) {
       ctx.globalAlpha = alpha
-      ctx.beginPath()
-      ctx.arc(x, y, r, 0, Math.PI * 2)
-      ctx.fillStyle = isDark ? darkColor : "#c8c8c8"
-      ctx.fill()
-      if (!isDark) {
-        // A shaded lower edge makes the white face legible against the daylight canvas.
+      if (isDark) {
         ctx.beginPath()
-        ctx.arc(x - r * 0.1, y - r * 0.22, r * 0.75, 0, Math.PI * 2)
-        ctx.fillStyle = "#f2f2f2"
+        ctx.arc(x, y, r, 0, Math.PI * 2)
+        ctx.fillStyle = darkColor
         ctx.fill()
+      } else if (rotation !== undefined && r > 1.4) {
+        const size = r * 9
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.rotate(rotation)
+        crystal ??= daylightSprite(true)
+        ctx.drawImage(crystal, -size / 2, -size / 2, size, size)
+        ctx.restore()
+      } else {
+        const size = r * 4.6
+        powder ??= daylightSprite(false)
+        ctx.drawImage(powder, x - size / 2, y - size / 2, size, size)
       }
       ctx.globalAlpha = 1
     }
@@ -391,10 +441,11 @@ export function ComposerSnowOverlay() {
         }
 
         const topFade = Math.min(1, Math.max(0, f.y / 24))
-        const alpha = f.alpha * topFade
+        const edgeFade = isDark ? 1 : Math.min(1, Math.max(0, Math.min(f.x, width - f.x) / 12))
+        const alpha = f.alpha * topFade * edgeFade
         if (alpha <= 0.01) continue
 
-        paintFlake(ctx, f.x, f.y, f.r, alpha)
+        paintFlake(ctx, f.x, f.y, f.r, alpha, "#fff", f.phase + timeSec * 0.22)
       }
 
       if (!reduced) {
@@ -415,11 +466,11 @@ export function ComposerSnowOverlay() {
           grad.addColorStop(1, "rgba(184, 204, 222, 0.82)")
         } else {
           grad.addColorStop(0, "#fff")
-          grad.addColorStop(0.58, "#f6f6f6")
-          grad.addColorStop(1, "#d6d6d6")
-          ctx.shadowColor = "rgba(0, 0, 0, 0.12)"
-          ctx.shadowBlur = 1.3 * dpr
-          ctx.shadowOffsetY = 0.55 * dpr
+          grad.addColorStop(0.62, "#f9fcff")
+          grad.addColorStop(1, "#ccdeed")
+          ctx.shadowColor = "rgba(70, 119, 166, 0.35)"
+          ctx.shadowBlur = 2 * dpr
+          ctx.shadowOffsetY = 0.4 * dpr
         }
         ctx.fillStyle = grad
         ctx.strokeStyle = "rgba(255, 255, 255, 0.44)"
@@ -487,7 +538,7 @@ export function ComposerSnowOverlay() {
       // 4. Modulate subtle corner frost opacity gently with snowbank level
       if (frostRef.current) {
         const frostNorm = Math.min(1, avgSnow / 2.5)
-        const baseFrost = isDark ? 0.55 : 0.34
+        const baseFrost = isDark ? 0.55 : 0.47
         frostRef.current.style.opacity = (frostNorm * baseFrost).toFixed(3)
       }
 
@@ -526,7 +577,11 @@ export function ComposerSnowOverlay() {
   }, [])
 
   return (
-    <div ref={anchorRef} aria-hidden="true" className="pointer-events-none absolute inset-0">
+    <div ref={anchorRef} aria-hidden="true" className="pointer-events-none absolute inset-0 mix-blend-multiply dark:mix-blend-normal">
+      <div
+        className="absolute inset-x-0 bottom-full h-16 dark:hidden"
+        style={{ background: "radial-gradient(ellipse at 50% 100%, rgb(159 201 236 / 24%), transparent 72%)" }}
+      />
       {/* Snowfall + live 1D heightmap snowbank + typing snow bursts floating above composer top rim */}
       <canvas
         ref={canvasRef}
@@ -546,7 +601,7 @@ export function ComposerSnowOverlay() {
         <svg
           viewBox="0 0 600 120"
           preserveAspectRatio="none"
-          className="h-full w-full text-neutral-400 dark:text-slate-100"
+          className="h-full w-full text-[#87afd2] dark:text-slate-100"
         >
           <defs>
             <g id={`${uid}-crystals`} fill="currentColor">
