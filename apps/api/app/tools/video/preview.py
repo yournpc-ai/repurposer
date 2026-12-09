@@ -719,6 +719,9 @@ def _grade_has_optics(grade: Any) -> bool:
         getattr(grade, "s_curve", 0.0)
         or getattr(grade, "halation", 0.0)
         or getattr(grade, "chromatic_aberration", 0.0)
+        or getattr(grade, "bloom", 0.0)
+        or getattr(grade, "anamorphic_streak", 0.0)
+        or (getattr(grade, "surface_texture", "none") not in (None, "none") and getattr(grade, "surface_opacity", 0.0) > 0)
         or getattr(grade, "shadows_tint", None)
         or getattr(grade, "highlights_tint", None)
         or getattr(grade, "grain", 0.0)
@@ -726,15 +729,300 @@ def _grade_has_optics(grade: Any) -> bool:
     )
 
 
-def composition_diagnostics(content: CompositionContent, spec: dict[str, Any]) -> dict[str, Any]:
-    """Pure deterministic visual/audio/compositing facts handed directly to the main model."""
+async def inspect_preview_frames(
+    preview: dict[str, Any],
+    version_id: UUID,
+    timestamps: list[float],
+    *,
+    max_dimension: int = 1280,
+) -> tuple[tuple[MediaInput, ...], dict[str, Any]]:
+    """Capture 1–4 crisp high-resolution frames at exact timeline seconds without encoding a full MP4."""
+    from app.providers.llm import get_llm_client
+
+    caps = get_llm_client().capabilities
+    if not bool(getattr(caps, "supports_tool_result_images", False)):
+        return await saved_preview_media([preview], version_id)
+    spec = preview["video_spec"]
+    bounds = preview["scope"]["source_range_seconds"]
+    fps = Fraction(spec["fps"]["num"], spec["fps"]["den"])
+    max_frame = max(0, int(spec["duration_frames"]) - 1)
+    indices = sorted({
+        max(0, min(max_frame, round((ts - float(bounds["start"])) * float(fps))))
+        for ts in timestamps[:4]
+    })
+    result = (await _preview_request("preview-frames", spec, frames=indices, max_dimension=max_dimension)).json()
+    if [row["frame"] for row in result["frames"]] != indices:
+        raise ScrubTargetError("Renderer returned different microscope frames than requested.")
+    raw_frames: list[tuple[bytes, float]] = []
+    media_items: list[MediaInput] = []
+    hasher = hashlib.sha256()
+    for row in result["frames"]:
+        png = base64.b64decode(row["png"], validate=True)
+        sec = round(float(bounds["start"]) + float(row["frame"] / fps), 4)
+        raw_frames.append((png, sec))
+        hasher.update(png)
+        media_items.append(MediaInput(
+            type=MediaInputType.IMAGE,
+            mime="image/png",
+            caption=f"High-resolution microscope frame at t={sec:g}s (frame {row['frame']}). Check collisions, typography, edges, and framing.",
+            data_url="data:image/png;base64," + base64.b64encode(png).decode("ascii"),
+        ))
+    sampled_seconds = [sec for _, sec in raw_frames]
+    evidence: dict[str, Any] = {
+        "version_id": str(version_id),
+        "windows": [{"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": result.get("audio") or {}}],
+        "window_count": 1,
+        "sample_seconds": sampled_seconds,
+        "sample_frames": sampled_frame_facts(raw_frames, background=spec["background"]),
+        "audio_available_to_model": bool(getattr(caps, "understands_video_audio", False)),
+        "sheet_sha256": hasher.hexdigest(),
+        "visual_evidence_mode": "microscope_frames",
+    }
+    return tuple(media_items), evidence
+
+
+def _av_sync_deltas(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """Measure millisecond alignment between visual cut points and nearest music beat / SFX onset."""
+    fps = float(spec["fps"]["num"]) / float(spec["fps"]["den"])
+    rhythm = spec.get("rhythm") or {}
+    beats = sorted(float(b) for b in (rhythm.get("beats_s") or []))
+    sfx_times: list[float] = []
+    visual_cuts: set[float] = set()
+    for track in spec.get("tracks") or []:
+        if track.get("kind") == "audio" and track.get("role") == "effect":
+            for clip in track.get("clips") or []:
+                sfx_times.append(round(float(clip["start_frame"]) / fps, 4))
+        elif track.get("kind") == "visual" and track.get("role") in {"main", "title", "overlay"}:
+            for clip in track.get("clips") or []:
+                sf = int(clip.get("start_frame", 0))
+                if sf > 0:
+                    visual_cuts.add(round(sf / fps, 4))
+    sfx_times.sort()
+    if not visual_cuts or (not beats and not sfx_times):
+        return []
+
+    def _nearest(pts: list[float], target: float) -> tuple[float, int] | None:
+        if not pts:
+            return None
+        best = min(pts, key=lambda p: abs(p - target))
+        return best, round((target - best) * 1000)
+
+    deltas: list[dict[str, Any]] = []
+    for cut_s in sorted(visual_cuts)[:16]:
+        entry: dict[str, Any] = {"cut_seconds": cut_s}
+        nb = _nearest(beats, cut_s)
+        if nb is not None:
+            entry["nearest_beat_seconds"] = nb[0]
+            entry["beat_delta_ms"] = nb[1]
+            if abs(nb[1]) > 85:
+                entry["off_beat"] = True
+        ns = _nearest(sfx_times, cut_s)
+        if ns is not None and abs(ns[1]) <= 350:
+            entry["nearest_sfx_seconds"] = ns[0]
+            entry["sfx_delta_ms"] = ns[1]
+        deltas.append(entry)
+    return deltas
+
+
+def _macro_craft_diagnostics(
+    content: CompositionContent,
+    spec: dict[str, Any],
+    source_metas: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Honest, deterministic macro pacing, layout diversity, FX visibility, and framing facts."""
+    fps = float(spec["fps"]["num"]) / float(spec["fps"]["den"])
+    dur_frames = int(spec.get("duration_frames") or 0)
+    dur_s = dur_frames / fps if fps > 0 else 0.0
+    width = float(spec.get("width") or 1920)
+    height = float(spec.get("height") or 1080)
+
+    # 1. Per-2s visual cut/start density curve
+    buckets: dict[int, int] = {}
+    visual_clips_spec: list[dict[str, Any]] = []
+    for track in spec.get("tracks") or []:
+        if track.get("kind") != "visual":
+            continue
+        for clip in track.get("clips") or []:
+            visual_clips_spec.append(clip)
+            s_sec = float(clip.get("start_frame", 0)) / fps if fps > 0 else 0.0
+            b = int(s_sec // 2.0) * 2
+            buckets[b] = buckets.get(b, 0) + 1
+    pacing_by_window = [
+        {
+            "window_s": f"{b}-{min(round(dur_s, 1), b + 2):g}s",
+            "visual_starts": buckets.get(b, 0),
+            "starts_per_sec": round(buckets.get(b, 0) / max(0.5, min(2.0, dur_s - b)), 2),
+        }
+        for b in range(0, max(2, int(math.ceil(dur_s))), 2)
+    ]
+
+    # 2. Detect consecutive text clips sharing near-identical box & background template (PPT lower-third monotony)
+    text_clips: list[tuple[int, str, tuple[float, float, float, float, str | None, str | None]]] = []
+    for clip in visual_clips_spec:
+        obj = clip.get("object") or {}
+        if obj.get("kind") != "text":
+            continue
+        lay = obj.get("layout") or {}
+        sty = obj.get("style") or {}
+        sig = (
+            round(float(lay.get("x", 0.0)) / max(1.0, width), 2),
+            round(float(lay.get("y", 0.0)) / max(1.0, height), 2),
+            round(float(lay.get("width", 0.0)) / max(1.0, width), 1),
+            round(float(lay.get("height", 0.0)) / max(1.0, height), 2),
+            sty.get("background"),
+            sty.get("background_mode"),
+        )
+        text_clips.append((int(clip.get("start_frame", 0)), str(clip.get("clip_id", "")), sig))
+    text_clips.sort(key=lambda item: item[0])
+    max_repeat_run = 0
+    repeat_sample_ids: list[str] = []
+    cur_sig = None
+    cur_ids: list[str] = []
+    for _, cid, sig in text_clips:
+        if cur_sig is not None and (
+            abs(sig[0] - cur_sig[0]) <= 0.03
+            and abs(sig[1] - cur_sig[1]) <= 0.03
+            and abs(sig[3] - cur_sig[3]) <= 0.04
+            and sig[4] == cur_sig[4]
+        ):
+            cur_ids.append(cid)
+        else:
+            if len(cur_ids) > max_repeat_run:
+                max_repeat_run = len(cur_ids)
+                repeat_sample_ids = cur_ids[:6]
+            cur_sig = sig
+            cur_ids = [cid]
+    if len(cur_ids) > max_repeat_run:
+        max_repeat_run = len(cur_ids)
+        repeat_sample_ids = cur_ids[:6]
+
+    # 3. FX visibility (static visual_fx + fx.* keyframe pulses with peak & active frames)
+    fx_visibility: list[dict[str, Any]] = []
+    advanced_primitives: set[str] = set()
+    for clip in visual_clips_spec:
+        cid = str(clip.get("clip_id", ""))
+        sf = int(clip.get("start_frame", 0))
+        ef = int(clip.get("end_frame", sf))
+        obj = clip.get("object") or {}
+        vfx = obj.get("visual_fx")
+        if isinstance(vfx, dict):
+            active_static = {k: v for k, v in vfx.items() if v not in (None, 0, 0.0, False)}
+            if active_static:
+                fx_visibility.append({
+                    "clip_id": cid,
+                    "start_s": round(sf / fps, 2) if fps > 0 else 0.0,
+                    "duration_frames": max(1, ef - sf),
+                    "static_fx": active_static,
+                })
+        for anim in clip.get("animations") or []:
+            prop = str(anim.get("property", ""))
+            if not prop.startswith("fx."):
+                continue
+            kfs = sorted(anim.get("keyframes") or [], key=lambda k: int(k.get("at", 0)))
+            vals = [float(k["value"]) for k in kfs if isinstance(k.get("value"), (int, float))]
+            if not vals:
+                continue
+            peak = max(abs(v) for v in vals)
+            active_frames = 0
+            for idx, kf in enumerate(kfs):
+                v = float(kf.get("value", 0.0)) if isinstance(kf.get("value"), (int, float)) else 0.0
+                if abs(v) > 1e-4:
+                    next_at = int(kfs[idx + 1]["at"]) if idx + 1 < len(kfs) else max(1, ef - sf)
+                    active_frames += max(1, next_at - int(kf.get("at", 0)))
+            fx_visibility.append({
+                "clip_id": cid,
+                "start_s": round(sf / fps, 2) if fps > 0 else 0.0,
+                "property": prop,
+                "peak": round(peak, 3),
+                "active_frames": active_frames,
+            })
+        prims = clip.get("primitives") or {}
+        if isinstance(prims, dict):
+            for pk, pv in prims.items():
+                if pv is not None:
+                    kind_label = pv.get("kind") if isinstance(pv, dict) and pv.get("kind") else pk
+                    advanced_primitives.add(f"{pk}:{kind_label}")
+        if obj.get("kind") == "program":
+            advanced_primitives.add(f"program:{obj.get('program_kind', 'custom')}")
+
+    # 4. Opening music energy & portrait-in-landscape cover crop facts (when source metadata is supplied)
+    opening_music_energy: dict[str, Any] | None = None
+    portrait_cover_crops: list[dict[str, Any]] = []
+    if source_metas:
+        rate = content.settings.timebase
+        for track in content.timeline.tracks:
+            if track.kind == "audio" and track.role == "music" and opening_music_energy is None:
+                for clip in track.clips:
+                    if not clip.source:
+                        continue
+                    meta = source_metas.get(str(clip.source.snapshot_id)) or {}
+                    prof = meta.get("audio_profile")
+                    if not isinstance(prof, dict) or not prof.get("sections"):
+                        continue
+                    src_start_s = (clip.source.source_range.start / 90000.0) if clip.source.source_range else 0.0
+                    opening_end_s = src_start_s + 3.0
+                    energies = [
+                        str(sec.get("energy"))
+                        for sec in prof["sections"]
+                        if float(sec.get("end", 0.0)) > src_start_s and float(sec.get("start", 0.0)) < opening_end_s
+                    ]
+                    first_high = next(
+                        (float(sec["start"]) for sec in prof["sections"] if sec.get("energy") == "high"),
+                        None,
+                    )
+                    opening_music_energy = {
+                        "music_source_start_s": round(src_start_s, 2),
+                        "opening_0_3s_energies": list(dict.fromkeys(energies)),
+                        **({"first_high_energy_source_s": round(first_high, 2)} if first_high is not None else {}),
+                    }
+                    break
+            elif track.kind == "visual":
+                for clip in track.clips:
+                    if clip.object.kind != "image" or not clip.source:
+                        continue
+                    if clip.object.fit != "cover" or clip.object.crop is not None:
+                        continue
+                    lay = clip.object.layout
+                    if lay.width <= lay.height * 1.15:
+                        continue
+                    meta = source_metas.get(str(clip.source.snapshot_id)) or {}
+                    mw = meta.get("width") or (meta.get("media") or {}).get("width")
+                    mh = meta.get("height") or (meta.get("media") or {}).get("height")
+                    if mw and mh and float(mh) > float(mw) * 1.15:
+                        portrait_cover_crops.append({
+                            "clip_id": clip.clip_id,
+                            "start_s": round(clip.range.start / rate, 2),
+                            "source_dimensions": [int(mw), int(mh)],
+                            "note": "Portrait image in landscape fit='cover' with no crop — vertical center crop may clip upper subject/head.",
+                        })
+
+    out: dict[str, Any] = {
+        "pacing_by_window": pacing_by_window,
+        "max_repeated_text_template_run": max_repeat_run,
+        **({"repeated_text_template_clip_ids": repeat_sample_ids} if max_repeat_run >= 4 else {}),
+        **({"fx_visibility": fx_visibility[:16]} if fx_visibility else {}),
+        **({"advanced_primitives_used": sorted(advanced_primitives)} if advanced_primitives else {}),
+        **({"opening_music_energy": opening_music_energy} if opening_music_energy else {}),
+        **({"portrait_cover_crops": portrait_cover_crops[:8]} if portrait_cover_crops else {}),
+    }
+    return out
+
+
+def composition_diagnostics(
+    content: CompositionContent,
+    spec: dict[str, Any],
+    *,
+    source_metas: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Pure deterministic visual/audio/compositing facts handed directly to the main model and Director Reviewer."""
     layout_checks = _layout_checks(spec)
     clip_counts: dict[str, int] = {}
     sfx_count = 0
     music_count = 0
     dialogue_count = 0
     has_color_grade = content.settings.color_grade is not None
-    optics_active = _grade_has_optics(content.settings.color_grade)
+    has_post_process = content.settings.post_process is not None
+    optics_active = _grade_has_optics(content.settings.color_grade) or _grade_has_optics(content.settings.post_process)
     has_adjustment_layer = False
     mask_count = 0
     track_matte_count = 0
@@ -744,11 +1032,11 @@ def composition_diagnostics(content: CompositionContent, spec: dict[str, Any]) -
             kind = clip.object.kind
             clip_counts[kind] = clip_counts.get(kind, 0) + 1
             if track.kind == "audio":
-                if track.role == "effect":
+                if track.role in ("effect", "sfx", "foley"):
                     sfx_count += 1
                 elif track.role == "music":
                     music_count += 1
-                elif track.role in ("dialogue", "speech"):
+                elif track.role in ("dialogue", "speech", "voice"):
                     dialogue_count += 1
             else:
                 if kind == "adjustment":
@@ -759,23 +1047,38 @@ def composition_diagnostics(content: CompositionContent, spec: dict[str, Any]) -
                     if _grade_has_optics(grade):
                         optics_active = True
                 mask = getattr(clip.object, "mask", None)
-                if mask is not None:
+                prim_mask = (clip.primitives or {}).get("mask") if isinstance(clip.primitives, dict) else None
+                if mask is not None or prim_mask is not None:
                     mask_count += 1
-                    if getattr(mask, "shape", None) == "matte":
+                    if mask is not None and getattr(mask, "shape", None) == "matte":
                         track_matte_count += 1
 
+    av_sync = _av_sync_deltas(spec)
+    rhythm = spec.get("rhythm") or {}
+    rhythm_summary = {
+        "has_rhythm": bool(rhythm),
+        "bpm": rhythm.get("bpm"),
+        "beats_count": len(rhythm.get("beats_s") or []),
+        "onsets_count": len(rhythm.get("onsets_s") or []),
+        "speech_words_count": len(rhythm.get("speech_words") or []),
+    }
+    macro = _macro_craft_diagnostics(content, spec, source_metas=source_metas)
     return {
         "layout_checks": layout_checks,
+        "rhythm_summary": rhythm_summary,
+        **({"av_sync_deltas": av_sync} if av_sync else {}),
         "clip_counts": clip_counts,
         "transition_count": len(content.timeline.transitions),
         "sfx_count": sfx_count,
         "music_count": music_count,
         "dialogue_count": dialogue_count,
-        "has_color_grade_or_optics": has_color_grade or optics_active,
+        "has_color_grade_or_optics": has_color_grade or has_post_process or optics_active,
+        "has_post_process": has_post_process,
         "optics_active": optics_active,
         "has_adjustment_layer": has_adjustment_layer,
         "mask_count": mask_count,
         "track_matte_count": track_matte_count,
+        **macro,
     }
 
 
@@ -783,10 +1086,64 @@ def _layout_checks(spec):
     """Compare native static layout boxes in their visible half-open frame windows."""
     checks, texts, cards = [], [], []
     transitions = spec.get("transitions") or []
+    portrait = spec["height"] > spec["width"]
+
+    def _check_portrait_safe_zone(cid, start, end, bounds):
+        if not portrait:
+            return
+        left, top, right, bottom = bounds
+        zones = []
+        if top < spec["height"] * 0.115:
+            zones.append("top_ui_bar")
+        if bottom > spec["height"] * 0.785:
+            zones.append("bottom_feed_ui")
+        if right > spec["width"] * 0.875 and bottom > spec["height"] * 0.48:
+            zones.append("right_action_rail")
+        if zones:
+            checks.append({
+                "kind": "feed_safe_zone",
+                "clip_id": cid,
+                "zones": zones,
+                "frames": [start, end],
+                "bbox": bounds,
+            })
+
     for track in spec.get("tracks", []):
         for clip in track["clips"]:
             obj = clip["object"]
-            if obj["kind"] not in {"text", "shape", "image", "web"} or obj.get("opacity") == 0:
+            if obj.get("opacity") == 0:
+                continue
+            mask = obj.get("mask")
+            if obj["kind"] in {"video", "image"} and isinstance(mask, dict):
+                mshape = mask.get("shape")
+                msize = mask.get("size")
+                box0 = obj.get("layout") or {}
+                w0, h0 = box0.get("width", 0), box0.get("height", 0)
+                has_mask_anim = any(
+                    a.get("property") in {"mask.size", "mask.progress"}
+                    for a in (clip.get("animations") or [])
+                )
+                if (
+                    mshape in {"circle", "ellipse"}
+                    and not has_mask_anim
+                    and w0 >= spec["width"] * 0.9
+                    and h0 >= spec["height"] * 0.9
+                    and isinstance(msize, (list, tuple))
+                    and len(msize) == 2
+                    and (msize[0] < 0.75 or msize[1] < 0.75)
+                ):
+                    checks.append({
+                        "kind": "fullscreen_hole_mask",
+                        "clip_id": clip["clip_id"],
+                        "frames": [clip["start_frame"], clip["end_frame"]],
+                        "mask_size": list(msize),
+                        "hint": (
+                            "Small circle/ellipse mask on a fullscreen clip punches a hole instead of scaling the subject into a PiP. "
+                            "Shrink the clip box to a square PiP (e.g. w=0.44, h=0.2475 on 9:16) with fit='cover' and head/shoulder crop, "
+                            "then apply corner_radius=500 or mask={shape:'circle', center:[0.5,0.5], size:[1.0,1.0]}."
+                        ),
+                    })
+            if obj["kind"] not in {"text", "shape", "image", "web"}:
                 continue
             box, tr = obj["layout"], obj.get("transform", {})
             x, y, w, h = (box[k] for k in ("x", "y", "width", "height"))
@@ -801,12 +1158,14 @@ def _layout_checks(spec):
             if obj["kind"] in {"image", "web"}:
                 if (w, h) != (spec["width"], spec["height"]) and (w * h) < (spec["width"] * spec["height"] * 0.85):
                     cards.append((cid, start, end, bounds))
+                    _check_portrait_safe_zone(cid, start, end, bounds)
                 continue
             if (w, h) != (spec["width"], spec["height"]) and (
                 left < 0 or top < 0 or right > spec["width"] or bottom > spec["height"]
             ):
                 checks.append({"kind":"out_of_bounds", "clip_id":cid, "frames":[start,end], "bbox":bounds})
             if obj["kind"] == "text":
+                _check_portrait_safe_zone(cid, start, end, bounds)
                 for other, lo, hi, (l,t,r,b) in texts:
                     a, z = max(start,lo), min(end,hi)
                     if a < z and left < r and l < right and top < b and t < bottom and not any(

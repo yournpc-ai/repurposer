@@ -55,9 +55,15 @@ Use Hugeicons (`@/components/ui/icons` or `@hugeicons/core-free-icons` for affec
 
 共享 Composer、预览与媒体查看控件使用 Clean 的尺寸、边界、交互和焦点样式。媒体选区坐标、帧时间、字幕字号草稿与缩放值由各自的领域组件提供。Studio 页面沿用现有 Shell 的内容区和滚动容器。新增导航入口同步 `nav.*` 翻译。通知入口继续使用当前 Studio chrome 的位置。
 
+## 核心产品哲学（五面一体 · Agentic · 激发而非限制）
+
+1. **五面一体（统一正交 Clip 语法）**：实拍视频、图片、官网实录、原生文字/图形、以及确定性 HTML/SVG/D3/Canvas2D/WebGL 代码动效（一等 `ProgramObject`），落到时间线上都是**同一个 Clip**——完全正交共享同一套轨道、蒙版与跨层 Track Matte、关键帧动效、转场、变速、色彩调色（`set_color_grade`）、全片光学与物理介质后处理（`set_post_process`）、局部调整层（`insert_adjustment`）及四总线音频管线；绝不为动效、音效或特定片种另建分裂的执行、预览或交付链。
+2. **彻底 Agentic（导演自主判断，拒绝僵化流水线）**：Agent 作为专业 AI 导演自主读证、识别分叉、经 `ask_user` 对齐方向、动刀前呈交全片分幕编排表请用户拍板（`awaiting_approval=true`），再自主调用原生工具批量落轨、经 `preview()` 亲审并调用显式一等工具 `review_video()` 做独立冷眼导演终审精修后交付；彻底禁止恢复 Plan / DAG / Graph 固定流水线或对用户不可见的隐形自动返工链路。模型管导演判断与视听审美，服务端守确定性工程边界（权限、参数、版本、审计、计费与渲染一致性）。
+3. **激发而非限制（Inspire, Don't Constrain）**：系统提示词与后台工艺 Skill 只立世界级品位标尺、精准命名平庸敌人（如击毙「PPT 翻页感」，确立「势能过程 + 落定海报（Hero Hold）」双标尺），**绝不把审美写死成固定模板、固定色板或僵化套路**；同时贯彻「真实素材/实录 → 原生代码引擎直出 B-roll/动效 → 付费 AI 生成按需精准兜底」优先级，充分释放引擎创造力，而非靠堆砌禁令或无脑调用付费生成敷衍画面。
+
 ## Composer、Chat 与产品定位
 
-Repurposer 是通过自然语言操作持久视频工程的专业 AI 剪辑师。用户提供目标与素材，Agent 定位对象、执行编辑、观察并续改。Composer 以自然语言、附件和 @ 引用接收意图，Home 样片可随首条消息绑定结构化模板。保留原问题、费用授权、Stop 和按版本回放。仅在必要决定阻塞时提问。分镜按需展示，历史交付始终钉住原 Output。通用 UI 用 Clean，布局用 Tailwind，过渡用 Motion。
+Repurposer 是通过自然语言操作持久视频工程的专业 AI 剪辑师。用户提供目标与素材，Agent 定位对象、执行编辑、观察并续改。Composer 以自然语言、附件和 @ 引用接收意图，Home 样片可随首条消息绑定结构化模板（支持 `Use prompt` 拍同款与 `Use template` 换料复刻，模板在 `Discover` 与所属品类同台展示）。保留原问题、费用授权、Stop 和按版本回放。存在关键创作分叉或素材缺口时一轮 `ask_user` 问清，新片动刀前默认呈交全片分幕编排表并调用 `answer(awaiting_approval=true)` 请用户拍板（自带完整定稿、明确跳过或局部续改除外）；历史交付始终钉住原 Output。通用 UI 用 Clean，布局用 Tailwind，过渡用 Motion。
 
 正式产品能力按 Chat-Origin End-to-End 验收：同一真实 Chat 从 Provider 工具调用追到不可变版本、实际播放或交付，再验证续改与恢复。隔离测试只证明测到的边界。施工先按 [Agent 总合同](docs/tasks/new-agent.md) 扩展现有 ToolLoop。视觉来源与原生图层 边界见 [作品模型](docs/VIDEO_PROJECT.md)，共享纯 TS 音效引擎与声音合同见 [声音合同](docs/MUSIC_ARCHITECTURE.md)，当前视频引擎与全品类创作主规划见 [下一代视频引擎与创作主规划](docs/tasks/nextgen-video-engine-and-creation-plan.md)。禁止恢复 Plan、DAG 或 Graph 创作协议，也不为动效和音效另建执行、播放或交付链。
 
@@ -123,11 +129,18 @@ t("home.allProjects", { count: projects.length })
 
 ## Video Editor & Rendering
 
-工程从空 Composition 开始。Chat 用 `configure_timeline` 设置画幅、帧率与字幕默认值，按「加载素材 → 批量入轨 → 审片精修」循环制作。配乐和旁白可先入轨，画面与文字再按重拍或词轴定时。
+工程从空 Composition 开始。Chat 用 `configure_timeline` 设置画幅、帧率与字幕默认值，遵循「摸底定方向 → 编排表确认 → 制作审片精修」三拍创作，并执行「真实素材/实录 → 原生代码引擎 → 付费 AI 生成按需精准兜底」三级画面来源优先级。配乐和旁白可先入轨，画面与文字再按实测重拍或词轴定时。
 
-原生作品从 `video-spec` 编译为可寻帧 HTML。CDP 逐帧导出，Live Workbench 按版本和摘要挂载沙箱 iframe。画面按幕缓存，标准 FFmpeg 将人声（voice）、音乐（music）、设计音效（sfx）与实录拟音（foley）混合后独立缓存。生产链路使用运动数学包的蒙版、排印与运动曲线。当前正在按 [跨会话总进度章程](docs/tasks/nextgen-video-engine-and-creation-plan.md) 执行 Wave 0–3 新代收口：workspace 包统一使用 `@rookie/*`、彻底退役 Remotion / `GeneratorObject`（收敛到纯 HTML `SceneProgram` 与 Asset-first 生成入库）、TOS 严格区分 `{user_id}/library/` 用户永久资产库与 `{user_id}/projects/{project_id}/` 项目目录，并统一 `Use template` 与 `Use prompt` 入口。[渲染合同](docs/RENDERING.md)
+原生作品从 `video-spec` 编译为可寻帧 HTML（全仓统一 `@rookie/*`，已彻底退役 Remotion / `GeneratorObject`，收敛到纯 HTML `SceneProgram` 与一等 `ProgramObject` / `AdjustmentObject` / `set_post_process` 正交光学栈 + 全量 `d3`）。CDP 逐帧导出，Live Workbench 按版本和摘要挂载沙箱 iframe。画面按幕缓存，标准 FFmpeg 将人声（voice）、音乐（music）、设计音效（sfx）与实录拟音（foley）混合后独立缓存。生产链路使用运动数学包的蒙版、排印与运动曲线；TOS 严格区分 `{user_id}/library/` 用户永久资产库与 `{user_id}/projects/{project_id}/` 项目目录，Home 画廊与模板同台编排见 [RECIPES.md](docs/RECIPES.md)。[渲染合同](docs/RENDERING.md)
 
 Agent 从参考片与许可明确的视觉素材取证，按导演总账本组合镜头；Agent 从后台工艺索引静默按需读取方法，用自然语言说明剪辑效果。Style v2 支持自定配色、明暗与底纹，Python 和 TypeScript 从同一风格声明解析可读文字色。历史 Output 固定原版本与字节，原生文字、字幕、声音可独立修改。[当前总章程](docs/tasks/nextgen-video-engine-and-creation-plan.md)
+
+## Built-in Skills (Single-Source Registry)
+
+内置 Skill 以 `apps/api/app/skills/<skill-id>/SKILL.md` 为唯一事实源：
+- 在 frontmatter 的 `metadata` 下声明 `version`、`visibility`（`internal` 仅注入模型 `available_skills` 表按需 `load_skill`、不入前端选择器；`public` 同时进前端选择器；`explicit_only` 仅显式选中触发）及可选 `capabilities` 列表。
+- `description` 前 180 字自动投影为模型工具表的技能摘要，须写清适用场景与核心技法关键词。
+- **禁止**为新增 Skill 手动硬编码修改 `apps/api/app/skills/resolution.py`（旧字典仅作向后兼容 fallback），也**禁止**在 `apps/api/app/prompts/chat/video_editor.j2` 中逐个堆积静态技能路由段落。
 
 
 ## Error Handling & Toasts
@@ -158,7 +171,7 @@ Agent 从参考片与许可明确的视觉素材取证，按导演总账本组�
 1. `make test-fast` 快速门禁（API `unit`、共享 TS 包与 Web `tsc`）。
 2. Chat-Origin 与全量 API 确定性测试：`make test-chat` / `make test-api`（不调用真实模型、不执行付费制作；会话级一次性 PostgreSQL + 每测毫秒级表清理）。
 3. Web 与 Render：`make test-web`（`tsc` + Vitest 含 i18n parity）、`make test-render`（`tsc` + Node 测试）；整仓确定性总门禁 `make test-all`。
-4. **主业务回归与真实视听评测（总回归门禁）**：Layer 0/1/2 的确定性测试只守数学、权限、计费、迁移与管道不退化；**核心产品行为与剪辑质量的主回归必须从真实用户多轮 Chat 对话（Case 表）出发**，按 [总章程 WS-3A](docs/tasks/nextgen-video-engine-and-creation-plan.md#ws-3a-chat-origin-多轮回归-case-表与全真验收门禁) 覆盖开场提问、拍板、多轮局改、音画导出与跨会话资产复用（`make eval-chat SCENARIO=...`）。在当前迭代 Wave 0–2 落地前，禁止用过时基线的评测替代新基线验收。
+4. **主业务回归与真实视听评测（总回归门禁）**：Layer 0/1/2 的确定性测试只守数学、权限、计费、迁移与管道不退化；**核心产品行为与剪辑质量的主回归必须从真实用户多轮 Chat 对话（Case 表）出发**，按 [总章程 WS-3A](docs/tasks/nextgen-video-engine-and-creation-plan.md#ws-3a-chat-origin-多轮回归-case-表与全真验收门禁) 覆盖开场提问、编排表拍板、多轮局改、音画导出与跨会话资产复用（`make eval-chat SCENARIO=...`），禁止用过时基线的旧读数替代当前验收。
 
 真实浏览器交互、最终动态视听、生产环境与公开发布仍需对应人工验收；确定性测试或评测脚本通过不能替代这些证据。失败先归因机制，禁止为放行削弱断言。运行与故障处置细则归 `docs/TESTING.md` 与 `docs/VERIFICATION.md`。
 

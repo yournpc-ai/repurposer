@@ -1079,7 +1079,7 @@ class PrepareVideoMaterialsArgs(BaseModel):
     )
     material_asset_ids: list[UUID] | None = Field(
         default=None,
-        max_length=12,
+        max_length=24,
         description="用户明确选中的项目素材或永久资产库素材的 asset_id。",
     )
     material_output_ids: list[UUID] | None = Field(
@@ -1112,8 +1112,8 @@ class PrepareVideoMaterialsArgs(BaseModel):
     def _some_material(self) -> "PrepareVideoMaterialsArgs":
         if not (self.material_urls or self.material_asset_ids or self.material_output_ids or self.material_music_ids or self.material_targets):
             raise ValueError("select at least one URL, asset, Output, music-library piece or existing source target; existing project resources are already in context")
-        if len(self.material_asset_ids or []) + len(self.material_output_ids or []) + len(self.material_music_ids or []) > 12:
-            raise ValueError("one preparation call accepts at most 12 assets, Outputs and music-library pieces")
+        if len(self.material_asset_ids or []) + len(self.material_output_ids or []) + len(self.material_music_ids or []) > 24:
+            raise ValueError("one preparation call accepts at most 24 assets, Outputs and music-library pieces")
         return self
 
 
@@ -1144,23 +1144,24 @@ class CompareVideoFramesArgs(BaseModel):
 
 
 class ReviewVideoArgs(BaseModel):
-    """对照用户明确的要求审阅一个确切的已交付 Output。"""
+    """独立冷眼执行导演审片：不传 output_id 时审阅当前草稿版本（导出前终审），传入 output_id 时审阅指定已交付历史成片。"""
 
     model_config = ConfigDict(extra="forbid")
 
-    output_id: UUID = Field(
-        description="从视频卡片或 @output 引用取得的确切已交付视频 Output ID，不默认指向作品最近的 Output。"
+    output_id: UUID | None = Field(
+        default=None,
+        description="可选。省略时对当前保存的草稿版本执行独立导演审片；提供确切已交付视频 Output ID 时审阅该历史成片。",
     )
     at_seconds: list[float] | None = Field(
         default=None,
         max_length=4,
-        description="需要检查的具体成片时点。提供后按这些时点取样，尤其适用于复核先前发现。"
+        description="可选：需要重点复核的具体成片时点（1–4 个时间点）。",
     )
     motion_scene_id: str | None = Field(
         default=None,
         min_length=1,
         max_length=100,
-        description="此 Output 已执行 render_spec 中的确切 Scene ID，用于一段有序运动帧审阅，不取 Composition 最新版本中的场景。与 at_seconds 互斥。",
+        description="仅用于历史 Output：此 Output 已执行 render_spec 中的确切 Scene ID，用于有序运动帧审阅。与 at_seconds 互斥。",
     )
     refresh: bool = Field(
         default=False,
@@ -1287,6 +1288,7 @@ class ProbeReferenceVideoArgs(BaseModel):
     snapshot_id: UUID = Field(description="A fixed video source available to this project.")
     start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False, description="Source seconds. Narrow the window for denser samples and ASR.")
     end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False, description="Exclusive source time. Omit for the rest of the video.")
+    sample_fps: float | None = Field(default=None, ge=1.0, le=24.0, allow_inf_nan=False, description="Optional higher sampling FPS (up to 24) when zooming into a short rapid-cut burst window.")
 
 
 class SearchStockMediaArgs(BaseModel):
@@ -1294,6 +1296,10 @@ class SearchStockMediaArgs(BaseModel):
 
     query: str = Field(min_length=1, max_length=200)
     media_type: Literal["any", "video", "image"] = "any"
+    orientation: Literal["any", "landscape", "portrait", "square"] = Field(
+        default="any",
+        description="Match target aspect ratio: 'landscape' for 16:9, 'portrait' for 9:16, 'square' for 1:1.",
+    )
 
 
 class ImportStockMediaArgs(BaseModel):

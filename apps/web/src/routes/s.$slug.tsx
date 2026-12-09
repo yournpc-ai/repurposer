@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button-clean"
 import { ArrowLeft, Copy } from "@/components/ui/icons"
+import { HolidayRevealStage, isHolidayDemo } from "@/components/showcase/HolidayRevealStage"
 import { useAuth } from "@/lib/auth-context"
 import { stageLandingCreate } from "@/lib/landingCreate"
 import { fetchShowcaseDemo, type Demo } from "@/lib/showcase"
@@ -100,22 +101,35 @@ export function ShowcasePage({ demo }: { demo: Demo }) {
           {t("nav.home")}
         </a>
       </div>
-      <video src={demo.src} poster={demo.poster} controls playsInline preload="metadata"
-        aria-label={title} className="max-h-[68svh] w-full rounded-lg bg-media-scrim object-contain" />
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <header className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-          {tag && <p className="mt-1 text-sm text-muted-foreground">{tag}</p>}
-        </header>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button type="button" variant="secondary" icon={<Copy />} disabled={!hydrated} onClick={handleCopyLink}>
-            {t("recipes.shelf.copyLink")}
-          </Button>
-          <Button type="button" disabled={!hydrated} onClick={handleMakeSimilar}>
-            {t(demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")}
-          </Button>
-        </div>
-      </div>
+      {isHolidayDemo(demo) ? (
+        <HolidayRevealStage
+          demo={demo}
+          title={title}
+          tag={tag}
+          hydrated={hydrated}
+          onUseTemplate={handleMakeSimilar}
+          onCopyLink={handleCopyLink}
+        />
+      ) : (
+        <>
+          <video src={demo.src} poster={demo.poster} controls playsInline preload="metadata"
+            aria-label={title} className="max-h-[68svh] w-full rounded-lg bg-media-scrim object-contain" />
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <header className="min-w-0">
+              <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+              {tag && <p className="mt-1 text-sm text-muted-foreground">{tag}</p>}
+            </header>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button type="button" variant="secondary" icon={<Copy />} disabled={!hydrated} onClick={handleCopyLink}>
+                {t("recipes.shelf.copyLink")}
+              </Button>
+              <Button type="button" disabled={!hydrated} onClick={handleMakeSimilar}>
+                {t(demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")}
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
     </main>
   )
 }

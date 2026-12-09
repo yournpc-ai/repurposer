@@ -30,9 +30,11 @@ async function ensureSpeedAudioOverride(
     playback_rate: clip.playback_rate,
     source_time_curve: clip.source_time_curve,
   };
-  const sourceEndTicks = clip.source_time_curve || source.end_frame === undefined
-    ? evaluateSourceTicksAtFrame(mapping, outputFrames)
-    : sourceFrameTicks(source.end_frame);
+  const sourceEndTicks = clip.source_time_curve
+    ? Math.max(...clip.source_time_curve.map(p => p.source_ticks))
+    : source.end_frame === undefined
+      ? evaluateSourceTicksAtFrame(mapping, outputFrames)
+      : sourceFrameTicks(source.end_frame);
   const options = { mapping, outputFrames, sourceEndTicks, preservePitch: clip.preserve_pitch ?? true };
   const key = createHash("sha1").update(JSON.stringify(["speed-v2", source.digest, options])).digest("hex");
   const outName = `${key}.wav`;

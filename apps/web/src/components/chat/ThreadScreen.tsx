@@ -10,6 +10,7 @@ import { streamTurns, TurnRequestError } from "@/lib/chat-stream"
 import { useComposerModels } from "@/lib/composerModels"
 import { useReasoningEffort } from "@/lib/reasoningEffort"
 import { notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, type MessageFeedbackSummary } from "@/lib/workbench"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { AsyncJobStrip } from "@/components/workbench/AsyncJobStrip"
 import { Button } from "@/components/ui/button-clean"
@@ -138,8 +139,9 @@ export function ThreadScreen({
       dockTurn.final_reply?.text &&
       drainedTurnId !== dockTurn.turn_id,
   )
+  const isMobile = useIsMobile()
   const showDock = Boolean(dock && !waitForFraming)
-  const showComposer = !dock || (showDock && dockFolded)
+  const showComposer = !isMobile || !dock || (showDock && dockFolded)
   const active = latest?.status === "working" || latest?.status === "streaming_final"
   const receive = useCallback((frame: Frame) => {
     if (stopping.current === frame.turn_id && frame.turn?.status !== "stopped") return
@@ -351,7 +353,7 @@ export function ThreadScreen({
       </div>
       <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 md:px-6">
         {showDock && dock && (
-          <div data-slot="question-dock" className="-mx-2 p-2">
+          <div data-slot="question-dock" className="-mx-2 px-2 pb-2.5 pt-1">
             <QuestionDock
               key={dock.id}
               kind="question"

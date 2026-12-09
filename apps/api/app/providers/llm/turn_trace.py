@@ -95,8 +95,9 @@ def record_mid_run_ask(phase, question_id):
     _write("mid_run_ask", {"phase": phase, "question_id": str(question_id)})
 
 
-def record_prompt_assembly(*, iteration, agent, template_files, context_sources, project_resources, offered_tools):
-    _write("prompt_assembly", locals())
+def record_prompt_assembly(*, iteration, agent, template_files, context_sources, project_resources, offered_tools, diagnostics=None):
+    payload = {k: v for k, v in locals().items() if v is not None or k != "diagnostics"}
+    _write("prompt_assembly", payload)
 
 
 def record_llm_exchange(*, iteration, model_call_id, provider, model, prompt_tokens, cached_tokens,
@@ -107,8 +108,9 @@ def record_llm_exchange(*, iteration, model_call_id, provider, model, prompt_tok
 
 
 def record_tool_span(*, iteration, tool_call_id, tool_name, args_summary, duration_ms, ok,
-                     produced_version=None, produced_output_id=None, sub_steps=None, error=None):
-    _write("tool_span", locals())
+                     produced_version=None, produced_output_id=None, sub_steps=None, debug=None, error=None):
+    payload = {k: v for k, v in locals().items() if v is not None or k != "debug"}
+    _write("tool_span", payload)
 
 
 def _markdown(events):
@@ -156,9 +158,11 @@ def _markdown(events):
             calls = ", ".join(c["name"] for c in e["tool_calls"] if c.get("name"))
             lines.append(f"  - {e['model']}: prompt_tokens={e['prompt_tokens']}, cached_tokens={e['cached_tokens']}"
                          f" ({e['duration_ms']} ms)" + (f" → {calls}" if calls else ""))
+        elif e["event"] == "prompt_assembly" and e.get("diagnostics"):
+            lines.append(f"  - assembly_diagnostics: {json.dumps(e['diagnostics'], ensure_ascii=False)}")
         elif e["event"] == "tool_span":
             lines.append(f"  - {e['tool_name']} ({e['duration_ms']} ms): {'ok' if e['ok'] else 'failed'}")
-            for key in ("produced_version", "produced_output_id", "sub_steps"):
+            for key in ("produced_version", "produced_output_id", "debug", "sub_steps"):
                 if e.get(key):
                     lines.append(f"    - {key}: {json.dumps(e[key], ensure_ascii=False)}")
         if e.get("error"):

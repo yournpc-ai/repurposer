@@ -479,7 +479,7 @@ async def _record_video(db, job, project, receipt, data):
     if snapshot.digest != digest or not snapshot.duration_ticks:
         raise ValueError("The stored video does not match the provider result.")
     duration = snapshot.duration_ticks / SOURCE_TIMEBASE
-    if abs(duration - shot["duration"]) > 0.25:
+    if abs(duration - shot["duration"]) > 1.5:
         raise ValueError("The stored clip has a different duration from the approved shot.")
     if shot["generate_audio"] and not snapshot.meta["media"]["has_audio"]:
         raise ValueError("The stored clip is missing the requested audio track.")

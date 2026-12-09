@@ -235,13 +235,171 @@ async def review_video_seat(
     *,
     turn, args: ReviewVideoArgs,
 ) -> str | ToolObservation | TerminalRefusal:
-    """Decode and review the exact Output; persist its advisory report."""
+    """First-class Independent Director Review for either the current saved draft or a delivered Output."""
 
     import json
 
-    from app.models.database import AsyncSessionLocal
-    from app.tools.video.review import ReviewAttemptFailed, ReviewError, review_video
+    from sqlalchemy import select
 
+    from app.editing.service import video_version_read
+    from app.editing.store import content_of
+    from app.models.database import AsyncSessionLocal
+    from app.models.schemas import VideoRangeScrubTarget
+    from app.models.tables import Composition, CompositionVersion, SourceSnapshot
+    from app.tools.video.preview import (
+        composition_diagnostics,
+        enrich_video_scrub,
+        inspect_preview_frames,
+        saved_preview_media,
+    )
+    from app.tools.video.review import (
+        ReviewAttemptFailed,
+        ReviewError,
+        build_draft_review_dossier,
+        review_video,
+        run_preview_director_review,
+    )
+
+    # Mode 1: Draft Independent Director Review (output_id omitted) — primary pre-export review flow.
+    if args.output_id is None:
+        if args.motion_scene_id is not None:
+            return ToolObservation("motion_scene_id applies only when reviewing a delivered output_id.", ok=False)
+        async with AsyncSessionLocal() as db:
+            ver = (
+                await db.scalars(
+                    select(CompositionVersion)
+                    .join(Composition, Composition.current_version_id == CompositionVersion.id)
+                    .where(
+                        Composition.origin_project_id == turn.project.id,
+                        Composition.owner_id == turn.project.user_id,
+                    )
+                    .order_by(CompositionVersion.created_at.desc())
+                    .limit(1)
+                )
+            ).one_or_none()
+            if ver is None:
+                return ToolObservation("No saved composition draft exists yet to review.", ok=False)
+            version_id = ver.id
+            content = content_of(ver, project_scenes=True)
+            used_snapshot_ids = {c.source.snapshot_id for t in content.timeline.tracks for c in t.clips if c.source}
+            cached = getattr(turn, "_editor_last_preview_bundle", None) or {}
+            use_cached = (
+                cached.get("version_id") == str(version_id)
+                and not args.at_seconds
+                and not args.refresh
+                and bool(cached.get("media"))
+            )
+            if use_cached:
+                spec = cached["spec"]
+                diagnostics = cached["diagnostics"]
+                media = cached["media"]
+                sample_seconds = cached.get("sample_seconds")
+                visual_mode = str(cached.get("visual_evidence_mode") or "contact_sheet")
+            else:
+                end_tick = max((c.range.end for t in content.timeline.tracks for c in t.clips), default=0)
+                if not end_tick:
+                    return ToolObservation("The saved draft has no reviewable clips yet.", ok=False)
+                read_base = await video_version_read(db, owner_id=turn.project.user_id, version_id=version_id)
+                target = VideoRangeScrubTarget(start_seconds=0, end_seconds=end_tick / content.settings.timebase)
+                read = await enrich_video_scrub(db, read_base, owner_id=turn.project.user_id, target=target)
+                preview_obj = read["video_preview"]
+                if preview_obj.get("status") != "ready":
+                    detail = preview_obj.get("detail") or preview_obj.get("reason") or preview_obj.get("status")
+                    return ToolObservation(f"Draft is not ready for review: {detail}", ok=False)
+                spec = preview_obj["video_spec"]
+                bound_ids = list(used_snapshot_ids)
+                source_metas: dict = {}
+                if bound_ids:
+                    snap_rows = (
+                        await db.scalars(select(SourceSnapshot).where(SourceSnapshot.id.in_(bound_ids)))
+                    ).all()
+                    source_metas = {str(s.id): dict(s.meta or {}) for s in snap_rows}
+                if args.at_seconds:
+                    media, evidence = await inspect_preview_frames(preview_obj, version_id, args.at_seconds)
+                else:
+                    media, evidence = await saved_preview_media([preview_obj], version_id)
+                diagnostics = composition_diagnostics(content, spec, source_metas=source_metas)
+                sample_seconds = evidence.get("sample_seconds")
+                visual_mode = str(evidence.get("visual_evidence_mode") or "contact_sheet")
+                turn._editor_last_preview_bundle = {
+                    "version_id": str(version_id),
+                    "spec": spec,
+                    "diagnostics": diagnostics,
+                    "media": media,
+                    "sample_seconds": sample_seconds,
+                    "visual_evidence_mode": visual_mode,
+                }
+                # Ensure export_video recognizes that this version was visually reviewed.
+                prev_last = getattr(turn, "_editor_last_preview", None) or {}
+                if prev_last.get("composition_version_id") != str(version_id):
+                    turn._editor_last_preview = {
+                        "composition_id": str(ver.composition_id),
+                        "composition_version_id": str(version_id),
+                        "content_digest": ver.content_digest,
+                        "sheet_sha256": evidence.get("sheet_sha256"),
+                        "model_media": [item.type for item in media],
+                        "windows": [preview_obj["scope"]["source_range_seconds"]],
+                    }
+
+            current_req = str(
+                getattr(getattr(turn, "request", None), "message", None)
+                or getattr(turn, "text", None)
+                or ""
+            )
+            explicit_skill_ref = getattr(turn, "explicit_skill", None) or getattr(turn, "skill", None)
+            explicit_skill_name = (
+                getattr(explicit_skill_ref, "slug", None)
+                or getattr(explicit_skill_ref, "name", None)
+                or (explicit_skill_ref if isinstance(explicit_skill_ref, str) else None)
+            )
+            dossier, source_materials = await build_draft_review_dossier(
+                db,
+                conversation_id=getattr(turn, "conversation_id", None),
+                project_id=turn.project.id,
+                owner_id=turn.project.user_id,
+                current_request=current_req,
+                used_snapshot_ids=used_snapshot_ids,
+                explicit_skill=explicit_skill_name,
+            )
+
+        history: list[dict] = list(getattr(turn, "_editor_draft_review_history", None) or [])
+        review_round = len(history) + 1
+        director_report = await run_preview_director_review(
+            requirements=dossier,
+            spec=spec,
+            diagnostics=diagnostics,
+            media=media,
+            sample_seconds=sample_seconds,
+            visual_evidence_mode=visual_mode,
+            source_materials=source_materials,
+            review_round=review_round,
+            previous_review_facts=history or None,
+        )
+        if director_report is None:
+            return ToolObservation("Independent director review could not complete right now.", ok=False)
+        history.append({
+            "round": review_round,
+            "version_id": str(version_id),
+            "verdict": director_report.get("verdict"),
+            "hard_defects_count": len(director_report.get("hard_defects") or []),
+            "summary": director_report.get("summary") or "",
+            "raised": [
+                (f.get("observed") or "")[:140]
+                for f in (
+                    (director_report.get("hard_defects") or [])
+                    + (director_report.get("director_upgrades") or [])
+                )[:5]
+            ],
+        })
+        turn._editor_draft_review_history = history
+        payload = {
+            "scope": "draft",
+            "composition_version_id": str(version_id),
+            **director_report,
+        }
+        return ToolObservation(json.dumps(payload, ensure_ascii=False))
+
+    # Mode 2: Historical Delivered Output Review (explicit output_id provided).
     selected = getattr(turn, "_editor_output_pin", None) or {}
     current_export = getattr(turn, "_editor_export", None) or {}
     if str(args.output_id) != selected.get("output_id") or str(args.output_id) == current_export.get("output_id"):
@@ -262,12 +420,10 @@ async def review_video_seat(
         )
     except (ReviewError, ValueError) as exc:
         return ToolObservation(str(exc), ok=False, user_error=str(exc))
-    from app.chat.activity_receipts import video_review_receipt
 
     return ToolObservation(
-        "内容审阅结果已保存在本次审阅的确切 Output 上。硬缺陷须优先修复重出，审美建议由用户选择。报告如下：\n"
+        "独立导演审片完成。硬缺陷须优先修复，高杠杆升级建议请结合目标落实。报告如下：\n"
         + json.dumps(report, ensure_ascii=False),
-        receipt=video_review_receipt(report),
     )
 
 
@@ -305,7 +461,7 @@ async def load_skill_seat(db, project, turn, args: LoadSkillArgs) -> ToolObserva
     from app.skills.loading import load_skill_creative_context
     from app.skills.package_reader import SkillPackageError, open_builtin_skill_package
     from app.skills.package_session import SkillPackageSession
-    from app.skills.resolution import INTERNAL_CRAFT_SKILLS, SkillResolutionError, resolve_method
+    from app.skills.resolution import SkillResolutionError, is_internal_craft_skill, resolve_method
     from app.skills.store import SkillNotFoundError
 
     try:
@@ -331,7 +487,7 @@ async def load_skill_seat(db, project, turn, args: LoadSkillArgs) -> ToolObserva
         instructions = await package.read_initial(["SKILL.md"]) if package else SKILL_REGISTRY[option.skill_id].body
     except (SkillResolutionError, SkillNotFoundError, SkillPackageError):
         return ToolObservation("Skill is unavailable for this opening.", ok=False)
-    is_internal_craft = option.skill_id in INTERNAL_CRAFT_SKILLS
+    is_internal_craft = is_internal_craft_skill(option.skill_id)
     if not is_internal_craft or turn.skill is None:
         turn.skill = reference
         if getattr(turn, "_conversation_context", None) is not None:

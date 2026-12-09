@@ -2,20 +2,22 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import inspect
 import io
 from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import UUID, uuid4, uuid5
 
 import av
-from PIL import Image
+from PIL import Image, ImageDraw
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chat.service import _lock_turn_for_transcript_write, record_candidates_log
 from app.editing.timing import SOURCE_TIMEBASE
-from app.models.schemas import AssetStatus, AssetType
+from app.models.schemas import AssetStatus, AssetType, MediaInput, MediaInputType
 from app.models.tables import Asset, Conversation, Message, Project, SourceSnapshot
 from app.providers import stock_media, storage
 from app.providers.stock_media import StockCandidate, StockMediaError
@@ -50,7 +52,7 @@ async def _fence_turn(db, turn_id, conversation_id):
 
 async def search_stock_candidates(
     db: AsyncSession, *, project: Project, conversation_id: UUID, query: str,
-    media_type: str = "any", turn_id: UUID | None = None,
+    media_type: str = "any", orientation: str = "any", turn_id: UUID | None = None,
 ) -> dict:
     """Commit before returning so the very next tool call can resolve this set."""
     query = query.strip()
@@ -60,13 +62,18 @@ async def search_stock_candidates(
     ))
     if scope is None:
         raise StockMediaError("stock search requires an owned project conversation")
-    set_id = uuid5(scope, f"stock:{turn_id}:{media_type}:{query}") if turn_id else uuid4()
+    key_tail = f":{orientation}" if orientation != "any" else ""
+    set_id = uuid5(scope, f"stock:{turn_id}:{media_type}{key_tail}:{query}") if turn_id else uuid4()
     await _lock(db, set_id)
     existing = await db.scalar(_set_query(project, conversation_id, set_id))
     if existing:
         await db.commit()
         return existing["events"][0]
-    members, unavailable = await stock_media.search_media(query, media_type)
+    sig = inspect.signature(stock_media.search_media)
+    if "orientation" in sig.parameters:
+        members, unavailable = await stock_media.search_media(query, media_type, orientation=orientation)
+    else:
+        members, unavailable = await stock_media.search_media(query, media_type)
     payload = {
         "kind": "stock_set", "candidate_set_id": str(set_id), "topic": query, "asset_id": None,
         "members": [{**asdict(m), "member_index": i, "attribution": m.attribution}
@@ -78,6 +85,104 @@ async def search_stock_candidates(
                                 turn_id=turn_id)
     await db.commit()
     return payload
+
+
+def _render_stock_contact_sheet_jpeg(
+    tiles: list[tuple[int, str, bytes]], *, orientation: str = "any",
+) -> bytes | None:
+    """Compose up to 8 numbered preview tiles into a compact JPEG contact sheet."""
+    decoded: list[tuple[int, str, Image.Image]] = []
+    for idx, label, raw in tiles[:8]:
+        try:
+            with Image.open(io.BytesIO(raw)) as pic:
+                if pic.width * pic.height > 24_000_000:
+                    continue
+                decoded.append((idx, label, pic.convert("RGB")))
+        except Exception:
+            continue
+    if not decoded:
+        return None
+    if orientation == "portrait":
+        tw, th = 225, 400
+    elif orientation == "square":
+        tw, th = 300, 300
+    else:
+        tw, th = 400, 225
+    cols = min(4, len(decoded))
+    rows = (len(decoded) + cols - 1) // cols
+    gutter = 6
+    canvas = Image.new(
+        "RGB",
+        (cols * tw + (cols + 1) * gutter, rows * th + (rows + 1) * gutter),
+        (14, 14, 16),
+    )
+    draw = ImageDraw.Draw(canvas)
+    target_ratio = tw / th
+    for pos, (member_idx, label, im) in enumerate(decoded):
+        w, h = im.size
+        if w / max(h, 1) > target_ratio:
+            nw = max(1, int(h * target_ratio))
+            im = im.crop(((w - nw) // 2, 0, (w + nw) // 2, h))
+        else:
+            nh = max(1, int(w / target_ratio))
+            im = im.crop((0, (h - nh) // 2, w, (h + nh) // 2))
+        im = im.resize((tw, th), Image.Resampling.LANCZOS)
+        x = gutter + (pos % cols) * (tw + gutter)
+        y = gutter + (pos // cols) * (th + gutter)
+        canvas.paste(im, (x, y))
+        tag = f"#{member_idx} {label[:28]}"
+        badge_w = min(tw - 12, max(54, len(tag) * 7 + 14))
+        draw.rectangle([x + 6, y + 6, x + 6 + badge_w, y + 26], fill=(10, 10, 12))
+        draw.text((x + 12, y + 10), tag, fill=(255, 255, 255))
+    buf = io.BytesIO()
+    canvas.save(buf, format="JPEG", quality=82, optimize=True)
+    return buf.getvalue()
+
+
+async def build_stock_contact_sheet(
+    members: list[dict], *, topic: str = "", orientation: str = "any",
+) -> tuple[MediaInput, ...]:
+    """Best-effort visual contact sheet for image candidates so the model picks by eye."""
+    image_rows = [m for m in members if m.get("kind") == "image" and m.get("media_url")][:8]
+    if not image_rows:
+        return ()
+    candidates: list[tuple[int, str, StockCandidate]] = []
+    for row in image_rows:
+        try:
+            cand = StockCandidate(**{key: row[key] for key in StockCandidate.__dataclass_fields__})
+            clean_title = cand.title.removeprefix("File:").rsplit(".", 1)[0]
+            candidates.append((int(row["member_index"]), clean_title, cand))
+        except Exception:
+            continue
+    if not candidates:
+        return ()
+    fetched = await asyncio.gather(
+        *(stock_media.fetch_candidate_thumbnail(cand) for _, _, cand in candidates),
+        return_exceptions=True,
+    )
+    tiles: list[tuple[int, str, bytes]] = []
+    for (idx, label, _), raw in zip(candidates, fetched, strict=True):
+        if isinstance(raw, (bytes, bytearray)) and raw:
+            tiles.append((idx, label, bytes(raw)))
+    if not tiles:
+        return ()
+    jpeg = await asyncio.to_thread(_render_stock_contact_sheet_jpeg, tiles, orientation=orientation)
+    if not jpeg:
+        return ()
+    shown = ", ".join(f"#{idx}" for idx, _, _ in tiles)
+    caption = (
+        f"Visual contact sheet for stock search '{topic}' ({shown}). "
+        "Inspect composition, lighting, watermark cleanliness, and subject fit visually, "
+        "then pass the chosen member_index to import_stock_media."
+    )
+    return (
+        MediaInput(
+            type=MediaInputType.IMAGE,
+            mime="image/jpeg",
+            caption=caption,
+            data_url="data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"),
+        ),
+    )
 
 
 def _resolve_member(event, set_id, index) -> StockCandidate:

@@ -31,19 +31,48 @@ class GeneratedImageOutcomeUnknown(GeneratedImageError):
     user_key = "provider_image_outcome_unknown"
 
 
-def _request(prompt: str) -> dict[str, Any]:
-    return {"provider": "minimax", "model": "image-01", "prompt": prompt, "aspect_ratio": "16:9"}
+def _request(
+    prompt: str,
+    *,
+    aspect_ratio: str = "16:9",
+    subject_reference_digest: str | None = None,
+) -> dict[str, Any]:
+    req: dict[str, Any] = {
+        "provider": "minimax",
+        "model": "image-01",
+        "prompt": prompt,
+        "aspect_ratio": aspect_ratio,
+    }
+    if subject_reference_digest:
+        req["subject_reference_digest"] = subject_reference_digest
+    return req
 
 
-def _manifest_key(prompt: str, scope: tuple[UUID, UUID]) -> str:
+def _manifest_key(
+    prompt: str,
+    scope: tuple[UUID, UUID],
+    *,
+    aspect_ratio: str = "16:9",
+    subject_reference_digest: str | None = None,
+) -> str:
     prefix = storage.get_project_output_dir(scope[1], scope[0])
-    return f"{prefix}/{_MANIFEST_PREFIX}/{canonical_json_hash(_request(prompt))}.json"
+    digest = canonical_json_hash(
+        _request(prompt, aspect_ratio=aspect_ratio, subject_reference_digest=subject_reference_digest)
+    )
+    return f"{prefix}/{_MANIFEST_PREFIX}/{digest}.json"
 
 
-def _validate_manifest(value: Any, prompt: str) -> dict[str, Any]:
-    if not isinstance(value, dict) or value.get("request_digest") != canonical_json_hash(_request(prompt)):
+def _validate_manifest(
+    value: Any,
+    prompt: str,
+    *,
+    aspect_ratio: str = "16:9",
+    subject_reference_digest: str | None = None,
+) -> dict[str, Any]:
+    expected = _request(prompt, aspect_ratio=aspect_ratio, subject_reference_digest=subject_reference_digest)
+    if not isinstance(value, dict) or value.get("request_digest") != canonical_json_hash(expected):
         raise GeneratedImageError("fixed image manifest does not match the requested source")
-    if value.get("request") != _request(prompt):
+    if value.get("request") != expected:
         raise GeneratedImageError("fixed image manifest request identity mismatch")
     if value.get("state") == "submitted":
         raise GeneratedImageOutcomeUnknown(
@@ -59,6 +88,9 @@ def _validate_manifest(value: Any, prompt: str) -> dict[str, Any]:
 async def _cached_manifest(
     prompt: str,
     key: str,
+    *,
+    aspect_ratio: str = "16:9",
+    subject_reference_digest: str | None = None,
 ) -> dict[str, Any] | None:
     if not await storage.exists(key):
         return None
@@ -66,7 +98,9 @@ async def _cached_manifest(
         value = json.loads(await storage.read(key))
     except ValueError as exc:
         raise GeneratedImageError(f"fixed image manifest is unreadable: {exc}") from exc
-    manifest = _validate_manifest(value, prompt)
+    manifest = _validate_manifest(
+        value, prompt, aspect_ratio=aspect_ratio, subject_reference_digest=subject_reference_digest
+    )
     media = manifest["media"]
     data = await storage.read(media["storage_key"])
     if hashlib.sha256(data).hexdigest() != media["digest"]:
@@ -74,8 +108,21 @@ async def _cached_manifest(
     return manifest
 
 
-async def find_fixed_generated_image(prompt: str, *, scope: tuple[UUID, UUID]) -> dict[str, Any] | None:
-    return await _cached_manifest(prompt, _manifest_key(prompt, scope))
+async def find_fixed_generated_image(
+    prompt: str,
+    *,
+    scope: tuple[UUID, UUID],
+    aspect_ratio: str = "16:9",
+    subject_reference_digest: str | None = None,
+) -> dict[str, Any] | None:
+    return await _cached_manifest(
+        prompt,
+        _manifest_key(
+            prompt, scope, aspect_ratio=aspect_ratio, subject_reference_digest=subject_reference_digest
+        ),
+        aspect_ratio=aspect_ratio,
+        subject_reference_digest=subject_reference_digest,
+    )
 
 
 def _decode_image(encoded: str) -> tuple[bytes, int, int, str, str]:
@@ -105,34 +152,85 @@ async def _save_manifest(key: str, manifest: dict[str, Any], *, create_only: boo
     )
 
 
+async def _load_subject_reference_data_uri(storage_key: str, expected_digest: str) -> str:
+    raw = await storage.read(storage_key)
+    if hashlib.sha256(raw).hexdigest() != expected_digest:
+        raise GeneratedImageError("Subject reference image bytes do not match their fixed digest")
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            fmt = (img.format or "JPEG").upper()
+            if fmt not in {"JPEG", "PNG", "WEBP"}:
+                buf = io.BytesIO()
+                img.convert("RGB").save(buf, format="JPEG", quality=92)
+                raw = buf.getvalue()
+                mime = "image/jpeg"
+            else:
+                mime = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}[fmt]
+    except OSError as exc:
+        raise GeneratedImageError(f"Subject reference image is unreadable: {exc}") from exc
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
 async def ensure_generated_image(
     prompt: str,
     *,
     execution_id: str,
     scope: tuple[UUID, UUID],
+    aspect_ratio: str = "16:9",
+    subject_reference_key: str | None = None,
+    subject_reference_digest: str | None = None,
     on_reuse: Callable[[bool], None] | None = None,
 ) -> dict[str, Any]:
     """Return exact fixed image facts, generating only on an authorized miss."""
-    key = _manifest_key(prompt, scope)
-    cached = await _cached_manifest(prompt, key)
+    req = _request(
+        prompt,
+        aspect_ratio=aspect_ratio,
+        subject_reference_digest=subject_reference_digest,
+    )
+    req_digest = canonical_json_hash(req)
+    key = _manifest_key(
+        prompt,
+        scope,
+        aspect_ratio=aspect_ratio,
+        subject_reference_digest=subject_reference_digest,
+    )
+    cached = await _cached_manifest(
+        prompt,
+        key,
+        aspect_ratio=aspect_ratio,
+        subject_reference_digest=subject_reference_digest,
+    )
     if cached is not None:
         if on_reuse is not None:
             on_reuse(True)
         return cached
+
+    subject_reference_image: str | None = None
+    if subject_reference_key or subject_reference_digest:
+        if not subject_reference_key or not subject_reference_digest:
+            raise GeneratedImageError("Subject reference requires both storage key and digest")
+        subject_reference_image = await _load_subject_reference_data_uri(
+            subject_reference_key, subject_reference_digest
+        )
 
     # Persist the possibility of submission before the non-idempotent POST.
     # A crash or timeout can leave no fixed media; recovery must not replay it.
     marker = {
         "schema_version": 1,
         "state": "submitted",
-        "request_digest": canonical_json_hash(_request(prompt)),
-        "request": _request(prompt),
+        "request_digest": req_digest,
+        "request": req,
         "execution_id": execution_id,
     }
     try:
         await _save_manifest(key, marker, create_only=True)
     except FileExistsError:
-        fixed = await _cached_manifest(prompt, key)
+        fixed = await _cached_manifest(
+            prompt,
+            key,
+            aspect_ratio=aspect_ratio,
+            subject_reference_digest=subject_reference_digest,
+        )
         if fixed is None:
             raise GeneratedImageOutcomeUnknown("The prior image submission could not be verified.")
         if on_reuse is not None:
@@ -140,8 +238,9 @@ async def ensure_generated_image(
         return fixed
     images = await minimax_client.generate_image(
         prompt=prompt,
-        aspect_ratio="16:9",
+        aspect_ratio=aspect_ratio,
         response_format="base64",
+        subject_reference_image=subject_reference_image,
     )
     if not images:
         raise GeneratedImageError("MiniMax image-01 returned no image")
@@ -152,14 +251,15 @@ async def ensure_generated_image(
     media_key, media_digest = await store_source_bytes(data, suffix, mime_type, directory=storage.snapshot_dir(*scope))
     manifest = {
         "schema_version": 1,
-        "request_digest": canonical_json_hash(_request(prompt)),
-        "request": _request(prompt),
+        "request_digest": req_digest,
+        "request": req,
         "provider_request": {
             "model": "image-01",
             "prompt": prompt,
-            "aspect_ratio": "16:9",
+            "aspect_ratio": aspect_ratio,
             "n": 1,
             "response_format": "base64",
+            **({"subject_reference_digest": subject_reference_digest} if subject_reference_digest else {}),
         },
         "execution_id": execution_id,
         "media": {

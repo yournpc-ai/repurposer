@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictFloat, Stric
 from typing_extensions import NotRequired, TypedDict
 
 from app.editing.color_grades import ColorGrade
+from app.editing.post_process import PostProcessStack
 from app.editing.fonts import FONT_ID, FONT_SET_DIGEST, LAYOUT_VERSION, SEGMENTATION_VERSION
 from app.editing.primitives import PathData
 from app.editing.styles import CompositionStyle
@@ -84,6 +85,7 @@ class VersionSettings(BaseModel):
     caption_font_id: FontId | None = Field(default=None, exclude_if=lambda v: v is None)
     style: CompositionStyle | None = Field(default=None, exclude_if=lambda v: v is None)
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
+    post_process: PostProcessStack | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class TimeRange(BaseModel):
@@ -192,6 +194,47 @@ class VisualFrame(BaseModel):
     border_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None)
     border_width: float = Field(default=0.0, ge=0.0, le=32.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     shadow: Literal["none", "soft", "elevated"] = Field(default="none", exclude_if=lambda v: v == "none")
+
+
+class ChromaKey(BaseModel):
+    """色键抠像参数（绿幕/蓝幕/自定义纯色底），在渲染端逐帧剔除背景并抑制溢色。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    color: str = _HEX_COLOR
+    similarity: float = Field(default=0.3, ge=0.0, le=1.0, allow_inf_nan=False)
+    smoothness: float = Field(default=0.1, ge=0.0, le=1.0, allow_inf_nan=False)
+    spill: float = Field(default=0.3, ge=0.0, le=1.0, allow_inf_nan=False)
+
+
+class LumaKey(BaseModel):
+    """亮度键控抠像（黑底/白底特效素材剔底）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    threshold: float = Field(default=0.12, ge=0.0, le=1.0, allow_inf_nan=False)
+    smoothness: float = Field(default=0.08, ge=0.0, le=1.0, allow_inf_nan=False)
+    invert: bool = Field(default=False, exclude_if=lambda v: not v)
+
+
+class VisualFx(BaseModel):
+    """单镜像素风格化、镜头畸变与键控特效，与纯调色（ColorGrade）和全片光学（PostProcessStack）正交。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    invert: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    thermal: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    posterize: int = Field(default=0, ge=0, le=16, exclude_if=lambda v: v == 0)
+    hue_rotate: float = Field(default=0.0, ge=-360.0, le=360.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    fisheye: float = Field(default=0.0, ge=-1.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    chroma_key: ChromaKey | None = Field(default=None, exclude_if=lambda v: v is None)
+    luma_key: LumaKey | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _valid_posterize(self) -> VisualFx:
+        if self.posterize not in (0,) and self.posterize < 2:
+            raise ValueError("posterize must be 0 (off) or an integer in [2, 16]")
+        return self
 
 
 class VisualMask(BaseModel):
@@ -407,8 +450,8 @@ class TextGradient(BaseModel):
 
 class TextMotion(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    unit: Literal["word", "character"]
-    effect: Literal["spring", "scale"]
+    unit: Literal["line", "word", "character"]
+    effect: Literal["spring", "scale", "clip_rise"]
     duration_frames: int = Field(ge=1, le=3600)
     stagger_frames: int = Field(ge=0, le=3600)
 
@@ -455,7 +498,9 @@ class TextObject(TextTreatment):
     layout_version: str = LAYOUT_VERSION
     caption: CaptionDerivation | SourceCaptionDerivation | None = None
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+    post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
     @model_validator(mode="after")
@@ -484,7 +529,9 @@ class ImageObject(BaseModel):
     frame: VisualFrame | None = Field(default=None, exclude_if=lambda v: v is None)
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+    post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class WebObject(BaseModel):
@@ -500,7 +547,9 @@ class WebObject(BaseModel):
     transform: Transform = Transform()
     opacity: float = _OPACITY
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+    post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class VideoObject(BaseModel):
@@ -522,7 +571,9 @@ class VideoObject(BaseModel):
     frame: VisualFrame | None = Field(default=None, exclude_if=lambda v: v is None)
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+    post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 ShapeKind = Literal["rect", "ellipse", "path", "svg_icon"]
@@ -569,7 +620,9 @@ class ShapeObject(ShapeGeometry):
     transform: Transform = Transform()
     opacity: float = _OPACITY
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+    post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class AdjustmentObject(BaseModel):
@@ -586,6 +639,7 @@ class AdjustmentObject(BaseModel):
     blur_px: float = Field(default=0.0, ge=0.0, le=60.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     bloom: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
 
 
@@ -606,7 +660,9 @@ class ProgramObject(BaseModel):
     opacity: float = _OPACITY
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
     mask: VisualMask | None = Field(default=None, exclude_if=lambda v: v is None)
+    visual_fx: VisualFx | None = Field(default=None, exclude_if=lambda v: v is None)
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
+    post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 def _validate_json_numbers(value: JsonValue) -> None:
@@ -753,8 +809,14 @@ AnimatableProperty = Literal[
     "filter.blur",
     "filter.motion_blur",
     "filter.bloom",
+    "filter.anamorphic_streak",
     "color_grade.intensity",
     "color_grade.saturation",
+    "fx.invert",
+    "fx.thermal",
+    "fx.posterize",
+    "fx.hue_rotate",
+    "fx.fisheye",
     "mask.center",
     "mask.size",
     "mask.progress",
@@ -1011,7 +1073,7 @@ class Clip(BaseModel):
         if self.audio_override is not None and kind not in {"audio", "video"}:
             raise ValueError("audio override requires an audio or video clip")
         if self.primitives is not None:
-            if (kind not in {"video", "image", "web", "text", "shape"}
+            if (kind not in {"video", "image", "web", "text", "shape", "program"}
                     or "typography" in self.primitives and kind != "text"
                     or "particles" in self.primitives and kind != "shape"
                     or {"mirror_tile", "motion_blur"} & self.primitives.keys() and kind not in {"video", "image", "web"}):
@@ -1022,8 +1084,8 @@ class Clip(BaseModel):
             if self.source_time_curve[0]["out_frame"] != 0:
                 raise ValueError("a source curve must begin at local frame zero")
             for previous, following in zip(self.source_time_curve, self.source_time_curve[1:]):
-                if following["out_frame"] <= previous["out_frame"] or following["source_ticks"] < previous["source_ticks"]:
-                    raise ValueError("source curve frames must strictly increase and source ticks must never decrease")
+                if following["out_frame"] <= previous["out_frame"]:
+                    raise ValueError("source curve frames must strictly increase")
         return self
 
 

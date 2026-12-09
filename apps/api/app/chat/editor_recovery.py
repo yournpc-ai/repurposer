@@ -37,6 +37,7 @@ EDIT_LABELS = {
     "set_mask": ("设置几何蒙版", "apply geometric mask"),
     "set_clip_speed": ("调整片段变速", "adjust clip speed"),
     "set_color_grade": ("应用电影调色", "apply color grade"),
+    "set_post_process": ("调整光学与介质后处理", "apply post-processing"),
     "insert_adjustment": ("添加调整层", "insert adjustment layer"),
     "insert_audio": ("插入音频", "insert audio"),
     "split_clip": ("分割", "split"),

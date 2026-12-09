@@ -1094,3 +1094,88 @@ async def test_pending_choice_blocks_all_first_timeline_writes():
     for name in WRITE_TOOLS:
         result = await PlanTurn.execute(turn, name, None, "")
         assert not result.ok and "pending creative choices" in result.text, name
+
+
+def test_looks_like_approval_pause_detector():
+    from app.chat.plan_turn import _looks_like_approval_pause
+
+    zh_storyboard = (
+        "| 幕 | 时间 | 画面主体 |\n"
+        "| --- | --- | --- |\n"
+        "| 幕一 | 0-3s | 竖排 AXIS 追字 |\n\n"
+        "这版编排、文案和节奏 OK 吗？有要调的幕次直接说，确认后我立刻开机制作。"
+    )
+    en_storyboard = (
+        "| Act | Range | Visual |\n"
+        "| --- | --- | --- |\n"
+        "| 1 | 0-4s | 3D cylinder |\n\n"
+        "Does this arrangement looks good? Reply 'Go ahead' and I will build it."
+    )
+    assert _looks_like_approval_pause(zh_storyboard) is True
+    assert _looks_like_approval_pause(en_storyboard) is True
+    assert _looks_like_approval_pause("好的，你可以先看第二幕，确认后我立刻开机制作。") is False
+    assert _looks_like_approval_pause("| Act | Range |\n| --- | --- |\n| 1 | 0-4s |\n\n已导出成片。") is False
+
+
+@pytest.mark.asyncio
+async def test_bare_reply_storyboard_infers_review_pause_and_settles_creative_pending(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.agents.tool_loop import LoopResult
+    from app.chat import plan_turn as plan_turn_mod
+    from app.chat.plan_turn import PlanTurn
+
+    created_calls = []
+
+    async def fake_create_message(_db, _cid, role, content, *, intent=None, blocks=None, **_kwargs):
+        msg = SimpleNamespace(role=role, content=content, intent=dict(intent or {}), question=None, blocks=blocks)
+        created_calls.append(msg)
+        return msg
+
+    monkeypatch.setattr(plan_turn_mod, "_create_message", fake_create_message)
+
+    # Case 1: Gate 2 bare_reply with creative pending_q -> sets review_pause and settles pending_q
+    turn = PlanTurn.__new__(PlanTurn)
+    turn.db = SimpleNamespace()
+    turn.conversation_id = "conv-1"
+    turn.turn_id = None
+    turn.text = "16:9 15 秒 暖纸黑字"
+    turn.outcome = None
+    turn.settled_pending = None
+    turn.pending_q = SimpleNamespace(question={"kind": "question"}, intent={})
+    turn._last_eval_meta = {}
+    turn._latest_steps = [{"title": "测重拍", "status": "done"}, {"title": "铺轨制作", "status": "pending"}]
+    turn._video_presentation_pending = None
+    turn._video_base_ref = None
+    turn.skill = None
+    turn._settle_pending_by_disposition = AsyncMock()
+    turn._stamp_presentation = AsyncMock()
+
+    storyboard = "| 幕 | 时间 |\n| --- | --- |\n| 1 | 0-3s |\n\n这版编排 OK 吗？确认后我立刻开机制作。"
+    res = LoopResult(prose=storyboard, tool_name=None, params=None, iterations=2, calls=["configure_timeline", "insert_audio"])
+    msg, _ = await turn.finish(res)
+    assert msg.intent.get("review_pause") is True
+    assert turn._settle_pending_by_disposition.await_count == 1
+    assert msg.intent["steps"][1]["status"] == "pending"
+
+    # Case 2: Production already happened (insert_scene_program) -> must NOT mark review_pause
+    turn2 = PlanTurn.__new__(PlanTurn)
+    turn2.db = SimpleNamespace()
+    turn2.conversation_id = "conv-2"
+    turn2.turn_id = None
+    turn2.text = "开机"
+    turn2.outcome = None
+    turn2.settled_pending = None
+    turn2.pending_q = SimpleNamespace(question={"kind": "question"}, intent={"media_permission": True})
+    turn2._last_eval_meta = {}
+    turn2._latest_steps = None
+    turn2._video_presentation_pending = None
+    turn2._video_base_ref = None
+    turn2.skill = None
+    turn2._settle_pending_by_disposition = AsyncMock()
+    turn2._stamp_presentation = AsyncMock()
+
+    res2 = LoopResult(prose=storyboard, tool_name=None, params=None, iterations=3, calls=["insert_scene_program"])
+    msg2, _ = await turn2.finish(res2)
+    assert not msg2.intent.get("review_pause")
+    assert turn2._settle_pending_by_disposition.await_count == 0

@@ -27,13 +27,14 @@ TextStylePresetId = Literal[
     "launch_accent",
     "editorial_card_headline",
     "vertical_quote_stack",
+    "feed_stroke",
 ]
 
 TextBackgroundMode = Literal["box", "pill", "line", "tape", "slant", "brush"]
 TextTransform = Literal["none", "uppercase"]
 
 KARAOKE_DEFAULT_HIGHLIGHT_COLOR = "#FACC15"
-KARAOKE_ACTIVE_SCALE = 1.02
+KARAOKE_ACTIVE_SCALE = 1.08
 
 class TextBorderToken(TypedDict):
     color: str
@@ -266,6 +267,21 @@ TEXT_STYLE_PRESETS: dict[TextStylePresetId, TextStylePresetToken] = {
         "secondary_line_scale": 0.92,
         "secondary_line_opacity": 0.95,
     },
+    "feed_stroke": {
+        "color": "#FFFFFF",
+        "weight": 800,
+        "background": None,
+        "background_mode": "box",
+        "background_opacity": 1.0,
+        "background_padding": [0.0, 0.0],
+        "background_radius": 0.0,
+        "border": None,
+        "stroke": {"color": "#111318", "width": 3.5},
+        "shadow": {"color": "#000000", "offset": [0.0, 2.0], "blur": 6.0},
+        "text_transform": "none",
+        "secondary_line_scale": 0.82,
+        "secondary_line_opacity": 0.92,
+    },
 }
 
 
@@ -414,6 +430,17 @@ TEXT_STYLE_PRESET_CATALOG: dict[TextStylePresetId, dict[str, Any]] = {
         "use_for": ["Portrait founder interviews and Xiaohongshu/Reels stacked quote rhythms", "Clean multi-line commentary"],
         "avoid": ["Avoid wide single-line lower thirds across 16:9 widescreen"],
     },
+    "feed_stroke": {
+        "id": "feed_stroke",
+        "name": "Feed Stroke",
+        "name_zh": "网感描边白字",
+        "category": "spoken",
+        "moods": ["social", "energetic", "talking_head", "vertical"],
+        "energy": "high",
+        "visual_signature": "Heavy 800-weight white lettering locked with a crisp 3.5px charcoal outline so subtitles pop cleanly over bright walls, clothes, or outdoor footage.",
+        "use_for": ["Talking-head feed captions over bright or busy real-camera footage", "Short-form commercial ads where instant legibility matters"],
+        "avoid": ["Avoid quiet minimalist art films where borderless typography fits better"],
+    },
 }
 
 
@@ -544,7 +571,11 @@ def default_caption_text_style(
     """Resolve the default caption TextStyle from settings.style or cinema_clean."""
     from app.editing.styles import resolve_style_tokens
 
-    resolved_size = font_size if font_size is not None else max(28, round(settings.width * 38 / 1920))
+    resolved_size = font_size if font_size is not None else (
+        max(36, round(settings.width * 50 / 1080))
+        if settings.height > settings.width
+        else max(28, round(settings.width * 38 / 1920))
+    )
     if settings.style is not None:
         token = resolve_style_tokens(settings.style)["caption_style"]
     else:

@@ -35,11 +35,11 @@ class SceneProgramArgs(BaseModel):
         description="Optional short human-readable title for this graphic/scene in the video breakdown (e.g. 'Opening price curve').",
     )
     asset_ids: list[UUID] | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None,
-                                        description="Fixed image snapshot IDs available as ctx.assets[id].")
+                                        description="Fixed image snapshot IDs available as ctx.assets[id] (URL) and ctx.assetMeta[id] ({url, width, height, image}).")
     as_clip: bool = Field(
         default=False,
         exclude_if=lambda v: not v,
-        description="Place or update as a first-class ProgramObject clip on a visual track (supports set_mask, set_transition, blend_mode, set_color_grade, animate_object, set_layer_order).",
+        description="Place or update as a first-class ProgramObject clip on a visual track (supports set_mask, set_transition, blend_mode, set_color_grade, animate_object, set_layer_order, post_process_bypass).",
     )
     layer: Literal["main", "above_main", "below_captions", "top"] | None = Field(
         default=None,
@@ -59,13 +59,25 @@ class SceneProgramArgs(BaseModel):
         exclude_if=lambda v: v is None,
         description="Clip opacity for first-class ProgramObject clip mode (implies as_clip=true).",
     )
+    post_process_bypass: bool | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Set true to place this ProgramObject on the HUD stage immune to global bloom, grain, paper texture, and vignette (implies as_clip=true).",
+    )
     source: str = Field(min_length=1, max_length=524288, description=(
-        "Export function render(ctx). ctx provides: localFrame (0..localDurationFrames-1, scene-local), localDurationFrames, "
-        "localProgress (0..1, scene-local — prefer these for scene animations!), plus global frame, durationFrames, progress, "
-        "fps, width, height, assets, libs {motionMath, rough, d3, THREE (webgl only)}, el (DOM element), and ctx2d (CanvasRenderingContext2D for canvas2d). "
-        "Note: for canvas2d, ctx.root === ctx.ctx2d (2D context) and ctx.canvas is the HTMLCanvasElement; for html/svg, ctx.root is the element; for webgl, ctx.root is the canvas. "
-        "Audited with a 3-frame smoke test on save. Use deterministic frame-driven drawing (no Math.random/Date/performance/fetch) and seeded rough options. "
-        "Static imports: @rookie/motion-math, roughjs, d3 (scale/shape/interpolate) and three (webgl)."
+        "Export function render(ctx). ctx provides: "
+        "localTime (fps-independent seconds), localDuration (seconds), localFrame (0..localDurationFrames-1), localDurationFrames, localProgress (0..1), "
+        "plus global time, frame, durationFrames, progress, fps, width, height; "
+        "state (persistent per-clip {} for caching WebGLRenderer/Shader/CanvasTexture/D3 layouts across frames) & onDispose(fn) (cleanup hook); "
+        "theme ({background, accent, surface, text, muted, primaryFont, aspect}) & safeArea ({top, right, bottom, left} px); "
+        "audio ({bpm, beats, onsets, words, rms(t?), speechActive(t?)}, all auto-shifted to clip-local seconds!); "
+        "measureText(text, {font?, size?, weight?, letterSpacing?}) -> {width, height, ascent, descent} (exact collision-free text/label width); "
+        "clip any scrolling/bounded viewport with ctx.save()/ctx.rect()/ctx.clip() (or HTML overflow:hidden) so moving items never bleed into headers or safeArea, and place curve/chart labels via measureText() on the clear side with >=24px clearance from paths; "
+        "rand(seed?) & noise2D(x, y, seed?) (deterministic RNG/noise); "
+        "assets (URL map), assetMeta ({url, width, height, image}), libs {motionMath, rough, d3, THREE (webgl only)}, el, and ctx2d. "
+        "Note: for canvas2d, ctx.root === ctx.ctx2d and ctx.canvas is the HTMLCanvasElement; for html/svg, ctx.root is the element; for webgl, ctx.root is the canvas. "
+        "Audited with a 3-frame smoke test on save. Never use Math.random/Date/performance/fetch; use ctx.rand()/ctx.noise2D() and ctx.localTime/ctx.localFrame. "
+        "Static imports: @rookie/motion-math (speedGraph, overshoot, springAt, followDelay, wiggle, subpathMorph, polygonPath, starPath, circlePath, morphChain), roughjs, d3 (full D3 v7) and three (webgl)."
     ))
 
 

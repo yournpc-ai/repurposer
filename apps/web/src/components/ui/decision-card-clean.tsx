@@ -12,20 +12,16 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowUp,
+  ArrowLeft,
+  ArrowRight,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   CircleHelp,
   Loader2,
   Pause,
   Play,
   X,
 } from "@/components/ui/icons";
-
-import { Badge } from "@/components/ui/badge-clean";
-import { Button } from "@/components/ui/button-clean";
 
 /*
  * Decision Card – Clean style (AffectUI, Hugeicons & studio tokens).
@@ -151,14 +147,37 @@ const LABELS: DecisionCardLabels = {
   send: "Send",
   answered: "Answered",
   previous: "Previous",
-  next: "Next",
+  next: "Continue",
   submit: "Submit",
   skip: "Skip",
   dismiss: "Dismiss",
   allDone: "Nothing else waits",
   waiting: (n) => (n === 1 ? "1 question waiting" : `${n.toLocaleString("en-US")} questions waiting`),
-  of: (i, n) => `${i} / ${n}`,
+  of: (i, n) => `${i}/${n}`,
 };
+
+const ReturnArrow = () => (
+  <svg
+    className="ui-dcc__ret"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M12.5 4.5v4a1.5 1.5 0 0 1-1.5 1.5H4" />
+    <path d="M6.5 7.5 4 10l2.5 2.5" />
+  </svg>
+);
+
+const HelpBadgeIcon = () => (
+  <span className="ui-dcc__qicon" aria-hidden="true">
+    <CircleHelp className="size-4" />
+    <span className="ui-dcc__qdot" />
+  </span>
+);
 
 type Row = {
   id: string;
@@ -353,10 +372,8 @@ export function DecisionCard({
         <div className="ui-dcc__inner">
           {viewMode === "min" ? (
             <div className="ui-dcc__box ui-dcc__box--min">
-              <div className="ui-dcc__head">
-                <Badge tone="warning" size="sm" icon={<CircleHelp />}>
-                  {L.needsYou}
-                </Badge>
+              <div className="ui-dcc__head ui-dcc__head--min">
+                <HelpBadgeIcon />
                 <span className="ui-dcc__task ui-dcc__num">
                   {open.length === 1 && current ? current.question : L.waiting(open.length)}
                 </span>
@@ -581,14 +598,10 @@ function DecisionBody({
       onKeyDown={onKey}
     >
       <div className="ui-dcc__head">
-        <Badge tone="warning" size="sm" icon={<CircleHelp />}>
-          {L.needsYou}
-        </Badge>
-        {d.task ? (
-          <span className="ui-dcc__task" dir="auto" title={d.task}>
-            {d.task}
-          </span>
-        ) : null}
+        <HelpBadgeIcon />
+        <p id={qid} className="ui-dcc__q" dir="auto">
+          {d.question}
+        </p>
         <span className="ui-dcc__tools">
           {count > 1 && (
             <span className="ui-dcc__pager">
@@ -600,7 +613,7 @@ function DecisionBody({
                 disabled={submitting || (isBatch && isFirstPage)}
                 onClick={() => onPage(-1)}
               >
-                <ChevronLeft className="size-3.5" aria-hidden="true" />
+                <ArrowLeft className="size-3.5" aria-hidden="true" />
               </button>
               <span
                 className="ui-dcc__num ui-dcc__count"
@@ -617,7 +630,7 @@ function DecisionBody({
                 disabled={submitting || (isBatch && isLastPage)}
                 onClick={() => onPage(1)}
               >
-                <ChevronRight className="size-3.5" aria-hidden="true" />
+                <ArrowRight className="size-3.5" aria-hidden="true" />
               </button>
             </span>
           )}
@@ -647,9 +660,6 @@ function DecisionBody({
       </div>
 
       <div className="ui-dcc__body">
-        <p id={qid} className="ui-dcc__q" dir="auto">
-          {d.question}
-        </p>
 
         {d.facts && d.facts.length > 0 && (
           <dl className="ui-dcc__facts">
@@ -782,45 +792,90 @@ function DecisionBody({
                 }
               }}
             />
-            {!isBatch && (
-              <button
-                type="button"
-                className="ui-dcc__send"
-                aria-label={L.send}
-                title={L.send}
-                aria-disabled={!draft.trim() || submitting || undefined}
-                data-shown={draft.trim() && !submitting ? "" : undefined}
-                tabIndex={draft.trim() && !submitting ? 0 : -1}
-                onClick={commitOwn}
-              >
-                <ArrowUp className="size-3.5" aria-hidden="true" />
-              </button>
-            )}
+            <span className="ui-dcc__actions">
+              {onDismiss ? (
+                <button
+                  type="button"
+                  className="ui-dcc__skip"
+                  disabled={submitting}
+                  onClick={onDismiss}
+                >
+                  {L.skip}
+                </button>
+              ) : null}
+              {isBatch ? (
+                isLastPage ? (
+                  <button
+                    type="button"
+                    className="ui-dcc__cta"
+                    disabled={!canSubmit || submitting}
+                    onClick={() => onSubmitAll?.()}
+                  >
+                    <span>{L.submit}</span>
+                    {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <ReturnArrow />}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="ui-dcc__cta"
+                    disabled={submitting}
+                    onClick={() => onPage(1)}
+                  >
+                    <span>{L.next}</span>
+                    <ReturnArrow />
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  className="ui-dcc__cta"
+                  aria-label={L.send}
+                  disabled={!draft.trim() || submitting}
+                  onClick={commitOwn}
+                >
+                  <span>{L.send}</span>
+                  {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <ReturnArrow />}
+                </button>
+              )}
+            </span>
           </div>
         )}
 
-        {isBatch && (
+        {!allowOwn && (isBatch || onDismiss) && (
           <div className="ui-dcc__foot">
             {onDismiss ? (
-              <Button variant="ghost" size="sm" disabled={submitting} onClick={onDismiss}>
-                {L.skip}
-              </Button>
-            ) : null}
-            {isLastPage ? (
-              <Button
-                variant="primary"
-                size="sm"
-                loading={submitting}
-                disabled={!canSubmit || submitting}
-                onClick={() => onSubmitAll?.()}
+              <button
+                type="button"
+                className="ui-dcc__skip"
+                disabled={submitting}
+                onClick={onDismiss}
               >
-                {L.submit}
-              </Button>
-            ) : (
-              <Button variant="secondary" size="sm" disabled={submitting} onClick={() => onPage(1)}>
-                {L.next}
-              </Button>
-            )}
+                {L.skip}
+              </button>
+            ) : null}
+            {isBatch ? (
+              isLastPage ? (
+                <button
+                  type="button"
+                  className="ui-dcc__cta"
+                  disabled={!canSubmit || submitting}
+                  onClick={() => onSubmitAll?.()}
+                >
+                  <span>{L.submit}</span>
+                  {submitting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <ReturnArrow />}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ui-dcc__cta"
+                  disabled={submitting}
+                  onClick={() => onPage(1)}
+                >
+                  <span>{L.next}</span>
+                  <ReturnArrow />
+                </button>
+              )
+            ) : null}
           </div>
         )}
       </div>
@@ -895,11 +950,15 @@ const css = /* css */ `
   transition: background-color 320ms ease;
 }
 .ui-dcc__box[data-pulse] { background: color-mix(in srgb, var(--ui-dcc-card), #808080 9%); }
-.ui-dcc__head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; padding: 2px 4px 4px 10px; }
-.ui-dcc__task { flex: 1; min-width: 0; overflow: hidden; font-size: 12px; color: var(--ui-dcc-muted); white-space: nowrap; text-overflow: ellipsis; }
-.ui-dcc__tools { display: flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
-.ui-dcc__count { text-align: center; padding: 0 2px; }
-.ui-dcc__pager { display: inline-flex; align-items: center; gap: 2px; margin-right: 2px; font-size: 12px; color: var(--ui-dcc-muted); white-space: nowrap; }
+.ui-dcc__head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; min-height: 28px; padding: 4px 4px 8px 10px; }
+.ui-dcc__head--min { align-items: center; padding: 2px 4px 2px 10px; }
+.ui-dcc__qicon { position: relative; display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin-top: 1px; color: var(--ui-dcc-muted); }
+.ui-dcc__head--min .ui-dcc__qicon { margin-top: 0; }
+.ui-dcc__qdot { position: absolute; top: 1px; right: 0; width: 5px; height: 5px; border-radius: 999px; background: #3b82f6; }
+.ui-dcc__task { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; color: var(--ui-dcc-ink); white-space: nowrap; text-overflow: ellipsis; }
+.ui-dcc__tools { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; }
+.ui-dcc__count { text-align: center; padding: 0 3px; font-size: 12px; color: var(--ui-dcc-text); }
+.ui-dcc__pager { display: inline-flex; align-items: center; gap: 2px; margin-right: 4px; font-size: 12px; color: var(--ui-dcc-muted); white-space: nowrap; }
 .ui-dcc__page {
   display: grid;
   place-items: center;
@@ -924,11 +983,11 @@ const css = /* css */ `
 }
 .ui-dcc__link:hover { background: var(--ui-dcc-fill); color: var(--ui-dcc-ink); }
 .ui-dcc__box--min { animation-duration: 180ms; }
-.ui-dcc__box--min .ui-dcc__head { min-height: 28px; padding: 0 4px 0 8px; }
+.ui-dcc__box--min .ui-dcc__head { min-height: 28px; padding: 0 4px 0 10px; }
 
 /* ----- Question, rows, custom input, and footer ----- */
 .ui-dcc__body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ui-dcc__q { padding: 4px 10px 8px; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--ui-dcc-ink); overflow-wrap: anywhere; }
+.ui-dcc__q { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; line-height: 21px; color: var(--ui-dcc-ink); overflow-wrap: anywhere; }
 .ui-dcc__facts { display: grid; grid-template-columns: minmax(56px, max-content) minmax(0, 1fr); gap: 2px 12px; padding: 2px 10px 6px; }
 .ui-dcc__facts > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; font-size: 13px; line-height: 20px; }
 .ui-dcc__facts dt { max-width: 112px; overflow: hidden; color: var(--ui-dcc-muted); white-space: nowrap; text-overflow: ellipsis; }
@@ -1012,14 +1071,15 @@ const css = /* css */ `
 .ui-dcc__tile .ui-dcc__key { width: 20px; height: 20px; font-size: 11px; }
 .ui-dcc__tile:hover .ui-dcc__key, .ui-dcc__tiles:focus-within .ui-dcc__tile[aria-selected="true"] .ui-dcc__key { background: var(--ui-dcc-card); box-shadow: var(--ui-dcc-shadow); }
 
-/* ----- Custom answer: the last row ----- */
+/* ----- Custom answer + inline action group (Skip + Continue ↵) ----- */
 .ui-dcc__own {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   min-width: 0;
   min-height: 40px;
-  padding: 6px 10px;
+  padding: 6px 6px 6px 10px;
   border-radius: calc(var(--aui-radius-sm, 5px) + 3px);
   cursor: text;
   transition: background-color 120ms ease, box-shadow 120ms ease;
@@ -1031,34 +1091,57 @@ const css = /* css */ `
   box-shadow: inset 0 0 0 1px var(--ui-dcc-line);
 }
 .ui-dcc__own .ui-dcc__key { margin-top: 0; }
-.ui-dcc__input { flex: 1; min-width: 0; height: 28px; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--ui-dcc-ink); outline: none; }
+.ui-dcc__input { flex: 1 1 160px; min-width: 0; height: 28px; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--ui-dcc-ink); outline: none; }
 .ui-dcc__input::placeholder { color: var(--ui-dcc-placeholder); }
-.ui-dcc__send {
-  display: grid;
+.ui-dcc__actions {
+  display: inline-flex;
   flex: none;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
-  background: var(--ui-dcc-solid);
-  color: var(--ui-dcc-on-solid);
-  opacity: 0;
-  transform: scale(0.8);
-  pointer-events: none;
-  transition: opacity 140ms ease, transform 180ms var(--ui-dcc-ease);
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
-.ui-dcc__send[data-shown] { opacity: 1; transform: none; pointer-events: auto; }
-.ui-dcc__send[data-shown]:active { transform: scale(0.92); }
+.ui-dcc__skip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ui-dcc-text);
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ui-dcc__skip:hover:not(:disabled) {
+  background: var(--ui-dcc-fill);
+  color: var(--ui-dcc-ink);
+}
+.ui-dcc__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--ui-dcc-cta-bg, var(--ui-dcc-solid));
+  color: var(--ui-dcc-cta-ink, var(--ui-dcc-on-solid));
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: opacity 140ms ease, transform 160ms var(--ui-dcc-ease), filter 140ms ease;
+}
+.ui-dcc__cta:hover:not(:disabled) { filter: brightness(1.08); }
+.ui-dcc__cta:active:not(:disabled) { transform: scale(0.97); }
+.ui-dcc__ret { width: 13px; height: 13px; opacity: 0.82; }
 
-/* ----- Batch footer: Skip + Next / Submit ----- */
+/* ----- Fallback footer when custom input is hidden ----- */
 .ui-dcc__foot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 6px;
-  padding: 10px 4px 2px;
-  border-top: 0.5px solid var(--ui-dcc-line);
+  margin-top: 4px;
+  padding: 6px 6px 2px;
 }
 
 @container ui-dcc (max-width: 560px) {
@@ -1078,9 +1161,9 @@ const css = /* css */ `
 
 @media (pointer: coarse) {
   .ui-dcc__opt, .ui-dcc__own { min-height: 44px; }
-  .ui-dcc__page, .ui-dcc__send { position: relative; width: 32px; height: 32px; }
+  .ui-dcc__page { position: relative; width: 32px; height: 32px; }
   .ui-dcc__link { position: relative; height: 32px; }
-  .ui-dcc__page::after, .ui-dcc__send::after, .ui-dcc__link::after { content: ""; position: absolute; inset: -4px; }
+  .ui-dcc__page::after, .ui-dcc__link::after { content: ""; position: absolute; inset: -4px; }
   .ui-dcc__head, .ui-dcc__box--min .ui-dcc__head { min-height: 40px; }
 }
 
@@ -1107,6 +1190,8 @@ const css = /* css */ `
   --ui-dcc-focus: var(--aui-focus, rgba(255, 255, 255, 0.75));
   --ui-dcc-solid: var(--aui-primary, rgba(255, 255, 255, 0.92));
   --ui-dcc-on-solid: var(--aui-on-primary, #141416);
+  --ui-dcc-cta-bg: #2563eb;
+  --ui-dcc-cta-ink: #f8fafc;
   --ui-dcc-placeholder: var(--aui-placeholder, rgba(255, 255, 255, 0.32));
   --ui-dcc-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-dcc-float: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 12px 28px -10px rgba(0, 0, 0, 0.6);

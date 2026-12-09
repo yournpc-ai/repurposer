@@ -3,9 +3,12 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
+  CUSTOM_GRAPH_RECIPE_ID,
   TUNE_SCHEMA,
   canonicalSoundSpecJson,
+  synthesizeCustomWav,
   synthesizeWav,
+  type SoundGraph,
 } from "@rookie/sound-engine";
 import { videoSpecSchema, type VideoSpec } from "@rookie/video-spec";
 import express from "express";
@@ -190,10 +193,11 @@ app.use(express.json({ limit: "8mb" }));
 const synthesizeSfxRequestSchema = z.object({
   tune: z.object(Object.fromEntries(Object.entries(TUNE_SCHEMA).map(([key, axis]) =>
     [key, z.number().finite().min(axis.min).max(axis.max).optional()]))).strict().optional(),
-  recipe_id: z.string().min(1).max(64),
+  recipe_id: z.string().min(1).max(64).optional(),
   params: z.record(z.string(), z.number().finite()).optional(),
+  graph: z.record(z.string(), z.unknown()).optional(),
   seed: z.number().int().min(0).max(0xffffffff).optional(),
-});
+}).refine((v) => Boolean(v.recipe_id || v.graph), { message: "Specify recipe_id or graph" });
 
 app.post("/audit-scene-program", async (req, res) => {
   try {
@@ -221,12 +225,18 @@ app.post("/synthesize-sfx", (req, res) => {
     return;
   }
   try {
-    const result = synthesizeWav({
-      recipeId: parsed.data.recipe_id,
-      params: parsed.data.params,
-      tune: parsed.data.tune,
-      seed: parsed.data.seed,
-    });
+    const result = parsed.data.graph && (!parsed.data.recipe_id || parsed.data.recipe_id === CUSTOM_GRAPH_RECIPE_ID)
+      ? synthesizeCustomWav({
+        graph: parsed.data.graph as unknown as SoundGraph,
+        tune: parsed.data.tune,
+        seed: parsed.data.seed,
+      })
+      : synthesizeWav({
+        recipeId: parsed.data.recipe_id!,
+        params: parsed.data.params,
+        tune: parsed.data.tune,
+        seed: parsed.data.seed,
+      });
     const specSha256 = createHash("sha256")
       .update(canonicalSoundSpecJson(result.spec))
       .digest("hex");
@@ -246,7 +256,10 @@ app.post("/synthesize-sfx", (req, res) => {
   }
 });
 
-const frameReview = renderInput.extend({frames: z.array(z.number().int().nonnegative()).max(6)});
+const frameReview = renderInput.extend({
+  frames: z.array(z.number().int().nonnegative()).max(6),
+  max_dimension: z.number().int().min(320).max(1920).optional(),
+});
 app.post("/preview-frames", async (req, res) => {
   const parsed = frameReview.safeParse(req.body);
   if (!parsed.success || parsed.data.spec.duration_frames > VIDEO_MAX_FRAMES ||
@@ -255,8 +268,8 @@ app.post("/preview-frames", async (req, res) => {
     return;
   }
   try {
-    const {spec, frames, audio_buses} = parsed.data;
-    res.json(await captureFrames(spec, frames, audio_buses));
+    const {spec, frames, audio_buses, max_dimension} = parsed.data;
+    res.json(await captureFrames(spec, frames, audio_buses, max_dimension ?? 640));
   } catch (err) {
     console.error("video_review_failed", {error: err});
     const failure = failureBody(err);

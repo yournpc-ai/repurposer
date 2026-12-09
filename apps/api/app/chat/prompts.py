@@ -200,6 +200,10 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                        selected_region=hint.get("selected_region"))
         if selected.get("background") is not None:
             context["background"] = selected["background"]
+        if selected.get("composition_color_grade") is not None:
+            context["composition_color_grade"] = selected["composition_color_grade"]
+        if selected.get("composition_post_process") is not None:
+            context["composition_post_process"] = selected["composition_post_process"]
         if selected.get("timebase") and selected.get("duration_ticks") is not None:
             context["duration_seconds"] = selected["duration_ticks"] / selected["timebase"]
         if facts.get("version_saved") and substantive:
@@ -389,6 +393,40 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             key: fact["output_id"] for key in ("preceding_delivery", "target_hint", "exported", "delivered")
             if (fact := facts.get(key)) and fact.get("output_id")
         }
+        post_cfg = selected.get("composition_post_process") if selected else None
+        grade_cfg = selected.get("composition_color_grade") if selected else None
+        obs_preview = context.get("observed_preview")
+        assembly_diag = {
+            "has_composition": substantive,
+            "color_grade_preset": grade_cfg.get("preset_id") if isinstance(grade_cfg, dict) else None,
+            "has_color_grade": bool(grade_cfg),
+            "has_post_process": bool(post_cfg),
+            **(
+                {
+                    "post_process_summary": {
+                        k: post_cfg.get(k)
+                        for k in ("preset_id", "intensity", "bloom", "anamorphic_streak", "halation", "grain", "vignette", "surface_texture", "surface_opacity", "caption_scope")
+                        if post_cfg.get(k) not in (None, 0, 0.0, "none")
+                    }
+                }
+                if isinstance(post_cfg, dict)
+                else {}
+            ),
+            **(
+                {
+                    "observed_preview": {
+                        "version_id": obs_preview.get("version_id"),
+                        "visual_evidence_mode": obs_preview.get("visual_evidence_mode"),
+                        "model_media": obs_preview.get("model_media"),
+                        "audio_available_to_model": obs_preview.get("audio_available_to_model"),
+                        "diagnostics_summary": obs_preview.get("diagnostics_summary"),
+                    }
+                }
+                if isinstance(obs_preview, dict)
+                else {}
+            ),
+            "available_skills_count": len(context.get("available_skills") or ()),
+        }
         trace = {
             "context_sources": {key: len(json.dumps(value, ensure_ascii=False).encode())
                                 for key, value in context.items()},
@@ -399,6 +437,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "selected": {k: selected[k] for k in ("composition_id", "version_id", "version") if k in (selected or {})},
                 "visible_snapshots": sum(key.startswith("snapshot:") for key, _ in resources),
             },
+            "diagnostics": assembly_diag,
         }
     return RoundAssembly(
         tools=facts["tools"],

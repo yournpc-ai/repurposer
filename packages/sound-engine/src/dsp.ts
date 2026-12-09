@@ -197,6 +197,17 @@ function renderLayer(
   const pluck = layer.kind === "pluck"
     ? pluckedString(layer.freqStart, layer.brightness, layer.damping, seed, minSpeed)
     : undefined;
+  const modal = layer.kind === "modal" ? (() => {
+    const ratios = (layer.ratios.length ? layer.ratios : [1]).slice(0, 12);
+    const amps = ratios.map((_, k) => Math.max(0, layer.amps?.[k] ?? (1 / ((k + 1) ** 0.65))));
+    const norm = Math.max(1e-6, Math.sqrt(amps.reduce((s, a) => s + a * a, 0)));
+    const baseDecay = Math.max(8, layer.envelope.decayMs ?? duration * 0.45);
+    const decays = ratios.map((_, k) => Math.max(4, layer.decaysMs?.[k] ?? (baseDecay / (1 + k * 0.55))));
+    const phases = new Float64Array(ratios.length);
+    const strikeNoise = createNoise("white", seed ^ 0x51f15e);
+    const strikeAmt = Math.max(0, Math.min(1, layer.strike ?? 0.3));
+    return { ratios, amps: amps.map(a => a / norm), decays, phases, strikeNoise, strikeAmt };
+  })() : undefined;
   const brakeFilter = brake ? new BiquadFilter() : undefined;
   const cfg = layer.filter;
   const panStart = layer.pan?.start ?? 0;
@@ -233,6 +244,18 @@ function renderLayer(
         phase += TWO_PI * carrier * speed / SAMPLE_RATE;
       } else if (pluck) {
         sample = pluck(speed);
+      } else if (modal && layer.kind === "modal") {
+        let sum = 0;
+        for (let k = 0; k < modal.ratios.length; k++) {
+          const hz = Math.min(SAMPLE_RATE * 0.46, Math.max(10, layer.freqStart * modal.ratios[k] * speed));
+          const damp = Math.exp(-t / modal.decays[k]);
+          sum += Math.sin(modal.phases[k]) * modal.amps[k] * damp;
+          modal.phases[k] += TWO_PI * hz / SAMPLE_RATE;
+        }
+        if (modal.strikeAmt > 0 && t < 18) {
+          sum += modal.strikeNoise() * modal.strikeAmt * Math.exp(-t / 2.6);
+        }
+        sample = sum;
       } else {
         sample = noise!();
       }

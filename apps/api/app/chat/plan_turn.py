@@ -1,6 +1,7 @@
 """Native project editor turn, grounded context assembly and tool execution."""
 
 import json
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from sys import float_info
@@ -102,6 +103,33 @@ class _RuntimeSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     runtime_objects: list[_RuntimeObject] = Field(min_length=1)
+
+
+_MARKDOWN_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*\|", re.MULTILINE)
+_APPROVAL_INVITE_RE = re.compile(
+    r"(?:"
+    r"确认.{0,8}(?:开机|制作|铺轨|开始|动工)"
+    r"|回复确认"
+    r"|有要调(?:整)?的幕次"
+    r"|(?:编排|方案|脚本|节奏|文案).{0,12}(?:OK|ok|可以吗|行吗|如何)"
+    r"|拍板(?:确认)?"
+    r"|\blooks?\s+(?:good|right)\?"
+    r"|\bready\s+to\s+(?:build|produce|start|proceed)\b"
+    r"|\breply\b.{0,24}\b(?:go ahead|approve|confirm)\b"
+    r")",
+    re.IGNORECASE,
+)
+_PRE_APPROVAL_PRODUCTION_TOOLS = frozenset(
+    {"insert_visual", "insert_scene_program", "insert_text", "insert_shape", "export_video"}
+)
+
+
+def _looks_like_approval_pause(content: str) -> bool:
+    """Detect a pre-production Gate 2 storyboard table awaiting user confirmation."""
+    text = (content or "").strip()
+    if not text or not _MARKDOWN_TABLE_SEP_RE.search(text):
+        return False
+    return bool(_APPROVAL_INVITE_RE.search(text[-260:]))
 
 
 def _runtime_scene_starts(spec: dict) -> list[tuple[int, str]]:
@@ -899,19 +927,34 @@ class PlanTurn:
             return frozen
         if name in {"search_stock_media", "import_stock_media"}:
             from app.models.database import AsyncSessionLocal
-            from app.tools.video.stock_media import StockMediaError, import_stock_candidate, search_stock_candidates
+            from app.tools.video.stock_media import (
+                StockMediaError,
+                build_stock_contact_sheet,
+                import_stock_candidate,
+                search_stock_candidates,
+            )
 
+            preview_images: tuple = ()
             try:
                 async with AsyncSessionLocal() as db:
                     if name == "search_stock_media":
+                        orientation = getattr(params, "orientation", "any")
                         result = await search_stock_candidates(
                             db, project=self.project, conversation_id=self.conversation_id,
-                            query=params.query, media_type=params.media_type, turn_id=self.turn_id,
+                            query=params.query, media_type=params.media_type,
+                            orientation=orientation, turn_id=self.turn_id,
+                        )
+                        preview_images = await build_stock_contact_sheet(
+                            result.get("members") or [],
+                            topic=params.query,
+                            orientation=orientation,
                         )
                         result = {**result, "members": [
                             {key: value for key, value in member.items() if key != "media_url"}
                             for member in result["members"]
                         ]}
+                        if preview_images:
+                            result["visual_contact_sheet"] = True
                     else:
                         result = await import_stock_candidate(
                             db, project=self.project, conversation_id=self.conversation_id,
@@ -922,7 +965,11 @@ class PlanTurn:
                         }}
             except StockMediaError as exc:
                 return ToolObservation(str(exc), ok=False)
-            return ToolObservation(json.dumps(result, ensure_ascii=False), context_lifetime="project")
+            return ToolObservation(
+                json.dumps(result, ensure_ascii=False),
+                images=preview_images,
+                context_lifetime="project",
+            )
         if name == "load_skill":
             from app.chat.video_turn_seats import load_skill_seat
             return await load_skill_seat(self.db, self.project, self, params)
@@ -1551,11 +1598,24 @@ class PlanTurn:
                 )
                 if result.version_saved else _cannot_do_text(self.text)
             )
+            delivered = bool((getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"))
+            inferred_review_pause = (
+                not delivered
+                and not any(call in _PRE_APPROVAL_PRODUCTION_TOOLS for call in result.calls)
+                and _looks_like_approval_pause(content)
+            )
+            if (
+                inferred_review_pause
+                and self.pending_q is not None
+                and not (self.pending_q.intent or {}).get("media_permission")
+            ):
+                await self._settle_pending_by_disposition("answer")
             assistant_message = await _create_message(
                 self.db,
                 self.conversation_id,
                 "assistant",
                 content,
+                intent={"review_pause": True} if inferred_review_pause else None,
                 blocks=None,
             )
             # The bare reply IS the presentation when the model closed a

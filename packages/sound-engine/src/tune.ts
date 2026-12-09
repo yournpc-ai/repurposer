@@ -54,6 +54,8 @@ export function applySoundTune(base: SoundGraph, input: SoundTune, seed: number)
       if (l.kind === "oscillator") {
         if (l.freqEnd) l.freqEnd = hz(l.freqEnd * pitch);
         if (l.pitchDecayRate) l.pitchDecayRate /= scale;
+      } else if (l.kind === "modal" && l.decaysMs) {
+        l.decaysMs = l.decaysMs.map(d => Math.max(4, d * scale));
       }
     }
     if (l.filter) {

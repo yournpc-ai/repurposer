@@ -17,6 +17,9 @@ from app.config import settings
 from app.tools.research.capture import CaptureError, _resolve_verified_ips
 
 _COMMONS = "https://commons.wikimedia.org/w/api.php"
+_COMMONS_MAX_WIDTH = 1920
+_COMMONS_THUMB_WIDTH = 480
+_MAX_THUMB_BYTES = 2 * 1024 * 1024
 _ARCHIVE = "https://archive.org"
 _PEXELS = "https://api.pexels.com/v1"
 _PEXELS_LICENSE = "https://www.pexels.com/license/"
@@ -27,7 +30,7 @@ _PD_MARK = "https://creativecommons.org/publicdomain/mark/1.0/"
 _HOSTS = {
     "wikimedia": {
         "api": {"commons.wikimedia.org"}, "source": {"commons.wikimedia.org"},
-        "media": {"upload.wikimedia.org"},
+        "media": {"upload.wikimedia.org", "thumb.wikimedia.org"},
     },
     "internet_archive": {
         "api": {"archive.org"}, "source": {"archive.org"}, "media": {"archive.org"},
@@ -70,11 +73,13 @@ def validate_url(provider: str, url: str, purpose: str) -> str:
 
 
 def normalize_license(raw: str) -> tuple[str, str]:
-    """Accept exact CC deeds, including older HTTP spellings and versioned BY."""
+    """Accept exact CC deeds, including older HTTP spellings, /deed.en suffixes, and versioned BY."""
     value = raw.strip().rstrip("/") if isinstance(raw, str) else ""
     match = re.fullmatch(
         r"https?://creativecommons\.org/(publicdomain/(?:zero|mark)/1\.0"
-        r"|licenses/by/(?:1\.0|2\.0|2\.5|3\.0|4\.0))", value,
+        r"|licenses/by/(?:1\.0|2\.0|2\.5|3\.0|4\.0))"
+        r"(?:/deed(?:\.[a-z]{2,3}(?:-[a-z0-9]+)?)?)?",
+        value,
     )
     if not match:
         raise StockMediaError("missing or unsupported visual stock license")
@@ -177,7 +182,25 @@ def _plain(value) -> str:
     return html.unescape(re.sub("<[^>]+>", "", value)).strip() if isinstance(value, str) else ""
 
 
-def _commons_member(page) -> StockCandidate:
+def _commons_matches_quality(info: dict, *, orientation: str = "any") -> bool:
+    """Filter Wikimedia image candidates by photographic resolution & requested orientation."""
+    width = info.get("width")
+    height = info.get("height")
+    if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+        return True
+    if width < 900 or height < 600:
+        return False
+    ratio = width / height
+    if orientation == "landscape":
+        return 1.2 <= ratio <= 2.35
+    if orientation == "portrait":
+        return 0.42 <= ratio <= 0.85
+    if orientation == "square":
+        return 0.85 <= ratio <= 1.18
+    return 0.42 <= ratio <= 2.5
+
+
+def _commons_member(page, *, orientation: str = "any", enforce_quality: bool = False) -> StockCandidate:
     info = page["imageinfo"][0]
     fields = {k: _plain(v["value"]) for k, v in info["extmetadata"].items()}
     short = fields.get("LicenseShortName", "").lower()
@@ -189,8 +212,22 @@ def _commons_member(page) -> StockCandidate:
         license_name.lower().replace("-", " "), "cc0 1.0" if license_name == "CC0" else "",
     }:
         raise StockMediaError("Commons license fields disagree")
-    media_url = info["url"]
-    kind = _FILE_KINDS.get(PurePosixPath(urlsplit(media_url).path).suffix.lower())
+    raw_url = info["url"]
+    kind = _FILE_KINDS.get(PurePosixPath(urlsplit(raw_url).path).suffix.lower())
+    if enforce_quality and kind == "image" and not _commons_matches_quality(info, orientation=orientation):
+        raise StockMediaError("Commons image did not match resolution or orientation filter")
+    # Use bounded rendition when Wikimedia supplies a valid HTTPS JPEG/PNG/WebP thumburl
+    # (keeps large 40MB DSLR originals within byte/megapixel budgets deterministically).
+    thumb_url = info.get("thumburl")
+    if (
+        kind == "image"
+        and isinstance(thumb_url, str)
+        and thumb_url
+        and _FILE_KINDS.get(PurePosixPath(urlsplit(thumb_url).path).suffix.lower()) == "image"
+    ):
+        media_url = thumb_url
+    else:
+        media_url = raw_url
     author = fields.get("Attribution") or fields.get("Artist", "")
     return StockCandidate("wikimedia", str(page["pageid"]), kind, page["title"], author,
                           info["descriptionurl"], media_url, license_name, deed)
@@ -199,7 +236,8 @@ def _commons_member(page) -> StockCandidate:
 async def _commons_pages(**params):
     result = await _json("wikimedia", _COMMONS, params={
         "action": "query", "format": "json", "formatversion": 2, "prop": "imageinfo",
-        "iiprop": "url|extmetadata", "iiextmetadatalanguage": "en", **params,
+        "iiprop": "url|size|extmetadata", "iiurlwidth": _COMMONS_MAX_WIDTH,
+        "iiextmetadatalanguage": "en", **params,
     })
     if "error" in result:
         raise StockMediaError("Commons rejected the query")
@@ -286,19 +324,84 @@ def _eligible(rows, convert):
     return members
 
 
-async def _search(provider, query, kind):
+def _wikimedia_thumb_url(media_url: str, width: int = _COMMONS_THUMB_WIDTH) -> str:
+    """Derive a lightweight Wikimedia thumbnail URL from an existing Wikimedia media URL."""
+    parsed = urlsplit(media_url)
+    if parsed.hostname not in {"upload.wikimedia.org", "thumb.wikimedia.org"}:
+        return media_url
+    # Already a /thumb/.../<N>px-<name> rendition: swap width prefix cleanly.
+    rewritten = re.sub(r"/\d+px-([^/]+)$", rf"/{width}px-\1", parsed.path)
+    if rewritten != parsed.path:
+        return parsed._replace(path=rewritten).geturl()
+    return media_url
+
+
+async def fetch_candidate_thumbnail(candidate: StockCandidate) -> bytes | None:
+    """Best-effort bounded HTTPS thumbnail download for visual contact-sheet review."""
+    if candidate.kind != "image":
+        return None
+    url = _wikimedia_thumb_url(candidate.media_url) if candidate.provider == "wikimedia" else candidate.media_url
+    try:
+        return await _fetch(candidate.provider, url, purpose="media", limit=_MAX_THUMB_BYTES)
+    except StockMediaError:
+        if url != candidate.media_url:
+            try:
+                return await _fetch(candidate.provider, candidate.media_url, purpose="media", limit=_MAX_THUMB_BYTES)
+            except StockMediaError:
+                return None
+        return None
+
+
+async def _search(provider, query, kind, *, orientation: str = "any"):
     if provider == "wikimedia":
         media_filter = {"video": " filetype:video", "image": " filetype:bitmap", "any": ""}
-        pages = await _commons_pages(generator="search", gsrnamespace=6, gsrlimit=12,
-                                     gsrsearch=query + media_filter[kind])
-        return [m for m in _eligible(pages, _commons_member) if kind in {"any", m.kind}][:4]
+        seen: set[str] = set()
+        members: list[StockCandidate] = []
+
+        def _collect(pages, *, enforce_quality: bool) -> None:
+            for candidate in _eligible(
+                pages,
+                lambda page: _commons_member(page, orientation=orientation, enforce_quality=enforce_quality),
+            ):
+                if kind not in {"any", candidate.kind} or candidate.provider_id in seen:
+                    continue
+                seen.add(candidate.provider_id)
+                members.append(candidate)
+
+        # For images, prioritize CC0 Unsplash editorial photography archived on Wikimedia Commons
+        # (zero API key, far higher photographic quality than encyclopedia diagrams), then top up
+        # with general Commons results so niche subjects still resolve cleanly.
+        if kind in {"image", "any"} and "unsplash" not in query.lower():
+            try:
+                unsplash_pages = await _commons_pages(
+                    generator="search", gsrnamespace=6, gsrlimit=12,
+                    gsrsearch=f"Unsplash {query} filetype:bitmap",
+                )
+                _collect(unsplash_pages, enforce_quality=True)
+            except StockMediaError:
+                pass
+
+        if len(members) < 6:
+            pages = await _commons_pages(
+                generator="search", gsrnamespace=6, gsrlimit=16,
+                gsrsearch=query + media_filter[kind],
+            )
+            _collect(pages, enforce_quality=(kind == "image"))
+            # Relax orientation/resolution gate only if strict pass found nothing.
+            if not members:
+                _collect(pages, enforce_quality=False)
+
+        return members[:8]
     if provider == "pexels":
         kinds = ["video", "image"] if kind == "any" else [kind]
         members = []
+        pexels_params = {"query": query, "per_page": 4}
+        if orientation in {"landscape", "portrait", "square"}:
+            pexels_params["orientation"] = orientation
         for media in kinds:
             path, field = ("videos/search", "videos") if media == "video" else ("search", "photos")
             data = await _json(provider, f"{_PEXELS}/{path}",
-                               params={"query": query, "per_page": 3},
+                               params=pexels_params,
                                headers={"Authorization": _pexels_key()})
             members.extend(_eligible(data[field], lambda row: _pexels_member(row, media)))
         return members
@@ -336,12 +439,18 @@ async def _archive_record(identifier):
     return data
 
 
-async def search_media(query: str, media_type: str) -> tuple[list[StockCandidate], dict[str, str]]:
+async def search_media(
+    query: str, media_type: str, orientation: str = "any",
+) -> tuple[list[StockCandidate], dict[str, str]]:
     """Report each unavailable provider while retaining other verified results."""
-    if media_type not in {"any", "video", "image"} or not 0 < len(query.strip()) <= 240:
+    if (
+        media_type not in {"any", "video", "image"}
+        or orientation not in {"any", "landscape", "portrait", "square"}
+        or not 0 < len(query.strip()) <= 240
+    ):
         raise StockMediaError("invalid stock query or media type")
     providers = list(_HOSTS)
-    results = await asyncio.gather(*(_search(p, query, media_type) for p in providers),
+    results = await asyncio.gather(*(_search(p, query, media_type, orientation=orientation) for p in providers),
                                    return_exceptions=True)
     members, unavailable = [], {}
     for provider, result in zip(providers, results, strict=True):

@@ -143,8 +143,14 @@ def _visual_extras(obj: Any) -> dict[str, Any]:
         extras["color_grade"] = obj.color_grade.model_dump(mode="json")
     if getattr(obj, "mask", None) is not None:
         extras["mask"] = obj.mask.model_dump(mode="json")
+    if getattr(obj, "visual_fx", None) is not None:
+        dumped_fx = obj.visual_fx.model_dump(mode="json")
+        if dumped_fx:
+            extras["visual_fx"] = dumped_fx
     if getattr(obj, "blend_mode", "normal") != "normal":
         extras["blend_mode"] = obj.blend_mode
+    if getattr(obj, "post_process_bypass", False):
+        extras["post_process_bypass"] = True
     return extras
 
 
@@ -610,12 +616,164 @@ def _compile_fonts(content: CompositionContent) -> list[dict[str, Any]]:
                     resource["family"], resource["weight"],
                 )
                 resources[key] = resource
-    if any(p["module"].startswith("authored-") for p in content.timeline.scene_programs or []):
-        for font_id in ("caveat", "lxgw-wenkai"):
+    program_sources: list[str] = []
+    for p in content.timeline.scene_programs or []:
+        if p["module"].startswith("authored-"):
+            src = (p.get("params") or {}).get("source")
+            if isinstance(src, str):
+                program_sources.append(src)
+    for track in content.timeline.tracks:
+        for clip in track.clips:
+            if isinstance(clip.object, ProgramObject) and isinstance(clip.object.source, str):
+                program_sources.append(clip.object.source)
+    if program_sources:
+        joined_sources = "\n".join(program_sources)
+        preload_ids: set[str] = set()
+        if any(p["module"].startswith("authored-") for p in content.timeline.scene_programs or []):
+            preload_ids.update(("caveat", "lxgw-wenkai"))
+        if any(isinstance(c.object, ProgramObject) for t in content.timeline.tracks for c in t.clips):
+            preload_ids.update(("inter", "jetbrains-mono"))
+        for fid, face_meta in DISPLAY_FONTS.items():
+            if face_meta["family"] in joined_sources:
+                preload_ids.add(fid)
+        for font_id in sorted(preload_ids):
             for face in font_resources(font_id, DISPLAY_DIGESTS[font_id], set()):
                 if face["family"] == DISPLAY_FONTS[font_id]["family"]:
                     resources[(font_id, face["font_set_digest"], face["family"], face["weight"])] = face
+        if "Noto Sans SC" in joined_sources:
+            from app.editing.fonts import FONT_ID, FONT_SET_DIGEST
+            for face in font_resources(FONT_ID, FONT_SET_DIGEST, {400, 700, 900}):
+                resources[(FONT_ID, face["font_set_digest"], face["family"], face["weight"])] = face
     return [resources[key] for key in sorted(resources)]
+
+
+def _compile_rhythm(
+    content: CompositionContent,
+    snapshots: dict[UUID, dict[str, Any]],
+    speech_media: dict[str, dict[str, Any]],
+    total_frames: int,
+) -> dict[str, Any] | None:
+    """Compile composition-timeline rhythm clock (beats, onsets, speech words) from active audio tracks."""
+    settings = content.settings
+    timebase = settings.timebase
+    fps = float(settings.fps.num) / float(settings.fps.den)
+    total_s = total_frames / fps
+    bpm: float | None = None
+    beats_set: set[float] = set()
+    onsets_set: set[float] = set()
+    speech_words: list[dict[str, Any]] = []
+
+    for track in content.timeline.tracks:
+        if track.kind != "audio":
+            continue
+        for clip in sorted(track.clips, key=lambda c: c.range.start):
+            if clip.object.kind not in {"audio", "speech"}:
+                continue
+            role = track.role
+            clip_start_s = float(clip.range.start) / float(timebase)
+            clip_end_s = min(total_s, float(clip.range.end) / float(timebase))
+            clip_dur_s = clip_end_s - clip_start_s
+            if clip_dur_s <= 0:
+                continue
+
+            if role == "music" and clip.source:
+                facts = snapshots.get(clip.source.snapshot_id) or {}
+                meta = facts.get("meta") or {}
+                grid = meta.get("beat_grid") or {}
+                profile = meta.get("audio_profile") or {}
+                src_start_s = (
+                    float(clip.source.source_range.start) / float(SOURCE_TIMEBASE)
+                    if clip.source.source_range
+                    else 0.0
+                )
+                raw_src_dur = (
+                    float(clip.source.source_range.end - clip.source.source_range.start) / float(SOURCE_TIMEBASE)
+                    if clip.source.source_range
+                    else (float(facts["duration_ticks"]) / float(SOURCE_TIMEBASE) if facts.get("duration_ticks") else clip_dur_s)
+                )
+                loop_len_s = max(0.5, raw_src_dur)
+                raw_bpm = grid.get("bpm")
+                if isinstance(raw_bpm, dict) and raw_bpm.get("den"):
+                    raw_bpm = float(raw_bpm["num"]) / float(raw_bpm["den"])
+                if isinstance(raw_bpm, (int, float)) and raw_bpm > 0 and bpm is None:
+                    bpm = round(float(raw_bpm), 2)
+
+                raw_beats = [
+                    float(b) / float(SOURCE_TIMEBASE) if grid.get("source_timebase") == SOURCE_TIMEBASE else float(b)
+                    for b in (grid.get("beats") or [])
+                ]
+                if not raw_beats and isinstance(raw_bpm, (int, float)) and raw_bpm > 0:
+                    period = 60.0 / float(raw_bpm)
+                    max_t = src_start_s + loop_len_s
+                    t = 0.0
+                    while t < max_t:
+                        raw_beats.append(t)
+                        t += period
+
+                def _project_points(src_points: list[float], target: set[float]) -> None:
+                    loop_idx = 0
+                    while loop_idx * loop_len_s < clip_dur_s - 1e-6 and loop_idx < 64:
+                        base_out = clip_start_s + loop_idx * loop_len_s
+                        for pt in src_points:
+                            rel = pt - src_start_s
+                            if -1e-6 <= rel < loop_len_s - 1e-6:
+                                out_t = base_out + max(0.0, rel)
+                                if clip_start_s - 1e-6 <= out_t < clip_end_s - 1e-6:
+                                    target.add(round(max(0.0, min(total_s, out_t)), 4))
+                        loop_idx += 1
+
+                _project_points(raw_beats, beats_set)
+                raw_onsets = [
+                    float(o["t"]) for o in (profile.get("onsets") or [])
+                    if isinstance(o, dict) and isinstance(o.get("t"), (int, float)) and float(o.get("strength", 1.0)) >= 0.35
+                ]
+                _project_points(raw_onsets, onsets_set)
+
+            elif role in {"dialogue", "speech"}:
+                align_ref = getattr(clip.object, "alignment", None)
+                align_id = getattr(align_ref, "alignment_id", None)
+                media_info = (
+                    speech_media.get(clip.object.object_id)
+                    or (speech_media.get(str(align_id)) if align_id else None)
+                )
+                words = (media_info or {}).get("words") or []
+                if not words and clip.source:
+                    snap_meta = (snapshots.get(clip.source.snapshot_id) or {}).get("meta") or {}
+                    words = (snap_meta.get("transcript") or {}).get("words") or []
+                src_start_s = (
+                    float(clip.source.source_range.start) / float(SOURCE_TIMEBASE)
+                    if clip.source and clip.source.source_range
+                    else 0.0
+                )
+                for w in words:
+                    if not isinstance(w, dict):
+                        continue
+                    ws = w.get("start_seconds", w.get("start"))
+                    we = w.get("end_seconds", w.get("end"))
+                    txt = str(w.get("text", w.get("word", ""))).strip()
+                    if not txt or not isinstance(ws, (int, float)) or not isinstance(we, (int, float)):
+                        continue
+                    os_t = clip_start_s + (float(ws) - src_start_s)
+                    oe_t = clip_start_s + (float(we) - src_start_s)
+                    if oe_t > clip_start_s and os_t < clip_end_s:
+                        speech_words.append({
+                            "text": txt,
+                            "start_s": round(max(0.0, os_t), 4),
+                            "end_s": round(min(total_s, max(os_t, oe_t)), 4),
+                        })
+
+    if bpm is None and not beats_set and not onsets_set and not speech_words:
+        return None
+    rhythm: dict[str, Any] = {
+        "beats_s": sorted(beats_set)[:600],
+        "onsets_s": sorted(onsets_set)[:600],
+    }
+    if bpm is not None:
+        rhythm["bpm"] = bpm
+    if speech_words:
+        speech_words.sort(key=lambda item: item["start_s"])
+        rhythm["speech_words"] = speech_words[:400]
+    return rhythm
 
 
 def compile_video_spec(
@@ -716,6 +874,7 @@ def compile_video_spec(
                     if not facts or facts["kind"] != "image" or bindings.get(sid) != facts["digest"]:
                         raise CompileError(f"Program clip {clip.clip_id} has an unresolved image snapshot {sid}")
                     program_assets[sid] = {"url": facts["storage_key"], "digest": facts["digest"]}
+    rhythm = _compile_rhythm(content, snapshots, speech_media, total_frames)
     return {
         "family": "video",
         "format": SPEC_FORMAT,
@@ -725,6 +884,8 @@ def compile_video_spec(
         "background": settings.background,
         **({"style": resolve_style_tokens(settings.style)} if settings.style is not None else {}),
         **({"color_grade": settings.color_grade.model_dump(mode="json")} if settings.color_grade is not None else {}),
+        **({"post_process": settings.post_process.model_dump(mode="json")} if settings.post_process is not None else {}),
+        **({"rhythm": rhythm} if rhythm is not None else {}),
         "sample_rate": settings.sample_rate,
         "duration_frames": total_frames,
         **({"scene_cuts": [{"scene_id": s.scene_id, "start_frame": _quantize_frames(s.range.start, content)}

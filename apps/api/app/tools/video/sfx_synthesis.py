@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from app.providers import storage
 from app.config import settings
-from app.editing.catalog import build_sound_spec, sound_spec_digest
+from app.editing.catalog import build_custom_sound_spec, build_sound_spec, sound_spec_digest
 from app.editing.sources import register_snapshot
 from app.editing.timing import SOURCE_TIMEBASE, quantize_ticks
 from app.models.database import AsyncSessionLocal
@@ -90,6 +90,7 @@ async def _call_render_synthesize_sfx(spec: dict[str, Any]) -> dict[str, Any]:
         "params": spec["params"],
         "tune": spec["tune"],
         "seed": spec["seed"],
+        **({"graph": spec["graph"]} if spec.get("graph") is not None else {}),
     }
     try:
         async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
@@ -160,6 +161,7 @@ async def _synthesize_and_persist(
         "recipe_id": spec["recipe_id"],
         "recipe_version": spec["recipe_version"],
         "params": spec["params"],
+        **({"graph": spec["graph"]} if spec.get("graph") is not None else {}),
         "tune": spec["tune"],
         "seed": spec["seed"],
         "spec_sha256": spec_sha256,
@@ -209,13 +211,19 @@ async def synthesize_project_sfx(
     *,
     owner_id: UUID,
     project_id: UUID,
-    recipe_id: str,
+    recipe_id: str | None = None,
     params: dict[str, Any] | None = None,
+    graph: dict[str, Any] | None = None,
     tune: dict[str, Any] | None = None,
     seed: int | None = None,
 ) -> dict[str, Any]:
     """Single-flight deduplicated SFX synthesis for (owner_id, project_id, spec_sha256)."""
-    spec = build_sound_spec(recipe_id, params=params, seed=seed, tune=tune)
+    if graph is not None:
+        spec = build_custom_sound_spec(graph, seed=seed, tune=tune)
+    else:
+        if not recipe_id:
+            raise SfxSynthesisError("Specify recipe_id or graph for SFX synthesis.")
+        spec = build_sound_spec(recipe_id, params=params, seed=seed, tune=tune)
     spec_sha256 = sound_spec_digest(spec)
     key = (owner_id, project_id, spec_sha256)
 

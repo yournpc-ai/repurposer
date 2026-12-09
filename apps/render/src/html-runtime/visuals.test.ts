@@ -364,3 +364,293 @@ test("backdrop_style architectural_grid and non-full-canvas rounded card transit
     } finally { await page.close(); }
   } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); }
 });
+
+test("post-processing luminance bloom & high-threshold anamorphic streak protect darks and ordinary white UI", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-post-optics-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const W = 240, H = 120;
+  const tf = { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" as const };
+  const opticsSpec = videoSpecSchema.parse({
+    ...spec,
+    width: W,
+    height: H,
+    duration_frames: 2,
+    background: "#000000",
+    post_process: {
+      intensity: 1,
+      bloom: 0.85,
+      bloom_threshold: 0.72,
+      anamorphic_streak: 0.9,
+      anamorphic_tint: "#FFE299",
+    },
+    tracks: [
+      {
+        track_id: "main",
+        order: 0,
+        role: "main",
+        kind: "visual",
+        clips: [
+          // Dark patch far from highlights — must experience ZERO washout
+          {
+            clip_id: "dark-patch", scene_id: "s", start_frame: 0, end_frame: 2, source: null, animations: [],
+            object: {
+              kind: "shape", object_id: "dark-patch", shape: "rect", fill: "#141414", stroke: null, stroke_width: 0,
+              corner_radius: 0, path: null, layout: { x: 0, y: 0, width: 48, height: 120 }, transform: tf, opacity: 1,
+            },
+          },
+          // Mid-bright UI bar (luma ~0.77 < 0.88) — must NOT emit long horizontal anamorphic streak
+          {
+            clip_id: "mid-bar", scene_id: "s", start_frame: 0, end_frame: 2, source: null, animations: [],
+            object: {
+              kind: "shape", object_id: "mid-bar", shape: "rect", fill: "#C4C4C4", stroke: null, stroke_width: 0,
+              corner_radius: 0, path: null, layout: { x: 116, y: 18, width: 8, height: 14 }, transform: tf, opacity: 1,
+            },
+          },
+          // Pure specular peak (#FFFFFF, luma 1.0 >= 0.88) — MUST emit bloom + long warm horizontal anamorphic streak
+          {
+            clip_id: "specular", scene_id: "s", start_frame: 0, end_frame: 2, source: null, animations: [],
+            object: {
+              kind: "shape", object_id: "specular", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
+              corner_radius: 0, path: null, layout: { x: 116, y: 82, width: 8, height: 14 }, transform: tf, opacity: 1,
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const scenes = describeRuntimeScenes(opticsSpec).map(({ seed, ...s }) => ({ ...s, scene_digest: hash }));
+  const manifest = await compileRuntimeBundle(opticsSpec, dir, {
+    mode: "export_offline", scenes, audioBuses: defaultAudioBuses,
+    resolveAsset() { throw new Error("Unexpected source"); },
+    runtime: { contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash },
+  });
+  const render = await createCdpRenderer(dir, manifest, opticsSpec);
+  try {
+    await render.capture([0], (f, bytes) => writeFile(path.join(dir, f + ".png"), bytes));
+  } finally { await render.close(); }
+  const ffmpeg = (await mediaBinaries()).ffmpeg;
+  const raw = (await promisify(execFile)(ffmpeg,
+    ["-v", "error", "-i", path.join(dir, "0.png"), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
+  const pxAt = (x: number, y: number) => [...raw.subarray((y * W + x) * 3, (y * W + x) * 3 + 3)];
+
+  // 1) Dark patch stays completely untouched (zero milky washout)
+  const darkPx = pxAt(12, 60);
+  assert.ok(Math.abs(darkPx[0] - 20) <= 1 && Math.abs(darkPx[1] - 20) <= 1 && Math.abs(darkPx[2] - 20) <= 1,
+    `dark patch should stay un-washed near [20,20,20], got ${JSON.stringify(darkPx)}`);
+
+  // 2) Specular core does not invert/clip and emits warm horizontal anamorphic streak at dx=+34
+  const specCore = pxAt(120, 89);
+  assert.ok(specCore[0] >= 250 && specCore[1] >= 250 && specCore[2] >= 250,
+    `specular core should stay bright white, got ${JSON.stringify(specCore)}`);
+  const streakFarX = pxAt(158, 89);
+  const streakFarY = pxAt(120, 56);
+  assert.ok(streakFarX[0] > 28 && streakFarX[0] > streakFarX[2],
+    `expected warm horizontal anamorphic streak at (158,89), got ${JSON.stringify(streakFarX)}`);
+  assert.ok(streakFarX[0] > streakFarY[0] + 10,
+    `anamorphic streak should extend horizontally much further than vertically: farX=${JSON.stringify(streakFarX)} vs farY=${JSON.stringify(streakFarY)}`);
+
+  // 3) Medium-bright #C4C4C4 bar (luma ~0.77 < 0.88) does NOT produce a strong horizontal streak at dx=+38
+  const midBarFarX = pxAt(158, 25);
+  assert.ok(midBarFarX[0] < 12,
+    `medium-bright UI bar (<0.88 luma) must not smear horizontally at (158,25), got ${JSON.stringify(midBarFarX)}`);
+});
+
+test("world-stage vs hud-stage protects captions & post_process_bypass, blends multiply paper + soft-light grain deterministically", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-post-hud-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const W = 200, H = 120;
+  const tf = { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" as const };
+  const stageSpec = videoSpecSchema.parse({
+    ...spec,
+    width: W,
+    height: H,
+    duration_frames: 4,
+    background: "#FFFFFF",
+    color_grade: {
+      intensity: 1,
+      exposure: 0,
+      contrast: 0,
+      saturation: 0,
+      temperature: 0,
+      tint: 0,
+      vignette: 0.9,
+      grain: 0.35,
+      chromatic_aberration: 0.5,
+      surface_texture: "warm_paper",
+      surface_opacity: 0.45,
+      caption_scope: "exempt_captions",
+    },
+    tracks: [
+      {
+        track_id: "title-track",
+        order: 0,
+        role: "title",
+        kind: "visual",
+        clips: [
+          // World-integrated title in top-left corner: MUST receive warm_paper multiply + vignette + grain
+          {
+            clip_id: "world-title", scene_id: "s", start_frame: 0, end_frame: 4, source: null, animations: [],
+            object: {
+              kind: "shape", object_id: "world-title", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
+              corner_radius: 0, path: null, layout: { x: 4, y: 4, width: 44, height: 36 }, transform: tf, opacity: 1,
+            },
+          },
+        ],
+      },
+      {
+        track_id: "overlay-track",
+        order: 1,
+        role: "overlay",
+        kind: "visual",
+        clips: [
+          // Explicit post_process_bypass clip in top-right corner: MUST sit on hud-stage completely untouched (#FFFFFF)
+          {
+            clip_id: "bypass-logo", scene_id: "s", start_frame: 0, end_frame: 4, source: null, animations: [],
+            object: {
+              kind: "shape", object_id: "bypass-logo", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
+              corner_radius: 0, path: null, layout: { x: 152, y: 4, width: 44, height: 36 }, transform: tf, opacity: 1,
+              post_process_bypass: true,
+            },
+          },
+        ],
+      },
+      {
+        track_id: "caption-track",
+        order: 2,
+        role: "caption",
+        kind: "visual",
+        clips: [
+          // Caption track in bottom-left heavy vignette corner: MUST sit on hud-stage completely untouched (#FFFFFF)
+          {
+            clip_id: "hud-caption", scene_id: "s", start_frame: 0, end_frame: 4, source: null, animations: [],
+            object: {
+              kind: "shape", object_id: "hud-caption", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
+              corner_radius: 0, path: null, layout: { x: 4, y: 80, width: 60, height: 36 }, transform: tf, opacity: 1,
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const scenes = describeRuntimeScenes(stageSpec).map(({ seed, ...s }) => ({ ...s, scene_digest: hash }));
+  const manifest = await compileRuntimeBundle(stageSpec, dir, {
+    mode: "export_offline", scenes, audioBuses: defaultAudioBuses,
+    resolveAsset() { throw new Error("Unexpected source"); },
+    runtime: { contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash },
+  });
+  const captured = new Map<number, Buffer>();
+  const render = await createCdpRenderer(dir, manifest, stageSpec);
+  try {
+    await render.capture([0, 2, 0], (f, bytes) => {
+      if (captured.has(f)) {
+        // Shuffled re-seek to frame 0 must produce bit-identical deterministic grain + paper pixels
+        assert.equal(createHash("sha256").update(bytes).digest("hex"),
+          createHash("sha256").update(captured.get(f)!).digest("hex"));
+      } else {
+        captured.set(f, bytes);
+      }
+      return writeFile(path.join(dir, `hud-${f}.png`), bytes);
+    });
+  } finally { await render.close(); }
+  // Frame 0 and Frame 2 should differ slightly due to animated deterministic grain
+  assert.notEqual(
+    createHash("sha256").update(captured.get(0)!).digest("hex"),
+    createHash("sha256").update(captured.get(2)!).digest("hex"),
+  );
+  const ffmpeg = (await mediaBinaries()).ffmpeg;
+  const raw = (await promisify(execFile)(ffmpeg,
+    ["-v", "error", "-i", path.join(dir, "hud-0.png"), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
+  const pxAt = (x: number, y: number) => [...raw.subarray((y * W + x) * 3, (y * W + x) * 3 + 3)];
+
+  // World title in corner is visibly darkened by vignette & warm_paper multiply
+  const worldPx = pxAt(14, 14);
+  assert.ok(worldPx[0] < 210 && worldPx[2] < worldPx[0],
+    `world-stage title corner should reflect vignette + warm_paper multiply, got ${JSON.stringify(worldPx)}`);
+
+  // HUD caption in heavy bottom-left vignette corner stays pure crisp #FFFFFF
+  const captionPx = pxAt(14, 102);
+  assert.deepEqual(captionPx, [255, 255, 255],
+    `caption track must be exempt on hud-stage, got ${JSON.stringify(captionPx)}`);
+
+  // Explicit post_process_bypass overlay in top-right corner stays pure crisp #FFFFFF
+  const bypassPx = pxAt(184, 14);
+  assert.deepEqual(bypassPx, [255, 255, 255],
+    `post_process_bypass clip must stay untouched on hud-stage, got ${JSON.stringify(bypassPx)}`);
+});
+
+test("orthogonal color_grade + post_process compose simultaneously on world-stage while hud-stage stays crisp", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-post-ortho-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const W = 200, H = 120;
+  const tf = { x: 0, y: 0, scale: 1, rotation: 0, origin: "center" as const };
+  const orthoSpec = videoSpecSchema.parse({
+    ...spec,
+    width: W,
+    height: H,
+    duration_frames: 2,
+    background: "#808080",
+    // Pure color LUT: cool blue shift at full intensity
+    color_grade: {
+      intensity: 1,
+      exposure: 0,
+      contrast: 0,
+      saturation: 0,
+      temperature: -0.6,
+      tint: 0,
+      vignette: 0,
+      grain: 0,
+    },
+    // Orthogonal optical post-process: heavy vignette at full intensity
+    post_process: {
+      intensity: 1,
+      vignette: 0.9,
+      caption_scope: "exempt_captions",
+    },
+    tracks: [
+      {
+        track_id: "caption-track",
+        order: 1,
+        role: "caption",
+        kind: "visual",
+        clips: [
+          {
+            clip_id: "hud-caption", scene_id: "s", start_frame: 0, end_frame: 2, source: null, animations: [],
+            object: {
+              kind: "shape", object_id: "hud-caption", shape: "rect", fill: "#FFFFFF", stroke: null, stroke_width: 0,
+              corner_radius: 0, path: null, layout: { x: 4, y: 80, width: 60, height: 36 }, transform: tf, opacity: 1,
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const scenes = describeRuntimeScenes(orthoSpec).map(({ seed, ...s }) => ({ ...s, scene_digest: hash }));
+  const manifest = await compileRuntimeBundle(orthoSpec, dir, {
+    mode: "export_offline", scenes, audioBuses: defaultAudioBuses,
+    resolveAsset() { throw new Error("Unexpected source"); },
+    runtime: { contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash },
+  });
+  const render = await createCdpRenderer(dir, manifest, orthoSpec);
+  try {
+    await render.capture([0], (f, bytes) => writeFile(path.join(dir, `ortho-${f}.png`), bytes));
+  } finally { await render.close(); }
+  const ffmpeg = (await mediaBinaries()).ffmpeg;
+  const raw = (await promisify(execFile)(ffmpeg,
+    ["-v", "error", "-i", path.join(dir, "ortho-0.png"), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
+  const pxAt = (x: number, y: number) => [...raw.subarray((y * W + x) * 3, (y * W + x) * 3 + 3)];
+
+  // Center of world-stage receives cool color_grade (B > R) without being crushed by vignette
+  const centerPx = pxAt(100, 60);
+  assert.ok(centerPx[2] > centerPx[0] + 10,
+    `world-stage center should reflect cool color_grade (B > R), got ${JSON.stringify(centerPx)}`);
+
+  // Top-left corner of world-stage receives BOTH cool color_grade AND heavy post_process vignette darkening
+  const cornerPx = pxAt(8, 8);
+  assert.ok(cornerPx[2] < centerPx[2] - 25 && cornerPx[2] >= cornerPx[0],
+    `world-stage corner should be darkened by post_process vignette on top of cool grade: corner=${JSON.stringify(cornerPx)} vs center=${JSON.stringify(centerPx)}`);
+
+  // HUD caption in heavy bottom-left corner stays pure crisp #FFFFFF
+  const captionPx = pxAt(14, 102);
+  assert.deepEqual(captionPx, [255, 255, 255],
+    `caption track must remain untouched on hud-stage when color_grade + post_process are both active, got ${JSON.stringify(captionPx)}`);
+});

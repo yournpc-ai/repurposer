@@ -4,6 +4,10 @@ description: Internal visual craft reference for data charts, KPI comparisons, p
 license: Proprietary
 metadata:
   version: "2.0.0"
+  visibility: internal
+  capabilities:
+    - native_motion_graphics
+    - insert_shape
 ---
 
 # 数据可视化与信息图工艺参考（颜色随项目走，画风自由适配）
@@ -38,7 +42,7 @@ metadata:
 
 ---
 
-## 三、语义色阶与整片演示一致性（Presentation Grammar）
+## 三、语义色阶与电影动态构图（反 PPT 铁律）
 
 拿到任意项目的品牌色或明暗底后，按 **5 个语义角色** 建板，保证层级永远先靠**明度、位置、长度、密度**承担，再用唯一强调色收拢视线：
 1. **`surface`**（画布底面，如 `#08090A` / `#F7F5F0` / `#FFFFFF`）；
@@ -48,7 +52,7 @@ metadata:
 5. **`accent_hero`**（唯一主角高亮色，全画面占比 `≤15%`，只点亮冠军柱、峰值点或当前聚焦路径；确需多维度区分时最多 2–4 个克制色阶，严禁彩虹杂色）。
 
 - **彩色细线加墨补偿**：在亮底或彩色发丝线上绘制细线时，线宽补偿至 `1.2–1.8px`、透明度 `≥ 0.85`，防止 1080p 视频压缩吃线。
-- **多幕整片演示统一感**：同一支片内连续多幕数据视觉，复用同一套**页眉坐标、左右安全边距、字号梯队与底部来源栏位置**，只让核心图型与数据结论在幕间自然接力。
+- **彻底告别 PPT 翻页感（视频专属铁律）**：视频不是静态幻灯片——**严禁连续多幕套用同一套“固定左上角白字页眉 + 居中单张图卡 + 缓慢 `crossfade`”**！同一支数据片内应通过**景别与构图反差**驱动故事（例如：全屏真实产品/界面滚屏 ↔ 满幅特写巨号数字或曲线推进 ↔ 动势硬切/定向甩镜/遮罩拉帘 ↔ 纵深空间视差），让每一幕在落定停顿帧像锐利海报，在运动与切镜过程中充满电影张力与连续呼吸（落定后保持微推拉、焦距或高光焦点游走，绝不入场 1 秒后钉死 4 秒）。
 
 ---
 
@@ -63,9 +67,9 @@ metadata:
 
 ## 五、引擎能力与极简 D3 几何骨架（可直接组合）
 
-- **首选 `program_kind="svg"` + 全量 `libs.d3`**：矢量无限锐利；支持 **`d3.select(ctx.root)` 直接构建 DOM**，也支持 **`ctx.root.innerHTML = ...`** 或直接 **`return "<svg>...</svg>"`**（渲染引擎与沙箱均原生支持，切勿留空）。
-- **全量可用库**：`libs.d3`（完整 D3 v7，含 `select`/`scale*`/`line`/`area`/`arc`/`pie`/`treemap`/`pack`/`axis*`/`format`/`forceSimulation`）、`libs.rough`、`libs.motionMath`、`libs.THREE`（`program_kind="webgl"` 时注入）。
-- **帧精确动效**：CSS `@keyframes` 由内核按 `localFrame` 推进（可做 `10–30ms` 逐元素错峰）；或用 `localProgress` 配 `quarticOut`（`1 - Math.pow(1 - t, 4)`）在前 25%–40% 帧完成错峰生长与数字跳动，后 60% 保持微呼吸或焦点切换供阅读。严禁 `Math.random()` / `Date` / `setInterval`。
+- **首选 `kind="svg"` + 全量 `libs.d3`**：矢量无限锐利；支持 **`d3.select(ctx.root)` 直接构建 DOM**，也支持 **`ctx.root.innerHTML = ...`** 或直接 **`return "<svg>...</svg>"`**（渲染引擎与沙箱均原生支持，切勿留空）。
+- **全量可用库与渲染上下文 `ctx`**：`libs.d3`（完整 D3 v7，含 `select`/`scale*`/`line`/`area`/`arc`/`pie`/`treemap`/`pack`/`axis*`/`format`/`forceSimulation`）、`libs.rough`、`libs.motionMath`、`libs.THREE`（`kind="webgl"` 时注入）；直接调用 `ctx.state`/`onDispose`（缓存 D3 布局、WebGL/Shader 与纹理）、`ctx.theme`、`ctx.safeArea`、`ctx.audio`（自动对齐本幕局部秒的 `beats`/`onsets`/`words`/`rms()`）、`ctx.measureText()`（实测标签与数值像素宽度防碰撞/截断）及 `ctx.rand()`/`ctx.noise2D()`。
+- **帧精确确定性动效**：所有生长、高亮切换与呼吸微动一律由 `ctx.localTime` / `ctx.localFrame` / `ctx.localProgress` 配合缓动（如 `quarticOut`：`1 - Math.pow(1 - t, 4)`）逐帧算出（前 25%–40% 帧完成错峰生长与数字跳动，后 60% 保持克制微呼吸或焦点切换供阅读）。严禁 `Math.random()` / `Date` / `setInterval` / `requestAnimationFrame` / CSS `@keyframes`。
 
 ### 3 段极简 D3 几何起手式（配色变量替换成当前项目语义色即可）
 
@@ -109,3 +113,4 @@ g.append("circle").attr("cx", x1).attr("cy", y).attr("r", 7.5).attr("fill", ACCE
 - **分区硬隔离，绝不叠压**：主标题、副标题、绘图区、标注、底部来源行必须划分显式不重叠坐标盒（留足 `24–36px` 呼吸间距）；散点/气泡标签按象限外推或拉短引线，严禁压盖邻近点、轴刻度或副标题。
 - **数学与视觉诚实**：面积编码必须用 `d3.scaleSqrt()`；柱状图严禁断轴夸大；所有数字必须来自真实资料/网页/计算，严禁编造。
 - **视频可读字号底线**：1920×1080 下主标题 `44–64px`、核心 KPI `56–84px`、数据值 `20–28px`、轴标签/说明不低于 `14–16px`（手机小屏仍清晰可读）。
+- **锐度守卫与微距审片**：高密度数据图严禁套用 `set_post_process` 辉光/色散（需要出版物纸面触感时仅可用零辉光 `tactile_paper`）；导出前用 `preview()` 通看动态流，并用 `preview(inspect_seconds=[...])` 抓 1280px 高清微距帧核验密集标注、轴刻度与图例零叠压。

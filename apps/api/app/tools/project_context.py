@@ -253,6 +253,8 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             "background": raw_settings.get("background", "#000000"),
             "composition_style": comp_style_summary,
             "composition_style_input": raw_settings.get("style"),
+            **({"composition_color_grade": raw_settings["color_grade"]} if raw_settings.get("color_grade") else {}),
+            **({"composition_post_process": raw_settings["post_process"]} if raw_settings.get("post_process") else {}),
             "clip_count": clip_count,
             "scene_count": len(scenes),
             "duration_ticks": max((c["range"]["end"] for t in tracks for c in t.get("clips", [])), default=0),

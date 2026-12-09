@@ -26,9 +26,11 @@ from app.editing.animation import _part, derive_text_part_families, derive_text_
 from app.editing.catalog import build_sound_spec, sound_spec_digest
 from app.editing.fonts import DISPLAY_FONTS, FONT_FILES, font_resources, font_storage_key
 from app.editing.schemas import (
+    AdjustmentObject,
     AudioObject,
     CompositionContent,
     ImageObject,
+    ProgramObject,
     ShapeObject,
     TextObject,
     VersionSettings,
@@ -306,13 +308,22 @@ def _numbered_text(clip, number, code):
 
 
 def _program_images(spec):
-    """Each shared image is a single fill slot at its first scene."""
+    """Each shared image is a single fill slot at its first scene or first-class program clip."""
     seen = set()
     for program in spec.get("scene_programs") or []:
         for sid in program["params"].get("asset_ids", []):
             if sid not in seen:
                 seen.add(sid)
-                yield program["scene_id"], f"program_assets.{sid}", spec["program_assets"][sid]
+                yield program["scene_id"] + ":program", program["scene_id"], f"program_assets.{sid}", spec["program_assets"][sid]
+    for track in spec.get("tracks") or []:
+        for clip in track.get("clips") or []:
+            obj = clip.get("object") or {}
+            if obj.get("kind") != "program":
+                continue
+            for sid in obj.get("asset_ids") or []:
+                if sid not in seen:
+                    seen.add(sid)
+                    yield clip["clip_id"], clip["scene_id"], f"program_assets.{sid}", spec["program_assets"][sid]
 
 
 def build_template(content: CompositionContent | dict, spec: dict, facts: dict, *, source_digest=None):
@@ -393,7 +404,7 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
             clip["object"]["muted"] = True
         elif clip["object"]["kind"] == "web":
             clip["object"]["view_id"] = f"view-{number:02d}"
-    for scene_id, slot_path, ref in _program_images(demo):
+    for clip_id, scene_id, slot_path, ref in _program_images(demo):
         number = len(slots) + 1
         code = f"[{number:02d}]"
         size = dimensions_by_digest[ref["digest"]]
@@ -402,7 +413,7 @@ def build_template(content: CompositionContent | dict, spec: dict, facts: dict, 
         color_index += 1
         ratio = Fraction(width, height)
         slots.append({
-            "slot_number": number, "code": code, "kind": "image", "clip_id": scene_id + ":program",
+            "slot_number": number, "code": code, "kind": "image", "clip_id": clip_id,
             "scene_id": scene_id, "slot_path": slot_path, "label_zh": f"图片 {code}", "label_en": f"Image {code}",
             "aspect_ratio": f"{ratio.numerator}:{ratio.denominator}", "dimensions": {"width":width, "height":height},
             "example_value":code, "preview_key":key, "png_sha256":digest, "media_key":key, "media_sha256":digest,
@@ -572,12 +583,13 @@ def _scene_program_allowed(program):
 
 def audit_template(spec, slots, files, facts):
     """Check every retained byte reference against frozen server evidence, never a name prefix alone."""
-    root_fields = {"family", "format", "width", "height", "fps", "background", "color_grade", "style", "sample_rate",
+    root_fields = {"family", "format", "width", "height", "fps", "background", "color_grade", "post_process", "style", "sample_rate",
                    "duration_frames", "tracks", "fonts", "transitions", "scene_cuts", "scene_programs", "program_assets", "provenance"}
     clip_fields = {"clip_id", "scene_id", "start_frame", "end_frame", "source", "object", "animations", "primitives",
                    "playback_rate", "preserve_pitch", "source_time_curve", "audio_override"}
     native = {k: model for k, model in (("text", TextObject), ("video", VideoObject), ("image", ImageObject),
-                                        ("shape", ShapeObject), ("web", WebObject), ("audio", AudioObject))}
+                                        ("shape", ShapeObject), ("web", WebObject), ("audio", AudioObject),
+                                        ("adjustment", AdjustmentObject), ("program", ProgramObject))}
     by_media = {(f["storage_key"], f["digest"]): f for f in facts.values()}
     slot_by_clip = {}
     for slot in slots:
@@ -626,6 +638,14 @@ def audit_template(spec, slots, files, facts):
                     issues.append(_issue(cid, "unreviewed_object", "The native object contains unreviewed properties."))
                 if kind == "text" and "caption" in obj:
                     issues.append(_issue(cid, "private_text", "Compiled text retains a private caption binding."))
+                if kind == "program":
+                    source = obj.get("source")
+                    asset_ids = obj.get("asset_ids") or []
+                    if (not isinstance(source, str)
+                            or hashlib.sha256(source.encode()).hexdigest() != obj.get("sha256")
+                            or any(sid not in (spec.get("program_assets") or {}) for sid in asset_ids)):
+                        issues.append(_issue(cid, "unverified_program",
+                                             "Program clip source digest or asset references failed verification."))
             else:
                 issues.append(_issue(cid, "unreviewed_object", "This object kind has no public review policy."))
             for path, value in _strings(clip.get("primitives") or {}):
@@ -894,8 +914,8 @@ def load_composition_template(version) -> tuple[dict, dict]:
         if used_paths != assets.keys():
             raise ValueError("Template manifest includes unreferenced media")
         found = set()
-        for scene_id, slot_path, ref in _program_images(spec):
-            target = (scene_id + ":program", slot_path)
+        for clip_id, scene_id, slot_path, ref in _program_images(spec):
+            target = (clip_id, slot_path)
             slot = slots[target]
             if slot["scene_id"] != scene_id or slot["kind"] != "image" or ref["url"] != slot["media_key"]:
                 raise ValueError("Program image differs from its template slot")

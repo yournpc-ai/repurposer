@@ -222,3 +222,45 @@ export function subpathMorph(from: string, to: string, options: MorphOptions = {
     }).join('L') + (closed ? 'Z' : '')).join(' ')
   }
 }
+
+/** Build a closed regular polygon SVG path centered at (cx, cy). */
+export function polygonPath(cx: number, cy: number, radius: number, sides: number, rotationDeg = -90): string {
+  const n = Math.max(3, Math.round(sides))
+  const rot = rotationDeg * Math.PI / 180
+  const pts: string[] = []
+  for (let i = 0; i < n; i++) {
+    const a = rot + (i / n) * Math.PI * 2
+    pts.push(`${(cx + Math.cos(a) * radius).toFixed(2)} ${(cy + Math.sin(a) * radius).toFixed(2)}`)
+  }
+  return 'M' + pts.join('L') + 'Z'
+}
+
+/** Build a closed N-pointed star SVG path centered at (cx, cy). */
+export function starPath(cx: number, cy: number, outerRadius: number, innerRadius: number, points = 5, rotationDeg = -90): string {
+  const n = Math.max(3, Math.round(points))
+  const rot = rotationDeg * Math.PI / 180
+  const pts: string[] = []
+  for (let i = 0; i < n * 2; i++) {
+    const r = i % 2 === 0 ? outerRadius : innerRadius
+    const a = rot + (i / (n * 2)) * Math.PI * 2
+    pts.push(`${(cx + Math.cos(a) * r).toFixed(2)} ${(cy + Math.sin(a) * r).toFixed(2)}`)
+  }
+  return 'M' + pts.join('L') + 'Z'
+}
+
+/** Build a closed circle approximation SVG path centered at (cx, cy). */
+export function circlePath(cx: number, cy: number, radius: number, segments = 48): string {
+  return polygonPath(cx, cy, radius, Math.max(12, Math.round(segments)), -90)
+}
+
+/** Morph smoothly across a sequence of 2+ SVG paths using a single normalized progress in [0, 1]. */
+export function morphChain(paths: readonly string[], options: MorphOptions = {}): (progress: number) => string {
+  if (paths.length < 2) throw new RangeError('morphChain requires at least two paths')
+  const segments = paths.slice(0, -1).map((from, i) => subpathMorph(from, paths[i + 1], options))
+  return progress => {
+    const clamped = Math.max(0, Math.min(1, progress))
+    const scaled = clamped * segments.length
+    const idx = Math.min(segments.length - 1, Math.floor(scaled))
+    return segments[idx](Math.max(0, Math.min(1, scaled - idx)))
+  }
+}

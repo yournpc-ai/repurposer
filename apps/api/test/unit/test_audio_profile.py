@@ -65,7 +65,9 @@ def test_fully_decoded_source_window_excludes_outside_events_and_bounds_response
     assert summary["clock"] == "source_seconds"
     assert summary["onset_count"] == 30 and summary["onsets"] == [{**onsets[i], "idx": i} for i in (29, 39, 49)]
     assert summary["valleys"] == [{"start": 2, "end": 2.5}]
-    assert summary["sections"] == [{"start": 2, "end": 5, "energy": "high"}]
+    assert summary["sections"] == [{"start": 2, "end": 5, "energy": "high", "onset_count": 30, "onsets_per_sec": 10.0}]
+    assert summary["total_onset_count"] == 100
+    assert summary["onsets_truncated"] is True
     assert "envelope" not in summary
 
 

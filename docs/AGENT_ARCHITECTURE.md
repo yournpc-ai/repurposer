@@ -1,6 +1,6 @@
 # Agent Editor 执行架构
 
-> **现行法（2026-12-07）** · 本文聚焦 Agent 能力矩阵、五面一体工具架构、双主时钟创作管线与系统提示词契约。完整的 **Turn / Chat / Tool Loop 状态机流程图、DB `Message.intent` 数据结构及前端折叠防回归红线** 见 [Chat、Turn 与 Tool Loop 架构](CHAT_ARCHITECTURE.md)。
+> **现行法（2026-12-09）** · 本文聚焦 Agent 能力矩阵、五面一体工具架构、单源 Skill 注册表、双主时钟创作管线与系统提示词契约。完整的 **Turn / Chat / Tool Loop 状态机流程图、DB `Message.intent` 数据结构及前端折叠防回归红线** 见 [Chat、Turn 与 Tool Loop 架构](CHAT_ARCHITECTURE.md)。
 
 用户的当前要求保存在项目会话的 opening 消息。Agent 通过原生工具读取素材与作品、修改时间线、查看预览、生成素材及交付。实际注册与调度见 `app/chat/turn_tools.py`、`app/chat/editor.py`、`app/chat/plan_turn.py` 与 `app/agents/tool_loop.py`。
 
@@ -9,17 +9,17 @@
 | 操作 | 写入或读取 | 恢复身份 |
 | --- | --- | --- |
 | 首稿与即时剪辑 | 新建工程即有空时间线，全部素材获取工具只进上下文，剪辑经扁平化 `TrackEdit`（单条或 `items[1..64]` 批量原子写入，含 `trim_clip` 批量裁切/延长，并返回 `created_clips` 句柄；`remove_clip` 明确保留项目资产与快照）直接铺轨；主轨具备 ±2 帧磁性吸附防误裂轨 | project、CompositionVersion、固定素材 |
-| 高级剪辑与合成 | `insert_visual` / `update_visual`（画中画、分屏、裁剪、圆角/描边/阴影、`blend_mode`、`x/y/scale/rotation`、`flip_x/y`、声画交错 J/L-Cut `audio_lead_seconds`/`audio_trail_seconds`，插入时支持内联 `mask`/`motion_preset`/`color_grade`）、`set_layer_order`、`set_mask`（6 种几何蒙版 + 自动拉帘关键帧 + 跨层 AE Track Matte `shape="matte"`/`matte_clip_id`/`matte_mode`）、`animate_object`（动效预设或全属性关键帧含 `text.*`/`path.reveal`/`color_grade.*`/`mask.*`/`audio.gain`）、`set_clip_speed`（匀速 `0.25..4.0`、速度曲线预设或自定义 `curve` + FFmpeg `atempo` 保调）、`set_color_grade`（Top 10 电影调色 + Resolve 光学 `s_curve`/`shadows_tint`/`highlights_tint`/`halation`/`chromatic_aberration`，对任意 Clip 或整片生效）、`insert_adjustment`（跨镜头调整层 + 羽化 `mask` 即 Power Window）、`set_transition`（13 组黄金转场含 `luma_fade` 与定向动态模糊甩镜/穿镜，实拍边界自动 edge-clamp 补余量）、`insert_scene_program`（支持场景级与 `as_clip=true` 一等 `ProgramObject` 片段，可选 `label` 供分幕可读标题，传 `clip_id` 或同 `layer` + ±2 帧对齐窗口即原位热更新并保活转场，入轨即 3 帧 VM 冒烟审计）、`inspect_source_frames` | 原生调用、版本、结果回执 |
+| 高级剪辑与合成 | `insert_visual` / `update_visual`（画中画、分屏、裁剪、圆角/描边/阴影、`blend_mode`、`x/y/scale/rotation`、`flip_x/y`、声画交错 J/L-Cut `audio_lead_seconds`/`audio_trail_seconds`、单层 `post_process_bypass`，插入时支持内联 `mask`/`motion_preset`/`color_grade`）、`insert_burst_montage`（按帧步进/子拍/重拍展开高频脉冲蒙太奇，支持静态图与 `strobe_every`/`strobe_fx`）、`set_visual_fx`（`invert`/`thermal`/`posterize`/`hue_rotate`/`fisheye`/`chroma_key`/`luma_key`/`mirror_tile`/`motion_blur` 与 `fx.*` 关键帧脉冲）、`extract_frame`（视频单帧定格）、`extract_subject`（端侧零积分透明前景/纯色剪影 `output_style="silhouette"`/`outline_px`、`subject_bbox` 与 `tight_crop`）、`set_layer_order`、`set_mask`（几何蒙版 + `stepped_blinds`/`diagonal_wipe`/`iris_circle`/`inset_pill`/`polygon` 含 `to_points` 形变 + 自动拉帘关键帧 + 跨层 AE Track Matte `shape="matte"`/`matte_clip_id`/`matte_mode`）、`animate_object`（动效预设或全属性关键帧，自动兼容数字字符串标量，含 `text.*`/`path.reveal`/`color_grade.*`/`fx.*`/`mask.*`/`audio.gain`）、`set_clip_speed`（匀速 `0.25..4.0`、`reverse=true` 倒放、速度曲线预设或非单调自定义 `curve` + FFmpeg `atempo` 保调）、`set_color_grade`（纯色彩 LUT / 曝光 / 反差 / 饱和度 / 色温 / 色调 / `s_curve` / 三路分离色调，对任意 Clip 或整片生效）、`set_post_process`（全片正交相机光学与物理介质栈：`bloom`/`anamorphic_streak`/`halation`/`chromatic_aberration`/`grain`/`vignette`/`surface_texture`/`caption_scope`，与 `set_color_grade` 互不覆盖）、`insert_adjustment`（跨镜头调整层 + 羽化 `mask` 即 Power Window）、`set_transition`（13 组黄金转场含 `luma_fade` 与定向动态模糊甩镜/穿镜，实拍边界自动 edge-clamp 补余量）、`insert_scene_program`（支持场景级与 `as_clip=true` 一等 `ProgramObject` 片段，全量 `d3`/`rough`/`motionMath`/`THREE` 可用，支持 `return "<svg>..."` 直接挂载与 CSS `@keyframes` 跟随 `localFrame` 推进，传 `clip_id` 或同 `layer` + ±2 帧对齐窗口原位热更新并保活转场，入轨即 3 帧 VM 冒烟与中点空渲染审计）、`inspect_source_frames` | 原生调用、版本、结果回执 |
 | 选曲与选音色协同 | `search_music` / `search_voices` 查库后统一经 `ask_user` 选项附带 `audio_ref: {kind, id}`，由服务端鉴权注水 `audio: {url, duration_seconds}` 在 `QuestionDock` 内联试听拍板，选中 ID 直接交给 `insert_audio` / `generate_voice` | 选项音频引用、消息与回执 |
-| 参考片与视觉空镜 | `probe_reference_video` 读取当前项目视频快照，返回节奏、采样构成、音轨与补料边界及一张联系表；`search_stock_media` 记录候选，`import_stock_media` 根据候选固定真实字节。Pexels 使用自身许可并需密钥，Commons 与 Internet Archive 仅接受可验证的 CC0、公版或 CC-BY | 快照、候选集与成员、许可、署名、SHA-256 |
-| 预览与全片审片 | `preview` 默认渲染整片轻量 MP4 视频流（≤60s / ≤12MB，超限平滑回退标时联系表）交由主模型从头到尾亲自审片（已彻底移除独立 `video_reviewer` 子模型），同步返回 100% 确定性的 `layout_checks`、`audio_windows` 响度与 `masking_warnings`、`diagnostics`（转场数/音效数/光学调色/调整层/蒙版统计）；遇未就绪媒体返回 `pending_media` 并精确点名阻塞窗口的 `clip_id[kind]` | 版本、范围、视频/画面摘要 |
+| 参考片与视觉空镜 | `probe_reference_video` 读取当前项目视频快照，返回节奏、采样构成、音轨与补料边界及一张联系表；`search_stock_media` 支持按需传入 `query`、`media_type` 与 `orientation`（`landscape`/`portrait`/`square`），免 Key 优先检索 Wikimedia 归档的 Unsplash CC0 实拍摄影（兼容 `/deed.en` 与 `thumb.wikimedia.org` 限宽缩略图、按画幅与 `>=900×600` 清晰度过滤，并支持 Pexels 与 Internet Archive），并发生成带 `#0..#7` 编号的多模态视觉接触表随 `ToolObservation.images` 返回供模型看图精选；`import_stock_media` 校验许可与真实字节后落盘为项目级 `Asset` 与 `SourceSnapshot` 并自动进入后续轮次全局 `project_context` | 快照、候选集与成员、视觉接触表、许可、署名、SHA-256 |
+| 预览与独立导演审片 | `preview` 负责快速渲染整片预览并同步返回 100% 确定性的宏观诊断（`layout_checks`、`av_sync_deltas`、`audio_windows`、`pacing_by_window`、`opening_music_energy`、`max_repeated_text_template_run`、`fx_visibility`、`advanced_primitives_used`、`portrait_cover_crops`），并缓存同版本预览帧供复审复用；统一一等工具 **`review_video`** 负责独立冷眼导演审片（省略 `output_id` 审当前导出前草稿，传入 `output_id` 审已交付成片），注入整段会话用户原始需求与 Q&A 拍板档案、项目原始素材底牌与使用清单、实测诊断及审片轮次 `review_round`（`low` 推理档位、防降采样误报与最多 1 轮精修 + 1 轮复核收敛纪律），返回 `verdict`（`ready`/`needs_polish`/`blocked`）、`hard_defects` 与 `director_upgrades`，前端仅在工具链/状态行展示无独立审片回执卡 | 版本/Output、预览摘要、独立审片报告 |
 | 成片逐帧对比 | `compare_video_frames` 对两个已交付 Output 的对应时刻，或同片两个时刻，按请求顺序并排抽帧。工具逐侧核验 owner、项目和钉版，由 v5 解码与 Contact Sheet 共用的无裁切单元生成带时间和身份标牌的 JPEG，静默返回实际画面 | 两侧 Output、版本、实际帧时间、页摘要 |
 | 图片、旁白、音乐 | `MediaJob` 复用媒体领域实现，固定 `SourceSnapshot`，结算已有钱包 | 项目、opening、call、Job、claim_token |
 | 音效合成 | `insert_sfx` 经 `apps/render` 调 `@rookie/sound-engine` v3（24 类 80 配方）零积分确定性合成 48 kHz 立体声 WAV，固定为 `SourceSnapshot`；已有作品时支持传 `place_at_seconds` / `align_peak_at_seconds` / `gain_db` 原子一步落轨至 `effect` 音频轨 | owner、project、spec_sha256、wav_digest、可选版本回执 |
 | 工程设置 | `configure_timeline` 经 `apply_composition_edits` 原子保存名称、画幅、帧率、画布底色、风格与新字幕的默认预设和字体。可选择将配色应用于已有派生字幕 | 原生调用、版本、风格回执。属性已满足时返回 `unchanged` 并沿用当前版本 |
 | 文字与字幕增改 | `insert_text`（直写花字/角标/双语字幕，传 `spans` 可省 `text`，完整开放 `weight`/`letter_spacing`/`line_height`/`text_transform`/`background_radius`/`background_padding` 等，或由已对齐音频/ASR 派生字幕轨）与 `edit_text`（按 `clip`/`clips`/`scenes`/`track`/`all_derived_captions` 原子编辑文案、安全区位置与预设，含 `karaoke_focus` 逐词动画自动重建与 `independent` 字幕保护） | 原生调用、版本、文字回执 |
-| 模板固化与换料 | `POST /api/v1/skills/templatize` 审核、脱敏并保存通用模板。首页按编号替换图片、视频与文本，提交后得到可编辑版本。 | SkillVersion、资产摘要、CompositionVersion |
-| 正式导出与自动交付 | `ExportJob` 锁定版本，上传后用实物探针和确定性视听检查核验同一份 MP4。通过后提交 Output 并结算，Chat 依回执自动附卡。硬缺陷拦在成功结算前，原回执记录原因与关键帧，释放全部预占。修复后的付费重导需重新授权。历史成片可用 `review_video` 定向审阅 | 原 opening、版本、ExportJob、实际字节摘要、回执与费用流水 |
+| 模板固化与换料 | `POST /api/v1/skills/templatize` 审核、脱敏并保存通用模板（白名单已覆盖一等 `ProgramObject` 源码 SHA-256 审查与 `asset_ids` 槽位扫描，并放行 `AdjustmentObject`）。首页按编号替换图片、视频与文本，提交后得到可编辑版本。 | SkillVersion、资产摘要、CompositionVersion |
+| 正式导出与自动交付 | `ExportJob` 锁定版本，上传后用实物探针和确定性视听检查核验同一份 MP4（含每 ~0.5s 全片扫描拦截 ≥2.0s 黑屏空洞 `VIDEO_BLACK_GAP`）。通过后提交 Output 并结算，Chat 依回执自动附卡。硬缺陷拦在成功结算前，原回执记录原因与关键帧，释放全部预占。修复后的付费重导需重新授权。已交付成片可用 `review_video(output_id=...)` 定向复审 | 原 opening、版本、ExportJob、实际字节摘要、回执与费用流水 |
 
 ---
 
@@ -30,7 +30,9 @@
   - Home 与 Chat 输入框均提供 Affect UI 风格的思考深度胶囊（`low` / `medium` / `high` / `xhigh` / `max`，默认 `xhigh`），通过 `ChatRequest.reasoning_effort` / `AnswerRequest.reasoning_effort` 透传并在服务层由 `contextvars`（`bind_reasoning_effort`）按轮生效（0 新 SQL 列）；
   - 轻量路由、`app/chat/warmup.py` 启动预热与尚未落稿的准备阶段收尾保持 `thinking=False`（`reasoning_effort="low"`）。
 - **风格与导演分工**。Reference Probe 提供带时点的证据。有实质分叉时一轮确认 1–3 项，随后冻结轻量导演总账本。Style v2 的 `auto`（Auto）与 `custom`（Add style）描述调色、字体、光照、运动曲线和参考素材；镜头、词尺、音轨与切点独立编排。作品中的 `settings.style` 可单独指定画布色、强调色、明暗与底纹。自定风格从中性基线展开，画布与卡片上的正文、次级文字和强调文字均达到 4.5∶1 对比度。
-- **后台工艺索引**。每轮的 `available_skills` 供 Agent 静默按需 `load_skill`。Agent 依据用户描述、素材和参考片决定美学，在回复中用效果和剪辑动作说明选择。品牌片从无旁白产品特写入场，发布片按音乐重拍剪蒙版和变速，字效片按词界驱动可编辑的字。生成动效用可寻帧的受控代码组织几何、相机与粒子。知识讲解让一句话跨图解与证据，Vlog 用现场声做 J/L-Cut，口播按实拍 ASR 剪停顿、用空镜盖住切口。缺素材时按许可固定 B-roll，局部精修依预览和已交付版本的同帧对比作判断。
+- **单源 Skill 注册表与后台工艺索引（`apps/api/app/skills/__init__.py`、`resolution.py`、`video_turn_seats.py`）**：
+  - 所有内置 Skill 以 `apps/api/app/skills/<skill-id>/SKILL.md` 为唯一事实源：YAML frontmatter 的 `metadata` 声明 `version`、`visibility`（`internal` 仅注入模型 `available_skills` 表按需静默 `load_skill`、不露给前端选择器；`public` 同时进前端选择器；`explicit_only` 仅显式选中触发）及可选 `capabilities`；`resolution.py` 启动时自动从 `SKILL_REGISTRY` 发现（旧字典仅作向后兼容 fallback），用户自定义方法查询上限独立于内置 Skill 总数。
+  - 每轮 `available_skills` 自动投影各 Skill `description` 前 180 字供模型静默按需 `load_skill`（含 `data-visualization-craft`、`kinetic-typography-craft`、`feed-and-talking-head-craft`、`montage-and-compositing-craft` 等 `internal` 后台工艺参考包，以及 `christmas-cinema` `v4.5.0` 等 `public` 场景导演 Skill）。面向用户严禁暴露内部 skill 名称或英文工艺 slug，只描述成片效果与剪辑动作。
 - **双主时钟（Beat Sheet）核心骨架（跨一切风格生效）**：
   - 无论选哪种视觉风格，高级剪辑成片的底层骨架必须严格服从二选一主时钟：
     1. **旁白驱动型（产品宣传 / 知识讲解 / 口播）**：先定通顺完整的口播文稿并经 `generate_voice` 录制、对齐，再由 `insert_audio` 放置旁白，以实测词轨与自然气口定切点，完整语句可跨镜头连读；
@@ -41,7 +43,11 @@
 
 ## 3. 提示词组织、过程说明与本地取证 Trace
 
-- **视频编辑系统提示词（`apps/api/app/prompts/chat/video_editor.j2`）**：`assemble_video_round` 复用 `_identity_menu.j2`、`_interaction_constitution.j2`、`_pending_question.j2` 与 `_markdown_speech.j2`，只承载剪辑美学、通用多源开场与导演三支柱提问、面向任意 `Clip` 的正交组合原语与制片红线；工具 Schema 经 `compact_json_schema()` 去冗压缩后直传模型（移除 `title`/`anyOf-null` 噪声）。动态尾部投影 `director_ledger`、`current_roadmap`、限长 12 条的紧凑 `already_saved_this_turn` 与面向全球的通用 `reply_language_rule`（严格跟随用户当前消息语种，无语种硬编码），并对旧失败工具与被覆盖的程序源码做 `observation_tail` 压缩；工具与系统前缀在本轮迭代保持字节一致。
+- **视频编辑系统提示词（`apps/api/app/prompts/chat/video_editor.j2`）**：`assemble_video_round` 复用 `_identity_menu.j2`、`_interaction_constitution.j2`、`_pending_question.j2` 与 `_markdown_speech.j2`，以轻量 XML 区块承载三大创作铁律：
+  1. **`<workflow_spine>` 三拍导演流程（中英文同等生效）**：① 摸底读证并一轮 `ask_user`（1–4 题）确认关键分叉；② 动刀配音/抠像/批量搭轨前，先呈交完整分幕故事与镜头运动编排表并调用 `answer(awaiting_approval=true)` 请用户确认；③ 获批后全力制作、`preview()` 亲审并导出（用户首句自带完整分幕定稿、明确跳过确认或局部续改除外）。
+  2. **`<cinema_motion_taste>` 反 PPT 电影动态品位**：确立「势能过程 + 落定海报（Hero Hold）」双标尺，杜绝多幕固定左上角页眉、元素入场后钉死 3–4 秒及通篇 `crossfade` 翻页，强调速度反差、景别呼吸与空间连续性。
+  3. **画面来源三级优先级（原生引擎优先，付费生成精准兜底）**：① 真实素材、资产库引用、官网高清实采与 `capture_web` 真实交互录屏、可用授权图库；② 原生代码引擎（HTML/SVG/D3/Canvas2D/WebGL + 动态排版 + 蒙版/转场/J-L Cut/光影）直出 B-roll、J/L-Cut 承接与质感画面；③ 仅当用户明确要求，或关键叙事确需真实摄影级人物/食物/自然/实物运镜且原生引擎无法胜任时，才精准调用 `generate_video` / `generate_image`（通常只做 1–3 个核心主角空镜；严禁用粗糙 2D 简笔画硬画真人实物，或拿官网丑陋页脚充当视觉主体）。
+  - 工具 Schema 经 `compact_json_schema()` 去冗压缩后直传模型；动态尾部投影 `director_ledger`、`current_roadmap`、限长 12 条的紧凑 `already_saved_this_turn` 与面向全球的通用 `reply_language_rule`（严格跟随用户当前消息语种），并对旧失败工具与被覆盖的程序源码做 `observation_tail` 压缩；`tool_loop.py` 在 `soft_landing` 收尾时保留 `export_video`、`status_paired_batch` 遵守 `prose_handled` 防双发正文。
 - 过程说明可选，每条至多 50 字且单行。RoundSpeech 按工具名首包或正文结构确定归属，在输出前保护跨包标识符和工作台链接。
 - 长制作自主决定是否建立 Steps。默认 ask_user 收尾交权，inline 问题与付费确认在原轮续行。
 - 工具参数通过 `app/agents/arguments.py` 的 Schema 校验与审计。对外参数明细由 `project_tool_detail` 投影。

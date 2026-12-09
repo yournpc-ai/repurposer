@@ -17,10 +17,12 @@ from app.skills import SKILL_REGISTRY, SkillValidationError, _parse_skill_md
 from app.skills.store import get_skill_version
 from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY
 
-# Only packs with a real timeline editor consumer are selectable video Skills.
-# The broader instruction-pack registry also contains writers and other crafts.
+# Legacy capability map retained for backwards compatibility with older SKILL.md
+# packs that predate frontmatter ``metadata.visibility`` / ``metadata.capabilities``.
+# New built-in skills should declare ``metadata.visibility`` (``internal`` | ``public``
+# | ``explicit_only``) directly in ``app/skills/<skill-id>/SKILL.md`` instead of editing
+# this file.
 _BUILTIN_VIDEO_CAPABILITIES = {
-    "feed-talking-head": ("timed_captions", "extract_subject"),
     "pro-interview-cut": ("narration_alignment", "inspect_clip", "mixed_real_video"),
     "story-talking-head": ("mixed_real_video", "generate_video"),
     "vox-editorial-explainer": ("narration_alignment", "insert_shape"),
@@ -36,15 +38,82 @@ _BUILTIN_VIDEO_CAPABILITIES = {
         "progressive_skill_package",
     ),
     "data-visualization-craft": ("native_motion_graphics", "insert_shape"),
+    "kinetic-typography-craft": ("native_motion_graphics", "edit_text", "beat_led_typography"),
+    "feed-and-talking-head-craft": ("timed_captions", "extract_subject", "mixed_real_video", "insert_shape"),
+    "christmas-cinema": ("native_motion_graphics", "edit_text", "beat_led_typography", "audio_profile"),
 }
 
 # Managed external CLI packs (like Shotcraft promo-video) are only activated on
 # explicit user selection via `/promo-video`, never auto-discovered in free chat.
 _EXPLICIT_ONLY_BUILTIN_SKILLS = frozenset({"promo-video"})
 
-# Internal craft reference skills: hidden from user-facing picker, visible in LLM
-# available_skills, and co-loadable alongside any user-selected video Skill.
-INTERNAL_CRAFT_SKILLS = frozenset({"data-visualization-craft"})
+# Legacy internal craft allowlist (superseded by ``metadata.visibility: internal`` in SKILL.md).
+_LEGACY_INTERNAL_CRAFT_SKILLS = frozenset({
+    "data-visualization-craft",
+    "kinetic-typography-craft",
+    "feed-and-talking-head-craft",
+    "christmas-cinema",
+})
+
+_VALID_VISIBILITIES = frozenset({"public", "internal", "explicit_only"})
+_DEFAULT_DECLARED_CAPABILITIES = ("native_motion_graphics",)
+_MAX_USER_DISCOVERED_METHODS = 12
+
+
+def _builtin_visibility(skill_id: str) -> str | None:
+    """Resolve visibility from SKILL.md ``metadata.visibility``, falling back to legacy sets."""
+    pack = SKILL_REGISTRY.get(skill_id)
+    if pack is not None:
+        declared = pack.metadata.get("visibility")
+        if isinstance(declared, str) and declared in _VALID_VISIBILITIES:
+            return declared
+    if skill_id in _LEGACY_INTERNAL_CRAFT_SKILLS:
+        return "internal"
+    if skill_id in _EXPLICIT_ONLY_BUILTIN_SKILLS:
+        return "explicit_only"
+    if skill_id in _BUILTIN_VIDEO_CAPABILITIES:
+        return "public"
+    return None
+
+
+def _builtin_capabilities(skill_id: str) -> tuple[str, ...] | None:
+    """Resolve declared capabilities from SKILL.md frontmatter or legacy capability map."""
+    pack = SKILL_REGISTRY.get(skill_id)
+    if pack is not None:
+        raw_caps = pack.metadata.get("capabilities")
+        if isinstance(raw_caps, (list, tuple)):
+            caps = tuple(str(c).strip() for c in raw_caps if isinstance(c, str) and str(c).strip())
+            if caps:
+                return caps
+    legacy = _BUILTIN_VIDEO_CAPABILITIES.get(skill_id)
+    if legacy:
+        return legacy
+    if _builtin_visibility(skill_id) is not None:
+        return _DEFAULT_DECLARED_CAPABILITIES
+    return None
+
+
+def is_internal_craft_skill(skill_id: str) -> bool:
+    """Internal craft reference skills: hidden from user picker, co-loadable by LLM."""
+    return _builtin_visibility(skill_id) == "internal"
+
+
+def _is_explicit_only_skill(skill_id: str) -> bool:
+    return _builtin_visibility(skill_id) == "explicit_only"
+
+
+def _builtin_skill_ids() -> list[str]:
+    candidates = set(_BUILTIN_VIDEO_CAPABILITIES) | {
+        sid for sid in SKILL_REGISTRY if _builtin_visibility(sid) is not None
+    }
+    return sorted(candidates)
+
+
+# Backwards-compatible snapshot exported for callers/tests inspecting internal craft IDs.
+INTERNAL_CRAFT_SKILLS = frozenset(
+    sid for sid in (set(_LEGACY_INTERNAL_CRAFT_SKILLS) | set(SKILL_REGISTRY))
+    if is_internal_craft_skill(sid)
+)
 
 class SkillResolutionError(ValueError):
     """An explicit reference is unknown, foreign, stale or undeclared."""
@@ -54,7 +123,7 @@ def get_builtin_skill_option(skill_id: str, *, version: str | None = None) -> Sk
     from app.config import settings
     from app.skills.package_reader import SkillPackageError, open_builtin_skill_package
 
-    capabilities = _BUILTIN_VIDEO_CAPABILITIES.get(skill_id)
+    capabilities = _builtin_capabilities(skill_id)
     pack = SKILL_REGISTRY.get(skill_id)
     active_version = settings.managed_skill_versions.get(skill_id)
     if capabilities and active_version:
@@ -121,7 +190,7 @@ def _latest_methods(owner_id: UUID):
 async def resolve_method(
     db: AsyncSession, *, owner_id: UUID, skill_id: str, binding: SkillReference | None = None,
 ) -> SkillOption:
-    if skill_id in INTERNAL_CRAFT_SKILLS:
+    if is_internal_craft_skill(skill_id):
         return get_builtin_skill_option(skill_id)
     if isinstance(binding, ExternalSkillReference):
         version = await get_skill_version(db, owner_id=owner_id, skill_version_id=binding.skill_version_id)
@@ -133,9 +202,9 @@ async def resolve_method(
         if binding.skill_id != skill_id:
             raise SkillResolutionError("Select the method bound to this opening")
         return get_builtin_skill_option(skill_id, version=binding.version)
-    if skill_id in _EXPLICIT_ONLY_BUILTIN_SKILLS:
+    if _is_explicit_only_skill(skill_id):
         raise SkillResolutionError("This method requires an explicit selection")
-    if skill_id in _BUILTIN_VIDEO_CAPABILITIES:
+    if _builtin_capabilities(skill_id) is not None:
         return get_builtin_skill_option(skill_id)
     stmt = _latest_methods(owner_id)
     version_id = stmt.selected_columns.method_version_id
@@ -168,13 +237,13 @@ async def list_available_skills(
 
     options = [
         get_builtin_skill_option(skill_id)
-        for skill_id in sorted(_BUILTIN_VIDEO_CAPABILITIES)
+        for skill_id in _builtin_skill_ids()
         if (skill_id in SKILL_REGISTRY or skill_id in settings.managed_skill_versions)
-        and not (methods_only and skill_id in _EXPLICIT_ONLY_BUILTIN_SKILLS)
-        and not (not methods_only and skill_id in INTERNAL_CRAFT_SKILLS)
+        and not (methods_only and _is_explicit_only_skill(skill_id))
+        and not (not methods_only and is_internal_craft_skill(skill_id))
     ]
     if methods_only:
-        rows = (await db.execute(_latest_methods(owner_id).limit(16 - len(options)))).all()
+        rows = (await db.execute(_latest_methods(owner_id).limit(_MAX_USER_DISCOVERED_METHODS))).all()
         return [*options, *(_method_option(*row) for row in rows)]
 
     rows = (

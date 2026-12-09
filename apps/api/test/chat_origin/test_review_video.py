@@ -108,17 +108,17 @@ async def test_pages_reach_reviewer_and_receipts_replay(database, film, monkeypa
     assert all(f["storage_key"] is None for f in saved["frames"])
     assert saved["findings"][0]["object_id"] == "obj_0" and saved["findings"][0]["scene_id"] == "scn_0"
     assert "aesthetic_suggestion" in str(llm.calls[-1]["messages"])
-    live, = [p["receipt"] for p in calls_of(events[-1][1]["turn"]) if (p.get("receipt") or {}).get("kind") == "video_review"]
-    assert set(live) == {"kind", "frames", "findings", "output_issue_codes", "scope"}
-    assert live["frames"] == [{k: f[k] for k in ("frame_id", "time_seconds")} for f in saved["frames"]]
-    assert live["findings"] == [{k: saved["findings"][0][k] for k in ("kind", "frame_id", "observed")}]
-    assert "storage_key" not in str(live) and "base64" not in str(live) and "editorial_rhythm" not in str(live)
+    review_calls = [p for p in calls_of(events[-1][1]["turn"]) if p.get("tool_name") == "review_video"]
+    assert len(review_calls) == 1
+    assert review_calls[0]["status"] == "completed"
+    assert review_calls[0].get("receipt") is None
     async with database() as db:
         user = await db.get(User, film.owner)
         async with full_api_client(database, user) as client:
-            history = await client.get("/api/v1/chat/conversations/" + events[-1][1]["conversation_id"] )
+            history = await client.get("/api/v1/chat/conversations/" + events[-1][1]["conversation_id"])
             history.raise_for_status()
-            assert any(c.get("receipt") == live for c in calls_of(history.json()["turns"][-1]))
+            hist_calls = [c for c in calls_of(history.json()["turns"][-1]) if c.get("tool_name") == "review_video"]
+            assert hist_calls and hist_calls[0]["status"] == "completed" and hist_calls[0].get("receipt") is None
         assert await db.scalar(select(func.count()).select_from(CompositionVersion)) == 2
         assert await db.scalar(select(func.count()).select_from(ExportJob)) == 0
         assert await db.scalar(select(func.count()).select_from(Message).where(Message.intent.has_key("output_refs"))) == 0
@@ -237,8 +237,8 @@ async def test_visible_hard_issue_merges_quality_and_grounds_object_ids(database
     finding, = saved["findings"]
     assert finding["scene_id"] == "scn_0" and finding["clip_id"] == "clip_0"
     assert finding["object_id"] is None and finding["kind"] == "observed_issue"
-    live, = [p["receipt"] for p in calls_of(events[-1][1]["turn"]) if p.get("receipt")]
-    assert [f["kind"] for f in live["findings"]] == ["observed_issue"]
+    review_calls = [p for p in calls_of(events[-1][1]["turn"]) if p.get("tool_name") == "review_video"]
+    assert len(review_calls) == 1 and review_calls[0]["status"] == "completed" and review_calls[0].get("receipt") is None
     async with database() as db:
         assert (await db.get(Output, film.id)).quality["independent_check"] == "ready"
         assert await db.scalar(select(func.count()).select_from(ExportJob)) == 0

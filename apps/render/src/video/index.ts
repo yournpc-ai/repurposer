@@ -40,7 +40,7 @@ export async function prepareHtmlBundle(spec: VideoSpec, directory: string, opti
   return { staged, manifest };
 }
 
-export async function captureFrames(spec: VideoSpec, frames: number[], audioBuses = defaultAudioBuses) {
+export async function captureFrames(spec: VideoSpec, frames: number[], audioBuses = defaultAudioBuses, maxDimension = 640) {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-review-"));
   try {
     const staged = await stageVideoSpecSources(spec, undefined, {prepareSpeedAudio: false});
@@ -54,8 +54,9 @@ export async function captureFrames(spec: VideoSpec, frames: number[], audioBuse
         audioBuses, await htmlScenePlan(staged));
       const renderer = await createCdpRenderer(directory, manifest, staged);
       try {
+        const clampedMax = Math.max(320, Math.min(1920, Math.round(maxDimension)));
         await renderer.capture(frames, (frame, png) => { shots.push({frame, png: png.toString("base64")}); },
-          {singlePage: true, scale: Math.min(1, 640 / Math.max(spec.width, spec.height))});
+          {singlePage: true, scale: Math.min(1, clampedMax / Math.max(spec.width, spec.height))});
       } finally { await renderer.close(); }
       return shots;
     };
@@ -108,11 +109,14 @@ export async function renderVideo(
         const manifest = await compileStagedBundle(staged, directory, { mode: "export_offline" }, input.audio_buses, plan);
         renderer = await createCdpRenderer(directory, manifest, staged, options.observer);
         const fpsVal = staged.fps.num / staged.fps.den;
-        const scale = Math.min(1, 960 / Math.max(staged.width, staged.height));
-        const frameStep = fpsVal >= 24 && staged.duration_frames >= 12 ? 2 : 1;
+        const durationS = staged.duration_frames / Math.max(1, fpsVal);
+        const isMicroRange = durationS <= 4.05;
+        const targetDim = isMicroRange ? 1280 : 960;
+        const scale = Math.min(1, targetDim / Math.max(staged.width, staged.height));
+        const frameStep = !isMicroRange && fpsVal >= 24 && staged.duration_frames >= 12 ? 2 : 1;
         await renderer.renderRange(0, staged.duration_frames, silent, {
           scale,
-          crf: 28,
+          crf: isMicroRange ? 23 : 28,
           preset: "ultrafast",
           frameStep,
         });

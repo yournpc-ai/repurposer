@@ -31,7 +31,7 @@ Chat 可用 `insert_scene_program` 创作场景级透明叠加层，或传 `as_c
 
 ## 3. video-spec 字段契约
 
-字段与类型由 `packages/video-spec/src/schema.ts` 和 API 编译器定义。时间、画幅、动画、图像、调色光学（`s_curve`/`shadows_tint`/`highlights_tint`/`halation`/`chromatic_aberration`）、调整层（`adjustment`）、跨层轨道遮罩（`mask.shape="matte"`）、声画交错（`audio_lead_seconds`/`audio_trail_seconds`）、一等代码动效（`program`）与音轨均由该合同定义；预览按确切版本切片。spec 只含最终合成需要的固定数据与媒体引用，不含业务数据库引用、生成请求或预签名上传控制字段。
+字段与类型由 `packages/video-spec/src/schema.ts` 和 API 编译器定义。时间、画幅、动画、图像、纯色彩调色（`color_grade`：`s_curve`/`shadows_tint`/`highlights_tint` 等）、独立正交后处理光学与物理介质栈（`post_process`：`bloom`/`bloom_threshold`/`anamorphic_streak`/`anamorphic_tint`/`halation`/`chromatic_aberration`/`grain`/`vignette`/`surface_texture`/`surface_opacity`/`caption_scope` 与单层 `post_process_bypass`）、调整层（`adjustment`）、跨层轨道遮罩（`mask.shape="matte"`）、声画交错（`audio_lead_seconds`/`audio_trail_seconds`）、一等代码动效（`program`）与音轨均由该合同定义；预览按确切版本切片。spec 只含最终合成需要的固定数据与媒体引用，不含业务数据库引用、生成请求或预签名上传控制字段。
 
 **网页状态仍是 WebObject**：CapturePlan 的 populated/full/cutout/blank_plate/hero 制品冻结为同一 web SourceSnapshot 下的独立 `view_id`；普通网页层仍由 `WebObject + view_id` 引用。受控 Generator 的显式派生 image Snapshot 资源由上游准备层校验 owner、原 web/view 与精确 digest，不能直接将 web 清单当 image 使用。共享相机的 RGBA cutout 按配对目标盒无缩放补齐透明全画布，保存原裁切与配对 digest；renderer 只消费固定 Generator 视频与独立原生文字，不拼采集坐标。selected 特写使用冻结元素盒与既有相机数学，before/after 使用普通 centered crossfade，原生 plate/cutout 使用普通 opacity/transform 动画；video-spec 不新增网页状态或 renderer 字段。
 

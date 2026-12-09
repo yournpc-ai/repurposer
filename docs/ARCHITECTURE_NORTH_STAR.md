@@ -1,6 +1,6 @@
 # 产品架构与可靠性方向
 
-Repurposer 让用户通过自然语言与 AI 剪辑师合作。Project 提供素材和会话上下文，Composition 保存作品，CompositionVersion 固定每次编辑结果。时间线、轨道、片段、对象及动画承载专业编辑能力。后续剪辑扩展与已验收能力分别登记在[产品合同](tasks/new-agent.md)。
+Repurposer 让用户通过自然语言与 AI 剪辑师合作。产品架构遵循三条核心哲学：**五面一体**（实拍、图片、官网实录、原生文字/图形与代码动效 `ProgramObject` 落轨皆为同一 Clip，正交共享蒙版、关键帧、转场、变速、调色、后处理光学与四总线音频，不建分裂管线）、**彻底 Agentic**（导演自主取证、拍板编排、审片精修，拒绝僵化 Plan/DAG 流水线）、**激发而非限制**（立高品位标尺、命名平庸敌人、优先释放原生引擎创造力，不把审美写死为固定套路）。Project 提供素材和会话上下文，Composition 保存作品，CompositionVersion 固定每次编辑结果。时间线、轨道、片段、对象及动画承载专业编辑能力。后续剪辑扩展与已验收能力分别登记在[产品合同](tasks/new-agent.md)。
 
 Agent 自主选择下一项工具，服务端检查参数、权限、版本和授权。工具返回可复核的来源、版本、预览或成片。重型计算交给各业务 Worker。可见结果、费用结算与失败恢复都指回实际操作的持久身份。详见[执行架构](AGENT_ARCHITECTURE.md)及[恢复与费用验收](tasks/agent-editor-evidence/iteration-6/6d.md)。
 

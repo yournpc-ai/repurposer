@@ -101,8 +101,37 @@ def _jpeg(frame, sar, *, max_edge):
     return encoded.getvalue()
 
 
-def _visual_evidence(container, video, fps, start, end):
-    count = min(512, max(1, math.ceil((end - start) * min(fps, 12))))
+def _burst_windows(cuts: list[tuple[float, Fraction, Fraction]]) -> list[dict[str, Any]]:
+    """Cluster abrupt visual changes occurring at high density (>=3 cuts within 1.2s)."""
+    if len(cuts) < 3:
+        return []
+    ts = [float(after) for _, _, after in cuts]
+    clusters: list[list[float]] = []
+    cur = [ts[0]]
+    for t in ts[1:]:
+        if t - cur[-1] <= 0.45:
+            cur.append(t)
+        else:
+            if len(cur) >= 3:
+                clusters.append(cur)
+            cur = [t]
+    if len(cur) >= 3:
+        clusters.append(cur)
+    return [
+        {
+            "start_s": round(c[0], 3),
+            "end_s": round(c[-1], 3),
+            "cut_count": len(c),
+            "cuts_per_sec": round(len(c) / max(0.1, c[-1] - c[0]), 2),
+        }
+        for c in clusters[:8]
+    ]
+
+
+def _visual_evidence(container, video, fps, start, end, *, sample_fps: float | None = None):
+    window_dur = float(end - start)
+    effective_fps = float(min(fps, sample_fps)) if sample_fps else float(min(fps, 15 if window_dur <= 4.0 else 12))
+    count = min(512, max(1, math.ceil(window_dur * effective_fps)))
     span = max(0, end - start - 1 / fps)
     targets = (start + i * span / max(1, count - 1) for i in range(count))
     times, cuts = [], []
@@ -120,15 +149,23 @@ def _visual_evidence(container, video, fps, start, end):
     if not times:
         raise ValueError("The requested window has no decodable timed frames.")
 
-    # Cover the whole interval, then add both sides of the strongest visual changes.
+    # Cover the whole interval (denser when zooming into a short window), then add both sides of strongest visual changes.
+    overview_n = 20 if (sample_fps is not None or window_dur <= 4.0) else 9
     overview = {
-        times[i] for i in np.linspace(0, len(times) - 1, min(len(times), 9)).round().astype(int)
+        times[i] for i in np.linspace(0, len(times) - 1, min(len(times), overview_n)).round().astype(int)
     }
     strongest = sorted(cuts, key=lambda cut: -cut[0])[:9]
     details = _cut_detail_times(container, video, strongest[:3])
     selected = sorted(
         overview | details | {t for _, before, after in strongest for t in (before, after)}
     )
+    start_sec_int = int(math.floor(float(start)))
+    end_sec_int = int(math.ceil(float(end)))
+    per_second_cuts = [
+        {"second": sec, "cuts": sum(1 for _, _, a in cuts if sec <= float(a) < sec + 1)}
+        for sec in range(start_sec_int, max(start_sec_int + 1, end_sec_int))
+        if sum(1 for _, _, a in cuts if sec <= float(a) < sec + 1) > 0
+    ]
     frames = []
     cut_images = []
     cut_frames = []
@@ -169,10 +206,13 @@ def _visual_evidence(container, video, fps, start, end):
             "max_sample_gap_seconds": round(
                 float(max((b - a for a, b in zip(times, times[1:])), default=0)), 6
             ),
+            "total_detected_cuts": len(cuts),
+            "per_second_cuts": per_second_cuts,
+            "burst_windows": _burst_windows(cuts),
             "estimated_cut_windows": [
-                {"after_s": round(float(a), 6), "by_s": round(float(b), 6)} for _, a, b in cuts
+                {"after_s": round(float(a), 6), "by_s": round(float(b), 6)} for _, a, b in cuts[:48]
             ],
-            "method": "Changes between samples are candidate cut windows. Flashes can register and short shots can be missed.",
+            "method": "Changes between samples are candidate cut windows. Zoom into burst_windows with start_seconds/end_seconds/sample_fps to inspect 2-4 frame micro-cuts.",
         },
         "contact_sheets": [
             {
@@ -197,6 +237,7 @@ def _inspect(
     duration_ticks: int | None,
     start_seconds: float = 0.0,
     end_seconds: float | None = None,
+    sample_fps: float | None = None,
 ) -> tuple[dict[str, Any], list[tuple[str, bytes]]]:
     with path.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != digest:
@@ -230,7 +271,7 @@ def _inspect(
                     f"Choose a nonempty window within the reference duration ({float(duration):.9f}s). "
                     "Omit end_seconds to inspect through the last frame."
                 )
-            visual, images = _visual_evidence(container, video, fps, start, end)
+            visual, images = _visual_evidence(container, video, fps, start, end, sample_fps=sample_fps)
             audio_tracks = [
                 {
                     "index": s.index,
@@ -251,7 +292,7 @@ def _inspect(
                 audio = {
                     "stream_index": audio_tracks[0]["index"],
                     **audio_profile_summary(
-                        meta["audio_profile"], float(start), float(end), limit=64
+                        meta["audio_profile"], float(start), float(end), limit=128
                     ),
                 }
 
@@ -296,6 +337,7 @@ async def probe_reference_video(
     snapshot_id: UUID,
     start_seconds=0.0,
     end_seconds=None,
+    sample_fps: float | None = None,
 ) -> tuple[dict[str, Any], list[tuple[str, bytes]]]:
     snap = await db.get(SourceSnapshot, snapshot_id)
     if not snapshot_accessible_in_project(
@@ -306,6 +348,7 @@ async def probe_reference_video(
     key = canonical_json_hash({
         "digest": snap.digest, "duration_ticks": snap.duration_ticks, "evidence": evidence,
         "start": float(start_seconds), "end": None if end_seconds is None else float(end_seconds),
+        "sample_fps": None if sample_fps is None else float(sample_fps),
     })
     cached = _INSPECTIONS.get(key)
     if cached is None:
@@ -314,7 +357,7 @@ async def probe_reference_video(
             raise ValueError("The reference snapshot has no stored video.")
         try:
             cached = await asyncio.to_thread(
-                _inspect, path, snap.digest, evidence, snap.duration_ticks, start_seconds, end_seconds
+                _inspect, path, snap.digest, evidence, snap.duration_ticks, start_seconds, end_seconds, sample_fps
             )
         finally:
             path.unlink(missing_ok=True)

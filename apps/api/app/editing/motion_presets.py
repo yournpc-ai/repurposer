@@ -794,18 +794,20 @@ def compile_custom_speed_curve_ops(
     span = t1 - t0
 
     ordered_pts = sorted(curve_points, key=lambda p: float(p["output_progress"]))
-    by_frame: dict[int, tuple[int, str]] = {0: (t0, ordered_pts[0].get("easing") or "ease_in_out")}
-    prev_src = t0
+    first_sp = max(0.0, min(1.0, float(ordered_pts[0]["source_progress"])))
+    last_sp = max(0.0, min(1.0, float(ordered_pts[-1]["source_progress"])))
+    by_frame: dict[int, tuple[int, str]] = {
+        0: (t0 + round(span * first_sp), ordered_pts[0].get("easing") or "ease_in_out"),
+    }
     for pt in ordered_pts:
         op = max(0.0, min(1.0, float(pt["output_progress"])))
         sp = max(0.0, min(1.0, float(pt["source_progress"])))
         f_idx = round(total_out * op)
         if f_idx <= 0 or f_idx >= total_out:
             continue
-        s_tick = max(prev_src, min(t1, t0 + round(span * sp)))
-        prev_src = s_tick
+        s_tick = max(t0, min(t1, t0 + round(span * sp)))
         by_frame[f_idx] = (s_tick, pt.get("easing") or "ease_in_out")
-    by_frame[total_out] = (t1, "linear")
+    by_frame[total_out] = (t0 + round(span * last_sp), "linear")
 
     frames = sorted(by_frame)
     curve: list[SourceTimePoint] = []
@@ -831,6 +833,26 @@ def compile_custom_speed_curve_ops(
         "curve_points": len(curve),
         "total_output_frames": total_out,
     }
+
+
+def compile_reverse_clip_ops(
+    content: CompositionContent,
+    clip: Clip,
+    *,
+    preserve_pitch: bool | None = None,
+) -> tuple[list[Any], dict[str, Any]]:
+    """Compile reverse=True into a linear descending Clip.source_time_curve."""
+    ops, extra = compile_custom_speed_curve_ops(
+        content,
+        clip,
+        curve_points=[
+            {"output_progress": 0.0, "source_progress": 1.0, "easing": "linear"},
+            {"output_progress": 1.0, "source_progress": 0.0, "easing": "linear"},
+        ],
+        preserve_pitch=preserve_pitch,
+    )
+    extra["reversed"] = True
+    return ops, extra
 
 
 def search_motion_preset_catalog(

@@ -236,10 +236,13 @@ test("source-time curves cover both output boundaries and quantize to the declar
   }).success;
   assert.equal(parse([first, { out_frame: 40, source_ticks: 6000 }, last]), true);
   assert.equal(parse([{ ...first, source_ticks: 5999 }, { ...last, source_ticks: 96001 }]), true);
+  // Reverse and boomerang curves are allowed as long as bounds match the declared source trim frames.
+  assert.equal(parse([{ out_frame: 0, source_ticks: 96000 }, { out_frame: 90, source_ticks: 6000 }]), true);
+  assert.equal(parse([first, { out_frame: 45, source_ticks: 96000 }, { out_frame: 90, source_ticks: 6000 }]), true);
   assert.equal(parse([first, last], { playback_rate: 1 }), false);
   assert.equal(parse([first, last], { object: original.object, source: null }), false);
   for (const curve of [[], [first], [{ ...first, out_frame: 1 }, last], [first, { ...last, out_frame: 89 }],
-    [first, { ...first }, last], [first, { out_frame: 8, source_ticks: 5000 }, last],
+    [first, { ...first }, last], [first, { out_frame: 8, source_ticks: 1500 }, last],
     [{ ...first, source_ticks: 9000 }, last], [first, { ...last, source_ticks: 93000 }],
     [{ ...first, easing: [0, -1, 1, 1] }, last], [{ ...first, easing: "unknown" }, last]]) {
     assert.equal(parse(curve), false, JSON.stringify(curve));

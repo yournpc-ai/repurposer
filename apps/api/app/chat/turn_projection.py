@@ -45,6 +45,7 @@ _VERBS = (
     (("extract_subject",), "人像抠像", "Cut out subject"),
     (("scene_program",), "制作动效", "Build motion scene"),
     (("color_grade",), "画面调色", "Color grade"),
+    (("post_process",), "光学与介质后处理", "Post-processing"),
     (("text", "subtitle", "caption"), "调整字幕", "Edit text"),
     (("trim", "split", "speed", "transition"), "剪辑节奏", "Trim and pace"),
     (("shape", "mask", "animate", "layer"), "精修画面", "Refine visuals"),
@@ -97,6 +98,56 @@ def append_call(items, row_id, frame, start, zh):
         else start + (frame.get("duration_ms") or 0)
     )
     run["elapsed_ms"] = max(run["elapsed_ms"], end - run["started_at_ms"])
+
+
+def _fold_recovered_internal_failures(items, turn_status, zh):
+    """Hide self-healed internal tool failures from the user-facing WorkFold.
+
+    Developer audit evidence remains persisted in DB / activity_forensics.
+    Paid/delivery media receipts and terminal unrecovered failures stay visible.
+    """
+    flat: list[tuple[int, int, dict]] = []
+    for item_idx, item in enumerate(items):
+        if item.get("kind") == "action_run":
+            for call_idx, call in enumerate(item.get("calls") or []):
+                flat.append((item_idx, call_idx, call))
+    if not flat:
+        return items
+
+    last_progress_pos = -1
+    for pos, (_, _, call) in enumerate(flat):
+        if call.get("status") in ("completed", "active", "awaiting_approval"):
+            last_progress_pos = pos
+
+    turn_settled_ok = turn_status in ("completed", "streaming_final", "awaiting_user_reply")
+    hide: set[tuple[int, int]] = set()
+    for pos, (item_idx, call_idx, call) in enumerate(flat):
+        if call.get("status") != "failed":
+            continue
+        if call.get("receipt"):
+            continue
+        if turn_settled_ok or pos < last_progress_pos:
+            hide.add((item_idx, call_idx))
+
+    if not hide:
+        return items
+
+    cleaned = []
+    sep = "、" if zh else ", "
+    for item_idx, item in enumerate(items):
+        if item.get("kind") != "action_run":
+            cleaned.append(item)
+            continue
+        kept = [
+            call for call_idx, call in enumerate(item.get("calls") or [])
+            if (item_idx, call_idx) not in hide
+        ]
+        if not kept:
+            continue
+        item["calls"] = kept
+        item["summary"] = sep.join(dict.fromkeys(c["label"] for c in kept))
+        cleaned.append(item)
+    return cleaned
 
 
 def seal(items, status="done"):
@@ -293,6 +344,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             for s in steps or []
         ]
     if items or steps or status == "working" or turn.get("final_reply") is not None:
+        items = _fold_recovered_internal_failures(items, status, zh)
         inline = (turn.get("active_dock") or {}).get("inline")
         collapsed = status in ("completed", "streaming_final") or (
             status == "awaiting_user_reply" and not inline

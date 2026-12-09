@@ -283,36 +283,67 @@ def inspect_delivery_signals(path: Path, spec: dict[str, Any]) -> list[dict[str,
               (issue.code != "AUDIO_CLIPPED" or audio.clipped_sample_ratio >= 0.01)]
     with av.open(str(path)) as container:
         stream = container.streams.video[0]
+        raw_fps = spec.get("fps")
+        fps_spec = (
+            float(raw_fps["num"]) / max(1.0, float(raw_fps["den"]))
+            if isinstance(raw_fps, dict) and raw_fps.get("num")
+            else float(stream.average_rate or 30.0)
+        )
+        expected_frames = int(spec["duration_frames"])
+        # Sample every ~0.5s across the ENTIRE film (instead of stopping at frame 2) so mid-film
+        # black gaps or truncated tails cannot slip past the delivery sanity check.
+        check_stride = max(1, int(round(fps_spec * 0.5)))
         first = None
         all_black = True
         identical = True
         count = 0
+        black_run_start: int | None = None
+        longest_black_run_frames = 0
+        longest_black_window: tuple[float, float] | None = None
         for frame in container.decode(stream):
-            # Area scaling limits decode work on a long freeze and suppresses single-pixel
-            # coding noise. Compare to the first picture to retain a slow fade or slide.
+            idx = count
+            count += 1
+            # Inspect every frame until both whole-film defects are disproved, then inspect every stride frame.
+            if not all_black and not identical and (idx % check_stride != 0) and idx < expected_frames - 1:
+                continue
             scale = min(1.0, 640 / max(frame.width, frame.height))
             rgb = frame.reformat(width=max(1, round(frame.width * scale)),
                                  height=max(1, round(frame.height * scale)), format="rgb24",
                                  interpolation="AREA").to_ndarray()
-            count += 1
+            is_black = int(np.max(rgb)) <= 8
             if all_black:
-                all_black = int(np.max(rgb)) <= 8
+                all_black = is_black
             if first is None:
                 first = rgb.astype(np.int16)
             elif identical:
                 delta = np.abs(first - rgb)
-                # A tiny high-contrast action matters even when the frame mean barely
-                # changes. A change of one or two levels near an H.264 edge does not.
                 identical = (delta.max() < 24 and np.count_nonzero(delta > 10) < 12
                              and delta.mean() < 0.7)
-            # A visible frame and a change anywhere disprove both whole-film defects.
-            if not all_black and not identical:
-                break
-        else:
-            if not count or count + 1 < int(spec["duration_frames"]):
-                issues.append({"code": "VIDEO_DECODE_FAILED", "observed": f"Only {count} frames decoded."})
-            elif all_black:
-                issues.append({"code": "VIDEO_BLACK", "observed": f"All {count} decoded frames are black."})
-            elif identical and count > 1:
-                issues.append({"code": "VIDEO_FROZEN", "observed": f"No visible picture change in {count} decoded frames."})
+            if is_black:
+                if black_run_start is None:
+                    black_run_start = idx
+                span = idx - black_run_start + 1
+                if span > longest_black_run_frames:
+                    longest_black_run_frames = span
+                    longest_black_window = (round(black_run_start / fps_spec, 2), round((idx + 1) / fps_spec, 2))
+            else:
+                black_run_start = None
+        if not count or count + 1 < expected_frames:
+            issues.append({"code": "VIDEO_DECODE_FAILED", "observed": f"Only {count} frames decoded (expected {expected_frames})."})
+        elif all_black:
+            issues.append({"code": "VIDEO_BLACK", "observed": f"All {count} decoded frames are black."})
+        elif identical and count > 1:
+            issues.append({"code": "VIDEO_FROZEN", "observed": f"No visible picture change in {count} decoded frames."})
+        elif (
+            expected_frames >= int(round(fps_spec * 4.0))
+            and longest_black_run_frames >= int(round(fps_spec * 2.0))
+            and longest_black_window is not None
+        ):
+            issues.append({
+                "code": "VIDEO_BLACK_GAP",
+                "observed": (
+                    f"Sustained black picture gap detected between {longest_black_window[0]}s and "
+                    f"{longest_black_window[1]}s ({longest_black_run_frames} frames)."
+                ),
+            })
     return issues

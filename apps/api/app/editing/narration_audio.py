@@ -5,7 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from app.editing.alignment import NarrationPayload, narration_words, project_word_timings
-from app.editing.caption_timing import chunk_timed_words
+from app.editing.caption_timing import chunk_timed_words, detect_text_language, format_caption_punctuation
 from app.editing.edits import AddClip, AddTrack, BindSource, Op
 from app.editing.schemas import (
     AudioObject,
@@ -22,16 +22,69 @@ from app.editing.schemas import (
 from app.editing.timing import SOURCE_TIMEBASE, output_ticks_to_source_ticks, seconds_to_ticks, source_ticks_to_output_ticks
 
 
-def aligned_caption_cues(clip: Clip, ruler: dict, *, timebase: int, alignment=None) -> list[dict]:
+def _align_word_timings_to_display(
+    tokens: list[dict[str, Any]],
+    display_text: str,
+    *,
+    start: int,
+    timebase: int,
+    language: str,
+) -> list[dict[str, Any]]:
+    """Map acoustic word edges onto character offsets in the broadcast-formatted caption."""
+    timings: list[dict[str, Any]] = []
+    cursor = 0
+    length = len(display_text)
+    for word in tokens:
+        cleaned_tok = format_caption_punctuation(word["text"], language=language).strip()
+        if not cleaned_tok:
+            continue
+        while cursor < length and display_text[cursor].isspace():
+            cursor += 1
+        at = display_text.find(cleaned_tok, cursor)
+        if at >= 0:
+            t_start, t_end = at, at + len(cleaned_tok)
+        else:
+            visible = [ch for ch in cleaned_tok if not ch.isspace()]
+            first_pos: int | None = None
+            scan = cursor
+            for ch in visible:
+                pos = display_text.find(ch, scan)
+                if pos < 0:
+                    first_pos = None
+                    break
+                if first_pos is None:
+                    first_pos = pos
+                scan = pos + 1
+            if first_pos is None:
+                continue
+            t_start, t_end = first_pos, scan
+        cursor = t_end
+        timings.append({
+            "start_s": (seconds_to_ticks(word["start_s"], timebase) - start) / timebase,
+            "end_s": (seconds_to_ticks(word["end_s"], timebase) - start) / timebase,
+            "text_start": t_start,
+            "text_end": t_end,
+        })
+    return timings
+
+
+def aligned_caption_cues(
+    clip: Clip, ruler: dict, *, timebase: int, alignment=None, portrait: bool = False,
+) -> list[dict]:
     """Create native subtitle cues from the same absolute word edges exposed to the editor."""
     cues = []
+    chunk_kwargs = (
+        {"max_chars": 24, "max_words": 4, "max_cjk_chars": 11, "verbatim": True}
+        if portrait
+        else {"verbatim": True}
+    )
     for sentence in ruler["sentences"]:
         words = sentence["words"]
         first = 0
         # Keep long acoustic gaps clear even inside one grammatical sentence.
         boundaries = [i for i in range(1, len(words)) if words[i]["gap_before_s"] >= 1.0]
         for boundary in [*boundaries, len(words)]:
-            for phrase in chunk_timed_words(words[first:boundary], verbatim=True):
+            for phrase in chunk_timed_words(words[first:boundary], **chunk_kwargs):
                 count = len(phrase.word_timings)
                 tokens = words[first:first + count]
                 first += count
@@ -40,7 +93,9 @@ def aligned_caption_cues(clip: Clip, ruler: dict, *, timebase: int, alignment=No
                 text_start = tokens[0]["text_offset"] + leading
                 start = seconds_to_ticks(tokens[0]["start_s"], timebase)
                 end = seconds_to_ticks(max(w["end_s"] for w in tokens), timebase)
-                if end <= start or not phrase.text:
+                lang = detect_text_language(phrase.text)
+                display_text = format_caption_punctuation(phrase.text, language=lang)
+                if end <= start or not display_text:
                     continue
                 common = dict(
                     alignment=alignment.algorithm if alignment else "faster-whisper-source-v1",
@@ -61,19 +116,12 @@ def aligned_caption_cues(clip: Clip, ruler: dict, *, timebase: int, alignment=No
                         **common, snapshot_id=clip.source.snapshot_id, snapshot_digest=clip.source.snapshot_digest,
                         source_range=TimeRange(start=tokens[0]["source_start_tick"],
                                                end=max(w["source_end_tick"] for w in tokens)),
-                        source_text_digest=speech_text_digest(phrase.text),
+                        source_text_digest=speech_text_digest(display_text),
                     )
-                timings = []
-                for word in tokens:
-                    token = word["text"]
-                    offset = word["text_offset"] - text_start
-                    timings.append({
-                        "start_s": (seconds_to_ticks(word["start_s"], timebase) - start) / timebase,
-                        "end_s": (seconds_to_ticks(word["end_s"], timebase) - start) / timebase,
-                        "text_start": offset + len(token) - len(token.lstrip()),
-                        "text_end": offset + len(token.rstrip()),
-                    })
-                cues.append({"sentence_id": sentence["sentence_id"], "text": phrase.text, "output_start": start,
+                timings = _align_word_timings_to_display(
+                    tokens, display_text, start=start, timebase=timebase, language=lang,
+                )
+                cues.append({"sentence_id": sentence["sentence_id"], "text": display_text, "output_start": start,
                              "output_end": end, "caption": derivation, "word_timings": timings})
     return cues
 
@@ -124,7 +172,13 @@ def aligned_dialogue_ops(
     ops.append(AddClip(op="add_clip", track_id="trk_dialogue", clip=clip))
     if captions:
         ruler = project_word_timings(clip, payload.sentences, timebase=rate)
-        cues = aligned_caption_cues(clip, ruler, timebase=rate, alignment=alignment)
+        cues = aligned_caption_cues(
+            clip,
+            ruler,
+            timebase=rate,
+            alignment=alignment,
+            portrait=content.settings.height > content.settings.width,
+        )
         if cues:
             caption_ops, _ = insert_aligned_captions_ops(
                 content, audio_clip=clip, cues=cues, id_prefix=clip_id.removeprefix("clp_"), preset_id="karaoke_focus",

@@ -351,7 +351,7 @@ async def test_uploaded_audio_freezes_asr_words_for_caption_insertion(database, 
         clip = Clip(clip_id="recording", range=window, object=AudioObject(kind="audio", object_id="vo"),
                     source={"snapshot_id": measured.id, "snapshot_digest": measured.digest, "source_range": window})
         cues = await _resolve_aligned_caption_cues(db, await db.get(Project, project_id), content, clip)
-        assert len(cues) >= 2 and " ".join(c["text"] for c in cues) == script
+        assert len(cues) >= 2 and " ".join(c["text"] for c in cues) == "One measured phrase ends here then the next one follows the silence"
         for cue in cues:
             assert cue["caption"].alignment == "faster-whisper-source-v1"
             assert cue["caption"].snapshot_id == measured.id

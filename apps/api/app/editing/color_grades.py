@@ -12,6 +12,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.editing.post_process import (
+    PostProcessCaptionScope,
+    SurfaceTextureKind,
+    normalize_post_process_fields,
+)
+
 ColorGradePresetId = Literal[
     "fuji_classic",
     "kodak_warm",
@@ -27,7 +33,7 @@ ColorGradePresetId = Literal[
 
 
 class ColorGrade(BaseModel):
-    """Deterministic parameterized color grade for composition or single clip."""
+    """Deterministic parameterized color grade & unified post-processing optics for composition or single clip."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -47,6 +53,15 @@ class ColorGrade(BaseModel):
     highlights_tint: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None)
     halation: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
     chromatic_aberration: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    bloom: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    bloom_threshold: float = Field(default=0.72, ge=0.30, le=0.98, allow_inf_nan=False, exclude_if=lambda v: v == 0.72)
+    anamorphic_streak: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    anamorphic_tint: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", exclude_if=lambda v: v is None)
+    surface_texture: SurfaceTextureKind = Field(default="none", exclude_if=lambda v: v == "none")
+    surface_opacity: float = Field(default=0.0, ge=0.0, le=0.5, allow_inf_nan=False, exclude_if=lambda v: v == 0.0)
+    caption_scope: PostProcessCaptionScope = Field(
+        default="exempt_captions", exclude_if=lambda v: v == "exempt_captions"
+    )
 
 
 COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, Any]] = {
@@ -102,6 +117,8 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, Any]] = {
         "vignette": 0.08,
         "grain": 0.1,
         "halation": 0.18,
+        "bloom": 0.18,
+        "bloom_threshold": 0.74,
     },
     "editorial_mono": {
         "intensity": 1.0,
@@ -149,6 +166,8 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, Any]] = {
         "s_curve": 0.25,
         "highlights_tint": "#FFD48A",
         "halation": 0.42,
+        "bloom": 0.22,
+        "bloom_threshold": 0.76,
     },
     "vintage_vhs": {
         "intensity": 0.9,
@@ -176,6 +195,9 @@ COLOR_GRADE_PRESETS: dict[ColorGradePresetId, dict[str, Any]] = {
         "highlights_tint": "#FF75D8",
         "halation": 0.48,
         "chromatic_aberration": 0.32,
+        "bloom": 0.32,
+        "bloom_threshold": 0.7,
+        "anamorphic_streak": 0.24,
     },
 }
 
@@ -276,20 +298,25 @@ COLOR_GRADE_CATALOG: dict[ColorGradePresetId, dict[str, Any]] = {
         "category": "stylized",
         "moods": ["electric", "futuristic", "kinetic"],
         "energy": "high",
-        "summary": "Punchy dark contrast with cool cyan-magenta shift and high chroma for night city edits.",
+        "summary": "Punchy dark contrast with cool cyan-magenta shift, luminance bloom, and horizontal streaks for night city edits.",
         "use_for": ["Night city b-roll", "Electronic beat cuts", "Gaming and AI reels"],
-        "avoid": ["Natural skin-tone interviews"],
+        "avoid": ["Natural skin-tone interviews", "Swiss minimalist typography", "SaaS UI walkthroughs"],
     },
 }
 
 
+def normalize_color_grade_fields(fields: dict[str, Any]) -> dict[str, Any]:
+    """Ensure surface_texture and surface_opacity stay mutually coherent."""
+    return normalize_post_process_fields(fields)
+
+
 def color_grade_from_preset(
     preset_id: ColorGradePresetId,
-    **overrides: float | None,
+    **overrides: Any,
 ) -> ColorGrade:
     """Expand a registered preset into deterministic ColorGrade parameters."""
     base = dict(COLOR_GRADE_PRESETS[preset_id])
     for key, value in overrides.items():
         if value is not None:
             base[key] = value
-    return ColorGrade(preset_id=preset_id, **base)
+    return ColorGrade(preset_id=preset_id, **normalize_color_grade_fields(base))

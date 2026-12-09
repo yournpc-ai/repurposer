@@ -1072,6 +1072,7 @@ class MiniMaxClient:
         prompt: str,
         aspect_ratio: str = "1:1",
         response_format: str = "base64",
+        subject_reference_image: str | None = None,
     ) -> list[str]:
         """Generate one image-01 request with a single non-idempotent POST.
 
@@ -1079,17 +1080,24 @@ class MiniMaxClient:
         or response-decoding failures therefore have an unconfirmed outcome:
         surface that fact instead of blindly submitting another paid request.
         Returns base64 strings or URLs depending on ``response_format``.
+        When ``subject_reference_image`` is provided (data URI or URL), sends
+        MiniMax ``subject_reference`` (``type="character"``) for face/character
+        identity preservation.
         """
         if not self.generation_api_key:
             raise MediaGenerationRejected("MINIMAX_GENERATION_API_KEY not configured")
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": "image-01",
             "prompt": prompt,
             "aspect_ratio": aspect_ratio,
             "n": 1,
             "response_format": response_format,
         }
+        if subject_reference_image:
+            payload["subject_reference"] = [
+                {"type": "character", "image_file": subject_reference_image}
+            ]
 
         try:
             async with _pooled_client() as client:

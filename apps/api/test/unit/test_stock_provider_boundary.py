@@ -199,3 +199,84 @@ async def test_commons_video_snapshot(tmp_path, monkeypatch, suffix, codec, mime
     assert facts["duration_seconds"] == pytest.approx(1, abs=0.2)
     assert (snapshot.meta["media"]["width"], snapshot.meta["media"]["height"]) == (64, 48)
     assert [call.kwargs["content_type"] for call in save.await_args_list] == [mime, mime]
+
+
+def test_commons_quality_and_orientation_filter():
+    def _page(pageid, w, h, *, thumb=None):
+        info = {
+            "descriptionurl": f"https://commons.wikimedia.org/wiki/File:P{pageid}.jpg",
+            "url": f"https://upload.wikimedia.org/wikipedia/commons/p{pageid}.jpg",
+            "width": w,
+            "height": h,
+            "extmetadata": {
+                "Artist": {"value": "Photographer"},
+                "LicenseShortName": {"value": "CC0"},
+                "LicenseUrl": {"value": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"},
+            },
+        }
+        if thumb:
+            info["thumburl"] = thumb
+        return {"pageid": pageid, "title": f"File:P{pageid} (Unsplash).jpg", "imageinfo": [info]}
+
+    wide = stock._commons_member(
+        _page(1, 3000, 2000, thumb="https://upload.wikimedia.org/wikipedia/commons/thumb/p1/1920px-p1.jpg"),
+        orientation="landscape",
+        enforce_quality=True,
+    )
+    assert wide.media_url.endswith("/1920px-p1.jpg")
+    assert stock._wikimedia_thumb_url(wide.media_url).endswith("/480px-p1.jpg")
+
+    with pytest.raises(stock.StockMediaError):
+        stock._commons_member(_page(2, 1080, 1920), orientation="landscape", enforce_quality=True)
+    with pytest.raises(stock.StockMediaError):
+        stock._commons_member(_page(3, 640, 400), orientation="landscape", enforce_quality=True)
+
+    tall = stock._commons_member(_page(4, 1080, 1920), orientation="portrait", enforce_quality=True)
+    assert tall.provider_id == "4"
+
+
+@pytest.mark.asyncio
+async def test_commons_search_prioritizes_unsplash_cc0_and_builds_contact_sheet(monkeypatch):
+    import io
+    from PIL import Image
+
+    def _page(pageid, title):
+        return {
+            "pageid": pageid,
+            "title": title,
+            "imageinfo": [{
+                "descriptionurl": f"https://commons.wikimedia.org/wiki/File:P{pageid}.jpg",
+                "url": f"https://upload.wikimedia.org/wikipedia/commons/p{pageid}.jpg",
+                "thumburl": f"https://upload.wikimedia.org/wikipedia/commons/thumb/p{pageid}/1920px-p{pageid}.jpg",
+                "width": 2400,
+                "height": 1600,
+                "extmetadata": {
+                    "Artist": {"value": "Unsplash Author"},
+                    "LicenseShortName": {"value": "CC0"},
+                    "LicenseUrl": {"value": "https://creativecommons.org/publicdomain/zero/1.0/"},
+                },
+            }],
+        }
+
+    queries = []
+
+    async def fake_commons_pages(**params):
+        queries.append(params["gsrsearch"])
+        if params["gsrsearch"].startswith("Unsplash "):
+            return [_page(10, "File:Golden Sunset (Unsplash).jpg"), _page(11, "File:Forest Road (Unsplash).jpg")]
+        return [_page(10, "File:Golden Sunset (Unsplash).jpg"), _page(12, "File:Mountain Dawn.jpg")]
+
+    monkeypatch.setattr(stock, "_commons_pages", fake_commons_pages)
+    members = await stock._search("wikimedia", "autumn sunset", "image", orientation="landscape")
+    assert queries[0].startswith("Unsplash autumn sunset")
+    assert [m.provider_id for m in members] == ["10", "11", "12"]
+
+    buf = io.BytesIO()
+    Image.new("RGB", (320, 180), (180, 110, 60)).save(buf, format="JPEG")
+    sample_jpeg = buf.getvalue()
+    monkeypatch.setattr(stock, "fetch_candidate_thumbnail", AsyncMock(return_value=sample_jpeg))
+    rows = [{**asdict(m), "member_index": i, "attribution": m.attribution} for i, m in enumerate(members)]
+    sheets = await imports.build_stock_contact_sheet(rows, topic="autumn sunset", orientation="landscape")
+    assert len(sheets) == 1
+    assert sheets[0].data_url.startswith("data:image/jpeg;base64,")
+    assert "#0, #1, #2" in sheets[0].caption

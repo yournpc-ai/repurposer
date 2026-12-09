@@ -5,7 +5,9 @@ import { analyzeAcoustics, createNoise, oscillatorSample, renderGraph } from "./
 import { SAMPLE_RATE, type SoundGraph } from "./types.js";
 
 import {
+  CUSTOM_GRAPH_RECIPE_ID,
   SOUND_RECIPES,
+  synthesizeCustomWav,
   synthesizeSound,
   canonicalSoundSpecJson,
   synthesizeWav,
@@ -237,5 +239,47 @@ describe("DSP reference signals", () => {
     padded.set(short);
     assert.equal(loudness(short), loudness(padded));
     assert.ok(Math.abs(loudness(short) + 26) < 0.15);
+  });
+
+  it("synthesizes freeform custom SoundGraph with modal metallic impact deterministically", () => {
+    const graph: SoundGraph = {
+      durationMs: 520,
+      drive: 0.4,
+      reverb: { predelayMs: 4, decaySec: 0.45, dampHz: 4200, mix: 0.18 },
+      layers: [
+        {
+          kind: "oscillator",
+          waveform: "sine",
+          freqStart: 155,
+          freqEnd: 34,
+          pitchDecayRate: 22,
+          gain: 0.9,
+          envelope: { attackMs: 1.5, decayMs: 240, releaseMs: 30 },
+        },
+        {
+          kind: "modal",
+          freqStart: 580,
+          ratios: [1, 2.76, 5.4, 8.93],
+          amps: [1, 0.7, 0.42, 0.25],
+          decaysMs: [180, 120, 75, 45],
+          strike: 0.45,
+          gain: 0.75,
+          envelope: { attackMs: 0.8, decayMs: 260, releaseMs: 20 },
+          pan: { start: -0.12, end: 0.12 },
+        },
+      ],
+    };
+    const first = synthesizeCustomWav({ graph, seed: 2026 });
+    const second = synthesizeCustomWav({ graph, seed: 2026 });
+    assert.equal(first.spec.recipe_id, CUSTOM_GRAPH_RECIPE_ID);
+    assert.equal(canonicalSoundSpecJson(first.spec), canonicalSoundSpecJson(second.spec));
+    assert.deepEqual(first.wav, second.wav);
+    assert.ok(first.acoustics.peak_dbfs <= -0.45, `peak=${first.acoustics.peak_dbfs}`);
+    assert.ok(first.acoustics.peak_offset_ms < 80, `peak_offset=${first.acoustics.peak_offset_ms}`);
+    const subOnly = synthesizeCustomWav({ graph: { ...graph, layers: [graph.layers[0]] }, seed: 2026 });
+    assert.ok(
+      first.acoustics.spectral_centroid_hz > subOnly.acoustics.spectral_centroid_hz * 1.5,
+      `modal centroid=${first.acoustics.spectral_centroid_hz} vs subOnly=${subOnly.acoustics.spectral_centroid_hz}`,
+    );
   });
 });

@@ -289,30 +289,54 @@ def _energy_sections(rms: np.ndarray, duration: float) -> list[dict]:
     ]
 
 
-def audio_profile_summary(profile: dict, start: float = 0, end: float | None = None, *, limit: int = 8) -> dict:
-    """Bound agent evidence to the half-open source window. Full waveform stays in metadata."""
+def audio_profile_summary(
+    profile: dict,
+    start: float = 0,
+    end: float | None = None,
+    *,
+    limit: int = 8,
+    min_strength: float = 0.0,
+) -> dict:
+    """Bound agent evidence to the half-open source window while honestly reporting full density."""
     if end is None:
         end = profile["duration_s"]
-    onsets = [{**point, "idx": idx} for idx, point in enumerate(profile["onsets"])
-              if start <= point["t"] < end]
+    all_onsets = profile.get("onsets") or []
+    onsets = [
+        {**point, "idx": idx}
+        for idx, point in enumerate(all_onsets)
+        if start <= point["t"] < end and point["strength"] >= min_strength
+    ]
     selected = onsets
     if len(onsets) > limit:
         # Each detector event is already a local flux maximum. Give every
         # occupied time window its strongest event before taking runners-up.
         windows = [[] for _ in range(limit)]
+        span = max(1e-6, end - start)
         for point in onsets:
-            bucket = min(limit - 1, int((point["t"] - start) * limit / (end - start)))
+            bucket = min(limit - 1, int((point["t"] - start) * limit / span))
             windows[bucket].append(point)
         ranked = [sorted(window, key=lambda p: (-p["strength"], p["idx"])) for window in windows]
         candidates = sorted((rank, -point["strength"], point["idx"], point)
                             for window in ranked for rank, point in enumerate(window))
         selected = sorted((entry[-1] for entry in candidates[:limit]), key=lambda p: p["idx"])
-    result = {"clock": "source_seconds", "onset_count": len(onsets), "onsets": selected}
+    result = {
+        "clock": "source_seconds",
+        "total_onset_count": len(all_onsets),
+        "onset_count": len(onsets),
+        "onsets_truncated": len(onsets) > len(selected),
+        "onsets": selected,
+    }
     for key in ("valleys", "silences", "sections"):
-        intervals = [
-            {**p, "start": max(start, p["start"]), "end": min(end, p["end"])}
-            for p in profile[key] if p["start"] < end and p["end"] > start
-        ]
+        intervals = []
+        for p in profile.get(key) or []:
+            if p["start"] < end and p["end"] > start:
+                s0, s1 = max(start, p["start"]), min(end, p["end"])
+                item = {**p, "start": s0, "end": s1}
+                if key == "sections":
+                    sec_count = sum(1 for o in all_onsets if s0 <= o["t"] < s1)
+                    item["onset_count"] = sec_count
+                    item["onsets_per_sec"] = round(sec_count / max(1e-3, s1 - s0), 2)
+                intervals.append(item)
         result[key] = intervals[:limit]
         result[key + "_count"] = len(intervals)
     return result
@@ -324,13 +348,18 @@ def working_audio_profile_summary(
     window_seconds: float = 45.0,
     limit: int = 24,
 ) -> dict:
-    """Return dense measured onsets for the front working window while preserving full-track sections."""
+    """Return macro structure with honest onset density so the model knows when to zoom via inspect_clip."""
     duration_s = float(profile.get("duration_s") or 0.0)
     window_end = min(duration_s, window_seconds) if duration_s > window_seconds else None
     summary = audio_profile_summary(profile, 0.0, window_end, limit=limit)
     if window_end is not None:
-        sections = profile.get("sections") or []
-        summary["sections"] = sections[:limit]
-        summary["sections_count"] = len(sections)
+        all_onsets = profile.get("onsets") or []
+        sections = []
+        for p in (profile.get("sections") or [])[:limit]:
+            s0, s1 = p["start"], p["end"]
+            sec_count = sum(1 for o in all_onsets if s0 <= o["t"] < s1)
+            sections.append({**p, "onset_count": sec_count, "onsets_per_sec": round(sec_count / max(1e-3, s1 - s0), 2)})
+        summary["sections"] = sections
+        summary["sections_count"] = len(profile.get("sections") or [])
         summary["onset_window_seconds"] = [0.0, round(window_end, 3)]
     return summary

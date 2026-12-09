@@ -13,7 +13,7 @@ def test_flagship_registration_and_screenshots(tmp_path):
     assert set(SCENARIOS) == {f"CASE-{n:02d}" for n in range(1, 9)}
     assert all(len(case.turns) == 4 for case in SCENARIOS.values())
     assert [SCENARIOS[k].skill for k in ("CASE-02", "CASE-03", "CASE-05")] == [
-        "feed-talking-head", "beat-vlog", "reference-recreator"
+        "feed-and-talking-head-craft", "beat-vlog", "reference-recreator"
     ]
     assert all("export_video" in case.expected_tools for case in SCENARIOS.values())
     assert SCENARIOS["CASE-01"].skill is None and "/" not in SCENARIOS["CASE-01"].turns[0]

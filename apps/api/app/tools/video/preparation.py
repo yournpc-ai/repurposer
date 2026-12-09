@@ -854,9 +854,9 @@ async def _snapshot_video_bytes(
 
     if media["has_audio"]:
         meta["audio_profile"] = await _source_audio_profile(db, asset, data, digest)
-        if asset is not None and duration_ticks <= 60 * SOURCE_TIMEBASE:
-            if "words" not in (asset.meta or {}):
-                # Generated library clips can already be complete before their first ASR read.
+        if asset is not None:
+            if "words" not in (asset.meta or {}) and duration_ticks <= 300 * SOURCE_TIMEBASE:
+                # Generated library clips and long talking-head uploads may not yet have ASR words cached.
                 from tempfile import NamedTemporaryFile
                 from app.providers.asr import transcribe
 
@@ -869,7 +869,8 @@ async def _snapshot_video_bytes(
                         speech = await asyncio.to_thread(transcribe, Path(local.name))
                     asset.transcript = speech["transcript"]
                     asset.meta = {**(asset.meta or {}), "words": speech["words"], "language": speech["language"]}
-            meta.update(transcript=asset.transcript, words=asset.meta["words"], language=asset.meta.get("language"))
+            if "words" in (asset.meta or {}):
+                meta.update(transcript=asset.transcript, words=asset.meta["words"], language=asset.meta.get("language"))
     if meta.get("origin") == "web_recording":
         media["duration_seconds"] = float(duration)
     identity = uuid5(identity or asset.id, "video-facts:" + canonical_json_hash(

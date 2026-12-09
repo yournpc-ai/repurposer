@@ -216,8 +216,8 @@ async def test_managed_promo_reads_upstream_gallery_and_pins_release(tmp_path, m
 
     option = get_builtin_skill_option("promo-video")
     assert option.name == "video-shotcraft"
-    text_option = get_builtin_skill_option("kinetic-typography", version="1.0.0")
-    assert text_option.reference.skill_id == "kinetic-typography"
+    text_option = get_builtin_skill_option("beat-vlog", version="1.0.0")
+    assert text_option.reference.skill_id == "beat-vlog"
     assert text_option.reference.version == "1.0.0"
     with pytest.raises(SkillResolutionError, match="unavailable"):
         get_builtin_skill_option("unknown-skill", version="1.0.0")
@@ -400,12 +400,10 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 @pytest.mark.parametrize(("skill_id", "version", "capability"), [
-    ("feed-talking-head", "1.0.0", "timed_captions"),
     ("pro-interview-cut", "1.0.0", "narration_alignment"),
     ("story-talking-head", "1.0.0", "mixed_real_video"),
     ("vox-editorial-explainer", "1.0.0", "narration_alignment"),
     ("paper-collage-explainer", "1.0.0", "native_motion_graphics"),
-    ("kinetic-typography", "1.0.0", "edit_text"),
     ("minimalist-product-ad", "1.0.0", "website_capture"),
     ("beat-vlog", "1.0.0", "mixed_real_video"),
     ("reference-recreator", "1.0.0", "probe_reference_video"),
@@ -431,7 +429,7 @@ async def test_load_skill_respects_pinned_selection_and_version():
     bound = BuiltInSkillReference(kind="builtin", skill_id="story-talking-head", version="1.0.0")
     turn = SimpleNamespace(explicit_skill=bound, _skill_package_sessions={})
     project = SimpleNamespace(user_id=uuid4())
-    wrong = await load_skill_seat(None, project, turn, LoadSkillArgs(skill_id="feed-talking-head"))
+    wrong = await load_skill_seat(None, project, turn, LoadSkillArgs(skill_id="beat-vlog"))
     assert not wrong.ok
     result = await load_skill_seat(None, project, turn, LoadSkillArgs(skill_id=bound.skill_id))
     import json

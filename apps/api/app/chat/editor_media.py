@@ -200,7 +200,11 @@ async def _visual_requests(db, project, opening, name, shots):
     from app.editing.sources import snapshot_accessible_in_project
     from app.models.tables import Asset, SourceSnapshot
     from app.tools.video.preparation import frozen_source_lines
-    from app.tools.video.visual_assets import SceneAssetSpec, preflight_scene_svgs
+    from app.tools.video.visual_assets import (
+        SceneAssetSpec,
+        output_constraints_for_ratio,
+        preflight_scene_svgs,
+    )
 
     requests = []
     for shot in shots:
@@ -223,9 +227,36 @@ async def _visual_requests(db, project, opening, name, shots):
                              "model": settings.minimax_video_model, "duration": shot.duration,
                              "generate_audio": shot.generate_audio, "ratio": shot.ratio})
             continue
-        source = ({"kind": "controlled_svg", "program": shot.svg} if shot.svg else
-                  {"kind": "minimax_image", "prompt": prompt})
-        spec = SceneAssetSpec(scene_id="editor_image", intent=shot.subject, source=source)
+        image_refs = []
+        if shot.svg:
+            source = {"kind": "controlled_svg", "program": shot.svg}
+        else:
+            source = {"kind": "minimax_image", "prompt": prompt}
+            if shot.ratio != "16:9":
+                source["aspect_ratio"] = shot.ratio
+            if shot.subject_reference_id is not None:
+                ref_frame = await db.get(SourceSnapshot, shot.subject_reference_id)
+                if not snapshot_accessible_in_project(
+                    ref_frame, owner_id=project.user_id, project_id=project.id, kind="image"
+                ):
+                    raise ValueError("Select a portrait reference image from your library or this project.")
+                ref_asset = await db.get(Asset, ref_frame.asset_id) if ref_frame.asset_id else None
+                ref_title = (ref_asset.display_name if ref_asset else None) or (ref_frame.meta or {}).get("title")
+                source["subject_reference_key"] = ref_frame.storage_key
+                source["subject_reference_digest"] = ref_frame.digest
+                image_refs.append({
+                    "role": "subject_reference",
+                    "snapshot_id": str(ref_frame.id),
+                    "digest": ref_frame.digest,
+                    "asset_id": str(ref_asset.id) if ref_asset else None,
+                    "title": sanitize_focus_text(ref_title, max_len=100) or "Portrait",
+                })
+        spec = SceneAssetSpec(
+            scene_id="editor_image",
+            intent=shot.subject,
+            source=source,
+            output=output_constraints_for_ratio(shot.ratio),
+        )
         basis = {"user_words": [opening.content], "scene_roles": {spec.scene_id: opening.content}}
         if shot.evidence_snapshot_id:
             evidence = await db.get(SourceSnapshot, shot.evidence_snapshot_id)
@@ -237,7 +268,9 @@ async def _visual_requests(db, project, opening, name, shots):
             basis["source_evidence"] = "\n".join(line["text"] for line in lines)[:4000]
         preflight_scene_svgs([spec])
         requests.append({"scene": spec.model_dump(mode="json"), "review_basis": basis,
-                         "direction": direction, "prompt": prompt})
+                         "direction": direction, "prompt": prompt,
+                         **({"references": image_refs} if image_refs else {}),
+                         **({"ratio": shot.ratio} if shot.ratio != "16:9" else {})})
     return {"shots": requests}
 
 
@@ -252,11 +285,21 @@ def _visual_question(params, estimate, zh):
                             if (value := sanitize_focus_text(direction[name], max_len=limit)))
         camera = sanitize_focus_text(direction["camera"], max_len=260) or ""
 
-        refs = ", ".join(("首帧" if ref["role"] == "first_frame" else "尾帧") + " " + ref["title"]
-                         if zh else ref["role"].replace("_", " ") + " " + ref["title"]
-                         for ref in shot.get("references", []))
+        refs = ", ".join(
+            (
+                "首帧" if ref["role"] == "first_frame"
+                else "尾帧" if ref["role"] == "last_frame"
+                else "人像参考"
+            ) + " " + ref["title"]
+            if zh else ref["role"].replace("_", " ") + " " + ref["title"]
+            for ref in shot.get("references", [])
+        )
         model = shot.get("model") or ("SVG" if shot["scene"]["source"]["kind"] == "controlled_svg" else "image-01")
-        spec = f"{model} · {shot['duration']}s · {shot['ratio']} · 768P" if "duration" in shot else model
+        spec = (
+            f"{model} · {shot['duration']}s · {shot['ratio']} · 768P"
+            if "duration" in shot
+            else (f"{model} · {shot['ratio']}" if shot.get("ratio") else model)
+        )
         if "generate_audio" in shot:
             if shot["generate_audio"]:
                 spec += " · " + ("带原声" if zh else "with audio")
@@ -439,7 +482,26 @@ async def _prepare_media_submission(
             or (pinned_digest is not None and parent.digest != pinned_digest)
         ):
             raise ValueError("Select an accessible fixed portrait image or video.")
-        return _PreparedMediaSubmission(params={"parent_snapshot_id": str(parent.id), "digest": parent.digest})
+        params = {
+            "parent_snapshot_id": str(parent.id),
+            "digest": parent.digest,
+            "output_style": args.output_style,
+            "silhouette_color": args.silhouette_color,
+            "outline_px": args.outline_px,
+            **({"tight_crop": True} if args.tight_crop else {}),
+        }
+        if args.at_seconds is not None:
+            if parent.kind != "video":
+                raise ValueError("at_seconds applies only to video sources.")
+            params["at_seconds"] = args.at_seconds
+        elif args.start_seconds is not None or args.end_seconds is not None:
+            if parent.kind != "video":
+                raise ValueError("start_seconds and end_seconds apply only to video sources.")
+            if args.start_seconds is not None:
+                params["start_seconds"] = args.start_seconds
+            if args.end_seconds is not None:
+                params["end_seconds"] = args.end_seconds
+        return _PreparedMediaSubmission(params=params)
     return _PreparedMediaSubmission(params=raw_params)
 
 
@@ -608,11 +670,17 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
 
 
 async def _sfx_spec(args, version):
-    from app.editing.catalog import SOUND_RECIPE_CATALOG, build_sound_spec
+    from app.editing.catalog import (
+        CUSTOM_GRAPH_RECIPE_ID,
+        SOUND_RECIPE_CATALOG,
+        build_custom_sound_spec,
+        build_sound_spec,
+    )
     from app.editing.store import content_of
     from app.models.tables import SourceSnapshot
 
     recipe_id = args.recipe_id
+    custom_graph = args.graph
     explicit_tune = args.tune.model_dump(exclude_none=True) if args.tune else {}
     tune = explicit_tune.copy()
     merged_params = dict(args.params or {})
@@ -632,17 +700,31 @@ async def _sfx_spec(args, version):
         origin = ((base_snap.meta or {}).get("origin") or {}) if base_snap else {}
         if origin.get("kind") != "sound_recipe":
             raise ValueError("The selected clip was not synthesized from a sound recipe.")
-        if recipe_id is None:
-            recipe_id = origin["recipe_id"]
-        if recipe_id == origin.get("recipe_id"):
+        if origin.get("recipe_id") == CUSTOM_GRAPH_RECIPE_ID and custom_graph is None and recipe_id is None:
+            custom_graph = origin.get("graph")
             tune = {**(origin.get("tune") or {}), **tune}
-            base_params = dict(origin.get("params") or {})
-            base_params.update(merged_params)
-            merged_params = base_params
             if seed is None:
                 seed = origin.get("seed")
+        else:
+            if recipe_id is None and custom_graph is None:
+                recipe_id = origin["recipe_id"]
+            if recipe_id == origin.get("recipe_id"):
+                tune = {**(origin.get("tune") or {}), **tune}
+                base_params = dict(origin.get("params") or {})
+                base_params.update(merged_params)
+                merged_params = base_params
+                if seed is None:
+                    seed = origin.get("seed")
+
+    if custom_graph is not None:
+        if args.target_duration_ms is not None and "length_scale" not in explicit_tune:
+            base_ms = float(custom_graph.get("durationMs") or 400)
+            if base_ms > 0:
+                tune["length_scale"] = args.target_duration_ms / base_ms
+        return build_custom_sound_spec(custom_graph, seed=seed, tune=tune)
+
     if not recipe_id:
-        raise ValueError("Specify a sound recipe_id or a base_clip_id to revise.")
+        raise ValueError("Specify a sound recipe_id, freeform graph, or a base_clip_id to revise.")
 
     if recipe_id not in SOUND_RECIPE_CATALOG:
         raise ValueError(f"Unknown sound recipe: {recipe_id}")
@@ -722,7 +804,8 @@ async def execute_generate_sfx(turn, args, composition, version):
         try:
             outputs.append(await synthesize_project_sfx(
                 owner_id=turn.user_id, project_id=turn.project.id, recipe_id=spec["recipe_id"],
-                params=spec["params"], **({"tune": spec["tune"]} if item.tune or item.base_clip_id or item.target_duration_ms else {}), seed=spec["seed"]))
+                params=spec["params"], graph=spec.get("graph"),
+                **({"tune": spec["tune"]} if item.tune or item.base_clip_id or item.target_duration_ms else {}), seed=spec["seed"]))
         except SfxSynthesisError as exc:
             failure = str(exc)
             break
@@ -749,10 +832,13 @@ async def execute_generate_sfx(turn, args, composition, version):
             candidate = content_of(version) if version else None
             sources, results, placed, playback = {}, [], [], []
             for index, (item, spec, output) in enumerate(zip(items, specs, outputs, strict=True)):
-                recipe = SOUND_RECIPE_CATALOG[spec["recipe_id"]]
+                recipe = SOUND_RECIPE_CATALOG.get(spec["recipe_id"])
+                title = (item.label or "Custom SoundGraph SFX") if recipe is None else recipe["name"]
+                sync_cue = "energy_peak" if recipe is None else recipe["sync_cue"]
+                mix_hint = "Custom SoundGraph DSP synthesis; adjust gain_db relative to dialogue/music." if recipe is None else recipe["mix_hint"]
                 await _record_audio(db, project, receipt, output,
-                                    {"recipe_id": spec["recipe_id"], "title": recipe["name"]})
-                row = dict(receipt.intent["media_result"], sync_cue=recipe["sync_cue"], mix_hint=recipe["mix_hint"])
+                                    {"recipe_id": spec["recipe_id"], "title": title})
+                row = dict(receipt.intent["media_result"], sync_cue=sync_cue, mix_hint=mix_hint)
                 results.append(row)
                 at = item.place_at_seconds
                 if item.align_peak_at_seconds is not None:

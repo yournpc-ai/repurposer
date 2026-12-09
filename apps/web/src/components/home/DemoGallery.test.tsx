@@ -48,7 +48,7 @@ const SAMPLE_API_ITEMS = [
     id: "demo-3",
     slug: "talking-head",
     section: "visual-talks",
-    category: "explainers",
+    category: "ads-creator",
     aspect: "9:16",
     video_url: "/gallery/showcase/talking-head.mp4",
     poster_url: "/gallery/showcase/talking-head.webp",
@@ -109,7 +109,7 @@ it("loads featured prompts in API order and hides the empty Templates tab", asyn
   const onSelect = gallery()
   const tabs = await screen.findAllByRole("radio")
   expect(tabs.map(tab => tab.textContent)).toEqual([
-    "Discover", "Product Promo", "Explainers & Talks",
+    "Discover", "Product & Brand", "Ads & Creator",
   ])
   expect(tabs[0].getAttribute("aria-checked")).toBe("true")
   const cards = within(screen.getByRole("region", { name: "Discover" })).getAllByRole("article")
@@ -144,7 +144,7 @@ it("shows Chinese localized title and prompt when locale is zh, and includes non
   fireEvent.click(within(cards[0]).getByRole("button", { name: "拍同款 · 方版社论风官网宣传" }))
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ slug: SAMPLE_API_ITEMS[0].slug, titleZh: "方版社论风官网宣传" }))
 
-  fireEvent.click(screen.getByRole("radio", { name: "产品宣传" }))
+  fireEvent.click(screen.getByRole("radio", { name: "产品与品牌" }))
   await waitFor(() => {
     expect(screen.getAllByRole("article")).toHaveLength(3)
   })
@@ -154,22 +154,22 @@ it("uses category shelves in Discover and shows subsection navigation inside a c
   gallery()
   await screen.findByRole("radio", { name: "Discover" })
   expect(screen.queryByRole("navigation")).toBeNull()
-  expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(["Product Promo", "Explainers & Talks"])
-  const category = within(screen.getByRole("region", { name: "Product Promo" }))
+  expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(["Product & Brand", "Ads & Creator"])
+  const category = within(screen.getByRole("region", { name: "Product & Brand" }))
   expect(category.getAllByRole("article")).toHaveLength(3)
   expect(category.getByRole("button", { name: "Make a similar video · Walkthrough Only" })).toBeTruthy()
-  fireEvent.click(category.getByRole("button", { name: "Product Promo" }))
-  expect(screen.getByRole("radio", { name: "Product Promo" }).getAttribute("aria-checked")).toBe("true")
-  expect(screen.getByRole("navigation", { name: "Product Promo" })).toBeTruthy()
+  fireEvent.click(category.getByRole("button", { name: "Product & Brand" }))
+  expect(screen.getByRole("radio", { name: "Product & Brand" }).getAttribute("aria-checked")).toBe("true")
+  expect(screen.getByRole("navigation", { name: "Product & Brand" })).toBeTruthy()
   fireEvent.click(screen.getByRole("radio", { name: "Discover" }))
   expect(screen.queryByRole("navigation")).toBeNull()
   expect(screen.getByRole("region", { name: "Discover" })).toBeTruthy()
 })
 
-it("shows only populated sections in catalog order", async () => {
+it("shows only populated sections in canonical order", async () => {
   gallery()
-  fireEvent.click(await screen.findByRole("radio", { name: "Product Promo" }))
-  const labels = ["Beat-Driven Launch", "Narrated Brand Film", "Product Walkthrough"]
+  fireEvent.click(await screen.findByRole("radio", { name: "Product & Brand" }))
+  const labels = ["Product Launch", "Product Demo", "Brand Film"]
   expect(within(screen.getByRole("navigation")).getAllByRole("button").map(el => el.textContent)).toEqual(labels)
   expect(screen.getAllByRole("heading").map(el => el.textContent)).toEqual(labels)
 })
@@ -219,15 +219,16 @@ it("prefills the same editor with the selected template version and editable pro
   expect(fetch).not.toHaveBeenCalled()
 })
 
-it("reveals newly populated Vlog and Visual Craft families from the catalog response", async () => {
+it("reveals newly populated Holiday, Visual Craft, and Vlog families in peak-season order", async () => {
   const items = [...SAMPLE_API_ITEMS,
+    { ...SAMPLE_API_ITEMS[1], id: "holiday-card", category: "holiday", section: "holiday-cards" },
     { ...SAMPLE_API_ITEMS[1], id: "travel", category: "vlog", section: "travel", style_tag: "Film travel" },
     { ...SAMPLE_API_ITEMS[1], id: "layers", category: "visual-craft", section: "visual-effects" }]
   vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ items })))
   gallery()
   await screen.findByRole("radio", { name: "Vlog" })
   expect(screen.getAllByRole("radio").map(r => r.textContent)).toEqual([
-    "Discover", "Vlog", "Visual Craft", "Product Promo", "Explainers & Talks",
+    "Discover", "Year in Review & Holiday", "Product & Brand", "Kinetic & Visuals", "Ads & Creator", "Vlog",
   ])
   fireEvent.click(screen.getByRole("radio", { name: "Vlog" }))
   expect(screen.getByRole("button", { name: "Make a similar video · Product Promo" })).toBeTruthy()
@@ -238,10 +239,10 @@ it("reveals newly populated Vlog and Visual Craft families from the catalog resp
 it.each([
   ["en", "Templates", "Use template", "Make a similar video"],
   ["zh", "模板", "套用模板", "拍同款"],
-] as const)("keeps templates on a single dedicated shelf in %s", async (locale, label, useTemplate, usePrompt) => {
+] as const)("surfaces templates in Discover and their category alongside the dedicated Templates tab in %s", async (locale, label, useTemplate, usePrompt) => {
   const prompts = [
-    ["vlog", "travel"], ["visual-craft", "visual-effects"],
-    ["product-promo", "beat-launch"], ["explainers", "visual-talks"],
+    ["holiday", "holiday-cards"], ["product-promo", "beat-launch"],
+    ["visual-craft", "visual-effects"], ["ads-creator", "visual-talks"],
   ].map(([category, section]) => ({ ...SAMPLE_API_ITEMS[0], id: category, category, section }))
   const templates = prompts.map((prompt, index) => ({
     ...prompt, id: `template-${prompt.id}`, title: prompt.category, title_zh: prompt.category,
@@ -255,11 +256,17 @@ it.each([
   expect(tabs).toHaveLength(6)
   const templateTab = screen.getByRole("radio", { name: label })
   expect(tabs[1]).toBe(templateTab)
-  for (const tab of tabs.filter(tab => tab !== templateTab)) {
+
+  // Discover shows featured prompts + featured template + all 4 category shelves (prompts + templates)
+  expect(screen.getAllByRole("button", { name: new RegExp(`^${useTemplate} ·`) }).length).toBeGreaterThanOrEqual(templates.length)
+
+  // Each category tab shows both its prompt demo and its template demo together
+  for (const tab of tabs.filter(tab => tab !== tabs[0] && tab !== templateTab)) {
     fireEvent.click(tab)
-    expect(screen.getAllByRole("button", { name: new RegExp(`^${usePrompt} ·`) })).toHaveLength(tab === tabs[0] ? 8 : 1)
-    expect(screen.queryByRole("button", { name: new RegExp(`^${useTemplate} ·`) })).toBeNull()
+    expect(screen.getAllByRole("button", { name: new RegExp(`^${usePrompt} ·`) })).toHaveLength(1)
+    expect(screen.getAllByRole("button", { name: new RegExp(`^${useTemplate} ·`) })).toHaveLength(1)
   }
+
   fireEvent.click(templateTab)
   expect(screen.queryByRole("navigation")).toBeNull()
   expect(screen.getAllByRole("article")).toHaveLength(templates.length)

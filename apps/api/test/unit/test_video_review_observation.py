@@ -141,3 +141,51 @@ def test_focused_decode_and_legacy_empty_list(tmp_path):
     assert facts["max_adjacent_sample_interval_seconds"] == .5
     with pytest.raises(ValidationError):
         ReviewVideoArgs(output_id="00000000-0000-0000-0000-000000000000", at_seconds=[], motion_scene_id="A")
+
+
+@pytest.mark.asyncio
+async def test_run_preview_director_review_forwards_dossier_materials_round_and_low_effort(monkeypatch):
+    import json
+    from app.models.schemas import MediaInput, MediaInputType
+    from app.providers.llm.base import current_reasoning_effort
+    from app.tools.video.agents import video_reviewer
+    from app.tools.video.review import ContentReviewAnswer, run_preview_director_review
+
+    captured: dict = {}
+
+    async def fake_call(**kwargs):
+        captured["kwargs"] = kwargs
+        captured["effort"] = current_reasoning_effort()
+        return ContentReviewAnswer(verdict="ready", summary="Strong emotional arc and clean cut.", findings=[])
+
+    monkeypatch.setattr(video_reviewer, "call", fake_call)
+    dossier = {
+        "opening_request": "Make a vivid, proud UK montage using all 13 European photos.",
+        "current_turn_request": "Continue and export",
+        "creative_decisions_from_qa": [{"question": "Pacing", "answer": "High-energy beat drop"}],
+    }
+    materials = {
+        "raw_total": 14,
+        "raw_used": 13,
+        "raw_unused_titles": ["extra_rainy_street.jpg"],
+        "derived_cutouts_or_frames": 1,
+        "materials": [{"title": "royal_guard.jpg", "kind": "image", "used_in_cut": True}],
+    }
+    report = await run_preview_director_review(
+        requirements=dossier,
+        spec={"width": 1920, "height": 1080, "duration_frames": 540, "fps": {"num": 30, "den": 1}},
+        diagnostics={"pacing_by_window": [{"window_s": "0-2s", "visual_starts": 6, "starts_per_sec": 3.0}]},
+        media=(MediaInput(type=MediaInputType.IMAGE, mime="image/jpeg", data_url="data:image/jpeg;base64,AA=="),),
+        sample_seconds=[0.0, 9.0, 18.0],
+        source_materials=materials,
+        review_round=2,
+        previous_review_facts=[{"round": 1, "verdict": "needs_polish", "hard_defects_count": 0}],
+    )
+    assert report is not None
+    assert report["verdict"] == "ready"
+    assert report["review_round"] == 2
+    assert captured["effort"] == "low"
+    assert json.loads(captured["kwargs"]["requirements"])["opening_request"] == dossier["opening_request"]
+    assert json.loads(captured["kwargs"]["source_materials"])["raw_unused_titles"] == ["extra_rainy_street.jpg"]
+    assert captured["kwargs"]["review_round"] == 2
+    assert json.loads(captured["kwargs"]["previous_review_facts"])[0]["round"] == 1

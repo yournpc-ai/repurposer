@@ -50,6 +50,14 @@ export const colorGradePresetIds = [
   "cyber_neon",
 ] as const;
 
+export const postProcessPresetIds = [
+  "cinema_anamorphic",
+  "film_35mm",
+  "tactile_paper",
+  "ink_rice_paper",
+  "vintage_analog",
+] as const;
+
 const cropBoxSchema = z
   .object({
     x: z.number().finite().min(0).max(1),
@@ -71,6 +79,15 @@ const visualFrameSchema = z
   })
   .strict();
 
+export const surfaceTextureKinds = [
+  "none",
+  "warm_paper",
+  "rice_paper",
+  "newsprint",
+  "film_matte",
+] as const;
+export const postProcessCaptionScopes = ["exempt_captions", "include_all"] as const;
+
 export const colorGradeSchema = z
   .object({
     preset_id: z.enum(colorGradePresetIds).optional(),
@@ -87,6 +104,31 @@ export const colorGradeSchema = z
     highlights_tint: hexColor.optional(),
     halation: z.number().finite().min(0).max(1).optional(),
     chromatic_aberration: z.number().finite().min(0).max(1).optional(),
+    bloom: z.number().finite().min(0).max(1).optional(),
+    bloom_threshold: z.number().finite().min(0.3).max(0.98).optional(),
+    anamorphic_streak: z.number().finite().min(0).max(1).optional(),
+    anamorphic_tint: hexColor.optional(),
+    surface_texture: z.enum(surfaceTextureKinds).optional(),
+    surface_opacity: z.number().finite().min(0).max(0.5).optional(),
+    caption_scope: z.enum(postProcessCaptionScopes).optional(),
+  })
+  .strict();
+
+export const postProcessSchema = z
+  .object({
+    preset_id: z.enum(postProcessPresetIds).optional(),
+    intensity: z.number().finite().min(0).max(1),
+    bloom: z.number().finite().min(0).max(1).optional(),
+    bloom_threshold: z.number().finite().min(0.3).max(0.98).optional(),
+    anamorphic_streak: z.number().finite().min(0).max(1).optional(),
+    anamorphic_tint: hexColor.optional(),
+    halation: z.number().finite().min(0).max(1).optional(),
+    chromatic_aberration: z.number().finite().min(0).max(1).optional(),
+    vignette: z.number().finite().min(0).max(1).optional(),
+    grain: z.number().finite().min(0).max(1).optional(),
+    surface_texture: z.enum(surfaceTextureKinds).optional(),
+    surface_opacity: z.number().finite().min(0).max(0.5).optional(),
+    caption_scope: z.enum(postProcessCaptionScopes).optional(),
   })
   .strict();
 
@@ -132,16 +174,53 @@ export const visualMaskSchema = z
     }
   });
 
+export const chromaKeySchema = z
+  .object({
+    color: hexColor,
+    similarity: z.number().finite().min(0).max(1).default(0.3),
+    smoothness: z.number().finite().min(0).max(1).default(0.1),
+    spill: z.number().finite().min(0).max(1).default(0.3),
+  })
+  .strict();
+
+export const lumaKeySchema = z
+  .object({
+    threshold: z.number().finite().min(0).max(1).default(0.12),
+    smoothness: z.number().finite().min(0).max(1).default(0.08),
+    invert: z.boolean().optional(),
+  })
+  .strict();
+
+export const visualFxSchema = z
+  .object({
+    invert: z.number().finite().min(0).max(1).optional(),
+    thermal: z.number().finite().min(0).max(1).optional(),
+    posterize: z.number().int().min(0).max(16).refine((v) => v === 0 || v >= 2, {
+      message: "posterize must be 0 (off) or an integer in [2, 16]",
+    }).optional(),
+    hue_rotate: z.number().finite().min(-360).max(360).optional(),
+    fisheye: z.number().finite().min(-1).max(1).optional(),
+    chroma_key: chromaKeySchema.optional(),
+    luma_key: lumaKeySchema.optional(),
+  })
+  .strict();
+
 const visualCommonExtras = {
   mask: visualMaskSchema.optional(),
+  visual_fx: visualFxSchema.optional(),
   blend_mode: z.enum(blendModes).optional(),
+};
+
+const bypassableVisualExtras = {
+  ...visualCommonExtras,
+  post_process_bypass: z.boolean().optional(),
 };
 
 const mediaVisualExtras = {
   crop: cropBoxSchema.optional(),
   frame: visualFrameSchema.optional(),
   color_grade: colorGradeSchema.optional(),
-  ...visualCommonExtras,
+  ...bypassableVisualExtras,
 };
 
 const fontRefSchema = z
@@ -299,10 +378,10 @@ const textObjectSchema = z
     shadows: z.array(textShadowSchema).min(1).max(8).optional(),
     text_path: z.string().max(4096).refine(validPathData, "Invalid SVG text path").optional(),
     motion: z.object({
-      unit: z.enum(["word", "character"]), effect: z.enum(["spring", "scale"]),
+      unit: z.enum(["line", "word", "character"]), effect: z.enum(["spring", "scale", "clip_rise"]),
       duration_frames: z.number().int().min(1).max(3600), stagger_frames: z.number().int().min(0).max(3600),
     }).strict().optional(),
-    ...visualCommonExtras,
+    ...bypassableVisualExtras,
   })
   .strict();
 
@@ -327,7 +406,7 @@ const webObjectSchema = z
     fit: z.enum(["cover", "contain"]),
     transform: transformSchema,
     opacity: z.number().min(0).max(1),
-    ...visualCommonExtras,
+    ...bypassableVisualExtras,
   })
   .strict();
 
@@ -369,7 +448,7 @@ const shapeObjectSchema = z
     path: z.string().min(1).max(4096).nullable(),
     transform: transformSchema,
     opacity: z.number().min(0).max(1),
-    ...visualCommonExtras,
+    ...bypassableVisualExtras,
   })
   .strict();
 
@@ -415,7 +494,7 @@ const programObjectSchema = z
     transform: transformSchema,
     opacity: z.number().min(0).max(1),
     color_grade: colorGradeSchema.optional(),
-    ...visualCommonExtras,
+    ...bypassableVisualExtras,
   })
   .strict();
 
@@ -496,8 +575,14 @@ const animationSchema = z
       "filter.blur",
       "filter.motion_blur",
       "filter.bloom",
+      "filter.anamorphic_streak",
       "color_grade.intensity",
       "color_grade.saturation",
+      "fx.invert",
+      "fx.thermal",
+      "fx.posterize",
+      "fx.hue_rotate",
+      "fx.fisheye",
       "mask.center",
       "mask.size",
       "mask.progress",
@@ -542,6 +627,10 @@ const animationSchema = z
           (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 2)) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "filter.bloom must stay in [0, 2]", path: ["keyframes", index, "value"] });
       }
+      if (animation.property === "filter.anamorphic_streak" &&
+          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 1)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "filter.anamorphic_streak must stay in [0, 1]", path: ["keyframes", index, "value"] });
+      }
       if (animation.property === "color_grade.intensity" &&
           (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 1)) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "color_grade.intensity must stay in [0, 1]", path: ["keyframes", index, "value"] });
@@ -549,6 +638,22 @@ const animationSchema = z
       if (animation.property === "color_grade.saturation" &&
           (typeof keyframe.value !== "number" || keyframe.value < -1 || keyframe.value > 1)) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "color_grade.saturation must stay in [-1, 1]", path: ["keyframes", index, "value"] });
+      }
+      if ((animation.property === "fx.invert" || animation.property === "fx.thermal") &&
+          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 1)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${animation.property} must stay in [0, 1]`, path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "fx.posterize" &&
+          (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 16)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "fx.posterize must stay in [0, 16]", path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "fx.hue_rotate" &&
+          (typeof keyframe.value !== "number" || keyframe.value < -360 || keyframe.value > 360)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "fx.hue_rotate must stay in [-360, 360]", path: ["keyframes", index, "value"] });
+      }
+      if (animation.property === "fx.fisheye" &&
+          (typeof keyframe.value !== "number" || keyframe.value < -1 || keyframe.value > 1)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "fx.fisheye must stay in [-1, 1]", path: ["keyframes", index, "value"] });
       }
       if (animation.property === "mask.progress" &&
           (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 1)) {
@@ -622,8 +727,8 @@ export const sourceTimeCurveSchema = z.array(z.object({
     ctx.addIssue({ code: "custom", path: [0, "out_frame"], message: "a source curve must begin at local frame zero" });
   }
   for (let i = 1; i < points.length; i++) {
-    if (points[i].out_frame <= points[i - 1].out_frame || points[i].source_ticks < points[i - 1].source_ticks) {
-      ctx.addIssue({ code: "custom", path: [i], message: "frames must strictly increase and source ticks must never decrease" });
+    if (points[i].out_frame <= points[i - 1].out_frame) {
+      ctx.addIssue({ code: "custom", path: [i], message: "frames must strictly increase" });
     }
   }
 });
@@ -860,6 +965,21 @@ export const videoStyleSchema = z
   })
   .strict();
 
+const rhythmWordSchema = z.object({
+  text: z.string(),
+  start_s: z.number().nonnegative(),
+  end_s: z.number().nonnegative(),
+}).strict();
+
+const rhythmSchema = z.object({
+  bpm: z.number().positive().optional(),
+  beats_s: z.array(z.number().nonnegative()).default([]),
+  onsets_s: z.array(z.number().nonnegative()).default([]),
+  rms_hz: z.number().positive().optional(),
+  rms_envelope: z.array(z.number().min(0).max(1)).optional(),
+  speech_words: z.array(rhythmWordSchema).optional(),
+}).strict();
+
 export const videoSpecSchema = z
   .object({
     family: z.literal("video"),
@@ -870,6 +990,8 @@ export const videoSpecSchema = z
     background: hexColor,
     style: videoStyleSchema.optional(),
     color_grade: colorGradeSchema.optional(),
+    post_process: postProcessSchema.optional(),
+    rhythm: rhythmSchema.optional(),
     sample_rate: z.number().int().positive(),
     duration_frames: z.number().int().positive(),
     fonts: z.array(fontResourceSchema),
@@ -919,17 +1041,22 @@ export const videoSpecSchema = z
       const curve = clip.source_time_curve;
       if (!curve?.length || !clip.source) return;
       const { start_frame, end_frame } = clip.source;
-      if ((start_frame !== undefined && sourceFrame(curve[0].source_ticks) !== start_frame) ||
-          (end_frame !== undefined && sourceFrame(curve[curve.length - 1].source_ticks) !== end_frame)) {
+      const mappedFrames = curve.map(p => sourceFrame(p.source_ticks));
+      const minFrame = Math.min(...mappedFrames);
+      const maxFrame = Math.max(...mappedFrames);
+      if ((start_frame !== undefined && minFrame !== start_frame) ||
+          (end_frame !== undefined && maxFrame !== end_frame)) {
         ctx.addIssue({ code: "custom", path: ["tracks", ti, "clips", ci, "source_time_curve"],
-          message: "curve endpoints must quantize to the clip's declared source trim frames" });
+          message: "curve bounds must quantize to the clip's declared source trim frames" });
       }
     }));
   });
 
 export type VideoStyle = z.infer<typeof videoStyleSchema>;
 export type VideoColorGrade = z.infer<typeof colorGradeSchema>;
+export type VideoPostProcess = z.infer<typeof postProcessSchema>;
 export type VideoVisualMask = z.infer<typeof visualMaskSchema>;
+export type VideoVisualFx = z.infer<typeof visualFxSchema>;
 export type VideoSpec = z.infer<typeof videoSpecSchema>;
 export type VideoClip = VideoSpec["tracks"][number]["clips"][number];
 export type VideoAnimation = VideoClip["animations"][number];

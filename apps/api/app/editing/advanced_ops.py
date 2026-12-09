@@ -15,13 +15,25 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from app.editing.color_grades import ColorGrade, ColorGradePresetId, color_grade_from_preset
+from app.editing.color_grades import (
+    ColorGrade,
+    ColorGradePresetId,
+    color_grade_from_preset,
+    normalize_color_grade_fields,
+)
+from app.editing.post_process import (
+    PostProcessPresetId,
+    PostProcessStack,
+    normalize_post_process_fields,
+    post_process_from_preset,
+)
 from app.editing.edits import AddClip, AddTrack, BindSource, RemoveClip, SetSettings, SetTrackOrder, UpdateClip, UpdateScene
 from app.editing.schemas import (
     AdjustmentObject,
     Animation,
     AudioObject,
     BlendMode,
+    ChromaKey,
     Clip,
     ClipSource,
     CompositionContent,
@@ -30,6 +42,7 @@ from app.editing.schemas import (
     ImageObject,
     Keyframe,
     LayoutBox,
+    LumaKey,
     MaskShape,
     MatteMode,
     ProgramObject,
@@ -39,7 +52,9 @@ from app.editing.schemas import (
     Transform,
     VideoObject,
     VisualFrame,
+    VisualFx,
     VisualMask,
+    WebObject,
 )
 from app.editing.timing import (
     SOURCE_TIMEBASE,
@@ -253,6 +268,7 @@ def build_insert_visual_ops(
     audio_trail_seconds: float = 0.0,
     playback_rate: float = 1.0,
     preserve_pitch: bool = True,
+    post_process_bypass: bool = False,
 ) -> tuple[list[Any], dict[str, Any]]:
     settings = content.settings
     rate = settings.timebase
@@ -327,10 +343,12 @@ def build_insert_visual_ops(
         )
     crop_obj = CropBox(**crop) if crop is not None else None
     transform = Transform(flip_x=flip_x, flip_y=flip_y)
+    origin_val = source_meta.get("origin")
+    origin_kind = origin_val.get("kind") if isinstance(origin_val, dict) else origin_val
     is_web_image = not is_video and bool(
         source_meta.get("web_snapshot_id")
         or source_meta.get("view_id")
-        or source_meta.get("origin") in {"web_view", "web_capture"}
+        or (isinstance(origin_kind, str) and origin_kind in {"web_view", "web_capture"})
     )
     media_w = source_meta.get("width") or (source_meta.get("media") or {}).get("width")
     media_h = source_meta.get("height") or (source_meta.get("media") or {}).get("height")
@@ -391,6 +409,7 @@ def build_insert_visual_ops(
             crop=crop_obj,
             frame=frame_obj,
             blend_mode=blend_mode,
+            post_process_bypass=post_process_bypass,
         )
     else:
         obj = ImageObject(
@@ -403,6 +422,7 @@ def build_insert_visual_ops(
             crop=crop_obj,
             frame=frame_obj,
             blend_mode=blend_mode,
+            post_process_bypass=post_process_bypass,
         )
 
     resolved_layer = "main" if layout_preset == "fullscreen" and layer == "below_captions" else layer
@@ -500,6 +520,7 @@ def build_update_visual_ops(
     gain_db: float | None = None,
     audio_lead_seconds: float | None = None,
     audio_trail_seconds: float | None = None,
+    post_process_bypass: bool | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     obj = copy.deepcopy(clip.object)
     if isinstance(obj, (AudioObject, SpeechObject)):
@@ -524,6 +545,11 @@ def build_update_visual_ops(
     if blend_mode is not None:
         obj.blend_mode = blend_mode
         changed.append("blend_mode")
+    if post_process_bypass is not None:
+        if not hasattr(obj, "post_process_bypass"):
+            raise ValueError("post_process_bypass is not supported on adjustment layers.")
+        obj.post_process_bypass = post_process_bypass
+        changed.append("post_process_bypass")
     tf_updates: dict[str, Any] = {}
     if x is not None:
         tf_updates["x"] = x
@@ -655,12 +681,27 @@ def build_set_layer_order_ops(
     for final_order, tid in enumerate(ordered_ids):
         ops.append(SetTrackOrder(op="set_track_order", track_id=tid, order=final_order))
 
-    return ops, {
+    receipt: dict[str, Any] = {
         "clip_id": clip_id,
         "track_id": subject_track_id,
         "new_order": insert_idx,
         "position": position,
     }
+    subject_bypass = bool(getattr(target_clip.object, "post_process_bypass", False))
+    ref_bypass = False
+    if reference_clip_id:
+        ref_clip = next(
+            (c for t in visual_tracks for c in t.clips if c.clip_id == reference_clip_id),
+            None,
+        )
+        ref_bypass = bool(getattr(ref_clip.object, "post_process_bypass", False)) if ref_clip else False
+    if subject_bypass != ref_bypass and (subject_bypass or reference_clip_id):
+        receipt["hud_stage_note"] = (
+            "Clips with post_process_bypass=True composite on the topmost HUD stage above all non-bypass "
+            "world-stage clips regardless of track order. Match post_process_bypass on both clips if you need "
+            "track order to control which one covers the other."
+        )
+    return ops, receipt
 
 
 def build_animate_object_ops(
@@ -676,7 +717,8 @@ def build_animate_object_ops(
         raise ValueError("audio.gain can only animate audio, speech, or video clips.")
     if prop != "audio.gain" and isinstance(obj, (AudioObject, SpeechObject)):
         raise ValueError(f"{prop} cannot animate an audio clip.")
-    if prop.startswith("mask.") and getattr(obj, "mask", None) is None:
+    has_primitive_mask = isinstance(clip.primitives, dict) and clip.primitives.get("mask") is not None
+    if prop.startswith("mask.") and getattr(obj, "mask", None) is None and not has_primitive_mask:
         raise ValueError(f"{prop} requires a mask on the clip; call set_mask first.")
     if prop.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject, AdjustmentObject, ProgramObject)):
         raise ValueError(f"{prop} requires a video, image, adjustment, or program clip.")
@@ -771,6 +813,13 @@ def build_animate_object_ops(
     }
 
 
+def _polygon_points_to_svg_path(points: list[tuple[float, float]], width: float, height: float) -> str:
+    if len(points) < 3:
+        raise ValueError("polygon mask requires at least 3 normalized points.")
+    coords = [f"{px * width:.2f} {py * height:.2f}" for px, py in points]
+    return "M " + " L ".join(coords) + " Z"
+
+
 def build_set_mask_ops(
     content: CompositionContent,
     clip: Clip,
@@ -784,6 +833,11 @@ def build_set_mask_ops(
     feather_px: float | None = None,
     invert: bool | None = None,
     points: list[tuple[float, float]] | None = None,
+    to_points: list[tuple[float, float]] | None = None,
+    bands: int | None = None,
+    stagger: float | None = None,
+    from_path: str | None = None,
+    to_path: str | None = None,
     matte_clip_id: str | None = None,
     matte_mode: MatteMode | None = None,
     wipe_in_seconds: float | None = None,
@@ -793,50 +847,98 @@ def build_set_mask_ops(
     if isinstance(obj, (AudioObject, SpeechObject)):
         raise ValueError("set_mask applies only to visual clips.")
 
+    prims: dict[str, Any] = copy.deepcopy(clip.primitives) if clip.primitives else {}
+
     if shape == "none":
         obj.mask = None
+        prims.pop("mask", None)
         kept_anims = [copy.deepcopy(a) for a in clip.animations if not a.property.startswith("mask.")]
-        return [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj, animations=kept_anims)], {
+        return [
+            UpdateClip(
+                op="update_clip",
+                clip_id=clip.clip_id,
+                object=obj,
+                primitives=prims or None,
+                animations=kept_anims,
+            )
+        ], {
             "clip_id": clip.clip_id,
             "mask": None,
         }
 
-    existing = obj.mask
-    mask_kwargs: dict[str, Any] = {
-        "shape": shape,
-        "center": center if center is not None else (existing.center if existing else (0.5, 0.5)),
-        "size": size if size is not None else (existing.size if existing else (1.0, 1.0)),
-    }
-    if corner_radius is not None:
-        mask_kwargs["corner_radius"] = corner_radius
-    elif existing is not None and existing.corner_radius:
-        mask_kwargs["corner_radius"] = existing.corner_radius
-    if angle_deg is not None:
-        mask_kwargs["angle_deg"] = angle_deg
-    elif existing is not None and existing.angle_deg:
-        mask_kwargs["angle_deg"] = existing.angle_deg
-    if progress is not None:
-        mask_kwargs["progress"] = progress
-    elif existing is not None and existing.progress != 1.0:
-        mask_kwargs["progress"] = existing.progress
-    if feather_px is not None:
-        mask_kwargs["feather_px"] = feather_px
-    elif existing is not None and existing.feather_px:
-        mask_kwargs["feather_px"] = existing.feather_px
-    if invert is not None:
-        mask_kwargs["invert"] = invert
-    elif existing is not None and existing.invert:
-        mask_kwargs["invert"] = existing.invert
-    if shape == "polygon":
-        mask_kwargs["points"] = points if points is not None else (existing.points if existing else None)
-    if shape == "matte":
-        resolved_matte = matte_clip_id if matte_clip_id is not None else (existing.matte_clip_id if existing else None)
-        if not resolved_matte:
-            raise ValueError("shape='matte' requires matte_clip_id referencing another visual clip.")
-        mask_kwargs["matte_clip_id"] = resolved_matte
-        mask_kwargs["matte_mode"] = matte_mode if matte_mode is not None else (existing.matte_mode if existing else "alpha")
+    primitive_mask: dict[str, Any] | None = None
+    if shape == "stepped_blinds":
+        primitive_mask = {
+            "kind": "stepped_blinds",
+            "bands": int(bands if bands is not None else 8),
+            "stagger": float(stagger if stagger is not None else 0.45),
+        }
+    elif shape == "diagonal_wipe":
+        primitive_mask = {
+            "kind": "diagonal_wipe",
+            "angle_deg": float(angle_deg if angle_deg is not None else 45.0),
+        }
+    elif shape == "iris_circle":
+        c = center if center is not None else (0.5, 0.5)
+        primitive_mask = {"kind": "iris_circle", "center": (float(c[0]), float(c[1]))}
+    elif shape == "inset_pill":
+        primitive_mask = {"kind": "inset_pill", "radius_px": float(corner_radius if corner_radius is not None else 48.0)}
+    elif shape == "svg_path_morph":
+        if not from_path or not to_path:
+            raise ValueError("shape='svg_path_morph' requires both from_path and to_path SVG path data.")
+        primitive_mask = {"kind": "svg_path_mask", "from_path": from_path, "to_path": to_path}
+    elif shape == "polygon" and to_points is not None:
+        src_pts = points if points is not None else (obj.mask.points if obj.mask else None)
+        if not src_pts or len(src_pts) < 3 or len(to_points) < 3:
+            raise ValueError("polygon morph requires at least 3 points in both points and to_points.")
+        w, h = obj.layout.width, obj.layout.height
+        primitive_mask = {
+            "kind": "svg_path_mask",
+            "from_path": _polygon_points_to_svg_path(src_pts, w, h),
+            "to_path": _polygon_points_to_svg_path(to_points, w, h),
+        }
 
-    obj.mask = VisualMask(**mask_kwargs)
+    if primitive_mask is not None:
+        obj.mask = None
+        prims["mask"] = primitive_mask
+    else:
+        prims.pop("mask", None)
+        existing = obj.mask
+        mask_kwargs: dict[str, Any] = {
+            "shape": shape,
+            "center": center if center is not None else (existing.center if existing else (0.5, 0.5)),
+            "size": size if size is not None else (existing.size if existing else (1.0, 1.0)),
+        }
+        if corner_radius is not None:
+            mask_kwargs["corner_radius"] = corner_radius
+        elif existing is not None and existing.corner_radius:
+            mask_kwargs["corner_radius"] = existing.corner_radius
+        if angle_deg is not None:
+            mask_kwargs["angle_deg"] = angle_deg
+        elif existing is not None and existing.angle_deg:
+            mask_kwargs["angle_deg"] = existing.angle_deg
+        if progress is not None:
+            mask_kwargs["progress"] = progress
+        elif existing is not None and existing.progress != 1.0:
+            mask_kwargs["progress"] = existing.progress
+        if feather_px is not None:
+            mask_kwargs["feather_px"] = feather_px
+        elif existing is not None and existing.feather_px:
+            mask_kwargs["feather_px"] = existing.feather_px
+        if invert is not None:
+            mask_kwargs["invert"] = invert
+        elif existing is not None and existing.invert:
+            mask_kwargs["invert"] = existing.invert
+        if shape == "polygon":
+            mask_kwargs["points"] = points if points is not None else (existing.points if existing else None)
+        if shape == "matte":
+            resolved_matte = matte_clip_id if matte_clip_id is not None else (existing.matte_clip_id if existing else None)
+            if not resolved_matte:
+                raise ValueError("shape='matte' requires matte_clip_id referencing another visual clip.")
+            mask_kwargs["matte_clip_id"] = resolved_matte
+            mask_kwargs["matte_mode"] = matte_mode if matte_mode is not None else (existing.matte_mode if existing else "alpha")
+        obj.mask = VisualMask(**mask_kwargs)
+
     anims = [copy.deepcopy(a) for a in clip.animations]
     compiled_wipe = False
 
@@ -880,10 +982,143 @@ def build_set_mask_ops(
         )
         compiled_wipe = True
 
-    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj, animations=anims)], {
+    return [
+        UpdateClip(
+            op="update_clip",
+            clip_id=clip.clip_id,
+            object=obj,
+            primitives=prims or None,
+            animations=anims,
+        )
+    ], {
         "clip_id": clip.clip_id,
-        "mask": obj.mask.model_dump(mode="json"),
+        "mask": primitive_mask if primitive_mask is not None else (obj.mask.model_dump(mode="json") if obj.mask else None),
         "compiled_wipe_keyframes": compiled_wipe,
+    }
+
+
+def build_set_visual_fx_ops(
+    content: CompositionContent,
+    clip: Clip,
+    *,
+    clear: bool = False,
+    invert: float | None = None,
+    thermal: float | None = None,
+    posterize: int | None = None,
+    hue_rotate: float | None = None,
+    fisheye: float | None = None,
+    chroma_key: dict[str, Any] | None = None,
+    clear_chroma_key: bool = False,
+    luma_key: dict[str, Any] | None = None,
+    clear_luma_key: bool = False,
+    mirror_tile: dict[str, Any] | None = None,
+    clear_mirror_tile: bool = False,
+    motion_blur: dict[str, Any] | None = None,
+    clear_motion_blur: bool = False,
+) -> tuple[list[Any], dict[str, Any]]:
+    """Apply, incrementally patch, or clear orthogonal per-clip pixel FX, keying, mirror_tile, and motion_blur."""
+    obj = copy.deepcopy(clip.object)
+    if isinstance(obj, (AudioObject, SpeechObject)):
+        raise ValueError("set_visual_fx applies only to visual clips.")
+
+    prims: dict[str, Any] = copy.deepcopy(clip.primitives) if clip.primitives else {}
+    anims = [copy.deepcopy(a) for a in clip.animations]
+
+    if clear:
+        obj.visual_fx = None
+        prims.pop("mirror_tile", None)
+        prims.pop("motion_blur", None)
+        anims = [a for a in anims if not a.property.startswith("fx.")]
+        return [
+            UpdateClip(
+                op="update_clip",
+                clip_id=clip.clip_id,
+                object=obj,
+                primitives=prims or None,
+                animations=anims,
+            )
+        ], {"clip_id": clip.clip_id, "visual_fx": None, "mirror_tile": None, "motion_blur": None}
+
+    base_fx = obj.visual_fx.model_dump() if obj.visual_fx is not None else {}
+    if invert is not None:
+        base_fx["invert"] = float(invert)
+    if thermal is not None:
+        base_fx["thermal"] = float(thermal)
+    if posterize is not None:
+        base_fx["posterize"] = int(posterize)
+    if hue_rotate is not None:
+        base_fx["hue_rotate"] = float(hue_rotate)
+    if fisheye is not None:
+        base_fx["fisheye"] = float(fisheye)
+    if clear_chroma_key:
+        base_fx.pop("chroma_key", None)
+    elif chroma_key is not None:
+        if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
+            raise ValueError("chroma_key applies to video, image, or web clips.")
+        base_fx["chroma_key"] = ChromaKey(**chroma_key).model_dump()
+    if clear_luma_key:
+        base_fx.pop("luma_key", None)
+    elif luma_key is not None:
+        if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
+            raise ValueError("luma_key applies to video, image, or web clips.")
+        base_fx["luma_key"] = LumaKey(**luma_key).model_dump()
+
+    new_fx = VisualFx(**base_fx)
+    obj.visual_fx = new_fx if new_fx.model_dump() else None
+
+    if clear_mirror_tile:
+        prims.pop("mirror_tile", None)
+    elif mirror_tile is not None:
+        if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
+            raise ValueError("mirror_tile applies to video, image, or web clips.")
+        tx, ty = mirror_tile.get("translation_px", (0.0, 0.0))
+        sx, sy = mirror_tile.get("scale", (1.0, 1.0))
+        prims["mirror_tile"] = {
+            "translation_px": (float(tx), float(ty)),
+            "rotation_deg": float(mirror_tile.get("rotation_deg", 0.0)),
+            "scale": (float(sx), float(sy)),
+            "expansion": float(mirror_tile.get("expansion", 2.0)),
+        }
+
+    if clear_motion_blur:
+        prims.pop("motion_blur", None)
+    elif motion_blur is not None:
+        if not isinstance(obj, (VideoObject, ImageObject, WebObject)):
+            raise ValueError("motion_blur primitive applies to video, image, or web clips.")
+        mb_kind = motion_blur["kind"]
+        samples = int(motion_blur.get("samples", 9))
+        if mb_kind == "radial":
+            cx, cy = motion_blur.get("center", (0.5, 0.5))
+            prims["motion_blur"] = {
+                "kind": "radial",
+                "samples": samples,
+                "center_px": (float(cx) * obj.layout.width, float(cy) * obj.layout.height),
+                "strength": float(motion_blur.get("strength", 0.25)),
+            }
+        elif mb_kind == "directional":
+            vx, vy = motion_blur.get("velocity_px", (24.0, 0.0))
+            prims["motion_blur"] = {
+                "kind": "directional",
+                "samples": samples,
+                "velocity_px": (float(vx), float(vy)),
+                "shutter_angle_deg": float(motion_blur.get("shutter_angle_deg", 180.0)),
+            }
+        else:
+            raise ValueError(f"Unsupported motion_blur kind {mb_kind!r}.")
+
+    return [
+        UpdateClip(
+            op="update_clip",
+            clip_id=clip.clip_id,
+            object=obj,
+            primitives=prims or None,
+            animations=anims,
+        )
+    ], {
+        "clip_id": clip.clip_id,
+        "visual_fx": obj.visual_fx.model_dump(mode="json") if obj.visual_fx else None,
+        "mirror_tile": prims.get("mirror_tile"),
+        "motion_blur": prims.get("motion_blur"),
     }
 
 
@@ -1024,7 +1259,7 @@ def build_set_color_grade_ops(
     clip: Clip | None = None,
     preset_id: ColorGradePresetId | None = None,
     clear: bool = False,
-    overrides: dict[str, float | None] | None = None,
+    overrides: dict[str, Any] | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     overrides = {k: v for k, v in (overrides or {}).items() if v is not None}
 
@@ -1035,7 +1270,7 @@ def build_set_color_grade_ops(
             return color_grade_from_preset(preset_id, **overrides)
         base = existing.model_dump() if existing is not None else {}
         base.update(overrides)
-        return ColorGrade(**base)
+        return ColorGrade(**normalize_color_grade_fields(base))
 
     if scope == "composition":
         new_grade = _resolve(content.settings.color_grade)
@@ -1058,6 +1293,31 @@ def build_set_color_grade_ops(
         "scope": "clip",
         "clip_id": clip.clip_id,
         "color_grade": new_grade.model_dump(mode="json") if new_grade else None,
+    }
+
+
+def build_set_post_process_ops(
+    content: CompositionContent,
+    *,
+    preset_id: PostProcessPresetId | None = None,
+    clear: bool = False,
+    overrides: dict[str, Any] | None = None,
+) -> tuple[list[Any], dict[str, Any]]:
+    """Apply, incrementally patch, or clear the composition-wide optical & substrate PostProcessStack."""
+    clean_overrides = {k: v for k, v in (overrides or {}).items() if v is not None}
+    if clear:
+        new_post: PostProcessStack | None = None
+    elif preset_id is not None:
+        new_post = post_process_from_preset(preset_id, **clean_overrides)
+    else:
+        base = content.settings.post_process.model_dump() if content.settings.post_process is not None else {}
+        base.update(clean_overrides)
+        new_post = PostProcessStack(**normalize_post_process_fields(base))
+    new_settings = content.settings.model_copy(update={"post_process": new_post})
+    ops = [] if new_settings == content.settings else [SetSettings(op="set_settings", settings=new_settings)]
+    return ops, {
+        "scope": "composition",
+        "post_process": new_post.model_dump(mode="json") if new_post else None,
     }
 
 
@@ -1093,7 +1353,7 @@ def build_insert_adjustment_ops(
     if preset_id is not None:
         grade = color_grade_from_preset(preset_id, **clean_overrides)
     elif clean_overrides:
-        grade = ColorGrade(**clean_overrides)
+        grade = ColorGrade(**normalize_color_grade_fields(clean_overrides))
 
     clip_id = f"adj_{identity[:12]}"
     object_id = f"obj_adj_{identity[:12]}"

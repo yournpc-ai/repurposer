@@ -45,7 +45,7 @@ function audioCuts(mapping: SourceTimeMapping, outputFrames: number, preservePit
     if (span > minFrames) {
       const a = evaluateSourceTicksAtFrame(mapping, start);
       const b = evaluateSourceTicksAtFrame(mapping, end);
-      const ticksPerSecond = (b - a) * mapping.fps.num / (span * mapping.fps.den);
+      const ticksPerSecond = Math.abs(b - a) * mapping.fps.num / (span * mapping.fps.den);
       const tolerance = preservePitch ? Math.max(2, ticksPerSecond * 0.0005) : 2;
       const needsSplit = [0.25, 0.5, 0.75].some(p => {
         const f = start + Math.round(span * p);
@@ -77,13 +77,14 @@ function speedGraph({ mapping, outputFrames, sourceEndTicks, preservePitch }: Sp
     const start = cuts[i];
     const samples = outputSample(end) - outputSample(start);
     const begin = sourceSample(start), limit = sourceSample(end);
-    return { samples, begin, limit, silent: begin >= sourceLimit || begin === limit };
+    const lo = Math.min(begin, limit), hi = Math.max(begin, limit);
+    return { samples, begin: lo, limit: hi, reversed: limit < begin, silent: lo >= sourceLimit || lo === hi };
   }).filter(span => span.samples > 0);
 
   const filters: string[] = [], outputs: string[] = [], inputs: string[] = [];
   let previousOverlap = 0;
   for (const [i, span] of spans.entries()) {
-    const { samples, begin, limit, silent } = span;
+    const { samples, begin, limit, reversed, silent } = span;
     const out = `[segment${i}]`;
     const next = spans[i + 1];
     // Independent WSOLA cuts can meet out of phase. Continue the outgoing signal
@@ -94,11 +95,13 @@ function speedGraph({ mapping, outputFrames, sourceEndTicks, preservePitch }: Sp
     } else {
       const rate = (limit - begin) / samples;
       const context = preservePitch ? 8192 * Math.max(1, Math.ceil(rate)) : 64;
-      const readEnd = Math.min(sourceLimit, limit + context);
+      const readStart = reversed ? Math.max(0, begin - context) : begin;
+      const readEnd = reversed ? Math.min(sourceLimit, limit) : Math.min(sourceLimit, limit + context);
       const label = `[input${i}]`;
       inputs.push(label);
       const chain = [
-        `atrim=start_sample=${begin}:end_sample=${readEnd}`, "asetpts=PTS-STARTPTS",
+        `atrim=start_sample=${readStart}:end_sample=${readEnd}`, "asetpts=PTS-STARTPTS",
+        ...(reversed ? ["areverse"] : []),
         `apad=pad_len=${context}`, buildSpeedAudioFilterChain(rate, preservePitch, samples < 4096),
         "apad", `atrim=end_sample=${samples + overlap}`,
       ];

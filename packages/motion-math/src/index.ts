@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 export * from "./motion.ts";
 export { sampleShapePoints } from "./svg-path.ts";
-export { subpathMorph, type MorphOptions } from "./morph.ts";
+export { subpathMorph, polygonPath, starPath, circlePath, morphChain, type MorphOptions } from "./morph.ts";
 export * from "./particles.ts";
 export {
   bentoLayoutAt, cameraTraverseAt, maskAt, matchCutAt, mirrorTile, motionBlurKernel,

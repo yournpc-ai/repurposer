@@ -220,3 +220,148 @@ async def test_dynamic_project_context_trails_dialogue_and_observations_for_prom
     assert seen_messages[0][-1]["name"] == "project_evidence"
     assert seen_messages[1][-1]["name"] == "project_evidence"
     assert seen_messages[0][-1]["content"] != seen_messages[1][-1]["content"]
+
+
+def test_tool_span_debug_covers_batched_ctx_v2_preview_and_post_process():
+    from types import SimpleNamespace
+    from app.agents.tool_loop import _tool_span_debug
+    from app.chat.editor import PreviewArgs, SetColorGradeArgs, SetPostProcessArgs, TrackEdit
+    from app.tools.video.programs import SceneProgramArgs
+
+    # 1) Preview debug captures evidence mode, optical flags, layout kinds, and av_sync
+    preview_dbg = _tool_span_debug(
+        "preview",
+        PreviewArgs(inspect_seconds=[1.5, 4.2]),
+        {
+            "visual_evidence_mode": "microscope_frames",
+            "model_media": ["image", "image"],
+            "audio_available_to_model": True,
+            "sample_seconds": [1.5, 4.2],
+            "layout_checks": [{"kind": "feed_safe_zone"}],
+            "diagnostics": {
+                "av_sync_deltas": [{"cut_seconds": 1.5, "off_beat": False}, {"cut_seconds": 4.2, "off_beat": True}],
+                "has_color_grade_or_optics": True,
+                "has_post_process": True,
+                "optics_active": True,
+                "has_adjustment_layer": False,
+                "clip_counts": {"program": 2, "text": 1},
+                "transition_count": 1,
+                "sfx_count": 3,
+                "rhythm_summary": {"has_rhythm": True, "bpm": 120},
+            },
+        },
+    )
+    assert preview_dbg["visual_evidence_mode"] == "microscope_frames"
+    assert preview_dbg["model_media"] == ["image", "image"]
+    assert preview_dbg["audio_available_to_model"] is True
+    assert preview_dbg["has_post_process"] is True
+    assert preview_dbg["optics_active"] is True
+    assert preview_dbg["layout_check_kinds"] == ["feed_safe_zone"]
+    assert preview_dbg["inspect_seconds"] == [1.5, 4.2]
+    assert preview_dbg["av_sync_cuts"] == 2 and preview_dbg["off_beat_cuts"] == 1
+
+    # 2) Batched insert_scene_program inspects every item in items=[...] for ctx v2 & legacy patterns
+    batch_prog = TrackEdit[SceneProgramArgs].model_validate({
+        "items": [
+            {
+                "kind": "svg",
+                "start_seconds": 0.0,
+                "end_seconds": 3.0,
+                "as_clip": True,
+                "post_process_bypass": True,
+                "source": "export function render(ctx){ const w = ctx.measureText('A'); const b = ctx.audio.beats; const r = ctx.rand(1); return d3.select(ctx.root) && ctx.localTime; }",
+            },
+            {
+                "kind": "html",
+                "start_seconds": 3.0,
+                "end_seconds": 6.0,
+                "as_clip": True,
+                "source": "export function render(ctx){ ctx.state.x = ctx.safeArea.left; /* @keyframes bad */ return ''; }",
+            },
+        ]
+    })
+    prog_dbg = _tool_span_debug("insert_scene_program", batch_prog, {})
+    assert prog_dbg["item_count"] == 2
+    assert prog_dbg["kinds"] == ["html", "svg"]
+    assert prog_dbg["as_clip"] is True and prog_dbg["as_clip_count"] == 2
+    assert prog_dbg["post_process_bypass_count"] == 1
+    assert {"localTime", "measureText", "audio", "rand", "d3", "state", "safeArea"}.issubset(set(prog_dbg["ctx_v2_features"]))
+    assert prog_dbg["legacy_patterns"] == ["css_keyframes"]
+
+    # 3) set_post_process & set_color_grade (including deprecated optical field detection)
+    pp_dbg = _tool_span_debug(
+        "set_post_process",
+        SetPostProcessArgs(preset_id="tactile_paper", surface_opacity=0.22),
+        {},
+    )
+    assert pp_dbg["preset_id"] == "tactile_paper" and pp_dbg["surface_opacity"] == 0.22
+
+    grade_dbg = _tool_span_debug(
+        "set_color_grade",
+        TrackEdit[SetColorGradeArgs].model_validate({"items": [{"preset_id": "kodak_warm", "halation": 0.3}]}),
+        {},
+    )
+    assert grade_dbg["preset_ids"] == ["kodak_warm"]
+    assert grade_dbg["legacy_optics_fields"] == ["halation"]
+
+    # 4) load_skill captures which skill was loaded
+    assert _tool_span_debug("load_skill", SimpleNamespace(skill_id="data-visualization-craft"), {}) == {
+        "skill": "data-visualization-craft"
+    }
+
+
+def test_prompt_assembly_surfaces_post_process_and_preview_diagnostics_in_trace(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "llm_trace_path", str(tmp_path / "wire.jsonl"))
+    conversation, turn, project = uuid4(), uuid4(), uuid4()
+    snapshot = ContextSnapshot(
+        "",
+        resources=(
+            ("project:p", {"kind": "project", "resource_counts": {"composition": 1}}),
+            (
+                "composition:v1:abc",
+                {
+                    "kind": "composition",
+                    "composition_id": "comp-1",
+                    "version_id": "v1",
+                    "version": 1,
+                    "base_ref": {"composition_id": "comp-1", "composition_version_id": "v1", "content_digest": "abc"},
+                    "clip_count": 3,
+                    "scene_count": 1,
+                    "timebase": 90000,
+                    "fps": {"num": 30, "den": 1},
+                    "duration_ticks": 90000,
+                    "composition_color_grade": {"preset_id": "kodak_warm", "intensity": 0.85},
+                    "composition_post_process": {
+                        "preset_id": "film_35mm",
+                        "intensity": 1.0,
+                        "halation": 0.28,
+                        "grain": 0.22,
+                        "caption_scope": "exempt_captions",
+                    },
+                },
+            ),
+        ),
+    )
+    with bind_conversation_turn(conversation_id=conversation, turn_id=turn, project_id=project):
+        assembled = assemble_video_round({
+            "snapshot": snapshot,
+            "user_text": "adjust bloom slightly",
+            "tools": [],
+            "last_preview": {
+                "version_id": "v1",
+                "visual_evidence_mode": "native_video_stream",
+                "model_media": ["video"],
+                "audio_available_to_model": True,
+                "diagnostics_summary": {"has_post_process": True, "optics_active": True, "layout_checks_count": 0},
+            },
+            "available_skills": [{"skill_id": "data-visualization-craft"}],
+        })
+    ctx = json.loads(assembled.context)
+    assert ctx["composition_color_grade"]["preset_id"] == "kodak_warm"
+    assert ctx["composition_post_process"]["preset_id"] == "film_35mm"
+    assert ctx["observed_preview"]["visual_evidence_mode"] == "native_video_stream"
+    diag = assembled.trace["diagnostics"]
+    assert diag["has_color_grade"] is True and diag["color_grade_preset"] == "kodak_warm"
+    assert diag["has_post_process"] is True and diag["post_process_summary"]["preset_id"] == "film_35mm"
+    assert diag["observed_preview"]["visual_evidence_mode"] == "native_video_stream"
+    assert diag["available_skills_count"] == 1

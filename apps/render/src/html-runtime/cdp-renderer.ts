@@ -22,6 +22,38 @@ export type CdpObserver = {
 // One global budget across concurrently missing scenes and concurrent exports.
 const pageLimit = 4;
 let activePages = 0;
+
+/**
+ * Heavy 1080p SVG/backdrop filters (global post_process + per-clip fisheye/thermal/radial blur)
+ * share one headless Chrome compositor process; running 4 concurrent 1080p tabs can starve
+ * background tabs past the CDP Runtime.evaluate deadline. Scale shard concurrency adaptively.
+ */
+export function adaptiveShardLimit(spec: VideoSpec, options: RenderRangeOptions): number {
+  const scale = options.scale ?? 1;
+  const maxDim = Math.max(spec.width, spec.height) * scale;
+  if (maxDim < 1280) return pageLimit;
+  const hasGlobalPost = Boolean(spec.post_process);
+  let hasHeavyClipFx = false;
+  for (const track of spec.tracks) {
+    for (const clip of track.clips) {
+      if (clip.object.kind === "audio") continue;
+      const fx = clip.object.visual_fx;
+      if (
+        (fx && (fx.fisheye || fx.thermal || fx.posterize)) ||
+        clip.primitives?.motion_blur ||
+        (clip.object.kind === "adjustment" && (clip.object.blur_px ?? 0) > 0) ||
+        clip.animations.some(a => a.property === "fx.fisheye" || a.property === "fx.thermal" || a.property === "filter.motion_blur")
+      ) {
+        hasHeavyClipFx = true;
+        break;
+      }
+    }
+    if (hasHeavyClipFx) break;
+  }
+  if (maxDim >= 1800 && hasGlobalPost && hasHeavyClipFx) return 1;
+  if (hasGlobalPost || hasHeavyClipFx) return 2;
+  return pageLimit;
+}
 const waiting: Array<() => void> = [];
 async function withPageSlot<T>(run: () => Promise<T>) {
   if (activePages === pageLimit) await new Promise<void>(resolve => waiting.push(resolve));
@@ -164,7 +196,8 @@ export async function createCdpRenderer(bundleDir: string, manifest: RuntimeMani
     const outFps = { num: spec.fps.num, den: spec.fps.den * step };
     const temp = await fs.mkdtemp(path.join(scratch, "shards-"));
     try {
-      const count = Math.min(pageLimit, Math.max(1, Math.ceil(allFrames.length / 30)));
+      const shardCap = adaptiveShardLimit(spec, options);
+      const count = Math.min(shardCap, Math.max(1, Math.ceil(allFrames.length / 30)));
       const shards = Array.from({ length: count }, (_, i) => {
         const lo = Math.floor(i * allFrames.length / count);
         const hi = Math.floor((i + 1) * allFrames.length / count);

@@ -11,7 +11,8 @@ export type TextStylePresetId =
   | "bold_impact"
   | "launch_accent"
   | "editorial_card_headline"
-  | "vertical_quote_stack";
+  | "vertical_quote_stack"
+  | "feed_stroke";
 
 export type TextBackgroundMode = "box" | "pill" | "line";
 export type TextTransform = "none" | "uppercase";
@@ -249,6 +250,21 @@ export const TEXT_STYLE_PRESETS: Record<TextStylePresetId, TextStylePresetToken>
     text_transform: "none",
     secondary_line_scale: 0.92,
     secondary_line_opacity: 0.95,
+  },
+  feed_stroke: {
+    color: "#FFFFFF",
+    weight: 800,
+    background: null,
+    background_mode: "box",
+    background_opacity: 1.0,
+    background_padding: [0.0, 0.0],
+    background_radius: 0.0,
+    border: null,
+    stroke: { color: "#111318", width: 3.5 },
+    shadow: { color: "#000000", offset: [0.0, 2.0], blur: 6.0 },
+    text_transform: "none",
+    secondary_line_scale: 0.82,
+    secondary_line_opacity: 0.92,
   },
 };
 

@@ -181,7 +181,7 @@ flowchart TD
 - **三大升级**：
   1. **具体场景化 Skill 拆分（取代宽泛大类）**：
      - 将粗粒度大类拆分为用户一眼看懂的具体能力 Skill（示例矩阵，可按标杆验证扩充）：
-       - 口播 Top 3 独立成 Skill：`/feed-talking-head`（高网感信息流口播精剪）、`/pro-interview-cut`（专业访谈/创始人干货精剪）、`/story-talking-head`（夹叙夹议/测评种草口播）；
+       - 信息流与口播统一收束为内部工艺包 `feed-and-talking-head-craft`（`visibility: internal`，已废弃并删除旧 `/feed-talking-head` 公开 Skill），其余公开口播 Skill 保留 `/pro-interview-cut`（专业访谈/创始人干货精剪）与 `/story-talking-head`（夹叙夹议/测评种草口播）；
        - 知识与动态视觉：`/vox-editorial-explainer`、`/paper-collage-explainer`、`/kinetic-typography`、`/minimalist-product-ad`；
        - Vlog 与复刻：`/beat-vlog`（强踩点城市/旅行 Vlog）、`/reference-recreator`（参考视频拆解复刻）。
      - **保持渐进式加载**：主系统 Prompt 只投影精简的 `available_skills` 大纲索引，Agent 仍通过 `load_skill` 按需读取具体 Skill 正文与示例片段。

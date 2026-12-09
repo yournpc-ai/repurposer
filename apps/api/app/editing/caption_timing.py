@@ -234,11 +234,13 @@ def _distribute_timing(
     return out
 
 
-def _phrase_ranges(tokens: list[str], language: str, max_chars: int, max_words: int) -> Iterator[tuple[int, int]]:
+def _phrase_ranges(
+    tokens: list[str], language: str, max_chars: int, max_words: int, *, max_cjk_chars: int = 19,
+) -> Iterator[tuple[int, int]]:
     """Yield token windows, preferring punctuation and keeping both sides readable."""
     cjk = language == "zh"
     width = _cjk_visual_width if cjk else len
-    limit = min(19, max_chars) if cjk else max_chars
+    limit = min(max_cjk_chars, max_chars) if cjk else max_chars
     start = 0
     while start < len(tokens):
         end = start + 1
@@ -282,7 +284,7 @@ def words_in_window(words: list[TimedWord], start_s: float, end_s: float) -> lis
 
 def chunk_timed_words(
     words: list[TimedWord], language: str | None = None, *,
-    max_chars: int = 46, max_words: int = 8, verbatim: bool = False,
+    max_chars: int = 46, max_words: int = 8, max_cjk_chars: int = 19, verbatim: bool = False,
 ) -> list[TimedPhrase]:
     """Split measured words at their boundaries. Verbatim tokens carry source spacing."""
     tokens = [word["text"] for word in words]
@@ -290,7 +292,7 @@ def chunk_timed_words(
     if not verbatim and lang != "zh":
         tokens = [token.strip() + " " for token in tokens]
     phrases = []
-    for first, end in _phrase_ranges(tokens, lang, max_chars, max_words):
+    for first, end in _phrase_ranges(tokens, lang, max_chars, max_words, max_cjk_chars=max_cjk_chars):
         start_s = words[first]["start_s"]
         phrases.append(TimedPhrase(
             "".join(tokens[first:end]).strip(), start_s * 1000, words[end - 1]["end_s"] * 1000,

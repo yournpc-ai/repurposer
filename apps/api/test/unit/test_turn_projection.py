@@ -251,3 +251,75 @@ def test_seal_closes_leftover_active_calls_on_settled_turn():
     call = projected["work"]["items"][0]["calls"][0]
     assert call["status"] == "cancelled"
     assert "key" not in call
+
+
+def test_recovered_internal_tool_failures_are_hidden_while_receipts_and_terminal_failures_stay():
+    opening = message(1, 0, {}, "Cut a UK montage", role="user", turn_state="in_flight")
+    failed_inspect = message(
+        2, 1,
+        {"type": "activity", "frame": {"tool_name": "inspect_source_frames", "status": "failed"}},
+    )
+    note = message(3, 2, {"type": "interim_prose"}, "Adjusting the cut.")
+    failed_crop = message(
+        4, 3,
+        {"type": "activity", "frame": {"tool_name": "insert_visual", "status": "failed"}},
+    )
+    ok_preview = read(5, "preview")
+
+    live = project_turn(
+        opening,
+        [opening, failed_inspect, note, failed_crop, ok_preview],
+        latest=True,
+        outputs={},
+        jobs={},
+        feedback={},
+    )
+    # Cross-run / cross-tool internal failures are silently hidden once subsequent work succeeds.
+    runs = [item for item in live["work"]["items"] if item["kind"] == "action_run"]
+    assert len(runs) == 1
+    assert [c["tool_name"] for c in runs[0]["calls"]] == ["preview"]
+
+    # Terminal unrecovered failure on a failed turn remains visible.
+    failed_opening = message(1, 0, {}, "Cut a UK montage", role="user", turn_state="failed")
+    terminal_fail = message(
+        6, 6,
+        {"type": "activity", "frame": {"tool_name": "review_video", "status": "failed"}},
+    )
+    failed_turn = project_turn(
+        failed_opening,
+        [failed_opening, failed_inspect, ok_preview, terminal_fail],
+        latest=True,
+        outputs={},
+        jobs={},
+        feedback={},
+    )
+    failed_calls = failed_turn["work"]["items"][0]["calls"]
+    assert [(c["tool_name"], c["status"]) for c in failed_calls] == [
+        ("preview", "completed"),
+        ("review_video", "failed"),
+    ]
+
+    # Failed media/export receipt stays visible even when a later call succeeds.
+    receipt_fail = message(
+        2, 1,
+        {
+            "type": "activity",
+            "frame": {
+                "tool_name": "export_video",
+                "status": "failed",
+                "receipt": {"status": "quality_blocked", "role": "export"},
+            },
+        },
+    )
+    with_receipt = project_turn(
+        opening,
+        [opening, receipt_fail, ok_preview],
+        latest=True,
+        outputs={},
+        jobs={},
+        feedback={},
+    )
+    assert [c["tool_name"] for c in with_receipt["work"]["items"][0]["calls"]] == [
+        "export_video",
+        "preview",
+    ]

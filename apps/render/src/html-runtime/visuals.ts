@@ -4,7 +4,7 @@ import { canvasOf, createMedia, svg } from "./media";
 import { textPaint, type Inline } from "./text-paint";
 import { shapeLayer } from "./shapes";
 import { gradeLayer } from "./grade";
-import { authoredDraw, type Paint, type Surface } from "./programs/pen";
+import { authoredDraw, buildProgramTiming, type AuthoredDrawHandle, type Paint, type Surface } from "./programs/pen";
 import type { particleLayer } from "./particles";
 
 declare const ROOKIE_HEAVY: boolean;
@@ -62,7 +62,8 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
   const wordAnchors = clip.primitives?.typography?.word_windows ?? [];
   const motion = obj.motion;
   const styled = !!(obj.spans || obj.strokes || obj.shadows || obj.fill_gradient || motion || obj.text_path);
-  const motionKind = motion?.unit === "character" ? "grapheme" : motion ? "word" : undefined;
+  const motionKind = motion?.unit === "character" ? "grapheme" : motion?.unit === "line" ? "line" : motion ? "word" : undefined;
+  const clipRise = motion?.effect === "clip_rise" && !obj.text_path;
   const sourceParts = [...obj.parts];
   for (const kind of ["line", "word", "grapheme"] as const) {
     if ((kind === "line" && styled || kind === motionKind || kind === "word" && wordAnchors.length) &&
@@ -79,6 +80,7 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
   let index = 0, word = 0, line = 0;
   const runs = obj.spans ?? [{text: obj.text}];
   const leaves: {el: Inline; size: number; unit: number}[] = [];
+  const clipRiseUnits: {wrapper: HTMLSpanElement; el: HTMLSpanElement; unit: number}[] = [];
   let runIndex = 0, runEnd = Array.from(runs[0].text).length, unitIndex = 0;
   function append(node: Inline, start: number, end: number, lineNo: number, unitNo: number) {
     if (!styled) {
@@ -97,7 +99,7 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
       const lineSize = s.font_size * (lineNo > 0 ? s.secondary_line_scale : 1);
       const size = Math.max(1, Math.round(run.font_size ?? (lineSize * (run.font_size_scale ?? 1))));
       leaf.style.fontSize = px(size);
-      if (motion && unitNo >= 0) leaves.push({el: leaf, size, unit: unitNo});
+      if (motion && !clipRise && unitNo >= 0) leaves.push({el: leaf, size, unit: unitNo});
       start = until;
     }
   }
@@ -118,7 +120,22 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
       }
       spans.push({el:span, id:p.part_id, word:p.kind === "word" ? word++ : -1,line:lineIndex});
       index++;
-      populate(span, range.start, range.end, lineIndex < 0 ? lineNo : lineIndex, p.kind === motionKind ? unitIndex++ : unitNo);
+      let childTarget: Inline = span;
+      const nextUnit = p.kind === motionKind ? unitIndex++ : unitNo;
+      if (clipRise && p.kind === motionKind && span instanceof HTMLSpanElement) {
+        Object.assign(span.style, {
+          overflow: "hidden",
+          verticalAlign: "bottom",
+          padding: "0.08em 0.14em 0.12em",
+          margin: "-0.08em -0.14em -0.12em",
+        });
+        const inner = document.createElement("span");
+        Object.assign(inner.style, { display: "inline-block", willChange: "transform" });
+        span.append(inner);
+        clipRiseUnits.push({wrapper: span, el: inner, unit: nextUnit});
+        childTarget = inner;
+      }
+      populate(childTarget, range.start, range.end, lineIndex < 0 ? lineNo : lineIndex, nextUnit);
       node.append(span);
       cursor = range.end;
     }
@@ -143,7 +160,12 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
         if (value !== undefined) part.el.style[css] = value + suffix;
       }
     }
-    if (motion) for (const leaf of leaves) {
+    if (motion && clipRise) for (const item of clipRiseUnits) {
+      const p = unit((local - item.unit * motion.stagger_frames) / motion.duration_frames);
+      const eased = speedGraph(p, .16, 1, .3, 1);
+      item.wrapper.style.overflow = p >= 1 ? "visible" : "hidden";
+      item.el.style.transform = `translate3d(0, ${((1 - eased) * 112).toFixed(2)}%, 0)`;
+    } else if (motion) for (const leaf of leaves) {
       const p = unit((local - leaf.unit * motion.stagger_frames) / motion.duration_frames);
       const factor = motion.effect === "spring" ? overshoot(p, {cycles: 1.25, decay: 4}) : speedGraph(p, .16, 1, .3, 1);
       leaf.el.style.fontSize = px(Math.round(leaf.size * factor));
@@ -185,8 +207,97 @@ function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline:
   // AE Cross-Layer Track Matte: use another clip (text, shape, image, video, program) as alpha/luma matte!
   if (mask?.shape === "matte" && mask.matte_clip_id) {
     const matteClip = spec.tracks.flatMap(t => t.clips).find(c => c.clip_id === mask.matte_clip_id && c.object.kind !== "audio");
-    if (matteClip && matteClip.clip_id !== clip.clip_id) {
+    if (matteClip && matteClip.clip_id !== clip.clip_id && matteClip.object.kind !== "audio") {
       const mode = mask.matte_mode ?? "alpha";
+      const mObj = matteClip.object;
+      const clipBaseX = obj.layout.x + obj.transform.x;
+      const clipBaseY = obj.layout.y + obj.transform.y;
+
+      // Pure SVG mask for text and shape mattes: Chromium Blink skips <foreignObject> inside
+      // CSS mask-image: url(#mask), so native SVG <text>/<path> guarantees razor-sharp matte cutouts.
+      if (mObj.kind === "text" || mObj.kind === "shape") {
+        m.style.maskType = "luminance";
+        const bgRect = svg("rect");
+        bgRect.setAttribute("width", String(width));
+        bgRect.setAttribute("height", String(height));
+        bgRect.setAttribute("fill", mode === "alpha_inverted" ? "white" : "black");
+        const g = svg("g");
+        const inkFill = mode === "alpha_inverted" ? "black" : mode === "luma" ? (mObj.kind === "text" ? mObj.style.color : (mObj.fill ?? "white")) : "white";
+        let textNodes: SVGTextElement[] = [];
+        if (mObj.kind === "text") {
+          const s = mObj.style;
+          const family = spec.fonts
+            .filter(f => f.font_id === s.font.font_id && f.font_set_digest === s.font.digest)
+            .map(f => JSON.stringify(f.family)).join(",");
+          const lines = (s.text_transform === "uppercase" ? mObj.text.toUpperCase() : mObj.text).split(/\r?\n/);
+          const lineStep = s.font_size * s.line_height;
+          const totalH = lines.length * lineStep;
+          const anchor = { left: "start", center: "middle", right: "end" }[s.align];
+          const tx = { left: 0, center: mObj.layout.width / 2, right: mObj.layout.width }[s.align];
+          textNodes = lines.map((lineText, idx) => {
+            const t = svg("text");
+            const sz = idx > 0 ? Math.round(s.font_size * s.secondary_line_scale) : s.font_size;
+            t.textContent = lineText;
+            t.setAttribute("x", String(tx));
+            t.setAttribute("y", String((mObj.layout.height - totalH) / 2 + (idx + 0.5) * lineStep));
+            t.setAttribute("text-anchor", anchor);
+            t.setAttribute("dominant-baseline", "central");
+            t.setAttribute("fill", inkFill);
+            t.style.fontFamily = family;
+            t.style.fontSize = px(sz);
+            t.style.fontWeight = String(s.weight);
+            t.style.fontVariationSettings = `"wght" ${s.weight}`;
+            t.style.letterSpacing = s.letter_spacing + "em";
+            g.append(t);
+            return t;
+          });
+        } else {
+          const shp = shapeLayer(mObj);
+          for (const p of shp.paths) {
+            if (mObj.fill) p.setAttribute("fill", inkFill);
+            if (mObj.stroke) p.setAttribute("stroke", inkFill);
+          }
+          g.append(shp.element);
+        }
+        m.append(bgRect, g);
+        defs.append(m);
+        host.append(defs);
+        root.style.maskImage = "url(#" + id + ")";
+        (root.style as CSSStyleDeclaration & { webkitMaskImage?: string }).webkitMaskImage = "url(#" + id + ")";
+        return {
+          host,
+          async draw(_local: number, _p: number, frame = clip.start_frame + _local) {
+            const active = frame >= matteClip.start_frame && frame < matteClip.end_frame;
+            if (!active) {
+              g.setAttribute("opacity", "0");
+              return;
+            }
+            const mLocal = frame - matteClip.start_frame;
+            const mOff = (prop(matteClip, "transform.position", mLocal) ?? [0, 0]) as Vec2;
+            const mScale = number(prop(matteClip, "transform.scale", mLocal), mObj.transform.scale);
+            const mRot = number(prop(matteClip, "transform.rotation", mLocal), mObj.transform.rotation);
+            const mOp = number(prop(matteClip, "opacity", mLocal), mObj.opacity);
+            const dx = mObj.layout.x + mObj.transform.x + mOff[0] - clipBaseX;
+            const dy = mObj.layout.y + mObj.transform.y + mOff[1] - clipBaseY;
+            const ox = mObj.transform.origin === "center" ? mObj.layout.width / 2 : 0;
+            const oy = mObj.transform.origin === "center" ? mObj.layout.height / 2 : 0;
+            g.setAttribute("opacity", String(mOp));
+            g.setAttribute(
+              "transform",
+              `translate(${(dx + ox).toFixed(2)} ${(dy + oy).toFixed(2)}) rotate(${mRot}) scale(${mScale}) translate(${(-ox).toFixed(2)} ${(-oy).toFixed(2)})`,
+            );
+            if (mObj.kind === "text" && mObj.motion?.effect === "clip_rise") {
+              for (let i = 0; i < textNodes.length; i++) {
+                const p = unit((mLocal - i * mObj.motion.stagger_frames) / mObj.motion.duration_frames);
+                const eased = speedGraph(p, .16, 1, .3, 1);
+                textNodes[i].setAttribute("opacity", String(eased > 0.01 ? 1 : 0));
+              }
+            }
+          },
+          dispose() { host.remove(); },
+        };
+      }
+
       m.style.maskType = mode === "luma" ? "luminance" : "alpha";
       const fo = svg("foreignObject");
       fo.setAttribute("x", "0"); fo.setAttribute("y", "0");
@@ -204,7 +315,7 @@ function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline:
       const foBody = document.createElement("div");
       Object.assign(foBody.style, { position: "relative", width: px(spec.width), height: px(spec.height), overflow: "hidden" });
       fo.append(foBody);
-      const matteLayer = createLayer(matteClip, spec, foBody, offline);
+      const matteLayer = createLayer(matteClip, spec, foBody, offline, true);
       m.append(fo);
       defs.append(m);
       host.append(defs);
@@ -262,7 +373,7 @@ function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline:
   }, dispose() { host.remove(); } };
 }
 
-export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElement, offline: boolean) {
+export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElement, offline: boolean, inMatte = false) {
   const obj = clip.object;
   if (obj.kind === "audio") throw new Error("Invalid visual layer");
   const root = document.createElement("div");
@@ -282,7 +393,7 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
   const cloud = canvas && particles(canvas);
   const shape = !canvas && obj.kind === "shape" && shapeLayer(obj);
   const isAdjustment = obj.kind === "adjustment";
-  let programDraw: ((frame: number) => Promise<void>) | undefined;
+  let programDraw: AuthoredDrawHandle | undefined;
   let programEl: Surface | undefined;
   if (obj.kind === "program") {
     const paint = obj.asset_path ? (window as unknown as { __ROOKIE_RENDER__?: Record<string, Paint> }).__ROOKIE_RENDER__?.[obj.asset_path] : undefined;
@@ -292,12 +403,12 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     programEl.setAttribute("height", String(Math.round(obj.layout.height)));
     Object.assign(programEl.style, { position: "absolute", inset: "0", width: "100%", height: "100%" });
     if (programEl instanceof SVGSVGElement) programEl.setAttribute("viewBox", "0 0 " + obj.layout.width + " " + obj.layout.height);
-    const assetMap = Object.fromEntries((obj.asset_ids ?? []).map(id => [id, spec.program_assets![id].url]));
-    programDraw = authoredDraw(programEl, obj.program_kind, {
-      width: obj.layout.width, height: obj.layout.height, fps: spec.fps.num / spec.fps.den,
-      durationFrames: spec.duration_frames, sceneStartFrame: clip.start_frame, sceneEndFrame: clip.end_frame,
-      assets: assetMap,
-    }, paint);
+    programDraw = authoredDraw(
+      programEl,
+      obj.program_kind,
+      buildProgramTiming(spec, obj.layout.width, obj.layout.height, clip.start_frame, clip.end_frame, obj.asset_ids ?? []),
+      paint,
+    );
     root.append(programEl);
   }
   if (isAdjustment) {
@@ -323,8 +434,12 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     root.append(innerMask!.host,content);
   }
   const grade="color_grade" in obj ? obj.color_grade : undefined;
-  const effects=(grade || isAdjustment || clip.animations.some(a=>a.property.startsWith("color_grade.") || a.property.startsWith("filter."))) &&
-    gradeLayer(root,grade,{backdrop:isAdjustment});
+  const visualFx = obj.visual_fx;
+  const hasFilterFx = Boolean(
+    visualFx && (visualFx.invert || visualFx.thermal || visualFx.posterize || visualFx.hue_rotate || visualFx.fisheye),
+  );
+  const effects=(grade || hasFilterFx || isAdjustment || clip.animations.some(a=>a.property.startsWith("color_grade.") || a.property.startsWith("filter.") || a.property.startsWith("fx."))) &&
+    gradeLayer(root,grade,{backdrop:isAdjustment, fx:visualFx, size:{width:obj.layout.width, height:obj.layout.height}});
   // Directional SVG motion blur filter for whip_pan / whip_pan_up transitions (deterministic, zero runtime alloc).
   const hasWhipTransition = (spec.transitions ?? []).some(
     t => (t.kind === "whip_pan" || t.kind === "whip_pan_up") && (t.from_clip_id === clip.clip_id || t.to_clip_id === clip.clip_id),
@@ -441,12 +556,26 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     }
     root.style.left="0px"; root.style.top="0px"; root.style.opacity=String(opacity);
     const sx=scale*(obj.transform.flip_x?-1:1), sy=scale*(obj.transform.flip_y?-1:1);
-    root.style.transform="translate3d("+left.toFixed(3)+"px,"+top.toFixed(3)+"px,0)"+(sx!==1 || sy!==1 ? " scale("+sx+","+sy+")" : "")+(rot ? " rotate("+rot+"deg)" : "");
+    const move = inMatte ? "translate("+left.toFixed(3)+"px,"+top.toFixed(3)+"px)" : "translate3d("+left.toFixed(3)+"px,"+top.toFixed(3)+"px,0)";
+    root.style.transform=move+(sx!==1 || sy!==1 ? " scale("+sx+","+sy+")" : "")+(rot ? " rotate("+rot+"deg)" : "");
     const adjBlur = obj.kind === "adjustment" ? (obj.blur_px ?? 0) : 0;
     const adjBloom = obj.kind === "adjustment" ? (obj.bloom ?? 0) : 0;
-    if(effects) effects.draw(frame,number(prop(clip,"color_grade.intensity",local),grade?.intensity ?? 1),
+    const effIntensity = number(prop(clip,"color_grade.intensity",local),grade?.intensity ?? 1);
+    const animBloom = prop(clip,"filter.bloom",local);
+    const baseBloom = Math.max(adjBloom, (grade?.bloom ?? 0) * effIntensity);
+    const effBloom = typeof animBloom === "number" ? animBloom : baseBloom;
+    const animStreak = prop(clip,"filter.anamorphic_streak",local);
+    const effStreak = typeof animStreak === "number" ? animStreak : (grade?.anamorphic_streak ?? 0) * effIntensity;
+    const fxState = effects ? {
+      invert: number(prop(clip, "fx.invert", local), visualFx?.invert ?? 0),
+      thermal: number(prop(clip, "fx.thermal", local), visualFx?.thermal ?? 0),
+      posterize: number(prop(clip, "fx.posterize", local), visualFx?.posterize ?? 0),
+      hueRotate: number(prop(clip, "fx.hue_rotate", local), visualFx?.hue_rotate ?? 0),
+      fisheye: number(prop(clip, "fx.fisheye", local), visualFx?.fisheye ?? 0),
+    } : undefined;
+    if(effects) effects.draw(frame,effIntensity,
       number(prop(clip,"color_grade.saturation",local),grade?.saturation??0),number(prop(clip,"filter.blur",local),adjBlur),
-      number(prop(clip,"filter.motion_blur",local),0), number(prop(clip,"filter.bloom",local),adjBloom));
+      number(prop(clip,"filter.motion_blur",local),0), effBloom, effStreak, fxState);
     else root.style.filter="";
     if (transitionFilters.length) {
       root.style.filter=(root.style.filter ? root.style.filter+" " : "")+transitionFilters.join(" ");
@@ -462,5 +591,5 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
       path.style.strokeDasharray = "1";
       path.style.strokeDashoffset = String(1 - reveal);
     }
-  }, dispose(){ if(media) media.dispose(); if(effects) effects.dispose(); cloud?.dispose(); mask?.dispose(); innerMask?.dispose(); dirBlurHost?.remove(); programEl?.remove(); root.remove(); }};
+  }, dispose(){ if(media) media.dispose(); if(effects) effects.dispose(); cloud?.dispose(); mask?.dispose(); innerMask?.dispose(); programDraw?.dispose(); dirBlurHost?.remove(); programEl?.remove(); root.remove(); }};
 }

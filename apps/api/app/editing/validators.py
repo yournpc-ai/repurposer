@@ -262,9 +262,9 @@ def _validate_clip_source(
                 "invent source media",
             )
         if clip.source_time_curve is not None:
-            if clip.source_time_curve[-1]["source_ticks"] > duration:
+            if max(p["source_ticks"] for p in clip.source_time_curve) > duration:
                 _fail(problems, f"clip {clip.clip_id}: source time curve exceeds the snapshot's duration")
-            return  # The curve supplies the time mapping, including holds and nonlinear speed.
+            return  # The curve supplies the time mapping, including holds, reverse, and nonlinear speed.
         if isinstance(obj, SpeechObject):
             if clip.playback_rate != 1.0:
                 _fail(problems, f"clip {clip.clip_id}: speech clips do not support playback_rate != 1.0")
@@ -351,7 +351,7 @@ def _validate_animation(
         _fail(problems, f"animation {anim.animation_id}: {anim.property} on a non-text object")
     if anim.property != "audio.gain" and isinstance(obj, (AudioObject, SpeechObject)):
         _fail(problems, f"animation {anim.animation_id}: visual property on an audio object")
-    if anim.property.startswith("mask.") and getattr(obj, "mask", None) is None:
+    if anim.property.startswith("mask.") and getattr(obj, "mask", None) is None and not (clip.primitives and "mask" in clip.primitives):
         _fail(problems, f"animation {anim.animation_id}: {anim.property} requires a mask on the object")
     if anim.property.startswith("color_grade.") and not isinstance(obj, (VideoObject, ImageObject, AdjustmentObject, ProgramObject)):
         _fail(problems, f"animation {anim.animation_id}: {anim.property} requires a video, image, adjustment or program object")
@@ -422,10 +422,20 @@ def _validate_animation(
                 _fail(problems, f"animation {anim.animation_id}: motion_blur out of [0, 100] px")
             elif anim.property == "filter.bloom" and not 0 <= kf.value <= 2:
                 _fail(problems, f"animation {anim.animation_id}: bloom out of [0, 2]")
+            elif anim.property == "filter.anamorphic_streak" and not 0 <= kf.value <= 1:
+                _fail(problems, f"animation {anim.animation_id}: anamorphic_streak out of [0, 1]")
             elif anim.property == "color_grade.intensity" and not 0 <= kf.value <= 1:
                 _fail(problems, f"animation {anim.animation_id}: color_grade.intensity out of [0, 1]")
             elif anim.property == "color_grade.saturation" and not -1 <= kf.value <= 1:
                 _fail(problems, f"animation {anim.animation_id}: color_grade.saturation out of [-1, 1]")
+            elif anim.property in {"fx.invert", "fx.thermal"} and not 0 <= kf.value <= 1:
+                _fail(problems, f"animation {anim.animation_id}: {anim.property} out of [0, 1]")
+            elif anim.property == "fx.posterize" and not 0 <= kf.value <= 16:
+                _fail(problems, f"animation {anim.animation_id}: fx.posterize out of [0, 16]")
+            elif anim.property == "fx.hue_rotate" and not -360 <= kf.value <= 360:
+                _fail(problems, f"animation {anim.animation_id}: fx.hue_rotate out of [-360, 360]")
+            elif anim.property == "fx.fisheye" and not -1 <= kf.value <= 1:
+                _fail(problems, f"animation {anim.animation_id}: fx.fisheye out of [-1, 1]")
             elif anim.property == "mask.progress" and not 0 <= kf.value <= 1:
                 _fail(problems, f"animation {anim.animation_id}: mask.progress out of [0, 1]")
             elif anim.property == "mask.feather" and not 0 <= kf.value <= 400:
@@ -671,9 +681,12 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
         if derivation.state == "derived":
             if derivation.source_text_digest != speech_text_digest(speech.text):
                 _fail(problems, f"clip {clip.clip_id}: derived caption has stale speech text identity")
+            from app.editing.caption_timing import format_caption_punctuation
+
             if derivation.text_start is None:
                 primary_line = clip.object.text.split("\n", 1)[0]
-                if clip.object.text != speech.text and primary_line != speech.text:
+                allowed = {speech.text, format_caption_punctuation(speech.text)}
+                if clip.object.text not in allowed and primary_line not in allowed:
                     _fail(problems, f"clip {clip.clip_id}: derived caption does not match its speech text")
             else:
                 text_end = derivation.text_end
@@ -683,10 +696,15 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
                     else None
                 )
                 primary_line = clip.object.text.split("\n", 1)[0]
+                allowed_spans = (
+                    {expected_span, format_caption_punctuation(expected_span)}
+                    if expected_span is not None
+                    else set()
+                )
                 if (
                     derivation.alignment != "faster-whisper-script-v1"
                     or expected_span is None
-                    or (clip.object.text != expected_span and primary_line != expected_span)
+                    or (clip.object.text not in allowed_spans and primary_line not in allowed_spans)
                 ):
                     _fail(problems, f"clip {clip.clip_id}: caption phrase does not match its exact speech span")
                 if clip.range.start < speech_clip.range.start or clip.range.end > speech_clip.range.end:
@@ -749,8 +767,8 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
         src = clip.source.source_range
         start = ticks_to_frames(src.start, SOURCE_TIMEBASE, fps.num, fps.den) - head
         end = ticks_to_frames(src.end, SOURCE_TIMEBASE, fps.num, fps.den) + tail
-        if (end <= 0 or ticks_to_frames(curve[0]["source_ticks"], SOURCE_TIMEBASE, fps.num, fps.den) != start
-                or ticks_to_frames(curve[-1]["source_ticks"], SOURCE_TIMEBASE, fps.num, fps.den) != end):
-            _fail(problems, f"clip {clip.clip_id}: source time curve endpoints must match the source trim frames")
+        mapped_frames = [ticks_to_frames(p["source_ticks"], SOURCE_TIMEBASE, fps.num, fps.den) for p in curve]
+        if end <= 0 or min(mapped_frames) != start or max(mapped_frames) != end:
+            _fail(problems, f"clip {clip.clip_id}: source time curve bounds must match the source trim frames")
     if problems:
         raise ContentValidationError(problems)

@@ -4,7 +4,7 @@ import {
   type RookieRuntime, type RuntimeManifest,
 } from "@rookie/html-runtime-contract";
 import type { VideoSpec } from "@rookie/video-spec";
-import { authoredDraw, type Paint } from "./programs/pen";
+import { authoredDraw, buildProgramTiming, type AuthoredDrawHandle, type Paint } from "./programs/pen";
 import { gradeLayer } from "./grade";
 import { browserAudio } from "./browser-audio";
 import { canvasOf, svg } from "./media";
@@ -26,9 +26,17 @@ const { spec, scenes, audioBuses, version, parentOrigin } = JSON.parse(document.
 };
 const offline = window.__ROOKIE_EXPORT__ === true;
 const root = document.querySelector("main")!;
-const stage = document.createElement("section");
+const worldStage = document.createElement("section");
+worldStage.dataset.rookieStage = "world";
+const worldContent = document.createElement("div");
+worldContent.dataset.rookieStageContent = "world";
+const hudStage = document.createElement("section");
+hudStage.dataset.rookieStage = "hud";
 const canvasBg = spec.style?.canvas_bg ?? spec.background;
 Object.assign(root.style,{width:px(spec.width),height:px(spec.height),background:canvasBg});
+Object.assign(worldStage.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",isolation:"isolate"});
+Object.assign(worldContent.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",background:canvasBg});
+Object.assign(hudStage.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",pointerEvents:"none"});
 const backdropStyle = spec.style?.backdrop_style ?? "clean";
 if (backdropStyle !== "clean") {
   const backdrop = document.createElement("div");
@@ -75,10 +83,20 @@ if (backdropStyle !== "clean") {
     backdrop.style.backgroundImage =
       `linear-gradient(180deg, ${accentFaint} 0%, transparent 45%, ${line} 100%)`;
   }
-  root.append(backdrop);
+  worldContent.append(backdrop);
 }
-root.append(stage);
-const globalGrade=spec.color_grade && gradeLayer(root,spec.color_grade);
+worldStage.append(worldContent);
+root.append(worldStage, hudStage);
+const hasGlobalPipeline = Boolean(spec.color_grade || spec.post_process);
+const globalGrade = hasGlobalPipeline
+  ? gradeLayer(worldContent, spec.color_grade, {
+      post: spec.post_process,
+      overlayParent: worldStage,
+      size: { width: spec.width, height: spec.height },
+      clipToStage: true,
+    })
+  : undefined;
+const exemptCaptions = (spec.post_process?.caption_scope ?? spec.color_grade?.caption_scope ?? "exempt_captions") !== "include_all";
 let announceReady: (() => void) | undefined;
 function fitViewport(): DOMRect | null {
   const { clientWidth: width, clientHeight: height } = document.documentElement;
@@ -114,12 +132,27 @@ function waitForLayout() {
     observer.observe(document.documentElement);
   });
 }
+const VARIABLE_FONT_FAMILIES = new Set([
+  "Inter", "Montserrat", "Oswald", "Playfair Display", "JetBrains Mono", "Noto Serif SC", "Caveat",
+]);
 const fonts = Promise.all(spec.fonts.map(async f => {
-  const face = new FontFace(f.family,"url("+JSON.stringify(f.url)+")",{weight:String(f.weight),...(f.unicode_range && {unicodeRange:f.unicode_range})});
+  const weight = VARIABLE_FONT_FAMILIES.has(f.family) ? "100 900" : String(f.weight);
+  const face = new FontFace(f.family,"url("+JSON.stringify(f.url)+")",{weight,...(f.unicode_range && {unicodeRange:f.unicode_range})});
   document.fonts.add(await face.load());
 }));
 const sound=browserAudio(spec,audioBuses,offline);
-const clips=spec.tracks.filter(t=>t.kind==="visual").sort((a,b)=>a.order-b.order).flatMap(t=>t.clips.filter(c=>c.object.kind!=="audio"));
+const clipEntries=spec.tracks
+  .filter(t=>t.kind==="visual")
+  .sort((a,b)=>a.order-b.order)
+  .flatMap(t=>t.clips.filter(c=>c.object.kind!=="audio").map(clip=>({clip,role:t.role})));
+const clips=clipEntries.map(e=>e.clip);
+const clipRole=new Map(clipEntries.map(e=>[e.clip.clip_id,e.role]));
+const isHudClip=(clip:typeof clips[number])=>{
+  const obj=clip.object;
+  if (obj.kind==="audio" || obj.kind==="adjustment") return false;
+  if ("post_process_bypass" in obj && obj.post_process_bypass) return true;
+  return Boolean(hasGlobalPipeline && exemptCaptions && clipRole.get(clip.clip_id)==="caption");
+};
 const layers=new Map<string,ReturnType<typeof createLayer>>();
 let mounted: Scene | undefined;
 let program: {element:Surface | HTMLDivElement; draw(frame:number):Promise<void>; dispose():void} | undefined;
@@ -128,7 +161,8 @@ function mount(scene:Scene) {
   for (const layer of layers.values()) layer.dispose();
   layers.clear();
   program?.dispose(); program=undefined;
-  stage.dataset.sceneId=scene.scene_id;
+  worldStage.dataset.sceneId=scene.scene_id;
+  hudStage.dataset.sceneId=scene.scene_id;
   if (scene.program) {
     const decl=scene.program, element=decl.kind === "html" ? document.createElement("div") : decl.kind === "svg" ? svg("svg") : canvasOf(spec.width,spec.height);
     element.setAttribute("width",String(spec.width)); element.setAttribute("height",String(spec.height));
@@ -139,21 +173,31 @@ function mount(scene:Scene) {
     if (cloud) Object.assign(element,{drawParticles:cloud.draw});
     // Each program has a semantic surface even when no native clip is underneath its pixels.
     Object.assign(element.dataset,{clipId:scene.scene_id+":program",objectId:scene.scene_id+":program",objectKind:"program"});
-    const draw = paint ? authoredDraw(element,decl.kind,{
-      width:spec.width, height:spec.height, fps:spec.fps.num/spec.fps.den,
-      durationFrames:spec.program_duration_frames ?? spec.duration_frames,
-      sceneStartFrame:scene.start_frame, sceneEndFrame:scene.end_frame,
-      assets:Object.fromEntries((decl.params.asset_ids as string[]).map(id => [id,spec.program_assets![id].url])),
-    },paint)
-      : (frame:number) => window.__ROOKIE_PROGRAMS__[decl.asset_path](element as Surface,frame,decl.params);
+    const authored: AuthoredDrawHandle | undefined = paint
+      ? authoredDraw(
+        element,
+        decl.kind,
+        buildProgramTiming(
+          spec,
+          spec.width,
+          spec.height,
+          scene.start_frame,
+          scene.end_frame,
+          (decl.params.asset_ids as string[]) ?? [],
+          spec.program_duration_frames ?? spec.duration_frames,
+        ),
+        paint,
+      )
+      : undefined;
+    const draw = authored ?? ((frame:number) => window.__ROOKIE_PROGRAMS__[decl.asset_path](element as Surface,frame,decl.params));
     if (paint) {
       const mainLayers = spec.tracks.filter(t => t.role === "main").flatMap(t => t.clips);
       element.style.zIndex = String(mainLayers.reduce((top,c) => Math.max(top, 2*(clips.indexOf(c)+1)), 0)+1);
       if (!(element instanceof HTMLCanvasElement)) element.style.pointerEvents = "none";
     }
-    stage.append(element);
+    worldContent.append(element);
     program={element, async draw(frame){ await draw(frame); },
-      dispose(){ if(cloud) cloud.dispose(); element.remove(); }};
+      dispose(){ authored?.dispose(); if(cloud) cloud.dispose(); element.remove(); }};
   }
   mounted=scene;
 }
@@ -192,8 +236,10 @@ async function paint(frame:number, supplied?:FrameOverrides) {
   for(const clip of directVisible) {
     let layer=layers.get(clip.clip_id);
     if(!layer) {
-      layer=createLayer(clip,spec,stage,offline); layers.set(clip.clip_id,layer);
+      const hud=isHudClip(clip);
+      layer=createLayer(clip,spec,hud?hudStage:worldContent,offline); layers.set(clip.clip_id,layer);
       layer.root.style.zIndex=String(2*(clips.indexOf(clip)+1));
+      if (hud && clip.object.kind!=="shape") layer.root.style.pointerEvents="auto";
     }
     work.push(layer.draw(frame,overrides.get(clip.clip_id)));
   }
@@ -205,7 +251,9 @@ async function paint(frame:number, supplied?:FrameOverrides) {
 }
 function hits(view = fitViewport()): HitResult[] {
   if (!view) return [];
-  const els=Array.from(stage.querySelectorAll<HTMLElement>("[data-object-id]")).sort((a,b)=>Number(b.style.zIndex)-Number(a.style.zIndex));
+  const hudEls=Array.from(hudStage.querySelectorAll<HTMLElement>("[data-object-id]")).sort((a,b)=>Number(b.style.zIndex)-Number(a.style.zIndex));
+  const worldEls=Array.from(worldContent.querySelectorAll<HTMLElement>("[data-object-id]")).sort((a,b)=>Number(b.style.zIndex)-Number(a.style.zIndex));
+  const els=[...hudEls,...worldEls];
   return els.flatMap(el=>{
     if(el.style.opacity==="0") return [];
     const r=el.getBoundingClientRect(), left=Math.max(view.left,r.left),top=Math.max(view.top,r.top),

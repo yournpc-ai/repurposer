@@ -109,6 +109,15 @@ class MiniMaxImageSource(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000)
     provider: Literal["minimax"] = "minimax"
     model: Literal["image-01"] = "image-01"
+    aspect_ratio: Literal["16:9", "9:16", "1:1", "3:4", "4:3"] = Field(
+        default="16:9", exclude_if=lambda value: value == "16:9"
+    )
+    subject_reference_key: str | None = Field(
+        default=None, min_length=1, max_length=512, exclude_if=lambda value: value is None
+    )
+    subject_reference_digest: str | None = Field(
+        default=None, min_length=64, max_length=64, exclude_if=lambda value: value is None
+    )
 
 
 class ExistingImageSource(BaseModel):
@@ -179,13 +188,30 @@ class SceneAssetSpec(BaseModel):
         return canonical_json_hash(request)
 
 
+_MINIMAX_ASPECT_OUTPUT: dict[str, tuple[int, int]] = {
+    "16:9": (1920, 1080),
+    "9:16": (1080, 1920),
+    "1:1": (1080, 1080),
+    "3:4": (1080, 1440),
+    "4:3": (1440, 1080),
+}
+
+
+def output_constraints_for_ratio(ratio: str) -> VisualOutputConstraints:
+    width, height = _MINIMAX_ASPECT_OUTPUT.get(ratio, (1920, 1080))
+    return VisualOutputConstraints(width=width, height=height)
+
+
 def _validated_spec(spec: SceneAssetSpec) -> SceneAssetSpec:
     for color in spec.palette:
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
             raise VisualAssetError("palette entries must be fixed six-digit hex colors")
     if isinstance(spec.source, MiniMaxImageSource):
-        if spec.output.width * 9 != spec.output.height * 16:
-            raise VisualAssetError("MiniMax image-01 currently supports only a 16:9 output")
+        exp_w, exp_h = _MINIMAX_ASPECT_OUTPUT.get(spec.source.aspect_ratio, (1920, 1080))
+        if spec.output.width * exp_h != spec.output.height * exp_w:
+            raise VisualAssetError(
+                f"MiniMax image-01 output dimensions must match requested aspect_ratio {spec.source.aspect_ratio}"
+            )
     return spec
 
 
@@ -601,7 +627,13 @@ async def has_fixed_visual_source(
     fixed = await fixed_visual_asset_manifest(owner_id=owner_id, project_id=project_id, spec=spec)
     return fixed is not None or (
         isinstance(spec.source, MiniMaxImageSource)
-        and await find_fixed_generated_image(spec.source.prompt, scope=(owner_id, project_id)) is not None
+        and await find_fixed_generated_image(
+            spec.source.prompt,
+            scope=(owner_id, project_id),
+            aspect_ratio=spec.source.aspect_ratio,
+            subject_reference_digest=spec.source.subject_reference_digest,
+        )
+        is not None
     )
 
 
@@ -610,7 +642,12 @@ async def _recover_submitted_image(spec: SceneAssetSpec, scope: tuple[UUID, UUID
 
     if isinstance(spec.source, MiniMaxImageSource):
         try:
-            fixed = await find_fixed_generated_image(spec.source.prompt, scope=scope)
+            fixed = await find_fixed_generated_image(
+                spec.source.prompt,
+                scope=scope,
+                aspect_ratio=spec.source.aspect_ratio,
+                subject_reference_digest=spec.source.subject_reference_digest,
+            )
         except GeneratedImageError as exc:
             raise VisualAssetOutcomeUnknownError(
                 "The earlier image request lacks a verified fixed result; no resubmission."
@@ -638,8 +675,13 @@ async def _minimax_image(
 
     try:
         generated = fixed or await ensure_generated_image(
-            spec.source.prompt, execution_id=execution_id, on_reuse=on_reuse,
+            spec.source.prompt,
+            execution_id=execution_id,
+            on_reuse=on_reuse,
             scope=scope,
+            aspect_ratio=spec.source.aspect_ratio,
+            subject_reference_key=spec.source.subject_reference_key,
+            subject_reference_digest=spec.source.subject_reference_digest,
         )
     except MediaGenerationRejected:
         raise

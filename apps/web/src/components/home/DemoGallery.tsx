@@ -9,27 +9,44 @@ import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 
 import { fetchShowcaseDemos, type Demo } from "@/lib/showcase"
 
-const categoryIds = ["vlog", "visual-craft", "product-promo", "explainers"]
+const categoryIds = ["holiday", "product-promo", "visual-craft", "ads-creator", "explainers", "vlog"]
+
+const sectionOrder: Record<string, readonly string[]> = {
+  "holiday": ["year-in-review", "holiday-cards"],
+  "product-promo": ["beat-launch", "walkthrough", "brand-story"],
+  "visual-craft": ["motion-design", "visual-effects"],
+  "ads-creator": ["performance-ads", "visual-talks"],
+  "explainers": ["concepts", "data-stories"],
+  "vlog": ["travel", "fitness", "everyday"],
+}
 
 function buildFamilies(demos: Demo[]) {
-  const prompts = demos.filter((demo) => !demo.templateReference)
-  const featured = prompts.filter((demo) => demo.featured !== false)
+  const featured = demos.filter((demo) => demo.featured !== false)
   const templates = demos.filter((demo) => demo.templateReference)
-  const categories = categoryIds.map((id) => ({ id, demos: prompts.filter((demo) => demo.category === id) }))
+  const categories = categoryIds.map((id) => ({ id, demos: demos.filter((demo) => demo.category === id) }))
     .filter((category) => category.demos.length)
   const overview = featured.length ? [{ id: "discover", demos: featured }, ...categories] : categories
 
   return [
     { id: "discover", sections: overview },
     { id: "templates", sections: templates.length ? [{ id: "templates", demos: templates }] : [] },
-    ...categories.map(({ id, demos }) => {
+    ...categories.map(({ id, demos: categoryDemos }) => {
       const groups = new Map<string, Demo[]>()
-      for (const demo of demos) {
+      for (const demo of categoryDemos) {
         const group = groups.get(demo.section)
         if (group) group.push(demo)
         else groups.set(demo.section, [demo])
       }
-      return { id, sections: Array.from(groups, ([id, demos]) => ({ id, demos })) }
+      const order = sectionOrder[id] ?? []
+      const sorted = Array.from(groups, ([sectionId, items]) => ({ id: sectionId, demos: items })).sort((a, b) => {
+        const ia = order.indexOf(a.id)
+        const ib = order.indexOf(b.id)
+        if (ia !== -1 && ib !== -1) return ia - ib
+        if (ia !== -1) return -1
+        if (ib !== -1) return 1
+        return 0
+      })
+      return { id, sections: sorted }
     }),
   ].filter((family) => family.sections.length)
 }

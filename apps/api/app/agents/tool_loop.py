@@ -630,6 +630,147 @@ LoopExecute = Callable[
 ]
 
 
+def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str, Any] | None:
+    """Extract compact, high-signal debugging facts for turn traces without storing raw media/source."""
+    if name in {"preview", "preview_range"}:
+        diag = fields.get("diagnostics") if isinstance(fields.get("diagnostics"), dict) else {}
+        av = diag.get("av_sync_deltas") if isinstance(diag.get("av_sync_deltas"), list) else []
+        checks = fields.get("layout_checks") if isinstance(fields.get("layout_checks"), list) else []
+        info: dict[str, Any] = {
+            "visual_evidence_mode": fields.get("visual_evidence_mode"),
+            "model_media": fields.get("model_media"),
+            "audio_available_to_model": fields.get("audio_available_to_model"),
+            "sample_seconds": fields.get("sample_seconds"),
+            "layout_checks_count": len(checks),
+            "av_sync_cuts": len(av),
+            "off_beat_cuts": sum(1 for row in av if isinstance(row, dict) and row.get("off_beat")),
+            "has_color_grade_or_optics": diag.get("has_color_grade_or_optics"),
+            "has_post_process": diag.get("has_post_process"),
+            "optics_active": diag.get("optics_active"),
+            "has_adjustment_layer": diag.get("has_adjustment_layer"),
+        }
+        if checks:
+            info["layout_check_kinds"] = sorted({
+                str(c.get("kind")) for c in checks if isinstance(c, dict) and c.get("kind")
+            })
+        if isinstance(diag.get("clip_counts"), dict):
+            info["clip_counts"] = diag["clip_counts"]
+        if diag.get("transition_count") is not None:
+            info["transition_count"] = diag["transition_count"]
+        if diag.get("sfx_count") is not None:
+            info["sfx_count"] = diag["sfx_count"]
+        if getattr(params, "inspect_seconds", None):
+            info["inspect_seconds"] = list(params.inspect_seconds)
+        if getattr(params, "ranges", None):
+            info["ranges_count"] = len(params.ranges)
+        if isinstance(diag.get("rhythm_summary"), dict):
+            info["rhythm"] = diag["rhythm_summary"]
+        return info
+    if name == "insert_scene_program" and params is not None:
+        items = list(getattr(params, "items", None) or [params])
+        sources = [str(getattr(it, "source", "") or "") for it in items]
+        combined_src = "\n".join(sources)
+        features = [
+            feat for feat, token in (
+                ("state", ".state"), ("onDispose", "onDispose"), ("localTime", "localTime"),
+                ("localDuration", "localDuration"), ("localFrame", "localFrame"),
+                ("localProgress", "localProgress"), ("theme", ".theme"), ("safeArea", "safeArea"),
+                ("audio", ".audio"), ("measureText", "measureText"), ("rand", ".rand("),
+                ("noise2D", "noise2D("), ("assetMeta", "assetMeta"), ("canvas", ".canvas"),
+                ("ctx2d", ".ctx2d"), ("d3", "d3"), ("rough", "rough"),
+                ("motionMath", "motionMath"), ("THREE", "THREE"),
+            ) if token in combined_src
+        ]
+        legacy_patterns = [
+            pat for pat, token in (
+                ("Math.random", "Math.random"),
+                ("Date", "Date.now"),
+                ("requestAnimationFrame", "requestAnimationFrame"),
+                ("css_keyframes", "@keyframes"),
+            ) if token in combined_src
+        ]
+        kinds = [getattr(it, "kind", None) for it in items if getattr(it, "kind", None)]
+        as_clip_count = sum(
+            1 for it in items
+            if bool(
+                getattr(it, "as_clip", False)
+                or getattr(it, "layer", None)
+                or getattr(it, "blend_mode", None)
+                or getattr(it, "opacity", None) is not None
+                or getattr(it, "post_process_bypass", None) is not None
+            )
+        )
+        bypass_count = sum(1 for it in items if getattr(it, "post_process_bypass", None) is True)
+        return {
+            "item_count": len(items),
+            "kind": kinds[0] if len(kinds) == 1 else None,
+            **({"kinds": sorted(set(kinds))} if len(set(kinds)) > 1 else {}),
+            "as_clip": as_clip_count > 0,
+            "as_clip_count": as_clip_count,
+            **({"post_process_bypass_count": bypass_count} if bypass_count else {}),
+            "ctx_v2_features": features,
+            **({"legacy_patterns": legacy_patterns} if legacy_patterns else {}),
+        }
+    if name == "set_post_process" and params is not None:
+        info = {
+            k: getattr(params, k)
+            for k in (
+                "preset_id", "clear", "intensity", "bloom", "bloom_threshold",
+                "anamorphic_streak", "anamorphic_tint", "halation",
+                "chromatic_aberration", "vignette", "grain",
+                "surface_texture", "surface_opacity", "caption_scope",
+            )
+            if getattr(params, k, None) not in (None, False)
+        }
+        return info or {"action": "noop"}
+    if name == "set_color_grade" and params is not None:
+        items = list(getattr(params, "items", None) or [params])
+        legacy_keys = (
+            "halation", "chromatic_aberration", "vignette", "grain",
+            "bloom", "bloom_threshold", "anamorphic_streak", "anamorphic_tint",
+            "surface_texture", "surface_opacity", "caption_scope",
+        )
+        legacy_used = sorted({
+            k for it in items for k in legacy_keys
+            if getattr(it, k, None) is not None
+        })
+        presets = [getattr(it, "preset_id", None) for it in items if getattr(it, "preset_id", None)]
+        return {
+            "item_count": len(items),
+            **({"preset_ids": presets} if presets else {}),
+            "clear_count": sum(1 for it in items if getattr(it, "clear", False)),
+            **({"legacy_optics_fields": legacy_used} if legacy_used else {}),
+        }
+    if name == "insert_adjustment" and params is not None:
+        items = list(getattr(params, "items", None) or [params])
+        return {
+            "item_count": len(items),
+            "has_bloom": any(bool(getattr(it, "bloom", 0.0)) for it in items),
+            "has_anamorphic_streak": any(bool(getattr(it, "anamorphic_streak", 0.0)) for it in items),
+            "has_surface_texture": any(getattr(it, "surface_texture", None) not in (None, "none") for it in items),
+            "has_mask": any(getattr(it, "mask", None) is not None for it in items),
+        }
+    if name == "load_skill" and params is not None:
+        skill = getattr(params, "skill_id", None) or getattr(params, "slug", None) or getattr(params, "name", None)
+        return {"skill": str(skill)} if skill else None
+    if name == "insert_sfx" and params is not None:
+        items = list(getattr(params, "items", None) or [params])
+        custom_items = [i for i in items if getattr(i, "graph", None) is not None]
+        layer_kinds = sorted({
+            str(layer.get("kind"))
+            for item in custom_items
+            for layer in ((getattr(item, "graph", None) or {}).get("layers") or [])
+            if isinstance(layer, dict) and layer.get("kind")
+        })
+        return {
+            "item_count": len(items),
+            "custom_graph_count": len(custom_items),
+            "preset_count": len(items) - len(custom_items),
+            **({"custom_layer_kinds": layer_kinds} if layer_kinds else {}),
+        }
+    return None
+
+
 async def _execute_call(execute, *, iteration, call_id, name, params, speech, group_id, on_loop_event):
     if turn_trace.collector() is None:
         with bind_progress(call_id, on_loop_event, group_id):
@@ -669,7 +810,7 @@ async def _execute_call(execute, *, iteration, call_id, name, params, speech, gr
             args_summary=sorted(params.model_fields_set) if params is not None else [],
             duration_ms=int((time.monotonic() - started) * 1000), ok=ok,
             produced_version=version or None, produced_output_id=fields.get("output_id"),
-            sub_steps=steps, error=error,
+            sub_steps=steps, debug=_tool_span_debug(name, params, fields), error=error,
         )
 
 
@@ -1217,13 +1358,44 @@ class ToolLoopAgent:
                 project_start = feedback_start + len(feedback)
                 messages = [base_messages[0], *history_messages, *opening,
                             *round_dialogue, *observation_tail, *feedback, *shared]
+            # In-turn stale preview media eviction: when a long self-polish turn runs preview()
+            # multiple times, keep only the latest preview's heavy video/image bytes so payload size
+            # never snowballs into provider HTTP 400 limits.
+            preview_call_ids = {
+                tc.get("id")
+                for m in messages
+                if m.get("role") == "assistant"
+                for tc in (m.get("tool_calls") or [])
+                if (tc.get("function") or {}).get("name") in {"preview", "preview_range"}
+            }
+            preview_media_indices = [
+                idx
+                for idx, m in enumerate(messages)
+                if m.get("role") == "tool"
+                and m.get("tool_call_id") in preview_call_ids
+                and isinstance(m.get("content"), list)
+                and any(p.get("type") in {"video_url", "image_url"} for p in m["content"])
+            ]
+            evict_preview_indices = set(preview_media_indices[:-1]) if len(preview_media_indices) > 1 else set()
+            evicted_preview_call_ids = [
+                messages[idx].get("tool_call_id")
+                for idx in sorted(evict_preview_indices)
+                if messages[idx].get("tool_call_id")
+            ]
+            evicted_preview_parts = 0
+
             for index, message in enumerate(messages):
                 parts = message.get("content")
                 if not isinstance(parts, list):
                     continue
                 projected = []
                 for part in parts:
-                    if part.get("type") == "image_url":
+                    ptype = part.get("type")
+                    if index in evict_preview_indices and ptype in {"video_url", "image_url"}:
+                        evicted_preview_parts += 1
+                        projected.append({"type": "text", "text": "[Superseded earlier preview media evicted; inspect the latest preview.]"})
+                        continue
+                    if ptype == "image_url":
                         digest = hashlib.sha256(part["image_url"]["url"].encode()).hexdigest()
                         if digest in sent_images:
                             projected.append({"type": "text", "text": "Image already shown in this turn."})
@@ -1256,6 +1428,12 @@ class ToolLoopAgent:
                         for candidate in rejected_candidates)
                     if rejected_candidates else None
                 ),
+                "in_turn_preview_eviction": {
+                    "active_preview_media_messages": len(preview_media_indices) - len(evict_preview_indices),
+                    "evicted_preview_messages": len(evict_preview_indices),
+                    "evicted_media_parts": evicted_preview_parts,
+                    "evicted_call_ids": evicted_preview_call_ids,
+                } if preview_media_indices else None,
                 "message_sections": {"system": [0], "conversation_history": list(range(1, 1 + len(history_messages))),
                                      "opening_and_feedback": list(range(opening_index, opening_index + len(opening))),
                                      "observations": list(range(observation_start, feedback_start)),
@@ -1265,12 +1443,18 @@ class ToolLoopAgent:
             }
             if trace is not None:
                 sources = [*assembly["system_sources"], *(assembly["user_sources"] if opening and assembled.opening_text is None else [])]
+                prompt_diag: dict[str, Any] = {}
+                if isinstance(assembled.trace.get("diagnostics"), dict):
+                    prompt_diag.update(assembled.trace["diagnostics"])
+                if assembly["in_turn_preview_eviction"]:
+                    prompt_diag["in_turn_preview_eviction"] = assembly["in_turn_preview_eviction"]
                 turn_trace.record_prompt_assembly(
                     iteration=iteration, agent=self.name,
                     template_files=[s["template"] for s in sources] + assembled.trace.get("template_files", []),
                     context_sources=assembled.trace.get("context_sources", {}),
                     project_resources=assembled.trace.get("project_resources", {}),
                     offered_tools=[tool.name for tool in round_tools],
+                    diagnostics=prompt_diag or None,
                 )
             report_context = self.name == "intent_router"
             if report_context:

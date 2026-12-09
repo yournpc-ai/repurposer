@@ -583,7 +583,34 @@ def text_safe_layout(
     *,
     role: Literal["title", "caption"] = "title",
 ) -> LayoutBox:
-    """Compute a broadcast-safe LayoutBox for a native text or caption clip."""
+    """Compute a broadcast/feed-safe LayoutBox for a native text or caption clip."""
+    if height > width:
+        # 9:16 vertical feed safe zone (clears Douyin/TikTok/Reels/Xiaohongshu UI:
+        # top ~13% status/tabs, bottom ~23% caption/cart/nav, right ~16% action rail).
+        mx_left = float(round(width * 0.06))
+        mx_right = float(round(width * 0.16))
+        mx_sym = float(round(width * 0.08))
+        mt = float(round(height * 0.13))
+        mb = float(round(height * 0.23))
+
+        if position == "bottom":
+            box_w = float(max(120, width - int(mx_left) - int(mx_right)))
+            box_h = float(max(130, round(height * (0.12 if role == "caption" else 0.14))))
+            y = float(max(0.0, height - mb - box_h))
+            return LayoutBox(x=mx_left, y=y, width=box_w, height=box_h)
+        if position in ("top", "center"):
+            mx_row = float(round(width * (0.08 if position == "top" else 0.13)))
+            box_w = float(max(120, width - 2 * int(mx_row)))
+            box_h = float(max(130, round(height * (0.12 if role == "caption" else 0.15))))
+            y = mt if position == "top" else float(max(0.0, (height - box_h) / 2.0))
+            return LayoutBox(x=mx_row, y=y, width=box_w, height=box_h)
+
+        corner_w = float(max(160, round(width * 0.56)))
+        corner_h = float(max(110, round(height * 0.10)))
+        x = mx_left if position.endswith("left") else float(max(0.0, width - mx_right - corner_w))
+        y = mt if position.startswith("top") else float(max(0.0, height - mb - corner_h))
+        return LayoutBox(x=x, y=y, width=corner_w, height=corner_h)
+
     mx = float(round(width * 0.08))
     mb = float(round(height * 0.055))
     mt = float(round(height * 0.065))
@@ -625,8 +652,20 @@ def _default_align_for_position(position: TextPosition) -> Literal["left", "cent
 
 
 def _default_font_size(
-    width: int, role: Literal["title", "caption"], preset_id: TextStylePresetId | None
+    width: int,
+    role: Literal["title", "caption"],
+    preset_id: TextStylePresetId | None,
+    *,
+    height: int | None = None,
 ) -> int:
+    if height is not None and height > width:
+        if preset_id == "lower_third_tag":
+            return max(28, round(width * 38 / 1080))
+        if preset_id == "editorial_callout":
+            return max(32, round(width * 42 / 1080))
+        if role == "caption":
+            return max(36, round(width * 52 / 1080))
+        return max(48, round(width * 76 / 1080))
     if preset_id == "lower_third_tag":
         return max(24, round(width * 32 / 1920))
     if preset_id == "editorial_callout":
@@ -739,7 +778,7 @@ def _resolve_text_style_for_insert(
         "minimal_ink" if relative_luminance(content.settings.background) >= 0.35 else "cinema_clean"
     )
     eff_size = font_size if font_size is not None else _default_font_size(
-        content.settings.width, role, canonical_preset
+        content.settings.width, role, canonical_preset, height=content.settings.height
     )
     eff_align = align if align is not None else _default_align_for_position(position)
     style_tokens = (
@@ -1111,6 +1150,7 @@ def insert_text_ops(
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
     word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
+    post_process_bypass: bool = False,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a direct native TextObject clip."""
     if role == "caption":
@@ -1145,6 +1185,8 @@ def insert_text_ops(
     text_kwargs: dict[str, Any] = dict(treatment or {})
     if rotation is not None:
         text_kwargs["transform"] = Transform(rotation=rotation)
+    if post_process_bypass:
+        text_kwargs["post_process_bypass"] = True
     clip = Clip(
         clip_id=clip_id,
         range=TimeRange(start=start, end=end),
@@ -1361,6 +1403,7 @@ def edit_text_ops(
     box: dict[str, float] | None = None,
     rotation: float | None = None,
     word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
+    post_process_bypass: bool | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to update text content, style, preset, or position.
 
@@ -1413,6 +1456,7 @@ def edit_text_ops(
             position,
             box,
             rotation,
+            post_process_bypass,
         )
     ) or clear_background or bool(treatment)
     if not has_change:
@@ -1570,6 +1614,11 @@ def edit_text_ops(
             new_text = text
             text_changed = True
             obj_updates["text"] = new_text
+            # If caller updates text without supplying matching replacement spans, drop stale spans
+            # rather than failing TextObject._span_text validation against the old spans.
+            if "spans" not in obj_updates and obj.spans is not None:
+                if "".join(s.text for s in obj.spans) != new_text:
+                    obj_updates["spans"] = None
             if obj.caption is not None:
                 if keep_derived and obj.caption.state == "derived":
                     if isinstance(obj.caption, SourceCaptionDerivation):
@@ -1598,6 +1647,8 @@ def edit_text_ops(
         if rotation is not None:
             base_tf = obj_updates.get("transform", obj.transform)
             obj_updates["transform"] = base_tf.model_copy(update={"rotation": rotation})
+        if post_process_bypass is not None:
+            obj_updates["post_process_bypass"] = post_process_bypass
 
         style_updates: dict[str, Any] = {}
         canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None

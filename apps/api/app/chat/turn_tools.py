@@ -31,7 +31,7 @@ _SCHEMA_TRUNCATION_STOP = 3           # stop on 3rd truncated-JSON rejection for
 _CORE_EDIT_TOOLS = frozenset({
     "insert_text", "edit_text", "insert_visual", "update_visual", "insert_shape", "edit_shape",
     "insert_audio", "edit_audio_clip", "insert_sfx", "insert_scene_program", "insert_adjustment",
-    "animate_object", "set_mask", "set_transition", "set_color_grade", "set_clip_speed",
+    "animate_object", "set_mask", "set_transition", "set_color_grade", "set_post_process", "set_clip_speed",
     "set_layer_order", "trim_clip", "split_clip", "move_clip", "remove_clip",
 })
 _CORE_EDIT_PARAMS_IDENTICAL_STOP = 3  # stop on 3rd identical params_validation failure
@@ -62,9 +62,9 @@ def video_rejection_stop(current: ToolRejected, previous: tuple[ToolRejected, ..
 
 
 _REVIEW_VIDEO_DESCRIPTION = (
-    "仅审阅用户显式 @output 指定的历史成片。系统解码该 Output 自身的文件，附带真实采样帧及时间，检查绑定版本，保存建议性报告。"
-    "默认复用已有报告，refresh=true 可重新执行所选采样模式。按指定时点复查用 at_seconds；审阅某个已执行 Scene 的有序帧用 motion_scene_id。二者互斥。"
-    "本轮新导出的成片已经交付，直接收尾。不要用分镜读取结果或最近的其他 Output 替代。"
+    "一等独立冷眼执行导演审片工具（零施工沉没成本视角，返回 verdict: ready|needs_polish|blocked、hard_defects 与高杠杆 director_upgrades，审片结果仅供内部精修决策，不向用户弹卡片）。"
+    "省略 output_id 时审阅当前保存的草稿版本（导出前终审；自动复用同版本 preview 帧，零重复渲染）；"
+    "传入用户显式 @output 指定的历史 output_id 时审阅该已交付成片（可选 at_seconds 或 motion_scene_id，二者互斥）。"
 )
 _REVIEW_VIDEO_TOOL = ChatTool(
     name="review_video",
@@ -72,9 +72,9 @@ _REVIEW_VIDEO_TOOL = ChatTool(
     description=_REVIEW_VIDEO_DESCRIPTION,
     params_model=ReviewVideoArgs,
     presentation=ToolPresentation(
-        kind="draft", active_key="chat.activity.videoReview",
-        done_key="chat.activity.videoReviewDone", defer_start=True,
-        policy="review", receipt_kind="video_review",
+        kind="read",
+        active_key="chat.activity.videoReview",
+        done_key="chat.activity.videoReviewDone",
     ),
 )
 
@@ -170,7 +170,7 @@ def _video_material_tools() -> list[ChatTool]:
         ),
         ChatTool(
             name="search_stock_media", terminal=False, batchable=True, params_model=SearchStockMediaArgs,
-            description="Find licensed B-roll images or footage. Saves a candidate set and returns its ID and indexed members for immediate import.",
+            description="Find license-verified B-roll photography or footage (zero-key Wikimedia + Unsplash-CC0 photography prioritized by aesthetic quality and orientation, plus Pexels when configured). Saves a candidate set and attaches a numbered visual contact sheet (#0, #1, ...) so you inspect quality visually before calling import_stock_media. Prefer this over generate_image for authentic real-world scenes, landscapes, travel, cafés, and atmosphere.",
             presentation=ToolPresentation("read", "chat.activity.videoMaterials", "chat.activity.videoMaterialsDone"),
         ),
         ChatTool(

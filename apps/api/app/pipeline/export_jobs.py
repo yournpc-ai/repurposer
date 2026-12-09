@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 def blocked_export_result(project, gate):
     descriptions = {
         "VIDEO_BLACK": ("画面全程为黑屏", "the entire picture is black"),
+        "VIDEO_BLACK_GAP": ("成片中段存在持续黑屏空洞", "the picture drops into a sustained black gap"),
         "VIDEO_FROZEN": ("画面全程停在同一帧", "the picture is frozen throughout"),
         "AUDIO_MISSING": ("应有的音轨缺失", "the expected soundtrack is missing"),
         "AUDIO_SILENT": ("应有的音轨全程无声", "the expected soundtrack is silent"),

@@ -134,8 +134,19 @@ def test_legacy_content_serialization_omits_default_phase_b1_fields():
 
 
 def test_all_color_grades_have_catalog_metadata():
+    from app.editing.post_process import POST_PROCESS_CATALOG, POST_PROCESS_PRESETS
+
     assert len(COLOR_GRADE_PRESETS) == 10
     assert set(COLOR_GRADE_PRESETS) == set(COLOR_GRADE_CATALOG)
+    assert len(POST_PROCESS_PRESETS) == 5
+    assert set(POST_PROCESS_PRESETS) == set(POST_PROCESS_CATALOG)
+    # Paper substrate presets must remain strictly zero-bloom & zero-streak
+    for paper_preset in ("tactile_paper", "ink_rice_paper"):
+        cfg = POST_PROCESS_PRESETS[paper_preset]
+        assert cfg.get("bloom", 0.0) == 0.0
+        assert cfg.get("anamorphic_streak", 0.0) == 0.0
+        assert cfg.get("surface_texture") in ("warm_paper", "rice_paper")
+        assert cfg.get("surface_opacity", 0.0) > 0.0
 
 
 def test_advanced_editing_ops_validate_compile_and_pass_ts_zod():
@@ -287,3 +298,131 @@ def test_project_tool_detail_for_phase_b1_tools():
         "animate_object",
         AnimateObjectArgs(clip_id="c1", property="transform.scale", mode="replace", keyframes=[]),
     ) == {"kind": "animate", "property": "transform.scale", "mode": "replace"}
+
+
+def test_post_processing_stack_digest_stability_and_zod_parity():
+    from app.chat.editor import SetPostProcessArgs
+    from app.editing.advanced_ops import build_set_post_process_ops
+    from app.editing.color_grades import ColorGrade
+    from app.editing.store import content_digest_of
+
+    # 1. Default optical fields & absent post_process keep historical content_digest 100% unchanged
+    base_content, snapshots, vid_sid, _ = _base_video_composition()
+    digests = {k: v["digest"] for k, v in snapshots.items()}
+    base_digest = content_digest_of(base_content)
+    assert "post_process" not in base_content.model_dump(mode="json")["settings"]
+    legacy_grade = ColorGrade(intensity=0.8, exposure=0.05)
+    dumped_grade = legacy_grade.model_dump(mode="json")
+    for omitted in (
+        "bloom",
+        "bloom_threshold",
+        "anamorphic_streak",
+        "anamorphic_tint",
+        "surface_texture",
+        "surface_opacity",
+        "caption_scope",
+    ):
+        assert omitted not in dumped_grade
+    assert "post_process_bypass" not in base_content.timeline.tracks[0].clips[0].object.model_dump(mode="json")
+    assert content_digest_of(base_content) == base_digest
+
+    # 2. SetColorGradeArgs LLM schema is pruned of optics (no split-brain) while still validating legacy skill calls
+    grade_schema_props = SetColorGradeArgs.model_json_schema()["properties"]
+    for optics_key in ("bloom", "anamorphic_streak", "halation", "grain", "vignette", "surface_texture"):
+        assert optics_key not in grade_schema_props
+    legacy_call = SetColorGradeArgs(halation=0.34, grain=0.06, vignette=0.18, s_curve=0.08)
+    assert legacy_call.halation == pytest.approx(0.34)
+    assert project_tool_detail("set_post_process", SetPostProcessArgs(preset_id="tactile_paper")) == {
+        "kind": "post_process",
+        "preset": "tactile_paper",
+    }
+
+    # 3. Setting surface_texture without explicit surface_opacity auto-defaults to 0.18; 'none' resets to 0.0
+    ops, _ = build_set_post_process_ops(
+        base_content,
+        overrides={"surface_texture": "warm_paper"},
+    )
+    graded = apply_ops(base_content, ops, digests)
+    assert graded.settings.post_process is not None
+    assert graded.settings.post_process.surface_texture == "warm_paper"
+    assert graded.settings.post_process.surface_opacity == pytest.approx(0.18)
+
+    ops_clear_tex, _ = build_set_post_process_ops(
+        graded,
+        overrides={"surface_texture": "none"},
+    )
+    cleared_tex = apply_ops(graded, ops_clear_tex, digests)
+    assert cleared_tex.settings.post_process is not None
+    assert cleared_tex.settings.post_process.surface_texture == "none"
+    assert cleared_tex.settings.post_process.surface_opacity == 0.0
+
+    # 4. Orthogonal composition: switching set_color_grade NEVER clobbers set_post_process, and clearing post_process keeps color_grade
+    ops_pp, _ = build_set_post_process_ops(
+        base_content,
+        preset_id="cinema_anamorphic",
+        overrides={
+            "bloom": 0.34,
+            "bloom_threshold": 0.78,
+            "anamorphic_streak": 0.32,
+            "anamorphic_tint": "#FFE299",
+            "surface_texture": "film_matte",
+            "surface_opacity": 0.16,
+            "caption_scope": "include_all",
+        },
+    )
+    content = apply_ops(base_content, ops_pp, digests)
+    ops_cg, _ = build_set_color_grade_ops(content, scope="composition", preset_id="kodak_warm", overrides={"intensity": 0.65})
+    content = apply_ops(content, ops_cg, digests)
+    assert content.settings.color_grade is not None and content.settings.color_grade.preset_id == "kodak_warm"
+    assert content.settings.post_process is not None and content.settings.post_process.preset_id == "cinema_anamorphic"
+
+    ops_clear_pp, _ = build_set_post_process_ops(content, clear=True)
+    cleared_pp = apply_ops(content, ops_clear_pp, digests)
+    assert cleared_pp.settings.post_process is None
+    assert cleared_pp.settings.color_grade is not None and cleared_pp.settings.color_grade.preset_id == "kodak_warm"
+
+    # 5. Full orthogonal color_grade + post_process + post_process_bypass + filter.anamorphic_streak pass TS Zod
+    v1 = next(c for t in content.timeline.tracks for c in t.clips if c.clip_id == "v1")
+    ops_bypass, _ = build_update_visual_ops(content, v1, post_process_bypass=True)
+    content = apply_ops(content, ops_bypass, digests)
+    v1 = next(c for t in content.timeline.tracks for c in t.clips if c.clip_id == "v1")
+    ops_streak_anim, _ = build_animate_object_ops(
+        content,
+        v1,
+        prop="filter.anamorphic_streak",
+        mode="replace",
+        keyframes=[{"at_seconds": 0.0, "value": 0.0}, {"at_seconds": 1.0, "value": 0.65}],
+    )
+    content = apply_ops(content, ops_streak_anim, digests)
+    validate_content(content, snapshots)
+
+    spec = compile_video_spec(
+        content,
+        snapshots,
+        composition_id=uuid4(),
+        version_id=uuid4(),
+        content_digest=HEX_DIGEST,
+    )
+    assert spec["color_grade"]["preset_id"] == "kodak_warm"
+    assert spec["post_process"]["preset_id"] == "cinema_anamorphic"
+    assert spec["post_process"]["bloom"] == pytest.approx(0.34)
+    assert spec["post_process"]["anamorphic_streak"] == pytest.approx(0.32)
+    assert spec["post_process"]["anamorphic_tint"] == "#FFE299"
+    assert spec["post_process"]["surface_texture"] == "film_matte"
+    assert spec["post_process"]["caption_scope"] == "include_all"
+    assert spec["tracks"][0]["clips"][0]["object"]["post_process_bypass"] is True
+
+    node_script = (
+        "import { videoSpecSchema } from './packages/video-spec/src/schema.ts';"
+        "const parsed = videoSpecSchema.parse(JSON.parse(process.argv[1]));"
+        "console.log(parsed.color_grade?.preset_id + ':' + parsed.post_process?.preset_id);"
+    )
+    proc = subprocess.run(
+        ["npx", "tsx", "-e", node_script, json.dumps(spec)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"TS Zod rejected decoupled post_process spec: {proc.stderr}"
+    assert proc.stdout.strip() == "kodak_warm:cinema_anamorphic"

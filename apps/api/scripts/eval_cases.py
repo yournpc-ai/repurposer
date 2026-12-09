@@ -37,7 +37,7 @@ SCENARIOS = {
                 EXPORT,
             ),
             ("extract_subject", "generate_sfx", "preview_range", "export_video"),
-            "feed-talking-head",
+            "feed-and-talking-head-craft",
         ),
         EvalScenario(
             "CASE-03",

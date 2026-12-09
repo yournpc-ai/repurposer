@@ -98,7 +98,8 @@ export async function createPage(endpoint: string, url: string, width: number, h
       if (ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("CDP target is closed"));
       const id = ++seq;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pending.delete(id); reject(new Error("CDP timeout: " + method)); }, 30_000);
+        const timeoutMs = method === "Runtime.evaluate" ? 60_000 : 30_000;
+        const timer = setTimeout(() => { pending.delete(id); reject(new Error("CDP timeout: " + method)); }, timeoutMs);
         pending.set(id, m => {
           clearTimeout(timer); pending.delete(id);
           if (m.error) reject(new Error(method + ": " + m.error.message));

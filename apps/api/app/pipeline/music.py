@@ -978,6 +978,87 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
             {"name": "outro", "label": "Decisive Hit", "label_zh": "干脆重拍收尾", "start_seconds": 165, "end_seconds": 173, "energy": "calm", "voice_friendly": True, "note": "Decisive final hit", "note_zh": "干脆落拍收尾"},
         ],
     ),
+    # ---- 3c. 动态图形与文字动效 Showreel 专用 (Kinetic Typography & Motion Craft) ----
+    _m3_entry(
+        mood="kinetic-swiss-minimal",
+        title="Swiss Kinetic Minimal",
+        title_zh="瑞士包豪斯极简律动",
+        category="visual_craft",
+        format_kind="arc_90s",
+        energy="energetic",
+        style="Minimal Modular Electro",
+        bpm=118,
+        target_duration_seconds=100,
+        summary="Crisp Bauhaus/Swiss design studio showreel electronic groove with modular marimba plucks, dry micro-percussion rim clicks, deep sub pulse, and clean rhythmic pauses.",
+        generation_prompt=(
+            "Instrumental only, no vocals. Total duration around 75 seconds (under 90 seconds). Minimalist Swiss design studio showreel electronic music, 118 BPM. "
+            "Crisp analog synth plucks and clean marimba-like modular arpeggios, tight dry kick drum, sharp micro-percussion rim clicks, deep warm sub bass. "
+            "Bauhaus modern aesthetic, punchy transients, zero muddy reverb."
+        ),
+        use_for=["包豪斯/瑞士极简文字动效与动态图形 Showreel", "高反差几何形变、点阵波纹与时间码 HUD 作品集", "Swiss Bauhaus kinetic typography & motion design showreel"],
+        avoid=["抒情慢节奏旅拍", "重金属摇滚"],
+        compatible_styles=["swiss_paper", "institutional_dark", "kinetic_anime"],
+        tags=["visual-craft", "motion-design", "kinetic-typography", "swiss", "bauhaus", "showreel", "minimal-electro", "modular", "plucks", "dry-percussion"],
+        section_specs=[
+            {"name": "intro", "label": "Calibration Pulse", "label_zh": "校准脉冲起势", "start_seconds": 0, "end_seconds": 6, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Minimal ticking pulse intro for viewfinder calibration", "note_zh": "极简起势，适合取景框原点校准与开场蓄力"},
+            {"name": "groove", "label": "Swiss Precision Groove", "label_zh": "瑞士精密主律动", "start_seconds": 6, "end_seconds": 36, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Crisp bouncy modular groove for geometric morphs & masked headlines", "note_zh": "清脆拨弦与干脆鼓点，适合几何形变与逐行切字"},
+            {"name": "drop", "label": "Kinetic Matrix Peak", "label_zh": "波纹点阵爆发段", "start_seconds": 36, "end_seconds": 78, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Layered kinetic drive with crisp 1-beat pauses for dot-matrix & ribbon acts", "note_zh": "层次饱满带停顿呼吸，适合点阵波纹与 3D 轨道幕"},
+            {"name": "outro", "label": "Clean Lockup Hit", "label_zh": "极简落版收束", "start_seconds": 78, "end_seconds": 100, "energy": "calm", "voice_friendly": True, "note": "Stripped-back studio resolve", "note_zh": "极简落版收尾"},
+        ],
+    ),
+    _m3_entry(
+        mood="editorial-neo-ink",
+        title="Neo Editorial Ink",
+        title_zh="当代东方极简杂志律动",
+        category="visual_craft",
+        format_kind="arc_90s",
+        energy="medium",
+        style="Neo-Chinese Minimal Electronic",
+        bpm=104,
+        target_duration_seconds=132,
+        summary="Architectural contemporary neo-Chinese editorial electronic beat blending understated sub bass, dry modern minimal percussion, wooden clapper accents, and sparse guzheng/pipa harmonics.",
+        generation_prompt=(
+            "Instrumental only, no vocals. Contemporary neo-Chinese minimalist editorial electronic beat, 104 BPM. Deep understated sub bass, crisp dry modern minimal percussion, "
+            "subtle wooden clapper accents, sparse plucked guzheng and pipa harmonics with clean modern studio production. Architectural, high-fashion art exhibition vibe, sharp transients."
+        ),
+        use_for=["中文杂志编辑动态海报与国潮先锋品牌短片", "建筑/艺术展预告与文字镂空透光视觉", "Neo-Chinese editorial kinetic poster & vertical art exhibition reel"],
+        avoid=["廉价古风仙侠大弦乐", "欧美派对舞曲"],
+        compatible_styles=["swiss_paper", "vox_editorial", "institutional_dark"],
+        tags=["visual-craft", "motion-design", "kinetic-typography", "chinese", "editorial", "neo-chinese", "poster", "art-exhibition", "guzheng", "minimal-beat"],
+        section_specs=[
+            {"name": "intro", "label": "Plucked Ink Intro", "label_zh": "冷峻拨弦起势", "start_seconds": 0, "end_seconds": 9, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Sparse modern plucked harmonics for vertical poster open", "note_zh": "克制拨弦开场，适合竖屏杂志封面展开"},
+            {"name": "groove", "label": "Editorial Pulse", "label_zh": "杂志极简主律动", "start_seconds": 9, "end_seconds": 54, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Cool understated beat for vertical/horizontal mixed typography", "note_zh": "冷峻稳健律动，适合横竖混排与印章微标"},
+            {"name": "peak", "label": "Deep Ink Drop", "label_zh": "深低频镂空高潮", "start_seconds": 54, "end_seconds": 108, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Deeper sub pulse & sharper percussion hits for track-matte reveal", "note_zh": "低频脉冲加强，适合超大汉字镂空透光高潮幕"},
+            {"name": "outro", "label": "Resonant Close", "label_zh": "余韵收束", "start_seconds": 108, "end_seconds": 132, "energy": "calm", "voice_friendly": True, "note": "Minimal resonant ending", "note_zh": "留白余韵落版"},
+        ],
+    ),
+    _m3_entry(
+        mood="keynote-snap-drive",
+        title="Keynote Snap Drive",
+        title_zh="发布会响指快切重拍",
+        category="product_promo",
+        format_kind="arc_90s",
+        energy="energetic",
+        style="Keynote Percussion",
+        bpm=128,
+        target_duration_seconds=357,
+        summary="Ultra-clean high-energy Apple Keynote commercial percussion driven by dry handclaps, finger snaps, snappy snares, sub-bass stabs, and dramatic 1-beat silence drops.",
+        generation_prompt=(
+            "Instrumental only, no vocals. High-energy Apple keynote kinetic typography percussion track, 128 BPM. Tight studio handclaps, snappy snare hits, crisp finger snaps, "
+            "punchy minimalist sub-bass stabs, brief dramatic 1-beat silence drops before heavy hits. Ultra-clean, dry commercial ad mix, sharp rhythmic transients."
+        ),
+        use_for=["苹果发布会级快切文字宣言与新品高能预热", "1 帧黑白反相闪烁与重拍砸点卡点片", "Apple Keynote-grade kinetic typography & high-impact commercial launch"],
+        avoid=["轻柔长篇口播", "抒情记录"],
+        compatible_styles=["institutional_dark", "swiss_paper", "kinetic_anime"],
+        tags=["launch", "beat-launch", "product-promo", "kinetic-typography", "keynote", "snaps", "handclaps", "percussion", "fast-cut", "high-impact"],
+        section_specs=[
+            {"name": "intro", "label": "Snap Build-up", "label_zh": "响指蓄力起势", "start_seconds": 0, "end_seconds": 6, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Sharp rhythmic snaps to establish tempo", "note_zh": "清脆响指与拍手定拍起势"},
+            {"name": "drive", "label": "Fast Percussion Groove", "label_zh": "高速打击乐快切", "start_seconds": 6, "end_seconds": 48, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Fast driving percussion for single-word full-bleed flashes", "note_zh": "单字满屏快切与甩镜高能段"},
+            {"name": "drop", "label": "Silence-Drop Climax", "label_zh": "骤停重拍爆发", "start_seconds": 48, "end_seconds": 120, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Explosive percussion with dramatic 1-beat breaks", "note_zh": "带骤停留白的重拍高潮"},
+            {"name": "encore", "label": "Extended Keynote Drive", "label_zh": "持续高能推进", "start_seconds": 120, "end_seconds": 335, "energy": "energetic", "voice_friendly": False, "note": "Sustained commercial momentum", "note_zh": "长段高能节奏推进"},
+            {"name": "outro", "label": "Decisive Impact", "label_zh": "重拍定格收尾", "start_seconds": 335, "end_seconds": 357, "energy": "calm", "voice_friendly": True, "note": "Clean decisive final hit", "note_zh": "干脆重拍定格"},
+        ],
+    ),
     # ---- 4. 观点与视觉化口播 (世界级杂志/纪录片 Bloomberg / NYT / MasterClass 级：2 × 90s 旁白安全母曲) ----
     _m3_entry(
         mood="explainer-vox-pluck",
@@ -1022,6 +1103,112 @@ MUSIC3_CURATED_CATALOG: list[CuratedMusicEntry] = [
         avoid=["廉价 Lo-Fi 杂音", "高能快切"],
         compatible_styles=["institutional_dark", "swiss_paper", "vox_editorial"],
         tags=["explainer", "essay", "minimal", "rhodes", "audiophile", "calm", "voice-friendly"],
+    ),
+    # ---- 5. 圣诞节日电影配乐 (European Holiday Classics & Modern Film Reimaginings) ----
+    _m3_entry(
+        mood="holiday-jingle-joy",
+        title="Jingle Bells Joy",
+        title_zh="经典铃儿响叮当欢快版",
+        category="product_promo",
+        format_kind="arc_90s",
+        energy="energetic",
+        style="Festive Holiday",
+        bpm=173,
+        target_duration_seconds=136,
+        summary="Unmistakably classic Jingle Bells-inspired joyful Christmas cinema underscore with prominent sleigh bells, sparkling glockenspiel, bouncy strings, and warm brass fanfare.",
+        generation_prompt=(
+            "Joyful classic Christmas music inspired by Jingle Bells, upbeat 120 BPM, G major, pure instrumental. "
+            "Prominent bright sleigh bells shaking rhythmically on every beat, sparkling glockenspiel and celesta carrying a catchy cheerful Christmas main theme, "
+            "bouncy pizzicato strings, warm festive brass fanfare, and crisp snare drum march groove."
+        ),
+        use_for=["AI 圣诞老人变装送祝福与圣诞喜庆短片", "品牌圣诞礼盒促销与节日欢庆快剪", "AI Santa greeting, festive family reels & upbeat Christmas promos"],
+        avoid=["冷峻暗黑科技片", "严肃财经科普"],
+        compatible_styles=["kodak_warm", "swiss_paper", "vox_editorial"],
+        tags=["christmas", "holiday", "xmas", "jingle-bells", "sleigh-bells", "santa", "festive", "joyful", "winter", "圣诞", "圣诞节", "铃儿响叮当", "喜庆"],
+        section_specs=[
+            {"name": "intro", "label": "Sleigh Bell Hook", "label_zh": "雪橇铃开场起势", "start_seconds": 0, "end_seconds": 6, "energy": "energetic", "voice_friendly": True, "recommended": True, "note": "Instant bright sleigh bells and glockenspiel Christmas hook", "note_zh": "首秒即响清脆雪橇铃与钟琴，瞬间入戏"},
+            {"name": "main", "label": "Jingle Celebration", "label_zh": "欢快圣诞主旋律", "start_seconds": 6, "end_seconds": 64, "energy": "energetic", "voice_friendly": True, "recommended": True, "note": "Upbeat festive strings & brass pocket for Santa greetings and beat cuts", "note_zh": "欢快弦乐与摇铃主段，适配圣诞老人祝福与踩拍切镜"},
+            {"name": "climax", "label": "Grand Holiday Swell", "label_zh": "管弦节日高潮", "start_seconds": 64, "end_seconds": 120, "energy": "energetic", "voice_friendly": False, "note": "Full celebratory orchestral climax with chimes", "note_zh": "全编管弦与管钟高潮段"},
+            {"name": "outro", "label": "Sparkling Chime Close", "label_zh": "清脆钟声落版", "start_seconds": 120, "end_seconds": 136, "energy": "calm", "voice_friendly": True, "note": "Clean festive cadence", "note_zh": "温暖铃声收尾"},
+        ],
+    ),
+    _m3_entry(
+        mood="holiday-nutcracker-doorstep",
+        title="Nutcracker Doorstep",
+        title_zh="胡桃夹子雪夜敲门童话",
+        category="vlog",
+        format_kind="arc_90s",
+        energy="medium",
+        style="Storybook Orchestral",
+        bpm=71,
+        target_duration_seconds=342,
+        summary="Magical European winter storybook orchestral cue in the style of Tchaikovsky's Nutcracker with twinkling celesta, tip-toeing pizzicato strings, sleigh bells, and harp sparkle.",
+        generation_prompt=(
+            "Magical European Christmas storybook orchestral music in the style of Tchaikovsky's The Nutcracker and Dance of the Sugar Plum Fairy, 108 BPM, G major, pure instrumental. "
+            "Sparkling celesta and delicate music-box glockenspiel, crisp tip-toeing pizzicato strings, bright sleigh bells, lush European strings, and magical harp glissandos."
+        ),
+        use_for=["小动物雪夜敲门送圣诞礼治愈短片", "童话感雪夜开箱与惊喜送礼视频", "Snowy doorstep animal delivery, fairy-tale unboxing & magical Christmas stories"],
+        avoid=["硬核科技发布会", "电子舞曲"],
+        compatible_styles=["kodak_warm", "swiss_paper", "institutional_dark"],
+        tags=["christmas", "holiday", "xmas", "nutcracker", "storybook", "magical", "celesta", "pizzicato", "snow", "doorstep", "cute", "胡桃夹子", "圣诞", "童话", "雪夜", "敲门"],
+        section_specs=[
+            {"name": "intro", "label": "Snowy Celesta Tip-Toe", "label_zh": "雪夜钢片琴轻步", "start_seconds": 0, "end_seconds": 12, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Delicate celesta & quiet pocket leaving clean space for door-knocking Foley", "note_zh": "清透钢片琴与留白空间，完美承接敲门与推门音效"},
+            {"name": "verse", "label": "Storybook Pizzicato", "label_zh": "俏皮拨弦童话段", "start_seconds": 12, "end_seconds": 60, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Playful Nutcracker-style pizzicato rhythm for gift reveal", "note_zh": "胡桃夹子式拨弦律动，适配拆礼盒与惊喜照片弹出"},
+            {"name": "climax", "label": "Magical Harp Reveal", "label_zh": "竖琴弦乐祝福高潮", "start_seconds": 60, "end_seconds": 180, "energy": "energetic", "voice_friendly": False, "note": "Warm sweeping strings and harp sparkle for heartfelt Christmas greeting", "note_zh": "温暖大弦乐与竖琴绽放"},
+            {"name": "outro", "label": "Music-Box Finale", "label_zh": "八音盒余韵落版", "start_seconds": 310, "end_seconds": 342, "energy": "calm", "voice_friendly": True, "note": "Soft celesta and bell ending", "note_zh": "温柔钢片琴收尾"},
+        ],
+    ),
+    _m3_entry(
+        mood="holiday-market-waltz",
+        title="Christmas Market Waltz",
+        title_zh="欧洲圣诞集市暖金圆舞曲",
+        category="vlog",
+        format_kind="arc_90s",
+        energy="medium",
+        style="European Christmas Waltz",
+        bpm=97,
+        target_duration_seconds=166,
+        summary="Heartwarming traditional European 3/4 Christmas waltz with rich grand piano, twinkling glockenspiel, lush violin/cello strings, French horns, and swaying sleigh bells.",
+        generation_prompt=(
+            "Heartwarming traditional European Christmas waltz in 3/4 time inspired by We Wish You a Merry Christmas and classic London Christmas market carols, 112 BPM, F major, pure instrumental. "
+            "Rich grand piano, twinkling glockenspiel, gentle sleigh bells swaying in 3/4 waltz rhythm, lush romantic strings, warm glowing French horns."
+        ),
+        use_for=["Dear Christmas 2026 圣诞手账与年度回忆胶片", "家庭/情侣圣诞相册与品牌暖金礼盒大片", "Year-in-review Christmas journal, warm 35mm family memories & luxury gift campaigns"],
+        avoid=["赛博朋克故障快剪", "重金属摇滚"],
+        compatible_styles=["kodak_warm", "swiss_paper", "vox_editorial"],
+        tags=["christmas", "holiday", "xmas", "waltz", "european", "warm", "nostalgic", "fireplace", "memories", "journal", "year-in-review", "圣诞", "圆舞曲", "胶片", "回忆", "手账"],
+        section_specs=[
+            {"name": "intro", "label": "Music-Box & Harp Open", "label_zh": "暖金钟琴圆舞开场", "start_seconds": 0, "end_seconds": 10, "energy": "calm", "voice_friendly": True, "recommended": True, "note": "Warm music-box chimes and harp arpeggio for opening title matte", "note_zh": "温柔钟琴起势，适合开场片名与年度时间戳"},
+            {"name": "waltz", "label": "Fireplace 3/4 Sway", "label_zh": "壁炉三拍暖金主段", "start_seconds": 10, "end_seconds": 72, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Swaying 3/4 European waltz for photo cards, Lupi data moments & voiceover", "note_zh": "优雅三拍律动，完美贴合照片翻页与 Lupi 年度数据点阵"},
+            {"name": "swell", "label": "London Market Climax", "label_zh": "圣诞集市管弦高潮", "start_seconds": 72, "end_seconds": 146, "energy": "energetic", "voice_friendly": False, "note": "Uplifting festive orchestral swell with church bells and warm horns", "note_zh": "管弦与教堂钟声推向温暖情感高潮"},
+            {"name": "outro", "label": "Glowing Bell Resolve", "label_zh": "余温钟声落版", "start_seconds": 146, "end_seconds": 166, "energy": "calm", "voice_friendly": True, "note": "Tender lingering bell resolution", "note_zh": "温柔余温收束"},
+        ],
+    ),
+    _m3_entry(
+        mood="holiday-carol-rush",
+        title="Carol Bell Rush",
+        title_zh="钟声颂歌高燃卡点快剪",
+        category="visual_craft",
+        format_kind="arc_90s",
+        energy="energetic",
+        style="Cinematic Carol Drive",
+        bpm=86,
+        target_duration_seconds=148,
+        summary="Epic modern cinematic Christmas drive inspired by Carol of the Bells with a fast repeating bell ostinato, staccato strings, crisp percussion hits, and dramatic festive swells.",
+        generation_prompt=(
+            "Epic modern cinematic Christmas music inspired by Carol of the Bells, energetic 3/4 rhythmic ostinato, 132 BPM, pure instrumental. "
+            "Driving repeating four-note Christmas bell motif on crisp glockenspiel, celesta, and staccato strings, punchy percussion hits and tight sleigh bells, dramatic brass swells."
+        ),
+        use_for=["15秒高能圣诞礼单快剪与品牌压轴大片", "强节奏踩拍、倒计时揭示与节日大促片", "High-energy 15s holiday gift list montage, beat-synced reveals & festive launches"],
+        avoid=["舒缓摇篮曲", "安静长口播"],
+        compatible_styles=["institutional_dark", "swiss_paper", "kinetic_anime"],
+        tags=["christmas", "holiday", "xmas", "carol-of-the-bells", "epic", "fast-cut", "beat-sync", "bells", "rush", "promo", "圣诞", "高燃", "卡点", "快剪", "钟声"],
+        section_specs=[
+            {"name": "intro", "label": "Bell Ostinato Spark", "label_zh": "钟声四音动机蓄力", "start_seconds": 0, "end_seconds": 8, "energy": "medium", "voice_friendly": True, "recommended": True, "note": "Iconic fast bell motif building instant anticipation", "note_zh": "经典快速钟声动机，瞬间拉满圣诞悬念感"},
+            {"name": "drive", "label": "Staccato Beat Rush", "label_zh": "弦乐重拍快切段", "start_seconds": 8, "end_seconds": 64, "energy": "energetic", "voice_friendly": False, "recommended": True, "note": "Driving staccato strings & sleigh bells locked to rapid whip-pan cuts", "note_zh": "紧凑弦乐与鼓点，完美适配甩镜与多格分屏快切"},
+            {"name": "climax", "label": "Epic Holiday Peak", "label_zh": "史诗管钟爆发高潮", "start_seconds": 64, "end_seconds": 132, "energy": "energetic", "voice_friendly": False, "note": "Full cinematic brass, tubular bells & epic drum climax", "note_zh": "管钟与重鼓爆发高潮"},
+            {"name": "outro", "label": "Sharp Bell Slam", "label_zh": "利落钟声定格", "start_seconds": 132, "end_seconds": 148, "energy": "calm", "voice_friendly": True, "note": "Razor-sharp final bell cadence", "note_zh": "利落定格落版"},
+        ],
     ),
 ]
 

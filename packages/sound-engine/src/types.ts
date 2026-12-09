@@ -152,8 +152,22 @@ export interface PluckLayer extends ResonantLayer {
   brightness: number;
 }
 
+export interface ModalLayer extends ResonantLayer {
+  kind: "modal";
+  /** Fundamental resonance frequency in Hz */
+  freqStart: number;
+  /** Partial frequency ratios relative to freqStart (e.g. [1, 2.76, 5.4, 8.93] for struck metal; 1..12 partials) */
+  ratios: number[];
+  /** Optional relative amplitudes per partial (defaults to 1 / (k + 1)^0.65) */
+  amps?: number[];
+  /** Optional per-partial decay time constants in ms (defaults to decayMs / (1 + k * 0.55)) */
+  decaysMs?: number[];
+  /** Crisp transient mallet/click strike amount (0..1, default 0.3) */
+  strike?: number;
+}
+
 export type PitchCurve = { start: number; end: number; exponent: number };
-export type Layer = (OscillatorLayer | NoiseLayer | FmLayer | PluckLayer) & { pitchCurve?: PitchCurve };
+export type Layer = (OscillatorLayer | NoiseLayer | FmLayer | PluckLayer | ModalLayer) & { pitchCurve?: PitchCurve };
 
 export interface SoundTune {
   pitch_st?: number;
@@ -207,6 +221,8 @@ export interface SoundSynthesisSpec {
   seed: number;
   sample_rate: typeof SAMPLE_RATE;
   channels: typeof CHANNELS;
+  /** Present only when recipe_id === "custom_graph" for freeform SoundGraph synthesis. */
+  graph?: SoundGraph;
 }
 
 export interface AcousticMetrics {

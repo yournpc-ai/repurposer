@@ -1,5 +1,5 @@
 import { mirrorTile, motionBlurKernel } from "@rookie/motion-math";
-import { evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec } from "@rookie/video-spec";
+import { evaluateSourceTicksAtFrame, SOURCE_TICKS_PER_SECOND, type VideoClip, type VideoSpec, type VideoVisualFx } from "@rookie/video-spec";
 
 type Effect = NonNullable<VideoClip["primitives"]>;
 const svgNS = "http://www.w3.org/2000/svg";
@@ -37,8 +37,61 @@ export function mediaEvent(el: HTMLMediaElement, event: string, start: () => voi
   });
 }
 
+function parseHexRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function applyKeying(ctx: CanvasRenderingContext2D, width: number, height: number, fx: VideoVisualFx) {
+  const ck = fx.chroma_key;
+  const lk = fx.luma_key;
+  if (!ck && !lk) return;
+  const img = ctx.getImageData(0, 0, width, height);
+  const d = img.data;
+  if (ck) {
+    const [kr, kg, kb] = parseHexRgb(ck.color);
+    // Rec.601 Cb/Cr chroma coordinates for luminance-invariant green/blue/custom screen keying
+    const kCb = -0.168736 * kr - 0.331264 * kg + 0.5 * kb;
+    const kCr = 0.5 * kr - 0.418688 * kg - 0.081312 * kb;
+    const sim = Math.max(0.01, ck.similarity * 160);
+    const smooth = Math.max(1, ck.smoothness * 100);
+    const spill = ck.spill;
+    const greenDominant = kg > kr && kg > kb;
+    const blueDominant = kb > kr && kb > kg;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const cb = -0.168736 * r - 0.331264 * g + 0.5 * b;
+      const cr = 0.5 * r - 0.418688 * g - 0.081312 * b;
+      const dist = Math.hypot(cb - kCb, cr - kCr);
+      const alphaFactor = Math.max(0, Math.min(1, (dist - sim) / smooth));
+      d[i + 3] = Math.round(d[i + 3] * alphaFactor);
+      if (spill > 0 && alphaFactor > 0) {
+        if (greenDominant) {
+          const maxRB = Math.max(r, b);
+          if (g > maxRB) d[i + 1] = Math.round(g - (g - maxRB) * spill);
+        } else if (blueDominant) {
+          const maxRG = Math.max(r, g);
+          if (b > maxRG) d[i + 2] = Math.round(b - (b - maxRG) * spill);
+        }
+      }
+    }
+  }
+  if (lk) {
+    const thresh = lk.threshold;
+    const smooth = Math.max(0.005, lk.smoothness);
+    const inv = Boolean(lk.invert);
+    for (let i = 0; i < d.length; i += 4) {
+      const luma = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+      const raw = (luma - thresh) / smooth;
+      const factor = Math.max(0, Math.min(1, inv ? 1 - raw : raw));
+      d[i + 3] = Math.round(d[i + 3] * factor);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 function mediaPainter(canvas: HTMLCanvasElement, effects: Effect, fit: "cover" | "contain",
-  crop?: {x:number;y:number;width:number;height:number}) {
+  crop?: {x:number;y:number;width:number;height:number}, fx?: VideoVisualFx) {
   const { width, height } = canvas;
   const tile = effects.mirror_tile && mirrorTile({ ...effects.mirror_tile, canvas: [width, height] });
   const source = canvasOf(width, height);
@@ -53,6 +106,7 @@ function mediaPainter(canvas: HTMLCanvasElement, effects: Effect, fit: "cover" |
     const sc = source.getContext("2d")!;
     sc.clearRect(0, 0, width, height);
     sc.drawImage(image, w * c.x, h * c.y, sw, sh, (width-sw*scale)/2, (height-sh*scale)/2, sw*scale, sh*scale);
+    if (fx?.chroma_key || fx?.luma_key) applyKeying(sc, width, height, fx);
     let plane = source;
     if (tile) {
       const tc = tiled.getContext("2d")!;
@@ -92,9 +146,10 @@ export function createMedia(clip: VideoClip, spec: VideoSpec, offline: boolean) 
   const image = new Image();
   const element = video ?? image;
   const crop = "crop" in obj ? obj.crop : undefined;
-  const composite = clip.primitives?.mirror_tile || clip.primitives?.motion_blur || crop;
+  const fx = obj.visual_fx;
+  const composite = clip.primitives?.mirror_tile || clip.primitives?.motion_blur || crop || fx?.chroma_key || fx?.luma_key;
   const canvas = composite && canvasOf(obj.layout.width, obj.layout.height);
-  const paint = canvas && mediaPainter(canvas, clip.primitives ?? {}, obj.fit, crop);
+  const paint = canvas && mediaPainter(canvas, clip.primitives ?? {}, obj.fit, crop, fx);
   let loaded: Promise<void> | undefined;
   if (video) {
     video.preload = "auto"; video.muted = true; video.playsInline = true;

@@ -23,15 +23,42 @@ from app.providers import storage
 DEMO_TOS_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs"
 
 SHOWCASE_SECTIONS = {
-    "vlog": ("travel", "fitness", "everyday"),
+    "holiday": ("year-in-review", "holiday-cards"),
+    "product-promo": ("beat-launch", "walkthrough", "brand-story"),
     "visual-craft": ("motion-design", "visual-effects"),
-    "product-promo": ("beat-launch", "brand-story", "walkthrough"),
-    "explainers": ("concepts", "visual-talks"),
+    "ads-creator": ("performance-ads", "visual-talks"),
+    "explainers": ("concepts", "data-stories"),
+    "vlog": ("travel", "fitness", "everyday"),
 }
 CATEGORY_FOR_SECTION = {section: family for family, sections in SHOWCASE_SECTIONS.items() for section in sections}
 
 
 SHOWCASE_PRESENTATION = {
+    "visual-craft-3d-type-sculpture": (
+        "3D kinetic type", "3D 文字空间雕塑",
+        "Turn giant typography itself into 3D spatial architecture—wrap 4096px high-contrast type onto a rotating cylinder, snap-flip a twisted polarity-inverting ribbon, zoom through a giant letter D into a four-wall text tunnel, flash a cobalt-blue perspective stack, and land on a crisp lockup.",
+        "让文字本身成为 3D 空间雕塑：4096px 印刷级高反差巨字包裹旋转 3D 圆柱、单轴 90° 反相翻折文字丝带、穿巨型字母 D 孔洞直冲四壁纵深文字隧道、亮白透视字阵单点钴蓝，最终重拍干净落版。",
+    ),
+    "visual-craft-swiss-90-type": (
+        "Swiss 90° type", "90° 瑞士建筑排版",
+        "Drive 60fps architectural Swiss typography on warm paper, jet black, and a single Swiss-red accent—90° vertical chase, 12x4 hairline grid, single-axis split-flap flip, hard-cut inverted opposing marquee, and a crisp native lockup.",
+        "60fps 瑞士建筑感动态排版，暖纸白底配纯黑字与单点瑞士红：90° 竖排垂直追字、12×4 细网格红块跳拍、单轴 90° 实体翻牌、硬切黑底反相交错字墙与暖纸原生落版。",
+    ),
+    "visual-craft-zh-kinetic-manifesto": (
+        "Chinese beat type", "中文高能宣言快字",
+        "Cut 18 beat-locked Chinese manifesto hits in 9:16 vertical—heavy side-slam collisions, one crimson anchor per frame, a 7-row full-bleed outline marquee, 1-frame white strobe inversions, and a bold native lockup.",
+        "9:16 竖屏 18 拍全中文高能鼓点宣言：侧向刚体撞击砸字、每帧单点炽红锚、7 行全幅空心描边字墙、1 帧白底反相闪切与可编辑原生落版。",
+    ),
+    "visual-craft-kinetic-type-showreel": (
+        "Pure kinetic type", "纯文字动力学",
+        "Zero filler backgrounds—drive the full 15s on beat-locked word swaps, rigid-body word collision, per-letter variable-font weight waves, an opposing 4-row outline marquee, and a zoom-through letter O into a crisp brand lockup.",
+        "零无关背景特效，全片 15 秒以文字本身为主角：鼓点闪电换词、词际刚体撞击顶飞、逐字可变字重波浪、四行交错空心描边文字墙与巨型字母 O 穿镜转场，最终干净落版。",
+    ),
+    "visual-craft-neo-ink-poster": (
+        "Neo ink poster", "当代东方海报",
+        "Frame a vertical 9:16 gallery poster on warm rice paper and deep ink—sharp baseline clip-rise typography, crimson seal accents, and giant native Chinese letters acting as a live track matte over flowing light ribbons.",
+        "9:16 竖屏当代美术馆展陈气质，宣纸米白与徽墨黑高反差切场、锋利基线切字与朱砂方印点睛，高潮以可编辑原生中文大字作为轨道遮罩镂空透出底层流光墨韵。",
+    ),
     "visual-craft-motion-showreel": (
         "Motion study", "动态字形实验",
         "Reveal the opening title over architecture, cut light and shadow against a moving grid, then open the frame onto Earth.",
@@ -68,19 +95,49 @@ SHOWCASE_PRESENTATION = {
         "零外部素材，全程代码动效踩实测重拍：翡翠脉冲开场、暗黑玻璃态极速日程界面、25:00 同心呼吸专注环、三栏能力并置与 App Store 胶囊落版。",
     ),
     "product-promo-shaders-launch": (
-        "Beat-driven launch", "节奏新品发布",
-        "Zero voiceover—drive the cut on live-band drums and bass, alternating real live website captures with code-authored shader motion B-roll, masked PiP, whip-pan transitions, and kinetic type.",
-        "零旁白，完全以真鼓电贝斯踩拍，交替呈现真实官网录屏与代码自绘动效 B-roll、蒙版画中画、甩镜转场与无底框大字逐词弹跳，最终重拍品牌落版。",
+        "Website & shader launch", "产品发布与动态视觉",
+        "Open with a procedural WebGPU particle orb, cut on the beat into real desktop product footage, show frosted shader variations and split-screen live code, and close on a crisp narrated brand lockup.",
+        "用代码自绘 WebGPU 粒子光球开场，踩节拍硬切真实桌面产品操作录屏，穿插磨砂光球阵列与左图右码分屏，配英文旁白、逐词字幕与卡点微音效收束品牌落版。",
+    ),
+    "product-promo-linear-launch": (
+        "Minimal SaaS launch", "极简 SaaS 产品发布",
+        "Pair crisp English narration with dark minimalist UI motion, real scrolling workspace proof, and sharp typographic beats.",
+        "以克制英文旁白搭配暗黑极简界面动效、真实工作流滑屏演示与利落排版重拍。",
     ),
     "product-promo-polymarket-walkthrough": (
-        "Data platform promo", "极简数据平台演示",
-        "No voiceover—cut to a minimal tech groove with crisp UI clicks, alternating animated live probability curves, depth order-book ladders, circular spotlight masks, and sharp editorial typography.",
-        "零旁白，以极简科技律动与清脆 UI 音效驱动，交替呈现代码自绘实时概率曲线、红绿深度盘口跳价、移动圆形聚光蒙版扫盘与利落金融大字卡点。",
+        "Live data & UI showcase", "实录数据平台演示",
+        "Alternate live website screen captures with Swiss kinetic type walls, animated live market cards, and a 100-tick mechanical probability dial synced to crisp narration and micro UI clicks.",
+        "交替穿插真实官网滑屏录屏、瑞士风逐行文字墙、实时市场数据动效卡与 100 刻度机械概率表盘，配英文旁白与清脆 UI 卡点微音效。",
+    ),
+    "product-promo-starbucks-holiday": (
+        "Cinematic brand film", "电影感品牌大片",
+        "Weave warm cinematic atmosphere footage with crisp brand-color split product cards, vinyl & gifting cutaways, and a slow-motion hero pour set to a holiday waltz.",
+        "将电影级实拍氛围镜头与品牌色分屏单品卡、黑胶唱机与丝带礼盒空镜交织，以慢动作倾奶旋涡收尾，配温暖节日华尔兹音乐。",
+    ),
+    "product-promo-airbnb-brand": (
+        "Minimal brand motion", "极简动态品牌片",
+        "Rebuild the brand's signature search pill and icons on pure white, punch into coral-red and ink polarity flips with variable-weight kinetic type, split the frame like an opening door, count up proof numbers with 3D dot-globe and tile grids, and land back on white with 26 beat-synced micro SFX.",
+        "零外部实拍，在纯白画布像素级重绘品牌标志性搜索胶囊，踩拍切入珊瑚红与墨黑反相大字、可变字重变形、双开门物理推场、点阵地球与热力格阵数字实证，配 26 处微音效收束纯白落版。",
+    ),
+    "product-promo-stripe-demo": (
+        "Interactive UI & data demo", "交互界面与金融演示",
+        "Rebuild interactive checkout clicks, live revenue dashboards, multi-currency flips, subscription tables, cross-border transfer arcs, and 99.999% uptime meters in crisp native code synced to English narration and 12 micro UI SFX.",
+        "零外部视频生成，用原生代码高精重建交互结账点击、实时营收大盘、135+ 币种切换、订阅计费表、跨境资金流与 99.999% 稳定率刻度条，配英文旁白与 12 处清脆 UI 微音效。",
+    ),
+    "product-promo-nothing-brand": (
+        "Hardware & dot-matrix film", "硬件与点阵工业大片",
+        "Pair official monochrome & editorial hardware photography with procedural dot-matrix particle typography, high-voltage yellow flash cards, crisp English narration, and 13 beat-synced industrial SFX.",
+        "将官网真实硬件工业特写与时尚大片图、程序化点阵粒子排版、高能明黄反相闪切、英文旁白与 13 处工业质感微音效融为一体，零付费生成直出硬件品牌大片。",
     ),
     "product-promo-kaggle-editorial": (
         "Warm editorial", "暖纸社论",
         "Use warm paper, an editorial grid and square framing. Cut headlines to the music without narration.",
         "暖纸色方幅配社论网格，让标题跟随鼓点切换，全程只留配乐。",
+    ),
+    "vlog-discover-uk-montage": (
+        "Beat photo montage", "高能旅拍蒙太奇",
+        "Turn 13 still travel photos into an 18.5-second beat-locked montage—open on frame zero with a Royal Guard zoom-out and bold title, alternate clean location tags with an Oxford/Bath diagonal split-screen, drive high-density rhythm bursts, and land on a cutout guard over pure black.",
+        "把 13 张旅行静图剪成 18.5 秒高能卡点蒙太奇：第 0 帧皇家卫兵特写拉镜与大字开场，清爽地点角标与牛津/巴斯对角斜切分屏交替推进，踩重拍高频连闪，最终纯黑极简落版配全彩卫兵抠像。",
     ),
     "vlog-sojourn-japan": (
         "Film travel vlog", "胶片旅拍",
@@ -102,14 +159,57 @@ SHOWCASE_PRESENTATION = {
         "Use a Swiss grid, generous margins and one screen detail per beat.",
         "用瑞士网格留白排版，每一拍聚焦一个操作细节。",
     ),
+    "ads-creator-kova-one-ad": (
+        "9:16 performance ad", "9:16 信息流转化广告",
+        "Open on noisy-restaurant pain with an ambient L-cut, cut into a 3s quiet-seal ring, drop to a full-screen -45 dB adaptive ANC radar proof and 48H battery gauge over studio macro footage, and land on a crisp $249 risk-free trial CTA.",
+        "嘈杂餐厅痛点 L-Cut 开场，接 3 秒静音环特写、全屏代码自绘 -45 dB 自适应降噪实证与 48H 续航电量条，搭配棚拍微距与 $249 30 天无忧试用强转化 CTA。",
+    ),
+    "ads-creator-fortitude-talking-head": (
+        "Visual talking-head", "破框与代码 B-roll 口播",
+        "Keep pure voice with zero BGM and 13 restrained accents—alternate tight jump cuts, full-screen code-authored B-roll metaphors on J/L-cut pacing, a pop-out cutout with rolling follower counter, and a bare-camera emotional ending.",
+        "纯人声无 BGM 配 13 处克制微音效：融合去气口跳剪、3 段全屏代码动态隐喻 B-roll（J/L-Cut 声画交错）、破框人物抠像加滚动涨粉计数器，最后 4 秒卸妆回归纯真人眼神收口。",
+    ),
+    "ads-creator-creator-cut-zh": (
+        "High-retention ZH cut", "高完播中文商业口播",
+        "Open with a blurred backdrop and crisp circular PiP hook, cut pauses tight on pure voice with 3-step punch-ins, slide in structured takeaway cards, layer a real-time cutout beside animated points, and close cleanly on a follow CTA.",
+        "虚化底片加完整头肩圆框画中画钩子开场，纯人声去气口配 3 档景别微跳、结构化要点卡片、透明人像抠像叠加方法论清单与黑底圆框关注收尾。",
+    ),
+    "holiday-2026-story-journal": (
+        "2026 Photo Story Journal", "2026 拍立得照片手账",
+        "Open on archival cotton paper with a live-lighting 365-day dot calendar blooming on Dec 25, spring in four honest family Wrapped cards on waltz beats, turn through two tilted 35mm Polaroid photo spreads with handwritten captions, and break into an emerald-gold Christmas finale.",
+        "暖棉纸 365 天活版印刷年鉴开场并在 12 月 25 日绽放火漆红印，随三拍华尔兹依次弹入 4 张幽默年度账本卡，翻开两页轻斜 35mm 拍立得实拍跨页配手写短注，最后破纸切入翡翠金圣诞夜幕落版。",
+    ),
+    "holiday-2026-cinema-montage": (
+        "365 Days Cinema Montage", "365 天电影故事混剪",
+        "Weave living B-roll and poetic 1-line story subtitles with rapid full-bleed seasonal cuts, razor-thin edge-to-edge 2-up and 4-up cinema split screens under a center-locked 2026 anchor, slow down on a snowy café window, and finish on a minimalist obsidian-gold title card.",
+        "用实拍动态 B-roll 与克制单行故事字幕穿插满屏四季快切、4px 炭黑遮幅缝的满屏无边距 2/4 分屏与中轴大号 2026 钉子，在雪夜咖啡馆窗景处骤然慢放，以极简暖黑金尘埃落版收尾。",
+    ),
+    "holiday-champagne-gold-gala": (
+        "Champagne Gold Gala", "香槟金烟花圣诞贺卡",
+        "Set an imperial emerald velvet stage with a glowing filament Christmas tree and swaying ornaments, dissolve into obsidian gold cascading willow fireworks with specular bokeh and dendritic snowflakes, and close on embossed champagne-gold typography set to a European holiday waltz.",
+        "深松绿绒面光丝圣诞树与摇曳挂饰开场，叠化进入黑金柳叶瀑布烟花与大光斑散景，配欧陆管弦华尔兹收束浮雕香槟金双行贺词与手写署名。",
+    ),
+    "holiday-crimson-velvet-garland": (
+        "Crimson Velvet Garland", "皇家绯红丝绒贺卡",
+        "Frame ruby-crimson velvet with procedural pine boughs, holly berries, and warm fairy lights, glide across a moonlit sapphire winter sky with a Santa sleigh silhouette, and unroll a gold-stitched crimson satin ribbon carrying the greeting and personal sign-off.",
+        "皇家绯红丝绒外框环绕程序化松枝浆果与暖黄灯串，中段转入蓝调雪夜满月驯鹿雪橇剪影，收尾展开金线缝边红丝绒缎带承托贺词与署名。",
+    ),
 }
 
 # Published rows may still carry the original curation identifiers. Translate on read
 # so an upgrade or downgrade never rewrites an operator's section assignment.
 SECTION_ALIASES = {
+    "festive": "holiday-cards",
+    "holiday": "holiday-cards",
+    "christmas": "holiday-cards",
+    "annual-recap": "year-in-review",
+    "recap": "year-in-review",
     "opinion-talking-head": "visual-talks",
     "interviews": "visual-talks",
-    "research-report": "concepts",
+    "talking-head": "visual-talks",
+    "feed-ad": "performance-ads",
+    "performance-ad": "performance-ads",
+    "research-report": "data-stories",
     "announcements": "motion-design",
     "opinions": "motion-design",
     "places": "everyday",
@@ -121,6 +221,111 @@ SECTION_ALIASES = {
 
 
 DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
+    {
+        "slug": "visual-craft-3d-type-sculpture",
+        "section": "motion-design",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/visual-craft-3d-type-sculpture-5f00a224.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/visual-craft-3d-type-sculpture-poster-5d515b94.webp",
+        "title": "3D Kinetic Typography — Spatial Sculpture",
+        "title_zh": "3D 字体空间雕塑 Showreel",
+        "prompt": (
+            "Make a 16-second 3D kinetic typography sculpture showreel for [brand name or 4 short keywords]\n"
+            "Style & craft (optional): [optional:4096px high-contrast type wrapped onto a 3D rotating cylinder, polarity-inverting twisted ribbon, zoom-through letter D into a 4-wall text tunnel, cobalt-blue perspective stack]"
+        ),
+        "prompt_zh": (
+            "为 [品牌名或 4 个核心关键词] 做一支 16 秒 3D 文字空间雕塑动效 Showreel\n"
+            "风格与手法（可选）：[optional:4096px 印刷级高清文字包裹旋转 3D 圆柱、单轴 90° 反相翻折丝带、穿巨型字母孔洞直冲四壁文字隧道、亮白透视字阵单点钴蓝]"
+        ),
+        "featured": True,
+        "sort_order": 5,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "visual-craft-swiss-90-type",
+        "section": "motion-design",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/visual-craft-swiss-90-type-4b6a232f.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/visual-craft-swiss-90-type-poster-11dc9da6.webp",
+        "title": "Axis & Structure — 90° Swiss Architectural Type",
+        "title_zh": "秩序与转折 · 90° 建筑感瑞士动态排版",
+        "prompt": (
+            "Make a 15-second 60fps 90-degree Swiss architectural kinetic typography film for [brand name or architectural keywords]\n"
+            "Style & craft (optional): [optional:Warm paper, jet black & single Swiss-red accent, 90° vertical chase, 12x4 hairline grid, single-axis split-flap flip, hard-cut inverted outline marquee]"
+        ),
+        "prompt_zh": (
+            "为 [品牌名或核心概念词] 做一支 15 秒 60fps 建筑感瑞士动态排版短片\n"
+            "风格与手法（可选）：[optional:暖纸白底配纯黑字与单点瑞士红、90° 竖排垂直追字、12×4 细网格、单轴 90° 翻牌、硬切黑底反相交错字墙]"
+        ),
+        "featured": True,
+        "sort_order": 9,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "visual-craft-zh-kinetic-manifesto",
+        "section": "motion-design",
+        "aspect": "9:16",
+        "video_url": f"{DEMO_TOS_BASE}/visual-craft-zh-kinetic-manifesto-769ff542.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/visual-craft-zh-kinetic-manifesto-poster-ecefe912.webp",
+        "title": "Don't Blink — Chinese High-Energy Manifesto",
+        "title_zh": "别眨眼 · 9:16 全中文高能宣言快字",
+        "prompt": (
+            "Make a 15-second vertical 9:16 high-energy Chinese kinetic typography manifesto for [brand or creator name]\n"
+            "Style & craft (optional): [optional:18 beat-locked slam cuts, rigid-body collisions, single crimson accent per frame, 7-row outline marquee, 1-frame white strobe inversions, crisp native lockup]"
+        ),
+        "prompt_zh": (
+            "为 [品牌名或创作者署名] 做一支 15 秒 9:16 竖屏全中文高能快节奏宣言片\n"
+            "风格与手法（可选）：[optional:18 拍鼓点爆击硬切、词际刚体撞击、单帧单炽红锚、7 行全幅描边字墙、1 帧白底反相闪切与可编辑落版]"
+        ),
+        "featured": True,
+        "sort_order": 7,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "visual-craft-kinetic-type-showreel",
+        "section": "motion-design",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/visual-craft-kinetic-type-showreel-3cbf60f2.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/visual-craft-kinetic-type-showreel-poster-b0317406.webp",
+        "title": "Pure Kinetic Typography — Showreel",
+        "title_zh": "纯文字高能动力学 Showreel",
+        "prompt": (
+            "Make a 15-second pure kinetic typography showreel for [brand name or short manifesto]\n"
+            "Style & craft (optional): [optional:Beat-locked word swaps, rigid-body word collisions, per-letter variable-font weight waves, opposing outline marquee, zoom-through letter transition, acid-yellow accent on black]"
+        ),
+        "prompt_zh": (
+            "为 [品牌名或核心宣言] 做一支 15 秒极致炫技的纯文字动效 Showreel\n"
+            "风格与手法（可选）：[optional:文字本身即主角、鼓点闪电换词、词际物理撞击推挤、逐字可变字重波浪、四行实心与空心描边文字墙、穿字母转场与黑底酸性黄强反差]"
+        ),
+        "featured": True,
+        "sort_order": 16,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "visual-craft-neo-ink-poster",
+        "section": "motion-design",
+        "aspect": "9:16",
+        "video_url": f"{DEMO_TOS_BASE}/visual-craft-neo-ink-poster-2a36dca3.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/visual-craft-neo-ink-poster-poster-34ddab71.webp",
+        "title": "Order & Light — Neo Ink Dynamic Poster",
+        "title_zh": "秩序与光 · 当代东方动态文字海报",
+        "prompt": (
+            "Make a 16-second vertical 9:16 neo-editorial dynamic typography poster for [exhibition or brand title]\n"
+            "Style & craft (optional): [optional:Warm rice-paper & ink polarity cuts, crimson seal accent, sharp baseline clip-rise type, native giant letter track matte revealing flowing light ribbons]"
+        ),
+        "prompt_zh": (
+            "为 [展览名或品牌主题] 做一支 16 秒 9:16 竖屏当代东方杂志风动态文字海报\n"
+            "风格与手法（可选）：[optional:宣纸米白与徽墨黑高反差、朱砂印章点睛、锋利基线切字、超大原生汉字轨道遮罩镂空透出流动光影]"
+        ),
+        "featured": True,
+        "sort_order": 11,
+        "published": True,
+        "template_reference": None,
+    },
     {
         "slug": "product-promo-pulseflow-launch",
         "section": "beat-launch",
@@ -138,7 +343,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         ),
         "preserve_prompt": True,
         "featured": True,
-        "sort_order": 8,
+        "sort_order": 12,
         "published": True,
         "template_reference": None,
     },
@@ -146,20 +351,20 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         "slug": "product-promo-shaders-launch",
         "section": "beat-launch",
         "aspect": "16:9",
-        "video_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-d6525251.mp4",
-        "poster_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-poster-d6475ac8.webp",
-        "title": "Shaders — Beat-Driven Launch",
-        "title_zh": "Shaders 节奏新品发布大片",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-91511e9c.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-shaders-launch-poster-021b009f.webp",
+        "title": "Shaders — Where Agents Ship Magic",
+        "title_zh": "Shaders · 产品发布大片",
         "prompt": (
-            "Make a 30-second beat-driven product launch film for [website URL or product name]\n"
-            "Style & craft (optional): [optional:No voiceover, live-band beat cuts, alternating live site captures and code-authored motion B-roll, masked picture-in-picture, whip-pan transitions, kinetic typography, bold logo lockup]"
+            "Make a 30-second product launch film for [website URL or product name]\n"
+            "Style & craft (optional): [optional:English narration with word-synced captions, procedural particle shader art, real desktop product footage, split-screen live code, beat-synced micro SFX, crisp dark brand lockup]"
         ),
         "prompt_zh": (
-            "为 [官网网址或产品名] 做一支 30 秒高能节奏新品发布片\n"
-            "风格与手法（可选）：[optional:无旁白、真鼓电贝斯踩拍、官网实采与代码动效 B-roll 交替、蒙版画中画与甩镜转场、无底框大字逐词弹跳、重拍品牌落版]"
+            "为 [官网网址或产品名] 做一支 30 秒英文配音产品发布大片\n"
+            "风格与手法（可选）：[optional:英文旁白与逐词字幕、代码自绘粒子光球视觉、真实桌面操作录屏、左图右码分屏、卡点微音效与暗黑品牌落版]"
         ),
         "featured": True,
-        "sort_order": 9,
+        "sort_order": 1,
         "published": True,
         "template_reference": None,
     },
@@ -167,17 +372,38 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         "slug": "product-promo-polymarket-walkthrough",
         "section": "walkthrough",
         "aspect": "16:9",
-        "video_url": f"{DEMO_TOS_BASE}/product-promo-polymarket-walkthrough-4fbde4d9.mp4",
-        "poster_url": f"{DEMO_TOS_BASE}/product-promo-polymarket-walkthrough-poster-2b3c6f62.webp",
-        "title": "Polymarket — Live Data Platform Promo",
-        "title_zh": "Polymarket 极简数据平台宣传片",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-polymarket-walkthrough-5923e40c.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-polymarket-walkthrough-poster-18d2ec16.webp",
+        "title": "Polymarket — Every Future Has a Price",
+        "title_zh": "Polymarket · 实时数据平台宣传片",
         "prompt": (
-            "Make a 30-second sleek promo walkthrough for [platform or app URL]\n"
-            "Style & craft (optional): [optional:No voiceover, minimal tech groove with crisp UI SFX, live site highlights and code-authored data/motion B-roll, circular spotlight masks, wipe reveals, snappy editorial typography]"
+            "Make a 30-second live data & UI showcase film for [platform or website URL]\n"
+            "Style & craft (optional): [optional:English voiceover, 5 real website screen captures interleaved with Swiss kinetic type walls, animated live market cards, 100-tick probability dial, whip-pan & zoom-through transitions, micro UI clicks]"
         ),
         "prompt_zh": (
-            "为 [平台或应用网址] 做一支 30 秒极简卡点产品亮点宣传片\n"
-            "风格与手法（可选）：[optional:无旁白、极简科技律动配乐与 UI 音效、实时数据界面与代码动效 B-roll 交替、圆形聚光蒙版聚焦核心指标、擦除转场与利落大字卡点]"
+            "为 [数据平台或官网网址] 做一支 30 秒实录界面与数据可视化宣传片\n"
+            "风格与手法（可选）：[optional:英文旁白、多段真实网页录屏与瑞士逐行文字墙交替、实时市场数据卡、100 刻度机械表盘、甩镜与穿镜转场、清脆 UI 微音效]"
+        ),
+        "featured": True,
+        "sort_order": 4,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "product-promo-linear-launch",
+        "section": "beat-launch",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-linear-launch-3cd59e9f.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-linear-launch-poster-9cd385ad.webp",
+        "title": "Linear — Purpose-Built Product Launch",
+        "title_zh": "Linear · 极简产品发布宣传片",
+        "prompt": (
+            "Make a 30-second dark minimalist SaaS launch film for [website URL or product name]\n"
+            "Style & craft (optional): [optional:Crisp English voiceover, monochrome dark UI aesthetic, live workspace scrolling proof, sharp kinetic typography, clean CTA end card]"
+        ),
+        "prompt_zh": (
+            "为 [官网网址或 SaaS 产品名] 做一支 30 秒暗黑极简产品发布片\n"
+            "风格与手法（可选）：[optional:利落英文旁白、克制暗黑界面美学、真实工作流滑屏演示、高反差排版与干净品牌落版]"
         ),
         "featured": True,
         "sort_order": 10,
@@ -185,8 +411,92 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         "template_reference": None,
     },
     {
+        "slug": "product-promo-starbucks-holiday",
+        "section": "brand-story",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-starbucks-holiday-fdb8bb7c.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-starbucks-holiday-poster-c6d3ddc4.webp",
+        "title": "Starbucks — Holiday Brand Film",
+        "title_zh": "星巴克 · 节日品牌形象大片",
+        "prompt": (
+            "Make a 30-second cinematic brand film for [brand website URL]\n"
+            "Style & craft (optional): [optional:Warm seasonal atmosphere shots, crisp brand-color split product cards, tactile cutaways, slow-motion hero pour closing shot set to a waltz score]"
+        ),
+        "prompt_zh": (
+            "为 [品牌官网网址] 做一支 30 秒电影感品牌形象大片\n"
+            "风格与手法（可选）：[optional:温暖实拍氛围空镜、品牌色分屏单品展示、质感特写穿插、慢动作主角镜头配华尔兹配乐收尾]"
+        ),
+        "featured": True,
+        "sort_order": 2,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "product-promo-nothing-brand",
+        "section": "brand-story",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-nothing-brand-21d50af8.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-nothing-brand-poster-8c8028a3.webp",
+        "title": "Nothing — Remember When Tech Was Fun?",
+        "title_zh": "Nothing · 硬件与点阵工业大片",
+        "prompt": (
+            "Make a 30-second industrial hardware brand film for [brand website URL]\n"
+            "Style & craft (optional): [optional:Black studio aesthetic, real product hardware plates, procedural dot-matrix particle typography, high-voltage accent flash card, crisp English voiceover & industrial SFX]"
+        ),
+        "prompt_zh": (
+            "为 [硬件或科技消费品牌官网] 做一支 30 秒黑棚工业质感品牌大片\n"
+            "风格与手法（可选）：[optional:纯黑影棚美学、官网真实硬件特写、程序化点阵粒子文字、明黄高反差闪切卡、英文旁白与工业微音效]"
+        ),
+        "featured": True,
+        "sort_order": 3,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "product-promo-stripe-demo",
+        "section": "walkthrough",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-stripe-demo-65b14620.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-stripe-demo-poster-a9296064.webp",
+        "title": "Stripe — Financial Infrastructure Demo",
+        "title_zh": "Stripe · 交互界面与金融基础设施演示",
+        "prompt": (
+            "Make a 30-second interactive UI & data product demo for [SaaS or fintech URL]\n"
+            "Style & craft (optional): [optional:Rebuilt live checkout click, real-time revenue dashboard & charts, multi-currency flips, cross-border flow arcs, 99.999% uptime meter, English voiceover & crisp UI SFX]"
+        ),
+        "prompt_zh": (
+            "为 [SaaS 或金融科技官网] 做一支 30 秒高精交互界面与数据演示片\n"
+            "风格与手法（可选）：[optional:原生重建实时结账交互、营收大盘曲线、多币种切换、跨境资金流与稳定率刻度条、英文旁白与清脆 UI 音效]"
+        ),
+        "featured": True,
+        "sort_order": 6,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "product-promo-airbnb-brand",
+        "section": "brand-story",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/product-promo-airbnb-brand-b9c5b0c8.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/product-promo-airbnb-brand-poster-1406b6cd.webp",
+        "title": "Airbnb — For Every Kind of Trip",
+        "title_zh": "Airbnb · 纯白极简品牌动态大片",
+        "prompt": (
+            "Make a 30-second pure-motion brand film for [brand website URL]\n"
+            "Style & craft (optional): [optional:Zero stock footage, pixel-sharp brand UI rebuild on pure white, bold brand-color & ink polarity flips, variable-weight kinetic type, physical door-split transition, animated proof grids & 3D dot globe, beat-synced micro SFX]"
+        ),
+        "prompt_zh": (
+            "为 [品牌官网网址] 做一支 30 秒纯原生动效极简品牌大片\n"
+            "风格与手法（可选）：[optional:零外部实拍、纯白画布像素级重绘品牌核心界面、品牌色与墨黑高反差硬切、可变字重动态排版、物理推门转场、格阵与 3D 点阵地球数字实证、卡点微音效]"
+        ),
+        "featured": True,
+        "sort_order": 8,
+        "published": True,
+        "template_reference": None,
+    },
+    {
         "slug": "product-promo-kaggle-editorial",
-        "section": "beat-launch",
+        "section": "walkthrough",
         "aspect": "1:1",
         "video_url": f"{DEMO_TOS_BASE}/product-promo-kaggle-editorial-af15201f.mp4",
         "poster_url": f"{DEMO_TOS_BASE}/product-promo-kaggle-editorial-poster-557219ed.webp",
@@ -201,7 +511,28 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "风格与重点（可选）：[optional:暖纸社论排版、无旁白配乐卡点、1:1 方幅]"
         ),
         "featured": True,
-        "sort_order": 10,
+        "sort_order": 13,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "vlog-discover-uk-montage",
+        "section": "travel",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/vlog-discover-uk-montage-a03fdd9f.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/vlog-discover-uk-montage-poster-2b24c640.webp",
+        "title": "Discover the United Kingdom — Travel Montage",
+        "title_zh": "发现英国 · 高能旅拍蒙太奇",
+        "prompt": (
+            "Turn my uploaded travel photos into a punchy 18s high-energy beat montage for [destination or trip title]\n"
+            "Edit (optional): [optional:Frame-zero hero zoom hook, beat-locked bursts, diagonal split-screen, clean alternating location tags, cutout subject end card]"
+        ),
+        "prompt_zh": (
+            "把上传的旅行照片剪成一支 18 秒高能卡点蒙太奇，主题与目的地：[城市/国家或旅程名]\n"
+            "剪辑方式（可选）：[optional:第 0 帧主角拉镜开场、重拍高频连闪、对角斜切分屏、清爽交替地点标签、纯黑抠像落版]"
+        ),
+        "featured": True,
+        "sort_order": 14,
         "published": True,
         "template_reference": None,
     },
@@ -222,7 +553,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "剪辑方式（可选）：[optional:开场三连快切、局部慢放、居中竖屏画中画、富士日系胶片调色]"
         ),
         "featured": True,
-        "sort_order": 12,
+        "sort_order": 15,
         "published": True,
         "template_reference": None,
     },
@@ -243,7 +574,7 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "风格与重点（可选）：[optional:连续手绘图解、英文手写标注与旁白、30 秒紧凑因果链]"
         ),
         "featured": True,
-        "sort_order": 13,
+        "sort_order": 14,
         "published": True,
         "template_reference": None,
     },
@@ -264,25 +595,67 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
             "剪辑方式（可选）：[optional:暖白纸面 3×3 细线红点网格、模糊满屏底片叠中央清晰视口与磨砂条]"
         ),
         "featured": True,
-        "sort_order": 15,
+        "sort_order": 17,
         "published": True,
         "template_reference": None,
     },
     {
-        "slug": "product-promo-legitevi",
-        "section": "brand-story",
-        "aspect": "16:9",
-        "video_url": f"{DEMO_TOS_BASE}/product-promo-legitevi-49082075.mp4",
-        "poster_url": "/gallery/showcase/product-promo.webp",
-        "title": "Product Promo",
-        "title_zh": "产品宣传",
+        "slug": "ads-creator-kova-one-ad",
+        "section": "performance-ads",
+        "aspect": "9:16",
+        "video_url": f"{DEMO_TOS_BASE}/ads-creator-kova-one-ad-96341262.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/ads-creator-kova-one-ad-poster-58fa4dbb.webp",
+        "title": "KOVA ONE — Minimalist ANC Headphones Ad",
+        "title_zh": "KOVA ONE · 极简降噪耳机信息流广告",
         "prompt": (
-            "Make a promo film for [website URL]\n"
-            "Style & focus (optional): [optional:Key product angle, tone, or pacing]"
+            "Cut my uploaded product clips into a 25-second 9:16 performance ad for [product name, core specs & offer]\n"
+            "Edit (optional): [optional:Pain-contrast hook with ambient L-cut, code-authored live spec proof B-roll, crisp commercial voiceover & upbeat groove, clear price & trial CTA]"
         ),
         "prompt_zh": (
-            "给 [网址] 做一部宣传片\n"
-            "风格与重点（可选）：[optional:核心卖点、视觉风格或节奏偏好]"
+            "用我上传的实拍素材剪一支 25 秒 9:16 信息流转化广告，产品与卖点：[产品名、核心参数与福利锚点]\n"
+            "剪辑方式（可选）：[optional:痛点反差钩子与环境音 L-Cut、全屏代码参数实证 B-roll、口语化商业配音配轻快律动、高转化价格与试用 CTA]"
+        ),
+        "featured": True,
+        "sort_order": 18,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "ads-creator-fortitude-talking-head",
+        "section": "visual-talks",
+        "aspect": "9:16",
+        "video_url": f"{DEMO_TOS_BASE}/ads-creator-fortitude-talking-head-8a7ef2e2.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/ads-creator-fortitude-talking-head-poster-688cd343.webp",
+        "title": "Mental Fortitude — Visual Talking-Head",
+        "title_zh": "心力比能力更重要 · 英文破框口播精剪",
+        "prompt": (
+            "Edit my raw talking-head video into a 9:16 editorial visual cut about [topic or core takeaway]\n"
+            "Edit (optional): [optional:Voice-only with soft SFX, 3 full-screen code-authored B-roll cutaways on J/L-cuts, pop-out cutout with rolling counter, bare-camera emotional closeout]"
+        ),
+        "prompt_zh": (
+            "把我的原始口播视频精剪成一支 9:16 杂志感视觉化口播，核心主题：[你的观点或干货主题]\n"
+            "剪辑方式（可选）：[optional:纯人声无 BGM 配克制轻音效、3 段全屏代码动态隐喻 B-roll 切场、破框抠像加滚动数据、结尾纯真人裸镜收口]"
+        ),
+        "featured": True,
+        "sort_order": 19,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "ads-creator-creator-cut-zh",
+        "section": "visual-talks",
+        "aspect": "9:16",
+        "video_url": f"{DEMO_TOS_BASE}/ads-creator-creator-cut-zh-6ccc033e.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/ads-creator-creator-cut-zh-poster-9876dd32.webp",
+        "title": "High-Retention Creator Cut (ZH)",
+        "title_zh": "高完播商业口播 · 九幕高频精剪",
+        "prompt": (
+            "Edit my raw vertical talking-head clip into a high-retention social cut on [your topic]\n"
+            "Edit (optional): [optional:Blurred-bg circular PiP hook, tight pause cuts on pure voice, structured takeaway cards, subject cutout beside animated bullet points, crisp CTA]"
+        ),
+        "prompt_zh": (
+            "把我的竖屏实拍口播精剪成高完播商业短视频，核心主题：[你的分享主题]\n"
+            "剪辑方式（可选）：[optional:虚化底加圆框画中画钩子、纯人声去气口跳剪、要点卡片与透明人像抠像清单、清晰关注收尾]"
         ),
         "featured": True,
         "sort_order": 20,
@@ -290,23 +663,86 @@ DEFAULT_SHOWCASE_DEMOS: tuple[dict, ...] = (
         "template_reference": None,
     },
     {
-        "slug": "product-promo-oxvalue-swiss",
-        "section": "walkthrough",
+        "slug": "holiday-2026-story-journal",
+        "section": "year-in-review",
         "aspect": "16:9",
-        "video_url": f"{DEMO_TOS_BASE}/product-promo-oxvalue-swiss-f2bc2a31.mp4",
-        "poster_url": "/gallery/showcase/oxvalue-swiss.webp",
-        "title": "Swiss Minimalist Walkthrough",
-        "title_zh": "瑞士极简风产品演示",
+        "video_url": f"{DEMO_TOS_BASE}/holiday-2026-story-journal-653d3304.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/holiday-2026-story-journal-poster-dcc20641.webp",
+        "title": "Our 2026 Story Journal — Photo Scrapbook",
+        "title_zh": "我们的 2026 故事手账 · 拍立得回忆录",
         "prompt": (
-            "Make a promo film for [website URL]\n"
-            "Style & focus (optional): [optional:Swiss paper minimalist layout, calm pacing]"
+            "Turn my uploaded photos and [3–4 fun 2026 highlights & family/sender sign-off] into an English 2026 Story Journal Christmas video\n"
+            "Style & craft (optional): [optional:Warm archival cotton paper, 365-day calendar, 4 honest Wrapped cards, tilted 35mm Polaroid spreads, emerald-gold Christmas finale]"
         ),
         "prompt_zh": (
-            "给 [网址] 做一部宣传片\n"
-            "风格与重点（可选）：[optional:瑞士纸面极简排版、克制沉稳节奏]"
+            "用我上传的照片和 [3–4 个 2026 年度趣事数字与落款署名]，制作一支全英文 2026 圣诞故事手账回忆录\n"
+            "风格与手法（可选）：[optional:暖棉纸纹理、365 天点阵年鉴、4 张幽默数据卡、双页 35mm 拍立得跨页与翡翠金圣诞落版]"
         ),
         "featured": True,
-        "sort_order": 30,
+        "sort_order": 1,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "holiday-2026-cinema-montage",
+        "section": "year-in-review",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/holiday-2026-cinema-montage-4a67a8bf.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/holiday-2026-cinema-montage-poster-991250c2.webp",
+        "title": "365 Days — 2026 Cinema Story Montage",
+        "title_zh": "365 天 · 2026 电影故事年度混剪",
+        "prompt": (
+            "Cut my 2026 photos and clips into a cinematic English Year-in-Review Christmas film about [your 2026 story beats & sign-off]\n"
+            "Style & craft (optional): [optional:Living B-roll, short poetic subtitles, edge-to-edge 2-up/4-up split screens under centered 2026, quiet winter slowdown, minimalist obsidian-gold end card]"
+        ),
+        "prompt_zh": (
+            "把我这一年的照片和短片剪成一支电影感英文 2026 年度回顾圣诞片，年度故事与署名：[你的年度主线与落款]\n"
+            "风格与手法（可选）：[optional:实拍 B-roll 配简短故事字幕、无边距 2/4 电影分屏叠居中 2026、冬日慢放与极简黑金落版]"
+        ),
+        "featured": True,
+        "sort_order": 2,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "holiday-champagne-gold-gala",
+        "section": "holiday-cards",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/holiday-champagne-gold-gala-e0277747.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/holiday-champagne-gold-gala-poster-3c2a8d94.webp",
+        "title": "Champagne Gold Gala — Luxury Holiday Card",
+        "title_zh": "香槟金盛典 · 奢华圣诞与新年贺卡",
+        "prompt": (
+            "Make a luxury 4K English Champagne Gold Christmas & 2027 video card for [recipient, short wish & sender]\n"
+            "Style & craft (optional): [optional:Emerald filament Christmas tree, cascading obsidian-gold willow fireworks, embossed champagne-gold typography, European waltz]"
+        ),
+        "prompt_zh": (
+            "制作一支全英文 4K 奢华香槟金圣诞与 2027 新年贺卡短片，收件人与祝福：[收件人、一句祝福与落款]\n"
+            "风格与手法（可选）：[optional:翡翠金丝圣诞树、黑金柳叶瀑布烟花、香槟金浮雕大字与欧陆管弦华尔兹]"
+        ),
+        "featured": True,
+        "sort_order": 3,
+        "published": True,
+        "template_reference": None,
+    },
+    {
+        "slug": "holiday-crimson-velvet-garland",
+        "section": "holiday-cards",
+        "aspect": "16:9",
+        "video_url": f"{DEMO_TOS_BASE}/holiday-crimson-velvet-garland-39315b45.mp4",
+        "poster_url": f"{DEMO_TOS_BASE}/holiday-crimson-velvet-garland-poster-d91c0c6c.webp",
+        "title": "Royal Crimson Velvet — Classic Holiday Card",
+        "title_zh": "皇家绯红丝绒 · 经典欧陆圣诞贺卡",
+        "prompt": (
+            "Make a classic European Crimson Velvet Christmas & 2027 greeting film for [recipient, warm wish & sender]\n"
+            "Style & craft (optional): [optional:Pine garland border with fairy lights, moonlit winter sleigh silhouette, folded gold-stitched crimson satin ribbon lockup]"
+        ),
+        "prompt_zh": (
+            "制作一支经典欧陆皇家绯红丝绒圣诞与 2027 贺卡短片，收件人与祝福：[收件人、温暖祝福与署名]\n"
+            "风格与手法（可选）：[optional:松枝浆果与暖灯外框、蓝调月夜雪橇剪影、展开金线红丝绒缎带落版]"
+        ),
+        "featured": True,
+        "sort_order": 4,
         "published": True,
         "template_reference": None,
     },

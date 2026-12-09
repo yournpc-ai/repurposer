@@ -24,13 +24,13 @@ export const LANDING_GALLERY: readonly LandingGalleryItem[] = [
   },
   {
     id: "talking-head",
-    skill: { kind: "builtin", skill_id: "feed-talking-head", version: "1.0.0" },
+    skill: { kind: "builtin", skill_id: "story-talking-head", version: "1.0.0" },
     videoUrl: RECIPE_ASSETS["highlight-clips-preview.mp4"],
     posterUrl: RECIPE_ASSETS["highlight-clips-poster.jpg"],
   },
   {
     id: "text-animation",
-    skill: { kind: "builtin", skill_id: "kinetic-typography", version: "1.0.0" },
+    skill: null,
     videoUrl:
       "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/text-short-genesis-25aa61fa.mp4",
     posterUrl: "/gallery/text-short-genesis-25aa61fa.jpg",

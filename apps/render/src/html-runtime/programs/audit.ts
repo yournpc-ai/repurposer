@@ -248,19 +248,62 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
   if (typeof render !== "function") throw new Error("Scene program did not export a callable render(ctx) function");
 
   const libs = { motionMath, rough, d3 };
+  const smokeState: Record<string, unknown> = {};
+  const smokeDisposers: Array<() => void> = [];
+  const smokeRng = (seed = 1337) => {
+    let s = (seed >>> 0) || 0x9e3779b9;
+    return () => {
+      s = (s + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+  const smokeMeasureText = (text: string, opts?: { size?: number; letterSpacing?: number }) => {
+    const size = Math.max(1, Number(opts?.size ?? 64));
+    const ls = Number(opts?.letterSpacing ?? 0);
+    const s = String(text ?? "");
+    return {
+      width: Math.max(0, s.length * size * 0.58 + Math.max(0, s.length - 1) * ls),
+      height: size,
+      ascent: size * 0.78,
+      descent: size * 0.22,
+    };
+  };
   for (const frame of [0, 45, 89]) {
     const el = makeEl(program.kind === "canvas2d" ? "canvas" : program.kind === "svg" ? "svg" : "div");
     const ctx2d = program.kind === "canvas2d" ? makeCtx2d(el) : undefined;
+    const localTime = frame / 30;
     const ctx = {
       width: 1920, height: 1080, fps: 30, durationFrames: 90,
       sceneStartFrame: 0, sceneEndFrame: 90,
       frame, progress: frame / 89,
       localFrame: frame, localDurationFrames: 90, localProgress: frame / 89,
+      time: localTime, localTime, localDuration: 3,
+      state: smokeState,
+      onDispose(fn: () => void) { if (typeof fn === "function") smokeDisposers.push(fn); },
+      theme: {
+        background: "#0B0B0D", accent: "#FF3B30", surface: "#16161A",
+        text: "#F5F5F7", muted: "#9A9AA4", primaryFont: "Inter", aspect: "16:9",
+      },
+      safeArea: { top: 65, right: 115, bottom: 86, left: 115 },
+      audio: {
+        bpm: 120,
+        beats: [0, 0.5, 1.0, 1.5, 2.0, 2.5],
+        onsets: [0, 0.5, 1.0, 1.5, 2.0, 2.5],
+        words: [],
+        rms: () => 0.4,
+        speechActive: () => false,
+      },
+      measureText: smokeMeasureText,
+      rand: (seed?: number) => smokeRng(seed ?? 1337),
+      noise2D: (x: number, y: number) => Math.sin(x * 1.7 + y * 2.3) * 0.5,
       root: ctx2d ?? el,
       canvas: program.kind === "canvas2d" ? el : undefined,
       ctx2d,
       el,
       assets: new Proxy({}, { get: () => "data:image/png;base64," }),
+      assetMeta: new Proxy({}, { get: () => ({ url: "data:image/png;base64,", width: 1280, height: 720, image: new ImageMock() }) }),
       libs,
     };
     try {

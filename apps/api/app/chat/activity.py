@@ -89,7 +89,6 @@ from app.chat.activity_receipts import (
     MusicSearchReceipt,
     MusicSelectionReceipt,
     SkillReadReceipt,
-    VideoReviewReceipt,
     VideoRevisionReceipt,
     VoiceSearchReceipt,
     VoiceSelectionReceipt,
@@ -114,7 +113,7 @@ _SNAKE_TOOL_RE = re.compile(
     r"\b(?:update_focus|update_steps|set_step_status|configure_timeline|"
     r"insert_scene_program|update_scene_program|"
     r"insert_shape|edit_shape|insert_visual|update_visual|set_layer_order|animate_object|"
-    r"set_mask|set_clip_speed|set_color_grade|insert_adjustment|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
+    r"set_mask|set_clip_speed|set_color_grade|set_post_process|insert_adjustment|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
     r"search_transitions|search_motion_presets|search_text_presets|search_sfx_library|"
     r"insert_text|edit_text|generate_image|generate_video|insert_sfx|edit_audio_clip|set_transition|"
     r"preview|preview_range|inspect_timeline|inspect_clip)\b"
@@ -261,18 +260,33 @@ def project_tool_detail(tool_name: str, params: object | None) -> dict[str, Any]
             return {"kind": "color_grade", "action": "clear"}
         preset = getattr(params, "preset_id", None)
         scope = getattr(params, "scope", "composition")
+        texture = getattr(params, "surface_texture", None)
         return {
             "kind": "color_grade",
             "scope": scope,
             **({"preset": preset} if isinstance(preset, str) and preset else {}),
+            **({"surface_texture": texture} if isinstance(texture, str) and texture and texture != "none" else {}),
+        }
+
+    if tool_name == "set_post_process":
+        if getattr(params, "clear", False):
+            return {"kind": "post_process", "action": "clear"}
+        preset = getattr(params, "preset_id", None)
+        texture = getattr(params, "surface_texture", None)
+        return {
+            "kind": "post_process",
+            **({"preset": preset} if isinstance(preset, str) and preset else {}),
+            **({"surface_texture": texture} if isinstance(texture, str) and texture and texture != "none" else {}),
         }
 
     if tool_name == "insert_adjustment":
         preset = getattr(params, "preset_id", None)
+        texture = getattr(params, "surface_texture", None)
         return {
             "kind": "color_grade",
             "scope": "adjustment",
             **({"preset": preset} if isinstance(preset, str) and preset else {}),
+            **({"surface_texture": texture} if isinstance(texture, str) and texture and texture != "none" else {}),
         }
 
     if tool_name == "set_mask":
@@ -439,7 +453,6 @@ _VIDEO_REVISE_KEYS = ("chat.activity.videoRevise", "chat.activity.videoReviseDon
 _VIDEO_REVIEW_KEYS = ("chat.activity.videoReview", "chat.activity.videoReviewDone")
 _VIDEO_SAVE_KEYS = ("chat.activity.videoSave", "chat.activity.videoSaveDone")
 _RECEIPT_TYPES = {
-    "video_review": VideoReviewReceipt,
     "video_revision": VideoRevisionReceipt,
     "music_search": MusicSearchReceipt,
     "music_selection": MusicSelectionReceipt,
@@ -808,21 +821,6 @@ class ActivityProjector:
                     and presentation.policy == "design"
                     and not event.ok
                 ):
-                    frames.append(self._settle(activity_id, STATUS_FAILED, key))
-                elif (
-                    isinstance(event, ReadAccepted)
-                    and presentation is not None
-                    and presentation.policy == "review"
-                    and (
-                        not event.ok
-                        or not isinstance(
-                            event.receipt,
-                            VideoReviewReceipt,
-                        )
-                    )
-                ):
-                    # A review without its validated report receipt is not a
-                    # completed review. Keep the existing quiet failure shape.
                     frames.append(self._settle(activity_id, STATUS_FAILED, key))
                 elif (
                     isinstance(event, ReadAccepted)
