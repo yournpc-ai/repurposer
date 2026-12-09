@@ -106,6 +106,7 @@ async def publish_case_template(client, owner, project, version, folder):
     await storage.save(key, movie.read_bytes(), content_type="video/mp4")
     async with AsyncSessionLocal.begin() as db:
         db.add(ShowcaseDemo(
+            style_tag="Travel montage", style_tag_zh="旅行混剪",
             slug=f"ws-3a-{template}", section="travel", title=f"Harbour · {str(version.id)[:8]}",
             prompt="用自己的镜头和标题做一条旅行短片。", video_url=storage.public_url(key),
             template_reference={"kind": "external", "skill_version_id": template},

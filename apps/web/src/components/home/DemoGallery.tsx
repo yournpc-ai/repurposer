@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 
-import { ChevronLeft, ChevronRight, Share2, Volume2, VolumeX } from "@/components/ui/icons"
-import { toast } from "sonner"
+import { ChevronLeft, ChevronRight, Volume2, VolumeX } from "@/components/ui/icons"
 
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
@@ -58,6 +57,7 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").startsWith("zh")
   const displayTitle = isZh ? (demo.titleZh || demo.title) : demo.title
 
+  const styleTag = isZh ? demo.styleTagZh : demo.styleTag
   const action = t(demo.templateReference ? "recipes.shelf.useTemplate" : "recipes.shelf.makeSimilar")
   const [muted, setMuted] = useState(true)
 
@@ -137,23 +137,25 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
       <button
         type="button"
         aria-label={`${action} · ${displayTitle}`}
-        className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className="@container absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         onClick={() => {
           if (video.current) video.current.muted = true
           onSelect(demo)
         }}
       >
-        <span className={`demo-preview__overlay absolute inset-0 grid bg-media-scrim/25 ${demo.templateReference ? "items-end justify-items-start p-3 pb-12" : ""}`}>
-          <span className={`rounded-md bg-background px-4 py-2 text-sm font-medium text-foreground ${demo.templateReference ? "" : "place-self-center"}`}>
-            {action}
-          </span>
+        <span className="demo-preview__action hidden rounded-full bg-white px-3 py-2 text-xs font-medium text-black @min-[12rem]:inline-block">
+          {action}
         </span>
       </button>
-      <div className="demo-preview__audio absolute bottom-2 left-2">
+      <div className="demo-preview__footer pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-2 pt-12 pr-2 pb-2 pl-3 text-media-foreground">
+        <span className="line-clamp-2 min-w-0 flex-1 text-xs leading-4 font-medium [overflow-wrap:anywhere]">
+          {styleTag}
+        </span>
         <IconButton
+          className="rounded-full"
           label={t(muted ? "recipes.shelf.playSound" : "recipes.shelf.mute")}
           pressed={!muted}
-          variant="secondary"
+          variant="primary"
           icon={muted ? <VolumeX /> : <Volume2 />}
           onClick={() => {
             if (video.current?.muted) previewWithSound()
@@ -161,33 +163,6 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
           }}
         />
       </div>
-      {demo.slug && (
-        <div className="demo-preview__audio absolute right-2 bottom-2">
-          <IconButton
-            label={t("recipes.shelf.share")}
-            variant="secondary"
-            icon={<Share2 />}
-            onClick={(event) => {
-              event.stopPropagation()
-              if (video.current) video.current.muted = true
-              const url = `${window.location.origin}/s/${encodeURIComponent(demo.slug)}`
-              const openSharePage = () => {
-                window.open(url, "_blank", "noopener,noreferrer")
-              }
-              if (navigator.clipboard) {
-                void navigator.clipboard.writeText(url).then(
-                  () => toast.success(t("recipes.shelf.linkCopied"), {
-                    action: { label: t("recipes.shelf.openPage"), onClick: openSharePage },
-                  }),
-                  openSharePage,
-                )
-              } else {
-                openSharePage()
-              }
-            }}
-          />
-        </div>
-      )}
     </article>
   )
 }

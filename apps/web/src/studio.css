@@ -172,25 +172,39 @@
   --demo-overview-height: min(32svh, 15rem);
 }
 
-.demo-preview__overlay, .demo-preview__audio {
+.demo-preview__action, .demo-preview__footer {
   opacity: 0;
-  transition: opacity 150ms ease;
+  transition: opacity 160ms var(--aui-ease);
 }
-.demo-preview__audio { pointer-events: none; }
-.demo-preview__audio .ui-icbc { --ui-icbc-pressed: var(--ui-icbc-surface); }
-.demo-preview__audio .ui-icbc[data-variant="secondary"][aria-pressed="true"] {
-  box-shadow: var(--ui-icbc-shadow);
+.demo-preview__footer {
+  background: linear-gradient(to top,
+    rgb(0 0 0 / 50%),
+    rgb(0 0 0 / 44%) 22%,
+    rgb(0 0 0 / 28%) 45%,
+    rgb(0 0 0 / 12%) 65%,
+    rgb(0 0 0 / 3%) 84%,
+    transparent);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 60%);
 }
-.demo-preview:is(:hover, :focus-within) :is(.demo-preview__overlay, .demo-preview__audio) {
+.demo-preview__footer .ui-icbc {
+  --ui-icbc-solid: var(--media-control);
+  --ui-icbc-solid-hover: var(--media-control-hover);
+  --ui-icbc-on-solid: var(--media-control-foreground);
+  --ui-icbc-focus: var(--media-foreground);
+}
+.demo-preview:is(:hover, :focus-within) :is(.demo-preview__action, .demo-preview__footer) {
   opacity: 1;
+}
+.demo-preview:is(:hover, :focus-within) .demo-preview__footer .ui-icbc {
   pointer-events: auto;
 }
 @media (hover: none) {
-  .demo-preview__overlay { opacity: 1; background: transparent; place-items: end; padding: 8px; }
-  .demo-preview__audio { opacity: 1; pointer-events: auto; }
+  .demo-preview__action { display: none; }
+  .demo-preview__footer { opacity: 1; }
+  .demo-preview__footer .ui-icbc { pointer-events: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .demo-preview__overlay, .demo-preview__audio { transition: none; }
+  .demo-preview__action, .demo-preview__footer { transition: none; }
 }
 
 /* Agent Thread screen, transcript and composer owned by the project. */

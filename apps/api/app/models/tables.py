@@ -1387,8 +1387,8 @@ class ShowcaseDemo(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     slug = Column(String(120), unique=True, nullable=False)
     section = Column(String(64), nullable=False, index=True)
-    style_tag = Column(String(80))
-    style_tag_zh = Column(String(80))
+    style_tag = Column(String(80), nullable=False)
+    style_tag_zh = Column(String(80), nullable=False)
     aspect = Column(String(16), nullable=False, default="16:9", server_default="16:9")
     video_url = Column(String(512), nullable=False)
     poster_url = Column(String(512), nullable=True)
@@ -1405,5 +1405,9 @@ class ShowcaseDemo(Base):
 
     __table_args__ = (
         CheckConstraint("aspect IN ('16:9', '9:16', '1:1', '4:5')", name="ck_showcase_demos_aspect"),
+        CheckConstraint(
+            "style_tag ~ '[^[:space:]]' AND style_tag_zh ~ '[^[:space:]]'",
+            name="ck_showcase_demos_style_tags",
+        ),
         Index("ix_showcase_demos_published_order", "published", "sort_order"),
     )

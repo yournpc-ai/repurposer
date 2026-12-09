@@ -95,11 +95,11 @@ async def test_attach_published_showcase_as_immediately_readable_video(database,
         user = await db.get(User, owner)
         db.add_all([
             ShowcaseDemo(slug="sample", title="Film", title_zh="影片", section="travel", prompt="",
-                         video_url=key, published=True),
+                         style_tag="Travel vlog", style_tag_zh="旅行记录", video_url=key, published=True),
             ShowcaseDemo(slug="offsite", title="Offsite", section="travel", prompt="",
-                         video_url="https://example.test/video.mp4", published=True),
+                         style_tag="Travel vlog", style_tag_zh="旅行记录", video_url="https://example.test/video.mp4", published=True),
             ShowcaseDemo(slug="hidden", title="Hidden", section="travel", prompt="",
-                         video_url=storage.public_url(key), published=False),
+                         style_tag="Travel vlog", style_tag_zh="旅行记录", video_url=storage.public_url(key), published=False),
         ])
         await db.commit()
     url = f"/api/v1/projects/{project_id}/assets/from-showcase"

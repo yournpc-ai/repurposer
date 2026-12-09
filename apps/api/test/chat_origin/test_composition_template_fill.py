@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import select
 
-from app.catalog.showcase import DEFAULT_SHOWCASE_DEMOS
+from app.catalog.showcase import DEFAULT_SHOWCASE_DEMOS, showcase_seed_row
 from app.config import settings
 from app.editing.animation import derive_text_parts
 from app.editing.schemas import CompositionContent
@@ -151,7 +151,7 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
         assert (await client.get(url)).status_code == 404
         assert (await client.post("/api/v1/chat", json=body)).status_code == 404
         async with database() as db:
-            db.add(ShowcaseDemo(**{**DEFAULT_SHOWCASE_DEMOS[0], "template_reference": reference, "published": True}))
+            db.add(ShowcaseDemo(**{**showcase_seed_row(DEFAULT_SHOWCASE_DEMOS[0]), "template_reference": reference, "published": True}))
             await db.commit()
         preview = await client.get(url, params={"locale": "en"})
         assert preview.status_code == 200

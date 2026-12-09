@@ -3,8 +3,8 @@ import type { ExternalSkillReference } from "@/lib/skills"
 
 export interface Demo {
   slug: string
-  styleTag?: string | null
-  styleTagZh?: string | null
+  styleTag: string
+  styleTagZh: string
   id?: string
   src: string
   poster?: string
@@ -39,11 +39,12 @@ interface ShowcaseDemoApiItem {
 }
 
 function mapApiItem(item: ShowcaseDemoApiItem): Demo {
+  const styleTag = item.style_tag?.trim() || item.style_tag_zh?.trim() || item.title
   return {
     id: item.id,
     slug: item.slug,
-    styleTag: item.style_tag,
-    styleTagZh: item.style_tag_zh,
+    styleTag,
+    styleTagZh: item.style_tag_zh?.trim() || item.title_zh || styleTag,
     section: item.section,
     category: item.category,
     aspect: item.aspect ?? "16:9",
