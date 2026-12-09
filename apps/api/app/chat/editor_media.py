@@ -485,6 +485,7 @@ async def _prepare_media_submission(
         params = {
             "parent_snapshot_id": str(parent.id),
             "digest": parent.digest,
+            "subject_mode": args.subject_mode,
             "output_style": args.output_style,
             "silhouette_color": args.silhouette_color,
             "outline_px": args.outline_px,
@@ -1010,8 +1011,13 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
         for row in settled:
             await turn.on_row_append(row)
     if version is not None:
-        current_base_vid = (getattr(turn, "_video_base_ref", None) or {}).get("composition_version_id")
-        if not current_base_vid or current_base_vid == str(version.id):
+        batch_commit = getattr(turn, "_batch_commit", None)
+        latest_vid = (
+            batch_commit[1].get("composition_version_id")
+            if batch_commit and isinstance(batch_commit[1], dict) and batch_commit[1].get("composition_version_id")
+            else (getattr(turn, "_video_base_ref", None) or {}).get("composition_version_id")
+        )
+        if not latest_vid or latest_vid == str(version.id):
             turn._inspected_version = str(version.id)
 
     settled_facts = [dict(row.intent["media_result"]) for row in settled]

@@ -1259,6 +1259,7 @@ def _is_derived_snapshot(meta: dict[str, Any]) -> bool:
         "sound_recipe",
         "sound_graph",
         "sfx",
+        "sticker",
     }
     if isinstance(origin, dict):
         return str(origin.get("kind") or "") in derived_kinds

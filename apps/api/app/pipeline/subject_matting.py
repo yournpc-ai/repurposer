@@ -1,8 +1,8 @@
-"""Local MODNet photographic portrait matting (Apache-2.0, including weights).
+"""Local ONNX foreground matting: MODNet portrait (Apache-2.0) + IS-Net general object (Apache-2.0).
 
-Upstream: https://github.com/ZHKKKe/MODNet#license
-ONNX: https://huggingface.co/DavG25/modnet-pretrained-models/blob/903cc06311b3b12071edfa1b42b534e4a31c718a/models/modnet_photographic_portrait_matting.onnx
-Provision this file on the worker and set MODNET_MODEL_PATH to its path.
+Portrait upstream: https://github.com/ZHKKKe/MODNet#license
+General object upstream: https://github.com/xuebinqin/DIS (isnet-general-use.onnx, Apache-2.0)
+Provision these files on the worker and set MODNET_MODEL_PATH / OBJECT_MATTING_MODEL_PATH.
 """
 
 import asyncio
@@ -22,11 +22,22 @@ from PIL import Image, ImageOps
 from app.editing.timing import SOURCE_TIMEBASE
 
 MODEL_SHA256 = "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9"
+OBJECT_MODEL_SHA256 = "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a"
 
 
 def file_digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _decontaminate_rgba(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Estimate foreground edge color from nearby solid pixels, keeping straight RGB."""
+    weight = np.maximum(alpha - 0.8, 0)
+    support = cv2.GaussianBlur(weight, (7, 7), 0)
+    nearby = cv2.GaussianBlur(rgb * weight[..., None], (7, 7), 0)
+    blend = ((support > 0.005) * (1 - alpha))[..., None]
+    color = rgb * (1 - blend) + nearby / np.maximum(support[..., None], 1e-6) * blend
+    return np.dstack((color, alpha * 255)).round().clip(0, 255).astype(np.uint8)
 
 
 def _foreground(session, rgb: np.ndarray, *, max_side: int = 256) -> np.ndarray:
@@ -39,14 +50,35 @@ def _foreground(session, rgb: np.ndarray, *, max_side: int = 256) -> np.ndarray:
     if not np.isfinite(matte).all():
         raise ValueError("The portrait model returned an invalid matte.")
     alpha = cv2.resize(matte.clip(0, 1), (width, height), interpolation=cv2.INTER_LINEAR)
-    # Mixed boundary pixels contain the old background. Estimate edge colour from
-    # nearby solid subject pixels, keeping straight RGB for browser compositing.
-    weight = np.maximum(alpha - 0.8, 0)
-    support = cv2.GaussianBlur(weight, (7, 7), 0)
-    nearby = cv2.GaussianBlur(rgb * weight[..., None], (7, 7), 0)
-    blend = ((support > 0.005) * (1 - alpha))[..., None]
-    color = rgb * (1 - blend) + nearby / np.maximum(support[..., None], 1e-6) * blend
-    return np.dstack((color, alpha * 255)).round().clip(0, 255).astype(np.uint8)
+    return _decontaminate_rgba(rgb, alpha)
+
+
+def _object_foreground(session, rgb: np.ndarray, *, input_size: int = 1024) -> np.ndarray:
+    """Run DIS/IS-Net general salient object segmentation (handles products, props, animals, vehicles, people)."""
+    height, width = rgb.shape[:2]
+    resized = cv2.resize(rgb, (input_size, input_size), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+    tensor = (resized / 255.0 - 0.5).transpose(2, 0, 1)[None]
+    input_name = session.get_inputs()[0].name
+    output_name = session.get_outputs()[0].name
+    matte = session.run([output_name], {input_name: tensor})[0][0, 0]
+    if not np.isfinite(matte).all():
+        raise ValueError("The object matting model returned an invalid matte.")
+    lo, hi = float(matte.min()), float(matte.max())
+    if hi > lo + 1e-6:
+        matte = (matte - lo) / (hi - lo)
+    alpha = cv2.resize(matte.clip(0, 1), (width, height), interpolation=cv2.INTER_LINEAR)
+    return _decontaminate_rgba(rgb, alpha)
+
+
+def _load_onnx_session(model_path: Path | None, expected_sha256: str, label: str):
+    if model_path is None or not model_path.is_file():
+        raise ValueError(f"The local {label} model is unavailable on this worker.")
+    weights = model_path.read_bytes()
+    if hashlib.sha256(weights).hexdigest() != expected_sha256:
+        raise ValueError(f"The local {label} model failed its integrity check.")
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 4
+    return ort.InferenceSession(weights, options, providers=["CPUExecutionProvider"])
 
 
 def _has_subject(rgba: np.ndarray) -> bool:
@@ -168,6 +200,8 @@ def render_foreground(
     model: Path | None,
     stopped: Callable[[], bool],
     *,
+    object_model: Path | None = None,
+    subject_mode: str = "auto",
     start_seconds: float | None = None,
     end_seconds: float | None = None,
     at_seconds: float | None = None,
@@ -177,30 +211,71 @@ def render_foreground(
     tight_crop: bool = False,
     meta_out: dict | None = None,
 ):
-    if model is None or not model.is_file():
-        raise ValueError("The local portrait model is unavailable on this worker.")
-    weights = model.read_bytes()
-    if hashlib.sha256(weights).hexdigest() != MODEL_SHA256:
-        raise ValueError("The local portrait model failed its integrity check.")
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 4
-    session = ort.InferenceSession(weights, options, providers=["CPUExecutionProvider"])
+    if subject_mode not in {"auto", "portrait", "object"}:
+        raise ValueError("subject_mode must be 'auto', 'portrait', or 'object'.")
+
+    portrait_available = model is not None and model.is_file()
+    object_available = object_model is not None and object_model.is_file()
+    portrait_session = None
+    object_session = None
+
+    def get_portrait_session():
+        nonlocal portrait_session
+        if portrait_session is None:
+            portrait_session = _load_onnx_session(model, MODEL_SHA256, "portrait")
+        return portrait_session
+
+    def get_object_session():
+        nonlocal object_session
+        if object_session is None:
+            object_session = _load_onnx_session(object_model, OBJECT_MODEL_SHA256, "object matting")
+        return object_session
+
+    if subject_mode == "object":
+        get_object_session()
+    elif subject_mode == "portrait":
+        get_portrait_session()
+    else:
+        if portrait_available:
+            get_portrait_session()
+        elif object_available:
+            get_object_session()
+        else:
+            raise ValueError("The local portrait model is unavailable on this worker.")
 
     if output.suffix == ".png":
         if at_seconds is not None:
             rgb = extract_video_frame_rgb(source, at_seconds)
-            rgba = _foreground(session, rgb, max_side=384)
+            orig_alpha = None
         else:
             if start_seconds is not None or end_seconds is not None:
                 raise ValueError("start_seconds and end_seconds apply only to video sources.")
             with Image.open(source) as image:
                 if getattr(image, "n_frames", 1) != 1:
-                    raise ValueError("Choose a still portrait or a video for subject extraction.")
+                    raise ValueError("Choose a still image or a video for subject extraction.")
                 original = np.asarray(ImageOps.exif_transpose(image).convert("RGBA"))
-            rgba = _foreground(session, original[:, :, :3], max_side=384)
-            rgba[:, :, 3] = np.minimum(original[:, :, 3], rgba[:, :, 3])
+            rgb = original[:, :, :3]
+            orig_alpha = original[:, :, 3]
+
+        used_model = "modnet-portrait"
+        used_sha = MODEL_SHA256
+        if subject_mode == "object" or (subject_mode == "auto" and not portrait_available):
+            rgba = _object_foreground(get_object_session(), rgb)
+            used_model = "isnet-general"
+            used_sha = OBJECT_MODEL_SHA256
+        else:
+            rgba = _foreground(get_portrait_session(), rgb, max_side=384)
+            if subject_mode == "auto" and not _has_subject(rgba) and object_available:
+                rgba = _object_foreground(get_object_session(), rgb)
+                used_model = "isnet-general"
+                used_sha = OBJECT_MODEL_SHA256
+
+        if orig_alpha is not None:
+            rgba[:, :, 3] = np.minimum(orig_alpha, rgba[:, :, 3])
         if not _has_subject(rgba):
-            raise ValueError("No clear portrait was detected. Choose a closer view of the person.")
+            raise ValueError(
+                "No clear subject was detected. Try subject_mode='object' for non-human items or choose a closer shot."
+            )
         styled = _style_foreground(
             rgba, output_style=output_style, silhouette_color=silhouette_color, outline_px=outline_px
         )
@@ -209,6 +284,8 @@ def render_foreground(
             styled = _tight_crop_rgba(styled, margin_px=max(24, outline_px + 8))
         final_bbox = _alpha_bbox_norm(styled)
         if meta_out is not None:
+            meta_out["matting_model"] = used_model
+            meta_out["model_sha256"] = used_sha
             if final_bbox is not None:
                 meta_out["subject_bbox"] = list(final_bbox)
             if tight_crop and source_bbox is not None:
@@ -224,99 +301,126 @@ def render_foreground(
     short_window = window_end is not None and (window_end - window_start) <= Fraction(12)
     matte_max_side = 384 if short_window else 256
 
-    with av.open(str(source)) as container, av.open(str(output), "w", format="webm") as dest:
-        dest.flags |= av.container.Flags.bitexact.value
-        if not container.streams.video:
-            raise ValueError("The source contains no decodable video stream.")
-        video = container.streams.video[0]
-        if video.metadata.get("ALPHA_MODE", video.metadata.get("alpha_mode")) == "1":
-            raise ValueError("This video already has an alpha channel. Place it as a visual layer.")
-        rate = video.average_rate or video.guessed_rate
-        if not rate or rate <= 0:
-            raise ValueError("This video has no measurable frame rate.")
-        stream = dest.add_stream("libvpx-vp9", rate=rate)
-        stream.pix_fmt = "yuva420p"
-        stream.time_base = stream.codec_context.time_base = Fraction(1, 1000)
-        stream.options = {
-            "deadline": "realtime",
-            "cpu-used": "6",
-            "crf": "20",
-            "lag-in-frames": "0",
-            "auto-alt-ref": "0",
-        }
-        stream.codec_context.bit_rate = 0
-        stream.codec_context.thread_count = 4
-        origin_ts = clip_first = previous = None
-        detected = False
-        union_bbox: list[float] | None = None
-        for frame in container.decode(video):
-            if stopped():
-                raise InterruptedError("Portrait extraction stopped.")
-            if frame.pts is None:
-                raise ValueError("This video has a frame without a presentation timestamp.")
-            timestamp = frame.pts * frame.time_base
-            origin_ts = timestamp if origin_ts is None else origin_ts
-            rel_ts = timestamp - origin_ts
-            if rel_ts < window_start:
-                continue
-            if window_end is not None and rel_ts >= window_end:
-                break
-            clip_first = timestamp if clip_first is None else clip_first
-            pts = int((timestamp - clip_first) * 1000)
-            if previous is not None and pts <= previous:
-                raise ValueError("The video frame clock cannot be represented in WebM.")
-            rgb = frame.to_ndarray(format="rgb24")
-            aspect = video.sample_aspect_ratio
-            if aspect and aspect != 1:
-                rgb = cv2.resize(rgb, (max(1, round(frame.width * aspect)), frame.height))
-            if frame.rotation % 360:
-                if frame.rotation % 90:
-                    raise ValueError("This video has an unsupported display rotation.")
-                rgb = np.rot90(rgb, frame.rotation // 90)
-            height, width = rgb.shape[:2]
-            if previous is None:
-                stream.width, stream.height = width, height
-            elif (width, height) != (stream.width, stream.height):
-                raise ValueError("The source changes dimensions during playback.")
-            rgba = _foreground(session, rgb, max_side=matte_max_side)
-            detected = detected or _has_subject(rgba)
-            if output_style != "alpha" or outline_px > 0:
-                rgba = _style_foreground(
-                    rgba, output_style=output_style, silhouette_color=silhouette_color, outline_px=outline_px
+    def _run_video_pass(use_object_model: bool) -> tuple[int, int, int, list[float] | None]:
+        sess = get_object_session() if use_object_model else get_portrait_session()
+        with av.open(str(source)) as container, av.open(str(output), "w", format="webm") as dest:
+            dest.flags |= av.container.Flags.bitexact.value
+            if not container.streams.video:
+                raise ValueError("The source contains no decodable video stream.")
+            video = container.streams.video[0]
+            if video.metadata.get("ALPHA_MODE", video.metadata.get("alpha_mode")) == "1":
+                raise ValueError("This video already has an alpha channel. Place it as a visual layer.")
+            rate = video.average_rate or video.guessed_rate
+            if not rate or rate <= 0:
+                raise ValueError("This video has no measurable frame rate.")
+            stream = dest.add_stream("libvpx-vp9", rate=rate)
+            stream.pix_fmt = "yuva420p"
+            stream.time_base = stream.codec_context.time_base = Fraction(1, 1000)
+            stream.options = {
+                "deadline": "realtime",
+                "cpu-used": "6",
+                "crf": "20",
+                "lag-in-frames": "0",
+                "auto-alt-ref": "0",
+            }
+            stream.codec_context.bit_rate = 0
+            stream.codec_context.thread_count = 4
+            origin_ts = clip_first = previous = None
+            detected = False
+            union_bbox: list[float] | None = None
+            width = height = 0
+            for frame in container.decode(video):
+                if stopped():
+                    raise InterruptedError("Subject extraction stopped.")
+                if frame.pts is None:
+                    raise ValueError("This video has a frame without a presentation timestamp.")
+                timestamp = frame.pts * frame.time_base
+                origin_ts = timestamp if origin_ts is None else origin_ts
+                rel_ts = timestamp - origin_ts
+                if rel_ts < window_start:
+                    continue
+                if window_end is not None and rel_ts >= window_end:
+                    break
+                clip_first = timestamp if clip_first is None else clip_first
+                pts = int((timestamp - clip_first) * 1000)
+                if previous is not None and pts <= previous:
+                    raise ValueError("The video frame clock cannot be represented in WebM.")
+                rgb = frame.to_ndarray(format="rgb24")
+                aspect = video.sample_aspect_ratio
+                if aspect and aspect != 1:
+                    rgb = cv2.resize(rgb, (max(1, round(frame.width * aspect)), frame.height))
+                if frame.rotation % 360:
+                    if frame.rotation % 90:
+                        raise ValueError("This video has an unsupported display rotation.")
+                    rgb = np.rot90(rgb, frame.rotation // 90)
+                height, width = rgb.shape[:2]
+                if previous is None:
+                    stream.width, stream.height = width, height
+                elif (width, height) != (stream.width, stream.height):
+                    raise ValueError("The source changes dimensions during playback.")
+                rgba = (
+                    _object_foreground(sess, rgb)
+                    if use_object_model
+                    else _foreground(sess, rgb, max_side=matte_max_side)
                 )
-            if meta_out is not None:
-                fb = _alpha_bbox_norm(rgba)
-                if fb is not None:
-                    if union_bbox is None:
-                        union_bbox = [fb[0], fb[1], fb[0] + fb[2], fb[1] + fb[3]]
-                    else:
-                        union_bbox[0] = min(union_bbox[0], fb[0])
-                        union_bbox[1] = min(union_bbox[1], fb[1])
-                        union_bbox[2] = max(union_bbox[2], fb[0] + fb[2])
-                        union_bbox[3] = max(union_bbox[3], fb[1] + fb[3])
-            out = av.VideoFrame.from_ndarray(rgba, format="rgba")
-            out.pts, out.time_base = pts, stream.codec_context.time_base
-            duration = frame.duration * frame.time_base if frame.duration else 1 / rate
-            for packet in stream.encode(out):
-                end = round((timestamp - clip_first + duration) / packet.time_base)
-                packet.duration = max(1, end - packet.pts)
+                detected = detected or _has_subject(rgba)
+                if output_style != "alpha" or outline_px > 0:
+                    rgba = _style_foreground(
+                        rgba, output_style=output_style, silhouette_color=silhouette_color, outline_px=outline_px
+                    )
+                if meta_out is not None:
+                    fb = _alpha_bbox_norm(rgba)
+                    if fb is not None:
+                        if union_bbox is None:
+                            union_bbox = [fb[0], fb[1], fb[0] + fb[2], fb[1] + fb[3]]
+                        else:
+                            union_bbox[0] = min(union_bbox[0], fb[0])
+                            union_bbox[1] = min(union_bbox[1], fb[1])
+                            union_bbox[2] = max(union_bbox[2], fb[0] + fb[2])
+                            union_bbox[3] = max(union_bbox[3], fb[1] + fb[3])
+                out = av.VideoFrame.from_ndarray(rgba, format="rgba")
+                out.pts, out.time_base = pts, stream.codec_context.time_base
+                duration = frame.duration * frame.time_base if frame.duration else 1 / rate
+                for packet in stream.encode(out):
+                    end = round((timestamp - clip_first + duration) / packet.time_base)
+                    packet.duration = max(1, end - packet.pts)
+                    dest.mux(packet)
+                previous = pts
+            if previous is None:
+                raise ValueError("The selected source window contains no decodable video frames.")
+            if not detected:
+                raise LookupError("no_subject")
+            for packet in stream.encode():
                 dest.mux(packet)
-            previous = pts
-        if previous is None:
-            raise ValueError("The selected source window contains no decodable video frames.")
-        if not detected:
-            raise ValueError("No clear portrait was detected. Choose a closer view of the person.")
-        for packet in stream.encode():
-            dest.mux(packet)
-    with av.open(str(output)) as result:
-        ticks = round(Fraction(result.duration, av.time_base) * SOURCE_TIMEBASE)
-    if meta_out is not None and union_bbox is not None:
-        meta_out["subject_bbox"] = [
-            round(union_bbox[0], 4),
-            round(union_bbox[1], 4),
-            round(max(0.0, union_bbox[2] - union_bbox[0]), 4),
-            round(max(0.0, union_bbox[3] - union_bbox[1]), 4),
-        ]
+        with av.open(str(output)) as result:
+            ticks = round(Fraction(result.duration, av.time_base) * SOURCE_TIMEBASE)
+        return width, height, ticks, union_bbox
+
+    use_obj = subject_mode == "object" or (subject_mode == "auto" and not portrait_available)
+    try:
+        width, height, ticks, union_bbox = _run_video_pass(use_obj)
+    except LookupError:
+        if subject_mode == "auto" and not use_obj and object_available:
+            use_obj = True
+            try:
+                width, height, ticks, union_bbox = _run_video_pass(True)
+            except LookupError:
+                raise ValueError("No clear subject was detected in the selected video window.") from None
+        else:
+            raise ValueError(
+                "No clear subject was detected. Try subject_mode='object' for non-human items or choose a closer view."
+            ) from None
+
+    if meta_out is not None:
+        meta_out["matting_model"] = "isnet-general" if use_obj else "modnet-portrait"
+        meta_out["model_sha256"] = OBJECT_MODEL_SHA256 if use_obj else MODEL_SHA256
+        if union_bbox is not None:
+            meta_out["subject_bbox"] = [
+                round(union_bbox[0], 4),
+                round(union_bbox[1], 4),
+                round(max(0.0, union_bbox[2] - union_bbox[0]), 4),
+                round(max(0.0, union_bbox[3] - union_bbox[1]), 4),
+            ]
     return width, height, ticks
 
 
@@ -348,6 +452,8 @@ async def prepare_foreground(job, project, directory, lease_ended):
     end_seconds = job.request.get("end_seconds")
     meta_out: dict = {}
     render_kwargs: dict = {
+        "object_model": settings.object_matting_model_path,
+        "subject_mode": job.request.get("subject_mode", "auto"),
         "output_style": job.request.get("output_style", "alpha"),
         "silhouette_color": job.request.get("silhouette_color", "#FFFFFF"),
         "outline_px": int(job.request.get("outline_px", 0) or 0),
@@ -408,7 +514,9 @@ async def record_foreground(db, job, project, receipt, result):
     origin = {
         "kind": "extract_subject",
         "parent_snapshot_id": str(parent.id),
-        "model_sha256": MODEL_SHA256,
+        "model_sha256": fg_meta.get("model_sha256", MODEL_SHA256),
+        "matting_model": fg_meta.get("matting_model", "modnet-portrait"),
+        "subject_mode": job.request.get("subject_mode", "auto"),
         "output_style": output_style,
         **window_meta,
     }

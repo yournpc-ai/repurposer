@@ -186,7 +186,7 @@ def test_live_focus_surfaces_on_running_work_and_yields_to_export():
     live = project_turn(opening, [opening, active_edit], latest=True, outputs={}, jobs={}, feedback={})
     run = live["work"]["items"][0]
     assert run["active_label"] == "正在压缩时长并重排技术段"
-    assert run["summary"] == "人像抠像"
+    assert run["summary"] == "主体抠像"
 
     active_export = message(3, 5, {"type": "activity", "frame": {"tool_name": "export_video", "status": "active"}})
     exporting = project_turn(opening, [opening, active_export], latest=True, outputs={}, jobs={}, feedback={})

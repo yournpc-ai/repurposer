@@ -149,6 +149,10 @@ class LayoutBox(BaseModel):
     height: float = Field(gt=0, description="框的高度，单位为画布像素，不使用归一化比例。")
 
 
+CornerPoint = tuple[float, float]
+CornerPin = tuple[CornerPoint, CornerPoint, CornerPoint, CornerPoint]
+
+
 class Transform(BaseModel):
     """相对于布局框的变换，不另设第二套绝对位置（§4.3）。"""
 
@@ -161,6 +165,19 @@ class Transform(BaseModel):
     origin: Literal["center", "top_left"] = "center"
     flip_x: bool = Field(default=False, exclude_if=lambda v: not v)
     flip_y: bool = Field(default=False, exclude_if=lambda v: not v)
+    corner_pin: CornerPin | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="可选四角 3D 透视贴屏坐标 [top_left, top_right, bottom_right, bottom_left]，归一化画布坐标 [-1, 2]。",
+    )
+
+    @model_validator(mode="after")
+    def _validate_corner_pin(self) -> Transform:
+        if self.corner_pin is not None:
+            for pt in self.corner_pin:
+                if not (-1.0 <= pt[0] <= 2.0 and -1.0 <= pt[1] <= 2.0):
+                    raise ValueError("corner_pin points must stay in [-1, 2] normalized canvas coordinates")
+        return self
 
 
 BlendMode = Literal["normal", "screen", "multiply", "overlay", "lighten"]
@@ -806,6 +823,10 @@ AnimatableProperty = Literal[
     "transform.position",
     "transform.scale",
     "transform.rotation",
+    "transform.corner_tl",
+    "transform.corner_tr",
+    "transform.corner_br",
+    "transform.corner_bl",
     "filter.blur",
     "filter.motion_blur",
     "filter.bloom",
@@ -885,7 +906,15 @@ class Animation(BaseModel):
                     for frame in frames
                 ],
             }
-        if value.get("property") in {"transform.position", "mask.center", "mask.size"}:
+        if value.get("property") in {
+            "transform.position",
+            "transform.corner_tl",
+            "transform.corner_tr",
+            "transform.corner_br",
+            "transform.corner_bl",
+            "mask.center",
+            "mask.size",
+        }:
             return value
         copied = []
         for frame in frames:

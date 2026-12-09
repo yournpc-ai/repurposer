@@ -783,7 +783,8 @@ async def inspect_preview_frames(
 
 def _av_sync_deltas(spec: dict[str, Any]) -> list[dict[str, Any]]:
     """Measure millisecond alignment between visual cut points and nearest music beat / SFX onset."""
-    fps = float(spec["fps"]["num"]) / float(spec["fps"]["den"])
+    fps_spec = spec.get("fps") or {}
+    fps = float(fps_spec.get("num") or 30) / float(fps_spec.get("den") or 1)
     rhythm = spec.get("rhythm") or {}
     beats = sorted(float(b) for b in (rhythm.get("beats_s") or []))
     sfx_times: list[float] = []
@@ -830,7 +831,8 @@ def _macro_craft_diagnostics(
     source_metas: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Honest, deterministic macro pacing, layout diversity, FX visibility, and framing facts."""
-    fps = float(spec["fps"]["num"]) / float(spec["fps"]["den"])
+    fps_spec = spec.get("fps") or {}
+    fps = float(fps_spec.get("num") or 30) / float(fps_spec.get("den") or 1)
     dur_frames = int(spec.get("duration_frames") or 0)
     dur_s = dur_frames / fps if fps > 0 else 0.0
     width = float(spec.get("width") or 1920)

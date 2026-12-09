@@ -1472,21 +1472,55 @@ class ToolLoopAgent:
                 async with inference_timeout:
                     with bind_model_prompt(assembly):
                         if streaming:
-                            speech = RoundSpeech(
-                                working=getattr(on_delta, "work_started", lambda: bool(accepted_reads))(), project=assembled.project_reply,
-                                note=on_interim_prose, tools=round_tools, sensitive=assembled.sensitive_tokens,
-                                emit=on_delta, on_tool=None if self.service_per_call else on_tool_call,
-                            )
-                            result = await self.client.generate_stream_with_tools(
-                                messages=messages,
-                                tools=round_specs,
-                                temperature=self.temperature,
-                                thinking=thinking,
-                                on_delta=speech.delta,
-                                on_reasoning=on_reasoning,
-                                on_tool_call=speech.tool,
-                            )
-                            await speech.finish(result.tool_calls)
+                            note_emitted = False
+                            for stream_attempt in range(3):
+                                speech = RoundSpeech(
+                                    working=getattr(on_delta, "work_started", lambda: bool(accepted_reads))(),
+                                    project=assembled.project_reply,
+                                    note=None if note_emitted else on_interim_prose,
+                                    tools=round_tools,
+                                    sensitive=assembled.sensitive_tokens,
+                                    emit=on_delta,
+                                    on_tool=None if self.service_per_call else on_tool_call,
+                                )
+                                try:
+                                    result = await self.client.generate_stream_with_tools(
+                                        messages=messages,
+                                        tools=round_specs,
+                                        temperature=self.temperature,
+                                        thinking=thinking,
+                                        on_delta=speech.delta,
+                                        on_reasoning=on_reasoning,
+                                        on_tool_call=speech.tool,
+                                    )
+                                    await speech.finish(result.tool_calls)
+                                    break
+                                except LLMError as exc:
+                                    note_emitted = note_emitted or speech.seated
+                                    can_retry = (
+                                        stream_attempt < 2
+                                        and not isinstance(exc, LLMSchemaError)
+                                        and exc.user_key
+                                        in {
+                                            "provider_unreachable",
+                                            "provider_unavailable",
+                                            "provider_rate_limited",
+                                        }
+                                        and not speech.emitted
+                                        and (self.service_per_call or not speech.has_tool)
+                                    )
+                                    if not can_retry:
+                                        raise
+                                    backoff_s = min(2 ** (stream_attempt + 1), 6)
+                                    logger.warning(
+                                        "tool_loop_stream_retry",
+                                        agent=self.name,
+                                        iteration=iteration,
+                                        attempt=stream_attempt + 1,
+                                        user_key=exc.user_key,
+                                        backoff_s=backoff_s,
+                                    )
+                                    await asyncio.sleep(backoff_s)
                         else:
                             result = await self.client.generate_with_tools(
                                 messages=messages,

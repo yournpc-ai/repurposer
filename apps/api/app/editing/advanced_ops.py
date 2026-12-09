@@ -258,6 +258,7 @@ def build_insert_visual_ops(
     blend_mode: BlendMode = "normal",
     flip_x: bool = False,
     flip_y: bool = False,
+    corner_pin: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
     opacity: float = 1.0,
     layer: str = "below_captions",
     source_start_seconds: float | None = None,
@@ -342,7 +343,8 @@ def build_insert_visual_ops(
             shadow=shadow or "none",
         )
     crop_obj = CropBox(**crop) if crop is not None else None
-    transform = Transform(flip_x=flip_x, flip_y=flip_y)
+    pin_tuple = tuple((float(p[0]), float(p[1])) for p in corner_pin) if corner_pin is not None else None
+    transform = Transform(flip_x=flip_x, flip_y=flip_y, corner_pin=pin_tuple)  # type: ignore[arg-type]
     origin_val = source_meta.get("origin")
     origin_kind = origin_val.get("kind") if isinstance(origin_val, dict) else origin_val
     is_web_image = not is_video and bool(
@@ -515,6 +517,8 @@ def build_update_visual_ops(
     rotation: float | None = None,
     flip_x: bool | None = None,
     flip_y: bool | None = None,
+    corner_pin: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
+    clear_corner_pin: bool = False,
     opacity: float | None = None,
     muted: bool | None = None,
     gain_db: float | None = None,
@@ -563,6 +567,10 @@ def build_update_visual_ops(
         tf_updates["flip_x"] = flip_x
     if flip_y is not None:
         tf_updates["flip_y"] = flip_y
+    if clear_corner_pin:
+        tf_updates["corner_pin"] = None
+    elif corner_pin is not None:
+        tf_updates["corner_pin"] = tuple((float(p[0]), float(p[1])) for p in corner_pin)
     if tf_updates:
         obj.transform = obj.transform.model_copy(update=tf_updates)
         changed.append("transform")
@@ -749,7 +757,15 @@ def build_animate_object_ops(
         raise ValueError("Provide at least one keyframe when mode is 'replace' or 'upsert'.")
 
     clip_ticks = clip.range.duration
-    vec2_props = {"transform.position", "mask.center", "mask.size"}
+    vec2_props = {
+        "transform.position",
+        "transform.corner_tl",
+        "transform.corner_tr",
+        "transform.corner_br",
+        "transform.corner_bl",
+        "mask.center",
+        "mask.size",
+    }
     by_at: dict[int, Keyframe] = {}
     if mode == "upsert" and existing is not None:
         for kf in existing.keyframes:

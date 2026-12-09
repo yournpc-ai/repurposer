@@ -1,6 +1,7 @@
 import { overshoot, speedGraph, maskAt, subpathMorph, typographyAt, type Vec2 } from "@rookie/motion-math";
 import { deriveTextParts, evaluateProperty, type VideoClip, type VideoSpec, type VideoTextObject } from "@rookie/video-spec";
 import { canvasOf, createMedia, svg } from "./media";
+import { computeCornerPinMatrix3d } from "./homography";
 import { textPaint, type Inline } from "./text-paint";
 import { shapeLayer } from "./shapes";
 import { gradeLayer } from "./grade";
@@ -555,9 +556,39 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
       }
     }
     root.style.left="0px"; root.style.top="0px"; root.style.opacity=String(opacity);
-    const sx=scale*(obj.transform.flip_x?-1:1), sy=scale*(obj.transform.flip_y?-1:1);
-    const move = inMatte ? "translate("+left.toFixed(3)+"px,"+top.toFixed(3)+"px)" : "translate3d("+left.toFixed(3)+"px,"+top.toFixed(3)+"px,0)";
-    root.style.transform=move+(sx!==1 || sy!==1 ? " scale("+sx+","+sy+")" : "")+(rot ? " rotate("+rot+"deg)" : "");
+    const animTl = prop(clip, "transform.corner_tl", local) as Vec2 | undefined;
+    const animTr = prop(clip, "transform.corner_tr", local) as Vec2 | undefined;
+    const animBr = prop(clip, "transform.corner_br", local) as Vec2 | undefined;
+    const animBl = prop(clip, "transform.corner_bl", local) as Vec2 | undefined;
+    const staticPin = obj.transform.corner_pin;
+    if (staticPin || animTl || animTr || animBr || animBl) {
+      const bx0 = obj.layout.x / spec.width, by0 = obj.layout.y / spec.height;
+      const bx1 = (obj.layout.x + obj.layout.width) / spec.width, by1 = (obj.layout.y + obj.layout.height) / spec.height;
+      const tl = animTl ?? staticPin?.[0] ?? [bx0, by0];
+      const tr = animTr ?? staticPin?.[1] ?? [bx1, by0];
+      const br = animBr ?? staticPin?.[2] ?? [bx1, by1];
+      const bl = animBl ?? staticPin?.[3] ?? [bx0, by1];
+      const dx = left - obj.layout.x, dy = top - obj.layout.y;
+      const dst: [Vec2, Vec2, Vec2, Vec2] = [
+        [tl[0] * spec.width + dx, tl[1] * spec.height + dy],
+        [tr[0] * spec.width + dx, tr[1] * spec.height + dy],
+        [br[0] * spec.width + dx, br[1] * spec.height + dy],
+        [bl[0] * spec.width + dx, bl[1] * spec.height + dy],
+      ];
+      const mat = computeCornerPinMatrix3d(obj.layout.width, obj.layout.height, dst);
+      if (mat) {
+        root.style.transformOrigin = "0 0";
+        root.style.transform = mat;
+      } else {
+        root.style.transformOrigin = obj.transform.origin === "center" ? "center" : "top left";
+        root.style.transform = "translate3d("+left.toFixed(3)+"px,"+top.toFixed(3)+"px,0)";
+      }
+    } else {
+      root.style.transformOrigin = obj.transform.origin === "center" ? "center" : "top left";
+      const sx=scale*(obj.transform.flip_x?-1:1), sy=scale*(obj.transform.flip_y?-1:1);
+      const move = inMatte ? "translate("+left.toFixed(3)+"px,"+top.toFixed(3)+"px)" : "translate3d("+left.toFixed(3)+"px,"+top.toFixed(3)+"px,0)";
+      root.style.transform=move+(sx!==1 || sy!==1 ? " scale("+sx+","+sy+")" : "")+(rot ? " rotate("+rot+"deg)" : "");
+    }
     const adjBlur = obj.kind === "adjustment" ? (obj.blur_px ?? 0) : 0;
     const adjBloom = obj.kind === "adjustment" ? (obj.bloom ?? 0) : 0;
     const effIntensity = number(prop(clip,"color_grade.intensity",local),grade?.intensity ?? 1);

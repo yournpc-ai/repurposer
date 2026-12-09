@@ -22,6 +22,18 @@ const layoutBoxSchema = z
   })
   .strict();
 
+const cornerPointSchema = z.tuple([
+  z.number().finite().min(-1).max(2),
+  z.number().finite().min(-1).max(2),
+]);
+
+const cornerPinSchema = z.tuple([
+  cornerPointSchema,
+  cornerPointSchema,
+  cornerPointSchema,
+  cornerPointSchema,
+]);
+
 const transformSchema = z
   .object({
     x: z.number().finite(),
@@ -31,6 +43,7 @@ const transformSchema = z
     origin: z.enum(["center", "top_left"]),
     flip_x: z.boolean().optional(),
     flip_y: z.boolean().optional(),
+    corner_pin: cornerPinSchema.optional(),
   })
   .strict();
 
@@ -560,7 +573,15 @@ const holdOnlyTextProperties = new Set([
 ]);
 const stringTextProperties = new Set(["text.color", "text.stroke_color"]);
 
-const vec2Properties = new Set(["transform.position", "mask.center", "mask.size"]);
+const vec2Properties = new Set([
+  "transform.position",
+  "transform.corner_tl",
+  "transform.corner_tr",
+  "transform.corner_br",
+  "transform.corner_bl",
+  "mask.center",
+  "mask.size",
+]);
 
 const animationSchema = z
   .object({
@@ -572,6 +593,10 @@ const animationSchema = z
       "transform.position",
       "transform.scale",
       "transform.rotation",
+      "transform.corner_tl",
+      "transform.corner_tr",
+      "transform.corner_br",
+      "transform.corner_bl",
       "filter.blur",
       "filter.motion_blur",
       "filter.bloom",
@@ -662,6 +687,23 @@ const animationSchema = z
       if (animation.property === "mask.feather" &&
           (typeof keyframe.value !== "number" || keyframe.value < 0 || keyframe.value > 400)) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: "mask.feather must stay in [0, 400]", path: ["keyframes", index, "value"] });
+      }
+      if (
+        (animation.property === "transform.corner_tl" ||
+          animation.property === "transform.corner_tr" ||
+          animation.property === "transform.corner_br" ||
+          animation.property === "transform.corner_bl") &&
+        (!Array.isArray(keyframe.value) ||
+          keyframe.value[0] < -1 ||
+          keyframe.value[0] > 2 ||
+          keyframe.value[1] < -1 ||
+          keyframe.value[1] > 2)
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${animation.property} must stay in [-1, 2]`,
+          path: ["keyframes", index, "value"],
+        });
       }
       if (animation.property === "mask.center" &&
           (!Array.isArray(keyframe.value) || keyframe.value[0] < -0.5 || keyframe.value[0] > 1.5 || keyframe.value[1] < -0.5 || keyframe.value[1] > 1.5)) {

@@ -396,6 +396,9 @@ def _validate_animation(
         if anim.property == "transform.position":
             if not isinstance(kf.value, tuple):
                 _fail(problems, f"animation {anim.animation_id}: transform.position needs [x, y]")
+        elif anim.property in {"transform.corner_tl", "transform.corner_tr", "transform.corner_br", "transform.corner_bl"}:
+            if not isinstance(kf.value, tuple) or not (-1.0 <= kf.value[0] <= 2.0 and -1.0 <= kf.value[1] <= 2.0):
+                _fail(problems, f"animation {anim.animation_id}: {anim.property} needs [x, y] in [-1, 2]")
         elif anim.property == "mask.center":
             if not isinstance(kf.value, tuple) or not (-0.5 <= kf.value[0] <= 1.5 and -0.5 <= kf.value[1] <= 1.5):
                 _fail(problems, f"animation {anim.animation_id}: mask.center needs [x, y] in [-0.5, 1.5]")

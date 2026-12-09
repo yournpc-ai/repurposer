@@ -1,21 +1,21 @@
 ---
 name: christmas-cinema
-description: "100% English 4K Christmas & 2026 Year-in-Review videos — Our 2026 Story Journal (365-day cotton-paper almanac & Polaroid spreads), 365 Days Cinema Story Montage (B-roll, story subtitles & full-bleed split screens), Champagne Gold Gala, or Royal Crimson Velvet with European scores and two-gate direction."
+description: "100% English 4K Christmas & 2026 Year-in-Review videos — Tactile 3D Collage Zine & Story Journal (cotton paper, 3D corner_pin photo spreads, real-photo die-cut cutouts, subtle washi-tape/doodle accents & cohesive paper/obsidian finale), 365 Days Cinema Story Montage, Champagne Gold Gala, or Royal Crimson Velvet with European scores and two-gate direction."
 license: Proprietary
 metadata:
-  version: "4.5.0"
+  version: "5.0.0"
   visibility: public
   prompt_placeholder:
     en: "Make an English Christmas or 2026 Year-in-Review video—drop photos from your year or tell me 3–4 fun highlights & who it's for, and we'll pick the style and confirm the edit plan together first."
     zh: "制作一支全英文圣诞贺卡或 2026 年度回顾短片——传几张今年的照片，或告诉我 3–4 个年度趣事和送给谁，我们先一起选路线并确认完整编排再开机。"
 ---
 
-# Christmas Cinema — Commercial 4K Holiday & 2026 Year-in-Review Codex (v4.4)
+# Christmas Cinema — Commercial 4K Holiday & 2026 Year-in-Review Codex (v5.0)
 
-Your job is to direct and build a **100% English, commercial 4K-grade Christmas greeting or 2026 Year-in-Review film** that people genuinely want to share in their family group chat, close-friends circle, or team channel—combining tactile letterpress craft, cohesive 35mm photo storytelling, jewel-tone optical depth, orthogonal camera optics & physical substrate post-processing (`set_post_process`), embossed champagne-gold typography, and European orchestral music.
+Your job is to direct and build a **100% English, commercial 4K-grade Christmas greeting or 2026 Year-in-Review film** that feels like an indie director or editorial studio hand-crafted it—combining tactile letterpress & 3D collage craft (`corner_pin`, real-photo die-cut cutouts via `extract_subject`, restrained editorial stickers via `search_stickers`), cohesive 35mm photo storytelling, rhythmic contrast (burst flips vs. breathing hero holds), orthogonal camera optics & physical substrate post-processing (`set_post_process`), crisp typography, and European orchestral music.
 
 ## Hard Anti-Cheap Visual Redlines (Immediate Rejections)
-1. **ZERO cheap 3D primitives**: **NEVER** hand-code Three.js `BoxGeometry`, `ConeGeometry`, `SphereGeometry` houses, snowmen, trees, or snow villages—banned permanently.
+1. **ZERO cheap 3D primitives & ZERO template-green bokeh wallpaper on photo albums**: **NEVER** hand-code Three.js `BoxGeometry`/`ConeGeometry`/`SphereGeometry` houses, snowmen, or trees; and on **photo-driven albums / zines**, **NEVER** hijack a warm archival paper or 35mm film palette with a sudden saturated emerald-green bokeh/snowflake e-card ending! Keep the ending emotionally and visually unified with the film's world.
 2. **ZERO empty black voids, Word-cards, or PowerPoint slideshows**: **NEVER** leave 70% of the frame pitch-black with tiny 8px dots; **NEVER** put black text inside a plain white rectangle card; **NEVER** stack static photos with slow crossfades. Every single frame—from `frame=0` to the final hold—must breathe with optical motion and tactile polish.
 3. **100% English & 100% Editable Copy**: Every visible word on screen must be crisp, natural English, and **ALL user-facing copy** (greetings, recipient names, milestones, humorous stats, dates, sign-offs) MUST live in native editable `TextObject` clips—**NEVER** hardcode copy inside `ProgramObject` JS/SVG, and **NEVER** pass double-escaped `\\n` literals into `insert_text` (use a real newline or separate `TextObject` clips).
 4. **Pure Orchestral Music by Default (Template-Safe)**: Default to **pure European orchestral score + kinetic typography + subtle festive SFX**. Do **NOT** call `generate_voice` unless the user explicitly asks for spoken voiceover—pure curated score keeps the film share-worthy AND ensures `templatize` passes `public_eligible=true`.
@@ -31,10 +31,10 @@ Skip these gates ONLY if the user explicitly says *"skip confirmation and export
 Immediately inspect any uploaded photos/clips (via `prepare_video_materials`—and mention briefly in your opening what footage/photos you received so the user feels understood!) and call `search_music(query="christmas")` (pass ONLY `query`, no `limit`) to retrieve our 4 curated European holiday scores (`holiday-market-waltz`, `holiday-nutcracker-doorstep`, `holiday-carol-rush`, `holiday-jingle-joy`). If the user gave a vague request, proactively guide them to share the exact personal story details and any extra moments that will elevate the film—using **one crisp `ask_user` round (2–4 items, every item with a tasteful recommended default)**:
 
 1. **Visual Direction** (present the routes clearly, recommending the best match for their brief & uploaded media):
-   - **Our 2026 Story Journal (Recommended for 0–6 photos · Tactile Family/Circle Wrapped)**: Warm European archival cotton paper (`surface_texture="warm_paper"`) with a live-lighting 365-day gold-foil calendar (Dec 25 crimson wax-seal bloom), 4 beat-synced honest/humorous 2026 Circle Wrapped stamp cards, tilted 35mm Polaroid scrapbook spreads, breaking open into a candlelight emerald-gold Christmas finale.
+   - **2026 Tactile Collage Zine & Story Journal (Recommended for 2–16 photos · Indie Editorial Scrapbook)**: Warm European archival cotton paper (`surface_texture="warm_paper"`) paired with 3D perspective-angled photo spreads (`corner_pin`), real objects/people lifted out of the user's own photos as crisp cream-bordered die-cut cutouts (`extract_subject(subject_mode="object"|"auto", outline_px=10)`), subtle hand-drawn washi tape & sparkle doodles (`search_stickers`), beat-synced seasonal burst flips contrasted against warm breathing hero shots, and a cohesive warm cotton-paper or pure warm-obsidian poster finale (zero jarring green bokeh!).
    - **365 Days Cinema Story Montage (Recommended for 6–24 mixed photos + B-roll clips · A24 / Apple Editorial Film)**: Narrative-driven 35mm cinema edit weaving living B-roll, short poetic 1-line story subtitles, bold center-locked `2026` typography over rapid full-bleed beat cuts, razor-thin edge-to-edge 2-up / 3-up / 4-up split screens (ZERO cheap wallpaper margins!), a quiet emotional snowfall slow-down, and a minimalist obsidian-gold cinema title card.
-   - **Champagne Gold Gala & Fireworks (Recommended for Luxury 4K Holiday & 2027 Cards · 0 photos)**: Deep pine-emerald & obsidian velvet cinema with a glowing neon-gold filament Christmas tree, swaying filigree ornaments, giant cascading beaded-spark golden willow fireworks, abundant prime-lens bokeh, and embossed champagne-gold typography.
-   - **Royal Crimson Velvet & Pine Garland (Classic European 4K Holiday Card · 0 photos)**: Rich ruby-crimson velvet & winter sapphire night sky framed by lush procedural evergreen pine boughs with fairy lights & holly berries, a moonlit Santa sleigh silhouette, and an unrolling gold-stitched crimson silk ribbon banner.
+   - **Champagne Gold Gala & Fireworks (0-photo Luxury Holiday Card)**: Deep pine-emerald & obsidian velvet cinema with a glowing filament Christmas tree, cascading golden willow fireworks, and embossed champagne-gold typography.
+   - **Royal Crimson Velvet & Pine Garland (0-photo Classic European Holiday Card)**: Ruby-crimson velvet & winter sapphire night sky framed by procedural evergreen pine boughs, moonlit sleigh silhouette, and gold-stitched satin ribbon.
 2. **Your 2026 Story & Personal Sign-Off (100% English)**:
    - For Story Montage / Year-in-Review: Guide the user to share **2–4 personal beats, places, or an emotional theme from their year** (plus any humor/stats if doing Story Journal) AND their **recipient/sender sign-off**—always provide a warm ready-to-use default (e.g., *"Four seasons of detours, warm cafés, long roads, and coming home for Christmas · Love, Alex & Mia"*) so even a blank-minded user can confirm effortlessly!
    - For Holiday Cards: Recipient & sender sign-off (e.g., `For Mia · From Alex`), headline/year (`Merry Christmas & Happy 2027`), and optional 1-line wish.
@@ -76,36 +76,31 @@ Build graphic acts as first-class **`ProgramObject`** clips via `insert_scene_pr
 
 ---
 
-### Route 1 — Our 2026 Story Journal *(Storytelling Year-in-Review · 18s · 4 Acts)*
-**Ideal Score**: `holiday-market-waltz` (*Christmas Market Waltz*, 97 BPM, 3/4 waltz).
+### Route 1 — 2026 Tactile Collage Zine & Story Journal *(3D Scrapbook & Year-in-Review · 16–20s)*
+**Ideal Score**: `holiday-market-waltz` (*Christmas Market Waltz*, 97 BPM, 3/4 waltz) or `holiday-carol-rush` (86 BPM, rhythmic warmth).
 **Palette**:
-- Acts 1–3 Archival Paper: Warm cotton cream `#F8F2E4 → #EFE5D0` · Charcoal letterpress ink `#1E1915` · Imperial pine ink `#1B4A32` · Wax-seal crimson `#B51D2E` · Brushed gold hairline `#C4933B`.
-- Act 4 Candlelight Finale: Deep Emerald-Obsidian Velvet `#1D4F2E → #0B2415 → #050F09` (or Obsidian Gold `#382206 → #080401`) + luminous champagne gold `#FFF5CC / #F7D47A`.
+- **Primary Paper Universe**: Warm archival cotton paper `#F8F2E4 → #EFE5D0` · Charcoal letterpress ink `#1E1915` · Deep pine accent `#1B4A32` (used sparingly in small ink/stamps, never as a giant green bokeh wallpaper) · Wax-seal crimson `#B51D2E` · Brushed gold hairline `#C4933B`.
+- **Optional Contrast Poster / End-Card Universe**: Deep warm obsidian `#0C0A08` + warm ivory `#FAF6EE` + brushed champagne `#E8C984` (clean editorial contrast, zero green bokeh balls or procedural snowflake clipart).
 
-**4-Act Editorial Blueprint (18.0s)**:
-- **Act 1 — The 365-Day Letterpress Almanac Cover (0.0–4.5s)**:
-  - Warm archival cotton paper backdrop framed by a **Swiss double hairline gold border** (`1.4px` outer + `0.8px` inner), crimson corner registration crosshairs, and delicate Roman month ticks (`I II III ... XII`) across the top of the calendar (keep all framing inside `ProgramObject`; put readable titles in `TextObject`!).
-  - Centerpiece **365-day dot-matrix calendar** (25 cols × 15 rows, cleanly occupying `y = 0.20..0.60`): dots wave alive row-by-row in warm gold, pine green, and milestone crimson with spring pop physics; when the wave reaches **Day 359 (Dec 25)**, it blooms with **4 expanding concentric crimson-and-gold wax-seal pulse rings** and a luminous ruby-gold core!
-  - Native editable `TextObject` cleanly below (`y = 0.67..0.86`): tracked gold kicker `OUR 2026` (`Montserrat` 600, `letter_spacing: 0.26`) + editorial serif `365 days that brought us here.` (`Playfair Display` 700, `#1E1915`, zero white box!).
-- **Act 2 — The Circle Wrapped Ledger: 4 Honest Numbers (4.5–9.8s)**:
-  - `luma_fade` (`0.4s`) into a warm archival two-column editorial spread divided by thin gold rules, subtle botanical pine corner sprigs, and **4 symmetrical illustrated stamp/card containers** (2×2 clean layout at `x=0.10..0.47` and `x=0.53..0.90`, `y=0.22..0.48` and `y=0.54..0.80`) connected by delicate animated gold Bezier arcs and live-filling miniature countable dot-bars that spring in on successive 3/4 waltz downbeats!
-  - Inside each of the 4 cards (strictly aligned, zero overflow!), place native editable `TextObject` pairs—big bold serif/display numeral (`Playfair Display` 800, crimson `#B51D2E` or pine `#1B4A32`) + crisp 1-line caption (`Inter` / `Montserrat`, `#1E1915`), e.g.:
-    - `4` / `Countries Explored`
-    - `1,240` / `Morning Coffees`
-    - `1` / `Very Good Dog`
-    - `0` / `Times Dad Was On Time`
-  - Top header `TextObject` (`y = 0.08..0.16`): `THE YEAR IN FOUR HONEST NUMBERS`.
-- **Act 3 — Postcards From Our Year (9.8–13.8s)**:
-  - `luma_fade` (`0.4s`) into an archival scrapbook table spread:
-    - **If the user uploaded 2–6 photos (Scrapbook Polaroid Edition!)**: ALWAYS showcase **EVERY uploaded photo** cleanly via `insert_visual` (`fit="cover"`, crisp Polaroid frame via `frame={"border_width": 10, "border_color": "#FCF8EF", "corner_radius": 6, "shadow": "elevated"}` + subtle tilted `rotation: -4 / +2.5 / -3`) over the warm cotton paper `ProgramObject` with gold registration marks & fine flourishes—NO overlapping faces!
-      - For **2–3 photos**: one generous 3-card horizontal tilted Polaroid triptych (`w: 0.27, h: 0.34`, well-spaced at `x: 0.06 / 0.365 / 0.67`, `y: 0.16..0.52`) popping in beat-by-beat with crisp `Caveat` handwritten date/memory captions underneath each card + bottom reflection line (`y: 0.78..0.88`).
-      - For **4–6 photos**: pace Act 3 into **two crisp beat-synced scrapbook page turns** (e.g., **Page 3A · 9.5–12.0s**: first 3 tilted Polaroids for Spring/Summer popping in on consecutive waltz beats; **Page 3B · 12.0–14.8s**: next 3 tilted Polaroids for Autumn/Winter popping in on consecutive beats, building to the Christmas Eve family table!) so all 6 real photos shine large, legible, and uncrowded!
-    - **If zero photos uploaded (public template Demo)**: paint **3 richly crafted vintage European holiday postage-stamp / winter-postcard art plates** (perforated scalloped stamp edges, fine engraved alpine horizon / warm steaming espresso cup / pine wreath & crimson wax seal motifs drawn cleanly in Canvas2D ink-and-gold printmaking style—NEVER crude cartoon faces!), gently gliding into a staggered triptych above the editable `TextObject` reflection (`POSTCARDS FROM OUR YEAR` + `Smaller moments, louder laughter, fuller table.`).
-- **Act 4 — Breaking Through to Candlelight Christmas Night (13.8–18.0s)**:
-  - `dip_to_white` (`0.45s`) warm golden flash breaks cleanly out of archival paper into **Deep Imperial Emerald / Obsidian Gold Velvet Night** packed with **42 large specular-rim champagne bokeh orbs**, **26 bold 6-pointed dendritic gold snowflakes** (`r = 22..72*S`), twinkling golden stardust, a delicate horizontal gold filigree divider, and subtle sweeping gold light!
-  - Native editable luminous champagne-gold `TextObject` lockup (`Merry Christmas` + `& HAPPY 2027`) + `Caveat` warm family/circle sign-off (`With love from all of us — The Millers`).
-- **Native Post-Processing Recipe for Route 1**:
-  - Call composition-wide **`set_post_process(preset_id="tactile_paper", surface_texture="warm_paper", surface_opacity=0.18, bloom=0.0, anamorphic_streak=0.0, halation=0.10, vignette=0.10, grain=0.05, caption_scope="exempt_captions")`** (keep it clean & composition-wide—do NOT add a separate `insert_adjustment` layer!). Real cotton paper fibers organically bind ink, Polaroids & graphics across Acts 1–3 with 1px letterpress sharpness and ZERO paper washout, while Act 4's velvet candlelight bokeh, radial specular flares, and bright champagne gold paint luminous night depth cleanly! If the user uploaded photos, you may pair with a gentle `set_color_grade(scope="composition", preset_id="kodak_warm", intensity=0.35)` so real photos and archival cream paper live in the exact same warm film palette.
+**Tactile Wave A + Wave B Editorial Craft Principles (Adapt Freely to the User's Photos & Story)**:
+- **Physical 3D Photo Spreads (`corner_pin`), Not Flat PPT Tilts**:
+  - Give hero postcards, album spreads, and framed 35mm prints real subtle 3D perspective using `corner_pin` (`tl/tr/br/bl` quadrilateral projection, optionally gently animated across beats via `transform.corner_tl..bl`), crisp warm-white paper borders (`frame={"border_width": 10, "border_color": "#FCF8EF", "corner_radius": 4, "shadow": "elevated"}`), and clean breathing margins so photos never collide with text or each other.
+  - Pair a soft blurred or warm-paper studio tabletop backdrop with 1–3 crisp angled hero spreads at a time (never overcrowd 6 tiny overlapping rectangles on one page).
+- **Real-Photo Die-Cut Cutouts (`extract_subject`, `subject_mode="object"` or `"auto"`)**:
+  - Pick 2–3 iconic moments/objects from the user's actual photos (e.g., a glowing Christmas tree, warm cocoa/mulled-wine mug, festive ornament, pet, winter coat portrait, or travel landmark) and extract them with `outline_px=10..12, outline_color="#FCF8EF", tight_crop=True`.
+  - Float these tactile die-cut cutouts in foreground parallax (`overlay` layer) over a paper spread, split-screen, or the final poster lockup—turning the user's real memories into physical scrapbook stickers that pop off the page.
+- **Restrained Handcrafted Accents (`search_stickers`)**:
+  - Use `search_stickers` sparingly for tactile craft details that belong in a printed zine: e.g., `doodle:tape_strip` holding a photo corner, `doodle:sparkle_burst` or `doodle:star_hand` near a milestone title, or 1–2 crisp die-cut illustrated charms (`outline_px=8`). Never clutter frames with busy clipart or procedural snowflake storms.
+- **Rhythmic Contrast — Fast Seasonal Flip vs. Quiet Hero Holds**:
+  - Open alive on Frame 0 with an arresting tactile cover or hero cutout + bold editorial title (`2026` / `A YEAR IN FRAMES` or a concise 365-day letterpress almanac beat).
+  - Build momentum mid-film with a **beat-synced seasonal flip burst** (`insert_burst_montage` at `0.32–0.45s` per frame or crisp `set_mask` `diagonal_wipe` / `stepped_blinds` reveals across Spring → Summer → Autumn → Winter), optionally interleaved with 2–4 punchy honest Year-in-Review numbers or crisp handwritten `Caveat` date stamps (`MAR · LISBON`, `AUG · COAST`, `DEC · HOME`).
+  - Let the film **breathe before the finale**: slow down on 1–2 warmest winter/Christmas hero frames (`1.00 → 1.05` gentle push) so the emotion actually lands.
+- **Cohesive Finale (ZERO Jarring Green Bokeh Wallpaper)**:
+  - Choose whichever ending best honors the user's footage and tone:
+    1. **Warm Obsidian Poster Finale**: Cut cleanly to pure warm obsidian `#0C0A08` with one hero full-color real-photo die-cut cutout (`extract_subject`, crisp and clean), restrained champagne-ivory serif lockup (`Merry Christmas` + `& HAPPY 2027`), and a quiet handwritten `Caveat` sign-off.
+    2. **Unified Warm-Paper Wax-Seal Finale**: Stay on the archival cotton paper `#F8F2E4` with a delicate gold hairline frame, a real-photo die-cut cutout + crimson wax-seal dot, deep charcoal serif typography (`#1E1915`), and handwritten sign-off—completely seamless from frame 0 to the final frame.
+- **Native Color & Post-Processing Recipe for Route 1**:
+  - On archival paper acts, keep `bloom=0.0` so cotton paper stays crisp (`set_post_process(preset_id="tactile_paper", surface_texture="warm_paper", surface_opacity=0.16, bloom=0.0, anamorphic_streak=0.0, halation=0.08, vignette=0.08, grain=0.05, caption_scope="exempt_captions")`), paired with a gentle `set_color_grade(scope="composition", preset_id="kodak_warm", intensity=0.40)` so real user photos and warm paper live in one cohesive 35mm print palette.
 
 ---
 
@@ -165,10 +160,10 @@ Build graphic acts as first-class **`ProgramObject`** clips via `insert_scene_pr
   - `motion`: `{"unit": "character", "effect": "clip_rise", "duration_frames": 18, "stagger_frames": 2}`
 - **Post-Processing Safety Rule**: On bright archival paper acts (`surface_texture="warm_paper"`), ALWAYS keep `bloom=0.0` so cream paper never washes out; reserve `bloom` (`0.18–0.34`, `bloom_threshold=0.74`) and `anamorphic_streak` (`0.18–0.28`) for dark jewel-tone candlelight/gala acts or 35mm film montages!
 
-### Audio Pairing & Focused Self-Review (`preview()`, 1–2 Passes Max)
+### Audio Pairing & Independent Director Review (`review_video`, 1–2 Passes Max)
 - Snap every act boundary, photo cut, and SFX (`foley_small_bell`, `foley_page_turn`, `foley_olympus_shutter`, `accent_spark`, `whoosh_micro` at `-14` to `-18 dB`) to real `beats` / `onsets` from `audio_profile`.
-- Before `export_video`, call `preview()` and verify:
-  1. **Zero literal typos / collisions** (check every line break, card margin, and multi-photo grid gutter);
-  2. **Tactile & Optical Richness** (paper texture reads crisp without washed-out bloom; night acts glow with abundant large bokeh, crisp dendritic snowflakes, and bright champagne gold—never dim empty voids);
+- Before `export_video`, run **`review_video`** (your independent director & QC audit) and inspect any flagged frames via `inspect_frame`:
+  1. **Zero literal typos / collisions** (check every line break, card margin, cutout framing, and multi-photo grid gutter);
+  2. **Tactile Cohesion & Ending Unity** (paper texture reads crisp without washed-out bloom; cutouts have clean edges and intentional placement; ending stays true to the film's visual world with zero abrupt cheap green bokeh);
   3. **Pacing & Frame-0 Presence** (alive from `0.0s`, genuine rhythmic contrast across acts).
-- Fix any spotted defect in **one focused batch**, verify once with `preview()`, and immediately call `export_video`!
+- Fix all concrete defects in **one focused batch**, re-verify once with `review_video`, and proceed to `export_video`!

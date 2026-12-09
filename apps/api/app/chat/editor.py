@@ -237,6 +237,10 @@ class InsertVisualArgs(OnsetWindow):
     blend_mode: BlendMode = "normal"
     flip_x: bool = False
     flip_y: bool = False
+    corner_pin: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]] | None = Field(
+        default=None,
+        description="Optional 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized canvas coordinates [-1, 2] (e.g. pinning UI onto a tilted phone/laptop screen or angled document).",
+    )
     opacity: float = Field(default=1.0, ge=0.0, le=1.0, allow_inf_nan=False)
     layer: Literal["above_main", "below_captions", "top"] = "below_captions"
     source_start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Video source in-point in seconds. Defaults to zero with end_onset_index.")
@@ -277,6 +281,11 @@ class UpdateVisualArgs(BaseModel):
     rotation: float | None = Field(default=None, ge=-360.0, le=360.0, allow_inf_nan=False, description="Static transform rotation in degrees.")
     flip_x: bool | None = None
     flip_y: bool | None = None
+    corner_pin: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]] | None = Field(
+        default=None,
+        description="Set 3D four-corner perspective pin [top_left, top_right, bottom_right, bottom_left] in normalized canvas coordinates [-1, 2].",
+    )
+    clear_corner_pin: bool = False
     opacity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     muted: bool | None = None
     gain_db: float | None = Field(default=None, ge=-60.0, le=12.0, allow_inf_nan=False)
@@ -306,6 +315,10 @@ ObjectAnimatableProperty = Literal[
     "transform.position",
     "transform.scale",
     "transform.rotation",
+    "transform.corner_tl",
+    "transform.corner_tr",
+    "transform.corner_br",
+    "transform.corner_bl",
     "opacity",
     "filter.blur",
     "filter.motion_blur",
@@ -497,6 +510,79 @@ class ExtractFrameArgs(BaseModel):
     def _one_source(self):
         if (self.source_id is None) == (self.clip_id is None):
             raise ValueError("Specify exactly one source_id or clip_id.")
+        return self
+
+
+class TrackMotionArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: UUID | None = Field(default=None, description="Fixed video snapshot ID to track.")
+    clip_id: str | None = Field(default=None, min_length=1, max_length=128, description="Saved video clip ID whose source window to track.")
+    mode: Literal["point", "planar"] = Field(
+        default="point",
+        description="'point': track one moving anchor [x, y] and output ready-to-use transform.position keyframes; 'planar': track a 4-corner moving plane/screen [tl, tr, br, bl] and output transform.corner_tl/tr/br/bl keyframes.",
+    )
+    anchor_xy: tuple[float, float] | None = Field(
+        default=None,
+        description="Required for mode='point': normalized [x, y] anchor in [0..1] at start of window.",
+    )
+    initial_corners: tuple[
+        tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]
+    ] | None = Field(
+        default=None,
+        description="Required for mode='planar': initial 4-corner quad [top_left, top_right, bottom_right, bottom_left] in normalized [0..1] coordinates.",
+    )
+    start_seconds: float | None = Field(default=None, ge=0.0, allow_inf_nan=False, description="Source start second (defaults to clip's source in-point when clip_id is given, else 0).")
+    end_seconds: float | None = Field(default=None, gt=0.0, allow_inf_nan=False, description="Source end second (defaults to clip's source out-point when clip_id is given).")
+    sample_fps: float = Field(default=10.0, ge=2.0, le=24.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate_target(self):
+        if (self.source_id is None) == (self.clip_id is None):
+            raise ValueError("Specify exactly one source_id or clip_id.")
+        if self.mode == "point" and self.anchor_xy is None:
+            raise ValueError("mode='point' requires anchor_xy=[x, y] in [0, 1].")
+        if self.mode == "planar" and self.initial_corners is None:
+            raise ValueError("mode='planar' requires initial_corners=[tl, tr, br, bl] in [0, 1].")
+        if self.start_seconds is not None and self.end_seconds is not None and self.end_seconds <= self.start_seconds:
+            raise ValueError("end_seconds must exceed start_seconds.")
+        return self
+
+
+class SearchStickersArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        description="Keywords to browse expressive illustrated/doodle stickers (e.g. 'sparkle', 'travel plane', 'coffee', 'lightning', 'crown'). Returns a numbered visual contact sheet (#0..#7). Omit when importing a specific sticker_id.",
+    )
+    style: Literal["any", "illustrated", "doodle"] = Field(
+        default="any",
+        description="'any' (default), 'illustrated' (OpenMoji editorial color stickers), or 'doodle' (built-in hand-drawn comic/scrapbook doodles).",
+    )
+    limit: int = Field(default=8, ge=1, le=8)
+    import_sticker_id: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=80,
+        description="Exact sticker_id returned by a previous search_stickers browse call (e.g. 'doodle:sparkle_burst' or 'openmoji:1F680') to save as a transparent PNG snapshot in the library.",
+    )
+    outline_px: int = Field(
+        default=0,
+        ge=0,
+        le=24,
+        description="Optional crisp white/colored die-cut sticker border thickness in pixels when importing.",
+    )
+    outline_color: str = Field(
+        default="#FFFFFF",
+        pattern=r"^#[0-9a-fA-F]{6}$",
+        description="Die-cut border color hex when outline_px > 0.",
+    )
+
+    @model_validator(mode="after")
+    def _browse_or_import(self):
+        if not self.query and not self.import_sticker_id:
+            raise ValueError("Provide either query (to browse with a contact sheet) or import_sticker_id (to save a chosen sticker).")
         return self
 
 
@@ -710,6 +796,10 @@ class ExtractSubjectArgs(BaseModel):
     end_seconds: float | None = Field(
         default=None, gt=0.0, allow_inf_nan=False,
         description="Optional exclusive source end second for window extraction (video only).",
+    )
+    subject_mode: Literal["auto", "portrait", "object"] = Field(
+        default="auto",
+        description="'auto' (default): tries portrait matting first and automatically falls back to general salient object segmentation for non-human items; 'portrait': strictly isolate human portraits/hair; 'object': isolate any salient object (products, hardware, cups, vehicles, buildings, animals, collage props).",
     )
     output_style: Literal["alpha", "silhouette"] = Field(
         default="alpha",
@@ -1525,8 +1615,18 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "extract_subject",
-        "Extract foreground subjects locally for zero credits and report normalized subject_bbox. Pass at_seconds on video for a single crisp still PNG, start_seconds/end_seconds for a video window, tight_crop=true on still PNGs to trim empty margins around off-center subjects, or output_style='silhouette' (+ silhouette_color / outline_px) for solid freeze-frame teasers or sticker outlines.",
+        "Extract foreground portraits OR general objects (products, hardware, cups, props, animals, vehicles) locally for zero credits and report normalized subject_bbox. Use subject_mode='auto' (default), 'portrait', or 'object'; pass at_seconds on video for a single crisp still PNG, start_seconds/end_seconds for a video window, tight_crop=true on still PNGs to trim empty margins, or output_style='silhouette' (+ silhouette_color / outline_px) for solid teasers or die-cut sticker outlines.",
         ExtractSubjectArgs, "extractSubject",
+    ),
+    _editor_tool(
+        "track_motion",
+        "Track a moving subject point (mode='point') or a moving 4-corner plane/screen (mode='planar') locally in OpenCV for zero credits. Returns simplified transform.position or transform.corner_tl/tr/br/bl keyframes ready to pass directly into animate_object.",
+        TrackMotionArgs, "trackMotion",
+    ),
+    _editor_tool(
+        "search_stickers",
+        "Browse expressive illustrated & hand-drawn doodle stickers (strictly separate from UI icons) with a numbered visual contact sheet, or import a chosen sticker_id (optionally with die-cut outline_px) into the library as a transparent PNG snapshot for insert_visual.",
+        SearchStickersArgs, "searchStickers",
     ),
     _editor_tool(
         "generate_image",
@@ -1970,6 +2070,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             args.blend_mode != "normal",
             args.flip_x,
             args.flip_y,
+            args.corner_pin is not None,
             args.opacity != 1.0,
             args.layer != "below_captions",
             args.source_start_seconds is not None,
@@ -2018,6 +2119,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 blend_mode=args.blend_mode,
                 flip_x=args.flip_x,
                 flip_y=args.flip_y,
+                corner_pin=args.corner_pin,
                 opacity=args.opacity,
                 layer=args.layer,
                 source_start_seconds=source_in,
@@ -2376,6 +2478,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             rotation=args.rotation,
             flip_x=args.flip_x,
             flip_y=args.flip_y,
+            corner_pin=args.corner_pin,
+            clear_corner_pin=args.clear_corner_pin,
             opacity=args.opacity,
             muted=args.muted,
             gain_db=args.gain_db,
@@ -3919,6 +4023,200 @@ async def execute_editor(turn, name, args, *, statements=()):
                 ensure_ascii=False,
             )
         )
+    if name == "track_motion":
+        import asyncio
+        from app.models.tables import SourceSnapshot
+        from app.pipeline.motion_tracking import track_planar_surface, track_point_motion
+        from app.providers import storage
+
+        if not turn.project:
+            return ToolObservation("A project is required to run motion tracking.", ok=False)
+        async with AsyncSessionLocal() as db:
+            source_id = args.source_id
+            pinned_digest = None
+            start_s = args.start_seconds
+            end_s = args.end_seconds
+            canvas_w, canvas_h = 1920, 1080
+            if base:
+                _, cur_ver = await get_video_version(
+                    db, owner_id=turn.project.user_id, version_id=UUID(base["composition_version_id"])
+                )
+                if cur_ver is not None:
+                    cur_content = content_of(cur_ver)
+                    canvas_w, canvas_h = cur_content.settings.width, cur_content.settings.height
+                    if args.clip_id:
+                        clip = next((c for t in cur_content.timeline.tracks for c in t.clips if c.clip_id == args.clip_id), None)
+                        if clip is None or not clip.source or clip.object.kind != "video":
+                            return ToolObservation("Select a saved video clip with a fixed source.", ok=False)
+                        source_id, pinned_digest = clip.source.snapshot_id, clip.source.snapshot_digest
+                        if clip.source.source_range is not None:
+                            if start_s is None:
+                                start_s = clip.source.source_range.start / SOURCE_TIMEBASE
+                            if end_s is None:
+                                end_s = clip.source.source_range.end / SOURCE_TIMEBASE
+            elif args.clip_id:
+                return ToolObservation("Save a timeline before tracking by clip_id.", ok=False)
+
+            parent = await db.get(SourceSnapshot, source_id)
+            if (
+                not snapshot_accessible_in_project(parent, owner_id=turn.project.user_id, project_id=turn.project.id)
+                or parent.kind != "video"
+                or not parent.storage_key
+                or (pinned_digest is not None and parent.digest != pinned_digest)
+            ):
+                return ToolObservation("Select an accessible fixed video snapshot for track_motion.", ok=False)
+            dur_s = (parent.duration_ticks / SOURCE_TIMEBASE) if parent.duration_ticks else None
+            if start_s is None:
+                start_s = 0.0
+            if end_s is None:
+                end_s = min(start_s + 10.0, dur_s) if dur_s else start_s + 5.0
+            storage_key = parent.storage_key
+
+        local_path = await storage.download_to_cache(storage_key)
+        if local_path is None:
+            return ToolObservation("The video source could not be loaded for motion tracking.", ok=False)
+        try:
+            if args.mode == "planar":
+                result = await asyncio.to_thread(
+                    track_planar_surface,
+                    local_path,
+                    initial_corners=list(args.initial_corners),
+                    start_seconds=float(start_s),
+                    end_seconds=float(end_s),
+                    sample_fps=float(args.sample_fps),
+                )
+            else:
+                result = await asyncio.to_thread(
+                    track_point_motion,
+                    local_path,
+                    anchor_xy=tuple(args.anchor_xy),
+                    start_seconds=float(start_s),
+                    end_seconds=float(end_s),
+                    sample_fps=float(args.sample_fps),
+                    canvas_width=int(canvas_w),
+                    canvas_height=int(canvas_h),
+                )
+        except ValueError as exc:
+            return ToolObservation(str(exc), ok=False, user_error=str(exc))
+        return ToolObservation(json.dumps(result, ensure_ascii=False))
+    if name == "search_stickers":
+        from app.editing.sources import register_snapshot
+        from app.models.schemas import AssetStatus, AssetType, MediaInput, MediaInputType
+        from app.models.tables import Asset
+        from app.providers import storage
+        from app.tools.video.stickers import (
+            bytes_sha256,
+            contact_sheet_data_url,
+            render_sticker_png,
+            search_sticker_candidates,
+        )
+
+        if args.import_sticker_id:
+            if not turn.project:
+                return ToolObservation("A project is required to import a sticker.", ok=False)
+            try:
+                entry, png_bytes, width, height = await render_sticker_png(
+                    args.import_sticker_id,
+                    outline_px=args.outline_px,
+                    outline_color=args.outline_color,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return ToolObservation(f"Sticker import failed: {exc}", ok=False)
+            digest = bytes_sha256(png_bytes)
+            asset_id = uuid5(
+                turn.project.user_id,
+                f"sticker:{entry.sticker_id}:{args.outline_px}:{args.outline_color}:{digest[:16]}",
+            )
+            key = storage.library_key(turn.project.user_id, asset_id, f"{digest}.png")
+            try:
+                await storage.save(key, png_bytes, "image/png", create_only=True)
+            except FileExistsError:
+                pass
+            origin = {
+                "kind": "sticker",
+                "sticker_id": entry.sticker_id,
+                "style": entry.style,
+                "license": entry.license_name,
+                "outline_px": args.outline_px,
+            }
+            media = {"width": width, "height": height, "has_audio": False, "has_alpha": True}
+            async with AsyncSessionLocal() as db:
+                asset = await db.get(Asset, asset_id)
+                if asset is None:
+                    asset = Asset(
+                        id=asset_id,
+                        user_id=turn.project.user_id,
+                        type=AssetType.IMAGE,
+                        title=entry.title,
+                        file_url=key,
+                        processing_status=AssetStatus.COMPLETED,
+                        meta={"origin": origin, "content_sha256": digest, **media},
+                    )
+                    db.add(asset)
+                    await db.flush()
+                snap = await register_snapshot(
+                    db,
+                    owner_id=turn.project.user_id,
+                    asset=asset,
+                    kind="image",
+                    storage_key=key,
+                    digest=digest,
+                    duration_ticks=None,
+                    origin_project_id=turn.project.id,
+                    identity=uuid5(asset_id, "sticker_snapshot"),
+                    captured_at=asset.created_at,
+                    meta={"title": entry.title, "origin": origin, **media},
+                )
+                await db.commit()
+                snap_id = str(snap.id)
+            return ToolObservation(
+                json.dumps(
+                    {
+                        "status": "available",
+                        "role": "sticker",
+                        "kind": "image",
+                        "sticker_id": entry.sticker_id,
+                        "title": entry.title,
+                        "license": entry.license_name,
+                        "asset_id": str(asset_id),
+                        "snapshot_id": snap_id,
+                        "digest": digest,
+                        "dimensions": [width, height],
+                        "has_alpha": True,
+                        "insert_hint": "Transparent sticker PNG saved to library; place with insert_visual(source_id=snapshot_id, fit='contain', layout_preset='custom', box=...) and animate with animate_object or track_motion.",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        items, sheet_jpeg = await search_sticker_candidates(
+            query=args.query or "",
+            style=args.style,
+            limit=args.limit,
+        )
+        images = (
+            (
+                MediaInput(
+                    type=MediaInputType.IMAGE,
+                    mime="image/jpeg",
+                    data_url=contact_sheet_data_url(sheet_jpeg),
+                    caption="Expressive sticker candidates (#0..#N) on checkerboard background — pick an exact sticker_id and call search_stickers(import_sticker_id=...).",
+                ),
+            )
+            if sheet_jpeg
+            else ()
+        )
+        return ToolObservation(
+            json.dumps(
+                {
+                    "query": args.query,
+                    "style": args.style,
+                    "candidates": items,
+                    "next_step": "Inspect the attached contact sheet and call search_stickers(import_sticker_id='<chosen>', outline_px=0..16) to save the sticker as a transparent PNG snapshot.",
+                },
+                ensure_ascii=False,
+            ),
+            images=images,
+        )
     if name == "inspect_source_frames":
         import base64
 
@@ -4198,10 +4496,20 @@ async def execute_editor(turn, name, args, *, statements=()):
                     result = {k: v for k, v in result.items() if k not in {"changed_clips", "target_before_seconds"}}
                 return ToolObservation(json.dumps(result), version_saved=True)
             # The round snapshot predates writes in this native call group.
-            # Inspect, preview and place synthesized audio on that group’s latest committed version.
+            # Inspect, preview, and media tools must see that group's latest committed version.
             batch_commit = getattr(turn, "_batch_commit", None)
             if (
-                name in {"preview", "inspect_timeline", "inspect_clip", "insert_sfx"}
+                name in {
+                    "preview",
+                    "inspect_timeline",
+                    "inspect_clip",
+                    "insert_sfx",
+                    "extract_subject",
+                    "export_video",
+                    "generate_voice",
+                    "generate_video",
+                    "generate_image",
+                }
                 and batch_commit
                 and batch_commit[0] == current_group_id()
             ):
