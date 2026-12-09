@@ -231,6 +231,7 @@ class bind_conversation_turn:
     ) -> None:
         self._token: contextvars.Token[dict | None] | None = None
         self._trace_token: contextvars.Token[dict[str, str] | None] | None = None
+        self._log_cm: Any = None
         self._trace = (
             {"conversation_id": str(conversation_id), "turn_id": str(turn_id)}
             if conversation_id is not None and turn_id is not None else None
@@ -240,12 +241,19 @@ class bind_conversation_turn:
         self.accrued: dict = _new_conversation_ledger()
 
     def __enter__(self) -> "bind_conversation_turn":
+        from app.observability import scoped_log_context
+
         self._token = _current_conversation_ledger.set(self.accrued)
         if self._trace is not None:
             self._trace_token = _current_conversation_trace.set(self._trace)
+            self._log_cm = scoped_log_context(**self._trace)
+            self._log_cm.__enter__()
         return self
 
     def __exit__(self, *exc: object) -> bool:
+        if self._log_cm is not None:
+            self._log_cm.__exit__(*exc)
+            self._log_cm = None
         if self._trace_token is not None:
             _current_conversation_trace.reset(self._trace_token)
         if self._token is not None:

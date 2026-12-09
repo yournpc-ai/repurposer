@@ -5,6 +5,7 @@ import asyncio
 import structlog
 
 from app.config import settings
+from app.observability import configure_logging, scoped_log_context
 from app.distribution import (
     claim_due_publication,
     process_publication,
@@ -63,6 +64,12 @@ def _schedule_staging_reap(now: float) -> bool:
     return True
 
 
+async def _run_job(job_kind: str, job_id: object, coro) -> None:
+    """Run a background job with correlation IDs bound to structlog contextvars."""
+    with scoped_log_context(job_kind=job_kind, job_id=job_id):
+        await coro
+
+
 async def _tick() -> bool:
     """Claim and run units of work. Returns True if anything was processed."""
     did_work = False
@@ -100,7 +107,7 @@ async def _tick() -> bool:
             asset = await claim_pending_asset(db)
         if asset:
             did_work = True
-            _asset_task = asyncio.create_task(process_asset(*asset))
+            _asset_task = asyncio.create_task(_run_job("asset", asset[0], process_asset(*asset)))
 
     # Only PENDING alignments are claimed. Expired PROCESSING leases return to PENDING.
     async with AsyncSessionLocal() as db:
@@ -115,7 +122,7 @@ async def _tick() -> bool:
             claim = await claim_media(db, kind)
         if claim:
             did_work = True
-            task = asyncio.create_task(execute_media(*claim))
+            task = asyncio.create_task(_run_job(f"media:{kind}", claim[0], execute_media(*claim)))
             _media_tasks.add(task)
             task.add_done_callback(_media_tasks.discard)
 
@@ -125,7 +132,7 @@ async def _tick() -> bool:
         if export is None:
             break
         did_work = True
-        task = asyncio.create_task(execute_export(*export))
+        task = asyncio.create_task(_run_job("export", export[0], execute_export(*export)))
         _running_render_tasks.add(task)
         task.add_done_callback(_running_render_tasks.discard)
 
@@ -145,6 +152,7 @@ async def _tick() -> bool:
 
 async def run_worker() -> None:
     """Worker entrypoint: recover orphaned jobs, then poll forever."""
+    configure_logging("worker")
     from app.providers.llm import get_llm_client
 
     await require_current_schema()

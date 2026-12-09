@@ -1,7 +1,9 @@
-"""Small per-turn diagnostics, scoped to the metered conversation and local trace path."""
+"""Per-turn diagnostics: local JSONL/Markdown traces + lightweight production S3/TOS archiving."""
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import re
 import time
 from collections import defaultdict
@@ -11,27 +13,64 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
+import structlog
+
+from app.config import settings
 from app.metering import current_conversation_trace
 from app.providers.llm.trace import _trace_path, _trace_safe
+
+logger = structlog.get_logger("turn_trace")
+
+# Bound in-memory production trace buffers so even a runaway turn never leaks RAM.
+_MAX_MEMORY_EVENTS = 500
+_MAX_MEMORY_BYTES = 1_500_000
+_pending_uploads: set[asyncio.Task[Any]] = set()
 
 
 @dataclass
 class _Collector:
-    path: Path
-    identity: dict
+    path: Path | None
+    identity: dict[str, str]
     started: float = field(default_factory=time.monotonic)
     iterations: int = 0
     model_starts: dict[str, float] = field(default_factory=dict)
+    buffer_lines: list[str] = field(default_factory=list)
+    buffer_bytes: int = 0
+    buffer_truncated: bool = False
+    tool_count: int = 0
+    tool_errors: int = 0
 
 
 _current: ContextVar[_Collector | None] = ContextVar("turn_trace", default=None)
 
 
-def collector():
+def _storage_archive_enabled() -> bool:
+    """Enable lightweight S3/TOS trace archiving in production, never leaking unit tests."""
+    if not settings.turn_trace_storage_enabled:
+        return False
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    return bool(settings.s3_endpoint_url and settings.s3_bucket_name)
+
+
+def _storage_key_for(identity: dict[str, str], *, now: datetime | None = None) -> str:
+    prefix = (settings.turn_trace_storage_prefix or "_traces/turns").strip("/")
+    day = (now or datetime.now(UTC)).strftime("%Y-%m-%d")
+    scope = identity.get("project_id") or identity.get("conversation_id") or "unknown"
+    turn_id = identity["turn_id"]
+    return f"{prefix}/{day}/{scope}/{turn_id}.jsonl"
+
+
+def collector() -> _Collector | None:
     identity = current_conversation_trace()
+    if not identity:
+        return None
     root = _trace_path()
-    if not identity or root is None:
+    archive_enabled = _storage_archive_enabled()
+    if root is None and not archive_enabled:
         return None
     active = _current.get()
     if active is not None and active.identity is identity:
@@ -39,7 +78,8 @@ def collector():
     conversation, turn = identity["conversation_id"], identity["turn_id"]
     if not all(re.fullmatch(r"[\w-]+", part) for part in (conversation, turn)):
         return None
-    active = _Collector(root.parent / "turns" / conversation / f"{turn}.jsonl", identity)
+    local_path = (root.parent / "turns" / conversation / f"{turn}.jsonl") if root is not None else None
+    active = _Collector(path=local_path, identity=identity)
     _current.set(active)
     return active
 
@@ -64,10 +104,13 @@ _sensitive = re.compile(
 )
 
 
-def _scrub(value):
+def _scrub(value: Any) -> Any:
     if isinstance(value, dict):
-        return {k: "<redacted>" if re.search(r"api[-_]?key|token$|secret|password|cookie|authorization", k, re.I)
-                else _scrub(v) for k, v in value.items()}
+        return {
+            k: "<redacted>" if re.search(r"api[-_]?key|token$|secret|password|cookie|authorization", k, re.I)
+            else _scrub(v)
+            for k, v in value.items()
+        }
     if isinstance(value, (tuple, list)):
         return [_scrub(v) for v in value]
     if isinstance(value, str) and _sensitive.search(value):
@@ -75,18 +118,52 @@ def _scrub(value):
     return value
 
 
-def _write(event, fields):
+def _memory_safe(value: Any) -> Any:
+    """Redaction mirror of _trace_safe when archiving without a local media directory."""
+    if isinstance(value, dict):
+        return {
+            k: "<redacted>" if k.lower() in {"authorization", "cookie", "api_key", "apikey", "token"}
+            else _memory_safe(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_memory_safe(item) for item in value]
+    if isinstance(value, str):
+        if value.startswith("data:") and ";base64," in value:
+            return {"binary_ref": "<omitted>", "bytes": len(value)}
+        if value.startswith(("https://", "http://")):
+            parts = urlsplit(value)
+            if parts.query:
+                return urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")) + "?<redacted-query>"
+        return value
+    return value
+
+
+def _write(event: str, fields: dict[str, Any]) -> None:
     active = collector()
     if active is None:
         return
     try:
-        path = active.path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        record = _trace_safe(_scrub({**active.identity, "event": event,
-                                     "at": datetime.now(UTC).isoformat(), **fields}), path)
+        scrubbed = _scrub({**active.identity, "event": event, "at": datetime.now(UTC).isoformat(), **fields})
+        if active.path is not None:
+            record = _trace_safe(scrubbed, active.path)
+        else:
+            record = _memory_safe(scrubbed)
         line = json.dumps(record, ensure_ascii=False)
-        with path.open("a", encoding="utf-8") as out:
-            out.write(line + "\n")
+        if active.path is not None:
+            active.path.parent.mkdir(parents=True, exist_ok=True)
+            with active.path.open("a", encoding="utf-8") as out:
+                out.write(line + "\n")
+        if _storage_archive_enabled():
+            line_bytes = len(line.encode("utf-8")) + 1
+            if (
+                len(active.buffer_lines) < _MAX_MEMORY_EVENTS
+                and active.buffer_bytes + line_bytes <= _MAX_MEMORY_BYTES
+            ):
+                active.buffer_lines.append(line)
+                active.buffer_bytes += line_bytes
+            else:
+                active.buffer_truncated = True
     except Exception:
         pass
 
@@ -105,11 +182,14 @@ def record_llm_exchange(*, iteration, model_call_id, provider, model, prompt_tok
     _write("llm_exchange", locals())
 
 
-
-
 def record_tool_span(*, iteration, tool_call_id, tool_name, args_summary, duration_ms, ok,
                      produced_version=None, produced_output_id=None, sub_steps=None, debug=None, error=None):
-    payload = {k: v for k, v in locals().items() if v is not None or k != "debug"}
+    active = collector()
+    if active is not None:
+        active.tool_count += 1
+        if not ok:
+            active.tool_errors += 1
+    payload = {k: v for k, v in locals().items() if k not in {"active"} and (v is not None or k != "debug")}
     _write("tool_span", payload)
 
 
@@ -170,27 +250,72 @@ def _markdown(events):
     return "\n".join(lines) + "\n"
 
 
+async def _upload_trace_bytes(key: str, payload: bytes) -> None:
+    try:
+        from app.providers import storage
+
+        await storage.save(key, payload, content_type="application/x-ndjson")
+    except Exception as exc:  # noqa: BLE001 — telemetry must never affect user turns
+        logger.warning("turn_trace_archive_failed", trace_key=key, error=type(exc).__name__)
+
+
+def _schedule_storage_archive(key: str, payload: bytes) -> bool:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    task = loop.create_task(_upload_trace_bytes(key, payload))
+    _pending_uploads.add(task)
+    task.add_done_callback(_pending_uploads.discard)
+    return True
+
+
 def finalize_turn_trace(*, outcome, total_iterations, credits_delta=None):
     active = collector()
     if active is None:
         return
+    duration_ms = int((time.monotonic() - active.started) * 1000)
     try:
-        _write("turn_summary", {"outcome": outcome, "total_iterations": total_iterations,
-                                "duration_ms": int((time.monotonic() - active.started) * 1000),
-                                "credits_delta": credits_delta})
-        # A resumed turn may already have events from an earlier worker/process.
-        with active.path.open(encoding="utf-8") as source:
-            events = []
-            for line in source:
-                try:
-                    events.append(json.loads(line))
-                except ValueError:
-                    continue
-        markdown = _markdown(events)
-        with TemporaryDirectory(dir=active.path.parent) as tmp:
-            draft = Path(tmp) / "summary.md"
-            draft.write_text(markdown, encoding="utf-8")
-            draft.replace(active.path.with_suffix(".summary.md"))
+        _write("turn_summary", {
+            "outcome": outcome,
+            "total_iterations": total_iterations,
+            "duration_ms": duration_ms,
+            "credits_delta": credits_delta,
+            "tool_count": active.tool_count,
+            "tool_errors": active.tool_errors,
+            **({"truncated": True} if active.buffer_truncated else {}),
+        })
+        if active.path is not None:
+            # A resumed turn may already have events from an earlier worker/process.
+            with active.path.open(encoding="utf-8") as source:
+                events = []
+                for line in source:
+                    try:
+                        events.append(json.loads(line))
+                    except ValueError:
+                        continue
+            markdown = _markdown(events)
+            with TemporaryDirectory(dir=active.path.parent) as tmp:
+                draft = Path(tmp) / "summary.md"
+                draft.write_text(markdown, encoding="utf-8")
+                draft.replace(active.path.with_suffix(".summary.md"))
+
+        trace_key: str | None = None
+        if _storage_archive_enabled() and active.buffer_lines:
+            trace_key = _storage_key_for(active.identity)
+            payload = ("\n".join(active.buffer_lines) + "\n").encode("utf-8")
+            _schedule_storage_archive(trace_key, payload)
+
+        logger.info(
+            "turn_trace_finished",
+            outcome=outcome,
+            total_iterations=total_iterations,
+            duration_ms=duration_ms,
+            tool_count=active.tool_count,
+            tool_errors=active.tool_errors,
+            credits_delta=credits_delta,
+            trace_key=trace_key,
+        )
     except Exception:
         pass
     finally:

@@ -420,9 +420,14 @@ async def execute_export(job_id, token):
                 ) as client:
                     if not await _announce(job_id, token, "Rendering the MP4.", "正在渲染 MP4。"):
                         return
+                    from app.observability import trace_headers
+
+                    render_headers = trace_headers(project_id=project.id, job_id=job_id)
                     root = settings.render_url.removesuffix("/render")
                     response = await client.post(
-                        root + "/prepare-export", json={"spec": spec, "render_id": str(job_id)}
+                        root + "/prepare-export",
+                        json={"spec": spec, "render_id": str(job_id)},
+                        headers=render_headers,
                     )
                     response.raise_for_status()
                     if response.json().get("ready") is not True or response.json().get("upload_identity") is not True:
@@ -432,7 +437,7 @@ async def execute_export(job_id, token):
                     ):
                         return
                     upload_id = str(token)
-                    response = await client.post(root + "/upload", json=payload)
+                    response = await client.post(root + "/upload", json=payload, headers=render_headers)
                     if not response.is_success:
                         code = response.json().get("code")
                         if code in {"ARTIFACT_CACHE_MISS", "HTTP_400", "HTTP_401", "HTTP_403", "HTTP_412"}:

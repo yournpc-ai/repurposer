@@ -358,10 +358,12 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
     # Bound preview calls tightly so a stalled Chromium/render socket never hangs a live chat turn.
     preview_timeout = min(60.0, float(settings.render_timeout_seconds))
     last_exc: httpx.HTTPError | None = None
+    from app.observability import trace_headers
+
     for attempt in range(2):
         try:
             async with httpx.AsyncClient(timeout=preview_timeout, trust_env=False) as client:
-                response = await client.post(endpoint, json={"spec": spec, **fields})
+                response = await client.post(endpoint, json={"spec": spec, **fields}, headers=trace_headers())
                 response.raise_for_status()
                 return response
         except httpx.HTTPStatusError as exc:

@@ -14,6 +14,12 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
+from app.observability import (
+    bind_log_context,
+    clear_log_context,
+    configure_logging,
+    new_request_id,
+)
 from app.models.database import AsyncSessionLocal, require_current_schema
 from app.chat.routes import chat_router, outputs_regenerate_router
 from app.distribution.routes import router as distribution_router
@@ -50,6 +56,7 @@ _warmup_task: asyncio.Task | None = None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan events."""
+    configure_logging("api")
     settings.ensure_dirs()
     await require_current_schema()
     from app.providers.llm import get_llm_client
@@ -150,59 +157,66 @@ async def log_requests(request, call_next):
     """
     if request.url.path == "/health":
         return await call_next(request)
+    clear_log_context()
+    request_id = new_request_id(request.headers.get("x-request-id"))
+    bind_log_context(request_id=request_id)
     start = time.monotonic()
 
-    # Only buffer JSON request bodies. No receive-channel patching needed:
-    # under BaseHTTPMiddleware the request is a _CachedRequest — body() caches
-    # the body and replays it to downstream handlers automatically. Patching
-    # _receive actively breaks streaming responses: after the body is consumed,
-    # StreamingResponse's disconnect probe calls receive() expecting
-    # http.disconnect, and a replayed http.request trips starlette's
-    # "Unexpected message received" guard (chat SSE, 2026-08-04).
-    request_body: bytes | None = None
-    request_content_type = request.headers.get("content-type", "")
-    if (
-        "application/json" in request_content_type
-        and request.url.path != "/api/v1/payments/stripe/webhook"
-    ):
-        # Stripe's signed payload must never be duplicated into request logs.
-        request_body = await request.body()
+    try:
+        # Only buffer JSON request bodies. No receive-channel patching needed:
+        # under BaseHTTPMiddleware the request is a _CachedRequest — body() caches
+        # the body and replays it to downstream handlers automatically. Patching
+        # _receive actively breaks streaming responses: after the body is consumed,
+        # StreamingResponse's disconnect probe calls receive() expecting
+        # http.disconnect, and a replayed http.request trips starlette's
+        # "Unexpected message received" guard (chat SSE, 2026-08-04).
+        request_body: bytes | None = None
+        request_content_type = request.headers.get("content-type", "")
+        if (
+            "application/json" in request_content_type
+            and request.url.path != "/api/v1/payments/stripe/webhook"
+        ):
+            # Stripe's signed payload must never be duplicated into request logs.
+            request_body = await request.body()
 
-    response = await call_next(request)
+        response = await call_next(request)
 
-    # Only buffer JSON responses; streaming/file downloads pass through
-    # untouched (buffering them would defeat Range and balloon memory).
-    response_body: bytes | None = None
-    if "application/json" in response.headers.get("content-type", ""):
-        chunks = []
-        async for chunk in response.body_iterator:
-            chunks.append(chunk)
-        response_body = b"".join(chunks)
-        response = Response(
-            content=response_body,
-            status_code=response.status_code,
-            headers=dict(response.headers),
-            background=response.background,
+        # Only buffer JSON responses; streaming/file downloads pass through
+        # untouched (buffering them would defeat Range and balloon memory).
+        response_body: bytes | None = None
+        if "application/json" in response.headers.get("content-type", ""):
+            chunks = []
+            async for chunk in response.body_iterator:
+                chunks.append(chunk)
+            response_body = b"".join(chunks)
+            response = Response(
+                content=response_body,
+                status_code=response.status_code,
+                headers=dict(response.headers),
+                background=response.background,
+            )
+
+        response.headers.setdefault("X-Request-Id", request_id)
+        duration_ms = round((time.monotonic() - start) * 1000)
+        forwarded_for = request.headers.get("x-forwarded-for", "")
+        request_logger.info(
+            "http_request",
+            method=request.method,
+            path=request.url.path,
+            query=str(request.url.query) or None,
+            status=response.status_code,
+            duration_ms=duration_ms,
+            client_ip=(
+                forwarded_for.split(",")[0].strip()
+                or (request.client.host if request.client else None)
+            ),
+            user_agent=request.headers.get("user-agent", "")[:80],
+            request_body=_body_for_log(request_body) if request_body else None,
+            response_body=_body_for_log(response_body) if response_body else None,
         )
-
-    duration_ms = round((time.monotonic() - start) * 1000)
-    forwarded_for = request.headers.get("x-forwarded-for", "")
-    request_logger.info(
-        "http_request",
-        method=request.method,
-        path=request.url.path,
-        query=str(request.url.query) or None,
-        status=response.status_code,
-        duration_ms=duration_ms,
-        client_ip=(
-            forwarded_for.split(",")[0].strip()
-            or (request.client.host if request.client else None)
-        ),
-        user_agent=request.headers.get("user-agent", "")[:80],
-        request_body=_body_for_log(request_body) if request_body else None,
-        response_body=_body_for_log(response_body) if response_body else None,
-    )
-    return response
+        return response
+    finally:
+        clear_log_context()
 
 
 @app.exception_handler(StarletteHTTPException)

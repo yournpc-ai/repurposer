@@ -55,8 +55,10 @@
   - 同一 `Project` 支持多条独立 `Conversation`（`/projects/$id?c=<conversationId>`），支持 `POST /api/v1/chat/conversations/{id}/compact` 上下文压缩与 `message_feedback` 评估快照；
   - `GET /api/v1/projects/{id}/workbench` 聚合草稿版本、成片 `Output`、项目 `Asset`、活跃后台任务与通用模板；
   - Home 与 Chat 共用紧凑 `AssetChips`；分镜草稿卡与产物工作台去除空间方位词（兼容移动端）；右侧已彻底合并为单一「视频详情（审片与指改台）」视图（无独立分镜表 Tab）：成片与草稿播放器下方直接联动展示多轨分幕（`scenes.py` 主轨优先 + 空档补位，`storyboard.py` 投影 `ProgramObject` 标签、屏幕字、画面构成、白闪/转场、音效与顶部配乐摘要），支持点击原地跳帧、一键引用该幕修改、画内框选区域、复制脚本与下载 MP4（有旁白时支持分幕/逐字稿切换）；交付收尾统一只给单入口 `[视频详情](#workbench:output/<output_id>)`；`MessageActionBar` 仅展示在已完成且打字结束的 final 回复底部。
-- **本地全链路 Trace（`LLM_TRACE_PATH`）与延迟归因铁律**：
-  - 本地开发设置 `LLM_TRACE_PATH` 后，完整 Provider 交换写入配置 JSONL，同级 `turns/<conversation_id>/<turn_id>.jsonl` 与 `<turn_id>.summary.md` 按轮记录模板来源、上下文字节、缓存命中与工具回执（生产环境保持留空）；
+- **生产结构化日志、全链路 Trace 归档与一键排障**：
+  - `app/observability.py` 统一配置 `api` 与 `worker` 的 `structlog` + stdlib 日志（容器默认 JSON、本地终端彩色，受 `LOG_FORMAT` / `LOG_LEVEL` 控制），自动经 `contextvars` 贯穿 `request_id`（响应头回传 `X-Request-Id`）、`user_id`、`project_id`、`conversation_id`、`turn_id`、`job_kind`、`job_id`，并在所有渲染 HTTP 调用中通过 `X-Request-Id` / `X-Project-Id` / `X-Turn-Id` / `X-Job-Id` 透传至 `apps/render/src/server.ts`（同步输出单行 JSON 渲染日志）；`docker-compose.yml` 全服务启用 `json-file` 轮转（`50m × 5`）；
+  - 生产环境开启 `TURN_TRACE_STORAGE_ENABLED=true`（默认）时，`turn_trace.py` 无需本地 `LLM_TRACE_PATH` 即可在内存有界缓冲每轮脱敏事件（`prompt_assembly` / `llm_exchange` / `tool_span` / `turn_summary`，剥离密钥/签名参数/base64 字节），回合结束时异步归档至私有对象存储 `_traces/turns/{YYYY-MM-DD}/{project_id}/{turn_id}.jsonl` 并在容器日志输出 `turn_trace_finished`（含 `trace_key`）；本地开发设置 `LLM_TRACE_PATH` 后仍完整落盘本地 JSONL 与 `.summary.md`；
+  - 生产排查可直接运行 `apps/api/scripts/diagnose_project.py --project-id <UUID>`（亦支持 `--turn-id` / `--user-email --latest`），一键汇总 DB 资产状态、版本链、Export/Media Job 回执、隐藏 `activity_forensics` 拒收日志、用户点踩反馈、Token/积分流水与 S3/TOS 归档的 Turn Trace；
   - **性能归因铁律（严格隔离模型思考耗时）**：审校 Trace 与优化系统性能时，**绝不可把上游 LLM 推理/思考时间计入我们的系统延迟**，严禁为了压低总墙钟时间而降低 `MINIMAX_REASONING_EFFORT` 或以硬性轮次上限逼迫模型草率交稿。工程团队只对**非模型耗时**（工具执行、网页采集、渲染、预览、导出、IO）与**因工具/代码缺陷引发的无效轮次**（如叠轨删轨、代理 Fake-IP 误杀、隐形子模型调用）负责；
   - 可用 `python scripts/clean_local_logs.py --yes` 一键清理本地 trace 并原地截断 `/tmp/rep-*.log`。
 

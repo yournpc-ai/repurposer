@@ -28,6 +28,71 @@ import { defaultAudioBuses, videoAudioPlan } from "./video/audio-plan";
 
 const app = express();
 
+function traceContext(req: express.Request): Record<string, string> {
+  const ctx: Record<string, string> = {};
+  const map: Array<[string, string]> = [
+    ["x-request-id", "request_id"],
+    ["x-project-id", "project_id"],
+    ["x-turn-id", "turn_id"],
+    ["x-job-id", "job_id"],
+  ];
+  for (const [header, key] of map) {
+    const raw = req.header(header)?.trim();
+    if (raw) ctx[key] = raw.slice(0, 64);
+  }
+  return ctx;
+}
+
+function summarizeError(err: unknown): Record<string, string> {
+  if (err instanceof Error) {
+    const out: Record<string, string> = {
+      error_type: err.name || "Error",
+      error: err.message.replace(/\s+/g, " ").trim().slice(0, 800),
+    };
+    if (err.stack) {
+      out.stack = err.stack.split("\n").slice(0, 6).join(" | ").slice(0, 1000);
+    }
+    return out;
+  }
+  return { error: String(err).slice(0, 800) };
+}
+
+function logRender(level: "info" | "warn" | "error", event: string, fields: Record<string, unknown> = {}) {
+  const line = JSON.stringify({
+    ts: new Date().toISOString(),
+    level,
+    service: "render",
+    event,
+    ...fields,
+  });
+  if (level === "error") {
+    console.error(line);
+  } else {
+    console.log(line);
+  }
+}
+
+app.use((req, res, next) => {
+  if (req.method !== "POST") {
+    next();
+    return;
+  }
+  const started = Date.now();
+  const ctx = traceContext(req);
+  res.on("finish", () => {
+    const duration_ms = Date.now() - started;
+    const level = res.statusCode >= 500 ? "error" : res.statusCode >= 400 ? "warn" : "info";
+    logRender(level, "render_http_request", {
+      ...ctx,
+      method: req.method,
+      path: req.path,
+      status: res.statusCode,
+      duration_ms,
+    });
+  });
+  next();
+});
+
 app.use(
   "/cache",
   (_req, res, next) => {
@@ -122,7 +187,11 @@ app.post("/render-mp4", express.json({ limit: "32mb" }), async (req, res) => {
     );
     res.type("video/mp4").sendFile(path.basename(videoPath), { root: path.dirname(videoPath) });
   } catch (err) {
-    console.error("video_render_mp4_failed", { error: err });
+    logRender("error", "video_render_mp4_failed", {
+      ...traceContext(req),
+      frames: parsed.data.spec.duration_frames,
+      ...summarizeError(err),
+    });
     const failure = failureBody(err);
     res.status(failure.status).json(failure.body);
   }
@@ -176,7 +245,11 @@ app.post("/runtime-bundle", express.json({ limit: "32mb" }), async (req, res) =>
       manifest, audio_events: audioEvents,
     });
   } catch (error) {
-    console.error("runtime_bundle_failed", { error });
+    logRender("error", "runtime_bundle_failed", {
+      ...traceContext(req),
+      frames: parsed.data.spec.duration_frames,
+      ...summarizeError(error),
+    });
     const failure = failureBody(error);
     res.status(failure.status).json(failure.body);
   }
@@ -271,7 +344,11 @@ app.post("/preview-frames", async (req, res) => {
     const {spec, frames, audio_buses, max_dimension} = parsed.data;
     res.json(await captureFrames(spec, frames, audio_buses, max_dimension ?? 640));
   } catch (err) {
-    console.error("video_review_failed", {error: err});
+    logRender("error", "video_review_failed", {
+      ...traceContext(req),
+      frames_requested: parsed.data.frames.length,
+      ...summarizeError(err),
+    });
     const failure = failureBody(err);
     res.status(failure.status).json(failure.body);
   }
@@ -296,7 +373,11 @@ app.post("/preview", async (req, res) => {
     );
     res.type("video/mp4").sendFile(path.basename(videoPath), { root: path.dirname(videoPath) });
   } catch (err) {
-    console.error("video_preview_failed", { error: err });
+    logRender("error", "video_preview_failed", {
+      ...traceContext(req),
+      frames: parsed.data.spec.duration_frames,
+      ...summarizeError(err),
+    });
     const failure = failureBody(err);
     res.status(failure.status).json(failure.body);
   }
@@ -338,7 +419,13 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
     await uploadFile(video.put_url, videoPath, video.content_type, video.create_only, video.upload_id);
     res.json({ ok: true, video: video.key });
   } catch (err) {
-    console.error("video_render_failed", { render_id, error: err });
+    logRender("error", "video_render_failed", {
+      ...traceContext(req),
+      render_id,
+      path: req.path,
+      frames: parsed.data.spec.duration_frames,
+      ...summarizeError(err),
+    });
     const failure = failureBody(err);
     res.status(failure.status).json(failure.body);
   }
@@ -347,5 +434,5 @@ app.post(["/render", "/prepare-export", "/upload"], async (req, res) => {
 const endpoint = PORT;
 app.listen(endpoint, (error?: Error) => {
   if (error) throw error;
-  console.log(`[render] video render service on ${endpoint}`);
+  logRender("info", "render_service_listening", { port: endpoint });
 });

@@ -92,9 +92,11 @@ async def _call_render_synthesize_sfx(spec: dict[str, Any]) -> dict[str, Any]:
         "seed": spec["seed"],
         **({"graph": spec["graph"]} if spec.get("graph") is not None else {}),
     }
+    from app.observability import trace_headers
+
     try:
         async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
-            resp = await client.post(endpoint, json=payload)
+            resp = await client.post(endpoint, json=payload, headers=trace_headers())
     except Exception as exc:  # noqa: BLE001
         raise SfxSynthesisError(f"SFX render service unreachable: {exc}") from exc
     if resp.status_code != 200:

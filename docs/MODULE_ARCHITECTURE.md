@@ -16,6 +16,7 @@ Studio 经项目会话向 Agent 提交用户意图。Agent 通过原生 Tool Cal
 | 独立后台业务 | 上传素材处理、旁白对齐、社交发布、发布异常邮件、支付告警及 staging 清理 | app/worker.py、app/pipeline、app/distribution、app/platform |
 | 资金与账户 | 账户、LoginSession、用户设置、权限、配置、Wallet 与 CreditTransaction；钱包写入使用原生 Job 幂等键 | app/platform/billing.py、app/platform/routes.py |
 | 模板与 Skill 创作参考 | 一等 `CompositionTemplate`（`composition_templates` 表，与 `SkillVersion` 解耦；脱敏并审核保留含 Wave B 贴纸在内的公开资产、按页聚合 `pages` 与跨页 `source_group`，经原生 `instantiate_template` 工具一键克隆换料成稿）；外部/内置 Skill 固定版本和权限 | app/templates/service.py、app/templates/routes.py、app/skills/templatize.py、app/skills、app/tools/video |
+| 可观测与排障 | `structlog` 统一 JSON 日志、全链路 `request_id`/`project_id`/`turn_id`/`job_id` 透传、轻量 Turn Trace 私有对象存储归档及一键项目诊断 CLI | app/observability.py、app/providers/llm/turn_trace.py、apps/render/src/server.ts、apps/api/scripts/diagnose_project.py |
 | Studio | 按持久消息与领域 ID 呈现工具、授权和成片。Live Workbench 按版本挂载沙箱 iframe | apps/web/src/components/chat、apps/web/src/components/workbench |
 
 ## 执行权与事务

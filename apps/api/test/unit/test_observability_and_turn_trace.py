@@ -1,0 +1,158 @@
+"""Unit tests for unified structured logging, correlation context, and production turn-trace archiving."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+from uuid import uuid4
+
+import pytest
+import structlog
+
+from app.metering import bind_conversation_turn
+from app.observability import (
+    bind_log_context,
+    clear_log_context,
+    configure_logging,
+    get_log_context,
+    new_request_id,
+    scoped_log_context,
+    trace_headers,
+)
+from app.providers.llm import turn_trace
+
+
+def test_structured_json_logging_and_scoped_context(monkeypatch):
+    clear_log_context()
+    buf = io.StringIO()
+    monkeypatch.setattr("sys.stdout", buf)
+    configure_logging("api", log_format="json", log_level="INFO", force=True)
+
+    req_id = new_request_id("req-abc_123")
+    assert req_id == "req-abc_123"
+    assert len(new_request_id(None)) == 12
+
+    bind_log_context(request_id=req_id, user_id="u-1")
+    with scoped_log_context(project_id="p-42", turn_id="t-99"):
+        assert trace_headers() == {
+            "X-Request-Id": "req-abc_123",
+            "X-Project-Id": "p-42",
+            "X-Turn-Id": "t-99",
+        }
+        assert trace_headers(job_id="j-7")["X-Job-Id"] == "j-7"
+        structlog.get_logger("test.obs").info("video_step_ok", clips=5)
+        logging.getLogger("test.stdlib").warning("stdlib_warning_seen")
+
+    # Nested keys unbound, outer keys preserved
+    ctx_after = get_log_context()
+    assert ctx_after == {"request_id": "req-abc_123", "user_id": "u-1"}
+    clear_log_context()
+
+    lines = [json.loads(line) for line in buf.getvalue().splitlines() if line.strip()]
+    assert len(lines) == 2
+    first, second = lines
+    assert first["service"] == "api"
+    assert first["event"] == "video_step_ok"
+    assert first["request_id"] == "req-abc_123"
+    assert first["user_id"] == "u-1"
+    assert first["project_id"] == "p-42"
+    assert first["turn_id"] == "t-99"
+    assert first["clips"] == 5
+    assert second["service"] == "api"
+    assert second["event"] == "stdlib_warning_seen"
+    assert second["project_id"] == "p-42"
+
+
+def test_bind_conversation_turn_propagates_log_context():
+    clear_log_context()
+    bind_log_context(request_id="req-outer")
+    conv_id, turn_id, proj_id = uuid4(), uuid4(), uuid4()
+    with bind_conversation_turn(conversation_id=conv_id, turn_id=turn_id, project_id=proj_id):
+        ctx = get_log_context()
+        assert ctx["request_id"] == "req-outer"
+        assert ctx["conversation_id"] == str(conv_id)
+        assert ctx["turn_id"] == str(turn_id)
+        assert ctx["project_id"] == str(proj_id)
+    assert get_log_context() == {"request_id": "req-outer"}
+    clear_log_context()
+
+
+@pytest.mark.asyncio
+async def test_turn_trace_archives_redacted_jsonl_to_storage_without_local_file(monkeypatch):
+    uploaded: list[tuple[str, bytes]] = []
+
+    async def fake_upload(key: str, payload: bytes) -> None:
+        uploaded.append((key, payload))
+
+    monkeypatch.setattr(turn_trace, "_trace_path", lambda: None)
+    monkeypatch.setattr(turn_trace, "_storage_archive_enabled", lambda: True)
+    monkeypatch.setattr(turn_trace, "_upload_trace_bytes", fake_upload)
+
+    conv_id, turn_id, proj_id = uuid4(), uuid4(), uuid4()
+    with bind_conversation_turn(conversation_id=conv_id, turn_id=turn_id, project_id=proj_id):
+        turn_trace.record_prompt_assembly(
+            iteration=1,
+            agent="video_editor",
+            template_files=["video_editor.j2"],
+            context_sources={"system": 1200},
+            project_resources={"assets": 3},
+            offered_tools=["preview", "export_video"],
+        )
+        turn_trace.record_tool_span(
+            iteration=1,
+            tool_call_id="tc_1",
+            tool_name="preview",
+            args_summary={
+                "api_key": "sk-secret-must-redact",
+                "signed_url": "https://bucket.example.com/a.mp4?X-Tos-Signature=deadbeef",
+                "inline": "data:image/png;base64,AAAA",
+            },
+            duration_ms=420,
+            ok=False,
+            error={"message": "renderer timeout"},
+        )
+        turn_trace.finalize_turn_trace(outcome="completed", total_iterations=1, credits_delta=-12)
+
+    # Flush scheduled fire-and-forget upload task
+    if turn_trace._pending_uploads:
+        await asyncio.gather(*list(turn_trace._pending_uploads))
+
+    assert len(uploaded) == 1
+    key, payload = uploaded[0]
+    assert key.startswith("_traces/turns/")
+    assert f"/{proj_id}/{turn_id}.jsonl" in key
+
+    events = [json.loads(line) for line in payload.decode("utf-8").splitlines() if line.strip()]
+    assert [e["event"] for e in events] == ["prompt_assembly", "tool_span", "turn_summary"]
+    raw_text = payload.decode("utf-8")
+    assert "sk-secret-must-redact" not in raw_text
+    assert "deadbeef" not in raw_text
+    assert events[-1]["tool_count"] == 1
+    assert events[-1]["tool_errors"] == 1
+    assert events[-1]["credits_delta"] == -12
+
+
+def test_turn_trace_local_file_mode_unchanged(tmp_path, monkeypatch):
+    trace_file = tmp_path / "wire.jsonl"
+    monkeypatch.setattr(turn_trace, "_trace_path", lambda: trace_file)
+    monkeypatch.setattr(turn_trace, "_storage_archive_enabled", lambda: False)
+
+    conv_id, turn_id, proj_id = uuid4(), uuid4(), uuid4()
+    with bind_conversation_turn(conversation_id=conv_id, turn_id=turn_id, project_id=proj_id):
+        turn_trace.record_prompt_assembly(
+            iteration=1,
+            agent="video_editor",
+            template_files=["video_editor.j2"],
+            context_sources={"system": 500},
+            project_resources={},
+            offered_tools=["preview"],
+        )
+        turn_trace.finalize_turn_trace(outcome="completed", total_iterations=1)
+
+    turn_jsonl = tmp_path / "turns" / str(conv_id) / f"{turn_id}.jsonl"
+    summary_md = turn_jsonl.with_suffix(".summary.md")
+    assert turn_jsonl.exists()
+    assert summary_md.exists()
+    assert f"# Turn {turn_id}" in summary_md.read_text(encoding="utf-8")

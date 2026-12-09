@@ -828,7 +828,13 @@ _RUNTIME_AUDIENCE = "runtime-bundle-v1"
 
 
 async def _runtime_render_client():
-    async with httpx.AsyncClient(base_url=settings.render_url.removesuffix("/render"), timeout=120) as client:
+    from app.observability import trace_headers
+
+    async with httpx.AsyncClient(
+        base_url=settings.render_url.removesuffix("/render"),
+        timeout=120,
+        headers=trace_headers(),
+    ) as client:
         yield client
 
 

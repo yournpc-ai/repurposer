@@ -47,6 +47,12 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("LLM_TRACE_PATH", "MINIMAX_JOURNEY_TRACE"),
     )
+    # Unified structured logging (app/observability.py) and lightweight
+    # production per-turn trace archiving to private object storage.
+    log_format: Literal["auto", "json", "console"] = "auto"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    turn_trace_storage_enabled: bool = True
+    turn_trace_storage_prefix: str = "_traces/turns"
 
     # Operator-managed Skill releases. Each path points to the installed
     # package directory. Keep release directories immutable after activation.

@@ -87,6 +87,9 @@ async def get_current_user(
                 detail="Invalid or expired token",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        from app.observability import bind_log_context
+
+        bind_log_context(user_id=user.id)
         return user
 
 
@@ -109,6 +112,9 @@ async def get_current_user_required(
                 detail="Invalid or expired token",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        from app.observability import bind_log_context
+
+        bind_log_context(user_id=user.id)
         return user
 
 

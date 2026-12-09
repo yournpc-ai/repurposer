@@ -84,9 +84,15 @@ class SceneProgramArgs(BaseModel):
 async def audited_program(args: SceneProgramArgs) -> dict:
     digest = hashlib.sha256(args.source.encode()).hexdigest()
     endpoint = settings.render_url.removesuffix("/render") + "/audit-scene-program"
+    from app.observability import trace_headers
+
     try:
         async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
-            response = await client.post(endpoint, json={"kind": args.kind, "source": args.source})
+            response = await client.post(
+                endpoint,
+                json={"kind": args.kind, "source": args.source},
+                headers=trace_headers(),
+            )
             if response.status_code == 422:
                 raise ValueError(f"Scene program audit rejected the drawing: {response.json()['error']}")
             response.raise_for_status()
