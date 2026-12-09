@@ -44,7 +44,7 @@
 ## 3. 提示词组织、过程说明与本地取证 Trace
 
 - **视频编辑系统提示词（`apps/api/app/prompts/chat/video_editor.j2`）**：`assemble_video_round` 复用 `_identity_menu.j2`、`_interaction_constitution.j2`、`_pending_question.j2` 与 `_markdown_speech.j2`，以轻量 XML 区块承载三大创作铁律：
-  1. **`<workflow_spine>` 两拍直出导演流程（中英文同等生效）**：① 摸底读证并一轮 `ask_user`（1–4 题，支持 Dropzone 补料与音频试听）把方向一次问清；② 用户答完后不再额外拦停等分幕表二次审批，直接 `freeze_director_ledger` 定盘、全力制作、整片 `preview()` + `review_video()` 审片并自动 `export_video()` 交付成片（仅当用户明确要求“先看分镜脚本再剪”时才 `answer(awaiting_approval=true)` 停下）。
+  1. **`<workflow_spine>` 三拍导演流程（中英文同等生效）**：① 摸底读证并一轮 `ask_user`（1–4 题，支持 Dropzone 补料与音频试听）确认关键分叉；② 动刀配音/抠像/批量搭轨前，先呈交完整分幕故事与镜头运动编排表并调用 `answer(awaiting_approval=true)` 请用户确认；③ 获批后全力制作、整片 `preview()` + `review_video()` 审片并直接 `export_video()` 自动交付成片（用户首句自带完整分幕定稿、明确跳过确认或局部续改除外）。
   2. **`<cinema_motion_taste>` 反 PPT 电影动态品位**：确立「势能过程 + 落定海报（Hero Hold）」双标尺，杜绝多幕固定左上角页眉、元素入场后钉死 3–4 秒及通篇 `crossfade` 翻页，强调速度反差、景别呼吸与空间连续性。
   3. **画面来源三级优先级（原生引擎优先，付费生成精准兜底）**：① 真实素材、资产库引用、官网高清实采与 `capture_web` 真实交互录屏、可用授权图库；② 原生代码引擎（HTML/SVG/D3/Canvas2D/WebGL + 动态排版 + 蒙版/转场/J-L Cut/光影）直出 B-roll、J/L-Cut 承接与质感画面；③ 仅当用户明确要求，或关键叙事确需真实摄影级人物/食物/自然/实物运镜且原生引擎无法胜任时，才精准调用 `generate_video` / `generate_image`（通常只做 1–3 个核心主角空镜；严禁用粗糙 2D 简笔画硬画真人实物，或拿官网丑陋页脚充当视觉主体）。
   - 工具 Schema 经 `compact_json_schema()` 去冗压缩后直传模型；动态尾部投影 `director_ledger`、`current_roadmap`、限长 12 条的紧凑 `already_saved_this_turn` 与面向全球的通用 `reply_language_rule`（严格跟随用户当前消息语种），并对旧失败工具与被覆盖的程序源码做 `observation_tail` 压缩；`tool_loop.py` 在 `soft_landing` 收尾时保留 `export_video`、`status_paired_batch` 遵守 `prose_handled` 防双发正文。
