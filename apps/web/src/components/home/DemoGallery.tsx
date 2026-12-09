@@ -192,6 +192,8 @@ export function DemoCard({ demo, onSelect }: { demo: Demo; onSelect: (demo: Demo
   )
 }
 
+const shelfFrame = "@container grid gap-3 rounded-2xl border border-border-subtle bg-muted p-2 md:p-3"
+
 function DemoShelf({ demos, onSelect, overview = false, twoRows = false }: {
   demos: Demo[]
   onSelect: (demo: Demo) => void
@@ -234,10 +236,11 @@ function DemoShelf({ demos, onSelect, overview = false, twoRows = false }: {
   }
 
   return (
-    <div className="@container relative">
+    <div className="relative">
       <div
         ref={track}
-        className={`no-scrollbar grid gap-3 rounded-lg md:select-none md:overflow-x-auto md:overscroll-x-contain ${overview ? "overflow-x-auto overscroll-x-contain" : ""}`}
+        data-demo-two-rows={rows.length > 1 || undefined}
+        className={`${shelfFrame} no-scrollbar md:select-none md:overflow-x-auto md:overscroll-x-contain ${overview ? "overflow-x-auto overscroll-x-contain" : ""}`}
         onPointerDown={(event) => {
           dragged.current = false
           if (event.pointerType === "mouse" && event.button === 0 && (edges.back || edges.next)) {
@@ -310,12 +313,12 @@ function ShelfSkeleton() {
           <Skeleton height="100%" radius={999} />
         </div>
       </div>
-      <div className="grid gap-3 pt-3 pb-2 md:pt-5">
+      <div className={`${shelfFrame} mt-3 mb-2 md:mt-5`} data-demo-two-rows>
         {[
           "grid-cols-[1fr_1.6fr] md:grid-cols-[1fr_1.6fr_1.6fr_1fr]",
           "grid-cols-[1.6fr_1fr] md:grid-cols-[1.6fr_1fr_1fr_1.6fr]",
         ].map(columns => (
-          <div key={columns} className={`grid h-36 gap-3 md:h-[15rem] ${columns}`}>
+          <div key={columns} className={`grid h-[var(--demo-overview-height)] gap-3 md:h-[var(--demo-row-height)] ${columns}`}>
             {[0, 1, 2, 3].map(index => (
               <div key={index} className={index >= 2 ? "hidden md:block" : undefined}>
                 <Skeleton height="100%" radius="var(--radius-lg)" />

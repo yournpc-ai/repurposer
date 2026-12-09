@@ -159,6 +159,10 @@
 }
 
 /* A shared row height keeps every video in its native aspect ratio. */
+[data-demo-two-rows] > div {
+  --demo-row-height: 16.25rem;
+  --demo-overview-height: min(56.25cqw, 32svh, 15rem);
+}
 [data-demo-row="portrait"] {
   --demo-row-height: min(62svh, clamp(20rem, 50cqw, 28rem));
   --demo-overview-height: min(38svh, 18rem);
