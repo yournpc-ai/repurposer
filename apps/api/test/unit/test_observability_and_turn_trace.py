@@ -176,3 +176,24 @@ def test_review_video_preview_contract_has_version_id():
     editor_src = Path("/Users/sylas/repurposer/apps/api/app/chat/editor.py").read_text(encoding="utf-8")
     assert '"version_id": str(version_id),' in seats_src
     assert 'before.get("version_id") or before.get("composition_version_id")' in editor_src
+
+
+@pytest.mark.asyncio
+async def test_track_insert_source_accepts_burst_source_item():
+    from types import SimpleNamespace
+    from app.chat.editor import BurstSourceItem, _track_insert_source
+
+    sid = uuid4()
+    owner_id = uuid4()
+    proj_id = uuid4()
+    snap = SimpleNamespace(
+        id=sid, owner_id=owner_id, origin_project_id=proj_id, kind="video", storage_key="k", duration_ticks=3600
+    )
+
+    class _FakeDB:
+        async def get(self, _model, _id):
+            return snap
+
+    item = BurstSourceItem(source_id=sid, source_start_seconds=0.5)
+    got = await _track_insert_source(_FakeDB(), SimpleNamespace(id=proj_id, user_id=owner_id), item, {})
+    assert got is snap

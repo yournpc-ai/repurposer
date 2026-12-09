@@ -2056,7 +2056,7 @@ async def _track_insert_source(db, project, args, sources):
     """Pin a repeated asset or library sample only once during this call."""
     from app.models.tables import SourceSnapshot
 
-    is_visual = isinstance(args, InsertVisualArgs)
+    is_visual = isinstance(args, (InsertVisualArgs, BurstSourceItem))
     reference = args.asset_id if is_visual else (args.music_id or args.sfx_slug)
     key = (type(args), args.source_id, reference)
     if key in sources:
