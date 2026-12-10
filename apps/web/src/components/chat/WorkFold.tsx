@@ -45,11 +45,11 @@ function formatStepSummary(value: unknown, zh: boolean): string {
   return parts.join(" · ")
 }
 
-function RunRow({ run }: { run: ActionRun }) {
+function RunRow({ run, allowLive = true }: { run: ActionRun; allowLive?: boolean }) {
   const { t, i18n } = useTranslation()
   const zh = (i18n?.language || "").toLowerCase().startsWith("zh")
-  const live = run.status === "running" || run.status === "thinking"
-  const label = run.status === "thinking" ? t("chat.thinking") : run.active_label || run.summary
+  const live = allowLive && (run.status === "running" || run.status === "thinking")
+  const label = live && run.status === "thinking" ? t("chat.thinking") : live ? run.active_label || run.summary : run.summary
   return (
     <div data-slot="action-run" data-status={run.status}>
       <ThinkingState
@@ -139,7 +139,7 @@ function WorkEntry({
   collapsed: boolean
   stopped: boolean
 }) {
-  if (item.kind === "action_run") return <RunRow run={item} />
+  if (item.kind === "action_run") return <RunRow run={item} allowLive={false} />
   if (item.kind === "inline_ask")
     return (
       <div data-slot="inline-ask" className="text-sm text-muted-foreground">

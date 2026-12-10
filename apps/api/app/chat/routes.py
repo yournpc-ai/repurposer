@@ -747,6 +747,7 @@ def _resume_stream(user_id, conversation_id, ui_language):
             intent = dict(opening.intent or {})
             intent.pop("stop_requested_at", None)
             intent.pop("focus", None)
+            intent.pop("focus_seq", None)
             if steps := intent.get("steps"):
                 intent["steps"] = [
                     {**s, "status": "in_progress"} if s["status"] in ("failed", "stopped") else s

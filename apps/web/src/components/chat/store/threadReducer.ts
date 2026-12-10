@@ -73,6 +73,7 @@ export type Frame = {
   turn?: Turn
   item?: WorkItem
   work_meta?: Partial<Omit<Work, "items">>
+  work_item_ids?: string[]
   reply_delta?: { offset: number; text: string; meta: Omit<Reply, "text"> } | null
 } & Partial<Pick<Turn, "status" | "delivery" | "active_dock">>
 
@@ -128,6 +129,7 @@ export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
     seq,
     item,
     work_meta,
+    work_item_ids,
     reply_delta,
     conversation_id: _conversation,
     ...patch
@@ -137,16 +139,20 @@ export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
   const previous = turns[index]
   if (seq < previous.seq) return turns
   const next: Turn = turn ?? { ...previous, ...patch, seq }
-  if (work_meta) {
+  if (work_meta || Array.isArray(work_item_ids)) {
     let items = previous.work?.items ?? []
     if (item)
       items = items.some((i) => i.id === item.id)
         ? items.map((i) => (i.id === item.id ? item : i))
         : [...items, item]
+    if (Array.isArray(work_item_ids)) {
+      const allowed = new Set(work_item_ids)
+      items = items.filter((i) => allowed.has(i.id))
+    }
     if (item?.kind === "note" && previous.final_reply?.streaming && previous.final_reply.message_id === item.id) {
       delete next.final_reply
     }
-    next.work = { collapsed: false, elapsed_ms: 0, ...previous.work, ...work_meta, items }
+    next.work = { collapsed: false, elapsed_ms: 0, ...previous.work, ...(work_meta ?? {}), items }
   }
   if (reply_delta === null) delete next.final_reply
   else if (reply_delta) {

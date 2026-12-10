@@ -124,3 +124,36 @@ it("typewrites live interim notes when not hydrated and freezes on Stop", () => 
   fireEvent.click(dom.getByRole("button", { name: "Worked for 1s" }))
   expect(dom.container.querySelector('[data-stage-note="true"]')?.textContent).toBe(full)
 })
+
+it("never renders two live shimmering rows even if a non-tail action_run carries stale running status", () => {
+  const work: NonNullable<Turn["work"]> = {
+    items: [
+      {
+        kind: "action_run",
+        id: "run:stale",
+        status: "running",
+        active_label: "Reading the site",
+        summary: "Browse website",
+        calls: [],
+        started_at_ms: Date.now() - 8000,
+        elapsed_ms: 8000,
+      },
+      {
+        kind: "action_run",
+        id: "run:tail",
+        status: "thinking",
+        summary: "Find voices",
+        calls: [],
+        started_at_ms: Date.now() - 2000,
+        elapsed_ms: 2000,
+      },
+    ],
+    collapsed: false,
+    started_at_ms: Date.now() - 8000,
+    elapsed_ms: 8000,
+  }
+  const dom = render(<WorkFold status="working" work={work} />)
+  expect(dom.container.querySelectorAll(".ui-thinkc__shimmer")).toHaveLength(1)
+  expect(dom.getByText("Thinking").className).toContain("shimmer")
+  expect(dom.getByText("Browse website").className).not.toContain("shimmer")
+})

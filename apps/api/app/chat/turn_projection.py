@@ -84,10 +84,16 @@ def action_label(tool, zh, key=None):
     return "编辑作品" if zh else "Edit the project"
 
 
-def append_call(items, row_id, frame, start, zh):
+def append_call(items, row_id, frame, start, zh, *, run_id=None):
     if not items or items[-1]["kind"] != "action_run":
         items.append(
-            {"kind": "action_run", "id": row_id, "started_at_ms": start, "elapsed_ms": 0, "calls": []}
+            {
+                "kind": "action_run",
+                "id": run_id or row_id,
+                "started_at_ms": start,
+                "elapsed_ms": 0,
+                "calls": [],
+            }
         )
     run = items[-1]
     label = action_label(frame.get("tool_name") or frame.get("key") or "", zh, key=frame.get("key"))
@@ -224,6 +230,8 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
     items, blocks, cards, candidates = [], [], {}, {}
     steps, waited = meta.get("steps"), 0
     work_finished = None
+    run_anchor = str(opening.id)
+    last_boundary_seq = opening.seq or 0
     media = {}
     represented = set()
     for row in rows:
@@ -262,10 +270,12 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 if key in media and key[1]:
                     frame = {**frame, **media[key]}
                     represented.add(key)
-                append_call(items, mid, frame, at, zh)
+                append_call(items, mid, frame, at, zh, run_id=f"run:{run_anchor}")
         elif kind == "interim_prose":
             seal(items)
             items.append({"id": mid, "kind": "note", "text": row.content})
+            run_anchor = mid
+            last_boundary_seq = max(last_boundary_seq, row.seq or 0)
         elif kind == "candidates_log":
             for event in intent["events"]:
                 if event.get("kind") == "stock_set":
@@ -304,6 +314,8 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                     )
                     waited += max(0, milliseconds(row.answer["answered_at"]) - at)
                 items.append(item)
+                run_anchor = mid
+                last_boundary_seq = max(last_boundary_seq, row.seq or 0)
             else:
                 work_finished = (
                     milliseconds(intent["reply_started_at"]) if intent.get("reply_started_at") else at
@@ -321,7 +333,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         elif intent.get("editor_media") and (intent.get("media_job") or intent.get("export_job")):
             key = (intent.get("tool"), intent.get("native_call_id"))
             if key not in represented:
-                append_call(items, mid, media[key], at, zh)
+                append_call(items, mid, media[key], at, zh, run_id=f"run:{run_anchor}")
             if opening.turn_state != "refused" and not intent.get("media_result") and turn["status"] == "completed":
                 turn["status"] = "working"
         elif (
@@ -369,10 +381,13 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         collapsed = status in ("completed", "streaming_final") or (
             status == "awaiting_user_reply" and not inline
         )
+        focus_seq = meta.get("focus_seq")
+        focus_fresh = focus_seq is None or focus_seq > last_boundary_seq
         if status != "working":
             seal(items, {"stopped": "stopped", "failed": "failed"}.get(status, "done"))
         elif (
             meta.get("focus")
+            and focus_fresh
             and items
             and items[-1]["kind"] == "action_run"
             and items[-1]["status"] == "running"
@@ -471,24 +486,28 @@ def turn_changes(previous, current):
     """Emit idempotent item updates and Unicode-offset text deltas in render order."""
     old_work, work = previous.get("work") or {}, current.get("work") or {}
     old_items = {item["id"]: item for item in old_work.get("items", [])}
+    current_items = work.get("items", [])
+    current_ids = [item["id"] for item in current_items]
+    removed = bool(set(old_items) - set(current_ids))
     timing = {k: work[k] for k in ("collapsed", "elapsed_ms", "started_at_ms") if k in work}
+    prune = {"work_item_ids": current_ids} if removed else {}
     state = {"status": current["status"]}
     changed = False
-    for item in work.get("items", []):
+    for item in current_items:
         prior = old_items.get(item["id"])
         if prior != item:
             changed = True
             yield (
                 "work.item.append" if prior is None else "work.item.update",
-                {"item": item, "work_meta": timing, **state},
+                {"item": item, "work_meta": timing, **prune, **state},
             )
     if old_work.get("steps") != work.get("steps"):
         changed = True
-        yield "work.steps.update", {"work_meta": {**timing, "steps": work.get("steps", [])}, **state}
+        yield "work.steps.update", {"work_meta": {**timing, "steps": work.get("steps", [])}, **prune, **state}
     if work.get("collapsed") and not old_work.get("collapsed"):
-        yield "work.collapse", {"work_meta": timing, **state}
-    elif not changed and work and old_work != work:
-        yield "work.item.update", {"work_meta": timing, **state}
+        yield "work.collapse", {"work_meta": timing, **prune, **state}
+    elif (removed or (work and old_work != work)) and not changed:
+        yield "work.item.update", {"work_meta": timing, **prune, **state}
     if previous.get("delivery") != current.get("delivery"):
         yield "delivery.set", {"delivery": current.get("delivery"), **state}
     before, reply = previous.get("final_reply"), current.get("final_reply")

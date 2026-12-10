@@ -1461,6 +1461,7 @@ class PlanTurn:
 
                 opening_intent["revision_seq"] = await alloc_message_seq(opening.conversation_id, focus_db)
                 opening_intent["focus"] = clean
+                opening_intent["focus_seq"] = opening_intent["revision_seq"]
                 opening.intent = opening_intent
                 await focus_db.commit()
             if self.on_row_append:

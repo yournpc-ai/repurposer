@@ -64,3 +64,36 @@ it("freezes empty work at Stop and preserves the first-token duration if already
   })
   expect(threadReducer([streaming], stop)[0].work?.elapsed_ms).toBe(1250)
 })
+
+it("prunes folded ghost work items idempotently via work_item_ids without polluting work state", () => {
+  const ghost = {
+    kind: "action_run" as const,
+    id: "run:ghost",
+    calls: [],
+    summary: "Find music",
+    status: "running" as const,
+    elapsed_ms: 0,
+    started_at_ms: 1000,
+  }
+  const real = {
+    kind: "action_run" as const,
+    id: "run:real",
+    calls: [],
+    summary: "Find voices",
+    status: "thinking" as const,
+    elapsed_ms: 500,
+    started_at_ms: 1500,
+  }
+  let turns = threadReducer([{ ...opening, work: { collapsed: false, elapsed_ms: 0, items: [ghost] } }], {
+    type: "frame",
+    frame: { turn_id: "t", seq: 2, item: real, work_meta: { elapsed_ms: 500 }, work_item_ids: ["run:real"] },
+  })
+  expect(turns[0].work?.items.map((i) => i.id)).toEqual(["run:real"])
+  expect("work_item_ids" in (turns[0].work ?? {})).toBe(false)
+
+  // Pruning all items down to [] empties work.items cleanly and idempotently.
+  const emptyFrame: Frame = { turn_id: "t", seq: 3, work_meta: { elapsed_ms: 600 }, work_item_ids: [] }
+  turns = threadReducer(turns, { type: "frame", frame: emptyFrame })
+  turns = threadReducer(turns, { type: "frame", frame: emptyFrame })
+  expect(turns[0].work?.items).toEqual([])
+})

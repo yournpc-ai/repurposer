@@ -360,3 +360,56 @@ def test_projection_uses_activity_variant_labels_and_hides_stock_candidates():
     assert runs[0]["summary"] == "浏览官网"
     assert runs[1]["summary"] == "分析品牌、检索配乐、检索音色、检索图库"
     assert "delivery" not in projected
+
+
+def test_stable_action_run_id_prevents_ghost_rows_on_first_call_failure_and_prunes_folded_runs():
+    opening = message(
+        1, 0,
+        {"focus": "Reading the OxValue site", "focus_seq": 3},
+        "Create a promo video", role="user", turn_state="in_flight",
+    )
+    note1 = message(2, 1, {"type": "interim_prose"}, "Pulling site first.")
+    browse = message(
+        3, 2,
+        {"type": "activity", "frame": {"tool_name": "prepare_video_materials", "status": "completed"}},
+    )
+    note2 = message(4, 5, {"type": "interim_prose"}, "Pulling music and voices.")
+    first_call = message(
+        5, 6,
+        {"type": "activity", "frame": {"tool_name": "search_music", "status": "active"}},
+    )
+    before = project_turn(
+        opening, [opening, note1, browse, note2, first_call],
+        latest=True, outputs={}, jobs={}, feedback={},
+    )
+    tail_before = before["work"]["items"][-1]
+    assert tail_before["id"] == f"run:{note2.id}"
+    # Old focus_seq (3) < note2.seq (4) must NOT overwrite the new segment's label.
+    assert tail_before["active_label"] == "Find music"
+
+    # First call fails validation and sibling succeeds -> ID stays stable, in-place update only.
+    first_call.intent["frame"]["status"] = "failed"
+    second_call = message(
+        6, 7,
+        {"type": "activity", "frame": {"tool_name": "search_voices", "status": "completed"}},
+    )
+    after = project_turn(
+        opening, [opening, note1, browse, note2, first_call, second_call],
+        latest=True, outputs={}, jobs={}, feedback={},
+    )
+    tail_after = after["work"]["items"][-1]
+    assert tail_after["id"] == tail_before["id"]
+    changes = list(turn_changes(before, after))
+    assert [name for name, _ in changes] == ["work.item.update"]
+    assert "work_item_ids" not in changes[0][1]
+
+    # When a whole earlier failed action_run is folded away across a boundary,
+    # turn_changes emits authoritative work_item_ids (including pruning to []).
+    solo_opening = message(1, 0, {}, "Make a video", role="user", turn_state="in_flight")
+    solo_fail = message(2, 1, {"type": "activity", "frame": {"tool_name": "search_music", "status": "active"}})
+    live_one = project_turn(solo_opening, [solo_opening, solo_fail], latest=True, outputs={}, jobs={}, feedback={})
+    solo_fail.intent["frame"]["status"] = "failed"
+    solo_fail.intent["frame"]["call_state"] = "not_executed"
+    emptied = project_turn(solo_opening, [solo_opening, solo_fail], latest=True, outputs={}, jobs={}, feedback={})
+    prune_events = list(turn_changes(live_one, emptied))
+    assert prune_events and prune_events[0][1]["work_item_ids"] == []
