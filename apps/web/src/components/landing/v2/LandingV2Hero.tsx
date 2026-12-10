@@ -1,6 +1,5 @@
 import { useNavigate } from "@tanstack/react-router"
-import { useEffect, useState } from "react"
-import { createPortal } from "react-dom"
+import { useEffect, useRef, useState } from "react"
 
 import { Play, X } from "@/components/ui/icons"
 import { useAuth } from "@/lib/auth-context"
@@ -10,19 +9,18 @@ export function LandingV2Hero() {
   const { copy } = useLandingV2Copy()
   const { isAuthenticated, setLoginOpen } = useAuth()
   const navigate = useNavigate()
+  const dialog = useRef<HTMLDialogElement>(null)
   const [promoOpen, setPromoOpen] = useState(false)
 
   useEffect(() => {
-    if (!promoOpen) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPromoOpen(false)
-    }
+    const modal = dialog.current
+    if (!promoOpen || !modal) return
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
-    window.addEventListener("keydown", onKey)
+    modal.showModal()
     return () => {
+      modal.close()
       document.body.style.overflow = prevOverflow
-      window.removeEventListener("keydown", onKey)
     }
   }, [promoOpen])
 
@@ -35,111 +33,92 @@ export function LandingV2Hero() {
   }
 
   return (
-    <section className="pt-[100px] pb-12 lg:pt-[140px] lg:pb-[60px]">
+    <section className="pt-12 pb-10 md:pt-16 lg:py-16 xl:py-20">
       <div className="lv2-container">
         <div className="lv2-inner">
-          <div className="flex flex-col justify-between gap-10 lg:flex-row lg:items-end">
-            {/* Left-aligned Devin-proportioned Hero lockup */}
-            <div className="max-w-[680px]">
-              <h1 className="font-display text-[32px] leading-[1.2] font-normal tracking-[-0.03em] text-balance text-foreground md:text-[36px]">
+          <div className="grid items-center gap-8 md:grid-cols-[minmax(0,1fr)_42%] lg:gap-12 xl:gap-16">
+            <div className="min-w-0">
+              <h1 className="font-display text-[clamp(1.75rem,4vw,2.625rem)] leading-[1.15] font-medium tracking-[-0.04em] text-balance text-foreground">
                 {copy.hero.title}
               </h1>
-              <p className="mt-4 max-w-[58ch] text-[15.5px] leading-[1.6] tracking-[-0.01em] text-[var(--lv2-muted)]">
+              <p className="mt-4 max-w-[56ch] text-pretty text-[15.5px] leading-[1.6] tracking-[-0.01em] text-[var(--lv2-muted)]">
                 {copy.hero.subtitle}
               </p>
-              <div className="mt-7 flex flex-wrap items-center gap-[10px]">
+              <div className="mt-7 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={handlePrimary}
-                  className="inline-flex h-[42px] items-center justify-center rounded-full bg-foreground px-5 text-[16px] font-normal tracking-[-0.01em] text-background transition-opacity hover:opacity-88 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="inline-flex h-11 items-center justify-center rounded-full bg-foreground px-5 text-[16px] font-normal tracking-[-0.01em] text-background transition-opacity hover:opacity-88 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   {copy.hero.primaryCta}
                 </button>
                 <a
                   href="#films"
-                  className="inline-flex h-[42px] items-center justify-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-5 text-[16px] font-normal tracking-[-0.01em] text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="inline-flex h-11 items-center justify-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-5 text-[16px] font-normal tracking-[-0.01em] text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   {copy.hero.secondaryCta}
                 </a>
               </div>
             </div>
 
-            {/* Right-aligned floating promo film card — opens sound-on Lightbox */}
             <button
               type="button"
+              aria-haspopup="dialog"
+              aria-label={`${copy.hero.promoTitle} · ${copy.hero.promoDuration}`}
               onClick={() => setPromoOpen(true)}
-              className="group inline-flex w-fit max-w-full items-center gap-3.5 rounded-[14px] border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)] p-2 pr-5 text-left transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:mb-1"
+              className="group relative isolate aspect-video w-full overflow-hidden rounded-2xl bg-[var(--lv2-wash)] text-white ring-1 ring-inset ring-[var(--lv2-card-border)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
             >
-              <div className="relative h-[52px] w-[78px] shrink-0 overflow-hidden rounded-[8px] bg-black">
-                <img
-                  src={copy.hero.promoPosterUrl}
-                  alt=""
-                  className="h-full w-full object-cover opacity-90 transition-transform duration-300 group-hover:scale-105"
-                />
-                <span className="absolute inset-0 grid place-items-center bg-black/25 text-white">
-                  <Play className="ml-0.5 size-3.5 fill-current" />
-                </span>
-              </div>
-              <div className="min-w-0">
-                <p className="text-[11px] font-medium tracking-[0.04em] uppercase text-[var(--lv2-subtle)]">
-                  {copy.hero.promoTag}
-                </p>
-                <p className="mt-0.5 text-[14px] leading-[1.3] font-medium text-foreground">
+              <img
+                src={copy.hero.promoPosterUrl}
+                alt=""
+                fetchPriority="high"
+                className="absolute inset-0 size-full object-cover motion-safe:transition-[filter] motion-safe:duration-300 group-hover:brightness-95"
+              />
+              <span className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-2 lg:inset-x-4 lg:bottom-4">
+                <span className="inline-flex h-9 items-center gap-2 rounded-full bg-black/80 px-4 text-[13px] font-medium backdrop-blur-sm transition-colors group-hover:bg-black lg:h-10 lg:text-sm">
+                  <Play aria-hidden="true" className="size-3.5 fill-current" />
                   {copy.hero.promoTitle}
-                </p>
-                <p className="mt-0.5 truncate text-[12px] leading-[1.35] text-[var(--lv2-muted)]">
-                  {copy.hero.promoSubtitle}
-                </p>
-              </div>
+                </span>
+                <span className="rounded-md bg-black/70 px-2 py-1 text-xs font-medium tabular-nums">
+                  {copy.hero.promoDuration}
+                </span>
+              </span>
             </button>
           </div>
         </div>
       </div>
 
-      {promoOpen &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={copy.hero.promoTitle}
-            onClick={() => setPromoOpen(false)}
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xl sm:p-8"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="relative flex max-h-[90svh] w-full max-w-[960px] flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#121214] text-white shadow-2xl"
+      <dialog
+        ref={dialog}
+        aria-label={copy.hero.promoTag}
+        onClose={() => setPromoOpen(false)}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close()
+        }}
+        className="m-auto w-[min(1120px,94vw,150svh)] max-w-none overflow-visible rounded-2xl bg-black text-white shadow-2xl backdrop:bg-black/80 backdrop:backdrop-blur-md"
+      >
+        {promoOpen && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => dialog.current?.close()}
+              aria-label={copy.hero.promoClose}
+              className="absolute top-2 right-2 z-10 grid size-11 place-items-center rounded-full bg-black/60 text-white hover:bg-black/85 focus-visible:outline-2 focus-visible:outline-white"
             >
-              <div className="flex items-center justify-between gap-4 border-b border-white/10 px-4 py-3 sm:px-5">
-                <div className="flex min-w-0 items-center gap-2 text-sm">
-                  <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-xs text-white/80">
-                    {copy.hero.promoTag}
-                  </span>
-                  <span className="truncate font-medium">{copy.hero.promoTitle}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPromoOpen(false)}
-                  aria-label={copy.hero.promoClose}
-                  className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-              <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-3 sm:p-5">
-                <video
-                  src={copy.hero.promoVideoUrl}
-                  poster={copy.hero.promoPosterUrl}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="aspect-video max-h-[70svh] w-full rounded-xl bg-black"
-                />
-              </div>
-            </div>
-          </div>,
-          document.body,
+              <X className="size-5" />
+            </button>
+            <video
+              src={copy.hero.promoVideoUrl}
+              poster={copy.hero.promoPosterUrl}
+              aria-label={copy.hero.promoTag}
+              controls
+              autoPlay
+              playsInline
+              className="aspect-video w-full rounded-2xl"
+            />
+          </div>
         )}
+      </dialog>
     </section>
   )
 }

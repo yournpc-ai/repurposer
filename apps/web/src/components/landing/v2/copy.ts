@@ -75,7 +75,7 @@ export interface LandingKeptCopy {
     secondaryCta: string
     promoTag: string
     promoTitle: string
-    promoSubtitle: string
+    promoDuration: string
     promoVideoUrl: string
     promoPosterUrl: string
     promoClose: string
@@ -127,6 +127,13 @@ export interface LandingKeptCopy {
 
 const DEMO_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs"
 
+const PROMO_FILM = {
+  promoDuration: "1:31",
+  promoVideoUrl: `${DEMO_BASE}/rookie-launch-film-v20-d9ddbc7a8cce.mp4`,
+  promoPosterUrl:
+    "https://repurposer.tos-ap-southeast-1.volces.com/users/a710acc9-ee9d-467d-a521-0396a33282d4/projects/328b6f2e-534f-4c79-a8d5-1d8b7f478dbe/outputs/21e09935-77e7-438d-b553-e1eb6813f8d1/poster-2b9cc38ac01d.jpg",
+} as const
+
 const ZH_COPY: LandingKeptCopy = {
   nav: {
     showcase: "对话演示",
@@ -144,14 +151,12 @@ const ZH_COPY: LandingKeptCopy = {
   hero: {
     title: "认识 Rookie，AI 视频剪辑师",
     subtitle:
-      "没有复杂时间线，无需任何手动剪辑操作。底层由专为 AI 设计的专业剪辑与合成引擎驱动，支持程序化动态图形、人物与物体智能抠像、平面跟踪与透视合成、蒙版关键帧动画、节拍同步剪辑、胶片光学模拟，以及毫秒级音画同步与多轨混音。",
+      "给 Rookie 一段素材或一个网址。确认分镜后，Rookie 会挑选镜头、编排节奏，剪出第一版。想改哪里，直接在画面上圈出来。",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
-    promoTag: "产品演示 · 高帧率",
-    promoTitle: "一分钟认识 Rookie",
-    promoSubtitle: "本片全程由 Rookie 引擎制作 · 1080p 高帧率",
-    promoVideoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
-    promoPosterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
+    promoTag: "产品短片",
+    promoTitle: "观看宣传片",
+    ...PROMO_FILM,
     promoClose: "关闭视频预览",
   },
   films: {
@@ -494,16 +499,14 @@ const EN_COPY: LandingKeptCopy = {
     closeMenu: "Close navigation menu",
   },
   hero: {
-    title: "Meet Rookie, your autonomous AI video editor",
+    title: "Meet Rookie, your\u00a0AI video editor",
     subtitle:
-      "No complex timelines or manual editing. Rookie’s AI-native editing and compositing engine handles procedural motion graphics, subject matting, planar tracking, corner pinning, animated masks, beat-synced cuts, film emulation, and multitrack mixing with millisecond precision.",
+      "Start with footage or a link. Approve the storyboard, then let Rookie choose the shots and pace the first cut. To make a change, select it in the preview.",
     primaryCta: "Get started",
-    secondaryCta: "Watch films",
-    promoTag: "Product Film · High Frame Rate",
-    promoTitle: "Meet Rookie in 60s",
-    promoSubtitle: "Every frame made by Rookie · 1080p, high frame rate",
-    promoVideoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
-    promoPosterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
+    secondaryCta: "Explore films",
+    promoTag: "Product film",
+    promoTitle: "Watch trailer",
+    ...PROMO_FILM,
     promoClose: "Close video preview",
   },
   films: {
