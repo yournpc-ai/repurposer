@@ -2,7 +2,6 @@ import { useRef, type PointerEvent } from "react"
 
 import { cn } from "@/lib/utils"
 import { useReducedMotion } from "../motion"
-import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy, type CrewIconId } from "./copy"
 import { RackFocusReveal } from "./scroll-motion"
 
@@ -359,7 +358,6 @@ const STAGGER_COLS = [
 
 export function CrewSection() {
   const { copy } = useLandingV2Copy()
-  const create = useLandingCreate()
 
   return (
     <section
@@ -369,8 +367,7 @@ export function CrewSection() {
     >
       <div className="lv2-container">
         <div className="lv2-inner">
-          {/* Header row: Two-tone H2 on left, dual pill CTAs on right */}
-          <RackFocusReveal className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+          <RackFocusReveal>
             <h2
               id="lv2-crew-title"
               className="max-w-[780px] font-display text-[30px] leading-[1.2] font-normal tracking-[-0.03em] md:text-[36px]"
@@ -378,22 +375,6 @@ export function CrewSection() {
               <span className="block text-foreground">{copy.crew.titleLead}</span>
               <span className="block text-[var(--lv2-muted)]">{copy.crew.titleMuted}</span>
             </h2>
-
-            <div className="flex shrink-0 flex-wrap items-center gap-[10px]">
-              <button
-                type="button"
-                onClick={() => create()}
-                className="inline-flex h-[42px] items-center justify-center rounded-full bg-foreground px-5 text-[16px] font-normal tracking-[-0.01em] text-background transition-opacity hover:opacity-88"
-              >
-                {copy.crew.primaryCta}
-              </button>
-              <a
-                href="#films"
-                className="inline-flex h-[42px] items-center justify-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-5 text-[16px] font-normal tracking-[-0.01em] text-foreground transition-colors hover:bg-accent"
-              >
-                {copy.crew.secondaryCta}
-              </a>
-            </div>
           </RackFocusReveal>
 
           {/* 2×3 Staggered Grid (matches Devin's 6-column alternating column offsets) */}

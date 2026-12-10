@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy, type Locale, type ShowcaseFilm } from "./copy"
+import { SectionHeading } from "./SectionHeading"
 
 function mapDemoToFilm(demo: Demo, locale: Locale): ShowcaseFilm {
   const isZh = locale === "zh"
@@ -200,20 +201,7 @@ export function FilmsMarquee() {
     >
       <div className="lv2-container">
         <div className="lv2-inner">
-          <div className="max-w-[680px]">
-            <p className="text-[12px] font-medium tracking-[0.08em] uppercase text-[var(--lv2-subtle)]">
-              {copy.films.eyebrow}
-            </p>
-            <h2
-              id="lv2-films-title"
-              className="mt-1.5 font-display text-[26px] leading-[1.2] font-normal tracking-[-0.03em] text-foreground md:text-[32px]"
-            >
-              {copy.films.title}
-            </h2>
-            <p className="mt-2 text-[15px] leading-[1.45] text-[var(--lv2-muted)]">
-              {copy.films.subtitle}
-            </p>
-          </div>
+          <SectionHeading id="lv2-films-title" title={copy.films.title} subtitle={copy.films.subtitle} />
         </div>
       </div>
 

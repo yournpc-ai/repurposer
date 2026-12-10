@@ -81,7 +81,6 @@ export interface LandingKeptCopy {
     promoClose: string
   }
   films: {
-    eyebrow: string
     title: string
     subtitle: string
     pauseMarquee: string
@@ -96,12 +95,11 @@ export interface LandingKeptCopy {
   crew: {
     titleLead: string
     titleMuted: string
-    primaryCta: string
-    secondaryCta: string
     roles: CrewRole[]
   }
   bento: {
     title: string
+    subtitle: string
     cards: BentoCard[]
   }
   workflow: {
@@ -157,10 +155,9 @@ const ZH_COPY: LandingKeptCopy = {
     promoClose: "关闭视频预览",
   },
   films: {
-    eyebrow: "真实成片 · 与 Discover 实时同步",
     title: "看看 Rookie 剪出来的片子。",
     subtitle:
-      "覆盖商业发布、官网演示、9:16 破框抠像口播、3D 字体视觉、高能旅拍与节日画册模板。点开听原声，喜欢哪支可以直接拍同款或一键换料复刻。",
+      "无论是商业发布、官网演示、9:16 破框抠像口播、还是丰富的剪辑视觉效果、高能旅拍与节日画册模板，应有尽有",
     pauseMarquee: "暂停滚动",
     playMarquee: "继续滚动",
     watchFilm: "播放成片",
@@ -317,9 +314,7 @@ const ZH_COPY: LandingKeptCopy = {
   },
   crew: {
     titleLead: "认识 Rookie 幕后班底。",
-    titleMuted: "从导演分镜、空间合成到电影调色与成片质检，由同一位 AI 剪辑师统筹完成。",
-    primaryCta: "开始创作",
-    secondaryCta: "看真实成片",
+    titleMuted: "从导演分镜、空间合成到电影调色与成片质检。",
     roles: [
       {
         id: "director",
@@ -360,7 +355,8 @@ const ZH_COPY: LandingKeptCopy = {
     ],
   },
   bento: {
-    title: "没有剪辑工作台，无需手动操作——背后是专为 AI 设计的专业合成引擎",
+    title: "没有剪辑工作台，无需手动操作",
+    subtitle: "背后是专为 AI 设计的专业合成引擎",
     cards: [
       {
         id: "compositing",
@@ -511,10 +507,9 @@ const EN_COPY: LandingKeptCopy = {
     promoClose: "Close video preview",
   },
   films: {
-    eyebrow: "Made with Rookie · Synced live with Discover",
     title: "Real cuts, directed in chat.",
     subtitle:
-      "Product launches, interactive site demos, 9:16 pop-out talking heads, 3D typography, beat-locked travel montages, and remixable templates. Click any film to watch with sound.",
+      "Explore product launches, website demos, 9:16 pop-out talking heads, visual effects, fast-paced travel edits, and holiday album templates.",
     pauseMarquee: "Pause reel",
     playMarquee: "Resume reel",
     watchFilm: "Watch film",
@@ -671,9 +666,7 @@ const EN_COPY: LandingKeptCopy = {
   },
   crew: {
     titleLead: "Meet Rookie’s crew.",
-    titleMuted: "Directing, spatial compositing, film grading, mixing, and QA—orchestrated in one chat.",
-    primaryCta: "Get started",
-    secondaryCta: "Watch films",
+    titleMuted: "Directing, spatial compositing, film grading, mixing, and QA.",
     roles: [
       {
         id: "director",
@@ -714,7 +707,8 @@ const EN_COPY: LandingKeptCopy = {
     ],
   },
   bento: {
-    title: "Zero timeline, zero manual editing—powered by a compositing engine built for AI",
+    title: "Zero timeline, zero manual editing",
+    subtitle: "Powered by a compositing engine built for AI",
     cards: [
       {
         id: "compositing",

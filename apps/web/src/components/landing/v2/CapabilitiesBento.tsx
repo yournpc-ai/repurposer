@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils"
 import { useReducedMotion } from "../motion"
 import { useLandingV2Copy, type BentoCardId, type Locale } from "./copy"
 import { DepthParallaxStage, RackFocusReveal } from "./scroll-motion"
+import { SectionHeading } from "./SectionHeading"
 
 /**
  * Card 1 (Top-Left Wide): Monochrome Macro-Cropped Rookie Studio Canvas Window
@@ -669,13 +670,8 @@ export function CapabilitiesBento() {
     >
       <div className="lv2-container">
         <div className="lv2-inner">
-          <RackFocusReveal>
-            <h2
-              id="lv2-bento-title"
-              className="mb-7 max-w-[740px] font-display text-[30px] leading-[1.2] font-normal tracking-[-0.03em] text-foreground sm:mb-[30px] md:text-[36px]"
-            >
-              {copy.bento.title}
-            </h2>
+          <RackFocusReveal className="mb-7 sm:mb-[30px]">
+            <SectionHeading id="lv2-bento-title" title={copy.bento.title} subtitle={copy.bento.subtitle} />
           </RackFocusReveal>
 
           {/* Row 1: 2 wide cards (gap-x-2 matching Devin's crisp tight gutter) */}
