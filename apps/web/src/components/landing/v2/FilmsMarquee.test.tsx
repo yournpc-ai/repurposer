@@ -1,15 +1,27 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { I18nextProvider } from "react-i18next"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createI18n } from "@/lib/i18n"
+import { fetchShowcaseDemos } from "@/lib/showcase"
 import { FilmsMarquee } from "./FilmsMarquee"
 
+const mockCreate = vi.fn()
+
 vi.mock("../motion", () => ({ useReducedMotion: () => false }))
-vi.mock("../useLandingCreate", () => ({ useLandingCreate: () => vi.fn() }))
+vi.mock("../useLandingCreate", () => ({ useLandingCreate: () => mockCreate }))
+vi.mock("@/lib/showcase", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/showcase")>()
+  return {
+    ...actual,
+    fetchShowcaseDemos: vi.fn(),
+  }
+})
 
 beforeEach(() => {
+  mockCreate.mockReset()
+  vi.mocked(fetchShowcaseDemos).mockRejectedValue(new Error("offline test fallback"))
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined)
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
   vi.stubGlobal(
@@ -34,7 +46,7 @@ afterEach(() => {
 })
 
 describe("FilmsMarquee", () => {
-  it("opens portaled sound-on lightbox when a film card is clicked and closes on Escape", () => {
+  it("opens portaled sound-on lightbox when a fallback film card is clicked and closes on Escape", () => {
     render(
       <I18nextProvider i18n={createI18n("en")}>
         <FilmsMarquee />
@@ -44,7 +56,7 @@ describe("FilmsMarquee", () => {
     const cards = screen.getAllByRole("button", { name: /Watch film: Shaders/i })
     fireEvent.click(cards[0])
 
-    const dialog = screen.getByRole("dialog", { name: "Shaders — Beat-Driven Launch" })
+    const dialog = screen.getByRole("dialog", { name: "Shaders — Where Agents Ship Magic" })
     expect(dialog.parentElement).toBe(document.body)
     const video = dialog.querySelector("video")
     expect(video?.controls).toBe(true)
@@ -52,5 +64,42 @@ describe("FilmsMarquee", () => {
 
     fireEvent.keyDown(window, { key: "Escape" })
     expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("syncs live Discover demos from API and hands off referenceDemoSlug on template remix", async () => {
+    vi.mocked(fetchShowcaseDemos).mockResolvedValue([
+      {
+        id: "demo-1",
+        slug: "holiday-2026-story-journal",
+        section: "year-in-review",
+        category: "holiday",
+        aspect: "16:9",
+        styleTag: "Holiday Zine",
+        styleTagZh: "圣诞画册",
+        src: "https://example.com/zine.mp4",
+        poster: "https://example.com/zine.webp",
+        title: "Live Discover Exclusive Template",
+        titleZh: "实时同步专属模板",
+        prompt: "Turn my 2026 photos into a holiday zine",
+        promptZh: "用 2026 照片做圣诞画册",
+        featured: true,
+        templateId: "tpl-2026",
+      },
+    ])
+
+    render(
+      <I18nextProvider i18n={createI18n("en")}>
+        <FilmsMarquee />
+      </I18nextProvider>,
+    )
+
+    const cards = await waitFor(() =>
+      screen.getAllByRole("button", { name: /Watch film: Live Discover Exclusive Template/i }),
+    )
+    fireEvent.click(cards[0])
+
+    const cta = screen.getByRole("button", { name: /Use template/i })
+    fireEvent.click(cta)
+    expect(mockCreate).toHaveBeenCalledWith({ referenceDemoSlug: "holiday-2026-story-journal" })
   })
 })

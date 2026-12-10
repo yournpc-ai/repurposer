@@ -520,7 +520,7 @@ async def test_batched_params_validation_trips_per_tool_breaker():
     assert [r.tool_name for r in result.rejections] == ["strict_tool", "strict_tool"]
 
 
-def test_prompts_include_language_agnostic_reply_rule():
+def test_prompts_omit_conversation_language_override():
     import json
     from app.agents.tool_loop import ContextSnapshot
     from app.chat.intent import intent_router
@@ -532,6 +532,4 @@ def test_prompts_include_language_agnostic_reply_rule():
         "user_text": "Crée une vidéo produit de 20 secondes",
     })
     ctx = json.loads(assembly.context)
-    rule = ctx["reply_language_rule"]
-    assert "same language as the user's latest message" in rule
-    assert "zh" not in rule.lower()
+    assert "reply_language_rule" not in ctx

@@ -29,16 +29,16 @@ function CompositingVisual({ locale }: { locale: Locale }) {
   const zh = locale === "zh"
   const keyframeEvents = zh
     ? [
-        { t: "0:00", label: "大字镂空遮罩", active: false },
-        { t: "0:04", label: "代码动态视觉", active: false },
-        { t: "0:08", label: "画中画 · 38%", active: true },
+        { t: "0:00", label: "智能抠像 · 破框", active: false },
+        { t: "0:04", label: "60fps 3D 代码视觉", active: false },
+        { t: "0:08", label: "3D 透视贴屏跟踪", active: true },
         { t: "0:12", label: "变速曲线 0.4×", active: false },
         { t: "0:16", label: "胶片光晕调色", active: false },
       ]
     : [
-        { t: "0:00", label: "Text track matte", active: false },
-        { t: "0:04", label: "Code motion scene", active: false },
-        { t: "0:08", label: "PiP insert · 38%", active: true },
+        { t: "0:00", label: "Smart cutout · pop-out", active: false },
+        { t: "0:04", label: "60fps 3D code visual", active: false },
+        { t: "0:08", label: "3D corner-pin track", active: true },
         { t: "0:12", label: "Speed ramp 0.4×", active: false },
         { t: "0:16", label: "Film halation", active: false },
       ]
@@ -51,21 +51,24 @@ function CompositingVisual({ locale }: { locale: Locale }) {
           <div className="flex min-w-0 flex-[1.52] flex-col border-r border-[var(--lv2-card-border)]">
             <div className="relative flex-1 overflow-hidden bg-[#0c0f14]">
               <img
-                src="https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/vlog-sojourn-japan-poster-603d7b8a.webp"
+                src="https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/visual-craft-3d-type-sculpture-poster-5d515b94.webp"
                 alt=""
                 className="h-full w-full object-cover opacity-88"
               />
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-black/20" />
 
               {/* Behind-subject kinetic typography */}
-              <div className="pointer-events-none absolute inset-x-4 top-[18%] select-none">
-                <p className="font-display text-[28px] leading-[0.95] font-semibold tracking-[-0.045em] text-white/92 sm:text-[36px]">
-                  {zh ? "跨层遮罩" : "TRACK MATTE"}
+              <div className="pointer-events-none absolute inset-x-4 top-[14%] select-none">
+                <p className="font-display text-[26px] leading-[0.95] font-semibold tracking-[-0.045em] text-white/92 sm:text-[32px]">
+                  {zh ? "一体合成" : "UNIFIED"}
                 </p>
               </div>
 
-              {/* Crisp monochrome mask contour reticle */}
-              <div className="pointer-events-none absolute top-[14%] right-[16%] bottom-[16%] left-[44%] rounded-[18px] border border-white/80 bg-white/[0.06]">
+              {/* Crisp monochrome 3D corner-pin & matting contour reticle */}
+              <div className="pointer-events-none absolute top-[14%] right-[14%] bottom-[16%] left-[44%] rounded-[16px] border border-white/80 bg-white/[0.06]">
+                <span className="absolute -top-4 left-0 rounded bg-white px-1.5 py-0.5 font-mono text-[8.5px] font-medium text-[#111113]">
+                  {zh ? "抠像 + 3D 跟踪" : "Matte + 3D Pin"}
+                </span>
                 <span className="absolute -top-[3px] -left-[3px] size-[6px] rounded-[1px] bg-white" />
                 <span className="absolute -top-[3px] -right-[3px] size-[6px] rounded-[1px] bg-white" />
                 <span className="absolute -bottom-[3px] -left-[3px] size-[6px] rounded-[1px] bg-white" />
@@ -78,12 +81,12 @@ function CompositingVisual({ locale }: { locale: Locale }) {
                 className="absolute bottom-3 left-3 w-[42%] overflow-hidden rounded-[8px] border border-white/25 bg-black shadow-2xl"
               >
                 <img
-                  src="/gallery/showcase/product-promo.webp"
+                  src="https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-stripe-demo-poster-a9296064.webp"
                   alt=""
                   className="aspect-video w-full object-cover"
                 />
                 <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[8.5px] text-white/90">
-                  PiP · 38%
+                  {zh ? "实时合成 · 60fps" : "Live · 60fps"}
                 </span>
               </motion.div>
             </div>
@@ -99,7 +102,7 @@ function CompositingVisual({ locale }: { locale: Locale }) {
               <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-[var(--lv2-muted)]">
                 <div className="flex items-center gap-1.5 truncate">
                   <span className="font-medium text-foreground">
-                    {zh ? "Rookie 合成画布" : "Rookie Canvas"}
+                    {zh ? "预览 = 导出 · 同核渲染" : "Preview = Export · Same Engine"}
                   </span>
                   <span className="text-[var(--lv2-subtle)]">·</span>
                   <span className="truncate font-mono text-[10px]">1080p · 60fps</span>
@@ -221,7 +224,7 @@ function AudioMixVisual({ locale }: { locale: Locale }) {
             <div className="flex items-center justify-between border-b border-[var(--lv2-card-border)] px-4 py-2.5 text-[11.5px]">
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                 <SlidersHorizontal className="size-3.5 text-[var(--lv2-muted)]" />
-                <span>{zh ? "四轨声音混音台" : "4-Track Sound Console"}</span>
+                <span>{zh ? "AI 自动四声部精混" : "Auto 4-Bus Sound Mix"}</span>
               </span>
               <span className="font-mono text-[10px] text-[var(--lv2-subtle)]">48 kHz · 24-bit</span>
             </div>
@@ -317,18 +320,18 @@ function QaReviewVisual({ locale }: { locale: Locale }) {
   const zh = locale === "zh"
   const rows = zh
     ? [
-        { t: "0:00", title: "网页录屏体检", meta: "0 裂图 · 通过", active: false },
-        { t: "0:04", title: "跨层遮罩边缘", meta: "无杂边 · 通过", active: false },
-        { t: "0:15", title: "变速压鼓点对齐", meta: "误差 ±6ms", active: true },
-        { t: "0:24", title: "亮底字幕对比度", meta: "7.4:1 · 通过", active: false },
-        { t: "0:38", title: "四轨广播响度", meta: "-16.0 LUFS", active: false },
+        { t: "拍板", title: "分幕编排已确认", meta: "6 幕 · 拍板开工", active: false },
+        { t: "0:00", title: "网页录屏体检", meta: "0 破图 · 通过", active: false },
+        { t: "0:06", title: "抠像边缘与遮挡", meta: "无穿帮 · 通过", active: true },
+        { t: "0:18", title: "竖屏安全区与字幕", meta: "7.4:1 · 通过", active: false },
+        { t: "0:28", title: "四轨广播响度", meta: "-16.0 LUFS", active: false },
       ]
     : [
+        { t: "Plan", title: "Storyboard approved", meta: "6 scenes · locked", active: false },
         { t: "0:00", title: "Web capture check", meta: "0 broken · pass", active: false },
-        { t: "0:04", title: "Track matte edge", meta: "Clean · pass", active: false },
-        { t: "0:15", title: "Beat ramp lock", meta: "±6ms delta", active: true },
-        { t: "0:24", title: "Caption contrast", meta: "7.4:1 · pass", active: false },
-        { t: "0:38", title: "4-bus loudness", meta: "-16.0 LUFS", active: false },
+        { t: "0:06", title: "Matte & occlusion", meta: "Clean · pass", active: true },
+        { t: "0:18", title: "Safe zone & contrast", meta: "7.4:1 · pass", active: false },
+        { t: "0:28", title: "4-bus loudness", meta: "-16.0 LUFS", active: false },
       ]
 
   return (
@@ -339,10 +342,10 @@ function QaReviewVisual({ locale }: { locale: Locale }) {
           <div className="flex w-[64%] shrink-0 flex-col border-r border-[var(--lv2-card-border)] p-3">
             <div className="flex items-center justify-between pb-2.5 text-[11px]">
               <span className="font-medium text-foreground">
-                {zh ? "成片审片队列" : "Frame QA"}
+                {zh ? "拍板与成片质检" : "Plan & Frame QA"}
               </span>
               <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
-                6/6 ✓
+                5/5 ✓
               </span>
             </div>
 
@@ -380,21 +383,21 @@ function QaReviewVisual({ locale }: { locale: Locale }) {
           <div className="flex min-w-0 flex-1 flex-col gap-2.5 p-3">
             <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-foreground">
               <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span className="truncate">0:15 · Frame #904</span>
+              <span className="truncate">0:06 · Frame #360</span>
             </div>
             <div className="overflow-hidden rounded-[8px] border border-[var(--lv2-card-border)] bg-black">
               <img
-                src="/gallery/showcase/product-promo.webp"
+                src="https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-nothing-brand-poster-8c8028a3.webp"
                 alt=""
                 className="aspect-[4/3] w-full object-cover opacity-90"
               />
             </div>
             <div className="space-y-1 text-[10px] leading-[1.4] text-[var(--lv2-muted)]">
               <p className="font-medium text-foreground">
-                {zh ? "第 4 帧校验通过" : "Frame 4 verified"}
+                {zh ? "逐帧审校通过" : "Frame QA verified"}
               </p>
               <p className="truncate">
-                {zh ? "音画同步与字幕安全区无异常" : "Sync & caption safe-zone clean"}
+                {zh ? "遮挡、对比度与安全区达标" : "Margins & contrast verified"}
               </p>
             </div>
           </div>
@@ -470,15 +473,15 @@ function RevisionVisual({ locale }: { locale: Locale }) {
                 </div>
                 <p className="mt-0.5 text-[11.5px] leading-[1.48] text-[var(--lv2-muted)]">
                   {zh
-                    ? "已局部精修第 2 幕胶片调色与变速曲线，其余 10 幕未动。"
-                    : "Patched scene 2 film grade & speed curve. 10 other scenes untouched."}
+                    ? "已按幕增量重算第 2 幕光晕与变速曲线，其余镜头与音轨零重渲。"
+                    : "Hot-patched scene 2 optics & speed ramp. Other scenes & audio cached."}
                 </p>
                 <p className="mt-1 font-mono text-[11px] font-medium text-foreground">
-                  {zh ? "新版本：#cut-v2 · 1080p 就绪" : "Build: #cut-v2 · 1080p ready"}
+                  {zh ? "新版本：#cut-v2 · 2.4s 就绪" : "Build: #cut-v2 · ready in 2.4s"}
                 </p>
                 <div className="mt-2 flex items-center gap-1.5 font-mono text-[10px] text-[var(--lv2-subtle)]">
                   <span className="size-1.5 rounded-full bg-emerald-500" />
-                  <span>{zh ? "v1 已保留 · 随时回滚" : "v1 preserved · instant diff"}</span>
+                  <span>{zh ? "框选定位 · v1 永久留档" : "Box-selected · v1 pinned"}</span>
                 </div>
               </div>
             </div>
@@ -509,23 +512,23 @@ function MentionsCloudVisual({ locale }: { locale: Locale }) {
 
   const nodes = [
     {
-      id: "url",
+      id: "mcp",
       icon: Globe,
-      label: zh ? "官网直采" : "Website",
+      label: zh ? "Remote MCP" : "Remote MCP",
       path: "M 152 110 H 170 Q 182 110 182 98 V 50 Q 182 38 194 38 H 214",
       endY: 38,
     },
     {
-      id: "footage",
+      id: "template",
       icon: Film,
-      label: zh ? "素材库" : "4K Clips",
+      label: zh ? "换料模板" : "Templates",
       path: "M 152 110 H 214",
       endY: 110,
     },
     {
-      id: "voice",
+      id: "library",
       icon: Mic,
-      label: zh ? "品牌规范" : "Brand Kit",
+      label: zh ? "@ 素材库" : "@ Library",
       path: "M 152 110 H 170 Q 182 110 182 122 V 170 Q 182 182 194 182 H 214",
       endY: 182,
     },
@@ -630,7 +633,7 @@ function MentionsCloudVisual({ locale }: { locale: Locale }) {
 
           <div className="absolute bottom-2.5 left-3.5 flex items-center gap-1.5 font-mono text-[9.5px] text-[var(--lv2-muted)]">
             <span className="size-1.5 rounded-full bg-emerald-500" />
-            <span>{zh ? "云端并行渲染 · 84%" : "Cloud render · 84%"}</span>
+            <span>{zh ? "WorkBuddy / Cursor / Claude 已就绪" : "WorkBuddy / Cursor / Claude ready"}</span>
           </div>
         </div>
       )}

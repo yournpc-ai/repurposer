@@ -178,6 +178,60 @@ async def test_completed_partial_capture_reuses_digest_without_reset(database, m
         assert stored.meta['capture_issues'][0]['output_id'] == 'missing'
 
 
+async def test_new_capture_plan_for_same_url_overwrites_existing_capture_plan_slot(database, monkeypatch):
+    from sqlalchemy import select
+    from app.pipeline.assets import create_capture_plan_asset_committed
+    from app.tools.research.capture import CapturePlan, capture_plan_digest
+
+    source_id = uuid4()
+    plan_a = CapturePlan(
+        source_url='https://example.com/', source_snapshot_id=source_id,
+        states=[{'state_id': 's1'}],
+        artifacts=[{'artifact_id': 'a1', 'state_id': 's1', 'role': 'view', 'required': False}],
+    )
+    plan_b = CapturePlan(
+        source_url='https://example.com/', source_snapshot_id=source_id,
+        states=[{'state_id': 's2'}],
+        artifacts=[{'artifact_id': 'a2', 'state_id': 's2', 'role': 'view', 'required': False}],
+    )
+    async with database() as db:
+        user = User(email=f'{uuid4()}@test.local')
+        db.add(user)
+        await db.flush()
+        project = Project(user_id=user.id, title='overwrite capture slot')
+        db.add(project)
+        await db.flush()
+        # Reconnaissance web_page asset must remain untouched.
+        recon = Asset(
+            user_id=user.id, project_id=project.id, type=AssetType.WEB_PAGE,
+            processing_status=AssetStatus.COMPLETED,
+            meta={'capture_url': 'https://example.com/', 'shots': [{'view_id': 'view-0', 'key': 'recon.png'}]},
+        )
+        db.add(recon)
+        await db.commit()
+        uid, pid, recon_id = user.id, project.id, recon.id
+    monkeypatch.setattr('app.models.database.AsyncSessionLocal', database)
+
+    first_id = await create_capture_plan_asset_committed(pid, uid, plan_a)
+    assert first_id != recon_id
+    async with database() as db:
+        first = await db.get(Asset, first_id)
+        first.processing_status = AssetStatus.COMPLETED
+        first.meta = {**first.meta, 'shots': [{'view_id': 'a1', 'key': 'a1.png'}]}
+        await db.commit()
+
+    second_id = await create_capture_plan_asset_committed(pid, uid, plan_b)
+    assert second_id == first_id
+    async with database() as db:
+        all_web = list((await db.scalars(select(Asset).where(
+            Asset.project_id == pid, Asset.type == AssetType.WEB_PAGE,
+        ))).all())
+        assert len(all_web) == 2  # 1 reconnaissance + 1 capture_plan slot
+        updated = await db.get(Asset, first_id)
+        assert updated.processing_status == AssetStatus.PENDING
+        assert updated.meta['capture_plan_digest'] == capture_plan_digest(plan_b)
+
+
 async def test_capture_web_returns_partial_resources_real_images_and_compact_issues(database, monkeypatch):
     from app.tools.research.capture import CaptureRequest
 
@@ -733,7 +787,7 @@ async def test_submitted_provider_image_reuses_only_verified_fixed_media(monkeyp
     async def read(storage_key):
         return stored[storage_key]
 
-    async def find(clip, *, scope):
+    async def find(clip, *, scope, **kwargs):
         assert scope == (owner_id, project_id)
         return fixed if ready else None
 

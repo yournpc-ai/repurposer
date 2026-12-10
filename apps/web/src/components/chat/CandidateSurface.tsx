@@ -43,6 +43,19 @@ function formatRange(start: number, end: number): string {
   return `${stamp(start)}–${stamp(end)}`
 }
 
+function isTranscriptCandidateSurface(surface: CandidateSurface): boolean {
+  return (
+    surface.members.length > 0 &&
+    surface.members.every(
+      (member) =>
+        typeof member.start === "number" &&
+        Number.isFinite(member.start) &&
+        typeof member.end === "number" &&
+        Number.isFinite(member.end),
+    )
+  )
+}
+
 export function CandidateSurfaceCard(props: {
   surface: CandidateSurface
   hydrated?: boolean
@@ -54,6 +67,9 @@ export function CandidateSurfaceCard(props: {
   }
   if (isAudioCandidateSurface(props.surface)) {
     return <AudioCandidateSurface {...props} />
+  }
+  if (!isTranscriptCandidateSurface(props.surface)) {
+    return null
   }
   return <TranscriptCandidateSurfaceCard {...props} />
 }

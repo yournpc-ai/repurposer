@@ -3,7 +3,7 @@
  * message share one renderer. */
 
 import { isValidElement, useMemo, type ComponentPropsWithoutRef, type ReactNode } from "react"
-import { Film, Image as ImageIcon, Play, SlidersHorizontal, Sparkles } from "@/components/ui/icons"
+import { FileText, Film, Image as ImageIcon, Play, SlidersHorizontal, Sparkles } from "@/components/ui/icons"
 import { defaultUrlTransform, Streamdown, type Components, type UrlTransform } from "streamdown"
 import { useTranslation } from "react-i18next"
 
@@ -23,6 +23,7 @@ const workbenchSafeUrlTransform: UrlTransform = (url, key, node) => {
 }
 
 function chipIcon(target: WorkbenchOpenTarget) {
+  if (target.tab === "document") return <FileText className="size-3 shrink-0" />
   if (target.tab === "slots") return <Sparkles className="size-3 shrink-0" />
   if (target.tab === "inspector") return <ImageIcon className="size-3 shrink-0" />
   if (target.tab === "sounds") {
@@ -72,7 +73,7 @@ export function AssistantText({
               }
               title={t("workbench.openInWorkbench")}
               className={cn(
-                "mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 align-baseline text-[13px] font-medium leading-[1.35] text-sky-600 transition-colors hover:bg-sky-500/10 hover:text-sky-500 focus-visible:outline-2 focus-visible:outline-ring dark:text-sky-400 dark:hover:bg-sky-400/12 dark:hover:text-sky-300",
+                "mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 align-baseline text-[0.95em] font-medium leading-[1.35] text-sky-600 transition-colors hover:bg-sky-500/10 hover:text-sky-500 focus-visible:outline-2 focus-visible:outline-ring dark:text-sky-400 dark:hover:bg-sky-400/12 dark:hover:text-sky-300",
                 !workbench && "cursor-default opacity-80",
               )}
             >

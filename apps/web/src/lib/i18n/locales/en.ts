@@ -216,7 +216,7 @@ const en = {
 
   meta: {
     title: "Rookie — Your autonomous AI video editor",
-    description: "Masks, cutouts, picture-in-picture, keyframes, and 4-bus sound — Rookie builds complex multi-track-grade edits in chat until the cut is ready to ship.",
+    description: "Zero timelines, zero manual editing. Powered under the hood by an AI-native compositing engine uniting 60fps cinema graphics, smart matting, 3D tracking, film optics, and 10ms broadcast sound—with box-select hot-patching, templates, and Remote MCP.",
   },
   "heroEyebrow": "Your next-generation AI video editor",
   "showcase": {
@@ -1384,6 +1384,13 @@ const en = {
     userLabel: "You",
     thinking: "Thinking",
     turnStopped: "This turn has been stopped.",
+    directorScript: {
+      open: "Open script",
+      openHint: "Click to read the full director's script in the side pane",
+      approve: "Approve & start",
+      approved: "Approved",
+      approvePrompt: "Approved — go ahead and produce this cut.",
+    },
     thinkingPhases: {
       capturing: "Reading the pages…",
       storyboarding: "Designing the storyboard…",
@@ -1665,6 +1672,10 @@ const en = {
       viewWebPageDone: "Viewed the webpage",
       prepareWebMaterials: "Browsing website…",
       prepareWebMaterialsDone: "Browsed website",
+      stockMediaSearch: "Searching stock media…",
+      stockMediaSearchDone: "Searched stock media",
+      stockMediaImport: "Importing stock media…",
+      stockMediaImportDone: "Imported stock media",
       videoMaterials: "Preparing video materials…",
       videoMaterialsDone: "Prepared video materials",
       brandAnalyze: "Analyzing the brand evidence…",

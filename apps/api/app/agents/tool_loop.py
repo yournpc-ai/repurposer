@@ -975,10 +975,6 @@ class ToolLoopAgent:
         system_supplements = []
         if self.service_per_call:
             system_supplements.append(jinja_env.get_template("chat/_tool_service.j2").render())
-        if speech_language_hint and re.fullmatch(r"[a-z]{2,3}", speech_language_hint):
-            system_supplements.append(jinja_env.get_template("chat/_conversation_language.j2").render(
-                language=speech_language_hint,
-            ))
         active_tools = self.tools if tools is None else tools
         if not active_tools:
             raise ValueError("a tool-loop call declares its tool set")

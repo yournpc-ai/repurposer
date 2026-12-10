@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { ToolCallGroup } from "@/components/ui/tool-call-group-clean"
 import { ThinkingState } from "@/components/ui/thinking-state-clean"
@@ -91,7 +91,54 @@ function RunRow({ run }: { run: ActionRun }) {
   )
 }
 
-function WorkEntry({ item }: { item: WorkItem }) {
+function StageNote({
+  text,
+  hydrated,
+  collapsed,
+  stopped,
+}: {
+  text: string
+  hydrated: boolean
+  collapsed: boolean
+  stopped: boolean
+}) {
+  const characters = Array.from(text)
+  const total = characters.length
+  const immediate = hydrated || collapsed
+  const [length, setLength] = useState(immediate ? total : 0)
+  const drained = immediate || length >= total
+  useEffect(() => {
+    if (immediate) {
+      setLength(total)
+      return
+    }
+    if (drained || stopped) return
+    const timer = setInterval(
+      () => setLength((n) => Math.min(total, n + Math.max(2, Math.ceil((total - n) / 10)))),
+      24,
+    )
+    return () => clearInterval(timer)
+  }, [drained, total, immediate, stopped])
+  const painted = drained ? text : characters.slice(0, length).join("")
+  const pending = !drained && /\[([^\]\n]+)\]\(([^)\s]*)$/.exec(painted)
+  let shown = painted
+  if (pending && ("#workbench:".startsWith(pending[2]) || pending[2].startsWith("#workbench:"))) {
+    shown = painted.slice(0, pending.index + pending[1].length + 2)
+  }
+  return <AssistantText text={shown} stageNote hydrated={hydrated} streaming={!drained && !stopped} />
+}
+
+function WorkEntry({
+  item,
+  hydrated,
+  collapsed,
+  stopped,
+}: {
+  item: WorkItem
+  hydrated: boolean
+  collapsed: boolean
+  stopped: boolean
+}) {
   if (item.kind === "action_run") return <RunRow run={item} />
   if (item.kind === "inline_ask")
     return (
@@ -100,10 +147,18 @@ function WorkEntry({ item }: { item: WorkItem }) {
         {item.answer_summary && <p>{item.answer_summary}</p>}
       </div>
     )
-  return <AssistantText text={item.text} stageNote hydrated />
+  return <StageNote text={item.text} hydrated={hydrated} collapsed={collapsed} stopped={stopped} />
 }
 
-export function WorkFold({ work, status }: { work: NonNullable<Turn["work"]>; status: Turn["status"] }) {
+export function WorkFold({
+  work,
+  status,
+  hydrated = true,
+}: {
+  work: NonNullable<Turn["work"]>
+  status: Turn["status"]
+  hydrated?: boolean
+}) {
   const { t } = useTranslation()
   const [choice, setChoice] = useState({ collapsed: work.collapsed, open: !work.collapsed })
   if (choice.collapsed !== work.collapsed) setChoice({ collapsed: work.collapsed, open: !work.collapsed })
@@ -129,7 +184,13 @@ export function WorkFold({ work, status }: { work: NonNullable<Turn["work"]>; st
       <div className="flex flex-col gap-1.5 md:gap-3">
         {work.collapsed && plan}
         {(active ? work.items.slice(0, -1) : work.items).map((item) => (
-          <WorkEntry key={item.id} item={item} />
+          <WorkEntry
+            key={item.id}
+            item={item}
+            hydrated={hydrated}
+            collapsed={work.collapsed}
+            stopped={status === "stopped"}
+          />
         ))}
         {!work.collapsed && plan}
         {active ? (

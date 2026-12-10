@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from sys import float_info
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import HTTPException
@@ -1355,13 +1355,45 @@ class PlanTurn:
         if not prose.strip():
             return "请在消息正文中直接用用户的语言给出完整答复，再调用 answer。"
         await self._settle_pending_by_disposition(params.pending_disposition)
+        blocks: list[dict[str, Any]] | None = None
+        rendered_prose = prose
+        if params.document is not None:
+            doc_id = f"doc-{uuid4().hex[:10]}"
+            doc_title = params.document.title.strip()
+            doc_subtitle = (params.document.subtitle or "").strip() or None
+            doc_content = params.document.content.strip()
+            rendered_prose = re.sub(
+                r"#workbench:(?:document|script)/(?:current|latest)\b",
+                f"#workbench:document/{doc_id}",
+                prose,
+                flags=re.IGNORECASE,
+            )
+            doc_href = f"#workbench:document/{doc_id}"
+            if doc_href not in rendered_prose:
+                first_line, sep, rest = rendered_prose.partition("\n")
+                link_md = f"[{doc_title}]({doc_href})"
+                rendered_prose = (
+                    f"{first_line} {link_md}{sep}{rest}"
+                    if first_line.strip()
+                    else f"{link_md}\n\n{rendered_prose}"
+                )
+            blocks = [
+                {
+                    "kind": "director_script",
+                    "id": doc_id,
+                    "title": doc_title,
+                    "subtitle": doc_subtitle,
+                    "content": doc_content,
+                    "awaiting_approval": bool(params.awaiting_approval),
+                }
+            ]
         assistant_message = await _create_message(
             self.db,
             self.conversation_id,
             "assistant",
-            prose,
+            rendered_prose,
             intent={"review_pause": True} if params.awaiting_approval else None,
-            blocks=None,
+            blocks=blocks,
         )
         self.outcome = (assistant_message, self.settled_pending)
         return None

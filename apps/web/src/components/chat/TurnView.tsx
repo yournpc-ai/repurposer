@@ -10,6 +10,7 @@ import { AnsweredQuestion } from "./AnsweredQuestion"
 import { AnchorCards } from "./AnchorCards"
 import { CandidateSurfaceCard } from "./CandidateSurface"
 import { AudioPlaybackSurface } from "./video/AudioPlaybackSurface"
+import { DirectorScriptCard } from "./video/DirectorScriptCard"
 import { StoryboardCard } from "./video/StoryboardCard"
 import { VisualPreview } from "./video/VisualPreview"
 import { MessageActionBar } from "./rows/MessageActionBar"
@@ -49,10 +50,26 @@ function FinalReply({
   const reply = turn.final_reply!
   const characters = Array.from(reply.text)
   const total = characters.length
-  const [length, setLength] = useState(hydrated ? total : 0)
   const hasWorkDetails = !!(turn.work && (turn.work.items.length > 0 || (turn.work.steps?.length ?? 0) > 0))
+  const [bulkStreaming, setBulkStreaming] = useState(
+    () => !hydrated && !hasWorkDetails && !!reply.streaming && total > 36,
+  )
+  const [length, setLength] = useState(() => {
+    const startImmediate =
+      hydrated ||
+      reply.role === "stopped" ||
+      reply.role === "error" ||
+      (!!reply.streaming && !hasWorkDetails && total <= 36)
+    return startImmediate ? total : 0
+  })
+  if (!hydrated && !hasWorkDetails && reply.streaming && !bulkStreaming && total - length > 36) {
+    setBulkStreaming(true)
+  }
   const immediate =
-    hydrated || (reply.streaming && !hasWorkDetails) || reply.role === "stopped" || reply.role === "error"
+    hydrated ||
+    (!!reply.streaming && !hasWorkDetails && !bulkStreaming) ||
+    reply.role === "stopped" ||
+    reply.role === "error"
   const drained = immediate || length >= total
   useEffect(() => {
     if (immediate) {
@@ -114,6 +131,7 @@ function FinalReply({
 export function TurnView({
   turn,
   hydrated,
+  isLatestTurn = false,
   onOpen,
   onSelect,
   onRetry,
@@ -122,6 +140,7 @@ export function TurnView({
 }: {
   turn: Turn
   hydrated: boolean
+  isLatestTurn?: boolean
   onOpen: (id: string) => void
   onSelect: (message: string) => void
   onRetry?: () => void
@@ -129,6 +148,10 @@ export function TurnView({
   onReplyDrained?: (turnId: string) => void
 }) {
   const { user, work, delivery } = turn
+  const directorScripts = (delivery?.blocks ?? []).filter(
+    (entry): entry is { message_id: string; block: Extract<typeof entry.block, { kind: "director_script" }> } =>
+      entry.block.kind === "director_script",
+  )
   return (
     <article
       data-turn-minimap-id={turn.turn_id}
@@ -150,12 +173,13 @@ export function TurnView({
           skill={user.skill && skillOptionForReference(user.skill)}
         />
       )}
-      {work && <WorkFold work={work} status={turn.status} />}
+      {work && <WorkFold work={work} status={turn.status} hydrated={hydrated} />}
       {delivery && (
         <>
           <AnchorCards outputs={delivery.outputs} onOpen={onOpen} />
           {delivery.blocks.map(({ message_id, block }, index) => {
             const key = `${message_id}-${index}`
+            if (block.kind === "director_script") return null
             if (block.kind === "video_storyboard")
               return (
                 <StoryboardCard
@@ -190,6 +214,15 @@ export function TurnView({
           onDrained={onReplyDrained}
         />
       )}
+      {directorScripts.map(({ message_id, block }, index) => (
+        <DirectorScriptCard
+          key={`${message_id}-script-${block.id}-${index}`}
+          block={block}
+          hydrated={hydrated}
+          canApprove={isLatestTurn && turn.status === "completed"}
+          onApprove={onSelect}
+        />
+      ))}
     </article>
   )
 }

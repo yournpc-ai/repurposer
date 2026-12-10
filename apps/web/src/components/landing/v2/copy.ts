@@ -6,13 +6,15 @@ export type Locale = "zh" | "en"
 
 export interface ShowcaseFilm {
   id: string
+  slug: string
   category: string
   title: string
   prompt: string
-  aspect: "16:9" | "9:16" | "1:1"
+  aspect: "16:9" | "9:16" | "1:1" | "4:5"
   videoUrl: string
   posterUrl?: string
   galleryItemId: LandingGalleryItem["id"]
+  isTemplate?: boolean
 }
 
 export type CrewIconId =
@@ -59,6 +61,7 @@ export interface LandingKeptCopy {
     crew: string
     capabilities: string
     workflow: string
+    mcp: string
     faq: string
     login: string
     cta: string
@@ -73,6 +76,9 @@ export interface LandingKeptCopy {
     promoTag: string
     promoTitle: string
     promoSubtitle: string
+    promoVideoUrl: string
+    promoPosterUrl: string
+    promoClose: string
   }
   films: {
     eyebrow: string
@@ -82,6 +88,7 @@ export interface LandingKeptCopy {
     playMarquee: string
     watchFilm: string
     makeSimilar: string
+    useTemplate: string
     promptLabel: string
     closeLightbox: string
     items: ShowcaseFilm[]
@@ -124,11 +131,12 @@ const DEMO_BASE = "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs
 
 const ZH_COPY: LandingKeptCopy = {
   nav: {
-    showcase: "工作台",
+    showcase: "对话演示",
     films: "成片",
     crew: "幕后班底",
     capabilities: "核心能力",
-    workflow: "工作流",
+    workflow: "创作流程",
+    mcp: "MCP 接入",
     faq: "常见问题",
     login: "登录",
     cta: "开始创作",
@@ -138,128 +146,178 @@ const ZH_COPY: LandingKeptCopy = {
   hero: {
     title: "认识 Rookie，你的全自动 AI 视频剪辑师",
     subtitle:
-      "电影胶片光学、大字镂空遮罩、代码级动态视觉、丝滑变速与四轨混音——集剪辑、调色与动态设计于一段对话，持续精修直到直接发布。",
+      "没有复杂时间线，无需任何手动剪辑操作。底层由专为 AI 设计的专业剪辑与合成引擎驱动，在幕后自动融合 60 帧电影级动态图形、人物与物体智能抠像、运动跟踪 3D 贴屏、大字镂空与踩点蒙太奇、电影胶片光学及 10 毫秒级广电混音；支持画面框选按幕热改、同款模板一键换料，并通过 MCP 让其他智能体同样获得这套专业引擎能力。",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
-    promoTag: "剪辑 · 光学 · 动态设计",
-    promoTitle: "认识 Rookie 幕后班底",
-    promoSubtitle: "导演、动态视觉、胶片调色、混音与审片协同出片",
+    promoTag: "产品演示 · 60fps",
+    promoTitle: "一分钟认识 Rookie",
+    promoSubtitle: "专业 AI 视频剪辑师 · 全品类真实成片直出",
+    promoVideoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
+    promoPosterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
+    promoClose: "关闭视频预览",
   },
   films: {
-    eyebrow: "真实成片",
+    eyebrow: "真实成片 · 与 Discover 实时同步",
     title: "看看 Rookie 剪出来的片子。",
     subtitle:
-      "每一支都由对话完成分镜、合成动效与混音。点开听原声，喜欢哪支可以直接用同款提示词开剪。",
+      "覆盖商业发布、官网演示、9:16 破框抠像口播、3D 字体视觉、高能旅拍与节日画册模板。点开听原声，喜欢哪支可以直接拍同款或一键换料复刻。",
     pauseMarquee: "暂停滚动",
     playMarquee: "继续滚动",
     watchFilm: "播放成片",
-    makeSimilar: "使用提示词",
-    promptLabel: "示例创作方向",
+    makeSimilar: "拍同款",
+    useTemplate: "一键用模板",
+    promptLabel: "创作方向",
     closeLightbox: "关闭预览",
     items: [
       {
-        id: "pulseflow-launch",
-        category: "极简 App 发布",
-        title: "PulseFlow 极简 App 上线宣传片",
+        id: "product-promo-starbucks-holiday",
+        slug: "product-promo-starbucks-holiday",
+        category: "品牌形象大片",
+        title: "星巴克 · 节日品牌形象大片",
         prompt:
-          "帮我做一支 20 秒的个人效率工具 App 上线宣传片，名字叫 PulseFlow，主打极速日程与深度专注，高级极简风格，直接帮我做完导出。",
+          "为品牌官网做一支 30 秒电影感品牌形象大片，温暖实拍空镜、品牌色分屏单品与慢动作主角收尾。",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-76d890b3.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-poster-cbda11db.webp`,
+        videoUrl: `${DEMO_BASE}/product-promo-starbucks-holiday-fdb8bb7c.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-starbucks-holiday-poster-c6d3ddc4.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "shaders-launch",
-        category: "节奏新品发布",
-        title: "Shaders 节奏新品发布大片",
+        id: "ads-creator-kova-one-ad",
+        slug: "ads-creator-kova-one-ad",
+        category: "9:16 信息流广告",
+        title: "KOVA ONE · 极简降噪耳机信息流广告",
         prompt:
-          "为产品官网做一支 30 秒高能节奏新品发布片：无旁白、真鼓电贝斯踩拍、官网实采与代码动效 B-roll 交替、蒙版画中画与甩镜转场、大字逐词弹跳。",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-shaders-launch-d6525251.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-d6475ac8.webp`,
+          "用实拍素材剪一支 25 秒 9:16 信息流转化广告：痛点反差钩子与环境音错切、全屏代码参数实证画面、口语配音与高转化落版。",
+        aspect: "9:16",
+        videoUrl: `${DEMO_BASE}/ads-creator-kova-one-ad-96341262.mp4`,
+        posterUrl: `${DEMO_BASE}/ads-creator-kova-one-ad-poster-58fa4dbb.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "polymarket-walkthrough",
-        category: "数据平台演示",
-        title: "Polymarket 极简数据平台宣传片",
+        id: "product-promo-nothing-brand",
+        slug: "product-promo-nothing-brand",
+        category: "硬件工业大片",
+        title: "Nothing · 硬件与点阵工业大片",
         prompt:
-          "做一支 30 秒极简卡点产品亮点宣传片：极简科技律动与清脆 UI 音效、实时概率曲线与深度盘口代码动效、圆形聚光蒙版与利落大字卡点。",
+          "为硬件品牌做一支 30 秒黑棚工业质感品牌大片：官网硬件特写、程序化点阵粒子文字与工业微音效。",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-4fbde4d9.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-poster-2b3c6f62.webp`,
+        videoUrl: `${DEMO_BASE}/product-promo-nothing-brand-21d50af8.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-nothing-brand-poster-8c8028a3.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "sojourn-japan",
-        category: "胶片旅拍",
-        title: "日本胶片旅拍 · Sojourn in Japan",
+        id: "product-promo-polymarket-walkthrough",
+        slug: "product-promo-polymarket-walkthrough",
+        category: "实时数据平台",
+        title: "Polymarket · 实时数据平台宣传片",
         prompt:
-          "把实拍素材剪成一支胶片旅拍 Vlog：开场三连快切叠片名、局部慢放、居中圆角竖屏画中画叠加行进画面，套用富士日系胶片调色与柔光收尾。",
+          "做一支 30 秒实录界面与数据可视化宣传片：真实网页录屏、瑞士动态文字墙、100 刻度机械表盘与清脆 UI 音效。",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/vlog-sojourn-japan-61b2f97d.mp4`,
-        posterUrl: `${DEMO_BASE}/vlog-sojourn-japan-poster-603d7b8a.webp`,
+        videoUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-5923e40c.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-poster-18d2ec16.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "sky-blue-explainer",
-        category: "手绘科普",
-        title: "为什么天空是蓝色的？",
+        id: "visual-craft-3d-type-sculpture",
+        slug: "visual-craft-3d-type-sculpture",
+        category: "3D 动态视觉",
+        title: "3D 字体空间雕塑 Showreel",
         prompt:
-          "用暖白纸面连续手绘图解讲透一个科学原理，配手写标注、英文旁白与逐词高亮字幕，30 秒紧凑因果链。",
+          "做一支 16 秒 60 帧 3D 文字空间雕塑动效片：高对比立体字圆柱、90° 翻折丝带与穿字母隧道转场。",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/explainers-sky-blue-7ef963ec.mp4`,
-        posterUrl: `${DEMO_BASE}/explainers-sky-blue-poster-448ec718.webp`,
-        galleryItemId: "knowledge-explainer",
-      },
-      {
-        id: "swiss-dynamic-grid",
-        category: "视觉设计",
-        title: "瑞士动态网格",
-        prompt:
-          "用实拍镜头做暖白纸面 3×3 细线红点网格随鼓点呼吸缩放，中段切入模糊满屏底片叠中央清晰视口与磨砂条。",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/visual-craft-swiss-grid-f59bdd6e.mp4`,
-        posterUrl: `${DEMO_BASE}/visual-craft-swiss-grid-poster-0e278bcd.webp`,
+        videoUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-5f00a224.mp4`,
+        posterUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-poster-5d515b94.webp`,
         galleryItemId: "text-animation",
       },
       {
-        id: "kaggle-editorial",
-        category: "暖纸社论",
-        title: "方版社论风官网宣传",
+        id: "product-promo-stripe-demo",
+        slug: "product-promo-stripe-demo",
+        category: "交互界面演示",
+        title: "Stripe · 交互界面与金融基础设施演示",
         prompt:
-          "用暖纸色 1:1 方幅与社论网格做一支官网宣传片，无旁白，让大标题与界面细节跟随鼓点切换。",
-        aspect: "1:1",
-        videoUrl: `${DEMO_BASE}/product-promo-kaggle-editorial-af15201f.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-kaggle-editorial-poster-557219ed.webp`,
+          "做一支 30 秒高精交互界面与数据演示片：原生重绘结账交互、营收大盘曲线、多币种切换与跨境资金流。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-stripe-demo-65b14620.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-stripe-demo-poster-a9296064.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "legitevi-brand-promo",
-        category: "品牌宣传片",
-        title: "LegitEvi 品牌宣传片",
-        prompt: "给 https://www.legitevi.com/en 做一部暗黑发布会质感的品牌宣传片。",
+        id: "product-promo-airbnb-brand",
+        slug: "product-promo-airbnb-brand",
+        category: "零素材动态大片",
+        title: "Airbnb · 纯白极简品牌动态大片",
+        prompt:
+          "零外部实拍，纯白画布像素级重绘品牌界面、物理推门转场与 3D 点阵地球数字实证。",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-legitevi-49082075.mp4`,
-        posterUrl: "/gallery/showcase/product-promo.webp",
+        videoUrl: `${DEMO_BASE}/product-promo-airbnb-brand-b9c5b0c8.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-airbnb-brand-poster-1406b6cd.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "oxvalue-swiss",
-        category: "瑞士极简演示",
-        title: "OxValue 瑞士极简风产品演示",
+        id: "ads-creator-fortitude-talking-head",
+        slug: "ads-creator-fortitude-talking-head",
+        category: "9:16 破框抠像口播",
+        title: "心力比能力更重要 · 英文破框口播精剪",
         prompt:
-          "用瑞士纸面极简排版与克制留白节奏，每一拍聚焦一个核心产品界面细节，做一支清晰有说服力的演示片。",
+          "把原始口播精剪成 9:16 杂志感视觉化口播：人物智能抠像破框、全屏代码隐喻切场与纯人声轻音效节奏。",
+        aspect: "9:16",
+        videoUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-8a7ef2e2.mp4`,
+        posterUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-poster-688cd343.webp`,
+        galleryItemId: "talking-head",
+      },
+      {
+        id: "vlog-discover-uk-montage",
+        slug: "vlog-discover-uk-montage",
+        category: "高能旅拍蒙太奇",
+        title: "发现英国 · 高能旅拍蒙太奇",
+        prompt:
+          "把旅行照片剪成 18 秒高能卡点蒙太奇：重拍高频连闪、对角斜切分屏与物体抠像落版。",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-oxvalue-swiss-f2bc2a31.mp4`,
-        posterUrl: "/gallery/showcase/oxvalue-swiss.webp",
+        videoUrl: `${DEMO_BASE}/vlog-discover-uk-montage-a03fdd9f.mp4`,
+        posterUrl: `${DEMO_BASE}/vlog-discover-uk-montage-poster-2b24c640.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "product-promo-shaders-launch",
+        slug: "product-promo-shaders-launch",
+        category: "新品发布大片",
+        title: "Shaders · 产品发布大片",
+        prompt:
+          "做一支 30 秒英文配音产品发布大片：代码粒子光球、真实桌面录屏、左图右码分屏与卡点微音效。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "visual-craft-kinetic-type-showreel",
+        slug: "visual-craft-kinetic-type-showreel",
+        category: "纯文字动力学",
+        title: "纯文字高能动力学 Showreel",
+        prompt:
+          "做一支 15 秒 60 帧纯文字动效 Showreel：鼓点换词、词际物理撞击、可变字重波浪与穿字母转场。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-3cbf60f2.mp4`,
+        posterUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-poster-b0317406.webp`,
+        galleryItemId: "text-animation",
+      },
+      {
+        id: "holiday-2026-story-journal",
+        slug: "holiday-2026-story-journal",
+        category: "拼贴画册模板",
+        title: "我们的 2026 圣诞画册 · 动态拼贴回忆录",
+        prompt:
+          "用上传照片制作 16:9 动态拼贴画册短片：暖棉纸封面、3D 斜卡照片展页、手写回忆卡与节日灯串落版。",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/holiday-2026-story-journal-2db871de.mp4`,
+        posterUrl: `${DEMO_BASE}/holiday-2026-story-journal-poster-d982eda3.webp`,
         galleryItemId: "product-promo",
       },
     ],
   },
   crew: {
     titleLead: "认识 Rookie 幕后班底。",
-    titleMuted: "剪辑、动态视觉、电影调色与混音，全在一段对话里完成。",
+    titleMuted: "从导演分镜、空间合成到电影调色与成片质检，由同一位 AI 剪辑师统筹完成。",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
     roles: [
@@ -267,109 +325,109 @@ const ZH_COPY: LandingKeptCopy = {
         id: "director",
         title: "导演",
         description:
-          "读懂你的素材、文稿与官网链接，先把开场钩子、叙事结构与自然声画错切（J/L-Cut）的节奏定稳。",
+          "读清你的素材、文稿与官网链接，先呈交全片分幕方案和你拍板节奏与情绪，缺镜头直接在对话卡里补料。",
       },
       {
         id: "compositor",
-        title: "动态视觉与合成师",
+        title: "空间合成与动态视觉师",
         description:
-          "把实拍素材与代码级动态图形、着色器视觉、跨层大字遮罩和画中画混编在同一条时间线上，直接做出发布会级画面。",
+          "在幕后自动融合实拍、官网界面、人物与物体智能抠像、运动跟踪 3D 贴屏，以及 60 帧 3D 字体与动态数据视觉，无需手动叠层。",
       },
       {
         id: "keyframes",
-        title: "精剪与节奏师",
+        title: "节奏与蒙太奇剪辑师",
         description:
-          "用非线性变速曲线、方向性动态模糊甩镜与丝滑关键帧驱动每一个切点，把动作高潮刚好压在鼓点上。",
+          "按 10 毫秒级音乐重拍与人声气口精准切镜，驾驭高频连闪蒙太奇、非线性变速倒放与丝滑甩镜转场。",
       },
       {
         id: "typography",
-        title: "胶片调色与排版师",
+        title: "电影调色与排版师",
         description:
-          "结合三段式电影色彩分离、红橙光晕、局部光影调整层与动态排版字幕，每一帧都有电影空气感且清晰好读。",
+          "搭配胶片色彩分离、真实高光红橙光晕、纸面触感、局部聚光调整层与广电级清晰字幕，彻底告别 PPT 翻页感。",
       },
       {
         id: "sound",
-        title: "声音与混音师",
+        title: "声音与拟音设计师",
         description:
-          "独立编排人声、配乐、踩点音效与环境拟音，配合平滑跨切淡变与人声自动闪避，成片响度平稳饱满。",
+          "独立精混人声、配乐、定制微拟音与环境声，原生支持声画错切（J/L-Cut）与人声自动闪避，成片响度平稳饱满。",
       },
       {
         id: "qa",
-        title: "审片质检员",
+        title: "成片质检师",
         description:
-          "自动体检网页录屏破图，并在交付前逐帧巡检遮罩边缘、字幕对比度、安全区与音量电平，先把穿帮修干净。",
+          "自动体检网页录屏破图，并在交付前逐帧复核抠像边缘、画面遮挡、字幕对比度、竖屏安全区与音量电平。",
       },
     ],
   },
   bento: {
-    title: "剪辑、电影光学与动态设计，现在一句话就行",
+    title: "没有剪辑工作台，无需手动操作——背后是专为 AI 设计的专业合成引擎",
     cards: [
       {
         id: "compositing",
-        title: "代码级动态视觉、跨层遮罩与变速曲线",
+        title: "五面一体自动合成 · 60 帧动态视觉、抠像与 3D 透视贴屏",
         description:
-          "实拍视频与代码生成的动态视觉、大字镂空遮罩、画中画及自定义缓动曲线同轨混编——把后期工作室的看家手法搬进对话。",
+          "依托专为 AI 设计的专业合成引擎，实时预览与高清导出像素一致。幕后自动融合 60 帧电影级动态图形（3D 字体/数据可视化）、人物与物体零额外费用智能抠像、运动跟踪 3D 透视贴屏、大字镂空与踩点高频蒙太奇。",
       },
       {
         id: "audio-mix",
-        title: "四轨精混、声画错切与自动闪避",
+        title: "10 毫秒精准踩拍 · 广电级四声部精混",
         description:
-          "人声、配乐、音效与拟音四条总线独立控制，原生支持 J/L-Cut 声画错切与鼓点踩点，导出即达播出级响度。",
+          "自动测算音乐重拍、停顿气口与逐词时间轴；人声、配乐、定制拟音与环境声全自动精混，原生支持声画错切与人声自动闪避，导出即达播出级响度。",
       },
       {
         id: "qa-review",
-        title: "素材自动体检，交付前逐帧审片",
+        title: "先对分镜再开工，交付前逐帧自动质检",
         description:
-          "采集网页自动排查破图与缺帧，导出前逐帧复核遮罩边缘、亮底字幕可读性与音画同步，把瑕疵拦在交付之前。",
+          "开工前先呈交完整分幕方案由你拍板，缺素材在对话卡片里直接补传、配乐在线试听；出片前自动排查网页破图、遮挡穿帮、字幕清晰度与竖屏安全区。",
       },
       {
         id: "revision",
-        title: "指哪改哪，保留每一版不可变成片",
+        title: "画面框选、指哪改哪 · 按幕增量热改并留存 v1/v2",
         description:
-          "直接说出时间点或框选画面调整胶片光晕、变速曲线或遮罩细节，只重算指定一处，v1 与 v2 随时对照回放。",
+          "无需打开任何剪辑面板——在实时预览画面直接框选对象或指定秒数微调，系统按幕增量热改几秒刷新，改画面不重混声音，v1/v2 随时对照回退。",
       },
       {
         id: "mentions-cloud",
-        title: "用 @ 调取素材、官网与品牌，后台出片",
+        title: "一键换料复刻模板 · 通过 MCP 把专业引擎赋能给其他智能体",
         description:
-          "在对话里用 @ 直接调用素材库、官网画面、专属字体与音色，多个剪辑任务云端并行渲染，关掉页面照常完成。",
+          "用 @ 跨项目调用个人永久素材库与品牌规范，满意作品一键沉淀为可换料模板；更通过 Remote MCP，让 WorkBuddy、Cursor、Claude 等其他智能体也能直接获得这套专为 AI 而生的专业视频引擎能力。",
       },
     ],
   },
   workflow: {
-    titleLead: "从零散素材到电影级成片，",
-    titleMuted: "Rookie 把剪辑、调色与动效一次接过去。",
+    titleLead: "没有时间线，无需任何剪辑操作，",
+    titleMuted: "只用对话，Rookie 帮你把每一帧打磨到可直接发布。",
     steps: [
       {
         id: "ingest",
         numeral: "01",
-        title: "读懂素材、网页与节奏目标",
+        title: "读清素材与网址，先对分幕方案再开工",
         description:
-          "上传实拍、录屏、图片、文稿或贴入官网链接。Rookie 先做素材体检，提炼核心卖点、品牌配色与人声鼓点，把全片结构理顺。",
+          "上传实拍、照片、文稿或贴入官网链接，也可以直接挑一支同款模板起步。Rookie 先体检素材、抓取品牌色与音乐重拍，给出一份完整分幕表请你拍板——缺素材直接在对话卡里补传，配乐和音色在线试听。",
         linkLabel: "丢入素材试试",
       },
       {
         id: "compose",
         numeral: "02",
-        title: "同轨编排实拍、代码视觉、光学与四轨声音",
+        title: "幕后全自动合成：实拍、抠像、动态视觉、光学与声音",
         description:
-          "跨层大字遮罩、代码级动效视觉、胶片光晕调整层、变速曲线与四轨混音一次排布到位，快速拿出高完成度初剪。",
-        linkLabel: "进入工作台",
+          "拍板后无需你碰任何剪辑面板——Rookie 在幕后一次性自动完成实拍剪接、官网界面、智能抠像、运动跟踪、60 帧动态视觉、电影胶片光学与广电级混音，兼顾电影动态势能与海报级锐度。",
+        linkLabel: "开始对话创作",
       },
       {
         id: "refine",
         numeral: "03",
-        title: "在对话里逐帧精修",
+        title: "预览画面直接框选，按幕增量秒级热改",
         description:
-          "看完初剪，直接说「0:08 叠一层暖胶片光晕」或「把这一段慢放刚好压在鼓点上」。Rookie 只改你指的那一处，旧版本完整留存。",
+          "直接在实时预览画面上框选要改的标题、人物或区间，说「这里加一点暖胶片光晕」或「慢放压在鼓点上」。Rookie 只重算那一幕、其余镜头和声音纹丝不动，v1 与 v2 随时对比回放。",
         linkLabel: "体验局部精修",
       },
       {
         id: "deliver",
         numeral: "04",
-        title: "自动质检，高清 MP4 直接发布",
+        title: "自动逐帧质检，高清成片、模板与 MCP 随时带走",
         description:
-          "导出前自动复核画幅安全区、字幕清晰度与四轨响度，确认达标后一键下载 1080p MP4 带走发布。",
+          "交付前自动核验破图、遮挡、竖屏安全区与广播级响度，一键下载 1080p MP4 直接发布，也能一键沉淀为同款换料模板，或通过 Remote MCP 让其他智能体调用这套能力。",
         linkLabel: "开始第一支片",
       },
     ],
@@ -377,37 +435,43 @@ const ZH_COPY: LandingKeptCopy = {
   faq: {
     eyebrow: "常见问题",
     title: "你可能还想知道。",
-    subtitle: "几句实在话，说明 Rookie 现在能做什么、怎么用。",
+    subtitle: "几句实在话，讲清 Rookie 的底层优势、怎么用以及如何接入。",
     items: [
+      {
+        id: "vs-agents",
+        question: "这和用通用 AI 写代码、给传统剪辑软件接插件，或者 AI 文生视频有什么区别？",
+        answer:
+          "今天的通用 AI 写脚本、调 FFmpeg 或连传统软件确实能出片，但在真实商业制作里容易撞上三道墙：① 异构脚本临时拼装难统一管理实拍、抠像、跟踪、3D 动效、电影光学与广播混音，而传统剪辑软件原本是为人手拖鼠标设计的 GUI 工具；② 靠文字反复改代码容易状态漂移且重算耗时；③ 本地环境门槛高、成片难复刻。Rookie 是一位手握「专为 AI 打造的云端合成引擎」的专业 AI 视频剪辑师——没有复杂剪辑工作台、无需任何手动剪辑操作，实时预览与导出像素一致，支持画面框选按幕热改与不可变版本 v1/v2，开箱即用且支持同款模板一键复刻。",
+      },
+      {
+        id: "mcp",
+        question: "能通过 MCP 或 API 接入我自己的 AI Agent（如 WorkBuddy、Cursor、Claude）吗？",
+        answer:
+          "支持。Rookie 既是零时间线、纯对话的专业 AI 视频剪辑师，更通过 Remote MCP 把这套「专为 AI 而生的专业视频引擎能力」开放给其他智能体。登录后在设置页生成 API Key，复制一段 Streamable HTTP MCP 配置，就能让 WorkBuddy、Cursor、Claude Desktop 等宿主直接获得空间合成、抠像跟踪、按幕热改与 1080p 成片交付能力。",
+      },
       {
         id: "experience",
         question: "不懂剪辑、调色或动效软件，也能做出电影和发布会级效果吗？",
         answer:
-          "可以。把素材发到对话里，用大白话说想要的感觉——比如「大字镂空透出实拍画面、0:08 慢放压在鼓点上，再给高光加一点暖胶片光晕」。遮罩、动态视觉、胶片调色与四轨混音由 Rookie 自动编排。",
+          "可以。Rookie 根本没有让人头疼的轨道和剪辑工作台，全程只需发素材、用大白话说想法——比如「人物抠出来叠数据动画、0:08 慢放压在鼓点上，再给高光加一点暖胶片光晕」。开工前 Rookie 会先给完整分幕表请你确认，抠像、跟踪、动态视觉、胶片光学与混音全部在幕后自动完成。",
       },
       {
         id: "material",
-        question: "手头只有链接、文字或零散片段，可以开始吗？",
+        question: "手头只有链接、文字、零散照片，或者想直接套模板可以吗？",
         answer:
-          "可以。有现成视频、录屏、图片或文稿可以直接上传，做产品片也可以直接贴官网链接；只有一个想法也没关系，Rookie 会先和你对齐结构，并用代码级动态视觉与画面设计补齐表现力。",
+          "都可以。有实拍、录屏、图片或文稿可以直接上传，做产品片直接贴官网链接即可自动采集品牌色与界面；也可以在 Discover 里选中喜欢的模板，换上自己的照片和文案一键复刻，缺镜头时还能在对话卡片里随时补传或调用免版权实拍图库与原生代码视觉补齐。",
       },
       {
         id: "revision",
-        question: "成片里只有一处不满意，可以单独改吗？",
+        question: "成片里只有一处不满意，改起来会不会把别的镜头搞乱？",
         answer:
-          "可以在同一段对话里指出具体时间点或框选画面，比如「第 5 秒加一点胶片光晕，白底字幕加深色托底」或「把这一段慢放推镜拉长一秒」。其他镜头节奏保持不动，旧版本也会完整保留。",
+          "不会。你可以在预览画面上直接框选目标区域或指出具体秒数，只调整那一幕的文字、抠像背景、光晕或节奏。底层采用画面按幕缓存与音频独立缓存，其余镜头与音轨保持原样，历史版本 v1 / v2 完整留档，随时可以对比或回退。",
       },
       {
         id: "pricing",
-        question: "什么时候会消耗积分？",
+        question: "什么时候会消耗积分？怎么下载成片？",
         answer:
-          "聊想法、讨论分镜和修改意见都免费。生成视频或需要重新渲染的修改才会消耗积分，动手前能先看到费用预估。内测期间按需充值，无需订阅。",
-      },
-      {
-        id: "download",
-        question: "做好后，怎么下载成片？",
-        answer:
-          "在对话或右侧审片卡里预览通过后，点击下载即可保存为高清 1080p MP4 直接发布。",
+          "聊想法、对分幕方案和讨论修改意见都免费；实际生成媒体或执行渲染时才按用量消耗积分，动手前会明确展示预估。内测期间按需充值、无需订阅。质检通过后，在对话或右侧审片卡里一键即可下载 1080p MP4。",
       },
     ],
   },
@@ -421,11 +485,12 @@ const ZH_COPY: LandingKeptCopy = {
 
 const EN_COPY: LandingKeptCopy = {
   nav: {
-    showcase: "Studio",
+    showcase: "Demo",
     films: "Films",
     crew: "Crew",
     capabilities: "Capabilities",
     workflow: "Workflow",
+    mcp: "MCP",
     faq: "FAQ",
     login: "Log in",
     cta: "Get started",
@@ -435,128 +500,178 @@ const EN_COPY: LandingKeptCopy = {
   hero: {
     title: "Meet Rookie, your autonomous AI video editor",
     subtitle:
-      "Film-grade optics, layered track mattes, code-driven motion visuals, speed ramps, and 4-bus sound—Rookie unites editing, grading, and motion design in one chat until the cut is ready to ship.",
+      "No timelines, no editing workbench, zero manual cuts. Powered under the hood by a professional compositing engine built natively for AI—automatically uniting 60fps cinema motion graphics, zero-credit subject & object matting, 3D motion-tracked corner-pinning, kinetic track mattes & beat montages, film optics, and 10ms broadcast sound; with box-select scene hot-patching, 1-click template remixes, and Remote MCP to bring this engine to every other AI agent.",
     primaryCta: "Get started",
     secondaryCta: "Watch films",
-    promoTag: "Edit · Grade · Motion",
-    promoTitle: "Meet Rookie’s crew",
-    promoSubtitle: "Directing, motion visuals, film optics, sound & QA in one chat",
+    promoTag: "Product Film · 60fps",
+    promoTitle: "Meet Rookie in 60s",
+    promoSubtitle: "Autonomous AI video editor across every format",
+    promoVideoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
+    promoPosterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
+    promoClose: "Close video preview",
   },
   films: {
-    eyebrow: "Made with Rookie",
+    eyebrow: "Made with Rookie · Synced live with Discover",
     title: "Real cuts, directed in chat.",
     subtitle:
-      "Click any film to watch with sound—and reuse its pacing with your own footage or script.",
+      "Product launches, interactive site demos, 9:16 pop-out talking heads, 3D typography, beat-locked travel montages, and remixable templates. Click any film to watch with sound.",
     pauseMarquee: "Pause reel",
     playMarquee: "Resume reel",
     watchFilm: "Watch film",
     makeSimilar: "Use prompt",
+    useTemplate: "Use template",
     promptLabel: "Starting direction",
     closeLightbox: "Close preview",
     items: [
       {
-        id: "pulseflow-launch",
-        category: "Minimal App Launch",
-        title: "PulseFlow — Minimal App Launch",
+        id: "product-promo-starbucks-holiday",
+        slug: "product-promo-starbucks-holiday",
+        category: "Brand Film",
+        title: "Starbucks — Holiday Brand Film",
         prompt:
-          "Make a 20-second launch promo film for a personal productivity app called PulseFlow, highlighting fast scheduling and deep focus in a sleek minimalist style—finish and export it directly.",
+          "Make a 30-second cinematic brand film with seasonal atmosphere shots, brand-color split cards, and a slow-motion closing hero shot.",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-76d890b3.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-pulseflow-launch-poster-cbda11db.webp`,
+        videoUrl: `${DEMO_BASE}/product-promo-starbucks-holiday-fdb8bb7c.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-starbucks-holiday-poster-c6d3ddc4.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "shaders-launch",
-        category: "Beat-Driven Launch",
-        title: "Shaders — Beat-Driven Launch",
+        id: "ads-creator-kova-one-ad",
+        slug: "ads-creator-kova-one-ad",
+        category: "9:16 Performance Ad",
+        title: "KOVA ONE — Minimalist ANC Headphones Ad",
         prompt:
-          "Make a 30-second beat-driven product launch film with zero voiceover, live-band beat cuts, alternating live site captures and code-authored shader motion B-roll, masked PiP, whip-pan transitions, and kinetic type.",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-shaders-launch-d6525251.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-d6475ac8.webp`,
+          "Cut product clips into a 25-second 9:16 performance ad with an ambient L-cut hook, full-screen code spec proof, commercial VO, and clear CTA.",
+        aspect: "9:16",
+        videoUrl: `${DEMO_BASE}/ads-creator-kova-one-ad-96341262.mp4`,
+        posterUrl: `${DEMO_BASE}/ads-creator-kova-one-ad-poster-58fa4dbb.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "polymarket-walkthrough",
-        category: "Data Platform Promo",
-        title: "Polymarket — Live Data Platform",
+        id: "product-promo-nothing-brand",
+        slug: "product-promo-nothing-brand",
+        category: "Hardware Brand Film",
+        title: "Nothing — Remember When Tech Was Fun?",
         prompt:
-          "Make a 30-second sleek promo walkthrough cut to a minimal tech groove with crisp UI clicks, alternating animated probability curves, order-book ladders, circular spotlight masks, and sharp editorial typography.",
+          "Make a 30-second black-studio hardware film combining real product plates, procedural dot-matrix typography, and crisp industrial SFX.",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-4fbde4d9.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-poster-2b3c6f62.webp`,
+        videoUrl: `${DEMO_BASE}/product-promo-nothing-brand-21d50af8.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-nothing-brand-poster-8c8028a3.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "sojourn-japan",
-        category: "Film Travel Vlog",
-        title: "Sojourn in Japan",
+        id: "product-promo-polymarket-walkthrough",
+        slug: "product-promo-polymarket-walkthrough",
+        category: "Live Data Platform",
+        title: "Polymarket — Every Future Has a Price",
         prompt:
-          "Cut my travel clips into a film vlog with fast opening cuts, slow-mo scenic bridge, centered rounded vertical inset, and Fuji film grade with soft bloom.",
+          "Make a 30-second live data & UI showcase film interleaving website captures with Swiss kinetic type walls, animated probability dials, and UI clicks.",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/vlog-sojourn-japan-61b2f97d.mp4`,
-        posterUrl: `${DEMO_BASE}/vlog-sojourn-japan-poster-603d7b8a.webp`,
+        videoUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-5923e40c.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-polymarket-walkthrough-poster-18d2ec16.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "sky-blue-explainer",
-        category: "Hand-Drawn Science",
-        title: "Why Is the Sky Blue?",
+        id: "visual-craft-3d-type-sculpture",
+        slug: "visual-craft-3d-type-sculpture",
+        category: "3D Motion Design",
+        title: "3D Kinetic Typography — Spatial Sculpture",
         prompt:
-          "Walk through a single causal chain on warm paper—hand-drawn diagrams, handwritten labels, crisp voiceover, and word-by-word highlighted captions in a tight 30-second explainer.",
+          "Make a 16-second 60fps 3D kinetic typography showreel with rotating cylinders, polarity-inverting ribbons, and a zoom-through letter tunnel.",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/explainers-sky-blue-7ef963ec.mp4`,
-        posterUrl: `${DEMO_BASE}/explainers-sky-blue-poster-448ec718.webp`,
-        galleryItemId: "knowledge-explainer",
-      },
-      {
-        id: "swiss-dynamic-grid",
-        category: "Visual Craft",
-        title: "Swiss Dynamic Grid",
-        prompt:
-          "Frame my footage inside a warm paper 3x3 hairline grid with red accent dots that breathe on the beat, then cut to a blurred full-bleed backdrop with a crisp center viewport and frosted bar.",
-        aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/visual-craft-swiss-grid-f59bdd6e.mp4`,
-        posterUrl: `${DEMO_BASE}/visual-craft-swiss-grid-poster-0e278bcd.webp`,
+        videoUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-5f00a224.mp4`,
+        posterUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-poster-5d515b94.webp`,
         galleryItemId: "text-animation",
       },
       {
-        id: "kaggle-editorial",
-        category: "Warm Editorial",
-        title: "Square Editorial Website Promo",
+        id: "product-promo-stripe-demo",
+        slug: "product-promo-stripe-demo",
+        category: "Interactive UI Demo",
+        title: "Stripe — Financial Infrastructure Demo",
         prompt:
-          "Use warm paper, an editorial grid, and 1:1 square framing—cut bold headlines and site highlights directly to the music without narration.",
-        aspect: "1:1",
-        videoUrl: `${DEMO_BASE}/product-promo-kaggle-editorial-af15201f.mp4`,
-        posterUrl: `${DEMO_BASE}/product-promo-kaggle-editorial-poster-557219ed.webp`,
+          "Make a 30-second interactive UI & data demo featuring pixel-sharp rebuilt checkout flows, live revenue charts, and cross-border flow arcs.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-stripe-demo-65b14620.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-stripe-demo-poster-a9296064.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "legitevi-brand-promo",
-        category: "Brand Film",
-        title: "LegitEvi Brand Promo",
-        prompt: "Make a dark keynote-style brand promo film for https://www.legitevi.com/en.",
+        id: "product-promo-airbnb-brand",
+        slug: "product-promo-airbnb-brand",
+        category: "Zero-Footage Motion",
+        title: "Airbnb — For Every Kind of Trip",
+        prompt:
+          "Make a 30-second pure-motion brand film with zero stock footage, pixel-sharp UI rebuilds, door-split transitions, and a 3D dot globe.",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-legitevi-49082075.mp4`,
-        posterUrl: "/gallery/showcase/product-promo.webp",
+        videoUrl: `${DEMO_BASE}/product-promo-airbnb-brand-b9c5b0c8.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-airbnb-brand-poster-1406b6cd.webp`,
         galleryItemId: "product-promo",
       },
       {
-        id: "oxvalue-swiss",
-        category: "Swiss Walkthrough",
-        title: "OxValue — Swiss Minimalist Walkthrough",
+        id: "ads-creator-fortitude-talking-head",
+        slug: "ads-creator-fortitude-talking-head",
+        category: "9:16 Cutout Talking-Head",
+        title: "Mental Fortitude — Visual Talking-Head",
         prompt:
-          "Use a Swiss grid, generous paper margins, and calm pacing—focusing on one product screen detail per beat.",
+          "Edit raw talking-head video into a 9:16 editorial cut with smart pop-out subject cutout, full-screen code B-roll cutaways, and crisp voice pacing.",
+        aspect: "9:16",
+        videoUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-8a7ef2e2.mp4`,
+        posterUrl: `${DEMO_BASE}/ads-creator-fortitude-talking-head-poster-688cd343.webp`,
+        galleryItemId: "talking-head",
+      },
+      {
+        id: "vlog-discover-uk-montage",
+        slug: "vlog-discover-uk-montage",
+        category: "Travel Montage",
+        title: "Discover the United Kingdom — Travel Montage",
+        prompt:
+          "Turn travel photos into an 18-second high-energy beat montage with rapid beat bursts, diagonal split screens, and a cutout subject end card.",
         aspect: "16:9",
-        videoUrl: `${DEMO_BASE}/product-promo-oxvalue-swiss-f2bc2a31.mp4`,
-        posterUrl: "/gallery/showcase/oxvalue-swiss.webp",
+        videoUrl: `${DEMO_BASE}/vlog-discover-uk-montage-a03fdd9f.mp4`,
+        posterUrl: `${DEMO_BASE}/vlog-discover-uk-montage-poster-2b24c640.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "product-promo-shaders-launch",
+        slug: "product-promo-shaders-launch",
+        category: "Product Launch",
+        title: "Shaders — Where Agents Ship Magic",
+        prompt:
+          "Make a 30-second product launch film combining procedural particle shader art, real desktop captures, split-screen code, and beat-synced SFX.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
+        posterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
+        galleryItemId: "product-promo",
+      },
+      {
+        id: "visual-craft-kinetic-type-showreel",
+        slug: "visual-craft-kinetic-type-showreel",
+        category: "Kinetic Type",
+        title: "Pure Kinetic Typography — Showreel",
+        prompt:
+          "Make a 15-second 60fps pure kinetic typography showreel with beat-locked word swaps, rigid-body collisions, and zoom-through letter cuts.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-3cbf60f2.mp4`,
+        posterUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-poster-b0317406.webp`,
+        galleryItemId: "text-animation",
+      },
+      {
+        id: "holiday-2026-story-journal",
+        slug: "holiday-2026-story-journal",
+        category: "Collage Template",
+        title: "Our 2026 Holiday Zine — Tactile Collage",
+        prompt:
+          "Turn your 2026 photos into a 16:9 tactile collage zine with warm archival paper, 3D angled photo spreads, handwritten notes, and a glowing finale.",
+        aspect: "16:9",
+        videoUrl: `${DEMO_BASE}/holiday-2026-story-journal-2db871de.mp4`,
+        posterUrl: `${DEMO_BASE}/holiday-2026-story-journal-poster-d982eda3.webp`,
         galleryItemId: "product-promo",
       },
     ],
   },
   crew: {
     titleLead: "Meet Rookie’s crew.",
-    titleMuted: "Edit, animate, grade, and mix in one chat.",
+    titleMuted: "Directing, spatial compositing, film grading, mixing, and QA—orchestrated in one chat.",
     primaryCta: "Get started",
     secondaryCta: "Watch films",
     roles: [
@@ -564,109 +679,109 @@ const EN_COPY: LandingKeptCopy = {
         id: "director",
         title: "Director",
         description:
-          "Turns raw footage, scripts, and product links into a sharp opening hook, scene arc, and natural J/L-cut pacing before cutting a frame.",
+          "Reads your footage, docs, and links, then presents a clear scene-by-scene blueprint for approval before cutting a single frame.",
       },
       {
         id: "compositor",
-        title: "Motion & Visual Coder",
+        title: "Spatial & Motion Compositor",
         description:
-          "Composites live footage with code-driven motion graphics, shaders, text-reveal track mattes, and picture-in-picture splits on the same timeline.",
+          "Automatically fuses live footage, website captures, zero-credit subject & object matting, 3D corner-pin tracking, and 60fps 3D/data visuals behind the scenes.",
       },
       {
         id: "keyframes",
-        title: "Rhythm & Speed Editor",
+        title: "Rhythm & Montage Editor",
         description:
-          "Drives beat-locked cuts, custom speed ramps, directional motion-blur whip pans, and eased keyframe curves—delivering real editorial flow.",
+          "Locks cuts to 10ms music onsets and vocal breaths—driving rapid burst montages, custom speed ramps, reverse curves, and directional whip pans.",
       },
       {
         id: "typography",
         title: "Colorist & Typographer",
         description:
-          "Pairs split-toned film grades, halation glow, and localized light masks with layered titles and crisp captions that stay legible on every frame.",
+          "Pairs film split-toning, true highlight halation, tactile paper grain, and localized light masks with kinetic type and legible captions—never stiff slides.",
       },
       {
         id: "sound",
-        title: "Sound & Mix Designer",
+        title: "Sound & Foley Designer",
         description:
-          "Mixes voice, music, beat-synced SFX, and ambient foley on 4 separate buses—with smooth audio overlaps and automatic ducking to broadcast loudness.",
+          "Balances voice, music, custom-synthesized SFX, and ambient foley on 4 buses with natural J/L-cut overlaps and automatic music ducking.",
       },
       {
         id: "qa",
         title: "QA Reviewer",
         description:
-          "Flags broken web captures automatically and checks rendered frames for matte edges, caption contrast, safe margins, and loudness before delivery.",
+          "Flags broken web captures automatically and inspects rendered frames for matte edges, occlusions, caption contrast, vertical safe zones, and loudness.",
       },
     ],
   },
   bento: {
-    title: "Cinema editing, film optics, and motion design—without the timeline",
+    title: "Zero timeline, zero manual editing—powered by a compositing engine built for AI",
     cards: [
       {
         id: "compositing",
-        title: "Code-driven visuals, track mattes & speed ramps",
+        title: "Unified auto-compositing: 60fps visuals, matting & 3D tracking",
         description:
-          "Mix live footage with code-generated motion visuals, text-reveal track mattes, picture-in-picture splits, and custom eased curves—keynote-grade craft from chat.",
+          "Powered under the hood by a frame-deterministic compositing engine where live preview matches export pixel-for-pixel—automatically fusing footage, smart subject/object cutouts, 3D corner-pin tracking, track mattes, and 3D/data graphics.",
       },
       {
         id: "audio-mix",
-        title: "4-bus sound, J/L-cuts & auto-ducking",
+        title: "10ms beat & word precision, automatic broadcast sound mix",
         description:
-          "Four independent audio layers with natural J/L-cut overlaps, beat-synced hits, and automatic music ducking—balanced to broadcast loudness out of the box.",
+          "Measures music onsets, pauses, and word timestamps automatically—balancing voice, music, custom SFX, and ambient foley with J/L-cuts and auto-ducking to broadcast loudness.",
       },
       {
         id: "qa-review",
-        title: "Capture health checks & frame-by-frame QA",
+        title: "Approve the storyboard first, verify every frame before export",
         description:
-          "Catches broken web captures automatically and inspects rendered frames for matte edges, bright-scene caption contrast, and audio sync before delivery.",
+          "Confirm the scene plan upfront, drop missing clips inline, and audition music or voices before rendering. Pre-export QA catches broken captures, contrast issues, and vertical safe-zone collisions.",
       },
       {
         id: "revision",
-        title: "Point-and-revise with immutable v1 / v2 cuts",
+        title: "Box-select on screen, hot-patch one scene & keep v1 / v2",
         description:
-          "Call out a timestamp or region to adjust film halation, speed curves, or matte details—only that moment updates while every earlier cut stays pinned.",
+          "No editing panels required—draw a box directly on the live preview to target an object or call out a timestamp. Scene-level caching updates only that scene in seconds while other cuts, audio, and earlier versions stay pinned.",
       },
       {
         id: "mentions-cloud",
-        title: "@ your library, links & brand kit in the cloud",
+        title: "1-click templates & Remote MCP to power every other AI agent",
         description:
-          "Pull saved clips, live website captures, fonts, and voices with @ mentions while cloud renders finish in the background.",
+          "Pull saved library assets and brand kits across projects with @ mentions, turn favorite cuts into swap-and-ship templates, and expose this AI-native video engine via Remote MCP so WorkBuddy, Cursor, and Claude gain pro editing capabilities too.",
       },
     ],
   },
   workflow: {
-    titleLead: "From raw clips to cinema-grade cut,",
-    titleMuted: "Rookie handles the edit, grade, and motion.",
+    titleLead: "No timelines, no manual cuts—",
+    titleMuted: "just conversation while Rookie handles the craft.",
     steps: [
       {
         id: "ingest",
         numeral: "01",
-        title: "Understand your footage, links, and pacing",
+        title: "Understand your material & approve the storyboard first",
         description:
-          "Drop in footage, screen recordings, images, docs, or a website URL. Rookie checks capture quality, pulls key points, brand tones, and vocal beats to map the cut.",
+          "Drop in footage, photos, docs, or a website URL—or start from a remixable template. Rookie inspects quality, extracts brand colors and music onsets, and aligns on a full scene plan with inline uploads and audio auditions before building.",
         linkLabel: "Start with your material",
       },
       {
         id: "compose",
         numeral: "02",
-        title: "Compose footage, code visuals, film optics & sound",
+        title: "Automatic compositing: footage, matting, 60fps visuals, optics & sound",
         description:
-          "Layered track mattes, code-driven motion scenes, film halation adjustment layers, speed ramps, and four-bus sound come together automatically in your first cut.",
-        linkLabel: "Open Studio",
+          "Once approved, you never touch a single track—Rookie automatically orchestrates live captures, smart cutouts, motion tracking, 60fps visuals, film optics, and broadcast audio behind the scenes for real cinematic momentum.",
+        linkLabel: "Start a chat",
       },
       {
         id: "refine",
         numeral: "03",
-        title: "Review and refine in chat",
+        title: "Box-select on screen and hot-patch a single scene in seconds",
         description:
-          "Leave notes like “add warm halation on highlights at 0:08” or “land the speed ramp right on the downbeat.” Rookie patches just that moment while keeping v1 intact.",
+          "Highlight any title, subject, or timestamp directly on the live preview and describe the tweak. Scene-level incremental caching re-renders only that moment while leaving other scenes, audio, and v1 intact.",
         linkLabel: "Try targeted revision",
       },
       {
         id: "deliver",
         numeral: "04",
-        title: "Pass QA and export ready to publish",
+        title: "Pass frame-by-frame QA—ship MP4, templates, or via MCP",
         description:
-          "Automated frame checks verify safe margins, caption contrast, and four-bus loudness before exporting a crisp 1080p MP4 ready to publish.",
+          "Automated review checks broken frames, safe margins, caption readability, and loudness before exporting a crisp 1080p MP4—ready to publish, reuse as a template, or power external agents via Remote MCP.",
         linkLabel: "Create your first cut",
       },
     ],
@@ -674,37 +789,45 @@ const EN_COPY: LandingKeptCopy = {
   faq: {
     eyebrow: "FAQ",
     title: "Short answers.",
-    subtitle: "Straightforward details on what Rookie does today.",
+    subtitle: "How Rookie works, why its underlying engine matters, and how to connect.",
     items: [
+      {
+        id: "vs-agents",
+        question:
+          "How is Rookie different from coding video with a general AI agent, NLE plugins, or text-to-video?",
+        answer:
+          "General agents writing scripts or driving traditional editors via plugins can already produce impressive clips—yet real commercial editing hits three bottlenecks: stitching disparate scripts breaks down when footage, matting, 3D tracking, code graphics, film optics, and broadcast sound must interact; traditional NLEs were built for human mice rather than headless cloud AI; and iterating by editing raw code drifts over long sessions and often forces full re-renders. Rookie is a zero-timeline AI video editing agent powered under the hood by a compositing engine engineered natively for AI—so live preview matches export pixel-for-pixel, you box-select objects on screen to hot-patch a single scene with immutable v1/v2 versions, and you never touch an editing workbench.",
+      },
+      {
+        id: "mcp",
+        question:
+          "Can I connect Rookie to my own AI agent (WorkBuddy, Cursor, Claude) via MCP or API?",
+        answer:
+          "Yes. Rookie is both a zero-timeline conversational AI video editor and an open Remote MCP server—bringing the same AI-native professional video engine to every other agent. Generate an API key in Settings and paste the Streamable HTTP MCP config into WorkBuddy, Cursor, Claude Desktop, or any MCP host so your agent can edit, composite, review, and export 1080p films natively.",
+      },
       {
         id: "experience",
         question: "Do I need to know editing, color grading, or motion software?",
         answer:
-          "No. Drop your footage into chat and describe the feel in plain language—like “reveal the live clip through bold title type, land a slow-mo speed ramp on the beat, and warm up the film highlights.” Rookie builds the layers, optics, curves, and 4-bus mix for you.",
+          "No. Rookie has no complex timeline or editing workbench to learn—just drop your footage into chat and describe the feel in plain language. Rookie aligns on the scene blueprint first, then handles matting, tracking, optics, motion, and sound automatically behind the scenes.",
       },
       {
         id: "material",
-        question: "Can I start with just a link, script, or rough clips?",
+        question: "Can I start with just a link, photos, rough clips, or a template?",
         answer:
-          "Yes. Upload footage, screen recordings, images, or docs, or paste a website URL for a product film. If you only have an idea, Rookie structures the scenes and generates code-driven motion visuals to carry the story.",
+          "Yes. Upload footage, screen recordings, photos, or docs, or paste a website URL to capture brand colors and real UI. You can also start from any Discover template and swap in your own photos and copy in one pass—adding missing clips inline or letting Rookie fill gaps with licensed stock and 60fps code visuals.",
       },
       {
         id: "revision",
-        question: "Can I change just one moment without re-cutting everything?",
+        question: "If I change just one moment, will it break the rest of the video?",
         answer:
-          "Yes. Point to a timestamp or region in the same chat—for example, “warm up the film halation at 0:05 and add dark pills behind bright captions” or “ease the speed ramp one second slower.” The rest of the edit stays intact and prior versions remain saved.",
+          "No. Box-select a region on the live preview or call out a timestamp to adjust captions, matting backgrounds, film glow, or timing. Scene-level and audio-level caching re-renders only the affected scene in seconds while every other scene and earlier version (v1 / v2) remain untouched.",
       },
       {
         id: "pricing",
-        question: "When do I use credits?",
+        question: "When do I use credits, and how do I download finished films?",
         answer:
-          "Discussing ideas, pacing, and edits is free. Producing a video or rendering a revised cut uses credits, and you always see an estimate beforehand. During beta, you can top up as needed with no subscription.",
-      },
-      {
-        id: "download",
-        question: "How do I download my finished video?",
-        answer:
-          "Preview the delivered video inside the chat or review card, then click download to export it as a 1080p MP4.",
+          "Planning, reviewing storyboards, and discussing edits are free. Rendering or media generation uses credits with an upfront estimate before you run. During beta, top up pay-as-you-go with no subscription, and download verified 1080p MP4s straight from chat or the review pane.",
       },
     ],
   },

@@ -172,12 +172,12 @@ def _video_material_tools() -> list[ChatTool]:
         ChatTool(
             name="search_stock_media", terminal=False, batchable=True, params_model=SearchStockMediaArgs,
             description="Find license-verified B-roll photography or footage (zero-key Wikimedia + Unsplash-CC0 photography prioritized by aesthetic quality and orientation, plus Pexels when configured). Saves a candidate set and attaches a numbered visual contact sheet (#0, #1, ...) so you inspect quality visually before calling import_stock_media. Prefer this over generate_image for authentic real-world scenes, landscapes, travel, cafés, and atmosphere.",
-            presentation=ToolPresentation("read", "chat.activity.videoMaterials", "chat.activity.videoMaterialsDone"),
+            presentation=ToolPresentation("read", "chat.activity.stockMediaSearch", "chat.activity.stockMediaSearchDone"),
         ),
         ChatTool(
             name="import_stock_media", terminal=False, batchable=True, params_model=ImportStockMediaArgs,
             description="Import one member (member_index) or batch-import multiple members concurrently (member_indices=[0, 2, 5]) from a saved B-roll set into this project. Prefer member_indices when importing multiple images from the same set. Returns fixed sources, verified licenses, attributions and digests.",
-            presentation=ToolPresentation("read", "chat.activity.videoMaterials", "chat.activity.videoMaterialsDone"),
+            presentation=ToolPresentation("read", "chat.activity.stockMediaImport", "chat.activity.stockMediaImportDone"),
         ),
         ChatTool(
             name="prepare_video_materials",

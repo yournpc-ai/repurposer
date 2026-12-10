@@ -136,7 +136,21 @@ export interface VisualPreviewBlock {
   description: string
 }
 
-export type MessageBlock = VisualPreviewBlock | VideoStoryboardBlock | SystemNoticeBlock | AudioPlaybackBlock
+export interface DirectorScriptBlock {
+  kind: "director_script"
+  id: string
+  title: string
+  subtitle?: string | null
+  content: string
+  awaiting_approval?: boolean
+}
+
+export type MessageBlock =
+  | VisualPreviewBlock
+  | VideoStoryboardBlock
+  | SystemNoticeBlock
+  | AudioPlaybackBlock
+  | DirectorScriptBlock
 
 export interface FailureCheckpoint {
   code?: string

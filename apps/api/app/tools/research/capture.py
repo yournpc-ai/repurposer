@@ -990,7 +990,7 @@ _JS_ELEMENTS = r"""() => {
         }
         const parts = [];
         let current = e;
-        while (current && current !== document.body && parts.length < 6) {
+        while (current && current !== document.body && parts.length < 32) {
             const tag = current.tagName.toLowerCase();
             const parent = current.parentElement;
             const siblings = parent ? [...parent.children].filter(item => item.tagName === current.tagName) : [];
@@ -998,6 +998,10 @@ _JS_ELEMENTS = r"""() => {
             const found = unique(parts.join(' > '));
             if (found) return found;
             current = parent;
+        }
+        if (current === document.body && parts.length) {
+            const anchored = unique('body > ' + parts.join(' > '));
+            if (anchored) return anchored;
         }
         return null;
     };
@@ -2299,7 +2303,14 @@ def _target_element(
     visible = _rounded_box(raw.get("subject_visible") or raw["visible"])
     page = raw["page"]
     viewport = raw["viewport"]
-    css_box = full if role == "full" else visible
+    if role == "full":
+        css_box = full
+    elif role == "cutout":
+        # Cutouts shoot with full_page=True; prefer full box when element extends
+        # outside or taller than the current viewport so offscreen targets succeed.
+        css_box = full if (full["width"] > 0 and full["height"] > 0) else visible
+    else:
+        css_box = visible
     if role == "cutout":
         normalized = {"x": 0.5, "y": 0.5, "w": 1.0, "h": 1.0}
     else:
@@ -2647,6 +2658,41 @@ async def _capture_plan_state(
             except Exception as exc:
                 target_errors[target_id] = exc
 
+        # If the state has no explicit scroll action and a non-cutout target is outside
+        # the initial viewport, scroll the first offscreen target into view once so
+        # view + blank_plate share one settled scroll coordinate.
+        has_explicit_scroll = any(a.kind in {"scroll_to", "scroll_by"} for a in state.actions)
+        if not has_explicit_scroll:
+            viewport_target_ids = [
+                tid
+                for art in artifacts
+                if art.role in {"view", "hero", "blank_plate"}
+                for tid in art.target_names
+            ]
+            first_offscreen_handle = None
+            for tid in dict.fromkeys(viewport_target_ids):
+                for member in target_members.get(tid) or []:
+                    vis = _rounded_box(member["facts"].get("subject_visible") or member["facts"]["visible"])
+                    full_box = _rounded_box(member["facts"].get("subject") or member["facts"]["full"])
+                    if (vis["width"] <= 0 or vis["height"] <= 0) and full_box["width"] > 0 and full_box["height"] > 0:
+                        if hasattr(member["handle"], "scroll_into_view_if_needed"):
+                            first_offscreen_handle = member["handle"]
+                            break
+                if first_offscreen_handle is not None:
+                    break
+            if first_offscreen_handle is not None:
+                await first_offscreen_handle.scroll_into_view_if_needed(timeout=10000)
+                if hasattr(page, "wait_for_timeout"):
+                    await page.wait_for_timeout(150)
+                auto_elements = _stamp_elements(
+                    await page.evaluate(_JS_ELEMENTS), state_index, id_prefix=f"{state.state_id}-auto-"
+                )
+                for target_id in sorted(needed_target_ids):
+                    try:
+                        target_members[target_id] = await _measure_capture_target_members(page, targets[target_id])
+                    except Exception as exc:
+                        target_errors[target_id] = exc
+
         def members_for(target_id: str) -> list[dict[str, Any]]:
             if target_id in target_errors:
                 raise CaptureError(str(target_errors[target_id]))
@@ -2683,8 +2729,26 @@ async def _capture_plan_state(
                         output_id=artifact.output_id or artifact.artifact_id, target_id=target.target_id,
                     ))
                     continue
+                has_blank_plate = any(other.role == "blank_plate" for other in artifacts)
                 for index, member in enumerate(members_for(target.target_id)):
+                    restored_scroll_y: float | None = None
                     try:
+                        vis = _rounded_box(member["facts"].get("subject_visible") or member["facts"]["visible"])
+                        full_box = _rounded_box(member["facts"].get("subject") or member["facts"]["full"])
+                        if (
+                            (vis["width"] <= 0 or vis["height"] <= 0)
+                            and full_box["width"] > 0
+                            and full_box["height"] > 0
+                            and hasattr(member["handle"], "scroll_into_view_if_needed")
+                        ):
+                            if has_blank_plate:
+                                restored_scroll_y = float(member["facts"].get("scroll_y") or 0)
+                            await member["handle"].scroll_into_view_if_needed(timeout=10000)
+                            if hasattr(page, "wait_for_timeout"):
+                                await page.wait_for_timeout(150)
+                            refreshed = await member["handle"].evaluate(_JS_CAPTURE_TARGET)
+                            refreshed["visually_truncated"] = bool(refreshed.get("visually_truncated")) or _target_viewport_clipped(refreshed)
+                            member = {**member, "facts": refreshed}
                         target_element = measured_element(target, member, artifact.role)
                         page_size = await page.evaluate(
                             "() => ({width: document.documentElement.scrollWidth,"
@@ -2726,6 +2790,12 @@ async def _capture_plan_state(
                             target_id=target.target_id, member_id=member["member_id"],
                         ))
                         logger.warning("web_capture_member_failed", artifact=artifact.artifact_id, error=str(exc))
+                    finally:
+                        if restored_scroll_y is not None:
+                            try:
+                                await page.evaluate("y => scrollTo({top:y,behavior:'instant'})", restored_scroll_y)
+                            except Exception:
+                                pass
                 continue
             try:
                 related_target_ids = list(artifact.target_names)

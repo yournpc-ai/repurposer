@@ -22,15 +22,21 @@ afterEach(() => {
 })
 
 describe("StudioShowcaseV2", () => {
-  it("switches to the Sojourn in Japan film scenario cleanly in both layouts", () => {
-    const { container } = render(<I18nextProvider i18n={createI18n("zh")}><StudioShowcaseV2 /></I18nextProvider>)
-    fireEvent.click(screen.getByText("胶片旅拍"))
-    const frames = Array.from(container.querySelectorAll("video")).filter(v => v.src.includes("vlog-sojourn-japan"))
+  it("switches to the 9:16 cutout talking-head scenario cleanly in both layouts", () => {
+    const { container } = render(
+      <I18nextProvider i18n={createI18n("zh")}>
+        <StudioShowcaseV2 />
+      </I18nextProvider>,
+    )
+    fireEvent.click(screen.getByText("9:16 抠像口播"))
+    const frames = Array.from(container.querySelectorAll("video")).filter((v) =>
+      v.src.includes("ads-creator-fortitude-talking-head"),
+    )
     expect(frames.length).toBeGreaterThan(0)
-    for (const video of frames) expect(video.closest('[class*="aspect-video"]')).toBeTruthy()
+    for (const video of frames) expect(video.closest('[class*="aspect-[9/16]"]')).toBeTruthy()
   })
 
-  it("renders modern right-side artifact tabs and opens a new v2 tab on targeted revision", () => {
+  it("renders modern right-side artifact tabs and opens a new v2 tab on box-selected revision", () => {
     const { container } = render(
       <I18nextProvider i18n={createI18n("zh")}>
         <StudioShowcaseV2 />
@@ -45,13 +51,13 @@ describe("StudioShowcaseV2", () => {
     expect(screen.getByText(/点击任意一幕跳回视频/)).toBeTruthy()
 
     // Trigger 1-click revision -> opens new "精修 · v2" tab
-    const revBtns = screen.getAllByRole("button", { name: /白底加字幕胶囊/ })
+    const revBtns = screen.getAllByRole("button", { name: /框选营收曲线放大/ })
     fireEvent.click(revBtns[0])
     act(() => {
       vi.advanceTimersByTime(650)
     })
 
     expect(screen.getByRole("tab", { name: "精修 · v2" }).getAttribute("aria-selected")).toBe("true")
-    expect(screen.getAllByText(/抽检通过并精修字幕与标注/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/单幕增量热改完成/).length).toBeGreaterThan(0)
   })
 })

@@ -78,7 +78,14 @@ async def warm_understanding(project_id: UUID) -> None:
             project = await db.get(Project, project_id)
             if project is None:
                 return
-            assets = await list_assets(db, project_id)
+            assets = [
+                a for a in await list_assets(db, project_id)
+                if not (
+                    a.type == AssetType.WEB_PAGE
+                    and isinstance((a.meta or {}).get("origin"), dict)
+                    and (a.meta or {}).get("origin", {}).get("kind") == "capture_plan"
+                )
+            ]
             if not assets or any(
                 a.processing_status != AssetStatus.COMPLETED for a in assets
             ):

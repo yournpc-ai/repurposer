@@ -253,6 +253,8 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
             box = captured_element_box(element)
             if box is not None:
                 target["box"] = box
+            if not element.get("selector"):
+                target["recapturable"] = False
             return target
 
         resource.update({

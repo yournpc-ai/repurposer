@@ -241,11 +241,13 @@ async def create_capture_plan_asset_committed(
     user_id: UUID,
     plan: Any,
 ) -> UUID:
-    """Birth one queue-owned final capture in its own transaction.
+    """Reuse or overwrite the single per-URL capture_plan Asset slot in this project.
 
     The typed plan has already been bound to a reconnaissance snapshot. A
-    matching in-flight/completed plan is reused; no browser work runs in the
-    Chat request process.
+    matching in-flight/completed plan digest is reused as-is. Otherwise, an
+    idle capture_plan Asset for the same capture_url in this project is
+    overwritten in-place (creating a new Asset row only when none exists yet);
+    prior SourceSnapshots remain immutable via content-addressed object keys.
     """
     from app.models.database import AsyncSessionLocal
     from app.tools.research.capture import capture_plan_digest
@@ -263,10 +265,18 @@ async def create_capture_plan_asset_committed(
                 and (row.meta or {}).get("shots")
             ):
                 return UUID(str(row.id))
-        if siblings:
+        url_slots = [
+            row for row in rows
+            if isinstance((row.meta or {}).get("origin"), dict)
+            and (row.meta or {}).get("origin", {}).get("kind") == "capture_plan"
+            and (row.meta or {}).get("capture_url") == plan.capture_url
+            and row.processing_status not in {AssetStatus.PENDING, AssetStatus.PROCESSING}
+        ]
+        reusable = siblings[0] if siblings else (url_slots[0] if url_slots else None)
+        if reusable is not None:
             from app.pipeline.asset_processing import reset_asset_processing
 
-            asset = siblings[0]
+            asset = reusable
             reset_asset_processing(asset)
         else:
             asset = await create_web_page_asset_from_url(

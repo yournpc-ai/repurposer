@@ -323,3 +323,40 @@ def test_recovered_internal_tool_failures_are_hidden_while_receipts_and_terminal
         "export_video",
         "preview",
     ]
+
+
+def test_projection_uses_activity_variant_labels_and_hides_stock_candidates():
+    opening = message(1, 0, {}, "给 https://www.oxvalue.ai/ 做一支宣传片", role="user", turn_state="settled")
+    browse = message(
+        2, 1,
+        {"type": "activity", "frame": {"tool_name": "prepare_video_materials", "key": "chat.activity.prepareWebMaterialsDone", "status": "completed"}},
+    )
+    note = message(3, 2, {"type": "interim_prose"}, "正在核对品牌与素材。")
+    brand = message(4, 3, {"type": "activity", "frame": {"tool_name": "analyze_brand", "status": "completed"}})
+    music = message(5, 3, {"type": "activity", "frame": {"tool_name": "search_music", "status": "completed"}})
+    voices = message(6, 3, {"type": "activity", "frame": {"tool_name": "search_voices", "status": "completed"}})
+    stock = message(7, 3, {"type": "activity", "frame": {"tool_name": "search_stock_media", "status": "completed"}})
+    stock_candidates = message(
+        8, 4,
+        {
+            "type": "candidates_log",
+            "events": [{
+                "kind": "stock_set",
+                "candidate_set_id": "stock-1",
+                "topic": "Oxford",
+                "members": [{"kind": "image", "title": "Photo 1", "media_url": "https://example.com/1.jpg"}],
+            }],
+        },
+    )
+    projected = project_turn(
+        opening,
+        [opening, browse, note, brand, music, voices, stock, stock_candidates],
+        latest=True,
+        outputs={},
+        jobs={},
+        feedback={},
+    )
+    runs = [item for item in projected["work"]["items"] if item["kind"] == "action_run"]
+    assert runs[0]["summary"] == "浏览官网"
+    assert runs[1]["summary"] == "分析品牌、检索配乐、检索音色、检索图库"
+    assert "delivery" not in projected

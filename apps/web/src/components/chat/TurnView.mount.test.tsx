@@ -64,3 +64,60 @@ it("notifies onReplyDrained only after framing prose finishes typewriting", () =
   act(() => vi.advanceTimersByTime(2000))
   expect(onReplyDrained).toHaveBeenCalledWith("t")
 })
+
+it("never renders non-transcript stock candidates as NaN:NaN ranges", () => {
+  const dom = render(
+    <TurnView
+      turn={{
+        ...turn,
+        delivery: {
+          blocks: [],
+          outputs: [],
+          candidates: [
+            {
+              candidateSetId: "stock-1",
+              kind: "stock_set" as NonNullable<Turn["delivery"]>["candidates"][number]["kind"],
+              topic: "Oxford",
+              members: [
+                { title: "Photo 1" } as unknown as NonNullable<Turn["delivery"]>["candidates"][number]["members"][number],
+              ],
+              assetId: null,
+              selected: [],
+            },
+          ],
+        },
+      }}
+      hydrated
+      onOpen={() => {}}
+      onSelect={() => {}}
+    />,
+  )
+  expect(dom.container.textContent).not.toContain("NaN")
+})
+
+it("typewrites a buffered answer reply even when the turn has zero tool calls", () => {
+  vi.useFakeTimers()
+  const bulk =
+    "45 秒宣传片的完整编导脚本与分镜方案已经写好，请直接点开审阅：稿子里已经包含六幕结构、视觉锚点、三组核心数字与配乐安排。"
+  const dom = render(
+    <TurnView
+      turn={{
+        ...turn,
+        status: "streaming_final",
+        work: { collapsed: true, items: [], elapsed_ms: 4200 },
+        final_reply: { role: "final", text: bulk, streaming: true },
+      }}
+      hydrated={false}
+      onOpen={() => {}}
+      onSelect={() => {}}
+    />,
+  )
+  const replyEl = dom.container.querySelector("[data-visible-chars]")!
+  expect(Number(replyEl.getAttribute("data-visible-chars"))).toBe(0)
+  act(() => vi.advanceTimersByTime(48))
+  const mid = Number(replyEl.getAttribute("data-visible-chars"))
+  expect(mid).toBeGreaterThan(0)
+  expect(mid).toBeLessThan(Array.from(bulk).length)
+  act(() => vi.advanceTimersByTime(3000))
+  expect(Number(replyEl.getAttribute("data-visible-chars"))).toBe(Array.from(bulk).length)
+})

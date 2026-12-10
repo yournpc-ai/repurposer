@@ -1,6 +1,6 @@
 # LANDING — 落地页叙事与当前结构
 
-> Status: 活跃工作文档（2026-12-06）——落地页叙事、视觉体系、媒体与公开入口的唯一事实源；排期只引用 `PROGRESS.md`。
+> Status: 活跃工作文档（2026-12-10）——落地页叙事、视觉体系、媒体与公开入口的唯一事实源；排期只引用 `PROGRESS.md`。
 
 ## 1. 当前结构（Landing V2）
 
@@ -8,13 +8,13 @@
 
 `LandingV2Header → LandingV2Hero (HeroOpticsCanvas + StudioShowcaseV2) → FilmsMarquee → CrewSection → CapabilitiesBento → WorkflowSteps → LandingV2Faq → LandingV2Footer`
 
-- **Header（`LandingV2Header.tsx`）**：52px 吸顶磨砂顶栏，左侧 `LogoMark` + Rookie 字标，中间锚点导航，右侧主题/语言切换与登录入口。
-- **Hero（`LandingV2Hero.tsx` + `HeroOpticsCanvas.tsx` + `StudioShowcaseV2.tsx`）**：36px 精炼主标题与交互式双窗叠放 Studio 演示台（支持 4 个真实样片场景切换与局部修订 Tab），背后为通栏 Three.js WebGL 连续平滑日蚀扩散光晕（零紫色、无棱刺条纹，上下柔和融入页面底色）。
-- **样片跑马灯（`FilmsMarquee.tsx`）**：紧接 Hero 演示台下方无缝横向轮播 `DEFAULT_SHOWCASE_DEMOS` 的 8 支最新旗舰成片（`Shaders`、`Polymarket`、`Sojourn in Japan`、`Why Is the Sky Blue?`、`Swiss Dynamic Grid`、`Square Editorial Promo`、`LegitEvi`、`OxValue Swiss`，全量配齐真实 `.webp` 封面与 `.mp4` 源，支持 `16:9` 与 `1:1` 真实画幅），点击可打开带声 Lightbox 预览。
-- **专业分工网格（`CrewSection.tsx`）**：6 列错位 2×3 网格展示 6 项核心剪辑分工；每张卡片配备真实 **3D Rotate 硬件 OLED 徽章**（底部凸耳 + 3 穿透螺丝孔 + 黑玻璃 OLED 屏 + 11×11 发光 LED 点阵图标 + 指针随动 3D 倾斜与镜面高光）。
-- **能力 Bento 网格（`CapabilitiesBento.tsx`）**：上 2 宽卡 + 下 3 等宽卡（`gap-x-2`、`aspect-[4/3]`），全面对齐终版产品架构（FCP 节奏 + Resolve 胶片光学 + AE 动态设计/代码原生视觉）：覆盖「代码级动态视觉、跨层大字遮罩与变速曲线」「四轨精混、J/L-Cut 声画错切与自动闪避」「网页录屏破图体检与交付前逐帧 QA」「自然语言定点精修（胶片光晕/变速曲线）与不可变 v1/v2」「`@ Studio` 节点总线与云端渲染」。
-- **四步工作流（`WorkflowSteps.tsx`）**：01–04 交替双列排版，底部对齐大号步骤编号与滚动聚焦点亮；内置滚动驱动连线脉冲（01）、滚动搓动多轨合成时间轴——展示 `Optics` 胶片光晕调整层 / `Motion` 代码视觉与跨层遮罩 / `Footage` 变速与甩镜 / `Voice` J-Cut / `Mix` 四轨响度（02）、光学与字幕选区锁定精修（03）、顺序勾选质检交付卡（04）。
-- **FAQ（`LandingV2Faq.tsx`）**：原生互斥 `<details>` 分组，承载真实计费与使用说明；当前展开项顶部点亮 1px 冰青发丝光束 + 4px 左侧发光锚点。
+- **Header（`LandingV2Header.tsx`）**：52px 吸顶磨砂顶栏，左侧 `LogoMark` + Rookie 字标，中间锚点导航（`对话演示 #showcase` / `成片 #films` / `核心能力 #capabilities` / `创作流程 #workflow` / `MCP 接入 #mcp` / `常见问题 #faq`），右侧主题/语言切换与登录入口。
+- **Hero（`LandingV2Hero.tsx` + `HeroOpticsCanvas.tsx` + `StudioShowcaseV2.tsx`）**：主语始终坚持「Rookie = 全自动 AI 视频剪辑师（没有复杂时间线、无需任何手动剪辑操作）」，以「背后是一套专为 AI 打造的云端剪辑合成引擎，并开放 Remote MCP 赋能其他智能体」为核心技术壁垒；右侧浮动卡片支持点击弹出带声 Lightbox 播放官方宣传片；下方交互式双窗叠放演示台展示 4 个最新旗舰场景（`Stripe 金融交互演示`、`9:16 破框抠像视觉口播`、`3D 字体空间雕塑`、`发现英国高能旅拍蒙太奇`），还原「分幕拍板 + 画面框选定位 + 单幕按幕增量热改 v1/v2」体验，点击“使用提示词”直带 `referenceDemoSlug` 进入 `/home`。
+- **样片跑马灯（`FilmsMarquee.tsx`）**：直接调用免鉴权公开接口 `GET /api/v1/catalog/showcase-demos` 与 Discover 实时同步（离线/失败时优雅回退至最新 12 支旗舰内置清单，覆盖 `16:9`、`9:16`、`1:1`、`4:5` 全画幅），点击打开带声 Lightbox，按是否绑定 `templateId` 动态展示「拍同款 / 一键用模板」并传递 `{ referenceDemoSlug }` 进入 `/home`。
+- **专业分工网格（`CrewSection.tsx`）**：6 列错位 2×3 网格展示 6 项核心剪辑分工（导演、空间合成与动态视觉师、节奏与蒙太奇剪辑师、电影调色与排版师、声音与拟音设计师、成片质检师）；每张卡片配备真实 **3D Rotate 硬件 OLED 徽章**。
+- **能力 Bento 网格（`CapabilitiesBento.tsx`）**：上 2 宽卡 + 下 3 等宽卡（`gap-x-2`、`aspect-[4/3]`），以 AI 剪辑师为主语、专为 AI 设计的云端合成引擎为支撑，覆盖：「实拍、抠像、跟踪与 60 帧动态视觉同轨合成」「10ms 精准踩拍与广电级四轨精混」「先对分镜再开工与交付前逐帧质检」「画面直接框选、按幕增量热改并保留 v1/v2」「一键换料复刻模板与 Remote MCP 开放接入（WorkBuddy / Cursor / Claude）」。
+- **四步工作流（`WorkflowSteps.tsx`）**：01–04 交替双列排版，底部对齐大号步骤编号与滚动聚焦点亮；依次覆盖「01 读清素材与网址，先对分幕拍板（支持卡片内补料与试听）」「02 一轨齐发：剪辑、抠像、动态视觉、光学与四轨声音」「03 预览画面框选，按幕增量秒级热改」「04 自动逐帧质检，高清成片、模板与 MCP 随时带走」。
+- **FAQ（`LandingV2Faq.tsx`）**：原生互斥 `<details>` 分组，支持 `#pricing` 与 `#mcp` 哈希自动展开；置顶客观阐明 Rookie 与“通用 AI 写脚本 / 传统软件插件 / 文生视频”的三层工程差异，以及 Remote MCP 接入方式、计费与导出说明。
 - **收尾 CTA 与 Footer（`LandingV2Footer.tsx`）**：纯页面底色上的**裸文字双色大标题**，`Rookie` 套上剪辑软件变换选框（`1920 × 1080 · 60fps` 标签 + 8 控制点 + 指针动画，使用 **1.25px 莫兰迪矿物渐变边框**），下方接真实链接的精简 Footer。
 
 ### 1.1 视觉系统准则（莫兰迪矿物日蚀 + 黑白灰 UI）

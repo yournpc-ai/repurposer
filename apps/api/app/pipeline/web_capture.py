@@ -204,11 +204,15 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
                 record_issue(shot, "captured image storage budget exceeded")
                 continue
             try:
-                if i == 0:
+                if plan is not None:
+                    shot_hash = hashlib.sha256(shot.png).hexdigest()[:12]
                     shot_key = (
-                        meta["screenshot_key"] if plan is None
-                        else f"{out_dir}/web-capture-{asset.id}.png"
+                        f"{out_dir}/web-capture-{asset.id}-{shot_hash}.png"
+                        if i == 0
+                        else f"{out_dir}/web-capture-{asset.id}-{shot_hash}-s{i}.png"
                     )
+                elif i == 0:
+                    shot_key = meta["screenshot_key"]
                 else:
                     shot_key = f"{out_dir}/web-capture-{asset.id}-s{i}.png"
                 if plan is not None or i > 0:
@@ -227,7 +231,11 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
                             record_issue(shot, "element image storage budget exceeded")
                         else:
                             try:
-                                image_key = f"{out_dir}/web-capture-{asset.id}-{element['id']}.png"
+                                if plan is not None:
+                                    img_hash = hashlib.sha256(image).hexdigest()[:12]
+                                    image_key = f"{out_dir}/web-capture-{asset.id}-{element['id']}-{img_hash}.png"
+                                else:
+                                    image_key = f"{out_dir}/web-capture-{asset.id}-{element['id']}.png"
                                 await save(image_key, image, content_type="image/png")
                                 stored_bytes += len(image)
                                 element["image_key"] = image_key

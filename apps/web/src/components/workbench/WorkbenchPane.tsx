@@ -1175,12 +1175,136 @@ function MarkdownArtifactView({
   subtitle,
   content,
 }: {
+  id?: string
   title: string
   subtitle?: string
   content: string
+  awaitingApproval?: boolean
 }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
+
+  const hasLeadingH1 = useMemo(
+    () => /^#\s+\S/.test(content.trimStart()),
+    [content],
+  )
+
+  const markdownComponents = useMemo(
+    () => ({
+      code: ({
+        children,
+        className,
+        ...rest
+      }: React.ComponentPropsWithoutRef<"code">) => {
+        const isBlock = Boolean(className && /\blanguage-/.test(className))
+        if (isBlock) {
+          return (
+            <code className={className} {...rest}>
+              {children}
+            </code>
+          )
+        }
+        return (
+          <code
+            className={cn(
+              "mx-0.5 inline-flex items-center rounded-[5px] border border-border/50 bg-muted/45 px-1.5 py-[0.5px] font-mono text-[0.82em] font-normal leading-[1.35] text-foreground/85",
+              className,
+            )}
+            {...rest}
+          >
+            {children}
+          </code>
+        )
+      },
+      table: ({
+        children,
+        className,
+        ...rest
+      }: React.ComponentPropsWithoutRef<"table">) => {
+        const { node: _node, ...tableProps } = rest as React.ComponentPropsWithoutRef<"table"> & {
+          node?: unknown
+        }
+        return (
+          <div className="my-4 overflow-x-auto rounded-lg border border-subtle bg-card/40 thin-scroll">
+            <table className={cn("ui-th-table", className)} {...tableProps}>
+              {children}
+            </table>
+          </div>
+        )
+      },
+      thead: ({
+        children,
+        className,
+        ...rest
+      }: React.ComponentPropsWithoutRef<"thead">) => {
+        const { node: _node, ...theadProps } = rest as React.ComponentPropsWithoutRef<"thead"> & {
+          node?: unknown
+        }
+        return (
+          <thead className={cn("ui-th-table__head", className)} {...theadProps}>
+            {children}
+          </thead>
+        )
+      },
+      tbody: ({
+        children,
+        className,
+        ...rest
+      }: React.ComponentPropsWithoutRef<"tbody">) => {
+        const { node: _node, ...tbodyProps } = rest as React.ComponentPropsWithoutRef<"tbody"> & {
+          node?: unknown
+        }
+        return (
+          <tbody className={cn("ui-th-table__body", className)} {...tbodyProps}>
+            {children}
+          </tbody>
+        )
+      },
+      tr: ({
+        children,
+        className,
+        ...rest
+      }: React.ComponentPropsWithoutRef<"tr">) => {
+        const { node: _node, ...trProps } = rest as React.ComponentPropsWithoutRef<"tr"> & {
+          node?: unknown
+        }
+        return (
+          <tr className={cn("ui-th-table__row", className)} {...trProps}>
+            {children}
+          </tr>
+        )
+      },
+      th: ({
+        children,
+        className,
+        ...rest
+      }: React.ComponentPropsWithoutRef<"th">) => {
+        const { node: _node, ...thProps } = rest as React.ComponentPropsWithoutRef<"th"> & {
+          node?: unknown
+        }
+        return (
+          <th className={cn("ui-th-table__th", className)} {...thProps}>
+            {children}
+          </th>
+        )
+      },
+      td: ({
+        children,
+        className,
+        ...rest
+      }: React.ComponentPropsWithoutRef<"td">) => {
+        const { node: _node, ...tdProps } = rest as React.ComponentPropsWithoutRef<"td"> & {
+          node?: unknown
+        }
+        return (
+          <td className={cn("ui-th-table__td", className)} {...tdProps}>
+            {children}
+          </td>
+        )
+      },
+    }),
+    [],
+  )
 
   const handleCopy = async () => {
     try {
@@ -1193,29 +1317,40 @@ function MarkdownArtifactView({
   }
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-subtle px-4 py-2.5">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-foreground">
-            {title}
-          </div>
-          {subtitle ? (
-            <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
-          ) : null}
-        </div>
+    <div className="relative flex flex-1 flex-col overflow-hidden">
+      <div className="pointer-events-none absolute top-3.5 right-5 z-10 flex items-center">
         <Button
           size="sm"
           variant="ghost"
           icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
           onClick={handleCopy}
+          className="pointer-events-auto bg-background/80 backdrop-blur-sm"
         >
           {t(copied ? "common.copied" : "common.copy")}
         </Button>
       </div>
-      <div className="flex-1 overflow-y-auto px-5 py-4 thin-scroll">
-        <div className="max-w-none text-sm leading-relaxed text-foreground">
-          <Streamdown mode="static">{content}</Streamdown>
-        </div>
+      <div className="flex-1 overflow-y-auto px-7 py-6 thin-scroll">
+        <article
+          className={cn(
+            "ui-th-message max-w-none text-[14px] leading-[1.75] text-foreground/90",
+            "[&_h1]:mb-3 [&_h1]:pr-20 [&_h1]:text-[20px] [&_h1]:leading-[1.32] [&_h1]:font-semibold [&_h1]:tracking-[-0.02em] [&_h1]:text-foreground",
+            "[&_h2]:mt-7 [&_h2]:mb-2.5 [&_h2]:text-[16px] [&_h2]:leading-[1.38] [&_h2]:font-semibold [&_h2]:tracking-[-0.015em] [&_h2]:text-foreground",
+            "[&_h3]:mt-5 [&_h3]:mb-2 [&_h3]:text-[14.5px] [&_h3]:leading-[1.42] [&_h3]:font-semibold [&_h3]:text-foreground",
+            "[&_strong]:font-semibold [&_strong]:text-foreground",
+            "[&_blockquote]:my-3.5 [&_blockquote]:border-l-[3px] [&_blockquote]:border-border/80 [&_blockquote]:pl-4 [&_blockquote]:py-0.5 [&_blockquote]:text-[13.5px] [&_blockquote]:leading-[1.7] [&_blockquote]:text-muted-foreground",
+            "[&_hr]:my-6 [&_hr]:border-subtle/80",
+            "[&_ul]:my-2 [&_ul]:space-y-1.5 [&_ol]:my-2 [&_ol]:space-y-1.5",
+            "[&_ul_ul]:mt-1.5 [&_ul_ul]:space-y-1.5",
+          )}
+        >
+          {!hasLeadingH1 ? <h1>{title}</h1> : null}
+          {subtitle && !content.includes(subtitle) ? (
+            <p className="-mt-1 mb-2 text-xs text-muted-foreground">{subtitle}</p>
+          ) : null}
+          <Streamdown mode="static" components={markdownComponents}>
+            {content}
+          </Streamdown>
+        </article>
       </div>
     </div>
   )
@@ -1939,9 +2074,11 @@ export function WorkbenchPane({
           />
         ) : activeArtifact.kind === "markdown" ? (
           <MarkdownArtifactView
+            id={activeArtifact.id}
             title={activeArtifact.title}
             subtitle={activeArtifact.subtitle}
             content={activeArtifact.content}
+            awaitingApproval={activeArtifact.awaitingApproval}
           />
         ) : activeArtifact.kind === "asset" ? (
           <AssetArtifactView assetId={activeArtifact.assetId} />

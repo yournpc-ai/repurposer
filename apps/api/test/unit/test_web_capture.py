@@ -858,3 +858,74 @@ async def test_web_capture_processor_falls_back_from_apex_to_www_under_full_poli
     assert seen == ["https://oxvalue.ai", "https://www.oxvalue.ai"]
     assert result.meta["capture_url"] == "https://www.oxvalue.ai"
 
+
+@pytest.mark.asyncio
+async def test_offscreen_cutout_auto_scrolls_into_view_and_captures_full_box(settled_capture_stubs):
+    request = _request(outputs=[
+        {"output_id": "arch", "state_id": "settled", "kind": "elements", "target_ids": ["cards"]},
+    ])
+    plan = _bound_plan(request)
+
+    class _OffscreenHandle:
+        def __init__(self):
+            self.scrolled = False
+
+        async def scroll_into_view_if_needed(self, timeout=10000):
+            self.scrolled = True
+
+        async def evaluate(self, _script):
+            if not self.scrolled:
+                return {
+                    "kind": "region",
+                    "text": "Architecture diagram",
+                    "full": {"x": 80, "y": 2200, "width": 800, "height": 420},
+                    "visible": {"x": 80, "y": 2200, "width": 800, "height": 0},
+                    "page": {"width": 1440, "height": 4000},
+                    "viewport": {"width": 1440, "height": 900},
+                    "scroll_x": 0,
+                    "scroll_y": 0,
+                }
+            return {
+                "kind": "region",
+                "text": "Architecture diagram",
+                "full": {"x": 80, "y": 2200, "width": 800, "height": 420},
+                "visible": {"x": 80, "y": 2200, "width": 800, "height": 420},
+                "page": {"width": 1440, "height": 4000},
+                "viewport": {"width": 1440, "height": 900},
+                "scroll_x": 0,
+                "scroll_y": 2000,
+            }
+
+    page = _FakePage(count=1)
+    handle = _OffscreenHandle()
+    page.handles = [handle]
+    _research, shots, issues = await capture_module._capture_plan_state(
+        _FakeBrowser(page), plan, plan.states[0], plan.artifacts,
+        device_scale_factor=2.0, state_index=0, url=plan.capture_url,
+    )
+    assert handle.scrolled is True
+    assert not issues
+    cutouts = [s for s in shots if s.artifact_role == "cutout"]
+    assert len(cutouts) == 1
+    assert cutouts[0].output_id == "arch"
+
+
+def test_asset_digest_ignores_derived_capture_plan_assets():
+    from app.models.tables import Asset, AssetType
+    from app.pipeline.step_context import asset_digest
+
+    base = Asset(
+        id=uuid4(), user_id=uuid4(), project_id=uuid4(), type=AssetType.WEB_PAGE,
+        meta={"capture_url": "https://oxvalue.ai/", "content_sha256": "abc123"},
+    )
+    derived = Asset(
+        id=uuid4(), user_id=base.user_id, project_id=base.project_id, type=AssetType.WEB_PAGE,
+        meta={
+            "capture_url": "https://oxvalue.ai/",
+            "content_sha256": "def456",
+            "origin": {"kind": "capture_plan", "source_url": "https://oxvalue.ai/"},
+        },
+    )
+    assert asset_digest([base]) == asset_digest([base, derived])
+
+

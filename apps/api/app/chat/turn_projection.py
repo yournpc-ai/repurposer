@@ -36,6 +36,13 @@ def question_pairs(question, answer):
     return pairs
 
 
+_KEY_LABELS = {
+    "chat.activity.prepareWebMaterials": ("浏览官网", "Browse website"),
+    "chat.activity.prepareWebMaterialsDone": ("浏览官网", "Browse website"),
+    "chat.activity.importMusic": ("导入配乐", "Import music"),
+}
+
+
 _VERBS = (
     (("get_web_page",), "读取网页", "Read the web page"),
     (("capture_web",), "采集网页画面", "Capture the web page"),
@@ -47,6 +54,10 @@ _VERBS = (
     (("extract_subject",), "主体抠像", "Cut out subject"),
     (("track_motion",), "运动跟踪", "Track motion"),
     (("search_stickers",), "检索贴纸", "Find stickers"),
+    (("search_stock_media",), "检索图库", "Find stock media"),
+    (("import_stock_media",), "导入图库素材", "Import stock media"),
+    (("search_voices",), "检索音色", "Find voices"),
+    (("search_sfx",), "检索音效", "Find sound effects"),
     (("scene_program",), "制作动效", "Build motion scene"),
     (("color_grade",), "画面调色", "Color grade"),
     (("post_process",), "光学与介质后处理", "Post-processing"),
@@ -63,7 +74,10 @@ _VERBS = (
 )
 
 
-def action_label(tool, zh):
+def action_label(tool, zh, key=None):
+    if key and key in _KEY_LABELS:
+        chinese, english = _KEY_LABELS[key]
+        return chinese if zh else english
     for words, chinese, english in _VERBS:
         if any(word in tool for word in words):
             return chinese if zh else english
@@ -76,7 +90,7 @@ def append_call(items, row_id, frame, start, zh):
             {"kind": "action_run", "id": row_id, "started_at_ms": start, "elapsed_ms": 0, "calls": []}
         )
     run = items[-1]
-    label = action_label(frame.get("tool_name") or frame.get("key") or "", zh)
+    label = action_label(frame.get("tool_name") or frame.get("key") or "", zh, key=frame.get("key"))
     call = {
         k: frame[k] for k in ("tool_name", "detail", "receipt", "error", "duration_ms", "key") if k in frame
     }
@@ -254,6 +268,8 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             items.append({"id": mid, "kind": "note", "text": row.content})
         elif kind == "candidates_log":
             for event in intent["events"]:
+                if event.get("kind") == "stock_set":
+                    continue
                 key = event["candidate_set_id"]
                 if event["kind"] == "selection":
                     if key in candidates:

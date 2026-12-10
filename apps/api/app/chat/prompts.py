@@ -382,11 +382,6 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         )
     if creative_state and creative_state.director_ledger:
         context["director_ledger"] = creative_state.director_ledger.model_dump(mode="json", exclude_none=True)
-    context["reply_language_rule"] = (
-        "Write all user-facing prose (brief progress notes, questions, and final reply) "
-        "strictly in the same language as the user's latest message, regardless of the language "
-        "of fetched web pages, assets, or tool outputs."
-    )
     trace = {}
     if collector() is not None:
         output_ids = {

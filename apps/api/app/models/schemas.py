@@ -1511,6 +1511,30 @@ class GetVideoVersionParams(BaseModel):
 # docks as a real question, the message flow carries zero options). The
 # class body stays byte-identical to its pre-move form (零 diff 律 — the
 # docstring is model-facing wire text).
+class DirectorDocument(BaseModel):
+    """独立在右侧审阅栏展开的完整编导脚本与分镜方案。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(
+        ...,
+        min_length=1,
+        max_length=160,
+        description="编导稿标题，例如「品牌宣传片 · 编导脚本与分镜方案」或 'Launch Film · Director Script'。",
+    )
+    subtitle: str | None = Field(
+        default=None,
+        max_length=200,
+        description="一行规格摘要，例如「16:9 · 30s · 60fps · 英文旁白」。",
+    )
+    content: str = Field(
+        ...,
+        min_length=20,
+        max_length=32000,
+        description="面向用户的电影级编导脚本与分镜方案 Markdown：顶部引用块写清规格与基调，接全片节奏结构与逐幕详案（时间区间、核心任务、具象画面与动态手法、精确旁白与意译、声音氛围）。全部用电影导演白话，禁写 CSS 像素/十六进制色号/音频 dB 值或内部代码函数名。",
+    )
+
+
 class PlanAnswerArgs(BaseModel):
     """方案阶段的 answer 参数，只提供信息。答复本身在消息正文中，相关附带数据随本次调用提交。"""
 
@@ -1519,9 +1543,17 @@ class PlanAnswerArgs(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _read_tolerance(cls, data: Any) -> Any:
-        return _drop_bad_brief(tolerate_null_keys(data, "material_text", "material_urls", "pending_disposition"))
+        return _drop_bad_brief(
+            tolerate_null_keys(
+                data, "material_text", "material_urls", "pending_disposition", "document"
+            )
+        )
 
-    awaiting_approval: bool = Field(default=False, description="仅在正文呈交方案或脚本、等待用户批准再制作时填 true。")
+    awaiting_approval: bool = Field(default=False, description="仅在正文呈交编导方案、等待用户批准再制作时填 true。")
+    document: DirectorDocument | None = Field(
+        default=None,
+        description="呈交完整编导脚本与分镜方案（搭配 awaiting_approval=true）时传入。完整稿件在右侧审阅栏展开；聊天正文用用户对话语言写：首句内联 [标题](#workbench:document/current) + 3–4 条要点概括 + 结尾完整写清待拍板问题并邀请回复（绝不留悬空冒号）。",
+    )
     brief: SkipJsonSchema[Brief | None] = Field(
         default=None,
         description="本轮 Brief 更新（如有），规则与其他工具一致。",

@@ -75,6 +75,12 @@ def conversation_messages(
         lines = [row.content] if row.content else []
         if pairs := (row.intent or {}).get("qa"):
             lines = [f"{pair['question']} {pair['answer']}" for pair in pairs]
+        for block in row.blocks or []:
+            if isinstance(block, dict) and block.get("kind") == "director_script" and block.get("content"):
+                doc_title = str(block.get("title") or "Director Script").strip()
+                doc_subtitle = str(block.get("subtitle") or "").strip()
+                header = f"[Director Script: {doc_title}" + (f" ({doc_subtitle})" if doc_subtitle else "") + "]"
+                lines.append(f"{header}\n{block['content']}")
         attached = [a["name"] for a in row.attachments or [] if a.get("name")]
         if attached:
             lines.append("[attached: " + ", ".join(attached) + "]")

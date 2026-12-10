@@ -63,6 +63,7 @@ export type WorkbenchArtifact =
       title: string
       content: string
       subtitle?: string
+      awaitingApproval?: boolean
     }
   | {
       key: "sounds"
@@ -84,6 +85,15 @@ export type WorkbenchOpenTarget =
   | { tab: "inspector"; assetId?: string; outputId?: string; title?: string }
   | { tab: "slots"; skillVersionId?: string; title?: string }
   | { tab: "sounds"; title?: string }
+  | { tab: "document"; documentId: string; title?: string }
+
+export interface RegisteredMarkdownDocument {
+  id: string
+  title: string
+  subtitle?: string
+  content: string
+  awaitingApproval?: boolean
+}
 
 export interface WorkbenchContextValue {
   projectId: string
@@ -117,6 +127,12 @@ export interface WorkbenchContextValue {
   setPaneWidth: (width: number) => void
   /** Register the active Chat composer mention-injection handler. */
   registerMentionHandler: (handler: ((mention: ChatMention) => void) | null) => void
+  /** Register a chat-message send handler (e.g. approving a director script from the side pane). */
+  registerSendHandler?: (handler: ((message: string) => void) | null) => void
+  /** Send a chat message from a side-pane action button. Returns true if delivered. */
+  sendChatMessage?: (message: string) => boolean
+  /** Register a markdown document block so inline #workbench:document/<id> links resolve cleanly. */
+  registerDocument?: (doc: RegisteredMarkdownDocument) => void
   /** Inject a mention (+ optional region selection) into the active composer. */
   registerTextHandler: (handler: ((text: string) => void) | null) => void
   citeText: (text: string) => boolean
@@ -145,7 +161,7 @@ export function parseWorkbenchHref(
     return { tab: "sounds" }
   }
   const match =
-    /^#workbench:(version|output|asset|skill|storyboard)\/([^/?#\s]+)$/i.exec(
+    /^#workbench:(version|output|asset|skill|storyboard|document|script)\/([^/?#\s]+)$/i.exec(
       trimmed,
     )
   if (!match) return null
@@ -163,6 +179,9 @@ export function parseWorkbenchHref(
       return { tab: "inspector", assetId: id }
     case "skill":
       return { tab: "slots", skillVersionId: id }
+    case "document":
+    case "script":
+      return { tab: "document", documentId: id }
     default:
       return null
   }
@@ -355,12 +374,54 @@ export function WorkbenchProvider({
 
   const mentionHandlerRef = useRef<((mention: ChatMention) => void) | null>(null)
   const textRef = useRef<((text: string) => void) | null>(null)
+  const sendHandlerRef = useRef<((message: string) => void) | null>(null)
+  const documentsRef = useRef<Map<string, RegisteredMarkdownDocument>>(new Map())
   const registerTextHandler = useCallback(
     (handler: ((text: string) => void) | null) => {
       textRef.current = handler
     },
     [],
   )
+  const registerSendHandler = useCallback(
+    (handler: ((message: string) => void) | null) => {
+      sendHandlerRef.current = handler
+    },
+    [],
+  )
+  const sendChatMessage = useCallback((message: string): boolean => {
+    if (!sendHandlerRef.current) return false
+    sendHandlerRef.current(message)
+    if (mobileRef.current) setIsOpen(false)
+    return true
+  }, [])
+  const registerDocument = useCallback((doc: RegisteredMarkdownDocument) => {
+    documentsRef.current.set(doc.id, doc)
+    setOpenArtifacts((prev) => {
+      const idx = prev.findIndex(
+        (a) => a.kind === "markdown" && a.id === doc.id,
+      )
+      if (idx < 0) return prev
+      const current = prev[idx]
+      if (current.kind !== "markdown") return prev
+      if (
+        current.title === doc.title &&
+        current.subtitle === doc.subtitle &&
+        current.content === doc.content &&
+        current.awaitingApproval === doc.awaitingApproval
+      ) {
+        return prev
+      }
+      const next = [...prev]
+      next[idx] = {
+        ...current,
+        title: doc.title,
+        subtitle: doc.subtitle,
+        content: doc.content,
+        awaitingApproval: doc.awaitingApproval,
+      }
+      return next
+    })
+  }, [])
   const citeText = useCallback((text: string) => {
     if (!textRef.current) return false
     textRef.current(text)
@@ -669,6 +730,25 @@ export function WorkbenchProvider({
           section: "sounds",
           title: target.title,
         })
+        return
+      }
+      if (target.tab === "document") {
+        const doc = documentsRef.current.get(target.documentId)
+        if (doc) {
+          openArtifact({
+            key: `document:${doc.id}`,
+            kind: "markdown",
+            id: doc.id,
+            title: doc.title,
+            subtitle: doc.subtitle,
+            content: doc.content,
+            awaitingApproval: doc.awaitingApproval,
+          })
+          return
+        }
+        const existingKey = `document:${target.documentId}`
+        setActiveArtifactKey(existingKey)
+        setIsOpen(true)
       }
     },
     [openArtifact, resolveDefaultArtifactForTab, selectedSkillVersionId],
@@ -836,6 +916,9 @@ export function WorkbenchProvider({
       setPaneWidth,
       registerMentionHandler,
       registerTextHandler,
+      registerSendHandler,
+      sendChatMessage,
+      registerDocument,
       citeText,
       citeMention,
     }),
@@ -866,6 +949,9 @@ export function WorkbenchProvider({
       setSelectedSkillVersionId,
       registerMentionHandler,
       registerTextHandler,
+      registerSendHandler,
+      sendChatMessage,
+      registerDocument,
       citeText,
       citeMention,
     ],

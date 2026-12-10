@@ -42,10 +42,11 @@ export function LandingV2Header() {
   }, [mobileOpen])
 
   const links = [
+    { href: "#showcase", label: copy.nav.showcase },
     { href: "#films", label: copy.nav.films },
-    { href: "#crew", label: copy.nav.crew },
     { href: "#capabilities", label: copy.nav.capabilities },
     { href: "#workflow", label: copy.nav.workflow },
+    { href: "#mcp", label: copy.nav.mcp },
     { href: "#faq", label: copy.nav.faq },
   ]
 

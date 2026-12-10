@@ -204,7 +204,7 @@ const zh: Resources = {
 
   meta: {
     title: "Rookie — 你的全自动 AI 视频剪辑师",
-    description: "蒙版、抠像、画中画、关键帧与四轨混音——过去要堆满复杂轨道才做得出的专业效果，Rookie 在对话里一步到位，直到成片可直接发布。",
+    description: "没有复杂时间线，无需任何手动剪辑操作。底层由专为 AI 设计的专业剪辑与合成引擎驱动，自动融合 60 帧动态图形、智能抠像与 3D 贴屏、电影光学及 10 毫秒级广电混音，支持画面框选热改、模板复刻与 MCP 赋能其他智能体。",
   },
   "heroEyebrow": "你的下一代 AI 视频剪辑师",
   "showcase": {
@@ -1344,6 +1344,13 @@ const zh: Resources = {
     userLabel: "你",
     thinking: "思考中",
     turnStopped: "本轮对话已终止",
+    directorScript: {
+      open: "审阅编导稿",
+      openHint: "点击在右侧打开完整编导分镜稿",
+      approve: "确认方案，开机制作",
+      approved: "已确认开机",
+      approvePrompt: "方案确认，直接开机制作！",
+    },
     thinkingPhases: {
       capturing: "正在读网页…",
       storyboarding: "正在设计分镜…",
@@ -1601,6 +1608,10 @@ const zh: Resources = {
       viewWebPageDone: "已查看网页",
       prepareWebMaterials: "正在浏览官网…",
       prepareWebMaterialsDone: "已浏览官网",
+      stockMediaSearch: "正在检索图库…",
+      stockMediaSearchDone: "已检索图库",
+      stockMediaImport: "正在导入图库素材…",
+      stockMediaImportDone: "已导入图库素材",
       videoMaterials: "正在准备视频素材…",
       videoMaterialsDone: "已准备视频素材",
       brandAnalyze: "正在提炼品牌档案…",

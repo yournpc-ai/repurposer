@@ -100,3 +100,27 @@ it("shows live Thinking below a trailing note while the turn is still working", 
   dom.rerender(<WorkFold status="awaiting_user_reply" work={{ ...work, collapsed: true }} />)
   expect(dom.queryByText("Thinking")).toBeNull()
 })
+
+it("typewrites live interim notes when not hydrated and freezes on Stop", () => {
+  vi.useFakeTimers()
+  const full = "方向定了：机构白皮书式、30 秒、16:9、英文旁白。"
+  const work: NonNullable<Turn["work"]> = {
+    items: [{ kind: "note", id: "live-1", text: full }],
+    collapsed: false,
+    started_at_ms: Date.now(),
+    elapsed_ms: 200,
+  }
+  const dom = render(<WorkFold status="working" work={work} hydrated={false} />)
+  const noteEl = dom.container.querySelector('[data-stage-note="true"]')!
+  expect(noteEl.textContent).toBe("")
+  act(() => vi.advanceTimersByTime(48))
+  const partial = noteEl.textContent || ""
+  expect(partial.length).toBeGreaterThan(0)
+  expect(partial.length).toBeLessThan(full.length)
+  dom.rerender(<WorkFold status="stopped" work={work} hydrated={false} />)
+  act(() => vi.advanceTimersByTime(1000))
+  expect(noteEl.textContent).toBe(partial)
+  dom.rerender(<WorkFold status="completed" work={{ ...work, collapsed: true }} hydrated={false} />)
+  fireEvent.click(dom.getByRole("button", { name: "Worked for 1s" }))
+  expect(dom.container.querySelector('[data-stage-note="true"]')?.textContent).toBe(full)
+})

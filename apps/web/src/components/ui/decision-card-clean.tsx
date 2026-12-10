@@ -749,7 +749,7 @@ function DecisionBody({
                             toggleAudio(r.id, r.audio!.url);
                           }
                         }}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-subtle,rgba(128,128,128,0.28))] bg-[var(--surface-raised,rgba(128,128,128,0.1))] px-2 py-0.5 text-[11px] font-medium text-current transition-colors hover:bg-[var(--surface-hover,rgba(128,128,128,0.2))]"
+                        className="inline-flex shrink-0 self-center items-center justify-center gap-1 rounded-full border border-[var(--border-subtle,rgba(128,128,128,0.28))] bg-[var(--surface-raised,rgba(128,128,128,0.1))] px-2 py-0.5 text-[11px] font-medium text-current transition-colors hover:bg-[var(--surface-hover,rgba(128,128,128,0.2))]"
                       >
                         {playingAudioId === r.id ? (
                           <Pause className="size-3" aria-hidden="true" />

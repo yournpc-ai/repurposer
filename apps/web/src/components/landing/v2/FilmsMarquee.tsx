@@ -1,14 +1,50 @@
 import "./landing-v2.css"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
 import { ArrowRight, Play, X } from "@/components/ui/icons"
+import { fetchShowcaseDemos, isTemplateDemo, type Demo } from "@/lib/showcase"
 import { cn } from "@/lib/utils"
-import { LANDING_GALLERY } from "../content"
 import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
-import { useLandingV2Copy, type ShowcaseFilm } from "./copy"
+import { useLandingV2Copy, type Locale, type ShowcaseFilm } from "./copy"
+
+function mapDemoToFilm(demo: Demo, locale: Locale): ShowcaseFilm {
+  const isZh = locale === "zh"
+  const rawPrompt = (isZh ? demo.promptZh || demo.prompt : demo.prompt).trim()
+  const firstLine = rawPrompt.split("\n")[0]?.trim() || rawPrompt
+  const aspect =
+    demo.aspect === "9:16" || demo.aspect === "1:1" || demo.aspect === "4:5"
+      ? demo.aspect
+      : "16:9"
+
+  return {
+    id: demo.id ?? demo.slug,
+    slug: demo.slug,
+    category: (isZh ? demo.styleTagZh || demo.styleTag : demo.styleTag).trim(),
+    title: (isZh ? demo.titleZh || demo.title : demo.title).trim(),
+    prompt: firstLine,
+    aspect,
+    videoUrl: demo.src,
+    posterUrl: demo.poster,
+    galleryItemId: "product-promo",
+    isTemplate: isTemplateDemo(demo),
+  }
+}
+
+/** Pick up to 14 diverse showcase films synced with Discover (featured first, then filling variety). */
+function selectMarqueeDemos(demos: Demo[]): Demo[] {
+  if (demos.length <= 14) return demos
+  const featured = demos.filter((d) => d.featured !== false)
+  const rest = demos.filter((d) => d.featured === false)
+  const chosen: Demo[] = [...featured]
+  for (const demo of rest) {
+    if (chosen.length >= 14) break
+    chosen.push(demo)
+  }
+  return chosen
+}
 
 function FilmCard({
   film,
@@ -35,6 +71,8 @@ function FilmCard({
     }
   }, [inView, reduce])
 
+  const isPortrait = film.aspect === "9:16" || film.aspect === "4:5"
+
   return (
     <button
       type="button"
@@ -44,9 +82,11 @@ function FilmCard({
         "group relative h-[200px] shrink-0 overflow-hidden rounded-2xl bg-muted text-left ring-1 ring-border/60 transition-transform duration-300 hover:scale-[1.015] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-[250px]",
         film.aspect === "9:16"
           ? "aspect-[9/16]"
-          : film.aspect === "1:1"
-            ? "aspect-square"
-            : "aspect-video",
+          : film.aspect === "4:5"
+            ? "aspect-[4/5]"
+            : film.aspect === "1:1"
+              ? "aspect-square"
+              : "aspect-video",
       )}
     >
       <video
@@ -70,7 +110,7 @@ function FilmCard({
         <Play className="ml-0.5 size-4 fill-current" />
       </span>
       <div className="absolute right-2.5 bottom-2.5 left-2.5 flex items-center sm:right-3 sm:bottom-3 sm:left-3">
-        {film.aspect === "9:16" ? (
+        {isPortrait ? (
           <div className="max-w-full rounded-xl bg-black/60 px-2.5 py-1.5 text-white backdrop-blur-md">
             <p className="text-[10px] leading-tight text-white/70">{film.category}</p>
             <p className="mt-0.5 truncate text-xs leading-tight font-medium">{film.title}</p>
@@ -90,12 +130,27 @@ function FilmCard({
 }
 
 export function FilmsMarquee() {
-  const { copy } = useLandingV2Copy()
+  const { copy, locale } = useLandingV2Copy()
   const reduce = useReducedMotion()
   const create = useLandingCreate()
   const sectionRef = useRef<HTMLElement>(null)
   const [inView, setInView] = useState(false)
   const [selected, setSelected] = useState<ShowcaseFilm | null>(null)
+  const [liveDemos, setLiveDemos] = useState<Demo[] | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchShowcaseDemos(controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted && items.length > 0) {
+          setLiveDemos(selectMarqueeDemos(items))
+        }
+      })
+      .catch(() => {
+        // Keep static fallback films cleanly when API is unreachable during offline preview or unit tests.
+      })
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     const el = sectionRef.current
@@ -122,13 +177,18 @@ export function FilmsMarquee() {
     }
   }, [selected])
 
-  const films = copy.films.items
-  const doubled = [...films, ...films]
+  const films = useMemo(() => {
+    if (liveDemos && liveDemos.length > 0) {
+      return liveDemos.map((demo) => mapDemoToFilm(demo, locale))
+    }
+    return copy.films.items
+  }, [liveDemos, locale, copy.films.items])
+
+  const doubled = useMemo(() => [...films, ...films], [films])
 
   function handleRemix(film: ShowcaseFilm) {
-    const item = LANDING_GALLERY.find((g) => g.id === film.galleryItemId)
     setSelected(null)
-    create(item)
+    create({ referenceDemoSlug: film.slug })
   }
 
   return (
@@ -140,7 +200,7 @@ export function FilmsMarquee() {
     >
       <div className="lv2-container">
         <div className="lv2-inner">
-          <div className="max-w-[620px]">
+          <div className="max-w-[680px]">
             <p className="text-[12px] font-medium tracking-[0.08em] uppercase text-[var(--lv2-subtle)]">
               {copy.films.eyebrow}
             </p>
@@ -237,9 +297,11 @@ export function FilmsMarquee() {
                     "max-h-[64svh] rounded-xl bg-black",
                     selected.aspect === "9:16"
                       ? "aspect-[9/16] h-full"
-                      : selected.aspect === "1:1"
-                        ? "aspect-square h-full"
-                        : "aspect-video w-full",
+                      : selected.aspect === "4:5"
+                        ? "aspect-[4/5] h-full"
+                        : selected.aspect === "1:1"
+                          ? "aspect-square h-full"
+                          : "aspect-video w-full",
                   )}
                 />
               </div>
@@ -249,16 +311,18 @@ export function FilmsMarquee() {
                   <p className="text-[11px] tracking-wide uppercase text-white/50">
                     {copy.films.promptLabel}
                   </p>
-                  <p className="mt-0.5 text-sm leading-relaxed text-white/85">
+                  <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/80">
                     {selected.prompt}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleRemix(selected)}
-                  className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-white px-5 text-sm font-medium text-black transition-opacity hover:opacity-90"
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-sm font-medium text-[#111113] transition-opacity hover:opacity-90"
                 >
-                  <span>{copy.films.makeSimilar}</span>
+                  <span>
+                    {selected.isTemplate ? copy.films.useTemplate : copy.films.makeSimilar}
+                  </span>
                   <ArrowRight className="size-4" />
                 </button>
               </div>

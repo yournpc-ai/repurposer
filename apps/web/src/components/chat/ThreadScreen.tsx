@@ -72,6 +72,7 @@ function Journal({
               key={turn.turn_id}
               turn={turn}
               hydrated={history.has(turn.turn_id)}
+              isLatestTurn={i === turns.length - 1}
               onOpen={onOpen}
               onSelect={send}
               onRetry={i === turns.length - 1 ? resume : undefined}
@@ -328,6 +329,13 @@ export function ThreadScreen({
     dock && execute(`/api/v1/chat/messages/${dock.id}/answer`, { ...body, reasoning_effort: reasoningEffort, chat_model: selection.model ?? undefined })
   const open = (id: string) =>
     workbench ? workbench.openArtifact({ kind: "output", key: `output:${id}`, outputId: id }) : setViewing(id)
+  const sendTextRef = useRef((text: string) => void send({ text }))
+  sendTextRef.current = (text: string) => void send({ text })
+  useEffect(() => {
+    if (!workbench?.registerSendHandler) return
+    workbench.registerSendHandler((text) => sendTextRef.current(text))
+    return () => workbench.registerSendHandler?.(null)
+  }, [workbench])
   return (
     <div className="ui-th-body" data-slot="agent-thread">
       <div className="min-h-0 flex-1">

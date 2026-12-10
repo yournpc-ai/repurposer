@@ -98,7 +98,7 @@ function ComposeTimelineInner({
       <div className="flex h-10 items-center justify-between border-b border-[var(--lv2-card-border)] px-4 text-[12px]">
         <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
           <Layers className="size-3.5 text-[var(--lv2-muted)]" />
-          <span>{zh ? "复杂多轨合成引擎" : "Multi-Track Composition"}</span>
+          <span>{zh ? "AI 幕后自动合成（无需手动操作）" : "AI Auto-Compositing (Zero Manual Cuts)"}</span>
         </span>
         <div className="flex items-center gap-3 font-mono text-[10.5px] text-[var(--lv2-muted)]">
           <span>60fps</span>
@@ -111,7 +111,7 @@ function ComposeTimelineInner({
       {/* Timecode Ruler + Tracks Body */}
       <div className="relative h-[calc(100%-40px)] px-4 pt-2.5">
         <div className="grid grid-cols-[84px_1fr] items-end gap-3 border-b border-[var(--lv2-card-border)] pb-1.5 font-mono text-[9.5px] text-[var(--lv2-subtle)]">
-          <span>{zh ? "轨道" : "TRACKS"}</span>
+          <span>{zh ? "幕后层次" : "LAYERS"}</span>
           <div className="flex justify-between pr-4">
             <span>00:00</span>
             <span>00:05</span>
@@ -135,7 +135,7 @@ function ComposeTimelineInner({
           {/* V3: Film Optics & Adjustment Layer */}
           <div className="grid grid-cols-[84px_1fr] items-center gap-3">
             <span className="truncate font-mono text-[10.5px] text-[var(--lv2-muted)]">
-              V3 · {zh ? "光学层" : "Optics"}
+              {zh ? "电影光学" : "Optics"}
             </span>
             <div className="relative h-9 rounded-lg bg-[var(--lv2-wash)]">
               <div className="absolute inset-y-1 left-[10%] flex w-[70%] items-center justify-between rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-2.5 text-[11px] font-medium text-foreground shadow-2xs">
@@ -152,12 +152,12 @@ function ComposeTimelineInner({
           {/* V2: Code-Driven Visual & Track Matte with Diamond Keyframes (◆) */}
           <div className="grid grid-cols-[84px_1fr] items-center gap-3">
             <span className="truncate font-mono text-[10.5px] text-[var(--lv2-muted)]">
-              V2 · {zh ? "动态视觉" : "Motion"}
+              {zh ? "空间动效" : "Motion"}
             </span>
             <div className="relative h-9 rounded-lg bg-[var(--lv2-wash)]">
               <div className="absolute inset-y-1 left-[4%] flex w-[62%] items-center justify-between rounded-md border border-foreground/20 bg-foreground/[0.06] px-2.5 text-[11px] font-medium text-foreground">
                 <span className="truncate">
-                  {zh ? "代码视觉 · 跨层大字遮罩" : "Code visual · Text track matte"}
+                  {zh ? "智能抠像 · 3D 贴屏 · 60 帧视觉" : "Smart matte · 3D pin · 60fps code"}
                 </span>
                 <span className="flex items-center gap-3 pr-1">
                   <span className="size-2 rotate-45 bg-foreground/80" />
@@ -171,17 +171,17 @@ function ComposeTimelineInner({
           {/* V1: Footage + PiP + Speed Ramp */}
           <div className="grid grid-cols-[84px_1fr] items-center gap-3">
             <span className="truncate font-mono text-[10.5px] text-[var(--lv2-muted)]">
-              V1 · {zh ? "主画轨" : "Footage"}
+              {zh ? "实拍主画" : "Footage"}
             </span>
             <div className="relative h-10 rounded-lg bg-[var(--lv2-wash)]">
               <div className="absolute inset-y-1 left-[22%] flex w-[76%] items-center gap-2 overflow-hidden rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-1.5 text-[11px] font-medium text-foreground shadow-2xs">
                 <img
-                  src="/gallery/showcase/product-promo.webp"
+                  src="https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-stripe-demo-poster-a9296064.webp"
                   alt=""
                   className="h-6 w-10 shrink-0 rounded-[4px] object-cover"
                 />
                 <span className="truncate">
-                  {zh ? "实拍画中画 · 变速曲线 + 甩镜" : "Capture PiP · Speed ramp + Whip"}
+                  {zh ? "官网实录 · 踩点连闪 + 变速甩镜" : "Live capture · Beat burst + Whip"}
                 </span>
               </div>
             </div>
@@ -190,7 +190,7 @@ function ComposeTimelineInner({
           {/* A1: Voice track with J-Cut overlap */}
           <div className="grid grid-cols-[84px_1fr] items-center gap-3">
             <span className="truncate font-mono text-[10.5px] text-[var(--lv2-muted)]">
-              A1 · {zh ? "人声" : "Voice"}
+              {zh ? "人声" : "Voice"}
             </span>
             <div className="relative h-9 rounded-lg bg-[var(--lv2-wash)]">
               <div className="absolute inset-y-1 right-[4%] left-[0%] flex items-center justify-between gap-[3px] overflow-hidden rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-2.5 py-1">
@@ -211,7 +211,7 @@ function ComposeTimelineInner({
           {/* A2: Music + SFX with auto-duck indicator */}
           <div className="grid grid-cols-[84px_1fr] items-center gap-3">
             <span className="truncate font-mono text-[10.5px] text-[var(--lv2-muted)]">
-              A2 · {zh ? "配乐" : "Music"}
+              {zh ? "配乐音效" : "Score"}
             </span>
             <div className="relative h-8 rounded-lg bg-[var(--lv2-wash)]">
               <div className="absolute inset-y-1 right-0 left-[0%] flex items-center justify-between rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-2.5 text-[10.5px] text-[var(--lv2-muted)]">
@@ -249,21 +249,21 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
               {[
                 {
                   icon: Globe,
-                  title: "legitevi.com",
-                  sub: zh ? "品牌色 #DC0000" : "Brand #DC0000",
+                  title: "stripe.com",
+                  sub: zh ? "品牌色与界面已采" : "Brand & UI captured",
                   dot: "bg-foreground/75",
                 },
                 {
                   icon: Film,
-                  title: "demo-4k.mp4",
-                  sub: zh ? "重拍与气口已标" : "Onsets mapped",
+                  title: "raw-clips.mp4",
+                  sub: zh ? "10ms 重拍已标" : "10ms beats mapped",
                   dot: "bg-foreground/50",
                 },
                 {
                   icon: FileText,
-                  title: "brief.pdf",
-                  sub: zh ? "核心卖点 3 条" : "3 key points",
-                  dot: "bg-foreground/35",
+                  title: zh ? "分幕方案" : "Storyboard",
+                  sub: zh ? "已拍板 · 待开机" : "Approved to cut",
+                  dot: "bg-emerald-500",
                 },
               ].map((src) => {
                 const Icon = src.icon
@@ -350,9 +350,11 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
                 <div className="col-span-2 p-4 sm:col-span-1">
                   <div className="flex items-center justify-between text-[12.5px]">
                     <span className="font-medium text-foreground">
-                      {zh ? "导演分镜与节奏总表" : "Director Scene Blueprint"}
+                      {zh ? "分幕编排表 · 拍板再开工" : "Scene Blueprint · Approve First"}
                     </span>
-                    <span className="font-mono text-[10.5px] text-[var(--lv2-muted)]">16:9 · 60fps</span>
+                    <span className="font-mono text-[10.5px] text-emerald-600 dark:text-emerald-400">
+                      {zh ? "已确认 ✓" : "Approved ✓"}
+                    </span>
                   </div>
                   <div className="mt-3 space-y-2">
                     {(zh
@@ -410,7 +412,7 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
             <div className="absolute top-6 right-[14%] left-6 overflow-hidden rounded-[14px] bg-[#0e1015] p-2.5 shadow-[var(--lv2-window-shadow)] ring-1 ring-white/12 sm:top-7 sm:left-7">
               <div className="relative aspect-video overflow-hidden rounded-[9px]">
                 <img
-                  src="/gallery/showcase/product-promo.webp"
+                  src="https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-stripe-demo-poster-a9296064.webp"
                   alt=""
                   className="h-full w-full object-cover opacity-88"
                 />
@@ -423,7 +425,7 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
                 >
                   <span className="absolute -top-5 left-0 inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[#111113] shadow-sm">
                     <Scan className="size-2.5" />
-                    <span>0:12 · {zh ? "光晕与字幕" : "Optics & captions"}</span>
+                    <span>0:12 · {zh ? "框选锁定 · 按幕热改" : "Box-selected · Scene patch"}</span>
                   </span>
                   <span className="absolute -top-1 -right-1 size-2 rounded-xs bg-white ring-1 ring-black/40" />
                   <span className="absolute -bottom-1 -left-1 size-2 rounded-xs bg-white ring-1 ring-black/40" />
@@ -445,12 +447,12 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
                 <div className="min-w-0 flex-1">
                   <p className="text-[12px] leading-[1.5] text-foreground">
                     {zh
-                      ? "已只精修第 2 幕胶片调整层与变速曲线，其余镜头节奏保持不变。"
-                      : "Patched scene 2 film adjustment layer and speed ramp only; the rest of the cut stays intact."}
+                      ? "已按幕增量重算第 2 幕光晕与变速曲线，其余镜头与音轨零重渲。"
+                      : "Hot-patched scene 2 optics & speed ramp only; other scenes and audio stay cached."}
                   </p>
                   <div className="mt-2.5 flex items-center gap-2 font-mono text-[10.5px]">
                     <span className="rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)] px-2 py-0.5 font-medium text-foreground">
-                      <span className="text-emerald-600 dark:text-emerald-400">✓</span> {zh ? "v2 已保存" : "v2 saved"}
+                      <span className="text-emerald-600 dark:text-emerald-400">✓</span> {zh ? "v2 · 2.4s 就绪" : "v2 · 2.4s ready"}
                     </span>
                     <span className="rounded-md border border-[var(--lv2-card-border)] px-2 py-0.5 text-[var(--lv2-muted)]">
                       {zh ? "v1 随时回放" : "v1 pinned"}
@@ -469,14 +471,17 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
    * STEP 04: Sequential Frame QA Checkmarks + Bleed-to-Bottom Export Delivery Sheet
    */
   const frames = [
-    { img: "/gallery/showcase/product-promo.webp", t: "0:04" },
     {
-      img: "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/vlog-sojourn-japan-poster-603d7b8a.webp",
-      t: "0:18",
+      img: "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-airbnb-brand-poster-1406b6cd.webp",
+      t: "0:04",
     },
     {
-      img: "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/visual-craft-swiss-grid-poster-0e278bcd.webp",
-      t: "0:32",
+      img: "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/vlog-discover-uk-montage-poster-2b24c640.webp",
+      t: "0:14",
+    },
+    {
+      img: "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/visual-craft-3d-type-sculpture-poster-5d515b94.webp",
+      t: "0:26",
     },
   ]
 
@@ -549,10 +554,10 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
                 {zh ? "安全区" : "Safe zone"} <span className="text-emerald-600 dark:text-emerald-400">✓</span>
               </div>
               <div className="rounded-lg bg-[var(--lv2-wash)] px-2.5 py-1.5">
-                {zh ? "字幕对比" : "Contrast"} <span className="text-emerald-600 dark:text-emerald-400">✓</span>
+                {zh ? "模板复刻" : "Template"} <span className="text-emerald-600 dark:text-emerald-400">✓</span>
               </div>
               <div className="rounded-lg bg-[var(--lv2-wash)] px-2.5 py-1.5">
-                LUFS <span className="text-foreground">-16.0</span>
+                MCP <span className="text-foreground">HTTP</span>
               </div>
             </div>
           </motion.div>

@@ -60,6 +60,12 @@ def asset_digest(assets: list[Asset]) -> str:
     h.update(b"understanding_v3\x00")
     descriptors = []
     for asset in assets:
+        if (
+            asset.type == AssetType.WEB_PAGE
+            and isinstance((asset.meta or {}).get("origin"), dict)
+            and (asset.meta or {}).get("origin", {}).get("kind") == "capture_plan"
+        ):
+            continue
         content = (asset.meta or {}).get("content_sha256")
         identity = f"content:{content}" if content else f"upload:{asset.id}|{asset.file_url}"
         descriptors.append(f"{asset.type}|{identity}")
