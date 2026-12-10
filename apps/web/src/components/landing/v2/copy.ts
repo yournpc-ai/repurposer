@@ -372,19 +372,19 @@ const ZH_COPY: LandingKeptCopy = {
       },
       {
         id: "qa-review",
-        title: "先对分镜再开工，交付前逐帧自动质检",
+        title: "先对分镜再开工，交付前逐帧质检",
         description:
           "开工前先呈交完整分幕方案由你拍板，缺素材在对话卡片里直接补传、配乐在线试听；出片前自动排查网页破图、遮挡穿帮、字幕清晰度与竖屏安全区。",
       },
       {
         id: "revision",
-        title: "画面框选、指哪改哪 · 按幕增量热改并留存 v1/v2",
+        title: "指哪改哪，按幕增量",
         description:
           "无需打开任何剪辑面板——在实时预览画面直接框选对象或指定秒数微调，系统按幕增量热改几秒刷新，改画面不重混声音，v1/v2 随时对照回退。",
       },
       {
         id: "mentions-cloud",
-        title: "一键换料复刻模板 · 通过 MCP 把专业引擎赋能给其他智能体",
+        title: "一键复刻，甚至是引擎能力",
         description:
           "将满意的成片保存为模板，下次替换素材即可复用。通过 Remote MCP，WorkBuddy、Cursor、Claude 等智能体也能直接调用 Rookie 的剪辑与合成引擎。",
       },
