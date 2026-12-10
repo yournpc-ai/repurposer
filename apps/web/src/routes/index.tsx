@@ -58,10 +58,10 @@ function buildStructuredData(zh: boolean, description: string): string {
         featureList: [
           "Zero-timeline autonomous AI video editing agent powered under the hood by an AI-native cloud compositing engine",
           "Conversational video creation with storyboard approval, box-select targeting, scene-level incremental caching, and immutable v1/v2 versions",
-          "Zero-credit subject & object matting, motion tracking, 3D corner-pin compositing, and rapid beat-locked montages",
-          "Website URL capture to product launch films, pixel-sharp UI rebuilds, 60fps 3D typography, and interactive data visuals",
+          "Zero-credit subject & object matting, motion tracking, planar tracking and corner pinning, and rapid beat-locked montages",
+          "Website URL capture to product launch films, pixel-sharp UI rebuilds, high-frame-rate 3D typography, and interactive data visuals",
           "Film-grade color grading, halation, bloom, grain, speed ramps, and layered track mattes",
-          "10ms beat & word-axis alignment with four-bus audio mixing (dialogue, music, SFX, foley), J/L-cuts, and auto-ducking",
+          "Millisecond alignment to beats and word timestamps with four-bus audio mixing (dialogue, music, SFX, foley), J/L-cuts, and auto-ducking",
           "Automated pre-export frame QA, 1-click remixable templates, 1080p MP4 delivery, and Remote MCP for WorkBuddy, Cursor, and Claude",
         ],
         offers: {

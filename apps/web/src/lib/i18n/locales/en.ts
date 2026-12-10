@@ -216,7 +216,7 @@ const en = {
 
   meta: {
     title: "Rookie — Your autonomous AI video editor",
-    description: "Zero timelines, zero manual editing. Powered under the hood by an AI-native compositing engine uniting 60fps cinema graphics, smart matting, 3D tracking, film optics, and 10ms broadcast sound—with box-select hot-patching, templates, and Remote MCP.",
+    description: "No complex timelines or manual editing. Rookie’s AI-native editing and compositing engine handles procedural motion graphics, subject matting, planar tracking, corner pinning, animated masks, beat-synced cuts, film emulation, and multitrack mixing with millisecond precision.",
   },
   "heroEyebrow": "Your next-generation AI video editor",
   "showcase": {

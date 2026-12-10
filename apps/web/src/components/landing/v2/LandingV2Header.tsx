@@ -71,7 +71,7 @@ export function LandingV2Header() {
               <span>Rookie</span>
             </a>
 
-            <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+            <nav aria-label="Primary" className="hidden items-center gap-1 min-[56rem]:flex">
               {links.map((link) => (
                 <a
                   key={link.href}
@@ -114,7 +114,7 @@ export function LandingV2Header() {
               aria-label={mobileOpen ? copy.nav.closeMenu : copy.nav.menu}
               aria-expanded={mobileOpen}
               onClick={() => setMobileOpen((v) => !v)}
-              className="inline-flex size-8 items-center justify-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] text-foreground md:hidden"
+              className="inline-flex size-8 items-center justify-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] text-foreground min-[56rem]:hidden"
             >
               {mobileOpen ? <X className="size-4" /> : <Menu className="size-4" />}
             </button>
@@ -123,7 +123,7 @@ export function LandingV2Header() {
       </div>
 
       {mobileOpen && (
-        <div className="lv2-header-bar border-b border-[var(--lv2-card-border)] px-5 py-4 md:hidden">
+        <div className="lv2-header-bar border-b border-[var(--lv2-card-border)] px-5 py-4 min-[56rem]:hidden">
           <nav className="flex flex-col gap-1" aria-label="Mobile navigation">
             {links.map((link) => (
               <a

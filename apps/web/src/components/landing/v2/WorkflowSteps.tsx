@@ -101,7 +101,7 @@ function ComposeTimelineInner({
           <span>{zh ? "AI 幕后自动合成（无需手动操作）" : "AI Auto-Compositing (Zero Manual Cuts)"}</span>
         </span>
         <div className="flex items-center gap-3 font-mono text-[10.5px] text-[var(--lv2-muted)]">
-          <span>60fps</span>
+          <span className="whitespace-nowrap">{zh ? "高帧率" : "High frame rate"}</span>
           <span className="rounded bg-[var(--lv2-wash)] px-1.5 py-0.5 font-medium tabular-nums text-foreground ring-1 ring-[var(--lv2-card-border)]">
             {timecode}
           </span>
@@ -157,7 +157,7 @@ function ComposeTimelineInner({
             <div className="relative h-9 rounded-lg bg-[var(--lv2-wash)]">
               <div className="absolute inset-y-1 left-[4%] flex w-[62%] items-center justify-between rounded-md border border-foreground/20 bg-foreground/[0.06] px-2.5 text-[11px] font-medium text-foreground">
                 <span className="truncate">
-                  {zh ? "智能抠像 · 3D 贴屏 · 60 帧视觉" : "Smart matte · 3D pin · 60fps code"}
+                  {zh ? "智能抠像 · 透视合成 · 高帧率动效" : "Matting · Corner pinning · High frame rate"}
                 </span>
                 <span className="flex items-center gap-3 pr-1">
                   <span className="size-2 rotate-45 bg-foreground/80" />
@@ -181,7 +181,7 @@ function ComposeTimelineInner({
                   className="h-6 w-10 shrink-0 rounded-[4px] object-cover"
                 />
                 <span className="truncate">
-                  {zh ? "官网实录 · 踩点连闪 + 变速甩镜" : "Live capture · Beat burst + Whip"}
+                  {zh ? "官网录屏 · 节拍同步快剪与变速甩镜" : "Live capture · Beat burst + Whip"}
                 </span>
               </div>
             </div>
@@ -256,7 +256,7 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
                 {
                   icon: Film,
                   title: "raw-clips.mp4",
-                  sub: zh ? "10ms 重拍已标" : "10ms beats mapped",
+                  sub: zh ? "毫秒级节拍定位" : "Millisecond beat sync",
                   dot: "bg-foreground/50",
                 },
                 {
@@ -359,7 +359,7 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
                   <div className="mt-3 space-y-2">
                     {(zh
                       ? [
-                          ["01 痛点开场", "0:00 – 0:07", "大字镂空遮罩 + J-Cut 声先入"],
+                          ["01 痛点开场", "0:00 – 0:07", "文字轨道遮罩 + J-cut 声音先入"],
                           ["02 视觉展开", "0:07 – 0:20", "代码动态图形 + 甩镜转场"],
                           ["03 官网实测", "0:20 – 0:38", "胶片光晕调整层 + 标注卡点"],
                           ["04 品牌落版", "0:38 – 0:46", "变速慢放压鼓点 + 尾声混响"],
@@ -531,7 +531,7 @@ function StepVisual({ id, locale }: { id: WorkflowStepId; locale: Locale }) {
                 <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
                 <span>{zh ? "抽帧与四轨响度质检通过" : "Frame & 4-track loudness QA passed"}</span>
               </span>
-              <span className="font-mono text-[11px] text-[var(--lv2-muted)]">1080p · 60fps</span>
+              <span className="font-mono text-[11px] text-[var(--lv2-muted)]">1080p · {zh ? "高帧率" : "High frame rate"}</span>
             </motion.div>
 
             <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/75 px-4 py-3">

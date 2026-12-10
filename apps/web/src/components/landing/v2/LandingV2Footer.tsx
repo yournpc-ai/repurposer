@@ -46,13 +46,14 @@ function TransformBoxOverlay({
   const boxWidth = useTransform(boxProgress, [0, 1], ["0%", "100%"])
   const boxHeight = useTransform(boxProgress, [0, 1], ["0%", "100%"])
 
-  const [telemetry, setTelemetry] = useState(reduce ? "1920 × 1080 · 60fps" : "0 × 0")
+  const { locale } = useLandingV2Copy()
+  const [telemetry, setTelemetry] = useState(reduce ? "1920 × 1080" : "0 × 0")
 
   useMotionValueEvent(boxProgress, "change", (v) => {
     if (reduce) return
     const next =
       v >= 0.97
-        ? "1920 × 1080 · 60fps"
+        ? "1920 × 1080"
         : `${Math.round(v * 1920)} × ${Math.round(v * 1080)}`
     setTelemetry((prev) => (prev === next ? prev : next))
   })
@@ -72,7 +73,7 @@ function TransformBoxOverlay({
         style={reduce ? { opacity: 1 } : { opacity: telemetryOpacity }}
         className="pointer-events-none absolute -top-5 left-0 font-mono text-[10px] leading-none font-normal tracking-[0.04em] whitespace-nowrap tabular-nums text-[#78746e] dark:text-[#b4bcc0]/80"
       >
-        {telemetry}
+        {telemetry}{telemetry === "1920 × 1080" && (locale === "zh" ? " · 高帧率" : " · High frame rate")}
       </motion.span>
 
       {/* 8 pixel-crisp resize handles gliding outward cleanly along the growing edges */}

@@ -25,7 +25,10 @@ function mapDemoToFilm(demo: Demo, locale: Locale): ShowcaseFilm {
     slug: demo.slug,
     category: (isZh ? demo.styleTagZh || demo.styleTag : demo.styleTag).trim(),
     title: (isZh ? demo.titleZh || demo.title : demo.title).trim(),
-    prompt: firstLine,
+    // Discover prompts can include exact render settings. Keep the public summary descriptive.
+    prompt: firstLine
+      .replace(/(?<![\d.])60\s*(?:fps\b|帧率?)/gi, isZh ? "高帧率" : "high-frame-rate")
+      .replace(/(?<![\d.])10\s*(?:ms\b|毫秒级?)/gi, isZh ? "毫秒级" : "millisecond"),
     aspect,
     videoUrl: demo.src,
     posterUrl: demo.poster,

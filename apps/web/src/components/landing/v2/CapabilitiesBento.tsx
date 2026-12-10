@@ -31,15 +31,15 @@ function CompositingVisual({ locale }: { locale: Locale }) {
   const keyframeEvents = zh
     ? [
         { t: "0:00", label: "智能抠像 · 破框", active: false },
-        { t: "0:04", label: "60fps 3D 代码视觉", active: false },
-        { t: "0:08", label: "3D 透视贴屏跟踪", active: true },
+        { t: "0:04", label: "高帧率 3D 动画", active: false },
+        { t: "0:08", label: "平面跟踪与四角定位", active: true },
         { t: "0:12", label: "变速曲线 0.4×", active: false },
         { t: "0:16", label: "胶片光晕调色", active: false },
       ]
     : [
         { t: "0:00", label: "Smart cutout · pop-out", active: false },
-        { t: "0:04", label: "60fps 3D code visual", active: false },
-        { t: "0:08", label: "3D corner-pin track", active: true },
+        { t: "0:04", label: "High-frame-rate 3D", active: false },
+        { t: "0:08", label: "Planar tracking", active: true },
         { t: "0:12", label: "Speed ramp 0.4×", active: false },
         { t: "0:16", label: "Film halation", active: false },
       ]
@@ -68,7 +68,7 @@ function CompositingVisual({ locale }: { locale: Locale }) {
               {/* Crisp monochrome 3D corner-pin & matting contour reticle */}
               <div className="pointer-events-none absolute top-[14%] right-[14%] bottom-[16%] left-[44%] rounded-[16px] border border-white/80 bg-white/[0.06]">
                 <span className="absolute -top-4 left-0 rounded bg-white px-1.5 py-0.5 font-mono text-[8.5px] font-medium text-[#111113]">
-                  {zh ? "抠像 + 3D 跟踪" : "Matte + 3D Pin"}
+                  {zh ? "抠像与透视合成" : "Matte + Corner Pin"}
                 </span>
                 <span className="absolute -top-[3px] -left-[3px] size-[6px] rounded-[1px] bg-white" />
                 <span className="absolute -top-[3px] -right-[3px] size-[6px] rounded-[1px] bg-white" />
@@ -87,7 +87,7 @@ function CompositingVisual({ locale }: { locale: Locale }) {
                   className="aspect-video w-full object-cover"
                 />
                 <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[8.5px] text-white/90">
-                  {zh ? "实时合成 · 60fps" : "Live · 60fps"}
+                  {zh ? "高帧率实时合成" : "Live · High frame rate"}
                 </span>
               </motion.div>
             </div>
@@ -106,7 +106,7 @@ function CompositingVisual({ locale }: { locale: Locale }) {
                     {zh ? "预览 = 导出 · 同核渲染" : "Preview = Export · Same Engine"}
                   </span>
                   <span className="text-[var(--lv2-subtle)]">·</span>
-                  <span className="truncate font-mono text-[10px]">1080p · 60fps</span>
+                  <span className="truncate font-mono text-[10px]">1080p · {zh ? "高帧率" : "High frame rate"}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1 text-[var(--lv2-subtle)]">
                   <ChevronLeft className="size-3.5" />
@@ -225,7 +225,7 @@ function AudioMixVisual({ locale }: { locale: Locale }) {
             <div className="flex items-center justify-between border-b border-[var(--lv2-card-border)] px-4 py-2.5 text-[11.5px]">
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                 <SlidersHorizontal className="size-3.5 text-[var(--lv2-muted)]" />
-                <span>{zh ? "AI 自动四声部精混" : "Auto 4-Bus Sound Mix"}</span>
+                <span>{zh ? "AI 四路分轨混音" : "Auto 4-Bus Sound Mix"}</span>
               </span>
               <span className="font-mono text-[10px] text-[var(--lv2-subtle)]">48 kHz · 24-bit</span>
             </div>
@@ -288,7 +288,7 @@ function AudioMixVisual({ locale }: { locale: Locale }) {
           >
             <div className="flex items-center justify-between gap-2 text-[11.5px]">
               <span className="font-medium text-foreground">
-                {zh ? "母带广播响度锁" : "Master Broadcast Lock"}
+                {zh ? "母带响度标准化" : "Loudness normalization"}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--lv2-wash)] px-2 py-0.5 font-mono text-[10px] font-medium text-foreground ring-1 ring-[var(--lv2-card-border)]">
                 <span className="size-1.5 rounded-full bg-emerald-500" />
@@ -325,14 +325,14 @@ function QaReviewVisual({ locale }: { locale: Locale }) {
         { t: "0:00", title: "网页录屏体检", meta: "0 破图 · 通过", active: false },
         { t: "0:06", title: "抠像边缘与遮挡", meta: "无穿帮 · 通过", active: true },
         { t: "0:18", title: "竖屏安全区与字幕", meta: "7.4:1 · 通过", active: false },
-        { t: "0:28", title: "四轨广播响度", meta: "-16.0 LUFS", active: false },
+        { t: "0:28", title: "成片综合响度", meta: "-16.0 LUFS", active: false },
       ]
     : [
         { t: "Plan", title: "Storyboard approved", meta: "6 scenes · locked", active: false },
         { t: "0:00", title: "Web capture check", meta: "0 broken · pass", active: false },
         { t: "0:06", title: "Matte & occlusion", meta: "Clean · pass", active: true },
         { t: "0:18", title: "Safe zone & contrast", meta: "7.4:1 · pass", active: false },
-        { t: "0:28", title: "4-bus loudness", meta: "-16.0 LUFS", active: false },
+        { t: "0:28", title: "Integrated loudness", meta: "-16.0 LUFS", active: false },
       ]
 
   return (
@@ -515,7 +515,7 @@ function MentionsCloudVisual({ locale }: { locale: Locale }) {
     {
       id: "mcp",
       icon: Globe,
-      label: zh ? "Remote MCP" : "Remote MCP",
+      label: "Remote MCP",
       path: "M 152 110 H 170 Q 182 110 182 98 V 50 Q 182 38 194 38 H 214",
       endY: 38,
     },
@@ -542,12 +542,12 @@ function MentionsCloudVisual({ locale }: { locale: Locale }) {
       {() => (
         <div
           onPointerLeave={() => setHoverLocked(false)}
-          className="absolute inset-3.5 flex items-center justify-center overflow-hidden rounded-[12px] bg-[var(--lv2-card-bg)] px-3.5 py-4 text-foreground shadow-[var(--lv2-window-shadow)] ring-1 ring-[var(--lv2-card-border)]"
+          className="@container absolute inset-3.5 flex items-center justify-center overflow-hidden rounded-[12px] bg-[var(--lv2-card-bg)] px-3.5 py-4 text-foreground shadow-[var(--lv2-window-shadow)] ring-1 ring-[var(--lv2-card-border)]"
         >
           {/* Subtle architectural blueprint grid adapting automatically to Light & Dark */}
           <div aria-hidden="true" className="lv2-blueprint-grid pointer-events-none absolute inset-0 opacity-75" />
 
-          <div className="relative z-10 flex w-full max-w-[320px] items-center justify-between gap-1">
+          <div className="relative z-10 flex w-full max-w-[320px] items-center justify-between gap-1 @max-[264px]:[zoom:0.84] @max-[218px]:[zoom:0.66]">
             <svg
               viewBox="0 0 320 220"
               fill="none"
@@ -596,7 +596,7 @@ function MentionsCloudVisual({ locale }: { locale: Locale }) {
             </div>
 
             {/* RIGHT: 3 Interactive Source Tiles (wider so text never clips with "...") */}
-            <div className="relative z-10 flex flex-col gap-2.5">
+            <div className="relative z-10 flex shrink-0 flex-col gap-2.5">
               {nodes.map((node, idx) => {
                 const Icon = node.icon
                 const isActive = activeNode === idx
@@ -613,7 +613,7 @@ function MentionsCloudVisual({ locale }: { locale: Locale }) {
                       setActiveNode(idx)
                     }}
                     className={cn(
-                      "flex h-[42px] w-[104px] items-center gap-2 rounded-[10px] border px-2.5 text-left transition-all duration-200",
+                      "flex h-[42px] items-center gap-2 rounded-[10px] border px-3 text-left transition-all duration-200",
                       isActive
                         ? "border-foreground/45 bg-[var(--lv2-wash)] text-foreground shadow-xs"
                         : "border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] text-[var(--lv2-muted)] hover:border-foreground/25 hover:text-foreground",
@@ -632,7 +632,7 @@ function MentionsCloudVisual({ locale }: { locale: Locale }) {
             </div>
           </div>
 
-          <div className="absolute bottom-2.5 left-3.5 flex items-center gap-1.5 font-mono text-[9.5px] text-[var(--lv2-muted)]">
+          <div className="absolute bottom-2.5 left-3.5 flex items-center gap-1.5 font-mono text-[9.5px] text-[var(--lv2-muted)] @max-[264px]:hidden">
             <span className="size-1.5 rounded-full bg-emerald-500" />
             <span>{zh ? "WorkBuddy / Cursor / Claude 已就绪" : "WorkBuddy / Cursor / Claude ready"}</span>
           </div>

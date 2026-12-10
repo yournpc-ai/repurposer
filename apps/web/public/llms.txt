@@ -1,6 +1,6 @@
 # Rookie
 
-> Rookie is an autonomous AI video editor operated through natural language. It combines multi-track video editing, film-grade color and optics, code-driven 60fps motion design, four-bus audio mixing, and automated frame-level QA inside a single chat workflow—supporting surgical revisions without regenerating the entire video.
+> Rookie is an autonomous AI video editor operated through natural language. It combines multi-track video editing, film-grade color and optics, code-driven high-frame-rate motion design, four-bus audio mixing, and automated frame-level QA inside a single chat workflow—supporting surgical revisions without regenerating the entire video.
 
 ## What Rookie Does
 

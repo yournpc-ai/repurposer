@@ -144,12 +144,12 @@ const ZH_COPY: LandingKeptCopy = {
   hero: {
     title: "认识 Rookie，AI 视频剪辑师",
     subtitle:
-      "没有复杂时间线，无需任何手动剪辑操作。底层由专为 AI 设计的专业剪辑与合成引擎驱动，无论是代码动态图形、人物与物体智能抠像、运动跟踪和 3D 贴屏、蒙版关键帧与踩点蒙太奇、电影胶片光学及毫秒级广电混音都不在话下。",
+      "没有复杂时间线，无需任何手动剪辑操作。底层由专为 AI 设计的专业剪辑与合成引擎驱动，支持程序化动态图形、人物与物体智能抠像、平面跟踪与透视合成、蒙版关键帧动画、节拍同步剪辑、胶片光学模拟，以及毫秒级音画同步与多轨混音。",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
-    promoTag: "产品演示 · 60fps",
+    promoTag: "产品演示 · 高帧率",
     promoTitle: "一分钟认识 Rookie",
-    promoSubtitle: "专业 AI 视频剪辑师 · 全品类真实成片直出",
+    promoSubtitle: "本片全程由 Rookie 引擎制作 · 1080p 高帧率",
     promoVideoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
     promoPosterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
     promoClose: "关闭视频预览",
@@ -220,7 +220,7 @@ const ZH_COPY: LandingKeptCopy = {
         category: "3D 动态视觉",
         title: "3D 字体空间雕塑 Showreel",
         prompt:
-          "做一支 16 秒 60 帧 3D 文字空间雕塑动效片：高对比立体字圆柱、90° 翻折丝带与穿字母隧道转场。",
+          "做一支 16 秒的高帧率 3D 文字动画，依次展示环绕圆柱的立体字、90° 丝带翻转和穿越字母的镜头转场。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-5f00a224.mp4`,
         posterUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-poster-5d515b94.webp`,
@@ -268,7 +268,7 @@ const ZH_COPY: LandingKeptCopy = {
         category: "高能旅拍蒙太奇",
         title: "发现英国 · 高能旅拍蒙太奇",
         prompt:
-          "把旅行照片剪成 18 秒高能卡点蒙太奇：重拍高频连闪、对角斜切分屏与物体抠像落版。",
+          "把旅行照片剪成 18 秒的节奏蒙太奇，用重拍同步快剪和对角分屏串联画面，结尾定格抠出的主体。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/vlog-discover-uk-montage-a03fdd9f.mp4`,
         posterUrl: `${DEMO_BASE}/vlog-discover-uk-montage-poster-2b24c640.webp`,
@@ -292,7 +292,7 @@ const ZH_COPY: LandingKeptCopy = {
         category: "纯文字动力学",
         title: "纯文字高能动力学 Showreel",
         prompt:
-          "做一支 15 秒 60 帧纯文字动效 Showreel：鼓点换词、词际物理撞击、可变字重波浪与穿字母转场。",
+          "做一支 15 秒的高帧率动态排版短片，按鼓点切换文字，加入字形碰撞、可变字重动画与穿越字母的转场。",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-3cbf60f2.mp4`,
         posterUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-poster-b0317406.webp`,
@@ -326,25 +326,25 @@ const ZH_COPY: LandingKeptCopy = {
         id: "compositor",
         title: "空间合成与动态视觉师",
         description:
-          "在幕后自动融合实拍、官网界面、人物与物体智能抠像、运动跟踪 3D 贴屏，以及 60 帧 3D 字体与动态数据视觉，无需手动叠层。",
+          "将实拍镜头与网页录屏合成，自动分离人物和物体。通过平面跟踪与四角定位替换屏幕内容，叠加高帧率 3D 文字和数据动画。",
       },
       {
         id: "keyframes",
         title: "节奏与蒙太奇剪辑师",
         description:
-          "按 10 毫秒级音乐重拍与人声气口精准切镜，驾驭高频连闪蒙太奇、非线性变速倒放与丝滑甩镜转场。",
+          "以毫秒级精度识别重拍和人声停顿，安排镜头切点，结合节奏蒙太奇、变速曲线、倒放与甩镜转场控制节奏。",
       },
       {
         id: "typography",
         title: "电影调色与排版师",
         description:
-          "搭配胶片色彩分离、真实高光红橙光晕、纸面触感、局部聚光调整层与广电级清晰字幕，彻底告别 PPT 翻页感。",
+          "通过分离色调、胶片光晕与局部调色塑造画面质感，再根据背景明暗调整字幕对比度和排版。",
       },
       {
         id: "sound",
         title: "声音与拟音设计师",
         description:
-          "独立精混人声、配乐、定制微拟音与环境声，原生支持声画错切（J/L-Cut）与人声自动闪避，成片响度平稳饱满。",
+          "分轨混合人声、配乐、拟音与环境声。通过 J-cut 和 L-cut 衔接相邻镜头，人声出现时自动压低配乐。",
       },
       {
         id: "qa",
@@ -360,15 +360,15 @@ const ZH_COPY: LandingKeptCopy = {
     cards: [
       {
         id: "compositing",
-        title: "五面一体自动合成 · 60 帧动态视觉、抠像与 3D 透视贴屏",
+        title: "高帧率动态图形、智能抠像与透视合成",
         description:
-          "依托专为 AI 设计的专业合成引擎，实时预览与高清导出像素一致。幕后自动融合 60 帧电影级动态图形（3D 字体/数据可视化）、人物与物体零额外费用智能抠像、运动跟踪 3D 透视贴屏、大字镂空与踩点高频蒙太奇。",
+          "自动分离人物和物体，通过平面跟踪与四角定位，让替换画面贴合屏幕的透视变化。用文字轨道遮罩让影像在字形中显现，再以节拍同步快剪衔接镜头。实时预览与高清导出保持一致。",
       },
       {
         id: "audio-mix",
-        title: "10 毫秒精准踩拍 · 广电级四声部精混",
+        title: "毫秒级音画同步与四路分轨混音",
         description:
-          "自动测算音乐重拍、停顿气口与逐词时间轴；人声、配乐、定制拟音与环境声全自动精混，原生支持声画错切与人声自动闪避，导出即达播出级响度。",
+          "根据音乐重拍、人声停顿和逐词时间码确定剪辑点，分别调节人声、配乐、拟音与环境声。支持 J-cut、L-cut 和配乐自动闪避，导出前统一成片响度。",
       },
       {
         id: "qa-review",
@@ -386,7 +386,7 @@ const ZH_COPY: LandingKeptCopy = {
         id: "mentions-cloud",
         title: "一键换料复刻模板 · 通过 MCP 把专业引擎赋能给其他智能体",
         description:
-          "用 @ 跨项目调用个人永久素材库与品牌规范，满意作品一键沉淀为可换料模板；更通过 Remote MCP，让 WorkBuddy、Cursor、Claude 等其他智能体也能直接获得这套专为 AI 而生的专业视频引擎能力。",
+          "将满意的成片保存为模板，下次替换素材即可复用。通过 Remote MCP，WorkBuddy、Cursor、Claude 等智能体也能直接调用 Rookie 的剪辑与合成引擎。",
       },
     ],
   },
@@ -399,7 +399,7 @@ const ZH_COPY: LandingKeptCopy = {
         numeral: "01",
         title: "读清素材与网址，先对分幕方案再开工",
         description:
-          "上传实拍、照片、文稿或贴入官网链接，也可以直接挑一支同款模板起步。Rookie 先体检素材、抓取品牌色与音乐重拍，给出一份完整分幕表请你拍板——缺素材直接在对话卡里补传，配乐和音色在线试听。",
+          "上传实拍、照片、文稿或贴入官网链接，或直接挑一支同款模板起步。Rookie 先查看素材、抓取品牌主题和重点，给出完整的编导计划，并和你一一核对。",
         linkLabel: "丢入素材试试",
       },
       {
@@ -407,7 +407,7 @@ const ZH_COPY: LandingKeptCopy = {
         numeral: "02",
         title: "幕后全自动合成：实拍、抠像、动态视觉、光学与声音",
         description:
-          "拍板后无需你碰任何剪辑面板——Rookie 在幕后一次性自动完成实拍剪接、官网界面、智能抠像、运动跟踪、60 帧动态视觉、电影胶片光学与广电级混音，兼顾电影动态势能与海报级锐度。",
+          "确认分镜后，Rookie 自动剪接实拍素材和网页录屏，完成人物抠像、运动跟踪、高帧率动态图形合成、胶片光学模拟与多轨混音。",
         linkLabel: "开始对话创作",
       },
       {
@@ -423,7 +423,7 @@ const ZH_COPY: LandingKeptCopy = {
         numeral: "04",
         title: "自动逐帧质检，高清成片、模板与 MCP 随时带走",
         description:
-          "交付前自动核验破图、遮挡、竖屏安全区与广播级响度，一键下载 1080p MP4 直接发布，也能一键沉淀为同款换料模板，或通过 Remote MCP 让其他智能体调用这套能力。",
+          "交付前自动核验破图、遮挡、竖屏安全区与成片响度，一键下载 1080p MP4 直接发布，也能一键沉淀为同款换料模板，或通过 Remote MCP 让其他智能体调用这套能力。",
         linkLabel: "开始第一支片",
       },
     ],
@@ -437,7 +437,7 @@ const ZH_COPY: LandingKeptCopy = {
         id: "vs-agents",
         question: "这和用通用 AI 写代码、给传统剪辑软件接插件，或者 AI 文生视频有什么区别？",
         answer:
-          "今天的通用 AI 写脚本、调 FFmpeg 或连传统软件确实能出片，但在真实商业制作里容易撞上三道墙：① 异构脚本临时拼装难统一管理实拍、抠像、跟踪、3D 动效、电影光学与广播混音，而传统剪辑软件原本是为人手拖鼠标设计的 GUI 工具；② 靠文字反复改代码容易状态漂移且重算耗时；③ 本地环境门槛高、成片难复刻。Rookie 是一位手握「专为 AI 打造的云端合成引擎」的专业 AI 视频剪辑师——没有复杂剪辑工作台、无需任何手动剪辑操作，实时预览与导出像素一致，支持画面框选按幕热改与不可变版本 v1/v2，开箱即用且支持同款模板一键复刻。",
+          "今天的通用 AI 写脚本、调 FFmpeg 或连传统软件确实能出片，但在真实商业制作里容易撞上三道墙：① 异构脚本临时拼装难统一管理实拍、抠像、跟踪、3D 动效、电影光学与多轨混音，而传统剪辑软件原本是为人手拖鼠标设计的 GUI 工具；② 靠文字反复改代码容易状态漂移且重算耗时；③ 本地环境门槛高、成片难复刻。Rookie 是一位手握「专为 AI 打造的云端合成引擎」的专业 AI 视频剪辑师——没有复杂剪辑工作台、无需任何手动剪辑操作，实时预览与导出像素一致，支持画面框选按幕热改与不可变版本 v1/v2，开箱即用且支持同款模板一键复刻。",
       },
       {
         id: "mcp",
@@ -496,12 +496,12 @@ const EN_COPY: LandingKeptCopy = {
   hero: {
     title: "Meet Rookie, your autonomous AI video editor",
     subtitle:
-      "No timelines, no editing workbench, zero manual cuts. Powered under the hood by a professional compositing engine built natively for AI—automatically uniting 60fps cinema motion graphics, zero-credit subject & object matting, 3D motion-tracked corner-pinning, kinetic track mattes & beat montages, film optics, and 10ms broadcast sound; with box-select scene hot-patching, 1-click template remixes, and Remote MCP to bring this engine to every other AI agent.",
+      "No complex timelines or manual editing. Rookie’s AI-native editing and compositing engine handles procedural motion graphics, subject matting, planar tracking, corner pinning, animated masks, beat-synced cuts, film emulation, and multitrack mixing with millisecond precision.",
     primaryCta: "Get started",
     secondaryCta: "Watch films",
-    promoTag: "Product Film · 60fps",
+    promoTag: "Product Film · High Frame Rate",
     promoTitle: "Meet Rookie in 60s",
-    promoSubtitle: "Autonomous AI video editor across every format",
+    promoSubtitle: "Every frame made by Rookie · 1080p, high frame rate",
     promoVideoUrl: `${DEMO_BASE}/product-promo-shaders-launch-91511e9c.mp4`,
     promoPosterUrl: `${DEMO_BASE}/product-promo-shaders-launch-poster-021b009f.webp`,
     promoClose: "Close video preview",
@@ -572,7 +572,7 @@ const EN_COPY: LandingKeptCopy = {
         category: "3D Motion Design",
         title: "3D Kinetic Typography — Spatial Sculpture",
         prompt:
-          "Make a 16-second 60fps 3D kinetic typography showreel with rotating cylinders, polarity-inverting ribbons, and a zoom-through letter tunnel.",
+          "Make a 16-second high-frame-rate 3D kinetic typography showreel with rotating cylinders, polarity-inverting ribbons, and a zoom-through letter tunnel.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-5f00a224.mp4`,
         posterUrl: `${DEMO_BASE}/visual-craft-3d-type-sculpture-poster-5d515b94.webp`,
@@ -644,7 +644,7 @@ const EN_COPY: LandingKeptCopy = {
         category: "Kinetic Type",
         title: "Pure Kinetic Typography — Showreel",
         prompt:
-          "Make a 15-second 60fps pure kinetic typography showreel with beat-locked word swaps, rigid-body collisions, and zoom-through letter cuts.",
+          "Make a 15-second high-frame-rate pure kinetic typography showreel with beat-locked word swaps, rigid-body collisions, and zoom-through letter cuts.",
         aspect: "16:9",
         videoUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-3cbf60f2.mp4`,
         posterUrl: `${DEMO_BASE}/visual-craft-kinetic-type-showreel-poster-b0317406.webp`,
@@ -678,13 +678,13 @@ const EN_COPY: LandingKeptCopy = {
         id: "compositor",
         title: "Spatial & Motion Compositor",
         description:
-          "Automatically fuses live footage, website captures, zero-credit subject & object matting, 3D corner-pin tracking, and 60fps 3D/data visuals behind the scenes.",
+          "Combines live footage and screen captures with subject matting, planar tracking, corner pinning, high-frame-rate 3D type, and animated charts.",
       },
       {
         id: "keyframes",
         title: "Rhythm & Montage Editor",
         description:
-          "Locks cuts to 10ms music onsets and vocal breaths—driving rapid burst montages, custom speed ramps, reverse curves, and directional whip pans.",
+          "Times cuts to beats and speech pauses with millisecond precision, using rapid montages, speed ramps, reverse playback, and whip pans.",
       },
       {
         id: "typography",
@@ -712,15 +712,15 @@ const EN_COPY: LandingKeptCopy = {
     cards: [
       {
         id: "compositing",
-        title: "Unified auto-compositing: 60fps visuals, matting & 3D tracking",
+        title: "High-frame-rate motion graphics, matting, and perspective compositing",
         description:
-          "Powered under the hood by a frame-deterministic compositing engine where live preview matches export pixel-for-pixel—automatically fusing footage, smart subject/object cutouts, 3D corner-pin tracking, track mattes, and 3D/data graphics.",
+          "Rookie isolates subjects and tracks the four corners of a screen so replacement footage follows its perspective. Text mattes reveal footage inside letterforms, and quick cuts follow the beat. The preview matches the final export.",
       },
       {
         id: "audio-mix",
-        title: "10ms beat & word precision, automatic broadcast sound mix",
+        title: "Millisecond audio sync and four-bus mixing",
         description:
-          "Measures music onsets, pauses, and word timestamps automatically—balancing voice, music, custom SFX, and ambient foley with J/L-cuts and auto-ducking to broadcast loudness.",
+          "Rookie uses beats, pauses, and word timestamps to place cuts. It balances dialogue, music, sound effects, and ambience on separate buses, with J-cuts, L-cuts, automatic ducking, and loudness normalization.",
       },
       {
         id: "qa-review",
@@ -738,7 +738,7 @@ const EN_COPY: LandingKeptCopy = {
         id: "mentions-cloud",
         title: "1-click templates & Remote MCP to power every other AI agent",
         description:
-          "Pull saved library assets and brand kits across projects with @ mentions, turn favorite cuts into swap-and-ship templates, and expose this AI-native video engine via Remote MCP so WorkBuddy, Cursor, and Claude gain pro editing capabilities too.",
+          "Save a finished edit as a template and swap in new footage. WorkBuddy, Cursor, Claude, and other agents can use Rookie’s editing and compositing engine through Remote MCP.",
       },
     ],
   },
@@ -751,15 +751,15 @@ const EN_COPY: LandingKeptCopy = {
         numeral: "01",
         title: "Understand your material & approve the storyboard first",
         description:
-          "Drop in footage, photos, docs, or a website URL—or start from a remixable template. Rookie inspects quality, extracts brand colors and music onsets, and aligns on a full scene plan with inline uploads and audio auditions before building.",
+          "Upload footage, photos, or a document, paste a website link, or start with a template. Rookie reviews your material, identifies the brand’s central theme and key messages, then walks you through the creative plan point by point.",
         linkLabel: "Start with your material",
       },
       {
         id: "compose",
         numeral: "02",
-        title: "Automatic compositing: footage, matting, 60fps visuals, optics & sound",
+        title: "Automatic compositing: footage, matting, high-frame-rate visuals, optics & sound",
         description:
-          "Once approved, you never touch a single track—Rookie automatically orchestrates live captures, smart cutouts, motion tracking, 60fps visuals, film optics, and broadcast audio behind the scenes for real cinematic momentum.",
+          "Once you approve the storyboard, Rookie edits footage and screen recordings, isolates subjects, tracks motion, composites high-frame-rate graphics, simulates film optics, and mixes the audio.",
         linkLabel: "Start a chat",
       },
       {
@@ -790,7 +790,7 @@ const EN_COPY: LandingKeptCopy = {
         question:
           "How is Rookie different from coding video with a general AI agent, NLE plugins, or text-to-video?",
         answer:
-          "General agents writing scripts or driving traditional editors via plugins can already produce impressive clips—yet real commercial editing hits three bottlenecks: stitching disparate scripts breaks down when footage, matting, 3D tracking, code graphics, film optics, and broadcast sound must interact; traditional NLEs were built for human mice rather than headless cloud AI; and iterating by editing raw code drifts over long sessions and often forces full re-renders. Rookie is a zero-timeline AI video editing agent powered under the hood by a compositing engine engineered natively for AI—so live preview matches export pixel-for-pixel, you box-select objects on screen to hot-patch a single scene with immutable v1/v2 versions, and you never touch an editing workbench.",
+          "General agents writing scripts or driving traditional editors via plugins can already produce impressive clips—yet real commercial editing hits three bottlenecks: stitching disparate scripts breaks down when footage, matting, 3D tracking, code graphics, film optics, and multitrack audio must interact; traditional NLEs were built for human mice rather than headless cloud AI; and iterating by editing raw code drifts over long sessions and often forces full re-renders. Rookie is a zero-timeline AI video editing agent powered under the hood by a compositing engine engineered natively for AI—so live preview matches export pixel-for-pixel, you box-select objects on screen to hot-patch a single scene with immutable v1/v2 versions, and you never touch an editing workbench.",
       },
       {
         id: "mcp",
@@ -809,7 +809,7 @@ const EN_COPY: LandingKeptCopy = {
         id: "material",
         question: "Can I start with just a link, photos, rough clips, or a template?",
         answer:
-          "Yes. Upload footage, screen recordings, photos, or docs, or paste a website URL to capture brand colors and real UI. You can also start from any Discover template and swap in your own photos and copy in one pass—adding missing clips inline or letting Rookie fill gaps with licensed stock and 60fps code visuals.",
+          "Yes. Upload footage, screen recordings, photos, or docs, or paste a website URL to capture brand colors and real UI. You can also start from any Discover template and swap in your own photos and copy in one pass—adding missing clips inline or letting Rookie fill gaps with licensed stock and high-frame-rate code visuals.",
       },
       {
         id: "revision",
