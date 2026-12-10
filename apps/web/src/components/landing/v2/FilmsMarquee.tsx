@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy, type Locale, type ShowcaseFilm } from "./copy"
+import { usePreviewVideo } from "./usePreviewVideo"
 import { SectionHeading } from "./SectionHeading"
 
 function mapDemoToFilm(demo: Demo, locale: Locale): ShowcaseFilm {
@@ -42,11 +43,13 @@ function selectMarqueeDemos(demos: Demo[]): Demo[] {
   if (demos.length <= 14) return demos
   const featured = demos.filter((d) => d.featured !== false)
   const rest = demos.filter((d) => d.featured === false)
-  const chosen: Demo[] = [...featured]
+  const chosen: Demo[] = featured.slice(0, 14)
   for (const demo of rest) {
     if (chosen.length >= 14) break
     chosen.push(demo)
   }
+  const template = demos.find(isTemplateDemo)
+  if (template && !chosen.some(isTemplateDemo)) chosen[chosen.length - 1] = template
   return chosen
 }
 
@@ -56,32 +59,23 @@ function FilmCard({
   reduce,
   onSelect,
   watchLabel,
+  templateLabel,
 }: {
   film: ShowcaseFilm
   inView: boolean
   reduce: boolean
   onSelect: (film: ShowcaseFilm) => void
   watchLabel: string
+  templateLabel: string
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null)
-
-  useEffect(() => {
-    const video = videoRef.current
-    if (!video) return
-    if (inView && !reduce) {
-      void video.play().catch(() => undefined)
-    } else {
-      video.pause()
-    }
-  }, [inView, reduce])
-
+  const { ref: videoRef } = usePreviewVideo(inView && !reduce)
   const isPortrait = film.aspect === "9:16" || film.aspect === "4:5"
 
   return (
     <button
       type="button"
       onClick={() => onSelect(film)}
-      aria-label={`${watchLabel}: ${film.title}`}
+      aria-label={`${watchLabel}: ${film.title}${film.isTemplate ? " · " + templateLabel : ""}`}
       className={cn(
         "group relative h-[200px] shrink-0 overflow-hidden rounded-2xl bg-muted text-left ring-1 ring-border/60 transition-transform duration-300 hover:scale-[1.015] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-[250px]",
         film.aspect === "9:16"
@@ -100,13 +94,18 @@ function FilmCard({
         muted
         loop
         playsInline
-        preload="metadata"
+        preload="none"
         className="absolute inset-0 h-full w-full object-cover"
       />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent opacity-85 transition-opacity group-hover:opacity-95"
       />
+      {film.isTemplate && (
+        <span className="absolute top-2.5 left-2.5 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white">
+          {templateLabel}
+        </span>
+      )}
       <span
         aria-hidden="true"
         className="pointer-events-none absolute top-3 right-3 grid size-9 scale-95 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-md transition-all duration-200 group-hover:scale-100 group-hover:opacity-100"
@@ -220,6 +219,7 @@ export function FilmsMarquee() {
                 reduce={reduce}
                 onSelect={setSelected}
                 watchLabel={copy.films.watchFilm}
+                templateLabel={copy.films.templateLabel}
               />
             ))}
           </div>
@@ -237,6 +237,7 @@ export function FilmsMarquee() {
                   reduce={reduce}
                   onSelect={setSelected}
                   watchLabel={copy.films.watchFilm}
+                  templateLabel={copy.films.templateLabel}
                 />
               ))}
             </div>

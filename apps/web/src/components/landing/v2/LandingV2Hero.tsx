@@ -38,7 +38,7 @@ export function LandingV2Hero() {
         <div className="lv2-inner">
           <div className="grid items-center gap-8 md:grid-cols-[minmax(0,1fr)_42%] lg:gap-12 xl:gap-16">
             <div className="min-w-0">
-              <h1 className="font-display text-[clamp(1.75rem,4vw,2.625rem)] leading-[1.15] font-medium tracking-[-0.04em] text-balance text-foreground">
+              <h1 className="font-display text-[clamp(1.75rem,4vw,2.625rem)] leading-[1.15] font-medium tracking-[-0.04em] text-balance whitespace-pre-line text-foreground">
                 {copy.hero.title}
               </h1>
               <p className="mt-4 max-w-[56ch] text-pretty text-[15.5px] leading-[1.6] tracking-[-0.01em] text-[var(--lv2-muted)]">

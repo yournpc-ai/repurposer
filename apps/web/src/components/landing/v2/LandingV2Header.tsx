@@ -44,6 +44,7 @@ export function LandingV2Header() {
   const links = [
     { href: "#showcase", label: copy.nav.showcase },
     { href: "#films", label: copy.nav.films },
+    { href: "#craft", label: copy.nav.craft },
     { href: "#capabilities", label: copy.nav.capabilities },
     { href: "#workflow", label: copy.nav.workflow },
     { href: "#mcp", label: copy.nav.mcp },

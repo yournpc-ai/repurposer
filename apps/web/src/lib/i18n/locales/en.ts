@@ -215,7 +215,7 @@ const en = {
   landing: {
 
   meta: {
-    title: "Rookie — Your autonomous AI video editor",
+    title: "Rookie — AI Video Editor",
     description: "No complex timelines or manual editing. Rookie’s AI-native editing and compositing engine handles procedural motion graphics, subject matting, planar tracking, corner pinning, animated masks, beat-synced cuts, film emulation, and multitrack mixing with millisecond precision.",
   },
   "heroEyebrow": "Your next-generation AI video editor",

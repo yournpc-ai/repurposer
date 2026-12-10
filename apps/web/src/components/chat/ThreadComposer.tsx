@@ -5,7 +5,6 @@ import { Upload } from "@/components/ui/icons"
 import { apiFetch } from "@/lib/api"
 import { chatAttachmentFromAsset, type FirstMessageHandoff } from "@/lib/chatAttachments"
 import { inferAssetType } from "@/lib/asset-type"
-import { cn } from "@/lib/utils"
 import {
   assetTypeKind,
   outputMentionLabel,
@@ -14,7 +13,7 @@ import {
   type MentionContext,
 } from "@/lib/mentions"
 import { MentionEditor, type MentionEditorHandle } from "@/components/mentions/MentionEditor"
-import { Card } from "@/components/ui/card-clean"
+import { ComposerFrame } from "@/components/composer/ComposerFrame"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { ContextRing } from "@/components/composer/ContextRing"
 import { ComposerUploadButton } from "@/components/composer/ComposerUploadButton"
@@ -312,17 +311,8 @@ export function ThreadComposer({
   )
 
   return (
-    <Card
-      data-slot="chat-composer"
-      className={cn(
-        "relative w-full rounded-[22px] border border-subtle bg-card",
-        fileDragging && "outline-2 outline-dashed outline-ring",
-      )}
-      style={{
-        ["--ui-crdc-radius" as string]: "22px",
-        ["--ui-crdc-shadow" as string]: "none",
-        ["--ui-crdc-pad" as string]: "14px 16px 12px",
-      }}
+    <ComposerFrame
+      className={fileDragging ? "outline-2 outline-dashed outline-ring" : undefined}
       {...fileDropProps}
     >
       <ComposerSnowOverlay />
@@ -335,6 +325,6 @@ export function ThreadComposer({
         </div>
       )}
       {inputBody}
-    </Card>
+    </ComposerFrame>
   )
 }

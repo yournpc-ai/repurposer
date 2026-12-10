@@ -13,7 +13,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select } from "@/components/ui/select-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
 import { TextField } from "@/components/ui/text-field-clean"
-import { API_URL, apiDelete, apiGet, apiPost } from "@/lib/api"
+import { publicApiOrigin, rookieMcpConfig } from "@/lib/mcpConfig"
+import { apiDelete, apiGet, apiPost } from "@/lib/api"
 import { useSettingsDialog, type ApiKeysSubTab } from "./settings-dialog-context"
 
 interface ApiKeyItem {
@@ -26,22 +27,6 @@ interface ApiKeyItem {
 
 interface CreatedApiKey extends ApiKeyItem {
   api_key: string
-}
-
-function publicApiOrigin(): string {
-  const trimmed = API_URL.trim().replace(/\/+$/, "")
-  if (trimmed && !trimmed.includes("localhost") && !trimmed.includes("127.0.0.1")) {
-    return trimmed
-  }
-  if (
-    typeof window !== "undefined" &&
-    window.location?.origin &&
-    !window.location.origin.includes("localhost") &&
-    !window.location.origin.includes("127.0.0.1")
-  ) {
-    return window.location.origin
-  }
-  return trimmed || "http://localhost:8000"
 }
 
 export function ApiKeysSection() {
@@ -164,7 +149,6 @@ export function ApiKeysSection() {
 
   const origin = publicApiOrigin()
   const skillUrl = `${origin}/api/v1/agent/skill.md`
-  const mcpUrl = `${origin}/api/v1/mcp`
   const selectedKey = keys.find((k) => k.id === selectedKeyId) ?? null
   const tokenForSnippet =
     selectedKey && freshKey?.id === selectedKey.id
@@ -177,22 +161,7 @@ export function ApiKeysSection() {
     ? `Install the Rookie AI video editor skill from ${skillUrl} and set ROOKIE_API_KEY=${tokenForSnippet}`
     : ""
 
-  const mcpJson = selectedKey
-    ? JSON.stringify(
-        {
-          mcpServers: {
-            rookie: {
-              url: mcpUrl,
-              headers: {
-                Authorization: `Bearer ${tokenForSnippet}`,
-              },
-            },
-          },
-        },
-        null,
-        2,
-      )
-    : ""
+  const mcpJson = selectedKey ? rookieMcpConfig(origin, tokenForSnippet) : ""
 
   return (
     <div className="space-y-4">

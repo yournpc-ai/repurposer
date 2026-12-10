@@ -1,8 +1,10 @@
+import { useInView } from "motion/react"
 import { useRef, type PointerEvent } from "react"
 
 import { cn } from "@/lib/utils"
 import { useReducedMotion } from "../motion"
 import { useLandingV2Copy, type CrewIconId } from "./copy"
+import { EditorialHeading } from "./EditorialHeading"
 import { RackFocusReveal } from "./scroll-motion"
 
 /**
@@ -159,6 +161,7 @@ const BADGE_PALETTE: Record<
  */
 function CrewBadge({ id, index }: { id: CrewIconId; index: number }) {
   const stageRef = useRef<HTMLDivElement>(null)
+  const inView = useInView(stageRef)
   const cardRef = useRef<HTMLDivElement>(null)
   const reduce = useReducedMotion()
   const p = BADGE_PALETTE[id]
@@ -202,7 +205,7 @@ function CrewBadge({ id, index }: { id: CrewIconId; index: number }) {
         ref={cardRef}
         className={cn(
           "lv2-badge-3d relative h-full w-full select-none",
-          !reduce && "lv2-badge-3d--idle",
+          inView && !reduce && "lv2-badge-3d--idle",
         )}
         style={{
           animationDelay: `${index * -0.9}s`,
@@ -367,15 +370,11 @@ export function CrewSection() {
     >
       <div className="lv2-container">
         <div className="lv2-inner">
-          <RackFocusReveal>
-            <h2
-              id="lv2-crew-title"
-              className="max-w-[780px] font-display text-[30px] leading-[1.2] font-normal tracking-[-0.03em] md:text-[36px]"
-            >
-              <span className="block text-foreground">{copy.crew.titleLead}</span>
-              <span className="block text-[var(--lv2-muted)]">{copy.crew.titleMuted}</span>
-            </h2>
-          </RackFocusReveal>
+          <EditorialHeading
+            id="lv2-crew-title"
+            titleLead={copy.crew.titleLead}
+            titleMuted={copy.crew.titleMuted}
+          />
 
           {/* 2×3 Staggered Grid (matches Devin's 6-column alternating column offsets) */}
           <div className="mt-12 grid grid-cols-1 gap-y-8 md:grid-cols-2 md:gap-x-8 lg:mt-14 lg:grid-cols-6 lg:gap-x-6 lg:gap-y-6">

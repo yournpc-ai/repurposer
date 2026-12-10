@@ -7,14 +7,11 @@ import { RackFocusReveal } from "./scroll-motion"
 export function LandingV2Faq() {
   const { copy } = useLandingV2Copy()
   const pricingRef = useRef<HTMLDetailsElement>(null)
-  const mcpRef = useRef<HTMLDetailsElement>(null)
 
   useEffect(() => {
     const revealByHash = () => {
       if (window.location.hash === "#pricing" && pricingRef.current) {
         pricingRef.current.open = true
-      } else if (window.location.hash === "#mcp" && mcpRef.current) {
-        mcpRef.current.open = true
       }
     }
     revealByHash()
@@ -48,20 +45,8 @@ export function LandingV2Faq() {
                 <details
                   key={item.id}
                   name="lv2-faq"
-                  ref={
-                    item.id === "pricing"
-                      ? pricingRef
-                      : item.id === "mcp"
-                        ? mcpRef
-                        : undefined
-                  }
-                  id={
-                    item.id === "pricing"
-                      ? "pricing"
-                      : item.id === "mcp"
-                        ? "mcp"
-                        : undefined
-                  }
+                  ref={item.id === "pricing" ? pricingRef : undefined}
+                  id={item.id === "pricing" ? "pricing" : undefined}
                   open={idx === 0}
                   className="lv2-faq-item group scroll-mt-28 py-5 sm:py-6"
                 >

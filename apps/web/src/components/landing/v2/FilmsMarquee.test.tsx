@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { I18nextProvider } from "react-i18next"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -46,6 +46,35 @@ afterEach(() => {
 })
 
 describe("FilmsMarquee", () => {
+  it("plays only visible previews and pauses each copy when it leaves the rail", () => {
+    const observers = new Map<Element, (visible: boolean) => void>()
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private cb: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        observers.set(target, (isIntersecting) => this.cb(
+          [{ target, isIntersecting } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        ))
+      }
+      disconnect() {}
+    })
+    const { container } = render(
+      <I18nextProvider i18n={createI18n("en")}>
+        <FilmsMarquee />
+      </I18nextProvider>,
+    )
+    const rail = container.querySelector("#films")!
+    act(() => observers.get(rail)!(true))
+    const videos = rail.querySelectorAll("video")
+    expect(videos[0].preload).toBe("none")
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled()
+    observers.get(videos[0])!(true)
+    observers.get(videos[1])!(false)
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.contexts).toEqual([videos[0]])
+    observers.get(videos[0])!(false)
+    expect(vi.mocked(HTMLMediaElement.prototype.pause).mock.contexts).toContain(videos[0])
+  })
+
   it("opens portaled sound-on lightbox when a fallback film card is clicked and closes on Escape", () => {
     render(
       <I18nextProvider i18n={createI18n("en")}>
@@ -96,6 +125,7 @@ describe("FilmsMarquee", () => {
     const cards = await waitFor(() =>
       screen.getAllByRole("button", { name: /Watch film: Live Discover Exclusive Template/i }),
     )
+    expect(cards[0].querySelector("span")?.textContent).toBe("Template")
     fireEvent.click(cards[0])
 
     const cta = screen.getByRole("button", { name: /Use template/i })

@@ -1,21 +1,34 @@
+import "@/studio.css"
+
 import { motion } from "motion/react"
 import { useEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
+
+import { ComposerFrame } from "@/components/composer/ComposerFrame"
+import { ComposerIconButton } from "@/components/composer/ComposerIconButton"
+import { ComposerModelPicker } from "@/components/composer/ComposerModelPicker"
+import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
+import { ContextRing } from "@/components/composer/ContextRing"
+import { Card, CardHeader } from "@/components/ui/card-clean"
+import { ToolCallGroup } from "@/components/ui/tool-call-group-clean"
+import { useComposerModels } from "@/lib/composerModels"
+import { DEFAULT_REASONING_EFFORT, type ReasoningEffort } from "@/lib/reasoningEffort"
+import { IconButton } from "@/components/ui/icon-button-clean"
 
 import { LogoMark } from "@/components/LogoMark"
 import {
   ArrowRight,
-  ArrowUp,
-  CheckCircle2,
-  ChevronDown,
+  Home,
+  Library,
+  SlidersHorizontal,
+  User,
   FileText,
   Film,
   Image as ImageIcon,
   PanelLeft,
-  PanelRight,
   Pause,
   Play,
   Plus,
-  Sparkles,
   Volume2,
   VolumeX,
   X,
@@ -24,9 +37,10 @@ import { cn } from "@/lib/utils"
 import { LANDING_GALLERY, type LandingGalleryItem } from "../content"
 import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
+import { usePreviewVideo } from "./usePreviewVideo"
 import { useLandingV2Copy } from "./copy"
-import { HeroOpticsCanvas } from "./HeroOpticsCanvas"
 import { EDITORIAL_EASE } from "./scroll-motion"
+import { HeroOpticsCanvas } from "./HeroOpticsCanvas"
 
 interface Attachment {
   name: string
@@ -555,84 +569,68 @@ function formatTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`
 }
 
-function AttachmentBadge({ item }: { item: Attachment }) {
-  const Icon =
-    item.kind === "video" ? Film : item.kind === "image" ? ImageIcon : FileText
+function Prompt({ text, attachments }: { text: string; attachments?: Attachment[] }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-subtle bg-card px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-      <Icon className="size-3.5 shrink-0 opacity-75" />
-      <span className="truncate">{item.name}</span>
-    </span>
+    <div className="ui-th-user">
+      <p className="ui-th-user__bubble" dir="auto">{text}</p>
+      {attachments && (
+        <ul className="ui-th-user__files">
+          {attachments.map((file) => {
+            const Icon = file.kind === "video" ? Film : file.kind === "image" ? ImageIcon : FileText
+            return (
+              <Card as="li" key={file.name}>
+                <CardHeader titleAs="p" title={file.name} icon={<Icon />} />
+              </Card>
+            )
+          })}
+        </ul>
+      )}
+    </div>
   )
 }
 
 function ActivityReceipt({
-  summary,
-  elapsed,
-  tools,
-  expanded,
-  onToggle,
-  highlight = false,
+  summary, elapsed, tools, expanded, onToggle,
 }: {
   summary: string
   elapsed: string
   tools: ToolStep[]
   expanded: boolean
-  onToggle: () => void
-  highlight?: boolean
+  onToggle: (open: boolean) => void
 }) {
+  const { t } = useTranslation()
   return (
-    <div
-      className={cn(
-        "rounded-xl border transition-colors",
-        highlight
-          ? "border-emerald-500/30 bg-emerald-500/[0.05] dark:border-emerald-400/25 dark:bg-emerald-400/[0.06]"
-          : "border-subtle bg-muted/45",
-      )}
+    <ToolCallGroup
+      label={t("chat.activityFold.worked", { elapsed })}
+      open={expanded}
+      onOpenChange={onToggle}
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <CheckCircle2
-          className={cn(
-            "size-3.5 shrink-0",
-            highlight ? "text-emerald-600 dark:text-emerald-400" : "text-meta-foreground",
-          )}
-        />
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-          {summary}
-        </span>
-        <span className="shrink-0 font-mono text-[10px] text-meta-foreground">
-          {elapsed}
-        </span>
-        <ChevronDown
-          className={cn(
-            "size-3.5 shrink-0 text-meta-foreground transition-transform duration-200",
-            expanded && "rotate-180",
-          )}
-        />
-      </button>
-      {expanded && (
-        <ul className="space-y-1.5 border-t border-subtle px-3 py-2.5">
-          {tools.map((tool) => (
-            <li
-              key={tool.label}
-              className="flex items-center justify-between gap-2 text-[11px] leading-4"
-            >
-              <span className="min-w-0 truncate text-muted-foreground">
-                {tool.label}
-              </span>
-              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-meta-foreground">
-                {tool.meta}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+      <div className="space-y-2 pb-2 text-xs text-muted-foreground">
+        <p className="font-medium text-foreground">{summary}</p>
+        {tools.map((tool) => (
+          <div key={tool.label} className="flex justify-between gap-2">
+            <span>{tool.label}</span>
+            <span className="shrink-0 text-meta-foreground">{tool.meta}</span>
+          </div>
+        ))}
+      </div>
+    </ToolCallGroup>
+  )
+}
+
+function PreviewModelPicker() {
+  const selection = useComposerModels()
+  // Keep walkthrough choices local. Exploring the demo must not change Studio defaults.
+  const [model, selectModel] = useState<string>()
+  const [effort, setEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT)
+  return (
+    <ComposerModelPicker
+      selection={{ ...selection, model: model ?? selection.model, selectModel }}
+      effort={effort}
+      onEffortChange={setEffort}
+      disabled={false}
+      side="top"
+    />
   )
 }
 
@@ -648,17 +646,20 @@ export function StudioShowcaseV2() {
   const [revising, setRevising] = useState(false)
   const [hasRevised, setHasRevised] = useState(false)
   const [v1Expanded, setV1Expanded] = useState(false)
-  const [v2Expanded, setV2Expanded] = useState(true)
+  const [v2Expanded, setV2Expanded] = useState(false)
   const [muted, setMuted] = useState(true)
-  const [playing, setPlaying] = useState(true)
+  const [manualPlay, setManualPlay] = useState<boolean | null>(null)
+  const playing = manualPlay ?? !reduce
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [hovered, setHovered] = useState(false)
-  const [inView, setInView] = useState(true)
+  const [inView, setInView] = useState(false)
 
   const sectionRef = useRef<HTMLElement>(null)
-  const desktopVideoRef = useRef<HTMLVideoElement>(null)
-  const mobileVideoRef = useRef<HTMLVideoElement>(null)
+  const switcherRef = useRef<HTMLDivElement>(null)
+  const preview = usePreviewVideo(playing && activeTab !== "storyboard")
+  const [expanded, setExpanded] = useState(false)
+  const [focused, setFocused] = useState(false)
   const revisionTimerRef = useRef<number | null>(null)
   const chatScrollRef = useRef<HTMLDivElement>(null)
 
@@ -682,11 +683,10 @@ export function StudioShowcaseV2() {
         pause: "暂停",
         soundOn: "开启声音",
         soundOff: "静音",
-        readyStatus: "已交付预览",
-        versionSaved: "版本已保存",
+        readyStatus: "分镜已确认",
+        checkPlan: "核对分镜",
+        approve: "确认分镜，查看初剪",
         storyboardHint: "点击任意一幕跳回视频对应时间点",
-        v1Short: "v1 初剪",
-        v2Short: "v2 精修",
       }
     : {
         sectionLabel: "Rookie Agent workspace preview",
@@ -701,11 +701,10 @@ export function StudioShowcaseV2() {
         pause: "Pause",
         soundOn: "Unmute",
         soundOff: "Mute",
-        readyStatus: "Ready for review",
-        versionSaved: "Version saved",
+        readyStatus: "Storyboard approved",
+        checkPlan: "Review storyboard",
+        approve: "Approve and view first cut",
         storyboardHint: "Click any scene to jump to that moment in video",
-        v1Short: "v1 First cut",
-        v2Short: "v2 Revised",
       }
 
   const rightTabs: { key: RightTabKey; label: string; icon: "film" | "storyboard" }[] = [
@@ -733,6 +732,24 @@ export function StudioShowcaseV2() {
     return () => obs.disconnect()
   }, [])
 
+  // Keep the selected pill visible without scrolling the page to the demo.
+  useEffect(() => {
+    const bar = switcherRef.current
+    const tab = bar?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!bar || !tab) return
+    const reveal = () => {
+      const bounds = bar.getBoundingClientRect()
+      const item = tab.getBoundingClientRect()
+      if (item.left < bounds.left || item.right > bounds.right) {
+        bar.scrollLeft += item.left - bounds.left + (item.width - bounds.width) / 2
+      }
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [active, locale])
+
   // Auto-advance to the next scenario tab every 3s with smooth transition;
   // pauses politely on hover, active revision, unmuted playback, storyboard tab, or offscreen.
   useEffect(() => {
@@ -740,6 +757,9 @@ export function StudioShowcaseV2() {
       reduce ||
       !inView ||
       hovered ||
+      focused ||
+      expanded ||
+      v1Expanded ||
       revising ||
       hasRevised ||
       activeTab !== "v1" ||
@@ -753,53 +773,42 @@ export function StudioShowcaseV2() {
       switchScenario((active + 1) % scenarios.length)
     }, 3000)
     return () => window.clearTimeout(timer)
-  }, [active, scenarios.length, reduce, inView, hovered, revising, hasRevised, activeTab, muted, playing])
-
-  useEffect(() => {
-    const videos = [desktopVideoRef.current, mobileVideoRef.current].filter(
-      (v): v is HTMLVideoElement => Boolean(v),
-    )
-    for (const video of videos) {
-      video.muted = muted
-      if (playing && !reduce) void video.play().catch(() => undefined)
-      else video.pause()
-    }
-  }, [playing, muted, active, activeTab, reduce])
+  }, [active, scenarios.length, reduce, inView, hovered, focused, expanded, v1Expanded, revising, hasRevised, activeTab, muted, playing])
 
   useEffect(() => {
     const el = chatScrollRef.current
-    if (!el || (!revising && !hasRevised)) return
+    if (!el) return
+    if (!revising && !hasRevised) {
+      el.scrollTop = 0
+      return
+    }
     if (typeof el.scrollTo === "function") {
       el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "instant" : "smooth" })
     } else {
       el.scrollTop = el.scrollHeight
     }
-  }, [revising, hasRevised, reduce])
+  }, [active, revising, hasRevised, reduce])
 
   function switchScenario(next: number) {
     if (revisionTimerRef.current) window.clearTimeout(revisionTimerRef.current)
+    setExpanded(false)
     setActive(next)
     setActiveTab("v1")
     setRevising(false)
     setHasRevised(false)
     setV1Expanded(false)
-    setV2Expanded(true)
+    setV2Expanded(false)
     setCurrentTime(0)
     setDuration(0)
-    setPlaying(true)
+    setManualPlay(null)
   }
 
   function seekVideos(seconds: number) {
-    const videos = [desktopVideoRef.current, mobileVideoRef.current].filter(
-      (v): v is HTMLVideoElement => Boolean(v),
-    )
-    for (const video of videos) {
-      const target =
-        video.duration && Number.isFinite(video.duration)
-          ? Math.min(seconds, Math.max(0, video.duration - 0.1))
-          : seconds
-      video.currentTime = target
-      if (playing) void video.play().catch(() => undefined)
+    const video = preview.element.current
+    if (video) {
+      video.currentTime = Number.isFinite(video.duration)
+        ? Math.min(seconds, Math.max(0, video.duration - 0.1))
+        : seconds
     }
     setCurrentTime(seconds)
   }
@@ -822,32 +831,27 @@ export function StudioShowcaseV2() {
 
   function jumpToScene(startSec: number) {
     setActiveTab(hasRevised ? "v2" : "v1")
-    window.setTimeout(() => seekVideos(startSec), 30)
+    seekVideos(startSec)
   }
 
   const progressPct =
     duration > 0 && Number.isFinite(duration)
-      ? Math.min(100, Math.max(4, (currentTime / duration) * 100))
-      : 34
+      ? Math.min(100, (currentTime / duration) * 100)
+      : 0
 
-  const sidebarCrew =
-    locale === "zh"
-      ? [
-          { name: "导演 · 先对分幕", status: "编排方案已拍板再开工", dot: "bg-foreground/65" },
-          { name: "合成 · 抠像与动态视觉", status: "幕后自动合成 · 框选按幕热改", dot: "bg-foreground/45" },
-          { name: "混音 · 质检把关", status: "毫秒级节拍同步 · -16 LUFS 达标", dot: "bg-emerald-500" },
-        ]
-      : [
-          { name: "Director · Blueprint", status: "Storyboard approved upfront", dot: "bg-foreground/65" },
-          { name: "Compositor · High frame rate", status: "Matting, 3D & scene cache", dot: "bg-foreground/45" },
-          { name: "Mix · Frame QA", status: "Millisecond sync · -16 LUFS ready", dot: "bg-emerald-500" },
-        ]
+  const revisionAvailable = !revising && !hasRevised
+  const openStudio = () => create(galleryItem)
+  const send = revisionAvailable ? triggerRevision : openStudio
 
   return (
     <section
       ref={sectionRef}
       id="showcase"
       aria-label={ui.sectionLabel}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
+      }}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       className="relative scroll-mt-20 overflow-hidden py-14 sm:py-20 lg:py-[84px]"
@@ -857,275 +861,147 @@ export function StudioShowcaseV2() {
 
       <div className="lv2-container relative z-10">
         <div className="lv2-inner">
-          {/* ============================================================
-              DESKTOP DEVIN-STYLE STACKED WORKSPACE (lg+)
-              Back window: Studio Sidebar + Live Rookie Chat
-              Foreground card: Overlapping Cut Delivery & Live Video Preview
-             ============================================================ */}
-          <div className="relative hidden min-h-[600px] pb-4 lg:block">
-            {/* BACK LAYER: Primary Studio Window (~77% width, left-anchored) */}
-            <div className="flex h-[584px] w-[77%] flex-col overflow-hidden rounded-[16px] bg-[var(--lv2-card-bg)] shadow-[var(--lv2-window-shadow)]">
-              {/* macOS Window Chrome + Breadcrumb */}
-              <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--lv2-card-border)] px-4">
-                <div className="flex min-w-0 items-center gap-3">
-                  <div aria-hidden="true" className="flex items-center gap-1.5">
-                    <span className="size-2.5 rounded-full bg-[#ff5f57]/85" />
-                    <span className="size-2.5 rounded-full bg-[#febc2e]/85" />
-                    <span className="size-2.5 rounded-full bg-[#28c840]/85" />
-                  </div>
-                  <span className="h-3.5 w-px bg-[var(--lv2-card-border)]" />
-                  <div className="flex min-w-0 items-center gap-2 text-[12px]">
-                    <PanelLeft className="size-3.5 shrink-0 text-[var(--lv2-subtle)]" />
-                    <LogoMark className="size-4 shrink-0" />
-                    <span className="shrink-0 text-[var(--lv2-muted)]">{ui.breadcrumbRoot}</span>
-                    <span className="text-[var(--lv2-subtle)]">/</span>
-                    <span className="truncate font-medium text-foreground">
-                      {scenario.projectName}
-                    </span>
-                  </div>
+          <div className="relative isolate [container-type:inline-size]">
+            <div
+              className="ui-as-app overflow-hidden lg:w-[77%] rounded-2xl font-sans text-sm shadow-[var(--lv2-window-shadow)]"
+              style={{ height: "auto" }}
+              data-workspace-header="true"
+            >
+              <aside className="ui-as-side lg:max-w-[21cqw]" data-expanded={expanded}>
+                <button
+                  type="button"
+                  className="ui-as-side__item"
+                  aria-label={ui.breadcrumbRoot}
+                  aria-expanded={expanded}
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  <PanelLeft className="size-4" />
+                  {expanded && <span>{ui.breadcrumbRoot}</span>}
+                </button>
+                <div className="flex flex-col gap-1">
+                  {[
+                    { Icon: Home, label: isZh ? "首页" : "Home" },
+                    { Icon: Library, label: isZh ? "素材库" : "Library" },
+                    { Icon: SlidersHorizontal, label: isZh ? "预设" : "Presets" },
+                  ].map(({ Icon, label }) => (
+                    <div key={label} className="ui-as-side__item" title={label}>
+                      <Icon className="size-4" />
+                      {expanded && <span>{label}</span>}
+                    </div>
+                  ))}
                 </div>
-                <span className="hidden font-mono text-[11px] text-[var(--lv2-subtle)] xl:inline">
-                  {scenario.aspectLabel}
-                </span>
-              </div>
-
-              {/* Studio Body: Left Crew/Sessions Rail + Center Chat Stream */}
-              <div className="grid min-h-0 flex-1 grid-cols-[204px_minmax(0,1fr)]">
-                {/* Left Sidebar: Active Crew + Switchable Project Sessions */}
-                <aside className="flex min-h-0 flex-col border-r border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/55 p-3">
-                  <p className="px-2 text-[11px] font-medium text-[var(--lv2-subtle)]">
-                    {locale === "zh" ? "幕后工种" : "Active Crew"}
-                  </p>
-                  <div className="mt-1.5 space-y-1">
-                    {sidebarCrew.map((member) => (
-                      <div
-                        key={member.name}
-                        className="rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/60"
+                {expanded && (
+                  <div className="space-y-1">
+                    <p className="px-2 pb-1 text-xs text-muted-foreground">{ui.breadcrumbRoot}</p>
+                    {scenarios.map((entry, index) => (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        className="ui-as-side__item"
+                        aria-current={active === index ? "page" : undefined}
+                        onClick={() => switchScenario(index)}
                       >
-                        <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-foreground">
-                          <span className={cn("size-1.5 shrink-0 rounded-full", member.dot)} />
-                          <span className="truncate">{member.name}</span>
-                        </div>
-                        <p className="mt-0.5 truncate pl-3 text-[10.5px] text-[var(--lv2-muted)]">
-                          {member.status}
-                        </p>
-                      </div>
+                        <Film className="size-4" />
+                        <span className="truncate">{entry.projectName}</span>
+                      </button>
                     ))}
                   </div>
-
-                  <p className="mt-4 px-2 text-[11px] font-medium text-[var(--lv2-subtle)]">
-                    {locale === "zh" ? "剪辑工程" : "Sessions"}
-                  </p>
-                  <div className="mt-1.5 space-y-0.5">
-                    {scenarios.map((entry, idx) => {
-                      const isCurrent = active === idx
-                      return (
-                        <button
-                          key={entry.id}
-                          type="button"
-                          onClick={() => switchScenario(idx)}
-                          className={cn(
-                            "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors",
-                            isCurrent
-                              ? "bg-[var(--lv2-card-bg)] font-medium text-foreground shadow-xs"
-                              : "text-[var(--lv2-muted)] hover:bg-accent/60 hover:text-foreground",
-                          )}
-                        >
-                          <Film className="size-3.5 shrink-0 opacity-70" />
-                          <span className="truncate">{entry.projectName}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </aside>
-
-                {/* Center Conversation Column (leaves breathing room on right for overlapping card) */}
-                <div className="flex min-h-0 flex-col bg-[var(--lv2-card-bg)]">
-                  <div
-                    ref={chatScrollRef}
-                    className="thin-scroll flex-1 overflow-y-auto py-5 pr-[210px] pl-6 xl:pr-[240px]"
-                  >
-                    <motion.div
+                )}
+                <User aria-hidden="true" className="mt-auto mb-2 ml-2 size-4 text-muted-foreground" />
+              </aside>
+              <div className="min-w-0 flex-1 lg:flex lg:h-[584px] lg:flex-col">
+                <div className="flex h-12 min-w-0 items-center gap-2 px-3 text-[13px]">
+                  <LogoMark className="size-5 shrink-0" />
+                  <span className="shrink-0 text-muted-foreground">{ui.breadcrumbRoot}</span>
+                  <span className="text-meta-foreground">/</span>
+                  <span className="truncate font-medium">{scenario.projectName}</span>
+                </div>
+                <div className="ui-as-main lg:pr-[18cqw]">
+                  <div ref={chatScrollRef} className="thin-scroll min-h-0 overflow-y-auto px-4 pt-4 max-lg:h-[clamp(260px,40svh,360px)] lg:flex-1 lg:px-6 lg:pt-6">
+                    <div
                       key={scenario.id}
-                      initial={reduce ? undefined : { opacity: 0.35, y: 4 }}
-                      animate={reduce ? undefined : { opacity: 1, y: 0 }}
-                      transition={{ duration: 0.38, ease: EDITORIAL_EASE }}
-                      className="space-y-4"
+                      className="space-y-3 pb-4 leading-relaxed motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300"
                     >
-                    {/* User Turn 1 */}
-                    <div className="ml-auto flex max-w-[92%] flex-col items-end gap-1.5">
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        {scenario.attachments.map((att) => (
-                          <AttachmentBadge key={att.name} item={att} />
-                        ))}
-                      </div>
-                      <p className="rounded-2xl rounded-tr-sm bg-muted px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground">
-                        {scenario.userPrompt}
-                      </p>
-                    </div>
-
-                    {/* Activity Receipt + Reply + Clickable Delivery Card */}
-                    <div className="space-y-2.5">
+                      <Prompt text={scenario.userPrompt} attachments={scenario.attachments} />
                       <ActivityReceipt
                         summary={scenario.v1ReceiptSummary}
                         elapsed={scenario.v1ReceiptElapsed}
                         tools={scenario.v1Tools}
                         expanded={v1Expanded}
-                        onToggle={() => setV1Expanded((v) => !v)}
+                        onToggle={setV1Expanded}
                       />
-                      <div className="flex items-start gap-2.5">
-                        <LogoMark className="mt-0.5 size-5 shrink-0" />
-                        <div className="min-w-0 flex-1 space-y-2">
-                          <p className="text-[13px] leading-[1.6] text-foreground">
-                            {scenario.v1Reply}
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveTab("v1")
-                              seekVideos(0)
-                            }}
-                            className={cn(
-                              "inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
-                              activeTab === "v1"
-                                ? "border-strong bg-muted/70 font-medium text-foreground"
-                                : "border-subtle bg-background text-muted-foreground hover:border-strong hover:text-foreground",
-                            )}
-                          >
-                            <Film className="size-3.5 opacity-75" />
-                            <span>{scenario.v1TabTitle}</span>
-                            <span className="font-mono text-[10px] text-meta-foreground">
-                              {scenario.durationLabel}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 1-Click Interactive Revision */}
-                    {!hasRevised && !revising && (
-                      <div className="rounded-xl border border-dashed border-strong bg-muted/30 p-3">
-                        <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-meta-foreground">
-                          <Sparkles className="size-3" />
-                          <span>{ui.tryRevision}</span>
-                        </p>
-                        <button
-                          type="button"
-                          onClick={triggerRevision}
-                          className="group flex w-full items-center justify-between gap-2 rounded-lg border border-subtle bg-card px-3 py-2 text-left text-[13px] font-medium text-foreground transition-all hover:border-strong hover:shadow-xs"
-                        >
-                          <span className="truncate">{scenario.revisionChip}</span>
-                          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-foreground text-background transition-transform group-hover:scale-105">
-                            <ArrowUp className="size-3.5" />
-                          </span>
-                        </button>
-                      </div>
-                    )}
-
-                    {(revising || hasRevised) && (
-                      <div className="space-y-3 pt-1">
-                        <div className="ml-auto max-w-[90%]">
-                          <p className="rounded-2xl rounded-tr-sm bg-muted px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground">
-                            {scenario.revisionPrompt}
-                          </p>
-                        </div>
-                        {revising ? (
-                          <div className="flex items-center gap-2 rounded-xl border border-subtle bg-muted/45 px-3 py-2.5 text-xs text-muted-foreground">
-                            <LogoMark className="size-4 shrink-0" />
-                            <span className="shimmer font-medium">
-                              {scenario.revisionWorking}
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="space-y-2.5">
-                            <ActivityReceipt
-                              summary={scenario.v2ReceiptSummary}
-                              elapsed={scenario.v2ReceiptElapsed}
-                              tools={scenario.v2Tools}
-                              expanded={v2Expanded}
-                              onToggle={() => setV2Expanded((v) => !v)}
-                              highlight
-                            />
-                            <div className="flex items-start gap-2.5">
-                              <LogoMark className="mt-0.5 size-5 shrink-0" />
-                              <div className="min-w-0 flex-1 space-y-2">
-                                <p className="text-[13px] leading-[1.6] text-foreground">
-                                  {scenario.v2Reply}
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setActiveTab("v2")
-                                    seekVideos(scenario.v2SeekSec)
-                                  }}
-                                  className={cn(
-                                    "inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
-                                    activeTab === "v2"
-                                      ? "border-emerald-500/45 bg-emerald-500/[0.07] font-medium text-foreground"
-                                      : "border-subtle bg-background text-muted-foreground hover:border-strong hover:text-foreground",
-                                  )}
-                                >
-                                  <Film className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                                  <span>{scenario.v2TabTitle}</span>
-                                  <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
-                                    {scenario.v2Badge}
-                                  </span>
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    </motion.div>
-                  </div>
-
-                  {/* Minimal Studio Composer Bar */}
-                  <div className="border-t border-[var(--lv2-card-border)] py-3 pr-[210px] pl-6 xl:pr-[240px]">
-                    <div className="rounded-xl border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/55 p-2.5">
+                      <p>{scenario.v1Reply}</p>
                       <button
                         type="button"
-                        onClick={() => create(galleryItem)}
-                        className="block w-full px-1 text-left text-[13px] leading-5 text-[var(--lv2-muted)] transition-colors hover:text-foreground"
+                        onClick={() => { setActiveTab("v1"); seekVideos(0) }}
+                        className="flex max-w-full items-center gap-2 rounded-panel border border-subtle bg-card p-1.5 pr-3 text-xs hover:bg-accent"
                       >
-                        {ui.placeholder}
+                        <img src={scenario.posterUrl} alt="" className="h-10 w-16 rounded-control object-cover" />
+                        <span className="truncate font-medium">{scenario.v1TabTitle}</span>
+                        <span className="tabular-nums text-muted-foreground">{scenario.durationLabel}</span>
                       </button>
-                      <div className="mt-2.5 flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => create(galleryItem)}
-                          aria-label={ui.attach}
-                          className="grid size-7 place-items-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] text-[var(--lv2-muted)] transition-colors hover:text-foreground"
-                        >
-                          <Plus className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => create(galleryItem)}
-                          aria-label={ui.send}
-                          className="grid size-7 place-items-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85"
-                        >
-                          <ArrowUp className="size-4" />
-                        </button>
-                      </div>
+                      {!revisionAvailable && <Prompt text={scenario.revisionPrompt} />}
+                      {revising && <p role="status" className="text-muted-foreground">{scenario.revisionWorking}</p>}
+                      {hasRevised && (
+                        <>
+                          <ActivityReceipt
+                            summary={scenario.v2ReceiptSummary}
+                            elapsed={scenario.v2ReceiptElapsed}
+                            tools={scenario.v2Tools}
+                            expanded={v2Expanded}
+                            onToggle={setV2Expanded}
+                          />
+                          <p>{scenario.v2Reply}</p>
+                          <button
+                            type="button"
+                            className="flex items-center gap-2 rounded-control border border-subtle px-3 py-2 text-xs hover:bg-accent"
+                            onClick={() => { setActiveTab("v2"); seekVideos(scenario.v2SeekSec) }}
+                          >
+                            <Film className="size-4" />{scenario.v2TabTitle}
+                          </button>
+                        </>
+                      )}
                     </div>
+                  </div>
+                  <div className="shrink-0 px-3 pb-3 lg:px-5 lg:pb-5">
+                    <ComposerFrame>
+                      <button
+                        type="button"
+                        onClick={send}
+                        disabled={revising}
+                        className={cn("block min-h-7 w-full text-left text-sm", !revisionAvailable && "text-meta-foreground")}
+                      >
+                        {revisionAvailable ? scenario.revisionChip : ui.placeholder}
+                      </button>
+                      <div className="flex items-center">
+                        <ComposerIconButton icon={Plus} label={ui.attach} onClick={openStudio} />
+                        <span className="flex-1" />
+                        <ContextRing conversationId={null} newConversation />
+                        <PreviewModelPicker />
+                        <ComposerSendButton
+                          label={revisionAvailable ? ui.tryRevision : ui.send}
+                          onClick={send}
+                          disabled={revising}
+                          generating={revising}
+                        />
+                      </div>
+                    </ComposerFrame>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* FOREGROUND OVERLAPPING LAYER: Cut Delivery & Live Review Card (mirrors Devin PR Open card) */}
-            <div className="absolute top-[52px] right-0 z-20 flex w-[41%] max-w-[492px] flex-col overflow-hidden rounded-[16px] bg-[var(--lv2-card-bg)] shadow-[var(--lv2-float-shadow)]">
+            <div className="relative z-20 flex flex-col overflow-hidden rounded-2xl bg-[var(--lv2-card-bg)] shadow-[var(--lv2-float-shadow)] max-lg:mt-4 lg:absolute lg:top-1/2 lg:right-0 lg:w-[41%] lg:max-w-[492px] lg:-translate-y-1/2">
               {/* Top Status + Artifact Tabs */}
               <div className="flex items-center justify-between gap-2 border-b border-[var(--lv2-card-border)] px-4 py-2.5">
-                <div className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium whitespace-nowrap text-emerald-700 dark:text-emerald-400">
+                <div className="hidden min-w-0 items-center gap-1.5 md:inline-flex text-[11.5px] font-medium whitespace-nowrap text-emerald-700 dark:text-emerald-400">
                   <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
-                  <span className="truncate">{isV2Active ? scenario.v2Badge : ui.readyStatus}</span>
+                  <span className="truncate">{activeTab === "storyboard" ? ui.checkPlan : isV2Active ? scenario.v2Badge : ui.readyStatus}</span>
                 </div>
 
                 <div
                   role="tablist"
-                  aria-label="Workbench artifacts"
+                  aria-label={isZh ? "工作台" : "Workbench"}
                   className="no-scrollbar flex items-center gap-1 overflow-x-auto"
                 >
                   {rightTabs.map((tab) => {
@@ -1161,7 +1037,7 @@ export function StudioShowcaseV2() {
                         {tab.key === "v2" && (
                           <button
                             type="button"
-                            aria-label="Close tab"
+                            aria-label={isZh ? "关闭精修版本" : "Close revised cut"}
                             onClick={(e) => {
                               e.stopPropagation()
                               setHasRevised(false)
@@ -1182,10 +1058,10 @@ export function StudioShowcaseV2() {
               {/* Delivery Title & Summary */}
               <motion.div
                 key={scenario.id}
-                initial={reduce ? undefined : { opacity: 0.35 }}
-                animate={reduce ? undefined : { opacity: 1 }}
+                initial={reduce ? false : { opacity: 0.35 }}
+                animate={{ opacity: 1 }}
                 transition={{ duration: 0.38, ease: EDITORIAL_EASE }}
-                className="px-4 pt-3.5 pb-3"
+                className="hidden px-4 pt-3.5 pb-3 lg:block"
               >
                 <div className="flex items-baseline justify-between gap-3">
                   <h3 className="truncate text-[16px] leading-[1.3] font-medium tracking-[-0.01em] text-foreground">
@@ -1200,417 +1076,181 @@ export function StudioShowcaseV2() {
                 </p>
               </motion.div>
 
-              {/* Embedded Live Video Stage or Storyboard View */}
-              {(activeTab === "v1" || activeTab === "v2") && (
-                <div className="px-4 pb-3.5">
-                  <div className="overflow-hidden rounded-[12px] border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]">
-                    <div className="flex items-center justify-between border-b border-[var(--lv2-card-border)] px-3 py-1.5 text-[11px] text-[var(--lv2-muted)]">
-                      <span className="inline-flex items-center gap-1.5 truncate">
-                        <PanelRight className="size-3 shrink-0 opacity-70" />
-                        <span className="truncate">
-                          {locale === "zh" ? "实时审片预览" : "Live Studio preview"} ·{" "}
-                          {scenario.aspectLabel}
-                        </span>
-                      </span>
-                      <span className="shrink-0 font-mono text-[10.5px]">
-                        {formatTime(currentTime)} /{" "}
-                        {duration > 0 ? formatTime(duration) : scenario.durationLabel}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-center bg-black/95 p-2.5">
-                      <div
-                        className={cn(
-                          "relative overflow-hidden rounded-[8px] bg-black",
-                          scenario.aspect === "9:16"
-                            ? "mx-auto aspect-[9/16] h-[272px]"
-                            : "aspect-video w-full",
-                        )}
-                      >
-                        <video
-                          ref={desktopVideoRef}
-                          key={scenario.id}
-                          src={scenario.videoUrl}
-                          poster={scenario.posterUrl}
-                          autoPlay={!reduce}
-                          muted={muted}
-                          loop
-                          playsInline
-                          preload="metadata"
-                          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-                          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                          onClick={() => setPlaying((p) => !p)}
-                          className="h-full w-full cursor-pointer object-cover"
-                        />
-
-                        {isV2Active && (
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute top-[18%] right-[14%] bottom-[22%] left-[14%] rounded-md border border-white/85 bg-white/[0.07] shadow-[0_0_0_1px_rgba(0,0,0,0.35)]"
-                          >
-                            <span className="absolute -top-5 left-0 inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 font-mono text-[9.5px] font-medium whitespace-nowrap text-[#111113] shadow-sm">
-                              {scenario.selectionBoxLabel}
-                            </span>
-                            <span className="absolute -top-1 -left-1 size-2 rounded-[1px] bg-white ring-1 ring-black/40" />
-                            <span className="absolute -top-1 -right-1 size-2 rounded-[1px] bg-white ring-1 ring-black/40" />
-                            <span className="absolute -bottom-1 -left-1 size-2 rounded-[1px] bg-white ring-1 ring-black/40" />
-                            <span className="absolute -right-1 -bottom-1 size-2 rounded-[1px] bg-white ring-1 ring-black/40" />
-                          </div>
-                        )}
-
-                        <div className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setPlaying((p) => !p)}
-                            aria-label={playing ? ui.pause : ui.play}
-                            className="grid size-7 place-items-center rounded-full bg-black/65 text-white backdrop-blur-md transition-colors hover:bg-black/85"
-                          >
-                            {playing ? (
-                              <Pause className="size-3" />
-                            ) : (
-                              <Play className="ml-0.5 size-3 fill-current" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setMuted((m) => !m)}
-                            aria-label={muted ? ui.soundOn : ui.soundOff}
-                            className="grid size-7 place-items-center rounded-full bg-black/65 text-white backdrop-blur-md transition-colors hover:bg-black/85"
-                          >
-                            {muted ? (
-                              <VolumeX className="size-3" />
-                            ) : (
-                              <Volume2 className="size-3" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Timeline Scrubber Bar */}
-                    <div className="px-3 py-2">
-                      <div className="h-1 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
-                        <div
-                          className="h-full rounded-full bg-[var(--lv2-accent)] transition-[width] duration-150"
-                          style={{ width: `${progressPct}%` }}
-                        />
-                      </div>
-                    </div>
+              <div className="mx-3 my-3 overflow-hidden rounded-xl border border-[var(--lv2-card-border)] bg-[var(--lv2-wash)] lg:mx-4 lg:mt-0">
+                {activeTab !== "storyboard" && (
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] text-[var(--lv2-muted)]">
+                    <Film className="size-3 shrink-0" />
+                    <span className="truncate">
+                      {isZh ? "实时审片预览" : "Live Studio preview"} · {scenario.aspectLabel}
+                    </span>
                   </div>
-                </div>
-              )}
-
-              {activeTab === "storyboard" && (
-                <div className="thin-scroll max-h-[324px] space-y-2 overflow-y-auto px-4 pb-3.5">
-                  <p className="text-[11.5px] text-[var(--lv2-muted)]">{ui.storyboardHint}</p>
-                  {activeScenes.map((scene) => (
-                    <button
-                      key={scene.id}
-                      type="button"
-                      onClick={() => jumpToScene(scene.startSec)}
+                )}
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className={cn(
+                    "min-h-0 flex-1 items-center justify-center bg-black/95 p-2.5",
+                    activeTab === "storyboard" ? "hidden" : "flex",
+                  )}>
+                    <div
                       className={cn(
-                        "group flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors",
-                        scene.revised
-                          ? "border-emerald-500/40 bg-emerald-500/[0.06]"
-                          : "border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/55 hover:border-strong",
+                        "relative overflow-hidden rounded-panel bg-black",
+                        scenario.aspect === "9:16"
+                          ? "mx-auto aspect-[9/16] h-[min(345px,95vw)] lg:h-[272px]"
+                          : "aspect-video w-full",
                       )}
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[12.5px] font-medium text-foreground">
-                            {scene.label}
-                          </span>
-                          {scene.revised && scene.revisedNote && (
-                            <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                              {scene.revisedNote}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--lv2-muted)]">
-                          {scene.note}
-                        </p>
-                      </div>
-                      <span className="shrink-0 rounded-md border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--lv2-muted)]">
-                        {scene.durationText}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+                      <video
+                        ref={preview.ref}
+                        key={scenario.id}
+                        src={scenario.videoUrl}
+                        poster={scenario.posterUrl}
+                        muted={muted}
+                        loop
+                        playsInline
+                        preload="none"
+                        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+                        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                        onClick={() => setManualPlay(!playing)}
+                        className="h-full w-full cursor-pointer object-cover"
+                      />
 
+                      {isV2Active && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-[18%] right-[14%] bottom-[22%] left-[14%] rounded-md border border-white/85 bg-white/[0.07] ring-1 ring-black/35"
+                        >
+                          <span className="absolute -top-5 left-0 inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 font-mono text-[9.5px] font-medium whitespace-nowrap text-black shadow-sm">
+                            {scenario.selectionBoxLabel}
+                          </span>
+                          <span className="absolute -top-1 -left-1 size-2 rounded-[1px] bg-white ring-1 ring-black/40" />
+                          <span className="absolute -top-1 -right-1 size-2 rounded-[1px] bg-white ring-1 ring-black/40" />
+                          <span className="absolute -bottom-1 -left-1 size-2 rounded-[1px] bg-white ring-1 ring-black/40" />
+                          <span className="absolute -right-1 -bottom-1 size-2 rounded-[1px] bg-white ring-1 ring-black/40" />
+                        </div>
+                      )}
+
+                    </div>
+                  </div>
+                  {activeTab === "storyboard" && (
+                    <div className="thin-scroll max-h-[390px] lg:h-[clamp(260px,26cqw,335px)] space-y-2 overflow-y-auto p-4">
+                      <p className="text-[11.5px] text-muted-foreground">{ui.storyboardHint}</p>
+                      {activeScenes.map((scene) => (
+                        <button
+                          key={scene.id}
+                          type="button"
+                          onClick={() => jumpToScene(scene.startSec)}
+                          className={cn(
+                            "group flex w-full items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors",
+                            scene.revised
+                              ? "border-strong bg-muted"
+                              : "border-subtle bg-muted/50 hover:border-strong",
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[12.5px] font-medium text-foreground">
+                                {scene.label}
+                              </span>
+                              {scene.revised && scene.revisedNote && (
+                                <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                                  {scene.revisedNote}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
+                              {scene.note}
+                            </p>
+                          </div>
+                          <span className="shrink-0 rounded-md border border-subtle bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                            {scene.durationText}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                </div>
+                {activeTab !== "storyboard" && (
+                  <div className="flex items-center gap-2 px-2 py-1 text-xs tabular-nums text-muted-foreground">
+                    <IconButton
+                      label={playing ? ui.pause : ui.play}
+                      icon={playing ? <Pause /> : <Play />}
+                      onClick={() => setManualPlay(!playing)}
+                    />
+                    <span>{formatTime(currentTime)}</span>
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/10">
+                      <div className="h-full origin-left bg-[var(--lv2-accent)]" style={{ transform: `scaleX(${progressPct / 100})` }} />
+                    </div>
+                    <span>{duration > 0 ? formatTime(duration) : scenario.durationLabel}</span>
+                    <IconButton
+                      label={muted ? ui.soundOn : ui.soundOff}
+                      icon={muted ? <VolumeX /> : <Volume2 />}
+                      onClick={() => setMuted(!muted)}
+                    />
+                  </div>
+                )}
+              </div>
               {/* Card Footer CTA */}
               <div className="flex items-center justify-between border-t border-[var(--lv2-card-border)] bg-[var(--lv2-wash)]/45 px-4 py-2.5 text-[12px]">
-                <span className="font-mono text-[11px] text-[var(--lv2-muted)]">
-                  QA 6/6 · 1080p MP4
+                <span className="min-w-0 truncate pr-2 font-mono text-[11px] text-[var(--lv2-muted)]">
+                  {activeTab === "storyboard" ? scenario.projectName : "1080p MP4"}
                 </span>
                 <button
                   type="button"
-                  onClick={() => create({ referenceDemoSlug: scenario.demoSlug })}
-                  className="inline-flex items-center gap-1 font-medium text-foreground transition-opacity hover:opacity-75"
+                  onClick={() => {
+                    if (activeTab === "storyboard") {
+                      setActiveTab("v1")
+                      seekVideos(0)
+                    } else {
+                      create({ referenceDemoSlug: scenario.demoSlug })
+                    }
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground transition-opacity hover:opacity-75"
                 >
-                  <span>{ui.remix}</span>
+                  <span>{activeTab === "storyboard" ? ui.approve : ui.remix}</span>
                   <ArrowRight className="size-3.5" />
                 </button>
               </div>
             </div>
           </div>
 
-        {/* ============================================================
-            MOBILE REAL CHAT-FIRST ROOKIE WORKSPACE (< lg)
-           ============================================================ */}
-        <div className="relative z-10 mx-auto max-w-[460px] overflow-hidden rounded-[20px] border border-subtle bg-card shadow-[var(--lv2-window-shadow)] lg:hidden">
-          <div className="flex items-center justify-between gap-2 border-b border-subtle bg-background/85 px-3.5 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <LogoMark className="size-5 shrink-0" />
-              <span className="truncate text-[13px] font-semibold text-foreground">
-                {scenario.projectName}
-              </span>
-            </div>
-            <div className="inline-flex shrink-0 items-center rounded-full border border-subtle bg-card p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab("v1")
-                  seekVideos(0)
-                }}
-                className={cn(
-                  "rounded-full px-2 py-0.5 font-medium transition-colors",
-                  !isV2Active
-                    ? "bg-foreground text-background"
-                    : "text-muted-foreground",
-                )}
-              >
-                v1
-              </button>
-              <button
-                type="button"
-                onClick={triggerRevision}
-                className={cn(
-                  "rounded-full px-2 py-0.5 font-medium transition-colors",
-                  isV2Active
-                    ? "bg-foreground text-background"
-                    : "text-muted-foreground",
-                )}
-              >
-                v2
-              </button>
-            </div>
-          </div>
-
-          {isV2Active && (
-            <div className="flex items-center justify-between gap-2 border-b border-emerald-500/20 bg-emerald-500/[0.08] px-3.5 py-2 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-1.5 rounded-full bg-emerald-500" />
-                {scenario.v2Badge}
-              </span>
-              <span className="font-mono text-[10px] opacity-80">{ui.versionSaved}</span>
-            </div>
-          )}
-
-          <div className="space-y-3.5 p-3.5">
-            <div className="ml-auto flex max-w-[90%] flex-col items-end gap-1.5">
-              <div className="flex flex-wrap justify-end gap-1">
-                {scenario.attachments.map((att) => (
-                  <AttachmentBadge key={att.name} item={att} />
-                ))}
-              </div>
-              <p className="rounded-2xl rounded-tr-sm bg-muted px-3.5 py-2.5 text-[13px] leading-[1.55] text-foreground">
-                {scenario.userPrompt}
-              </p>
-            </div>
-
-            <ActivityReceipt
-              summary={scenario.v1ReceiptSummary}
-              elapsed={scenario.v1ReceiptElapsed}
-              tools={scenario.v1Tools}
-              expanded={v1Expanded}
-              onToggle={() => setV1Expanded((v) => !v)}
-            />
-
-            <div className="space-y-2.5">
-              <div className="flex items-start gap-2">
-                <LogoMark className="mt-0.5 size-5 shrink-0" />
-                <p className="text-[13px] leading-[1.55] text-foreground">
-                  {scenario.v1Reply}
-                </p>
-              </div>
-
-              <div className="overflow-hidden rounded-2xl border border-subtle bg-muted">
-                <div
+          {/* Scenario Switcher Pill Bar */}
+          <div className="mt-6 flex justify-center sm:mt-7">
+            <div
+              role="tablist"
+              ref={switcherRef}
+              aria-label={ui.sectionLabel}
+              className="no-scrollbar inline-flex max-w-full gap-1 overflow-x-auto rounded-full border border-white/25 bg-[var(--lv2-card-bg)]/85 p-1 shadow-md backdrop-blur-xl dark:border-white/12"
+            >
+              {scenarios.map((entry, index) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active === index}
+                  onClick={() => switchScenario(index)}
                   className={cn(
-                    "relative mx-auto overflow-hidden bg-black",
-                    scenario.aspect === "9:16"
-                      ? "max-w-[230px] aspect-[9/16]"
-                      : "w-full aspect-video",
+                    "relative shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-normal transition-colors duration-300 sm:px-4",
+                    active === index
+                      ? "text-background"
+                      : "text-[var(--lv2-muted)] hover:text-foreground",
                   )}
                 >
-                  <video
-                    ref={mobileVideoRef}
-                    key={`mobile-${scenario.id}`}
-                    src={scenario.videoUrl}
-                    poster={scenario.posterUrl}
-                    autoPlay={!reduce}
-                    muted={muted}
-                    loop
-                    playsInline
-                    preload="metadata"
-                    onClick={() => setPlaying((p) => !p)}
-                    className="h-full w-full object-cover"
-                  />
-                  <span className="pointer-events-none absolute bottom-2.5 left-2.5 rounded-full bg-black/60 px-2.5 py-1 font-mono text-[10px] text-white/90 backdrop-blur-md">
-                    {isV2Active ? ui.v2Short : ui.v1Short} · {scenario.durationLabel}
-                  </span>
-                  <div className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setPlaying((p) => !p)}
-                      aria-label={playing ? ui.pause : ui.play}
-                      className="grid size-8 place-items-center rounded-full bg-black/60 text-white backdrop-blur-md"
-                    >
-                      {playing ? (
-                        <Pause className="size-3.5" />
-                      ) : (
-                        <Play className="ml-0.5 size-3.5 fill-current" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMuted((m) => !m)}
-                      aria-label={muted ? ui.soundOn : ui.soundOff}
-                      className="grid size-8 place-items-center rounded-full bg-black/60 text-white backdrop-blur-md"
-                    >
-                      {muted ? (
-                        <VolumeX className="size-3.5" />
-                      ) : (
-                        <Volume2 className="size-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {!hasRevised && !revising && (
-              <button
-                type="button"
-                onClick={triggerRevision}
-                className="flex w-full items-center justify-between gap-2 rounded-xl border border-dashed border-strong bg-muted/35 px-3 py-2.5 text-left transition-colors active:scale-[0.99]"
-              >
-                <div className="min-w-0">
-                  <p className="flex items-center gap-1 text-[10px] font-medium text-meta-foreground">
-                    <Sparkles className="size-3" />
-                    {ui.tryRevision}
-                  </p>
-                  <p className="mt-0.5 truncate text-[13px] font-medium text-foreground">
-                    {scenario.revisionChip}
-                  </p>
-                </div>
-                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground text-background">
-                  <ArrowUp className="size-3.5" />
-                </span>
-              </button>
-            )}
-
-            {(revising || hasRevised) && (
-              <div className="space-y-2.5 border-t border-subtle pt-3">
-                <div className="ml-auto max-w-[90%]">
-                  <p className="rounded-2xl rounded-tr-sm bg-muted px-3.5 py-2 text-[13px] leading-[1.55] text-foreground">
-                    {scenario.revisionPrompt}
-                  </p>
-                </div>
-                {revising ? (
-                  <div className="flex items-center gap-2 rounded-xl border border-subtle bg-muted/45 px-3 py-2 text-xs text-muted-foreground">
-                    <LogoMark className="size-4 shrink-0" />
-                    <span className="shimmer font-medium">{scenario.revisionWorking}</span>
-                  </div>
-                ) : (
-                  <>
-                    <ActivityReceipt
-                      summary={scenario.v2ReceiptSummary}
-                      elapsed={scenario.v2ReceiptElapsed}
-                      tools={scenario.v2Tools}
-                      expanded={v2Expanded}
-                      onToggle={() => setV2Expanded((v) => !v)}
-                      highlight
+                  {active === index && (
+                    <motion.span
+                      layoutId="lv2-showcase-tab-pill"
+                      transition={
+                        reduce
+                          ? { duration: 0 }
+                          : { duration: 0.42, ease: EDITORIAL_EASE }
+                      }
+                      className="absolute inset-0 rounded-full bg-foreground"
                     />
-                    <div className="flex items-start gap-2">
-                      <LogoMark className="mt-0.5 size-5 shrink-0" />
-                      <p className="text-[13px] leading-[1.55] text-foreground">
-                        {scenario.v2Reply}
-                      </p>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-subtle bg-background/85 p-3">
-            <div className="flex items-center gap-2 rounded-full border border-subtle bg-card py-1.5 pr-1.5 pl-2.5">
-              <button
-                type="button"
-                onClick={() => create(galleryItem)}
-                aria-label={ui.attach}
-                className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground"
-              >
-                <Plus className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => create(galleryItem)}
-                className="min-w-0 flex-1 truncate text-left text-[13px] text-meta-foreground"
-              >
-                {ui.placeholder}
-              </button>
-              <button
-                type="button"
-                onClick={() => create(galleryItem)}
-                aria-label={ui.send}
-                className="grid size-8 shrink-0 place-items-center rounded-full bg-foreground text-background"
-              >
-                <ArrowUp className="size-4" />
-              </button>
+                  )}
+                  <span className="relative z-10">{entry.tabLabel}</span>
+                </button>
+              ))}
             </div>
           </div>
-        </div>
-
-            {/* Scenario Switcher Pill Bar */}
-            <div className="mt-6 flex justify-center sm:mt-7">
-              <div
-                role="tablist"
-                aria-label={ui.sectionLabel}
-                className="no-scrollbar inline-flex max-w-full gap-1 overflow-x-auto rounded-full border border-white/25 bg-[var(--lv2-card-bg)]/85 p-1 shadow-md backdrop-blur-xl dark:border-white/12"
-              >
-                {scenarios.map((entry, index) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active === index}
-                    onClick={() => switchScenario(index)}
-                    className={cn(
-                      "relative shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-normal transition-colors duration-300 sm:px-4",
-                      active === index
-                        ? "text-background"
-                        : "text-[var(--lv2-muted)] hover:text-foreground",
-                    )}
-                  >
-                    {active === index && (
-                      <motion.span
-                        layoutId="lv2-showcase-tab-pill"
-                        transition={
-                          reduce
-                            ? { duration: 0 }
-                            : { duration: 0.42, ease: EDITORIAL_EASE }
-                        }
-                        className="absolute inset-0 rounded-full bg-foreground"
-                      />
-                    )}
-                    <span className="relative z-10">{entry.tabLabel}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
         </div>
       </div>
     </section>

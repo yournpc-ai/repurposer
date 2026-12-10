@@ -35,8 +35,8 @@ export type BentoCardId =
   | "compositing"
   | "audio-mix"
   | "qa-review"
-  | "revision"
-  | "mentions-cloud"
+  | "montage"
+  | "grade"
 
 export interface BentoCard {
   id: BentoCardId
@@ -44,20 +44,11 @@ export interface BentoCard {
   description: string
 }
 
-export type WorkflowStepId = "ingest" | "compose" | "refine" | "deliver"
-
-export interface WorkflowStep {
-  id: WorkflowStepId
-  numeral: string
-  title: string
-  description: string
-  linkLabel: string
-}
-
 export interface LandingKeptCopy {
   nav: {
     showcase: string
     films: string
+    craft: string
     crew: string
     capabilities: string
     workflow: string
@@ -85,12 +76,29 @@ export interface LandingKeptCopy {
     subtitle: string
     pauseMarquee: string
     playMarquee: string
+    templateLabel: string
     watchFilm: string
     makeSimilar: string
     useTemplate: string
     promptLabel: string
     closeLightbox: string
     items: ShowcaseFilm[]
+  }
+  craft: {
+    visualStage: {
+      titleLead: string
+      titleMuted: string
+      commonBadge: string
+      commonPacingLabel: string
+      commonAudioLabel: string
+      rookieBadge: string
+      rookiePacingLabel: string
+      rookieAudioLabel: string
+      commonTechnique: string
+      rookieTechnique: string
+      sampleHeadline: string
+      sampleSubline: string
+    }
   }
   crew: {
     titleLead: string
@@ -102,10 +110,22 @@ export interface LandingKeptCopy {
     subtitle: string
     cards: BentoCard[]
   }
+  mcp: {
+    titleLead: string
+    titleMuted: string
+    description: string
+    copy: string
+    copied: string
+    manual: string
+  }
   workflow: {
     titleLead: string
     titleMuted: string
-    steps: WorkflowStep[]
+    request: string
+    reply: string
+    versionLabel: string
+    previewLabel: string
+    details: { title: string; description: string }[]
   }
   faq: {
     eyebrow: string
@@ -138,9 +158,10 @@ const ZH_COPY: LandingKeptCopy = {
   nav: {
     showcase: "对话演示",
     films: "成片",
+    craft: "审美对比",
     crew: "幕后班底",
     capabilities: "核心能力",
-    workflow: "创作流程",
+    workflow: "局部精修",
     mcp: "MCP 接入",
     faq: "常见问题",
     login: "登录",
@@ -149,9 +170,8 @@ const ZH_COPY: LandingKeptCopy = {
     closeMenu: "关闭导航菜单",
   },
   hero: {
-    title: "认识 Rookie，AI 视频剪辑师",
-    subtitle:
-      "给 Rookie 一段素材或一个网址。确认分镜后，Rookie 会挑选镜头、编排节奏，剪出第一版。想改哪里，直接在画面上圈出来。",
+    title: "认识 Rookie，\n你的 AI 视频剪辑师",
+    subtitle: "Rookie 在云端剪辑，逐帧检查，直到打磨出高质量成片才会停手。",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
     promoTag: "产品短片",
@@ -162,9 +182,10 @@ const ZH_COPY: LandingKeptCopy = {
   films: {
     title: "看看 Rookie 剪出来的片子。",
     subtitle:
-      "无论是商业发布、官网演示、9:16 破框抠像口播、还是丰富的剪辑视觉效果、高能旅拍与节日画册模板，应有尽有",
+      "从产品发布到旅拍短片，选一支标有「模板」的成片，换上自己的素材，保留原片的节奏和版式。",
     pauseMarquee: "暂停滚动",
     playMarquee: "继续滚动",
+    templateLabel: "模板",
     watchFilm: "播放成片",
     makeSimilar: "拍同款",
     useTemplate: "一键用模板",
@@ -317,6 +338,24 @@ const ZH_COPY: LandingKeptCopy = {
       },
     ],
   },
+  craft: {
+    visualStage: {
+      titleLead: "同一张照片，两种剪法。",
+      titleMuted: "看 Rookie 如何处理画面层次、节奏与声音。",
+      commonBadge: "常规剪法",
+      commonPacingLabel: "等长镜头",
+      commonAudioLabel: "旁白与背景音乐叠加",
+      rookieBadge: "Rookie",
+      rookiePacingLabel: "长短镜头交替",
+      rookieAudioLabel: "声音提前进入下一幕",
+      commonTechnique:
+        "照片居中，标题和字幕叠在画面底部的黑色条幅上。每个镜头停留 1.1 秒，用淡入淡出衔接，旁白和背景音乐同时播放。",
+      rookieTechnique:
+        "Rookie 把人物从背景中抠出，将标题置于身后，用虚化和暖色光晕拉开景深。长短镜头交替，借助 J-cut 让下一幕的声音先于画面出现。",
+      sampleHeadline: "CRAFTED.",
+      sampleSubline: "光影之间",
+    },
+  },
   crew: {
     titleLead: "认识 Rookie 幕后班底。",
     titleMuted: "从导演分镜、空间合成到电影调色与成片质检。",
@@ -360,77 +399,55 @@ const ZH_COPY: LandingKeptCopy = {
     ],
   },
   bento: {
-    title: "没有剪辑工作台，无需手动操作",
-    subtitle: "背后是专为 AI 设计的专业合成引擎",
+    title: "Rookie 的专业剪辑能力。",
+    subtitle: "从画面合成到逐帧审片，由专为 AI 设计的剪辑与合成引擎驱动。",
     cards: [
       {
         id: "compositing",
-        title: "高帧率动态图形、智能抠像与透视合成",
-        description:
-          "自动分离人物和物体，通过平面跟踪与四角定位，让替换画面贴合屏幕的透视变化。用文字轨道遮罩让影像在字形中显现，再以节拍同步快剪衔接镜头。实时预览与高清导出保持一致。",
+        title: "动态图形与空间合成",
+        description: "Rookie 把人物从背景中分离，让高帧率 3D 字幕穿行于前后景。镜头移动时，数据图表通过平面跟踪和四角定位，始终贴合屏幕透视。",
       },
       {
         id: "audio-mix",
-        title: "毫秒级音画同步与四路分轨混音",
-        description:
-          "根据音乐重拍、人声停顿和逐词时间码确定剪辑点，分别调节人声、配乐、拟音与环境声。支持 J-cut、L-cut 和配乐自动闪避，导出前统一成片响度。",
+        title: "专业音频与声音设计",
+        description: "人声、配乐、拟音与环境声分轨混音。Rookie 以毫秒级精度对齐声画，用 J-cut 和 L-cut 串联镜头，旁白响起时自动压低配乐。",
+      },
+      {
+        id: "montage",
+        title: "节奏与蒙太奇",
+        description: "Rookie 让短镜头落在重拍上，在动作衔接处用变速曲线加速，再把关键一刻留给慢镜头。",
+      },
+      {
+        id: "grade",
+        title: "电影调色与光学",
+        description: "先匹配镜头间的曝光和肤色，再为高光添一层暖色光晕。拖动分界线，对比调色前后。",
       },
       {
         id: "qa-review",
-        title: "先对分镜再开工，交付前逐帧质检",
-        description:
-          "开工前先呈交完整分幕方案由你拍板，缺素材在对话卡片里直接补传、配乐在线试听；出片前自动排查网页破图、遮挡穿帮、字幕清晰度与竖屏安全区。",
-      },
-      {
-        id: "revision",
-        title: "指哪改哪，按幕增量",
-        description:
-          "无需打开任何剪辑面板——在实时预览画面直接框选对象或指定秒数微调，系统按幕增量热改几秒刷新，改画面不重混声音，v1/v2 随时对照回退。",
-      },
-      {
-        id: "mentions-cloud",
-        title: "一键复刻，甚至是引擎能力",
-        description:
-          "将满意的成片保存为模板，下次替换素材即可复用。通过 Remote MCP，WorkBuddy、Cursor、Claude 等智能体也能直接调用 Rookie 的剪辑与合成引擎。",
+        title: "智能审片与质检",
+        description: "Rookie 逐帧检查抠像边缘和遮挡，核对字幕对比度与安全区，再检查全片响度。",
       },
     ],
   },
+  mcp: {
+    titleLead: "让你的智能体也能剪片。",
+    titleMuted: "通过 Remote MCP 接入 Rookie。",
+    description: "WorkBuddy、Cursor 和 Claude 都能调用 Rookie 的剪辑与合成引擎。在设置中创建 API 密钥，用它替换配置里的 <ROOKIE_API_KEY>，再将配置添加到客户端。",
+    copy: "复制配置",
+    copied: "已复制",
+    manual: "请选中配置并手动复制",
+  },
   workflow: {
-    titleLead: "没有时间线，无需任何剪辑操作，",
-    titleMuted: "只用对话，Rookie 帮你把每一帧打磨到可直接发布。",
-    steps: [
-      {
-        id: "ingest",
-        numeral: "01",
-        title: "读清素材与网址，先对分幕方案再开工",
-        description:
-          "上传实拍、照片、文稿或贴入官网链接，或直接挑一支同款模板起步。Rookie 先查看素材、抓取品牌主题和重点，给出完整的编导计划，并和你一一核对。",
-        linkLabel: "丢入素材试试",
-      },
-      {
-        id: "compose",
-        numeral: "02",
-        title: "幕后全自动合成：实拍、抠像、动态视觉、光学与声音",
-        description:
-          "确认分镜后，Rookie 自动剪接实拍素材和网页录屏，完成人物抠像、运动跟踪、高帧率动态图形合成、胶片光学模拟与多轨混音。",
-        linkLabel: "开始对话创作",
-      },
-      {
-        id: "refine",
-        numeral: "03",
-        title: "预览画面直接框选，按幕增量秒级热改",
-        description:
-          "直接在实时预览画面上框选要改的标题、人物或区间，说「这里加一点暖胶片光晕」或「慢放压在鼓点上」。Rookie 只重算那一幕、其余镜头和声音纹丝不动，v1 与 v2 随时对比回放。",
-        linkLabel: "体验局部精修",
-      },
-      {
-        id: "deliver",
-        numeral: "04",
-        title: "自动逐帧质检，高清成片、模板与 MCP 随时带走",
-        description:
-          "交付前自动核验破图、遮挡、竖屏安全区与成片响度，一键下载 1080p MP4 直接发布，也能一键沉淀为同款换料模板，或通过 Remote MCP 让其他智能体调用这套能力。",
-        linkLabel: "开始第一支片",
-      },
+    titleLead: "指哪，改哪。",
+    titleMuted: "只改你选中的地方，其余保持原样。",
+    request: "中间这行换成荧光黄，字再斜一点。其他都别动。",
+    reply: "中间这行已改成荧光黄，向右倾斜了 12°。其他文字和声音都没动。",
+    versionLabel: "对比精修前后",
+    previewLabel: "动态字体",
+    details: [
+      { title: "画面框选", description: "在预览里框出要改的对象，直接告诉 Rookie 怎么改。" },
+      { title: "按幕更新", description: "Rookie 只重算改动的那一幕。改画面时，声音保持原样。" },
+      { title: "版本回溯", description: "在同一帧切换新旧版本，随时回到之前的剪法。" },
     ],
   },
   faq: {
@@ -440,15 +457,9 @@ const ZH_COPY: LandingKeptCopy = {
     items: [
       {
         id: "vs-agents",
-        question: "这和用通用 AI 写代码、给传统剪辑软件接插件，或者 AI 文生视频有什么区别？",
+        question: "Rookie 和通用智能体、剪辑插件或文生视频工具有什么区别？",
         answer:
-          "今天的通用 AI 写脚本、调 FFmpeg 或连传统软件确实能出片，但在真实商业制作里容易撞上三道墙：① 异构脚本临时拼装难统一管理实拍、抠像、跟踪、3D 动效、电影光学与多轨混音，而传统剪辑软件原本是为人手拖鼠标设计的 GUI 工具；② 靠文字反复改代码容易状态漂移且重算耗时；③ 本地环境门槛高、成片难复刻。Rookie 是一位手握「专为 AI 打造的云端合成引擎」的专业 AI 视频剪辑师——没有复杂剪辑工作台、无需任何手动剪辑操作，实时预览与导出像素一致，支持画面框选按幕热改与不可变版本 v1/v2，开箱即用且支持同款模板一键复刻。",
-      },
-      {
-        id: "mcp",
-        question: "能通过 MCP 或 API 接入我自己的 AI Agent（如 WorkBuddy、Cursor、Claude）吗？",
-        answer:
-          "支持。Rookie 既是零时间线、纯对话的专业 AI 视频剪辑师，更通过 Remote MCP 把这套「专为 AI 而生的专业视频引擎能力」开放给其他智能体。登录后在设置页生成 API Key，复制一段 Streamable HTTP MCP 配置，就能让 WorkBuddy、Cursor、Claude Desktop 等宿主直接获得空间合成、抠像跟踪、按幕热改与 1080p 成片交付能力。",
+          "通用智能体可以写脚本或调用剪辑软件，文生视频工具可以生成镜头。Rookie 把实拍、录屏、动态图形和声音放在同一份云端工程里。比如要改产品演示中的一句标题，直接在预览里圈选它，Rookie 只更新这一幕，保留原来的混音和旧版成片。",
       },
       {
         id: "experience",
@@ -488,9 +499,10 @@ const EN_COPY: LandingKeptCopy = {
   nav: {
     showcase: "Demo",
     films: "Films",
+    craft: "Craft",
     crew: "Crew",
     capabilities: "Capabilities",
-    workflow: "Workflow",
+    workflow: "Precision Editing",
     mcp: "MCP",
     faq: "FAQ",
     login: "Log in",
@@ -499,9 +511,9 @@ const EN_COPY: LandingKeptCopy = {
     closeMenu: "Close navigation menu",
   },
   hero: {
-    title: "Meet Rookie, your\u00a0AI video editor",
+    title: "Meet Rookie, your\u00a0team’s autonomous video\u00a0editor",
     subtitle:
-      "Start with footage or a link. Approve the storyboard, then let Rookie choose the shots and pace the first cut. To make a change, select it in the preview.",
+      "Rookie edits in the cloud, checks every frame, and won’t stop until it delivers a high-quality final cut.",
     primaryCta: "Get started",
     secondaryCta: "Explore films",
     promoTag: "Product film",
@@ -512,9 +524,10 @@ const EN_COPY: LandingKeptCopy = {
   films: {
     title: "Real cuts, directed in chat.",
     subtitle:
-      "Explore product launches, website demos, 9:16 pop-out talking heads, visual effects, fast-paced travel edits, and holiday album templates.",
+      "Look for the Template label on product films, travel edits and more. Swap in your footage and keep the pacing and layout.",
     pauseMarquee: "Pause reel",
     playMarquee: "Resume reel",
+    templateLabel: "Template",
     watchFilm: "Watch film",
     makeSimilar: "Use prompt",
     useTemplate: "Use template",
@@ -667,6 +680,24 @@ const EN_COPY: LandingKeptCopy = {
       },
     ],
   },
+  craft: {
+    visualStage: {
+      titleLead: "One photo, two edits.",
+      titleMuted: "See how Rookie shapes depth, pacing, and sound.",
+      commonBadge: "Basic edit",
+      commonPacingLabel: "Even timing",
+      commonAudioLabel: "Voice over music",
+      rookieBadge: "Rookie",
+      rookiePacingLabel: "Varied timing",
+      rookieAudioLabel: "Sound leads the next shot",
+      commonTechnique:
+        "The photo sits on black, with the title and subtitle on a single strip. Each shot lasts 1.1 seconds and fades into the next as the voiceover plays over music.",
+      rookieTechnique:
+        "Rookie isolates the subject, slips the title behind him and softens the background with a warm glow. Shot lengths vary, and a J-cut brings in the sound of the next shot before we see it.",
+      sampleHeadline: "CRAFTED.",
+      sampleSubline: "Light and shadow",
+    },
+  },
   crew: {
     titleLead: "Meet Rookie’s crew.",
     titleMuted: "Directing, spatial compositing, film grading, mixing, and QA.",
@@ -710,77 +741,55 @@ const EN_COPY: LandingKeptCopy = {
     ],
   },
   bento: {
-    title: "Zero timeline, zero manual editing",
-    subtitle: "Powered by a compositing engine built for AI",
+    title: "Inside Rookie’s edit.",
+    subtitle: "From compositing to final review, powered by an editing engine built for AI.",
     cards: [
       {
         id: "compositing",
-        title: "High-frame-rate motion graphics, matting, and perspective compositing",
-        description:
-          "Rookie isolates subjects and tracks the four corners of a screen so replacement footage follows its perspective. Text mattes reveal footage inside letterforms, and quick cuts follow the beat. The preview matches the final export.",
+        title: "Motion graphics and compositing",
+        description: "Rookie layers high-frame-rate 3D type behind a moving subject. Planar tracking and corner pinning keep charts aligned with the screen as the camera moves.",
       },
       {
         id: "audio-mix",
-        title: "Millisecond audio sync and four-bus mixing",
-        description:
-          "Rookie uses beats, pauses, and word timestamps to place cuts. It balances dialogue, music, sound effects, and ambience on separate buses, with J-cuts, L-cuts, automatic ducking, and loudness normalization.",
+        title: "Sound design and mixing",
+        description: "Rookie mixes dialogue, music, effects and ambience separately, with millisecond timing. J-cuts and L-cuts bridge scenes, and the music dips under speech.",
+      },
+      {
+        id: "montage",
+        title: "Rhythm and montage",
+        description: "Rookie cuts to the beat, speeds through matching movements and slows down to hold a key moment.",
+      },
+      {
+        id: "grade",
+        title: "Color grading and film optics",
+        description: "Rookie matches exposure and skin tones across shots, then adds warm halation to the highlights. Drag to compare the two looks.",
       },
       {
         id: "qa-review",
-        title: "Approve the storyboard first, verify every frame before export",
-        description:
-          "Confirm the scene plan upfront, drop missing clips inline, and audition music or voices before rendering. Pre-export QA catches broken captures, contrast issues, and vertical safe-zone collisions.",
-      },
-      {
-        id: "revision",
-        title: "Box-select on screen, hot-patch one scene & keep v1 / v2",
-        description:
-          "No editing panels required—draw a box directly on the live preview to target an object or call out a timestamp. Scene-level caching updates only that scene in seconds while other cuts, audio, and earlier versions stay pinned.",
-      },
-      {
-        id: "mentions-cloud",
-        title: "1-click templates & Remote MCP to power every other AI agent",
-        description:
-          "Save a finished edit as a template and swap in new footage. WorkBuddy, Cursor, Claude, and other agents can use Rookie’s editing and compositing engine through Remote MCP.",
+        title: "Frame-by-frame review",
+        description: "Rookie checks matte edges and occlusion, verifies subtitle contrast and safe areas, then measures loudness across the entire film.",
       },
     ],
   },
+  mcp: {
+    titleLead: "Bring Rookie to your agent.",
+    titleMuted: "Connect with Remote MCP.",
+    description: "Use Rookie’s editing and compositing engine in WorkBuddy, Cursor or Claude. Create an API key in Settings, replace <ROOKIE_API_KEY> with it and add the configuration to your client.",
+    copy: "Copy configuration",
+    copied: "Copied",
+    manual: "Select the configuration and copy it manually.",
+  },
   workflow: {
-    titleLead: "No timelines, no manual cuts—",
-    titleMuted: "just conversation while Rookie handles the craft.",
-    steps: [
-      {
-        id: "ingest",
-        numeral: "01",
-        title: "Understand your material & approve the storyboard first",
-        description:
-          "Upload footage, photos, or a document, paste a website link, or start with a template. Rookie reviews your material, identifies the brand’s central theme and key messages, then walks you through the creative plan point by point.",
-        linkLabel: "Start with your material",
-      },
-      {
-        id: "compose",
-        numeral: "02",
-        title: "Automatic compositing: footage, matting, high-frame-rate visuals, optics & sound",
-        description:
-          "Once you approve the storyboard, Rookie edits footage and screen recordings, isolates subjects, tracks motion, composites high-frame-rate graphics, simulates film optics, and mixes the audio.",
-        linkLabel: "Start a chat",
-      },
-      {
-        id: "refine",
-        numeral: "03",
-        title: "Box-select on screen and hot-patch a single scene in seconds",
-        description:
-          "Highlight any title, subject, or timestamp directly on the live preview and describe the tweak. Scene-level incremental caching re-renders only that moment while leaving other scenes, audio, and v1 intact.",
-        linkLabel: "Try targeted revision",
-      },
-      {
-        id: "deliver",
-        numeral: "04",
-        title: "Pass frame-by-frame QA—ship MP4, templates, or via MCP",
-        description:
-          "Automated review checks broken frames, safe margins, caption readability, and loudness before exporting a crisp 1080p MP4—ready to publish, reuse as a template, or power external agents via Remote MCP.",
-        linkLabel: "Create your first cut",
-      },
+    titleLead: "Point to it. Rookie edits it.",
+    titleMuted: "Everything else stays exactly as you left it.",
+    request: "Make just the middle line neon yellow and tilt it a little.",
+    reply: "I made it neon yellow with a 12° slant. Everything else is unchanged.",
+    versionLabel: "Compare versions",
+    previewLabel: "Kinetic typography",
+    details: [
+      { title: "Select on screen", description: "Draw a box around the object in the preview and tell Rookie what to change." },
+      { title: "Update one scene", description: "Rookie renders just the affected scene. Visual edits leave the audio mix intact." },
+      { title: "Revisit a cut", description: "Compare versions at the same frame and switch back to an earlier cut anytime." },
     ],
   },
   faq: {
@@ -791,16 +800,9 @@ const EN_COPY: LandingKeptCopy = {
       {
         id: "vs-agents",
         question:
-          "How is Rookie different from coding video with a general AI agent, NLE plugins, or text-to-video?",
+          "How does Rookie compare with general AI agents, editing plugins and video generators?",
         answer:
-          "General agents writing scripts or driving traditional editors via plugins can already produce impressive clips—yet real commercial editing hits three bottlenecks: stitching disparate scripts breaks down when footage, matting, 3D tracking, code graphics, film optics, and multitrack audio must interact; traditional NLEs were built for human mice rather than headless cloud AI; and iterating by editing raw code drifts over long sessions and often forces full re-renders. Rookie is a zero-timeline AI video editing agent powered under the hood by a compositing engine engineered natively for AI—so live preview matches export pixel-for-pixel, you box-select objects on screen to hot-patch a single scene with immutable v1/v2 versions, and you never touch an editing workbench.",
-      },
-      {
-        id: "mcp",
-        question:
-          "Can I connect Rookie to my own AI agent (WorkBuddy, Cursor, Claude) via MCP or API?",
-        answer:
-          "Yes. Rookie is both a zero-timeline conversational AI video editor and an open Remote MCP server—bringing the same AI-native professional video engine to every other agent. Generate an API key in Settings and paste the Streamable HTTP MCP config into WorkBuddy, Cursor, Claude Desktop, or any MCP host so your agent can edit, composite, review, and export 1080p films natively.",
+          "General AI agents can script edits or use plugins, and video generators can create shots. Rookie brings footage, screen recordings, graphics and sound into one cloud project. To change a title, select it in the preview. Rookie updates just that scene and keeps the mix and earlier versions intact.",
       },
       {
         id: "experience",
