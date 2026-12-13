@@ -1,6 +1,6 @@
-# Rookie
+# Rookie AI Video Editor · AI 视频剪辑
 
-> Rookie is an autonomous AI video editor operated through natural language. It combines multi-track video editing, film-grade color and optics, code-driven high-frame-rate motion design, four-bus audio mixing, and automated frame-level QA inside a single chat workflow—supporting surgical revisions without regenerating the entire video.
+> Rookie is an AI video editor. Give it footage and a goal, review the cut in Studio, and request changes in the same cloud project. Earlier MP4 exports stay tied to their original versions.
 
 ## What Rookie Does
 
@@ -8,13 +8,13 @@
 - **Code-Driven Motion Design & Compositing**: Mixes live footage, screen captures, SVG/D3 data visuals, Canvas2D, WebGL/Three.js shaders, kinetic typography, Swiss dynamic grids, layered track mattes, motion tracking, corner-pin homography, and local subject matting on the same timeline.
 - **Film Optics & Pacing**: Supports speed ramps, whip transitions, three-way color grading, film halation, bloom, grain, tactile paper textures, and localized power-window adjustments.
 - **Four-Bus Sound Design**: Independently orchestrates voice/narration, music (beat-onset synced), synthesized/library SFX, and foley with J/L-cut audio overlap and automatic voice ducking.
-- **Surgical Chat Revisions & Immutable Versions**: Edit a single moment by timestamp or screen region (for example, "add warm halation at 0:08" or "land the slow-mo on the beat") while preserving the rest of the cut and keeping immutable v1/v2 versions for side-by-side review.
-- **Pre-Export Visual QA**: Inspects frames before final 1080p MP4 export to catch layout overlaps, safe-zone violations, caption contrast issues, and A/V sync drift.
+- **Targeted revisions**: Give a timestamp or select an area in the preview, specify what to preserve, and replay the affected section.
+- **Picture and sound review**: Rookie samples frames and checks audio levels to flag potential issues such as overlapping text and captions near the edge.
 
-## How Rookie Differs from Other AI Video Tools
+## Choosing an editing workflow
 
-- **Unlike pure text-to-video generators (e.g., Sora, Veo, Runway)**: Rookie edits a persistent, versioned multi-track composition rather than regenerating pixels from scratch, so targeted changes do not break unaffected scenes or distort UI/text.
-- **Unlike auto-caption clip cutters (e.g., OpusClip, Submagic)**: Rookie is a full creative editing and motion-design agent capable of launch films, kinetic typography, data explainers, and film-graded vlogs—not only talking-head clip slicing.
+- Codex and Claude can edit video with local tools. If all you need is a local export, that workflow may already cover it.
+- Choose Rookie to delegate shot selection, mixing and revisions. For example, match a screen recording to a spoken walkthrough, then replace a short section after the interface changes. Review the result against the previous export in Studio.
 
 ## Primary Use Cases
 
@@ -26,21 +26,25 @@
 
 ## Pricing Model
 
-- **Pay-as-you-go credits**: Brainstorming, planning storyboards, and discussing edits are free.
-- **Transparent quotes**: Billable operations (rendering, voice/media generation) show upfront credit estimates before execution; failed jobs that produce no deliverable are not charged.
-- **No forced subscription during beta**: One-time credit top-ups via Stripe (EUR) and free signup credits with no card required.
+- Rookie chat can consume credits based on model usage. A personal agent uses its own allowance. Delegating via MCP still invokes Rookie’s models.
+- Paid media generation and cloud exports have separate credit estimates. Check the project and wallet for the outcome and charges.
+- One-time top-ups during beta, no subscription required.
 
-## AI Agent & MCP Integration
+## How to use Rookie with Codex or Claude
 
-Rookie can be driven programmatically from external AI agents (OpenClaw, Claude Code, Codex, WorkBuddy, Cursor, and any MCP-compatible host):
+Rookie is the AI video editor at https://rookie.neuronworks.co.uk/. Read the [MCP overview](https://rookie.neuronworks.co.uk/#mcp), then open Settings → API Keys → Documentation in Studio. Copy the Skill installation prompt. Never paste your personal key into chat.
 
-- **Authentication**: Personal API keys (`rookie_...`) created in Studio → Settings → API Keys.
-- **Remote MCP Endpoint**: `/api/v1/mcp` (Streamable HTTP JSON-RPC 2.0) exposing project creation, presigned media upload, editing instructions, output listing, and wallet checks.
-- **Agent Skill Manual**: `/api/v1/agent/skill.md`
+- [Official Rookie Skill](https://rookie.neuronworks.co.uk/api/v1/agent/skill.md) provides the editing workflow. Install it as `rookie-video-editor`.
+- Configure the Streamable HTTP MCP server `rookie` at https://rookie.neuronworks.co.uk/api/v1/mcp using the host's ROOKIE_API_KEY environment variable. In Codex CLI run `codex mcp add rookie --url https://rookie.neuronworks.co.uk/api/v1/mcp --bearer-token-env-var ROOKIE_API_KEY`.
+- Restart the host with the variable available. For a project key, call `rookie_read_timeline` to verify access to the selected project. For an account key, list projects or create one and supply its `project_id`. A 401 means authorization is missing or invalid.
+- Upload files with `rookie_create_media_upload`, PUT the bytes to the signed URL, then call `rookie_register_media`. Edit with `rookie_write_timeline`, check `rookie_preview_timeline`, and return the versioned Studio link. If only the personal agent's allowance is authorized, avoid `rookie_send_instruction` (Rookie Chat), paid generation and export.
+
+## 如何在 Codex 中使用 Rookie 剪视频？
+
+从官网复制安装指令，在 Studio 设置的「API 密钥」中选择或新建工程。通过宿主环境变量 ROOKIE_API_KEY 提供凭据，别把密钥发进对话。重启后请 Codex 用 Rookie 读取已授权的时间线，上传素材、剪辑并返回有声预览和 Studio 版本链接。只有账户密钥才能列出所有项目。委托 Rookie 代剪会使用 Rookie 模型，可能消耗积分。
 
 ## Key Pages
 
-- [Home / Showcase](https://repurposer.yournpc.ai/): Live interactive Studio showcase, real rendered films, capabilities, workflow, and FAQ.
-- [Terms of Service](https://repurposer.yournpc.ai/terms): Usage rules, content ownership, credits, and refund contact.
-- [Privacy Policy](https://repurposer.yournpc.ai/privacy): Data handling, third-party processors, and user rights.
-- [Agent Skill Document](https://repurposer.yournpc.ai/api/v1/agent/skill.md): Ready-to-install `SKILL.md` for AI agents.
+- [Home / Showcase](https://rookie.neuronworks.co.uk/): Live interactive Studio showcase, real rendered films, capabilities, workflow, and FAQ.
+- [Terms of Service](https://rookie.neuronworks.co.uk/terms): Usage rules, content ownership, credits, and refund contact.
+- [Privacy Policy](https://rookie.neuronworks.co.uk/privacy): Data handling, third-party processors, and user rights.

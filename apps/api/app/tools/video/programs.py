@@ -102,3 +102,7 @@ async def audited_program(args: SceneProgramArgs) -> dict:
         raise ValueError("Scene program audit digest mismatch.")
     return {"scene_id": args.scene_id, "module": f"authored-{args.kind}",
             "params": {"source": args.source, **({"asset_ids": list(map(str, args.asset_ids))} if args.asset_ids else {})}, "sha256": digest}
+
+
+# Shared argument contract for direct program edits and the native editor.
+ProgramArgs = SceneProgramArgs

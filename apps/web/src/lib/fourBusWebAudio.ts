@@ -201,7 +201,7 @@ function applyAutomation(param: AudioParam, keys: GainKey[], at: number, end: nu
 }
 
 /** Create on the initiating playback gesture; prepare() unlocks the context before decoding. */
-export function createFourBusWebAudio(audioBuses: unknown, events: unknown, loadSource: LoadSource): FourBusWebAudio {
+export function createFourBusWebAudio(audioBuses: unknown, events: unknown, loadSource: LoadSource, fps?: number): FourBusWebAudio {
   validateAudioBuses(audioBuses)
   validateAudioEvents(events)
   const groups = audioBuses, timeline = events
@@ -261,8 +261,13 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
       await Promise.all([unlocked, ...loads])
       abort.signal.throwIfAborted()
       for (const e of timeline) {
-        check(e.source_out_sample <= Math.round(buffers.get(e.source_sha256)!.duration * SAMPLE_RATE),
-          "Audio source window exceeds decoded duration")
+        const samples = Math.round(buffers.get(e.source_sha256)!.duration * SAMPLE_RATE)
+        // A whole effect may round up to the nearest video frame. The offline
+        // mix leaves the tail silent. Never read past the decoded buffer.
+        const roundedEffect = e.bus === "sfx" && e.source_in_sample === 0 &&
+          (e.playback_rate ?? 1) === 1 && fps !== undefined && Number.isFinite(fps) && fps > 0 &&
+          e.source_out_sample === Math.round(Math.round(samples * fps / SAMPLE_RATE) * SAMPLE_RATE / fps)
+        check(e.source_out_sample <= samples || roundedEffect, "Audio source window exceeds decoded duration")
       }
       ready = true
     } catch (error) {
@@ -279,12 +284,14 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
       playing = true
       for (const e of timeline) {
         const rate = e.playback_rate ?? 1, at = Math.max(0, position - e.start_sample)
-        const end = Math.min(e.duration_samples, (e.source_out_sample - e.source_in_sample) / rate)
+        const buffer = buffers.get(e.source_sha256)!
+        const sourceEnd = Math.min(e.source_out_sample, Math.round(buffer.duration * SAMPLE_RATE))
+        const end = Math.min(e.duration_samples, (sourceEnd - e.source_in_sample) / rate)
         if (at >= end) continue
         const when = now + Math.max(0, e.start_sample - position) / SAMPLE_RATE
         const length = (end - at) / SAMPLE_RATE
         const source = ctx.createBufferSource()
-        source.buffer = buffers.get(e.source_sha256)!
+        source.buffer = buffer
         source.playbackRate.value = rate
         const trim = ctx.createGain(), fadeIn = ctx.createGain(), fadeOut = ctx.createGain()
         const gains = [trim, fadeIn, fadeOut]

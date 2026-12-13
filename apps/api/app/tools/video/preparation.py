@@ -660,14 +660,17 @@ async def _snapshot_audio_bytes(
     )
 
 
-async def snapshot_image_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) -> SourceSnapshot:
+async def snapshot_image_asset(
+    db: AsyncSession, asset: Asset, *, owner_id: UUID, data: bytes | None = None,
+) -> SourceSnapshot:
     """Freeze an IMAGE Asset's real bytes and pixel dimensions."""
     if asset.user_id != owner_id:
         raise PermissionError("image snapshot source belongs to another user")
     if asset.type != AssetType.IMAGE or not asset.file_url:
         raise ValueError("image snapshots require an IMAGE asset with stored bytes")
     directory = asset_snapshot_dir(asset)
-    data = await storage.read(asset.file_url)
+    if data is None:
+        data = await storage.read(asset.file_url)
     with Image.open(io.BytesIO(data)) as image:
         image_format = image.format
         width, height = image.size
@@ -746,7 +749,9 @@ async def snapshot_fixed_audio(
     )
 
 
-async def snapshot_video_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) -> SourceSnapshot:
+async def snapshot_video_asset(
+    db: AsyncSession, asset: Asset, *, owner_id: UUID, allow_transcription: bool = True,
+) -> SourceSnapshot:
     """Freeze real video bytes, dimensions, duration and available ASR facts."""
     if asset.user_id != owner_id:
         raise PermissionError("video snapshot source belongs to another user")
@@ -767,6 +772,7 @@ async def snapshot_video_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID
         owner_id=owner_id,
         directory=asset_snapshot_dir(asset),
         storage_key=asset.file_url,
+        allow_transcription=allow_transcription,
         asset=asset,
         meta=meta,
         captured_at=_captured_at(asset.created_at),
@@ -822,6 +828,7 @@ async def _snapshot_video_bytes(
     meta: dict[str, Any],
     captured_at: datetime,
     identity: UUID | None = None,
+    allow_transcription: bool = True,
 ) -> SourceSnapshot:
     data = await storage.read(storage_key)
     suffix = Path(storage_key).suffix.lower() or ".mp4"
@@ -857,7 +864,7 @@ async def _snapshot_video_bytes(
     if media["has_audio"]:
         meta["audio_profile"] = await _source_audio_profile(db, asset, data, digest)
         if asset is not None:
-            if "words" not in (asset.meta or {}) and duration_ticks <= 300 * SOURCE_TIMEBASE:
+            if allow_transcription and "words" not in (asset.meta or {}) and duration_ticks <= 300 * SOURCE_TIMEBASE:
                 # Generated library clips and long talking-head uploads may not yet have ASR words cached.
                 from tempfile import NamedTemporaryFile
                 from app.providers.asr import transcribe

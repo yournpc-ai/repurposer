@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useLocation } from "@tanstack/react-router"
 import { PanelRight } from "@/components/ui/icons"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { ThreadScreen } from "@/components/chat/ThreadScreen"
@@ -8,7 +8,7 @@ import { ThreadLoadingSkeleton } from "@/components/chat/ThreadLoadingSkeleton"
 import { useStudioHeader } from "@/components/StudioHeaderContext"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
-import { useWorkbench } from "@/components/workbench/WorkbenchContext"
+import { parseWorkbenchHref, useWorkbench } from "@/components/workbench/WorkbenchContext"
 import { apiFetch } from "@/lib/api"
 import type { FirstMessageHandoff } from "@/lib/chatAttachments"
 import type { Project } from "@/lib/types"
@@ -50,7 +50,20 @@ function ProjectThreadPage({
   const { t } = useTranslation()
   const location = useLocation()
   const firstMessage = (location.state as { firstMessage?: FirstMessageHandoff }).firstMessage
-  const { isOpen: workbenchOpen, toggleWorkbench } = useWorkbench()
+  const { isOpen: workbenchOpen, toggleWorkbench, workbench, openWorkbench } = useWorkbench()
+  const openedHash = useRef("")
+  useEffect(() => {
+    const target = parseWorkbenchHref(`#${location.hash.replace(/^#/, "")}`)
+    if (target?.tab !== "player" || !target.versionId || target.preferOutput) {
+      openedHash.current = ""
+      return
+    }
+    if (openedHash.current === location.hash) return
+    if (!workbench?.compositions.some((c) => c.versions.some((v) => v.version_id === target.versionId))) return
+    openedHash.current = location.hash
+    openWorkbench(target)
+  }, [location.hash, workbench, openWorkbench])
+
   const [results, setResults] = useState<ProjectResults | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

@@ -1122,6 +1122,12 @@ class ApiKey(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(120), nullable=False)
+    # NULL on legacy personal keys. Deleting a project must never widen access.
+    mcp_project_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", name="fk_api_keys_mcp_project", ondelete="CASCADE"),
+        nullable=True,
+    )
     key_prefix = Column(String(24), nullable=False)
     key_hash = Column(String(64), nullable=False, unique=True)
     last_used_at = Column(DateTime(timezone=True), nullable=True)

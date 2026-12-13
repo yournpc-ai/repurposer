@@ -28,6 +28,7 @@ Chat 历史与 SSE 已使用单一 TurnView。工作手记、两类问答、Stop
 
 | 状态 | 工作 | 当前事实与下一步 | 状态 / 合同 |
 |---|---|---|---|
+| **P0 · 回归维护** | ③ 个人 Agent 与 Studio 接力 | 隔离验收通过。Codex 从候选官网安装，经 Studio 授权，自主上传五份素材并完成 30 秒多轨作品。Studio 手调片尾后，新会话仅改片头，未调用 Rookie 模型或扣积分。保留截图接力与五秒换镜回归。生产签名上传、桌面宿主审批及同素材盲测待验。P1 公开分发和交付验证，P2 插件目录、OAuth 与独立 CLI。 | [需求优先级与协作](tasks/rookie-for-agents.md) |
 | **当前（独立门禁）** | **Renderer 音频时钟候选生产切换** | `verifyAudioWindow` 基线探测失败闭与注错单测已合入 `main@17b0e3dc`；待执行 Linux x86_64 目标架构验收、旧缓存排空与生产切换。 | [渲染合同](RENDERING.md) / [I8 候选证据](tasks/agent-editor-evidence/iteration-8/final-acceptance/README.md) |
 | 开放 | 跨素材剪辑与恢复 | 六个独立素材首次验收为三完整、两部分和一失败。自然语言事实、留边和人物画面误述、字幕漏报、接缝、片尾卡及媒体生成的 Worker 恢复均需复核。 | [跨素材证据](tasks/agent-editor-evidence/iteration-5/closure/cross-material/first-error-repair/README.md) |
 | 开放 | 视频创作与修改 | 确切版本和原子编辑批承载保存与回放，真实模型的通用成功率、完整 live 矩阵、主观视听、样片、Remotion 许可和发布未验收。 | [作品模型](VIDEO_PROJECT.md) |

@@ -27,4 +27,4 @@ Allow: /
 User-agent: Google-Extended
 Allow: /
 
-Sitemap: https://repurposer.yournpc.ai/sitemap.xml
+Sitemap: https://rookie.neuronworks.co.uk/sitemap.xml

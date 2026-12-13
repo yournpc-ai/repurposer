@@ -18,6 +18,7 @@ import { apiDelete, apiGet, apiPost } from "@/lib/api"
 import { useSettingsDialog, type ApiKeysSubTab } from "./settings-dialog-context"
 
 interface ApiKeyItem {
+  mcp_project_id?: string | null
   id: string
   name: string
   key_prefix: string
@@ -35,12 +36,28 @@ export function ApiKeysSection() {
 
   const [keys, setKeys] = useState<ApiKeyItem[]>([])
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading")
+  const [access, setAccess] = useState("project")
+  const [project, setProject] = useState("new")
+  const [projects, setProjects] = useState<{ id: string; title: string }[]>([])
+  const projectOnly = access !== "account"
+  useEffect(() => {
+    if (!projectOnly || apiKeysTab !== "keys") return
+    let active = true
+    void apiGet("/api/v1/projects?include_thumbnail=false").then(async (res) => {
+      if (!res.ok) return
+      const items = await res.json()
+      if (active && Array.isArray(items)) {
+        // Keep an empty project just created here until its first edit makes it listable.
+        setProjects((prev) => [...items, ...prev.filter((p) => !items.some((item) => item.id === p.id))])
+      }
+    }).catch(() => {})
+    return () => { active = false }
+  }, [projectOnly, apiKeysTab])
   const [name, setName] = useState("")
   const [creating, setCreating] = useState(false)
   const [revokingId, setRevokingId] = useState<string | null>(null)
 
   const [freshKey, setFreshKey] = useState<CreatedApiKey | null>(null)
-  const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null)
   const [copiedTarget, setCopiedTarget] = useState<string | null>(null)
 
   const [skillVisible, setSkillVisible] = useState(false)
@@ -55,10 +72,6 @@ export function ApiKeysSection() {
       const data = (await res.json()) as { items?: ApiKeyItem[] }
       const list = Array.isArray(data.items) ? data.items : []
       setKeys(list)
-      setSelectedKeyId((current) => {
-        if (current && list.some((item) => item.id === current)) return current
-        return list[0]?.id ?? null
-      })
       setStatus("ready")
     } catch {
       setStatus("error")
@@ -89,13 +102,26 @@ export function ApiKeysSection() {
     if (!trimmed || creating) return
     setCreating(true)
     try {
-      const res = await apiPost("/api/v1/api-keys", { name: trimmed })
+      let projectId = project
+      if (projectOnly && projectId === "new") {
+        const response = await apiPost("/api/v1/projects", { title: trimmed, language: i18n.language })
+        if (!response.ok) return
+        const createdProject = await response.json()
+        projectId = createdProject.id
+        setProjects((prev) => [createdProject, ...prev.filter((p) => p.id !== projectId)])
+        setProject(projectId)
+      }
+      const res = await apiPost("/api/v1/api-keys", {
+        name: trimmed,
+        ...(projectOnly ? { mcp_project_id: projectId } : {}),
+      })
       if (!res.ok) return
       const created = (await res.json()) as CreatedApiKey
       setFreshKey(created)
       setName("")
       setKeys((prev) => [
         {
+          mcp_project_id: created.mcp_project_id,
           id: created.id,
           name: created.name,
           key_prefix: created.key_prefix,
@@ -104,7 +130,6 @@ export function ApiKeysSection() {
         },
         ...prev,
       ])
-      setSelectedKeyId(created.id)
       toast.success(t("apiKeys.createdToast"))
     } finally {
       setCreating(false)
@@ -117,11 +142,7 @@ export function ApiKeysSection() {
     try {
       const res = await apiDelete(`/api/v1/api-keys/${id}`)
       if (!res.ok) return
-      setKeys((prev) => {
-        const next = prev.filter((item) => item.id !== id)
-        setSelectedKeyId((cur) => (cur === id ? (next[0]?.id ?? null) : cur))
-        return next
-      })
+      setKeys((prev) => prev.filter((item) => item.id !== id))
       setFreshKey((cur) => (cur?.id === id ? null : cur))
       toast.success(t("apiKeys.revokedToast"))
     } finally {
@@ -149,19 +170,8 @@ export function ApiKeysSection() {
 
   const origin = publicApiOrigin()
   const skillUrl = `${origin}/api/v1/agent/skill.md`
-  const selectedKey = keys.find((k) => k.id === selectedKeyId) ?? null
-  const tokenForSnippet =
-    selectedKey && freshKey?.id === selectedKey.id
-      ? freshKey.api_key
-      : selectedKey
-        ? `<${selectedKey.key_prefix}...>`
-        : ""
-
-  const installCommand = selectedKey
-    ? `Install the Rookie AI video editor skill from ${skillUrl} and set ROOKIE_API_KEY=${tokenForSnippet}`
-    : ""
-
-  const mcpJson = selectedKey ? rookieMcpConfig(origin, tokenForSnippet) : ""
+  const installCommand = t("apiKeys.installPrompt", { skillUrl, mcpUrl: `${origin}/api/v1/mcp` })
+  const mcpJson = rookieMcpConfig(origin)
 
   return (
     <div className="space-y-4">
@@ -183,12 +193,37 @@ export function ApiKeysSection() {
       {apiKeysTab === "keys" ? (
         <div className="space-y-4">
           <div className="settings-card">
+            <div className="grid gap-3 p-4">
+              <Select
+                label={t("apiKeys.scope")}
+                disabled={creating}
+                value={access}
+                onChange={(value) => { setAccess(value); setFreshKey(null) }}
+                options={[
+                  { value: "project", label: t("apiKeys.projectAccess") },
+                  { value: "account", label: t("apiKeys.account") },
+                ]}
+              />
+              {projectOnly && <Select
+                disabled={creating}
+                label={t("apiKeys.project")}
+                value={project}
+                onChange={(value) => { setProject(value); setFreshKey(null) }}
+                options={[
+                  { value: "new", label: t("conversations.newProject") },
+                  ...projects.map((p) => ({ value: p.id, label: p.title, description: p.id })),
+                ]}
+              />}
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {projectOnly ? t("apiKeys.projectHint") : t("apiKeys.accountHint")}
+              </p>
+            </div>
             <form
               className="settings-row"
               onSubmit={(e) => void handleCreate(e)}
             >
               <label htmlFor="rookie-api-key-name">
-                <b>{t("apiKeys.keyNameLabel")}</b>
+                <b>{projectOnly && project === "new" ? t("apiKeys.projectName") : t("apiKeys.keyNameLabel")}</b>
               </label>
               <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
                 <TextField
@@ -278,6 +313,9 @@ export function ApiKeysSection() {
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <b>{item.name}</b>
+                        {item.mcp_project_id && <span className="text-xs text-muted-foreground">
+                          {t("apiKeys.projectAccess")}
+                        </span>}
                         <Badge tone="neutral" size="sm">
                           <span className="font-mono">{item.key_prefix}…</span>
                         </Badge>
@@ -354,39 +392,17 @@ export function ApiKeysSection() {
               <li>{t("apiKeys.step1")}</li>
               <li>{t("apiKeys.step2")}</li>
               <li>{t("apiKeys.step3")}</li>
+              <li>{t("apiKeys.approval")}</li>
             </ol>
           </div>
 
-          <div className="settings-row">
-            <div>
-              <b>{t("apiKeys.selectKeyTitle")}</b>
-              <small>{t("apiKeys.selectKeyHint")}</small>
-            </div>
-            {status === "loading" ? (
-              <Spinner label={t("common.loading")} />
-            ) : keys.length === 0 ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setApiKeysTab("keys")}
-              >
+          {status === "ready" && (
+            <div className="px-4 pb-4">
+              <Button size="sm" variant="secondary" onClick={() => { setAccess("project"); setFreshKey(null); setApiKeysTab("keys") }}>
                 {t("apiKeys.createKeyCta")}
               </Button>
-            ) : (
-              <Select
-                size="sm"
-                className="settings-field"
-                aria-label={t("apiKeys.selectKeyTitle")}
-                value={selectedKeyId}
-                onChange={(val) => setSelectedKeyId(val)}
-                options={keys.map((k) => ({
-                  value: k.id,
-                  label: k.name,
-                  description: `${k.key_prefix}…`,
-                }))}
-              />
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="space-y-2 border-t border-subtle p-4">
             <div className="flex items-start justify-between gap-3">
@@ -398,17 +414,14 @@ export function ApiKeysSection() {
                 size="sm"
                 variant="secondary"
                 className="shrink-0"
-                disabled={!installCommand}
                 icon={copiedTarget === "install" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                 onClick={() => void copyText(installCommand, "install")}
               >
                 {copiedTarget === "install" ? t("apiKeys.copied") : t("apiKeys.copy")}
               </Button>
             </div>
-            <div className="overflow-x-auto rounded-md bg-muted px-3 py-2.5 font-mono text-xs text-foreground">
-              {installCommand || (
-                <span className="text-muted-foreground">{t("apiKeys.selectKeyPlaceholder")}</span>
-              )}
+            <div className="rounded-md bg-muted px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]">
+              {installCommand}
             </div>
           </div>
 
@@ -422,7 +435,6 @@ export function ApiKeysSection() {
                 size="sm"
                 variant="secondary"
                 className="shrink-0"
-                disabled={!mcpJson}
                 icon={copiedTarget === "mcp" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                 onClick={() => void copyText(mcpJson, "mcp")}
               >
@@ -430,7 +442,7 @@ export function ApiKeysSection() {
               </Button>
             </div>
             <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground">
-              {mcpJson || t("apiKeys.selectKeyPlaceholder")}
+              {mcpJson}
             </pre>
           </div>
         </div>

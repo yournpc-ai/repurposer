@@ -154,10 +154,34 @@ async def get_or_create_wallet(db: AsyncSession, user_id: UUID) -> Wallet:
     return wallet
 
 
+async def peek_balance(db: AsyncSession, user_id: UUID) -> int:
+    """Show the same balance as lazy opening, without creating a wallet or grant."""
+    wallet = await db.get(Wallet, user_id)
+    if wallet is None:
+        return int(await get_config(db, "wallet.signup_grant"))
+    return int(wallet.balance)
+
+
 async def balance(db: AsyncSession, user_id: UUID) -> int:
     """Current credit balance (opens the wallet lazily if absent)."""
     wallet = await get_or_create_wallet(db, user_id)
     return int(wallet.balance)
+
+
+def _chat_charge_key(turn_id: UUID | str, phase: str) -> str:
+    return f"chat_turn:{turn_id}:{phase}:llm_tokens"
+
+
+async def chat_turn_credits(db: AsyncSession, *, user_id: UUID, turn_id: UUID) -> int:
+    """Posted Chat charge for the initial turn only, excluding job and resume charges."""
+    amount = await db.scalar(
+        select(CreditTransaction.amount).where(
+            CreditTransaction.user_id == user_id,
+            CreditTransaction.kind == "capture",
+            CreditTransaction.idempotency_key == _chat_charge_key(turn_id, "turn"),
+        )
+    )
+    return -int(amount or 0)
 
 
 async def charge_chat_tokens(
@@ -189,7 +213,7 @@ async def charge_chat_tokens(
     if credits <= 0:
         return 0
 
-    idem_key = f"chat_turn:{turn_id}:{billing_phase}:llm_tokens"
+    idem_key = _chat_charge_key(turn_id, billing_phase)
     existing = await db.scalar(
         select(CreditTransaction.id).where(CreditTransaction.idempotency_key == idem_key)
     )

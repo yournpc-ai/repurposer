@@ -170,7 +170,7 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
       let prepared: Promise<void> = Promise.resolve()
       try {
         if (hasAudio) {
-          audio ??= createFourBusWebAudio(manifest.audio_buses, events, loadSource)
+          audio ??= createFourBusWebAudio(manifest.audio_buses, events, loadSource, fpsRatio)
           prepared = audio.prepare()
         }
       } catch { audioFailure(); return }

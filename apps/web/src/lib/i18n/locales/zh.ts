@@ -204,7 +204,7 @@ const zh: Resources = {
 
   meta: {
     title: "Rookie — AI 视频剪辑师",
-    description: "没有复杂时间线，无需任何手动剪辑操作。底层由专为 AI 设计的专业剪辑与合成引擎驱动，支持程序化动态图形、人物与物体智能抠像、平面跟踪与透视合成、蒙版关键帧动画、节拍同步剪辑、胶片光学模拟，以及毫秒级音画同步与多轨混音。",
+    description: "Rookie 从实拍和录屏中挑选镜头，对齐讲解，平衡人声和配乐。在同一份云端工程里看片、按时间精修，保留每次导出的成片。",
   },
   "heroEyebrow": "你的下一代 AI 视频剪辑师",
   "showcase": {
@@ -333,7 +333,7 @@ const zh: Resources = {
     },
     "pricing": {
       "question": "什么时候会消耗积分？",
-      "answer": "聊想法、讨论修改都免费。生成视频或需要重新制作的修改会消耗积分，制作前可以查看费用预估。内测期间按需充值，无需订阅。"
+      "answer": "Rookie 对话可能按模型用量消耗积分。付费媒体生成和云端导出另计，执行前可查看预估。内测期间按需充值，无需订阅。"
     },
     "download": {
       "question": "做好后，怎么下载成片？",
@@ -354,7 +354,7 @@ const zh: Resources = {
     features: [
       {
         title: "对话式精剪",
-        description: "从初剪到单幕微调，一切都在同一段对话里完成。",
+        description: "从初剪到框选画面做微调，都在同一段对话里完成。",
       },
       {
         title: "高质量影棚预设",
@@ -2373,6 +2373,14 @@ const zh: Resources = {
     title: "设置",
   },
   apiKeys: {
+    accountHint: "可访问所有工程和委托 Rookie 剪辑，可能消耗积分。",
+    projectHint: "允许 Agent 上传和读取该工程的视频、音频和图片，创建、修改和预览多轨作品。直连不扣 Rookie 积分，不含代剪和正式导出。",
+    projectName: "工程及密钥名称",
+    project: "工程",
+    account: "账户访问和付费委托",
+    projectAccess: "工程剪辑与素材",
+    scope: "访问权限",
+    copyInstall: "复制安装指令",
     pillLabel: "在 AI Agent 中使用 Rookie",
     tabs: {
       keys: "API Keys",
@@ -2391,7 +2399,7 @@ const zh: Resources = {
     lastUsed: "最近使用 {{date}}",
     neverUsed: "尚未使用",
     revealTitle: "请立即保存你的新 API Key",
-    revealHint: "出于安全考虑，完整密钥仅在创建时展示一次。你可以立即复制，或切到「接入文档」一键复制已填入该密钥的配置。",
+    revealHint: "密钥仅显示一次。复制后在宿主环境中设置 ROOKIE_API_KEY，再重启 Codex。请勿把密钥发到对话里。",
     copyKey: "复制密钥",
     copied: "已复制",
     goToDocs: "前往接入文档",
@@ -2399,17 +2407,17 @@ const zh: Resources = {
     docsSubtitle: "将 Rookie 接入 OpenClaw、Claude Code、Codex、WorkBuddy、Cursor 或任意支持 MCP 的智能体，在现有工作流中直接创作与精修视频。",
     viewSkill: "查看 Skill",
     hideSkill: "收起 Skill",
-    step1: "在下方创建或选择一个 Rookie API Key。",
-    step2: "复制 Skill 安装指令或 Remote MCP 配置。",
-    step3: "粘贴到你的 AI Agent 中，即可直接用自然语言调起 Rookie 剪片。",
-    selectKeyTitle: "选择密钥",
+    step1: "复制下方安装指令，发给 Codex 或支持 Skill 和 MCP 的智能体。",
+    step2: "选择「工程剪辑与素材」，新建或选择工程，创建密钥。在宿主环境私下设置 ROOKIE_API_KEY。",
+    step3: "重启 Codex，请它用 Rookie 剪辑你的素材，返回有声预览和 Studio 链接。",
+    approval: "在 Codex 中核对并批准上传和修改请求。若当前会话不允许审批，请切换到交互会话。不要把密钥发到聊天里。",
     selectKeyHint: "服务端不保存明文密钥——创建后预览区仅展示密钥前缀。",
     createKeyCta: "创建密钥",
-    installTitle: "安装指令（Skill 提示词）",
-    installHint: "复制下方指令粘贴到 OpenClaw、Claude Code、Codex 或 WorkBuddy，即可安装 Rookie Skill。",
+    installTitle: "安装 Rookie Skill 和 MCP",
+    installHint: "可以先安装，稍后授权。这段指令不含密钥。",
+    installPrompt: "请安装 Rookie AI 视频剪辑 Skill，来源为 {{skillUrl}} 。同时配置名为 rookie 的远程 MCP，地址为 {{mcpUrl}} 。通过宿主环境变量 ROOKIE_API_KEY 读取凭据，不要在对话中索取、显示或写入密钥。验证安装后，只用只读工具检查连接。缺少授权时告诉我如何完成配置，不上传素材、不代剪、不导出。",
     mcpTitle: "Remote MCP 配置（JSON）",
-    mcpHint: "适用于 Cursor、Claude Desktop、WorkBuddy 等支持 Streamable HTTP MCP 的宿主。",
-    selectKeyPlaceholder: "先在上方选择一个密钥以生成命令",
+    mcpHint: "仅用于支持 JSON 的客户端。请在客户端配置中将 <ROOKIE_API_KEY> 替换为完整密钥。",
     copy: "复制",
   },
   a11y: {
@@ -2436,7 +2444,7 @@ const zh: Resources = {
   },
   conversations: {
     sectionTitle: "项目",
-    newProject: "新建项目",
+    newProject: "创建新工程",
     newChat: "新建对话",
     filterProjects: "筛选项目",
     filterAll: "全部项目",

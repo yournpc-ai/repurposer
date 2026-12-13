@@ -16,12 +16,12 @@ export function publicApiOrigin(): string {
   return trimmed || "http://localhost:8000"
 }
 
-export function rookieMcpConfig(origin: string, token: string): string {
+export function rookieMcpConfig(origin: string): string {
   return JSON.stringify({
     mcpServers: {
       rookie: {
         url: `${origin}/api/v1/mcp`,
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: "Bearer <ROOKIE_API_KEY>" },
       },
     },
   }, null, 2)

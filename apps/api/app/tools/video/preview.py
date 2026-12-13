@@ -335,6 +335,8 @@ async def enrich_video_scrub(
     )
     content = content_of(version, project_scenes=True)
     facts = await snapshot_facts(db, {binding.snapshot_id for binding in content.sources})
+    if any(fact["owner_id"] != owner_id for fact in facts.values()):
+        raise ScrubTargetError("Unavailable media")
     preview = compile_video_scrub(
         content,
         facts,

@@ -54,7 +54,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(openingFrame = 0) {
+function mount(openingFrame = 0, startSeconds?: number) {
   const editor = createRef<MentionEditorHandle>()
   const onChange = vi.fn<(text: string, mentions: ChatMention[]) => void>()
   const onCite = vi.fn((mention: ChatMention) => {
@@ -64,7 +64,7 @@ function mount(openingFrame = 0) {
   const view = (identity: RuntimeIdentity) => (
     <I18nextProvider i18n={english}>
       <LiveRuntimeIframePlayer preview={{ ...descriptor(identity), opening_frame: openingFrame }} versionId={identity.version_id}
-        compositionId={compositionId} contentDigest={identity.content_digest} onCite={onCite} />
+        compositionId={compositionId} contentDigest={identity.content_digest} startSeconds={startSeconds} onCite={onCite} />
       <MentionEditor ref={editor} onChange={onChange} onSubmit={vi.fn()} />
     </I18nextProvider>
   )
@@ -103,6 +103,13 @@ function surface(mode: "point" | "box") {
 async function clickPoint(overlay: HTMLElement, x: number, y: number) {
   await act(async () => { fireEvent.click(overlay, { clientX: x, clientY: y }) })
 }
+
+it("opens a timed workbench link at the requested project frame instead of the poster", async () => {
+  const app = mount(2, 1.5)
+  const transport = runtime(app.frame(), original)
+  await transport.send({ type: "ready" })
+  expect(transport.requests("seek").map(request => request.frame)).toEqual([45])
+})
 
 it("mounts a scripts-only preview at frame zero, ignores the letterbox and cites a hit into the editor", async () => {
   const app = mount()

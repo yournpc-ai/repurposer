@@ -171,9 +171,12 @@ async def log_requests(request, call_next):
         # http.disconnect, and a replayed http.request trips starlette's
         # "Unexpected message received" guard (chat SSE, 2026-08-04).
         request_body: bytes | None = None
+        # MCP envelopes carry project source, screenshots and preview images.
+        log_payload = request.url.path.rstrip("/") != "/api/v1/mcp"
         request_content_type = request.headers.get("content-type", "")
         if (
-            "application/json" in request_content_type
+            log_payload
+            and "application/json" in request_content_type
             and request.url.path != "/api/v1/payments/stripe/webhook"
         ):
             # Stripe's signed payload must never be duplicated into request logs.
@@ -184,7 +187,7 @@ async def log_requests(request, call_next):
         # Only buffer JSON responses; streaming/file downloads pass through
         # untouched (buffering them would defeat Range and balloon memory).
         response_body: bytes | None = None
-        if "application/json" in response.headers.get("content-type", ""):
+        if log_payload and "application/json" in response.headers.get("content-type", ""):
             chunks = []
             async for chunk in response.body_iterator:
                 chunks.append(chunk)

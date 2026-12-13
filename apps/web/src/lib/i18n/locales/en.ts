@@ -216,7 +216,7 @@ const en = {
 
   meta: {
     title: "Rookie — AI Video Editor",
-    description: "No complex timelines or manual editing. Rookie’s AI-native editing and compositing engine handles procedural motion graphics, subject matting, planar tracking, corner pinning, animated masks, beat-synced cuts, film emulation, and multitrack mixing with millisecond precision.",
+    description: "Rookie selects takes, syncs screen recordings to narration and mixes sound. Review and revise by timestamp in one cloud project, with earlier exports intact.",
   },
   "heroEyebrow": "Your next-generation AI video editor",
   "showcase": {
@@ -341,11 +341,11 @@ const en = {
     },
     "revision": {
       "question": "Can I change just one part of the video?",
-      "answer": "Point to the moment or scene in the same chat and say what you want changed. For example, “Shorten the title at 0:05” or “Move the product close-up to the opening.”"
+      "answer": "Give a timestamp or select an area in the same chat and say what you want changed. For example, “Shorten the title at 0:05” or “Move the product close-up to the opening.”"
     },
     "pricing": {
       "question": "When do I use credits?",
-      "answer": "Discussing ideas and edits is free. Making a video or producing a revised version uses credits, and you can check the estimate before production. During beta, you can top up as needed without a subscription."
+      "answer": "Rookie chat can use credits based on model usage. Paid media generation and cloud exports have separate estimates before execution. Top up as needed during beta without a subscription."
     },
     "download": {
       "question": "How do I download my finished video?",
@@ -366,7 +366,7 @@ const en = {
     features: [
       {
         title: "Conversational Editing",
-        description: "Go from a rough cut to fine-tuning a single scene in the same conversation.",
+        description: "Go from a rough cut to adjusting a selected detail in the same conversation.",
       },
       {
         title: "Studio Presets",
@@ -2454,6 +2454,14 @@ const en = {
     title: "Settings",
   },
   apiKeys: {
+    accountHint: "This key can access all projects and delegate work to Rookie, which may use credits.",
+    projectHint: "Allow your agent to upload and read video, audio and images in this project, edit multitrack timelines and preview them. No Rookie credits, delegation or final exports.",
+    projectName: "Project and key name",
+    project: "Project",
+    account: "Account access and paid delegation",
+    projectAccess: "Project editing and media",
+    scope: "Access",
+    copyInstall: "Copy install prompt",
     pillLabel: "Use Rookie in your AI agent",
     tabs: {
       keys: "API Keys",
@@ -2472,7 +2480,7 @@ const en = {
     lastUsed: "Last used {{date}}",
     neverUsed: "Never used",
     revealTitle: "Save your new API key",
-    revealHint: "For your security, this full key is shown once. Copy it now or switch to Documentation to copy the pre-filled setup command.",
+    revealHint: "Copy once and set ROOKIE_API_KEY in your host environment. Restart Codex. Keep this key out of chat.",
     copyKey: "Copy key",
     copied: "Copied",
     goToDocs: "Open setup guide",
@@ -2480,17 +2488,17 @@ const en = {
     docsSubtitle: "Connect Rookie to OpenClaw, Claude Code, Codex, WorkBuddy, Cursor, or any MCP-compatible agent to create and revise videos inside your workflow.",
     viewSkill: "View Skill",
     hideSkill: "Hide Skill",
-    step1: "Create or select a Rookie API key below.",
-    step2: "Copy the Skill install prompt or Remote MCP configuration.",
-    step3: "Paste it into your AI agent and start directing videos directly.",
-    selectKeyTitle: "Select Key",
+    step1: "Copy the install prompt below and send it to Codex or an agent that supports skills and MCP.",
+    step2: "Choose Project editing and media. Create or select a project and generate a key. Set ROOKIE_API_KEY privately in the host environment.",
+    step3: "Restart Codex. Ask it to edit your footage with Rookie and return a preview with sound and a Studio link.",
+    approval: "Review upload and edit requests in Codex. If approvals are unavailable, use an interactive session. Do not paste your key into chat.",
     selectKeyHint: "Your full key is never stored — only the prefix is shown after creation.",
     createKeyCta: "Create a key",
-    installTitle: "Install Command (Skill Prompt)",
-    installHint: "Copy and paste this prompt into OpenClaw, Claude Code, Codex, or WorkBuddy to install the Rookie skill.",
+    installTitle: "Install the Rookie Skill and MCP server",
+    installHint: "Install first and authorize separately. This prompt contains no key.",
+    installPrompt: "Install the Rookie AI video editing skill from {{skillUrl}} and configure the remote MCP server named rookie at {{mcpUrl}}. Use the host environment variable ROOKIE_API_KEY for authentication. Never request, display or write the key in chat. Verify installation and check the connection using only read-only tools. If authorization is missing, explain the setup. Do not upload, delegate editing or export.",
     mcpTitle: "Remote MCP Config (JSON)",
-    mcpHint: "Add this server to Cursor, Claude Desktop, WorkBuddy, or any Streamable HTTP MCP host.",
-    selectKeyPlaceholder: "Select a key above to generate the command",
+    mcpHint: "For clients that accept JSON, replace <ROOKIE_API_KEY> with your full key in the client configuration only.",
     copy: "Copy",
   },
   a11y: {
@@ -2517,7 +2525,7 @@ const en = {
   },
   conversations: {
     sectionTitle: "Projects",
-    newProject: "New project",
+    newProject: "Create a new project",
     newChat: "New chat",
     filterProjects: "Filter projects",
     filterAll: "All projects",

@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 from sqlalchemy import Float, Integer, String, cast, delete, func, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -124,6 +125,18 @@ async def list_projects(
         .where(Conversation.project_id == Project.id)
         .exists()
     )
+    # Direct edits can produce a real timeline without a chat. Ignore the
+    # empty timeline provisioned for every newly created project.
+    has_clips = (
+        select(Composition.id)
+        .join(CompositionVersion, CompositionVersion.id == Composition.current_version_id)
+        .where(
+            Composition.origin_project_id == Project.id,
+            Composition.owner_id == current_user.id,
+            CompositionVersion.timeline.path_exists(cast("$.tracks[*].clips[*]", JSONPATH)),
+        )
+        .exists()
+    )
     last_chat = (
         select(
             Conversation.project_id.label("project_id"),
@@ -142,7 +155,7 @@ async def list_projects(
     query = (
         select(Project, last_chat.c.last_chat_at)
         .outerjoin(last_chat, last_chat.c.project_id == Project.id)
-        .where(Project.user_id == current_user.id, has_messages)
+        .where(Project.user_id == current_user.id, or_(has_messages, has_clips))
     )
     if include_thumbnail:
         thumb = (

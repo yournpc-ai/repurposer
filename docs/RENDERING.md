@@ -38,7 +38,9 @@ Chat 可用 `insert_scene_program` 创作场景级透明叠加层，或传 `as_c
 
 ## 4. 预览
 
-`POST /runtime-bundle` 接受含不可变版本身份的 `{spec, audio_buses?}`，成功返回 201，以及 `entry_url`、`manifest_url`、`composition_id`、`version_id`、`content_digest`、`runtime_digest`。相对 URL 以渲染服务为基址。Web 宿主以 HTTPS 和 `<iframe sandbox="allow-scripts">` 加载入口，等待 `rookie-runtime-v1` 的 `ready` 后发送带版本、摘要与请求 ID 的消息。包按清单提供资源，24 小时后失效。用 `ROOKIE_PREVIEW_PARENT_ORIGIN` 固定父页来源，用 `ROOKIE_PREVIEW_MEDIA_ORIGINS` 指定允许暂存的 HTTPS 媒体来源（逗号分隔）。原 `/preview` 返回 MP4。
+`POST /runtime-bundle` 接受含不可变版本身份的 `{spec, audio_buses?}`，成功返回 201，以及 `entry_url`、`manifest_url`、`composition_id`、`version_id`、`content_digest`、`runtime_digest`。相对 URL 以渲染服务为基址。Web 宿主以 HTTPS 和 `<iframe sandbox="allow-scripts">` 加载入口，等待 `rookie-runtime-v1` 的 `ready` 后发送带版本、摘要与请求 ID 的消息。包按清单提供资源，24 小时后失效。用 `ROOKIE_PREVIEW_PARENT_ORIGIN` 固定父页来源，用 `ROOKIE_PREVIEW_MEDIA_ORIGINS` 指定允许暂存的 HTTPS 媒体来源（逗号分隔）。工作台从清单的 `output.fps` 读取版本帧率，实际播放流畅度还取决于浏览器和设备。
+
+Composer 和 MCP 的内联快速预览共用 `/preview`。时长不超过 4.05 秒的窗口按工程帧率取帧，长边最多 1280 像素。较长窗口长边最多 960 像素，工程帧率达到 24 fps 且至少有 12 帧时每两帧取一帧。工具回执区分工程帧率与 MP4 解码帧率。不能从快速预览反推工程或交付规格。
 
 
 分镜默认静态。显式局部 Scrub 使用确切版本、digest 和目标窗口，经过同一媒体与动画求值边界。浏览器预览只产生该版本的预览观察；连续视听与正式交付各自取证。

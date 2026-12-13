@@ -161,13 +161,24 @@ export function parseWorkbenchHref(
     return { tab: "sounds" }
   }
   const match =
-    /^#workbench:(version|output|asset|skill|storyboard|document|script)\/([^/?#\s]+)$/i.exec(
+    /^#workbench:(version|output|asset|skill|storyboard|document|script)\/([^/?#\s]+)(?:\?t=(\d+(?:\.\d+)?))?$/i.exec(
       trimmed,
     )
   if (!match) return null
   const kind = match[1].toLowerCase()
-  const id = decodeURIComponent(match[2])
+  let id: string
+  try {
+    id = decodeURIComponent(match[2])
+  } catch {
+    return null
+  }
   if (!id) return null
+  if (match[3] !== undefined) {
+    const startSeconds = Number(match[3])
+    return kind === "version" && Number.isFinite(startSeconds)
+      ? { tab: "player", versionId: id, startSeconds }
+      : null
+  }
   switch (kind) {
     case "version":
       return { tab: "player", versionId: id }

@@ -104,6 +104,22 @@ MediaJob 与 ExportJob 先取得有上限的报价。批准绑定原 opening、�
 - **token 数字与 USD 永不上用户 UI**：用户面只展示积分（credit），钱包流水按语义归集，内部 `conversation_usage` 服务于 COGS 可见性、倍率校准与 context 预算观察。
 - **context 预算**（纯后端零 UI）：装配超 `chat.context_budget_tokens`（ops 参数）→ 消息历史滑动窗口收编（现有 `history[-n:]` 散座归一预算谓词）；世界状态（图快照 / 资产元数据）不走消息窗，天然幸存。LLM 滚动摘要 = 缓做项（真实溢出率由台账观察后再评）。prefix cache 友好装配顺序不动。
 
+### 6.6 外部 Agent 与付费理由
+
+个人 Agent 在宿主内完成的工作由宿主计量。普通密钥的 [MCP 委托剪辑指令](../apps/api/app/platform/api_keys.py) 调用 Rookie Chat，沿用 §6.5。媒体和导出任务按 §3 单独结算。Rookie API Key 用于访问工程与钱包，不传递用户的模型订阅额度。即使一次导出复用了已有文件，也要区分导出本身的费用和这轮对话费用。
+
+`rookie_send_instruction` 的成功回执在 `billing.chat_credits_charged` 返回本次初始对话已记账的积分，`scope=initial_chat_turn`。按当前用户和本轮扣款的唯一键读取，独立于模型自由文本和其他并发消费。后续恢复、媒体与导出另计。零扣款不能证明零模型调用。要求零积分时，普通密钥也走直连工具，避免委托与自动分析。现有委托接口没有强制预算上限。
+
+`rookie_get_wallet` 仅读取余额和预占。尚未开户时沿用当前开户赠送额度展示，不写入钱包或赠送流水。API Key 的使用时间仍由鉴权层记录。
+
+[MCP 直连](tasks/rookie-for-agents.md#p0-原生工程直连)由工程密钥或账户密钥访问同一套工具。建项、原生时间线读写、直连素材上传与固定、录屏换源、全片和局部预览均不调用 Rookie 模型，不预占或扣除积分。取消按密钥计次的预览限制。仍需计量存储和渲染成本。工程密钥不包含付费委托或正式导出。
+
+直连上传使用 `rookie_create_media_upload` 和 `rookie_register_media`，跳过后台素材理解和自动转写。已有素材的独立任务不会因此取消。普通上传、主动委托和后续使用原生 Chat 仍按各自合同处理。
+
+「只用个人模型额度」的目标覆盖首次建项、素材准备、后台理解、创作、预览、精修和交付。分开查宿主用量、Rookie 模型请求、任务、预占、流水和平台计算成本。截图、带声视频及音频上传通过本地隔离验证，生产签名上传与本地交付待验。需要付费能力时应停下说明费用，由用户另行选择。现行云端导出、媒体生成及主动委托仍按原合同计价。
+
+**公开口径待核对（2026-12-13）**　[现行中英文服务条款 §4](../apps/web/src/routes/terms.tsx) 仍写明讨论与规划免费。代码默认倍率为 1.1，可由运行配置覆盖。上线前核对实际配置和纯讨论回合的用量与钱包流水，统一收费规则、条款与[首页说明](LANDING.md)。不能根据代码默认值推断线上已扣费，也不能以更新官网文案代替确认收费规则。
+
 ## 7. API 与展示
 
 Chat 的费用问题使用原消息 ID，approve / decline 由服务端记录。执行消息给出 `media_result.charged_credits` 和 `reserved_credits`。钱包读接口通过 `app/platform/routes.py` 返回余额与语义交易，媒体按 media_job_id、导出按 export_id 归集。支付充值关联原 payment_order_id，积分不能反推支付金额。

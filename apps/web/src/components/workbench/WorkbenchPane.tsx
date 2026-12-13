@@ -1,5 +1,6 @@
 "use client"
 
+import { TextSizeScrubInput, type ScrubVersionRead } from "@/components/chat/video/TextSizeScrubInput"
 import {
   lazy,
   Suspense,
@@ -900,7 +901,7 @@ function VersionArtifactView({
   initialEndSeconds?: number
 }) {
   const { t } = useTranslation()
-  const { projectId, workbench, setSelectedVersionId, openArtifact, citeMention, citeText } =
+  const { projectId, workbench, refresh, openWorkbench, setSelectedVersionId, openArtifact, citeMention, citeText } =
     useWorkbench()
 
   const allVersions = useMemo(() => {
@@ -942,7 +943,7 @@ function VersionArtifactView({
   const [reloadNonce, setReloadNonce] = useState(0)
   const [currentTime, setCurrentTime] = useState(initialStartSeconds ?? 0)
   const [seekTarget, setSeekTarget] = useState<{ seconds: number; nonce: number } | null>(null)
-  const [storyboardLoaded, setStoryboardLoaded] = useState<{ versionId: string; data: StoryboardResponse } | null>(null)
+  const [storyboardLoaded, setStoryboardLoaded] = useState<{ versionId: string; data: StoryboardResponse & ScrubVersionRead } | null>(null)
   const emptyTimeline = activeVersion?.duration_seconds === 0
   const selectedId = activeVersion?.version_id
   const digest = activeVersion?.content_digest
@@ -965,7 +966,7 @@ function VersionArtifactView({
     })
       .then(async (res) => {
         if (!res.ok) return
-        const payload = (await res.json()) as StoryboardResponse
+        const payload = (await res.json()) as StoryboardResponse & ScrubVersionRead
         if (!abort.signal.aborted) {
           setStoryboardLoaded({ versionId: selectedId, data: payload })
         }
@@ -1062,6 +1063,16 @@ function VersionArtifactView({
           ) : null}
         </div>
         <div className="flex items-center gap-1.5">
+          {activeVersion.is_head && storyboardData?.is_current && storyboardData.storyboard && (
+            <TextSizeScrubInput
+              read={storyboardData}
+              onApplied={async (versionId) => {
+                await refresh()
+                openWorkbench({ tab: "player", versionId })
+                window.location.hash = `workbench:version/${versionId}`
+              }}
+            />
+          )}
           {allVersions.length > 1 ? (
             <Select
               size="sm"

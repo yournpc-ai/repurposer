@@ -116,6 +116,7 @@ export interface LandingKeptCopy {
     description: string
     copy: string
     copied: string
+    skill: string
     manual: string
   }
   workflow: {
@@ -171,7 +172,7 @@ const ZH_COPY: LandingKeptCopy = {
   },
   hero: {
     title: "认识 Rookie，\n你的 AI 视频剪辑师",
-    subtitle: "Rookie 在云端剪辑，逐帧检查，直到打磨出高质量成片才会停手。",
+    subtitle: "Rookie 在云端挑选镜头、剪出节奏，和你一起审片、精修，直到你对成片满意。",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
     promoTag: "产品短片",
@@ -430,60 +431,66 @@ const ZH_COPY: LandingKeptCopy = {
     ],
   },
   mcp: {
-    titleLead: "让你的智能体也能剪片。",
-    titleMuted: "通过 Remote MCP 接入 Rookie。",
-    description: "WorkBuddy、Cursor 和 Claude 都能调用 Rookie 的剪辑与合成引擎。在设置中创建 API 密钥，用它替换配置里的 <ROOKIE_API_KEY>，再将配置添加到客户端。",
+    titleLead: "从你的智能体发起剪辑。",
+    titleMuted: "回到 Studio 接着改。",
+    description: "把安装指令发给 Codex，登录 Studio，在设置的 API 密钥中选择「工程剪辑与素材」。用自己的模型额度剪辑视频、添加配乐、预览并在 Studio 继续修改。委托 Rookie 剪辑可能消耗积分。",
     copy: "复制配置",
     copied: "已复制",
+    skill: "查看 Rookie Skill 和 MCP 接入文档",
     manual: "请选中配置并手动复制",
   },
   workflow: {
     titleLead: "指哪，改哪。",
-    titleMuted: "只改你选中的地方，其余保持原样。",
+    titleMuted: "同一帧，前后对照。",
     request: "中间这行换成荧光黄，字再斜一点。其他都别动。",
     reply: "中间这行已改成荧光黄，向右倾斜了 12°。其他文字和声音都没动。",
     versionLabel: "对比精修前后",
     previewLabel: "动态字体",
     details: [
       { title: "画面框选", description: "在预览里框出要改的对象，直接告诉 Rookie 怎么改。" },
-      { title: "按幕更新", description: "Rookie 只重算改动的那一幕。改画面时，声音保持原样。" },
-      { title: "版本回溯", description: "在同一帧切换新旧版本，随时回到之前的剪法。" },
+      { title: "只改一行字", description: "这次只改中间一行字，沿用原来的声音和节奏。" },
+      { title: "版本对比", description: "切换两个版本，对照字形、颜色和位置。" },
     ],
   },
   faq: {
     eyebrow: "常见问题",
     title: "你可能还想知道。",
-    subtitle: "几句实在话，讲清 Rookie 的底层优势、怎么用以及如何接入。",
+    subtitle: "什么时候值得交给 Rookie，怎么接着改，积分花在哪里。",
     items: [
       {
         id: "vs-agents",
-        question: "Rookie 和通用智能体、剪辑插件或文生视频工具有什么区别？",
+        question: "Codex 和 Claude 借助本地工具也能剪视频，为什么还要为 Rookie 付费？",
         answer:
-          "通用智能体可以写脚本或调用剪辑软件，文生视频工具可以生成镜头。Rookie 把实拍、录屏、动态图形和声音放在同一份云端工程里。比如要改产品演示中的一句标题，直接在预览里圈选它，Rookie 只更新这一幕，保留原来的混音和旧版成片。",
+          "如果只差导出，本地工具就够了。Rookie 能帮你省下挑镜头、对齐声画和反复检查的时间。比如做产品演示，Rookie 会让录屏跟上讲解，在人声响起时压低配乐。下次界面更新，你可以回到同一份云端工程，只换那几秒画面，保留原声，对照上一版审片。",
+      },
+      {
+        id: "codex-setup",
+        question: "如何在 Codex 中使用 Rookie 剪视频？",
+        answer: "在 Rookie 的「设置 → API 密钥」中打开接入文档，把安装指令发给 Codex。将密钥保存在宿主环境变量 ROOKIE_API_KEY 中，重新启动后先让 Codex 列出你的 Rookie 项目。连接成功后，可以创建项目并委托 Rookie 剪辑。委托会使用 Rookie 模型，可能消耗积分。",
       },
       {
         id: "experience",
-        question: "不懂剪辑、调色或动效软件，也能做出电影和发布会级效果吗？",
+        question: "不会剪辑，该怎么告诉 Rookie 我的想法？",
         answer:
-          "可以。Rookie 根本没有让人头疼的轨道和剪辑工作台，全程只需发素材、用大白话说想法——比如「人物抠出来叠数据动画、0:08 慢放压在鼓点上，再给高光加一点暖胶片光晕」。开工前 Rookie 会先给完整分幕表请你确认，抠像、跟踪、动态视觉、胶片光学与混音全部在幕后自动完成。",
+          "说说最重要的画面和你想保留的声音就可以。比如「先听见海浪，再从车窗切到海边。朋友笑的那一秒多留一会儿」。看完初剪，直接指出哪一段太快或太慢。",
       },
       {
         id: "material",
-        question: "手头只有链接、文字、零散照片，或者想直接套模板可以吗？",
+        question: "手头只有链接、文稿或几张照片，也能开始吗？",
         answer:
-          "都可以。有实拍、录屏、图片或文稿可以直接上传，做产品片直接贴官网链接即可自动采集品牌色与界面；也可以在 Discover 里选中喜欢的模板，换上自己的照片和文案一键复刻，缺镜头时还能在对话卡片里随时补传或调用免版权实拍图库与原生代码视觉补齐。",
+          "可以。贴上产品网址，让 Rookie 采集网页画面，或从「发现」里选一个模板，换上自己的照片和文案。缺少某个镜头时，可以在对话中补传素材。",
       },
       {
         id: "revision",
-        question: "成片里只有一处不满意，改起来会不会把别的镜头搞乱？",
+        question: "怎么确认改动符合我的要求？",
         answer:
-          "不会。你可以在预览画面上直接框选目标区域或指出具体秒数，只调整那一幕的文字、抠像背景、光晕或节奏。底层采用画面按幕缓存与音频独立缓存，其余镜头与音轨保持原样，历史版本 v1 / v2 完整留档，随时可以对比或回退。",
+          "在预览里框选目标，或给出时间和想保留的内容。修改后回看同一段，检查前后镜头和原声是否衔接。已导出的 MP4 仍对应当时的版本，后续修改会保存在工程里。",
       },
       {
         id: "pricing",
-        question: "什么时候会消耗积分？怎么下载成片？",
+        question: "接入自己的 Agent 后，哪些操作还会消耗 Rookie 积分？",
         answer:
-          "聊想法、对分幕方案和讨论修改意见都免费；实际生成媒体或执行渲染时才按用量消耗积分，动手前会明确展示预估。内测期间按需充值、无需订阅。质检通过后，在对话或右侧审片卡里一键即可下载 1080p MP4。",
+          "你的 Agent 使用自己的额度。通过 MCP 委托剪辑时，Rookie 仍会调用自己的模型，对话可能按用量消耗积分。付费媒体生成和云端导出另计，执行前会有积分预估。内测期间可按需充值，成功导出后在项目中下载 MP4。",
       },
     ],
   },
@@ -513,7 +520,7 @@ const EN_COPY: LandingKeptCopy = {
   hero: {
     title: "Meet Rookie, your\u00a0team’s autonomous video\u00a0editor",
     subtitle:
-      "Rookie edits in the cloud, checks every frame, and won’t stop until it delivers a high-quality final cut.",
+      "Rookie picks the shots and sets the pace. Review the cut together in the cloud and refine it until it feels right.",
     primaryCta: "Get started",
     secondaryCta: "Explore films",
     promoTag: "Product film",
@@ -772,61 +779,66 @@ const EN_COPY: LandingKeptCopy = {
     ],
   },
   mcp: {
-    titleLead: "Bring Rookie to your agent.",
-    titleMuted: "Connect with Remote MCP.",
-    description: "Use Rookie’s editing and compositing engine in WorkBuddy, Cursor or Claude. Create an API key in Settings, replace <ROOKIE_API_KEY> with it and add the configuration to your client.",
+    titleLead: "Start in your agent.",
+    titleMuted: "Keep editing in Studio.",
+    description: "Send the install prompt to Codex. In Studio settings, open API Keys and choose Project editing and media. Use your own model to edit footage, add music and preview the cut. Continue in Studio. Delegating to Rookie may cost credits.",
     copy: "Copy configuration",
     copied: "Copied",
+    skill: "Read the Rookie Skill and MCP setup guide",
     manual: "Select the configuration and copy it manually.",
   },
   workflow: {
     titleLead: "Point to it. Rookie edits it.",
-    titleMuted: "Everything else stays exactly as you left it.",
+    titleMuted: "Compare the same frame before and after.",
     request: "Make just the middle line neon yellow and tilt it a little.",
     reply: "I made it neon yellow with a 12° slant. Everything else is unchanged.",
     versionLabel: "Compare versions",
     previewLabel: "Kinetic typography",
     details: [
       { title: "Select on screen", description: "Draw a box around the object in the preview and tell Rookie what to change." },
-      { title: "Update one scene", description: "Rookie renders just the affected scene. Visual edits leave the audio mix intact." },
-      { title: "Revisit a cut", description: "Compare versions at the same frame and switch back to an earlier cut anytime." },
+      { title: "Change one line", description: "Here, only the middle line changes. The timing and mix stay the same." },
+      { title: "Revisit a cut", description: "Switch between the two versions to check the type, color and position." },
     ],
   },
   faq: {
     eyebrow: "FAQ",
     title: "Short answers.",
-    subtitle: "How Rookie works, why its underlying engine matters, and how to connect.",
+    subtitle: "When to bring in Rookie, how to revise a cut and what costs credits.",
     items: [
       {
         id: "vs-agents",
-        question:
-          "How does Rookie compare with general AI agents, editing plugins and video generators?",
+        question: "If Codex or Claude can edit video with local tools, why pay for Rookie?",
         answer:
-          "General AI agents can script edits or use plugins, and video generators can create shots. Rookie brings footage, screen recordings, graphics and sound into one cloud project. To change a title, select it in the preview. Rookie updates just that scene and keeps the mix and earlier versions intact.",
+          "If you only need an export, local tools are enough. Rookie saves you time choosing takes, syncing sound and reviewing changes. For a product demo, Rookie matches the screen recording to the narration and lowers the music when you speak. When the interface changes, reopen the same cloud project, swap those few seconds of footage, keep the audio and compare both cuts.",
+      },
+      {
+        id: "codex-setup",
+        question: "How do I use Rookie with Codex to edit a video?",
+        answer: "In Rookie, open Settings → API Keys → Documentation and send the install prompt to Codex. Set ROOKIE_API_KEY in the host environment, restart Codex and ask it to list your Rookie projects. Once connected, you can create a project and delegate editing to Rookie. Delegated edits use Rookie models and may cost credits.",
       },
       {
         id: "experience",
-        question: "Do I need to know editing, color grading, or motion software?",
+        question: "How do I describe an edit if I don’t know the terminology?",
         answer:
-          "No. Rookie has no complex timeline or editing workbench to learn—just drop your footage into chat and describe the feel in plain language. Rookie aligns on the scene blueprint first, then handles matting, tracking, optics, motion, and sound automatically behind the scenes.",
+          "Start with what you want people to see and hear. Try “Let us hear the waves before we cut from the car window to the beach. Hold a little longer on my friend laughing.” Watch the first cut and point out anything that feels rushed or slow.",
       },
       {
         id: "material",
         question: "Can I start with just a link, photos, rough clips, or a template?",
         answer:
-          "Yes. Upload footage, screen recordings, photos, or docs, or paste a website URL to capture brand colors and real UI. You can also start from any Discover template and swap in your own photos and copy in one pass—adding missing clips inline or letting Rookie fill gaps with licensed stock and high-frame-rate code visuals.",
+          "Yes. Paste a product URL for Rookie to capture, upload your script or pick a template in Discover and swap in your own photos and copy. You can add missing shots in chat.",
       },
       {
         id: "revision",
-        question: "If I change just one moment, will it break the rest of the video?",
+        question: "How do I check what changed?",
         answer:
-          "No. Box-select a region on the live preview or call out a timestamp to adjust captions, matting backgrounds, film glow, or timing. Scene-level and audio-level caching re-renders only the affected scene in seconds while every other scene and earlier version (v1 / v2) remain untouched.",
+          "Select a region in the preview or give a timestamp and say what to keep. Replay that section to check the surrounding cuts and sound. Each exported MP4 stays tied to its original version as you keep working on the project.",
       },
       {
         id: "pricing",
-        question: "When do I use credits, and how do I download finished films?",
+        question: "What uses Rookie credits when I connect my own agent?",
         answer:
-          "Planning, reviewing storyboards, and discussing edits are free. Rendering or media generation uses credits with an upfront estimate before you run. During beta, top up pay-as-you-go with no subscription, and download verified 1080p MP4s straight from chat or the review pane.",
+          "Your agent uses its own allowance. When you delegate an edit over MCP, Rookie runs its own models, so chat can use Rookie credits. Paid media generation and cloud exports have separate credit estimates before execution. Top up as needed during beta and download the finished MP4 from your project.",
       },
     ],
   },

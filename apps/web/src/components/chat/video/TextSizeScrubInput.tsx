@@ -49,7 +49,7 @@ export function TextSizeScrubInput({
   onApplied,
 }: {
   read: ScrubVersionRead
-  onDraftChange: (draft: { clipId: string; fontSize: number } | null) => void
+  onDraftChange?: (draft: { clipId: string; fontSize: number } | null) => void
   onApplied: (versionId: string) => void
 }) {
   const { t } = useTranslation()
@@ -78,7 +78,7 @@ export function TextSizeScrubInput({
     setFontSize(null)
     setConflicted(false)
     setPreview(null)
-    onDraftChange(null)
+    onDraftChange?.(null)
   }, [read.composition_version_id, onDraftChange])
 
   useEffect(() => {
@@ -114,13 +114,13 @@ export function TextSizeScrubInput({
 
   const cancel = () => {
     setFontSize(null)
-    onDraftChange(null)
+    onDraftChange?.(null)
   }
   const change = (next: number) => {
     if (!selected) return
     const normalized = Math.max(1, Math.min(400, Math.round(next)))
     setFontSize(normalized)
-    onDraftChange({ clipId: selected.clip_id, fontSize: normalized })
+    onDraftChange?.({ clipId: selected.clip_id, fontSize: normalized })
   }
   const apply = async () => {
     if (!selected || !dirty || saving) return

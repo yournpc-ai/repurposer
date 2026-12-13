@@ -80,7 +80,8 @@ async def warm_understanding(project_id: UUID) -> None:
                 return
             assets = [
                 a for a in await list_assets(db, project_id)
-                if not (
+                # An unrelated asset completing later must not enqueue private draft images.
+                if not (a.meta or {}).get("skip_background_understanding") and not (
                     a.type == AssetType.WEB_PAGE
                     and isinstance((a.meta or {}).get("origin"), dict)
                     and (a.meta or {}).get("origin", {}).get("kind") == "capture_plan"

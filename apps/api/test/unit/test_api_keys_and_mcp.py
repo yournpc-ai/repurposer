@@ -4,8 +4,8 @@ import pytest
 from fastapi import HTTPException
 
 from app.platform.api_keys import (
-    API_KEY_PREFIX,
     _MCP_TOOLS,
+    API_KEY_PREFIX,
     _require_session_auth,
     generate_api_key,
     hash_api_key,
@@ -41,6 +41,18 @@ def test_render_public_skill_markdown_contains_endpoints():
     assert "https://api.example.com/api/v1/chat" in md
     assert "https://app.example.com/projects/<project_id>" in md
     assert "Authorization: Bearer $ROOKIE_API_KEY" in md
+    assert "codex mcp add rookie --url https://api.example.com/api/v1/mcp " in md
+    assert "--bearer-token-env-var ROOKIE_API_KEY" in md
+    assert "A 401 requires authorization" in md
+    assert "Never request the key in chat" in md
+    for action in (
+        "read_timeline",
+        "read_media",
+        "write_timeline",
+        "preview_timeline",
+        "register_media",
+    ):
+        assert f"rookie_{action}" in md
 
 
 def test_mcp_tools_catalog_well_formed():
@@ -58,3 +70,24 @@ def test_mcp_tools_catalog_well_formed():
     for tool in _MCP_TOOLS:
         assert tool["description"].strip()
         assert tool["inputSchema"]["type"] == "object"
+
+
+def test_mcp_queries_and_delegation_are_distinct():
+    queries = {
+        "rookie_get_wallet",
+        "rookie_list_projects",
+        "rookie_list_assets",
+        "rookie_list_outputs",
+    }
+    assert {
+        tool["name"]
+        for tool in _MCP_TOOLS
+        if tool.get("annotations", {}).get("readOnlyHint") is True
+    } == queries
+    delegate = next(t for t in _MCP_TOOLS if t["name"] == "rookie_send_instruction")
+    assert "may spend credits" in delegate["description"]
+    assert "zero credits" in delegate["description"]
+    skill = render_public_skill_markdown("https://api.example.com", "https://studio.example.com")
+    assert "zero credits" in skill
+    assert "`completed`" in skill
+    assert "`ready`" not in skill

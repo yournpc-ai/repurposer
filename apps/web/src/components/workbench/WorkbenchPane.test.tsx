@@ -198,6 +198,12 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       tab: "player",
       versionId: "ver-2",
     })
+    expect(parseWorkbenchHref("#workbench:version/ver-2?t=6.25")).toEqual({
+      tab: "player", versionId: "ver-2", startSeconds: 6.25,
+    })
+    expect(parseWorkbenchHref("#workbench:version/ver-2?t=-1")).toBeNull()
+    expect(parseWorkbenchHref("#workbench:asset/asset-1?t=1")).toBeNull()
+    expect(parseWorkbenchHref("#workbench:version/%")).toBeNull()
     expect(parseWorkbenchHref("#workbench:output/out-9")).toEqual({
       tab: "player",
       outputId: "out-9",
