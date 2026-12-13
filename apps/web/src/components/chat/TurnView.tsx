@@ -17,6 +17,7 @@ import { MessageActionBar } from "./rows/MessageActionBar"
 import { FailureCheckpointCard } from "./rows/MetaRow"
 import { UserBubble } from "./rows/UserMessage"
 import { AssistantText } from "./rows/AssistantText"
+import { useTypewriter } from "./useTypewriter"
 import { WorkFold } from "./WorkFold"
 import type { Turn } from "./store/threadReducer"
 
@@ -33,7 +34,11 @@ function CreditTopup({ shortfall }: { shortfall: CreditTopupRequest }) {
   )
 }
 
+/** Public playback renders a scripted turn without submitting feedback or exposing account actions. */
+type TurnPreview = { paused: boolean }
+
 function FinalReply({
+  preview,
   turn,
   hydrated,
   onRetry,
@@ -41,6 +46,7 @@ function FinalReply({
   onDrained,
 }: {
   turn: Turn
+  preview?: TurnPreview
   hydrated: boolean
   onRetry?: () => void
   onFeedbackChange?: (messageId: string, next: MessageFeedbackSummary | null) => void
@@ -54,35 +60,15 @@ function FinalReply({
   const [bulkStreaming, setBulkStreaming] = useState(
     () => !hydrated && !hasWorkDetails && !!reply.streaming && total > 36,
   )
-  const [length, setLength] = useState(() => {
-    const startImmediate =
-      hydrated ||
-      reply.role === "stopped" ||
-      reply.role === "error" ||
-      (!!reply.streaming && !hasWorkDetails && total <= 36)
-    return startImmediate ? total : 0
-  })
-  if (!hydrated && !hasWorkDetails && reply.streaming && !bulkStreaming && total - length > 36) {
-    setBulkStreaming(true)
-  }
   const immediate =
     hydrated ||
     (!!reply.streaming && !hasWorkDetails && !bulkStreaming) ||
     reply.role === "stopped" ||
     reply.role === "error"
-  const drained = immediate || length >= total
-  useEffect(() => {
-    if (immediate) {
-      setLength(total)
-      return
-    }
-    if (drained) return
-    const timer = setInterval(
-      () => setLength((n) => Math.min(total, n + Math.max(2, Math.ceil((total - n) / 10)))),
-      24,
-    )
-    return () => clearInterval(timer)
-  }, [drained, total, immediate])
+  const { length, drained } = useTypewriter(total, { immediate, paused: preview?.paused })
+  if (!hydrated && !hasWorkDetails && reply.streaming && !bulkStreaming && total - length > 36) {
+    setBulkStreaming(true)
+  }
   useEffect(() => {
     if (drained && !reply.streaming) onDrained?.(turn.turn_id)
   }, [drained, reply.streaming, onDrained, turn.turn_id])
@@ -116,7 +102,8 @@ function FinalReply({
       )}
       {reply.role === "final" && turn.status === "completed" && !reply.streaming && drained && (
         <MessageActionBar
-          className="transform-none!"
+          className={preview ? "transform-none! mt-2! mb-0! gap-1" : "transform-none!"}
+          localOnly={!!preview}
           messageId={reply.message_id}
           text={reply.text}
           createdAt={reply.created_at}
@@ -129,6 +116,7 @@ function FinalReply({
 }
 
 export function TurnView({
+  preview,
   turn,
   hydrated,
   isLatestTurn = false,
@@ -139,6 +127,7 @@ export function TurnView({
   onReplyDrained,
 }: {
   turn: Turn
+  preview?: TurnPreview
   hydrated: boolean
   isLatestTurn?: boolean
   onOpen: (id: string) => void
@@ -156,7 +145,7 @@ export function TurnView({
     <article
       data-turn-minimap-id={turn.turn_id}
       data-turn-status={turn.status}
-      className="flex min-w-0 flex-col gap-3"
+      className={preview ? "flex min-w-0 flex-col gap-2 md:gap-1.5" : "flex min-w-0 flex-col gap-3"}
     >
       {user.qa?.length ? (
         <AnsweredQuestion
@@ -168,12 +157,13 @@ export function TurnView({
       ) : (
         <UserBubble
           text={user.text ?? ""}
-          createdAt={new Date(user.at).toISOString()}
+          showActions={!preview}
+          createdAt={preview ? undefined : new Date(user.at).toISOString()}
           assets={messageAssetsFromAttachments(user.assets ?? [])}
           skill={user.skill && skillOptionForReference(user.skill)}
         />
       )}
-      {work && <WorkFold work={work} status={turn.status} hydrated={hydrated} />}
+      {work && <WorkFold work={work} status={turn.status} hydrated={hydrated} paused={preview?.paused} />}
       {delivery && (
         <>
           <AnchorCards outputs={delivery.outputs} onOpen={onOpen} />
@@ -207,6 +197,7 @@ export function TurnView({
       )}
       {turn.final_reply && (
         <FinalReply
+          preview={preview}
           turn={turn}
           hydrated={hydrated}
           onRetry={onRetry}

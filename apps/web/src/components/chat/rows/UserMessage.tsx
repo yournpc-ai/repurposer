@@ -48,12 +48,14 @@ export function UserBubble({
   assets,
   skill,
   createdAt,
+  showActions = true,
   onUndo,
 }: {
   text: string
   assets?: ProjectAsset[]
   skill?: SkillOption
   createdAt?: string
+  showActions?: boolean
   onUndo?: () => void
 }) {
   const { t } = useTranslation()
@@ -97,7 +99,7 @@ export function UserBubble({
         return Number.isNaN(parsed) ? undefined : new Date(parsed).toLocaleString()
       })()
     : undefined
-  const showActionRow = Boolean(relativeTime || text.trim())
+  const showActionRow = showActions && Boolean(relativeTime || text.trim())
 
   return (
     <div className="ui-th-user group/user-msg">

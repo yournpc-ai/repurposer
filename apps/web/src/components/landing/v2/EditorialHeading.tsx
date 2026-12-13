@@ -1,23 +1,24 @@
 import { RackFocusReveal } from "./scroll-motion"
 
-export function EditorialHeading({
-  id,
-  titleLead,
-  titleMuted,
-}: {
+type HeadingProps = {
   id: string
   titleLead: string
   titleMuted: string
-}) {
+}
+
+export function EditorialTitle({ id, titleLead, titleMuted }: HeadingProps) {
+  return (
+    <h2 id={id} className="lv2-chapter-title max-w-[960px]">
+      <span className="block text-foreground">{titleLead}</span>
+      <span className="block text-balance text-[var(--lv2-muted)]">{titleMuted}</span>
+    </h2>
+  )
+}
+
+export function EditorialHeading(props: HeadingProps) {
   return (
     <RackFocusReveal>
-      <h2
-        id={id}
-        className="max-w-[780px] font-display text-[30px] leading-[1.2] font-normal tracking-[-0.03em] md:text-[36px]"
-      >
-        <span className="block text-foreground">{titleLead}</span>
-        <span className="block text-balance text-[var(--lv2-muted)]">{titleMuted}</span>
-      </h2>
+      <EditorialTitle {...props} />
     </RackFocusReveal>
   )
 }

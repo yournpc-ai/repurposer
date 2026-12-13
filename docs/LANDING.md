@@ -1,32 +1,35 @@
 # LANDING — 落地页叙事与当前结构
 
-> Status: 活跃工作文档（2026-12-13）——落地页叙事、视觉体系、媒体与公开入口的唯一事实源；排期只引用 `PROGRESS.md`。
+> Status: 活跃工作文档（2026-12-14）——落地页叙事、视觉体系、媒体与公开入口的唯一事实源；排期只引用 `PROGRESS.md`。
 
 ## 1. 当前结构（Landing V2）
 
-首页（`apps/web/src/routes/index.tsx` + `apps/web/src/components/landing/v2/`）采用 Devin 比例网格（`max-w-[1400px]`、无外侧 1px 竖轨）与**默认深色黑曜石主题（`#111113`，完整支持浅色 `#fcfcfc` 切换）**，自上而下由以下模块构成：
+首页（`apps/web/src/routes/index.tsx` + `apps/web/src/components/landing/v2/`）采用 1400px 最大宽度。首屏自由留白，从样片到 FAQ 使用[章节网格](UI_GUIDELINES.md)（§11）。默认深色主题（`#111113`），支持浅色（`#fcfcfc`）。自上而下由以下模块构成：
 
-`LandingV2Header → LandingV2Hero → StudioShowcaseV2 → FilmsMarquee → EditorialCraftComparison → CrewSection → CapabilitiesBento → PrecisionEditing → RemoteMcpSection → LandingV2Faq → LandingV2Footer`
+`LandingV2Header → LandingV2Hero → StudioShowcaseV2 → FilmsMarquee → CrewSection → CapabilitiesBento → PrecisionEditing → LandingV2Faq → LandingV2Footer`
 
-- **Header（`LandingV2Header.tsx`）**：52px 吸顶磨砂顶栏，左侧 `LogoMark` + Rookie 字标，中间锚点导航（`对话演示 #showcase` / `成片 #films` / `审美对比 #craft` / `核心能力 #capabilities` / `局部精修 #workflow` / `MCP 接入 #mcp` / `常见问题 #faq`），右侧主题/语言切换与登录入口。
-- **首屏与工作台（`LandingV2Hero.tsx`、`StudioShowcaseV2.tsx`）**。首屏介绍 Rookie 的剪辑师身份和交付职责，右侧 16:9 宣传片海报点击后打开播放器。下方工作台演示沿用项目页 affectUI Clean 的侧栏与面板主题，桌面右侧审片窗悬浮在对话窗口上方，手机上下排列。对话复用 ToolCallGroup、ComposerFrame、模型选择和发送控件，模型与深度选择仅在演示内生效。以四个案例（`Stripe 金融交互演示`、`9:16 破框抠像视觉口播`、`3D 字体空间雕塑`、`发现英国高能旅拍蒙太奇`）还原「分幕拍板 + 画面框选定位 + 单幕按幕增量热改 v1/v2」体验，分镜页可确认方案并返回初剪预览，点击“使用提示词”直带 `referenceDemoSlug` 进入 `/home`。
-- **预览性能**。工作台和样片跑马灯按视频元素的实际可见性播放，隐藏布局、离屏副本和后台标签页暂停预览。剪辑对比只用位移、缩放与透明度做循环动画，离屏时暂停。
-- **样片跑马灯（`FilmsMarquee.tsx`）**：直接调用免鉴权公开接口 `GET /api/v1/catalog/showcase-demos` 与 Discover 实时同步（离线/失败时优雅回退至最新 12 支旗舰内置清单，覆盖 `16:9`、`9:16`、`1:1`、`4:5` 全画幅），点击打开带声 Lightbox，根据 `templateId` 或 `templateReference` 标出可复刻的作品，动态展示「拍同款 / 一键用模板」并传递 `{ referenceDemoSlug }` 进入 `/home`。
-- **审美对比（`EditorialCraftComparison.tsx`）**。与幕后班底共用两行标题。两种剪法无外框并排展示，在视口内自动循环，不显示播放开关。每栏时间轴下附一段技术说明。随滚动先淡入常规剪法，再淡入 Rookie，画面、时间轴和说明同步移动。手机端上下排列。系统启用减少动态效果时直接显示静态画面。
-- **专业分工网格（`CrewSection.tsx`）**：6 列错位 2×3 网格展示 6 项核心剪辑分工（导演、空间合成与动态视觉师、节奏与蒙太奇剪辑师、电影调色与排版师、声音与拟音设计师、成片质检师）；每张卡片配备真实 **3D Rotate 硬件 OLED 徽章**。
-- **能力网格（`CapabilitiesBento.tsx`）**。上排左侧以环绕人物的立体文字自动展示前后景遮挡，不设点击入口。右侧以四轨波形、播放指针和同步增益条演示人声出现时的配乐闪避，无音频播放。下排三张卡用带变速曲线的剪辑时间轴、可拖动的同图调色对比和可逐项定位的审片结果展示蒙太奇、电影调色与逐帧质检。调色演示使用样片海报和浏览器滤镜，进入视口时自动扫过一次，手动操作接管分界线。每排画面从屏幕外聚合，落位后淡入标题与说明。能力卡片、章节标题和幕后班底完全离开视口后再次进入时重播入场。
-- **局部精修（`PrecisionEditing.tsx`）**。沿用 `#workflow` 锚点。随滚动，动态字体停在第 8 秒，框选中间一行，浮窗显示修改请求和结果。v1 / v2 在同一帧对比，手动切换后保留用户选择，演示完全离开视口后恢复滚动控制。演示由前端绘制，不调用渲染服务。
-- **Remote MCP（`RemoteMcpSection.tsx`）**。`#mcp` 与设置页共用 Codex 安装提示，另保留 `mcp.json`。公开提示只给 Skill、MCP 地址及环境变量名。用户在 Studio 为新建或已有工程授权剪辑与素材访问，在宿主批准操作。由个人 Agent 发起制作，从版本链接回到 Studio 审片。
+- **Header（`LandingV2Header.tsx`）**：52px 吸顶磨砂顶栏，左侧 `LogoMark` + Rookie 字标，中间锚点导航（`对话演示 #showcase` / `成片 #films` / `幕后班底 #crew` / `核心能力 #capabilities` / `局部精修 #workflow` / `常见问题 #faq`），右侧保留主题、语言与登录入口。
+- **首屏与工作台（`LandingV2Hero.tsx`、`StudioShowcaseV2.tsx`）**。首屏介绍 Rookie 的剪辑师身份和开剪前的创作构思，宣传片以紧凑横卡打开播放器，桌面端与左侧按钮底部对齐，窄屏移至按钮下方并占满内容宽度。工作台背后的时间轴、音频波形、调色曲线与胶片向右缓慢平移，离屏或启用减少动态效果时静止。工作台（`StudioShowcaseV2.tsx`、`showcaseProjects.ts`）按 Stripe、Fortitude、Form、Britain 的顺序自动循环，当前视频播放结束后切换到下一项，点选项目直接从头播放修改版。桌面与 Studio 共用基于 affectUI App Shell 的 StudioSidebar、StudioNavigation 和 ProjectFolderLabel，支持收起侧栏。首页、资产库、预设库和访客行只展示外观，不读取账号或项目。手机使用 affectUI Clean 的 SegmentedControl 切换项目。演示用 showcaseTurns.ts 提供两轮本地 Turn，交给真实的 TurnView 渲染。ComposerFrame 和 ThreadComposerBody 与 Studio 共用，演示输入区只读，附件入口禁用。每个项目立即显示两轮已完成的对话、折叠的 Worked 记录和操作栏，评分仅保留在当前演示。展开记录时暂停成片。工作台不设独立纵向滚动区。桌面右侧悬浮预览和三段编导稿，手机端在项目标签下直接展示预览，再展示对话。点击“使用提示词”带 `referenceDemoSlug` 进入 `/home`。
+- **预览性能**。工作台和样片跑马灯按视频元素的实际可见性播放，隐藏布局、离屏副本和后台标签页暂停预览。
+- **样片跑马灯（`FilmsMarquee.tsx`）**：直接调用免鉴权公开接口 `GET /api/v1/catalog/showcase-demos` 与 Discover 实时同步（离线/失败时优雅回退至最新 12 支旗舰内置清单，覆盖 `16:9`、`9:16`、`1:1`、`4:5` 全画幅），画幅保持原比例和 5px 圆角。片名、类型与读取到的时长列在画面下方。桌面端全宽自动滚动，悬停暂停。手机、触屏和减少动态效果模式支持手动横向浏览。点击打开带声预览，按 Esc 返回。带 `templateId` 或 `templateReference` 的作品提供模板快捷入口，悬停、键盘聚焦和触屏下可见。预览内保留「拍同款 / 一键用模板」，两种入口均传递 `{ referenceDemoSlug }` 进入 `/home`。
+- **幕后班底（`CrewSection.tsx`）**。标题为「Meet Rookie’s crew. / Six perspectives on your story.」。导演、动态设计师、剪辑师、调色师、声音设计师和审片师各用一个具体的剪辑选择说明职责。桌面保持六列错位排列，平板双列，手机单列。六枚设备的外壳与点阵动画分别见 `CrewBadge.tsx` 和 `CrewDisplay.tsx`，交互见 [UI 规范](UI_GUIDELINES.md)。
+- **能力网格（`CapabilitiesBento.tsx`、`StoryPreviews.tsx`）**。标题为「Before the first cut. / There’s a story to find.」。第一排先给创作提案，再邀请访客选择情绪。第二排展示立体文字环绕、可拖动的暖调对比，以及温暖版短片的三个定帧和审片建议。调色使用样片海报和浏览器滤镜，手动操作接管分界线。审片直接展示温暖版在 1.7、3.7、5.7 秒的定帧图。回滚保留手动调色、选中的分镜、配乐和审片时间点。
+  - 创作构思从 Films 中的 `vlog-discover-uk-montage` 选取高地、爱丁堡和热茶三个定帧，重新编排为从冷到暖的导演提案。访客可以选择单个镜头阅读构思，或顺序预览 9 秒分镜。
+  - 情绪叙事使用 Films 中 `product-promo-starbucks-holiday` 的窗边、唱片和礼盒镜头，按不同顺序与节奏重剪，另配三段原创音乐。温暖、俏皮和悬念各 6 秒。浮动监视器播放选中的版本，`scoreEnvelopes.ts` 保存各自音轨按 60 毫秒采样的均方根振幅。默认静音，监视器离开可见区域或切换标签页时暂停并静音。回到画面时保留手动暂停状态。减少动态效果时由访客启动播放。
+  - 图片和短片位于 `apps/web/public/landing/story/`。分镜、短片和审片文字均为预制示例，不能据此承诺线上每次自动生成的结果。
+- **局部精修（`PrecisionEditing.tsx`、`useCutPlayback.ts`）**。标题为「Your call. / Down to the frame.」。`#workflow` 使用程序生成的动画短片《Echo》。向下滚动，播放器停在 4.9 秒，框选即将触水的橙色球并浮出审片意见。随后对照两版结尾，停在 5.3 秒。回滚时收起批注与选框。手动拖动后可在所选时刻切换 v1 / v2，离开演示区后恢复滚动控制。减少动态效果时直接显示静态对照。
+  - `scripts/render_landing_echo.mjs` 生成动画、配乐、缩略图和波形。`apps/web/public/landing/review/echo.mp4` 顺序收录两个预剪的 6 秒版本，共用同一段合成配乐。片名从第 5 秒推迟到第 5.5 秒出现。时间轴仅标记这半秒，音乐波形保持不动。演示使用本地预制视频和批注，不提交审片请求或调用渲染服务。
+- **复制 MCP 提示词（`CopyMcpPrompt.tsx`）**。官网顶栏和手机菜单暂时隐藏此按钮（`SHOW_MCP_PROMPT`）。安装指令可从 Studio 设置中的 API 密钥接入文档复制。
 - **FAQ（`LandingV2Faq.tsx`）**。原生互斥 `<details>` 分组，支持 `#pricing` 哈希自动展开。首问默认展开，回答 Codex 和 Claude 借助本地工具也能剪视频时，为什么还值得为 Rookie 付费。费用项明确外部 Agent 与 Rookie 的用量分开计算。
-- **收尾 CTA 与 Footer（`LandingV2Footer.tsx`）**：纯页面底色上的**裸文字双色大标题**，`Rookie` 套上剪辑软件变换选框（`1920 × 1080 · 60fps` 标签 + 8 控制点 + 指针动画，使用 **1.25px 莫兰迪矿物渐变边框**），下方接真实链接的精简 Footer。
+- **收尾 CTA 与 Footer（`LandingV2Footer.tsx`）**。以「What are you making? / Let’s find the story with Rookie.」邀请访客创作，中英文变换选框均强调「Rookie」。保留开始创作与看真实成片两个入口。
 
 ### 1.1 视觉系统准则（莫兰迪矿物日蚀 + 黑白灰 UI）
 
 详见 `docs/UI_GUIDELINES.md` §11，核心原则如下：
 
 1. **莫兰迪低饱和矿物色系（Morandi / Muted Mineral，严禁紫色）**：所有卡片背景光晕采用混灰降饱和的矿物色（雾苔灰绿、北欧阴天岩蓝、徕卡银灰陶土、干沙陶土橙、锡灰石色），质感柔和耐看、不抢前景内容。
-2. **几何背景（`AtmosphereBackdrop.tsx`）**。五张能力卡片和精修演示各用一种几何剪影，精修使用 `aperture` 倾斜画框。渐变光晕和胶片颗粒按主题缓存。
-3. **前景纯黑白灰 UI + 极少量语义翡翠绿**：Bento 与 Precision Editing 内部软件窗口统一采用完全不透明的 `bg-[var(--lv2-card-bg)]` 与纯黑白灰层级，仅在「通过 / 就绪 / 运行中」极细微状态点或 `✓` 勾处点缀克制的翡翠绿（`emerald-500/600/400`）；全页卡片不铺设大面积鼠标扫光边框。
+2. **几何背景（`AtmosphereBackdrop.tsx`）**。能力区五个工作窗口以柔焦反光和颗粒衬底，控制项均在窗口内。精修的 `aperture` 沿用柔焦灰绿反光。渐变光晕和胶片颗粒按主题缓存。
+3. **前景纯黑白灰 UI + 极少量语义翡翠绿**：Bento 与 Precision Editing 内部软件窗口统一采用完全不透明的 `bg-[var(--lv2-card-bg)]` 与纯黑白灰层级，仅在状态点、时间轴改动区间和 `✓` 勾处点缀克制的翡翠绿（`emerald-500/600/400`）；全页卡片不铺设大面积鼠标扫光边框。
 
 > 下文 §3～§5 保留为早期 V1 叙事与素材来源的历史参考记录；现役公开落地页以 §1 与 `components/landing/v2/` 为准。
 
@@ -39,8 +42,8 @@
 | 页面位置 | 给用户看的证据 |
 |---|---|
 | 样片、剪法对比与声音演示 | 什么时候切镜头、为什么让下个镜头的声音先进入、人声出现时配乐怎样让位。常规剪法是本站自制示意，不代表任何竞品的输出。 |
-| 局部精修 | 用同一帧的两个版本展示只改一行字的效果。描述本例具体保留了什么，避免保证任意修改都不影响其他内容。 |
-| Remote MCP | 用户用宿主模型直接剪辑、上传音视频和图片、预览与接力。账户密钥也能直接剪辑。主动委托 Rookie 代剪会使用 Rookie 模型，可能消耗积分。 |
+| 局部精修 | 在 5.3 秒切换版本，看见原版已切到片名，新版仍在展示触水后的波纹。保留音乐和总时长只描述本例。 |
+| MCP 接入问答 | 用户用宿主模型直接剪辑、上传音视频和图片、预览与接力。账户密钥也能直接剪辑。主动委托 Rookie 代剪会使用 Rookie 模型，可能消耗积分。 |
 | 搜索与指定安装 | 对外唯一正式站点为 [Rookie AI 视频剪辑](https://rookie.neuronworks.co.uk/)。首页正文、FAQ、JSON-LD、canonical、站点地图、robots.txt、llms.txt 和公开 Skill 统一使用完整 HTTPS 地址。分开验收搜索答案是否引用官网与按指定入口安装后是否能操作工程。安装提示只含公开地址与变量名，密钥在宿主侧配置。 |
 | 审片与交付 | 说清抽看的画面、声音检查及版本归属。特定的全片技术检测不等于逐帧人工审阅，示意动画不充当实测回执。 |
 | FAQ 与搜索摘要 | 用更新一小段产品录屏解释何时值得付费。官网、结构化数据与 `llms.txt` 统一使用「Codex、Claude 借助本地工具」等场景描述。具体剪辑产品名称与来源只放在内部竞品研究里。 |
@@ -70,7 +73,7 @@
 **Rookie 追求高质量的成片。** 由创作者决定何时、在哪个平台发布。官网、宣传片和产品介绍的所有语言版本都遵循这一原则。
 
 - **禁止**用「直到成片发布」「直到成片可以直接发布」「打磨到可发布」及 “until your video is ready to publish”“publish-ready” 等同义表述作为品牌承诺或剪辑的完成标准。
-- **首屏用一句话表达对成片质量的追求。** 中英文采用相同的三段式句子，先说云端剪辑，再说逐帧检查，最后强调「直到打磨出高质量成片才会停手」。具体的剪辑判断留给样片和审美对比区展示。
+- **首屏讲创作构思，样片展示成片质量。** 具体剪法留给样片和核心能力区展示。
 - **区分功能和承诺。** 下载、导出、用户主动发布、发布授权及风险提示照实描述。「新品发布会」等内容题材不受影响。
 
 ### 文案与事实边界

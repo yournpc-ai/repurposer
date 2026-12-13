@@ -7,14 +7,12 @@ import { SkipToContent } from "@/components/landing/SkipToContent"
 import { CapabilitiesBento } from "@/components/landing/v2/CapabilitiesBento"
 import { getLandingV2Copy } from "@/components/landing/v2/copy"
 import { CrewSection } from "@/components/landing/v2/CrewSection"
-import { EditorialCraftComparison } from "@/components/landing/v2/EditorialCraftComparison"
 import { FilmsMarquee } from "@/components/landing/v2/FilmsMarquee"
 import { LandingV2Faq } from "@/components/landing/v2/LandingV2Faq"
 import { LandingV2Footer } from "@/components/landing/v2/LandingV2Footer"
 import { LandingV2Header } from "@/components/landing/v2/LandingV2Header"
 import { LandingV2Hero } from "@/components/landing/v2/LandingV2Hero"
 import { StudioShowcaseV2 } from "@/components/landing/v2/StudioShowcaseV2"
-import { RemoteMcpSection } from "@/components/landing/v2/RemoteMcpSection"
 import { PrecisionEditing } from "@/components/landing/v2/PrecisionEditing"
 
 import { SITE_URL } from "@/lib/publicSite"
@@ -140,11 +138,9 @@ function LandingPage() {
           <LandingV2Hero />
           <StudioShowcaseV2 />
           <FilmsMarquee />
-          <EditorialCraftComparison />
           <CrewSection />
           <CapabilitiesBento />
           <PrecisionEditing />
-          <RemoteMcpSection />
           <LandingV2Faq />
         </main>
         <LandingV2Footer />

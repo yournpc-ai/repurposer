@@ -144,6 +144,17 @@ describe("MessageActionBar", () => {
     })
   })
 
+  it("keeps demo ratings local and never prompts for personal feedback", () => {
+    render(<MessageActionBar localOnly messageId="demo" text="Demo" />)
+    for (const name of ["chat.feedback.good", "chat.feedback.bad"]) {
+      const button = screen.getByRole("button", { name })
+      fireEvent.click(button)
+      expect(button.getAttribute("aria-pressed")).toBe("true")
+    }
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(submitMock).not.toHaveBeenCalled()
+  })
+
   it("stays hidden at rest without inline opacity override in revealOnHover mode", () => {
     const twoMinAgo = new Date(Date.now() - 120_000).toISOString()
     const { container } = render(

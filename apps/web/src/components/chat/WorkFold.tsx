@@ -45,7 +45,7 @@ function formatStepSummary(value: unknown, zh: boolean): string {
   return parts.join(" · ")
 }
 
-function RunRow({ run, allowLive = true }: { run: ActionRun; allowLive?: boolean }) {
+function RunRow({ run, allowLive = true, paused }: { run: ActionRun; allowLive?: boolean; paused?: boolean }) {
   const { t, i18n } = useTranslation()
   const zh = (i18n?.language || "").toLowerCase().startsWith("zh")
   const live = allowLive && (run.status === "running" || run.status === "thinking")
@@ -55,7 +55,7 @@ function RunRow({ run, allowLive = true }: { run: ActionRun; allowLive?: boolean
       <ThinkingState
         live={live}
         headerLabel={label}
-        startedAtMs={live ? run.started_at_ms : undefined}
+        startedAtMs={live && !paused ? run.started_at_ms : undefined}
         elapsedLabel={!live ? formatElapsed(run.elapsed_ms) : undefined}
         steps={run.calls.map((c) => {
           const isError = c.status !== "awaiting_approval" && (Boolean(c.error) || c.status === "failed")
@@ -165,7 +165,9 @@ export function WorkFold({
   work,
   status,
   hydrated = true,
+  paused,
 }: {
+  paused?: boolean
   work: NonNullable<Turn["work"]>
   status: Turn["status"]
   hydrated?: boolean
@@ -191,7 +193,7 @@ export function WorkFold({
     const live = status === "working"
     return (
       <ThinkingState live={live} headerLabel={t("chat.thinking")} steps={[]}
-        startedAtMs={live ? work.started_at_ms : undefined}
+        startedAtMs={live && !paused ? work.started_at_ms : undefined}
         elapsedLabel={!live ? formatElapsed(work.elapsed_ms) : undefined} />
     )
   }
@@ -210,7 +212,7 @@ export function WorkFold({
         ))}
         {!work.collapsed && plan}
         {active ? (
-          <RunRow run={active} />
+          <RunRow run={active} paused={paused} />
         ) : !work.collapsed && status === "working" ? (
           <ThinkingState live headerLabel={t("chat.thinking")} steps={[]} />
         ) : null}

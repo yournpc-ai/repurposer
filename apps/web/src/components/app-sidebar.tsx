@@ -1,15 +1,14 @@
-import { Link, useMatch } from "@tanstack/react-router"
-import { Home, Library, PanelLeft, SlidersHorizontal, User } from "@/components/ui/icons"
+import { useMatch } from "@tanstack/react-router"
+import { User } from "@/components/ui/icons"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { AccountConsole } from "@/components/account-console"
 import { CreditsPill } from "@/components/credits/CreditsPill"
-import { LogoMark } from "@/components/LogoMark"
+import { StudioNavigation, StudioSidebar } from "@/components/StudioSidebar"
 import { ProjectConversationsTree, useSidebarProjects } from "@/components/project/ProjectConversationsTree"
 import { Avatar } from "@/components/ui/avatar-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
-import { IconButton } from "@/components/ui/icon-button-clean"
 import { Popover } from "@/components/ui/popover-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -96,37 +95,7 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
       window.removeEventListener("repurposer:toggle-mobile-sidebar", onMobileToggle)
     }
   }, [mobile, mobileOpen, expanded])
-  const nav = (
-    <nav className="flex flex-col gap-1">
-      {(
-        [
-          { to: "/home", label: t("nav.home"), Icon: Home },
-          { to: "/assets", label: t("nav.assets"), Icon: Library },
-          { to: "/presets", label: t("nav.presets"), Icon: SlidersHorizontal },
-        ] as const
-      ).map(({ to, label, Icon }) => (
-        <Tooltip
-          key={to}
-          content={label}
-          side="right"
-          offset={8}
-          delay={200}
-          disabled={mobile || expanded}
-        >
-          <Link
-            to={to}
-            aria-label={label}
-            className="ui-as-side__item"
-            activeProps={{ "aria-current": "page" }}
-            onClick={() => setMobileOpen(false)}
-          >
-            <Icon size={16} />
-            <span className="ui-as-side__label truncate">{label}</span>
-          </Link>
-        </Tooltip>
-      ))}
-    </nav>
-  )
+  const nav = <StudioNavigation expanded={mobile || expanded} onNavigate={() => setMobileOpen(false)} />
   if (mobile)
     return (
       <Dialog
@@ -149,34 +118,7 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
       </Dialog>
     )
   return (
-    <aside className="ui-as-side" data-expanded={expanded}>
-      <div className="flex items-center">
-        <div
-          aria-hidden={!expanded}
-          className={
-            expanded
-              ? "ui-as-side__label flex min-w-0 flex-1 items-center overflow-hidden pl-2"
-              : "ui-as-side__label flex min-w-0 flex-1 items-center overflow-hidden"
-          }
-        >
-          <LogoMark className="size-6" />
-        </div>
-        <Tooltip
-          content={t(expanded ? "a11y.toggleSidebar" : "a11y.openSidebar")}
-          shortcut="⌘B"
-          side="right"
-          offset={8}
-          delay={300}
-        >
-          <IconButton
-            className="ui-as-side__toggle"
-            aria-expanded={expanded}
-            icon={<PanelLeft />}
-            label={t(expanded ? "a11y.toggleSidebar" : "a11y.openSidebar")}
-            onClick={toggle}
-          />
-        </Tooltip>
-      </div>
+    <StudioSidebar expanded={expanded} onToggle={toggle} shortcut="⌘B">
       {nav}
       <ProjectConversationsTree tree={tree}
         projectId={activeProjectId}
@@ -186,6 +128,6 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
       <div className="mt-auto">
         <AccountMenu expanded={expanded} />
       </div>
-    </aside>
+    </StudioSidebar>
   )
 }

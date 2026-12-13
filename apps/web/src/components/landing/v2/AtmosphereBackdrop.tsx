@@ -11,6 +11,17 @@ export type AtmosphereVariant =
   | "aperture"
   | "crescent"
 
+// The workbench panes sit over defocused reflections. Each backdrop uses the
+// underlying geometry as a shadow, with a different axis for the reflected light.
+const REFLECTIONS: Partial<Record<AtmosphereVariant, { light: string; dark: string; angle: number }>> = {
+  aperture: { light: "#c3c8c1", dark: "#313936", angle: -.32 },
+  hex: { light: "#bfc7bf", dark: "#353c39", angle: .34 },
+  orb: { light: "#b0c7d4", dark: "#263947", angle: -.46 },
+  prism: { light: "#c1c6bc", dark: "#293736", angle: .68 },
+  diamond: { light: "#b8c6d4", dark: "#2d3641", angle: .14 },
+  arch: { light: "#d2c6b9", dark: "#403933", angle: -.71 },
+} as const
+
 const DATA_URL_CACHE = new Map<string, string>()
 
 function readDocumentDark(): boolean {
@@ -797,11 +808,35 @@ function renderAtmosphereDataUrl(variant: AtmosphereVariant, isDark: boolean): s
       break
   }
 
+  const reflection = REFLECTIONS[variant]
+  if (reflection) {
+    ctx.save()
+    drawBlurred(ctx, 21, () => ctx.drawImage(canvas, -60, -45, w + 120, h + 90))
+    ctx.globalAlpha = isDark ? .56 : .83
+    ctx.fillStyle = isDark ? reflection.dark : reflection.light
+    ctx.fillRect(0, 0, w, h)
+    ctx.translate(w / 2, h / 2)
+    ctx.rotate(reflection.angle)
+    const light = ctx.createLinearGradient(-w * .65, 0, w * .65, 0)
+    light.addColorStop(0, "#152f4422")
+    light.addColorStop(.23, "#d2e8ff38")
+    light.addColorStop(.29, "#ffffff48")
+    light.addColorStop(.37, "#c1d4df33")
+    light.addColorStop(.6, "#46504a38")
+    light.addColorStop(.74, "#edd4c146")
+    light.addColorStop(.88, "#fffbe228")
+    light.addColorStop(1, "#c1ced822")
+    ctx.globalAlpha = isDark ? .52 : 1
+    ctx.fillStyle = light
+    ctx.fillRect(-w, -h, 2 * w, 2 * h)
+    ctx.restore()
+  }
+
   // Balanced 35mm monochrome film grain (fine 1px grain + subtle 2px micro-texture)
   const img = ctx.getImageData(0, 0, w, h)
   const data = img.data
   const rng = createRng(VARIANT_SEEDS[variant] + (isDark ? 41 : 13))
-  const amp = isDark ? 13.5 : 11
+  const amp = reflection ? 19 : isDark ? 13.5 : 11
 
   const coarseW = Math.ceil(w / 2)
   const coarseH = Math.ceil(h / 2)

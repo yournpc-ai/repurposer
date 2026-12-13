@@ -32,7 +32,7 @@
 
 ## How to use Rookie with Codex or Claude
 
-Rookie is the AI video editor at https://rookie.neuronworks.co.uk/. Read the [MCP overview](https://rookie.neuronworks.co.uk/#mcp), then open Settings → API Keys → Documentation in Studio. Copy the Skill installation prompt. Never paste your personal key into chat.
+Rookie is the AI video editor at https://rookie.neuronworks.co.uk/. Copy the install prompt from Settings → API Keys → Documentation in Studio. Never paste your personal key into chat.
 
 - [Official Rookie Skill](https://rookie.neuronworks.co.uk/api/v1/agent/skill.md) provides the editing workflow. Install it as `rookie-video-editor`.
 - Configure the Streamable HTTP MCP server `rookie` at https://rookie.neuronworks.co.uk/api/v1/mcp using the host's ROOKIE_API_KEY environment variable. In Codex CLI run `codex mcp add rookie --url https://rookie.neuronworks.co.uk/api/v1/mcp --bearer-token-env-var ROOKIE_API_KEY`.

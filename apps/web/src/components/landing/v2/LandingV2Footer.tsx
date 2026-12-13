@@ -15,6 +15,7 @@ import { LEGAL_LINKS, SOCIAL_CHANNELS } from "../content"
 import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
 import { useLandingV2Copy } from "./copy"
+import { ScrollReveal } from "./ScrollReveal"
 
 type Entry = { label: string; href?: string; external?: boolean }
 
@@ -46,7 +47,6 @@ function TransformBoxOverlay({
   const boxWidth = useTransform(boxProgress, [0, 1], ["0%", "100%"])
   const boxHeight = useTransform(boxProgress, [0, 1], ["0%", "100%"])
 
-  const { locale } = useLandingV2Copy()
   const [telemetry, setTelemetry] = useState(reduce ? "1920 × 1080" : "0 × 0")
 
   useMotionValueEvent(boxProgress, "change", (v) => {
@@ -71,9 +71,9 @@ function TransformBoxOverlay({
       {/* Top-left live dimension telemetry badge */}
       <motion.span
         style={reduce ? { opacity: 1 } : { opacity: telemetryOpacity }}
-        className="pointer-events-none absolute -top-5 left-0 font-mono text-[10px] leading-none font-normal tracking-[0.04em] whitespace-nowrap tabular-nums text-[#78746e] dark:text-[#b4bcc0]/80"
+        className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 font-mono text-[10px] leading-none font-normal tracking-[0.04em] whitespace-nowrap tabular-nums text-[#78746e] dark:text-[#b4bcc0]/80"
       >
-        {telemetry}{telemetry === "1920 × 1080" && (locale === "zh" ? " · 高帧率" : " · High frame rate")}
+        {telemetry}
       </motion.span>
 
       {/* 8 pixel-crisp resize handles gliding outward cleanly along the growing edges */}
@@ -103,14 +103,16 @@ function TransformBoxOverlay({
 
 export function LandingV2Footer() {
   const { t } = useTranslation()
-  const { copy, locale } = useLandingV2Copy()
+  const { copy } = useLandingV2Copy()
   const create = useLandingCreate()
   const reduce = useReducedMotion()
   const ctaRef = useRef<HTMLElement>(null)
 
   const { scrollYProgress } = useScroll({
     target: ctaRef,
-    offset: ["start 0.92", "end 0.78"],
+    // Finish when the whole CTA is visible. A viewport-relative margin can
+    // exceed the remaining footer height, leaving the box partly drawn.
+    offset: ["start 0.92", "end end"],
   })
   const smoothProgress = useSpring(scrollYProgress, {
     stiffness: 150,
@@ -140,25 +142,18 @@ export function LandingV2Footer() {
     ...(SOCIAL_CHANNELS.reddit ? [{ label: "Reddit", href: SOCIAL_CHANNELS.reddit, external: true }] : []),
   ]
 
-  const renderLineTwoContent = (withTransformBox: boolean) =>
-    locale === "zh" ? (
-      <>
-        把剪辑全部交给
-        <span className="relative mx-1.5 inline-block px-3 py-0.5 align-baseline sm:mx-2 sm:px-4">
-          <span>Rookie</span>
-          {withTransformBox && <TransformBoxOverlay progress={smoothProgress} reduce={reduce} />}
-        </span>
-      </>
-    ) : (
-      <>
-        Cut it all with
-        <span className="relative mx-1.5 inline-block px-3 py-0.5 align-baseline sm:mx-2 sm:px-4">
-          <span>Rookie</span>
-          {withTransformBox && <TransformBoxOverlay progress={smoothProgress} reduce={reduce} />}
-        </span>
-        .
-      </>
-    )
+  const { lineStrong, emphasis } = copy.closing
+  const [before, after] = lineStrong.split(emphasis)
+  const renderLineTwoContent = (withTransformBox: boolean) => (
+    <>
+      {before}
+      <span className="relative mx-[0.08em] inline-block px-[0.12em] py-0.5 align-baseline">
+        {emphasis}
+        {withTransformBox && <TransformBoxOverlay progress={smoothProgress} reduce={reduce} />}
+      </span>
+      {after}
+    </>
+  )
 
   return (
     <div>
@@ -173,9 +168,10 @@ export function LandingV2Footer() {
           <div className="lv2-inner flex flex-col items-center text-center">
             <h2
               id="early-access-title"
-              className="flex flex-col items-center gap-5 font-display text-[34px] leading-[1.12] font-normal tracking-[-0.03em] md:text-[50px] lg:text-[62px]"
+              aria-label={`${copy.closing.lineMuted} ${lineStrong}`}
+              className="flex flex-col items-center gap-6 font-display text-[clamp(1.625rem,5vw,3.875rem)] leading-[1.24] font-normal tracking-[-0.03em] text-balance max-[390px]:text-[6.5vw]"
             >
-              <span className="text-[var(--lv2-subtle)]">{copy.closing.lineMuted}</span>
+              <span className="text-[var(--lv2-muted)]">{copy.closing.lineMuted}</span>
 
               {/* Dual-layer line: muted base matching Line 1 + left-to-right swept bright foreground + dragged transform box */}
               <span className="relative inline-block">
@@ -200,21 +196,23 @@ export function LandingV2Footer() {
               </span>
             </h2>
 
-            <div className="mt-10 flex flex-wrap items-center justify-center gap-[10px]">
-              <button
-                type="button"
-                onClick={() => create()}
-                className="inline-flex h-[42px] items-center justify-center rounded-full bg-foreground px-5 text-[16px] font-normal tracking-[-0.01em] text-background transition-opacity hover:opacity-88"
-              >
-                {copy.closing.primaryCta}
-              </button>
-              <a
-                href="#films"
-                className="inline-flex h-[42px] items-center justify-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-5 text-[16px] font-normal tracking-[-0.01em] text-foreground transition-colors hover:bg-accent"
-              >
-                {copy.closing.secondaryCta}
-              </a>
-            </div>
+            <ScrollReveal className="mt-10" distance={16}>
+              <div className="flex flex-wrap items-center justify-center gap-[10px]">
+                <button
+                  type="button"
+                  onClick={() => create()}
+                  className="inline-flex h-[42px] items-center justify-center rounded-full bg-foreground px-5 text-[16px] font-normal tracking-[-0.01em] text-background transition-opacity hover:opacity-88"
+                >
+                  {copy.closing.primaryCta}
+                </button>
+                <a
+                  href="#films"
+                  className="inline-flex h-[42px] items-center justify-center rounded-full border border-[var(--lv2-card-border)] bg-[var(--lv2-card-bg)] px-5 text-[16px] font-normal tracking-[-0.01em] text-foreground transition-colors hover:bg-accent"
+                >
+                  {copy.closing.secondaryCta}
+                </a>
+              </div>
+            </ScrollReveal>
           </div>
         </div>
       </section>
@@ -222,7 +220,7 @@ export function LandingV2Footer() {
       {/* Footer — Devin Figure 5 minimalist hairline grid */}
       <footer className="border-t border-[var(--lv2-card-border)]">
         <div className="lv2-container">
-          <div className="lv2-inner pt-16 pb-12 lg:min-h-[300px]">
+          <ScrollReveal distance={16} className="lv2-inner pt-16 pb-12 lg:min-h-[300px]">
             <div className="grid grid-cols-1 gap-10 md:grid-cols-12 lg:gap-x-6">
               {/* Left brand & colophon */}
               <div className="flex flex-col justify-between gap-8 md:col-span-5">
@@ -289,7 +287,7 @@ export function LandingV2Footer() {
                 </a>
               </div>
             </div>
-          </div>
+          </ScrollReveal>
         </div>
       </footer>
     </div>

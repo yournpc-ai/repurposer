@@ -21,6 +21,9 @@ vi.mock("@/lib/showcase", async (importOriginal) => {
 
 beforeEach(() => {
   mockCreate.mockReset()
+  // jsdom has no native modal lifecycle.
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
   vi.mocked(fetchShowcaseDemos).mockRejectedValue(new Error("offline test fallback"))
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined)
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
@@ -41,6 +44,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal")
+  Reflect.deleteProperty(HTMLDialogElement.prototype, "close")
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -75,6 +80,23 @@ describe("FilmsMarquee", () => {
     expect(vi.mocked(HTMLMediaElement.prototype.pause).mock.contexts).toContain(videos[0])
   })
 
+  it("shows the media duration outside the picture and excludes loop copies from keyboard navigation", () => {
+    const { container } = render(
+      <I18nextProvider i18n={createI18n("en")}>
+        <FilmsMarquee />
+      </I18nextProvider>,
+    )
+    const card = screen.getByRole("button", { name: /Watch film: KOVA ONE/ })
+    const video = card.querySelector("video")!
+    expect(card.textContent).not.toContain("--:--")
+    Object.defineProperty(video, "duration", { configurable: true, value: 67.8 })
+    fireEvent.durationChange(video)
+    expect(card.textContent).toContain("1:08")
+    expect(video.parentElement?.textContent).not.toContain("1:08")
+    const duplicate = container.querySelector('.lv2-film[aria-hidden="true"] button')
+    expect(duplicate?.getAttribute("tabindex")).toBe("-1")
+  })
+
   it("opens portaled sound-on lightbox when a fallback film card is clicked and closes on Escape", () => {
     render(
       <I18nextProvider i18n={createI18n("en")}>
@@ -83,6 +105,7 @@ describe("FilmsMarquee", () => {
     )
 
     const cards = screen.getAllByRole("button", { name: /Watch film: Shaders/i })
+    cards[0].scrollIntoView = vi.fn()
     fireEvent.click(cards[0])
 
     const dialog = screen.getByRole("dialog", { name: "Shaders — Where Agents Ship Magic" })
@@ -91,7 +114,8 @@ describe("FilmsMarquee", () => {
     expect(video?.controls).toBe(true)
     expect(video?.muted).toBe(false)
 
-    fireEvent.keyDown(window, { key: "Escape" })
+    fireEvent(dialog, new Event("cancel", { cancelable: true }))
+    expect(document.activeElement).toBe(cards[0])
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
@@ -125,10 +149,15 @@ describe("FilmsMarquee", () => {
     const cards = await waitFor(() =>
       screen.getAllByRole("button", { name: /Watch film: Live Discover Exclusive Template/i }),
     )
-    expect(cards[0].querySelector("span")?.textContent).toBe("Template")
+    expect(cards).toHaveLength(1)
+    expect(cards[0].textContent).toContain("Template")
+    fireEvent.click(screen.getByRole("button", { name: "Use template: Live Discover Exclusive Template" }))
+    expect(mockCreate).toHaveBeenCalledWith({ referenceDemoSlug: "holiday-2026-story-journal" })
+    expect(screen.queryByRole("dialog")).toBeNull()
+    mockCreate.mockClear()
     fireEvent.click(cards[0])
 
-    const cta = screen.getByRole("button", { name: /Use template/i })
+    const cta = screen.getByRole("button", { name: "Use template" })
     fireEvent.click(cta)
     expect(mockCreate).toHaveBeenCalledWith({ referenceDemoSlug: "holiday-2026-story-journal" })
   })

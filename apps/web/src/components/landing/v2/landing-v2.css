@@ -1,34 +1,87 @@
-/* Scoped layout & surface helpers for Landing V2 (Devin-proportioned geometry,
- * full Light + Dark theme support via native Rookie tokens). */
-
-.lv2-container {
-  width: 100%;
-  max-width: 1400px;
-  margin-inline: auto;
-  padding-inline: 20px;
+/* Shared page margins. The chapter rules sit 16px outside the text column. */
+.lv2-page {
+  --lv2-page-width: 1400px;
+  --lv2-gutter: 20px;
+  --lv2-inset: 0px;
+  --lv2-rule: rgb(0 0 0 / 6%);
 }
 
 @media (min-width: 768px) {
-  .lv2-container {
-    padding-inline: 40px;
+  .lv2-page {
+    --lv2-gutter: 40px;
   }
 }
 
 @media (min-width: 1024px) {
-  .lv2-container {
-    padding-inline: 60px;
+  .lv2-page {
+    --lv2-gutter: 60px;
+    --lv2-inset: 16px;
   }
 }
 
-/* Inner alignment inset matching Devin's lg:px-4 rail padding without visible rails */
+.lv2-container,
+.lv2-chapter-body {
+  width: 100%;
+  max-width: var(--lv2-page-width);
+  margin-inline: auto;
+  padding-inline: var(--lv2-gutter);
+}
+
 .lv2-inner {
   width: 100%;
+  padding-inline: var(--lv2-inset);
 }
 
-@media (min-width: 1024px) {
-  .lv2-inner {
-    padding-inline: 16px;
+/* Single-wrapper equivalent of .lv2-container > .lv2-inner. */
+.lv2-chapter-body {
+  padding-inline: calc(var(--lv2-gutter) + var(--lv2-inset));
+}
+
+.lv2-chapter {
+  position: relative;
+  isolation: isolate;
+  border-top: 1px solid var(--lv2-rule);
+  padding-block: clamp(48px, 6vw, 72px);
+  scroll-margin-top: 52px;
+  --lv2-heading-gap: clamp(32px, 3.5vw, 44px);
+}
+
+.lv2-chapter:last-child {
+  border-bottom: 1px solid var(--lv2-rule);
+}
+
+@media (min-width: 768px) {
+  .lv2-chapter::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    inset-block: 0;
+    inset-inline: max(0px, (100% - var(--lv2-page-width)) / 2);
+    margin-inline: calc(var(--lv2-gutter) + var(--lv2-inset) - 16px);
+    border-inline: 1px solid var(--lv2-rule);
   }
+}
+
+.lv2-chapter-title {
+  font-family: var(--font-sans);
+  font-size: clamp(1.625rem, 3vw, 2.25rem);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+
+.lv2-chapter-description {
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--lv2-muted);
+}
+
+.lv2-feature-title {
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
 }
 
 /* Pure crisp editorial canvas for Landing V2 in both themes */
@@ -57,6 +110,7 @@
 
 .dark .lv2-page,
 [data-theme="dark"] .lv2-page {
+  --lv2-rule: rgb(255 255 255 / 8%);
   --background: #111113;
   --landing-background: #111113;
   --lv2-ink: #f4f4f5;
@@ -75,6 +129,96 @@
     0 0 0 1px rgba(255, 255, 255, 0.13),
     0 32px 84px -16px rgba(0, 0, 0, 0.85),
     0 10px 28px -6px rgba(0, 0, 0, 0.6);
+}
+
+/* Keep the trailer on the same baseline as the actions. */
+.lv2-trailer {
+  background: linear-gradient(112deg, #b4b5b2, #e4e4df 42%, #c6c7c3 95%);
+  color: #191919;
+  box-shadow: inset 0 1px 2px #fff9, inset 0 -1px 2px #0003;
+}
+
+.lv2-trailer-frame {
+  height: clamp(56px, 6vw, 72px);
+  background: #080808;
+  padding-block: 6px;
+}
+
+.lv2-trailer-frame::after {
+  content: "";
+  position: absolute;
+  inset: 3px 6px;
+  background: repeating-linear-gradient(90deg, #fff6 0 3px, transparent 3px 7px);
+  mask: linear-gradient(black 2px, transparent 2px calc(100% - 2px), black calc(100% - 2px));
+}
+
+/* Studio owns its viewport. The embedded preview must always scroll with the page. */
+#showcase .ui-as-main {
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+
+#showcase .lv2-projects[data-expanded="true"] {
+  width: min(18cqw, 240px);
+}
+
+@media (max-width: 1023px) {
+  #showcase .lv2-projects {
+    display: none;
+  }
+}
+
+.lv2-cut-seek {
+  appearance: none;
+  height: 28px;
+  background: linear-gradient(to right, var(--lv2-ink) var(--played), var(--border-strong) var(--played)) center / 100% 3px no-repeat;
+}
+
+.lv2-cut-seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--lv2-ink);
+}
+
+.lv2-cut-seek::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--lv2-ink);
+}
+
+/* One extra tile keeps the moving strip seamless at any viewport width. */
+.lv2-edit-reel {
+  --reel-width: clamp(1280px, 100vw, 1520px);
+  width: calc(100% + var(--reel-width));
+  background: url("/gallery/showcase/edit-reel.svg") repeat-x left top / var(--reel-width) auto;
+  opacity: 0.76;
+  mask: linear-gradient(black 65%, transparent 88%);
+}
+
+.dark .lv2-edit-reel,
+[data-theme="dark"] .lv2-edit-reel {
+  opacity: 0.42;
+}
+
+@media (max-width: 767px) {
+  .lv2-edit-reel {
+    --reel-width: 860px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lv2-edit-reel {
+    animation: lv2-reel-drift 100s linear infinite;
+  }
+}
+
+@keyframes lv2-reel-drift {
+  from { transform: translateX(calc(-1 * var(--reel-width))); }
+  to { transform: translateX(0); }
 }
 
 /* Header subtle sticky backdrop */
@@ -274,54 +418,52 @@
   opacity: 0.56;
 }
 
-/* 3D-Rotating Hardware Crew Badges */
+/* Crew keeps a fixed hit area while the cartridge tilts inside it. */
 .lv2-badge-stage {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
   perspective: 720px;
-}
-
-@keyframes lv2-badge-sway {
-  0%, 100% {
-    transform: rotateX(4deg) rotateY(-8deg) translateZ(0px);
-  }
-  50% {
-    transform: rotateX(-5deg) rotateY(8deg) translateZ(0px);
-  }
+  border-radius: 5px;
+  background: var(--lv2-well);
+  box-shadow: inset 0 0 0 1px var(--lv2-rule);
+  user-select: none;
 }
 
 .lv2-badge-3d {
-  --rx: 0deg;
-  --ry: 0deg;
-  --gx: 50%;
-  --gy: 18%;
-  transform-style: preserve-3d;
-  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+  position: relative;
+  width: 82%;
+  pointer-events: none;
 }
 
-.lv2-badge-3d--idle {
-  animation: lv2-badge-sway 6.8s ease-in-out infinite;
-}
-
-.lv2-badge-3d[data-hovered="true"] {
-  animation: none;
-  transform: rotateX(var(--rx)) rotateY(var(--ry)) scale3d(1.045, 1.045, 1.045);
-  transition: transform 110ms ease-out;
+.lv2-badge-3d svg {
+  display: block;
+  width: 100%;
+  filter: drop-shadow(0 2px 1px rgb(0 0 0 / 18%)) drop-shadow(0 6px 6px rgb(0 0 0 / 17%));
 }
 
 .lv2-badge-glare {
+  position: absolute;
+  inset: 16% 18% 23%;
+  border-radius: 14%;
   opacity: 0;
-  transition: opacity 220ms ease;
-  background: radial-gradient(
-    90px circle at var(--gx) var(--gy),
-    rgba(255, 255, 255, 0.26),
-    rgba(186, 238, 255, 0.08) 45%,
-    transparent 74%
-  );
-  mix-blend-mode: screen;
+  background: radial-gradient(circle at var(--gx, 50%) var(--gy, 15%), rgb(255 255 255 / 19%), transparent 65%);
 }
 
-.lv2-badge-3d[data-hovered="true"] .lv2-badge-glare {
-  opacity: 1;
+@media (prefers-reduced-motion: no-preference) {
+  .lv2-badge-3d {
+    transition: transform 380ms cubic-bezier(.22, 1, .36, 1);
+  }
+  .lv2-badge-glare {
+    transition: opacity 220ms ease;
+  }
+  .lv2-badge-stage[data-active="true"] .lv2-badge-3d {
+    transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateZ(12px);
+    transition-duration: 135ms;
+  }
+  .lv2-badge-stage[data-active="true"] .lv2-badge-glare {
+    opacity: 1;
+  }
 }
 
 /* Subtle micro-motion for video-editor illustrations */
@@ -522,6 +664,18 @@
   );
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .lv2-faq-item {
+    transition: opacity 360ms ease-out, transform 440ms cubic-bezier(.22, 1, .36, 1);
+  }
+  [data-edge] > .lv2-faq-item:not(:focus-within) {
+    opacity: 0;
+    transform: translateY(12px);
+    transition: none;
+  }
+  [data-edge="top"] > .lv2-faq-item:not(:focus-within) { transform: translateY(-12px); }
+}
+
 /* Active FAQ open item: 1px ice-cyan hairline beam + left glowing anchor dot */
 .lv2-faq-item {
   position: relative;
@@ -597,8 +751,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lv2-playhead-glide,
-  .lv2-connector-pulse,
-  .lv2-badge-3d--idle {
+  .lv2-connector-pulse {
     animation: none;
   }
   .lv2-spotlight::before,
@@ -607,38 +760,85 @@
   }
 }
 
-/* Films Marquee seamless scroll */
+/* The image defines each column. Captions sit outside the picture. */
+.lv2-film {
+  --frame-height: clamp(200px, 20vw, 288px);
+}
+
+.lv2-film-frame {
+  height: var(--frame-height);
+}
+
+.lv2-film > button:focus-visible .lv2-film-frame {
+  outline: 2px solid var(--lv2-ink);
+  outline-offset: 2px;
+}
+
+.lv2-film-action {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 94%);
+  color: #111113;
+  box-shadow: 0 1px 8px rgb(0 0 0 / 12%);
+}
+
+.lv2-film-play {
+  inset: 0;
+  margin: auto;
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+}
+
+.lv2-film-template {
+  top: calc(var(--frame-height) - 46px);
+  right: 8px;
+  height: 36px;
+  grid-auto-flow: column;
+  gap: 4px;
+  padding-inline: 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+  .lv2-film-action {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .lv2-film:is(:hover, :focus-within) .lv2-film-action {
+    opacity: 1;
+  }
+
+  .lv2-film:is(:hover, :focus-within) .lv2-film-template {
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lv2-film-action {
+    transition: opacity 160ms ease-out;
+  }
+}
+
 .lv2-marquee-mask {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent,
-    black 4%,
-    black 96%,
-    transparent
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    black 4%,
-    black 96%,
-    transparent
-  );
+  overflow: clip;
+  padding-block: 4px;
+  mask-image: linear-gradient(to right, transparent, black 3%, black 97%, transparent);
 }
 
 @keyframes lv2-marquee-left {
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    transform: translate3d(-50%, 0, 0);
-  }
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
 }
 
 .lv2-marquee-track {
   display: flex;
   width: max-content;
-  animation: lv2-marquee-left 48s linear infinite;
-  will-change: transform;
+  animation: lv2-marquee-left 64s linear infinite;
 }
 
 .lv2-marquee-track[data-paused="true"],
@@ -646,118 +846,427 @@
   animation-play-state: paused;
 }
 
-@media (prefers-reduced-motion: reduce) {
+/* Native scrolling keeps keyboard focus and touch gestures in the visible rail. */
+.lv2-marquee-mask:has(:focus-visible) {
+  mask-image: none;
+  overflow-x: auto;
+}
+
+.lv2-marquee-track:has(:focus-visible) {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce), (hover: none), (max-width: 639px) {
+  .lv2-marquee-mask {
+    overflow-x: auto;
+    mask-image: none;
+    padding-inline: 20px;
+  }
+
   .lv2-marquee-track {
     animation: none;
+    padding-right: 0;
+  }
+
+  .lv2-film[aria-hidden] {
+    display: none;
+  }
+
+  .lv2-film {
+    --frame-height: min(200px, 50vw);
+  }
+
+  .lv2-film-template {
+    right: 4px;
+    padding-inline: 6px;
+  }
+
+  .lv2-film-template svg {
+    display: none;
+  }
+
+  .lv2-film-play {
+    inset: 8px 8px auto auto;
+    width: 32px;
+    height: 32px;
   }
 }
 
-/* One timeline for both cuts. Animate only composited properties, including
-   the full-width playhead carriers so they travel without relayout. */
-.lv2-craft [data-craft-motion] {
-  animation: var(--craft-motion) 4.4s linear -2.55s infinite;
-}
-.lv2-craft[data-paused="true"] [data-craft-motion] {
-  animation-play-state: paused;
-}
-[data-craft-motion="photo"] { --craft-motion: lv2-craft-fade; --fade-floor: 0.45; }
-[data-craft-motion="caption"] { --craft-motion: lv2-craft-fade; }
-[data-craft-motion="playhead"] { --craft-motion: lv2-craft-playhead; }
-[data-craft-motion="sweep"] { --craft-motion: lv2-craft-sweep; }
-[data-craft-motion="type"] { --craft-motion: lv2-craft-type; }
-[data-craft-motion="subject"] { --craft-motion: lv2-craft-subject; transform-origin: bottom center; }
-[data-craft-motion="subtitle"] { --craft-motion: lv2-craft-subtitle; }
-
-@keyframes lv2-craft-fade {
-  0%, 100% { opacity: var(--fade-floor, 0); }
-  22%, 84% { opacity: 1; }
-}
-@keyframes lv2-craft-playhead {
-  from { transform: translateX(0); }
-  to { transform: translateX(100%); }
-}
-@keyframes lv2-craft-sweep {
-  from { transform: translateX(-60%); }
-  to { transform: translateX(300%); }
-}
-@keyframes lv2-craft-type {
-  0% { transform: translateX(44px); opacity: 0.25; animation-timing-function: cubic-bezier(.16, 1, .3, 1); }
-  34% { transform: translateX(-5.44px); opacity: 1; }
-  100% { transform: translateX(-16px); opacity: 1; }
-}
-@keyframes lv2-craft-subject {
-  0% { transform: translateX(-3.85px) scale(1.02); animation-timing-function: cubic-bezier(.16, 1, .3, 1); }
-  34% { transform: translateX(-1.23px) scale(1.0685); }
-  100% { transform: translateX(3.85px) scale(1.085); }
-}
-@keyframes lv2-craft-subtitle {
-  0% { opacity: 0; animation-timing-function: cubic-bezier(.16, 1, .3, 1); }
-  34%, 100% { opacity: 1; }
-}
-
-/* The two outer shots enter from the sides. The middle one rises into the gap. */
-@media (prefers-reduced-motion: no-preference) {
-  .lv2-capability {
-    --flight: 820ms;
-    --origin: translate3d(-100vw, 5vh, 0);
-  }
-  .lv2-capability[data-from="right"] { --origin: translate3d(100vw, 5vh, 0); }
-  .lv2-capability[data-from="below"] { --origin: translate3d(0, 100vh, 0); }
-
-  .lv2-capability[data-entered="false"]:not(:focus-within) .lv2-capability-art {
-    opacity: 0;
-    pointer-events: none;
-  }
-  .lv2-capability[data-entered="false"]:not(:focus-within) .lv2-capability-copy {
-    opacity: 0;
-  }
-  .lv2-capability[data-entered="true"] .lv2-capability-art {
-    animation: lv2-assemble var(--flight) cubic-bezier(.22, 1, .36, 1);
-  }
-  .lv2-capability[data-entered="true"] .lv2-capability-copy {
-    animation: lv2-caption-in 420ms ease-out var(--flight) backwards;
-  }
-}
-
-@keyframes lv2-assemble {
-  from { transform: var(--origin); }
-  to { transform: translate3d(0, 0, 0); }
-}
-@keyframes lv2-caption-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* A single editable title over four fixed lines at the same timecode. */
-.lv2-type-frame {
-  container-type: inline-size;
+/* The two title layers share a baseline as the lettering passes behind the portrait. */
+.lv2-craft-frame {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  container-type: inline-size;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: 8px;
-  background: #0b0b0b;
+  border-radius: 5px;
+  background: radial-gradient(ellipse at 43% 76%, #ddcbb8, #9c9187 56%, #665e58);
+  color: #fffdf6;
+}
+
+.lv2-craft-frame img {
+  position: absolute;
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+  transform-origin: 50% 3%;
+}
+
+.lv2-craft-frame > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 800 22cqw/1 var(--font-sans);
+  letter-spacing: -0.075em;
+  padding-right: 0.075em;
+  transform: translateY(25%) scale(0.91);
+}
+
+.lv2-craft-frame > .lv2-craft-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10cqw;
+}
+
+.lv2-craft-back,
+.lv2-craft-frame[data-cut="revised"] .lv2-craft-front {
+  opacity: 0;
+}
+
+.lv2-craft-frame[data-cut="revised"] .lv2-craft-back {
+  opacity: 1;
+}
+
+.lv2-craft-frame[data-cut="revised"] > span {
+  transform: translateY(-13%);
+}
+
+.lv2-craft-frame[data-cut="revised"] img {
+  transform: scale(1.32);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lv2-craft-frame > * {
+    transition: transform 850ms cubic-bezier(.22, .76, .18, 1), opacity 360ms ease;
+  }
+}
+
+/* Paired 4:3 workspaces. The storyboard uses a single broad pane, the
+   listening room uses two planes with a monitor above the score library. */
+.lv2-story-window {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--lv2-card-bg);
+  box-shadow: var(--lv2-window-shadow), inset 0 1px 0 var(--lv2-card-border);
+  border-radius: 2cqw;
+  font-size: clamp(10px, 2.42cqw, 15px);
+  line-height: 1.4;
+}
+.lv2-story-window button { cursor: pointer; }
+.lv2-story-window button:focus-visible { outline: 2px solid var(--lv2-accent); outline-offset: -2px; }
+.lv2-board { inset: 9% 6% 9% 6%; }
+.lv2-board-title {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 1.3cqw;
+  height: 9cqw;
+  padding-inline: 3cqw;
+  font-weight: 500;
+  letter-spacing: -.015em;
+  border-bottom: 1px solid var(--lv2-card-border);
+}
+.lv2-board-title > svg {
+  width: 3cqw;
+  height: 3cqw;
+}
+.lv2-board-title > span {
+  margin-left: auto;
+  color: var(--lv2-muted);
+  font-size: .92em;
+  font-weight: 400;
+}
+.lv2-board-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+  padding: 2.1cqw;
+  gap: 1.3cqw;
+}
+.lv2-board-shot,
+.lv2-board-list button > span:first-child {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 1cqw;
+  background: var(--lv2-well);
+}
+.lv2-board-body img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  transform-origin: top;
+  transform: scale(1.25);
+}
+.lv2-viewfinder {
+  position: absolute;
+  inset: 7% 5%;
+  background:
+    linear-gradient(white 0 0) top left, linear-gradient(white 0 0) top right,
+    linear-gradient(white 0 0) bottom left, linear-gradient(white 0 0) bottom right,
+    linear-gradient(white 0 0) top left, linear-gradient(white 0 0) top right,
+    linear-gradient(white 0 0) bottom left, linear-gradient(white 0 0) bottom right;
+  background-size: 2cqw 1px, 2cqw 1px, 2cqw 1px, 2cqw 1px, 1px 2cqw, 1px 2cqw, 1px 2cqw, 1px 2cqw;
+  background-repeat: no-repeat;
+  opacity: .8;
+}
+.lv2-board-transport, .lv2-monitor-controls {
+  display: flex;
+  align-items: center;
+  font: 400 clamp(9px, 2cqw, 12px)/1 var(--font-mono);
+}
+.lv2-board-transport {
+  position: absolute;
+  inset: auto 0 0;
+  justify-content: center;
   color: white;
-  white-space: nowrap;
-  user-select: none;
+  background: linear-gradient(transparent, #0009);
+  padding: 3cqw 0 .5cqw;
 }
-.lv2-type-frame > div {
-  font: 900 8.8cqw/1.3 var(--font-sans);
-  letter-spacing: -.055em;
+.lv2-board-transport button, .lv2-monitor-controls button {
+  display: grid;
+  place-items: center;
+  width: max(28px, 7cqw);
+  height: max(28px, 7cqw);
+  border-radius: 1cqw;
 }
-.lv2-type-outline {
-  color: transparent;
-  -webkit-text-stroke: .13cqw rgb(255 255 255 / 45%);
+.lv2-board-transport svg, .lv2-monitor-controls svg { width: max(14px, 3cqw); height: auto; }
+.lv2-board-transport button:hover { background: #fff2; }
+.lv2-board-list {
+  display: grid;
+  grid-template-rows: repeat(3, 1fr);
+  gap: .6cqw;
 }
-.lv2-type-frame[data-version="v2"] .lv2-type-target {
-  color: #e6ff39;
-  transform: skewX(-12deg);
+.lv2-board-list button {
+  display: grid;
+  grid-template-columns: 44% 1fr;
+  gap: 1.4cqw;
+  align-items: center;
+  padding: 1cqw;
+  text-align: start;
+  font-size: clamp(9px, 2.1cqw, 13px);
+  border-radius: 1.2cqw;
+}
+.lv2-board-list button > span:first-child { height: 100%; }
+.lv2-board-list button small { display: block; font-family: var(--font-mono); color: var(--lv2-muted); }
+.lv2-board-list button:is(:hover,[aria-pressed=true]),
+.lv2-score-list button:is(:hover,[aria-pressed=true]),
+.lv2-monitor-controls button:hover { background: var(--lv2-rule); }
+.lv2-board-note {
+  display: flex;
+  align-items: center;
+  gap: 1.8cqw;
+  padding: 2.4cqw 3cqw;
+  border-top: 1px solid var(--lv2-card-border);
+  font-size: clamp(10px, 2.34cqw, 14px);
+  line-height: 1.45;
+  text-wrap: pretty;
+  min-height: max(12cqw, 45px);
+}
+.lv2-scores { inset: 9% 44% 9% 9%; }
+.lv2-score-list {
+  flex: 1;
+  display: grid;
+  grid-template-rows: repeat(3,1fr);
+  gap: .6cqw;
+  padding: 1.4cqw;
+}
+.lv2-score-list button {
+  width: 100%;
+  text-align: left;
+  padding: 1.5cqw 8cqw 1.5cqw 2cqw;
+  color: var(--lv2-muted);
+  border-radius: 1.1cqw;
+}
+.lv2-score-list button[aria-pressed=true] { color: var(--lv2-ink); }
+.lv2-score-list button span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 500;
+}
+.lv2-score-list button span svg { width: 2.8cqw; height: 2.8cqw; }
+.lv2-score-list button > svg {
+  width: 100%;
+  height: 6cqw;
+  margin-top: 1cqw;
+  opacity: .8;
+}
+.lv2-monitor {
+  top: 50%;
+  left: 49%;
+  right: 6%;
+  transform: translateY(-44%);
+  box-shadow: var(--lv2-float-shadow);
+  padding: 1.3cqw 1.3cqw .15cqw;
+}
+.lv2-monitor video {
+  width: 100%;
+  aspect-ratio: 16/10;
+  object-fit: cover;
+  border-radius: 1cqw;
+  background: var(--lv2-well);
+}
+.lv2-monitor-controls { gap: 1cqw; }
+.lv2-monitor-controls span { color: var(--lv2-muted); }
+.lv2-score-progress {
+  flex: 1;
+  height: 3px;
+  background: var(--lv2-card-border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.lv2-score-progress::after {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--lv2-ink);
+  transform-origin: left;
+  transform: scaleX(var(--elapsed, 0));
+}
+/* Keyboard navigation must reveal a focused control even at a viewport edge. */
+.lv2-reveal:has(:focus-visible) {
+  opacity: 1 !important;
+  transform: none !important;
+}
+@media (prefers-reduced-motion: reduce), print {
+  .lv2-reveal { opacity: 1 !important; transform: none !important; }
+}
+
+/* Precision editing. The two cuts share a fixed frame and music track. */
+.lv2-cut-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 4%;
+  border-radius: 7px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .lv2-type-target { transition: transform 340ms var(--aui-ease), color 340ms ease; }
+  .lv2-cut-stage { position: sticky; top: max(60px, 9svh); }
+  .lv2-cut-stage[data-manual="true"] .lv2-cut-player { transition: transform 360ms ease-out; }
+  .lv2-cut-stage[data-manual="true"] .lv2-cut-note { transition: opacity 240ms ease-out, transform 360ms ease-out; }
+}
+.lv2-cut-note,
+.lv2-cut-player {
+  border-radius: 12px;
+  background: var(--lv2-card-bg);
+  box-shadow: var(--lv2-window-shadow);
+}
+.lv2-cut-player {
+  width: 68%;
+  padding-bottom: clamp(10px, 1vw, 14px);
+}
+.lv2-cut-note {
+  position: absolute;
+  z-index: 1;
+  right: 4%;
+  top: 50%;
+  translate: 0 -50%;
+  width: 32%;
+  box-shadow: var(--lv2-float-shadow);
+}
+.lv2-cut-selection {
+  position: absolute;
+  inset: 25% 37% 29% 37%;
+  pointer-events: none;
+}
+.lv2-cut-controls {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 44px;
+  font: 11px/1.3 var(--font-mono);
+}
+.lv2-cut-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 32px;
+  padding-inline: 5px;
+  gap: 6px;
+  font-size: 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.lv2-cut-controls button:is(:hover, [aria-pressed=true]) { background: var(--lv2-rule); }
+.lv2-cut-controls svg { width: 15px; height: 15px; }
+.lv2-cut-timeline {
+  position: relative;
+  --strip-height: clamp(22px, 2.4vw, 32px);
+}
+.lv2-cut-strip { display: flex; height: var(--strip-height); }
+.lv2-cut-strip span {
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--lv2-card-bg);
+  background-position: center;
+  background-size: auto 100%;
+}
+.lv2-cut-strip span:nth-child(-n+2) { width: calc(100% / 3); }
+.lv2-cut-strip span:nth-child(3) { width: calc(100% / 6); }
+.lv2-cut-strip span:last-child { flex: 1; }
+.lv2-cut-player[data-version="v2"] .lv2-cut-strip span:nth-child(3) { width: 25%; }
+.lv2-cut-change {
+  position: absolute;
+  top: 0;
+  left: calc(100% * 5 / 6);
+  width: calc(100% / 12);
+  height: var(--strip-height);
+  border-radius: 3px;
+  opacity: 0;
+  background: rgb(52 211 153 / 20%);
+  box-shadow: inset 0 0 0 2px #53e5a9;
+}
+.lv2-cut-timeline[data-highlight="true"] .lv2-cut-change { opacity: 1; }
+.lv2-cut-score {
+  width: 100%;
+  height: 13px;
+  margin-top: 3px;
+  color: var(--lv2-muted);
+  background: var(--lv2-rule);
+  border-radius: 3px;
+}
+.lv2-cut-cursor {
+  position: absolute;
+  top: -3px;
+  bottom: -2px;
+  width: 1px;
+  background: white;
+  box-shadow: 0 0 2px #000a;
+}
+.lv2-cut-cursor::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -3px;
+  border: 4px solid transparent;
+  border-top: 6px solid white;
+}
+.lv2-cut-timeline:focus-within { outline: 2px solid var(--lv2-accent); outline-offset: 3px; }
+@media (max-width: 767px) {
+  .lv2-cut-player { width: 100%; transform: none !important; }
+  .lv2-cut-note { position: relative; inset: auto; width: 100%; translate: none; margin-top: 12px; }
+  .lv2-cut-controls { gap: 3px; font-size: 10px; min-height: 40px; }
+  .lv2-cut-controls button { font-size: 11px; padding-inline: 2px; gap: 4px; }
+}
+@media (max-width: 374px) {
+  .lv2-cut-controls > span:nth-of-type(2) { display: none; }
 }
 
 .lv2-edit-window {
@@ -767,59 +1276,18 @@
   display: flex;
   flex-direction: column;
   padding: 4%;
-  border-radius: 14px;
+  border-radius: 9px;
   background: var(--lv2-card-bg);
   box-shadow: var(--lv2-window-shadow);
   outline: 1px solid var(--lv2-card-border);
 }
 .lv2-edit-window > div { font-size: clamp(9px, 3.6cqw, 14px); }
-.lv2-montage-cursor { transform: translateX(42%); }
-@media (prefers-reduced-motion: no-preference) {
-  .lv2-capability[data-entered="true"] .lv2-montage-cursor {
-    animation: lv2-track-playhead 6s linear var(--flight) infinite;
-  }
-  .lv2-capability[data-entered="true"] .lv2-review-tick {
-    animation: lv2-caption-in 340ms ease-out backwards;
-  }
-}
-@keyframes lv2-track-playhead {
-  from { transform: translateX(0); }
-  to { transform: translateX(100%); }
-}
-
-.lv2-wide-window {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 14px;
-  background: var(--lv2-card-bg);
-  box-shadow: var(--lv2-window-shadow);
-  outline: 1px solid var(--lv2-card-border);
-  font-size: clamp(10px, 2.25cqw, 14px);
-}
-
-.lv2-mix-head { transform: translateX(32%); }
-.lv2-mix-gain { transform: scaleX(.36); }
-
-@media (prefers-reduced-motion: no-preference) {
-  .lv2-capability[data-entered="true"] .lv2-mix-head {
-    animation: lv2-track-playhead 7s linear var(--flight) infinite both;
-  }
-  .lv2-capability[data-entered="true"] .lv2-mix-gain {
-    animation: lv2-duck 7s linear var(--flight) infinite both;
-  }
-}
-@keyframes lv2-duck {
-  0%, 12%, 43%, 57%, 88%, 100% { transform: scaleX(.95); }
-  16%, 39%, 61%, 84% { transform: scaleX(.36); }
-}
 
 .lv2-orbit-frame {
   position: absolute;
-  inset: 6%;
+  inset: 8% 6%;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: 9px;
   background:
     radial-gradient(ellipse at 48% 60%, #d2dbdf 0%, #7e929e 32%, #37434c 62%, #101418 95%);
   box-shadow: var(--lv2-window-shadow);
@@ -865,11 +1333,14 @@
   color: #f8f7f3;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .lv2-capability[data-entered="true"] .lv2-orbit-type {
+  .lv2-orbit-type {
     animation: lv2-orbit-spin 11s linear infinite;
   }
-  .lv2-capability[data-entered="true"] .lv2-orbit-axis {
+  .lv2-orbit-axis {
     animation: lv2-orbit-tilt 9s ease-in-out infinite alternate;
+  }
+  .lv2-capability[data-entered="false"] :is(.lv2-orbit-axis, .lv2-orbit-type) {
+    animation-play-state: paused;
   }
 }
 @keyframes lv2-orbit-spin {

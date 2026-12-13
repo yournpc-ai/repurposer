@@ -30,7 +30,7 @@
 ### 搜索与指定安装验收方法
 
 - **搜索**　分别用中英文询问产品用途、Codex 配置、积分、局部精修。开启搜索且不提供网址，核对引用、链接、关键事实及误认。单独记录 HTTP 可达、索引命中与 GPT 回答引用。按 [OpenAI 爬虫说明](https://developers.openai.com/api/docs/bots)核对 OAI-SearchBot 与边缘访问策略。允许访问不保证收录。
-- **安装**　在候选官网 `#mcp` 或 Studio 的 API 密钥接入文档复制提示。干净 Codex 从[公开 Skill](https://rookie.neuronworks.co.uk/api/v1/agent/skill.md)安装，注册 `https://rookie.neuronworks.co.uk/api/v1/mcp`。令牌仅在宿主环境变量 `ROOKIE_API_KEY` 中提供。普通密钥可列项目和建项。草稿密钥由 Studio 建项或选择已有工程，先读草稿验证权限。核对标识、Studio 链接、费用、撤销行为。分别记录 CLI、桌面宿主、隔离服务和线上服务。普通密钥的代剪会调用 Rookie 模型。
+- **安装**　从 Studio 的 API 密钥接入文档复制安装提示词。干净 Codex 从[公开 Skill](https://rookie.neuronworks.co.uk/api/v1/agent/skill.md)安装，注册 `https://rookie.neuronworks.co.uk/api/v1/mcp`。令牌仅在宿主环境变量 `ROOKIE_API_KEY` 中提供。普通密钥可列项目和建项。草稿密钥由 Studio 建项或选择已有工程，先读草稿验证权限。核对标识、Studio 链接、费用、撤销行为。分别记录 CLI、桌面宿主、隔离服务和线上服务。普通密钥的代剪会调用 Rookie 模型。
 - **现状**　正式域名可取回 Skill。干净 CLI 接受明确指令后完成安装，未授权时返回 401。另用隔离密钥和本地 API 完成实际建项与回读。线上搜索引用和生产授权仍待验。仓库修复须在发布后复测。证据见 `scratch/mcp-p03/official-site/README.md`。
 
 ### 可选分发 · OpenAI 插件目录

@@ -33,9 +33,9 @@ export interface CrewRole {
 
 export type BentoCardId =
   | "compositing"
-  | "audio-mix"
+  | "emotion"
   | "qa-review"
-  | "montage"
+  | "direction"
   | "grade"
 
 export interface BentoCard {
@@ -52,7 +52,8 @@ export interface LandingKeptCopy {
     crew: string
     capabilities: string
     workflow: string
-    mcp: string
+    copyPrompt: string
+    manualCopy: string
     faq: string
     login: string
     cta: string
@@ -85,20 +86,18 @@ export interface LandingKeptCopy {
     items: ShowcaseFilm[]
   }
   craft: {
-    visualStage: {
-      titleLead: string
-      titleMuted: string
-      commonBadge: string
-      commonPacingLabel: string
-      commonAudioLabel: string
-      rookieBadge: string
-      rookiePacingLabel: string
-      rookieAudioLabel: string
-      commonTechnique: string
-      rookieTechnique: string
-      sampleHeadline: string
-      sampleSubline: string
-    }
+    titleLead: string
+    titleMuted: string
+    speaker: string
+    proposal: string
+    note: string
+    response: string
+    frame: string
+    original: string
+    revised: string
+    originalAlt: string
+    revisedAlt: string
+    headline: string
   }
   crew: {
     titleLead: string
@@ -106,18 +105,9 @@ export interface LandingKeptCopy {
     roles: CrewRole[]
   }
   bento: {
-    title: string
-    subtitle: string
-    cards: BentoCard[]
-  }
-  mcp: {
     titleLead: string
     titleMuted: string
-    description: string
-    copy: string
-    copied: string
-    skill: string
-    manual: string
+    cards: BentoCard[]
   }
   workflow: {
     titleLead: string
@@ -126,6 +116,14 @@ export interface LandingKeptCopy {
     reply: string
     versionLabel: string
     previewLabel: string
+    preview: string
+    compare: string
+    note: string
+    timeline: string
+    play: string
+    pause: string
+    mute: string
+    unmute: string
     details: { title: string; description: string }[]
   }
   faq: {
@@ -141,6 +139,7 @@ export interface LandingKeptCopy {
   closing: {
     lineMuted: string
     lineStrong: string
+    emphasis: string
     primaryCta: string
     secondaryCta: string
   }
@@ -163,7 +162,8 @@ const ZH_COPY: LandingKeptCopy = {
     crew: "幕后班底",
     capabilities: "核心能力",
     workflow: "局部精修",
-    mcp: "MCP 接入",
+    copyPrompt: "复制 MCP 提示词",
+    manualCopy: "请手动复制这段安装提示词",
     faq: "常见问题",
     login: "登录",
     cta: "开始创作",
@@ -172,7 +172,7 @@ const ZH_COPY: LandingKeptCopy = {
   },
   hero: {
     title: "认识 Rookie，\n你的 AI 视频剪辑师",
-    subtitle: "Rookie 在云端挑选镜头、剪出节奏，和你一起审片、精修，直到你对成片满意。",
+    subtitle: "Rookie 深入你的素材，寻找值得讲述的故事，带着新的构思回来，让你重新看见自己作品的可能。",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
     promoTag: "产品短片",
@@ -340,116 +340,111 @@ const ZH_COPY: LandingKeptCopy = {
     ],
   },
   craft: {
-    visualStage: {
-      titleLead: "同一张照片，两种剪法。",
-      titleMuted: "看 Rookie 如何处理画面层次、节奏与声音。",
-      commonBadge: "常规剪法",
-      commonPacingLabel: "等长镜头",
-      commonAudioLabel: "旁白与背景音乐叠加",
-      rookieBadge: "Rookie",
-      rookiePacingLabel: "长短镜头交替",
-      rookieAudioLabel: "声音提前进入下一幕",
-      commonTechnique:
-        "照片居中，标题和字幕叠在画面底部的黑色条幅上。每个镜头停留 1.1 秒，用淡入淡出衔接，旁白和背景音乐同时播放。",
-      rookieTechnique:
-        "Rookie 把人物从背景中抠出，将标题置于身后，用虚化和暖色光晕拉开景深。长短镜头交替，借助 J-cut 让下一幕的声音先于画面出现。",
-      sampleHeadline: "CRAFTED.",
-      sampleSubline: "光影之间",
-    },
+    titleLead: "同一张照片，两种剪法。",
+    titleMuted: "你的一句话，改变了第一镜。",
+    speaker: "你",
+    proposal: "我想把片名铺在他的黑外套上。白字一出来，观众就记住了《STEREO》。",
+    note: "片名可以留着，但我想让观众先看见他的眼神。",
+    response: "那就把镜头推近，让片名退到他身后。开场先和他对视。",
+    frame: "开场构图",
+    original: "原提案",
+    revised: "改稿",
+    originalAlt: "戴耳机的男子面向镜头，白色片名 STEREO 横跨黑色外套。",
+    revisedAlt: "镜头推近男子的脸，片名 STEREO 位于人物身后。",
+    headline: "STEREO",
   },
   crew: {
-    titleLead: "认识 Rookie 幕后班底。",
-    titleMuted: "从导演分镜、空间合成到电影调色与成片质检。",
+    titleLead: "认识 Rookie 的幕后班底。",
+    titleMuted: "从六个视角，发现你的故事。",
     roles: [
       {
         id: "director",
         title: "导演",
         description:
-          "读清你的素材、文稿与官网链接，先呈交全片分幕方案和你拍板节奏与情绪，缺镜头直接在对话卡里补料。",
+          "从素材里挑出最值得放在开头的一幕，和你聊聊为什么。",
       },
       {
         id: "compositor",
-        title: "空间合成与动态视觉师",
+        title: "动态设计师",
         description:
-          "将实拍镜头与网页录屏合成，自动分离人物和物体。通过平面跟踪与四角定位替换屏幕内容，叠加高帧率 3D 文字和数据动画。",
+          "让片名从肩后浮现，把观众的视线留在说话人的脸上。",
       },
       {
         id: "keyframes",
-        title: "节奏与蒙太奇剪辑师",
+        title: "剪辑师",
         description:
-          "以毫秒级精度识别重拍和人声停顿，安排镜头切点，结合节奏蒙太奇、变速曲线、倒放与甩镜转场控制节奏。",
+          "她说完最后一句，镜头多停半拍，等那个笑容出现。",
       },
       {
         id: "typography",
-        title: "电影调色与排版师",
+        title: "调色师",
         description:
-          "通过分离色调、胶片光晕与局部调色塑造画面质感，再根据背景明暗调整字幕对比度和排版。",
+          "留下傍晚阳光的暖意，也保留人物自然的肤色。",
       },
       {
         id: "sound",
-        title: "声音与拟音设计师",
+        title: "声音设计师",
         description:
-          "分轨混合人声、配乐、拟音与环境声。通过 J-cut 和 L-cut 衔接相邻镜头，人声出现时自动压低配乐。",
+          "画面还停在车窗上，海浪声已经响起。",
       },
       {
         id: "qa",
-        title: "成片质检师",
+        title: "审片师",
         description:
-          "自动体检网页录屏破图，并在交付前逐帧复核抠像边缘、画面遮挡、字幕对比度、竖屏安全区与音量电平。",
+          "检查关键画面，找出字幕挡住人物表情的那一刻。",
       },
     ],
   },
   bento: {
-    title: "Rookie 的专业剪辑能力。",
-    subtitle: "从画面合成到逐帧审片，由专为 AI 设计的剪辑与合成引擎驱动。",
+    titleLead: "在第一刀之前。",
+    titleMuted: "先找到值得讲的故事。",
     cards: [
       {
+        id: "direction",
+        title: "创作构思",
+        description: "从雪山到一杯热茶。开剪前，Rookie 先带你看一遍它从素材里找到的故事。",
+      },
+      {
+        id: "emotion",
+        title: "情绪叙事",
+        description: "同一组镜头，三种情绪。换个节奏和配乐，看看这份礼物带来的感受有什么不同。",
+      },
+      {
         id: "compositing",
-        title: "动态图形与空间合成",
-        description: "Rookie 把人物从背景中分离，让高帧率 3D 字幕穿行于前后景。镜头移动时，数据图表通过平面跟踪和四角定位，始终贴合屏幕透视。",
-      },
-      {
-        id: "audio-mix",
-        title: "专业音频与声音设计",
-        description: "人声、配乐、拟音与环境声分轨混音。Rookie 以毫秒级精度对齐声画，用 J-cut 和 L-cut 串联镜头，旁白响起时自动压低配乐。",
-      },
-      {
-        id: "montage",
-        title: "节奏与蒙太奇",
-        description: "Rookie 让短镜头落在重拍上，在动作衔接处用变速曲线加速，再把关键一刻留给慢镜头。",
+        title: "动态设计",
+        description: "让文字绕到人物身后，再从眼前掠过。平面镜头也有了纵深。",
       },
       {
         id: "grade",
-        title: "电影调色与光学",
-        description: "先匹配镜头间的曝光和肤色，再为高光添一层暖色光晕。拖动分界线，对比调色前后。",
+        title: "电影调色",
+        description: "拖动分界线，看看一抹暖光如何改变人物的肤色和画面氛围。",
       },
       {
         id: "qa-review",
-        title: "智能审片与质检",
-        description: "Rookie 逐帧检查抠像边缘和遮挡，核对字幕对比度与安全区，再检查全片响度。",
+        title: "审片",
+        description: "回看每一个切点。想让人感到温暖，最后一拍该留给什么？",
       },
     ],
   },
-  mcp: {
-    titleLead: "从你的智能体发起剪辑。",
-    titleMuted: "回到 Studio 接着改。",
-    description: "把安装指令发给 Codex，登录 Studio，在设置的 API 密钥中选择「工程剪辑与素材」。用自己的模型额度剪辑视频、添加配乐、预览并在 Studio 继续修改。委托 Rookie 剪辑可能消耗积分。",
-    copy: "复制配置",
-    copied: "已复制",
-    skill: "查看 Rookie Skill 和 MCP 接入文档",
-    manual: "请选中配置并手动复制",
-  },
   workflow: {
-    titleLead: "指哪，改哪。",
-    titleMuted: "同一帧，前后对照。",
-    request: "中间这行换成荧光黄，字再斜一点。其他都别动。",
-    reply: "中间这行已改成荧光黄，向右倾斜了 12°。其他文字和声音都没动。",
-    versionLabel: "对比精修前后",
-    previewLabel: "动态字体",
+    titleLead: "每一帧，",
+    titleMuted: "由你决定。",
+    request: "等水波荡开再切片名。音乐别动。",
+    reply: "落水镜头多留了半秒。音乐和总时长都没变。",
+    versionLabel: "对比剪辑版本",
+    previewLabel: "Echo",
+    preview: "交互演示",
+    compare: "连播修改前后",
+    note: "审片意见",
+    timeline: "调整播放位置",
+    play: "播放短片",
+    pause: "暂停短片",
+    mute: "静音",
+    unmute: "打开声音",
     details: [
-      { title: "画面框选", description: "在预览里框出要改的对象，直接告诉 Rookie 怎么改。" },
-      { title: "只改一行字", description: "这次只改中间一行字，沿用原来的声音和节奏。" },
-      { title: "版本对比", description: "切换两个版本，对照字形、颜色和位置。" },
+      { title: "指给 Rookie 看", description: "在球触水前暂停，框出你想让观众看到的动作。" },
+      { title: "多留半秒", description: "片名推迟到第 5.5 秒出现，留出时间让水波荡开。" },
+      { title: "只看改动", description: "连着看两版结尾，也可以停在同一时刻来回对比。" },
     ],
   },
   faq: {
@@ -466,7 +461,7 @@ const ZH_COPY: LandingKeptCopy = {
       {
         id: "codex-setup",
         question: "如何在 Codex 中使用 Rookie 剪视频？",
-        answer: "在 Rookie 的「设置 → API 密钥」中打开接入文档，把安装指令发给 Codex。将密钥保存在宿主环境变量 ROOKIE_API_KEY 中，重新启动后先让 Codex 列出你的 Rookie 项目。连接成功后，可以创建项目并委托 Rookie 剪辑。委托会使用 Rookie 模型，可能消耗积分。",
+        answer: "在 Studio 的「设置 → API 密钥 → 接入文档」中复制安装指令，粘贴到 Codex。将密钥保存在宿主环境变量 ROOKIE_API_KEY 中，重新启动后先让 Codex 列出你的 Rookie 项目。连接成功后，可以创建项目并委托 Rookie 剪辑。委托会使用 Rookie 模型，可能消耗积分。",
       },
       {
         id: "experience",
@@ -495,8 +490,9 @@ const ZH_COPY: LandingKeptCopy = {
     ],
   },
   closing: {
-    lineMuted: "别再耗在复杂时间轴里",
-    lineStrong: "把剪辑全部交给 Rookie",
+    lineMuted: "你想拍点什么？",
+    lineStrong: "和 Rookie 一起找到故事。",
+    emphasis: "Rookie",
     primaryCta: "开始创作",
     secondaryCta: "看真实成片",
   },
@@ -510,7 +506,8 @@ const EN_COPY: LandingKeptCopy = {
     crew: "Crew",
     capabilities: "Capabilities",
     workflow: "Precision Editing",
-    mcp: "MCP",
+    copyPrompt: "Copy MCP prompt",
+    manualCopy: "Copy this install prompt manually",
     faq: "FAQ",
     login: "Log in",
     cta: "Get started",
@@ -520,7 +517,7 @@ const EN_COPY: LandingKeptCopy = {
   hero: {
     title: "Meet Rookie, your\u00a0team’s autonomous video\u00a0editor",
     subtitle:
-      "Rookie picks the shots and sets the pace. Review the cut together in the cloud and refine it until it feels right.",
+      "Rookie explores your material, finds a story worth telling, and brings you ideas that change how you see your own work.",
     primaryCta: "Get started",
     secondaryCta: "Explore films",
     promoTag: "Product film",
@@ -688,116 +685,111 @@ const EN_COPY: LandingKeptCopy = {
     ],
   },
   craft: {
-    visualStage: {
-      titleLead: "One photo, two edits.",
-      titleMuted: "See how Rookie shapes depth, pacing, and sound.",
-      commonBadge: "Basic edit",
-      commonPacingLabel: "Even timing",
-      commonAudioLabel: "Voice over music",
-      rookieBadge: "Rookie",
-      rookiePacingLabel: "Varied timing",
-      rookieAudioLabel: "Sound leads the next shot",
-      commonTechnique:
-        "The photo sits on black, with the title and subtitle on a single strip. Each shot lasts 1.1 seconds and fades into the next as the voiceover plays over music.",
-      rookieTechnique:
-        "Rookie isolates the subject, slips the title behind him and softens the background with a warm glow. Shot lengths vary, and a J-cut brings in the sound of the next shot before we see it.",
-      sampleHeadline: "CRAFTED.",
-      sampleSubline: "Light and shadow",
-    },
+    titleLead: "One photo, two edits.",
+    titleMuted: "One note changes the opening shot.",
+    speaker: "You",
+    proposal: "I’d set the title across his black jacket. White on black, so the first thing you read is STEREO.",
+    note: "Keep the title, but I want people to notice his eyes first.",
+    response: "Let’s come in closer and move the title behind him. Now he’s looking right at you.",
+    frame: "Opening frame",
+    original: "Original",
+    revised: "Revised",
+    originalAlt: "A man wearing headphones faces the camera. STEREO stretches across his black jacket.",
+    revisedAlt: "A closer portrait draws attention to his eyes. STEREO sits behind him.",
+    headline: "STEREO",
   },
   crew: {
     titleLead: "Meet Rookie’s crew.",
-    titleMuted: "Directing, spatial compositing, film grading, mixing, and QA.",
+    titleMuted: "Six perspectives on your story.",
     roles: [
       {
         id: "director",
         title: "Director",
         description:
-          "Reads your footage, docs, and links, then presents a clear scene-by-scene blueprint for approval before cutting a single frame.",
+          "Picks an opening shot from your footage and tells you why it’s worth starting there.",
       },
       {
         id: "compositor",
-        title: "Spatial & Motion Compositor",
+        title: "Motion Designer",
         description:
-          "Combines live footage and screen captures with subject matting, planar tracking, corner pinning, high-frame-rate 3D type, and animated charts.",
+          "Slips the title behind a shoulder so your eyes stay on the person speaking.",
       },
       {
         id: "keyframes",
-        title: "Rhythm & Montage Editor",
+        title: "Editor",
         description:
-          "Times cuts to beats and speech pauses with millisecond precision, using rapid montages, speed ramps, reverse playback, and whip pans.",
+          "Holds the shot a beat after her last word so you catch her smile.",
       },
       {
         id: "typography",
-        title: "Colorist & Typographer",
+        title: "Colorist",
         description:
-          "Pairs film split-toning, true highlight halation, tactile paper grain, and localized light masks with kinetic type and legible captions—never stiff slides.",
+          "Keeps the warmth of late afternoon light while letting skin tones look natural.",
       },
       {
         id: "sound",
-        title: "Sound & Foley Designer",
+        title: "Sound Designer",
         description:
-          "Balances voice, music, custom-synthesized SFX, and ambient foley on 4 buses with natural J/L-cut overlaps and automatic music ducking.",
+          "Lets you hear the ocean before you see it.",
       },
       {
         id: "qa",
-        title: "QA Reviewer",
+        title: "Reviewer",
         description:
-          "Flags broken web captures automatically and inspects rendered frames for matte edges, occlusions, caption contrast, vertical safe zones, and loudness.",
+          "Checks key frames for distractions, like a caption covering someone’s expression.",
       },
     ],
   },
   bento: {
-    title: "Inside Rookie’s edit.",
-    subtitle: "From compositing to final review, powered by an editing engine built for AI.",
+    titleLead: "Before the first cut.",
+    titleMuted: "There’s a story to find.",
     cards: [
       {
+        id: "direction",
+        title: "Creative direction",
+        description: "From a snowy ridge to a cup of tea. Rookie shows you the story it sees in your footage while you can still shape it.",
+      },
+      {
+        id: "emotion",
+        title: "Emotional storytelling",
+        description: "One set of shots, three different moods. Hear how timing and music change the way a gift feels.",
+      },
+      {
         id: "compositing",
-        title: "Motion graphics and compositing",
-        description: "Rookie layers high-frame-rate 3D type behind a moving subject. Planar tracking and corner pinning keep charts aligned with the screen as the camera moves.",
-      },
-      {
-        id: "audio-mix",
-        title: "Sound design and mixing",
-        description: "Rookie mixes dialogue, music, effects and ambience separately, with millisecond timing. J-cuts and L-cuts bridge scenes, and the music dips under speech.",
-      },
-      {
-        id: "montage",
-        title: "Rhythm and montage",
-        description: "Rookie cuts to the beat, speeds through matching movements and slows down to hold a key moment.",
+        title: "Motion design",
+        description: "Type slips behind the subject and swings back into view, giving a flat portrait depth.",
       },
       {
         id: "grade",
-        title: "Color grading and film optics",
-        description: "Rookie matches exposure and skin tones across shots, then adds warm halation to the highlights. Drag to compare the two looks.",
+        title: "Color grading",
+        description: "Drag to see how warmer light changes the skin tones and the mood of the shot.",
       },
       {
         id: "qa-review",
-        title: "Frame-by-frame review",
-        description: "Rookie checks matte edges and occlusion, verifies subtitle contrast and safe areas, then measures loudness across the entire film.",
+        title: "Review",
+        description: "Revisit each cut. If you want to leave people feeling warm, what deserves the last beat?",
       },
     ],
   },
-  mcp: {
-    titleLead: "Start in your agent.",
-    titleMuted: "Keep editing in Studio.",
-    description: "Send the install prompt to Codex. In Studio settings, open API Keys and choose Project editing and media. Use your own model to edit footage, add music and preview the cut. Continue in Studio. Delegating to Rookie may cost credits.",
-    copy: "Copy configuration",
-    copied: "Copied",
-    skill: "Read the Rookie Skill and MCP setup guide",
-    manual: "Select the configuration and copy it manually.",
-  },
   workflow: {
-    titleLead: "Point to it. Rookie edits it.",
-    titleMuted: "Compare the same frame before and after.",
-    request: "Make just the middle line neon yellow and tilt it a little.",
-    reply: "I made it neon yellow with a 12° slant. Everything else is unchanged.",
+    titleLead: "Your call.",
+    titleMuted: "Down to the frame.",
+    request: "Let the ripples spread before the title comes in. Keep the music.",
+    reply: "I held the shot half a second longer. Same music, same runtime.",
     versionLabel: "Compare versions",
-    previewLabel: "Kinetic typography",
+    previewLabel: "Echo",
+    preview: "Interactive demo",
+    compare: "Replay changes",
+    note: "Review note",
+    timeline: "Seek in this cut",
+    play: "Play film",
+    pause: "Pause film",
+    mute: "Mute",
+    unmute: "Turn sound on",
     details: [
-      { title: "Select on screen", description: "Draw a box around the object in the preview and tell Rookie what to change." },
-      { title: "Change one line", description: "Here, only the middle line changes. The timing and mix stay the same." },
-      { title: "Revisit a cut", description: "Switch between the two versions to check the type, color and position." },
+      { title: "Point to the moment", description: "Pause just before impact and mark the moment you want to keep." },
+      { title: "Move one cut", description: "The title comes in at 5.5 seconds instead of 5. Now the ripples have time to spread." },
+      { title: "Replay the change", description: "Watch both endings back to back or compare them at the same instant." },
     ],
   },
   faq: {
@@ -814,7 +806,7 @@ const EN_COPY: LandingKeptCopy = {
       {
         id: "codex-setup",
         question: "How do I use Rookie with Codex to edit a video?",
-        answer: "In Rookie, open Settings → API Keys → Documentation and send the install prompt to Codex. Set ROOKIE_API_KEY in the host environment, restart Codex and ask it to list your Rookie projects. Once connected, you can create a project and delegate editing to Rookie. Delegated edits use Rookie models and may cost credits.",
+        answer: "In Studio, copy the install prompt from Settings → API Keys → Documentation and paste it into Codex. Set ROOKIE_API_KEY in the host environment, restart Codex and ask it to list your Rookie projects. Once connected, you can create a project and delegate editing to Rookie. Delegated edits use Rookie models and may cost credits.",
       },
       {
         id: "experience",
@@ -843,8 +835,9 @@ const EN_COPY: LandingKeptCopy = {
     ],
   },
   closing: {
-    lineMuted: "Stop wrestling with tracks.",
-    lineStrong: "Cut it all with Rookie.",
+    lineMuted: "What are you making?",
+    lineStrong: "Let’s find the story with Rookie.",
+    emphasis: "Rookie",
     primaryCta: "Get started",
     secondaryCta: "Watch films",
   },

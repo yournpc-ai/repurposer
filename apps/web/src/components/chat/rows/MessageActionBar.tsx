@@ -20,6 +20,7 @@ import {
 import { cn } from "@/lib/utils"
 
 export interface MessageActionBarProps {
+  localOnly?: boolean
   messageId?: string
   text: string
   createdAt?: string
@@ -34,6 +35,7 @@ export interface MessageActionBarProps {
 }
 
 export function MessageActionBar({
+  localOnly = false,
   messageId,
   text,
   createdAt,
@@ -106,6 +108,7 @@ export function MessageActionBar({
           }
         : null
       setFeedback(optimistic)
+      if (localOnly) return
       onFeedbackChange?.(messageId, optimistic)
       setSubmitting(true)
       try {
@@ -127,7 +130,7 @@ export function MessageActionBar({
         setSubmitting(false)
       }
     },
-    [feedback, messageId, onFeedbackChange, t],
+    [feedback, localOnly, messageId, onFeedbackChange, t],
   )
 
   const handleGoodClick = useCallback(() => {
@@ -149,9 +152,9 @@ export function MessageActionBar({
     }
     setSelectedTags([])
     setReason("")
-    setBadPopoverOpen(true)
+    setBadPopoverOpen(!localOnly)
     void commitFeedback("bad", [], null, false)
-  }, [commitFeedback, feedback?.rating])
+  }, [commitFeedback, feedback?.rating, localOnly])
 
   const toggleTag = (tag: string) => {
     setSelectedTags((prev) =>

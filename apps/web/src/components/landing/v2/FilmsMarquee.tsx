@@ -1,14 +1,14 @@
 import "./landing-v2.css"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
 import { ArrowRight, Play, X } from "@/components/ui/icons"
 import { fetchShowcaseDemos, isTemplateDemo, type Demo } from "@/lib/showcase"
-import { cn } from "@/lib/utils"
+import { cn, formatDuration } from "@/lib/utils"
 import { useReducedMotion } from "../motion"
 import { useLandingCreate } from "../useLandingCreate"
-import { useLandingV2Copy, type Locale, type ShowcaseFilm } from "./copy"
+import { useLandingV2Copy, type LandingKeptCopy, type Locale, type ShowcaseFilm } from "./copy"
 import { usePreviewVideo } from "./usePreviewVideo"
 import { SectionHeading } from "./SectionHeading"
 
@@ -57,78 +57,88 @@ function FilmCard({
   film,
   inView,
   reduce,
+  duplicate,
   onSelect,
-  watchLabel,
-  templateLabel,
+  onRemix,
+  labels,
 }: {
   film: ShowcaseFilm
   inView: boolean
   reduce: boolean
-  onSelect: (film: ShowcaseFilm) => void
-  watchLabel: string
-  templateLabel: string
+  duplicate: boolean
+  onSelect: (film: ShowcaseFilm, trigger: HTMLButtonElement | null) => void
+  onRemix: (film: ShowcaseFilm) => void
+  labels: LandingKeptCopy["films"]
 }) {
   const { ref: videoRef } = usePreviewVideo(inView && !reduce)
-  const isPortrait = film.aspect === "9:16" || film.aspect === "4:5"
+  const [duration, setDuration] = useState("")
+  const portrait = film.aspect === "9:16" || film.aspect === "4:5"
+  const title = portrait ? film.title.split(/\s+[—·]\s+/)[0] : film.title
+  const category = film.category.replace(/^(9:16|4:5|16:9|1:1)\s+/, "")
 
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(film)}
-      aria-label={`${watchLabel}: ${film.title}${film.isTemplate ? " · " + templateLabel : ""}`}
-      className={cn(
-        "group relative h-[200px] shrink-0 overflow-hidden rounded-2xl bg-muted text-left ring-1 ring-border/60 transition-transform duration-300 hover:scale-[1.015] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-[250px]",
-        film.aspect === "9:16"
-          ? "aspect-[9/16]"
-          : film.aspect === "4:5"
-            ? "aspect-[4/5]"
-            : film.aspect === "1:1"
-              ? "aspect-square"
-              : "aspect-video",
-      )}
-    >
-      <video
-        ref={videoRef}
-        src={film.videoUrl}
-        poster={film.posterUrl}
-        muted
-        loop
-        playsInline
-        preload="none"
-        className="absolute inset-0 h-full w-full object-cover"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent opacity-85 transition-opacity group-hover:opacity-95"
-      />
-      {film.isTemplate && (
-        <span className="absolute top-2.5 left-2.5 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white">
-          {templateLabel}
-        </span>
-      )}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute top-3 right-3 grid size-9 scale-95 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-md transition-all duration-200 group-hover:scale-100 group-hover:opacity-100"
+    <div className="lv2-film relative shrink-0" aria-hidden={duplicate || undefined}>
+      <button
+        type="button"
+        tabIndex={duplicate ? -1 : undefined}
+        onClick={(event) => onSelect(film, event.detail === 0 ? event.currentTarget : null)}
+        aria-label={`${labels.watchFilm}: ${film.title}${film.isTemplate ? " · " + labels.templateLabel : ""}`}
+        aria-haspopup="dialog"
+        className="block text-left focus-visible:outline-none"
       >
-        <Play className="ml-0.5 size-4 fill-current" />
-      </span>
-      <div className="absolute right-2.5 bottom-2.5 left-2.5 flex items-center sm:right-3 sm:bottom-3 sm:left-3">
-        {isPortrait ? (
-          <div className="max-w-full rounded-xl bg-black/60 px-2.5 py-1.5 text-white backdrop-blur-md">
-            <p className="text-[10px] leading-tight text-white/70">{film.category}</p>
-            <p className="mt-0.5 truncate text-xs leading-tight font-medium">{film.title}</p>
-          </div>
-        ) : (
-          <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-black/55 px-3 py-1.5 text-xs text-white backdrop-blur-md">
-            <span className="shrink-0 text-white/70">{film.category}</span>
-            <span aria-hidden="true" className="text-white/40">
-              ·
-            </span>
-            <span className="truncate font-medium">{film.title}</span>
+        <span
+          className="lv2-film-frame relative block overflow-hidden rounded-[5px] bg-muted"
+          style={{ aspectRatio: film.aspect.replace(":", "/") }}
+        >
+          <video
+            ref={videoRef}
+            src={film.videoUrl}
+            poster={film.posterUrl}
+            muted
+            loop
+            playsInline
+            preload="none"
+            onDurationChange={({ currentTarget }) => {
+              setDuration(formatDuration(Math.round(currentTarget.duration), ""))
+            }}
+            className="absolute inset-0 size-full object-cover"
+          />
+          <span aria-hidden="true" className="lv2-film-play lv2-film-action">
+            <Play className="ml-0.5 size-4 fill-current" />
           </span>
-        )}
-      </div>
-    </button>
+        </span>
+
+        {/* Let the frame set the width, even for long titles on vertical cuts. */}
+        <span className="mt-3 block w-0 min-w-full" title={film.title}>
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-sm font-medium tracking-[-0.01em]">{title}</span>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--lv2-muted)]">
+              {duration}
+            </span>
+          </span>
+          <span className="mt-0.5 flex items-center gap-2 text-xs text-[var(--lv2-muted)]">
+            {film.isTemplate && (
+              <span className="shrink-0 border-r border-[var(--lv2-card-border)] pr-2 text-foreground">
+                {labels.templateLabel}
+              </span>
+            )}
+            <span className="truncate">{category}</span>
+          </span>
+        </span>
+      </button>
+      {film.isTemplate && (
+        <button
+          type="button"
+          tabIndex={duplicate ? -1 : undefined}
+          aria-label={`${labels.useTemplate}: ${film.title}`}
+          className="lv2-film-template lv2-film-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          onClick={() => onRemix(film)}
+        >
+          {labels.useTemplate}
+          <ArrowRight aria-hidden="true" className="size-3.5" />
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -137,6 +147,8 @@ export function FilmsMarquee() {
   const reduce = useReducedMotion()
   const create = useLandingCreate()
   const sectionRef = useRef<HTMLElement>(null)
+  const previewRef = useRef<HTMLDialogElement>(null)
+  const keyboardTrigger = useRef<HTMLButtonElement | null>(null)
   const [inView, setInView] = useState(false)
   const [selected, setSelected] = useState<ShowcaseFilm | null>(null)
   const [liveDemos, setLiveDemos] = useState<Demo[] | null>(null)
@@ -166,17 +178,24 @@ export function FilmsMarquee() {
     return () => observer.disconnect()
   }, [])
 
-  useEffect(() => {
-    if (!selected) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelected(null)
+  useLayoutEffect(() => {
+    if (!selected) {
+      const trigger = keyboardTrigger.current
+      keyboardTrigger.current = null
+      if (trigger?.isConnected) {
+        trigger.focus({ preventScroll: true })
+        trigger.scrollIntoView({ block: "nearest", inline: "nearest" })
+      }
+      return
     }
+    const dialog = previewRef.current
+    if (!dialog) return
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = "hidden"
-    window.addEventListener("keydown", onKey)
+    dialog.showModal()
     return () => {
+      dialog.close()
       document.body.style.overflow = prevOverflow
-      window.removeEventListener("keydown", onKey)
     }
   }, [selected])
 
@@ -187,9 +206,15 @@ export function FilmsMarquee() {
     return copy.films.items
   }, [liveDemos, locale, copy.films.items])
 
-  const doubled = useMemo(() => [...films, ...films], [films])
+  const reel = useMemo(() => reduce ? films : [...films, ...films], [films, reduce])
+
+  function openPreview(film: ShowcaseFilm, trigger: HTMLButtonElement | null) {
+    keyboardTrigger.current = trigger
+    setSelected(film)
+  }
 
   function handleRemix(film: ShowcaseFilm) {
+    keyboardTrigger.current = null
     setSelected(null)
     create({ referenceDemoSlug: film.slug })
   }
@@ -199,7 +224,7 @@ export function FilmsMarquee() {
       ref={sectionRef}
       id="films"
       aria-labelledby="lv2-films-title"
-      className="scroll-mt-20 py-10 sm:py-14 lg:py-[56px]"
+      className="lv2-chapter"
     >
       <div className="lv2-container">
         <div className="lv2-inner">
@@ -207,62 +232,44 @@ export function FilmsMarquee() {
         </div>
       </div>
 
-      {/* Seamless Marquee on desktop / swipeable rail on reduced-motion */}
-      <div className="mt-8 sm:mt-10">
-        {reduce ? (
-          <div className="no-scrollbar flex gap-4 overflow-x-auto px-4 pb-2 sm:px-8">
-            {films.map((film) => (
-              <FilmCard
-                key={film.id}
-                film={film}
-                inView={inView}
-                reduce={reduce}
-                onSelect={setSelected}
-                watchLabel={copy.films.watchFilm}
-                templateLabel={copy.films.templateLabel}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="lv2-marquee-mask overflow-hidden py-1">
-            <div
-              className="lv2-marquee-track gap-4 pr-4"
-              data-paused={!inView || Boolean(selected)}
-            >
-              {doubled.map((film, idx) => (
-                <FilmCard
-                  key={`${film.id}-${idx}`}
-                  film={film}
-                  inView={inView && !selected}
-                  reduce={reduce}
-                  onSelect={setSelected}
-                  watchLabel={copy.films.watchFilm}
-                  templateLabel={copy.films.templateLabel}
-                />
-              ))}
-            </div>
-          </div>
-        )}
+      <div className="lv2-marquee-mask no-scrollbar mt-[var(--lv2-heading-gap)] bg-[var(--landing-background)]">
+        <div
+          className="lv2-marquee-track gap-4 pr-4"
+          data-paused={!inView || Boolean(selected)}
+        >
+          {reel.map((film, idx) => (
+            <FilmCard
+              key={`${film.id}-${idx}`}
+              film={film}
+              inView={inView && !selected}
+              reduce={reduce}
+              duplicate={idx >= films.length}
+              onSelect={openPreview}
+              onRemix={handleRemix}
+              labels={copy.films}
+            />
+          ))}
+        </div>
       </div>
 
-      {/* Fullscreen Frosted Sound-On Lightbox — portaled to body */}
+      {/* The portal inherits the global theme, outside the landing page's local palette. */}
       {selected &&
         typeof document !== "undefined" &&
         createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
+          <dialog
+            ref={previewRef}
+            onCancel={() => setSelected(null)}
             aria-label={selected.title}
             onClick={() => setSelected(null)}
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xl sm:p-8"
+            className="fixed inset-0 m-auto flex size-full max-h-none max-w-none items-center justify-center bg-transparent p-4 backdrop:bg-black/20 backdrop:backdrop-blur-xl sm:p-8 dark:backdrop:bg-black/75"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative flex max-h-[92svh] w-full max-w-[920px] flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#121214] text-white shadow-2xl"
+              className="relative flex max-h-[92svh] w-full max-w-[920px] flex-col overflow-hidden rounded-3xl border border-border-strong bg-background text-foreground shadow-2xl"
             >
-              <div className="flex items-center justify-between gap-4 border-b border-white/10 px-4 py-3 sm:px-5">
+              <div className="flex items-center justify-between gap-4 border-b border-border px-4 py-3 sm:px-5">
                 <div className="flex min-w-0 items-center gap-2 text-sm">
-                  <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-xs text-white/80">
+                  <span className="hidden max-w-64 shrink-0 truncate rounded-full bg-accent px-2.5 py-0.5 text-xs text-muted-foreground sm:block">
                     {selected.category}
                   </span>
                   <span className="truncate font-medium">{selected.title}</span>
@@ -271,13 +278,13 @@ export function FilmsMarquee() {
                   type="button"
                   onClick={() => setSelected(null)}
                   aria-label={copy.films.closeLightbox}
-                  className="grid size-8 shrink-0 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+                  className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-foreground transition-colors hover:bg-foreground/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <X className="size-4" />
                 </button>
               </div>
 
-              <div className="flex min-h-0 flex-1 items-center justify-center bg-black p-3 sm:p-5">
+              <div className="flex min-h-0 flex-1 items-center justify-center bg-muted p-3 sm:p-5 dark:bg-black">
                 <video
                   key={selected.id}
                   src={selected.videoUrl}
@@ -298,19 +305,19 @@ export function FilmsMarquee() {
                 />
               </div>
 
-              <div className="flex flex-col justify-between gap-3 border-t border-white/10 px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
+              <div className="flex flex-col justify-between gap-3 border-t border-border px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
                 <div className="min-w-0">
-                  <p className="text-[11px] tracking-wide uppercase text-white/50">
+                  <p className="text-[11px] tracking-wide uppercase text-muted-foreground">
                     {copy.films.promptLabel}
                   </p>
-                  <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-white/80">
+                  <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed">
                     {selected.prompt}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleRemix(selected)}
-                  className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-sm font-medium text-[#111113] transition-opacity hover:opacity-90"
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <span>
                     {selected.isTemplate ? copy.films.useTemplate : copy.films.makeSimilar}
@@ -319,7 +326,7 @@ export function FilmsMarquee() {
                 </button>
               </div>
             </div>
-          </div>,
+          </dialog>,
           document.body,
         )}
     </section>

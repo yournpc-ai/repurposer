@@ -9,11 +9,11 @@ export function SectionHeading({ id, title, subtitle }: SectionHeadingProps) {
     <div className="max-w-[680px]">
       <h2
         id={id}
-        className="font-display text-[26px] leading-[1.2] font-normal tracking-[-0.03em] text-foreground md:text-[32px]"
+        className="lv2-chapter-title text-foreground"
       >
         {title}
       </h2>
-      <p className="mt-2 text-[15px] leading-[1.45] text-balance text-[var(--lv2-muted)]">{subtitle}</p>
+      <p className="mt-2 lv2-chapter-description text-balance">{subtitle}</p>
     </div>
   )
 }

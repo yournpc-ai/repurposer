@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import {
   ArrowRight,
-  ChevronRight,
   CircleHelp,
   EllipsisVertical,
   Folder,
@@ -18,6 +17,7 @@ import {
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
+import { ConversationActivityDots, ProjectFolderLabel } from "@/components/StudioSidebar"
 import { DeleteProjectDialog } from "@/components/project/project-dialogs"
 import { Button } from "@/components/ui/button-clean"
 import { AlertDialog, Dialog } from "@/components/ui/dialog-clean"
@@ -603,27 +603,7 @@ export function ProjectConversationsTree({
                     onClick={() => toggleProject(proj.id)}
                     className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
                   >
-                    {isExpanded ? (
-                      <FolderOpen
-                        className="size-4 shrink-0 text-muted-foreground/75"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Folder
-                        className="size-4 shrink-0 text-muted-foreground/75"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="min-w-0 truncate text-[13px] leading-5">
-                      {proj.title}
-                    </span>
-                    <ChevronRight
-                      className={cn(
-                        "-ml-1 size-3.5 shrink-0 text-muted-foreground/65 opacity-0 transition-[opacity,transform] duration-150 group-hover/proj:opacity-100 group-focus-within/proj:opacity-100 max-md:opacity-100",
-                        isExpanded && "rotate-90",
-                      )}
-                      aria-hidden="true"
-                    />
+                    <ProjectFolderLabel title={proj.title} isExpanded={isExpanded} />
                   </button>
                 </Tooltip>
                 <div className="flex shrink-0 items-center pr-0.5 opacity-0 transition-opacity group-hover/proj:opacity-100 group-focus-within/proj:opacity-100 max-md:opacity-100">
@@ -699,16 +679,7 @@ export function ProjectConversationsTree({
                       <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-foreground">
                         {t("conversations.defaultTitle")}
                       </span>
-                      <span
-                        title={t("conversations.activeJob")}
-                        aria-label={t("conversations.activeJob")}
-                        className="ui-conv-dots shrink-0"
-                      >
-                        <i className="bg-foreground/85" style={{ animationDelay: "0ms" }} />
-                        <i className="bg-foreground/85" style={{ animationDelay: "180ms" }} />
-                        <i className="bg-foreground/85" style={{ animationDelay: "180ms" }} />
-                        <i className="bg-foreground/85" style={{ animationDelay: "360ms" }} />
-                      </span>
+                      <ConversationActivityDots />
                     </div>
                   ) : isLoaded && items.length === 0 ? (
                     <p className="py-1 pl-[33px] pr-2 text-xs text-muted-foreground/60">
@@ -781,28 +752,7 @@ export function ProjectConversationsTree({
                             </span>
                             <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground/65 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-[[aria-expanded='true']]:opacity-0">
                               {working ? (
-                                <span
-                                  title={t("conversations.activeJob")}
-                                  aria-label={t("conversations.activeJob")}
-                                  className="ui-conv-dots"
-                                >
-                                  <i
-                                    className="bg-foreground/85"
-                                    style={{ animationDelay: "0ms" }}
-                                  />
-                                  <i
-                                    className="bg-foreground/85"
-                                    style={{ animationDelay: "180ms" }}
-                                  />
-                                  <i
-                                    className="bg-foreground/85"
-                                    style={{ animationDelay: "180ms" }}
-                                  />
-                                  <i
-                                    className="bg-foreground/85"
-                                    style={{ animationDelay: "360ms" }}
-                                  />
-                                </span>
+                                <ConversationActivityDots />
                               ) : awaitingInput ? (
                                 <span
                                   data-slot="awaiting-input-indicator"

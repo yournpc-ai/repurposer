@@ -16,8 +16,7 @@ import { MentionEditor, type MentionEditorHandle } from "@/components/mentions/M
 import { ComposerFrame } from "@/components/composer/ComposerFrame"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { ContextRing } from "@/components/composer/ContextRing"
-import { ComposerUploadButton } from "@/components/composer/ComposerUploadButton"
-import { ComposerSendButton } from "@/components/composer/ComposerSendButton"
+import { ThreadComposerBody } from "@/components/composer/ThreadComposerBody"
 import { ComposerSnowOverlay } from "@/components/composer/ComposerSnowOverlay"
 import { ComposerModelPicker } from "@/components/composer/ComposerModelPicker"
 import type { useComposerModels } from "@/lib/composerModels"
@@ -272,7 +271,25 @@ export function ThreadComposer({
     }
   }
   const inputBody = (
-    <>
+    <ThreadComposerBody
+      onFiles={pickFiles}
+      settings={
+        <>
+          <ContextRing conversationId={conversationId} newConversation={empty} />
+          <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort} disabled={chatBusy} side="top" />
+        </>
+      }
+      send={{
+        stop: canStop,
+        disabled: !canStop && (
+          chatBusy ||
+          (!input.trim() && !staged.some((s) => s.status === "done")) ||
+          staged.some((s) => s.status === "uploading")
+        ),
+        onClick: canStop ? handleStop : handleSend,
+        label: t(canStop ? "chat.stop" : "chat.send"),
+      }}
+    >
       {staged.length > 0 && (
         <AssetChips items={staged} onRetry={retryStaged} onRemove={removeStaged} className="mb-0 pb-1" />
       )}
@@ -289,25 +306,7 @@ export function ThreadComposer({
         onSubmit={handleSend}
         className="block max-h-48 min-h-7 w-full p-0 text-sm thin-scroll"
       />
-      <div className="flex items-center">
-        <ComposerUploadButton label={t("generationOverlay.attachFiles")} onFiles={pickFiles} />
-        <span className="min-w-0 flex-1" />
-        <ContextRing conversationId={conversationId} newConversation={empty} />
-        <ComposerModelPicker selection={selection} effort={reasoningEffort} onEffortChange={setReasoningEffort} disabled={chatBusy} side="top" />
-        <ComposerSendButton
-          stop={canStop}
-          disabled={
-            canStop
-              ? false
-              : chatBusy ||
-                (!input.trim() && !staged.some((s) => s.status === "done")) ||
-                staged.some((s) => s.status === "uploading")
-          }
-          onClick={canStop ? handleStop : handleSend}
-          label={t(canStop ? "chat.stop" : "chat.send")}
-        />
-      </div>
-    </>
+    </ThreadComposerBody>
   )
 
   return (
