@@ -157,3 +157,36 @@ it("never renders two live shimmering rows even if a non-tail action_run carries
   expect(dom.getByText("Thinking").className).toContain("shimmer")
   expect(dom.getByText("Browse website").className).not.toContain("shimmer")
 })
+
+it("keeps the opening, directing decisions and questions live and preserves every note in Worked", () => {
+  const work: NonNullable<Turn["work"]> = {
+    elapsed_ms: 2000, collapsed: false,
+    items: [
+      { kind: "note", id: "n1", text: "我先录旁白。" },
+      { kind: "note", id: "n2", text: "我接着把录好的旁白和动效对齐。" },
+      { kind: "note", id: "n3", text: "旁白实测约 9 秒，最后一秒留给观众核对日程。" },
+      { kind: "note", id: "n4", text: "I'll check the timing." },
+      { kind: "note", id: "evidence", text: "我先核对后发现旁白报价有冲突。" },
+      { kind: "note", id: "result", text: "I'll check the ending. The title is clipped." },
+      { kind: "note", id: "n5", text: "我会改用静帧，因为观众还要读完这句话。" },
+      { kind: "note", id: "direction", text: "我会让时间先亮起，再落到日历里。" },
+      { kind: "note", id: "n6", text: "我先核对两种方向。" },
+      { kind: "inline_ask", id: "q", question: "喜欢哪个方向？", status: "awaiting_user" },
+    ],
+  }
+  const dom = render(<WorkFold status="working" work={work} />)
+  expect(dom.container.textContent).toContain("我先录旁白")
+  expect(dom.container.textContent).not.toContain("接着把录好的")
+  expect(dom.container.textContent).not.toContain("check the timing")
+  expect(dom.container.textContent).toContain("旁白报价有冲突")
+  expect(dom.container.textContent).toContain("The title is clipped")
+  expect(dom.container.textContent).toContain("最后一秒")
+  expect(dom.container.textContent).toContain("我会改用静帧")
+  expect(dom.container.textContent).toContain("我会让时间先亮起")
+  expect(dom.container.textContent).toContain("我先核对两种方向")
+  expect(dom.container.textContent).toContain("喜欢哪个方向")
+  dom.rerender(<WorkFold status="completed" work={{ ...work, collapsed: true }} />)
+  fireEvent.click(dom.getByText(/Worked for/))
+  expect(dom.container.textContent).toContain("接着把录好的")
+  expect(dom.container.textContent).toContain("check the timing")
+})

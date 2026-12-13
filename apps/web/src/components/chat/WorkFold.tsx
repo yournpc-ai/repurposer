@@ -150,6 +150,17 @@ function WorkEntry({
   return <StageNote text={item.text} hydrated={hydrated} collapsed={collapsed} stopped={stopped} />
 }
 
+// Hide routine first-person progress only in the live view. Leave the journal,
+// question leads and unfamiliar wording intact, including during hydration.
+function isRoutineUpdate(text: string) {
+  const note = text.trim()
+  // Keep multi-clause explanations, measurements, findings and links visible.
+  if (/[0-9，,：:；;\n]|[。.!！]\s*\S|发现|不一致|冲突|错误|遮挡|截断|\b(?:found|mismatch|conflict|error|obscured|clipped)\b/i.test(note)) return false
+  if (/[?？]|但|因为|所以|为了|改为|改用|改成|换成|保留|选择|口吻|需要你|缺少|无法|建议|决定|实测|已完成|\b(?:but|because|instead|need you|missing|unable|recommend|decided|measured|finished)\b/i.test(note)) return false
+  if (!/核对|对齐|复核|预览|通看|审片|录好|录完整|已录|\b(?:check|align|review|preview|render|verify|sync)\b/i.test(note)) return false
+  return /^(?:我(?:会|来|再|先|接着|继续|正在|用|把|将)|接下来我|I(?:['’]ll| will|['’]m going to| am going to)\s)/i.test(note)
+}
+
 export function WorkFold({
   work,
   status,
@@ -165,6 +176,11 @@ export function WorkFold({
   const open = !work.collapsed || choice.open
   const last = work.items.at(-1)
   const active = last?.kind === "action_run" && last.status !== "done" ? last : null
+  const entries = active ? work.items.slice(0, -1) : work.items
+  const firstNote = entries.findIndex(item => item.kind === "note")
+  const visible = work.collapsed ? entries : entries.filter((item, index) =>
+    item.kind !== "note" || index === firstNote || entries[index + 1]?.kind === "inline_ask" || !isRoutineUpdate(item.text)
+  )
   const plan = work.steps?.length ? <StepsPlanCard steps={work.steps} /> : null
   const label = work.collapsed
     ? t("chat.activityFold.worked", { elapsed: formatElapsed(work.elapsed_ms) })
@@ -183,7 +199,7 @@ export function WorkFold({
     <ToolCallGroup label={label} open={open} onOpenChange={(open) => setChoice({ collapsed: true, open })}>
       <div className="flex flex-col gap-1.5 md:gap-3">
         {work.collapsed && plan}
-        {(active ? work.items.slice(0, -1) : work.items).map((item) => (
+        {visible.map((item) => (
           <WorkEntry
             key={item.id}
             item={item}
