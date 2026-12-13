@@ -30,6 +30,9 @@ export async function launchChrome(profile: string) {
     "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
     "--user-data-dir=" + profile, "--disable-background-networking", "--disable-extensions", "--no-first-run",
     "--force-device-scale-factor=1", "--force-color-profile=srgb", "--disable-lcd-text", "--disable-partial-raster",
+    // Metal can round SVG edge coverage differently across parallel tabs.
+    // Keep WebGL on ANGLE and wait for every layer before capturing a frame.
+    ...(backend === "metal" ? ["--disable-gpu-rasterization", "--run-all-compositor-stages-before-draw"] : []),
     "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",
     "--use-gl=angle", "--use-angle=" + backend, ...(backend === "swiftshader" ? ["--enable-unsafe-swiftshader"] : []),
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
