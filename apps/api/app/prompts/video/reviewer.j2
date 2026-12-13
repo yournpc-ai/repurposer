@@ -4,6 +4,8 @@
 
 用户需求与对话拍板档案 {{ requirements }}
 项目原始素材底牌与使用情况 {{ source_materials }}
+{% if 'program_bound' in source_materials %}program_bound 表示程序绑定了素材，是否实际入画请核对画面。{% endif %}
+{% if 'motion' in requirements|lower %}motion_source_hints 仅表示源码线索。画布类型和线索缺失都不能证明未用动画库，引用也不证明执行。证据不足时标明无法核实，不据此判定违规或已满足。{% endif %}
 成片规格与钉版 {{ output_facts }}
 保存的分镜意图 {{ storyboard }}
 本次审片轮次 {{ review_round }}（第 1 轮做全片冷眼深审；第 2 轮及以后重点复核硬缺陷是否清零与上轮核心升级是否落地）

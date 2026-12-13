@@ -361,7 +361,7 @@ async def review_video_seat(
                 project_id=turn.project.id,
                 owner_id=turn.project.user_id,
                 current_request=current_req,
-                used_snapshot_ids=used_snapshot_ids,
+                timeline=ver.timeline,
                 explicit_skill=explicit_skill_name,
             )
 

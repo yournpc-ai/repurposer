@@ -532,6 +532,7 @@ async def _fixed_media_inputs(
                 snapshot.storage_key,
                 caption=f"Prepared image {snapshot.id} ({snapshot.digest})",
                 max_px=1280,
+                include_dimensions=True,
             )
             if item is not None:
                 items.append(item)

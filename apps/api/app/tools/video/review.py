@@ -1180,11 +1180,16 @@ async def review_video(
     )
     from app.providers.llm.base import bind_reasoning_effort
 
+    # Compiled source URLs omit snapshot IDs. Read the exported timeline, never the current head.
+    version = await db.get(CompositionVersion, output.composition_version_id)
+    if version is None or version.composition_id != output.composition_id:
+        raise ReviewError("The exported version is unavailable.")
     source_materials_manifest = await build_source_materials_manifest(
         db,
         project_id=project_id,
         owner_id=owner_id,
-        used_snapshot_ids=_spec_snapshot_ids(spec),
+        timeline=version.timeline,
+        requirements=requirements,
     )
 
     try:
@@ -1235,17 +1240,31 @@ async def review_video(
     return report
 
 
-def _spec_snapshot_ids(spec: dict[str, Any]) -> set[UUID]:
-    ids: set[UUID] = set()
-    for track in spec.get("tracks") or []:
+def _review_references(
+    timeline: dict[str, Any], requirements: str,
+) -> tuple[set[UUID], set[UUID], list[str]]:
+    """Report bindings in this version only. Declared assets need not be drawn."""
+    direct: set[UUID] = set()
+    bound: set[UUID] = set()
+    motion: set[str] = set()
+    check_motion = bool(re.search(r"(?<![a-zA-Z])motion(?![a-zA-Z])", requirements, re.I))
+    for track in timeline.get("tracks") or []:
         for clip in track.get("clips") or []:
-            raw = clip.get("source_snapshot_id") or (clip.get("source") or {}).get("snapshot_id")
-            if raw:
-                try:
-                    ids.add(UUID(str(raw)))
-                except (ValueError, TypeError):
-                    continue
-    return ids
+            source = clip.get("source") or {}
+            if source.get("snapshot_id"):
+                direct.add(UUID(str(source["snapshot_id"])))
+            obj = clip.get("object") or {}
+            if obj.get("kind") != "program":
+                continue
+            bound.update(UUID(str(sid)) for sid in obj.get("asset_ids") or [])
+            if check_motion:
+                # Only relay fixed labels, never code or comments from an authored program.
+                code = obj.get("source") or ""
+                if re.search(r"""\bfrom\s*['"]motion['"]""", code):
+                    motion.add("import from motion")
+                if re.search(r"\blibs\s*\.\s*motion\b", code):
+                    motion.add("libs.motion")
+    return direct, bound, sorted(motion)
 
 
 def _is_derived_snapshot(meta: dict[str, Any]) -> bool:
@@ -1273,7 +1292,8 @@ async def build_source_materials_manifest(
     *,
     project_id: UUID,
     owner_id: UUID,
-    used_snapshot_ids: set[UUID],
+    timeline: dict[str, Any],
+    requirements: str,
 ) -> dict[str, Any]:
     """Summarize the project's prepared raw source materials and which ones made it into the cut."""
     snaps = list(
@@ -1293,6 +1313,7 @@ async def build_source_materials_manifest(
         asset_rows = list(await db.scalars(select(Asset).where(Asset.id.in_(asset_ids))))
         assets_by_id = {a.id: a for a in asset_rows}
 
+    direct, bound, motion = _review_references(timeline, requirements)
     raw_items: list[dict[str, Any]] = []
     derived_count = 0
     for snap in snaps:
@@ -1305,8 +1326,10 @@ async def build_source_materials_manifest(
         item: dict[str, Any] = {
             "title": title[:100],
             "kind": str(snap.kind or (asset.type if asset else "unknown")),
-            "used_in_cut": snap.id in used_snapshot_ids,
+            "used_in_cut": snap.id in direct or snap.id in bound,
         }
+        if snap.id in bound:
+            item.update(program_bound=True, direct_clip=snap.id in direct)
         w, h = meta.get("width"), meta.get("height")
         if w and h:
             item["dimensions"] = f"{int(w)}x{int(h)}"
@@ -1341,6 +1364,7 @@ async def build_source_materials_manifest(
 
     unused_titles = [it["title"] for it in raw_items if not it["used_in_cut"]]
     return {
+        **({"motion_source_hints": motion} if motion else {}),
         "raw_total": len(raw_items),
         "raw_used": len(raw_items) - len(unused_titles),
         "raw_unused_titles": unused_titles[:16],
@@ -1371,7 +1395,7 @@ async def build_draft_review_dossier(
     project_id: UUID,
     owner_id: UUID,
     current_request: str,
-    used_snapshot_ids: set[UUID],
+    timeline: dict[str, Any],
     explicit_skill: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Collect the user's full multi-turn intent/Q&A dossier and the project's raw material manifest."""
@@ -1422,7 +1446,8 @@ async def build_draft_review_dossier(
         db,
         project_id=project_id,
         owner_id=owner_id,
-        used_snapshot_ids=used_snapshot_ids,
+        timeline=timeline,
+        requirements=json.dumps(dossier, ensure_ascii=False),
     )
     return dossier, manifest
 

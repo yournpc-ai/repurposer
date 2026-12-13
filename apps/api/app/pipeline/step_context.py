@@ -89,6 +89,8 @@ async def media_input_for_image(
     file_url: str,
     caption: str | None = None,
     max_px: int | None = None,
+    *,
+    include_dimensions: bool = False,
 ):
     """Build a MediaInput for an image file URL / storage key, or None if
     unreadable. Public seam: any node whose agent sees imagery (slides, stills,
@@ -104,7 +106,16 @@ async def media_input_for_image(
         return None
     try:
         if max_px is not None:
-            data_url = _resized_data_url(path, max_px)
+            resized = _resized_image(path, max_px)
+            if resized is None:
+                return None
+            data_url, source, thumb = resized
+            if include_dimensions:
+                caption = (
+                    f"{caption or ''} source_px={source[0]}x{source[1]}, "
+                    f"thumbnail_px={thumb[0]}x{thumb[1]}. "
+                    "drawImage crop coordinates use source_px. Scale x and y by source/thumbnail."
+                ).strip()
             mime = "image/jpeg"
         else:
             data_url = file_to_data_url(path)
@@ -123,7 +134,7 @@ async def media_input_for_image(
         path.unlink(missing_ok=True)
 
 
-def _resized_data_url(path: Path, max_px: int) -> str | None:
+def _resized_image(path: Path, max_px: int) -> tuple[str, tuple[int, int], tuple[int, int]] | None:
     """Decode → long-edge-bound thumbnail → JPEG data URL (None when the
     bytes don't decode — the caller reports an unreadable view, never a
     silent drop)."""
@@ -134,13 +145,15 @@ def _resized_data_url(path: Path, max_px: int) -> str | None:
         from PIL import Image
 
         with Image.open(path) as img:
+            source = img.size
             img = img.convert("RGB")
             img.thumbnail((max_px, max_px), Image.LANCZOS)
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=88)
     except Exception:  # noqa: BLE001 — decode/encode failure = unreadable
         return None
-    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    url = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    return url, source, img.size
 
 
 async def media_input_for_video_source(
