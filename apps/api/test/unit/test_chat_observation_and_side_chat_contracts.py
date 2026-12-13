@@ -202,8 +202,10 @@ async def test_observation_prefix_is_append_only_until_media_budget(large_text):
     assert result.tool_name == "answer"
     tails = [[m for m in request["messages"] if m.get("tool_calls") or m["role"] == "tool"]
              for request in agent.client.calls]
-    assert sum(part.get("type") == "image_url" for tail in tails for m in tail
-               if isinstance(m.get("content"), list) for part in m["content"]) == 1
+    # Every fresh preview must be visible, even if the pixels match an older preview.
+    assert [sum(part.get("type") == "image_url" for m in tail
+                if isinstance(m.get("content"), list) for part in m["content"])
+            for tail in tails] == [0, 0] + [1] * count
     for previous, current in zip(tails, tails[1:]):
         # The protocol prefix and text stay fixed when stale image parts are folded.
         for old, new in zip(previous, current):
@@ -257,3 +259,33 @@ def test_music_lookup_rejects_incomplete_ids_before_dispatch():
     assert SearchMusicParams(ids=[canonical]).model_dump(mode="json")["ids"] == [canonical]
     with pytest.raises(ValidationError):
         SearchMusicParams(ids=["c5bf8cd6-1a56-5d07-8b1d-966bf429"])
+
+
+@pytest.mark.asyncio
+async def test_reopening_same_material_includes_pixels_after_first_observation_folds():
+    from uuid import uuid4
+    from app.agents.tool_loop import ToolObservation
+    from app.models.schemas import MediaInput
+
+    image = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,AA==")
+    args = {"material_asset_ids": [str(uuid4())]}
+    agent = copy(intent_router)
+    agent.client = _PendingSideScriptedClient([
+        ToolGeneration("", [ToolCall(id="first", name="prepare_video_materials", arguments=args)]),
+        ToolGeneration("", [ToolCall(id="reopen", name="prepare_video_materials", arguments=args)]),
+        ToolGeneration("Done", [ToolCall(id="done", name="answer", arguments={})]),
+    ])
+
+    async def execute(name, params, speech):
+        if name == "prepare_video_materials":
+            return ToolObservation("Two identical stills", images=(image, image), project_text="Summary")
+        return None
+
+    result = await agent.call_loop(execute, message="Check the screenshot again")
+    assert result.tool_name == "answer"
+    for request, latest in zip(agent.client.calls[1:], ["first", "reopen"], strict=True):
+        receipts = {m["tool_call_id"]: m["content"] for m in request["messages"] if m["role"] == "tool"}
+        if latest == "reopen":
+            assert receipts["first"] == "Summary"
+        images = [p["image_url"]["url"] for p in receipts[latest] if p["type"] == "image_url"]
+        assert images == [image.data_url]

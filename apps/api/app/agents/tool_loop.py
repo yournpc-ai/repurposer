@@ -1027,7 +1027,6 @@ class ToolLoopAgent:
         # pairs, so corrections have the full candidate and prior evidence.
         observation_tail: list[dict] = []
         batch_keys: dict[int, tuple[str, str]] = {}
-        sent_images: set[str] = set()
         media_summaries: dict[int, tuple[str, int]] = {}
         # Repair-label truthfulness (交互完整性批 ②): set by the rejection
         # paths below, cleared at each iteration's top — on_repair marks a
@@ -1369,6 +1368,9 @@ class ToolLoopAgent:
             ]
             evicted_preview_parts = 0
 
+            # Old tool media may already have been folded into text. Only claim an
+            # image is present if the current request actually includes its pixels.
+            sent_images: set[str] = set()
             for index, message in enumerate(messages):
                 parts = message.get("content")
                 if not isinstance(parts, list):
@@ -1383,7 +1385,7 @@ class ToolLoopAgent:
                     if ptype == "image_url":
                         digest = hashlib.sha256(part["image_url"]["url"].encode()).hexdigest()
                         if digest in sent_images:
-                            projected.append({"type": "text", "text": "Image already shown in this turn."})
+                            projected.append({"type": "text", "text": "Duplicate of an image included earlier in this request."})
                             continue
                         sent_images.add(digest)
                     projected.append(part)
