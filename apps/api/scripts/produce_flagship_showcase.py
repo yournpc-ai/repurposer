@@ -1931,7 +1931,7 @@ def _file_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _release_draft(slug, blueprint, spec):
+def _release_draft(slug, blueprint, spec, template_composition=None):
     from types import SimpleNamespace
     from uuid import UUID
 
@@ -1942,7 +1942,7 @@ def _release_draft(slug, blueprint, spec):
         composition_id=UUID(provenance["composition_id"]),
         id=UUID(provenance["composition_version_id"]),
     )
-    draft = _draft_for_template(version, blueprint, spec)
+    draft = _draft_for_template(version, blueprint, spec, template_composition)
     # Stable owner/name keeps revised releases on one Skill. The source hashes
     # and revision still identify the exact immutable package being published.
     draft.name = f"showcase-{slug}"
@@ -2012,6 +2012,20 @@ async def _frame_cropped_slot_plates(result, files):
             storage_key=f"template-media/{PurePosixPath(path).name}",
         )
         manifest[path] = entry
+        # The same numbered plate is referenced by both the preview and the editable timeline.
+        for source in blueprint.get("template_sources", []):
+            if source["path"] != key:
+                continue
+            source.update(path=path, sha256=digest)
+            composition = result["template_composition"]
+            for binding in composition["sources"]:
+                if binding["snapshot_id"] == source["snapshot_id"]:
+                    binding["snapshot_digest"] = digest
+            for track in composition["timeline"]["tracks"]:
+                for clip in track["clips"]:
+                    ref = clip.get("source")
+                    if ref and ref["snapshot_id"] == source["snapshot_id"]:
+                        ref["snapshot_digest"] = digest
         files.pop(key)
         files[path] = pixels
         await storage.save(entry["storage_key"], pixels, content_type=entry["mime_type"])
@@ -2148,7 +2162,7 @@ async def export_flagship_template(db, *, owner_id, version_id, slug, output_dir
         raise ValueError(f"{slug}: template rights check failed")
     await _frame_cropped_slot_plates(result, files)
     spec = result["demo_video_spec"]
-    draft = _release_draft(slug, result["blueprint"], spec)
+    draft = _release_draft(slug, result["blueprint"], spec, result.get("template_composition"))
     endpoint = render_url.rstrip("/").removesuffix("/render") + "/render-mp4"
     render_spec = resolve_template_media(spec, result["assets"])
     with TemporaryDirectory(prefix=".template-export-", dir=output_dir) as temp:
@@ -2210,7 +2224,10 @@ def _prepare_flagship_release(root):
         gate = json.loads((directory / "template-audit.json").read_text())
         blueprint = json.loads((bundle / "blueprint.json").read_text())
         spec = json.loads((bundle / "demo_video_spec.json").read_text())
-        draft = _release_draft(slug, blueprint, spec)
+        editable = None
+        if blueprint.get("template_composition") == "template_composition.json":
+            editable = json.loads((bundle / "template_composition.json").read_text())
+        draft = _release_draft(slug, blueprint, spec, editable)
         if (
             gate.get("slug") != slug
             or gate.get("public_eligible") is not True

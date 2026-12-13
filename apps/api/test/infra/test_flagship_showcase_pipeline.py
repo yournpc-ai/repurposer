@@ -45,7 +45,7 @@ def test_five_flagship_presentations_keep_historical_rows():
         "vlog",
         "visual-craft",
         "product-promo",
-        "explainers",
+        "ads-creator",
     }
     for slug, (
         section,
@@ -117,6 +117,7 @@ async def test_dry_run_then_atomic_idempotent_publication(
         assert result["slots"][0]["kind"] == "video"
         assert result["demo_video_spec"]["tracks"][0]["clips"][0]["object"]["muted"] is True
         await ensure_showcase_demos(db)
+        original_slugs = set(await db.scalars(select(ShowcaseDemo.slug)))
     source = Path(__file__).parents[1] / "fixtures/video_project/media/pricing-talk-source.mp4"
     root = tmp_path / "releases"
     for slug in pipeline.FLAGSHIP_ROWS:
@@ -137,7 +138,9 @@ async def test_dry_run_then_atomic_idempotent_publication(
                 }
             )
         )
-        draft = pipeline._release_draft(slug, result["blueprint"], result["demo_video_spec"])
+        editable = json.loads((bundle / "template_composition.json").read_text())
+        assert editable == result["template_composition"]
+        draft = pipeline._release_draft(slug, result["blueprint"], result["demo_video_spec"], editable)
         (directory / "template-audit.json").write_text(
             json.dumps(
                 {
@@ -200,7 +203,9 @@ async def test_dry_run_then_atomic_idempotent_publication(
     assert sorted((first["objects_uploaded"], replay["objects_uploaded"])) == [0, 10]
     assert first["films"].keys() == replay["films"].keys() == pipeline.FLAGSHIP_ROWS.keys()
     async with database() as db:
-        assert await db.scalar(select(func.count()).select_from(ShowcaseDemo)) == 17
+        published = list(await db.scalars(select(ShowcaseDemo.slug)))
+        assert set(published) == original_slugs | set(pipeline.FLAGSHIP_ROWS)
+        assert len(published) == len(original_slugs) + len(pipeline.FLAGSHIP_ROWS)
         assert (
             await db.scalar(
                 select(func.count())

@@ -17,10 +17,13 @@ def write_bundle(destination, result, files):
         path = destination / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    for name, document in (
+    documents = [
         ("demo_video_spec.json", result["demo_video_spec"]),
         ("blueprint.json", result["blueprint"]),
-    ):
+    ]
+    if result["blueprint"].get("template_composition") == "template_composition.json":
+        documents.append(("template_composition.json", result["template_composition"]))
+    for name, document in documents:
         (destination / name).write_text(
             json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )

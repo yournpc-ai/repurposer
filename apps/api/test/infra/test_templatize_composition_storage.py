@@ -351,8 +351,8 @@ def test_template_opening_keeps_global_slot_range(monkeypatch):
     ], "tracks": [{"role": "title", "clips": [{"clip_id": "overlay", "range": window}]}]},
         "slots": [{"clip_id": "overlay", "code": "[01]", "kind": "text", "scene_id": None,
                    "aspect_ratio": "16:9", "label_en": "Title"}]}
-    monkeypatch.setattr(templatize, "load_composition_template", lambda version:
-                        (blueprint, {"width": 1920, "height": 1080, "fps": {"num": 30, "den": 1}}))
+    spec = {"width": 1920, "height": 1080, "fps": {"num": 30, "den": 1}, "duration_frames": 60}
+    monkeypatch.setattr(templatize, "load_composition_template_content", lambda version: (blueprint, spec, None))
     slot, = templatize.template_reference_context(SimpleNamespace(id="version"))["slots"]
     assert slot["scene"] is None and slot["range"] == window
 

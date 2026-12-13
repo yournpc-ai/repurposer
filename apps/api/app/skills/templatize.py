@@ -1697,5 +1697,8 @@ async def run_templatize(db, *, owner_id: UUID, composition_version_id: UUID,
         await db.commit()
     if resolve_asset_urls and eligible:
         demo = resolve_template_media(package_spec, assets)
-    return {"demo_video_spec": demo, "blueprint": blueprint, "slots": slots, "assets": assets, "attributions": credits,
+    # Local bundle writers need the editable reference declared by the blueprint.
+    # Keep the public API response unchanged.
+    bundle = {"template_composition": template_comp} if template_comp is not None and not resolve_asset_urls else {}
+    return {**bundle, "demo_video_spec": demo, "blueprint": blueprint, "slots": slots, "assets": assets, "attributions": credits,
             "public_eligible": eligible, "blocking_issues": issues, "skill_version_id": version_id}, files
