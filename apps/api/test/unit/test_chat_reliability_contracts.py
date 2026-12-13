@@ -533,3 +533,57 @@ def test_prompts_omit_conversation_language_override():
     })
     ctx = json.loads(assembly.context)
     assert "reply_language_rule" not in ctx
+
+
+def test_sfx_placement_preflight_allows_auditions_and_checks_entire_batch(monkeypatch):
+    from app.chat.editor_media import _check_sfx_placements
+    from app.editing import store
+    from test.support.composition_fixtures import valid_content
+
+    monkeypatch.setattr(store, "content_of", lambda version: version)
+    audition = editor.GenerateSfxArgs(recipe_id="impact")
+    peak = editor.GenerateSfxArgs(recipe_id="impact", align_peak_at_seconds=0)
+    _check_sfx_placements([audition], None)
+    with pytest.raises(ValueError, match="timeline is empty"):
+        _check_sfx_placements([audition, peak], CompositionContent(settings={"width":1920,"height":1080}))
+    _check_sfx_placements([audition, peak], valid_content())
+    with pytest.raises(ValueError, match="composition end"):
+        _check_sfx_placements([peak, editor.GenerateSfxArgs(recipe_id="impact", place_at_seconds=4)], valid_content())
+
+
+@pytest.mark.asyncio
+async def test_repeated_sfx_share_waveforms_without_losing_placements_or_variants(monkeypatch):
+    from app.chat.editor_media import _prepare_sfx_batch, _sfx_spec
+    from app.tools.video import sfx_synthesis
+
+    preset = dict(recipe_id="type_soft_key")
+    items = [
+        editor.GenerateSfxArgs(**preset, place_at_seconds=0.1, gain_db=-14),
+        editor.GenerateSfxArgs(**preset, seed=7, place_at_seconds=0.2),
+        editor.GenerateSfxArgs(sfx_id="dsp_type_soft_key", align_peak_at_seconds=0.3, gain_db=-18),
+        editor.GenerateSfxArgs(**preset, target_duration_ms=250, place_at_seconds=0.4),
+        editor.GenerateSfxArgs(**preset),
+    ]
+    specs = [await _sfx_spec(item, None) for item in items]
+    synth = AsyncMock(side_effect=lambda **kwargs: kwargs)
+    monkeypatch.setattr(sfx_synthesis, "synthesize_project_sfx", synth)
+    results = await _prepare_sfx_batch(uuid4(), uuid4(), items, specs)
+    assert synth.await_count == 3
+    assert len(results) == len(items)
+    assert results[0] is results[2] is results[4]
+    assert results[1]["seed"] == 7
+    assert results[3]["tune"] == specs[3]["tune"]
+
+
+@pytest.mark.asyncio
+async def test_failed_sfx_batch_does_not_launch_more_synthesis(monkeypatch):
+    from app.chat.editor_media import _prepare_sfx_batch, _sfx_spec
+    from app.tools.video import sfx_synthesis
+
+    items = [editor.GenerateSfxArgs(recipe_id="type_soft_key", seed=i) for i in range(10)]
+    specs = [await _sfx_spec(item, None) for item in items]
+    synth = AsyncMock(side_effect=sfx_synthesis.SfxSynthesisError("failed waveform"))
+    monkeypatch.setattr(sfx_synthesis, "synthesize_project_sfx", synth)
+    with pytest.raises(sfx_synthesis.SfxSynthesisError, match="failed waveform"):
+        await _prepare_sfx_batch(uuid4(), uuid4(), items, specs)
+    assert synth.await_count <= 4

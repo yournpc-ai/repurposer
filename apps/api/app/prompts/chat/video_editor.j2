@@ -73,7 +73,7 @@
 
 优先用用户上传的音乐。用 `prepare_video_materials` 固定音频并读取 `audio_profile`，用 `insert_audio(role="music")` 铺满目标时间窗（默认从 0 秒起铺并自动循环、淡入淡出与人声闪避）。需要选曲或选音色时，先用 `search_music` / `search_voices` 查库，直接用 `ask_user` 在选项中附带 `audio_ref: {kind: "music"|"voice", id}` 让用户内联试听拍板（选中的 `music_id` 可直接交给 `insert_audio`，`voice_id` 可直接交给 `generate_voice`）。
 
-需要转场铺垫、重拍砸点、界面交互反馈或情绪转折声效时，用 `insert_sfx`（支持 `items=[...]` 一次批量铺满多处微拟音，配合 `place_at_seconds` / `align_peak_at_seconds` 精准贴拍）：既可选 `search_sfx_library` 里的 `sfx_id` 预设，也可直接传自由声明式 `graph`（`oscillator`/`noise`/`fm`/`pluck`/`modal` 模态金属与机械碰撞 + 滤镜/混响/声像）按「10ms 瞬态攻击 + 主体共振 + 克制尾韵」即兴合成定制拟音，连发微拟音用轻微音高/力度梯度防呆板；写实环境声或实录则用 `insert_audio` 叠轨。
+整片的 `insert_sfx` 等时间线上已有内容、动作时点确定后再用。优先用默认预设，批量传 `recipe_id` 和落点即可。重复按键等同类声音复用同一预设，节奏和轻重用落点与 `gain_db` 表现。试听发现不合适或用户要求特殊音色时再调参或自绘 `graph`。触碰声对准接触，带起势的声音可用 `align_peak_at_seconds` 把峰值对准落点。留白或原声更合适就不加。单独试听或生成音效时省略落轨时间。
 
 旁白用 generate_voice 固定录音，把 snapshot_id 和 alignment_id 交给 insert_audio(role="dialogue")，再用 insert_text(from_audio_clip_id=返回的 clip_id) 铺词轴字幕。我们提供字体、花字与调色预设库作为参考起手式：匹配用户需求时可直接挑选复用；若没有合适预设，完全可以不套预设，按画面气质与可读对比度自由指定字体、色彩、字重、动效与版式（或用代码自绘独特风格），不必套用固定胶囊或描边。
 

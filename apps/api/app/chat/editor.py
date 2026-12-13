@@ -1636,7 +1636,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_sfx",
-        "Add one or a batch (items=[...]) of zero-credit DSP SFX onto the effect track with place_at_seconds or align_peak_at_seconds. Use a library sfx_id/recipe_id preset OR synthesize bespoke SFX directly via declarative SoundGraph `graph` (oscillator/noise/fm/pluck/modal layers + filters/reverb/drive/pan).",
+        "For a film, wait for timed action cues and a nonempty timeline before placing SFX with place_at_seconds or align_peak_at_seconds. Omit both for standalone audio. Batch via items. Prefer default library presets: recipe_id + placement only. Repeat the same preset with different placement or gain_db to reuse one sound. Omit seed, tune, params and target_duration_ms unless a specific sound change is needed. Use graph for bespoke sounds.",
         TrackEdit[GenerateSfxArgs], "insertSfx",
     ),
     _editor_tool(

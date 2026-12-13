@@ -737,6 +737,53 @@ async def _sfx_spec(args, version):
     return build_sound_spec(recipe_id, params=merged_params, seed=seed, tune=tune)
 
 
+def _check_sfx_placements(items, version):
+    from app.editing.store import content_of
+    from app.editing.temporal import timeline_duration
+    from app.editing.timing import seconds_to_ticks
+
+    if not any(i.place_at_seconds is not None or i.align_peak_at_seconds is not None for i in items):
+        return
+    draft = content_of(version)
+    end = timeline_duration(draft)
+    if end <= 0:
+        raise ValueError("The timeline is empty. Place the picture or master audio first, then sync SFX to its cues.")
+    for item in items:
+        # Peak offsets are measured after synthesis. Only absolute starts are known now.
+        if item.place_at_seconds is not None and seconds_to_ticks(item.place_at_seconds, draft.settings.timebase) >= end:
+            raise ValueError("place_at_seconds must fall before the composition end.")
+
+
+async def _prepare_sfx_batch(owner_id, project_id, items, specs):
+    """Resolve each distinct waveform once, preserving the order of clip placements."""
+    from app.editing.catalog import sound_spec_digest
+    from app.tools.video.sfx_synthesis import synthesize_project_sfx
+
+    keys = [sound_spec_digest(spec) for spec in specs]
+    unique = {}
+    for key, item, spec in zip(keys, items, specs, strict=True):
+        unique.setdefault(key, (item, spec))
+
+    async def prepare(item, spec):
+        return await synthesize_project_sfx(
+            owner_id=owner_id, project_id=project_id, recipe_id=spec["recipe_id"],
+            params=spec["params"], graph=spec.get("graph"), seed=spec["seed"],
+            **({"tune": spec["tune"]} if item.tune or item.base_clip_id or item.target_duration_ms else {}),
+        )
+
+    # Keep storage and analysis fanout bounded. Settle started work before propagating a failure.
+    resolved = {}
+    order = list(unique)
+    for i in range(0, len(order), 4):
+        group = order[i:i + 4]
+        results = await asyncio.gather(*(prepare(*unique[k]) for k in group), return_exceptions=True)
+        for key, value in zip(group, results, strict=True):
+            if isinstance(value, BaseException):
+                raise value
+            resolved[key] = value
+    return [resolved[key] for key in keys]
+
+
 async def execute_generate_sfx(turn, args, composition, version):
     from app.chat.editor import InsertAudioArgs, TrackEdit, _remember_labels, _track_item_ops
     from app.chat.editor_recovery import editor_lock_key
@@ -747,7 +794,7 @@ async def execute_generate_sfx(turn, args, composition, version):
     from app.editing.temporal import timeline_duration
     from app.editing.timing import seconds_to_ticks, source_ticks_to_output_ticks
     from app.models.tables import SourceSnapshot
-    from app.tools.video.sfx_synthesis import SfxSynthesisError, synthesize_project_sfx
+    from app.tools.video.sfx_synthesis import SfxSynthesisError
 
     call_id = current_call_id()
     if not turn.turn_id or not call_id or turn.project is None:
@@ -799,17 +846,14 @@ async def execute_generate_sfx(turn, args, composition, version):
                 Message.intent["frame"]["call_id"].astext == call_id,
             ).order_by(Message.seq.desc()).limit(1))
 
-    outputs = []
+    # Replay receipts take priority. Validate the entire batch before any synthesis/upload.
+    _check_sfx_placements(items, version)
+
     failure = None
-    for item, spec in zip(items, specs, strict=True):
-        try:
-            outputs.append(await synthesize_project_sfx(
-                owner_id=turn.user_id, project_id=turn.project.id, recipe_id=spec["recipe_id"],
-                params=spec["params"], graph=spec.get("graph"),
-                **({"tune": spec["tune"]} if item.tune or item.base_clip_id or item.target_duration_ms else {}), seed=spec["seed"]))
-        except SfxSynthesisError as exc:
-            failure = str(exc)
-            break
+    try:
+        outputs = await _prepare_sfx_batch(turn.user_id, turn.project.id, items, specs)
+    except SfxSynthesisError as exc:
+        failure = str(exc)
 
     async with admission:
         async with AsyncSessionLocal() as db:
@@ -832,20 +876,29 @@ async def execute_generate_sfx(turn, args, composition, version):
             project = await db.get(Project, turn.project.id)
             candidate = content_of(version) if version else None
             sources, results, placed, playback = {}, [], [], []
+            verified = {}
             for index, (item, spec, output) in enumerate(zip(items, specs, outputs, strict=True)):
                 recipe = SOUND_RECIPE_CATALOG.get(spec["recipe_id"])
                 title = (item.label or "Custom SoundGraph SFX") if recipe is None else recipe["name"]
                 sync_cue = "energy_peak" if recipe is None else recipe["sync_cue"]
                 mix_hint = "Custom SoundGraph DSP synthesis; adjust gain_db relative to dialogue/music." if recipe is None else recipe["mix_hint"]
-                await _record_audio(db, project, receipt, output,
-                                    {"recipe_id": spec["recipe_id"], "title": title})
-                row = dict(receipt.intent["media_result"], sync_cue=sync_cue, mix_hint=mix_hint)
+                # Each repeated cue uses the same verified source, but owns its clip and gain.
+                key = placements[index]["spec_sha256"]
+                repeated = key in verified
+                if not repeated:
+                    await _record_audio(db, project, receipt, output,
+                                        {"recipe_id": spec["recipe_id"], "title": title})
+                    verified[key] = (receipt.intent["media_result"], receipt.blocks[0]["items"][0])
+                facts_for_source, playable = verified[key]
+                row = dict(facts_for_source, sync_cue=sync_cue, mix_hint=mix_hint)
+                if repeated:
+                    row["cache_hit"] = True
                 results.append(row)
                 at = item.place_at_seconds
                 if item.align_peak_at_seconds is not None:
                     at = max(0, item.align_peak_at_seconds - output["acoustics"]["peak_offset_ms"] / 1000)
                 if at is None:
-                    playback.extend(receipt.blocks[0]["items"])
+                    playback.append({**playable, "title": title})
                     row.update(placed=False, next_step="Call insert_audio with this snapshot_id for placement.")
                     continue
                 rate = candidate.settings.timebase
