@@ -24,7 +24,7 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from pydantic import ValidationError
 
@@ -161,6 +161,42 @@ def _candidate_errors(exc: Exception) -> list[dict]:
     return [{"loc": [], "type": "content_validation", "msg": str(exc)}]
 
 
+def _stored_timeline(version: CompositionVersion) -> dict:
+    """Project pre-clip drawings into the normal timeline without rewriting immutable versions."""
+    if "scene_programs" not in version.timeline:
+        return version.timeline
+    timeline = deepcopy(version.timeline)
+    drawings = timeline.pop("scene_programs") or []
+    if not drawings:
+        return timeline
+    windows = {s["scene_id"]: s["range"] for s in version.scenes}
+    tracks = timeline["tracks"]
+    order = 1 + max((t["order"] for t in tracks if t["kind"] == "visual" and t["role"] == "main"), default=-1)
+    for track in tracks:
+        if track["kind"] == "visual" and track["order"] >= order:
+            track["order"] += 1
+    clips = []
+    for drawing in drawings:
+        scene = drawing["scene_id"]
+        params = drawing["params"]
+        if scene not in windows or not drawing["module"].startswith("authored-") or drawing.get("frame_offset"):
+            raise ValueError("Cannot restore this drawing as a timed clip.")
+        identity = uuid5(version.composition_id, "drawing:" + scene).hex
+        clips.append({
+            "clip_id": "prog_" + identity, "scene_id": scene, "range": windows[scene],
+            "object": {
+                "kind": "program", "object_id": "obj_" + identity,
+                "program_kind": drawing["module"].removeprefix("authored-"),
+                "source": params["source"], "sha256": drawing["sha256"],
+                "asset_ids": params.get("asset_ids", []),
+                "layout": {"x": 0, "y": 0, "width": version.settings["width"], "height": version.settings["height"]},
+            },
+        })
+    tracks.append({"track_id": "restored_graphics", "kind": "visual", "role": "overlay", "order": order,
+                   "clips": sorted(clips, key=lambda c: c["range"]["start"])})
+    return timeline
+
+
 def content_of(version: CompositionVersion, *, project_scenes: bool = False) -> CompositionContent:
     content = CompositionContent(
         schema_version=version.schema_version,
@@ -168,7 +204,7 @@ def content_of(version: CompositionVersion, *, project_scenes: bool = False) -> 
         creative_state=version.creative_state,
         sources=version.sources,
         scenes=version.scenes,
-        timeline=version.timeline,
+        timeline=_stored_timeline(version),
     )
     if project_scenes and not content.scenes:
         from app.editing.scenes import derive_scenes

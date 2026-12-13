@@ -120,7 +120,7 @@ async def fixed_export_spec(db, project, composition, version):
         speech_media=speech,
     )
     handwriting = {font["digest"] for font in spec["fonts"] if font["font_id"] == "caveat"
-                   or (content.timeline.scene_programs and font["family"] == "LXGW WenKai")}
+                   or font["family"] == "LXGW WenKai"}
     if handwriting:
         from app.tools.video.preparation import ensure_font_resources
 

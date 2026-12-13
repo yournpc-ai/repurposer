@@ -321,13 +321,8 @@ def _numbered_text(clip, number, code):
 
 
 def _program_images(spec):
-    """Each shared image is a single fill slot at its first scene or first-class program clip."""
+    """Each shared image is a single fill slot at its first program clip."""
     seen = set()
-    for program in spec.get("scene_programs") or []:
-        for sid in program["params"].get("asset_ids", []):
-            if sid not in seen:
-                seen.add(sid)
-                yield program["scene_id"] + ":program", program["scene_id"], f"program_assets.{sid}", spec["program_assets"][sid]
     for track in spec.get("tracks") or []:
         for clip in track.get("clips") or []:
             obj = clip.get("object") or {}
@@ -624,41 +619,10 @@ def _strings(value, path=""):
             yield from _strings(item, f"{path}.{key}")
 
 
-def _scene_program_allowed(program):
-    # The HTML runtime registry pins these in-repo modules. All parameters are geometric or colors.
-    name, params = program.get("module"), program.get("params")
-    if name in {"authored-html", "authored-svg", "authored-canvas2d", "authored-webgl"}:
-        if not isinstance(params, dict) or params.keys() - {"source", "asset_ids"}:
-            return False
-        source, ids = params.get("source"), params.get("asset_ids", [])
-        return (isinstance(source, str) and 0 < len(source) <= 32768 and
-                hashlib.sha256(source.encode()).hexdigest() == program.get("sha256") and
-                isinstance(ids, list) and len(ids) <= 8 and all(isinstance(sid, str) for sid in ids))
-    registry = {
-        "canvas2d": "b5f0999759edb3ea12861a9ad2b3b017e9f8512e84fb76eab4132e1aded83813",
-        "grid": "23250beef257bb53c7b44f52f13fb8e055c0f9803eb81322ea98021268d75b21",
-        "svg": "327c3a771fa50193fb39afa393d36ad33eac08858760eafca354997013d858c7",
-        "webgl": "3412981bc12dde90bad7a72db70099692fc5208e17b75901b6d9b84a4a2c6c76",
-    }
-    if name not in registry or program.get("sha256", registry[name]) != registry[name] or not isinstance(params, dict):
-        return False
-    allowed = {"color", "spacing_px", "speed_px"} if name == "grid" else {"color", "period_frames"}
-    if name in {"svg", "canvas2d"}:
-        allowed.add("accent")
-    checks = {
-        "color": lambda v: isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v),
-        "accent": lambda v: isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v),
-        "spacing_px": lambda v: type(v) is int and 4 <= v <= 512,
-        "speed_px": lambda v: type(v) in {int, float} and -256 <= v <= 256,
-        "period_frames": lambda v: type(v) is int and v > 0,
-    }
-    return all(k in allowed and checks[k](v) for k, v in params.items())
-
-
 def audit_template(spec, slots, files, facts):
     """Check every retained byte reference against frozen server evidence, never a name prefix alone."""
     root_fields = {"family", "format", "width", "height", "fps", "background", "color_grade", "post_process", "style", "sample_rate",
-                   "duration_frames", "tracks", "fonts", "transitions", "scene_cuts", "scene_programs", "program_assets", "provenance", "rhythm"}
+                   "duration_frames", "tracks", "fonts", "transitions", "scene_cuts", "program_assets", "provenance", "rhythm"}
     clip_fields = {"clip_id", "scene_id", "start_frame", "end_frame", "source", "object", "animations", "primitives",
                    "playback_rate", "preserve_pitch", "source_time_curve", "audio_override"}
     native = {k: model for k, model in (("text", TextObject), ("video", VideoObject), ("image", ImageObject),
@@ -761,13 +725,6 @@ def audit_template(spec, slots, files, facts):
                         or any(p["text"] not in text for p in obj.get("parts", []))):
                     issues.append(_issue(cid, "private_text", "Retained text or text parts are missing a numbered replacement.",
                                          slot_code=codes.get("object.text")))
-    for program in spec.get("scene_programs", []):
-        if not _scene_program_allowed(program) or any(
-            sid not in (spec.get("program_assets") or {}) for sid in program["params"].get("asset_ids", [])
-        ):
-            ids = [c["clip_id"] for t in spec["tracks"] for c in t["clips"] if c["scene_id"] == program["scene_id"]]
-            for cid in ids or ["@scene_programs"]:
-                issues.append(_issue(cid, "unverified_program", "Scene program or parameters lack a reviewed public implementation."))
     return issues, [credits[k] for k in sorted(credits)]
 
 
@@ -1130,15 +1087,6 @@ def build_template_composition(
             src["snapshot_digest"] = new_digest
             clip.pop("audio_override", None)
 
-    for program in raw["timeline"].get("scene_programs") or []:
-        params = program.get("params") or {}
-        if params.get("asset_ids"):
-            new_ids, new_src, new_sha = rewrite_program_assets(params.get("asset_ids"), params.get("source"))
-            params["asset_ids"] = new_ids
-            if new_src is not None:
-                params["source"] = new_src
-                program["sha256"] = new_sha
-
     raw["sources"] = [bindings[k] for k in sorted(bindings)]
     validated = CompositionContent.model_validate(raw).model_dump(mode="json")
     return validated, [template_sources[k] for k in sorted(template_sources)]
@@ -1170,7 +1118,6 @@ def template_reference_context(version) -> dict:
         timebase = int(timing["timebase"]) or DEFAULT_TIMEBASE
         scenes = {s["scene_id"]: i for i, s in enumerate(timing["scenes"], 1)}
         clips = {c["clip_id"]: (t["role"], c) for t in timing["tracks"] for c in t["clips"]}
-        clips.update({s["scene_id"] + ":program": ("program", s) for s in timing["scenes"]})
         slots = []
         media_groups: set[str] = set()
         text_count = 0
@@ -1537,7 +1484,7 @@ async def instantiate_composition_template(
             if tr.get("from_clip_id") not in removed_clip_ids and tr.get("to_clip_id") not in removed_clip_ids
         ]
 
-    # Remap any bound ProgramObject / scene_programs asset_ids and inline source UUIDs
+    # Remap any bound ProgramObject asset_ids and inline source UUIDs
     def remap_program(asset_ids: list[str] | None, source_code: str | None) -> tuple[list[str] | None, str | None, str | None]:
         if not asset_ids or not program_sid_remap:
             return asset_ids, source_code, None
@@ -1569,15 +1516,6 @@ async def instantiate_composition_template(
                     obj["asset_ids"] = new_ids
                     obj["source"] = new_src
                     obj["sha256"] = new_sha
-    for program in hydrated["timeline"].get("scene_programs") or []:
-        params = program.get("params") or {}
-        if params.get("asset_ids"):
-            new_ids, new_src, new_sha = remap_program(params.get("asset_ids"), params.get("source"))
-            if new_sha is not None:
-                params["asset_ids"] = new_ids
-                params["source"] = new_src
-                program["sha256"] = new_sha
-
     # Collect all still-referenced snapshot IDs and materialize owner-scoped snapshots for template-packaged media
     needed_sids: set[str] = set()
     for track in hydrated["timeline"]["tracks"]:
@@ -1589,10 +1527,6 @@ async def instantiate_composition_template(
             if clip["object"]["kind"] == "program":
                 for sid in clip["object"].get("asset_ids") or []:
                     needed_sids.add(str(sid))
-    for program in hydrated["timeline"].get("scene_programs") or []:
-        for sid in (program.get("params") or {}).get("asset_ids") or []:
-            needed_sids.add(str(sid))
-
     now = datetime.now(timezone.utc)
     template_sid_to_real: dict[str, SourceSnapshot] = {}
     tpl_items = [(tpl_sid, tsources_by_sid[tpl_sid]) for tpl_sid in sorted(needed_sids) if tpl_sid in tsources_by_sid]
@@ -1654,26 +1588,6 @@ async def instantiate_composition_template(
                 if isinstance(new_src, str):
                     obj["source"] = new_src
                     obj["sha256"] = hashlib.sha256(new_src.encode()).hexdigest()
-
-    for program in hydrated["timeline"].get("scene_programs") or []:
-        params = program.get("params") or {}
-        if params.get("asset_ids"):
-            new_ids = []
-            new_src = params.get("source")
-            for sid in params["asset_ids"]:
-                real_sid, dig = swap_tpl_sid(str(sid))
-                if real_sid not in new_ids:
-                    new_ids.append(real_sid)
-                if isinstance(new_src, str) and sid != real_sid and sid in new_src:
-                    new_src = new_src.replace(sid, real_sid)
-                if dig is not None:
-                    final_bindings[real_sid] = dig
-                elif real_sid in user_snap_by_id:
-                    final_bindings[real_sid] = user_snap_by_id[real_sid].digest
-            params["asset_ids"] = new_ids
-            if isinstance(new_src, str):
-                params["source"] = new_src
-                program["sha256"] = hashlib.sha256(new_src.encode()).hexdigest()
 
     hydrated["sources"] = [{"snapshot_id": sid, "snapshot_digest": final_bindings[sid]} for sid in sorted(final_bindings)]
     content_model = CompositionContent.model_validate(hydrated)

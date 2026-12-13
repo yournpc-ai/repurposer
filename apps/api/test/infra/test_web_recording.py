@@ -49,6 +49,8 @@ async def test_web_recording_to_timeline_export(database, monkeypatch, tmp_path)
         return ["127.0.0.1"]
 
     monkeypatch.setattr(capture, "_resolve_verified_ips", fixture_address)
+    # Keep the fixture on loopback even on hosts with a system HTTP proxy.
+    monkeypatch.setattr(capture, "_resolve_upstream_http_proxy", lambda host: None)
     monkeypatch.setattr(capture, "_fetch_html", AsyncMock(return_value=(page, url)))
     owner = await _user(database)
     project_id = await _project(database, owner)
@@ -107,13 +109,15 @@ async def test_web_recording_to_timeline_export(database, monkeypatch, tmp_path)
                 libs.rough.canvas(root.canvas).line(60,850,x,850,{seed:17,stroke:"navy",strokeWidth:5});
                 root.font = "64px Caveat"; root.fillStyle = "navy"; root.fillText("Distance over time",60,940);
             }"""
-            async def audit_reply(self, endpoint, *, json):
+            async def audit_reply(self, endpoint, *, json, headers):
                 import httpx
+                assert endpoint.endswith("/audit-program")
                 return httpx.Response(200, request=httpx.Request("POST",endpoint),
                                       json={"sha256":hashlib.sha256(json["source"].encode()).hexdigest()})
             monkeypatch.setattr("httpx.AsyncClient.post", audit_reply)
-            saved = await timeline_edit(db, turn, "insert_scene_program", {
-                "kind":"canvas2d","asset_ids":[str(image.id)],"source":source,"start_seconds":0}, call_id="drawing")
+            saved = await timeline_edit(db, turn, "insert_program", {
+                "kind":"canvas2d","asset_ids":[str(image.id)],"source":source,
+                "start_seconds":0,"end_seconds":2,"layer":"above_main"}, call_id="drawing")
             version = await db.get(CompositionVersion, UUID(saved["version_id"]))
             content = content_of(version, project_scenes=True)
             facts = await snapshot_facts(db, {binding.snapshot_id for binding in content.sources})

@@ -407,9 +407,17 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     programDraw = authoredDraw(
       programEl,
       obj.program_kind,
-      buildProgramTiming(spec, obj.layout.width, obj.layout.height, clip.start_frame, clip.end_frame, obj.asset_ids ?? []),
+      buildProgramTiming(spec, obj.layout.width, obj.layout.height,
+        obj.scrub?.start ?? clip.start_frame, obj.scrub?.end ?? clip.end_frame, obj.asset_ids ?? [], obj.scrub?.duration,
+        obj.scrub?.offset),
       paint,
     );
+    root.style.pointerEvents = "none";
+    programEl.style.pointerEvents = "none";
+    if (programEl instanceof HTMLCanvasElement) {
+      programEl.dataset.programSurface = "";
+      programEl.style.pointerEvents = "auto";
+    }
     root.append(programEl);
   }
   if (isAdjustment) {
@@ -613,7 +621,7 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     }
     if (mask) await mask.draw(local,progress,frame);
     if (innerMask) await innerMask.draw(local,progress,frame);
-    if (programDraw) await programDraw(frame);
+    if (programDraw && obj.kind === "program") await programDraw(frame + (obj.scrub?.offset ?? 0));
     if (text) text.draw(frame,local,progress);
     if (media) await media.draw(frame,override);
     if (cloud && particle) cloud.draw(particle,progress);

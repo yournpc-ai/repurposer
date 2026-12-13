@@ -58,7 +58,7 @@ _VERBS = (
     (("import_stock_media",), "导入图库素材", "Import stock media"),
     (("search_voices",), "检索音色", "Find voices"),
     (("search_sfx",), "检索音效", "Find sound effects"),
-    (("scene_program",), "制作动效", "Build motion scene"),
+    (("insert_program",), "制作动效", "Build motion scene"),
     (("color_grade",), "画面调色", "Color grade"),
     (("post_process",), "光学与介质后处理", "Post-processing"),
     (("text", "subtitle", "caption"), "调整字幕", "Edit text"),

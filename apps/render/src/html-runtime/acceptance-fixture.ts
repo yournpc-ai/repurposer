@@ -11,14 +11,21 @@ import { videoSpecSchema } from "@rookie/video-spec";
 import { runFfmpeg } from "../ffmpeg";
 
 export function orbitDiagram(scene_id: string, color = "#ef7800") {
-  const source = `import { speedGraph } from "@rookie/motion-math";
+  const source = `import { cubicBezier } from "motion";
 export function render({root, frame, width, height}) {
-  const p = speedGraph(frame % 120 / 119, 0.3, 0, 0.7, 1);
+  const p = cubicBezier(0.3, 0, 0.7, 1)(frame % 120 / 119);
   root.innerHTML = '<line x1="60%" x2="95%" y1="80%" y2="80%" stroke="white" stroke-width="2"/>' +
     '<circle cx="' + width*(0.6+p*0.35) + '" cy="80%" r="' + width*.03 + '" fill="${color}"/>' +
     '<text x="60%" y="90%" font-size="' + height*.04 + '" fill="white">Distance over time</text>';
 }`;
-  return {scene_id, module:"authored-svg", sha256:sha256(source), params:{source}};
+  return programClip(scene_id, "svg", source, 720, 840, 1920, 1080);
+}
+
+export function programClip(scene_id: string, kind: "html"|"svg"|"canvas2d"|"webgl", source: string,
+  start_frame: number, end_frame: number, width: number, height: number) {
+  return { scene_id, clip_id:"graphic-"+scene_id, start_frame, end_frame, source:null, animations:[],
+    object:{kind:"program" as const, program_kind:kind, object_id:"drawing-"+scene_id, source, sha256:sha256(source),
+      layout:layout(0,0,width,height), opacity:1, transform:{...transform, origin:"center" as const}} };
 }
 
 export const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
@@ -122,11 +129,9 @@ export async function minuteFixture(directory: string) {
     tracks: [{ track_id: "scenes", kind: "visual", role: "main", order: 0, clips: main },
       { track_id: "visuals", kind: "visual", role: "overlay", order: 1, clips: overlays },
       { track_id: "titles", kind: "visual", role: "title", order: 2, clips: titles },
+      { track_id:"graphics", kind:"visual", role:"overlay", order:3, clips:[orbitDiagram("s6")] },
       audio("music", "bed.wav", 0, 1800, -15), audio("voice", "voice.wav", 80, 100, -4),
       audio("sfx", "impact.wav", 719, 12, -9), audio("foley", "foley.wav", 877, 16, -11)],
-    scene_programs: [orbitDiagram("s6"), { scene_id: "s0", module: "canvas2d", params: { color: "#76c1aa", period_frames: 120 } },
-      { scene_id: "s5", module: "svg", params: { color: "#75aadb", period_frames: 90 } },
-      { scene_id: "s7", module: "webgl", params: { color: "#efa977", period_frames: 110 } }],
     transitions: [{ transition_id: "blend", kind: "crossfade", from_clip_id: "plate10", to_clip_id: "plate11",
       start_frame: 1310, cut_frame: 1320, end_frame: 1330 }],
     provenance: { composition_id: "1d80bf69-f473-4056-9aee-6ae27c088257",

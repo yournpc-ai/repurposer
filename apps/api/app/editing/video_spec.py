@@ -617,11 +617,6 @@ def _compile_fonts(content: CompositionContent) -> list[dict[str, Any]]:
                 )
                 resources[key] = resource
     program_sources: list[str] = []
-    for p in content.timeline.scene_programs or []:
-        if p["module"].startswith("authored-"):
-            src = (p.get("params") or {}).get("source")
-            if isinstance(src, str):
-                program_sources.append(src)
     for track in content.timeline.tracks:
         for clip in track.clips:
             if isinstance(clip.object, ProgramObject) and isinstance(clip.object.source, str):
@@ -629,8 +624,6 @@ def _compile_fonts(content: CompositionContent) -> list[dict[str, Any]]:
     if program_sources:
         joined_sources = "\n".join(program_sources)
         preload_ids: set[str] = set()
-        if any(p["module"].startswith("authored-") for p in content.timeline.scene_programs or []):
-            preload_ids.update(("caveat", "lxgw-wenkai"))
         if any(isinstance(c.object, ProgramObject) for t in content.timeline.tracks for c in t.clips):
             preload_ids.update(("inter", "jetbrains-mono"))
         for fid, face_meta in DISPLAY_FONTS.items():
@@ -860,12 +853,6 @@ def compile_video_spec(
                 keyframe["at"] += before
     bindings = {str(b.snapshot_id): b.snapshot_digest for b in content.sources}
     program_assets = {}
-    for program in content.timeline.scene_programs or []:
-        for sid in program["params"].get("asset_ids", []):
-            facts = snapshots.get(UUID(sid))
-            if not facts or facts["kind"] != "image" or bindings.get(sid) != facts["digest"]:
-                raise CompileError(f"Scene program has an unresolved image snapshot {sid}")
-            program_assets[sid] = {"url": facts["storage_key"], "digest": facts["digest"]}
     for track in content.timeline.tracks:
         for clip in track.clips:
             if isinstance(clip.object, ProgramObject):
@@ -893,7 +880,6 @@ def compile_video_spec(
         **({"program_assets": program_assets} if program_assets else {}),
         "fonts": _compile_fonts(content),
         "tracks": tracks,
-        **content.timeline.model_dump(mode="json", include={"scene_programs"}),
         **({"transitions": transitions} if transitions else {}),
         "provenance": {
             "composition_id": str(composition_id),

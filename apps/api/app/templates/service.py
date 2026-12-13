@@ -399,7 +399,6 @@ def template_context_for_chat(template: CompositionTemplate) -> dict[str, Any]:
     slots_raw = blueprint.get("slots") or []
     scenes = {s["scene_id"]: i for i, s in enumerate(timing.get("scenes") or [], 1)}
     clips = {c["clip_id"]: (t["role"], c) for t in (timing.get("tracks") or []) for c in t["clips"]}
-    clips.update({s["scene_id"] + ":program": ("program", s) for s in (timing.get("scenes") or [])})
 
     slots = []
     media_groups: set[str] = set()
@@ -607,15 +606,6 @@ async def instantiate_template_record(
                     obj["asset_ids"] = new_ids
                     obj["source"] = new_src
                     obj["sha256"] = new_sha
-    for program in hydrated["timeline"].get("scene_programs") or []:
-        params = program.get("params") or {}
-        if params.get("asset_ids"):
-            new_ids, new_src, new_sha = remap_program(params.get("asset_ids"), params.get("source"))
-            if new_sha is not None:
-                params["asset_ids"] = new_ids
-                params["source"] = new_src
-                program["sha256"] = new_sha
-
     needed_sids: set[str] = set()
     for track in hydrated["timeline"]["tracks"]:
         for clip in track["clips"]:
@@ -626,10 +616,6 @@ async def instantiate_template_record(
             if clip["object"]["kind"] == "program":
                 for sid in clip["object"].get("asset_ids") or []:
                     needed_sids.add(str(sid))
-    for program in hydrated["timeline"].get("scene_programs") or []:
-        for sid in (program.get("params") or {}).get("asset_ids") or []:
-            needed_sids.add(str(sid))
-
     now = datetime.now(timezone.utc)
     template_sid_to_real: dict[str, SourceSnapshot] = {}
     tpl_items = [(tpl_sid, tsources_by_sid[tpl_sid]) for tpl_sid in sorted(needed_sids) if tpl_sid in tsources_by_sid]
@@ -689,26 +675,6 @@ async def instantiate_template_record(
                 if isinstance(new_src, str):
                     obj["source"] = new_src
                     obj["sha256"] = hashlib.sha256(new_src.encode()).hexdigest()
-
-    for program in hydrated["timeline"].get("scene_programs") or []:
-        params = program.get("params") or {}
-        if params.get("asset_ids"):
-            new_ids = []
-            new_src = params.get("source")
-            for sid in params["asset_ids"]:
-                real_sid, dig = swap_tpl_sid(str(sid))
-                if real_sid not in new_ids:
-                    new_ids.append(real_sid)
-                if isinstance(new_src, str) and sid != real_sid and sid in new_src:
-                    new_src = new_src.replace(sid, real_sid)
-                if dig is not None:
-                    final_bindings[real_sid] = dig
-                elif real_sid in user_snap_by_id:
-                    final_bindings[real_sid] = user_snap_by_id[real_sid].digest
-            params["asset_ids"] = new_ids
-            if isinstance(new_src, str):
-                params["source"] = new_src
-                program["sha256"] = hashlib.sha256(new_src.encode()).hexdigest()
 
     hydrated["sources"] = [{"snapshot_id": sid, "snapshot_digest": final_bindings[sid]} for sid in sorted(final_bindings)]
     content_model = CompositionContent.model_validate(hydrated)

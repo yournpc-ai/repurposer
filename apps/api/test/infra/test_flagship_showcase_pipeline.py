@@ -295,7 +295,8 @@ def test_native_flagship_score(
     from uuid import uuid4
 
     from app.editing.video_spec import compile_video_spec
-    from app.skills.templatize import _scene_program_allowed, _slot_paths
+    from app.skills.templatize import _slot_paths
+    import hashlib
 
     media, sounds = native_composition_inputs
     content = pipeline.build_flagship_content(slug, media, sounds)
@@ -318,7 +319,7 @@ def test_native_flagship_score(
     )
     tracks = spec["tracks"]
     clips = [c for t in tracks for c in t["clips"]]
-    assert {c["object"]["kind"] for c in clips} <= {"video", "image", "text", "shape", "audio"}
+    assert {c["object"]["kind"] for c in clips} <= {"video", "image", "text", "shape", "audio", "program"}
     assert {"music", "sfx", "foley"} <= {t["role"] for t in tracks if t["clips"]}
     assert [c["source"]["digest"] for t in tracks if t["role"] == "music" for c in t["clips"]] == [
         sounds[music]["digest"]
@@ -347,8 +348,9 @@ def test_native_flagship_score(
     by_kind = {c["object"]["kind"] for c in clips if c.get("source_time_curve")}
     masks = {c["primitives"]["mask"]["kind"] for c in clips if "mask" in c.get("primitives", {})}
     if slug == "visual-craft-motion-showreel":
-        assert {p["module"] for p in spec["scene_programs"]} == {"webgl", "grid"}
-        assert all(_scene_program_allowed(p) for p in spec["scene_programs"])
+        graphics = [c["object"] for c in clips if c["object"]["kind"] == "program"]
+        assert {p["program_kind"] for p in graphics} == {"canvas2d"}
+        assert all(hashlib.sha256(p["source"].encode()).hexdigest() == p["sha256"] for p in graphics)
         assert {"inset_pill", "diagonal_wipe"} <= masks
         assert any(
             c.get("primitives", {}).get("motion_blur", {}).get("kind") == "directional"

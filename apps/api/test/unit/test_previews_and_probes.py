@@ -222,19 +222,22 @@ def test_saved_preview_compiles_one_scene_and_the_immediate_join():
         ))
 
 
-def test_scrub_preserves_registered_program_composition_clock():
-    from app.models.schemas import VideoRangeScrubTarget
+def test_scrub_preserves_program_clip_clock():
+    import hashlib
+    from app.editing.schemas import Clip, ProgramObject, Track
 
     content = two_scene_content()
-    content.timeline.scene_programs = [
-        {"scene_id": "scn_second", "module": "canvas2d", "params": {}, "frame_offset": 9},
-    ]
+    window = content.scenes[1].range
+    source = "export function render(ctx) { return String(ctx.localFrame) }"
+    obj = ProgramObject(kind="program", object_id="drawing", program_kind="html", source=source,
+                        sha256=hashlib.sha256(source.encode()).hexdigest(), layout=LayoutBox(x=0, y=0, width=100, height=100))
+    content.timeline.tracks.append(Track(track_id="graphics", kind="visual", role="overlay", order=88, clips=[
+        Clip(clip_id="graphic", scene_id="scn_second", range=window, object=obj)]))
     result = compile_preview(content, target=VideoRangeScrubTarget(start_seconds=5, end_seconds=6))
     assert result["status"] == "ready"
-    assert result["video_spec"]["scene_programs"] == [
-        {"scene_id": "scn_second", "module": "canvas2d", "params": {}, "frame_offset": 159},
-    ]
-    assert "scene_programs" not in compile_preview(content)["video_spec"]
+    graphic, = [c for t in result["video_spec"]["tracks"] for c in t["clips"] if c["clip_id"] == "graphic"]
+    assert graphic["object"]["scrub"] == {"offset": 150, "start": 120, "end": 240, "duration": 240}
+    assert "scrub" not in obj.model_dump()
 
 
 def test_saved_playback_preserves_empty_time_and_transition_boundaries():

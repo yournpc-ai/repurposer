@@ -19,15 +19,29 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 | `apps/api/app/tools/video/export.py` | 固定版本的规格与报价 |
 | `apps/api/app/editing/video_spec.py` / `packages/video-spec` | Python 编译与共享 TS schema、定时/动画契约 |
 | `apps/render/src/html-runtime/` | 原生 HTML 编译、浏览器运行时（Resolve 光学 LUT/Halation/色散、Adjustment Layer/Power Window、AE Track Matte、一等 `ProgramObject`、亚像素 `translate3d`、定向模糊转场）、实拍 PTS 索引（含转场 edge-clamp）及 Node/CDP 帧核 |
-| `apps/render/src/server.ts` / `video/` | `/render`、`/preview`、`/runtime-bundle`、`/audit-scene-program`（含 3 帧 VM 冒烟审计）与 `/upload`、场景分片缓存与四总线音频混音 |
+| `apps/render/src/server.ts` / `video/` | `/render`、`/preview`、`/runtime-bundle`、`/audit-program`（含 3 帧 VM 冒烟审计）与 `/upload`、场景分片缓存与四总线音频混音 |
 | `apps/api/app/pipeline/rendering.py` / `render_probe.py` / `export_jobs.py` | 编排、探测、围栏、缓存重传与结果落库 |
 
-### 确定性代码动效（`SceneProgram` 与一等 `ProgramObject`）
+### 确定性代码动效（`ProgramObject`）
 
-Chat 可用 `insert_scene_program` 创作场景级透明叠加层，或传 `as_clip=true`（或指定 `layer`/`blend_mode`/`opacity`）作为一等 `ProgramObject` 片段入轨——支持与实拍/图片相同的 `set_mask`、`set_transition`、`set_color_grade`、`animate_object` 与 `set_layer_order`。
+代码动画优先用 Motion。用 `ctx.libs.motion` 或从 `motion` 具名导入[可采样函数](../apps/render/src/html-runtime/programs/motion.ts)，将计算结果交给 HTML、SVG、Canvas、D3 或 Three.js。宿主控制播放与跳帧，沙箱不开放自走的 `animate()` 和帧调度器。
 
-- **编辑态秒级静态 + 3 帧 VM 冒烟审计**：写入版本前调用 `POST /audit-scene-program` 做 AST 静态安全检查（禁止 `Math.random`/`Date`/`performance`/`fetch` 等非确定性源）并在 Node `vm` 中模拟 `localFrame = 0 / mid / end` 跑 3 帧冒烟测试，捕获运行时空指针/语法错并以真实错误堆栈秒级返回模型修复；通过即签发 SHA-256 并保存不可变版本。
-- **预览/导出态统一 HTML 运行时**：`ProgramObject` 与 `scene_programs` 均编译进同一份 `runtime-bundle` 沙箱，入口提供场景/片段局部时钟（`localFrame`、`localDurationFrames`、`localProgress`、`ctx2d`、`el`）与全局绝对帧时钟，预览与 CDP 导出像素级一致。
+```js
+import { transform, easeOut, spring } from "motion"
+const slide = transform([0, 0.5], [40, 0], { ease: easeOut })
+const settle = spring({ keyframes: [0.96, 1], stiffness: 160, damping: 20 })
+export function render({ localTime, root }) {
+  const scale = settle.next(localTime * 1000).value
+  root.innerHTML = `<div style="transform:translateY(${slide(localTime)}px) scale(${scale})">Luma</div>`
+}
+```
+
+批量 `insert_sfx` 按完整配方摘要复用项目内已验证的声音快照。默认预设首次使用时生成并保存，重复落点各自保留片段、时长裁切和增益。更改种子、音色或合成时长会产生不同的配方。
+
+`insert_program` 在视觉轨道创建代码动效片段，`layer` 控制叠放位置。原位修改传真实 `clip_id`。片段支持与实拍/图片相同的 `set_mask`、`set_transition`、`set_color_grade`、`animate_object` 与 `set_layer_order`。
+
+- **编辑态秒级静态 + 3 帧 VM 冒烟审计**：写入版本前调用 `POST /audit-program` 做 AST 静态安全检查（禁止 `Math.random`/`Date`/`performance`/`fetch` 等非确定性源）并在 Node `vm` 中模拟 `localFrame = 0 / mid / end` 跑 3 帧冒烟测试，捕获运行时空指针/语法错并以真实错误堆栈秒级返回模型修复；通过即签发 SHA-256 并保存不可变版本。
+- **预览/导出态统一 HTML 运行时**：`ProgramObject` 编译进同一份 `runtime-bundle` 沙箱，入口提供片段局部时钟（`localFrame`、`localDurationFrames`、`localProgress`、`ctx2d`、`el`）与全局绝对帧时钟，预览与 CDP 导出像素级一致。
 
 ## 3. video-spec 字段契约
 

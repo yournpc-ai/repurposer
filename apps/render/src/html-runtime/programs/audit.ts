@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { buildSync } from "esbuild";
 import { z } from "zod";
-import * as motionMath from "@rookie/motion-math";
+import * as motion from "./motion";
 import rough from "roughjs";
 // @ts-expect-error — local JS re-export of d3-scale/d3-shape/d3-interpolate
 import * as d3 from "./d3.js";
@@ -15,7 +15,7 @@ export const programSubmission = z.object({
 }).strict();
 
 const imports = new Set([
-  "@rookie/motion-math", "roughjs", "three",
+  "motion", "roughjs", "three",
   "d3", "d3-array", "d3-axis", "d3-chord", "d3-color", "d3-contour", "d3-delaunay",
   "d3-ease", "d3-force", "d3-format", "d3-geo", "d3-hierarchy", "d3-interpolate",
   "d3-path", "d3-polygon", "d3-quadtree", "d3-scale", "d3-scale-chromatic",
@@ -38,18 +38,26 @@ export function auditProgram(input: unknown) {
     // DOM namespace identifiers do not resolve or request a resource, including inline xmlns attributes.
     if (typeof value === "string") {
       const stripped = value.replaceAll("http://www.w3.org/2000/svg", "").replaceAll("http://www.w3.org/1999/xlink", "");
-      if (external.test(stripped)) throw new Error("External URL in scene program");
+      if (external.test(stripped)) throw new Error("External URL in program");
     }
   }
   function visit(node: AnyNode) {
     switch (node.type) {
       case "ImportDeclaration":
+        if (node.source.value === "motion") {
+          for (const spec of node.specifiers) {
+            if (spec.type !== "ImportSpecifier" || spec.imported.type !== "Identifier" ||
+                !Object.hasOwn(motion, spec.imported.name))
+              throw new Error("Use named, frame-driven Motion imports (" + Object.keys(motion).join(", ") +
+                ") or ctx.libs.motion. Sample at ctx.localTime instead of running a live animation.");
+          }
+        }
         if (!imports.has(String(node.source.value)) || node.source.value === "three" && kind !== "webgl")
-          throw new Error("Unavailable scene program import: " + node.source.value);
+          throw new Error("Unavailable program import: " + node.source.value);
         break;
       case "ExportNamedDeclaration":
         if (!node.source) break;
-        throw new Error("Scene programs cannot re-export another module");
+        throw new Error("Programs cannot re-export another module");
       case "ImportExpression":
       case "ExportAllDeclaration":
       case "MetaProperty":
@@ -87,7 +95,6 @@ export function compileProgram(program: ReturnType<typeof auditProgram>) {
   if (cached) return cached;
   const source = buildSync({
     stdin: {contents:program.source, resolveDir:fileURLToPath(new URL("../../../", import.meta.url)), sourcefile:"scene.mjs"},
-    alias:{d3:fileURLToPath(new URL("./d3.js", import.meta.url))},
     write:false, platform:"browser", target:"chrome120", bundle:true, format:"esm", minify:true,
     legalComments:"inline", logLevel:"silent",
   }).outputFiles[0].text;
@@ -98,13 +105,12 @@ export function compileProgram(program: ReturnType<typeof auditProgram>) {
   return result;
 }
 
-/** Lightweight 3-frame (start/mid/end) JS smoke check for canvas2d/svg/html ScenePrograms.
+/** Lightweight 3-frame (start/mid/end) JS smoke check for canvas2d/svg/html ProgramObjects.
  * Catches runtime ReferenceErrors / TypeErrors (e.g. ctx.root.setTransform vs ctx2d) immediately at audit time. */
 export async function smokeTestProgram(program: ReturnType<typeof auditProgram>) {
   if (program.kind === "webgl") return; // WebGL requires GPU/headless context; skip mock VM check.
   const cjs = buildSync({
     stdin: { contents: program.source, resolveDir: fileURLToPath(new URL("../../../", import.meta.url)), sourcefile: "scene.mjs" },
-    alias: { d3: fileURLToPath(new URL("./d3.js", import.meta.url)) },
     write: false, platform: "browser", target: "es2022", bundle: true, format: "cjs",
     logLevel: "silent",
   }).outputFiles[0].text;
@@ -245,9 +251,9 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
   });
   vm.runInContext(cjs, sandbox, { timeout: 200 });
   const render = mod.exports?.render;
-  if (typeof render !== "function") throw new Error("Scene program did not export a callable render(ctx) function");
+  if (typeof render !== "function") throw new Error("Program did not export a callable render(ctx) function");
 
-  const libs = { motionMath, rough, d3 };
+  const libs = { motion, rough, d3 };
   const smokeState: Record<string, unknown> = {};
   const smokeDisposers: Array<() => void> = [];
   const smokeRng = (seed = 1337) => {
@@ -312,7 +318,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
       if (res && typeof res.then === "function") {
         out = await Promise.race([
           res,
-          new Promise((_, reject) => setTimeout(() => reject(new Error("Scene program smoke test timed out (>200ms)")), 200)),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("Program smoke test timed out (>200ms)")), 200)),
         ]);
       }
       if (
@@ -329,7 +335,7 @@ export async function smokeTestProgram(program: ReturnType<typeof auditProgram>)
       }
     } catch (err: unknown) {
       const msg = err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : String(err);
-      throw new Error(`Scene program runtime error at localFrame=${frame}: ${msg}`);
+      throw new Error(`Program runtime error at localFrame=${frame}: ${msg}`);
     }
   }
 }

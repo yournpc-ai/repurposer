@@ -56,7 +56,7 @@ from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, seconds_to_tick
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import CreativeState, PreviewWindow, VideoRangeScrubTarget, canonical_json_hash
 from app.pipeline.media_jobs import MAX_SHOTS_PER_BATCH
-from app.tools.video.programs import SceneProgramArgs, audited_program
+from app.tools.video.programs import ProgramArgs, audited_program
 from app.models.tables import CompositionVersion, Message
 
 
@@ -1557,9 +1557,9 @@ EDITOR_TOOLS = (
         ExportVideoArgs, "exportVideo",
     ),
     _editor_tool(
-        "insert_scene_program",
+        "insert_program",
         "Create or replace audited motion graphics (html/svg/canvas2d/webgl) in place using ctx (localTime/localDuration/localFrame/localProgress, state/onDispose, theme, safeArea, audio, measureText, assetMeta, rand/noise2D). Pass clip_id or match the same layer and [start_seconds, end_seconds] window (±2f) to update an existing ProgramObject without duplicating tracks or breaking transitions.",
-        TrackEdit[SceneProgramArgs], "insertSceneProgram",
+        TrackEdit[ProgramArgs], "insertProgram",
     ),
     _editor_tool("insert_shape", "Place a vector annotation, geometric graphic, or Lucide UI icon in a canvas-pixel box. Set rough for seeded hand drawing. Path coordinates are local pixels.",
                  TrackEdit[InsertShapeArgs], "insertShape"),
@@ -3048,230 +3048,158 @@ async def timeline_write_context(db, turn, version):
     return provenance, creative_state
 
 
-def _ensure_program_surface(content, *, start: int, end: int, identity) -> None:
-    from app.editing.schemas import Track
-
-    tracks = content.timeline.tracks
-    surface = next((track for track in tracks if track.track_id == "program_surface"), None)
-    if surface is None:
-        for track in tracks:
-            if track.kind == "visual":
-                track.order += 1
-        surface = Track(track_id="program_surface", kind="visual", role="main", order=0, clips=[])
-        tracks.append(surface)
-    surface.clips.append(Clip(
-        clip_id=f"program_{identity.hex}", range=TimeRange(start=start, end=end),
-        object=ShapeObject(kind="shape", shape="rect", object_id=f"surface_{identity.hex}", opacity=0,
-                           layout=LayoutBox(x=0, y=0, width=content.settings.width, height=content.settings.height)),
-    ))
-
-
-def _main_visual_end(content) -> int:
-    return max(
-        (clip.range.end for track in content.timeline.tracks if track.kind == "visual" and track.role == "main" for clip in track.clips),
-        default=0,
-    )
-
-
-async def _stage_scene_program(content, item, name, identity, *, replay, surface_prepinned: bool = False):
+async def _stage_program(content, item, identity, *, replay):
     from app.editing.advanced_ops import choose_visual_track_and_order
     from app.editing.scenes import derive_scenes
 
     rate = content.settings.timebase
     settings = content.settings
     snap_tol = frames_to_ticks(2, rate, settings.fps.num, settings.fps.den)
-    clip_mode = bool(
-        item.clip_id
-        or item.as_clip
-        or item.layer is not None
-        or item.blend_mode is not None
-        or item.opacity is not None
-        or item.post_process_bypass is not None
-    )
-    if clip_mode:
-        existing_clip = None
-        if item.clip_id is not None:
-            existing_clip = next(
-                (
-                    c
-                    for t in content.timeline.tracks
-                    if t.kind == "visual"
-                    for c in t.clips
-                    if c.clip_id == item.clip_id and isinstance(c.object, ProgramObject)
-                ),
-                None,
-            )
-            if existing_clip is None and not replay:
-                raise ValueError(f"Program clip {item.clip_id!r} was not found.")
-        if item.start_seconds is not None and item.end_seconds is not None:
-            raw_start = _ticks(item.start_seconds, rate)
-            raw_end = _ticks(item.end_seconds, rate)
-            start = frames_to_ticks(
-                ticks_to_frames(raw_start, rate, settings.fps.num, settings.fps.den),
-                rate, settings.fps.num, settings.fps.den,
-            )
-            end = frames_to_ticks(
-                ticks_to_frames(raw_end, rate, settings.fps.num, settings.fps.den),
-                rate, settings.fps.num, settings.fps.den,
-            )
-        elif existing_clip is not None:
-            start, end = existing_clip.range.start, existing_clip.range.end
-        elif item.scene_id is not None:
-            scene = next((s for s in content.scenes if s.scene_id == item.scene_id), None)
-            if scene is None:
-                raise ValueError(f"Scene {item.scene_id!r} was not found.")
-            start, end = scene.range.start, scene.range.end
-        else:
-            raise ValueError("First-class program clip mode requires start_seconds and end_seconds (or clip_id / scene_id).")
-        if end <= start:
-            raise ValueError("end_seconds must exceed start_seconds.")
-
-        resolved_layer = item.layer or "main"
-        target_role = "main" if resolved_layer == "main" else "overlay"
-
-        # Without an explicit clip_id, update an existing ProgramObject in place ONLY when
-        # it is on the same layer role AND aligned to the same [start, end) window (±2 frames)
-        # and matches uniquely — preventing accidental overwrite of intentionally stacked overlays.
-        if existing_clip is None and not replay:
-            same_layer_matches = [
+    existing_clip = None
+    if item.clip_id is not None:
+        existing_clip = next(
+            (
                 c
                 for t in content.timeline.tracks
-                if t.kind == "visual" and t.role == target_role
+                if t.kind == "visual"
                 for c in t.clips
-                if isinstance(c.object, ProgramObject)
-                and abs(c.range.start - start) <= snap_tol
-                and abs(c.range.end - end) <= snap_tol
-            ]
-            if len(same_layer_matches) == 1:
-                existing_clip = same_layer_matches[0]
+                if c.clip_id == item.clip_id and isinstance(c.object, ProgramObject)
+            ),
+            None,
+        )
+        if existing_clip is None and not replay:
+            raise ValueError(f"Program clip {item.clip_id!r} was not found.")
+    if (item.start_seconds is None) != (item.end_seconds is None):
+        raise ValueError("Specify both start_seconds and end_seconds to set a program clip window.")
+    if item.start_seconds is not None and item.end_seconds is not None:
+        raw_start = _ticks(item.start_seconds, rate)
+        raw_end = _ticks(item.end_seconds, rate)
+        start = frames_to_ticks(
+            ticks_to_frames(raw_start, rate, settings.fps.num, settings.fps.den),
+            rate, settings.fps.num, settings.fps.den,
+        )
+        end = frames_to_ticks(
+            ticks_to_frames(raw_end, rate, settings.fps.num, settings.fps.den),
+            rate, settings.fps.num, settings.fps.den,
+        )
+    elif existing_clip is not None:
+        start, end = existing_clip.range.start, existing_clip.range.end
+    elif item.scene_id is not None:
+        scene = next((s for s in content.scenes if s.scene_id == item.scene_id), None)
+        if scene is None:
+            raise ValueError(f"Scene {item.scene_id!r} was not found.")
+        start, end = scene.range.start, scene.range.end
+    else:
+        raise ValueError("A program clip requires start_seconds and end_seconds (or clip_id / scene_id).")
+    if end <= start:
+        raise ValueError("end_seconds must exceed start_seconds.")
 
-        resolved_kind = item.kind or (existing_clip.object.program_kind if existing_clip is not None else None)
-        if resolved_kind is None:
-            raise ValueError("kind is required when creating a new program clip.")
+    resolved_layer = item.layer or "main"
+    target_role = "main" if resolved_layer == "main" else "overlay"
 
-        if existing_clip is not None:
-            clip_id = existing_clip.clip_id
-            object_id = existing_clip.object.object_id
-            if not replay:
-                program = await audited_program(item.model_copy(update={"kind": resolved_kind, "scene_id": item.scene_id or clip_id}))
-                existing_clip.object.program_kind = resolved_kind
-                if item.label is not None:
-                    existing_clip.object.label = item.label
-                existing_clip.object.source = item.source
-                existing_clip.object.sha256 = program["sha256"]
-                if item.asset_ids is not None:
-                    existing_clip.object.asset_ids = [str(sid) for sid in item.asset_ids]
-                if item.opacity is not None:
-                    existing_clip.object.opacity = item.opacity
-                if item.blend_mode is not None:
-                    existing_clip.object.blend_mode = item.blend_mode
-                if item.post_process_bypass is not None:
-                    existing_clip.object.post_process_bypass = item.post_process_bypass
-                if item.start_seconds is not None and item.end_seconds is not None:
-                    if abs(existing_clip.range.start - start) > snap_tol or abs(existing_clip.range.end - end) > snap_tol:
-                        existing_clip.range = TimeRange(start=start, end=end)
-                if resolved_layer == "main" and item.scene_id and content.timeline.scene_programs:
-                    content.timeline.scene_programs = [
-                        p for p in content.timeline.scene_programs if p.get("scene_id") != item.scene_id
-                    ] or None
-                derive_scenes(content)
-            return {
-                "clip_id": clip_id,
-                "object_id": object_id,
-                "kind": "program",
-                "program_kind": resolved_kind,
-                "updated_in_place": True,
-                "window_seconds": [existing_clip.range.start / rate, existing_clip.range.end / rate],
-            }
+    # Without an explicit clip_id, update an existing ProgramObject in place ONLY when
+    # it is on the same layer role AND aligned to the same [start, end) window (±2 frames)
+    # and matches uniquely — preventing accidental overwrite of intentionally stacked overlays.
+    if existing_clip is None and not replay:
+        same_layer_matches = [
+            c
+            for t in content.timeline.tracks
+            if t.kind == "visual" and t.role == target_role
+            for c in t.clips
+            if isinstance(c.object, ProgramObject)
+            and abs(c.range.start - start) <= snap_tol
+            and abs(c.range.end - end) <= snap_tol
+        ]
+        if len(same_layer_matches) == 1:
+            existing_clip = same_layer_matches[0]
 
-        clip_id = f"prog_{identity.hex[:12]}"
-        object_id = f"obj_prog_{identity.hex[:12]}"
+    resolved_kind = item.kind or (existing_clip.object.program_kind if existing_clip is not None else None)
+    if resolved_kind is None:
+        raise ValueError("kind is required when creating a new program clip.")
+
+    if existing_clip is not None:
+        clip_id = existing_clip.clip_id
+        object_id = existing_clip.object.object_id
         if not replay:
-            program = await audited_program(item.model_copy(update={"kind": resolved_kind, "scene_id": item.scene_id or clip_id}))
-            if resolved_layer == "main":
-                for m_track in (t for t in content.timeline.tracks if t.kind == "visual" and t.role == "main"):
-                    for neighbor in m_track.clips:
-                        if 0 < abs(start - neighbor.range.end) <= snap_tol and neighbor.range.end < end:
-                            start = neighbor.range.end
-                        if 0 < abs(end - neighbor.range.start) <= snap_tol and neighbor.range.start > start:
-                            end = neighbor.range.start
-            track_id, track_ops = choose_visual_track_and_order(
-                content, start=start, end=end, layer=resolved_layer, identity=identity.hex
-            )
-            for op in track_ops:
-                apply_op_in_place(content, op, {})
-            scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
-            obj = ProgramObject(
-                kind="program",
-                object_id=object_id,
-                program_kind=resolved_kind,
-                label=item.label,
-                source=item.source,
-                sha256=program["sha256"],
-                asset_ids=[str(sid) for sid in (item.asset_ids or [])],
-                layout=LayoutBox(x=0.0, y=0.0, width=float(content.settings.width), height=float(content.settings.height)),
-                opacity=item.opacity if item.opacity is not None else 1.0,
-                blend_mode=item.blend_mode or "normal",
-                post_process_bypass=bool(item.post_process_bypass),
-            )
-            apply_op_in_place(
-                content,
-                AddClip(
-                    op="add_clip",
-                    track_id=track_id,
-                    clip=Clip(
-                        clip_id=clip_id,
-                        range=TimeRange(start=start, end=end),
-                        scene_id=scene.scene_id if scene else None,
-                        object=obj,
-                    ),
-                ),
-                {},
-            )
-            if resolved_layer == "main" and item.scene_id and content.timeline.scene_programs:
-                content.timeline.scene_programs = [
-                    p for p in content.timeline.scene_programs if p.get("scene_id") != item.scene_id
-                ] or None
+            program = await audited_program(item.model_copy(update={"kind": resolved_kind}))
+            existing_clip.object.program_kind = resolved_kind
+            if item.label is not None:
+                existing_clip.object.label = item.label
+            existing_clip.object.source = item.source
+            existing_clip.object.sha256 = program["sha256"]
+            if item.asset_ids is not None:
+                existing_clip.object.asset_ids = [str(sid) for sid in item.asset_ids]
+            if item.opacity is not None:
+                existing_clip.object.opacity = item.opacity
+            if item.blend_mode is not None:
+                existing_clip.object.blend_mode = item.blend_mode
+            if item.post_process_bypass is not None:
+                existing_clip.object.post_process_bypass = item.post_process_bypass
+            if item.start_seconds is not None and item.end_seconds is not None:
+                if abs(existing_clip.range.start - start) > snap_tol or abs(existing_clip.range.end - end) > snap_tol:
+                    existing_clip.range = TimeRange(start=start, end=end)
             derive_scenes(content)
         return {
             "clip_id": clip_id,
             "object_id": object_id,
             "kind": "program",
             "program_kind": resolved_kind,
-            "window_seconds": [start / rate, end / rate],
+            "updated_in_place": True,
+            "window_seconds": [existing_clip.range.start / rate, existing_clip.range.end / rate],
         }
 
-    if item.kind is None:
-        raise ValueError("kind is required when authoring a scene program.")
-
-    start = _ticks(item.start_seconds or 0, rate)
-    end = _ticks(item.end_seconds, rate) if item.end_seconds is not None else None
-    main_end = _main_visual_end(content)
-    if not replay and not surface_prepinned and name == "insert_scene_program" and end is not None and start >= main_end:
-        if end <= start:
-            raise ValueError("end_seconds must exceed start_seconds.")
-        _ensure_program_surface(content, start=start, end=end, identity=identity)
-        main_end = max(main_end, end)
+    clip_id = f"prog_{identity.hex[:12]}"
+    object_id = f"obj_prog_{identity.hex[:12]}"
     if not replay:
+        program = await audited_program(item.model_copy(update={"kind": resolved_kind}))
+        if resolved_layer == "main":
+            for m_track in (t for t in content.timeline.tracks if t.kind == "visual" and t.role == "main"):
+                for neighbor in m_track.clips:
+                    if 0 < abs(start - neighbor.range.end) <= snap_tol and neighbor.range.end < end:
+                        start = neighbor.range.end
+                    if 0 < abs(end - neighbor.range.start) <= snap_tol and neighbor.range.start > start:
+                        end = neighbor.range.start
+        track_id, track_ops = choose_visual_track_and_order(
+            content, start=start, end=end, layer=resolved_layer, identity=identity.hex
+        )
+        for op in track_ops:
+            apply_op_in_place(content, op, {})
+        scene = next((s for s in content.scenes if s.range.start <= start and end <= s.range.end), None)
+        obj = ProgramObject(
+            kind="program",
+            object_id=object_id,
+            program_kind=resolved_kind,
+            label=item.label,
+            source=item.source,
+            sha256=program["sha256"],
+            asset_ids=[str(sid) for sid in (item.asset_ids or [])],
+            layout=LayoutBox(x=0.0, y=0.0, width=float(content.settings.width), height=float(content.settings.height)),
+            opacity=item.opacity if item.opacity is not None else 1.0,
+            blend_mode=item.blend_mode or "normal",
+            post_process_bypass=bool(item.post_process_bypass),
+        )
+        apply_op_in_place(
+            content,
+            AddClip(
+                op="add_clip",
+                track_id=track_id,
+                clip=Clip(
+                    clip_id=clip_id,
+                    range=TimeRange(start=start, end=end),
+                    scene_id=scene.scene_id if scene else None,
+                    object=obj,
+                ),
+            ),
+            {},
+        )
         derive_scenes(content)
-    matches = [scene for scene in content.scenes if (item.scene_id is None or scene.scene_id == item.scene_id)
-               and (item.start_seconds is None or scene.range.start <= start < scene.range.end)]
-    if len(matches) != 1:
-        raise ValueError("Choose a scene_id or start_seconds. On an empty timeline supply end_seconds.")
-    scene = matches[0]
-    if end is not None and (scene.range.start != start or scene.range.end != end):
-        raise ValueError("The requested window must match a scene. Inspect the timeline for its boundaries.")
-    if not replay and name == "insert_scene_program" and main_end == 0 and scene.derived:
-        _ensure_program_surface(content, start=scene.range.start, end=scene.range.end, identity=identity)
-        derive_scenes(content)
-        scene = next(s for s in content.scenes if s.scene_id == scene.scene_id)
-    if not replay:
-        programs = content.timeline.scene_programs or []
-        program = await audited_program(item.model_copy(update={"scene_id": scene.scene_id}))
-        content.timeline.scene_programs = [p for p in programs if p["scene_id"] != scene.scene_id] + [program]
-        scene.visual_description = None
-    return {"scene_id": scene.scene_id, "kind": item.kind, "clip_id": scene.scene_id + ":program",
-            "window_seconds": [scene.range.start / rate, scene.range.end / rate]}
+    return {
+        "clip_id": clip_id,
+        "object_id": object_id,
+        "kind": "program",
+        "program_kind": resolved_kind,
+        "window_seconds": [start / rate, end / rate],
+    }
 
 
 async def edit_clip(
@@ -3350,30 +3278,9 @@ async def edit_clip(
     ops = []
     target = None
     candidate = None
-    if name == "insert_scene_program":
+    if name == "insert_program":
         items = args.items if isinstance(args, TrackEdit) else [args]
         candidate = content_of(previous) if previous else content.model_copy(deep=True)
-        prepinned: set[int] = set()
-        if not previous and len(items) > 1:
-            main_end = _main_visual_end(candidate)
-            for index, item in enumerate(items):
-                if (
-                    item.end_seconds is None
-                    or item.as_clip
-                    or item.layer is not None
-                    or item.blend_mode is not None
-                    or item.opacity is not None
-                    or item.post_process_bypass is not None
-                ):
-                    continue
-                item_start = _ticks(item.start_seconds or 0, rate)
-                item_end = _ticks(item.end_seconds, rate)
-                if item_start >= main_end:
-                    if item_end <= item_start:
-                        raise ValueError(f"items[{index}]: end_seconds must exceed start_seconds.")
-                    _ensure_program_surface(candidate, start=item_start, end=item_end, identity=uuid5(identity, str(index)))
-                    main_end = max(main_end, item_end)
-                    prepinned.add(index)
         summaries = []
         for index, item in enumerate(items):
             try:
@@ -3387,9 +3294,9 @@ async def edit_clip(
                             raise ValueError("Select a fixed image snapshot accessible to this project.")
                         if sid not in {binding.snapshot_id for binding in candidate.sources}:
                             apply_op_in_place(candidate, BindSource(op="bind_source", snapshot_id=sid), {sid: snapshot.digest})
-                summary = await _stage_scene_program(
-                    candidate, item, name, uuid5(identity, str(index)),
-                    replay=bool(previous), surface_prepinned=index in prepinned,
+                summary = await _stage_program(
+                    candidate, item, uuid5(identity, str(index)),
+                    replay=bool(previous),
                 )
             except ValueError as exc:
                 if isinstance(args, TrackEdit):
@@ -3397,9 +3304,9 @@ async def edit_clip(
                 raise
             summaries.append(summary)
         if isinstance(args, TrackEdit):
-            extra["scene_programs"] = summaries
+            extra["programs"] = summaries
         else:
-            extra["scene_program"] = summaries[0]
+            extra["program"] = summaries[0]
     elif isinstance(args, TrackEdit):
         # Replaying a committed batch needs only the original fingerprint and
         # immutable versions, even when the underlying asset has since changed.
@@ -4096,7 +4003,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     "parent_snapshot_id": str(parent_id),
                     "at_seconds": float(args.at_seconds),
                     "dimensions": [width, height],
-                    "note": "Frozen still PNG saved to library; pass snapshot_id to insert_visual, extract_subject, or insert_scene_program.",
+                    "note": "Frozen still PNG saved to library; pass snapshot_id to insert_visual, extract_subject, or insert_program.",
                 },
                 ensure_ascii=False,
             )
@@ -4568,10 +4475,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                     result["version"],
                     composition_id=result["composition_id"],
                 )
-                for summary in result.get("scene_programs", []) or ([result["scene_program"]] if "scene_program" in result else []):
+                for summary in result.get("programs", []) or ([result["program"]] if "program" in result else []):
                     turn._editor_labels[summary["clip_id"]] = ("场景动效", "the scene graphics")
-                    if summary.get("scene_id"):
-                        turn._editor_labels[summary["scene_id"]] = ("选中的幕", "the selected scene")
                 recent = getattr(turn, "_editor_recent", {})
                 focused = (
                     dict(recent.get("clips", {}))
@@ -4631,12 +4536,12 @@ async def execute_editor(turn, name, args, *, statements=()):
                         )
                     if "style_summary" in result:
                         receipt["style_preset"] = result["style_summary"].get("preset_id")
-                    if "scene_program" in result:
-                        receipt["scene_program"] = result["scene_program"]
-                    if "scene_programs" in result:
-                        receipt["scene_programs"] = [
-                            {**({"scene_id": p["scene_id"]} if p.get("scene_id") else {}), "clip_id": p["clip_id"]}
-                            for p in result["scene_programs"]
+                    if "program" in result:
+                        receipt["program"] = result["program"]
+                    if "programs" in result:
+                        receipt["programs"] = [
+                            {"clip_id": p["clip_id"]}
+                            for p in result["programs"]
                         ]
                     if "created_clips" in result:
                         receipt["created_clip_ids"] = [c["clip_id"] for c in result["created_clips"][:12]]
@@ -4718,11 +4623,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                     ((track, c) for track in content.timeline.tracks for c in track.clips),
                     key=lambda pair: (pair[1].range.start, pair[0].order, pair[1].clip_id),
                 )
-                programs = {p["scene_id"] + ":program": p for p in content.timeline.scene_programs or []}
-                if name == "inspect_clip" and args.clip_id in programs:
-                    page = []
-                    scope = {"target_clip_id": args.clip_id, "scene_program": programs[args.clip_id]}
-                elif name == "inspect_clip":
+                if name == "inspect_clip":
                     target = next((item for item in clips if item[1].clip_id == args.clip_id), None)
                     if target is None:
                         raise ValueError("The selected clip does not exist in this version.")
@@ -4744,8 +4645,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                     page = clips[args.offset : args.offset + 24]
                     next_offset = args.offset + len(page)
                     scope = {
-                        "scene_programs": [{"scene_id": p["scene_id"], "clip_id": cid, "module": p["module"]}
-                                           for cid, p in programs.items()],
                         "settings": content.settings.model_dump(mode="json"),
                         "tracks": [t.model_dump(exclude={"clips"}) for t in content.timeline.tracks],
                         "fps": content.settings.fps.model_dump(),
@@ -4774,9 +4673,6 @@ async def execute_editor(turn, name, args, *, statements=()):
                     turn, facts, version.id, version.content_digest, version.version,
                     composition_id=composition.id,
                 )
-                for cid, program in programs.items():
-                    turn._editor_labels[cid] = ("场景动效", "the scene graphics")
-                    turn._editor_labels[program["scene_id"]] = ("选中的幕", "the selected scene")
                 return ToolObservation(
                     json.dumps(
                         {

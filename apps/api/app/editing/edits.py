@@ -422,12 +422,6 @@ def apply_entity_writes_raw(content: dict, writes: EntityWrites) -> dict:
         if not isinstance(track, dict) or track.get("track_id") not in remove_tracks
     ]
     remove_scenes = set(writes.remove_scene_ids)
-    if remove_scenes and timeline.get("scene_programs"):
-        programs = [p for p in timeline["scene_programs"] if p["scene_id"] not in remove_scenes]
-        if programs:
-            timeline["scene_programs"] = programs
-        else:
-            del timeline["scene_programs"]
     scenes[:] = [
         scene for scene in scenes
         if not isinstance(scene, dict) or scene.get("scene_id") not in remove_scenes

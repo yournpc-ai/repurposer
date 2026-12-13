@@ -23,16 +23,7 @@ const json: z.ZodType<Json> = z.lazy(() => z.union([
 // Hash the supplied JSON keys verbatim, including keys omitted when Zod clones a record.
 const record = z.record(json);
 const properties = z.custom<Record<string, Json>>(value => record.safeParse(value).success, "Expected JSON properties.");
-const sceneProgramSchema = z.object({
-  frame_offset: z.number().int().nonnegative().safe().optional(),
-  asset_path: path, sha256: digest, kind: z.enum(["canvas2d", "webgl", "svg", "html"]), params: properties,
-}).strict();
-export type SceneProgram = z.infer<typeof sceneProgramSchema>;
-
-const scene = z.object({ scene_id: id, ...span, heavy_3d: z.boolean(), program: sceneProgramSchema.optional() }).strict();
-function programIsListed(program: SceneProgram, assets: z.infer<typeof asset>[]) {
-  return assets.some(a => a.path === program.asset_path && a.sha256 === program.sha256);
-}
+const scene = z.object({ scene_id: id, ...span, heavy_3d: z.boolean() }).strict();
 const version = { version_id: z.string().uuid(), content_digest: digest };
 export const runtimeModeSchema = z.enum(["export_offline", "preview_live"]);
 export type RuntimeMode = z.infer<typeof runtimeModeSchema>;
@@ -109,8 +100,6 @@ export const runtimeManifestSchema = z.object({
   const issue = (key: string, message: string) => ctx.addIssue({ code: "custom", path: [key], message });
   if (!unique(m.assets.map(a => a.path)) || !m.assets.some(a => a.path === m.entry))
     issue("assets", "Asset paths must be unique and include the entry.");
-  if (m.scenes.some(s => s.program && !programIsListed(s.program, m.assets)))
-    issue("scenes", "Scene program path and SHA-256 must match a listed asset.");
   if (!unique(m.scenes.map(s => s.scene_id)) || m.scenes.some((s, i) =>
     !ordered(s) || s.start_frame !== (i ? m.scenes[i - 1].end_frame : 0)) ||
     m.scenes.at(-1)!.end_frame !== m.duration_frames)
@@ -180,6 +169,5 @@ export const sceneDigestInputSchema = z.object({
   assets: z.array(asset).refine(a => unique(a.map(i => i.path)), "Duplicate asset path."),
   transitions: z.array(influence),
   global_visual_windows: z.array(influence),
-}).strict().refine(input => !input.scene.program || programIsListed(input.scene.program, input.assets),
-  { path: ["scene", "program"], message: "Scene program path and SHA-256 must match a listed scene asset." });
+}).strict();
 export type SceneDigestInput = z.infer<typeof sceneDigestInputSchema>;

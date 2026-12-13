@@ -1,11 +1,11 @@
-import * as motionMath from "@rookie/motion-math";
+import * as motion from "./motion";
 import type { VideoSpec } from "@rookie/video-spec";
 import rough from "roughjs";
 import { canvasOf } from "../media";
 
 declare const ROOKIE_HEAVY: boolean;
 const d3 = require("./d3.js");
-const libs = { motionMath, rough, d3 };
+const libs = { motion, rough, d3 };
 
 export type Surface = SVGSVGElement | HTMLCanvasElement | HTMLDivElement;
 
@@ -63,6 +63,7 @@ type Timing = {
   assets: Record<string, string>;
   theme?: ProgramTheme;
   rhythm?: VideoSpec["rhythm"];
+  audioOffset?: number;
 };
 
 export type ProgramContext = Timing & {
@@ -167,7 +168,9 @@ export function buildProgramTiming(
   sceneEndFrame: number,
   assetIds: readonly string[] = [],
   durationFrames?: number,
+  offset = 0,
 ): Timing {
+  const seconds = offset * spec.fps.den / spec.fps.num;
   return {
     width,
     height,
@@ -178,6 +181,7 @@ export function buildProgramTiming(
     assets: Object.fromEntries(assetIds.map(id => [id, spec.program_assets![id].url])),
     theme: deriveProgramTheme(spec),
     rhythm: spec.rhythm,
+    audioOffset: seconds,
   };
 }
 
@@ -195,7 +199,11 @@ function browserMeasureText(text: string, opts?: TextMeasureOptions): TextMetric
     const estWidth = Math.max(0, text.length * size * 0.58 + Math.max(0, text.length - 1) * letterSpacing);
     return { width: estWidth, height: size, ascent: size * 0.8, descent: size * 0.2 };
   }
-  c2d.font = `${weight} ${size}px ${font}`;
+  // Invalid canvas font assignments silently keep the previous call's metrics.
+  // Reset first, then accept either a family list or CSS shorthand from authored code.
+  c2d.font = `${weight} ${size}px sans-serif`;
+  c2d.font = /(?:^|\s)\d+(?:\.\d+)?(?:px|pt|em|rem)(?:\s|\/)/i.test(font)
+    ? font : `${weight} ${size}px ${font}`;
   const metrics = c2d.measureText(text);
   const extraSpacing = text.length > 1 ? (text.length - 1) * letterSpacing : 0;
   const ascent = metrics.actualBoundingBoxAscent || size * 0.78;
@@ -273,7 +281,7 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
   }));
   const sceneStart = timing.sceneStartFrame ?? 0;
   const sceneDur = Math.max(1, (timing.sceneEndFrame ?? timing.durationFrames) - sceneStart);
-  const clipStartS = sceneStart / timing.fps;
+  const clipStartS = sceneStart / timing.fps - (timing.audioOffset ?? 0);
   const clipDurS = sceneDur / timing.fps;
   const state: Record<string, unknown> = {};
   const disposers: Array<() => void> = [];

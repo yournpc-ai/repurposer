@@ -38,8 +38,8 @@ export interface BundleOptions {
 export async function htmlScenePlan(staged: VideoSpec) {
   const runtime = await htmlRenderIdentity();
   const [first, ...tail] = await Promise.all(describeRuntimeScenes(staged).map(async scene => {
-    const { scene_id, start_frame, end_frame, heavy_3d, program } = scene;
-    return { scene_id, start_frame, end_frame, heavy_3d, ...(program && { program }),
+    const { scene_id, start_frame, end_frame, heavy_3d } = scene;
+    return { scene_id, start_frame, end_frame, heavy_3d,
       scene_digest: await sceneKey(staged, scene, runtime) };
   }));
   if (!first) throw new Error("Empty scene plan");

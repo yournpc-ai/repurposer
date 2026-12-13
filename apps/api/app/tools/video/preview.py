@@ -5,6 +5,7 @@ object. Compilation resolves fixed sources and native timeline content.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
@@ -205,14 +206,9 @@ def project_video_scrub(
             "range": TimeRange(start=start - window.start, end=end - window.start),
             "speech_clip_ids": [clip_id for clip_id in scene.speech_clip_ids if clip_id in selected],
         }, deep=True))
-    main_scenes = {scene.scene_id for scene in scenes}
-    offset = ticks_to_frames(window.start, settings.timebase, settings.fps.num, settings.fps.den)
-    programs = [{**program, "frame_offset": program.get("frame_offset", 0) + offset}
-                for program in content.timeline.scene_programs or []
-                if not isolated and program["scene_id"] in main_scenes]
     projected = content.model_copy(update={
         "scenes": scenes,
-        "timeline": Timeline(tracks=tracks, transitions=transitions, scene_programs=programs or None),
+        "timeline": Timeline(tracks=tracks, transitions=transitions),
     }, deep=True)
     facts = {
         "target": target.model_dump(mode="json"),
@@ -275,10 +271,20 @@ def compile_video_scrub(
         )
     except (CompileError, ValueError):
         return {"status": "unavailable", "reason": "preview_compile_failed", "scope": scope}
-    if any(p["module"].startswith("authored-") for p in spec.get("scene_programs") or []):
-        full_end = max(c.range.end for track in content.timeline.tracks for c in track.clips)
-        spec["program_duration_frames"] = ticks_to_frames(
-            full_end, content.settings.timebase, content.settings.fps.num, content.settings.fps.den)
+    # A partial seek must not restart a drawing or compress the entire animation into the selection.
+    originals = {c.clip_id: c for t in content.timeline.tracks for c in t.clips}
+    settings = content.settings
+    clock = (settings.timebase, settings.fps.num, settings.fps.den)
+    offset = ticks_to_frames(round(scope["source_range_seconds"]["start"] * settings.timebase), *clock)
+    for track in spec["tracks"]:
+        for clip in track["clips"]:
+            if clip["object"]["kind"] == "program":
+                window = originals[clip["clip_id"]].range
+                clip["object"]["scrub"] = {
+                    "offset": offset, "start": ticks_to_frames(window.start, *clock),
+                    "end": ticks_to_frames(window.end, *clock),
+                    "duration": ticks_to_frames(max(c.range.end for c in originals.values()), *clock),
+                }
     return {"status": "ready", "video_spec": spec, "scope": scope}
 
 

@@ -11,16 +11,16 @@
 | `contract_version`、`mode` | 版本为 `1`。宿主选择 `export_offline` 或 `preview_live` 并施加对应 CSP。两种投放方式可共用相同入口字节。 |
 | `provenance` | `composition_id`、`version_id`、上游作品的 `content_digest`、执行资源的 `runtime_digest`。每次挂载固定这一份身份。 |
 | `output`、`duration_frames` | 画面宽高为像素，`timebase` 为 ticks/s，`fps` 为正整数分数 `{num,den}`，作品帧号从 0 开始。 |
-| `scenes[]` | 按时间排列。唯一 `scene_id`、`[start_frame,end_frame)`、`scene_digest`、`heavy_3d`。窗口连续覆盖作品。可选 `program` 声明本幕绘制模块。 |
+| `scenes[]` | 按时间排列。唯一 `scene_id`、`[start_frame,end_frame)`、`scene_digest`、`heavy_3d`。窗口连续覆盖作品。 |
 | `audio_buses` | 四个唯一总线及有序效果链，见 §5。 |
 
 `buildRuntimeCsp(mode, allowedMediaOrigins?)` 生成入口响应头。无响应头的离线文档由宿主在第一个可执行或加载资源的元素前注入等价 CSP meta。导出宿主以专属回环端口提供已核验清单、入口与 `assets/` 文件。两态的 `font-src`、`img-src`、`media-src` 允许包内同源资源，`default-src`、`connect-src`、`frame-src`、`worker-src`、`object-src` 均为 'none'。离线脚本和样式内联，字体、实拍、源帧和音轨按相对路径加载。
 
 预览通过 HTTPS 文档响应与 `<iframe sandbox="allow-scripts">` 挂载。额外的显式 HTTPS origin 仅加入 `img-src` 和 `media-src`（含非默认端口），保持 `connect-src 'none'`。媒体服务负责校验每个 URL 的签名、对象范围和过期时间。脚本限于已验证的内联代码与入口服务提供的受控包文件。
 
-每幕可声明一个场景级程序，亦可在视觉轨放置一等 `ProgramObject`（`kind: "program"`）片段。Chat 的 `insert_scene_program`（upsert 语义，传 `as_clip=true` 或 `layer`/`blend_mode`/`opacity` 时写入一等片段）接收 `kind` 与模块源码；渲染服务经 AST 静态审计 + 3 帧 Node `vm` 冒烟测试后返回 SHA-256，编辑事务将源码与摘要固定到 `timeline.scene_programs` 或对应视觉轨 `ProgramObject`。编译时重新审计源码，挂载时验证编译产物的字节摘要。清单的 `program` 含 `asset_path`、`sha256`、`kind`、`params` 与可选的预览窗口 `frame_offset`。自包含 ESM 产物以被动字节提供，入口 CSP meta 仅授权编译后内联脚本的精确哈希，同时受宿主响应头约束。
+代码动效只有视觉轨道上的 `ProgramObject`（`kind: "program"`）。Chat 通过 `insert_program` 创建或原位修改片段，编辑事务把源码、图片引用和渲染服务审计返回的 SHA-256 固定在对象上。编译时重新审计源码，挂载时验证编译产物摘要。场景只划定时间和缓存边界。局部预览通过对象的 `scrub` 信息还原原片段时钟。自包含 ESM 产物以被动字节提供，入口 CSP meta 仅授权编译后内联脚本的精确哈希，同时受宿主响应头约束。
 
-创作模块导出 `render(ctx)`。`ctx` 同时提供场景/片段局部时钟（`localFrame`、`localDurationFrames`、`localProgress`）与全局绝对时钟（`frame`、`durationFrames`、`progress`），以及 `fps`、`width`、`height`、`assets`、`libs`（`motionMath`、`rough`、全量 `d3` 含所有 `d3-*` 子模块、`THREE`）、`el`（DOM 根元素）与 `ctx2d`（Canvas2D 上下文）。HTML 与 SVG 提供透明 DOM 根（支持直接 `return "<svg>..."` 挂载、内置 CSS `@keyframes` 按 `localFrame` 确定性同步推进，静态审计沙箱提供 `DOMParser` 模拟并校验中点非空渲染），Canvas2D 提供 2D 上下文及画布，WebGL 提供独立画布。随机笔触需指定种子，绘制图片前需等待解码。工具可绑定最多八个项目图片快照，`ctx.assets[id]` 给出已验证的包内相对路径。一等 `ProgramObject` 支持与视频/图片相同的 `mask`（含跨层 AE Track Matte）、`color_grade`、`blend_mode`、转场与关键帧动画；`inspect_clip` 可读取已有源码。
+创作模块导出 `render(ctx)`。`ctx` 同时提供片段局部时钟（`localFrame`、`localDurationFrames`、`localProgress`）与全局绝对时钟（`frame`、`durationFrames`、`progress`），以及 `fps`、`width`、`height`、`assets`、`libs`（`motion`、`rough`、全量 `d3`、WebGL 的 `THREE`）、`el`（DOM 根元素）与 `ctx2d`（Canvas2D 上下文）。HTML 与 SVG 提供透明 DOM 根（支持直接 `return "<svg>..."` 挂载、内置 CSS `@keyframes` 按 `localFrame` 确定性同步推进，静态审计沙箱提供 `DOMParser` 模拟并校验中点非空渲染），Canvas2D 提供 2D 上下文及画布，WebGL 提供独立画布。随机笔触需指定种子，绘制图片前需等待解码。工具可绑定最多八个项目图片快照，`ctx.assets[id]` 给出已验证的包内相对路径。一等 `ProgramObject` 支持与视频/图片相同的 `mask`（含跨层 AE Track Matte）、`color_grade`、`blend_mode`、转场与关键帧动画；`inspect_clip` 可读取已有源码。
 
 **专业合成与通用后处理光学原语**。所有视觉图层采用亚像素 `translate3d` 变换；所有非曲线路径（`!text_path`）的 `TextObject`（含无底色/无边框透明文字层）在 `layout` 盒内统一 `display: flex; align-items: center` 垂直居中，确保叠放在胶囊/卡片等 `ShapeObject` 上时严丝合缝不偏上；`whip_pan`/`whip_pan_up` 转场使用定向 SVG `feGaussianBlur` 动态模糊；舞台拆分为未缩放 `world-stage`（含背景底板、主画面、动效与世界标题，承载统一后处理管线）与 `hud-stage`（默认当 `caption_scope="exempt_captions"` 时自动承接 `role="caption"` 字幕及显式声明 `post_process_bypass: true` 的对象，免受高光/色散/暗角/纸纹干扰）；`spec.color_grade`（纯色彩 LUT / 曝光 / 反差 / 饱和度 / 色温 / 色调 / 17 阶 `s_curve` 与三路分离色调）与 `spec.post_process`（Rec.709 亮度软膝盖阈值防爆白双尺度 `screen` `bloom`、独立高阈值 `>=0.88` 水平变形光束 `anamorphic_streak` / `anamorphic_tint`、真高光门控 `screen` `halation`、横向 RGB `chromatic_aberration` 色散、启动期预烘焙 256×256 确定性 `<canvas>` 平铺银盐 `grain`（`soft-light`）与物理介质 `surface_texture`（`warm_paper` / `rice_paper` / `newsprint` 按 `multiply` 混合，`film_matte` 按 `soft-light` 混合））按各自 `intensity` 正交求值且向后兼容旧版 `color_grade` 光学字段；`AdjustmentObject` 以 `backdrop-filter` 作用其下全部视觉层（叠加 `mask` 即为 Power Window）；`mask.shape === "matte"` 通过 SVG `<mask><foreignObject>` 驱动跨层 Alpha/Luma/反向轨道遮罩，并自动隐藏作为遮罩源的底层直接绘制。
 
@@ -34,7 +34,7 @@
 
 1. **绝对时间**。从作品帧直接求值，展示秒数为 `frame × fps.den / fps.num`。ticks 转帧遵循 video-spec 的有理数 round-half-up，两端点采用半开区间。随机访问、倒放和按幕并行都以同一作品原点计算。
 2. **单一时钟**。挂起自走的 CSS/WAAPI、库 ticker、视频播放及物理模拟时钟。墙钟与上一帧累积量不得参与画面求值。随机量由稳定种子和绝对时间决定。
-3. **显式提交**。Motion 14 使用 `on("change")` 将当前值同步写入画面。Three.js 使用 `preserveDrawingBuffer: true` 并显式 render。AE 风格 `wiggle`、`overshoot`、`followDelay`、`speedGraph` 采用 `@rookie/motion-math` 的确定性纯数学求值。
+3. **显式提交**。代码动画优先从 `motion` 具名导入或用 `ctx.libs.motion`，按片段时钟采样并直接绘制。可用 API 见 [Motion 导出列表](../apps/render/src/html-runtime/programs/motion.ts)。Three.js 使用 `preserveDrawingBuffer: true` 并显式 render。渲染器的蒙版、排印、运动模糊和粒子仍使用 `@rookie/motion-math`。
 4. **统一实拍 PTS**。两态的源 PTS 契约由 video-spec 的 `evaluateSourceTicksAtFrame(mapping, outFrame)` 定义。片段第 0 帧落在源入点；恒速按有理帧率换算，`source_time_curve` 按相邻控制点之间的 easing 插值。预览暂停原视频、定位并等待目标解码帧。导出按容器的有理 time base 和展示顺序选中覆盖目标 tick 的源帧，将无损 PNG 与索引登记在清单。宿主可传 `frameOverrides`，每个 `clip_id` 仅对应一个已验证的包内 `asset_path`，替换该次 seek 的画面。后一次 seek 从自身输入重新取值。
 5. **完成屏障**。`ready` 等待初始依赖与首帧，`seek` 等待本次字体、媒体解码、布局与绘制提交；宿主在 promise 完成后抓帧或查询对象。固定毫秒等待与 `setTimeout` 均不能充当渲染完成信号。
 
@@ -74,7 +74,7 @@
 | --- | --- |
 | `runtime` | 契约版本、编译器、执行程序及渲染环境摘要。像素相关的浏览器、字体环境、图形后端与选项由生产者折入环境摘要。 |
 | `output` | 像素尺寸、时基、有理帧率。 |
-| `scene` | 幕 ID、绝对起止帧、重度 3D 标记、稳定种子，以及可选程序的路径、字节摘要、渲染类型和完整参数。 |
+| `scene` | 幕 ID、绝对起止帧、重度 3D 标记、稳定种子。 |
 | `visuals` | 有序 clip / object、类型及完整视觉属性，含文字、层级、蒙版、关键帧、局部时钟与实拍源帧映射。 |
 | `assets` | 本幕引用的包内视觉资源路径与字节 SHA-256，含依赖字体。 |
 | `transitions` | 影响本幕的有序转场、窗口、两侧相关内容或其摘要及参数。 |

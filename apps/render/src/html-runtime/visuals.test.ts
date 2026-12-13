@@ -1,3 +1,4 @@
+import { programClip } from "./acceptance-fixture";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -56,18 +57,7 @@ test("iris primitive masks actual pixels without a legacy object.mask", async t 
   assert.deepEqual(pixel(2,4,4),[255,0,0]);
 });
 
-test("same backend selects independently reviewed program bytes and rejects a mismatched version",()=>{
-  const declared=(module:string,sha256?:string)=>({...spec,scene_programs:[{module,sha256,scene_id:"s",params:{}}]});
-  const first=describeRuntimeScenes(declared("canvas2d"))[0].program!;
-  const second=describeRuntimeScenes(declared("grid"))[0].program!;
-  assert.equal(first.kind,second.kind);
-  assert.notEqual(first.asset_path,second.asset_path);
-  assert.deepEqual(describeRuntimeScenes(declared("grid",second.sha256))[0].program,second);
-  assert.throws(()=>describeRuntimeScenes(declared("grid",first.sha256)),/Unreviewed/);
-  assert.throws(()=>describeRuntimeScenes(declared("host-script")),/Unreviewed/);
-});
-
-test("title-only scenes define independent render windows and accept a drawing", () => {
+test("title-only scenes define independent render windows", () => {
   const track = spec.tracks[0];
   const first = track.clips[0];
   const titles = videoSpecSchema.parse({
@@ -76,12 +66,9 @@ test("title-only scenes define independent render windows and accept a drawing",
       ...first, clip_id: "second-title", scene_id: "closing", start_frame: 3, end_frame: 6,
       object: { ...first.object, object_id: "second" },
     }] }],
-    scene_programs: [{ module: "grid", scene_id: first.scene_id, params: {} }],
   });
   const scenes = describeRuntimeScenes(titles);
   assert.deepEqual(scenes.map(s => [s.scene_id, s.start_frame, s.end_frame]), [["s", 0, 3], ["closing", 3, 6]]);
-  assert.ok(scenes[0].program);
-  assert.equal(scenes[1].program, undefined);
 });
 
 test("rich title, curved type and rough sticker render identical RGB on live and shuffled offline seeks", async t => {
@@ -201,10 +188,17 @@ test("four authored surfaces match across opaque-origin preview and shuffled off
         const path = line()([[0,8],[30,frame],[55,26]]);
         root.append(libs.rough.svg(root).path(path,{seed:11,stroke:"#fed321"}));
       }`,
-    canvas2d: `export async function render({root,frame,assets,libs}) {
+    canvas2d: `import { transform, easeInOut } from "motion";
+      export async function render({root,frame,assets,libs,measureText,localProgress}) {
+      const x = transform([0,1], [0,48], {ease:easeInOut})(localProgress);
+      if (x !== libs.motion.transform([0,1], [0,48], {ease:libs.motion.easeInOut})(localProgress))
+        throw Error("Motion import mismatch");
+      const full = measureText("Dinner with Maya", {font:"600 44px sans-serif",size:44,weight:600});
+      const family = measureText("Dinner with Maya", {font:"sans-serif",size:44,weight:600});
+      if (full.width < 200 || full.width !== family.width) throw Error("Canvas font measurement mismatch");
       const image = new Image(); image.crossOrigin = "anonymous";
       image.src = Object.values(assets)[0]; await image.decode();
-      root.drawImage(image,frame,5);
+      root.drawImage(image,x,5);
       for (let i=0; i<3; i++) libs.rough.canvas(root.canvas).circle(20+i*8,32,8,{seed:i+1,fill:"green"});
     }`,
     webgl: `export function render({root,frame,libs:{THREE}}) {
@@ -216,16 +210,21 @@ test("four authored surfaces match across opaque-origin preview and shuffled off
   const scene = videoSpecSchema.parse({...spec, duration_frames:12,
     scene_cuts:Object.keys(sources).map((scene_id,i)=>({scene_id,start_frame:3*i})),
     program_assets:{[asset]:{url:"logo.png",digest:sha(await readFile(png))}},
-    scene_programs:Object.entries(sources).map(([kind,source])=>({scene_id:kind,module:"authored-"+kind,
-      sha256:sha(source),params:{source,asset_ids:[asset]}})),
+    tracks:[...spec.tracks, {kind:"visual", role:"overlay", order:1, track_id:"graphics",
+      clips:Object.entries(sources).map(([kind,source],i)=>{
+        const clip = programClip(kind, kind as "html"|"svg"|"canvas2d"|"webgl",source,i*3,i*3+3,64,64);
+        return {...clip, object:{...clip.object,asset_ids:[asset]}};
+      })}],
   });
   const scenes = describeRuntimeScenes(scene).map(({seed, ...s})=>({...s,scene_digest:hash}));
   // Reassigning template images affects the scene even when the same set of bytes is used.
   const { sceneKey } = await import("../video/scene-cache");
   const second = "cf83ab13-e270-4a0e-ba71-14bc546a8821";
-  const inputs = {...scene, program_assets:{...scene.program_assets, [second]:{url:"second.png",digest:hash}}};
+  const inputs = {...structuredClone(scene), program_assets:{...scene.program_assets, [second]:{url:"second.png",digest:hash}}};
   const drawing = describeRuntimeScenes(scene)[0];
-  drawing.program!.params.asset_ids = [asset, second];
+  const graphic = inputs.tracks[1].clips[0].object;
+  assert.ok(graphic.kind === "program");
+  graphic.asset_ids = [asset, second];
   const engine = {contract_version:1 as const, runtime_digest:hash, compiler_digest:hash, renderer_digest:hash};
   const firstKey = await sceneKey(inputs, drawing, engine);
   assert.notEqual(await sceneKey({...inputs, program_assets:{

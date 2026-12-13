@@ -4,14 +4,12 @@ import { createReadStream, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 import { build, transformSync } from "esbuild";
 import {
   runtimeManifestSchema, type AudioBusGroup, type RuntimeManifest, type RuntimeMode, type SceneDigestInput,
 } from "@rookie/html-runtime-contract";
 import { SOURCE_TICKS_PER_SECOND, videoSpecSchema, type VideoSpec } from "@rookie/video-spec";
 import { auditProgram, compileProgram } from "./programs/audit";
-import { programs } from "./programs/registry";
 import { busFilters } from "../four-bus";
 import { prepareSourceFrames } from "./source-frames";
 
@@ -20,24 +18,10 @@ const sha = (data: Buffer | string) => createHash("sha256").update(data).digest(
 const json = (data: unknown) => JSON.stringify(data).replaceAll("<", "\\u003c");
 const compilerDigest = sha(Buffer.concat(["compiler.ts", "programs/audit.ts"].map(file => readFileSync(path.join(here,file)))));
 
-function resolveProgram(input: NonNullable<VideoSpec["scene_programs"]>[number]) {
-  if (input.module.startsWith("authored-")) {
-    const {source, asset_ids = [], ...extra} = input.params;
-    const result = auditProgram({ source, kind:input.module.slice("authored-".length) });
-    if (input.sha256 !== result.sha256 || Object.keys(extra).length || !Array.isArray(asset_ids) ||
-        asset_ids.length > 8 || asset_ids.some(id => typeof id !== "string"))
-      throw new Error("Authored program must pin its exact source and image IDs");
-    return {kind:result.kind, ...compileProgram(result), params:{asset_ids, source_sha256:result.sha256}};
-  }
-  const source = programs.find(p => p.id === input.module && (!input.sha256 || p.sha256 === input.sha256));
-  if (!source) throw new Error("Unreviewed scene program or SHA-256: " + input.module);
-  return { ...source, params: source.params.parse(input.params) };
-}
-
 /** Cut on the editorial cut_frame when centered transitions overlap their adjacent main clips. */
 export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"][] {
   const clips = spec.tracks.filter(t => t.kind === "visual" && t.role === "main").flatMap(t => t.clips);
-  // A title-only scene has its own editorial cut and can host a drawing.
+  // A title-only scene has its own editorial cut.
   // Titles over footage use the main clip's cut, including centered transitions.
   const footageScenes = new Set(clips.map(clip => clip.scene_id));
   for (const track of spec.tracks) {
@@ -59,13 +43,9 @@ export function describeRuntimeScenes(spec: VideoSpec): SceneDigestInput["scene"
   return ordered.map(([scene_id, start_frame], i) => {
     const end_frame = ordered[i + 1]?.[1] ?? spec.duration_frames;
     if (end_frame <= start_frame) throw new Error("Ambiguous main-track scene cut");
-    const input = spec.scene_programs?.find(p => p.scene_id === scene_id);
-    const resolved = input && resolveProgram(input);
-    const program = resolved && {kind: resolved.kind, sha256: resolved.sha256, asset_path: resolved.asset_path,
-      params: resolved.params, ...(input?.frame_offset !== undefined && { frame_offset: input.frame_offset })};
-    const heavy_3d = program?.kind === "webgl" || spec.tracks.some(t => t.clips.some(c =>
+    const heavy_3d = spec.tracks.some(t => t.clips.some(c =>
       ((c.primitives?.particles || (c.object.kind === "program" && c.object.program_kind === "webgl")) && c.start_frame < end_frame && start_frame < c.end_frame)));
-    return { scene_id, start_frame, end_frame, heavy_3d, seed: 0, ...(program && { program }) };
+    return { scene_id, start_frame, end_frame, heavy_3d, seed: 0 };
   });
 }
 
@@ -158,21 +138,9 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   if (declarations.length !== scenes.length || declarations.some((s, i) => {
     const m = scenes[i];
     return m.scene_id !== s.scene_id || m.start_frame !== s.start_frame || m.end_frame !== s.end_frame ||
-      m.heavy_3d !== s.heavy_3d || !isDeepStrictEqual(m.program, s.program);
+      m.heavy_3d !== s.heavy_3d;
   })) throw new Error("Compiled scene projection does not match scene cache");
   const bound: string[] = [];
-  for (const input of spec.scene_programs ?? []) {
-    const program = resolveProgram(input);
-    if (assets.has(program.asset_path)) continue;
-    await write(program.asset_path, program.source);
-    const code = transformSync(program.source.toString(), { format: "iife", globalName: "program", minify: true }).code;
-    const authored = input.module.startsWith("authored-");
-    const registry = authored ? "__ROOKIE_RENDER__" : "__ROOKIE_PROGRAMS__";
-    const binding = "window." + registry + "[" + json(program.asset_path) + "]";
-    // Reinitialize authored module-local state for each seek.
-    bound.push(authored ? binding + "=(ctx)=>{ " + code + ";return program.render(ctx); };"
-      : "{ " + code + ";" + binding + "=program.draw; }");
-  }
   for (const track of spec.tracks) {
     for (const clip of track.clips) {
       if (clip.object.kind !== "program") continue;
@@ -200,7 +168,7 @@ export async function compileRuntimeBundle(input: VideoSpec, directory: string, 
   }
   const config = { spec, scenes, audioBuses, version, parentOrigin: options.parentOrigin };
   const browser = await script(scenes.some(s => s.heavy_3d));
-  const executable = "window.__ROOKIE_PROGRAMS__=Object.create(null);window.__ROOKIE_RENDER__=Object.create(null);"
+  const executable = "window.__ROOKIE_RENDER__=Object.create(null);"
     + bound.join("\n").replace(/<\/script/gi, "<\\/script") + "\n" + browser.replace(/<\/script/gi, "<\\/script");
   // This policy intersects the preview/export response policy. Only the lowered
   // executable has this hash, including on a direct navigation to the bundle.

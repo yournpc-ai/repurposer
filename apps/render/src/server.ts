@@ -272,7 +272,7 @@ const synthesizeSfxRequestSchema = z.object({
   seed: z.number().int().min(0).max(0xffffffff).optional(),
 }).refine((v) => Boolean(v.recipe_id || v.graph), { message: "Specify recipe_id or graph" });
 
-app.post("/audit-scene-program", async (req, res) => {
+app.post("/audit-program", async (req, res) => {
   try {
     const program = auditProgram(req.body);
     compileProgram(program);
@@ -281,7 +281,7 @@ app.post("/audit-scene-program", async (req, res) => {
   } catch (error) {
     const msg = error && typeof error === "object" && "message" in error
       ? String((error as { message: unknown }).message)
-      : "Invalid scene program";
+      : "Invalid program";
     res.status(422).json({error: msg});
   }
 });

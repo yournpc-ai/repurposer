@@ -550,14 +550,6 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
     scene_ids = {scene.scene_id for scene in content.scenes}
     clips_by_id: dict[str, Clip] = {}
 
-    if content.timeline.scene_programs:
-        main_scenes = {clip.scene_id for track in content.timeline.tracks
-                       if track.kind == "visual" and track.role in {"main", "title"} for clip in track.clips}
-        main_scenes.update(scene.scene_id for scene in content.scenes if scene.derived)
-        program_scenes = [program["scene_id"] for program in content.timeline.scene_programs]
-        if len(set(program_scenes)) != len(program_scenes) or set(program_scenes) - main_scenes:
-            _fail(problems, "declare at most one program per scene with main footage or titles")
-
     for track in content.timeline.tracks:
         if track.role in {"voice", "sfx", "foley"} and track.kind != "audio":
             _fail(problems, f"track {track.track_id}: {track.role} is an audio bus")

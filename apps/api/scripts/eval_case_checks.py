@@ -557,21 +557,21 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
     if name == "CASE-01":
         checks.update(
             three_scenes=len(final.scenes) >= 3,
-            html_program=bool(final.timeline.get("scene_programs")),
+            html_program=any(o.get("kind") == "program" for o in objects),
             rich_text=any(o.get("spans") for o in objects),
             rough_marks=any(o.get("rough") for o in objects),
         )
         target = before.scenes[2]["scene_id"]
 
         def programs(version):
-            return {p["scene_id"]: p for p in version.timeline.get("scene_programs", [])}
+            return {cid: c for cid, c in clips(version).items() if c["object"]["kind"] == "program"}
 
         earlier, later = programs(before), programs(final)
-        checks["third_scene_changed"] = earlier.get(target) != later.get(target) or any(
+        checks["third_scene_changed"] = any(
             c.get("scene_id") == target and c != clips(before).get(k) for k, c in current.items()
         )
-        checks["unaffected_programs"] = {k: v for k, v in earlier.items() if k != target} == {
-            k: v for k, v in later.items() if k != target
+        checks["unaffected_programs"] = {k: v for k, v in earlier.items() if v.get("scene_id") != target} == {
+            k: v for k, v in later.items() if v.get("scene_id") != target
         }
         cache_after = await cache_state(client, project, final)
         proof["cache_after"] = cache_after
@@ -605,7 +605,7 @@ async def check_case(name, client, owner, projects, versions, exchanges, fixture
         videos = [c for c in current.values() if c["object"]["kind"] == "video"]
         checks["atomic_batch"] = any(
             e["ok"]
-            and e["tool"] in {"insert_visual", "insert_text", "insert_audio", "insert_shape", "insert_scene_program",
+            and e["tool"] in {"insert_visual", "insert_text", "insert_audio", "insert_shape", "insert_program",
                               "split_clip", "animate_object", "set_mask"}
             and len(e["arguments"].get("items", [])) > 1
             for turn in exchanges

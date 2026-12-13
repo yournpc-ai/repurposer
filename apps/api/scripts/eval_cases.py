@@ -25,7 +25,7 @@ SCENARIOS = {
                 "只把第三幕的视觉隐喻换成天平，前两幕和声音保持原样。",
                 EXPORT,
             ),
-            ("insert_scene_program", "preview_range", "export_video"),
+            ("insert_program", "preview_range", "export_video"),
         ),
         EvalScenario(
             "CASE-02",

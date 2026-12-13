@@ -295,7 +295,7 @@ def test_normalize_arguments_coerces_stringified_objects_and_respects_unions():
 
 
 @pytest.mark.asyncio
-async def test_insert_scene_program_upserts_in_place_and_isolates_layers(monkeypatch):
+async def test_insert_program_upserts_in_place_and_isolates_layers(monkeypatch):
     from app.editing.schemas import (
         CompositionContent,
         ProgramObject,
@@ -303,7 +303,7 @@ async def test_insert_scene_program_upserts_in_place_and_isolates_layers(monkeyp
         Transition,
         VersionSettings,
     )
-    from app.tools.video.programs import SceneProgramArgs
+    from app.tools.video.programs import ProgramArgs
 
     async def fake_audit(args):
         return {
@@ -317,17 +317,15 @@ async def test_insert_scene_program_upserts_in_place_and_isolates_layers(monkeyp
     content = CompositionContent(settings=VersionSettings(width=1920, height=1080), timeline=Timeline(tracks=[]))
 
     # 1. Create two adjacent main ProgramObject clips + transition
-    first = await editor._stage_scene_program(
+    first = await editor._stage_program(
         content,
-        SceneProgramArgs(start_seconds=0.0, end_seconds=4.0, kind="canvas2d", as_clip=True, source="export function render(){ /* v1 */ }"),
-        "insert_scene_program",
+        ProgramArgs(start_seconds=0.0, end_seconds=4.0, kind="canvas2d", source="export function render(){ /* v1 */ }"),
         uuid4(),
         replay=False,
     )
-    second = await editor._stage_scene_program(
+    second = await editor._stage_program(
         content,
-        SceneProgramArgs(start_seconds=4.0, end_seconds=8.0, kind="canvas2d", as_clip=True, source="export function render(){ /* s2 */ }"),
-        "insert_scene_program",
+        ProgramArgs(start_seconds=4.0, end_seconds=8.0, kind="canvas2d", source="export function render(){ /* s2 */ }"),
         uuid4(),
         replay=False,
     )
@@ -336,10 +334,9 @@ async def test_insert_scene_program_upserts_in_place_and_isolates_layers(monkeyp
     )
 
     # 2. Same layer + ±2f window without clip_id and without kind updates IN PLACE, preserving clip_id & transition
-    updated = await editor._stage_scene_program(
+    updated = await editor._stage_program(
         content,
-        SceneProgramArgs(start_seconds=0.0, end_seconds=4.02, as_clip=True, source="export function render(){ /* v2 */ }"),
-        "insert_scene_program",
+        ProgramArgs(start_seconds=0.0, end_seconds=4.02, source="export function render(){ /* v2 */ }"),
         uuid4(),
         replay=False,
     )
@@ -353,10 +350,9 @@ async def test_insert_scene_program_upserts_in_place_and_isolates_layers(monkeyp
     assert content.timeline.transitions[0].from_clip_id == first["clip_id"]
 
     # 3. Foreground layer="above_main" on the exact same [0, 4.0] window MUST NOT overwrite main background
-    fg = await editor._stage_scene_program(
+    fg = await editor._stage_program(
         content,
-        SceneProgramArgs(start_seconds=0.0, end_seconds=4.0, kind="svg", layer="above_main", source="export function render(){ /* fg */ }"),
-        "insert_scene_program",
+        ProgramArgs(start_seconds=0.0, end_seconds=4.0, kind="svg", layer="above_main", source="export function render(){ /* fg */ }"),
         uuid4(),
         replay=False,
     )
@@ -365,10 +361,9 @@ async def test_insert_scene_program_upserts_in_place_and_isolates_layers(monkeyp
     assert main_tracks[0].clips[0].object.source == "export function render(){ /* v2 */ }"
 
     # 4. Explicit clip_id updates the foreground overlay in place
-    fg_v2 = await editor._stage_scene_program(
+    fg_v2 = await editor._stage_program(
         content,
-        SceneProgramArgs(clip_id=fg["clip_id"], source="export function render(){ /* fg_v2 */ }"),
-        "insert_scene_program",
+        ProgramArgs(clip_id=fg["clip_id"], source="export function render(){ /* fg_v2 */ }"),
         uuid4(),
         replay=False,
     )

@@ -9,7 +9,7 @@ import { evaluateSourceTicksAtFrame } from "@rookie/video-spec";
 import { mediaBinaries, runFfmpeg, runFfprobe, verifyAudioWindow } from "../ffmpeg";
 import { captureFrames, prepareHtmlBundle, renderVideo } from "../video";
 import { createPage, launchChrome } from "./cdp";
-import { createCdpRenderer, type CdpObserver } from "./cdp-renderer";
+import { adaptiveShardLimit, createCdpRenderer, type CdpObserver } from "./cdp-renderer";
 import { minuteFixture, orbitDiagram, sha256 } from "./acceptance-fixture";
 
 const exec = promisify(execFile);
@@ -75,7 +75,7 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     assert.equal(coldPages.reduce((n, p) => n + p.contextLosses, 0), 0);
 
     const edit = structuredClone(spec);
-    edit.scene_programs![0] = orbitDiagram("s6", "#10ff17");
+    edit.tracks.find(t => t.track_id === "graphics")!.clips[0] = orbitDiagram("s6", "#10ff17");
     edit.provenance.composition_version_id = "1d80bf69-f473-4056-9aee-6ae27c088259";
     edit.provenance.content_digest = sha256("camera-studies-v2");
     const hotStart = performance.now();
@@ -84,7 +84,10 @@ test("production CDP: 60s cold and one 120-frame edit, source PTS, cold-seek pix
     const hotSeconds = (performance.now() - hotStart) / 1000;
     console.log("HOT", JSON.stringify({ seconds: hotSeconds, pages: hotPages, scenes: hot.sceneCache, audio: hot.audioCache }));
     assert.deepEqual(hot.sceneCache.filter(s => !s.hit).map(s => s.scene_id), ["s6"]);
-    assert.deepEqual(hotPages.map(p => [p.startFrame, p.frames]).sort((a,b) => a[0]-b[0]), [[720,30],[750,30],[780,30],[810,30]]);
+    // Heavy clips use fewer pages. The changed interval must still be covered exactly once.
+    assert.equal(hotPages.length, Math.min(4, adaptiveShardLimit(edit, {})));
+    const rendered = hotPages.flatMap(p => Array.from({ length: p.frames }, (_, i) => p.startFrame + i));
+    assert.deepEqual(rendered.sort((a, b) => a - b), Array.from({ length: 120 }, (_, i) => 720 + i));
     assert.deepEqual(hot.audioCache, { digest: cold.audioCache!.digest, hit: true });
     for (const result of [cold, hot])
       assert.equal(await verifyAudioWindow(result.videoPath, 2_880_000, "mux", { requireAudio: true }), true);

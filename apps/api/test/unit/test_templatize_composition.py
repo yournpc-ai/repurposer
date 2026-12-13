@@ -396,16 +396,6 @@ def test_derived_captions_share_one_number_and_auditable_source_clip(cut):
     assert audit_template(demo, slots, files, facts)[0] == []
 
 
-def test_program_gate_requires_reviewed_module_and_non_content_parameters(licensed_mix):
-    spec, facts, _ = licensed_mix
-    program = {"scene_id": "scene", "module": "canvas2d", "params": {"color": "#728A7F", "period_frames": 12}}
-    spec["scene_programs"] = [program]
-    assert audit_template(spec, [], {}, facts)[0] == []
-    program["params"]["label"] = "Private client address"
-    issues, _ = audit_template(spec, [], {}, facts)
-    assert any(i["clip_id"] == "broll" and i["category"] == "unverified_program" for i in issues)
-
-
 def test_fractional_layout_from_portrait_title_has_exact_ratio(cut):
     content, spec, facts = cut
     title = by_clip(spec)["title"]
@@ -421,12 +411,14 @@ def test_authored_template_pins_source_and_checks_every_program_image(licensed_m
     image_id = UUID(int=24)
     fact = facts[image_id]
     source = "export function render({root,frame}) { root.style.opacity = frame % 2; }"
-    program = {"scene_id":"scene", "module":"authored-html", "sha256":digest(source.encode()),
-               "params":{"source":source, "asset_ids":[str(image_id)]}}
-    spec["scene_programs"] = [program]
+    program = {"kind":"program", "object_id":"drawing", "program_kind":"html", "layout":CANVAS,
+               "sha256":digest(source.encode()), "source":source, "asset_ids":[str(image_id)]}
+    spec["tracks"].append({"track_id":"graphics","kind":"visual","role":"overlay","order":70,"clips":[
+        {"scene_id":"scene", "clip_id":"graphic", "start_frame":0, "end_frame":8, "source":None,
+         "object":program,"animations":[]}]})
     spec["program_assets"] = {str(image_id):{"url":fact["storage_key"], "digest":fact["digest"]}}
     assert audit_template(spec, [], {}, facts)[0] == []
-    program["params"]["source"] += " "
+    program["source"] += " "
     assert any(issue["category"] == "unverified_program" for issue in audit_template(spec, [], {}, facts)[0])
     spec["program_assets"][str(image_id)]["digest"] = "f" * 64
     assert any(issue["category"] == "unverified_license" for issue in audit_template(spec, [], {}, facts)[0])

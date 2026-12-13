@@ -104,13 +104,14 @@ async def seed_template(db, curator, project):
         track("foley", 3, clip("switch", "audio", 5, 6, snapshot=fx, trim=(0, 1)), audio=True),
     ]
     source = "export function render({root,assets}){const image=new Image();image.src=Object.values(assets)[0];root.append(image)}"
-    program = {"scene_id":"opening", "module":"authored-html", "sha256":hashlib.sha256(source.encode()).hexdigest(),
-               "params":{"source":source, "asset_ids":[str(picture["snapshot_id"])]}}
+    tracks.append({**track("overlay", 3, clip("drawing", "program", 0, 30, obj={
+        "program_kind":"html", "sha256":hashlib.sha256(source.encode()).hexdigest(),
+        "source":source, "asset_ids":[str(picture["snapshot_id"])]})), "track_id":"drawing"})
     content = CompositionContent(settings={"width": 160, "height": 90, "channels": 1,
                                            "style": {"preset_id": "swiss_paper", "accent_color": "#2255EE"}},
                                  sources=[picture, movie, bgm, fx],
                                  scenes=[{"scene_id": "opening", "range": {"start": 0, "end": 30 * FRAME}}],
-                                 timeline={"tracks": tracks, "scene_programs": [program], "transitions": [{
+                                 timeline={"tracks": tracks, "transitions": [{
                                      "transition_id": "join", "from_clip_id": "photo", "to_clip_id": "film",
                                      "kind": "crossfade", "duration": 5 * FRAME}]})
     await db.flush()
@@ -166,7 +167,7 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
             assert skeleton["version_id"] == version_id
             assert skeleton["scenes"] == [{"start": 0, "end": 30 * FRAME}]
             assert {s["kind"] for s in skeleton["slots"]} == {"text", "image", "video"}
-            assert any(slot["role"] == "program" and slot["kind"] == "image" for slot in skeleton["slots"])
+            assert any(slot["role"] == "overlay" and slot["kind"] == "image" for slot in skeleton["slots"])
             assert "template-media/" not in json.dumps(skeleton)
             work = (await db.scalars(select(Composition).where(Composition.origin_project_id == project))).one()
             version = await db.get(CompositionVersion, work.current_version_id)

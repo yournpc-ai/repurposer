@@ -120,7 +120,7 @@ _APPROVAL_INVITE_RE = re.compile(
     re.IGNORECASE,
 )
 _PRE_APPROVAL_PRODUCTION_TOOLS = frozenset(
-    {"insert_visual", "insert_scene_program", "insert_text", "insert_shape", "export_video"}
+    {"insert_visual", "insert_program", "insert_text", "insert_shape", "export_video"}
 )
 
 
@@ -203,12 +203,6 @@ async def resolve_runtime_selection(
             if (box.width > 1 - box.x + float_info.epsilon
                     or box.height > 1 - box.y + float_info.epsilon):
                 raise HTTPException(422, "Selection exceeds the preview viewport.")
-            if target.object_kind == "program":
-                if (scene == target.scene_id and target.frame < spec["duration_frames"]
-                        and target.object_id == target.clip_id == scene + ":program"
-                        and any(p["scene_id"] == scene for p in spec.get("scene_programs") or [])):
-                    continue
-                raise HTTPException(422, "Program does not match the selected preview frame.")
             if (not clip or scene != target.scene_id or target.frame >= spec["duration_frames"]
                     or not clip["start_frame"] <= target.frame < clip["end_frame"]
                     or clip["object"]["object_id"] != target.object_id

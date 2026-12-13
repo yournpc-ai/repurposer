@@ -476,10 +476,6 @@ export const backdropStyles = [
   "clean",
 ] as const;
 
-type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
-const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
-  z.string(), z.number().finite(), z.boolean(), z.null(), z.array(jsonValue), z.record(jsonValue),
-]));
 const adjustmentObjectSchema = z
   .object({
     kind: z.literal("adjustment"),
@@ -499,6 +495,10 @@ const programObjectSchema = z
     kind: z.literal("program"),
     object_id: z.string().min(1),
     program_kind: z.enum(["html", "svg", "canvas2d", "webgl"]),
+    scrub: z.object({
+      offset: z.number().int().nonnegative(), duration: z.number().int().positive(),
+      start: z.number().int().nonnegative(), end: z.number().int().positive(),
+    }).strict().refine(s => s.start < s.end && s.end <= s.duration && s.offset < s.duration).optional(),
     source: z.string().min(1).max(524288),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
     asset_ids: z.array(z.string().min(1)).max(8).optional(),
@@ -811,12 +811,6 @@ const primitives = z.object({
     aperture: finite.nonnegative(), color: hexColor.optional() }).strict().optional(),
 }).strict();
 
-const sceneProgramInput = z.object({
-  frame_offset: z.number().int().nonnegative().safe().optional(),
-  scene_id: z.string().min(1), module: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(), params: z.record(jsonValue),
-}).strict();
-
 const clipSchema = z
   .object({
     clip_id: z.string().min(1),
@@ -1039,9 +1033,7 @@ export const videoSpecSchema = z
     fonts: z.array(fontResourceSchema),
     tracks: z.array(trackSchema).min(1),
     scene_cuts: z.array(z.object({scene_id: z.string().min(1), start_frame: z.number().int().nonnegative()}).strict()).optional(),
-    program_duration_frames: z.number().int().positive().optional(),
     program_assets: z.record(z.string().uuid(), z.object({url:z.string().min(1), digest:z.string().regex(/^[a-f0-9]{64}$/)}).strict()).optional(),
-    scene_programs: z.array(sceneProgramInput).optional(),
     transitions: z.array(z.object({
       transition_id: z.string().min(1),
       kind: z.enum(transitionKinds).default("crossfade"),
@@ -1062,20 +1054,12 @@ export const videoSpecSchema = z
       .strict(),
   })
   .strict().superRefine((spec, ctx) => {
-    const sceneIds = new Set(spec.tracks.filter(t => t.kind === "visual" && (t.role === "main" || t.role === "title")).flatMap(t => t.clips.map(c => c.scene_id)));
     for (const [index, cut] of (spec.scene_cuts ?? []).entries()) {
       if (cut.start_frame >= spec.duration_frames || (index === 0 ? cut.start_frame !== 0 : cut.start_frame <= spec.scene_cuts![index-1].start_frame))
         ctx.addIssue({code: "custom", path: ["scene_cuts", index], message: "Scene cuts must partition the timeline in frame order"});
-      sceneIds.add(cut.scene_id);
     }
-    const programs = spec.scene_programs ?? [];
-    if (new Set(programs.map(p => p.scene_id)).size !== programs.length ||
-        programs.some(p => !sceneIds.has(p.scene_id)))
-      ctx.addIssue({ code: "custom", path: ["scene_programs"], message: "Declare at most one program per scene with main footage or titles" });
-    for (const program of programs) {
-      const ids = program.params.asset_ids;
-      if (program.module.startsWith("authored-") && ids !== undefined &&
-          (!Array.isArray(ids) || ids.length > 8 || ids.some(id => typeof id !== "string" || !spec.program_assets?.[id])))
+    for (const track of spec.tracks) for (const {object} of track.clips) {
+      if (object.kind === "program" && object.asset_ids?.some(id => !Object.hasOwn(spec.program_assets ?? {}, id)))
         ctx.addIssue({code:"custom", path:["program_assets"], message:"Program image IDs must resolve to pinned assets"});
     }
     const sourceFrame = (tick: number) => ticksToFrames(tick, SOURCE_TICKS_PER_SECOND, spec.fps.num, spec.fps.den);

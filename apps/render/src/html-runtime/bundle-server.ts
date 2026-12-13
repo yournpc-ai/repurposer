@@ -3,7 +3,6 @@ import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { RequestListener } from "node:http";
-import { programs } from "./programs/registry";
 import { buildRuntimeCsp, runtimeManifestSchema, type RuntimeManifest } from "@rookie/html-runtime-contract";
 
 export async function fileSha256(file: string) {
@@ -36,17 +35,6 @@ function byteRange(value: string, size: number) {
 export async function bundleHandler(dir: string, value: RuntimeManifest, allowedMediaOrigins: readonly string[] = []): Promise<RequestListener> {
   const manifest = runtimeManifestSchema.parse(value), root = await realpath(dir);
   const csp = buildRuntimeCsp(manifest.mode, allowedMediaOrigins);
-  const scripts = new Set<string>();
-  for (const { program } of manifest.scenes) {
-    if (!program) continue;
-    if (program.asset_path === "assets/programs/" + program.sha256 + ".mjs") {
-      // Compiled ESM is pinned by the manifest and embedded in the hash-authorized entry.
-      continue;
-    }
-    if (!programs.some(p => p.kind === program.kind && p.asset_path === program.asset_path && p.sha256 === program.sha256))
-      throw new Error("Unregistered scene program: " + program.asset_path);
-    scripts.add(program.asset_path);
-  }
   const files = new Map<string, { file: string; size: number; type: string }>();
   async function register(asset: RuntimeManifest["assets"][number]) {
     if (asset.path !== manifest.entry && !asset.path.startsWith("assets/")) throw new Error("Asset outside assets/: " + asset.path);
@@ -55,7 +43,7 @@ export async function bundleHandler(dir: string, value: RuntimeManifest, allowed
     const st = await stat(file);
     if (!st.isFile() || await fileSha256(file) !== asset.sha256) throw new Error("Invalid bundle bytes: " + asset.path);
     const type = asset.path === manifest.entry ? "text/html; charset=utf-8" :
-      scripts.has(asset.path) ? "text/javascript" : passiveAssetType(file);
+      passiveAssetType(file);
     files.set("/" + asset.path, { file, size: st.size, type });
   }
   // Bound open files and hash streams independently of the length of the composition.

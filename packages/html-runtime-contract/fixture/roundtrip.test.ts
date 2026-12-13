@@ -24,10 +24,10 @@ const assets = new Map(manifest.assets.map(a => {
   assert.equal(sha(bytes), a.sha256, a.path);
   return [a.path, bytes.toString("utf8")];
 }));
-const program = manifest.scenes[1].program!;
+const program = {asset_path:"motion.js", params:{fill:"#256966",accent:"#ffbc80",step:3}};
 const entry = assets.get(manifest.entry)!;
 const binding = 'import { draw } from "./' + program.asset_path + '";';
-assert.ok(entry.includes(binding), "compiled scene imports its declared program");
+assert.ok(entry.includes(binding), "fixture imports its pinned drawing");
 const html = entry.replace(binding, () => assets.get(program.asset_path)!);
 const pin = JSON.parse(readFileSync(file("../../../docs/experiments/mg-render/boundary/evidence/manifest.json"), "utf8")).binary_sha256.chromium;
 const chrome = process.env.ROOKIE_CHROME || file("../../../scratch/html-contract-verification/chrome-headless-shell-mac-arm64/chrome-headless-shell");

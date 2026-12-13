@@ -1,4 +1,4 @@
-import { minuteFixture, orbitDiagram } from "./acceptance-fixture";
+import { minuteFixture, orbitDiagram, programClip } from "./acceptance-fixture";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -223,10 +223,14 @@ test("published preview serves the export entry bytes and answers a real sandbox
   assert.equal(denied.status, 422, await denied.clone().text());
   assert.equal((await denied.json() as { code: string }).code, "DISALLOWED_PREVIEW_SOURCE");
   const diagram = orbitDiagram("opening");
-  const audit = await fetch(base + "/audit-scene-program", {method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({kind:"svg",source:diagram.params.source})});
-  assert.deepEqual(await audit.json(), {sha256:diagram.sha256});
-  const submitted = await post("/runtime-bundle", {...spec,scene_programs:[diagram],provenance:{
+  const audit = await fetch(base + "/audit-program", {method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({kind:"svg",source:diagram.object.source})});
+  assert.deepEqual(await audit.json(), {sha256:diagram.object.sha256});
+  function withGraphic(kind:"svg"|"html"|"canvas2d"|"webgl", source:string):VideoSpec {
+    return {...spec, tracks:[...spec.tracks, {kind:"visual", role:"overlay", order:1, track_id:"graphics",
+      clips:[programClip("opening", kind, source, 0, 4, 96, 64)]}]};
+  }
+  const submitted = await post("/runtime-bundle", {...withGraphic("svg", diagram.object.source),provenance:{
     ...spec.provenance,content_digest:"d".repeat(64),composition_version_id:randomUUID()}});
   assert.equal(submitted.status,201,await submitted.clone().text());
   const dynamic = await submitted.json();
@@ -235,9 +239,10 @@ test("published preview serves the export entry bytes and answers a real sandbox
   assert.ok(executable);
   const hash = createHash("sha256").update(executable).digest("base64");
   assert.ok(entryText.includes(`content="script-src 'sha256-${hash}'"`));
-  const raw = await fetch(new URL(dynamic.manifest.scenes[0].program.asset_path, base + dynamic.entry_url));
+  const compiled = dynamic.manifest.assets.find((a:{path:string}) => a.path.startsWith("assets/programs/"));
+  const raw = await fetch(new URL(compiled.path, base + dynamic.entry_url));
   assert.equal(raw.headers.get("content-type"),"application/octet-stream");
-  assert.equal(sha(await raw.arrayBuffer().then(Buffer.from)),dynamic.manifest.scenes[0].program.sha256);
+  assert.equal(sha(await raw.arrayBuffer().then(Buffer.from)),compiled.sha256);
   // A single-origin frontend reverse proxy leaves the sandboxed child with an opaque origin.
   const host = createServer(async (req, res) => {
     if (req.url === "/layout-timeout") {
@@ -319,19 +324,18 @@ test("published preview serves the export entry bytes and answers a real sandbox
         const replies = (await page.evaluate<unknown[]>("readReplies()")).map(m => iframeToHostMessageSchema.parse(m));
         assert.deepEqual(replies.map(m=>m.type),["ready","seeked","hit_result","box_result"]);
         assert.ok(replies[1].type === "seeked" && replies[1].frame === 0);
-        assert.ok(replies[2].type === "hit_result" && replies[2].hit?.object_id === "opening:program");
+        assert.ok(replies[2].type === "hit_result" && replies[2].hit?.object_id === "drawing-opening");
         assert.ok(replies[3].type === "box_result" && replies[3].hits.some(h=>h.object_kind === "program"));
       } finally { await page.close(); }
     });
-    for (const kind of ["html","canvas2d","webgl"]) {
+    for (const kind of ["html","canvas2d","webgl"] as const) {
       await t.test(kind + " overlays retain the main clip through transparent pixels", async () => {
         const operation = kind === "webgl" ? `const gl=root.getContext("webgl2"); gl.enable(gl.SCISSOR_TEST);
           gl.scissor(32,14,32,38);gl.clearColor(1,.4,0,1);gl.clear(gl.COLOR_BUFFER_BIT)`
           : kind === "canvas2d" ? 'root.fillStyle="#ff6600";root.fillRect(32,12,32,38)'
           : `root.innerHTML='<div style="position:absolute;left:32px;top:12px;width:32px;height:38px;background:#ff6600"></div>'`;
         const source = "export function render({root}){" + operation + ";}";
-        const bundle = await post("/runtime-bundle",{...spec,scene_programs:[{scene_id:"opening",
-          module:"authored-"+kind, params:{source}, sha256:sha(Buffer.from(source))}]});
+        const bundle = await post("/runtime-bundle",withGraphic(kind,source));
         assert.equal(bundle.status,201,await bundle.clone().text());
         const published = await bundle.json();
         const page = await createPage(chrome.endpoint,base+published.entry_url,96,64,"");
@@ -375,10 +379,8 @@ test("published preview serves the export entry bytes and answers a real sandbox
   t.diagnostic(`/runtime-bundle 201, sandbox origin=null, ready → seeked(2) → box_result(opening/subject/badge); /preview 200 video/mp4. Entry SHA-256 ${createHash("sha256").update(bytes).digest("hex")}`);
 });
 
-test("only the entry and reviewed programs receive active document or script MIME types", async t => {
+test("only the entry receives an active document MIME type", async t => {
   const { bundleHandler } = await import("./bundle-server");
-  const { programs } = await import("./programs/registry");
-  const approved = programs[0];
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-asset-types-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   await fs.mkdir(path.join(dir, "assets/programs"), { recursive: true });
@@ -387,7 +389,6 @@ test("only the entry and reviewed programs receive active document or script MIM
     ["assets/from-upload.html", Buffer.from("HTML file from a source")],
     ["assets/from-upload.js", Buffer.from("JavaScript file from a source")],
     ["assets/image.svg", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle r="3"/></svg>')],
-    [approved.asset_path, approved.source],
   ]);
   const assets = [];
   for (const [name, bytes] of contents) {
@@ -397,15 +398,14 @@ test("only the entry and reviewed programs receive active document or script MIM
   const manifest = runtimeManifestSchema.parse({ contract_version: 1, mode: "preview_live", entry: "index.html",
     provenance: { composition_id: randomUUID(), version_id: randomUUID(), content_digest: "a".repeat(64), runtime_digest: "b".repeat(64) },
     output: { width: 8, height: 8, fps: { num: 30, den: 1 }, timebase: 90000 }, duration_frames: 1, assets,
-    scenes: [{ start_frame: 0, end_frame: 1, scene_id: "one", scene_digest: "c".repeat(64), heavy_3d: false,
-      program: { kind: approved.kind, asset_path: approved.asset_path, sha256: approved.sha256, params: {} } }],
+    scenes: [{ start_frame: 0, end_frame: 1, scene_id: "one", scene_digest: "c".repeat(64), heavy_3d: false }],
     audio_buses: ["voice", "music", "sfx", "foley"].map(bus => ({ bus, fx_chain: { nodes: [], version: 1 } })),
   });
   const service = createServer(await bundleHandler(dir, manifest)).listen(0, "127.0.0.1");
   await once(service, "listening");
   t.after(() => new Promise<void>(resolve => { service.close(() => resolve()); service.closeAllConnections(); }));
   const origin = "http://127.0.0.1:" + (service.address() as AddressInfo).port;
-  for (const [name, type] of [["index.html", "text/html; charset=utf-8"], [approved.asset_path, "text/javascript"],
+  for (const [name, type] of [["index.html", "text/html; charset=utf-8"],
     ["assets/from-upload.html", "application/octet-stream"], ["assets/from-upload.js", "application/octet-stream"],
     ["assets/image.svg", "image/svg+xml"]]) {
     const response = await fetch(origin + "/" + name, { method: "HEAD" });
@@ -415,7 +415,4 @@ test("only the entry and reviewed programs receive active document or script MIM
     assert.equal(response.headers.get("access-control-allow-origin"), "*");
     assert.equal(response.headers.get("content-security-policy"), buildRuntimeCsp("preview_live") + (name === "index.html" ? "" : "; sandbox"));
   }
-  const ordinary = assets.find(a => a.path === "assets/from-upload.js")!;
-  manifest.scenes[0].program = { asset_path: ordinary.path, sha256: ordinary.sha256, kind: approved.kind, params: {} };
-  await assert.rejects(bundleHandler(dir, manifest), /Unregistered scene program/);
 });

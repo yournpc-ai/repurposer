@@ -226,7 +226,7 @@ def test_tool_span_debug_covers_batched_ctx_v2_preview_and_post_process():
     from types import SimpleNamespace
     from app.agents.tool_loop import _tool_span_debug
     from app.chat.editor import PreviewArgs, SetColorGradeArgs, SetPostProcessArgs, TrackEdit
-    from app.tools.video.programs import SceneProgramArgs
+    from app.tools.video.programs import ProgramArgs
 
     # 1) Preview debug captures evidence mode, optical flags, layout kinds, and av_sync
     preview_dbg = _tool_span_debug(
@@ -260,32 +260,29 @@ def test_tool_span_debug_covers_batched_ctx_v2_preview_and_post_process():
     assert preview_dbg["inspect_seconds"] == [1.5, 4.2]
     assert preview_dbg["av_sync_cuts"] == 2 and preview_dbg["off_beat_cuts"] == 1
 
-    # 2) Batched insert_scene_program inspects every item in items=[...] for ctx v2 & legacy patterns
-    batch_prog = TrackEdit[SceneProgramArgs].model_validate({
+    # 2) Batched insert_program inspects every item in items=[...] for ctx v2 & legacy patterns
+    batch_prog = TrackEdit[ProgramArgs].model_validate({
         "items": [
             {
                 "kind": "svg",
                 "start_seconds": 0.0,
                 "end_seconds": 3.0,
-                "as_clip": True,
                 "post_process_bypass": True,
-                "source": "export function render(ctx){ const w = ctx.measureText('A'); const b = ctx.audio.beats; const r = ctx.rand(1); return d3.select(ctx.root) && ctx.localTime; }",
+                "source": "export function render(ctx){ const w = ctx.measureText('A'); const progress = ctx.libs.motion.easeOut(ctx.localProgress); const b = ctx.audio.beats; const r = ctx.rand(1); return d3.select(ctx.root) && ctx.localTime; }",
             },
             {
                 "kind": "html",
                 "start_seconds": 3.0,
                 "end_seconds": 6.0,
-                "as_clip": True,
                 "source": "export function render(ctx){ ctx.state.x = ctx.safeArea.left; /* @keyframes bad */ return ''; }",
             },
         ]
     })
-    prog_dbg = _tool_span_debug("insert_scene_program", batch_prog, {})
+    prog_dbg = _tool_span_debug("insert_program", batch_prog, {})
     assert prog_dbg["item_count"] == 2
     assert prog_dbg["kinds"] == ["html", "svg"]
-    assert prog_dbg["as_clip"] is True and prog_dbg["as_clip_count"] == 2
     assert prog_dbg["post_process_bypass_count"] == 1
-    assert {"localTime", "measureText", "audio", "rand", "d3", "state", "safeArea"}.issubset(set(prog_dbg["ctx_v2_features"]))
+    assert {"localTime", "measureText", "audio", "rand", "d3", "state", "safeArea", "motion"}.issubset(set(prog_dbg["ctx_v2_features"]))
     assert prog_dbg["legacy_patterns"] == ["css_keyframes"]
 
     # 3) set_post_process & set_color_grade (including deprecated optical field detection)

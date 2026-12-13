@@ -666,7 +666,7 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
         if isinstance(diag.get("rhythm_summary"), dict):
             info["rhythm"] = diag["rhythm_summary"]
         return info
-    if name == "insert_scene_program" and params is not None:
+    if name == "insert_program" and params is not None:
         items = list(getattr(params, "items", None) or [params])
         sources = [str(getattr(it, "source", "") or "") for it in items]
         combined_src = "\n".join(sources)
@@ -678,9 +678,11 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
                 ("audio", ".audio"), ("measureText", "measureText"), ("rand", ".rand("),
                 ("noise2D", "noise2D("), ("assetMeta", "assetMeta"), ("canvas", ".canvas"),
                 ("ctx2d", ".ctx2d"), ("d3", "d3"), ("rough", "rough"),
-                ("motionMath", "motionMath"), ("THREE", "THREE"),
+                ("THREE", "THREE"),
             ) if token in combined_src
         ]
+        if re.search(r"""(?:\bfrom\s*['"]motion['"]|\blibs\s*\.\s*motion\b)""", combined_src):
+            features.append("motion")
         legacy_patterns = [
             pat for pat, token in (
                 ("Math.random", "Math.random"),
@@ -689,24 +691,12 @@ def _tool_span_debug(name: str, params: Any, fields: dict[str, Any]) -> dict[str
                 ("css_keyframes", "@keyframes"),
             ) if token in combined_src
         ]
-        kinds = [getattr(it, "kind", None) for it in items if getattr(it, "kind", None)]
-        as_clip_count = sum(
-            1 for it in items
-            if bool(
-                getattr(it, "as_clip", False)
-                or getattr(it, "layer", None)
-                or getattr(it, "blend_mode", None)
-                or getattr(it, "opacity", None) is not None
-                or getattr(it, "post_process_bypass", None) is not None
-            )
-        )
         bypass_count = sum(1 for it in items if getattr(it, "post_process_bypass", None) is True)
+        kinds = [getattr(it, "kind", None) for it in items if getattr(it, "kind", None)]
         return {
             "item_count": len(items),
             "kind": kinds[0] if len(kinds) == 1 else None,
             **({"kinds": sorted(set(kinds))} if len(set(kinds)) > 1 else {}),
-            "as_clip": as_clip_count > 0,
-            "as_clip_count": as_clip_count,
             **({"post_process_bypass_count": bypass_count} if bypass_count else {}),
             "ctx_v2_features": features,
             **({"legacy_patterns": legacy_patterns} if legacy_patterns else {}),
@@ -1166,38 +1156,37 @@ class ToolLoopAgent:
                 observation_tail[index] = {**message, "content": summary_text}
                 summarized.append(message["tool_call_id"])
 
-            # Compact bulky superseded failed observations and rewritten SceneProgram sources
+            # Compact bulky superseded failed observations and rewritten ProgramObject sources
             # on long turns so context stays lean without thrashing early prefix caches.
             if iteration >= 4 and len(observation_tail) > 12:
                 cutoff = len(observation_tail) - 6
-                seen_program_scenes: set[str] = set()
+                seen_program_clips: set[str] = set()
                 for idx in range(len(observation_tail) - 1, -1, -1):
                     msg = observation_tail[idx]
                     if msg.get("role") == "assistant" and msg.get("tool_calls"):
                         updated_calls = None
                         for c_idx, tc in enumerate(msg["tool_calls"]):
                             fn = tc.get("function") or {}
-                            if fn.get("name") == "insert_scene_program" and isinstance(fn.get("arguments"), str) and len(fn["arguments"]) > 1200:
+                            if fn.get("name") == "insert_program" and isinstance(fn.get("arguments"), str) and len(fn["arguments"]) > 1200:
                                 try:
                                     parsed_arg = json.loads(fn["arguments"])
                                 except Exception:
                                     continue
                                 items_list = parsed_arg.get("items") if isinstance(parsed_arg, dict) and isinstance(parsed_arg.get("items"), list) else [parsed_arg]
-                                scene_keys = [
-                                    str(it.get("scene_id") or f"t:{it.get('start_seconds')}")
-                                    for it in items_list if isinstance(it, dict)
-                                ]
-                                if idx < cutoff and scene_keys and all(k in seen_program_scenes for k in scene_keys):
+                                clip_ids = [it.get("clip_id") for it in items_list if isinstance(it, dict)]
+                                if not clip_ids or len(clip_ids) != len(items_list) or not all(isinstance(k, str) and k for k in clip_ids):
+                                    continue
+                                if idx < cutoff and all(k in seen_program_clips for k in clip_ids):
                                     if updated_calls is None:
                                         updated_calls = list(msg["tool_calls"])
                                     updated_calls[c_idx] = {
                                         **tc,
                                         "function": {
                                             **fn,
-                                            "arguments": json.dumps({"compacted": True, "scenes": scene_keys}, ensure_ascii=False),
+                                            "arguments": json.dumps({"compacted": True, "clip_ids": clip_ids}, ensure_ascii=False),
                                         },
                                     }
-                                seen_program_scenes.update(scene_keys)
+                                seen_program_clips.update(clip_ids)
                         if updated_calls is not None:
                             observation_tail[idx] = {**msg, "tool_calls": updated_calls}
                     elif idx < cutoff and msg.get("role") == "tool" and isinstance(msg.get("content"), str) and len(msg["content"]) > 1200:
@@ -1913,7 +1902,7 @@ class ToolLoopAgent:
                         return stopped
                     continue
                 # The tool owns its arguments, including discriminators like
-                # scene-program kind. Speech is projected through the content channel.
+                # program kind. Speech is projected through the content channel.
                 raw = dict(call.arguments)
                 habit_prose = raw.pop("prose", None) or ""
                 if not defer_export and not prose_handled and not prose.strip() and isinstance(habit_prose, str):

@@ -41,17 +41,7 @@
       "start_frame": 45,
       "end_frame": 90,
       "heavy_3d": false,
-      "scene_digest": "f275e26ba348bb9d268bc607882c0249a57ebb6e6f7655c0897cf4985af15b1a",
-      "program": {
-        "asset_path": "motion.js",
-        "sha256": "c376be7c06656eb479d44dd4c0c45879f27895df15986955db3cb58a48596770",
-        "kind": "canvas2d",
-        "params": {
-          "fill": "#256966",
-          "accent": "#ffbc80",
-          "step": 3
-        }
-      }
+      "scene_digest": "cb40776d78e23a40a618a40903a8b21c9d5e61e1d49188d83e0dfc449e4ec2e1"
     }
   ],
   "audio_buses": [

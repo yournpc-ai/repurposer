@@ -290,10 +290,10 @@ async def test_simple_tool_loop_uses_low_latency_thinking(monkeypatch, streaming
 
 
 @pytest.mark.asyncio
-async def test_native_scene_program_preserves_the_declared_kind():
+async def test_native_program_preserves_the_declared_kind():
     from app.agents.tool_loop import ChatTool, ToolLoopAgent
     from app.providers.llm.base import ProviderCapabilities, ToolGeneration
-    from app.tools.video.programs import SceneProgramArgs
+    from app.tools.video.programs import ProgramArgs
 
     arguments = {"scene_id": "opening", "kind": "svg", "source": "export function render({root,frame}) {}"}
 
@@ -301,11 +301,11 @@ async def test_native_scene_program_preserves_the_declared_kind():
         capabilities = ProviderCapabilities(supports_native_tools=True)
 
         async def generate_with_tools(self, **kwargs):
-            return ToolGeneration("", [ToolCall(id="drawing", name="insert_scene_program", arguments=arguments)])
+            return ToolGeneration("", [ToolCall(id="drawing", name="insert_program", arguments=arguments)])
 
-    agent = ToolLoopAgent(name="scene-program-wire", prompt="chat/_tool_service.j2", system="test",
+    agent = ToolLoopAgent(name="program-wire", prompt="chat/_tool_service.j2", system="test",
                           assemble=lambda **kw: ({}, None), client=Client(), max_iterations=1,
-                          tools=[ChatTool(name="insert_scene_program", description="Draw", params_model=SceneProgramArgs)])
+                          tools=[ChatTool(name="insert_program", description="Draw", params_model=ProgramArgs)])
     executed = []
 
     async def execute(_name, params, _speech):

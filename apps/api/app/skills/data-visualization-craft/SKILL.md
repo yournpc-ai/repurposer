@@ -68,7 +68,7 @@ metadata:
 ## 五、引擎能力与极简 D3 几何骨架（可直接组合）
 
 - **首选 `kind="svg"` + 全量 `libs.d3`**：矢量无限锐利；支持 **`d3.select(ctx.root)` 直接构建 DOM**，也支持 **`ctx.root.innerHTML = ...`** 或直接 **`return "<svg>...</svg>"`**（渲染引擎与沙箱均原生支持，切勿留空）。
-- **全量可用库与渲染上下文 `ctx`**：`libs.d3`（完整 D3 v7，含 `select`/`scale*`/`line`/`area`/`arc`/`pie`/`treemap`/`pack`/`axis*`/`format`/`forceSimulation`）、`libs.rough`、`libs.motionMath`、`libs.THREE`（`kind="webgl"` 时注入）；直接调用 `ctx.state`/`onDispose`（缓存 D3 布局、WebGL/Shader 与纹理）、`ctx.theme`、`ctx.safeArea`、`ctx.audio`（自动对齐本幕局部秒的 `beats`/`onsets`/`words`/`rms()`）、`ctx.measureText()`（实测标签与数值像素宽度防碰撞/截断）及 `ctx.rand()`/`ctx.noise2D()`。
+- **全量可用库与渲染上下文 `ctx`**：`libs.d3`（完整 D3 v7，含 `select`/`scale*`/`line`/`area`/`arc`/`pie`/`treemap`/`pack`/`axis*`/`format`/`forceSimulation`）、`libs.rough`、`libs.motion`、`libs.THREE`（`kind="webgl"` 时注入）；直接调用 `ctx.state`/`onDispose`（缓存 D3 布局、WebGL/Shader 与纹理）、`ctx.theme`、`ctx.safeArea`、`ctx.audio`（自动对齐本幕局部秒的 `beats`/`onsets`/`words`/`rms()`）、`ctx.measureText()`（实测标签与数值像素宽度防碰撞/截断）及 `ctx.rand()`/`ctx.noise2D()`。
 - **帧精确确定性动效**：所有生长、高亮切换与呼吸微动一律由 `ctx.localTime` / `ctx.localFrame` / `ctx.localProgress` 配合缓动（如 `quarticOut`：`1 - Math.pow(1 - t, 4)`）逐帧算出（前 25%–40% 帧完成错峰生长与数字跳动，后 60% 保持克制微呼吸或焦点切换供阅读）。严禁 `Math.random()` / `Date` / `setInterval` / `requestAnimationFrame` / CSS `@keyframes`。
 
 ### 3 段极简 D3 几何起手式（配色变量替换成当前项目语义色即可）

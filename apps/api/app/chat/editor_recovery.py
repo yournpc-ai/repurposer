@@ -31,7 +31,7 @@ EDIT_LABELS = {
     "edit_shape": ("编辑图形标注", "edit shape annotation"),
     "insert_visual": ("插入画中画/视觉层", "insert visual overlay"),
     "update_visual": ("调整画面外观", "update visual styling"),
-    "insert_scene_program": ("添加场景动效", "add scene graphics"),
+    "insert_program": ("添加场景动效", "add scene graphics"),
     "set_layer_order": ("调整图层顺序", "adjust layer order"),
     "animate_object": ("调整关键帧动效", "animate object keyframes"),
     "set_mask": ("设置几何蒙版", "apply geometric mask"),

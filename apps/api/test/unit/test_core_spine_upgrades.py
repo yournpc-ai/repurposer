@@ -235,12 +235,12 @@ def test_preview_args_accepts_microscope_inspect_seconds():
 def test_tool_schemas_and_trace_debug_telemetry():
     from app.agents.tool_loop import _tool_span_debug
     from app.providers.llm.turn_trace import _markdown
-    from app.tools.video.programs import SceneProgramArgs
+    from app.tools.video.programs import ProgramArgs
 
     # 1. Verify LLM-visible JSON schemas actually advertise ctx v2, microscope preview, and freeform SoundGraph
-    prog_desc = SceneProgramArgs.model_json_schema()["properties"]["source"]["description"]
+    prog_desc = ProgramArgs.model_json_schema()["properties"]["source"]["description"]
     for token in ("localTime", "state", "onDispose", "safeArea", "audio", "measureText", "rand", "noise2D", "assetMeta"):
-        assert token in prog_desc, f"Missing {token} in SceneProgramArgs.source description"
+        assert token in prog_desc, f"Missing {token} in ProgramArgs.source description"
 
     preview_schema = PreviewArgs.model_json_schema()
     assert "inspect_seconds" in preview_schema["properties"]
@@ -248,10 +248,9 @@ def test_tool_schemas_and_trace_debug_telemetry():
     sfx_desc = GenerateSfxArgs.model_json_schema()["properties"]["graph"]["description"]
     assert "modal" in sfx_desc and "durationMs" in sfx_desc
 
-    # 2. Verify structured trace debug extraction for preview, insert_scene_program, insert_sfx
-    prog_params = SceneProgramArgs(
+    # 2. Verify structured trace debug extraction for preview, insert_program, insert_sfx
+    prog_params = ProgramArgs(
         kind="html",
-        as_clip=True,
         start_seconds=0,
         end_seconds=3,
         source=(
@@ -261,8 +260,7 @@ def test_tool_schemas_and_trace_debug_telemetry():
             "return `<div style='color:${ctx.theme.accent}'>${ctx.localTime}:${w}</div>`; }"
         ),
     )
-    prog_dbg = _tool_span_debug("insert_scene_program", prog_params, {})
-    assert prog_dbg["as_clip"] is True
+    prog_dbg = _tool_span_debug("insert_program", prog_params, {})
     assert set(prog_dbg["ctx_v2_features"]) >= {"state", "localTime", "theme", "audio", "measureText"}
 
     sfx_batch = TrackEdit[GenerateSfxArgs](

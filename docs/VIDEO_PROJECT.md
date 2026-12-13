@@ -7,9 +7,9 @@
 ## 0. 核心决策
 
 1. **Working Draft 是所选 Composition 的当前内容。** Project 承载 Chat 和执行上下文。同一 Chat 可通过 @ 指定不同影片，每部影片都有一份持续编辑的当前稿。Working Draft 沿用 Composition 与当前内容指针，无需独立实体、JSON 或同步状态。
-2. **CompositionVersion 在后台自动保存不可变修改历史。** 每次成功编辑经唯一写口推进当前指针，为 CAS、幂等重放、恢复与导出固定内容。设置、素材引用、Scenes 与 Timeline 均由版本承载。
-3. **Track 上是 Clip，Clip 内是 Object**；Animation 统一作用于 Object 属性，Transition 表达 Clip 之间的衔接。
-4. **Storyboard 是 CompositionVersion 的分镜读面**，不是第二份可独立修改的作品数据。
+2. **CompositionVersion 在后台自动保存不可变修改历史。** 每次成功编辑经唯一写口推进当前指针，为 CAS、幂等重放、恢复与导出固定内容。设置、素材引用与 Timeline 均由版本承载。现存 Scene 依赖的退役边界见 §3。
+3. **Track 上是 Clip，Clip 内是 Object**；代码动效用 `insert_program` 写入视觉轨上的 `ProgramObject`，可作主体或叠加层。Animation 统一作用于 Object 属性，Transition 表达 Clip 之间的衔接。
+4. **编导脚本按时间描述画面和声音。** 用户通过时间点、画面描述或框选定位当前版本中的对象。脚本不产生额外的时间线层级。
 5. Home 样片可提交结构化参考或模板版本。自由对话从自然语言、附件和 @ 引用开始，Agent 从 `available_skills` 静默按需 `load_skill`，所有入口共用作品版本与编辑工具。
 6. **Chat 接收用户目标**。Agent 选择原生工具，Worker 执行各自领域的后台工作。
 7. **video-spec 是唯一在线渲染契约**，renderer-neutral；旧 ClipSpec 与 Film 实现已退出，不建设第三套永久视频架构。
@@ -29,7 +29,7 @@
 2. **原生内容与媒体生产互补**：需要精确独立修改的文字、图形等保留原生身份；复杂、特殊、变化快的画面可通过程序或模型生产为媒体，并保留可再次生产的来源。创作层统一用 `GeneratorObject` 表达后者，具体边界见 §4.3.2。
 3. **代码也是创作材料**：受控程序路线须允许 Agent 根据需求编写、修改视觉程序，经预览反馈改善结果，不能只调用开发者预置效果。`draw-2d` 承载受控 2D 绘制；`remotion-project` 允许 Agent 按讲稿、文案和素材编写完整 Remotion 工程，包括多文件、多组件、共享 helper、Composition 注册与内部时间线。现役工程在上游隔离烘焙为固定媒体，最终 video-spec 仍无 React/Remotion。程序的执行权限和资源上限由宿主校验，不能通过创作代码调度业务、计费、访问数据库或任意网络与文件。
 4. **当前稿自动保存，正式文件在导出时固定。** 创建工程时保存空时间线。原生编辑 Tool 持续修改 Working Draft，用户无需在操作间选版。明确授权后，ExportJob 钉住此刻内容与渲染规格；旧 Output 继续指向原文件。
-   Agent 自主选取局部或接缝观察；用户指定范围时准确播放，要求按幕审片时依次推进。每次预览保留实际来源与时间窗。
+   Agent 自主选取局部或接缝观察；用户指定范围时准确播放，要求逐段审片时按指定时间范围推进。每次预览保留实际来源与时间窗。
 5. **模型独立是领域边界，不是全模型已支持的声明**：作品、Skill、编辑操作不绑定某个模型品牌；文本/代码创作模型与媒体生产模型可不同，provider 能力、私有参数和用量留在适配边界。按真实消费者接入和验证，不先搭全供应商框架，也不承诺任意模型都有相同能力与质量。
 6. **分开验收表达、执行、创作、编辑**：能保存不等于能渲染，能渲染不等于 Chat 能稳定创作，媒体可播放不等于内部元素可编辑。每批说明四层的实际出口、证据与未支持项；通过动态预览和必要试听判断结果，静帧/结构检查不代替视听验收。
 7. **Skill 保存方法，扩展由真实需求驱动**：内置与外置 Skill 共用 `SKILL.md`、shot cards、sequences、静态 library index、demos 与可选 template 六类逻辑资源；Agent 经有界只读工具渐进读取选中的卡片、arc、预览和参考源码，不一次注入全包，也不建立 ShotRecipe 或运行期镜头注册表。外部能力按形态内化：instructions → 创作方法，结构 → VideoTemplate，局部参数 → Preset，媒体 → Asset/SourceSnapshot，动作 → 注册工具/provider，视觉程序 → 受控 Generator。声明式能力可校验后加载。外部脚本与普通 TSX 读取均为只读参考。包显式声明的 TSX 入口、源文件和固定资源经宿主校验及依赖锁定后，可组成不可变 Generator，按需交给现有隔离 runner 执行。字段、函数和执行能力随首个真实消费者增补；现有能力按统一合同分批交付，不因作品复杂便预设新的大阶段。
@@ -134,7 +134,11 @@ Composition 使用独立 id 与 owner，`origin_project_id` 记录来源而不�
 
 保存内容使用 content_digest；预览指定版本、摘要与时间窗。ExportJob 保存 version_id 和 render_spec，成功输出保留独立的 Output ID、版本与字节摘要。编辑可以在导出过程中生成更新版本。重放原调用读取原 Job，已授权的导出继续使用原输入。
 
-## 3. Scene、导演信息与 Storyboard
+## 3. 编导脚本、时间定位与现存 Scene 依赖
+
+**目标模型**。脚本中的时间范围可以重叠，也可跨越多个 Clip。一个 ProgramObject 可以连续表现多次画面变化。用户指认一处画面时，以所看版本、时间和可选的选区查找对象。批量操作显式指定目标，实际影响范围由编辑结果确定。渲染缓存分段由引擎计算，不参与对象寻址。
+
+**迁移边界**。下文的 Scene、Clip.scene_id 和按 Scene 聚合的 Storyboard 属于现存实现，计划退役。新功能不依赖这些字段，也不为脚本段落分配持久 ID。退役前需单独验证跨切点的转场、旁白、字幕和混音，详见[样本与依赖](tasks/rookie-for-agents.md#按版本时间和画面定位目标工程尚未迁移)。
 
 ### 3.1 Scene 的职责
 

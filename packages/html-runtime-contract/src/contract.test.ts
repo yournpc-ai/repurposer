@@ -21,14 +21,14 @@ function sceneInput(i: number): SceneDigestInput {
       runtime_digest: manifest.provenance.runtime_digest, renderer_digest: chrome },
     output: manifest.output, scene: { ...scene, seed: 0 }, visuals: [{ clip_id: attr("clip-id"),
       object_id: attr("object-id"), object_kind: attr("object-kind"), properties: { markup } }],
-    assets: manifest.assets.filter(a => a.path === scene.program?.asset_path), transitions: [], global_visual_windows: [],
+    assets: manifest.assets.filter(a => i === 1 && a.path === "motion.js"), transitions: [], global_visual_windows: [],
   };
 }
 test("fixture entry, runtime, upstream content and both visual cache keys verify from bytes", async () => {
   for (const a of manifest.assets) assert.equal(sha(read("../fixture/" + a.path)), a.sha256);
   assert.equal(sha(html.match(/<style>([\s\S]+?)<\/style>/)![1] + html.match(/<script type="module">([\s\S]+?)<\/script>/)![1]),
     manifest.provenance.runtime_digest);
-  assert.equal(sha(html.split("<main>")[1].split('<script type="module">')[0] + manifest.scenes[1].program!.sha256), manifest.provenance.content_digest);
+  assert.equal(sha(html.split("<main>")[1].split('<script type="module">')[0] + manifest.assets.find(a => a.path === "motion.js")!.sha256), manifest.provenance.content_digest);
   for (const [i, scene] of manifest.scenes.entries()) assert.equal(await computeSceneDigest(sceneInput(i)), scene.scene_digest);
 });
 
@@ -123,23 +123,14 @@ test("CSP restricts network by mode and canonical HTTPS origin", () => {
   assert.match(live, /script-src 'self' 'unsafe-inline';/);
 });
 
-test("scene program binds a verified local asset and its parameters to this scene", async () => {
+test("clip properties and pinned program bytes affect the cache key", async () => {
   const input = sceneInput(1);
-  const program = input.scene.program!;
   const base = await computeSceneDigest(input);
   const changed = structuredClone(input);
-  changed.scene.program!.params.step = 4;
+  changed.visuals[0].properties.step = 4;
   assert.notEqual(await computeSceneDigest(changed), base);
-  changed.scene.program!.params = program.params;
-  changed.scene.program!.sha256 = changed.assets[0].sha256 = sha("new program bytes");
-  assert.notEqual(await computeSceneDigest(changed), base);
-  for (const patch of [{ asset_path: "../motion.js" }, { sha256: sha("wrong") }, { kind: "remote" },
-    { params: { x: Infinity } }, { source: "script" }]) {
-    const altered = { ...program, ...patch };
-    assert.throws(() => runtimeManifestSchema.parse({ ...manifest,
-      scenes: [manifest.scenes[0], { ...manifest.scenes[1], program: altered }] }));
-    assert.throws(() => sceneDigestInputSchema.parse({ ...input, scene: { ...input.scene, program: altered } }));
-  }
+  input.assets[0].sha256 = sha("new program bytes");
+  assert.notEqual(await computeSceneDigest(input), base);
 });
 
 test("audio digest hashes acoustic inputs, preserving event, FX and curve order", async () => {

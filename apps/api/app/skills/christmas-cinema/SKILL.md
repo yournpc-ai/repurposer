@@ -44,7 +44,7 @@ Immediately inspect any uploaded photos/clips (via `prepare_video_materials`—a
    - `16:9` widescreen (16–18s, family TV / WhatsApp / interactive `/s/` envelope share page) vs `9:16` vertical (15–18s, Reels / Shorts / Stories).
 
 ### Gate 2 — Show Complete English Arrangement & Formally Pause (`answer(awaiting_approval=true)`)
-After Gate 1 is answered—and **BEFORE** calling `freeze_director_ledger`, `configure_timeline`, `insert_scene_program`, `insert_visual`, `insert_text`, or `insert_audio`—present the **complete, concrete English Act-by-Act Edit Blueprint** in one clean Markdown table:
+After Gate 1 is answered—and **BEFORE** calling `freeze_director_ledger`, `configure_timeline`, `insert_program`, `insert_visual`, `insert_text`, or `insert_audio`—present the **complete, concrete English Act-by-Act Edit Blueprint** in one clean Markdown table:
 
 | Act | Timing & Beat | Visual & Optical Craft | Exact On-Screen Copy (Editable Native Text) | Music, Transition & SFX |
 | :--- | :--- | :--- | :--- | :--- |
@@ -64,7 +64,7 @@ Directly beneath the table, summarize in 3 compact bullets:
 
 ## 2. Commercial 4K Visual Craft Specifications
 
-Build graphic acts as first-class **`ProgramObject`** clips via `insert_scene_program(kind="canvas2d", as_clip=true, layer="main", start_seconds=..., end_seconds=...)`, and use native **`insert_visual`** for user photos/clips—all snapped to measured music beats and unified with Rookie Cut's orthogonal **Color Grade (`set_color_grade`)** + **Post-Processing Stack (`set_post_process`)**.
+Build graphic acts as first-class **`ProgramObject`** clips via `insert_program(kind="canvas2d", layer="main", start_seconds=..., end_seconds=...)`, and use native **`insert_visual`** for user photos/clips—all snapped to measured music beats and unified with Rookie Cut's orthogonal **Color Grade (`set_color_grade`)** + **Post-Processing Stack (`set_post_process`)**.
 
 ### Core Canvas2D Determinism & Luminous Density Laws
 - In `kind="canvas2d"`, `ctx.root === ctx.ctx2d`, `w = ctx.width`, `h = ctx.height`, `p = ctx.localProgress` (`0..1`), `t = ctx.localFrame / ctx.fps`, `S = Math.min(w, h) / 1080`.

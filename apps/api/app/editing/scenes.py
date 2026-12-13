@@ -59,12 +59,7 @@ def _derive_cut_map(content: CompositionContent) -> tuple[list[int], dict[int, s
         next(iter(visuals), None),
     )
     cuts: dict[int, str] = {0: "timeline"}
-    # A timed drawing placed before the footage owns its cut even when the main
-    # picture is subsequently replaced or covers several drawing windows.
-    anchors = list(primary.clips) if primary else []
-    for track in visuals:
-        if track.track_id == "program_surface" and track is not primary:
-            anchors.extend(track.clips)
+    anchors = primary.clips if primary else []
     for clip in anchors:
         if clip.range.start:
             cuts[clip.range.start] = "cut_" + sha256(clip.clip_id.encode()).hexdigest()[:20]
@@ -86,7 +81,7 @@ def _derive_cut_map(content: CompositionContent) -> tuple[list[int], dict[int, s
         non_anchor_tracks = [
             track
             for track in visuals
-            if track is not primary and track.track_id != "program_surface"
+            if track is not primary
         ]
         for g_start, g_end in gaps:
             if g_end - g_start < min_clip_ticks:
@@ -135,7 +130,6 @@ def derive_scenes(content: CompositionContent) -> None:
     starts, cuts, end = _derive_cut_map(content)
     if not starts:
         content.scenes = []
-        content.timeline.scene_programs = None
         return
     content.scenes = [
         Scene(scene_id=cuts[start], derived=True, range=TimeRange(start=start, end=stop))
@@ -149,9 +143,3 @@ def derive_scenes(content: CompositionContent) -> None:
                 if track.kind == "audio" or track.role == "caption"
                 else cuts[starts[bisect_right(starts, clip.range.start) - 1]]
             )
-    # Removing a cut removes its attached drawing, exactly as removing an explicit scene does.
-    if content.timeline.scene_programs:
-        ids = {scene.scene_id for scene in content.scenes}
-        content.timeline.scene_programs = [
-            p for p in content.timeline.scene_programs if p["scene_id"] in ids
-        ] or None

@@ -415,7 +415,7 @@ class _ShowcaseFilm:
             "style": {"preset_id": style, "canvas_bg": background},
         }
         self.sources, self.tracks = {}, {}
-        self.scenes, self.programs, self.transitions = [], [], []
+        self.scenes, self.transitions = [], []
         self.music = music
         beats = _showcase_beats(music)
         # Begin on a measured attack. Choose a developed phrase of the long tracks.
@@ -445,10 +445,8 @@ class _ShowcaseFilm:
     def beat(self, target_seconds):
         return min(self.beats, key=lambda f: abs(f - 30 * target_seconds))
 
-    def scene(self, name, start, end, program=None, **params):
+    def scene(self, name, start, end):
         self.scenes.append({"scene_id": name, "range": self.window(start, end)})
-        if program:
-            self.programs.append({"scene_id": name, "module": program, "params": params})
 
     @staticmethod
     def window(start, end):
@@ -711,7 +709,6 @@ class _ShowcaseFilm:
                 "timeline": {
                     "tracks": list(self.tracks.values()),
                     "transitions": self.transitions,
-                    "scene_programs": self.programs,
                 },
             }
         )
@@ -732,8 +729,23 @@ def _showcase_showreel(f):
     a, b, handle = 180, 360, 20
     full = (0, 0, f.w, f.h)
     white, amber = "#FCF8EB", "#FFAC74"
-    f.scene("matter", 0, a, "webgl", color="#FF8344", period_frames=98)
-    f.scene("repeat", a, b, "grid", color="#6DECD1", spacing_px=61, speed_px=1.8)
+    f.scene("matter", 0, a)
+    f.scene("repeat", a, b)
+    for name, start, end, body in [
+        ("matter", 0, a, """c.fillStyle="#FF8344";
+          for(let i=0;i<192;i++){
+            const t=i*Math.PI/96+frame*.01,r=height*(.23+.08*Math.sin(i*4+frame*Math.PI/49));
+            c.fillRect(width/2+r*Math.cos(t),height/2+r*Math.sin(t),4,4);
+          }"""),
+        ("repeat", a, b, """c.fillStyle="#6DECD1";
+          for(let y=0;y<height;y+=61) for(let x=(frame*1.8)%61;x<width;x+=61)c.fillRect(x,y,2,2);"""),
+    ]:
+        source = "export function render({ctx2d:c,frame,width,height}){" + body + "}"
+        f.clip("drawing-" + name, start, end, "overlay", 9, {
+            "kind":"program", "program_kind":"canvas2d", "source":source,
+            "sha256":hashlib.sha256(source.encode()).hexdigest(),
+            "layout":{"x":0, "y":0, "width":f.w, "height":f.h},
+        }, scene=name)
     f.scene("release", b, f.end)
     # Distinct main lanes keep the outgoing photograph underneath both reveals.
     # The scene change follows the start of the incoming shot, not its handle.

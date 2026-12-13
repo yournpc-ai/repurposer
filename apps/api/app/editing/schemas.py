@@ -23,7 +23,7 @@ import re
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictFloat, StrictInt, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, field_validator, model_validator
 from typing_extensions import NotRequired, TypedDict
 
 from app.editing.color_grades import ColorGrade
@@ -682,25 +682,6 @@ class ProgramObject(BaseModel):
     post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
-def _validate_json_numbers(value: JsonValue) -> None:
-    if isinstance(value, bool) or value is None or isinstance(value, str):
-        return
-    if isinstance(value, int):
-        if abs(value) > 9007199254740991:
-            raise ValueError("project integer props must be JavaScript-safe integers")
-        return
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ValueError("project numeric props must be finite")
-        return
-    if isinstance(value, list):
-        for item in value:
-            _validate_json_numbers(item)
-        return
-    for item in value.values():
-        _validate_json_numbers(item)
-
-
 def captured_element_box(element: dict) -> list[float] | None:
     if any(element.get(key) is None for key in ("x", "y", "w", "h")):
         return None
@@ -1049,22 +1030,6 @@ class ClipPrimitives(_SpecRecord, total=False):
     particles: ParticleTransition
 
 
-class SceneProgram(_SpecRecord):
-    """Reference to a registered HTML sandbox module, with its composition frame clock."""
-
-    frame_offset: NotRequired[Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]]
-    scene_id: Annotated[str, Field(min_length=1)]
-    module: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
-    sha256: NotRequired[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]]
-    params: dict[str, JsonValue]
-
-    @field_validator("params")
-    @classmethod
-    def _finite_parameters(cls, value):
-        _validate_json_numbers(value)
-        return value
-
-
 class Clip(BaseModel):
     """轨道上的统一剪辑单元，包括时间、来源和对象（§4.2）。"""
 
@@ -1189,7 +1154,6 @@ class Timeline(BaseModel):
 
     tracks: list[Track] = []
     transitions: list[Transition] = []
-    scene_programs: list[SceneProgram] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("transitions", mode="before")
     @classmethod

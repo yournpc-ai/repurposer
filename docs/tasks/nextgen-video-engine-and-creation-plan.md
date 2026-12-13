@@ -15,7 +15,7 @@
 | 波次 | 编号 | 工作包 | 状态 | 强前置依赖 | 可并行对象 | 核心写入边界（防撞车） |
 |---|---|---|---|---|---|---|
 | **Wave 0** | `WS-0A` | 全仓去 `@repurposer` → `@rookie/*` + 统一 `rookie` DB 基线核对 | `DONE` | 无 | `WS-0C` 可部分先行设计 | `package.json`、`packages/*/package.json`、`apps/*/package.json`、TS import |
-| **Wave 0** | `WS-0B` | **彻底退役 Remotion & `GeneratorObject`**，确立纯 HTML `SceneProgram` 契约与统一对象 Schema | `DONE` | 无（与 `WS-0A` 协调包名） | 无（锁定共享 Schema） | 删 `packages/video-remotion`、改 `packages/video-spec`、`editing/schemas.py`、`html-runtime` |
+| **Wave 0** | `WS-0B` | **彻底退役 Remotion & `GeneratorObject`**，确立纯 HTML `ProgramObject` 契约与统一对象 Schema | `DONE` | 无（与 `WS-0A` 协调包名） | 无（锁定共享 Schema） | 删 `packages/video-remotion`、改 `packages/video-spec`、`editing/schemas.py`、`html-runtime` |
 | **Wave 0** | `WS-0C` | **TOS 用户级 / 项目级分域存储与跨会话资产库模型** | `DONE` | 无 | 可与 `WS-0A` 并行 | `providers/storage.py`、`models/tables.py` (`Asset`/`SourceSnapshot`)、Alembic migration、`routes/assets.py` |
 | **Wave 1** | `WS-1A` | **音频进轨自动计算 `audio_profile`**（波形振幅包络 + ±10ms Onset 强拍极值 + 气口低谷） | `DONE` | `WS-0B`（契约冻结） | `WS-1B` / `WS-1C` / `WS-1D` | `tools/music/beats.py`、音频/视频处理 processor、`editing/service.py` 投影 |
 | **Wave 1** | `WS-1B` | **视觉生成与 B-Roll 统一（MiniMax H3 试点）**：生成入库 `{user_id}/library/` + `add_asset` + 并发 Job + 预算门 | `DONE` | `WS-0B` + `WS-0C` | `WS-1A` / `WS-1C` / `WS-1D` | `providers/`（H3 视频生成）、`media_jobs.py`、`tools/video/stock_media.py` / 生成工具 |
@@ -33,7 +33,7 @@
 
 已完成合流并保留为新底座的能力（修改时不得破坏）：
 
-1. **HTML+CDP 渲染核与双缓存铁律**：原生作品编译为 [HTML 运行时薄契约 v1](../HTML_RUNTIME_CONTRACT.md) 包，资产走包内相对路径 `assets/`（禁 base64 内联）。按 **`scene_digest` + `audio_digest` 双缓存**实现单幕热改 5 秒级；**`MAE = 0` 运行时铁律**：Motion 14 在 `on("change")` 同步提交、布局优先整数像素与 `clip-path`、单页共享 1 个 `WebGLRenderer({ preserveDrawingBuffer: true })`、90 kHz 整数 tick 对齐 `evaluateSourceTicksAtFrame`。
+1. **HTML+CDP 渲染核与双缓存铁律**：原生作品编译为 [HTML 运行时薄契约 v1](../HTML_RUNTIME_CONTRACT.md) 包，资产走包内相对路径 `assets/`（禁 base64 内联）。按 **`scene_digest` + `audio_digest` 双缓存**实现单幕热改 5 秒级；**`MAE = 0` 运行时铁律**：Motion 以 `ctx.localTime` 采样并同步提交、布局优先整数像素与 `clip-path`、单页共享 1 个 `WebGLRenderer({ preserveDrawingBuffer: true })`、90 kHz 整数 tick 对齐 `evaluateSourceTicksAtFrame`。
 2. **零 `@hyperframes/*` 四总线混音与 `@rookie/sound-engine` v3**：标准 FFmpeg 汇合 `voice`（高通+压缩+侧链闪避触发）、`music`（闪避+频段避让）、`sfx`（`adelay=<samples>S` 精准踩点）、`foley`（近场实录拟音）→ `-16 LUFS` / `≤ -1.5 dBTP`；共享纯 TS DSP 音效引擎（80 配方）保持前后端逐字节一致。
 3. **FCP 多轨时间轴与 Word Ruler**：Zero-Voice Hook、跨幕音轨、J/L-Cut、`inspect_clip(include_word_timings=true)` 绝对词轴；唯一内容写口 `apply_composition_edits`（CAS 乐观锁，绝不恢复重型 Graph/Run 多表）。
 4. **反“预设惨案”与模型无关 Agent Harness**：能力长在**强校验正交原语 + 结构化观测闭环（Contact Sheet / `cmp` / `audio_profile` / Word Ruler）+ 轻量《总账本》（`creative_state`）+ 启发式 Skill**上，绝不堆砌死板黑盒预设或绑定单一模型隐性癖好。
@@ -46,7 +46,7 @@
 flowchart TD
     subgraph W0["Wave 0 · 强前置收口（先锁定契约与目录）"]
         WS0A["WS-0A: 包名 @repurposer -> @rookie/* + DB 核对"]
-        WS0B["WS-0B: 彻底退役 Remotion & GeneratorObject + 冻结 HTML SceneProgram 契约"]
+        WS0B["WS-0B: 彻底退役 Remotion & GeneratorObject + 冻结 HTML ProgramObject 契约"]
         WS0C["WS-0C: TOS user_id/project_id 分域 + 用户级跨会话 Asset 库"]
     end
 
@@ -100,7 +100,7 @@ flowchart TD
 - **目标**：彻底清零 React/Remotion 渲染遗留与上一代延迟解析的 `GeneratorObject`，确立纯 HTML 引擎新时代。
 - **核心变更**：
   1. 删除 `packages/video-remotion`、`apps/render/src/component-runtime/`、Compose 中 `component-runner` Sidecar 及 Remotion 许可/依赖包；从 `video-spec` 剔除 `custom_component` 与 `remotion-project`。
-  2. 从 `apps/api/app/editing/schemas.py` 与工具层彻底移除 `GeneratorObject` 及 `draw-2d` / `remotion-project` / `image-generation` 延迟生产分支；时间线只保留纯净的一等对象：`VideoObject`、`ImageObject`、`AudioObject`、`SpeechObject`、`TextObject`、`ShapeObject`、`WebObject`，以及编译期指向纯 HTML 沙箱的 `SceneProgram` 引用。
+  2. 从 `apps/api/app/editing/schemas.py` 与工具层彻底移除 `GeneratorObject` 及 `draw-2d` / `remotion-project` / `image-generation` 延迟生产分支；时间线只保留纯净的一等对象：`VideoObject`、`ImageObject`、`AudioObject`、`SpeechObject`、`TextObject`、`ShapeObject`、`WebObject`，以及编译期指向纯 HTML 沙箱的 `ProgramObject` 引用。
   3. 冻结本轮新增给 `WS-1D` / `WS-2A` 的 `video-spec` 与 `editing/schemas.py` 增量结构（富文本 `spans`、描边/阴影、`text_path`、Rough 形状参数、批量操作输入结构），避免 Wave 1 多名 Codex 同时改核心 Schema 冲突。
 - **退出验收**：全仓无 `video-remotion` / `GeneratorObject` / `custom_component` 活跃代码引用；`video-spec` Py↔TS 契约与类型检查一致。
 
@@ -155,7 +155,7 @@ flowchart TD
     2. `strokes[]` 多层描边（如内白边 + 外彩边）与 3D 偏移阴影 / 外发光；
     3. 渐变文字填充与胶带/笔刷/斜切背景框；
     4. `text_path` SVG 路径排字（弧形/波浪环绕标题）；
-    5. 绑定 `@rookie/motion-math` 的逐词/逐字弹性入场与节奏缩放。
+    5. 使用 Motion 编写逐词/逐字弹性入场与节奏缩放。
   - **`ShapeObject` & 贴纸体系**：
     - 给 `ShapeObject` 增加 **Rough.js（MIT）手绘风参数**（手绘圆圈、下划线、箭头、标注框，直接服务知识片与口播划重点）；
     - 接入商业友好开源贴纸/图标源（**Microsoft Fluent Emoji (MIT) / Google Noto Animated Emoji (Apache 2.0) / Lucide & Phosphor Icons (MIT)**）作为轻量资产或内置矢量包，按普通图层叠加。
@@ -173,7 +173,7 @@ flowchart TD
 #### `WS-2B` HTML 动态图形安全沙箱通道 + 统一 `Use template` / `Use prompt` 入口
 - **目标**：补回淘汰 Remotion 后的自由动态图形创作力，并打通首页两个入口的统一体验。
 - **施工内容**：
-  1. **HTML 动态程序通道**：升级 `apps/render/src/html-runtime/` 与 `tools/video/programs.py`，允许 Agent 提交受控的纯 **SVG / Canvas2D / WebGL + `@rookie/motion-math`** 场景模块，经静态 AST/CSP 安全审计后进入普通 `SceneProgram`（支持透明背景叠加、Word Ruler 对齐、Live iframe 0 秒预览、点击/框选反查及 `scene_digest` 5 秒级单幕热改）。
+  1. **HTML 动态程序通道**：升级 `apps/render/src/html-runtime/` 与 `tools/video/programs.py`，允许 Agent 提交受控的纯 **SVG / Canvas2D / WebGL + `motion`** 场景模块，经静态 AST/CSP 安全审计后进入普通 `ProgramObject`（支持透明背景叠加、Word Ruler 对齐、Live iframe 0 秒预览、点击/框选反查及 `scene_digest` 5 秒级单幕热改）。
   2. **统一创作起点**：消除首页 `Use template` 与 `Use prompt` 的割裂体验——二者均进入同一个 Chat 创作主链，区别仅在于初始携带的上下文不同（参考工程槽位骨架 vs 灵感提示词），支持用户随时在对话中增删场景、生成新素材替换槽位并导出成片。
 
 #### `WS-2C` 细粒度场景化 Skill 矩阵 + `/` 提示占位符 + 启发式参考看片
@@ -188,7 +188,7 @@ flowchart TD
      - **前端 `/` 交互升级**：每个 Skill 定义可配 **`prompt_placeholder`**；用户在 Composer 输入 `/` 选择 Skill 生成 Pill 后，输入框即刻展示该 Skill 的专属引导占位文案并支持 `Tab` 一键填入（参考设计已确认）。
   2. **启发式 Skill 写作准则与总 Prompt 创造性兜底（参考菜单，非死板禁令）**：
      - 所有 Skill 正文只写**第一性原理 + 可选风格/版式参考菜单 + 正交原语组合思路**；**禁止写死“必须怎样、禁止某类排版”**，鼓励 LLM 结合用户实际想法与素材状况自由创作或混搭。
-     - **总 Prompt 启发式创造心法**（不靠死规则拦截）：当用户提出的效果超出原生静态字段覆盖时，不要机械回复“不支持”，而是按三层自主解题——① 优先组合现有原生正交原语（可编辑/可反查）；② 原生原语表达不了的定制图形、动效、视觉隐喻或特效，**根据自己的理解直接用 HTML `SceneProgram`（SVG / Canvas2D / WebGL）写代码生成**，或缺真实镜头时走生成资产补足；③ 仅当穷尽原生组合、代码生成与素材生成仍无法满足（如缺少真实本人实拍、物理素材余量不足或权限受限）时，才直接诚实告知做不到并给出替代方案。
+     - **总 Prompt 启发式创造心法**（不靠死规则拦截）：当用户提出的效果超出原生静态字段覆盖时，不要机械回复“不支持”，而是按三层自主解题——① 优先组合现有原生正交原语（可编辑/可反查）；② 原生原语表达不了的定制图形、动效、视觉隐喻或特效，**根据自己的理解直接用 HTML `ProgramObject`（SVG / Canvas2D / WebGL）写代码生成**，或缺真实镜头时走生成资产补足；③ 仅当穷尽原生组合、代码生成与素材生成仍无法满足（如缺少真实本人实拍、物理素材余量不足或权限受限）时，才直接诚实告知做不到并给出替代方案。
   3. **启发式参考视频拆解**：
      - 升级 `probe_reference_video` 为“多模态联合观测包”：输出自适应关键帧 Contact Sheet + 切点高清帧 + `audio_profile`（±10ms 重拍与能量段落）+ ASR 词轴 + 物理规格；Prompt 层清晰映射平台现有原子能力组合，由大模型自主读片拆解并诚实告知可复刻边界与需生成/补录素材。
 
@@ -217,7 +217,7 @@ flowchart TD
 为确保多 Codex 并行施工不产生隐性返工，本轮明确收口以下 6 项设计边界：
 
 1. **旧版 `GeneratorObject` / `custom_component` 清理边界（`WS-0B`）**：因当前处于未正式对外上线的新代重构期，删除 `GeneratorObject` 与 Remotion 后不维护双轨运行时渲染胶水；开发数据库在 `WS-0B`/`WS-0C` 合流后执行迁移或 `reset_db.py --yes` 重建洁净基线（仅保留 `demo/`、`music/`、`sfx/`）。
-2. **先建纯 HTML 动态通道边界，再摘除生产入口（`WS-0B` vs `WS-2B`）**：`WS-0B` 先从 Schema 契约层清掉 Remotion/`GeneratorObject` 并保留/定义 `SceneProgram` 接口，使 Wave 1 轻装上阵；`WS-2B` 补齐 Agent 可动态提交的安全 HTML/SVG/Canvas2D/WebGL 程序编译与沙箱校验。
+2. **先建纯 HTML 动态通道边界，再摘除生产入口（`WS-0B` vs `WS-2B`）**：`WS-0B` 先从 Schema 契约层清掉 Remotion/`GeneratorObject` 并保留/定义 `ProgramObject` 接口，使 Wave 1 轻装上阵；`WS-2B` 补齐 Agent 可动态提交的安全 HTML/SVG/Canvas2D/WebGL 程序编译与沙箱校验。
 3. **贴纸与手绘标注的对象归属（`WS-1D`）**：情绪贴纸/矢量图标不塞进 `TextObject`（避免污染文字排版模型），统一按**轻量 SVG/PNG 资产走 `ImageObject`** 或 **增强 `ShapeObject`（含 Rough 手绘与内置图标 path）** 落轨。
 4. **“看参考片”的多模态容错（`WS-2C`）**：不假设所有模型厂商支持直传原始视频字节；统一构造含高密度关键帧 Contact Sheet + 高清切点帧 + 精确 `audio_profile`（±10ms Onset）+ ASR 词轴的联合证据包，保证模型无关性与毫秒级时间精度。
 5. **TOS 用户库删除保护（`WS-0C`）**：严格区分 `{user_id}/library/`（用户资产库）与 `{user_id}/projects/{project_id}/`（项目文件）；删除项目绝不清理用户库，且 `SourceSnapshot` 保持不可变引用计数/防误删。

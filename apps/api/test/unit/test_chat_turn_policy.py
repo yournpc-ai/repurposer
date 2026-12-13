@@ -1158,7 +1158,7 @@ async def test_bare_reply_storyboard_infers_review_pause_and_settles_creative_pe
     assert turn._settle_pending_by_disposition.await_count == 1
     assert msg.intent["steps"][1]["status"] == "pending"
 
-    # Case 2: Production already happened (insert_scene_program) -> must NOT mark review_pause
+    # Case 2: Production already happened (insert_program) -> must NOT mark review_pause
     turn2 = PlanTurn.__new__(PlanTurn)
     turn2.db = SimpleNamespace()
     turn2.conversation_id = "conv-2"
@@ -1175,7 +1175,7 @@ async def test_bare_reply_storyboard_infers_review_pause_and_settles_creative_pe
     turn2._settle_pending_by_disposition = AsyncMock()
     turn2._stamp_presentation = AsyncMock()
 
-    res2 = LoopResult(prose=storyboard, tool_name=None, params=None, iterations=3, calls=["insert_scene_program"])
+    res2 = LoopResult(prose=storyboard, tool_name=None, params=None, iterations=3, calls=["insert_program"])
     msg2, _ = await turn2.finish(res2)
     assert not msg2.intent.get("review_pause")
     assert turn2._settle_pending_by_disposition.await_count == 0
