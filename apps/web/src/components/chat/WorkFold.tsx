@@ -260,7 +260,7 @@ export function WorkFold({
             onDrainedLength={item.kind === "note" ? (len) => markDrained(item.id, len) : undefined}
           />
         ))}
-        {!work.collapsed && !noteTyping && plan}
+        {!work.collapsed && plan}
         {noteTyping ? null : ask ? (
           <AskRow key={ask.id} item={ask} active={status === "awaiting_user_reply" ? "waiting" : "thinking"} />
         ) : active ? (

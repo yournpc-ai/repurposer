@@ -303,6 +303,7 @@ it("holds the next status row until a live StageNote finishes draining its typew
     started_at_ms: Date.now(),
     elapsed_ms: 500,
     collapsed: false,
+    steps: [{ title: "Record voiceover", status: "in_progress" }],
     items: [
       { kind: "note", id: "live-note", text: noteText },
       {
@@ -317,8 +318,9 @@ it("holds the next status row until a live StageNote finishes draining its typew
     ],
   }
   const dom = render(<WorkFold status="working" work={work} hydrated={false} />)
-  // Mid-typewriter: the trailing Thinking/action row waits until the note above finishes painting.
+  // Mid-typewriter: Steps card stays rock-steady while the trailing Thinking/action row waits.
   act(() => vi.advanceTimersByTime(60))
+  expect(dom.getByTestId("steps-plan-card")).toBeTruthy()
   expect(dom.container.querySelector('[data-slot="action-run"]')).toBeNull()
   expect(dom.queryByText("Thinking")).toBeNull()
   // Once the typewriter drains, the trailing status row appears immediately.
