@@ -1136,13 +1136,15 @@ class MaterialRead(BaseModel):
 
     asset_id: UUID | None = None
     snapshot_id: UUID | None = None
-    layer: Literal["original", "edited", "words", "page"] = "original"
+    layer: Literal["original", "extracted_text", "edited", "words", "page"] = "original"
     offset: int = Field(default=0, ge=0, description="从 0 开始的字符、词或页索引。续读用 next_offset。")
     text_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$",
                                     description="续读可传回原文摘要，内容改变时拒绝拼接。")
 
     @model_validator(mode="after")
     def _source(self) -> "MaterialRead":
+        if self.layer == "extracted_text":
+            self.layer = "original"
         if bool(self.asset_id) == bool(self.snapshot_id):
             raise ValueError("choose one asset_id or snapshot_id")
         if self.layer in {"edited", "page"} and not self.asset_id:
@@ -1547,13 +1549,8 @@ class GetVideoVersionParams(BaseModel):
         return self
 
 
-# 建议谱系 (ADR-100): one wire shape, one seat — the trigger dock's wrap_up
-# options (the answer+suggestions form is retired: every pickable option
-# docks as a real question, the message flow carries zero options). The
-# class body stays byte-identical to its pre-move form (零 diff 律 — the
-# docstring is model-facing wire text).
 class DirectorDocument(BaseModel):
-    """独立在右侧审阅栏展开的完整编导脚本与分镜方案。"""
+    """可在工作台展开的编导稿或风格帧构想。"""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -1574,6 +1571,15 @@ class DirectorDocument(BaseModel):
         max_length=32000,
         description="独立风格帧的短说明或完整 Markdown 编导稿。用日常语言按时间写叙事意图，原句后紧跟括号画面和声音节拍。无旁白可写动作或静默。意译与导演说明不入片。",
     )
+
+
+def director_script_view(block: dict) -> dict:
+    """Expose current document fields without modifying signed historical blocks."""
+    keys = (
+        "kind", "id", *DirectorDocument.model_fields,
+        "awaiting_approval", "review_scope", "frames", "unresolved",
+    )
+    return {key: block[key] for key in keys if key in block}
 
 
 class CreativeDecision(BaseModel):
@@ -1623,7 +1629,6 @@ class PlanAnswerArgs(BaseModel):
 
     review_scope: Literal["script", "style"] = "script"
     frame_ids: list[UUID] = Field(default_factory=list, max_length=8, description="Current render_style_frame receipts, in display order. Normally one.")
-    frame_quotes: list[str] = Field(default_factory=list, max_length=8, description="One short verbatim shot passage from document.content per frame, in the same order.")
     evidence_ids: list[UUID] = Field(default_factory=list, max_length=64, description="Fixed source snapshot IDs supporting the proposal.")
     unresolved: list[str] = Field(
         default_factory=list, max_length=12,
@@ -2120,7 +2125,7 @@ class CreativeCommitments(BaseModel):
     exception_by: UUID | None = None
     user_messages: list[UUID] = Field(default_factory=list)
     inline_questions: list[UUID] = Field(default_factory=list, exclude_if=lambda ids: not ids)
-    limit: Literal["script", "preview", "delivery"] = "preview"
+    limit: Literal["script", "preview", "delivery"] = "delivery"
 
 
 class CreativeState(BaseModel):

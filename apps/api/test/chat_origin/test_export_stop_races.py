@@ -198,7 +198,7 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
     )))
     monkeypatch.setattr(editor_media, "wait_for_media_result", render)
     monkeypatch.setattr(intent_router, "max_iterations", 9)
-    words = f"Skip creative review. Create a promo for {url} and export it."
+    words = f"Skip creative review. Create a promo video for {url}"
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, words, [
         tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
         tool("inspect_timeline", {}), tool("prepare_video_materials", {"material_urls": [url]}),
@@ -207,7 +207,9 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
         tool("answer", {}, "Delivered."),
     ])
     assert len(llm.calls) == 8
-    assert len({json.dumps(c["tools"], ensure_ascii=False).encode() for c in llm.calls}) == 1
+    production_tools = [t for t in llm.calls[0]["tools"] if t["function"]["name"] != "render_style_frame"]
+    assert len(production_tools) == len(llm.calls[0]["tools"]) - 1
+    assert all(c["tools"] == production_tools for c in llm.calls[1:])
     assert {"insert_visual", "update_visual"} <= {t["function"]["name"] for t in llm.calls[0]["tools"]}
     facts = []
     previous = []

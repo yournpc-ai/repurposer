@@ -396,13 +396,6 @@ async def answer_media_permission(db, project, receipt, approved):
         from app.editing.store import get_video_version
         from app.tools.video.export import export_quote, fixed_export_spec
 
-        from app.chat.creative_review import require_file_request
-
-        request_id = await require_file_request(
-            db, project, await db.get(Message, receipt.turn_id), receipt.intent["composition_id"]
-        )
-        if request_id != receipt.intent.get("file_request"):
-            raise ValueError("The file request changed. Request a fresh quote.")
         comp, version = await get_video_version(db, owner_id=project.user_id, version_id=UUID(receipt.intent["version_id"]))
         spec, missing = await fixed_export_spec(db, project, comp, version)
         if missing:
@@ -464,12 +457,16 @@ async def _prepare_media_submission(
         from app.tools.video.export import fixed_export_spec
 
         preview = getattr(turn, "_editor_last_preview", None) or {}
-        reviews = [r for r in getattr(turn, "_editor_draft_review_history", [])
-                   if r["composition_id"] == str(composition.id)]
-        whole = next((r for r in reversed(reviews) if not r["focused"]), None)
-        if whole and (whole["version_id"] != version_id or whole["content_digest"] != version.content_digest
-                      or current_group_id() and whole["decision"] == current_group_id()):
-            raise ValueError("Recheck the edited draft before deciding to export this version.")
+        work_id = str(composition.id)
+        whole_reviews = [r for r in getattr(turn, "_editor_draft_review_history", [])
+                         if r["composition_id"] == work_id and not r["focused"]]
+        if whole_reviews:
+            whole = whole_reviews[-1]
+            attempts = max(len(whole_reviews), getattr(turn, "_whole_review_attempts", {}).get(work_id, 0))
+            changed = whole["version_id"] != version_id or whole["content_digest"] != version.content_digest
+            # After the final whole review, verify the fix against the fresh preview below.
+            if (changed and attempts < 2) or (current_group_id() and whole["decision"] == current_group_id()):
+                raise ValueError("Recheck the edited draft before deciding to export this version.")
         spec, missing = await fixed_export_spec(db, project, composition, version)
         if not missing and (
             preview.get("composition_version_id") != version_id
@@ -618,11 +615,6 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             if pending and (pending.intent or {}).get("media_permission"):
                 raise ValueError("Resolve the outstanding authorization before generating more media.")
 
-            file_request = None
-            if name == "export_video":
-                from app.chat.creative_review import require_file_request
-
-                file_request = await require_file_request(db, project, opening, composition_id)
             prepared = await _prepare_media_submission(
                 db,
                 turn=turn,
@@ -645,7 +637,7 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 intent={"editor_media": identity, "native_call_id": call_id, "fingerprint": fingerprint,
                         "composition_id": composition_id, "version_id": version_id, "tool": name,
                         **({"run_id": turn.run_id} if getattr(turn, "run_id", None) else {}),
-                        **({"export_preview": prepared.preview, "file_request": file_request} if prepared.preview else {}),
+                        **({"export_preview": prepared.preview} if prepared.preview else {}),
                         "activity_id": str(activity_id) if activity_id else None},
             )
             # Pin the audio's purpose before dispatch, including across a fee confirmation.

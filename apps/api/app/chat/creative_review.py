@@ -16,6 +16,7 @@ from app.models.schemas import (
     CreativeState,
     ProposalRef,
     canonical_json_hash,
+    director_script_view,
     seal_creative_state,
 )
 from app.models.tables import (
@@ -49,7 +50,6 @@ class Review(BaseModel):
         "duplicate",
     ] = "discussion"
     goal: dict = Field(default_factory=dict)
-    file_request: UUID | None = None
 
     @property
     def can_make(self):
@@ -104,7 +104,12 @@ def _proposal(row, ref, basis):
         == ref.digest
     ):
         raise ValueError("The original creative proposal is unavailable or changed.")
-    return {"message_id": str(row.id), "document": block, "invitation": row.content, **proposal}
+    return {
+        "message_id": str(row.id),
+        "document": director_script_view(block),
+        "invitation": row.content,
+        **proposal,
+    }
 
 
 async def _source(db, project, sid):
@@ -121,14 +126,6 @@ async def proposal_material(db, project, opening_id, review, args):
 
     if args.frame_ids:
         await check_base(db, project, review)
-    if args.frame_quotes and (
-        len(args.frame_quotes) != len(set(args.frame_ids))
-        or any(not q.strip() or len(q) > 500 or q not in args.document.content.strip() for q in args.frame_quotes)
-    ):
-        raise ValueError(
-            "Use one short exact quote from the document per frame. Keep the document and correct frame_quotes. "
-            "Repeat the full proposal and user-facing invitation. Internal retries are invisible to the user."
-        )
     frames = []
     ids = set(args.evidence_ids)
     for sid in dict.fromkeys(args.frame_ids):
@@ -162,8 +159,6 @@ def present(review, row, args, material):
     block = row.blocks[0]
     if material["frames"]:
         block = {**block, "review_scope": args.review_scope, "frames": material["frames"]}
-        if args.frame_quotes:
-            block["frame_quotes"] = args.frame_quotes
         row.blocks = [block]
     proposal = {
         "project_id": str(review.basis.project_id),
@@ -259,8 +254,8 @@ def decide(review, decision, opening):
             basis.exception, basis.exception_by = decision.kind, opening.id
             review.pending, review.status = None, "direct"
     if decision.limit:
-        if decision.limit == "delivery" and _limit(words, basis.limit) != "delivery":
-            raise ValueError("An explicit export request is required.")
+        if decision.limit == "delivery" and basis.limit != "delivery":
+            raise ValueError("The user limited this request to a draft or script.")
         if decision.limit != "script" and _limit(words, None) == "script":
             raise ValueError("The user requested only the script.")
         basis.limit = decision.limit
@@ -268,19 +263,15 @@ def decide(review, decision, opening):
 
 
 def _limit(words, previous):
-    from app.chat.video_turn_seats import asks_for_export, draft_only_request
+    from app.chat.video_turn_seats import asks_for_export, draft_only_request, script_only_request
 
-    if re.search(
-        r"只(?:看|要|写).{0,12}(?:脚本|文案|编导稿)|\b(?:script only|only (?:the |a )?script)\b",
-        words,
-        re.I,
-    ):
+    if script_only_request(words):
         return "script"
     if draft_only_request(words):
         return "preview" if previous != "script" else previous
     if asks_for_export(words):
         return "delivery"
-    return previous or "preview"
+    return previous or "delivery"
 
 
 async def begin_review(db, project, opening, history, hint, *, question=False):
@@ -369,12 +360,10 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
     ):
         review.status = "ambiguous"
         return review
-    basis.limit = _limit(words, basis.limit if previous or saved else None)
+    basis.limit = _limit(words, basis.limit)
     if previous:
         review.pending, review.unresolved = previous.pending, previous.unresolved
         review.goal = previous.goal
-        if basis.limit == "delivery":
-            review.file_request = previous.file_request
         review.revision_source = previous.revision_source
     has_clips = version and any(t.get("clips") for t in version.timeline.get("tracks", []))
     if review.pending:
@@ -670,33 +659,6 @@ async def ensure_current_opening(db, opening, *, call_identity=None):
         opening.intent = {**opening.intent, "creative_call_id": str(call_identity)}
 
 
-async def require_file_request(db, project, opening, composition_id):
-    """Recheck the immutable user source, including on deferred authorization."""
-    from app.chat.video_turn_seats import asks_for_export
-
-    review = from_message(opening)
-    if not (
-        review and review.file_request and review.file_request in review.basis.user_messages
-        and review.can_make and review.basis.limit == "delivery"
-        and review.basis.project_id == project.id
-        and review.basis.conversation_id == opening.conversation_id
-        and (not review.composition_id or str(review.composition_id) == str(composition_id))
-    ):
-        raise ValueError("Formal export is outside this request.")
-    source = await db.get(Message, review.file_request)
-    origin = from_message(source)
-    if not (
-        source and source.role == "user" and source.conversation_id == opening.conversation_id
-        and source.seq <= opening.seq and source.turn_state not in {"refused", "retracted"}
-        and not (source.intent or {}).get("answered_question_id")
-        and origin and origin.file_request == source.id and origin.basis.work_id == review.basis.work_id
-        and origin.basis.project_id == project.id and asks_for_export(source.content or "")
-    ):
-        raise ValueError("Request a file explicitly for this work before exporting.")
-    await ensure_current_opening(db, opening)
-    return str(source.id)
-
-
 async def recover_legacy_review(turn, hint):
     """Older interrupted openings have no recorded invitation. Never infer approval on resume."""
     from app.chat.service import _lock_turn_for_transcript_write, list_conversation_messages
@@ -755,8 +717,11 @@ async def record_decision(turn, decision):
             from app.chat.style_frames import ready_for_approval
             row = await db.get(Message, review.pending.message_id)
             if not await ready_for_approval(db, turn.project, _proposal(row, review.pending, review.basis)):
-                raise ValueError("The attached frame has not displayed or is unavailable. Reopen it before approval.")
+                raise ValueError("The attached frame is unavailable.")
         decide(review, decision, opening)
+        if review.status in {"approved", "direct"}:
+            review.goal["wants_delivery"] = review.basis.limit == "delivery"
+            turn.working["active_goal"] = review.goal
         review.stamp(opening)
         await db.commit()
     turn.creative_review = review
@@ -803,11 +768,7 @@ def production_error(turn, name, args):
         return "Select the authorized work first."
     if turn.pending_q:
         return "Resolve the open question before production."
-    if name == "export_video" and (
-        review.basis.limit != "delivery"
-        or not review.file_request
-        or not turn.working["active_goal"].get("wants_delivery")
-    ):
+    if name == "export_video" and review.basis.limit != "delivery":
         return "Formal export is not authorized for this request."
     if name == "generate_voice":
         approved = turn.creative_facts.get("approved") or {}
@@ -823,10 +784,9 @@ def production_error(turn, name, args):
         return "Only the requested operation is authorized."
     if review.can_make:
         return
-    if review.basis.limit != "script":
-        d = review.decision
-        if d and d.kind == "operation" and d.operation == name and name != "freeze_director_ledger":
-            return
+    if (review.basis.limit != "script" and review.single_operation == name
+            and name not in {"freeze_director_ledger", "export_video"}):
+        return
     return (
         "The timeline is empty or production is not authorized. Present the complete script "
         "with answer and wait. For an explicit exception or a specific user operation use "

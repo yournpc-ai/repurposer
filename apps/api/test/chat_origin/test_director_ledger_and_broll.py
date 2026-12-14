@@ -202,7 +202,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
     async with full_api_client(database, owner) as http:
-        frames = await post_chat(http, project_id, "这样的视频你能做吗？我也想试剪一个山口草稿。")
+        frames = await post_chat(http, project_id, "这样的视频你能做吗？我也想试剪一个山口草稿，先别导出。")
         initial = frames[-1][1]
         opening_id = UUID(initial["turn_id"])
         ask = initial["turn"]["active_dock"]
@@ -296,7 +296,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
     assert json.loads(wire[-1]["content"])["director_ledger"] == ledger
     assert observation(wire, "import_stock_media")["snapshot_id"] == imported["snapshot_id"]
     prefixes = []
-    for rounds in (llm.calls[:2], llm.calls[2:-1]):
+    for rounds in (llm.calls[:3], llm.calls[3:-1]):
         assert all(
             call["tools"] == rounds[0]["tools"] and call["messages"][0] == rounds[0]["messages"][0]
             for call in rounds
@@ -359,20 +359,24 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
 @pytest.mark.parametrize("freeze_first", [True, False])
 async def test_draft_observes_its_ledger_in_a_native_batch(database, monkeypatch, freeze_first):
     from test.support.chat_http import scripted_chat
+    from test.support.db_helpers import AUDIO_SNAPSHOT, _snapshots
 
     owner = await _user(database)
     project_id = await _project(database, owner)
+    await _snapshots(database, owner, project_id)
     ledger = {
         "rhythm_axis": "慢切",
         "style_anchor": "黑白留白",
         "scene_material_plan": [{"scene": "开场", "materials": "原生标题"}],
     }
-    batch = tool(
-        "insert_text", {"text": "山口", "start_seconds":0,"end_seconds":2}
-    )
+    batch = tool("configure_timeline", {"fps": 24})
+    batch.tool_calls.extend(tool("insert_audio", {
+        "source_id": str(AUDIO_SNAPSHOT), "role": "music", "start_seconds": 0, "duration_seconds": 2,
+    }).tool_calls)
+    batch.tool_calls.extend(tool("insert_text", {"text": "山口", "start_seconds": 0, "end_seconds": 2}).tool_calls)
     batch.tool_calls.extend(tool("freeze_director_ledger", ledger).tool_calls)
     if freeze_first:
-        batch.tool_calls.reverse()
+        batch.tool_calls.insert(0, batch.tool_calls.pop())
     llm, _ = await scripted_chat(
         database,
         monkeypatch,
@@ -385,9 +389,11 @@ async def test_draft_observes_its_ledger_in_a_native_batch(database, monkeypatch
         pending = ProjectBrief.model_validate((await db.get(Project, project_id)).pending_brief)
         assert pending.creative_state.director_ledger.model_dump(exclude_none=True) == ledger
         version = await db.scalar(select(CompositionVersion).order_by(CompositionVersion.version.desc()))
-        assert version is None
-        read = next(m for m in llm.calls[-1]["messages"] if m.get("name") == "insert_text")
-        assert "after the director ledger freeze" in read["content"]
+        assert version.settings["fps"]["num"] == 24
+        assert {"music", "title"} <= {t["role"] for t in version.timeline["tracks"] if t["clips"]}
+        if freeze_first:
+            assert version.creative_state["director_ledger"]["rhythm_axis"] == "慢切"
+        assert len(llm.calls) == 3
 
 
 async def test_stop_precedes_director_ledger_commit(database, monkeypatch):

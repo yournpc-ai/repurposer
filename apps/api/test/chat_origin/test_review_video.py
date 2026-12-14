@@ -16,7 +16,7 @@ from app.editing.store import apply_composition_edits, content_of
 from app.editing.video_spec import compile_video_spec
 from app.models.tables import CompositionVersion, ExportJob, Message, Output, User
 from app.providers import storage
-from app.providers.llm.base import LLMSchemaError
+from app.providers.llm.base import LLMSchemaError, current_reasoning_effort
 from app.tools.video import review
 from app.tools.video.agents import video_reviewer
 from test.support.chat_http import calls_of, scripted_chat, tool
@@ -221,13 +221,14 @@ async def test_visible_hard_issue_merges_quality_and_grounds_object_ids(database
         await db.commit()
 
     async def review_white_background(**kwargs):
+        assert current_reasoning_effort() == "low"
         # A sibling quality result arrives while the read-only reviewer is running.
         async with database() as db:
             row = await db.get(Output, film.id)
             row.quality = {"probe": "preserved", "independent_check": "ready"}
             await db.commit()
         return review.ContentReviewAnswer(findings=[{
-            "kind": "observed_issue", "frame_id": "F01", "observed": "Blue-grey field",
+            "kind": "observed_issue", "category": "correctness", "frame_id": "F01", "observed": "Blue-grey field",
             "requirement": "Plain white background", "evidence": "Blue-grey across the frame.",
             "suggestion": "Set the background to white.", "object_id": "wrong_object", "clip_id": "clip_0"}])
 
@@ -235,6 +236,7 @@ async def test_visible_hard_issue_merges_quality_and_grounds_object_ids(database
     _, events = await chat(database, monkeypatch, film, words="Check the required plain white background.")
     saved = await report(database, film)
     finding, = saved["findings"]
+    assert saved["verdict"] == "blocked" and saved["hard_defects"] == [finding]
     assert finding["scene_id"] == "scn_0" and finding["clip_id"] == "clip_0"
     assert finding["object_id"] is None and finding["kind"] == "observed_issue"
     review_calls = [p for p in calls_of(events[-1][1]["turn"]) if p.get("tool_name") == "review_video"]

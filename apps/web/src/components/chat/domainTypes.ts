@@ -153,7 +153,6 @@ export interface DirectorScriptBlock {
   unresolved?: string[]
   review_scope?: "script" | "style"
   frames?: ProposalFrame[]
-  frame_quotes?: string[]
   id: string
   title: string
   subtitle?: string | null

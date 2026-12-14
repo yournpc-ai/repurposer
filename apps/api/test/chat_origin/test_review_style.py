@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import io
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -31,7 +32,7 @@ from test.support.style_frames import drawing, echo_frame_id
 
 pytestmark = [pytest.mark.chat_origin, pytest.mark.asyncio]
 
-QUOTE = "Receipt（画面 · 收据在右侧，左边留白。）"
+SCRIPT_BEAT = "Receipt（画面 · 收据在右侧，左边留白。）"
 DONE = tool("answer", {}, "完成。")
 
 
@@ -47,12 +48,11 @@ def invite(scope, feedback=None):
         {
             "document": {
                 "title": "Payment",
-                "content": QUOTE + "停留两秒。" + (feedback or "").removeprefix("@Frame "),
+                "content": SCRIPT_BEAT + "停留两秒。" + (feedback or "").removeprefix("@Frame "),
             },
             "review_scope": scope,
             "awaiting_approval": True,
             "frame_ids": ["receipt"],
-            "frame_quotes": [QUOTE],
             **(
                 {"feedback": {"kind": "revise", "quote": feedback, "change": [feedback]}}
                 if feedback
@@ -102,7 +102,7 @@ async def test_approved_png_and_actual_shot_on_review_wire(database, monkeypatch
         return data
 
     monkeypatch.setattr("app.chat.style_frames.render_png", draw)
-    llm = ScriptedToolClient([drawing(), invite(scope)], streaming=True)
+    llm = ScriptedToolClient([drawing(intent="00:01 · Receipt"), invite(scope)], streaming=True)
     echo_frame_id(monkeypatch, llm)
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
@@ -127,7 +127,7 @@ async def test_approved_png_and_actual_shot_on_review_wire(database, monkeypatch
                 llm._generations.extend(
                     [
                         tool("read_style_frame", {"snapshot_id": ids[-1]}),
-                        drawing(color=color),
+                        drawing(color=color, intent="00:01 · Receipt"),
                         invite(scope, "@Frame " + text),
                     ]
                 )
@@ -151,7 +151,7 @@ async def test_approved_png_and_actual_shot_on_review_wire(database, monkeypatch
             read,
             tool(
                 "answer",
-                {"document": {"title": "Payment", "content": QUOTE}, "awaiting_approval": True},
+                {"document": {"title": "Payment", "content": SCRIPT_BEAT}, "awaiting_approval": True},
                 "完整稿 [Payment](#workbench:document/current)。",
             ),
         )
@@ -301,7 +301,7 @@ async def test_approved_png_and_actual_shot_on_review_wire(database, monkeypatch
 @pytest.mark.parametrize("formal", [False, True])
 @pytest.mark.parametrize("billing", ["auto", "free", "ask"])
 async def test_correct_v5_delivery_scope(database, monkeypatch, tmp_path, formal, billing):
-    """Same visible direction, script, edits and review. Only the file request differs."""
+    """A new film includes delivery unless the user explicitly stops at a preview."""
     from app.chat import editor_media
     from app.models.tables import CreditTransaction, ExportJob, Message, Wallet
     from app.tools.video import export
@@ -324,8 +324,8 @@ async def test_correct_v5_delivery_scope(database, monkeypatch, tmp_path, formal
     monkeypatch.setattr(intent_router, "client", client)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: client)
     request = "帮弧光白瓷杯做一支 12 秒的横屏宣传片。只用这两张图。先给我看一张风格帧，确认方向后再交完整编导稿。"
-    if formal:
-        request += "定稿制作后请导出 MP4。"
+    if not formal:
+        request += "只看预览，先别导出。"
     async with database() as db, full_api_client(database, await db.get(User, uid)) as http:
         db.add(Wallet(user_id=uid, balance=1000))
         await db.commit()
@@ -334,7 +334,6 @@ async def test_correct_v5_delivery_scope(database, monkeypatch, tmp_path, formal
         sid = block["frames"][0]["snapshot_id"]
         url = f"/api/v1/chat/projects/{pid}/style-frames/{sid}"
         assert (await http.get(url)).content == frames[0]
-        assert (await http.post(url + "/visible", json={"visible_at_ms": 10, "surface": "chat"})).status_code == 204
 
     async def send(words, *actions):
         return await scripted_chat(database, monkeypatch, uid, pid, words, list(actions))
@@ -349,12 +348,12 @@ async def test_correct_v5_delivery_scope(database, monkeypatch, tmp_path, formal
         "可以。", read,
         ToolGeneration(content=link, tool_calls=[]),
         ToolGeneration(content=link + "\n" + shots, tool_calls=[]),
-        tool("answer", {"document": {"title": "Arc", "content": QUOTE}, "awaiting_approval": True},
+        tool("answer", {"document": {"title": "Arc", "content": SCRIPT_BEAT}, "awaiting_approval": True},
              "完整稿 [Arc](#workbench:document/current)。确认后做预览。"),
     )
     assert any(m["role"] == "assistant" and shots in str(m["content"]) for m in repair.calls[-1]["messages"])
     assert "document/current" not in str(script) and shots not in str(script)
-    assert script[-1][1]["turn"]["delivery"]["blocks"][0]["block"]["content"] == QUOTE
+    assert script[-1][1]["turn"]["delivery"]["blocks"][0]["block"]["content"] == SCRIPT_BEAT
     async with database() as db:
         assert await db.scalar(select(CompositionVersion.id)) is None
 
@@ -373,18 +372,32 @@ async def test_correct_v5_delivery_scope(database, monkeypatch, tmp_path, formal
 
     monkeypatch.setattr(editor_media, "wait_for_media_result", queued)
     monkeypatch.setattr("app.tools.video.preview._preview_request", render)
-    reviewer = AsyncMock(return_value=ContentReviewAnswer(verdict="ready"))
+    reviewer = AsyncMock(return_value=ContentReviewAnswer(
+        verdict="ready",
+        style_comparisons=[{
+            "style_id": "R01", "frame_id": "F01", "result": "departure",
+            "match_reason": "Same receipt reveal", "observation": "The receipt has a tighter crop.",
+        }],
+        findings=[{
+            "kind": "observed_issue", "category": "commitment", "channel": "pixels",
+            "frame_id": "F01", "style_id": "R01", "observed": "Less negative space on the left.",
+            "requirement": SCRIPT_BEAT, "suggestion": "Give the receipt more breathing room.",
+        }],
+    ))
     monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=reviewer))
     quote = AsyncMock(wraps=export.export_quote)
     monkeypatch.setattr(export, "export_quote", quote)
     llm, result = await send(
-        "可以。", tool("read_style_frame", {"snapshot_id": sid}),
+        "开始制作",
         *(tool("insert_text", {"text": str(i), "start_seconds": i*3, "end_seconds": i*3+3}) for i in range(4)),
         tool("preview", {}), tool("review_video", {}), tool("export_video", {}), DONE,
     )
     assert reviewer.await_count == 1
     wire = parts(reviewer, 0)
     assert images(wire)[-2:] == [actual, frames[0]]
+    report = json.loads(next(m["content"] for m in llm.calls[-1]["messages"] if m.get("name") == "review_video"))
+    assert report["verdict"] == "ready" and not report["hard_defects"]
+    assert report["director_upgrades"][0]["style_id"] == "R01"
     async with database() as db:
         version = (await db.scalars(select(CompositionVersion).order_by(CompositionVersion.version.desc()))).first()
         assert version.version == 5 and str(version.id) in str(wire)
@@ -408,7 +421,7 @@ async def test_correct_v5_delivery_scope(database, monkeypatch, tmp_path, formal
         if dock:
             permission = await db.get(Message, UUID(dock["id"]))
             assert permission.intent["version_id"] == str(version.id)
-            assert permission.intent["file_request"] == turn["turn_id"]
+            assert permission.turn_id == opening.id
         if jobs:
             assert (jobs[0].authorized_credits == 0) == (billing == "free")
         assert all(j.version_id == version.id for j in jobs)

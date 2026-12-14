@@ -1,5 +1,6 @@
 """Approval, draft and historical review through the real Chat entry point."""
 
+import json
 from uuid import UUID, uuid4
 
 import pytest
@@ -8,6 +9,7 @@ from sqlalchemy import select
 from app.chat.creative_review import from_message, read_review_basis
 from app.chat.intent import intent_router
 from app.editing.store import apply_composition_edits, content_of, project_timeline
+from app.models.schemas import canonical_json_hash
 from app.models.tables import (
     Composition,
     CompositionVersion,
@@ -66,6 +68,42 @@ async def no_production(database):
     async with database() as db:
         for table in (CompositionVersion, MediaJob, ExportJob, CreditTransaction):
             assert await db.scalar(select(table.id)) is None
+
+
+async def test_signed_history_keeps_original_but_only_exposes_current_document(database, monkeypatch):
+    uid = await _user(database)
+    pid = await _project(database, uid)
+    _, first, _ = await send(database, monkeypatch, uid, pid, "制作宣传片。", present())
+    entry = first["turn"]["delivery"]["blocks"][0]
+    block = entry["block"]
+    # Simulate a historical document signed with an extra copy of the shot text.
+    saved = {**block, "retired_excerpt": [SCRIPT]}
+    async with database() as db:
+        row = await db.get(Message, UUID(entry["message_id"]))
+        review = from_message(row)
+        row.blocks = [saved]
+        review.pending.digest = canonical_json_hash(
+            {"proposal": row.intent["proposal"], "block": saved, "prose": row.content}
+        )
+        review.stamp(row)
+        await db.commit()
+        async with full_api_client(database, await db.get(User, uid)) as client:
+            history = await client.get(f"/api/v1/chat/conversations/{first['conversation_id']}")
+            files = await client.get(f"/api/v1/projects/{pid}/workbench")
+            assert history.json()["turns"][-1]["delivery"]["blocks"][0]["block"] == block
+            assert files.json()["documents"] == [block]
+
+    approved, _, _ = await send(
+        database, monkeypatch, uid, pid, "可以", tool("insert_text", TEXT), done()
+    )
+    assert approved.can_make
+    async with database() as db:
+        work = (await db.scalars(select(Composition))).one()
+        basis = await read_review_basis(
+            db, owner_id=uid, project_id=pid, version_id=work.current_version_id
+        )
+        assert basis["commitments"]["approved"]["document"] == block
+        assert (await db.get(Message, review.pending.message_id)).blocks == [saved]
 
 
 async def test_revision_compaction_replay_and_old_output(database, monkeypatch):
@@ -140,6 +178,7 @@ async def test_revision_compaction_replay_and_old_output(database, monkeypatch):
         client_request_id=request_id,
     )
     assert approval.status == "approved" and approval.basis.approved.document_id == doc2["id"]
+    assert approval.basis.limit == "preview" and not approval.goal["wants_delivery"]
     assert second_script in str(llm.calls[0]["messages"])
     assert "Formal export" in str(llm.calls[-1]["messages"]) or "editable draft" in str(
         llm.calls[-1]["messages"]
@@ -316,11 +355,14 @@ async def test_style_and_joint_approval(database, monkeypatch, scope, tmp_path):
     bind_test_database(monkeypatch, database)
     uid = await _user(database)
     pid = await _project(database, uid)
+    from test.support.db_helpers import IMG_SNAPSHOT, _snapshots
     from test.support.style_frames import drawing, echo_frame_id, fake_png
 
+    await _snapshots(database, uid, pid)
     renders = fake_png(monkeypatch, tmp_path)
     llm = ScriptedToolClient(
-        [drawing(), drawing(), present(review_scope=scope, frame_ids=["receipt"], frame_quotes=[SCRIPT])],
+        [drawing(asset=IMG_SNAPSHOT), drawing(asset=IMG_SNAPSHOT),
+         present(review_scope=scope, frame_ids=["receipt"])],
         streaming=True,
     )
     echo_frame_id(monkeypatch, llm)
@@ -330,7 +372,7 @@ async def test_style_and_joint_approval(database, monkeypatch, scope, tmp_path):
         async with full_api_client(database, await db.get(User, uid)) as client:
             events = await post_chat(client, pid, "制作一支宣传片。" + ("先看风格帧。" if scope == "style" else ""))
             block = events[-1][1]["turn"]["delivery"]["blocks"][0]["block"]
-            assert block["frame_quotes"] == [SCRIPT] and len(renders) == 1
+            assert block["content"] == SCRIPT and len(block["frames"]) == len(renders) == 1
             sid = block["frames"][0]["snapshot_id"]
             url = f"/api/v1/chat/projects/{pid}/style-frames/{sid}"
             assert (await client.get(url)).content == renders[0]
@@ -339,30 +381,35 @@ async def test_style_and_joint_approval(database, monkeypatch, scope, tmp_path):
     await no_production(database)
     from app.providers.llm.base import ToolGeneration
 
-    review, _, llm = await send(
-        database,
-        monkeypatch,
-        uid,
-        pid,
-        "可以",
-        (ToolGeneration(content="这是完整稿。", tool_calls=[])
-         if scope == "style" else tool("insert_text", TEXT)),
-        tool("read_style_frame", {"snapshot_id": sid}),
-        tool("insert_text", TEXT),
-        present() if scope == "style" else done(),
-    )
-    expected = "approved the visual direction only" if scope == "style" else "Read approved shot"
-    assert expected in str(llm.calls[1]["messages"])
     if scope == "style":
+        review, _, llm = await send(
+            database, monkeypatch, uid, pid, "可以",
+            ToolGeneration(content="这是完整稿。", tool_calls=[]),
+            tool("read_style_frame", {"snapshot_id": sid}), tool("insert_text", TEXT), present(),
+        )
+        assert "approved the visual direction only" in str(llm.calls[1]["messages"])
         assert review.basis.style and not review.can_make
         await no_production(database)
-        review, _, _ = await send(
-            database, monkeypatch, uid, pid, "可以",
-            tool("read_style_frame", {"snapshot_id": sid}), tool("insert_text", TEXT), done()
-        )
-    assert review.can_make
+    review, _, llm = await send(
+        database, monkeypatch, uid, pid, "就按这个做",
+        tool("configure_timeline", {"background": "#ffffff"}), tool("insert_text", TEXT),
+        tool("read_style_frame", {"snapshot_id": sid}), done(),
+    )
+    assert review.can_make and review.goal["wants_delivery"]
+    first = json.loads(llm.calls[0]["messages"][-1]["content"])["creative_review"]
+    assert first["style" if scope == "style" else "approved"]["frames"] == [{
+        "snapshot_id": sid, "at_seconds": 1.5, "intent": "00:01 · Last light",
+        "asset_ids": [str(IMG_SNAPSHOT)],
+    }]
+    for call in llm.calls:
+        offered = {t["function"]["name"] for t in call["tools"]}
+        assert "read_style_frame" in offered and "render_style_frame" not in offered
+    assert "reference_only" in str(llm.calls[-1]["messages"])
     async with database() as db:
         work = (await db.scalars(select(Composition))).one()
+        version = await db.get(CompositionVersion, work.current_version_id)
+        assert version.settings["background"].lower() == "#ffffff"
+        assert any(t["clips"] for t in version.timeline["tracks"])
         data = await read_review_basis(
             db, owner_id=uid, project_id=pid, version_id=work.current_version_id
         )

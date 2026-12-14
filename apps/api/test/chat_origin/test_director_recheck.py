@@ -2,8 +2,10 @@
 
 import base64
 import io
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 from PIL import Image
@@ -80,7 +82,7 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
         findings=[
             {
                 "kind": "observed_issue",
-                "category": "commitment",
+                "category": "correctness",
                 "channel": "pixels",
                 "frame_id": "F02",
                 "observed": "Missing payment confirmation",
@@ -99,15 +101,15 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
                 "category": "correctness",
                 "channel": "pixels",
                 "frame_id": "F01",
-                "observed": "A new spelling error",
-                "suggestion": "Correct spelling",
+                "observed": "Wrong price $42",
+                "suggestion": "Restore $24",
             }
         ],
     )
     model = AsyncMock(side_effect=[first, second, ContentReviewAnswer(), ContentReviewAnswer()])
     monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=model))
     await send("做一支能让人安心的宣传片，只看预览。", proposal("废弃的提案：悬疑开场。"))
-    feedback = "片头别紧张，价格保留。"
+    feedback = "片头别紧张，价格保留 $24。"
     await send(
         feedback,
         proposal(
@@ -134,7 +136,7 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
         tool("insert_text", {"text": "Receipt", "start_seconds": 0, "end_seconds": 2}),
         tool("preview", {}),
         tool("review_video", {}),
-        tool("insert_text", {"text": "Confimed", "start_seconds": 0, "end_seconds": 1}),
+        tool("insert_text", {"text": "$42", "start_seconds": 0, "end_seconds": 1}),
         tool("preview", {}),
         tool("review_video", {}),
         tool("review_video", {"refresh": True}),
@@ -157,9 +159,9 @@ async def test_review_wire_and_recheck_of_new_edit(database, monkeypatch, tmp_pa
         )
         assert "relative_to_voice_lu" in prompt and "peak_dbfs" in prompt
     assert "Missing payment confirmation" in str(wire(1)) and "Original voice" in str(wire(1))
-    assert "Confimed" in str(wire(1)) and "Confimed" not in str(wire(0))
+    assert "$42" in str(wire(1)) and "$42" not in str(wire(0))
     assert len([m for m in wire(1) if m["type"] == "image_url"]) == 1 + len(rendered[-1][1])
-    assert "A new spelling error" in str(llm.calls[-1]["messages"])
+    assert "Wrong price $42" in str(llm.calls[-1]["messages"])
     reviews = [c for c in calls_of(events[-1][1]["turn"]) if c.get("tool_name") == "review_video"]
     assert len(reviews) == 3 and all(not c.get("receipt") for c in reviews)
     assert reviews[-1]["status"] == "failed"
@@ -287,21 +289,16 @@ async def test_timed_words_reach_review_and_focus_cannot_replace_full_sample(dat
     assert '"commitments": null' in str(parts)
 
 
-async def test_export_cannot_substitute_previous_review_after_edits(database, monkeypatch):
+@pytest.fixture
+def draft_reviewer(monkeypatch):
     from app.models.schemas import MediaInput
-    from app.models.tables import ExportJob
-    from test.support.db_helpers import _create, _snapshots
 
-    uid = await _user(database)
-    pid = await _project(database, uid)
-    await _snapshots(database, uid)
-    _, original, _ = await _create(database, uid, pid)
     image = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,AA==")
 
     async def sample(previews, vid):
         return (image,), {
             "version_id": str(vid),
-            "sample_seconds": [0.5],
+            "sample_seconds": [1.5],
             "audio_available_to_model": False,
             "sheet_sha256": "a" * 64,
             "visual_evidence_mode": "contact_sheet",
@@ -313,6 +310,42 @@ async def test_export_cannot_substitute_previous_review_after_edits(database, mo
     monkeypatch.setattr("app.tools.video.preview.saved_preview_media", sample)
     model = AsyncMock(return_value=ContentReviewAnswer(verdict="ready"))
     monkeypatch.setattr(video_reviewer, "client", SimpleNamespace(generate_stream=model))
+    return model
+
+
+async def test_second_whole_review_of_same_cut_stops_polish(database, monkeypatch, draft_reviewer):
+    from test.support.db_helpers import _create, _snapshots
+
+    uid = await _user(database)
+    pid = await _project(database, uid)
+    await _snapshots(database, uid)
+    await _create(database, uid, pid)
+    draft_reviewer.return_value = ContentReviewAnswer(verdict="blocked", findings=[{
+        "kind": "observed_issue", "category": "commitment", "frame_id": "F01",
+        "observed": "Cards light up together.", "requirement": "Light up each card in turn.",
+        "suggestion": "Stagger the highlights.",
+    }])
+    llm, _ = await scripted_chat(database, monkeypatch, uid, pid, "Review the cut.", [
+        tool("review_video", {}), tool("review_video", {"refresh": True}),
+        tool("answer", {}, "The cards are easy to follow."),
+    ])
+    first, second = [json.loads(m["content"]) for m in llm.calls[-1]["messages"] if m.get("name") == "review_video"]
+    assert first["composition_version_id"] == second["composition_version_id"]
+    assert (first["review_round"], first["verdict"]) == (1, "needs_polish")
+    assert (second["review_round"], second["verdict"]) == (2, "ready")
+    assert not second["hard_defects"] and second["summary"] == "Cards light up together."
+    assert draft_reviewer.await_count == 2
+
+
+async def test_export_cannot_substitute_previous_review_after_edits(database, monkeypatch, draft_reviewer):
+    from app.models.tables import ExportJob
+    from test.support.db_helpers import _create, _snapshots
+
+    uid = await _user(database)
+    pid = await _project(database, uid)
+    await _snapshots(database, uid)
+    _, original, _ = await _create(database, uid, pid)
+    model = draft_reviewer
     llm, events = await scripted_chat(
         database,
         monkeypatch,
@@ -345,6 +378,65 @@ async def test_export_cannot_substitute_previous_review_after_edits(database, mo
     assert (
         str(current) in wire and str(original.id) in wire and '"audio_edit_changed": true' in wire
     )
+
+
+async def test_export_after_second_review_uses_latest_spot_preview(database, monkeypatch, draft_reviewer):
+    from app.models.tables import ExportJob, Message, Project, Wallet
+    from app.pipeline.export_jobs import _finish
+    from test.support.db_helpers import _create, _snapshots
+
+    uid = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
+    pid = await _project(database, uid)
+    await _snapshots(database, uid)
+    work, original, _ = await _create(database, uid, pid)
+    async with database.begin() as db:
+        db.add(Wallet(user_id=uid, balance=1000))
+
+    async def finish_render(receipt, **kwargs):
+        async with database.begin() as db:
+            job = await db.get(ExportJob, UUID(receipt.intent["export_job"]))
+            await _finish(db, job, await db.get(Project, pid), "succeeded",
+                          files={"video": "local://fixed.mp4", "video_sha256": "b" * 64},
+                          gate={"status": "passed", "video_sha256": "b" * 64})
+            return await db.get(Message, receipt.id, populate_existing=True)
+
+    monkeypatch.setattr("app.chat.editor_media.wait_for_media_result", finish_render)
+    draft_reviewer.side_effect = [
+        ContentReviewAnswer(verdict="blocked", findings=[{
+            "kind": "observed_issue", "category": "correctness", "frame_id": "F01",
+            "observed": problem, "suggestion": "Show the requested price of $24.",
+        }]) for problem in ("Missing required price", "Wrong price $42")
+    ]
+    title = {"scope": "clip", "clip_id": "clp_title"}
+    llm, events = await scripted_chat(
+        database, monkeypatch, uid, pid, "Review and fix the price to $24, then export the MP4.",
+        [
+            tool("preview", {}), tool("review_video", {}),
+            tool("edit_text", {**title, "text": "$42"}),
+            tool("preview", {}), tool("review_video", {}),
+            tool("edit_text", {**title, "text": "$24"}),
+            tool("export_video", {}),
+            tool("preview", {"ranges": [{"start_seconds": 1, "end_seconds": 3}]}),
+            tool("export_video", {}), tool("answer", {}, "Corrected and delivered."),
+        ],
+    )
+    assert draft_reviewer.await_count == 2
+    messages = llm.calls[-1]["messages"]
+    first, second = [json.loads(m["content"]) for m in messages if m.get("name") == "review_video"]
+    assert [first["review_round"], second["review_round"]] == [1, 2]
+    assert second["verdict"] == "blocked" and "export_video" in second["next"]
+    assert "Inspect actual preview evidence" in str(messages)
+    async with database() as db:
+        latest = (await db.get(Composition, work.id)).current_version_id
+        assert str(latest) not in {str(original.id), second["composition_version_id"]}
+        job = (await db.scalars(select(ExportJob))).one()
+        assert job.status == "succeeded" and job.version_id == latest
+        receipt = await db.get(Message, job.receipt_id)
+        assert receipt.intent["export_preview"]["composition_version_id"] == str(latest)
+        output = (await db.scalars(select(Output))).one()
+        assert output.composition_version_id == latest
+    turn = events[-1][1]["turn"]
+    assert turn["status"] == "completed" and turn["delivery"]["outputs"][0]["id"] == str(output.id)
 
 
 async def test_failed_review_followed_by_inspection_keeps_failure_and_real_draft(database, monkeypatch):

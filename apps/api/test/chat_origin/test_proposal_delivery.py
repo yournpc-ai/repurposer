@@ -1,12 +1,14 @@
 """Delivery failures through the Studio Chat protocol, including streamed text."""
 
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
 from sqlalchemy import select
 
 from app.chat.creative_review import from_message
-from app.models.tables import CreditTransaction, MediaJob, Message, User
+from app.models.schemas import MediaInput
+from app.models.tables import CreditTransaction, ExportJob, MediaJob, Message, Output, Project, User, Wallet
 from app.providers.llm.base import ToolGeneration
 from test.support.chat_http import scripted_chat, tool
 from test.support.db_helpers import _project, _user, full_api_client
@@ -25,6 +27,57 @@ def draft(content):
         {"document": {"title": "安心", "content": content}, "awaiting_approval": True},
         "请看[安心](#workbench:document/current)。",
     )
+
+
+@pytest.mark.parametrize("billing", ["auto", "ask"])
+async def test_approved_promo_delivers_mp4_with_account_billing(database, monkeypatch, billing):
+    from app.pipeline.export_jobs import _finish
+
+    uid = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": billing})
+    pid = await _project(database, uid)
+    async with database.begin() as db:
+        db.add(Wallet(user_id=uid, balance=1000))
+    image = MediaInput(type="image", mime="image/png", data_url="data:image/png;base64,AA==")
+    monkeypatch.setattr("app.tools.video.preview.saved_preview_media", AsyncMock(return_value=(
+        (image,), {"sheet_sha256": "c" * 64, "sample_seconds": [0], "audio_available_to_model": False},
+    )))
+
+    async def finish_render(receipt, **kwargs):
+        async with database.begin() as db:
+            job = await db.get(ExportJob, UUID(receipt.intent["export_job"]))
+            await _finish(db, job, await db.get(Project, pid), "succeeded",
+                          files={"video": "local://promo.mp4", "video_sha256": "b" * 64},
+                          gate={"status": "passed", "video_sha256": "b" * 64})
+            return await db.get(Message, receipt.id, populate_existing=True)
+
+    monkeypatch.setattr("app.chat.editor_media.wait_for_media_result", finish_render)
+    request = "帮弧光制作宣传片。"
+    await scripted_chat(database, monkeypatch, uid, pid, request, [draft(NEW)])
+    _, events = await scripted_chat(database, monkeypatch, uid, pid, "没问题，开始吧。", [
+        tool("update_steps", {"steps": [{"title": "剪辑", "status": "in_progress"},
+                                       {"title": "交片", "status": "pending"}]}),
+        tool("insert_text", {"text": "弧光", "start_seconds": 0, "end_seconds": 12}),
+        tool("preview", {}), tool("export_video", {}), tool("answer", {}, "成片已交付。"),
+    ])
+    turn = events[-1][1]["turn"]
+    async with database() as db:
+        review = from_message(await db.get(Message, UUID(turn["turn_id"])))
+        assert review.status == "approved" and review.basis.limit == "delivery"
+        assert review.goal["request"] == request and review.goal["wants_delivery"]
+        if billing == "ask":
+            assert turn["active_dock"]["approval"]
+            assert not await db.scalar(select(ExportJob.id))
+            assert not await db.scalar(select(CreditTransaction.id))
+            async with full_api_client(database, await db.get(User, uid)) as client:
+                response = await client.post(f"/api/v1/chat/messages/{turn['active_dock']['id']}/answer",
+                                             json={"kind": "option", "option_id": "approve"})
+                assert response.status_code == 200, response.text
+                turn = response.json()["turn"]
+        output = (await db.scalars(select(Output))).one()
+        assert [item["id"] for item in turn["delivery"]["outputs"]] == [str(output.id)]
+        assert not turn["delivery"].get("blocks")
+        assert all(step["status"] == "done" for step in turn["work"]["steps"])
+        assert turn["status"] == "completed" and not turn["active_dock"]
 
 
 @pytest.mark.parametrize(

@@ -623,6 +623,35 @@ async def test_observed_version_wire_allows_clarification_without_recreating_wor
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("timeline", ["empty", "recent_edit", "clips"])
+async def test_soft_landing_keeps_script_handoff_only_before_editing(timeline):
+    from copy import copy
+    from app.chat.prompts import assemble_video_round
+    from test.support.db_helpers import ScriptedToolClient
+
+    agent = copy(intent_router)
+    agent.turn_timeout_seconds = 30
+    agent.client = ScriptedToolClient([ToolGeneration(content="当前进度已保存。", tool_calls=[])])
+    snapshot = ContextSnapshot("", resources=(("work", _composition_resource()),) if timeline == "clips" else ())
+
+    def assemble(**facts):
+        return assemble_video_round({
+            **facts, "snapshot": snapshot,
+            "recent_edit": {"version_id": "saved"} if timeline == "recent_edit" else None,
+        })
+
+    async def execute(*args):
+        pytest.fail("A bare closing reply must not run a tool")
+
+    result = await agent.call_loop(execute, round_assembler=assemble, message="继续")
+    assert result.prose == "当前进度已保存。"
+    wire, = agent.client.calls
+    offered = {item["function"]["name"] for item in wire["tools"]}
+    assert offered == ({"answer", "ask_user", "export_video"} if timeline == "empty" else {"ask_user", "export_video"})
+    assert ("script handoff" in wire["messages"][-1]["content"]) == (timeline == "empty")
+
+
+@pytest.mark.asyncio
 async def test_failed_observations_stop_across_equivalent_arguments_and_other_reads():
     from copy import copy
     from types import SimpleNamespace

@@ -70,13 +70,14 @@ async def prepared_document_args(factory, project_id: UUID) -> dict:
         return {"material_asset_ids": [str(asset.id)]}
 
 
-async def _snapshots(factory, owner_id: UUID) -> None:
+async def _snapshots(factory, owner_id: UUID, project_id: UUID | None = None) -> None:
     async with factory() as db:
         db.add_all(
             [
                 SourceSnapshot(
                     id=IMG_SNAPSHOT,
                     owner_id=owner_id,
+                    origin_project_id=project_id,
                     kind="image",
                     storage_key="snapshots/img.png",
                     digest=IMG_DIGEST,
@@ -85,6 +86,7 @@ async def _snapshots(factory, owner_id: UUID) -> None:
                 SourceSnapshot(
                     id=AUDIO_SNAPSHOT,
                     owner_id=owner_id,
+                    origin_project_id=project_id,
                     kind="audio",
                     storage_key="snapshots/bed.wav",
                     digest=AUDIO_DIGEST,
@@ -105,18 +107,6 @@ async def _create(factory, owner_id: UUID, project_id: UUID, request_id=None, na
             request_id=request_id,
             name=name,
         )
-
-
-async def bind_export_request(db, project, opening, receipt):
-    """Give low-level job race fixtures the same source as an explicit chat export."""
-    from app.chat.creative_review import begin_review
-
-    review = await begin_review(db, project, opening, [], None)
-    assert review.can_make and review.basis.limit == "delivery"
-    review.file_request = opening.id
-    review.stamp(opening)
-    receipt.intent = {**receipt.intent, "file_request": str(opening.id)}
-    await db.flush()
 
 
 def client_for(database, uid: UUID) -> httpx.AsyncClient:

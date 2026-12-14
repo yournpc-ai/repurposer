@@ -170,7 +170,7 @@ def _video_material_tools() -> list[ChatTool]:
         ),
         ChatTool(
             name="freeze_director_ledger", terminal=False, batchable=True, params_model=DirectorLedger,
-            description="Save the agreed rhythm, visual anchor, scene material roles and reference findings in the project creative state before production.",
+            description="Save the agreed rhythm, visual anchor, scene material roles and reference findings. Can be batched with timeline edits.",
             presentation=NATIVE_PRESENTATION,
         ),
         ChatTool(
@@ -271,7 +271,7 @@ def _video_project_tools() -> list[ChatTool]:
         ),
         ChatTool(
             name="read_style_frame", terminal=False, params_model=ReadStyleFrameArgs,
-            description="Read the actual image and reusable drawing of a presented frame in this work before revising or producing it. Reading does not approve or reissue it.",
+            description="Read the actual image and reusable drawing of a presented frame when needed. Reading does not approve or reissue it.",
             presentation=NATIVE_PRESENTATION,
         ),
         ChatTool(

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.models.schemas import MessageFeedbackSummary, OutputResponse
+from app.models.schemas import MessageFeedbackSummary, OutputResponse, director_script_view
 from app.models.tables import Conversation, ExportJob, Message, MessageFeedback, Output
 
 
@@ -256,10 +256,11 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         if row.id == opening.id:
             continue
         for block in row.blocks or []:
-            if block.get("kind") == "director_script" and block.get("awaiting_approval"):
+            if block.get("kind") == "director_script":
+                block = director_script_view(block)
                 # Project separately from the signed document, including older invitations.
                 blockers = (intent.get("creative_review") or {}).get("unresolved")
-                if blockers:
+                if block.get("awaiting_approval") and blockers:
                     from app.chat.activity import sanitize_focus_text
 
                     questions = [sanitize_focus_text(q, max_len=240) for q in blockers if isinstance(q, str)]

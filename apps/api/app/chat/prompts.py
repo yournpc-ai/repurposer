@@ -373,7 +373,6 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     bare_production_feedback = (
         "你刚才只输出了过程说明而没有调用工具，成片尚未完成交付。"
         "请继续完成本轮目标，或说明确切的阻碍。"
-        "需要用户审阅完整稿件时，在正文呈稿后调用 answer。"
         if (
             wants_delivery
             and not draft_only
@@ -406,6 +405,20 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             **creative, "user_history": history if len(history) <= 12 else [history[0], *history[-11:]], "status": review.status, "production_allowed": review.can_make,
             "unresolved": review.unresolved,
         }
+        if review.status == "approved" and (
+            not facts.get("iteration") or facts.get("new_result_tool") == "record_creative_decision"
+        ):
+            for scope in ("approved", "style"):
+                proposal = creative.get(scope)
+                if proposal and proposal.get("frames"):
+                    context["creative_review"][scope] = {
+                        **proposal,
+                        "frames": [
+                            {"snapshot_id": f["snapshot_id"], "at_seconds": f["at_seconds"],
+                             "intent": f["intent"], "asset_ids": f.get("sources", [])}
+                            for f in proposal["frames"]
+                        ],
+                    }
         if review.pending and review.unresolved:
             context["creative_review"]["next_step"] = (
                 "Production is blocked. Do not announce production steps or record approval. "
@@ -487,7 +500,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         enforce_offered_tools=True,
         sensitive_tokens=tuple(facts.get("editor_labels", {})),
         project_reply=lambda text: project_editor_reply(text, facts.get("editor_labels", {}), user_text),
-        caller_state={"video_target": selected},
+        caller_state={"video_target": selected, "recent_edit": bool(recent)},
         invitation_tool="ask_user",
         missing_tool_feedback=bare_production_feedback,
         allow_bare_reply=bare_production_feedback is None,

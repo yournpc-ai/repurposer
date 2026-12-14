@@ -43,10 +43,7 @@ video_reviewer: Agent[ContentReviewAnswer] = Agent(
     name="video_reviewer",
     prompt="video/reviewer.j2",
     schema=ContentReviewAnswer,
-    system=(
-        "你是独立冷眼执行导演兼成片终审。严格对照用户全流程原话与拍板记录、原始素材底牌、实际渲染像素与宏观节奏/构图诊断，"
-        "判断施工成果是否按高标准兑现了用户想要的情绪、审美与成片完成度，给出诚实的 verdict（ready / needs_polish / blocked）与最高杠杆改法。只输出有效 JSON。"
-    ),
+    system="你是独立审片导演。从观众视角看片，用实际证据区分交付硬伤与创作建议。只输出有效 JSON。",
     temperature=0.2,
     assemble=_assemble_review,
     # Never degrade to storyboard-only review and then claim pixels were seen.

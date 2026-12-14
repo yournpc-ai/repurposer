@@ -26,7 +26,6 @@ def proposal(scope, title):
                 "title": title,
                 "content": beat + "\n\nHold the light. Let the sound fade.",
             },
-            "frame_quotes": [beat],
         },
         "Look at the light in [the opening](#workbench:document/current). How does this feel?",
     )
@@ -54,7 +53,8 @@ async def test_style_frame_studio(studio, monkeypatch, phone):
     await page.keyboard.press("Escape")
     await expect(page.get_by_role("dialog")).to_have_count(0)
     await expect(chat.get_by_role("button", name="Quote frame")).to_have_count(0)
-    await expect(chat.locator("figcaption")).to_have_text("The circle catches the last light.")
+    await expect(chat.locator("figcaption")).to_have_text("00:01 · Last light")
+    await expect(chat.locator("blockquote")).to_have_count(0)
     initial = next(m for m in await studio.messages() if m.blocks)
     sid = initial.blocks[0]["frames"][0]["snapshot_id"]
     studio.script(
@@ -69,8 +69,9 @@ async def test_style_frame_studio(studio, monkeypatch, phone):
         await expect(document).to_have_count(0)
         await page.get_by_role("button", name="the opening").last.click()
     await expect(document.locator("img")).to_be_visible()
-    await expect(document).to_contain_text("A single circle")
-    await expect(document.locator("figcaption")).not_to_contain_text("Around")
+    await expect(document.locator("figcaption")).to_have_text("00:01 · Last light")
+    await expect(document.locator("blockquote")).to_have_count(0)
+    await expect(page.get_by_text("A single circle", exact=False)).to_have_count(1)
     await studio.capture("joint", document)
     await expect(document.get_by_role("button", name="Quote frame")).to_have_count(0)
     if phone:

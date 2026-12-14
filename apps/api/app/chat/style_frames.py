@@ -17,7 +17,7 @@ from app.providers import storage
 from app.tools.video.preparation import store_source_bytes
 from app.tools.video.style_frames import (
     ReadStyleFrameArgs,
-    StyleFrameArgs,
+    StoredStyleFrame,
     drawing_digest,
     fixed_images,
     inspect_png,
@@ -51,7 +51,7 @@ async def check_receipt(db, project, snap):
         raise ValueError("Frame unavailable.")
     meta = (snap.meta or {}).get("proposal_frame") or {}
     frame = ProposalFrame.model_validate(meta.get("frame"))
-    args = StyleFrameArgs.model_validate(meta.get("drawing"))
+    args = StoredStyleFrame.model_validate(meta.get("drawing"))
     images = await fixed_images(db, project, args.asset_ids)
     if (
         frame.input_digest != drawing_digest(args, images)
@@ -108,9 +108,7 @@ async def ready_for_approval(db, project, proposal):
     frames = proposal.get("frames") or []
     for item in frames:
         try:
-            snap, opening, _ = await presented_frame(db, project, UUID(item["snapshot_id"]))
-            if item["snapshot_id"] not in (opening.intent or {}).get("frame_views", {}):
-                return False
+            snap, _, _ = await presented_frame(db, project, UUID(item["snapshot_id"]))
             if snap.meta["proposal_frame"]["frame"] != item:
                 return False
             await png_bytes(snap)
@@ -254,7 +252,6 @@ async def execute_style_frame(turn, args):
             if snap.meta["proposal_frame"]["work_id"] != str(turn.creative_review.basis.work_id):
                 raise ValueError("Select this frame's work first.")
             image = await asyncio.to_thread(inspect_png, await png_bytes(snap), drawing)
-            turn.__dict__.setdefault("seen_style_frames", set()).add(str(snap.id))
             payload = {"reference_only": str(snap.id), "drawing": drawing.model_dump(mode="json")}
         else:
             frame, image = await _draw(turn, args)

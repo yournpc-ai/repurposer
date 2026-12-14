@@ -26,7 +26,7 @@ def script(title, body):
     return tool(
         "answer",
         {"document": {"title": title, "content": body}, "awaiting_approval": True,
-         "frame_ids": ["receipt"], "frame_quotes": [body]},
+         "frame_ids": ["receipt"]},
         f"Review [{title}](#workbench:document/current).",
     )
 
@@ -56,7 +56,8 @@ async def test_home_nine_and_revised_documents(studio, monkeypatch):
     async with page.expect_file_chooser() as picker:
         await upload.click()
     await (await picker.value).set_files(files[:9])
-    await page.get_by_role("textbox").first.fill("帮 Loop Store 制作宣传片。")
+    request_text = "帮 Loop Store 制作宣传片。只要草稿，先别导出。"
+    await page.get_by_role("textbox").first.fill(request_text)
     await expect(page.locator('[data-slot="spinner"]')).to_have_count(0, timeout=20000)
     old = "The title lands on the first beat. Hold on the receipt."
     new = "The title fades in before the music. Hold on the receipt."
@@ -150,7 +151,7 @@ async def test_home_nine_and_revised_documents(studio, monkeypatch):
     for call, version in zip(model.await_args_list, versions[-2:], strict=True):
         parts = call.kwargs["messages"][1]["content"]
         assert str(version.id) in str(parts) and str(sid) in str(parts) and new in str(parts)
-        assert "安心是对的" in str(parts) and "帮 Loop Store 制作宣传片" in str(parts)
+        assert "安心是对的" in str(parts) and request_text in str(parts)
         assert sum(p["type"] == "image_url" for p in parts) >= 2
     assert "Missing receipt" in str(model.await_args_list[1].kwargs["messages"])
     await studio.capture("handoff", link)
@@ -173,6 +174,6 @@ async def test_home_nine_and_revised_documents(studio, monkeypatch):
     rows = await studio.messages()
     assert len({row.conversation_id for row in rows}) == 1
     assert [row.content for row in rows if row.role == "user"] == [
-        "帮 Loop Store 制作宣传片。", "安心是对的，但开头别让人紧张。", "可以。",
+        request_text, "安心是对的，但开头别让人紧张。", "可以。",
     ]
     studio.report["pg"].update(reviewed=[str(v.id) for v in versions[-2:]], player=str(comp.current_version_id))

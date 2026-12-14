@@ -9,9 +9,8 @@ import type { ProposalFrame } from "../domainTypes"
 
 type Surface = "chat" | "document" | "cover"
 
-export function StyleFrames({ frames, quotes, surface }: {
+export function StyleFrames({ frames, surface }: {
   frames?: ProposalFrame[]
-  quotes?: string[]
   surface: Surface
 }) {
   const workbench = useOptionalWorkbench()
@@ -21,17 +20,15 @@ export function StyleFrames({ frames, quotes, surface }: {
       key={frame.snapshot_id}
       frame={frame}
       surface={surface}
-      quote={quotes?.[index]}
       index={frames.length > 1 ? index + 1 : undefined}
       path={`/api/v1/chat/projects/${workbench.projectId}/style-frames/${frame.snapshot_id}`}
     />
   ))
 }
 
-function Frame({ frame, surface, quote, index, path }: {
+function Frame({ frame, surface, index, path }: {
   frame: ProposalFrame
   surface: Surface
-  quote?: string
   index?: number
   path: string
 }) {
@@ -149,9 +146,12 @@ function Frame({ frame, surface, quote, index, path }: {
             className="block size-full object-contain" />}
         </button>
       )}
-      <figcaption className="mt-2 text-xs leading-relaxed text-muted-foreground">
+      <figcaption
+        className="mx-auto mt-2 truncate text-xs text-muted-foreground"
+        style={{ maxWidth: dimensions.maxWidth }}
+        title={frame.intent}
+      >
         {frame.intent}
-        {quote && <blockquote>{quote}</blockquote>}
       </figcaption>
       {open && <MediaLightbox
         data={{ kind: "image", url, aspect, title: name, id: frame.snapshot_id, slotId: frame.snapshot_id, downloadName: name + ".png" }}

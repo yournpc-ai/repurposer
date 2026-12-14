@@ -1558,7 +1558,7 @@ class InstantiateTemplateArgs(BaseModel):
 
 EDITOR_TOOLS = (
     _editor_tool(
-        "export_video", "Only on an explicit file request, export the selected previewed version as a formal 1080p MP4 to Chat. Creative approval authorizes the draft only.",
+        "export_video", "Deliver the selected previewed version as a 1080p MP4 in Chat. Approved new films include export unless limited to a draft. Billing follows user settings.",
         ExportVideoArgs, "exportVideo",
     ),
     _editor_tool(

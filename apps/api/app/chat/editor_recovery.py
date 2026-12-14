@@ -235,7 +235,7 @@ async def attach_workbench_link(turn, message, *, completed):
     review_pending = False
     failed = getattr(turn, "_draft_review_failed", False)
     review = getattr(turn, "creative_review", None)
-    file_pending = bool(export or (review and review.file_request and review.can_make))
+    file_pending = bool(export or (review and review.can_make and review.goal.get("wants_delivery")))
     status = []
     zh = _prefers_zh(turn.text)
     title = getattr(turn.project, "title", None)

@@ -561,12 +561,12 @@ async def test_interrupted_turn_without_committed_edits_freezes_steps_and_writes
         and "按节奏拆出八个镜头的骨架" in str(m.get("content", ""))
         for m in resume_wire
     )
-    # A legacy goal without an explicit file request preserves the brief, not export permission.
+    # An interrupted commission keeps its delivery goal across a continuation.
     async with database() as db:
         conv_after = await db.get(Conversation, conv_id)
         proj_after = await db.get(Project, project_id)
         goal_after = (conv_after.context or {}).get("working_context", {}).get("active_goal", {})
-        assert goal_after.get("wants_delivery") is False
+        assert goal_after.get("wants_delivery") is True
         assert "kaggle.com" in (goal_after.get("request") or "")
         assert proj_after.title != "继续"
         assert conv_after.title != "继续"

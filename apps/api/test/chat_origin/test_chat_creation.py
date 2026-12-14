@@ -665,7 +665,7 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
     async with database() as db:
         owner = await db.get(User, owner_id)
 
-    words = "明确跳过审稿，直接做一个 13 秒三幕深色发布动效短片"
+    words = "明确跳过审稿，直接做一个 13 秒三幕深色发布动效短片，只要初稿"
     scripted = ScriptedToolClient(
         [
             ToolGeneration(content="", tool_calls=[ToolCall(id="direct", name="record_creative_decision",

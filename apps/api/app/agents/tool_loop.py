@@ -1272,13 +1272,18 @@ class ToolLoopAgent:
                 or deadline_red
                 or (self.max_iterations >= 8 and iteration == self.max_iterations - 1)
             )
-            if soft_landing and self.per_tool_breaker:
+            caller = assembled.caller_state or {}
+            has_timeline = bool(
+                version_saved or caller.get("recent_edit") or (caller.get("video_target") or {}).get("clip_count")
+            )
+            if soft_landing and (self.per_tool_breaker or has_timeline):
+                closing_tools = ("export_video", "ask_user") if has_timeline else ("answer", "ask_user", "export_video")
                 round_tools = [
                     t for t in round_tools
-                    if t.name in ("answer", "ask_user", "export_video") and t.name not in tripped_tools
+                    if t.name in closing_tools and t.name not in tripped_tools
                 ]
             # The editor owns video_target even while creating the first draft.
-            thinking = "video_target" in (assembled.caller_state or {})
+            thinking = "video_target" in caller
             effective_system = assembled.system
             wire_system = "\n".join([effective_system, *system_supplements])
             base_messages[0] = {"role": "system", "content": wire_system}
@@ -1296,20 +1301,22 @@ class ToolLoopAgent:
                         "已有初稿时，把必要局改合并提交，给最新版本留出审片、导出或用户授权的时间。"
                     )})
             if soft_landing:
-                wrap_hint = (
-                    "[System notice] This turn is wrapping up now — do not attempt further timeline edits. "
-                    "Reply concisely in the user's language like a senior creative editor: summarize what is "
-                    "already saved or delivered on the current version, honestly note anything remaining or blocked, "
-                    "use answer with the complete document for a script handoff. Never claim an unattached "
-                    "draft or assume permission to export. Call ask_user only if missing/inaccessible "
-                    "materials require the user's decision."
-                    if round_tools
-                    else (
-                        "[System notice] This turn is wrapping up now. Do not call any tools. "
-                        "Reply concisely in the user's language like a senior creative editor: summarize what is "
-                        "already saved or delivered on the current version, state clearly what remains (if anything), "
-                        "and give one concrete next-step reply."
+                wrap_hint = "[System notice] This turn is wrapping up now. Do not attempt further timeline edits. "
+                if not round_tools:
+                    wrap_hint += "Do not call any tools. "
+                elif has_timeline:
+                    wrap_hint += (
+                        "For a delivery request, use export_video if the current cut is ready and still undelivered. "
+                        "Otherwise reply directly. Use ask_user only for a missing user decision. "
                     )
+                else:
+                    wrap_hint += (
+                        "Use answer with the complete document for a script handoff. "
+                        "Call ask_user only if missing materials require the user's decision. "
+                    )
+                wrap_hint += (
+                    "Reply concisely in the user's language. Describe what is actually saved or delivered "
+                    "on the current version and what remains or is blocked."
                 )
                 shared = [*shared, {"role": "user", "content": wrap_hint}]
             history_messages = list(history.messages)

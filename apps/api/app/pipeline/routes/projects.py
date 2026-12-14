@@ -30,6 +30,7 @@ from app.models.schemas import (
     ProjectResponse,
     ProjectResultsResponse,
     ProjectUpdate,
+    director_script_view,
 )
 from app.models.tables import (
     Asset,
@@ -834,7 +835,7 @@ async def get_project_workbench(
         .order_by(Message.created_at.desc(), Message.seq.desc())
     )
     documents = [
-        block for blocks in rows for block in blocks
+        director_script_view(block) for blocks in rows for block in blocks
         if block.get("kind") == "director_script" and block.get("id") and block.get("content")
     ]
 

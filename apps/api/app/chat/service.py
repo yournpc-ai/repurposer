@@ -2008,15 +2008,14 @@ async def prepare_chat_turn(
             or (prev_interrupted and is_continuation_utterance(request.message))
         )
     )
-    if asks_for_export(request.message) and not pending and review.basis.limit == "delivery":
-        review.file_request = user_message.id
-        inherited = False
-    elif not inherited or review.basis.limit != "delivery":
-        review.file_request = None
-    if not review.file_request and review.basis.limit == "delivery":
-        review.basis.limit = "preview"
-    goal = previous if inherited else {"request": request.message, "delivered": False}
-    working["active_goal"] = {**goal, "wants_delivery": bool(review.file_request)}
+    requested = asks_for_export(request.message) and not pending
+    goal = previous if inherited and not requested else {"request": request.message, "delivered": False}
+    working["active_goal"] = {
+        **goal,
+        "wants_delivery": review.basis.limit == "delivery" and (
+            requested or inherited or review.status in {"approved", "direct"}
+        ),
+    }
     review.goal = working["active_goal"]
     review.stamp(user_message)
     store_working_context(conversation, working)

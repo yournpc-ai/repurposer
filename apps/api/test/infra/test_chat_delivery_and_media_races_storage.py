@@ -350,6 +350,8 @@ async def test_export_quote_replay_competing_openings_and_stop(database, monkeyp
             await submit(competing)
         assert await db.scalar(select(func.count()).select_from(ExportJob)) == 1
         assert await db.scalar(select(func.count()).select_from(CreditTransaction).where(CreditTransaction.kind == "hold")) == 1
+        user.settings = {"confirm_execution": "ask"}
+        await db.commit()
         _, newer, _ = await apply_composition_edits(db, owner_id=owner, composition_id=comp.id,
             base_version_id=version.id, ops=[set_intent("Updated while exporting")])
         assert newer.id != version.id
@@ -369,7 +371,7 @@ async def test_export_quote_replay_competing_openings_and_stop(database, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_auto_account_needs_permission_for_unrequested_export(database, monkeypatch):
+async def test_auto_account_exports_only_the_observed_version(database, monkeypatch):
     from app.chat.editor import ExportVideoArgs
 
     monkeypatch.setattr(editor_media, "AsyncSessionLocal", database)
@@ -387,17 +389,19 @@ async def test_auto_account_needs_permission_for_unrequested_export(database, mo
         conversation = Conversation(user_id=owner, project_id=project_id)
         db.add(conversation)
         await db.commit()
-        opening = await service._create_message(db, conversation.id, "user", "How long is this MP4?")
+        opening = await service._create_message(db, conversation.id, "user", "就按这个做")
         opening.turn_state = "in_flight"
         await db.commit()
         turn = SimpleNamespace(project=project, user_id=owner, turn_id=opening.id,
                                conversation_id=conversation.id, _video_base_ref=ref,
                                _editor_last_preview={**ref, "sheet_sha256": "a" * 64})
-        receipt = await editor_media.submit_editor_media(
-            turn, "export_video", ExportVideoArgs(), comp, version, "unrequested-export",
-        )
-        assert receipt.question
+        with pytest.raises(ValueError, match="observed version"):
+            await editor_media.submit_editor_media(turn, "export_video", ExportVideoArgs(), comp, version, "unseen")
         assert not await db.scalar(select(CreditTransaction.id).where(CreditTransaction.kind == "hold"))
+        turn._editor_last_preview["model_media"] = ["video"]
+        receipt = await editor_media.submit_editor_media(turn, "export_video", ExportVideoArgs(), comp, version, "seen")
+        assert not receipt.question and receipt.intent["export_job"]
+        assert await db.scalar(select(func.count()).select_from(CreditTransaction).where(CreditTransaction.kind == "hold")) == 1
 
 
 @pytest.mark.asyncio

@@ -85,7 +85,7 @@ export type WorkbenchOpenTarget =
   | { tab: "sounds"; title?: string }
   | { tab: "document"; documentId: string; title?: string }
 
-export interface RegisteredMarkdownDocument extends Pick<DirectorScriptBlock, "frames" | "frame_quotes" | "review_scope"> {
+export interface RegisteredMarkdownDocument extends Pick<DirectorScriptBlock, "frames" | "review_scope"> {
   id: string
   title: string
   subtitle?: string
@@ -101,7 +101,6 @@ export function scriptDocument(block: DirectorScriptBlock): RegisteredMarkdownDo
     content: block.content,
     awaitingApproval: block.awaiting_approval,
     frames: block.frames,
-    frame_quotes: block.frame_quotes,
     review_scope: block.review_scope,
   }
 }
@@ -447,8 +446,7 @@ export function WorkbenchProvider({
     const previous = documentsRef.current.get(doc.id)
     if (previous && previous.content === doc.content && previous.title === doc.title &&
         previous.subtitle === doc.subtitle && previous.frames === doc.frames &&
-        previous.frame_quotes === doc.frame_quotes && previous.review_scope === doc.review_scope &&
-        previous.awaitingApproval === doc.awaitingApproval) return
+        previous.review_scope === doc.review_scope && previous.awaitingApproval === doc.awaitingApproval) return
     documentsRef.current = new Map(documentsRef.current).set(doc.id, doc)
     setLiveDocuments(documentsRef.current)
     setOpenArtifacts((prev) => {

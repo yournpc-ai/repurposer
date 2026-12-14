@@ -37,7 +37,7 @@ from app.models.tables import (
     SourceSnapshot,
 )
 from app.providers import storage
-from app.providers.llm.base import LLMError
+from app.providers.llm.base import LLMError, bind_reasoning_effort
 from app.tools.video.contact_sheet import (
     SheetPage,
     build_comparison_sheet,
@@ -710,6 +710,21 @@ def _motion_sampling_facts(
     }
 
 
+def _minor_highlight_shift(observed: str) -> bool:
+    # Only an explicit offset measures drift. A short recheck window does not.
+    shift = re.search(
+        r"(?:高亮|highlight\w*)[^\d.,，。！？\n]{0,32}(\d*\.?\d+)\s*"
+        r"(毫秒|秒|ms|s(?:ec(?:onds?)?)?)(?![a-z])(?:\s+(?:early|late|ahead|behind))?",
+        observed, re.I,
+    )
+    if not shift or not re.search(
+        r"[早晚慢快]|提前|[滞落延]后|延迟|偏[差移]|误差|相差|lag|lead|delay|offset|off by|early|late|ahead|behind",
+        shift[0], re.I,
+    ):
+        return False
+    return float(shift[1]) < (500 if shift[2].lower() in {"ms", "毫秒"} else 0.5)
+
+
 def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
     """Server owns evidence identity, coverage and severity ceilings on both paths."""
     fps = float(_fps(spec))
@@ -738,7 +753,7 @@ def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
             t = sum(window) / 2
         if t is not None and (not window or not window[0] <= t <= window[1]):
             window = (max(0, t - .35), min(duration, t + .35))
-        category = item.category or ("correctness" if item.kind == "observed_issue" else "upgrade")
+        category = item.category or "upgrade"
         reference = comparisons.get(item.style_id, {})
         unsupported = (
             item.style_id is not None and (
@@ -759,28 +774,34 @@ def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
             row = {"frame_id": item.frame_id, "channel": item.channel,
                    "observed": "Requested evidence was unavailable.",
                    "suggestion": "Verify the missing modality before drawing a conclusion."}
-        if category == "commitment" and not item.requirement:
-            category = "unknown"
-        if item.kind == "aesthetic_suggestion" and category in ("correctness", "commitment"):
+        # A difference from the planned staging is advisory. Hard requirements
+        # and missing key actions are reported as correctness issues.
+        if category == "commitment" or (
+            category == "correctness" and (item.kind == "aesthetic_suggestion" or _minor_highlight_shift(item.observed))
+        ):
             category = "upgrade"
-        hard = category in ("correctness", "commitment")
         active = _active_clip_facts(spec, point["frame"]) if "frame" in point else []
         clip = next((c for c in active if c["clip_id"] == item.clip_id), None)
         findings.append({
             **row, **point, "category": category, "time_seconds": t,
-            "kind": "observed_issue" if hard else "aesthetic_suggestion",
+            "kind": "observed_issue" if category == "correctness" else "aesthetic_suggestion",
             "clip_id": item.clip_id if clip else None,
             "object_id": item.object_id if clip and clip["object_id"] == item.object_id else None,
             "recheck_seconds": list(window) if window else None,
         })
-    defects = [f for f in findings if f["kind"] == "observed_issue"]
+    defects = [f for f in findings if f["category"] == "correctness"]
     upgrades = [f for f in findings if f["category"] == "upgrade"]
     gaps = [f for f in findings if f["category"] == "unknown"]
-    verdict = "ready"
     if defects:
         verdict = "blocked"
-    elif upgrades and review_round == 1 and answer.verdict != "ready":
+    elif review_round >= 2:
+        verdict = "ready"
+        if upgrades and not summary:
+            summary = upgrades[0]["observed"]
+    elif upgrades and answer.verdict != "ready":
         verdict = "needs_polish"
+    else:
+        verdict = "ready"
     return {
         "verdict": verdict, "summary": summary, "findings": findings,
         "hard_defects": defects, "director_upgrades": upgrades[:3],
@@ -1295,21 +1316,22 @@ async def review_video(
     }
     try:
         await report_progress("review")
-        answer = await video_reviewer.call(
-            requirements=req_json,
-            source_materials=json.dumps(manifest, ensure_ascii=False),
-            review_round=1,
-            output_facts=json.dumps({k: output_facts[k] for k in ("output_id", "composition_version_id",
-                                                                 "duration_frames", "fps")}),
-            storyboard=json.dumps(execution, ensure_ascii=False),
-            presentation_mode=_presentation_mode(args),
-            editorial_rhythm=json.dumps(rhythm, ensure_ascii=False, separators=(",", ":")),
-            frame_facts=_frame_facts(frames, spec),
-            deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
-            motion_review=json.dumps({"access": access, "sequence": motion_sampling}, ensure_ascii=False),
-            previous_review_facts=json.dumps(_previous_review_facts(previous_report), ensure_ascii=False),
-            frames=media,
-        )
+        with bind_reasoning_effort("low"):
+            answer = await video_reviewer.call(
+                requirements=req_json,
+                source_materials=json.dumps(manifest, ensure_ascii=False),
+                review_round=1,
+                output_facts=json.dumps({k: output_facts[k] for k in ("output_id", "composition_version_id",
+                                                                     "duration_frames", "fps")}),
+                storyboard=json.dumps(execution, ensure_ascii=False),
+                presentation_mode=_presentation_mode(args),
+                editorial_rhythm=json.dumps(rhythm, ensure_ascii=False, separators=(",", ":")),
+                frame_facts=_frame_facts(frames, spec),
+                deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
+                motion_review=json.dumps({"access": access, "sequence": motion_sampling}, ensure_ascii=False),
+                previous_review_facts=json.dumps(_previous_review_facts(previous_report), ensure_ascii=False),
+                frames=media,
+            )
     except LLMError as exc:
         raise ReviewAttemptFailed(previous_report=previous_report) from exc
     report = _build_review_report(
@@ -1613,22 +1635,23 @@ async def run_preview_director_review(
 
     try:
         await report_progress("review")
-        answer = await video_reviewer.call(
-            requirements=req_json,
-            source_materials=json.dumps(source_materials, ensure_ascii=False) if source_materials else "null",
-            review_round=max(1, int(review_round)),
-            output_facts=json.dumps(output_facts, ensure_ascii=False),
-            storyboard=json.dumps(execution, ensure_ascii=False),
-            presentation_mode=visual_evidence_mode,
-            editorial_rhythm=json.dumps(macro_rhythm, ensure_ascii=False, separators=(",", ":")),
-            frame_facts=json.dumps(sample_index, ensure_ascii=False),
-            deterministic_checks=json.dumps(det_checks, ensure_ascii=False),
-            motion_review=json.dumps({"access": access}, ensure_ascii=False),
-            previous_review_facts=(
-                json.dumps(previous_review_facts, ensure_ascii=False) if previous_review_facts else "null"
-            ),
-            frames=list(media),
-        )
+        with bind_reasoning_effort("low"):
+            answer = await video_reviewer.call(
+                requirements=req_json,
+                source_materials=json.dumps(source_materials, ensure_ascii=False) if source_materials else "null",
+                review_round=max(1, int(review_round)),
+                output_facts=json.dumps(output_facts, ensure_ascii=False),
+                storyboard=json.dumps(execution, ensure_ascii=False),
+                presentation_mode=visual_evidence_mode,
+                editorial_rhythm=json.dumps(macro_rhythm, ensure_ascii=False, separators=(",", ":")),
+                frame_facts=json.dumps(sample_index, ensure_ascii=False),
+                deterministic_checks=json.dumps(det_checks, ensure_ascii=False),
+                motion_review=json.dumps({"access": access}, ensure_ascii=False),
+                previous_review_facts=(
+                    json.dumps(previous_review_facts, ensure_ascii=False) if previous_review_facts else "null"
+                ),
+                frames=list(media),
+            )
     except LLMError:
         return None
 

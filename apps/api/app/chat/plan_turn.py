@@ -15,7 +15,6 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.tool_loop import (
-    BatchDeclared,
     ReadExecuting,
     TerminalRefusal,
     ToolObservation,
@@ -282,7 +281,6 @@ class PlanTurn:
         self.observed_windows: set[tuple[UUID, tuple[float, ...]]] = set()
         self.reference_windows: dict[UUID, list[tuple[float, float, float]]] = {}
         self.observed_assets: dict[UUID, UUID] = {}
-        self._freeze_group: str | None = None
         # Turn state (filled by the assembly below and the executions):
         from app.chat.conversation_context import context_items, working_context
         for entry in context_items(getattr(conversation, "context", None)):
@@ -757,7 +755,6 @@ class PlanTurn:
         PERCEPTION call short-circuits the seats above: reads are dispatched
         to the family registry and ride back as a ToolObservation (the loop
         iterates — 终态工具一调即停 covers the terminal tools only)."""
-        from app.agents.tool_progress import current_group_id
         from app.chat.editor import EDITOR_NAMES, WRITE_TOOLS, execute_editor
 
         delivered = bool((getattr(self, "_editor_delivery", None) or {}).get("delivered_to_chat"))
@@ -783,17 +780,7 @@ class PlanTurn:
                 if name == "review_video" and not params.output_id and not params.at_seconds:
                     self._draft_review_failed = True
                 return ToolObservation(error, ok=False)
-            if self._freeze_group and self._freeze_group == current_group_id() and name in WRITE_TOOLS:
-                return ToolObservation("Write in a new response after the director ledger freeze.", ok=False)
         first_write = name in WRITE_TOOLS and not getattr(self, "_timeline_has_clips", False)
-        if first_write and getattr(self, "creative_review", None) and self.creative_review.status == "approved":
-            for scope in ("approved", "style"):
-                for frame in ((self.creative_facts or {}).get(scope) or {}).get("frames", []):
-                    if frame["snapshot_id"] not in getattr(self, "seen_style_frames", set()):
-                        return ToolObservation(
-                            f"Read approved shot {frame['snapshot_id']} with read_style_frame before the first edit. "
-                            "Carry its composition and source choices into the film.", ok=False, persist=False,
-                        )
         if first_write and self.pending_q is not None:
             return ToolObservation("Resolve the pending creative choices before saving the first version.", ok=False)
         if name == "update_focus":
@@ -1470,7 +1457,7 @@ class PlanTurn:
         review = getattr(self, "creative_review", None)
         if (not review or not params.document) and (error := self._document_feedback(prose, params)):
             return error
-        if (params.frame_ids or params.review_scope == "style" or params.frame_quotes) and not (review and params.document):
+        if (params.frame_ids or params.review_scope == "style") and not (review and params.document):
             return "Attach the frames to this work's document."
         if review:
             from app.chat.creative_review import present, proposal_material, record_decision
@@ -2230,16 +2217,15 @@ async def run_plan_turn(
                     missing_tool_feedback=None,
                     allow_bare_reply=True,
                 )
-        # Two distinct directions plus one correction. A Studio run otherwise spent
-        # nine minutes iterating on a single highlight without handing back a shot.
-        if len(getattr(turn, "frame_candidates", ())) >= 3:
-            assembly = replace(assembly, tools=[t for t in assembly.tools if t.name != "render_style_frame"])
         if recovered_gate_images and facts.get("iteration", 0) == 0:
             assembly = replace(assembly, media=(*assembly.media, *recovered_gate_images))
         target = (assembly.caller_state or {}).get("video_target") or {}
         turn._video_preview_style = target.get("composition_style_input")
         turn._video_base_ref = target.get("base_ref")
         turn._timeline_has_clips = bool(target.get("clip_count"))
+        if (turn._timeline_has_clips or (turn.creative_review and turn.creative_review.can_make)
+                or len(getattr(turn, "frame_candidates", ())) >= 3):
+            assembly = replace(assembly, tools=[t for t in assembly.tools if t.name != "render_style_frame"])
         try:
             model_name = get_llm_client().model
         except Exception:  # noqa: BLE001
@@ -2273,13 +2259,6 @@ async def run_plan_turn(
 
     available_tools = [*intent_router.tools, *context_tools]
 
-    async def observe_batch(event):
-        if isinstance(event, BatchDeclared):
-            turn._freeze_group = next((member.group_id for member in event.members
-                                       if member.tool_name == "freeze_director_ledger"), None)
-        if on_loop_event is not None:
-            await on_loop_event(event)
-
     result = await intent_router.call_loop(
         turn.execute,
         dialogue=dialogue,
@@ -2291,7 +2270,7 @@ async def run_plan_turn(
         on_tool_call=on_tool_call,
         on_tool_ready=on_tool_ready,
         on_interim_prose=interim_prose_hook,
-        on_loop_event=observe_batch,
+        on_loop_event=on_loop_event,
         should_stop_rejection=video_rejection_stop,
         reuse_observation=turn.observed_source,
         refresh_context=context_reader,

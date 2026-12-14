@@ -433,14 +433,15 @@ def test_autonomous_promo_export_and_internal_error_filters():
     from app.chat.turn_tools import PLAN_READ_TOOLS
     from app.chat.video_turn_seats import asks_for_export
 
-    assert asks_for_export("给oxvalue制作一条宣传片") is False
-    assert asks_for_export("新品发布：https://agent.oxvalue.ai/") is False
-    assert asks_for_export("Make a launch video for OxValue") is False
+    for words in ("给oxvalue制作一条宣传片", "新品发布：https://agent.oxvalue.ai/", "帮 xx 制作宣传片",
+                  "Make a launch video for OxValue", "make a promo video", "制作成片", "Make a video using my take.mp4"):
+        assert asks_for_export(words)
     for words in ("请导出 MP4。", "我要成片", "交付正式文件", "Send me the MP4.", "Export this video.", "帮 https://example.com，做片并导出。", "下载这个视频",
                   "把这版导出成 MP4", "做完发我一个 MP4 文件", "导出吧", "Export again"):
         assert asks_for_export(words)
     for words in ("先只要初版，不要导出", "文案写「导出 MP4」", "取消导出", "How do I export this?", "Don't send me an MP4",
-                  "制作成片", "片尾展示导出视频按钮", "请展示导出 MP4 的流程", "Click export this file", "Make a video using my take.mp4",
+                  "制作宣传片，先别导出", "做宣传片，只要脚本", "Make a promo video, script only", "Make a promo video, draft only",
+                  "片尾展示导出视频按钮", "请展示导出 MP4 的流程", "Click export this file",
                   "结尾请说下载这个 App", "Make a promo for Download the App", "字幕写导出 MP4"):
         assert not asks_for_export(words)
     assert asks_for_export("How long is this MP4?") is False
@@ -560,6 +561,15 @@ def test_projector_sweep_settles_all_parallel_active_activities():
     assert len(swept) == 2
     assert all(frame.status == "failed" for frame in swept)
     assert not projector.has_active()
+
+
+def test_natural_whole_script_approvals():
+    from app.chat.video_turn_seats import approves_review
+
+    for reply in ("开始制作", "开始剪", "开剪！", "就按这个做", "没问题开始吧", "没问题，开始吧。", "拍板"):
+        assert approves_review(reply)
+    for reply in ("可以，但是改第一幕。", "开始剪之前先改文案", "暂时别开剪", "拍板了吗？"):
+        assert not approves_review(reply)
 
 
 def test_selected_creative_choices_alone_set_editor_guards():

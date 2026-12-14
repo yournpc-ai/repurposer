@@ -8,7 +8,7 @@ from PIL import Image
 from test.support.chat_http import tool
 
 
-def drawing(portrait=False, color="#275e68", asset=None):
+def drawing(portrait=False, color="#275e68", asset=None, intent="00:01 · Last light"):
     w, h = (540, 960) if portrait else (960, 540)
     source = """
 export function render({ctx2d: c, width: w, height: h, assetMeta}) {
@@ -25,7 +25,7 @@ export function render({ctx2d: c, width: w, height: h, assetMeta}) {
             "width": w,
             "height": h,
             "at_seconds": 1.5,
-            "intent": "The circle catches the last light.",
+            "intent": intent,
             "kind": "canvas2d",
             "asset_ids": [str(asset)] if asset else [],
             "source": source,

@@ -63,7 +63,6 @@ async def load_references(db, owner_id, dossier, *, supports_images=True):
     if not project or project.user_id != owner_id:
         raise ValueError("Unrelated project.")
     proposal = await db.get(Message, UUID(ref["message_id"]))
-    quotes = ref["document"].get("frame_quotes") or []
     selected = [0] if len(frames) == 1 else [0, len(frames) - 1]
     rows = dossier["style_references"] = []
     images = []
@@ -97,7 +96,6 @@ async def load_references(db, owner_id, dossier, *, supports_images=True):
                 or meta["base_version_id"] != ref["base_version_id"]
                 or meta["frame"] != frame
                 or ref["document"]["frames"][i] != frame
-                or sid not in (opening.intent or {}).get("frame_views", {})
             ):
                 continue
             data = await asyncio.to_thread(_bounded_png, await png_bytes(snap), drawing)
@@ -105,8 +103,6 @@ async def load_references(db, owner_id, dossier, *, supports_images=True):
             # Never replace an inaccessible or corrupt approved image with another proposal.
             continue
         row.update(status="attached", sent_sha256=hashlib.sha256(data).hexdigest())
-        if i < len(quotes):
-            row["quote_index"] = i
         images.append(
             MediaInput(
                 type="image",
@@ -130,8 +126,7 @@ def _locate(row, dossier, execution, spec):
     ref = dossier["commitments"][row["scope"]]
     i = row["document_frame_index"]
     frame = ref["frames"][i]
-    quote = ref["document"]["frame_quotes"][i] if "quote_index" in row else ""
-    phrase = _normalize(quote + " " + frame["intent"])
+    phrase = _normalize(frame["intent"])
     sources = set(frame["sources"])
     planned = row["planned_seconds"]
     candidates = []

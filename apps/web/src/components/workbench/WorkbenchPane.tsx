@@ -1138,7 +1138,6 @@ function MarkdownArtifactView({
   subtitle,
   content,
   frames,
-  frame_quotes,
 }: RegisteredMarkdownDocument) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
@@ -1306,7 +1305,7 @@ function MarkdownArtifactView({
           {subtitle && !content.includes(subtitle) ? (
             <p className="-mt-1 mb-2 text-xs text-muted-foreground">{subtitle}</p>
           ) : null}
-          <StyleFrames frames={frames} quotes={frame_quotes} surface="document" />
+          <StyleFrames frames={frames} surface="document" />
           <Streamdown mode="static" components={markdownComponents}>
             {content}
           </Streamdown>
@@ -2085,7 +2084,7 @@ export function WorkbenchPane({
         ) : activeArtifact.kind === "markdown" ? (
           <MarkdownArtifactView key={activeArtifact.id} id={activeArtifact.id} title={activeArtifact.title}
             subtitle={activeArtifact.subtitle} content={activeArtifact.content}
-            frames={activeArtifact.frames} frame_quotes={activeArtifact.frame_quotes} />
+            frames={activeArtifact.frames} />
         ) : activeArtifact.kind === "asset" ? (
           <AssetArtifactView assetId={activeArtifact.assetId} />
         ) : activeArtifact.kind === "skill" ? (

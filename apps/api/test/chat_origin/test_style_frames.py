@@ -58,7 +58,7 @@ def setup(database, monkeypatch, *calls):
 
 
 @pytest.mark.parametrize("missing", [True, False])
-async def test_broken_or_unseen_image_cannot_approve(database, monkeypatch, tmp_path, missing):
+async def test_approval_checks_frame_bytes_without_requiring_visibility(database, monkeypatch, tmp_path, missing):
     owner = await _user(database)
     project = await _project(database, owner)
     other = await _project(database, owner)
@@ -111,14 +111,15 @@ async def test_broken_or_unseen_image_cannot_approve(database, monkeypatch, tmp_
         llm._generations.extend(
             [
                 tool("insert_text", {"text": "Sun", "start_seconds": 0, "end_seconds": 3}),
-                tool("answer", {}, "Please reopen the picture."),
+                tool("answer", {}, "The picture is missing." if missing else "The opening is saved."),
             ]
         )
         events = await post_chat(client, project, "可以")
         decision = await db.get(Message, UUID(events[-1][1]["turn_id"]))
         assert decision.intent["frame_feedback"]["frame_ids"] == [sid]
-        assert not from_message(decision).can_make
-        for table in (Composition, Output, CreditTransaction, ExportJob, MediaJob):
+        assert from_message(decision).can_make is not missing
+        assert (await db.scalar(select(Composition.id)) is None) == missing
+        for table in (Output, CreditTransaction, ExportJob, MediaJob):
             assert await db.scalar(select(table.id)) is None
     async with database() as db, full_api_client(database, await db.get(User, stranger)) as foreign:
         assert (await foreign.get(url)).status_code == 404
@@ -340,39 +341,31 @@ async def test_stop_offering_redraw_after_three_candidates(database, monkeypatch
         assert "answer" in names(llm.calls[3])
 
 
-@pytest.mark.parametrize("changed", [None, "script", "blocker", "scope"])
-async def test_quote_retry_uses_accepted_model_prose(database, monkeypatch, tmp_path, changed):
+@pytest.mark.parametrize("variant", ["joint", "blocker", "style"])
+async def test_frame_and_invitation_submitted_once(database, monkeypatch, tmp_path, variant):
     renders = fake_png(monkeypatch, tmp_path)
     owner = await _user(database)
     project = await _project(database, owner)
-    first = replace(invite(), content=(
-        "Hold on the last ray of light. [Sun](#workbench:document/current) "
-        "Does the quiet opening work? Approve the script to start the preview."
-    ))
-    first.tool_calls[0].arguments["frame_quotes"] = ["The last ray of light"]
-    retry = replace(invite(), content="Watch the light fade in [Sun](#workbench:document/current). Shall I cut a preview?")
-    args = retry.tool_calls[0].arguments
-    args["frame_quotes"] = ["Hold for two beats."]
-    if changed == "script":
-        args["document"]["content"] = "Open on the ocean. Hold for two beats."
-        retry = replace(retry, content="Open on the ocean. [Sun](#workbench:document/current) Shall I make this cut?")
-    elif changed == "blocker":
+    words = "Make a short film."
+    proposal = invite("style" if variant == "style" else "script")
+    args = proposal.tool_calls[0].arguments
+    prose = "Watch the light fade in [Sun](#workbench:document/current). Say the word and I'll cut and deliver the film."
+    if variant == "blocker":
         args["unresolved"] = ["Which release date is correct?"]
-        retry = replace(retry, content="Before we proceed, which release date is correct? [Sun](#workbench:document/current)")
-    elif changed == "scope":
-        args["review_scope"] = "style"
-        retry = replace(retry, content="Do you like this palette? [Sun](#workbench:document/current) I'll draft the script next.")
-    setup(database, monkeypatch, drawing(), first, retry)
+        prose = "Which release date should close [Sun](#workbench:document/current)?"
+    elif variant == "style":
+        words = "Please propose the opening style first."
+        prose = "How does this light feel for [Sun](#workbench:document/current)? I'll draft the script next."
+    llm = setup(database, monkeypatch, drawing(), replace(proposal, content=prose))
     async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
-        words = "Please propose the opening style first." if changed == "scope" else "Make a short film."
         events = await post_chat(client, project, words)
         turn = events[-1][1]["turn"]
         entry, = turn["delivery"]["blocks"]
         block = entry["block"]
-        expected = retry.content.replace("document/current", "document/" + block["id"])
+        expected = prose.replace("document/current", "document/" + block["id"])
+        assert len(llm.calls) == 2 and len(renders) == len(block["frames"]) == 1
+        assert block["content"] == args["document"]["content"]
         assert turn["final_reply"]["text"] == expected
-        assert "resubmitted" not in str(events)
-        assert block["frame_quotes"] == args["frame_quotes"] and len(renders) == 1
         row = await db.get(Message, UUID(entry["message_id"]))
         review = from_message(row)
         assert row.content == expected and review.pending.document_id == block["id"]
@@ -382,26 +375,19 @@ async def test_quote_retry_uses_accepted_model_prose(database, monkeypatch, tmp_
         assert history.json()["turns"][-1]["final_reply"]["text"] == expected
 
 
-async def test_quote_repair_requires_model_to_write_final_prose(database, monkeypatch, tmp_path):
-    """A malformed intermediate retry cannot supply the final invitation."""
+async def test_malformed_document_still_needs_final_prose(database, monkeypatch, tmp_path):
     fake_png(monkeypatch, tmp_path)
     owner = await _user(database)
     project = await _project(database, owner)
-    first = replace(invite(), content=(
-        "我把最后一道光写进了[完整编导稿](#workbench:document/current)。音乐停在这一拍。"
-    ))
-    first.tool_calls[0].arguments["frame_quotes"] = ["Not in the document"]
     invalid = tool("answer", {
         "awaiting_approval": True, "document": {"content": "缺少标题"},
-    }, "无效重试。回复「可以」，我就开始制作预览。")
+    }, "无效重试。")
     retry = replace(invite(), content="")
-    retry.tool_calls[0].arguments["frame_quotes"] = ["Hold for two beats."]
     final = replace(invite(), content=(
         "我把最后一道光写进了[完整编导稿](#workbench:document/current)。"
-        "如果这一拍合适，回我一句可以，我就按这个节奏剪预览。想让光多停一会儿也可以告诉我。"
+        "这一拍你觉得合适，我就按稿剪完交片。想让光多停一会儿也可以告诉我。"
     ))
-    final.tool_calls[0].arguments["frame_quotes"] = ["Hold for two beats."]
-    setup(database, monkeypatch, drawing(), first, invalid, retry, final)
+    setup(database, monkeypatch, drawing(), invalid, retry, final)
     async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
         events = await post_chat(client, project, "给品牌做宣传片。")
         view = events[-1][1]["turn"]

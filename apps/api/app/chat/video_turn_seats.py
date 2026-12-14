@@ -270,8 +270,8 @@ async def _review_saved_draft(turn, args):
             if whole_attempt > 2:
                 return ToolObservation(
                     "Whole review limit reached for this cut. Stop polishing. "
-                    "Use preview(inspect_seconds=...) for any necessary spot check, "
-                    "then answer with the saved preview and concrete caveats.",
+                    "Preview any final correction on the latest version, then use export_video "
+                    "for delivery or return the preview for a draft-only request.",
                     ok=False,
                 )
             turn._whole_review_attempts = {**counts, str(work.id): whole_attempt}
@@ -389,7 +389,7 @@ async def _review_saved_draft(turn, args):
         changes["same_time_pixel_hash_matches"] = {
             sec: pixels[sec] == prior_pixels[sec] for sec in pixels if sec in prior_pixels
         }
-    review_round = 2 if execution.get("changes") else previous.get("round", 1)
+    review_round = 2 if whole_attempt == 2 or execution.get("changes") else previous.get("round", 1)
     report = await run_preview_director_review(
         requirements=dossier,
         spec=spec,
@@ -459,9 +459,9 @@ async def _review_saved_draft(turn, args):
     }
     if whole_attempt == 2:
         payload["next"] = (
-            "Final whole review for this turn. Stop polishing. Only correct proven factual or technical "
-            "errors or explicit requirement violations, then inspect the affected moments with preview "
-            "and answer with the saved preview and remaining limitations. Local checks cannot clear export."
+            "Final whole review. Stop polishing. Fix only confirmed hard defects and preview the "
+            "affected moments on the latest version. Use export_video for delivery or return the "
+            "preview for a draft-only request. Mention any remaining limitations."
         )
     return ToolObservation(json.dumps(payload, ensure_ascii=False))
 
@@ -1086,7 +1086,7 @@ def guard_statements(request, decisions, opened_at):
 
 
 def asks_for_new_video(text: str) -> bool:
-    """A production brief selects the creative workflow, never a file permission."""
+    """Recognize a commission for a new video."""
     return bool(re.search(
         r"新品发布|(?:制作|生成|创作|做)(?:一[条个部支段]|个)?[^。！？\n]{0,20}(?:宣传片|发布片|短片|广告片|演示片|视频|成片)|"
         r"\b(?:make|create|produce|generate)\s+(?:a|an|the)?\s*(?:[a-z0-9_-]+\s+){0,4}(?:promo|launch|product|marketing|brand)?\s*(?:video|film|commercial|trailer)\b",
@@ -1094,10 +1094,17 @@ def asks_for_new_video(text: str) -> bool:
     ))
 
 
+def script_only_request(text: str) -> bool:
+    return bool(re.search(
+        r"只(?:看|要|写).{0,12}(?:脚本|文案|编导稿)|\b(?:script only|only (?:the |a )?script)\b",
+        text, re.I,
+    ))
+
+
 def asks_for_export(text: str) -> bool:
-    """Conservative file requests in user speech. Discard links, quoted copy and examples."""
+    """New films include delivery by default. Ignore links, quoted copy and examples."""
     words = re.sub(r'https?://[^\s，。！？]+|\x60[^\x60]*\x60|“[^”]*”|「[^」]*」|"[^"]*"|[\w.-]+\.mp4\b', ' ', text, flags=re.I)
-    if draft_only_request(words) or re.search(
+    if draft_only_request(words) or script_only_request(words) or re.search(
         r"多少|多久|多长|如何|怎样|怎么|是否|如果|能否|报价|费用|多少钱|[?？]|"
         r"(?:功能|演示|点击|按钮|展示|文案|字幕|教程|流程|示范|示例).{0,8}(?:导出|交付|下载)|"
         r"(?:导出|下载).{0,8}(?:按钮|功能|选项|流程|说明|界面|教程)|"
@@ -1107,7 +1114,7 @@ def asks_for_export(text: str) -> bool:
         words, re.I,
     ):
         return False
-    return bool(re.search(
+    return asks_for_new_video(words) or bool(re.search(
         r"(?:^|[，,。！!\s]|请|帮我|给我|直接|再|并|后|现在|需要|确认|可以|完成|做完|重新|继续|然后|就|要|去|和|这版|这一版|成片|定稿|视频)"
         r"(?:导出(?:$|[，。！,!.\s]|吧|来|为|成|这|该|当前|视频|影片|正式|成片|文件|mp4|高清|最终|一份)|"
         r"交付(?:$|[，。！,!.\s]|给我|视频|成片|正式|文件|mp4)|下载(?:这版|(?:这个?|该)?(?:视频|成片|文件|mp4|正式))|"
@@ -1141,9 +1148,12 @@ async def preceding_delivery(db, conversation_id, opening):
 
 
 def approves_review(text: str) -> bool:
-    return bool(re.fullmatch(r"(?:好[的啊]?|可以|批准|通过|同意|继续(?:制作)?|按这个(?:方案|稿子)?做|开工|"
-                             r"ok(?:ay)?|yes|approved|go ahead|proceed|looks good)(?:[，, ]+(?:继续|开工|做吧|go ahead))?[.!。！]?",
-                             text.strip(), re.I))
+    return bool(re.fullmatch(
+        r"(?:好[的啊]?|可以|批准|通过|同意|继续(?:制作)?|(?:就)?按这个(?:方案|稿子)?做|开工|"
+        r"开始(?:制作|剪辑?)吧?|开剪吧?|拍板|没问题[，, ]*开始吧|"
+        r"ok(?:ay)?|yes|approved|go ahead|proceed|looks good)(?:[，, ]+(?:继续|开工|做吧|开始制作|开剪|go ahead))?[.!。！]?",
+        text.strip(), re.I,
+    ))
 
 
 def is_continuation_utterance(text: str) -> bool:

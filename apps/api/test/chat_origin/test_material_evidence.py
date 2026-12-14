@@ -354,7 +354,7 @@ async def test_text_windows_roles_versions_and_permissions(database, monkeypatch
         [
             read(
                 "compare",
-                {"asset_id": str(doc), "text_sha256": digest, "offset": len(original) - 13},
+                {"asset_id": str(doc), "layer": "extracted_text", "text_sha256": digest, "offset": len(original) - 13},
                 {"asset_id": str(doc), "layer": "edited"},
                 {"asset_id": str(library)},
             ),
@@ -389,6 +389,7 @@ async def test_text_windows_roles_versions_and_permissions(database, monkeypatch
     assert assets[str(failed)]["evidence"]["status"] == "failed"
     assert assets[str(pending)]["evidence"]["status"] == "pending"
     excerpt = assets[str(doc)]["evidence"]
+    assert excerpt["layer"] == "extracted_text"
     assert excerpt["truncated"] and excerpt["next_offset"] == len(excerpt["text"])
     assert excerpt["text_sha256"] == digest and excerpt["total_chars"] == len(original)
     assert "source ending" not in str(first)

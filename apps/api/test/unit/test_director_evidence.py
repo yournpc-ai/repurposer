@@ -68,13 +68,21 @@ def screen(case):
     [
         ("wrong_price", "correctness", "word_axis", "blocked"),
         ("old_ui", "correctness", "pixels", "blocked"),
-        ("missing_button", "commitment", "pixels", "blocked"),
-        ("distraction", "commitment", "pixels", "blocked"),
-        ("missing_hold", "commitment", "timeline", "blocked"),
+        ("missing_button", "correctness", "pixels", "blocked"),
+        ("distraction", "commitment", "pixels", "needs_polish"),
+        ("missing_hold", "commitment", "timeline", "needs_polish"),
+        ("逐卡点亮改为整体亮", "commitment", "pixels", "needs_polish"),
+        ("字幕高亮比词轴晚 0.3 秒", "commitment", "word_axis", "needs_polish"),
+        ("字幕高亮提前了 0.49 秒", "correctness", "word_axis", "needs_polish"),
+        ("字幕高亮落后0.3秒", "correctness", "word_axis", "needs_polish"),
+        ("Subtitle highlighting lags by 320 ms", "correctness", "pixels", "needs_polish"),
+        ("Subtitle highlight is 0.3s late", "correctness", "word_axis", "needs_polish"),
+        ("Highlighted price at 0.3s is $42 instead of $24", "correctness", "pixels", "blocked"),
+        ("镜头推近稍慢", "preference", "timeline", "ready"),
         ("contrast", "correctness", "pixels", "blocked"),
         ("occlusion", "correctness", "pixels", "blocked"),
         ("music_masking", "unknown", "signal", "ready"),
-        ("missed_revision", "commitment", "pixels", "blocked"),
+        ("missed_revision", "correctness", "pixels", "blocked"),
         ("unheard", "correctness", "audio", "ready"),
         ("continuous_motion", "correctness", "video", "ready"),
         ("preference", "preference", "pixels", "ready"),
@@ -93,6 +101,7 @@ async def test_observation_scope_and_triage(monkeypatch, case, category, channel
         "suggestion": "Recheck this moment",
         "impact": "Checkout unclear",
         "preserve": "Voice",
+        "recheck_seconds": [3.1, 3.3],
     }
     answer = ContentReviewAnswer(verdict="blocked", findings=[finding] if category else [])
     client = AsyncMock(return_value=answer)
@@ -126,10 +135,15 @@ async def test_observation_scope_and_triage(monkeypatch, case, category, channel
     if verdict == "blocked":
         assert result["hard_defects"][0]["frame"] == 96
         assert result["hard_defects"][0]["preserve"] == "Voice"
+        assert (await run_preview_director_review(**kwargs, review_round=2))["verdict"] == "blocked"
     if case in ("music_masking", "unheard", "continuous_motion"):
         assert result["evidence_gaps"] and not result["hard_defects"]
-    if case == "polish":
-        assert (await run_preview_director_review(**kwargs, review_round=2))["verdict"] == "ready"
+    if verdict == "needs_polish":
+        assert not result["hard_defects"]
+        assert result["director_upgrades"][0]["kind"] == "aesthetic_suggestion"
+        second = await run_preview_director_review(**kwargs, review_round=2)
+        assert second["verdict"] == "ready" and not second["hard_defects"]
+        assert second["director_upgrades"][0]["observed"] == case
     if case == "clean":
         assert not result["findings"]
         client.return_value = ContentReviewAnswer(summary="我听过全片，旁白很清晰。")

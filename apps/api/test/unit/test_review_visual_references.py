@@ -7,10 +7,15 @@ from uuid import uuid4
 
 import pytest
 from PIL import Image
+from pydantic import ValidationError
 
+from app.chat.style_frames import check_receipt
+from app.models.tables import SourceSnapshot
 from app.tools.video.review import ContentReviewAnswer, _judgment
 from app.tools.video.review_evidence import focus_times
 from app.tools.video.review_style import append_references, load_references
+from app.tools.video.style_frames import StyleFrameArgs, drawing_digest
+from test.support.style_frames import drawing
 
 SPEC = {"fps": {"num": 30, "den": 1}, "duration_frames": 300, "tracks": []}
 INDEX = {"F01": {"time_seconds": 4, "frame": 120}, "VIDEO": {}}
@@ -38,7 +43,7 @@ DOSSIER = {
 @pytest.mark.parametrize(
     "status, result, fid, reason, expected",
     [
-        ("attached", "departure", "F01", "Receipt appears at checkout", "blocked"),
+        ("attached", "departure", "F01", "Receipt appears at checkout", "needs_polish"),
         ("attached", "departure", "F88", "Invented frame", "ready"),
         ("attached", "departure", "VIDEO", "No timed shot", "ready"),
         ("attached", "departure", "F01", "", "ready"),
@@ -79,7 +84,8 @@ def test_style_defect_requires_observed_corresponding_shot(status, result, fid, 
     access = {"audio_available_to_model": False, "style_references": [dict(REF, status=status)]}
     report = _judgment(answer, INDEX, SPEC, access, dossier=DOSSIER)
     assert report["verdict"] == expected
-    assert bool(report["hard_defects"]) == (expected == "blocked")
+    assert not report["hard_defects"]
+    assert bool(report["director_upgrades"]) == (expected == "needs_polish")
     if result == "waived":
         assert report["style_comparisons"][0]["result"] == "waived"
         for author, quote in [("initial", "留白"), ("later", "keep it")]:
@@ -91,6 +97,30 @@ def test_style_defect_requires_observed_corresponding_shot(status, result, fid, 
                 ]
                 == "unknown"
             )
+
+
+@pytest.mark.asyncio
+async def test_short_titles_for_new_frames_preserve_existing_receipts():
+    raw = drawing(intent="光" * 120).tool_calls[0].arguments
+    args = StyleFrameArgs.model_validate(raw)
+    legacy = {**raw, "intent": args.intent + "。"}
+    with pytest.raises(ValidationError, match="intent"):
+        StyleFrameArgs.model_validate(legacy)
+
+    project = SimpleNamespace(id=uuid4(), user_id=uuid4())
+    snap = SourceSnapshot(
+        id=uuid4(), owner_id=project.user_id, origin_project_id=project.id,
+        kind="image", digest="a" * 64,
+    )
+    original = args.model_copy(update={"intent": legacy["intent"]})
+    frame = {
+        "snapshot_id": str(snap.id), "digest": snap.digest, "kind": "illustration",
+        "at_seconds": args.at_seconds, "intent": legacy["intent"],
+        "input_digest": drawing_digest(original, {}),
+    }
+    snap.meta = {"proposal_frame": {"drawing": legacy, "frame": frame}}
+    receipt, stored = await check_receipt(None, project, snap)
+    assert receipt.intent == stored.intent == legacy["intent"]
 
 
 def test_location_uses_execution_even_when_voice_competes_for_budget():
@@ -147,7 +177,7 @@ async def test_approval_budget_small_large_and_missing(monkeypatch):
     async def read(db, project, sid, **kwargs):
         i = list(blobs).index(str(sid))
         meta = {"proposal_frame": {"work_id": "work", "base_version_id": None, "frame": frames[i]}}
-        opening = SimpleNamespace(id="turn", intent={"frame_views": blobs})
+        opening = SimpleNamespace(id="turn")
         return (
             SimpleNamespace(meta=meta, id=sid),
             opening,

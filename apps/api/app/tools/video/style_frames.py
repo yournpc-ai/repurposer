@@ -35,8 +35,8 @@ class StyleFrameArgs(BaseModel):
     )
     intent: str = Field(
         min_length=1,
-        max_length=500,
-        description="Caption in the user's language. Identify the moment, visual focus and reason.",
+        max_length=120,
+        description="用对话语言写极简单行短标题，如「00:05 · 开场提问与估值引擎」。不要写长段构图说明或复述聊天正文。",
     )
     kind: Literal["html", "svg", "canvas2d", "webgl"]
     source: str = Field(
@@ -64,6 +64,12 @@ class StyleFrameArgs(BaseModel):
         ):
             raise ValueError("Use each listed image by its exact ID in the drawing.")
         return self
+
+
+class StoredStyleFrame(StyleFrameArgs):
+    """Read older drawings with their original caption intact for digest checks."""
+
+    intent: str = Field(min_length=1, max_length=500)
 
 
 class ReadStyleFrameArgs(BaseModel):
