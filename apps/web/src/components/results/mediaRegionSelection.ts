@@ -17,5 +17,5 @@ export interface MediaRegionSelectionControl {
   onChange: (value: MediaRegionSelection) => void
   onReselect: () => void
   onCancel: () => void
-  onDone: () => void
+  onDone: (selection?: MediaRegionSelection) => void
 }

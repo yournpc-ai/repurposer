@@ -375,8 +375,9 @@
 .ui-th-user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .ui-th-user__bubble { position: relative; max-width: 80%; margin: 0; padding: 8px 14px; border-radius: calc(var(--aui-radius-lg) + 6px); background: var(--chip, var(--muted)); color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ui-th-user__text { margin: 0; }
+.ui-th-user__bubble:not(.ui-th-user__bubble--expanded) .ui-th-user__text { max-height: 152px; overflow: hidden; }
 .ui-th-user__bubble--collapsible { cursor: pointer; }
-.ui-th-user__bubble--collapsed .ui-th-user__text { max-height: 152px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%); mask-image: linear-gradient(to bottom, #000 62%, transparent 100%); }
+.ui-th-user__bubble--collapsed .ui-th-user__text { -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%); mask-image: linear-gradient(to bottom, #000 62%, transparent 100%); }
 .ui-th-user__more { display: flex; align-items: center; justify-content: center; gap: 3px; padding-top: 6px; padding-bottom: 1px; font-size: 11px; line-height: 1; font-weight: 500; color: var(--muted-foreground); transition: color 150ms ease; }
 .ui-th-user__bubble--collapsible:hover .ui-th-user__more { color: var(--foreground); }
 .ui-th-user__files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 80%; margin: 0; padding: 0; list-style: none; }

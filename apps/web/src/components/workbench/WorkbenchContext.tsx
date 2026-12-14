@@ -58,6 +58,14 @@ export type WorkbenchArtifact =
     }
   | {
       key: string
+      kind: "frame"
+      snapshotId: string
+      title?: string
+      width?: number | null
+      height?: number | null
+    }
+  | {
+      key: string
       kind: "skill"
       skillVersionId: string
       title?: string
@@ -312,6 +320,7 @@ function artifactToTab(artifact: WorkbenchArtifact | null): WorkbenchTab {
     case "markdown":
       return "player"
     case "asset":
+    case "frame":
       return "inspector"
     case "skill":
       return "slots"

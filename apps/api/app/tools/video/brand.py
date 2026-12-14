@@ -390,13 +390,17 @@ async def analyze_brand(
         ],
         "dominant_color_evidence": color_evidence,
     }
+    from app.providers.llm.base import bind_reasoning_effort
     from app.tools.video.brand_agent import brand_profile_agent
 
-    extraction = await brand_profile_agent.call(
-        brief_json=json.dumps(brief.model_dump(mode="json"), ensure_ascii=False),
-        evidence_json=json.dumps(evidence, ensure_ascii=False),
-        images=images,
-    )
+    # Structured brand fact extraction reads citable lines + measured hex swatches;
+    # keep reasoning bounded so Composer's xhigh setting doesn't burn 2-3 minutes here.
+    with bind_reasoning_effort("low"):
+        extraction = await brand_profile_agent.call(
+            brief_json=json.dumps(brief.model_dump(mode="json"), ensure_ascii=False),
+            evidence_json=json.dumps(evidence, ensure_ascii=False),
+            images=images,
+        )
     profile = build_brand_profile(
         extraction,
         snapshots=snapshots,

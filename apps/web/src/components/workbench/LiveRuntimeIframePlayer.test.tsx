@@ -129,15 +129,14 @@ it("mounts a scripts-only preview at frame zero, ignores the letterbox and cites
   expect(command.point).toEqual({ x: 0.2, y: 0.25 })
   expect(transport.post.mock.lastCall?.[1]).toBe("*")
   await transport.send({ type: "hit_result", request_id: command.request_id, hit: object })
-  const outline = screen.getAllByText("0s · Selection 1")[0].parentElement!
+  const outline = screen.getAllByText(/0s · Selection 1 · \d+×\d+ \(\d+,\d+\)/)[0].parentElement!
   expect([outline.style.left, outline.style.top, outline.style.width, outline.style.height])
     .toEqual(["12.5%", "25%", "50%", "37.5%"])
-  fireEvent.click(screen.getByRole("button", { name: "Reference 0s · Selection 1 in chat" }))
   expect(app.onCite).toHaveBeenCalledOnce()
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{
     type: "runtime_object", target: { ...original, frame: 0, ...object },
   }])
-  expect(app.editor.current!.getSubmitText()).toContain("@0s · Selection 1")
+  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selection 1 · \d+×\d+ \(\d+,\d+\)/)
 })
 
 it("inserts a reverse drag into the composer as one region with all overlapping targets", async () => {
@@ -161,7 +160,7 @@ it("inserts a reverse drag into the composer as one region with all overlapping 
   }
   await transport.send({ type: "box_result", request_id: command.request_id, hits: [object, background] })
   expect(app.onCite).toHaveBeenCalledOnce()
-  expect(app.editor.current!.getSubmitText()).toContain("@0s · Selected region")
+  expect(app.editor.current!.getSubmitText()).toMatch(/@0s · Selected region · \d+×\d+ \(\d+,\d+\)/)
   expect(app.onChange.mock.lastCall?.[1]).toEqual([expect.objectContaining({
     target: { ...original, frame: 0, ...object, bbox: command.box },
     additionalTargets: [{ ...original, frame: 0, ...background, bbox: command.box }],
@@ -180,12 +179,11 @@ it("drops a late hit after changing the mounted version and content digest", asy
   const current = runtime(app.frame(), revision)
   await current.send({ type: "ready" })
   await old.send({ type: "hit_result", request_id: request.request_id, hit: object })
-  expect(screen.queryByRole("button", { name: "Reference 0s · Selection 1 in chat" })).toBeNull()
   expect(app.onCite).not.toHaveBeenCalled()
   await clickPoint(surface("point"), 210, 220)
   const [newRequest] = current.requests("hit_test")
   await current.send({ type: "hit_result", request_id: newRequest.request_id, hit: object })
-  fireEvent.click(screen.getByRole("button", { name: "Reference 0s · Selection 1 in chat" }))
+  expect(app.onCite).toHaveBeenCalledOnce()
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { ...revision, frame: 0, ...object } }])
 })
 
@@ -217,7 +215,6 @@ it("selects the parked title frame and starts playback from zero", async () => {
   await clickPoint(surface("point"), 90, 170)
   const [hit] = transport.requests("hit_test")
   await transport.send({ type: "hit_result", request_id: hit.request_id, hit: object })
-  fireEvent.click(screen.getByRole("button", { name: "Reference 0.4s · Selection 1 in chat" }))
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { frame: 12 } }])
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Play draft" })) })
   const [, start] = transport.requests("seek")
@@ -263,7 +260,6 @@ it("advances playback through acknowledged, serial seeks and stops the clock on 
   await clickPoint(surface("point"), 210, 220)
   const [lookup] = transport.requests("hit_test")
   await transport.send({ type: "hit_result", request_id: lookup.request_id, hit: object })
-  fireEvent.click(screen.getByRole("button", { name: "Reference 1.5s · Selection 1 in chat" }))
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { ...original, frame: 45, ...object } }])
 })
 
@@ -284,7 +280,6 @@ it("keeps the visual draft selectable when audio preparation fails", async () =>
   const [lookup] = transport.requests("hit_test")
   expect(lookup.point).toEqual({ x: 0.5, y: 0.5 })
   await transport.send({ type: "hit_result", request_id: lookup.request_id, hit: object })
-  fireEvent.click(screen.getByRole("button", { name: "Reference 0s · Selection 1 in chat" }))
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { ...original, frame: 0, ...object } }])
 })
 
@@ -305,7 +300,6 @@ it("stops the playing clock and waits for an in-flight seek before querying the 
   await transport.send({ type: "seeked", request_id: seek.request_id, frame: seek.frame })
   const [lookup] = transport.requests("hit_test")
   await transport.send({ type: "hit_result", request_id: lookup.request_id, hit: object })
-  fireEvent.click(screen.getByRole("button", { name: "Reference 0.1s · Selection 1 in chat" }))
   expect(app.onChange.mock.lastCall?.[1]).toMatchObject([{ target: { ...original, frame: 3, ...object } }])
   await advance(500)
   expect(transport.requests("seek")).toHaveLength(1)

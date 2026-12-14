@@ -2046,7 +2046,7 @@ class ToolLoopAgent:
                 # here would double the non-routed read's speech and leak
                 # interim_prose words back into the ledger (regression caught by
                 # test_read_observation_continues_the_loop_and_keeps_speech).
-                speech = _compose_speech(
+                composed_speech = _compose_speech(
                     speech_parts if not tool.terminal else [*speech_parts, invitation or prose]
                 )
                 if parallel_params and not read_results:
@@ -2087,7 +2087,7 @@ class ToolLoopAgent:
                     outcome = read_results[call_id]
                 else:
                     outcome = await _execute_call(execute, iteration=iteration, call_id=call_id,
-                        name=dispatch_name, params=params, speech=speech, group_id=group_id, on_loop_event=on_loop_event)
+                        name=dispatch_name, params=params, speech=composed_speech, group_id=group_id, on_loop_event=on_loop_event)
                 if isinstance(outcome, ToolObservation):
                     if tool.terminal:
                         raise RuntimeError(
@@ -2136,7 +2136,7 @@ class ToolLoopAgent:
                         batch_observations.append((params, outcome))
                     if outcome.stop_after_observation:
                         if media_group and parallel_params:
-                            paused_member = LoopResult(prose=speech, tool_name=dispatch_name, params=params,
+                            paused_member = LoopResult(prose=composed_speech, tool_name=dispatch_name, params=params,
                                                        iterations=iteration + 1, calls=calls)
                             continue
                         if group_id:
@@ -2145,7 +2145,7 @@ class ToolLoopAgent:
                                 await remember(remaining, wire_calls[call_index]["id"], ToolObservation(
                                     "Not executed. The turn paused for user input.", ok=False))
                         return _finish(LoopResult(
-                            prose=speech, tool_name=dispatch_name, params=params,
+                            prose=composed_speech, tool_name=dispatch_name, params=params,
                             iterations=iteration + 1, calls=calls,
                         ))
                     if not outcome.ok and not parallel_params:
@@ -2218,7 +2218,7 @@ class ToolLoopAgent:
                     await _emit(on_loop_event, TerminalAccepted(tool_name=dispatch_name))
                     return _finish(
                         LoopResult(
-                            prose=speech,
+                            prose=composed_speech,
                             tool_name=dispatch_name,
                             params=params,
                             iterations=iteration + 1,

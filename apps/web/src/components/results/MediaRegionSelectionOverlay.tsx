@@ -20,10 +20,14 @@ export function MediaRegionSelectionOverlay({
   videoRef,
   mediaRef,
   control,
+  mode = "box",
+  autoCommit = false,
 }: {
   videoRef?: RefObject<HTMLVideoElement | null>
   mediaRef?: RefObject<HTMLVideoElement | HTMLImageElement | null>
   control: MediaRegionSelectionControl
+  mode?: "box" | "point"
+  autoCommit?: boolean
 }) {
   const { t } = useTranslation()
   const overlayRef = useRef<HTMLDivElement>(null)
@@ -33,6 +37,7 @@ export function MediaRegionSelectionOverlay({
   const [content, setContent] = useState<PixelRect>({ x: 0, y: 0, width: 0, height: 0 })
   const [draft, setDraft] = useState<PixelRect | null>(null)
   const [draftSelection, setDraftSelection] = useState<MediaRegionSelection | null>(null)
+  const [stageHovered, setStageHovered] = useState(false)
 
   const getMediaElement = useCallback(
     () => mediaRef?.current ?? videoRef?.current ?? null,
@@ -108,6 +113,23 @@ export function MediaRegionSelectionOverlay({
     event.stopPropagation()
     if ("pause" in media) media.pause()
     mediaTimeRef.current = "currentTime" in media ? media.currentTime : 0
+    if (mode === "point") {
+      const boxSize = Math.max(4, Math.min(content.width, content.height) * 0.02)
+      const half = boxSize / 2
+      const x = Math.max(0, Math.min(content.width - boxSize, point.x - half))
+      const y = Math.max(0, Math.min(content.height - boxSize, point.y - half))
+      const selection = makeMediaRegionSelection({
+        viewportRect: { x, y, width: boxSize, height: boxSize },
+        viewportSize: { width: content.width, height: content.height },
+        sourceSize,
+        mediaTimeSeconds: mediaTimeRef.current,
+      })
+      if (selection) {
+        control.onChange(selection)
+        if (autoCommit) control.onDone(selection)
+      }
+      return
+    }
     pointerIdRef.current = event.pointerId
     originRef.current = point
     setDraft({ x: point.x, y: point.y, width: 0, height: 0 })
@@ -145,6 +167,7 @@ export function MediaRegionSelectionOverlay({
     event.stopPropagation()
     if (draftSelection && draftSelection.sourceRect.width > 0 && draftSelection.sourceRect.height > 0) {
       control.onChange(draftSelection)
+      if (autoCommit) control.onDone(draftSelection)
     }
     if (overlayRef.current?.hasPointerCapture(event.pointerId)) {
       overlayRef.current.releasePointerCapture(event.pointerId)
@@ -181,8 +204,10 @@ export function MediaRegionSelectionOverlay({
   return (
     <div
       ref={overlayRef}
-      className={`absolute inset-0 z-10 ${control.enabled ? "cursor-crosshair touch-none" : "pointer-events-none"}`}
+      className={`absolute inset-0 z-10 overflow-hidden ${control.enabled ? "cursor-crosshair touch-none" : "pointer-events-none"}`}
       data-no-viewer-gesture
+      onPointerEnter={() => setStageHovered(true)}
+      onPointerLeave={() => setStageHovered(false)}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -226,14 +251,18 @@ export function MediaRegionSelectionOverlay({
       ) : null}
       {control.enabled ? (
         <div
-          className="overlay-surface absolute bottom-3 left-1/2 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg px-3 py-2 text-center text-[11px] text-foreground"
+          className={`overlay-surface absolute bottom-3 left-1/2 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg px-3 py-2 text-center text-[11px] text-foreground transition-all duration-200 ease-out ${
+            !value && (stageHovered || draft)
+              ? "pointer-events-none translate-y-4 opacity-0"
+              : "translate-y-0 opacity-100"
+          }`}
           onPointerDown={(event) => event.stopPropagation()}
           onPointerMove={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
         >
           <span className="min-w-0" aria-live="polite">
             {summary ?? t(content.width > 0
-              ? "chat.outputViewer.regionHint"
+              ? (mode === "point" ? "chat.outputViewer.pointHint" : "chat.outputViewer.regionHint")
               : "chat.outputViewer.regionLoading")}
           </span>
           <div className="flex shrink-0 items-center gap-1">
@@ -242,7 +271,7 @@ export function MediaRegionSelectionOverlay({
                 <Button variant="ghost" size="sm" onClick={control.onReselect}>
                   {t("chat.outputViewer.reselectRegion")}
                 </Button>
-                <Button variant="ghost" size="sm" onClick={control.onDone}>
+                <Button variant="ghost" size="sm" onClick={() => control.onDone()}>
                   {t("chat.outputViewer.referenceRegion")}
                 </Button>
               </>

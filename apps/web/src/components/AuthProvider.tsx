@@ -30,6 +30,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isPublicPath =
     pathname === "/" ||
     /^\/s\/[^/]+\/?$/.test(pathname) ||
+    /^\/v\/[^/]+\/?$/.test(pathname) ||
     /^\/(terms|privacy)\/?$/.test(pathname)
   const navigate = useNavigate()
 

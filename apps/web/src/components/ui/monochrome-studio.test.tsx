@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion } from "@/lib/workbench"
+import { handoffConversationBusy, notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion } from "@/lib/workbench"
 import en from "@/lib/i18n/locales/en"
 import { ThinkingState } from "./thinking-state-clean"
 import { ProjectConversationsTree, useSidebarProjects } from "@/components/project/ProjectConversationsTree"
@@ -221,16 +221,19 @@ describe("Studio monochrome UI contract", () => {
     expect(view.queryByText("conversations.viewAllProjects")).toBeNull()
   })
 
-  it("keeps the 48px rail as folder shortcuts without grouping or a five-project limit", async () => {
+  it("keeps the 48px rail capped at five folder shortcuts while keeping the active project visible", async () => {
     const projects = Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, title: `Folder ${i}` }))
     apiFetchMock.mockResolvedValue({ ok: true, json: async () => projects })
     const view = render(<TestProjectTree projectId="p6" activeConversationId="current" collapsed />)
-    await waitFor(() => expect(view.getAllByRole("button", { name: /^Folder/ })).toHaveLength(7))
+    await waitFor(() => expect(view.getAllByRole("button", { name: /^Folder/ })).toHaveLength(5))
+    expect(view.getAllByRole("button", { name: /^Folder/ }).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Folder 0", "Folder 1", "Folder 2", "Folder 3", "Folder 6",
+    ])
     expect(listConversationsMock).not.toHaveBeenCalled()
     expect(view.queryByRole("heading")).toBeNull()
     expect(view.queryByText(/Show .* More/)).toBeNull()
-    fireEvent.click(view.getByLabelText("Folder 5"))
-    expect(navigate).toHaveBeenCalledWith({ to: "/projects/$id", params: { id: "p5" } })
+    fireEvent.click(view.getByLabelText("Folder 6"))
+    expect(navigate).toHaveBeenCalledWith({ to: "/projects/$id", params: { id: "p6" } })
   })
 
   it("returns a background conversation to its folder when the server reports completion", async () => {
@@ -300,6 +303,39 @@ describe("Studio monochrome UI contract", () => {
     await waitFor(() => expect(dot()).toBeTruthy())
     fireEvent.click(title)
     expect(dot()).toBeNull()
+  })
+
+  it("keeps a running chat under Running when handed off on navigation until server reports idle", async () => {
+    const conv = {
+      id: "conv-handoff", project_id: "proj-1", title: "Skillin build", message_count: 2,
+      has_active_job: false, session_state: "idle", created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:01:00Z",
+    }
+    listConversationsMock
+      .mockResolvedValueOnce([conv])
+      .mockResolvedValueOnce([{ ...conv, session_state: "working", has_active_job: true }])
+      .mockResolvedValueOnce([{ ...conv, session_state: "idle", has_active_job: false, updated_at: "2026-01-01T00:03:00Z" }])
+    vi.useFakeTimers()
+    try {
+      const view = render(<TestProjectTree activeConversationId="conv-handoff" />)
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(view.queryByRole("heading", { name: "conversations.running" })).toBeNull()
+
+      // Turn starts locally, then user switches to another chat while it is still running.
+      act(() => setConversationBusy("proj-1", conv.id, true))
+      view.rerender(<TestProjectTree activeConversationId="other" />)
+      act(() => handoffConversationBusy("proj-1", conv.id))
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(view.getByRole("heading", { name: "conversations.running" })).toBeTruthy()
+      expect(view.getByText("Skillin build")).toBeTruthy()
+
+      // Background 15s poll sees completion and moves it back to Idle with unread dot (no timestamp clash).
+      await act(() => vi.advanceTimersByTimeAsync(15_000))
+      expect(view.queryByRole("heading", { name: "conversations.running" })).toBeNull()
+      expect(view.container.querySelector('[data-slot="unread-indicator"]')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("defines strictly monochrome global AffectUI tokens in styles.css", () => {

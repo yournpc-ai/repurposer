@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next"
 
 import { AccountConsole } from "@/components/account-console"
 import { CreditsPill } from "@/components/credits/CreditsPill"
+import { SOCIAL_CHANNELS } from "@/components/landing/content"
+import { DiscordIcon } from "@/components/landing/SocialIcons"
 import { StudioNavigation, StudioSidebar } from "@/components/StudioSidebar"
 import { ProjectConversationsTree, useSidebarProjects } from "@/components/project/ProjectConversationsTree"
 import { Avatar } from "@/components/ui/avatar-clean"
@@ -15,6 +17,28 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { useAuth } from "@/lib/auth-context"
 
 export const SIDEBAR_COOKIE_NAME = "sidebar_state"
+
+function SidebarDiscordLink({ expanded, onNavigate }: { expanded: boolean; onNavigate?: () => void }) {
+  const { t } = useTranslation()
+  const href = SOCIAL_CHANNELS.discord
+  if (!href) return null
+  const label = t("nav.discord")
+  return (
+    <Tooltip content={label} side="right" offset={8} delay={200} disabled={expanded}>
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={label}
+        onClick={onNavigate}
+        className="ui-as-side__item"
+      >
+        <DiscordIcon className="size-4" />
+        <span className="ui-as-side__label truncate">{label}</span>
+      </a>
+    </Tooltip>
+  )
+}
 
 export function AccountMenu({ expanded = false }: { expanded?: boolean }) {
   const { t } = useTranslation()
@@ -111,9 +135,12 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
           activeConversationId={activeConversationId}
           onNavigate={() => setMobileOpen(false)}
         />
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-subtle pt-3">
-          <AccountMenu expanded />
-          <CreditsPill refreshKey={activeProjectId ?? "mobile-sidebar"} />
+        <div className="mt-3 flex flex-col gap-2 border-t border-subtle pt-3">
+          <SidebarDiscordLink expanded onNavigate={() => setMobileOpen(false)} />
+          <div className="flex items-center justify-between gap-2">
+            <AccountMenu expanded />
+            <CreditsPill refreshKey={activeProjectId ?? "mobile-sidebar"} />
+          </div>
         </div>
       </Dialog>
     )
@@ -125,7 +152,8 @@ export function AppSidebar({ defaultOpen }: { defaultOpen: boolean }) {
         activeConversationId={activeConversationId}
         collapsed={!expanded}
       />
-      <div className="mt-auto">
+      <div className="mt-auto flex flex-col gap-1">
+        <SidebarDiscordLink expanded={expanded} />
         <AccountMenu expanded={expanded} />
       </div>
     </StudioSidebar>

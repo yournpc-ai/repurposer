@@ -36,6 +36,7 @@ import {
   markConversationSeen,
   notifyConversationsChanged,
   renameConversation,
+  settleBackgroundBusyConversations,
   type ProjectConversationSummary,
 } from "@/lib/workbench"
 import { cn } from "@/lib/utils"
@@ -146,6 +147,7 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
       const list = await listProjectConversations(pid)
       if (conversationRequests.current.get(pid) === sequence && Array.isArray(list)) {
         setConversationsByProject((prev) => ({ ...prev, [pid]: list }))
+        settleBackgroundBusyConversations(pid, list.map((c) => c.id))
       }
     } catch {
       if (conversationRequests.current.get(pid) === sequence) conversationRequests.current.delete(pid)
@@ -568,14 +570,21 @@ export function ProjectConversationsTree({
 
   if (orderedProjects.length === 0) return null
 
-  // Collapsed 48px icon rail: show each project as a clean folder icon (affectUI AppShell rail pattern)
+  // Collapsed 48px icon rail: cap to IDLE_PROJECT_LIMIT folder icons (keeping the active project visible)
   if (collapsed) {
+    const railProjects = orderedProjects.slice(0, IDLE_PROJECT_LIMIT)
+    if (orderedProjects.length > IDLE_PROJECT_LIMIT) {
+      const currentIndex = orderedProjects.findIndex((proj) => proj.id === projectId)
+      if (currentIndex >= IDLE_PROJECT_LIMIT) {
+        railProjects[IDLE_PROJECT_LIMIT - 1] = orderedProjects[currentIndex]
+      }
+    }
     return (
       <div
         data-slot="project-conversations-tree"
         className="mt-1 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto no-scrollbar"
       >
-        {orderedProjects.map((proj) => {
+        {railProjects.map((proj) => {
           const isCurrent = proj.id === projectId
           return (
             <Tooltip
@@ -710,12 +719,16 @@ export function ProjectConversationsTree({
                     className="absolute right-0 top-0 size-1.5 rounded-full bg-foreground/80"
                   />
                 </span>
+              ) : unread ? (
+                <span
+                  data-slot="unread-indicator"
+                  aria-label={t("conversations.unread")}
+                  className="inline-flex size-4 items-center justify-center rounded-full bg-blue-500/18"
+                >
+                  <span className="size-1.5 rounded-full bg-blue-500" />
+                </span>
               ) : (
-                <>
-                  {unread && <span data-slot="unread-indicator" aria-label={t("conversations.unread")}
-                    className="size-1.5 rounded-full bg-foreground/75" />}
-                  {relTime}
-                </>
+                relTime
               )}
             </span>
           </button>

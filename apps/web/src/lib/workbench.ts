@@ -160,6 +160,7 @@ export const CONVERSATIONS_CHANGED_EVENT = "repurposer:conversations-changed"
 export const CONVERSATION_ACTIVITY_EVENT = "repurposer:conversation-activity"
 
 const busyConversationKeys = new Set<string>()
+const backgroundBusyKeys = new Set<string>()
 const completedConversationKeys = new Set<string>()
 const pendingQuestionKeys = new Map<string, boolean>()
 const seenConversationUpdates = new Map<string, number>()
@@ -179,6 +180,7 @@ export function setConversationBusy(
 ) {
   const key = conversationId || `${projectId}:__active__`
   const wasBusy = busyConversationKeys.has(key)
+  backgroundBusyKeys.delete(key)
   if (busy) {
     busyConversationKeys.add(key)
     completedConversationKeys.delete(key)
@@ -192,6 +194,33 @@ export function setConversationBusy(
       emitConversationActivity(projectId)
     }
   }
+}
+
+/** Keep a running conversation pinned under Running while the sidebar fetches
+ * its server-backed `working` state after the user switches chats. */
+export function handoffConversationBusy(
+  projectId: string,
+  conversationId: string,
+) {
+  busyConversationKeys.add(conversationId)
+  backgroundBusyKeys.add(conversationId)
+  completedConversationKeys.delete(conversationId)
+  emitConversationActivity(projectId)
+  notifyConversationsChanged(projectId)
+}
+
+/** Release handed-off local busy markers once the server snapshot has landed
+ * so server truth + background polling own the Running state. */
+export function settleBackgroundBusyConversations(
+  projectId: string,
+  conversationIds: Iterable<string>,
+) {
+  let changed = false
+  for (const id of conversationIds) {
+    if (!backgroundBusyKeys.delete(id)) continue
+    if (busyConversationKeys.delete(id)) changed = true
+  }
+  if (changed) emitConversationActivity(projectId)
 }
 
 export function setConversationPendingQuestion(

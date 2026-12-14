@@ -52,4 +52,23 @@ describe("UserBubble long-message collapse", () => {
       scrollHeightSpy.mockRestore()
     }
   })
+
+  it("renders uploaded image attachments as a compact strip above the text bubble", () => {
+    const { container, getByText } = render(
+      <UserBubble
+        text="Fix subtitle alignment"
+        showActions={false}
+        assets={[
+          { id: "img-1", type: "image", title: "Shot 1", file_url: "https://cdn.example.com/1.png", stream_url: null, processing_status: "completed" },
+          { id: "img-2", type: "image", title: "Shot 2", file_url: "https://cdn.example.com/2.png", stream_url: null, processing_status: "completed" },
+        ]}
+      />,
+    )
+    const strip = container.querySelector("[data-slot='user-message-images']")
+    const bubble = getByText("Fix subtitle alignment").closest(".ui-th-user__bubble")
+    expect(strip).toBeTruthy()
+    expect(bubble).toBeTruthy()
+    expect(strip!.querySelectorAll("img").length).toBe(2)
+    expect(strip!.compareDocumentPosition(bubble!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
 })

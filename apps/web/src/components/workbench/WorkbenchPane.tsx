@@ -1,6 +1,7 @@
 "use client"
 
 import { ScriptFlow } from "./ScriptFlow"
+import { OutputShareAction } from "./OutputShareDialog"
 import { StyleFrames } from "@/components/chat/video/StyleFrames"
 import type { RegisteredMarkdownDocument } from "./WorkbenchContext"
 import {
@@ -8,26 +9,31 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react"
 import {
   Check,
   Copy,
   Crop,
+  Crosshair,
   Download,
   FileText,
   Film,
   Home,
   Mic,
+  Pause,
   Search,
   Image as ImageIcon,
   MessageSquarePlus,
   Music2,
   Play,
   RefreshCw,
+  Scan,
   SlidersHorizontal,
   Sparkles,
   Video as VideoIcon,
@@ -50,11 +56,13 @@ import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Select } from "@/components/ui/select-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
+import { VoiceOrb } from "@/components/ui/voice-orb"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { apiFetch } from "@/lib/api"
 import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import { cn } from "@/lib/utils"
 import { fetchRuntimeBundle, type HtmlRuntimePreview, type WorkbenchAsset, type WorkbenchOutput, type WorkbenchVersion } from "@/lib/workbench"
+import type { FourBusLevels, FourBusLevelSample } from "@/lib/fourBusWebAudio"
 import {
   useOptionalWorkbench,
   useWorkbench,
@@ -102,6 +110,7 @@ interface NormalizedScene {
   onScreenText: string[]
   visualHighlights: string[]
   transitionAfter: string | null
+  sfxCount: number
   startSeconds: number
   endSeconds: number
   durationSeconds: number
@@ -114,6 +123,12 @@ interface StoryboardMusic {
 }
 
 type SpokenWord = { text: string; start: number; end: number; clip_id: string }
+
+interface StoryboardAudioWindows {
+  voice?: [number, number][]
+  music?: [number, number][]
+  sfx?: [number, number][]
+}
 
 interface StoryboardResponse {
   dialogue?: Record<string, string>
@@ -130,9 +145,11 @@ interface StoryboardResponse {
   storyboard?: {
     duration_seconds?: number
     music?: StoryboardMusic | null
+    audio_windows?: StoryboardAudioWindows | null
     scenes?: RawStoryboardScene[]
   }
   music?: StoryboardMusic | null
+  audio_windows?: StoryboardAudioWindows | null
   scenes?: RawStoryboardScene[]
 }
 
@@ -253,11 +270,509 @@ function normalizeScenes(
       onScreenText,
       visualHighlights,
       transitionAfter,
+      sfxCount: typeof scene.sfx_count === "number" && scene.sfx_count > 0 ? scene.sfx_count : 0,
       startSeconds: start,
       endSeconds: end,
       durationSeconds: rawDuration > 0 ? rawDuration : Math.max(0, end - start),
     }
   })
+}
+
+function formatRegionPixelTag(region: MediaRegionSelection): string {
+  const { x, y, width, height } = region.sourceRect
+  return `${Math.round(width)}×${Math.round(height)} (${Math.round(x)},${Math.round(y)})`
+}
+
+function VoiceOrbViz({
+  sample,
+  active,
+  playing,
+}: {
+  sample?: FourBusLevelSample
+  active: boolean
+  playing: boolean
+}) {
+  const hasReal = Boolean(sample && playing)
+  const realRms = sample?.rms ?? 0
+  const speaking = hasReal ? realRms > 0.04 : active && playing
+  const orbLevel = hasReal ? realRms : active && playing ? 0.45 : 0
+
+  return (
+    <div className="relative flex size-[44px] shrink-0 items-center justify-center">
+      <div
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-full blur-md transition-opacity duration-200",
+          speaking ? "opacity-55" : "opacity-10",
+        )}
+        style={{
+          background:
+            "radial-gradient(circle, rgba(255,255,255,0.5) 0%, rgba(224,242,254,0.34) 50%, rgba(254,249,195,0.22) 80%, transparent 100%)",
+        }}
+      />
+      <VoiceOrb
+        size={44}
+        dots={150}
+        state={speaking ? "speaking" : "idle"}
+        level={orbLevel}
+        accent="#F4F8FB"
+        label={false}
+        interactive={false}
+      />
+    </div>
+  )
+}
+
+function MusicWaveViz({
+  sample,
+  playing,
+  ducked,
+  bpm,
+  t,
+}: {
+  sample?: FourBusLevelSample
+  playing: boolean
+  ducked: boolean
+  bpm: number
+  t: number
+}) {
+  const uid = useId()
+  const pts = 36
+  const w = 112
+  const mid = 17
+  const hasReal = Boolean(sample && playing)
+  const realRms = sample?.rms ?? 0
+  const activeEnergy = hasReal ? realRms : 0
+  const phase = ((t * bpm) / 60) * Math.PI * 2
+  const amp = hasReal
+    ? Math.max(0.8, Math.min(13.5, realRms * 15))
+    : 2.0
+
+  const buildPath = (freq: number, offset: number, scale: number) => {
+    let d = ""
+    for (let i = 0; i <= pts; i++) {
+      const u = i / pts
+      const x = u * w
+      const env = Math.sin(u * Math.PI)
+      const y = mid + Math.sin(u * Math.PI * freq + phase + offset) * amp * scale * env
+      d += i === 0 ? `M ${x.toFixed(1)} ${y.toFixed(1)}` : ` L ${x.toFixed(1)} ${y.toFixed(1)}`
+    }
+    return d
+  }
+
+  const vibrant = hasReal && activeEnergy > 0.035
+
+  return (
+    <svg viewBox="0 0 112 34" className="h-[34px] w-full overflow-visible" aria-hidden="true">
+      <defs>
+        {/* Daylight-white full-spectrum opalescent refraction (whisper-pastel rainbow near pure sunlight white) */}
+        <linearGradient id={`${uid}-prism`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="112" y2="0">
+          <stop offset="0%" stopColor="#FEF3C7" />
+          <stop offset="22%" stopColor="#FCE7F3" />
+          <stop offset="45%" stopColor="#FFFFFF" />
+          <stop offset="72%" stopColor="#E0F2FE" />
+          <stop offset="100%" stopColor="#DCFCE7" />
+        </linearGradient>
+      </defs>
+      <line x1="0" y1="17" x2="112" y2="17" className="stroke-foreground/12" strokeWidth="1" />
+      <path
+        d={buildPath(4.5, 1.8, 0.52)}
+        fill="none"
+        stroke={`url(#${uid}-prism)`}
+        strokeWidth="1.15"
+        strokeLinecap="round"
+        opacity={vibrant ? (ducked ? 0.25 : 0.45) : 0.14}
+      />
+      <path
+        d={buildPath(3.2, 0.7, 0.78)}
+        fill="none"
+        stroke={`url(#${uid}-prism)`}
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        opacity={vibrant ? (ducked ? 0.44 : 0.72) : 0.22}
+      />
+      <path
+        d={buildPath(2.6, 0, 1)}
+        fill="none"
+        stroke={`url(#${uid}-prism)`}
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        opacity={vibrant ? (ducked ? 0.68 : 0.96) : 0.3}
+      />
+    </svg>
+  )
+}
+
+function SfxPulseViz({
+  sample,
+  hit,
+  activeSceneHasSfx,
+  playing,
+}: {
+  sample?: FourBusLevelSample
+  hit: boolean
+  activeSceneHasSfx: boolean
+  playing: boolean
+}) {
+  const uid = useId()
+  const dots = 13
+  const hasReal = Boolean(sample && playing)
+  const realRms = sample?.rms ?? 0
+  const bins = sample?.bins ?? []
+  const firing = hasReal ? realRms > 0.04 : hit && playing
+
+  return (
+    <svg viewBox="0 0 112 34" className="h-[34px] w-full overflow-visible" aria-hidden="true">
+      <defs>
+        <linearGradient id={`${uid}-sfx`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="112" y2="0">
+          <stop offset="0%" stopColor="#E0F2FE" />
+          <stop offset="30%" stopColor="#FFFFFF" />
+          <stop offset="65%" stopColor="#FEF9C3" />
+          <stop offset="100%" stopColor="#DCFCE7" />
+        </linearGradient>
+      </defs>
+      <line x1="4" y1="17" x2="108" y2="17" className="stroke-foreground/12" strokeWidth="1" />
+      {Array.from({ length: dots }, (_, i) => {
+        const x = 8 + i * 8
+        let localLevel = 0
+        if (firing && hasReal) {
+          const binIdx = Math.min(bins.length - 1, Math.floor((i / dots) * Math.max(1, bins.length)))
+          localLevel = Math.min(1, realRms * 0.78 + (bins[binIdx] ?? 0) * 0.65)
+        } else if (firing) {
+          localLevel = Math.exp(-Math.pow((i - 6) / 2.4, 2)) * 0.75
+        }
+        const spike = firing ? Math.max(2.2, localLevel * 13.5) : 1.5
+        return (
+          <line
+            key={i}
+            x1={x}
+            y1={17 - spike}
+            x2={x}
+            y2={17 + spike}
+            stroke={`url(#${uid}-sfx)`}
+            strokeWidth={firing ? 2 : 1.3}
+            strokeLinecap="round"
+            opacity={firing ? 0.92 : activeSceneHasSfx ? 0.28 : 0.16}
+          />
+        )
+      })}
+    </svg>
+  )
+}
+
+function PrismStatusDot({ active }: { active: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "size-1.5 shrink-0 rounded-full transition-all duration-150",
+        active
+          ? "bg-[conic-gradient(from_0deg,#FEF3C7,#FCE7F3,#E0F2FE,#DCFCE7,#FFFFFF,#FEF3C7)] shadow-[0_0_8px_rgba(248,250,252,0.8)]"
+          : "bg-foreground/25",
+      )}
+    />
+  )
+}
+
+function inAudioWindow(
+  windows: [number, number][] | undefined,
+  t: number,
+  padBefore = 0.03,
+  padAfter = 0.08,
+): boolean {
+  if (!windows || windows.length === 0) return false
+  return windows.some(([start, end]) => t >= start - padBefore && t <= end + padAfter)
+}
+
+function VideoBeatTelemetry({
+  scenes,
+  activeScene,
+  currentTime,
+  durationSeconds,
+  isPlaying,
+  music,
+  spokenWords,
+  audioWindows,
+  audioLevels,
+  onSeek,
+}: {
+  scenes: NormalizedScene[]
+  activeScene: NormalizedScene | null
+  currentTime: number
+  durationSeconds: number
+  isPlaying: boolean
+  music: StoryboardMusic | null
+  spokenWords: SpokenWord[]
+  audioWindows?: StoryboardAudioWindows | null
+  audioLevels?: FourBusLevels | null
+  onSeek: (seconds: number) => void
+}) {
+  const { t } = useTranslation()
+
+  const playheadPercent =
+    durationSeconds > 0
+      ? Math.max(0, Math.min(100, (currentTime / durationSeconds) * 100))
+      : 0
+
+  const hasExactVoiceWindows = Array.isArray(audioWindows?.voice)
+  const hasExactMusicWindows = Array.isArray(audioWindows?.music)
+  const hasExactSfxWindows = Array.isArray(audioWindows?.sfx)
+
+  const hasVoiceBus =
+    (audioWindows?.voice?.length ?? 0) > 0 ||
+    spokenWords.length > 0 ||
+    scenes.some((s) => Boolean(s.narration))
+  const hasMusicBus =
+    (audioWindows?.music?.length ?? 0) > 0 ||
+    Boolean(music && (music.title || music.bpm || music.duration_seconds))
+  const hasSfxBus =
+    (audioWindows?.sfx?.length ?? 0) > 0 ||
+    scenes.some((s) => s.sfxCount > 0)
+
+  // Prefer word timings, then exact timeline dialogue clip windows, then scene fallback.
+  const inVoiceWindow = useMemo(() => {
+    if (!hasVoiceBus) return false
+    if (spokenWords.length > 0) {
+      return spokenWords.some(
+        (w) => currentTime >= w.start - 0.12 && currentTime <= w.end + 0.16,
+      )
+    }
+    if (hasExactVoiceWindows) {
+      return inAudioWindow(audioWindows?.voice, currentTime, 0.05, 0.08)
+    }
+    return Boolean(activeScene?.narration) || currentTime < 3.5
+  }, [hasVoiceBus, spokenWords, hasExactVoiceWindows, audioWindows?.voice, currentTime, activeScene?.narration])
+
+  const inMusicWindow = useMemo(() => {
+    if (!hasMusicBus) return false
+    if (hasExactMusicWindows) {
+      return inAudioWindow(audioWindows?.music, currentTime, 0.05, 0.08)
+    }
+    return true
+  }, [hasMusicBus, hasExactMusicWindows, audioWindows?.music, currentTime])
+
+  const inSfxWindow = useMemo(() => {
+    if (!hasSfxBus) return false
+    if (hasExactSfxWindows) {
+      return inAudioWindow(audioWindows?.sfx, currentTime, 0.03, 0.08)
+    }
+    return scenes.some(
+      (s) =>
+        s.sfxCount > 0 &&
+        (Math.abs(currentTime - s.startSeconds) < 0.45 ||
+          Math.abs(currentTime - s.endSeconds) < 0.35),
+    )
+  }, [hasSfxBus, hasExactSfxWindows, audioWindows?.sfx, scenes, currentTime])
+
+  // When the render server bakes sidechain-ducked audio into one master stem (separated=false),
+  // gate real live Web Audio energy by the exact timeline audio_windows so SFX never leaks BGM.
+  const effectiveSamples = useMemo(() => {
+    if (!audioLevels || !isPlaying) {
+      return { voice: undefined, music: undefined, sfx: undefined }
+    }
+    if (audioLevels.separated) {
+      return {
+        voice: audioLevels.voice,
+        music: audioLevels.music,
+        sfx: audioLevels.sfx,
+      }
+    }
+    const master = audioLevels.master
+    const bins = master.bins
+    const bandAvg = (from: number, to: number) => {
+      if (!bins.length) return master.rms
+      let sum = 0
+      let count = 0
+      for (let i = from; i < Math.min(to, bins.length); i++) {
+        sum += bins[i]
+        count++
+      }
+      return count > 0 ? sum / count : master.rms
+    }
+    const vocalBand = bandAvg(1, 6)
+    const bassBand = bandAvg(0, 4)
+    const sfxBand = bandAvg(2, 10)
+    const transient = master.transient ?? 0
+
+    const voiceRms = inVoiceWindow
+      ? Math.min(1, master.rms * 0.85 + vocalBand * 0.35)
+      : 0
+    const musicRms = inMusicWindow
+      ? Math.min(1, (master.rms * 0.65 + bassBand * 0.4) * (inVoiceWindow ? 0.58 : 0.95))
+      : 0
+    const sfxRms = inSfxWindow
+      ? Math.min(1, master.rms * 0.6 + sfxBand * 0.8 + transient * 0.7)
+      : 0
+
+    return {
+      voice: { rms: voiceRms, bins: voiceRms > 0 ? bins : [] },
+      music: { rms: musicRms, bins: musicRms > 0 ? bins : [] },
+      sfx: { rms: sfxRms, bins: sfxRms > 0 ? bins : [] },
+    }
+  }, [audioLevels, isPlaying, inVoiceWindow, inMusicWindow, inSfxWindow])
+
+  const activeVoiceNow = Boolean(
+    effectiveSamples.voice
+      ? effectiveSamples.voice.rms > 0.04
+      : isPlaying && inVoiceWindow,
+  )
+  const activeMusicNow = Boolean(
+    effectiveSamples.music
+      ? effectiveSamples.music.rms > 0.04
+      : isPlaying && inMusicWindow,
+  )
+  const nearSfxHit = Boolean(
+    effectiveSamples.sfx
+      ? effectiveSamples.sfx.rms > 0.05
+      : isPlaying && inSfxWindow,
+  )
+
+  const musicBpm = typeof music?.bpm === "number" && music.bpm > 0 ? music.bpm : 120
+  const busCount = Number(hasVoiceBus) + Number(hasMusicBus) + Number(hasSfxBus)
+
+  if (scenes.length === 0 || !activeScene) return null
+
+  return (
+    <div
+      data-slot="output-beat-strip"
+      className="flex shrink-0 flex-col gap-2.5 rounded-xl border border-subtle bg-card/75 px-3 py-2.5"
+    >
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <PrismStatusDot active={isPlaying} />
+          <span className="truncate font-medium text-foreground">
+            {activeScene.title}
+          </span>
+        </div>
+        <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+          {formatTimeRange(activeScene.startSeconds, activeScene.endSeconds)}
+        </span>
+      </div>
+
+      {durationSeconds > 0 ? (
+        <div
+          role="group"
+          aria-label={t("workbench.player.beatTimeline")}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect()
+            if (rect.width <= 0) return
+            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+            onSeek(ratio * durationSeconds)
+          }}
+          className="relative cursor-pointer select-none py-1"
+        >
+          {/* Exact time-proportional beat blocks so the playhead aligns pixel-for-pixel with scene boundaries */}
+          <div className="relative h-8 w-full">
+            {scenes.map((scene, idx) => {
+              const isActive = scene.id === activeScene.id
+              const startPct = Math.max(0, Math.min(100, (scene.startSeconds / durationSeconds) * 100))
+              const endPct = Math.max(startPct, Math.min(100, (scene.endSeconds / durationSeconds) * 100))
+              const widthPct = Math.max(1.5, endPct - startPct)
+              const beatIndex = String(idx + 1).padStart(2, "0")
+              return (
+                <button
+                  key={scene.id}
+                  type="button"
+                  title={`${scene.title} (${formatTimeRange(scene.startSeconds, scene.endSeconds)})`}
+                  aria-label={t("workbench.storyboard.jumpToScene", {
+                    range: formatTimeRange(scene.startSeconds, scene.endSeconds),
+                  })}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onSeek(scene.startSeconds)
+                  }}
+                  style={{
+                    left: `${startPct}%`,
+                    width: `calc(${widthPct}% - 2px)`,
+                  }}
+                  className={cn(
+                    "absolute inset-y-0 flex min-w-0 items-center justify-center overflow-hidden rounded-md border px-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    isActive
+                      ? "border-foreground/35 bg-accent/65 text-foreground shadow-[inset_0_0_0_1px_rgba(248,250,252,0.16)]"
+                      : "border-subtle bg-muted/40 text-muted-foreground hover:border-foreground/25 hover:text-foreground",
+                  )}
+                >
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums">
+                    {beatIndex}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <div
+            aria-hidden="true"
+            data-slot="output-playhead"
+            style={{ left: `${playheadPercent}%` }}
+            className="pointer-events-none absolute top-0 bottom-0 z-10 w-0.5 -translate-x-1/2 rounded-full bg-gradient-to-b from-amber-100 via-white to-sky-100 shadow-[0_0_8px_rgba(248,250,252,0.65)]"
+          >
+            <span className="block size-1.5 -translate-x-[2px] -translate-y-0.5 rounded-full bg-white shadow-[0_0_6px_rgba(224,242,254,0.9)]" />
+          </div>
+        </div>
+      ) : null}
+
+      {busCount > 0 ? (
+        <div
+          data-slot="output-audio-buses"
+          className="flex items-stretch gap-2 border-t border-subtle pt-2.5"
+        >
+          {hasVoiceBus ? (
+            <div
+              className={cn(
+                "flex h-[78px] flex-col items-center justify-between rounded-lg border border-subtle/60 bg-muted/25 px-2 py-1.5",
+                busCount > 1 ? "w-[78px] shrink-0" : "flex-1",
+              )}
+            >
+              <div className="flex w-full items-center justify-center gap-1.5 text-[10px] text-muted-foreground">
+                <span className="truncate font-medium text-foreground/85">
+                  {t("workbench.player.busVoice")}
+                </span>
+                <PrismStatusDot active={activeVoiceNow && isPlaying} />
+              </div>
+              <VoiceOrbViz sample={effectiveSamples.voice} active={activeVoiceNow} playing={isPlaying} />
+            </div>
+          ) : null}
+
+          {hasMusicBus ? (
+            <div className="flex h-[78px] min-w-0 flex-1 flex-col justify-between rounded-lg border border-subtle/60 bg-muted/25 px-2.5 py-1.5">
+              <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="truncate font-medium text-foreground/85"
+                    title={music?.title ? `${t("workbench.player.busMusic")} · ${music.title}` : t("workbench.player.busMusic")}
+                  >
+                    {music?.title || t("workbench.player.busMusic")}
+                  </span>
+                  <PrismStatusDot active={activeMusicNow} />
+                </span>
+                <span className="shrink-0 font-mono tabular-nums text-[10px] opacity-75">
+                  {activeVoiceNow && activeMusicNow
+                    ? t("workbench.player.busDucked")
+                    : typeof music?.bpm === "number"
+                      ? `${Math.round(music.bpm)} BPM`
+                      : null}
+                </span>
+              </div>
+              <MusicWaveViz sample={effectiveSamples.music} playing={isPlaying} ducked={activeVoiceNow} bpm={musicBpm} t={currentTime} />
+            </div>
+          ) : null}
+
+          {hasSfxBus ? (
+            <div className="flex h-[78px] min-w-0 flex-1 flex-col justify-between rounded-lg border border-subtle/60 bg-muted/25 px-2.5 py-1.5">
+              <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium text-foreground/85">
+                    {t("workbench.player.busSfx")}
+                  </span>
+                  <PrismStatusDot active={nearSfxHit} />
+                </span>
+              </div>
+              <SfxPulseViz sample={effectiveSamples.sfx} hit={nearSfxHit} activeSceneHasSfx={inSfxWindow} playing={isPlaying} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
 function SceneBreakdownSection({
@@ -268,6 +783,7 @@ function SceneBreakdownSection({
   music,
   onSeek,
   onCiteScene,
+  hideMusicBanner = false,
   hasTranscript = false,
   viewMode = "scenes",
   onViewModeChange,
@@ -279,6 +795,7 @@ function SceneBreakdownSection({
   music: StoryboardMusic | null
   onSeek: (seconds: number) => void
   onCiteScene: (scene: NormalizedScene) => void
+  hideMusicBanner?: boolean
   hasTranscript?: boolean
   viewMode?: "scenes" | "transcript"
   onViewModeChange?: (mode: "scenes" | "transcript") => void
@@ -341,7 +858,7 @@ function SceneBreakdownSection({
       aria-label={t("workbench.player.scenesHeading")}
       className="flex flex-col gap-2.5 pt-1"
     >
-      {music && (music.title || music.bpm) ? (
+      {!hideMusicBanner && music && (music.title || music.bpm) ? (
         <div className="flex items-center gap-1.5 rounded-lg border border-subtle bg-card/50 px-3 py-1.5 text-[11px] text-muted-foreground">
           <Music2 className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="truncate font-medium text-foreground/85">
@@ -527,20 +1044,133 @@ function OutputArtifactView({
   )
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
-  const [selecting, setSelecting] = useState(initialSelectRegion)
+  const audioMeterRef = useRef<{
+    videoEl: HTMLVideoElement
+    ctx: AudioContext
+    analyser: AnalyserNode
+    timeBuf: Float32Array<ArrayBuffer>
+    freqBuf: Uint8Array<ArrayBuffer>
+    prevRms: number
+  } | null>(null)
+  const prefersReducedMotion = useReducedMotion()
+  const [selectionMode, setSelectionMode] = useState<"point" | "box" | null>(
+    initialSelectRegion ? "box" : null,
+  )
+  const selecting = selectionMode !== null
   const [region, setRegion] = useState<MediaRegionSelection | null>(null)
   const [openWord, setOpenWord] = useState<SpokenWord | null>(null)
   const [currentTime, setCurrentTime] = useState(0)
+  const [mediaDuration, setMediaDuration] = useState(0)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [corsFallback, setCorsFallback] = useState(false)
+  const [audioLevels, setAudioLevels] = useState<FourBusLevels | null>(null)
   const [detailMode, setDetailMode] = useState<"scenes" | "transcript" | null>(null)
   const [loaded, setLoaded] = useState<{ outputId: string; versionId: string; data: StoryboardResponse } | null>(null)
 
+  const ensureVideoAudioMeter = useCallback((el: HTMLVideoElement) => {
+    if (corsFallback || typeof window === "undefined") return
+    const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtx) return
+    if (audioMeterRef.current?.videoEl === el) {
+      if (audioMeterRef.current.ctx.state === "suspended") {
+        void audioMeterRef.current.ctx.resume().catch(() => {})
+      }
+      return
+    }
+    try {
+      if (audioMeterRef.current) {
+        void audioMeterRef.current.ctx.close().catch(() => {})
+        audioMeterRef.current = null
+      }
+      const ctx = new AudioCtx()
+      const source = ctx.createMediaElementSource(el)
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 64
+      analyser.smoothingTimeConstant = 0.72
+      source.connect(analyser)
+      analyser.connect(ctx.destination)
+      audioMeterRef.current = {
+        videoEl: el,
+        ctx,
+        analyser,
+        timeBuf: new Float32Array(new ArrayBuffer(analyser.fftSize * 4)),
+        freqBuf: new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount)),
+        prevRms: 0,
+      }
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {})
+      }
+    } catch {
+      audioMeterRef.current = null
+    }
+  }, [corsFallback])
+
   useEffect(() => {
     setRegion(null)
-    setSelecting(initialSelectRegion)
+    setSelectionMode(initialSelectRegion ? "box" : null)
     setOpenWord(null)
     setCurrentTime(0)
+    setMediaDuration(0)
+    setIsPlaying(false)
+    setCorsFallback(false)
+    setAudioLevels(null)
     setDetailMode(null)
   }, [outputId, initialSelectRegion])
+
+  useEffect(() => {
+    return () => {
+      if (audioMeterRef.current) {
+        void audioMeterRef.current.ctx.close().catch(() => {})
+        audioMeterRef.current = null
+      }
+    }
+  }, [outputId, corsFallback])
+
+  useEffect(() => {
+    if (!isPlaying) {
+      setAudioLevels(null)
+      return
+    }
+    if (prefersReducedMotion) return
+    let rafId = 0
+    const step = () => {
+      const el = videoRef.current
+      if (el && !el.paused && !el.ended) {
+        setCurrentTime(el.currentTime)
+        const meter = audioMeterRef.current
+        if (meter && meter.videoEl === el) {
+          meter.analyser.getFloatTimeDomainData(meter.timeBuf)
+          let sumSq = 0
+          for (let i = 0; i < meter.timeBuf.length; i++) {
+            const v = meter.timeBuf[i]
+            sumSq += v * v
+          }
+          const rawRms = Math.sqrt(sumSq / meter.timeBuf.length)
+          const db = rawRms > 1e-5 ? 20 * Math.log10(rawRms) : -96
+          const rms = Math.max(0, Math.min(1, (db + 54) / 48))
+          const transient = Math.max(0, Math.min(1, (rms - meter.prevRms) * 4.5))
+          meter.prevRms = rms
+          meter.analyser.getByteFrequencyData(meter.freqBuf)
+          const bins: number[] = []
+          for (let i = 0; i < Math.min(16, meter.freqBuf.length); i++) {
+            bins.push(meter.freqBuf[i] / 255)
+          }
+          const zero: FourBusLevelSample = { rms: 0, bins: [] }
+          setAudioLevels({
+            voice: zero,
+            music: zero,
+            sfx: zero,
+            foley: zero,
+            master: { rms, bins, transient },
+            separated: false,
+          })
+        }
+        rafId = window.requestAnimationFrame(step)
+      }
+    }
+    rafId = window.requestAnimationFrame(step)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [isPlaying, prefersReducedMotion])
 
   useEffect(() => {
     if (seekSeconds == null || seekNonce == null) return
@@ -602,34 +1232,41 @@ function OutputArtifactView({
       scenes.reduce((acc, s) => Math.max(acc, s.endSeconds), 0),
     [data?.storyboard?.duration_seconds, scenes],
   )
+  const effectiveDuration = Math.max(totalSceneDuration, mediaDuration, 0)
+  const spokenWords = data?.words ?? []
 
   const label = matchingComp?.name || t("workbench.chip.output")
 
-  const handleToggleRegion = () => {
-    setSelecting((prev) => {
-      const next = !prev
-      if (next && videoRef.current && !videoRef.current.paused) {
+  const handleSelectMode = (nextMode: "point" | "box") => {
+    setSelectionMode((prev) => {
+      const resolved = prev === nextMode ? null : nextMode
+      if (resolved && videoRef.current && !videoRef.current.paused) {
         videoRef.current.pause()
       }
-      if (!next) setRegion(null)
-      return next
+      setRegion(null)
+      return resolved
     })
   }
 
   const handleCite = useCallback(
-    (includeRegion: boolean) => {
+    (includeRegion: boolean, overrideRegion?: MediaRegionSelection | null) => {
       if (!output) return
+      const targetRegion = overrideRegion ?? region
+      const mentionLabel =
+        includeRegion && targetRegion
+          ? `${label} · ${formatRegionPixelTag(targetRegion)}`
+          : label
       const ok = citeMention({
         type: "output",
         id: output.id,
-        label,
-        ...(includeRegion && region ? { region } : {}),
+        label: mentionLabel,
+        ...(includeRegion && targetRegion ? { region: targetRegion } : {}),
       })
       if (ok) {
         toast.success(t("workbench.inspector.regionCited"))
         if (includeRegion) {
           setRegion(null)
-          setSelecting(false)
+          setSelectionMode(null)
         }
       }
     },
@@ -686,115 +1323,145 @@ function OutputArtifactView({
         </div>
       ) : null}
 
-      <MovieHeading title={matchingComp?.name || label} version={matchingComp?.versions.find(v => v.version_id === output.composition_version_id)} />
-      {/* Full-length Video Stage with inline Pause-and-Select Region */}
-      <div className="relative shrink-0 overflow-hidden rounded-lg border border-subtle bg-black">
-        <video
-          key={output.id}
-          ref={videoRef}
-          src={videoUrl}
-          poster={posterUrl ?? undefined}
-          controls={!selecting}
-          playsInline
-          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-          className="aspect-video w-full object-contain"
-        />
-        <MediaRegionSelectionOverlay
-          mediaRef={videoRef}
-          control={{
-            enabled: selecting,
-            value: region,
-            onChange: setRegion,
-            onReselect: () => setRegion(null),
-            onCancel: () => {
-              setRegion(null)
-              setSelecting(false)
-            },
-            onDone: () => handleCite(true),
+      <MovieHeading
+        title={matchingComp?.name || label}
+        version={matchingComp?.versions.find(v => v.version_id === output.composition_version_id)}
+        actions={
+          <>
+            <a
+              href={videoUrl}
+              download
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={t("workbench.player.download")}
+              className="inline-flex"
+            >
+              <IconButton
+                size="sm"
+                variant="secondary"
+                icon={<Download className="size-3.5" />}
+                label={t("workbench.player.download")}
+              />
+            </a>
+            <OutputShareAction
+              outputId={output.id}
+              videoUrl={videoUrl}
+            />
+          </>
+        }
+      />
+
+      {/* Unified Video Stage — matches LiveRuntimeIframePlayer chrome 1:1 */}
+      <div className="flex shrink-0 flex-col gap-2">
+        <div
+          className="relative shrink-0 overflow-hidden rounded-lg border border-subtle bg-black"
+          onClick={() => {
+            if (selecting) return
+            const el = videoRef.current
+            if (!el) return
+            if (el.paused) void el.play().catch(() => {})
+            else el.pause()
           }}
-        />
-      </div>
-
-      {/* Compact Chapter Strip + Active Scene Cue (full script lives in its own Storyboard tab) */}
-      {scenes.length > 0 && activeScene ? (
-        <div className="flex shrink-0 flex-col gap-2 rounded-lg border border-subtle bg-card/60 px-3 py-2.5">
-          {totalSceneDuration > 0 ? (
-            <div className="flex h-1.5 w-full items-center gap-0.5">
-              {scenes.map((scene) => {
-                const isActive = scene.id === activeScene.id
-                const flexGrow = Math.max(0.4, scene.durationSeconds)
-                return (
-                  <button
-                    key={scene.id}
-                    type="button"
-                    title={`${scene.title} (${formatTimeRange(scene.startSeconds, scene.endSeconds)})`}
-                    aria-label={t("workbench.storyboard.jumpToScene", {
-                      range: formatTimeRange(scene.startSeconds, scene.endSeconds),
-                    })}
-                    onClick={() => seek(scene.startSeconds)}
-                    style={{ flexGrow }}
-                    className={cn(
-                      "h-full rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                      isActive
-                        ? "bg-foreground"
-                        : "bg-foreground/15 hover:bg-foreground/35",
-                    )}
-                  />
-                )
-              })}
-            </div>
-          ) : null}
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-medium text-foreground">
-                {activeScene.title}
-              </span>
-            </div>
-            <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-              {formatTimeRange(activeScene.startSeconds, activeScene.endSeconds)}
-            </span>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Clean Single-Row Action Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
-            variant={selecting ? "primary" : "secondary"}
-            icon={<Crop className="size-3.5" />}
-            onClick={handleToggleRegion}
-          >
-            {t(
-              selecting
-                ? "workbench.inspector.selectingRegion"
-                : "workbench.inspector.selectRegion",
-            )}
-          </Button>
-        </div>
-        <a
-          href={videoUrl}
-          download
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex"
         >
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<Download className="size-3.5" />}
-          >
-            {t("workbench.player.download")}
-          </Button>
-        </a>
+          <video
+            key={`${output.id}:${corsFallback ? "nocors" : "cors"}`}
+            ref={videoRef}
+            src={videoUrl}
+            crossOrigin={corsFallback ? undefined : "anonymous"}
+            poster={posterUrl ?? undefined}
+            playsInline
+            onError={() => {
+              if (!corsFallback) setCorsFallback(true)
+            }}
+            onLoadedMetadata={(e) => {
+              if (Number.isFinite(e.currentTarget.duration)) {
+                setMediaDuration(e.currentTarget.duration)
+              }
+            }}
+            onPlay={(e) => {
+              ensureVideoAudioMeter(e.currentTarget)
+              setIsPlaying(true)
+            }}
+            onPause={() => setIsPlaying(false)}
+            onEnded={() => setIsPlaying(false)}
+            onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+            className="aspect-video w-full cursor-pointer object-contain"
+          />
+          <MediaRegionSelectionOverlay
+            mediaRef={videoRef}
+            mode={selectionMode ?? "box"}
+            autoCommit
+            control={{
+              enabled: selecting,
+              value: region,
+              onChange: setRegion,
+              onReselect: () => setRegion(null),
+              onCancel: () => {
+                setRegion(null)
+                setSelectionMode(null)
+              },
+              onDone: (selected) => handleCite(true, selected),
+            }}
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <IconButton
+            label={t(isPlaying ? "workbench.player.live.pause" : "workbench.player.live.play")}
+            icon={isPlaying ? <Pause /> : <Play />}
+            onClick={() => {
+              const el = videoRef.current
+              if (!el) return
+              if (el.paused) {
+                setSelectionMode(null)
+                setRegion(null)
+                void el.play().catch(() => {})
+              } else {
+                el.pause()
+              }
+            }}
+          />
+          <input
+            aria-label={t("workbench.player.live.seek")}
+            type="range"
+            min={0}
+            max={effectiveDuration > 0 ? effectiveDuration : 1}
+            step={0.02}
+            value={Math.min(currentTime, effectiveDuration > 0 ? effectiveDuration : 1)}
+            onChange={(e) => seek(e.currentTarget.valueAsNumber)}
+            className="min-w-0 flex-1 accent-foreground"
+          />
+          <IconButton
+            label={t("workbench.player.live.point")}
+            icon={<Crosshair />}
+            pressed={selectionMode === "point"}
+            onClick={() => handleSelectMode("point")}
+          />
+          <IconButton
+            label={t("workbench.player.live.box")}
+            icon={<Scan />}
+            pressed={selectionMode === "box"}
+            onClick={() => handleSelectMode("box")}
+          />
+        </div>
       </div>
 
-      {selecting ? (
-        <p className="text-[11px] text-muted-foreground">
-          {t("workbench.inspector.dragRegionHint")}
-        </p>
-      ) : null}
+      <VideoBeatTelemetry
+        scenes={scenes}
+        activeScene={activeScene}
+        currentTime={currentTime}
+        durationSeconds={effectiveDuration}
+        isPlaying={isPlaying}
+        music={music}
+        spokenWords={spokenWords}
+        audioWindows={
+          data?.storyboard?.audio_windows ??
+          data?.audio_windows ??
+          null
+        }
+        audioLevels={audioLevels}
+        onSeek={seek}
+      />
 
       <SceneBreakdownSection
         title={label}
@@ -802,6 +1469,7 @@ function OutputArtifactView({
         scenes={scenes}
         activeSceneId={activeScene?.id ?? null}
         music={music}
+        hideMusicBanner={scenes.length > 0}
         onSeek={(s) => seek(s)}
         onCiteScene={handleCiteScene}
         hasTranscript={paragraphs.length > 0}
@@ -810,13 +1478,13 @@ function OutputArtifactView({
             ? "scenes"
             : scenes.length === 0
               ? "transcript"
-              : (detailMode ?? "transcript")
+              : (detailMode ?? "scenes")
         }
         onViewModeChange={setDetailMode}
       />
 
       {paragraphs.length > 0 &&
-        (scenes.length === 0 || (detailMode ?? "transcript") === "transcript") && (
+        (scenes.length === 0 || (detailMode ?? "scenes") === "transcript") && (
         <section aria-label={t("workbench.player.transcript")} className="py-1">
           {paragraphs.map((words, paragraph) => (
             <div key={paragraph} className="mb-2 text-sm leading-7">
@@ -871,9 +1539,10 @@ function OutputArtifactView({
   )
 }
 
-function MovieHeading({ version, title }: {
+function MovieHeading({ version, title, actions }: {
   version?: WorkbenchVersion
   title: string
+  actions?: ReactNode
 }) {
   const { t } = useTranslation()
   const { documents } = useWorkbench()
@@ -891,11 +1560,12 @@ function MovieHeading({ version, title }: {
     ...languageNotes,
   ].filter(Boolean)
   return (
-    <div className="flex min-w-0 shrink-0 items-center gap-2">
+    <div className="flex min-w-0 shrink-0 items-center justify-between gap-2">
       <div className="min-w-0 flex-1">
         <h3 className="truncate text-sm font-medium">{title}</h3>
         {specs.length > 0 && <p className="mt-1 text-xs text-muted-foreground">{specs.join(" · ")}</p>}
       </div>
+      {actions ? <div className="flex shrink-0 items-center gap-1.5">{actions}</div> : null}
     </div>
   )
 }
@@ -909,7 +1579,7 @@ function VersionArtifactView({
   initialEndSeconds?: number
 }) {
   const { t } = useTranslation()
-  const { projectId, workbench, openArtifact, citeMention, citeText } =
+  const { projectId, workbench, citeMention, citeText } =
     useWorkbench()
 
   const activeVersion = useMemo(() => {
@@ -941,6 +1611,8 @@ function VersionArtifactView({
   } | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [currentTime, setCurrentTime] = useState(initialStartSeconds ?? 0)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [audioLevels, setAudioLevels] = useState<FourBusLevels | null>(null)
   const [seekTarget, setSeekTarget] = useState<{ seconds: number; nonce: number } | null>(null)
   const [storyboardLoaded, setStoryboardLoaded] = useState<{ versionId: string; data: StoryboardResponse } | null>(null)
   const emptyTimeline = activeVersion?.duration_seconds === 0
@@ -1043,12 +1715,46 @@ function VersionArtifactView({
 
   const exactOutputMatches =
     matchingOutput?.composition_version_id === activeVersion.version_id
+  const matchingOutputVideoUrl = matchingOutput
+    ? resolveOutputVideoUrl(matchingOutput)
+    : null
 
   return (
     <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 thin-scroll">
       <MovieHeading
         title={activeVersion.compositionName}
         version={activeVersion}
+        actions={
+          <>
+            {matchingOutputVideoUrl ? (
+              <a
+                href={matchingOutputVideoUrl}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={t("workbench.player.download")}
+                className="inline-flex"
+              >
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  icon={<Download className="size-3.5" />}
+                  label={t("workbench.player.download")}
+                />
+              </a>
+            ) : null}
+            <OutputShareAction
+              outputId={matchingOutput?.id ?? null}
+              videoUrl={matchingOutputVideoUrl}
+              isStaleDraft={Boolean(matchingOutput && !exactOutputMatches)}
+              onRequestExport={() => {
+                if (citeText(t("workbench.share.askToExportPrompt"))) {
+                  toast.success(t("workbench.inspector.regionCited"))
+                }
+              }}
+            />
+          </>
+        }
       />
 
       {/* Main Live Draft Stage */}
@@ -1067,6 +1773,8 @@ function VersionArtifactView({
             seekSeconds={seekTarget?.seconds}
             seekNonce={seekTarget?.nonce}
             onTimeChange={setCurrentTime}
+            onPlayingChange={setIsPlaying}
+            onAudioLevels={setAudioLevels}
             onCite={citeMention}
           />
         ) : !current ? (
@@ -1093,26 +1801,28 @@ function VersionArtifactView({
         )}
       </div>
 
-      {/* Quick Actions */}
-      {matchingOutput ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-xs">
-          <Button
-            size="sm"
-            variant={exactOutputMatches ? "primary" : "secondary"}
-            icon={<Play className="size-3.5" />}
-            onClick={() =>
-              openArtifact({
-                key: `output:${matchingOutput.id}`,
-                kind: "output",
-                outputId: matchingOutput.id,
-                title: activeVersion.compositionName,
-              })
-            }
-          >
-            {t("workbench.player.watchFullMp4")}
-          </Button>
-        </div>
-      ) : null}
+      <VideoBeatTelemetry
+        scenes={scenes}
+        activeScene={activeScene}
+        currentTime={currentTime}
+        durationSeconds={
+          storyboardData?.storyboard?.duration_seconds ??
+          activeVersion.duration_seconds
+        }
+        isPlaying={isPlaying}
+        music={music}
+        spokenWords={storyboardData?.words ?? []}
+        audioWindows={
+          storyboardData?.storyboard?.audio_windows ??
+          storyboardData?.audio_windows ??
+          null
+        }
+        audioLevels={audioLevels}
+        onSeek={(seconds) => {
+          setCurrentTime(seconds)
+          setSeekTarget({ seconds, nonce: Date.now() })
+        }}
+      />
 
       <SceneBreakdownSection
         title={activeVersion.compositionName}
@@ -1123,6 +1833,7 @@ function VersionArtifactView({
         scenes={scenes}
         activeSceneId={activeScene?.id ?? null}
         music={music}
+        hideMusicBanner={scenes.length > 0}
         onSeek={(seconds) => {
           setCurrentTime(seconds)
           setSeekTarget({ seconds, nonce: Date.now() })
@@ -1398,10 +2109,14 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
   const handleCite = useCallback(
     (includeRegion: boolean) => {
       if (!activeItem) return
+      const mentionLabel =
+        includeRegion && region
+          ? `${activeItem.label} · ${formatRegionPixelTag(region)}`
+          : activeItem.label
       const ok = citeMention({
         type: "asset",
         id: activeItem.citeAssetId,
-        label: activeItem.label,
+        label: mentionLabel,
         ...(includeRegion && region ? { region } : {}),
       })
       if (ok) {
@@ -1703,6 +2418,165 @@ function AudioLibraryView({
   )
 }
 
+function FrameArtifactView({
+  snapshotId,
+  title,
+}: {
+  snapshotId: string
+  title?: string
+}) {
+  const { t } = useTranslation()
+  const { projectId, citeMention } = useWorkbench()
+  const [url, setUrl] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [selecting, setSelecting] = useState(true)
+  const [region, setRegion] = useState<MediaRegionSelection | null>(null)
+  const imageRef = useRef<HTMLImageElement | null>(null)
+  const label = title?.trim() || t("mentions.types.proposal_frame")
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let objectUrl = ""
+    setUrl(null)
+    setFailed(false)
+    setRegion(null)
+    const path = `/api/v1/chat/projects/${projectId}/style-frames/${snapshotId}`
+    void apiFetch(path, { signal: controller.signal, toast: false })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Frame unavailable")
+        const blob = await res.blob()
+        if (controller.signal.aborted) return
+        objectUrl = URL.createObjectURL(blob)
+        setUrl(objectUrl)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true)
+      })
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [projectId, snapshotId])
+
+  const handleCite = useCallback(
+    (includeRegion: boolean) => {
+      const mentionLabel =
+        includeRegion && region
+          ? `${label} · ${formatRegionPixelTag(region)}`
+          : label
+      const ok = citeMention({
+        type: "proposal_frame",
+        id: snapshotId,
+        label: mentionLabel,
+        ...(includeRegion && region ? { region } : {}),
+      })
+      if (ok) {
+        toast.success(t("workbench.inspector.regionCited"))
+        if (includeRegion) setRegion(null)
+      }
+    },
+    [citeMention, label, region, snapshotId, t],
+  )
+
+  return (
+    <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 thin-scroll">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-xs font-medium text-foreground">
+            {label}
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            {t("workbench.inspector.dragRegionHint")}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            size="sm"
+            variant={selecting ? "primary" : "secondary"}
+            icon={<Crop className="size-3.5" />}
+            onClick={() => {
+              setSelecting((prev) => {
+                const next = !prev
+                if (!next) setRegion(null)
+                return next
+              })
+            }}
+          >
+            {t(
+              selecting
+                ? "workbench.inspector.selectingRegion"
+                : "workbench.inspector.selectRegion",
+            )}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<MessageSquarePlus className="size-3.5" />}
+            onClick={() => handleCite(Boolean(region))}
+          >
+            {t(
+              region
+                ? "workbench.inspector.citeRegionInChat"
+                : "workbench.inspector.citeInChat",
+            )}
+          </Button>
+          {url ? (
+            <a
+              href={url}
+              download={`${label}.png`}
+              className="inline-flex"
+            >
+              <IconButton
+                size="sm"
+                variant="secondary"
+                icon={<Download className="size-3.5" />}
+                label={t("workbench.player.download")}
+              />
+            </a>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="relative flex min-h-[320px] w-full flex-1 items-center justify-center overflow-hidden rounded-lg border border-subtle bg-black/90 p-3">
+        {failed ? (
+          <EmptyState
+            bare
+            icon={<ImageIcon className="size-5" />}
+            title={t("chat.styleFrame.error")}
+            text={label}
+          />
+        ) : url ? (
+          <>
+            <img
+              ref={imageRef}
+              src={url}
+              alt={label}
+              draggable={false}
+              className="max-h-full max-w-full select-none object-contain"
+            />
+            <MediaRegionSelectionOverlay
+              mediaRef={imageRef}
+              control={{
+                enabled: selecting,
+                value: region,
+                onChange: setRegion,
+                onReselect: () => setRegion(null),
+                onCancel: () => {
+                  setRegion(null)
+                  setSelecting(false)
+                },
+                onDone: () => handleCite(true),
+              }}
+            />
+          </>
+        ) : (
+          <Spinner size={24} label={t("common.loading")} />
+        )}
+      </div>
+    </div>
+  )
+}
+
 function artifactTabIcon(artifact: WorkbenchArtifact) {
   switch (artifact.kind) {
     case "output":
@@ -1712,6 +2586,7 @@ function artifactTabIcon(artifact: WorkbenchArtifact) {
     case "markdown":
       return <FileText className="size-3.5 shrink-0" />
     case "asset":
+    case "frame":
       return <ImageIcon className="size-3.5 shrink-0" />
     case "skill":
       return <Sparkles className="size-3.5 shrink-0" />
@@ -1746,6 +2621,9 @@ function useResolveArtifactLabel() {
         const baseId = artifact.assetId.split("#shot:")[0]
         const asset = workbench?.assets.find((a) => a.id === baseId)
         return asset?.title || t("workbench.chip.asset")
+      }
+      if (artifact.kind === "frame") {
+        return artifact.title || t("mentions.types.proposal_frame")
       }
       if (artifact.kind === "skill") {
         const skill = workbench?.skills.find(
@@ -1882,12 +2760,20 @@ function WorkbenchHome() {
     for (const frame of doc.frames ?? []) {
       if (frames.has(frame.snapshot_id)) continue
       frames.add(frame.snapshot_id)
+      const frameTitle = frame.intent || doc.title
       assets.push({
         frameId: frame.snapshot_id,
-        label: frame.intent || doc.title,
+        label: frameTitle,
         meta: t("mentions.types.proposal_frame"),
         icon: <ImageIcon className="size-3.5" />,
-        artifact,
+        artifact: {
+          key: `frame:${frame.snapshot_id}`,
+          kind: "frame",
+          snapshotId: frame.snapshot_id,
+          title: frameTitle,
+          width: frame.width,
+          height: frame.height,
+        },
       })
     }
   }
@@ -2118,6 +3004,12 @@ export function WorkbenchPane({
             frames={activeArtifact.frames} />
         ) : activeArtifact.kind === "asset" ? (
           <AssetArtifactView assetId={activeArtifact.assetId} />
+        ) : activeArtifact.kind === "frame" ? (
+          <FrameArtifactView
+            key={activeArtifact.snapshotId}
+            snapshotId={activeArtifact.snapshotId}
+            title={activeArtifact.title}
+          />
         ) : activeArtifact.kind === "skill" ? (
           <SkillArtifactView skillVersionId={activeArtifact.skillVersionId} />
         ) : (

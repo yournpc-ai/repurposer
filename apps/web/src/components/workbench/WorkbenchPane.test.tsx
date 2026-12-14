@@ -349,6 +349,8 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       screen.getByRole("link", { name: "workbench.player.download" }).getAttribute("href"),
     ).toBe("/newer.mp4")
 
+    const transcriptTab = await screen.findByText("workbench.player.transcript")
+    fireEvent.click(transcriptTab)
     const word = await screen.findByRole("button", { name: "Billions · 00:00.325–00:00.657" })
     fireEvent.pointerEnter(word)
     fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
@@ -630,6 +632,13 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(video).toBeTruthy()
     expect(video?.parentElement?.className).toContain("shrink-0")
     expect((await screen.findAllByText("0:00–0:05.25")).length).toBeGreaterThanOrEqual(1)
+    expect(container.querySelector("[data-slot='output-beat-strip']")).toBeTruthy()
+    expect(container.querySelector("[data-slot='output-playhead']")).toBeTruthy()
+    expect(container.querySelector("[data-slot='output-audio-buses']")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "workbench.player.citeCurrentScene" })).toBeNull()
+    expect(screen.getByRole("button", { name: "workbench.player.live.point" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "workbench.player.live.box" })).toBeTruthy()
+    expect(screen.getByText("01")).toBeTruthy()
     expect(screen.getByText(/Here are the numbers/)).toBeTruthy()
     expect(screen.getByText("三组关键指标跃升呈现")).toBeTruthy()
     expect(screen.queryByText(/storyboard.sfxCount/)).toBeNull()
@@ -810,5 +819,49 @@ describe("HTML version previews", () => {
         label: "Skillin · 5-Min Money Reps",
       }),
     )
+  })
+
+  it("opens style frames from WorkbenchHome as a dedicated PNG tab instead of the script", async () => {
+    const data: WorkbenchData = {
+      ...sampleWorkbench,
+      compositions: [],
+      outputs: [],
+      assets: [],
+      documents: [
+        {
+          kind: "director_script",
+          id: "script-1",
+          title: "Skillin Launch Script",
+          content: "# Skillin Launch Script\n\nBody text.",
+          frames: [
+            {
+              snapshot_id: "snap-frame-1",
+              intent: "00:11 · Real rep card",
+              at_seconds: 11,
+              kind: "mockup",
+              sources: [],
+              digest: "a".repeat(64),
+              input_digest: "b".repeat(64),
+              width: 1080,
+              height: 1920,
+            },
+          ],
+        },
+      ],
+    }
+
+    render(
+      <WorkbenchProvider projectId="proj-1" initialData={data} defaultOpen>
+        <WorkbenchStateProbe />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+
+    const frameBtn = await screen.findByText("00:11 · Real rep card")
+    fireEvent.click(frameBtn)
+    await waitFor(() => {
+      expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("frame:snap-frame-1")
+    })
+    expect(screen.queryByText("Body text.")).toBeNull()
   })
 })

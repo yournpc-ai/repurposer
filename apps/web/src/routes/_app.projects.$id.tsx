@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { ThreadScreen } from "@/components/chat/ThreadScreen"
-import { ThreadLoadingSkeleton } from "@/components/chat/ThreadLoadingSkeleton"
 import { useStudioHeader } from "@/components/StudioHeaderContext"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
@@ -172,10 +171,7 @@ function ProjectThreadPage({
     }
   }, [project?.title])
 
-  if (loading) {
-    return <ThreadLoadingSkeleton label={t("common.loading")} includeComposer />
-  }
-  if (error || !results) {
+  if (!loading && (error || !results)) {
     return <div className="grid h-full place-items-center bg-background text-destructive">{error || "Project not found"}</div>
   }
 

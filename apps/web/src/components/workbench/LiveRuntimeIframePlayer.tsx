@@ -3,12 +3,11 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
-import { Button } from "@/components/ui/button-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
-import { Crosshair, MessageSquarePlus, Pause, Play, Scan } from "@/components/ui/icons"
+import { Crosshair, Pause, Play, Scan } from "@/components/ui/icons"
 import {
   createFourBusWebAudio, packageAudioSourceLoader, validateAudioBuses, validateAudioEvents,
-  type FourBusWebAudio,
+  type FourBusLevels, type FourBusWebAudio,
 } from "@/lib/fourBusWebAudio"
 import { makeRuntimeObjectMention, type ChatMention } from "@/lib/mentions"
 import {
@@ -27,7 +26,17 @@ type Props = {
   seekSeconds?: number
   seekNonce?: number
   onTimeChange?: (seconds: number) => void
+  onPlayingChange?: (playing: boolean) => void
+  onAudioLevels?: (levels: FourBusLevels | null) => void
   onCite: (mention: ChatMention) => boolean
+}
+
+function formatBoxPixels(box: RuntimeBox, width: number, height: number): string {
+  const px = Math.round(box.x * width)
+  const py = Math.round(box.y * height)
+  const pw = Math.max(1, Math.round(box.width * width))
+  const ph = Math.max(1, Math.round(box.height * height))
+  return `${pw}×${ph} (${px},${py})`
 }
 
 const loadError = "workbench.player.loadError"
@@ -58,7 +67,7 @@ interface Controls {
   select(pointOrBox: RuntimePoint | RuntimeBox): void
 }
 
-function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChange, onCite }: Props) {
+function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChange, onPlayingChange, onAudioLevels, onCite }: Props) {
   const { t } = useTranslation()
   // A workbench refresh can return a fresh JSON object for the same immutable mount.
   const [bound] = useState(preview)
@@ -77,11 +86,29 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
 
   const reportAudioCleanupError = useEffectEvent(() => toast.error(t(audioError)))
   const reportTimeChange = useEffectEvent((seconds: number) => onTimeChange?.(seconds))
+  const reportPlayingChange = useEffectEvent((isPlaying: boolean) => onPlayingChange?.(isPlaying))
+  const reportAudioLevels = useEffectEvent((levels: FourBusLevels | null) => onAudioLevels?.(levels))
   const citeBox = useEffectEvent((box: RuntimeBox, objects: RuntimeHit[], at: number) => {
     const { version_id, content_digest } = manifest.provenance
     const targets = objects.map(hit => ({ ...hit, bbox: box, version_id, content_digest, frame: at }))
-    const label = t("workbench.player.live.region", { time: Number((at / fpsRatio).toFixed(2)) })
-    if (!onCite(makeRuntimeObjectMention(targets[0], label, targets.slice(1)))) {
+    const base = t("workbench.player.live.region", { time: Number((at / fpsRatio).toFixed(2)) })
+    const label = `${base} · ${formatBoxPixels(box, width, height)}`
+    if (onCite(makeRuntimeObjectMention(targets[0], label, targets.slice(1)))) {
+      toast.success(t("workbench.inspector.regionCited"))
+    } else {
+      toast.error(t("workbench.player.live.citeError"))
+    }
+  })
+  const citePoint = useEffectEvent((hit: RuntimeHit, at: number) => {
+    const { version_id, content_digest } = manifest.provenance
+    const base = t(
+      hit.object_kind === "program" ? "workbench.player.live.selectedGraphics" : "workbench.player.live.selectedObject",
+      { time: Number((at / fpsRatio).toFixed(2)), number: 1 },
+    )
+    const label = `${base} · ${formatBoxPixels(hit.bbox, width, height)}`
+    if (onCite(makeRuntimeObjectMention({ version_id, content_digest, frame: at, ...hit }, label))) {
+      toast.success(t("workbench.inspector.regionCited"))
+    } else {
       toast.error(t("workbench.player.live.citeError"))
     }
   })
@@ -89,6 +116,10 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
   useEffect(() => {
     reportTimeChange(frame / fpsRatio)
   }, [frame, fpsRatio])
+
+  useEffect(() => {
+    reportPlayingChange(playing)
+  }, [playing])
 
   useEffect(() => {
     if (!ready || seekSeconds === undefined || seekNonce === undefined) return
@@ -131,6 +162,7 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
       active = false
       controls.current = null
       window.cancelAnimationFrame(raf)
+      reportAudioLevels(null)
       bridge.dispose()
       void audio?.dispose().catch(reportAudioCleanupError)
     }
@@ -158,6 +190,7 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
     function stopClock() {
       window.cancelAnimationFrame(raf)
       audio?.pause()
+      reportAudioLevels(null)
       setPlaying(false)
       return ++revision
     }
@@ -195,6 +228,7 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
           const target = base + Math.floor(Math.max(0, now - started) * fpsRatio / 1000)
           await commit(Math.min(lastFrame, target))
           if (!active || turn !== revision) return
+          if (audio?.sampleLevels) reportAudioLevels(audio.sampleLevels())
           if (target > lastFrame) stopClock()
           else raf = window.requestAnimationFrame(tick)
         })
@@ -227,7 +261,13 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
             else setHits([])
           } else {
             const hit = await bridge.hitTest(area)
-            if (active && turn === revision) setHits(hit ? [hit] : [])
+            if (!active || turn !== revision) return
+            if (hit) {
+              setHits([hit])
+              citePoint(hit, current)
+            } else {
+              setHits([])
+            }
           }
         })
       },
@@ -242,14 +282,17 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
   }, [bound, manifest, fps, startSeconds])
 
   if (failed) return <p role="alert" className="p-4 text-sm text-muted-foreground">{t(loadError)}</p>
-  const labeledHits = (hits ?? []).map((hit, index) => ({
-    hit,
-    label: t(hit.object_kind === "program" ? "workbench.player.live.selectedGraphics" : "workbench.player.live.selectedObject",
-      { time: Number((frame / fpsRatio).toFixed(2)), number: index + 1 }),
-  }))
+  const labeledHits = (hits ?? []).map((hit, index) => {
+    const base = t(
+      hit.object_kind === "program" ? "workbench.player.live.selectedGraphics" : "workbench.player.live.selectedObject",
+      { time: Number((frame / fpsRatio).toFixed(2)), number: index + 1 },
+    )
+    return { hit, label: `${base} · ${formatBoxPixels(hit.bbox, width, height)}` }
+  })
   return (
     <div className="flex flex-col gap-2">
       <RuntimeSelectionSurface size={{ width, height }} mode={mode} ready={ready} hits={labeledHits}
+        hintActive={!playing}
         onPause={() => controls.current?.pause()} onPoint={p => controls.current?.select(p)}
         onBox={b => controls.current?.select(b)}>
         <iframe ref={iframeRef} title={t("workbench.player.live.title")} sandbox="allow-scripts"
@@ -270,17 +313,6 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
       </div>
       {audioFailed && <p role="alert" className="text-xs text-muted-foreground">{t(audioError)}</p>}
       {hits?.length === 0 && <p role="status" className="text-xs text-muted-foreground">{t("workbench.player.live.noHit")}</p>}
-      {hits && hits.length > 0 && <div className="flex flex-wrap gap-1">
-        {labeledHits.map(({hit, label}) => <Button key={JSON.stringify([hit.scene_id, hit.clip_id, hit.object_id])}
-          size="sm" variant="secondary" icon={<MessageSquarePlus />}
-          aria-label={t("workbench.player.live.cite", { object: label })}
-          onClick={() => {
-            const { version_id, content_digest } = manifest.provenance
-            if (onCite(makeRuntimeObjectMention({ version_id, content_digest, frame, ...hit }, label))) {
-              setHits(null)
-            } else toast.error(t("workbench.player.live.citeError"))
-          }}>{label}</Button>)}
-      </div>}
     </div>
   )
 }

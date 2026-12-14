@@ -244,25 +244,42 @@ async def _await_media_settled(db: AsyncSession, owner_id: UUID, asset_ids: set[
         await asyncio.sleep(_CAPTURE_SETTLE_POLL_S)
 
 
-async def _ready_web_pages(db, *, project_id, owner_id, asset_ids=None, urls=None):
+async def _ready_web_pages(db, *, project_id, owner_id, asset_ids=None, urls=None, viewport=None):
     """Prepare existing material in code, not by asking Chat to probe readiness."""
     from sqlalchemy import update
 
     from app.models.tables import now_utc
+    from app.tools.research.capture import WINDOW_HEIGHT, WINDOW_WIDTH
     query = select(Asset).where(Asset.user_id == owner_id, Asset.type == AssetType.WEB_PAGE)
     query = query.where(Asset.id.in_(asset_ids)) if asset_ids else query.where(Asset.project_id == project_id)
     rows = list((await db.scalars(query.execution_options(populate_existing=True))).all())
     from app.chat.readiness import canonical_url
 
     url_keys = {canonical_url(u) for u in urls} if urls is not None else None
+    target_vp = (
+        (int(viewport["width"]), int(viewport["height"]))
+        if isinstance(viewport, dict) and viewport.get("width") and viewport.get("height")
+        else None
+    )
+
+    def _meta_vp(meta: dict | None) -> tuple[int, int]:
+        raw = (meta or {}).get("capture_viewport")
+        if isinstance(raw, dict) and raw.get("width") and raw.get("height"):
+            return (int(raw["width"]), int(raw["height"]))
+        return (WINDOW_WIDTH, WINDOW_HEIGHT)
+
     parent_ids = {
         a.id for a in rows
-        if url_keys is None or canonical_url(str((a.meta or {}).get("capture_url") or "")) in url_keys
+        if (url_keys is None or canonical_url(str((a.meta or {}).get("capture_url") or "")) in url_keys)
+        and (target_vp is None or _meta_vp(a.meta) == target_vp)
     }
     def selected(asset):
         return (
-            url_keys is None
-            or canonical_url(str((asset.meta or {}).get("capture_url") or "")) in url_keys
+            (
+                (url_keys is None
+                 or canonical_url(str((asset.meta or {}).get("capture_url") or "")) in url_keys)
+                and (target_vp is None or _meta_vp(asset.meta) == target_vp)
+            )
             or (asset.meta or {}).get("discovered_from") in {str(parent_id) for parent_id in parent_ids}
         ) and (asset_ids or not (asset.meta or {}).get("capture_plan"))
     rows = [a for a in rows if selected(a)]
@@ -715,9 +732,14 @@ async def prepare_video_materials(
 
         if args.material_urls or any(asset.type == AssetType.WEB_PAGE for asset in referenced_assets):
             await report_progress("view_webpage")
+        requested_viewport = (
+            {"width": args.viewport.width, "height": args.viewport.height}
+            if getattr(args, "viewport", None) is not None
+            else None
+        )
         if args.material_urls:
             await create_web_page_assets_committed_from_urls(
-                project_id, owner_id, args.material_urls, turn_id=turn_id,
+                project_id, owner_id, args.material_urls, turn_id=turn_id, viewport=requested_viewport,
             )
         web_ids = {asset.id for asset in referenced_assets if asset.type == AssetType.WEB_PAGE}
         web_assets = await _ready_web_pages(
@@ -726,6 +748,7 @@ async def prepare_video_materials(
             owner_id=owner_id,
             asset_ids=web_ids or None,
             urls={url.strip() for url in args.material_urls} if args.material_urls else None,
+            viewport=requested_viewport,
         ) if (web_ids or args.material_urls) else []
         if args.material_urls:
             requested = {url.strip() for url in args.material_urls}

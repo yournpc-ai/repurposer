@@ -1452,8 +1452,13 @@ class PlanTurn:
         if not prose.strip():
             if params.document or params.awaiting_approval:
                 self._missing_document = True
-                return "完整编导稿放在 document 中供右侧工作台展开；请在本次 answer 的消息正文中写简短导读（承接用户请求、内联稿件链接、要点并邀请拍板），不要把完整提案全文贴进正文。上次未送达。"
-            return "请在消息正文中直接用用户的语言给出完整答复，再调用 answer。"
+                return (
+                    "Your assistant message content outside the tool call was empty, so nothing was sent to the user. "
+                    "Write a short, natural user-facing reply in the message text itself (in the user's language, "
+                    "highlighting key choices, linking [title](#workbench:document/current), and inviting approval) "
+                    "alongside calling answer(document=...)."
+                )
+            return "Your assistant message content outside the tool call was empty. Write the reply in the message text in the user's language alongside calling answer."
         review = getattr(self, "creative_review", None)
         if (not review or not params.document) and (error := self._document_feedback(prose, params)):
             return error

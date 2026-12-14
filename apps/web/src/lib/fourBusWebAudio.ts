@@ -14,11 +14,25 @@ type AudioEvent = {
   playback_rate?: number; preserve_pitch?: boolean; gain_automation?: GainKey[]
 }
 type LoadSource = (digest: string, signal: AbortSignal) => Promise<ArrayBuffer>
+export type FourBusLevelSample = {
+  /** Real-time normalized RMS energy in [0, 1] for this bus. */
+  rms: number
+  /** Positive frame-to-frame energy jump in [0, 1] for sharp SFX/percussive transients. */
+  transient?: number
+  /** Compact normalized spectrum bins in [0, 1] (up to 16 bins). */
+  bins: number[]
+}
+export type FourBusLevels = Record<Bus, FourBusLevelSample> & {
+  master: FourBusLevelSample
+  /** True when voice/music/sfx arrived as separate live buses; false when server pre-mixed into one stem. */
+  separated: boolean
+}
 export interface FourBusWebAudio {
   prepare(): Promise<void>
   play(seconds: number): void
   pause(): void
   seek(seconds: number): void
+  sampleLevels?(): FourBusLevels
   dispose(): Promise<void>
 }
 
@@ -208,11 +222,65 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
   const ctx = new AudioContext({ sampleRate: SAMPLE_RATE })
   const abort = new AbortController()
   const inputs = new Map<Bus, GainNode>()
+  const analysers = new Map<Bus, { node: AnalyserNode; time: Uint8Array<ArrayBuffer>; freq: Uint8Array<ArrayBuffer>; prevRms: number }>()
+  let masterAnalyser: { node: AnalyserNode; time: Uint8Array<ArrayBuffer>; freq: Uint8Array<ArrayBuffer>; prevRms: number } | null = null
+  const separated = timeline.some(e => e.bus === "voice" || e.bus === "music")
   const buffers = new Map<string, AudioBuffer>()
   const active = new Map<AudioBufferSourceNode, GainNode[]>()
   let limiter: WaveShaperNode
   let preparing: Promise<void> | undefined, closing: Promise<void> | undefined
   let playing = false, ready = false
+
+  function emptySample(): FourBusLevelSample {
+    return { rms: 0, bins: [] }
+  }
+
+  function emptyLevels(): FourBusLevels {
+    return {
+      voice: emptySample(),
+      music: emptySample(),
+      sfx: emptySample(),
+      foley: emptySample(),
+      master: emptySample(),
+      separated,
+    }
+  }
+
+  function readAnalyser(entry: { node: AnalyserNode; time: Uint8Array<ArrayBuffer>; freq: Uint8Array<ArrayBuffer>; prevRms: number }): FourBusLevelSample {
+    entry.node.getByteTimeDomainData(entry.time)
+    let sumSq = 0
+    for (let i = 0; i < entry.time.length; i++) {
+      const centered = (entry.time[i] - 128) / 128
+      sumSq += centered * centered
+    }
+    const rawRms = Math.sqrt(sumSq / entry.time.length)
+    // Perceptual dBFS meter (-54 dBFS floor .. -6 dBFS ceiling -> 0..1) so ducked
+    // background music (-22 dB) reads naturally while true digital silence stays 0.
+    const db = rawRms > 1e-5 ? 20 * Math.log10(rawRms) : -100
+    const rms = db <= -54 ? 0 : Math.min(1, Math.max(0, (db + 54) / 48))
+    const transient = Math.min(1, Math.max(0, rms - entry.prevRms) * 5.2)
+    entry.prevRms = rms
+    entry.node.getByteFrequencyData(entry.freq)
+    const count = Math.min(16, entry.freq.length)
+    const bins: number[] = new Array(count)
+    for (let i = 0; i < count; i++) {
+      bins[i] = entry.freq[i] / 255
+    }
+    return { rms, transient, bins }
+  }
+
+  function sampleLevels(): FourBusLevels {
+    const out = emptyLevels()
+    if (!playing) return out
+    for (const bus of buses) {
+      const entry = analysers.get(bus)
+      if (entry) out[bus] = readAnalyser(entry)
+    }
+    if (masterAnalyser) {
+      out.master = readAnalyser(masterAnalyser)
+    }
+    return out
+  }
 
   function pause() {
     for (const [source, gains] of active) {
@@ -230,6 +298,10 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
       abort.abort()
       pause()
       inputs.forEach(gain => gain.disconnect())
+      analysers.forEach(({ node }) => node.disconnect())
+      analysers.clear()
+      masterAnalyser?.node.disconnect()
+      masterAnalyser = null
       buffers.clear()
       closing = ctx.close()
     }
@@ -245,7 +317,31 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
         inputs.set(group.bus, input)
         let tail: AudioNode = input
         for (const fx of group.fx_chain.nodes) if (fx.enabled !== false) tail = appendEffect(ctx, tail, fx)
+        if (typeof ctx.createAnalyser === "function") {
+          const analyser = ctx.createAnalyser()
+          analyser.fftSize = 64
+          analyser.smoothingTimeConstant = 0.72
+          tail.connect(analyser)
+          analysers.set(group.bus, {
+            node: analyser,
+            time: new Uint8Array(new ArrayBuffer(analyser.fftSize)),
+            freq: new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount)),
+            prevRms: 0,
+          })
+        }
         tail.connect(limiter)
+      }
+      if (typeof ctx.createAnalyser === "function") {
+        const m = ctx.createAnalyser()
+        m.fftSize = 64
+        m.smoothingTimeConstant = 0.72
+        limiter.connect(m)
+        masterAnalyser = {
+          node: m,
+          time: new Uint8Array(new ArrayBuffer(m.fftSize)),
+          freq: new Uint8Array(new ArrayBuffer(m.frequencyBinCount)),
+          prevRms: 0,
+        }
       }
       const loads = [...new Set(timeline.map(e => e.source_sha256))].map(async sha => {
         const bytes = await loadSource(sha, abort.signal)
@@ -282,6 +378,11 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
     const position = Math.round(seconds * SAMPLE_RATE), now = ctx.currentTime
     try {
       limiter.connect(ctx.destination)
+      if (masterAnalyser) {
+        masterAnalyser.prevRms = 0
+        limiter.connect(masterAnalyser.node)
+      }
+      analysers.forEach(entry => { entry.prevRms = 0 })
       playing = true
       for (const e of timeline) {
         const rate = e.playback_rate ?? 1, at = Math.max(0, position - e.start_sample)
@@ -326,5 +427,5 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
       throw error
     }
   }
-  return { prepare: () => preparing ??= prepare(), play, pause, seek(seconds) { if (playing) play(seconds) }, dispose }
+  return { prepare: () => preparing ??= prepare(), play, pause, seek(seconds) { if (playing) play(seconds) }, sampleLevels, dispose }
 }

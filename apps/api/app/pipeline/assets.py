@@ -93,6 +93,7 @@ async def create_web_page_asset_from_url(
     url: str,
     *,
     turn_id: UUID | None = None,
+    viewport: dict[str, int] | None = None,
 ) -> Asset:
     """Persist a user-named URL as a WEB_PAGE asset (网页采集资产化).
 
@@ -108,9 +109,16 @@ async def create_web_page_asset_from_url(
     obviously-internal URL is refused at creation, not at processing); DNS
     and browser-level checks run in the capture chain.
     """
-    from app.tools.research.capture import check_url_policy  # deferred: tool seam
+    from app.tools.research.capture import WINDOW_HEIGHT, WINDOW_WIDTH, check_url_policy  # deferred: tool seam
 
     check_url_policy(url)
+    meta: dict[str, Any] = {"capture_url": url}
+    if turn_id:
+        meta["turn_id"] = str(turn_id)
+    if viewport is not None:
+        w, h = int(viewport["width"]), int(viewport["height"])
+        if (w, h) != (WINDOW_WIDTH, WINDOW_HEIGHT):
+            meta["capture_viewport"] = {"width": w, "height": h}
     asset = Asset(
         user_id=user_id,
         project_id=project_id,
@@ -119,7 +127,7 @@ async def create_web_page_asset_from_url(
         title=_url_title(url),
         processing_status=AssetStatus.PENDING,
         processing_requested_at=now_utc(),
-        meta={"capture_url": url, **({"turn_id": str(turn_id)} if turn_id else {})},
+        meta=meta,
     )
     db.add(asset)
     await db.flush()
@@ -169,6 +177,7 @@ async def create_web_page_assets_committed_from_urls(
     urls: list[str],
     *,
     turn_id: UUID | None = None,
+    viewport: dict[str, int] | None = None,
 ) -> list[UUID]:
     """Commit user-named URL assets in their OWN transaction and return the
     newborn ids (existing captures dedupe to no id).
@@ -182,6 +191,19 @@ async def create_web_page_assets_committed_from_urls(
     through its own session.
     """
     from app.models.database import AsyncSessionLocal  # deferred: worker seat
+    from app.tools.research.capture import WINDOW_HEIGHT, WINDOW_WIDTH
+
+    def _meta_viewport(meta: dict | None) -> tuple[int, int]:
+        raw = (meta or {}).get("capture_viewport")
+        if isinstance(raw, dict) and raw.get("width") and raw.get("height"):
+            return (int(raw["width"]), int(raw["height"]))
+        return (WINDOW_WIDTH, WINDOW_HEIGHT)
+
+    target_vp = (
+        (int(viewport["width"]), int(viewport["height"]))
+        if viewport is not None
+        else (WINDOW_WIDTH, WINDOW_HEIGHT)
+    )
 
     wanted = list(dict.fromkeys(u.strip() for u in urls if u and u.strip()))
     if not wanted:
@@ -201,8 +223,11 @@ async def create_web_page_assets_committed_from_urls(
         )
         known: dict[str, list[Asset]] = {}
         for a in rows:
-            url = (a.meta or {}).get("capture_url")
-            if url:
+            meta = a.meta or {}
+            if meta.get("capture_plan"):
+                continue
+            url = meta.get("capture_url")
+            if url and _meta_viewport(meta) == target_vp:
                 known.setdefault(url, []).append(a)
         created: list[UUID] = []
         for url in wanted:
@@ -229,7 +254,7 @@ async def create_web_page_assets_committed_from_urls(
                 created.extend(UUID(str(a.id)) for a in siblings)
                 continue
             asset = await create_web_page_asset_from_url(
-                session, project_id, user_id, url, turn_id=turn_id
+                session, project_id, user_id, url, turn_id=turn_id, viewport=viewport
             )
             created.append(UUID(str(asset.id)))
         await session.commit()

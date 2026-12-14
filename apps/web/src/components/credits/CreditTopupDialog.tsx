@@ -42,7 +42,7 @@ export function CreditTopupDialog({
           <CreditPackagePicker shortfall={shortfall} onCancel={onClose} />
           <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
             <Trans
-              i18nKey="login.legalNotice"
+              i18nKey="credits.legalNotice"
               components={{
                 terms: (
                   <a

@@ -411,6 +411,32 @@ def storyboard_payload(
             "bpm": music_grid.get("bpm"),
             "duration_seconds": (music_clip.range.end - music_clip.range.start) / timebase,
         }
+
+    def _track_windows(roles: set[str]) -> list[list[float]]:
+        spans = sorted(
+            (
+                round(c.range.start / timebase, 3),
+                round(c.range.end / timebase, 3),
+            )
+            for t in content.timeline.tracks
+            if t.role in roles
+            for c in t.clips
+            if isinstance(c.object, (AudioObject, SpeechObject)) and c.range.end > c.range.start
+        )
+        merged: list[list[float]] = []
+        for start_s, end_s in spans:
+            if merged and start_s <= merged[-1][1] + 0.01:
+                merged[-1][1] = max(merged[-1][1], end_s)
+            else:
+                merged.append([start_s, end_s])
+        return merged
+
+    audio_windows = {
+        "voice": _track_windows({"dialogue", "voice"}),
+        "music": _track_windows({"music"}),
+        "sfx": _track_windows({"effect", "sfx", "ambience"}),
+    }
+
     return {
         "composition_id": str(composition_id),
         "composition_version_id": str(version_id),
@@ -424,6 +450,7 @@ def storyboard_payload(
         },
         "duration_seconds": timeline_duration(content) / timebase,
         "music": music_summary,
+        "audio_windows": audio_windows,
         "sources": [
             {
                 "snapshot_id": str(binding.snapshot_id),

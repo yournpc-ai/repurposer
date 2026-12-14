@@ -9,7 +9,7 @@ import { asCreditsInsufficient } from "@/lib/credits"
 import { streamTurns, TurnRequestError } from "@/lib/chat-stream"
 import { useComposerModels } from "@/lib/composerModels"
 import { useReasoningEffort } from "@/lib/reasoningEffort"
-import { notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, type MessageFeedbackSummary } from "@/lib/workbench"
+import { handoffConversationBusy, notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, type MessageFeedbackSummary } from "@/lib/workbench"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { Button } from "@/components/ui/button-clean"
@@ -114,6 +114,8 @@ export function ThreadScreen({
   const [turns, dispatch] = useReducer(threadReducer, [])
   const [cid, setCid] = useState<string | null>(conversationId ?? null)
   const [loading, setLoading] = useState(true)
+  const [loadingHistory, setLoadingHistory] = useState(Boolean(conversationId) && !firstMessage)
+  const [showSkeleton, setShowSkeleton] = useState(false)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -168,6 +170,9 @@ export function ThreadScreen({
       }
     }
     dispatch({ type: "frame", frame })
+    if (frame.turn?.status === "working" && !pendingStop.current) {
+      notifyConversationsChanged(projectId)
+    }
     if (pendingStop.current && frame.turn?.status === "working") {
       pendingStop.current = false
       void stopTurn(frame.turn)
@@ -192,36 +197,50 @@ export function ThreadScreen({
   }, [])
 
   useEffect(() => {
+    if (!loading || !loadingHistory || Boolean(firstMessage)) {
+      setShowSkeleton(false)
+      return
+    }
+    const timer = window.setTimeout(() => setShowSkeleton(true), 120)
+    return () => window.clearTimeout(timer)
+  }, [loading, loadingHistory, firstMessage])
+
+  useEffect(() => {
     announcedCid.current = conversationId ?? null
     const controller = new AbortController()
     const options = { signal: controller.signal, toast: false as const }
     async function load() {
       setLoading(true)
+      setLoadingHistory(Boolean(conversationId) && !firstMessage)
       setFailed(false)
       let id = conversationId
       if (!id) {
         const res = await apiFetch(`/api/v1/chat/conversation?project_id=${projectId}`, options)
         if (res.status === 404) {
+          setLoadingHistory(false)
           setLoading(false)
           return
         }
         if (!res.ok) throw new Error(res.statusText)
         id = (await res.json()).id as string
       }
+      if (!firstMessage) setLoadingHistory(true)
       await loadHistory(id, controller.signal)
       if (controller.signal.aborted) return
       announcedCid.current = id
       setCid(id)
+      setLoadingHistory(false)
       setLoading(false)
     }
     void load().catch(() => {
       if (!controller.signal.aborted) {
         setFailed(true)
+        setLoadingHistory(false)
         setLoading(false)
       }
     })
     return () => controller.abort()
-  }, [projectId, conversationId, attempt, loadHistory])
+  }, [projectId, conversationId, attempt, firstMessage, loadHistory])
 
   const cursor = useRef(0)
   cursor.current = Math.max(0, ...turns.map((t) => t.seq))
@@ -314,14 +333,27 @@ export function ThreadScreen({
     }
   }, [cid, active, busy, loading, receive])
 
+  const isBusyRef = useRef(false)
+  isBusyRef.current = busy || active
+
   useEffect(() => () => {
     live.current?.abort()
     refreshing.current?.abort()
   }, [])
   // The opening POST starts under a temporary project key. Release it
   // when the server assigns the conversation, also on navigation.
+  // If the user switches away while a known conversation is still running,
+  // hand off to the sidebar's server-backed `working` refresh so it stays
+  // continuously under Running instead of dropping into Idle.
   useEffect(() => () => {
+    if (cid && isBusyRef.current) {
+      handoffConversationBusy(projectId, cid)
+      return
+    }
     setConversationBusy(projectId, cid, false, { markCompleted: false })
+    if (!cid && isBusyRef.current) {
+      notifyConversationsChanged(projectId)
+    }
   }, [projectId, cid])
   useEffect(() => {
     setConversationBusy(projectId, cid, busy || active)
@@ -456,7 +488,7 @@ export function ThreadScreen({
     <div className="ui-th-body" data-slot="agent-thread">
       <div className="min-h-0 flex-1">
         {loading ? (
-          <ThreadLoadingSkeleton label={t("common.loading")} />
+          showSkeleton ? <ThreadLoadingSkeleton label={t("common.loading")} /> : null
         ) : failed ? (
           <Button onClick={() => setAttempt((n) => n + 1)}>{t("common.retryHistory")}</Button>
         ) : (

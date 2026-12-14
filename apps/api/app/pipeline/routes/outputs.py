@@ -1,13 +1,17 @@
-"""Owned Output reads, playback, posters and deletion."""
+"""Owned Output reads, playback, posters, public sharing and deletion."""
 
+from datetime import UTC, datetime
+import re
+import secrets
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel
 from sqlalchemy import delete, select
 
 from app.dependencies import DBDep, get_current_user, get_current_user_required
 from app.models.schemas import OutputPosterResponse, OutputResponse, PublicationState
-from app.models.tables import Output, Project, Publication, User
+from app.models.tables import Composition, Output, Project, Publication, User
 from app.pipeline.output_posters import ensure_output_poster
 from app.pipeline.outputs import (
     composition_version_number,
@@ -19,6 +23,212 @@ from app.providers import storage
 from app.providers.storage import is_export_location, presign_download, matches_export_location, resolve_stored_url
 
 router = APIRouter()
+
+_SHARE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+class OutputShareResponse(BaseModel):
+    output_id: UUID
+    share_token: str
+    share_path: str
+    title: str
+    video_url: str
+    poster_url: str | None = None
+    shared_at: str
+
+
+class SharedOutputPublicResponse(BaseModel):
+    share_token: str
+    title: str
+    video_url: str
+    poster_url: str | None = None
+    duration_seconds: float | None = None
+    width: int | None = None
+    height: int | None = None
+    aspect: str | None = None
+    shared_at: str | None = None
+
+
+def _resolve_output_title(
+    output: Output,
+    *,
+    project_title: str | None = None,
+    composition_name: str | None = None,
+) -> str:
+    for candidate in (
+        (output.publishing or {}).get("title"),
+        (output.payload or {}).get("title"),
+        composition_name,
+        project_title,
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return "Rookie Video"
+
+
+def _resolve_output_dimensions(
+    output: Output,
+) -> tuple[float | None, int | None, int | None, str | None]:
+    spec = output.render_spec if isinstance(output.render_spec, dict) else {}
+    payload = output.payload if isinstance(output.payload, dict) else {}
+
+    def _as_float(value: object) -> float | None:
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return float(value)
+        return None
+
+    def _as_int(value: object) -> int | None:
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return int(value)
+        return None
+
+    duration = (
+        _as_float(payload.get("duration_seconds"))
+        or _as_float(payload.get("duration"))
+        or _as_float(spec.get("duration_seconds"))
+        or _as_float(spec.get("duration"))
+    )
+    width = _as_int(spec.get("width")) or _as_int(payload.get("width"))
+    height = _as_int(spec.get("height")) or _as_int(payload.get("height"))
+    aspect = spec.get("aspect") if isinstance(spec.get("aspect"), str) else None
+    if not aspect and width and height:
+        if width < height:
+            aspect = "9:16"
+        elif width > height:
+            aspect = "16:9"
+        else:
+            aspect = "1:1"
+    return duration, width, height, aspect
+
+
+@router.get("/shared/{share_token}", response_model=SharedOutputPublicResponse)
+async def get_shared_output(
+    share_token: str,
+    db: DBDep,
+    response: Response,
+) -> SharedOutputPublicResponse:
+    """Public read-only view for an explicitly shared Output video."""
+    if not _SHARE_TOKEN_RE.match(share_token):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Shared video not found")
+    row = (
+        await db.execute(
+            select(Output, Project.title, Composition.name)
+            .join(Project, Project.id == Output.project_id)
+            .outerjoin(Composition, Composition.id == Output.work_id)
+            .where(Output.publishing["share_token"].astext == share_token)
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Shared video not found")
+    output, project_title, composition_name = row
+    video_key = (output.files or {}).get("video")
+    video_url = resolve_stored_url(video_key)
+    if not video_url:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Shared video unavailable")
+    pub = output.publishing if isinstance(output.publishing, dict) else {}
+    poster_key = pub.get("share_poster_key") or (output.files or {}).get("poster")
+    poster_url = resolve_stored_url(poster_key) if isinstance(poster_key, str) else None
+    duration, width, height, aspect = _resolve_output_dimensions(output)
+    response.headers["Cache-Control"] = "public, max-age=60"
+    return SharedOutputPublicResponse(
+        share_token=share_token,
+        title=_resolve_output_title(
+            output,
+            project_title=project_title,
+            composition_name=composition_name,
+        ),
+        video_url=video_url,
+        poster_url=poster_url,
+        duration_seconds=duration,
+        width=width,
+        height=height,
+        aspect=aspect,
+        shared_at=pub.get("shared_at") if isinstance(pub.get("shared_at"), str) else None,
+    )
+
+
+@router.post("/{output_id}/share", response_model=OutputShareResponse)
+async def create_output_share(
+    output_id: UUID,
+    db: DBDep,
+    regenerate: bool = False,
+    current_user: User = Depends(get_current_user_required),
+) -> OutputShareResponse:
+    """Create (or return existing) public share link for an owned exported video."""
+    output = await get_output_for_user(db, output_id, current_user.id)
+    video_key = (output.files or {}).get("video")
+    if not matches_export_location(video_key, current_user.id, output.project_id, output.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Export file unavailable")
+    video_url = resolve_stored_url(video_key)
+    if not video_url:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Video URL could not be resolved")
+
+    pub = dict(output.publishing or {})
+    token = pub.get("share_token")
+    changed = False
+    if regenerate or not isinstance(token, str) or not _SHARE_TOKEN_RE.match(token):
+        token = secrets.token_urlsafe(12)
+        pub["share_token"] = token
+        pub["shared_at"] = datetime.now(UTC).isoformat()
+        changed = True
+    elif not isinstance(pub.get("shared_at"), str):
+        pub["shared_at"] = datetime.now(UTC).isoformat()
+        changed = True
+
+    poster_key = pub.get("share_poster_key") or (output.files or {}).get("poster")
+    if not isinstance(poster_key, str) or not poster_key:
+        try:
+            poster_key = await ensure_output_poster(output, current_user.id)
+            if poster_key:
+                pub["share_poster_key"] = poster_key
+                changed = True
+        except Exception:  # noqa: BLE001 — poster is best-effort for OG previews
+            poster_key = None
+
+    if changed:
+        output.publishing = pub
+        await db.commit()
+
+    meta_row = (
+        await db.execute(
+            select(Project.title, Composition.name)
+            .outerjoin(Composition, Composition.id == output.work_id)
+            .where(Project.id == output.project_id)
+            .limit(1)
+        )
+    ).first()
+    project_title, composition_name = meta_row if meta_row else (None, None)
+    poster_url = resolve_stored_url(poster_key) if isinstance(poster_key, str) else None
+    return OutputShareResponse(
+        output_id=output.id,
+        share_token=token,
+        share_path=f"/v/{token}",
+        title=_resolve_output_title(
+            output,
+            project_title=project_title,
+            composition_name=composition_name,
+        ),
+        video_url=video_url,
+        poster_url=poster_url,
+        shared_at=str(pub["shared_at"]),
+    )
+
+
+@router.delete("/{output_id}/share", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_output_share(
+    output_id: UUID,
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+) -> None:
+    """Disable public sharing for an owned Output."""
+    output = await get_output_for_user(db, output_id, current_user.id)
+    pub = dict(output.publishing or {})
+    if "share_token" in pub or "shared_at" in pub:
+        pub.pop("share_token", None)
+        pub.pop("shared_at", None)
+        output.publishing = pub
+        await db.commit()
 
 
 @router.get("/{output_id}", response_model=OutputResponse)

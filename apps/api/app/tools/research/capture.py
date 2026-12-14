@@ -1083,8 +1083,8 @@ _CAPTURE_TOTAL_WAIT_MS = 6000
 class CaptureViewport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    width: int = Field(default=1440, ge=640, le=1920)
-    height: int = Field(default=WINDOW_HEIGHT, ge=480, le=1200)
+    width: int = Field(default=1440, ge=360, le=1920)
+    height: int = Field(default=WINDOW_HEIGHT, ge=480, le=1920)
 
 
 _CAPTURE_MAX_TARGETS = 8
@@ -1897,10 +1897,12 @@ async def _capture_element_images(page: Any, elements: list[dict]) -> dict[str, 
     return images
 
 
-def _choose_stops(anchors: list[dict], page_height: int) -> list[tuple[int, str]]:
+def _choose_stops(
+    anchors: list[dict], page_height: int, *, viewport_height: int = WINDOW_HEIGHT
+) -> list[tuple[int, str]]:
     """fold + one shot per section, ≥ half a viewport apart (skill
     capture.mjs's pick law); anchor-poor pages fall back to even steps."""
-    vh = WINDOW_HEIGHT
+    vh = max(480, int(viewport_height))
     picks: list[tuple[int, str]] = [(0, "(top)")]
     for a in anchors:
         if a["y"] - picks[-1][0] >= vh * 0.5 and a["y"] < page_height - 200:
@@ -2011,10 +2013,11 @@ async def _preload(page: Any) -> int:
 
 
 async def _capture_visuals_with_policy(
-    url: str, chrome: str
+    url: str, chrome: str, *, viewport: tuple[int, int] | None = None
 ) -> BrowserCapture:
     """Capture settled DOM copy, 2× page/view images and camera candidates
     behind the policy proxy, in a throwaway credential-free context."""
+    vp_width, vp_height = viewport or (WINDOW_WIDTH, WINDOW_HEIGHT)
     proxy = _PolicyProxy(
         max_requests=settings.web_capture_max_requests,
         max_bytes=settings.web_capture_max_bytes,
@@ -2037,7 +2040,7 @@ async def _capture_visuals_with_policy(
             )
             try:
                 page = await browser.new_page(
-                    viewport={"width": WINDOW_WIDTH, "height": WINDOW_HEIGHT},
+                    viewport={"width": vp_width, "height": vp_height},
                     device_scale_factor=_CAPTURE_DEVICE_SCALE,
                 )
                 # Navigation waits only for the EARLY commit signal, never
@@ -2091,7 +2094,7 @@ async def _capture_visuals_with_policy(
                 anchors: list[dict] = []
                 with contextlib.suppress(Exception):
                     anchors = await page.evaluate(_JS_ANCHORS)
-                stops = _choose_stops(anchors, page_height)
+                stops = _choose_stops(anchors, page_height, viewport_height=vp_height)
                 shots: list[ShotCapture] = []
                 element_images: dict[str, bytes] = {}
                 for i, (anchor_y, heading) in enumerate(stops):
@@ -2485,9 +2488,10 @@ def _member_view_id(output_id: str, index: int) -> str:
     return f"{output_id[:32]}-{hashlib.sha256(output_id.encode()).hexdigest()[:16]}-m{index:03d}"
 
 
-async def _settled_state_page(context, plan, state, url):
+async def _settled_state_page(context, plan, state, url, *, install_clock: bool = False):
     page = await context.new_page()
-    await page.clock.install()
+    if install_clock:
+        await page.clock.install()
     await page.goto(url, wait_until="commit", timeout=_NAV_TIMEOUT_MS)
     await _settle(page)
     if _origin(page.url) != _origin(url):
@@ -2502,8 +2506,12 @@ async def _settled_state_page(context, plan, state, url):
             await _run_capture_action(page, action, targets, route_url)
         await _dismiss_overlays(page)
         await _settle(page)
+    else:
+        if hasattr(page, "wait_for_timeout"):
+            await page.wait_for_timeout(300)
     await _assert_capture_route(page, route_url)
-    await page.clock.pause_at((await page.evaluate("Date.now()")) / 1000 + 0.1)
+    if install_clock:
+        await page.clock.pause_at((await page.evaluate("Date.now()")) + 100)
     return page, targets
 
 
@@ -2511,7 +2519,7 @@ async def _record_state(browser, plan, clip, url):
     state = next(state for state in plan.states if state.state_id == clip.state_id)
     context = await browser.new_context(viewport=plan.viewport.model_dump(), device_scale_factor=1)
     try:
-        page, targets = await _settled_state_page(context, plan, state, url)
+        page, targets = await _settled_state_page(context, plan, state, url, install_clock=True)
         return await _record_frames(page, targets, clip)
     finally:
         await context.close()
@@ -3081,7 +3089,9 @@ async def capture_shots(plan: CapturePlan) -> CaptureOutcome:
     )
 
 
-async def capture_page(url: str) -> CaptureOutcome:
+async def capture_page(
+    url: str, *, viewport: tuple[int, int] | None = None
+) -> CaptureOutcome:
     """One explicit URL → manifest + text + fold/section screenshots.
 
     Hard failures (policy refusal, unreachable, non-HTML) raise
@@ -3107,7 +3117,7 @@ async def capture_page(url: str) -> CaptureOutcome:
             # Chrome navigates the ORIGINAL url: redirect hops are exercised
             # under the proxy, each policy-checked at connect time.
             browser_capture = await asyncio.wait_for(
-                _capture_visuals_with_policy(url, chrome),
+                _capture_visuals_with_policy(url, chrome, viewport=viewport),
                 timeout=settings.web_capture_timeout_seconds,
             )
             research = browser_capture.research

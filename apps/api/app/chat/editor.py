@@ -1073,7 +1073,7 @@ PreviewRangeArgs = PreviewArgs
 class ConfigureTimelineArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    aspect: Literal["16:9", "9:16", "1:1"] | None = None
+    aspect: Literal["16:9", "9:16", "1:1", "3:4"] | None = None
     fps: int | None = Field(default=None, ge=1, le=120)
     caption_preset: TextStylePresetId | None = None
     caption_font_id: FontId | None = None
@@ -3685,7 +3685,12 @@ async def edit_clip(
         if same_unversioned_name and settings.name is None:
             updates.pop("name", None)
         if args.aspect:
-            width, height = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}[args.aspect]
+            width, height = {
+                "16:9": (1920, 1080),
+                "9:16": (1080, 1920),
+                "1:1": (1080, 1080),
+                "3:4": (1080, 1440),
+            }[args.aspect]
             updates.update(width=width, height=height)
         if args.fps:
             updates["fps"] = Fps(num=args.fps)

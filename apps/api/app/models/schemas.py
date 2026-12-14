@@ -1157,6 +1157,13 @@ class MaterialRead(BaseModel):
         return self
 
 
+class WebCaptureViewport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    width: int = Field(default=1440, ge=360, le=1920)
+    height: int = Field(default=810, ge=480, le=1920)
+
+
 class PrepareVideoMaterialsArgs(BaseModel):
     """在分步编排 Composition 前，固定明确选定的素材。"""
 
@@ -1172,6 +1179,10 @@ class PrepareVideoMaterialsArgs(BaseModel):
         default=None,
         max_length=4,
         description="逐字复制用户提供的新网页 URL，已固定的网页无需重新采集。",
+    )
+    viewport: WebCaptureViewport | None = Field(
+        default=None,
+        description="可选网页采集视口尺寸（默认 1440×810）。需要匹配竖屏（如 640×1138）、方屏（如 1080×1080）、4:3 或任意画幅时与 material_urls 同传，一次按章节自动抓齐整页分屏与元素。",
     )
     material_asset_ids: list[UUID] | None = Field(
         default=None,
@@ -1202,7 +1213,7 @@ class PrepareVideoMaterialsArgs(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _read_tolerance(cls, data: Any) -> Any:
-        return tolerate_null_keys(data, "material_urls", "material_asset_ids", "material_output_ids",
+        return tolerate_null_keys(data, "material_urls", "viewport", "material_asset_ids", "material_output_ids",
                                   "material_music_ids", "material_targets", "material_reads", "asset_offset", "video_observation")
 
     @model_validator(mode="after")

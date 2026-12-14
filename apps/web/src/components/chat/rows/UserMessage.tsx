@@ -2,7 +2,7 @@
  * An attachment-only message (files dropped into the chat) skips the text
  * bubble and shows just the chips. */
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import {
@@ -62,7 +62,9 @@ export function UndoMessageButton({ onUndo }: { onUndo?: () => void }) {
   )
 }
 
-const USER_BUBBLE_MAX_COLLAPSED_PX = 168
+const USER_BUBBLE_MAX_COLLAPSED_PX = 152
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 export function UserBubble({
   text,
@@ -87,11 +89,11 @@ export function UserBubble({
   const [collapsible, setCollapsible] = useState(false)
   const [expanded, setExpanded] = useState(false)
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const el = bubbleRef.current
     if (!el) return
     const measure = () => {
-      setCollapsible(el.scrollHeight > USER_BUBBLE_MAX_COLLAPSED_PX + 4)
+      setCollapsible(el.scrollHeight > USER_BUBBLE_MAX_COLLAPSED_PX + 2)
     }
     measure()
     if (typeof ResizeObserver === "undefined") return
@@ -144,15 +146,73 @@ export function UserBubble({
       })()
     : undefined
   const showActionRow = showActions && Boolean(relativeTime || text.trim())
+  const imageAssets = (assets ?? [])
+    .map((asset) => ({
+      asset,
+      mediaUrl: asset.stream_url ?? (asset.file_url?.startsWith("http") ? asset.file_url : null),
+    }))
+    .filter((entry): entry is { asset: ProjectAsset; mediaUrl: string } =>
+      entry.asset.type === "image" && Boolean(entry.mediaUrl),
+    )
+  const videoAssets = (assets ?? [])
+    .map((asset) => ({
+      asset,
+      mediaUrl: asset.stream_url ?? (asset.file_url?.startsWith("http") ? asset.file_url : null),
+    }))
+    .filter((entry): entry is { asset: ProjectAsset; mediaUrl: string } =>
+      entry.asset.type === "video" && Boolean(entry.mediaUrl),
+    )
+  const otherAssets = (assets ?? []).filter(
+    (asset) => asset.type !== "video" && asset.type !== "image",
+  )
 
   return (
     <div className="ui-th-user group/user-msg">
+      {imageAssets.length > 0 ? (
+        <div
+          data-slot="user-message-images"
+          className="flex max-w-[80%] flex-wrap justify-end gap-1.5"
+        >
+          {imageAssets.map(({ asset, mediaUrl }) => (
+            <a
+              key={asset.id}
+              href={mediaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={asset.title || undefined}
+              className="group/thumb relative block h-14 w-16 shrink-0 overflow-hidden rounded-lg border border-subtle/80 bg-muted/40 transition-colors hover:border-foreground/30"
+            >
+              <img
+                src={mediaUrl}
+                alt={asset.title ?? ""}
+                loading="lazy"
+                className="size-full object-cover transition-transform duration-150 group-hover/thumb:scale-105"
+              />
+            </a>
+          ))}
+        </div>
+      ) : null}
+      {videoAssets.length > 0 ? (
+        <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5">
+          {videoAssets.map(({ asset, mediaUrl }) => (
+            <video
+              key={asset.id}
+              className="max-h-56 w-56 max-w-full overflow-hidden rounded-lg border border-subtle/80 bg-black"
+              src={mediaUrl}
+              controls
+              playsInline
+              preload="metadata"
+            />
+          ))}
+        </div>
+      ) : null}
       {(text || skill) && (
         <div
           className={cn(
             "ui-th-user__bubble",
             collapsible && "ui-th-user__bubble--collapsible",
             collapsible && !expanded && "ui-th-user__bubble--collapsed",
+            expanded && "ui-th-user__bubble--expanded",
           )}
           dir="auto"
           role={collapsible ? "button" : undefined}
@@ -182,19 +242,9 @@ export function UserBubble({
           ) : null}
         </div>
       )}
-      {assets?.map((asset) => {
-        const mediaUrl = asset.stream_url ?? (asset.file_url?.startsWith("http") ? asset.file_url : null)
-        if (asset.type === "video") {
-          return mediaUrl && <video key={asset.id} className="max-h-80 w-56 max-w-full rounded-lg" src={mediaUrl} controls playsInline preload="metadata" />
-        }
-        if (asset.type === "image") {
-          return mediaUrl && <img key={asset.id} className="max-h-80 max-w-full rounded-lg object-contain" width={288} src={mediaUrl} alt={asset.title ?? ""} />
-        }
-        return null
-      })}
-      {assets?.some((asset) => asset.type !== "video" && asset.type !== "image") && (
+      {otherAssets.length > 0 && (
         <ul className="ui-th-user__files">
-          {assets.filter((asset) => asset.type !== "video" && asset.type !== "image").map((asset) => {
+          {otherAssets.map((asset) => {
             const Icon = assetTypeIcon(asset.type)
             const typeLabel = t(`generationOverlay.assetTypes.${asset.type}`, { defaultValue: asset.type })
             return (

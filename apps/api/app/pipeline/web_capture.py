@@ -89,13 +89,26 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
 
     raw_plan = source_meta.get("capture_plan")
     plan = CapturePlan.model_validate(raw_plan) if raw_plan is not None else None
+    raw_viewport = source_meta.get("capture_viewport")
+    requested_viewport: tuple[int, int] | None = (
+        (int(raw_viewport["width"]), int(raw_viewport["height"]))
+        if isinstance(raw_viewport, dict)
+        and raw_viewport.get("width")
+        and raw_viewport.get("height")
+        else None
+    )
     if plan is not None and plan.capture_url != url:
         raise ValueError("web_page capture_url does not match its CapturePlan route")
     if plan is not None:
         outcome = await capture_shots(plan)
     else:
+        async def _run_capture_page(target_url: str):
+            if requested_viewport is not None:
+                return await capture_page(target_url, viewport=requested_viewport)
+            return await capture_page(target_url)
+
         try:
-            outcome = await capture_page(url)
+            outcome = await _run_capture_page(url)
         except CaptureError as first_err:
             www_url = _www_fallback_url(url)
             if not www_url:
@@ -108,7 +121,7 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
                 reason=str(first_err),
             )
             try:
-                outcome = await capture_page(www_url)
+                outcome = await _run_capture_page(www_url)
                 url = www_url
             except CaptureError:
                 raise first_err
@@ -129,6 +142,11 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
         meta["capture_issues"] = outcome.capture_issues
         meta["capture_issue_count"] = outcome.capture_issue_count
         meta["capture_issues_truncated"] = outcome.capture_issues_truncated
+    if requested_viewport is not None:
+        meta["capture_viewport"] = {
+            "width": requested_viewport[0],
+            "height": requested_viewport[1],
+        }
     origin = source_meta.get("origin")
     if origin is not None:
         meta["origin"] = origin
@@ -248,8 +266,20 @@ async def web_capture_processor(asset: Asset, _prior: Any) -> "Any":
                     "y": shot.y,
                     "heading": shot.heading,
                     "elements": elements,
-                    "css_width": WINDOW_WIDTH if plan is None else plan.viewport.width,
-                    "css_height": WINDOW_HEIGHT if plan is None else plan.viewport.height,
+                    "css_width": (
+                        plan.viewport.width
+                        if plan is not None
+                        else requested_viewport[0]
+                        if requested_viewport is not None
+                        else WINDOW_WIDTH
+                    ),
+                    "css_height": (
+                        plan.viewport.height
+                        if plan is not None
+                        else requested_viewport[1]
+                        if requested_viewport is not None
+                        else WINDOW_HEIGHT
+                    ),
                     "device_scale_factor": shot.device_scale_factor,
                 }
                 for field_name in (
