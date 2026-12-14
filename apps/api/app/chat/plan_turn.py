@@ -1505,14 +1505,13 @@ class PlanTurn:
             link_title = re.sub(r"[\[\]\r\n]", " ", doc_title).strip() or "📄"
             rendered_prose = rendered_prose.replace(f"[稿名]({doc_href})", f"[{link_title}]({doc_href})")
             if not re.search(r"\[[^\]\n]+\]\(" + re.escape(doc_href) + r"\)", rendered_prose):
+                from app.chat.service import _prefers_zh
+
                 rendered_prose = rendered_prose.replace(doc_href, "").strip()
-                first_line, sep, rest = rendered_prose.partition("\n")
                 link_md = f"[{link_title}]({doc_href})"
-                rendered_prose = (
-                    f"{first_line} {link_md}{sep}{rest}"
-                    if first_line.strip()
-                    else f"{link_md}\n\n{rendered_prose}"
-                )
+                zh = _prefers_zh(rendered_prose or getattr(self, "text", ""))
+                lead = f"完整方案已整理好：{link_md}" if zh else f"Here’s the full script: {link_md}"
+                rendered_prose = f"{rendered_prose}\n\n{lead}" if rendered_prose else lead
             if getattr(self, "frame_failed", False) and not params.frame_ids:
                 from app.chat.service import _prefers_zh
 

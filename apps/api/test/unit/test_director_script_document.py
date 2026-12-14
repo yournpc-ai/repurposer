@@ -151,7 +151,9 @@ async def test_plan_turn_answer_injects_inline_link_when_omitted_by_model():
         await turn._answer(params, "完整编导脚本已经写好。\n\n看完直接告诉我哪里想调！")
 
     doc_id = captured["blocks"][0]["id"]
-    assert f"[品牌宣传片 · 编导脚本与分镜方案](#workbench:document/{doc_id})" in captured["content"]
+    link = f"[品牌宣传片 · 编导脚本与分镜方案](#workbench:document/{doc_id})"
+    assert f"完整方案已整理好：{link}" in captured["content"]
+    assert captured["content"].startswith("完整编导脚本已经写好。\n\n看完直接告诉我哪里想调！\n\n")
 
 
 def test_question_topic_does_not_choose_the_turn_boundary():
