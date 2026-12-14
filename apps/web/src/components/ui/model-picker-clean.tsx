@@ -2,7 +2,7 @@
 "use client";
 
 import { useTranslation } from "react-i18next";
-import { Layers } from "@/components/ui/icons";
+import { ChevronDown, Layers } from "@/components/ui/icons";
 import {
   memo,
   useCallback,
@@ -600,7 +600,9 @@ export function ModelPicker({
               aria-controls={uid + "-media"} onClick={() => setMediaOpen(!mediaOpen)}>
               <span className="ui-mdpc__toggle-icon"><Layers size={16} /></span>
               <span className="ui-mdpc__toggle-label">{t("composer.modelPicker.media")}</span>
-              <span aria-hidden="true" style={{ transform: mediaOpen ? "rotate(180deg)" : undefined }}>⌄</span>
+              <span className="ui-mdpc__disclosure" data-open={mediaOpen ? "" : undefined} aria-hidden="true">
+                <ChevronDown className="size-3.5" />
+              </span>
             </button>
             <div id={uid + "-media"} className="ui-mdpc__fold" data-open={mediaOpen ? "" : undefined} inert={!mediaOpen}>
               <div className="ui-mdpc__clip">{mediaDetails}</div>
@@ -746,13 +748,15 @@ const css = /* css */ `
 .ui-mdpc__switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 3.5px; background: var(--ui-mdpc-knob); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.16); transition: transform 280ms var(--ui-mdpc-ease); }
 .ui-mdpc__toggle[aria-checked="true"] .ui-mdpc__switch { background: var(--ui-mdpc-accent); }
 .ui-mdpc__toggle[aria-checked="true"] .ui-mdpc__switch::after { transform: translateX(10px); }
+.ui-mdpc__disclosure { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 16px; color: var(--ui-mdpc-icon); transition: transform 180ms var(--ui-mdpc-ease), color 160ms ease; }
+.ui-mdpc__disclosure[data-open] { transform: rotate(180deg); color: var(--ui-mdpc-ink); }
 
 .ui-mdpc__fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 420ms var(--ui-mdpc-ease), opacity 220ms ease; }
 .ui-mdpc__fold[data-open] { grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 420ms var(--ui-mdpc-ease), opacity 320ms ease 100ms; }
 .ui-mdpc__clip { min-height: 0; overflow: hidden; }
 /* Effort: the label lines up with the switch labels, the levels are tab buttons with a fill that slides */
 .ui-mdpc__effort { display: flex; align-items: center; gap: 10px; padding: 2px 8px 6px 12px; }
-.ui-mdpc__effort-label { flex: 1; min-width: 0; color: var(--ui-mdpc-text); }
+.ui-mdpc__effort-label { flex: 1; min-width: 0; white-space: nowrap; color: var(--ui-mdpc-text); }
 /* Each level is as wide as its word; the fill is measured and glides from one to the next */
 .ui-mdpc__segmented { position: relative; display: flex; flex: none; gap: 4px; }
 .ui-mdpc__thumb { position: absolute; top: 0; bottom: 0; left: 0; width: var(--w, 0); border-radius: var(--aui-radius-sm, 5px); background: var(--ui-mdpc-fill); transform: translateX(var(--x, 0)); transition: transform 220ms var(--ui-mdpc-ease), width 220ms var(--ui-mdpc-ease); }

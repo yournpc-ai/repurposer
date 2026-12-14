@@ -26,10 +26,14 @@ const workbenchSafeUrlTransform: UrlTransform = (url, key, node) => {
   return defaultUrlTransform(url, key, node)
 }
 
-// Let Streamdown apply changed blocks on its live path. A deferred transition
-// can be starved by the next burst while a workbench preview is mounting.
-// The shared typewriter is the only clock for the actual character reveal.
-const liveBlocks = { duration: 0 }
+// Let Streamdown fade arriving words softly on its live path (matches affectUI smoothness)
+// while the rAF-synced typewriter smooths bursty SSE arrivals without layout judder.
+const liveBlocks = {
+  animation: "fadeIn" as const,
+  duration: 150,
+  easing: "ease-out",
+  sep: "word" as const,
+}
 
 function chipIcon(target: WorkbenchOpenTarget) {
   if (target.tab === "document") return <FileText className="size-3 shrink-0" />

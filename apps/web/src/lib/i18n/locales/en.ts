@@ -488,7 +488,7 @@ const en = {
       image: "Image",
     },
     reasoningEffort: {
-      title: "Reasoning Effort",
+      title: "Effort",
       options: {
         low: { label: "Low", description: "Fastest for quick tweaks" },
         medium: { label: "Medium", description: "Balanced speed & quality" },

@@ -76,19 +76,37 @@ export function useTypewriter(text: string, {
     if ((catchUp && length !== total) || length > total) setLength(total)
   }, [total, catchUp, length])
 
-  // A busy stream may append several times per frame. Keep one clock alive
-  // while there is a backlog, including after settlement.
+  // Frame-synced rAF clock keeps reveal silky across 60Hz/120Hz displays,
+  // smoothly scaling pace with backlog while avoiding setInterval phase judder.
   useEffect(() => {
     if (paused || drained) return
-    const timer = setInterval(() => {
-      const end = target.current
-      setLength(n => {
+    let rafId = 0
+    let lastTs = 0
+    let carry = 0
+    const tick = (ts: number) => {
+      const dt = lastTs ? Math.min(64, Math.max(0, ts - lastTs)) : 16
+      lastTs = ts
+      let done = false
+      setLength((n) => {
+        const end = target.current
         const pending = end - n
-        const step = Math.max(2, Math.ceil(pending / 28))
-        return Math.min(end, n + step)
+        if (pending <= 0) {
+          done = true
+          return n
+        }
+        const ratePerSec = Math.max(72, Math.min(480, 64 + pending * 2.6))
+        carry += (ratePerSec * dt) / 1000
+        const step = Math.floor(carry)
+        if (step <= 0) return n
+        carry -= step
+        const next = Math.min(end, n + step)
+        if (next >= end) done = true
+        return next
       })
-    }, 24)
-    return () => clearInterval(timer)
+      if (!done) rafId = window.requestAnimationFrame(tick)
+    }
+    rafId = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(rafId)
   }, [paused, drained])
 
   const shown = drained ? (hold ? source.slice(0, -tail.length) : source) : units.slice(0, length).join("")
