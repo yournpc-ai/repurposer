@@ -89,7 +89,7 @@ PERCEPTION_TOOLS: dict[str, PerceptionTool] = {
         PerceptionTool(
             name="get_web_page",
             description=(
-                "读取网页正文。用户分享链接供讨论或评估，或答案依赖当前网页内容时使用。有已存记录则复用，除非用户说明网页有变化。读取为空时告知无法读取，不编造内容。"
+                "读取网页正文文案（纯文本、不截图也不建素材）。适用于阅读外链文章、参考文档或纯讨论问答；若该网址正是本片要拍摄的产品官网，直接用 prepare_video_materials 一步获取官网画面与正文，不必先调本工具。有已存记录则复用，除非用户说明网页有变化。读取为空时告知无法读取，不编造内容。"
             ),
             params_model=GetWebPageParams,
             execute=executes.get_web_page,

@@ -380,7 +380,7 @@ def test_projection_uses_activity_variant_labels_and_hides_stock_candidates():
         feedback={},
     )
     runs = [item for item in projected["work"]["items"] if item["kind"] == "action_run"]
-    assert runs[0]["summary"] == "浏览官网"
+    assert runs[0]["summary"] == "截取官网画面"
     assert runs[1]["summary"] == "分析品牌、检索配乐、检索音色、检索图库"
     assert "delivery" not in projected
 

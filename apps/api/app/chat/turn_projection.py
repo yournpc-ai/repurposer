@@ -38,8 +38,8 @@ def question_pairs(question, answer):
 
 
 _KEY_LABELS = {
-    "chat.activity.prepareWebMaterials": ("浏览官网", "Browse website"),
-    "chat.activity.prepareWebMaterialsDone": ("浏览官网", "Browse website"),
+    "chat.activity.prepareWebMaterials": ("截取官网画面", "Capture website visuals"),
+    "chat.activity.prepareWebMaterialsDone": ("截取官网画面", "Capture website visuals"),
     "chat.activity.importMusic": ("导入配乐", "Import music"),
 }
 
@@ -49,8 +49,8 @@ _VERBS = (
     (("align_recording",), "核对录音词轴", "Check recording timing"),
     (("inspect_source_frames",), "查看原片画面", "Inspect source frames"),
     (("design_voice",), "设计音色", "Design a voice"),
-    (("get_web_page",), "读取网页", "Read the web page"),
-    (("capture_web",), "采集网页画面", "Capture the web page"),
+    (("get_web_page",), "读取网页文案", "Read page copy"),
+    (("capture_web",), "定点采集网页", "Capture webpage state"),
     (("analyze_brand",), "分析品牌", "Analyze the brand"),
     (("render_style_frame",), "绘制风格帧", "Compose a style frame"),
     (("read_style_frame",), "回看风格帧", "Revisit a style frame"),
