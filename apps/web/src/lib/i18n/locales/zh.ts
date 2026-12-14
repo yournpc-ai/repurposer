@@ -1521,7 +1521,7 @@ const zh: Resources = {
      * 形式引去别的工具）发射——说工作事实，永不说模型自我反思。 */
     activity: {
       askUser: "正在向用户提问…",
-      askUserDone: "已回答",
+      askUserDone: "已向用户提问",
       askUserOption: "已选择选项",
       askUserFreeform: "自行填写",
       askUserDefault: "已跳过，按推荐继续",

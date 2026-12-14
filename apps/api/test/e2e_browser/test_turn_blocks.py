@@ -218,7 +218,7 @@ async def test_dock_ownership_and_stop(studio, monkeypatch, layout):
             )
             await articles.last.get_by_role("button", name="Worked", exact=False).first.click()
             ask = articles.last.locator('[data-slot="inline-ask"]')
-            toggle = ask.get_by_role("button", name="Answered")
+            toggle = ask.get_by_role("button", name="Asked for your input")
             await expect(toggle).to_have_attribute("aria-expanded", "false")
             await toggle.click()
             await expect(ask.get_by_text(question, exact=True)).to_be_visible()

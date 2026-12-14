@@ -767,7 +767,7 @@ async def test_story_direction_stays_in_one_turn_until_script_review(studio, mon
         await expect(articles.get_by_text("每个数字都有依据", exact=True)).to_have_count(0)
         await articles.get_by_role("button", name=re.compile("^Worked")).first.click()
         ask = articles.locator('[data-slot="inline-ask"]')
-        await ask.get_by_role("button", name="Answered").click()
+        await ask.get_by_role("button", name="Asked for your input").click()
         await expect(ask.get_by_text("每个数字都有依据 · 只用屏幕字", exact=True)).to_be_visible()
     rows = await studio.messages()
     assert [str(m.id) for m in rows if m.role == "user"] == [first["turn_id"]]
