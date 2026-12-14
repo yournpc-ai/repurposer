@@ -88,7 +88,7 @@ def _assemble_plan_turn(
                 + ", ".join(c.value for c in brief.constraints if c.value)
             )
         if brief.asked:
-            lines.append(f"- 已问字段：{', '.join(brief.asked)}")
+            lines.append(f"- already_asked: {', '.join(brief.asked)}")
         if lines:
             lines.append(f"- material: {brief.material_state.value or 'none'}")
             brief_lines = lines
@@ -106,7 +106,7 @@ def _assemble_plan_turn(
             lines.append(f"- audience: {persona.audience}")
         values = [str(v) for v in (persona.core_values or []) if v][:6]
         if values:
-            lines.append(f"- 核心价值观：{', '.join(values)}")
+            lines.append(f"- core_values: {', '.join(values)}")
         if persona.emotional_tone:
             lines.append(f"- tone: {persona.emotional_tone}")
         persona_lines = lines or None
@@ -132,7 +132,7 @@ def _assemble_plan_turn(
         if payload.get("slot"):
             lines.append(f"- slot: {payload['slot']}")
         if payload.get("default_path"):
-            lines.append(f"- 未答时的默认路径：{payload['default_path']}")
+            lines.append(f"- default_path_if_skipped: {payload['default_path']}")
         pending_lines = lines
     return (
         {
@@ -148,7 +148,7 @@ def _assemble_plan_turn(
             # template carries the mode-conditional close law (one law,
             # one seat); this line is only the world fact it keys on.
             "confirmation_line": (
-                f"确认设置：execution={confirmation[0]}, spending={confirmation[1]}。"
+                f"Confirmation preferences: execution={confirmation[0]}, spending={confirmation[1]}."
                 if confirmation is not None
                 else None
             ),

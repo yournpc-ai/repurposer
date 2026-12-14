@@ -1,5 +1,5 @@
 {%- if recent -%}
-最近的对话：
+Recent conversation:
 {{ recent|join('\n') }}
 
 {% endif -%}
@@ -7,27 +7,27 @@
 {{ material_pending_line }}
 {%- endif %}
 {%- if understanding_lines %}
-本组素材的衍生摘要（逐份原文和当前状态见 project_evidence.assets，摘要不能证明各份内容相同）：
+Material summary (per-source text and status live in project_evidence.assets; summary alone does not prove files match):
 {{ understanding_lines|join('\n') }}
 {%- endif %}
 {%- if speaker_form_lines %}
-视频中的说话形式（来自逐个视频的说话人分析，供构图时参考。访谈轮流发言或单人讲话时，可以让镜头对准当前说话者）：
+Speaker layout in source videos (for framing reference):
 {{ speaker_form_lines|join('\n') }}
 {%- endif %}
 {%- if persona_lines %}
-用户人设（提问策略②的选项来源。优先从这里取受众、领域等具体词语；没有合适的值时，可以少给或不给选项）：
+Persona profile:
 {{ persona_lines|join('\n') }}
 {%- endif %}
 {%- if brief_lines %}
-目前的 Brief（代码合并后的状态。user-stated 字段是用户亲口说明的既定事实；已问字段行列出已问过的字段，不要再问）：
+Current brief (user-stated facts are settled; do not re-ask already asked fields):
 {{ brief_lines|join('\n') }}
 {%- endif %}
 {%- if confirmation_line %}
 {{ confirmation_line }}
 {%- endif %}
 {%- if pending_lines %}
-你之前的问题仍待回答，先结合它理解本条消息。如果用户给出了待填字段的值，在 Brief 更新中提出该值并将 source 设为 'user-stated'。如果只是无关插话，则独立处理本条消息，保留原字段和待回答状态，用户会收到提醒。
+Pending question (evaluate the user's message against it first; set pending_disposition accordingly):
 {{ pending_lines|join('\n') }}
 {%- endif %}
-{% if message %}用户消息：{{ message }}{% endif %}
+{% if message %}{{ message }}{% endif %}
 {# End of the user message. #}

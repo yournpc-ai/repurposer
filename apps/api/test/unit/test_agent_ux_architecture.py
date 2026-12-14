@@ -236,7 +236,7 @@ async def test_write_and_preview_receipts_survive_version_bumps_byte_for_byte():
     AGENTS.pop(agent_name, None)
     loop = ToolLoopAgent(
         name=agent_name,
-        system="chat/system.j2",
+        system="chat/video_editor.j2",
         prompt="chat/user.j2",
         assemble=lambda **_kw: ({}, None),
         tools=[sfx_tool, preview_tool, edit_tool, answer_tool],

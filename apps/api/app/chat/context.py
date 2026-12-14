@@ -202,7 +202,7 @@ async def build_context(
         # system template (一法一座; the static prompt's prefix cache
         # survives per-user settings).
         lines.append(
-            "确认设置：execution="
+            "Confirmation preferences: execution="
             f"{confirmation[0]}, spending={confirmation[1]}."
         )
 
@@ -210,7 +210,7 @@ async def build_context(
     # by tools.project_context; don't freeze a duplicate asset roster here.
     outputs = await list_visible_outputs(db, project.id)
     if outputs:
-        lines.append("当前输出：")
+        lines.append("Current outputs:")
         for o in outputs:
             one_liner = output_one_liner(o)
             lines.append(f"- {o.type} id={o.id}" + (f": {one_liner}" if one_liner else ""))
@@ -222,7 +222,7 @@ async def build_context(
         # the framing prose that content may carry is noise for this block.
         bare = (pending.question or {}).get("question") or pending.content
         lines.append(
-            f"待用户回答的问题：{bare}"
+            f"Pending question for user: {bare}"
         )
         options = (pending.question or {}).get("options") or []
         if options:

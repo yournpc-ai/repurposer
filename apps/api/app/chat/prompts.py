@@ -11,7 +11,7 @@ from app.tools.material_evidence import CATALOG_SIZE, catalog
 
 
 def chat_system() -> str:
-    return jinja_env.get_template("chat/system.j2").render()
+    return jinja_env.get_template("chat/video_editor.j2").render()
 
 
 def _creative_state_projection(creative_state) -> dict:
@@ -390,7 +390,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         context["working_context"] = {k: working[k] for k in ("user_decisions", "active_goal", "latest_preview")}
     if context["delivery_completed"]:
         context["delivery_scope"] = (
-            "The exact exported version is ready and the checklist is complete. "
+            "The exact exported version is attached and the checklist is complete. "
             "Do not call any tools—write a warm, natural director's handoff in the user's language. "
             "Place ![Film title](#workbench:output/<output_id>) on its own line where the film fits "
             "best in your narrative (e.g. right after your opening sentence), and weave a natural "

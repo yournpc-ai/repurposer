@@ -1230,6 +1230,7 @@ def _layout_checks(spec):
                 "bbox": bounds,
             })
 
+    min_overlap = min(16.0, max(1.0, min(spec["width"], spec["height"]) * 0.02))
     for track in spec.get("tracks", []):
         track_role = track.get("role")
         for clip in track["clips"]:
@@ -1293,7 +1294,7 @@ def _layout_checks(spec):
                     a, z = max(start,lo), min(end,hi)
                     ix = min(right, r) - max(left, l)
                     iy = min(bottom, b) - max(top, t)
-                    if a < z and ix > 16 and iy > 16 and not any(
+                    if a < z and ix > min_overlap and iy > min_overlap and not any(
                         {other, cid} == {tr["from_clip_id"], tr["to_clip_id"]}
                         and tr["start_frame"] <= a and z <= tr["end_frame"] for tr in transitions
                     ):
@@ -1307,7 +1308,7 @@ def _layout_checks(spec):
             a, z = max(tstart, cstart), min(tend, cend)
             ix = min(tr_, cr) - max(tl, cl)
             iy = min(tb, cb) - max(tt, ct)
-            if a < z and ix > 16 and iy > 16:
+            if a < z and ix > min_overlap and iy > min_overlap:
                 checks.append({"kind": "text_over_card", "clip_ids": [tid, cid], "frames": [a, z]})
     return checks
 
