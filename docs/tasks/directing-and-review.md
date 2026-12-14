@@ -12,7 +12,7 @@
 | **B · 导演提案与编导稿** | ✅ 已完成 | 左侧极简导读（自然内联稿件链接与风格帧，不把完整方案吐进正文），右侧升级为分行定调 `>` + 横向 `ScriptFlow` 结构总览 + 逐幕拍点级时间窗拆解；全面放开标准 GFM Markdown；`_tool_service.j2` 精简为四句自然原则。 |
 | **C · 确认、默认交付与续改** | ✅ 已完成 | 普通新片整稿获批默认进入 `delivery`（制作→预览→审片→自动 `export_video`），明确要草稿/脚本时按范围停下；同批冻结账本与写轨；已有成片续改（`status="edit"`）隐藏 `record_creative_decision` 且禁止自撤权限，直接局部改轨、预览、导出。 |
 | **D · 代表性风格帧与媒介内联** | ✅ 已完成 | 开工前按需 `render_style_frame` 出单张 PNG 风格帧（120 字单行图注，制作后自动隐藏）；取消 `/visible` 阻塞与首刀强制读帧门禁；建立统一 Markdown 内联媒介与自然链接协议（`![...](#workbench:frame|output/<id>)`、`[...](#workbench:version/<vid>?t=秒)`），前端原位渲染并自动去重。 |
-| **E · 自主审片与收敛** | ✅ 已完成 | 独立 `review_video` 绑定 `low` 推理深度，仅证据确凿的 `correctness` 硬缺陷判 `blocked`，演出微差降为 `upgrade`；二审硬伤清零强制收敛，二审后定点修硬伤并预览最新版即可直接 `export_video`。 |
+| **E · 自主审片与收敛** | ✅ 已完成 | 独立 `review_video` 继承当前会话正常思考深度，仅证据确凿的 `correctness` 硬缺陷判 `blocked`，演出微差降为 `upgrade`（首审含一轮可落地的 Staging 减法雷达）；二审硬伤清零强制收敛，二审后定点修硬伤并预览最新版即可直接 `export_video`。 |
 | **文字渲染、工作台与回溯** | ✅ 已完成 | `TextObject` 归一单复数描边/阴影（纯文字零包裹直走原生 HTML+CSS，有描边/阴影时 CSS grid 同格分层防啃字）；取消旁白默认 `karaoke_focus` 硬编码、恢复 Agentic 自主选样式，双语显式 `karaoke_focus` 按行并行同步；右侧升级 **Workbench Home** 分类首页与编导稿 Tab 原地去重；左侧 Sidebar 冷静单色分组（`Running`/`Idle` + `Show N More`，去「查看全部项目」）；支持「**回溯到此节点（Rewind）**」`affectUI` 确认弹窗与线性无损回退；页面 Meta 标题清理破折号。 |
 
 ---

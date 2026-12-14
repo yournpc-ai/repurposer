@@ -37,7 +37,7 @@ flowchart TD
     R -->|改方向/改图| P
     R -->|回复「可以」等自然批准| M["同批冻结账本 + 五面一体批量落轨<br/>update_steps 同步推进"]
     M --> V1["一次无参整片 preview()"]
-    V1 --> RV1["独立审片 review_video (low)"]
+    V1 --> RV1["独立审片 review_video"]
     RV1 -->|硬伤清零| EX["默认自动 export_video() 交付 MP4"]
     RV1 -->|有硬伤/高收益改善| FIX["集中精修 1 轮 → preview() → 二审收敛"] --> EX
     EX --> D["统一 Markdown 内联视频播放器<br/>自然内联「片名详情」与时间点链接"]
