@@ -8,6 +8,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4, uuid5
 
 import structlog
+from pydantic import Field
 from sqlalchemy import func, select, text, update
 
 logger = structlog.get_logger()
@@ -42,6 +43,11 @@ def _uses_minimax_music(params: dict) -> bool:
     if provider == "minimax":
         return True
     return bool(params.get("prompt") and settings.minimax_generation_api_key)
+
+
+class VoiceEstimate(PlanEstimate):
+    # A rounded credit price does not say whether this is a cache-only quote.
+    tts_characters: int = Field(ge=0, exclude=True)
 
 
 async def media_quote(db, kind, params, *, project):
@@ -111,6 +117,9 @@ async def media_quote(db, kind, params, *, project):
     else:
         raise ValueError("Unsupported media request")
     credits = await _unit_credits(db, units)
+    if kind == "generate_voice":
+        return VoiceEstimate(total=[credits, credits], per_task=[[credits, credits]],
+                             tts_characters=units.get("tts_chars", 0))
     return PlanEstimate(total=[credits, credits], per_task=[[credits, credits]])
 
 
@@ -502,6 +511,8 @@ async def _voice(job, project, token):
 
     req = dict(job.request)
     async with AsyncSessionLocal() as voice_db:
+        receipt = await voice_db.get(Message, job.receipt_id)
+        authorized = (receipt.intent or {}).get("tts_characters")
         resolved_voice, matched_row = await resolve_voice_id(
             voice_db,
             voice_ref=str(req.get("voice_id") or "presenter_male"),
@@ -515,11 +526,14 @@ async def _voice(job, project, token):
         voice_id=resolved_voice, speed=req.get("speed", 1.0), emotion=req.get("emotion"),
     )
     limit = narration_billable_upper_bound(" ".join(speech.text.split()))
+    # Old zero-credit jobs have no evidence of fresh synthesis permission.
+    if authorized is None:
+        authorized = limit if job.authorized_credits else 0
     original, _ = await prepare_original_narration(
         speech,
         user_id=project.user_id,
         execution_id=str(job.id),
-        policy=narration_original_policy(limit if job.authorized_credits else 0),
+        policy=narration_original_policy(min(limit, authorized)),
         before_submit=lambda: _start_provider(job.id, token),
     )
     async with AsyncSessionLocal() as db:

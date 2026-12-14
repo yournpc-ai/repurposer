@@ -71,6 +71,8 @@ class DirectorClient(ScriptedToolClient):
 
     def __init__(self, generations, *, streaming):
         super().__init__(generations, streaming=streaming)
+        self.capabilities.supports_video_input = False
+        self.capabilities.supports_tool_result_images = True
         self.requested = []
 
     async def generate_with_tools(self, **request):
@@ -172,6 +174,9 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
         [
             tool("probe_reference_video", {"snapshot_id": str(reference_id)}),
             tool("ask_user", question, opening_prose),
+            tool("answer", {"awaiting_approval": True, "document": {
+                "title": "山口", "content": "0–2 秒山口远景。山脊剪影在画面上方，静音留白，慢切。"
+            }}, "请确认这份山口开场稿。"),
             tool("freeze_director_ledger", ledger, kickoff),
             tool(
                 "update_steps",
@@ -219,7 +224,9 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
             json=group_request(card).model_dump(mode="json"),
         )
         assert response.status_code == 200, response.text
-        assert response.json()["turn"]["final_reply"]["text"] == closing
+        assert response.json()["turn"]["delivery"]["blocks"][0]["block"]["awaiting_approval"]
+        confirmed = await post_chat(http, project_id, "可以", conversation_id=initial["conversation_id"])
+        final = confirmed[-1][1]["turn"]["final_reply"]["text"]
 
     async with database() as db:
         project = await db.get(Project, project_id)
@@ -229,7 +236,13 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
             pending.creative_state
         )
         version = await db.scalar(select(CompositionVersion).order_by(CompositionVersion.version.desc()))
-        assert version.creative_state == pending.creative_state.model_dump(mode="json")
+        title = version.settings.get("name") or project.title
+        assert final == f"{closing}\n\n[观看 {title}](#workbench:version/{version.id}) 这版尚未完成独立审片。"
+        from app.models.schemas import seal_creative_state
+        bound = pending.creative_state.model_copy(deep=True)
+        bound.commitments.composition_id = version.composition_id
+        assert bound.commitments.approved_by == UUID(confirmed[-1][1]["turn_id"])
+        assert version.creative_state == seal_creative_state(bound).model_dump(mode="json")
         opening = await db.get(Message, opening_id)
         assert opening.turn_state == "settled"
         conv_id = opening.conversation_id
@@ -272,10 +285,10 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
         history = await fresh.get(f"/api/v1/chat/conversations/{conv_id}")
         assert history.status_code == 200
         rows = history.json()["turns"]
-        assert rows[-1]["user"]["qa"] and rows[0]["active_dock"] is None
+        assert rows[-2]["user"]["qa"] and rows[0]["active_dock"] is None
         transcript = [r["final_reply"]["text"] for r in rows if r.get("final_reply")]
         transcript.extend(i["text"] for r in rows for i in (r.get("work") or {}).get("items", []) if i["kind"] == "note")
-        assert opening_prose in transcript and kickoff in transcript and closing in transcript
+        assert opening_prose in transcript and kickoff in transcript and final in transcript
         refreshed = await fresh.get(f"/api/v1/chat/conversations/{conv_id}")
         assert refreshed.status_code == 200 and refreshed.json()["turns"] == rows
         await post_chat(fresh, project_id, "刚才远景留了多久？", conversation_id=str(conv_id))
@@ -300,6 +313,7 @@ async def test_reference_choice_ledger_stock_and_draft_survive_refresh(
     assert llm.requested == [
         "probe_reference_video",
         "ask_user",
+        "answer",
         "freeze_director_ledger",
         "update_steps",
         "search_stock_media",
@@ -364,8 +378,8 @@ async def test_draft_observes_its_ledger_in_a_native_batch(database, monkeypatch
         monkeypatch,
         owner,
         project_id,
-        "先定两秒黑白草稿的节奏。",
-        [batch, tool("answer", {}, "先把慢切的节奏定下来了。")],
+        "跳过审稿直接做两秒黑白草稿。",
+        [tool("record_creative_decision", {"kind": "skip_review", "quote": "跳过审稿直接做两秒黑白草稿。"}), batch, tool("answer", {}, "先把慢切的节奏定下来了。")],
     )
     async with database() as db:
         pending = ProjectBrief.model_validate((await db.get(Project, project_id)).pending_brief)

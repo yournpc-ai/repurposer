@@ -12,7 +12,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.errors import AgentOutputError, AgentStopError
@@ -672,22 +672,24 @@ async def prepare_video_materials(
     from app.agents.tool_progress import report_progress
     from app.editing.timing import SOURCE_TIMEBASE
     from app.pipeline.assets import create_web_page_assets_committed_from_urls
-    from app.tools.video.preparation import canonical_resource, snapshot_web_image_resources
+    from app.tools.material_evidence import DOCUMENTS, accessible_asset, asset_record, snapshot_evidence, word_window
+    from app.tools.video.preparation import canonical_resource, read_material_evidence, snapshot_web_image_resources
 
     async with AsyncSessionLocal() as db:
+        if getattr(args, "material_reads", None) or getattr(args, "asset_offset", None) is not None:
+            return await read_material_evidence(db, owner_id=owner_id, project_id=project_id, args=args)
         snapshots: list[SourceSnapshot] = []
         referenced_assets: list[Asset] = []
         if args.material_asset_ids:
             referenced_assets = list((await db.scalars(select(Asset).where(
-                Asset.id.in_(args.material_asset_ids), Asset.user_id == owner_id,
-                or_(Asset.project_id == project_id, Asset.project_id.is_(None) & Asset.persona_id.is_(None)),
+                Asset.id.in_(args.material_asset_ids),
+                accessible_asset(owner_id, project_id, library_ids=args.material_asset_ids),
             ))).all())
             if len(referenced_assets) != len(set(args.material_asset_ids)):
                 raise DesignError("every selected material asset must be accessible to this user")
             referenced_assets.sort(key=lambda item: args.material_asset_ids.index(item.id))
         media_supported = {AssetType.WEB_PAGE, AssetType.IMAGE, AssetType.VIDEO, AssetType.AUDIO}
-        doc_supported = {AssetType.TRANSCRIPT, AssetType.SLIDES, AssetType.PAST_MATERIAL}
-        supported = media_supported | doc_supported
+        supported = media_supported | DOCUMENTS
         if any(asset.type not in supported for asset in referenced_assets):
             raise DesignError("video authoring accepts captured webpages, images, videos, audio, and reference documents")
         pending = [
@@ -699,9 +701,11 @@ async def prepare_video_materials(
             await request_asset_processing(owner_id, {asset.id for asset in pending})
             await _await_media_settled(db, owner_id, {asset.id for asset in pending})
             referenced_assets = list((await db.scalars(select(Asset).where(
-                Asset.id.in_(args.material_asset_ids), Asset.user_id == owner_id,
-                or_(Asset.project_id == project_id, Asset.project_id.is_(None) & Asset.persona_id.is_(None)),
+                Asset.id.in_(args.material_asset_ids),
+                accessible_asset(owner_id, project_id, library_ids=args.material_asset_ids),
             ))).all())
+            if len(referenced_assets) != len(set(args.material_asset_ids)):
+                raise DesignError("every selected material asset must remain accessible to this user")
             referenced_assets.sort(key=lambda item: args.material_asset_ids.index(item.id))
         if any(
             asset.type != AssetType.WEB_PAGE and asset.processing_status != AssetStatus.COMPLETED
@@ -736,39 +740,18 @@ async def prepare_video_materials(
                 db, owner_id=owner_id, web_snapshot=web_snapshot,
             ))
         reference_documents: list[dict[str, Any]] = []
+        document_count = sum(a.type in DOCUMENTS for a in referenced_assets)
         for asset in referenced_assets:
             if asset.type == AssetType.WEB_PAGE:
                 continue
-            if asset.type in doc_supported:
-                meta = asset.meta or {}
-                raw_text = (
-                    asset.edited_transcript
-                    or asset.extracted_text
-                    or asset.transcript
-                    or meta.get("text")
-                    or meta.get("content")
-                    or meta.get("transcript")
-                    or meta.get("summary")
-                    or ""
-                )
-                slides_payload = asset.slide_pages if isinstance(asset.slide_pages, list) else meta.get("slides")
-                if not raw_text and isinstance(slides_payload, list):
-                    raw_text = "\n\n".join(
-                        str(slide.get("text") or slide.get("content") or slide)
-                        if isinstance(slide, dict)
-                        else str(slide)
-                        for slide in slides_payload
-                    )
-                if not raw_text and isinstance(meta.get("segments"), list):
-                    raw_text = " ".join(str(seg.get("text") or "") for seg in meta["segments"])
-                excerpt = str(raw_text).strip()
+            if asset.type in DOCUMENTS:
+                row = asset_record(asset, limit=12000 // document_count)
+                # Keep the document's existing top-level text contract.
+                evidence = row.pop("evidence")
                 reference_documents.append({
-                    "asset_id": str(asset.id),
-                    "type": str(asset.type.value if hasattr(asset.type, "value") else asset.type),
-                    "name": asset.title or getattr(asset, "display_name", None) or str(asset.id),
-                    "role": "read_only_reference_document",
-                    "text": excerpt[:12000],
-                    "truncated": len(excerpt) > 12000,
+                    **row, "role": "read_only_reference_document",
+                    "text": evidence.pop("text", ""), "truncated": evidence.get("truncated", False),
+                    "evidence": evidence,
                 })
                 continue
             await report_progress("prepare_media")
@@ -856,6 +839,8 @@ async def prepare_video_materials(
             evidence=evidence,
             observed_videos=observed_videos,
         ))
+        names = {a.id: a.display_name for a in referenced_assets}
+        excerpt_limit = min(1200, 12000 // max(1, sum(s.kind in {"audio", "video"} for s in snapshots)))
         resources = []
         for snapshot in snapshots:
             resource = canonical_resource(
@@ -867,14 +852,26 @@ async def prepare_video_materials(
             )
             if str(snapshot.id) in evidence:
                 resource["model_evidence"] = evidence[str(snapshot.id)]
-            if snapshot.kind == "video" and snapshot.duration_ticks and snapshot.duration_ticks <= 60 * SOURCE_TIMEBASE:
-                from app.editing.source_selection import source_sentences
-
+            if snapshot.kind in {"audio", "video"}:
                 meta = snapshot.meta or {}
-                words = [w for sentence in (source_sentences(meta["words"], duration_ticks=snapshot.duration_ticks) if meta.get("words") else ())
-                         for w in sentence.words]
-                resource.update(media=meta.get("media"), duration_seconds=snapshot.duration_ticks / SOURCE_TIMEBASE,
-                                asr={"available": bool(words), "clock": "source_seconds", "words": words})
+                resource.update(
+                    evidence=snapshot_evidence(snapshot, limit=excerpt_limit),
+                    name=meta.get("title") or names.get(snapshot.asset_id),
+                    word_count=len(meta.get("words") or []),
+                    media=meta.get("media"),
+                )
+                resource["audio_available_to_model"] = False
+                if (resource.get("model_evidence", {}).get("continuous_review")
+                        and (meta.get("media") or {}).get("has_audio")):
+                    from app.providers.llm import get_llm_client
+
+                    resource["audio_available_to_model"] = bool(
+                        getattr(get_llm_client().capabilities, "understands_video_audio", False)
+                    )
+                if snapshot.duration_ticks:
+                    resource["duration_seconds"] = snapshot.duration_ticks / SOURCE_TIMEBASE
+                    if snapshot.kind == "video" and snapshot.duration_ticks <= 60 * SOURCE_TIMEBASE:
+                        resource["asr"] = word_window(snapshot)
             if snapshot.kind in {"audio", "video"} and "audio_profile" in (snapshot.meta or {}):
                 from app.tools.music.beats import audio_profile_summary
                 resource["audio_profile"] = audio_profile_summary(snapshot.meta["audio_profile"], limit=64)

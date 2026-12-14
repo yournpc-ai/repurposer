@@ -95,7 +95,7 @@ async def test_pages_reach_reviewer_and_receipts_replay(database, film, monkeypa
     assert film.model.await_count == 1
     images, prompt = reviewer_wire(film)
     saved = await report(database, film)
-    assert (saved["schema_version"], saved["presentation_mode"]) == (5, "contact_sheet_3x3")
+    assert (saved["schema_version"], saved["presentation_mode"]) == (6, "contact_sheet_3x3")
     assert len(images) == saves.await_count == len(saved["contact_sheets"]) == 2
     assert len(saved["frames"]) == saved["media_inspection"]["visual"]["sampled_frames"] == 16
     assert saved["extract_and_sheet_ms"] > 0

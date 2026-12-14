@@ -209,7 +209,9 @@ def clean_generated_title(
         remainder = cleaned[len(proj):].lstrip(" ·-:：—–")
         if len(remainder) >= 3:
             cleaned = remainder
-    if len(cleaned) < 2:
+    from app.chat.video_turn_seats import approves_review, is_continuation_utterance
+
+    if len(cleaned) < 2 or approves_review(cleaned) or is_continuation_utterance(cleaned):
         return None
     return _truncate(cleaned, max_len)
 
@@ -401,14 +403,11 @@ async def maybe_refine_titles_after_turn(
         can_upgrade_proj = (
             proj is not None
             and not proj_user_edited
-            and (
-                should_auto_upgrade_title(
-                    proj.title,
-                    auto_title=ctx.get("auto_project_title"),
-                    user_edited=proj_user_edited,
-                    is_project=True,
-                )
-                or stage in (None, "l0")
+            and should_auto_upgrade_title(
+                proj.title,
+                auto_title=ctx.get("auto_project_title"),
+                user_edited=proj_user_edited,
+                is_project=True,
             )
         )
         if not can_upgrade_conv and not can_upgrade_proj:

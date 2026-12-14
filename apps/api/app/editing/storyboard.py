@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from app.editing.caption_timing import strip_pause_tags
 from app.editing.scenes import compute_derived_scenes
 from app.editing.schemas import (
     AudioObject,
@@ -448,3 +449,32 @@ def storyboard_payload(
             if c.scene_id is None and not any(s.derived for s in content.scenes)
         ],
     }
+
+
+def scene_dialogue(scenes: list[dict], facts: dict, owner_id: UUID) -> dict[str, str]:
+    """Only attach a frozen transcript when the scene uses the entire recording."""
+    result = {}
+    for scene in scenes:
+        lines = []
+        span = scene["range_seconds"]
+        for item in sorted(scene["clips"], key=lambda clip: clip["range_ticks"]["start"]):
+            if item["track_role"] != "dialogue" or item["object_kind"] != "audio":
+                continue
+            source = item["clip"].get("source")
+            if not source or not source.get("source_range"):
+                continue
+            fact = facts.get(UUID(str(source["snapshot_id"])))
+            if not fact or fact["owner_id"] != owner_id or source["snapshot_digest"] != fact["digest"]:
+                continue
+            window = source["source_range"]
+            position = item["range_seconds"]
+            if window["start"] or window["end"] != fact["duration_ticks"]:
+                continue
+            if position["start"] < span["start"] or position["end"] > span["end"]:
+                continue
+            text = fact["meta"].get("transcript")
+            if isinstance(text, str) and text.strip():
+                lines.append(strip_pause_tags(text).strip())
+        if lines:
+            result[scene["scene_id"]] = "\n".join(lines)
+    return result

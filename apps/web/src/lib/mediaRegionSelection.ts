@@ -101,3 +101,10 @@ export function formatMediaTimeMs(value: number): string {
   const prefix = hours > 0 ? `${String(hours).padStart(2, "0")}:` : ""
   return `${prefix}${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(milliseconds).padStart(3, "0")}`
 }
+
+/** Keep subsecond edit boundaries visible without padding whole seconds. */
+export function formatTimeRange(start: number, end: number): string {
+  const stamp = (seconds: number) =>
+    formatMediaTimeMs(seconds * 1000).replace(/^0/, "").replace(/\.?0+$/, "")
+  return `${stamp(start)}–${stamp(Math.max(start, end))}`
+}

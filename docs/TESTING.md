@@ -5,6 +5,30 @@ Chat 的确定性浏览器用例位于 `apps/api/test/e2e_browser/test_turn_bloc
 
 Rookie Cut is a Chat-Origin video creation studio: Chat edits enter through `POST /api/v1/chat`. Workbench preview and Home template discovery have their own read and publication routes. The test suite mirrors that surface across layers, prioritizing fast deterministic feedback on real user contracts and cross-runtime parity.
 
+## 真实用户体验验收
+
+**Composer 交稿到复看**　工程回归可运行 `test/chat_origin/test_proposal_delivery.py`、`test/chat_origin/test_review_style.py`、`test/chat_origin/test_sound_engine_v3.py` 和 `test/e2e_browser/test_proposal_delivery.py`。记录原话、同一对话 ID、两份文档与附帧、批准范围、审片请求中各版证据、播放器版本、播至结尾和刷新复看。脚本化回复、预置审片意见、固定工程同帧对照仅验证链路。原始素材上从一句话自主完成须另验，保留第一次未交付或中断。未经本轮模型、预算、停止点授权不发起付费复跑。
+
+**判断 Rookie 能否完成一项制片委托，以普通用户沿产品入口实际获得的结果为准。** 测试 Agent 可以扮演用户、观察员和评审员，所有创作判断与执行都交给受测产品。验收前先问一句，拿掉测试人员在幕后做的事，用户凭相同的输入、素材和界面操作，还能获得这一类成果吗？
+
+| 要证明的事 | 所需证据 | 可下的结论 |
+|---|---|---|
+| 后端具备能力 | 确定性测试、请求载荷、工具回执、数据库或渲染产物 | 只判对应的协议、证据传递或执行能力 |
+| 模型自主使用了能力 | 真实模型在原始委托下的同轮请求、选择、工具结果与输出 | 判断模型实际做了什么。看到资料和正确采用资料分别核对 |
+| 用户实际获得了结果 | 同一条真实产品旅程里的界面实录、原始对话和用户能打开、播放或下载的对应成果 | 只有这一层能判定所测阶段的用户体验通过。主观感受与真人用时另需人评 |
+
+**原生 Chat 从真实 Studio 开始。** 在浏览器里用正常界面上传、选择或引用素材，通过 Composer 发送原话，沿产品提供的交互继续。使用实际运行的 System、模型、工具和权限。可用脚本操作用户可见控件、记录时间、截图录屏、只读检查请求与结果。其他入口按各自公开给用户的路径单独验收，不能代替 Studio 旅程。
+
+- **锁定输入。** 开始前记录版本、环境、原始素材、用户原话、允许的追问答复与停止点。可预制合成原片，经正常入口提交。预置转写、词轴、已处理资产或数据库种子只能证明给定前提下的能力。测上传与识别时，从原始文件开始。测已有项目时，交代资料如何进入该项目。
+- **禁止代做。** 不给模型补充选材结论、正确答案、示范稿、隐形提示或临时指定的方法。不得绕过界面发创作请求、替产品调用工具、选镜头、写脚本、改时间线、拼片、修成片，或注入会话、数据库和前端状态。预定的用户反馈通过真实界面发送，保留原话。需要临时指导才能继续时，单列为辅助实验。
+- **保留首次结果。** 每次尝试计入记录，错误、卡住、超时、无结果和需要额外帮助的步骤原样保留。不能挑成功重跑替换失败样本。修复后另开一次旅程，注明改动和条件。达到预定的审稿停顿可验收呈稿，不能据此宣称已经出片。
+- **先交用户证据。** 按[用户旅程取证清单](JOURNEYS.md#真实旅程取证清单)交付同一次运行的脱敏界面截图或录屏和原始成果。SSE、Trace、SQL、离线评分与自行重建的 HTML 报告仅辅助诊断。禁止以重新排版的回复代替 Studio 实际呈现。缺失关键证据标为「未验证」，实际观察到不符合要求则记「失败」。保留脱敏前的敏感资料时限于受控本地环境。
+
+- **动态证据。** 发送前录完整浏览器视口。以相同时间基准对齐点击、浏览器接收的 SSE、可见正文、链接可用性、卡片、滚动位置及播放器。检查正文元素的实际文字、高度和视口交集并抽查对应录像帧。仅凭打字机内部的码点数增加，可能漏掉 Markdown 延迟整段提交。保留等速原片和实际系统输出。先记录普通观众实听实看的结论，再查独立审片的版本与输入。
+- **异常复验。** 在隔离浏览器分别覆盖密集小包、拆分表情、重复和迟到的快照、文档先到、慢图、收尾积压、连续 EOF、批次排队未执行、选字后回到底部及减少动态效果。录制修前与修后的同类输入，并写明哪些场景使用回放。
+
+以下各层测试继续用于独立回归。带脚本化模型的浏览器回放能验证交互，直连 Chat API 的真实推理能验证模型行为。两次独立运行的结果不能拼成一次真实用户体验验收。
+
 ## 1. Test layers
 
 | Layer | Location | Marker / Runner | Runtime Target | Dependencies | Owned Invariants |
@@ -115,6 +139,8 @@ For a worktree run, give the checkout its own local `.env` with `DATABASE_URL` p
 - `apps/api/test/infra/test_platform_boot_and_migrations.py` verifies on a fresh database that `alembic upgrade head` produces a single head whose tables and columns exactly match `Base.metadata`.
 
 ## 4. Authoring Rules
+
+风格帧的[权限与改稿](../apps/api/test/chat_origin/test_style_frames.py)、[批准与版本](../apps/api/test/chat_origin/test_creative_review.py)和[桌面及手机 Studio](../apps/api/test/e2e_browser/test_style_frame_studio.py)属于隔离工程验证。前两者可替换 PNG，浏览器用脚本化工具请求走真实渲染。外网隔离，临时本地存储。真实[共创旅程](JOURNEYS.md#从一句话到共同审稿和复看)单独起项目，模型自己设计，保留实际交付文件与原始截图。
 
 - **Test contracts, not prompt prose**: Never lock exact prompt wording or internal helper constants; verify observable tool schemas, state transitions, SSE frames, database truth, and Py↔TS parity.
 - **Keep Layer 0 DB-free**: Tests under `apps/api/test/unit/` must never request the `database` fixture or make network/browser calls.

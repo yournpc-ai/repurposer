@@ -735,11 +735,13 @@ class InsertAdjustmentArgs(OnsetWindow):
 class InspectSourceFramesArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_id: UUID = Field(description="Prepared video snapshot_id returned by prepare_video_materials.")
+    recheck_reason: str | None = Field(default=None, min_length=1, max_length=240,
+        description="For the same frames, state the unresolved detail or new comparison that needs the pixels again.")
     timestamps_seconds: list[float] | None = Field(
         default=None,
         min_length=1,
         max_length=6,
-        description="Optional specific timestamps in seconds (up to 6). Omit to sample 4–5 evenly spaced frames with normalized coordinate grid.",
+        description="Optional specific timestamps in seconds (up to 6). Omit to sample 4–5 evenly spaced frames without overlays.",
     )
 
 
@@ -926,7 +928,10 @@ class GenerateSfxArgs(BaseModel):
             "Freeform declarative SoundGraph DSP synthesis: {durationMs (25..8000), layers (1..8 items of "
             "kind='oscillator'|'noise'|'fm'|'pluck'|'modal' with gain, envelope:{attackMs,decayMs,...}, optional filter/pan/startMs/durationMs; "
             "modal takes freqStart, ratios:[1,2.76,5.4], amps?, decaysMs?, strike?), optional drive, reverb, echo, reflections, glitch, width, highpass, lowpass}. "
-            "Use for bespoke SFX beyond library presets."
+            "Oscillator requires waveform (sine/triangle/sawtooth/square) and freqStart in Hz. "
+            "reverb:{predelayMs:0..120,decaySec:0.05..4,dampHz:400..18000,mix:0..1}, "
+            "echo:{delayMs,feedback,dampHz,mix}, reflections:{amount,taps:[{channel:0|1,delayMs,gain}]}. "
+            "Omit unused fields."
         ),
     )
     label: str | None = Field(default=None, max_length=64, description="Optional short human label for custom graph SFX.")
@@ -1464,7 +1469,7 @@ class TrackEdit(BaseModel, Generic[EditItem]):
     items: list[EditItem] = Field(
         min_length=1,
         max_length=MAX_TRACK_EDIT_ITEMS,
-        description="1–64 edits committed atomically in one version (a single flat edit object is also accepted).",
+        description=f"1–{MAX_TRACK_EDIT_ITEMS} edits committed atomically in one version (a single flat edit object is also accepted).",
     )
 
     @model_validator(mode="before")
@@ -1553,7 +1558,7 @@ class InstantiateTemplateArgs(BaseModel):
 
 EDITOR_TOOLS = (
     _editor_tool(
-        "export_video", "Export the selected, previewed version as a formal 1080p MP4 and automatically deliver it directly to Chat.",
+        "export_video", "Only on an explicit file request, export the selected previewed version as a formal 1080p MP4 to Chat. Creative approval authorizes the draft only.",
         ExportVideoArgs, "exportVideo",
     ),
     _editor_tool(
@@ -1622,8 +1627,8 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "inspect_source_frames",
-        "Sample up to 6 real frames with a normalized (0.25 / 0.5 / 0.75) coordinate grid from an uploaded project video asset or prepared video snapshot.",
-        InspectSourceFramesArgs, "inspectSourceFrames",
+        "Sample up to 6 real frames without overlays from a prepared video snapshot.",
+        InspectSourceFramesArgs, "inspectSourceFrames", receipt_kind="source_frames",
     ),
     _editor_tool(
         "insert_audio", "Place audio from a fixed audio/video snapshot, library music_id, or sfx_slug. role='music' defaults start_seconds to 0 and loops to composition end. Use narration_alignment_id for cross-scene dialogue with optional synced captions.",
@@ -1651,7 +1656,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "insert_text",
-        "Insert timed native text (spans auto-derive text if omitted) or derive captions from aligned audio. Full control over font, size, weight, letter_spacing, line_height, text_transform, strokes, shadows, gradient, background, SVG path and staggered motion.",
+        "Insert timed native text (spans auto-derive text if omitted) or derive captions from aligned audio. Text box coordinates are fractions (x=0.1, y=0.4, width=0.8, height=0.2), font_size in px, letter_spacing in em (e.g. -0.02). No layer field.",
         TrackEdit[InsertTextArgs], "insertText",
     ),
     _editor_tool(
@@ -1704,7 +1709,7 @@ EDITOR_TOOLS = (
         "design_voice",
         "Design a new custom MiniMax voiceprint via /voice_design and persist it permanently into the user's voices library. Call search_voices first to reuse existing voices.",
         DesignVoiceArgs,
-        "recordVoice",
+        "designVoice",
     ),
     _editor_tool(
         "inspect_timeline",
@@ -1746,6 +1751,7 @@ EDITOR_TOOLS = (
         "Watch the entire saved film (native video stream + layout_checks, av_sync_deltas, rhythm_summary, and 4-bus audio diagnostics) to review story, motion, sync, and mix. Omit ranges/inspect_seconds for full-film review; pass inspect_seconds=[t1,...] (1–4 timestamps) for crisp 1280px microscope frames, or a 1–4s range for native full-fps inspection. Set emit_clip=true only when the user requests playback in Chat.",
         PreviewArgs,
         "previewRange",
+        receipt_kind="preview",
     ),
 )
 EDITOR_NAMES = frozenset(tool.name for tool in EDITOR_TOOLS)
@@ -2801,11 +2807,15 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         effective_text = args.text
         if args.spans and args.text is None and target and target.object.kind == "text":
             joined_spans = "".join(s.text for s in args.spans)
-            if args.scope == "clip" and joined_spans != target.object.text:
+            # Styling spans can omit separators. Preserve the saved line whenever
+            # it can be reconstructed by filling whitespace alone.
+            try:
+                treatment["spans"] = _repair_text_spans(target.object.text, args.spans)
+            except ValueError:
+                if args.scope != "clip":
+                    raise
                 effective_text = joined_spans
                 treatment["spans"] = args.spans
-            else:
-                treatment["spans"] = _repair_text_spans(target.object.text, args.spans)
         if (
             args.scope == "clip"
             and target is not None
@@ -3035,6 +3045,10 @@ async def timeline_write_context(db, turn, version):
 
         pending = getattr(turn.project, "pending_brief", None)
         current_state = creative_state_for_pending(ProjectBrief.model_validate(pending)) if pending else None
+        from app.chat.creative_review import scoped_state
+        from app.models.schemas import CreativeState
+        current_state = scoped_state(getattr(turn, "creative_review", None), current_state,
+                                     CreativeState.model_validate(creative_state) if creative_state else None)
         if current_state:
             creative_state = current_state.model_dump(mode="json")
         reference = getattr(turn, "skill", None)
@@ -3233,6 +3247,8 @@ async def edit_clip(
         )
     )
     if previous is None:
+        from app.chat.creative_review import ensure_current_opening
+        await ensure_current_opening(db, opening, call_identity=identity)
         if opening.turn_state != "in_flight":
             raise TurnStopped(str(opening_id))
         if inspected_version and inspected_version != base["composition_version_id"]:
@@ -3683,7 +3699,19 @@ async def edit_clip(
     else:
         provenance, creative_state = await timeline_write_context(db, turn, version)
     context_changed = (provenance, creative_state) != (version.skill_provenance, version.creative_state)
-    if not previous and not context_changed and ((attribute_edit and not ops) or unchanged_batch):
+    unchanged = (attribute_edit and not ops) or unchanged_batch
+    if not previous and unchanged and context_changed:
+        # A fresh opening adds a user message even when the requested values
+        # are already in force. That receipt alone must not advance the head.
+        def authoring_context(raw):
+            state = CreativeState.model_validate(raw or {})
+            return state.model_dump(exclude={"content_digest", "commitments"})
+
+        review = getattr(turn, "creative_review", None)
+        if review and review.status not in {"approved", "direct"}:
+            context_changed = (provenance != version.skill_provenance or
+                               authoring_context(creative_state) != authoring_context(version.creative_state))
+    if not previous and not context_changed and unchanged:
         await db.refresh(composition, attribute_names=["current_version_id"], with_for_update={"read": True})
         if composition.current_version_id != version.id:
             raise StaleBase("The timeline changed since inspection. Inspect the current version again.")
@@ -3712,6 +3740,9 @@ async def edit_clip(
         marker = {
             "request": str(identity),
             "tool": name,
+            "native_call_id": call_id,
+            "base_version_id": str(version.id),
+            "composition_id": str(composition.id),
             "fingerprint": fingerprint,
             "activity_row": str(active) if active else None,
         }
@@ -3840,6 +3871,14 @@ async def _save_preview_fingerprint(db, turn):
     await db.commit()
 
 
+def _missing_video_snapshot(turn):
+    candidates = ", ".join(sorted(map(str, getattr(turn, "observed_videos", ())))[:12])
+    return ToolObservation(
+        "Select an accessible prepared video snapshot. Copy the exact snapshot_id from the receipt."
+        + (f" Already sampled here: {candidates}" if candidates else ""), ok=False,
+    )
+
+
 async def execute_editor(turn, name, args, *, statements=()):
     from app.chat.editor_media import media_scope_error
 
@@ -3862,6 +3901,19 @@ async def execute_editor(turn, name, args, *, statements=()):
             return ToolObservation("A project is required to design and save a voice.", ok=False)
         async with AsyncSessionLocal() as db:
             try:
+                from app.chat.creative_review import ensure_current_opening
+                from app.chat.service import _lock_turn_for_transcript_write
+
+                opening = await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
+                await ensure_current_opening(db, opening, call_identity=current_call_id())
+                # Voice design calls the provider directly. Fence uncertain retries
+                # before dispatch, without holding the Stop lock over network I/O.
+                fingerprint = canonical_json_hash(args.model_dump(mode="json"))
+                submitted = (opening.intent or {}).get("voice_design_requests", {})
+                if current_call_id() in submitted or fingerprint in submitted.values():
+                    return ToolObservation("Voice design already submitted. Check the voice library.", ok=False)
+                opening.intent = {**opening.intent, "voice_design_requests": {**submitted, current_call_id(): fingerprint}}
+                await db.commit()
                 voice_row = await design_and_save_voice(
                     db,
                     owner_id=turn.project.user_id,
@@ -3930,7 +3982,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 or not parent.storage_key
                 or (pinned_digest is not None and parent.digest != pinned_digest)
             ):
-                return ToolObservation("Select an accessible prepared video snapshot.", ok=False)
+                return _missing_video_snapshot(turn)
             parent_id, parent_key, parent_digest, parent_meta = parent.id, parent.storage_key, parent.digest, dict(parent.meta or {})
         local_path = None
         try:
@@ -4219,6 +4271,12 @@ async def execute_editor(turn, name, args, *, statements=()):
             project_row = await db.get(Project, turn.project.id)
             if project_row is None:
                 return ToolObservation("Project not found.", ok=False)
+            from app.chat.creative_review import scoped_state
+            from app.chat.readiness import creative_state_for_pending
+
+            review = getattr(turn, "creative_review", None)
+            state = scoped_state(review, creative_state_for_pending(turn._current_pending())) if review else None
+            request_id = str(uuid5(turn.turn_id, f"template:{current_call_id()}")) if current_call_id() else None
             existing_comp_id = None
             existing_ver_id = None
             base_ref = getattr(turn, "_video_base_ref", None) or {}
@@ -4233,6 +4291,26 @@ async def execute_editor(turn, name, args, *, statements=()):
                 except ValueError:
                     existing_ver_id = None
             try:
+                from app.chat.service import _lock_turn_for_transcript_write
+                from app.chat.creative_review import ensure_current_opening
+                opening = await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
+                await ensure_current_opening(db, opening, call_identity=request_id)
+                if not request_id:
+                    return ToolObservation("A native template call identity is required.", ok=False)
+                commits = (opening.intent or {}).get("editor_commits", [])
+                prior = next((m for m in commits if m["request"] == request_id), None)
+                fingerprint = canonical_json_hash({"template": tpl_ref, "args": args.model_dump(mode="json")})
+                if prior:
+                    if prior["fingerprint"] != fingerprint:
+                        return ToolObservation("This call already applied a different template.", ok=False)
+                    return ToolObservation("This template call was already saved. Inspect the current timeline.")
+                activity = await db.scalar(select(Message.id).where(
+                    Message.turn_id == opening.id, Message.intent["frame"]["call_id"].astext == current_call_id(),
+                ).order_by(Message.seq.desc()).limit(1))
+                marker = {"request": request_id, "tool": name, "native_call_id": current_call_id(),
+                          "fingerprint": fingerprint,
+                          "activity_row": str(activity) if activity else None}
+                opening.intent = {**opening.intent, "editor_commits": [*commits, marker]}
                 if tpl_id_raw:
                     template_row = await get_accessible_template(
                         db, owner_id=turn.project.user_id, template_id=UUID(str(tpl_id_raw))
@@ -4249,6 +4327,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                         name=args.name,
                         slot_bindings=[b.model_dump(mode="json") for b in args.slot_bindings],
                         propagate_shared=args.propagate_shared,
+                        creative_state=state, request_id=request_id,
                     )
                 else:
                     try:
@@ -4267,6 +4346,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                         name=args.name,
                         slot_bindings=[b.model_dump(mode="json") for b in args.slot_bindings],
                         propagate_shared=args.propagate_shared,
+                        creative_state=state, request_id=request_id,
                     )
                 await db.commit()
             except ValueError as exc:
@@ -4276,8 +4356,11 @@ async def execute_editor(turn, name, args, *, statements=()):
         turn._video_base_ref = {
             "composition_id": new_comp_id,
             "composition_version_id": new_ver_id,
+            "content_digest": result["content_digest"],
             "version": result["version"],
         }
+        if getattr(turn, "_editor_output_pin", None):
+            turn._editor_output_pin["version_id"] = new_ver_id
         turn._inspected_version = new_ver_id
         turn._timeline_has_clips = result["clip_count"] > 0
         recent = getattr(turn, "_editor_recent", {})
@@ -4297,16 +4380,13 @@ async def execute_editor(turn, name, args, *, statements=()):
         }
         group = current_group_id()
         if group:
-            turn._batch_commit = (
-                group,
-                {"composition_id": new_comp_id, "composition_version_id": new_ver_id},
-                set(),
-            )
-        return ToolObservation(json.dumps(result, ensure_ascii=False))
+            turn._batch_commit = (group, turn._video_base_ref, set())
+        return ToolObservation(json.dumps(result, ensure_ascii=False), version_saved=True)
     if name == "inspect_source_frames":
         import base64
 
-        from app.editing.advanced_ops import extract_source_frames_with_grid
+        from app.chat.activity_receipts import source_frames_receipt
+        from app.editing.advanced_ops import extract_source_frames
         from app.models.schemas import MediaInput, MediaInputType
         from app.models.tables import SourceSnapshot
         from app.providers.storage import download_to_temp
@@ -4324,7 +4404,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 duration_s = float(snap.duration_ticks or 0) / SOURCE_TIMEBASE
                 meta = snap.meta or {}
             else:
-                return ToolObservation("Select an accessible prepared video snapshot.", ok=False)
+                return _missing_video_snapshot(turn)
         local_path = None
         try:
             local_path = await download_to_temp(storage_key)
@@ -4347,7 +4427,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                             duration_s = float(vstream.duration * vstream.time_base)
             if duration_s <= 0:
                 raise ValueError("Unable to probe duration for this video source.")
-            extracted = await extract_source_frames_with_grid(
+            extracted = await extract_source_frames(
                 local_path, duration_s, args.timestamps_seconds
             )
         except Exception as exc:
@@ -4363,7 +4443,7 @@ async def execute_editor(turn, name, args, *, statements=()):
                 type=MediaInputType.IMAGE,
                 mime="image/jpeg",
                 data_url=f"data:image/jpeg;base64,{base64.b64encode(raw).decode('ascii')}",
-                caption=f"Source frame at t={ts:.2f}s (grid lines at 0.25 / 0.50 / 0.75)",
+                caption=f"Source {args.source_id} · t={ts:.3f}s (source clock)",
             )
             for ts, raw in extracted
         )
@@ -4380,21 +4460,28 @@ async def execute_editor(turn, name, args, *, statements=()):
         payload = {
             "source_id": str(args.source_id),
             "resolved_as": resolved_kind,
+            "asset_id": str(snap.asset_id) if snap.asset_id else None,
+            "digest": snap.digest,
+            "name": meta.get("title"),
+            "evidence": "Sampled source frames. Only captioned images are attached now. Earlier observations remain valid for this snapshot.",
+            "recheck_reason": args.recheck_reason,
             "duration_seconds": duration_s,
             "width": probed_width,
             "height": probed_height,
             "orientation": orientation,
             "sampled_timestamps_seconds": [ts for ts, _ in extracted],
-            "coordinate_grid": "Normalized [0, 1] x [0, 1] lines at 0.25, 0.50 (red center crosshair), and 0.75.",
+            "overlays_added": False,
         }
         return ToolObservation(
             json.dumps(payload, ensure_ascii=False),
             images=images,
+            receipt=source_frames_receipt(payload["name"], payload["sampled_timestamps_seconds"]),
+            retain_image_for=str(args.source_id),
             project_text=json.dumps(
                 {
                     **payload,
                     "frames_omitted": True,
-                    "note": "The sampled images were compacted. The timestamps and coordinate grid describe the previous observation.",
+                    "note": "Prior samples, not unseen footage. Reuse the findings. Reinspect only for an unresolved detail or new purpose.",
                 },
                 ensure_ascii=False,
             ),
@@ -4420,7 +4507,15 @@ async def execute_editor(turn, name, args, *, statements=()):
             if not base:
                 from app.editing.store import project_timeline
 
-                composition, version = await project_timeline(db, turn.project)
+                from app.chat.creative_review import ensure_current_opening, scoped_state
+                from app.chat.readiness import creative_state_for_pending
+                from app.chat.service import _lock_turn_for_transcript_write
+                opening = await _lock_turn_for_transcript_write(db, turn.turn_id, require_in_flight=True)
+                await ensure_current_opening(db, opening)
+                review = getattr(turn, "creative_review", None)
+                initial = scoped_state(review, creative_state_for_pending(turn._current_pending())) if review else None
+                composition, version = await project_timeline(db, turn.project, initial_state=initial, require_new=bool(review))
+                turn._initialized_work = str(composition.id)
                 await db.commit()
                 base = turn._video_base_ref = {
                     "composition_id": str(composition.id), "composition_version_id": str(version.id),
@@ -4565,13 +4660,18 @@ async def execute_editor(turn, name, args, *, statements=()):
                     "clips": dict(list(focused.items())[-24:]),
                     "applied": applied,
                 }
+                # All later calls, including media authorization, must compare
+                # against the version we just committed, not the round's input.
+                turn._video_base_ref = {
+                    "composition_id": result["composition_id"], "composition_version_id": result["version_id"],
+                    "content_digest": result["content_digest"],
+                }
                 if group:
                     new_ids = set(result["added_clips"])
                     new_ids.update(c["object_id"] for c in result["changed_clips"] if c["clip_id"] in new_ids)
                     if previous_write and previous_write[0] == group:
                         new_ids.update(previous_write[2])
-                    turn._batch_commit = (group, {**base, "composition_version_id": result["version_id"],
-                                                  "content_digest": result["content_digest"]}, new_ids)
+                    turn._batch_commit = (group, turn._video_base_ref, new_ids)
                 turn._timeline_has_clips = bool(result["clip_count"])
                 turn._inspected_version = result["version_id"]
                 if getattr(turn, "_editor_output_pin", None):
@@ -4779,8 +4879,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                     "spec": previews[0]["video_spec"],
                     "diagnostics": diagnostics,
                     "media": media,
-                    "sample_seconds": evidence.get("sample_seconds"),
-                    "visual_evidence_mode": str(evidence.get("visual_evidence_mode") or "contact_sheet"),
+                    "content_digest": version.content_digest,
+                    "evidence": evidence,
                 }
             windows = [p["scope"]["source_range_seconds"] for p in previews]
             for i, snapped in enumerate(adjusted):
@@ -4841,7 +4941,15 @@ async def execute_editor(turn, name, args, *, statements=()):
                 await _save_preview_fingerprint(fp_db, turn)
             if blocks:
                 turn._video_presentation_pending = {**reads[-1], "range_blocks": blocks}
+            from app.chat.activity_receipts import PreviewReceipt
+
+            receipt = PreviewReceipt(
+                version=version.version,
+                video="video" in evidence["model_media"],
+                times=evidence["sample_seconds"][:12],
+            )
             return ToolObservation(json.dumps(evidence), images=media, valid_for_key=version_key,
+                receipt=receipt,
                 project_text=json.dumps({"windows": windows, "observed_on_version": str(version.id), "frames_omitted": True}))
         except StaleBase:
             return ToolObservation(

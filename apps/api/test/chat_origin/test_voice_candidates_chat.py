@@ -14,7 +14,6 @@ import pytest
 
 pytestmark = pytest.mark.chat_origin
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
 
 from app.chat.intent import intent_router
 from app.config import settings
@@ -25,7 +24,6 @@ from app.models.tables import Message, Project, User, Voice
 from app.pipeline.music import GeneratedMusic, create_music_from_generation
 from app.pipeline.voices import voice_reference_key
 from app.providers import storage
-from app.providers.llm.base import ToolCall, ToolGeneration
 from app.tools.video.voice_candidates import VoiceCandidateError, select_voice_candidate
 
 
@@ -123,7 +121,7 @@ class _ScriptedClient:
 async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolation(
     database, tmp_path, monkeypatch
 ):
-    """Full ASGI SSE /api/v1/chat flow: show_voice_candidates + enriched show_music_candidates -> select_voice -> owner isolation."""
+    """Search, audition and select through the current QuestionDock. Check historical candidate isolation too."""
     monkeypatch.setattr(database_module, "AsyncSessionLocal", database)
     monkeypatch.setattr("app.tools.project_context.AsyncSessionLocal", database)
     monkeypatch.setattr("app.chat.conversation_context.AsyncSessionLocal", database)
@@ -240,39 +238,25 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
         bgm_row.use_count = 2
         await db.commit()
 
-    # Turn 1: show_voice_candidates + show_music_candidates via SSE /api/v1/chat/stream
+    from test.support.chat_http import tool
+    from app.tools.video.voice_candidates import show_voice_candidate_set
+    from app.tools.video.music_candidates import show_music_candidate_set
+
     async def _turn1_handler(step: int, kwargs: dict):
         if step == 1:
-            return ToolGeneration(
-                content="",
-                tool_calls=[
-                    ToolCall(
-                        id="tc_vc",
-                        name="show_voice_candidates",
-                        arguments={"language": "en", "style_preset": "institutional_dark"},
-                    ),
-                ],
-            )
+            return tool("search_voices", {"language": "en", "style_preset": "institutional_dark"})
         if step == 2:
-            return ToolGeneration(
-                content="",
-                tool_calls=[
-                    ToolCall(
-                        id="tc_mc",
-                        name="show_music_candidates",
-                        arguments={"style_preset": "institutional_dark"},
-                    ),
-                ],
-            )
-        return ToolGeneration(
-            content="Here are playable permanent voices and BGM tracks you can audition right in chat.",
-            tool_calls=[],
-        )
+            return tool("search_music", {"style_preset": "institutional_dark"})
+        if step == 3:
+            return tool("ask_user", {"question": "Which sample do you prefer?", "options": [
+                {"id": "voice", "label": "OxValue", "audio_ref": {"kind": "voice", "id": str(v_private_a_id)}},
+                {"id": "music", "label": "Pulse", "audio_ref": {"kind": "music", "id": str(bgm_row.id)}},
+            ]}, "Compare these samples.")
+        return tool("answer", {}, "You chose OxValue.")
 
-    monkeypatch.setattr(intent_router, "client", _ScriptedClient(_turn1_handler))
-
-    conversation_id: str | None = None
-    voice_set_id: str | None = None
+    llm = _ScriptedClient(_turn1_handler)
+    monkeypatch.setattr(intent_router, "client", llm)
+    conversation_id = None
     try:
         async with _api_client(database, user_a) as client_a:
             resp = await client_a.post(
@@ -292,14 +276,33 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
                 elif payload.get("conversation_id") and conversation_id is None:
                     conversation_id = payload["conversation_id"]
 
-            candidate_events = sse_events[-1][1]["turn"]["delivery"]["candidates"]
-            voice_sets = [p for p in candidate_events if p.get("kind") == "voice_set"]
-            music_sets = [p for p in candidate_events if p.get("kind") == "music_set"]
-
-            assert len(voice_sets) == 1
-            vset = voice_sets[0]
-            voice_set_id = vset["candidateSetId"]
-            assert vset["assetId"] is None
+            turn = sse_events[-1][1]["turn"]
+            dock = turn["active_dock"]
+            samples = [opt["audio"] for opt in dock["question"]["options"]]
+            assert [(m["kind"], m["id"]) for m in samples] == [
+                ("voice", str(v_private_a_id)), ("music", str(bgm_row.id))
+            ]
+            assert samples[0]["url"] == f"/api/v1/voices/{v_private_a_id}/audio" and samples[1]["url"]
+            observed = {m["name"]: m["content"] for call in llm.calls for m in call["messages"]
+                        if m.get("role") == "tool"}
+            assert str(v_private_a_id) in observed["search_voices"]
+            assert str(v_platform_id) in observed["search_voices"]
+            assert str(v_private_b_id) not in observed["search_voices"]
+            assert str(bgm_row.id) in observed["search_music"]
+            path = f"/api/v1/chat/messages/{dock['id']}/answer"
+            resp2 = await client_a.post(path, json={"kind": "option", "option_id": "voice"})
+            assert resp2.status_code == 200, resp2.text
+            assert not resp2.json()["turn"]["active_dock"]
+            history = await client_a.get(f"/api/v1/chat/conversations/{conversation_id}")
+            assert history.status_code == 200
+            assert "You chose OxValue." in history.text
+            async with database() as db:
+                question = await db.get(Message, UUID(dock["id"]))
+                assert question.answer["option_id"] == "voice"
+                vset = await show_voice_candidate_set(db, owner_id=user_a.id, language="en", style_preset="institutional_dark")
+                mset = await show_music_candidate_set(db, owner_id=user_a.id, style_preset="institutional_dark")
+            voice_set_id = vset["candidate_set_id"]
+            assert vset["asset_id"] is None
             v_ids = {m["voice_id"] for m in vset["members"]}
             assert str(v_private_a_id) in v_ids
             assert str(v_platform_id) in v_ids
@@ -323,8 +326,6 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
             assert member_a["start"] == 0 and member_a["end"] == 3
 
             # Enriched music_set assertions
-            assert len(music_sets) == 1
-            mset = music_sets[0]
             assert len(mset["members"]) == 1
             mm = mset["members"][0]
             assert mm["bpm"] == 108
@@ -337,78 +338,12 @@ async def test_chat_origin_voice_and_music_candidates_sse_selection_and_isolatio
             assert mm["instrumental"] is True
             assert mm["use_count"] == 2
 
-            # Activity frames emitted for voiceSearch
-            activity_keys = [c.get("key") for _, p in sse_events if (i := p.get("item")) for c in i.get("calls", [])]
-            assert "chat.activity.voiceSearch" in activity_keys
-            assert "chat.activity.voiceSearchDone" in activity_keys
-
-            # Verify candidates_log persisted in DB
-            async with database() as db:
-                logs = list(
-                    (
-                        await db.scalars(
-                            select(Message).where(Message.intent["type"].astext == "candidates_log")
-                        )
-                    ).all()
-                )
-                assert len(logs) >= 1
-                all_logged = [e for row in logs for e in ((row.intent or {}).get("events") or [])]
-                assert any(e.get("kind") == "voice_set" and e.get("candidate_set_id") == voice_set_id for e in all_logged)
-
-            # Determine member_index of v_private_a in vset
+            all_logged = [vset, mset]
             idx_a = next(i for i, m in enumerate(vset["members"]) if m["voice_id"] == str(v_private_a_id))
-
-            # Turn 2: select_voice resolves persisted voice_set member cleanly!
-            selected_obs_box: list[dict] = []
-
-            async def _turn2_handler(step: int, kwargs: dict):
-                if step == 1:
-                    return ToolGeneration(
-                        content="",
-                        tool_calls=[
-                            ToolCall(
-                                id="tc_sv_pick",
-                                name="select_voice",
-                                arguments={
-                                    "candidate_set_id": voice_set_id,
-                                    "member_index": idx_a,
-                                },
-                            )
-                        ],
-                    )
-                for msg in reversed(kwargs.get("messages") or []):
-                    txt = str(msg.get("content") or "")
-                    if "vd_oxvalue_baritone" in txt:
-                        json_part = txt.split("\n", 1)[-1]
-                        selected_obs_box.append(json.loads(json_part))
-                        break
-                return ToolGeneration(
-                    content="Locked OxValue Institutional Baritone for your video.",
-                    tool_calls=[],
-                )
-
-            monkeypatch.setattr(intent_router, "client", _ScriptedClient(_turn2_handler))
-
-            resp2 = await client_a.post(
-                "/api/v1/chat",
-                headers={"Accept": "text/event-stream"},
-                json={
-                    "project_id": str(project_a.id),
-                    "conversation_id": conversation_id,
-                    "message": "Use the first voice.",
-                },
-            )
-            assert resp2.status_code == 200, resp2.text
-            sse_events_2 = _parse_sse_events(resp2.text)
-
-            assert selected_obs_box, "Expected select_voice observation payload"
-            assert selected_obs_box[0]["voice_id"] == str(v_private_a_id)
-            assert selected_obs_box[0]["provider_voice_id"] == "vd_oxvalue_baritone"
-            history = await client_a.get(f"/api/v1/chat/conversations/{conversation_id}")
-            assert history.status_code == 200
-            sets = [c for t in history.json()["turns"] for c in (t.get("delivery") or {}).get("candidates", [])]
-            assert next(c for c in sets if c["candidateSetId"] == voice_set_id)["selected"] == [idx_a]
-
+            async with database() as db:
+                selected = await select_voice_candidate(db, owner_id=user_a.id, events=all_logged,
+                    candidate_set_id=UUID(voice_set_id), member_index=idx_a)
+                assert selected["provider_voice_id"] == "vd_oxvalue_baritone"
             # Direct owner-isolation verification on select_voice_candidate:
             # user_b MUST NOT be able to select user_a's private voice even with the voice_set event!
             async with database() as db:

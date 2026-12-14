@@ -322,7 +322,7 @@ async def _replay_request(
     return composition, existing, True
 
 
-async def project_timeline(db: AsyncSession, project: Project):
+async def project_timeline(db: AsyncSession, project: Project, *, initial_state=None, require_new=False):
     """Select the sole project work or initialize an empty timeline in this transaction."""
     from sqlalchemy import func
 
@@ -333,10 +333,12 @@ async def project_timeline(db: AsyncSession, project: Project):
     if len(works) > 1:
         raise EditingError("Select the work to edit in this project.")
     if works:
+        if require_new:
+            raise EditingError("Select the newly initialized work before editing.")
         return works[0], await db.get(CompositionVersion, works[0].current_version_id)
     composition, version, _ = await apply_composition_edits(
         db, owner_id=project.user_id, origin_project_id=project.id, name=project.title,
-        content=CompositionContent(settings={"width": 1920, "height": 1080}), commit=False,
+        content=CompositionContent(settings={"width": 1920, "height": 1080}), commit=False, creative_state=initial_state,
     )
     return composition, version
 
@@ -481,6 +483,15 @@ async def apply_composition_edits(
             derive_scenes(candidate)
         if creative_state is not None:
             candidate.creative_state = creative_state
+        state = candidate.creative_state
+        if state and (basis := state.commitments):
+            if (basis.project_id != composition.origin_project_id or basis.composition_id not in (None, composition.id)
+                    or basis.work_id not in {composition.id, composition.origin_project_id}):
+                raise EditingError("Creative approval belongs to another work.")
+            if not basis.composition_id:
+                from app.models.schemas import seal_creative_state
+                bound = basis.model_copy(update={"composition_id": composition.id})
+                candidate.creative_state = seal_creative_state(state.model_copy(update={"commitments": bound}))
         validate_content(candidate, candidate_facts)
 
         # --- land the version + move the head (same transaction) -------------

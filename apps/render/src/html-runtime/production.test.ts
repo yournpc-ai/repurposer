@@ -12,6 +12,13 @@ import { createPage, launchChrome } from "./cdp";
 import { adaptiveShardLimit, createCdpRenderer, type CdpObserver } from "./cdp-renderer";
 import { minuteFixture, orbitDiagram, sha256 } from "./acceptance-fixture";
 
+test("a sampled preview leaves a page for frame requests without reducing export throughput", () => {
+  const spec = { width: 1920, height: 1080, tracks: [] } as unknown as Parameters<typeof adaptiveShardLimit>[0];
+  assert.equal(adaptiveShardLimit(spec, {}), 4);
+  assert.equal(adaptiveShardLimit(spec, { frameStep: 3, scale: 0.5 }), 3);
+  assert.equal(adaptiveShardLimit(spec, { frameStep: 1 }), 3);
+});
+
 const exec = promisify(execFile);
 // Fixed before rendering. Include the film boundaries, the ramp's hold, typography,
 // each procedural backend, the transition and a change in the WebGL scene's state.

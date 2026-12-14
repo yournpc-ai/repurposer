@@ -17,8 +17,21 @@ pytestmark = [pytest.mark.e2e_browser, pytest.mark.asyncio]
 READY = "Your launch draft is ready."
 
 
+async def test_opening_turn_releases_sidebar_activity(studio):
+    page = studio.page
+    await page.get_by_role("button", name="Open sidebar", exact=True).click()
+    studio.script(tool("answer", {}, "Ready to edit."))
+    response = await studio.send("Say you're ready.")
+    await response.finished()
+    await expect(page.get_by_text("Ready to edit.", exact=True)).to_be_visible()
+    current = page.locator('[data-conversation-id][data-active="true"]')
+    await expect(current).to_be_visible()
+    await expect(current.locator(".ui-conv-dots")).to_have_count(0)
+    await expect(page.locator('[data-slot="pending-conversation-row"]')).to_have_count(0)
+
+
 def create_draft(studio):
-    studio.script(tool("load_skill", {"skill_id": "kinetic-typography"}),
+    studio.script(tool("load_skill", {"skill_id": "kinetic-typography-craft"}),
                   tool("configure_timeline", {"name": "Launch film"}),
                   tool("insert_text", {"text": "Imagine, design, launch", "start_seconds": 0, "end_seconds": 3}),
                   tool("answer", {}, READY))
@@ -109,7 +122,9 @@ async def test_mobile_composer_send_and_stop_share_toolbar_geometry(studio):
         page = await context.new_page()
         await page.goto(studio.page.url)
         composer = page.locator('[data-slot="chat-composer"]')
-        buttons = composer.locator("button.composer-control")
+        # The saved model replaces the temporary reasoning pill once loaded.
+        await expect(composer.locator(".ui-mdpc__trigger")).to_be_visible()
+        buttons = composer.locator("button.composer-control, button.ui-mdpc__trigger")
         await expect(buttons).to_have_count(4)
         measure = """buttons => buttons.map(b => {
             const {x, y, width, height} = b.getBoundingClientRect();
@@ -117,7 +132,7 @@ async def test_mobile_composer_send_and_stop_share_toolbar_geometry(studio):
         })"""
         idle = await buttons.evaluate_all(measure)
         assert all(row[1] == idle[0][1] and row[3:] == [44, 24] for row in idle), idle
-        await expect(composer.get_by_role("button", name="XHigh")).to_have_css("font-size", "12px")
+        await expect(composer.get_by_role("button", name="XHigh")).to_have_css("font-size", "13px")
         await expect(buttons.first.locator("svg")).to_have_css("width", "14px")
         assert all(a[0] + a[2] <= b[0] for a, b in zip(idle, idle[1:])), idle
         assert idle[-1][0] + idle[-1][2] <= 304
@@ -192,6 +207,7 @@ async def test_cite_timed_transcript_word_in_composer(studio):
                             "files": {"video": "/test-output.mp4"}, "composition_version_id": "quoted-version"}]
         await route.fulfill(response=response, json=data)
 
+    await page.evaluate("localStorage.setItem('repurposer-theme', 'system')")
     await page.route("**/workbench", with_output)
     await page.route("**/quoted-version/storyboard?*", lambda route: route.fulfill(json={"words": [
         {"text": "LegitEvi", "start": 12.475, "end": 13.520, "clip_id": "vo"},
@@ -237,11 +253,13 @@ async def test_revised_titles_play_inline_after_choice_and_reload(studio, monkey
         {"sheet_sha256": "a" * 64, "sample_seconds": [0], "audio_available_to_model": False},
     )))
     page = studio.page
-    studio.script(tool("insert_text", {"items": [
+    words = "Make an editable silent draft with two title scenes. Skip script review."
+    studio.script(tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
+                  tool("insert_text", {"items": [
         {"text": title, "start_seconds": i * 3, "end_seconds": (i + 1) * 3}
         for i, title in enumerate(("Opening", "Ending"))
     ]}), tool("answer", {}, READY))
-    await studio.send("Make an editable silent draft with two title scenes.")
+    await studio.send(words)
     await expect(page.get_by_text(READY, exact=True)).to_be_visible()
     async with studio.database() as db:
         ledger_before = set(await db.scalars(select(CreditTransaction.id)))
@@ -443,13 +461,14 @@ async def test_mobile_question_dock_and_worked_spacing(studio):
             assert size[0] == size[1], (width, size)
             assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         await page.set_viewport_size({"width": 375, "height": 740})
-        fixed = [dock.locator(".ui-dcc__head"), dock.get_by_text(items[0]["question"], exact=True), dock.locator(".ui-dcc__foot")]
+        await expect(page.locator('[data-slot="chat-composer"]')).to_be_hidden()
+        fixed = [dock.locator(".ui-dcc__head"), dock.get_by_text(items[0]["question"], exact=True), dock.get_by_role("button", name="Continue", exact=True).filter(has_text="Continue")]
         before = [await loc.bounding_box() for loc in fixed]
         await choices.evaluate("el => el.scrollTop = el.scrollHeight")
         assert await choices.evaluate("el => el.scrollTop > 0")
         assert [await loc.bounding_box() for loc in fixed] == before
         assert await dock.evaluate("el => el.scrollHeight === el.clientHeight")
-        await expect(dock.get_by_role("button", name="Next", exact=True).filter(has_text="Next")).to_be_in_viewport()
+        await expect(dock.get_by_role("button", name="Continue", exact=True).filter(has_text="Continue")).to_be_in_viewport()
         await dock.get_by_role("option").first.tap()
         await expect(dock.get_by_text(items[1]["question"], exact=True)).to_be_visible()
         await dock.get_by_role("option").first.tap()
@@ -498,8 +517,17 @@ async def test_question_to_video(studio):
     await expect(page.get_by_text(intro, exact=True)).to_be_visible()
     await worked.click()
     await expect(page.locator('[data-slot="chat-composer"] [contenteditable="true"]')).to_be_editable()
-    create_draft(studio)
+    # A creative choice does not authorize production. Ask about the actual script.
+    studio.script(tool("answer", {
+        "document": {"title": "Launch", "content": "Imagine, design, launch. (Each word lands in turn on black. Silence.)"},
+        "awaiting_approval": True,
+    }, "Review [Launch](#workbench:document/current) before I cut the draft."))
     await choice.click()
+    await expect(page.get_by_role("button", name="Launch", exact=True).first).to_be_visible()
+    async with studio.database() as db:
+        assert not await db.scalar(select(Composition).where(Composition.origin_project_id == studio.project))
+    create_draft(studio)
+    await studio.send("Approved.")
     reply = page.get_by_text(READY, exact=True)
     await expect(reply).to_be_visible(timeout=15000)
     async with studio.database() as db:
@@ -508,15 +536,18 @@ async def test_question_to_video(studio):
         versions = list(await db.scalars(select(CompositionVersion).where(
             CompositionVersion.composition_id == compositions[0].id)))
         head = next(v for v in versions if v.id == compositions[0].current_version_id)
-        assert len(versions) == 3 and head.skill_provenance["skill_reference"]["skill_id"] == "kinetic-typography"
+        assert len(versions) == 3 and head.skill_provenance["skill_reference"]["skill_id"] == "kinetic-typography-craft"
         assert len(head.scenes) == 1
         studio.report["pg"].update(compositions=len(compositions), composition_versions=len(versions))
     rows = await studio.messages()
     assert any(row.answer and row.answer.get("option_id") == "bold" for row in rows)
-    assert any(row.content == READY for row in rows)
-    open_btn = page.get_by_role("button", name="Open preview pane")
+    watch = next(row.intent["playback"]["title"] for row in rows if (row.intent or {}).get("playback"))
+    assert watch.startswith("Watch ") and "v3" not in watch
+    assert any(row.content == f"{READY}\n\n[{watch}](#workbench:version/{head.id}) "
+               "Independent review is still pending for this draft." for row in rows)
+    open_btn = page.get_by_role("button", name=watch, exact=True)
     await studio.capture("02-draft", reply, open_btn)
-    await open_btn.click()
+    await expect(page.get_by_title("Live draft preview")).to_be_visible(timeout=30000)
     for step in ("03-timeline", "04-reload"):
         if step.endswith("reload"):
             await page.reload()
@@ -533,7 +564,10 @@ async def test_question_to_video(studio):
         await player.get_by_role("button", name="Pause draft").click()
         await expect(worked).to_have_count(2)
         decision = page.locator("article[data-turn-status]").filter(has=page.get_by_text(question, exact=True))
-        disclosure = decision.get_by_role("button", name=re.compile(r"^Worked"))
+        # The framing is on the first turn. Its answer and proposal share the second.
+        disclosure = page.locator("article[data-turn-status]").filter(
+            has=page.get_by_text(framing, exact=True)
+        ).get_by_role("button", name=re.compile(r"^Worked"))
         if await disclosure.get_attribute("aria-expanded") == "true":
             await disclosure.click()
         await disclosure.press("Enter")
@@ -541,13 +575,23 @@ async def test_question_to_video(studio):
         await expect(disclosure).to_have_attribute("aria-expanded", "true")
         await studio.capture(step, reply, decision.get_by_text(question, exact=True),
                              decision.get_by_text("Bold typography", exact=True),
-                             page.get_by_role("tab", name="Launch film", exact=True), live_frame)
+                             page.get_by_role("tab", name=watch, exact=True), live_frame)
 
 
 async def test_template_slot_preview(studio):
     page = studio.page
     create_draft(studio)
+    # An unapproved write cannot produce a ready message. The editor must
+    # recover with an actual proposal before this new commission is cut.
+    studio.llm._generations.append(tool("answer", {
+        "document": {"title": "Launch", "content": "Imagine, design, launch. (White title on black, three seconds. Silence.)"},
+        "awaiting_approval": True,
+    }, "Please approve [Launch](#workbench:document/current)."))
     await studio.send("Create a launch film with a title I can replace.")
+    await expect(page.get_by_role("button", name="Launch", exact=True).first).to_be_visible()
+    await expect(page.get_by_text(READY, exact=True)).to_have_count(0)
+    create_draft(studio)
+    await studio.send("Approved.")
     reply = page.get_by_text(READY, exact=True)
     await studio.capture("01-draft", reply)
     async with studio.database() as db:
@@ -637,9 +681,11 @@ async def test_sound_lab_preview_and_citation(studio):
 async def test_live_title_selection_reaches_chat(studio):
     from scripts.eval_case_checks import send_selected_title
 
-    studio.script(tool("insert_text", {"text":"起航","start_seconds":0,"end_seconds":2}), tool("insert_text", {"text": "01 / 03", "start_seconds": 0, "end_seconds": 2,
+    words = "Make a two-second editable title card for 起航. Skip script review."
+    studio.script(tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
+                  tool("insert_text", {"text":"起航","start_seconds":0,"end_seconds":2}), tool("insert_text", {"text": "01 / 03", "start_seconds": 0, "end_seconds": 2,
                               "position": "bottom_left", "font_size": 26}), tool("answer", {}, READY))
-    opening = await studio.send("Make a two-second editable title card for 起航.")
+    opening = await studio.send(words)
     done = parse_sse_frames(await opening.text())[-1][1]
     await expect(studio.page.get_by_text(READY, exact=True)).to_be_visible()
     async with studio.database() as db:

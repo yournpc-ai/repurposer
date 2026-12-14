@@ -1,7 +1,7 @@
 """Phase B1 advanced editing op builders & source-frame inspection helpers.
 
 All timeline mutations return pure ``Op`` lists for the single write door
-(``apply_composition_edits``); ``extract_source_frames_with_grid`` is read-only.
+(``apply_composition_edits``); ``extract_source_frames`` is read-only.
 """
 
 from __future__ import annotations
@@ -1421,7 +1421,7 @@ def _extract_source_frames_sync(
     timestamps: list[float],
 ) -> list[tuple[float, bytes]]:
     import av
-    from PIL import Image, ImageDraw
+    from PIL import Image
 
     from app.tools.video.review import _decode_frame
 
@@ -1435,29 +1435,15 @@ def _extract_source_frames_sync(
             target = Fraction(str(max(0.0, ts)))
             decoded, actual = _decode_frame(container, stream, target, fps)
             im = decoded.to_image().convert("RGB")
-            if im.width > 960:
-                new_h = max(2, int(round(im.height * (960 / im.width))))
-                im = im.resize((960, new_h), Image.Resampling.LANCZOS)
-            w, h = im.size
-            draw = ImageDraw.Draw(im)
-            # Subtle normalized coordinate grid at 0.25 / 0.50 / 0.75 for center alignment.
-            for frac in (0.25, 0.5, 0.75):
-                x = int(round(w * frac))
-                y = int(round(h * frac))
-                color = (255, 80, 80) if frac == 0.5 else (230, 230, 230)
-                draw.line([(x, 0), (x, h)], fill=color, width=1)
-                draw.line([(0, y), (w, y)], fill=color, width=1)
-            cx, cy = w // 2, h // 2
-            draw.ellipse([(cx - 5, cy - 5), (cx + 5, cy + 5)], outline=(255, 80, 80), width=2)
-            draw.rectangle([(8, 8), (176, 34)], fill=(0, 0, 0))
-            draw.text((14, 14), f"t={float(actual):.2f}s  (0.5,0.5)", fill=(255, 255, 255))
+            # Source pixels are evidence. Send timestamps and identity as adjacent text.
+            im.thumbnail((960, 960), Image.Resampling.LANCZOS)
             buf = io.BytesIO()
             im.save(buf, format="JPEG", quality=82)
             results.append((round(float(actual), 3), buf.getvalue()))
     return results
 
 
-async def extract_source_frames_with_grid(
+async def extract_source_frames(
     video_path: Path,
     duration_seconds: float,
     timestamps_seconds: list[float] | None = None,

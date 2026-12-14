@@ -189,7 +189,7 @@ test("four authored surfaces match across opaque-origin preview and shuffled off
         root.append(libs.rough.svg(root).path(path,{seed:11,stroke:"#fed321"}));
       }`,
     canvas2d: `import { transform, easeInOut } from "motion";
-      export async function render({root,frame,assets,libs,measureText,localProgress}) {
+      export async function render({root,frame,assetMeta,assets,libs,measureText,localProgress}) {
       const x = transform([0,1], [0,48], {ease:easeInOut})(localProgress);
       if (x !== libs.motion.transform([0,1], [0,48], {ease:libs.motion.easeInOut})(localProgress))
         throw Error("Motion import mismatch");
@@ -199,6 +199,14 @@ test("four authored surfaces match across opaque-origin preview and shuffled off
       const image = new Image(); image.crossOrigin = "anonymous";
       image.src = Object.values(assets)[0]; await image.decode();
       root.drawImage(image,x,5);
+      // Program preloads must be usable for pixel extraction inside the actual
+      // scripts-only sandbox, not just by an independently loaded CORS image.
+      const sample = document.createElement("canvas");
+      sample.width = sample.height = 8;
+      const g = sample.getContext("2d");
+      g.drawImage(Object.values(assetMeta)[0].image,0,0);
+      if (g.getImageData(2,2,1,1).data[1] < 200) throw Error("Missing keyed logo");
+      root.drawImage(sample,0,50);
       for (let i=0; i<3; i++) libs.rough.canvas(root.canvas).circle(20+i*8,32,8,{seed:i+1,fill:"green"});
     }`,
     webgl: `export function render({root,frame,libs:{THREE}}) {

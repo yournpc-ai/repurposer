@@ -1,6 +1,6 @@
 # BILLING — 积分与计费架构
 
-> Status: 当前规范（2026-12-10）。积分、钱包、hold/capture/release 与按实测 LLM token 换算积分扣费均为当前能力；Stripe 一次性积分充值首批已落码、真实验收未运行，支付架构归 `PAYMENTS.md`，订阅经济仍按 `PROGRESS.md` 挂起。
+> Status: 当前规范（2026-12-14）。积分、钱包、hold/capture/release 与按实测 LLM token 换算积分扣费均为当前能力；Stripe 一次性积分充值首批已落码、真实验收未运行，支付架构归 `PAYMENTS.md`，订阅经济仍按 `PROGRESS.md` 挂起。
 > 本文是积分 / 钱包 / 计费架构的**唯一事实源**：概念、表、扣费时序、比例参数、负余额语义、API 与边界。参数的当前生效值以 `app/platform/configs.py` 注册表为准（本文只写默认）。
 
 ## 1. 概念层（三个词，两层货币）
@@ -59,6 +59,14 @@ class Config(Base):                       # configs — 公共运营参数表（
 
 ## 3. 授权、预占与结算
 
+**正式文件**　制作、讨论、看预览和批准整稿均不能单独触发正式文件报价。报价前、迟到的费用回复及入队时回查同作品原始用户请求和可执行范围，拒绝时不产生预占或任务。自动扣费和零费用同样受文件范围约束。有权导出后仍执行版本、预览与质量校验。质量拦截释放预占，修复后付费重导单独确认。
+
+**创意许可与计费**　创意确认只覆盖当前作品与对应稿件。费用卡只授权该次操作及报价，不能据此扩大创作范围。普通新片过稿前可读素材、查库、试听已有声音和做非破坏性试排。独立素材委托按原有操作边界执行。Chat 的 `design_voice` 经创意门禁后直接走音色供应商路径，`voice_design_requests` 记录提交意图以防重试，不能据此认定供应商成功或用户扣费。它不走 `generate_voice` 的媒体 Job 流程。排查时分别看模型请求、服务端放行、报价、建单、供应商回执和钱包流水，另核会话计量。工作手记不能承诺自动付款。
+
+[创作确认](CHAT_ARCHITECTURE.md#4-页面与交互)只决定作品和可执行阶段。付费确认只回答该笔报价，不写入整稿批准。Chat 在制作工具分派前核对创作范围，迟到的费用回复还要核对原 opening 是否已被同作品新请求取代。Stop 和恢复保留原生调用与参数指纹，同一请求不新增预占。
+
+旁白请求把新合成需要的字符上限随报价固定在回执上，积分按原费率换算。短句的积分舍入到零仍可按已授权字数执行。复用录音时额度为零，缓存丢失不得自动重新合成。旧零积分回执没有合成额度时只允许复用。
+
 MediaJob 与 ExportJob 先取得有上限的报价。批准绑定原 opening、原生调用、参数与报价。钱包检查余额，任务与该 Job 的预占在同一事务写入。Worker 成功时，释放原预占并在同一事务按已授权金额上限 capture 实际费用；零费用无需写空台账行。已安全取消或失败的任务 capture 为零。供应商结果未知时保留预占、核对身份与回执。运维通过 `apps/api/scripts/reconcile_credits.py` 核对钱包、Job 和台账。
 
 ## 4. 消耗比例参数 + 公共 config 表
@@ -95,6 +103,8 @@ MediaJob 与 ExportJob 先取得有上限的报价。批准绑定原 opening、�
 导出成功提交和 Stop 争用同一 ExportJob。如果 Stop 先提交，未确认的外部上传须保留凭据和预占。核清后全额 release，capture 为零，无交付。成功先提交则保留合法 Output 和扣款。项目存在未安全终结的 Job、未决台账或外部发帖时，删除返回 409。
 
 ## 6.5 会话层计量、按 token 换算扣费与 context 预算
+
+提案 PNG 使用已有素材与单帧预览，没有图片生成报价或媒体扣费。模型构思、观察和重试按会话计量。`chat_turn_usage` 的 model_calls 是该轮收到 usage 的调用数。与服务端的 `style_frame_started`、`style_frame_ready`、opening.intent.frame_views 及下一轮 frame_feedback 对齐。浏览历史或放大图片不请求模型。中断时分开报告已发请求、已回 usage 和实际账本结算。
 
 **会话层 LLM 调用按实测 token 成本换算积分结算，同时全量入账 `conversation_usage`。** 每回合按真实模型 token、缓存命中与价格表汇总出 `cost_usd`，回合结束时通过 `charge_chat_tokens` 以幂等键 `chat_turn:{turn_id}` 写入 `credit_transactions`（`credits = round(cost_usd × credits.chat_token_multiplier × credits.per_cost_usd)`，默认 `1.1 × 100`；将 `credits.chat_token_multiplier` 设为 `0.0` 可无缝切回只计量不收费）。
 

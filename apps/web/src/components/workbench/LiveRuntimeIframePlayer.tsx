@@ -77,6 +77,14 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
 
   const reportAudioCleanupError = useEffectEvent(() => toast.error(t(audioError)))
   const reportTimeChange = useEffectEvent((seconds: number) => onTimeChange?.(seconds))
+  const citeBox = useEffectEvent((box: RuntimeBox, objects: RuntimeHit[], at: number) => {
+    const { version_id, content_digest } = manifest.provenance
+    const targets = objects.map(hit => ({ ...hit, bbox: box, version_id, content_digest, frame: at }))
+    const label = t("workbench.player.live.region", { time: Number((at / fpsRatio).toFixed(2)) })
+    if (!onCite(makeRuntimeObjectMention(targets[0], label, targets.slice(1)))) {
+      toast.error(t("workbench.player.live.citeError"))
+    }
+  })
 
   useEffect(() => {
     reportTimeChange(frame / fpsRatio)
@@ -212,8 +220,15 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
         setHits(null)
         submit(async () => {
           if (turn !== revision) return
-          const result = "width" in area ? await bridge.hitTestBox(area) : await bridge.hitTest(area)
-          if (active && turn === revision) setHits(Array.isArray(result) ? result : result ? [result] : [])
+          if ("width" in area) {
+            const objects = await bridge.hitTestBox(area)
+            if (!active || turn !== revision) return
+            if (objects.length) citeBox(area, objects, current)
+            else setHits([])
+          } else {
+            const hit = await bridge.hitTest(area)
+            if (active && turn === revision) setHits(hit ? [hit] : [])
+          }
         })
       },
     }
@@ -229,8 +244,8 @@ function PlayerMount({ preview, startSeconds, seekSeconds, seekNonce, onTimeChan
   if (failed) return <p role="alert" className="p-4 text-sm text-muted-foreground">{t(loadError)}</p>
   const labeledHits = (hits ?? []).map((hit, index) => ({
     hit,
-    label: t(hit.object_kind === "program" ? "workbench.player.live.sceneGraphics" : "workbench.player.live.sceneObject",
-      {scene: manifest.scenes.findIndex(s => s.scene_id === hit.scene_id) + 1, number: index + 1}),
+    label: t(hit.object_kind === "program" ? "workbench.player.live.selectedGraphics" : "workbench.player.live.selectedObject",
+      { time: Number((frame / fpsRatio).toFixed(2)), number: index + 1 }),
   }))
   return (
     <div className="flex flex-col gap-2">

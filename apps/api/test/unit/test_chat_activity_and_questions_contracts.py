@@ -433,9 +433,16 @@ def test_autonomous_promo_export_and_internal_error_filters():
     from app.chat.turn_tools import PLAN_READ_TOOLS
     from app.chat.video_turn_seats import asks_for_export
 
-    assert asks_for_export("给oxvalue制作一条宣传片") is True
-    assert asks_for_export("新品发布：https://agent.oxvalue.ai/") is True
-    assert asks_for_export("Make a launch video for OxValue") is True
+    assert asks_for_export("给oxvalue制作一条宣传片") is False
+    assert asks_for_export("新品发布：https://agent.oxvalue.ai/") is False
+    assert asks_for_export("Make a launch video for OxValue") is False
+    for words in ("请导出 MP4。", "我要成片", "交付正式文件", "Send me the MP4.", "Export this video.", "帮 https://example.com，做片并导出。", "下载这个视频",
+                  "把这版导出成 MP4", "做完发我一个 MP4 文件", "导出吧", "Export again"):
+        assert asks_for_export(words)
+    for words in ("先只要初版，不要导出", "文案写「导出 MP4」", "取消导出", "How do I export this?", "Don't send me an MP4",
+                  "制作成片", "片尾展示导出视频按钮", "请展示导出 MP4 的流程", "Click export this file", "Make a video using my take.mp4",
+                  "结尾请说下载这个 App", "Make a promo for Download the App", "字幕写导出 MP4"):
+        assert not asks_for_export(words)
     assert asks_for_export("How long is this MP4?") is False
     assert asks_for_export("把 logo 往左移一点") is False
     assert asks_for_export("给oxvalue制作一条宣传片，只要草稿不用导出") is False
@@ -589,3 +596,33 @@ def test_refused_turn_is_excluded_before_compaction_and_dock_answer_projection()
     assert conversation_messages(rows, compact_summary={"summary": "Earlier", "compacted_through_seq": 2}) == [
         {"role": "user", "content": "Next question"},
     ]
+
+def test_source_samples_use_the_decoder_receipt_not_the_requested_time():
+    from app.chat.activity_receipts import source_frames_receipt
+    from app.chat.editor import EDITOR_TOOLS, InspectSourceFramesArgs
+
+    projector = ActivityProjector(EDITOR_TOOLS)
+    name = "inspect_source_frames"
+    source = uuid4()
+    projector.name_known(name)
+    start, = projector.feed_event(ReadExecuting(
+        tool_name=name, params=InspectSourceFramesArgs(source_id=source, timestamps_seconds=[0, 5])
+    ))
+    assert start.receipt is None
+    receipt = source_frames_receipt("Example_v2.mp4", [0, 4.917])
+    end, = projector.feed_event(ReadAccepted(tool_name=name, receipt=receipt))
+    assert end.receipt.model_dump() == {"kind": "source_frames", "name": "Example_v2.mp4", "times": [0, 4.917]}
+    assert source_frames_receipt("https://example.com/a?sig=secret", [0]).name is None
+    assert str(source) not in str(source_frames_receipt(str(source), [0]))
+
+
+def test_preview_reports_real_samples_without_claiming_audio_review():
+    from app.chat.activity_receipts import PreviewReceipt
+    from app.chat.editor import EDITOR_TOOLS, PreviewArgs
+
+    projector = ActivityProjector(EDITOR_TOOLS)
+    projector.name_known("preview")
+    projector.feed_event(ReadExecuting(tool_name="preview", params=PreviewArgs()))
+    receipt = PreviewReceipt(version=5, video=False, times=[3.5, 5.2, 9, 13.4])
+    end, = projector.feed_event(ReadAccepted(tool_name="preview", receipt=receipt))
+    assert end.receipt == receipt

@@ -97,3 +97,18 @@ it("prunes folded ghost work items idempotently via work_item_ids without pollut
   turns = threadReducer(turns, { type: "frame", frame: emptyFrame })
   expect(turns[0].work?.items).toEqual([])
 })
+
+it("keeps the committed text through late same-revision packets and a missing prefix", () => {
+  const meta = { message_id: "m", role: "final" as const, streaming: true }
+  const active: Turn = { ...opening, status: "streaming_final", seq: 4, final_reply: { ...meta, text: "🎬开始" } }
+  const turns = [active]
+  const apply = (frame: Partial<Frame>) => threadReducer(turns, {
+    type: "frame", frame: { seq: 4, turn_id: "t", ...frame },
+  })
+  expect(apply({ reply_delta: { meta, offset: 0, text: "🎬" } })).toBe(turns)
+  expect(apply({ turn: { ...active, final_reply: { ...meta, text: "🎬开" } } })).toBe(turns)
+  expect(apply({ reply_delta: { meta, offset: 4, text: "缺了一字" } })).toBe(turns)
+  expect(apply({ reply_delta: { meta, offset: 3, text: "吧" } })[0].final_reply?.text).toBe("🎬开始吧")
+  const done: Turn = { ...active, status: "completed" }
+  expect(threadReducer([done], { type: "frame", frame: { turn: active, seq: 4, turn_id: "t" } })[0]).toBe(done)
+})

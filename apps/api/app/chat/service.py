@@ -59,7 +59,7 @@ logger = structlog.get_logger()
 
 # Chat entry caps (2026-08-20 ruling) — enforced in prepare_chat_turn.
 MAX_MESSAGE_CHARS = 20_000
-MAX_ATTACHMENTS_PER_TURN = 5
+MAX_ATTACHMENTS_PER_TURN = 10  # Studio stagedFiles.ts; with mentions stays within the 24-source index.
 MAX_MENTIONS_PER_TURN = 10
 
 
@@ -1181,7 +1181,7 @@ async def settle_creative_reply(db, message, answer, *, cancelled=False):
 
 async def record_creative_answer(db, message):
     from app.chat.conversation_context import lock_context, store_working_context, working_context
-    from app.chat.video_turn_seats import asks_for_export, draft_only_request
+    from app.chat.video_turn_seats import draft_only_request
 
     question = QuestionPayload.model_validate(message.question)
     answer = message.answer
@@ -1208,9 +1208,12 @@ async def record_creative_answer(db, message):
     working["user_decisions"] = [*working["user_decisions"], *decisions]
     goal = working["active_goal"]
     for decision in decisions:
+        if decision["mode"] == "bail":
+            continue
         words = " ".join(dict.fromkeys(str(decision[key]) for key in ("label", "value", "description") if decision[key]))
-        if goal and (draft_only_request(words) or asks_for_export(words)):
-            goal = {**goal, "wants_delivery": asks_for_export(words)}
+        # A generated option label cannot grant a file request.
+        if goal and draft_only_request(words):
+            goal = {**goal, "wants_delivery": False}
     working["active_goal"] = goal
     store_working_context(conversation, working)
 
@@ -1270,6 +1273,10 @@ async def _continue_chat_answer(
                 reply = opening.content or reply
             mentions = opening.mentions or []
             attachments = opening.attachments or []
+        if turn_id and opening and turn_id != opening.id:
+            continued = await db.get(Message, turn_id)
+            if continued and (continued.intent or {}).get("answered_upload_asset_ids"):
+                attachments = continued.attachments or []
         follow_up, _ = await _plan_turn(
             db, user_id, conversation, project,
             ChatRequest(project_id=project.id, message=reply, mentions=mentions,
@@ -1514,6 +1521,11 @@ async def answer_question(
                     opening.intent = {**(opening.intent or {}), **data.model_dump(
                         include={"chat_model", "reasoning_effort"}, exclude_none=True,
                     )}
+                    if not media_permission:
+                        from app.chat.creative_review import from_message
+                        if review := from_message(opening):
+                            review.basis.inline_questions.append(message.id)
+                            review.stamp(opening)
                     opening.turn_state = "in_flight"
                 else:
                     from app.chat.turn_projection import question_pairs
@@ -1522,7 +1534,16 @@ async def answer_question(
                         mentions=opening.mentions, attachments=merged_attachments or None,
                         intent={**{key: value for key, value in (opening.intent or {}).items() if key in ("language", "skill", "template_reference")},
                                 **({"answered_upload_asset_ids": [str(a.id) for a in uploaded_assets]} if uploaded_assets else {}),
+                                # Keep pins for recovery, distinguish them from this answer's uploads.
+                                "inherited_attachment_ids": [a["id"] for a in opening.attachments or []],
                                 "qa": question_pairs(message.question, message.answer), "reasoning_effort": data.reasoning_effort, "chat_model": data.chat_model, "answered_question_id": str(message.id), "run_id": run_id})
+                    from app.chat.creative_review import begin_review, from_message
+                    origin = from_message(opening)
+                    target = {"composition_id": str(origin.composition_id)} if origin and origin.composition_id else None
+                    review = await begin_review(writer, project, next_opening,
+                                                await list_conversation_messages(writer, conversation.id),
+                                                target, question=True)
+                    review.stamp(next_opening)
                     next_opening.turn_state = "in_flight"
                     turn_id = next_opening.id
                     message.intent = {**(message.intent or {}), "answer_turn_id": str(turn_id)}
@@ -1786,6 +1807,19 @@ async def prepare_chat_turn(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
     from app.chat.plan_turn import resolve_runtime_selection
 
+    cited_works = set()
+    for mention in request.mentions:
+        if mention.type == "proposal_frame":
+            from app.chat.style_frames import presented_frame
+            try:
+                snap, _, _ = await presented_frame(db, project, UUID(mention.id), conversation_id=conversation_id)
+                cited_works.add(snap.meta["proposal_frame"]["work_id"])
+                # The inline chip inserts a non-breaking separator. Canonicalize only that
+                # separator before storing the user's text and asking for verbatim quotes.
+                token = "@" + mention.label
+                request.message = request.message.replace(token + "\u00a0", token + " ")
+            except ValueError:
+                raise HTTPException(404, "Frame unavailable.") from None
     pins = request.mentioned_asset_ids
     if pins:
         owned = await db.scalars(select(Asset.id).where(Asset.user_id == user_id, Asset.id.in_(pins)))
@@ -1818,6 +1852,15 @@ async def prepare_chat_turn(
 
     from app.ui_locale import current_ui_language
     intent = {"language": current_ui_language() or project.language or "en", "reasoning_effort": request.reasoning_effort, "chat_model": request.chat_model}
+    if request.client_request_id:
+        request_id = str(request.client_request_id)
+        duplicate = await db.scalar(select(Message.id).where(
+            Message.conversation_id == conversation_id, Message.role == "user",
+            Message.intent["client_request_id"].astext == request_id,
+        ))
+        if duplicate:
+            raise HTTPException(409, detail={"code": "chat.already_submitted", "turn_id": str(duplicate)})
+        intent["client_request_id"] = request_id
     if skill:
         intent["skill"] = skill.model_dump(mode="json")
     if runtime_objects:
@@ -1869,14 +1912,19 @@ async def prepare_chat_turn(
 
     from app.chat.conversation_context import lock_context, working_context, store_working_context
     from app.chat.video_turn_seats import (
-        approves_review,
+        video_target_hint,
         asks_for_export,
         draft_only_request,
         is_continuation_utterance,
     )
     conversation = await lock_context(db, conversation_id)
     conv_ctx = dict(conversation.context or {"schema_version": 1, "items": []})
-    is_continuation = is_continuation_utterance(request.message)
+    from app.chat.video_turn_seats import approves_review
+
+    is_continuation = (
+        is_continuation_utterance(request.message) or approves_review(request.message)
+        or any(m.role == "user" and m.id != user_message.id and m.turn_state != "refused" for m in history)
+    )
     if (
         project is not None
         and request.message.strip()
@@ -1919,9 +1967,21 @@ async def prepare_chat_turn(
     if _ui:
         conversation.ui_language = _ui
     working = working_context(conversation)
-    previous = working["active_goal"]
+    from app.chat.creative_review import begin_review
+    target = await video_target_hint(db, project, request.mentions)
+    if runtime_objects:
+        pins = {(o["composition_id"], o["version_id"]) for o in runtime_objects}
+        if len(pins) == 1 and not target:
+            cid, vid = next(iter(pins))
+            target = {"composition_id": cid, "version_id": vid}
+        elif len(pins) != 1 or (target.get("composition_id"), target.get("version_id")) not in pins:
+            target = {"unavailable": True}
+    review = await begin_review(db, project, user_message, history, target, question=bool(pending))
+    if cited_works and cited_works != {str(review.basis.work_id)}:
+        raise HTTPException(409, "Select the work that owns the cited frame.")
+    previous = review.goal or working["active_goal"]
     prior = next((m for m in reversed(history) if m.role == "assistant" and m.content), None)
-    prev_opening = next((m for m in reversed(history) if m.role == "user"), None)
+    prev_opening = next((m for m in reversed(history) if m.role == "user" and m.id != user_message.id), None)
     prev_steps = ((prev_opening.intent or {}).get("steps") if prev_opening else None) or (
         (prior.intent or {}).get("steps") if prior else None
     )
@@ -1941,16 +2001,24 @@ async def prepare_chat_turn(
     )
     inherited = bool(
         previous.get("wants_delivery")
+        and not draft_only_request(request.message)
         and not previous.get("delivered")
         and (
-            (prior and (prior.intent or {}).get("review_pause") and approves_review(request.message))
+            (review.goal and review.status in {"approved", "style", "pending"})
             or (prev_interrupted and is_continuation_utterance(request.message))
         )
     )
-    if not inherited and (not pending or draft_only_request(request.message)
-                          or asks_for_export(request.message)):
-        working["active_goal"] = {"request": request.message, "wants_delivery": asks_for_export(request.message),
-                                  "delivered": False}
+    if asks_for_export(request.message) and not pending and review.basis.limit == "delivery":
+        review.file_request = user_message.id
+        inherited = False
+    elif not inherited or review.basis.limit != "delivery":
+        review.file_request = None
+    if not review.file_request and review.basis.limit == "delivery":
+        review.basis.limit = "preview"
+    goal = previous if inherited else {"request": request.message, "delivered": False}
+    working["active_goal"] = {**goal, "wants_delivery": bool(review.file_request)}
+    review.goal = working["active_goal"]
+    review.stamp(user_message)
     store_working_context(conversation, working)
     await db.commit()
 
@@ -2216,6 +2284,7 @@ async def settle_refused_chat_turn(
 
 async def settle_failed_chat_turn(
     user_message_id: UUID, conversation_id: UUID, failure_detail: str | None = None,
+    *, checkpoint: dict | None = None, credit_topup: dict | None = None,
 ) -> tuple[str | None, Message | None]:
     """Idempotently clean up an unexpected disconnect.
 
@@ -2239,6 +2308,16 @@ async def settle_failed_chat_turn(
                 return row.turn_state, message
             from app.chat.editor_recovery import report_committed_edits
             message = await report_committed_edits(db, row, failure_detail=failure_detail)
+            # A later error-only message would replace the saved draft link in both SSE and history.
+            if message is None and failure_detail:
+                message = await _create_message(
+                    db, conversation_id, "assistant", failure_detail, turn_id=row.id, intent={"type": "turn_failed"},
+                )
+            if message is not None:
+                if checkpoint:
+                    message.intent = {**message.intent, "checkpoint": checkpoint}
+                if credit_topup:
+                    message.intent = {**message.intent, "credit_topup": credit_topup}
             row.turn_state = "failed"
             await db.commit()
             return "failed", message
@@ -2276,51 +2355,6 @@ async def stamp_turn_failed(user_message_id) -> None:
             message_id=str(user_message_id),
             error=str(e),
         )
-
-
-async def persist_turn_failed_line(
-    conversation_id,
-    detail: str,
-    turn_id: UUID | None = None,
-    *,
-    run_id: str | None = None,
-    checkpoint: dict[str, Any] | None = None,
-    credit_topup: dict | None = None,
-) -> Message | None:
-    """Persist a failed turn's honest line as ONE assistant row (intent
-    ``{"type": "turn_failed"}``) — the live failure checkpoint's durable twin, so
-    a refresh keeps the failure's stage and its lawful next step instead of
-    dropping them. Best-effort, fresh session; never raises."""
-    from app.models.database import AsyncSessionLocal  # deferred: failure path
-
-    if not detail.strip():
-        return None
-    try:
-        async with AsyncSessionLocal() as db:
-            intent: dict[str, Any] = {"type": "turn_failed"}
-            if run_id:
-                intent["run_id"] = run_id
-            if credit_topup:
-                intent["credit_topup"] = credit_topup
-            if checkpoint:
-                intent["checkpoint"] = checkpoint
-            row = await _create_message(
-                db,
-                conversation_id,
-                "assistant",
-                detail,
-                intent=intent,
-                turn_id=turn_id,
-            )
-            await db.commit()
-            return row
-    except Exception as e:  # noqa: BLE001 — best-effort by contract
-        logger.warning(
-            "turn_failed_line_persist_error",
-            conversation_id=str(conversation_id),
-            error=str(e),
-        )
-        return None
 
 
 async def execute_chat_turn(

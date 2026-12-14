@@ -197,14 +197,16 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
         (media,), {"sheet_sha256": hashlib.sha256(bytes(1)).hexdigest(), "sample_seconds": [0], "audio_available_to_model": False},
     )))
     monkeypatch.setattr(editor_media, "wait_for_media_result", render)
-    monkeypatch.setattr(intent_router, "max_iterations", 8)
-    llm, _ = await scripted_chat(database, monkeypatch, owner, project, f"Create a promo for {url} and export it.", [
+    monkeypatch.setattr(intent_router, "max_iterations", 9)
+    words = f"Skip creative review. Create a promo for {url} and export it."
+    llm, _ = await scripted_chat(database, monkeypatch, owner, project, words, [
+        tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
         tool("inspect_timeline", {}), tool("prepare_video_materials", {"material_urls": [url]}),
         tool("insert_text", work), tool("inspect_timeline", {}),
         tool("preview", {"ranges": [{"start_seconds": 0, "end_seconds": 1}]}), tool("export_video", {}),
         tool("answer", {}, "Delivered."),
     ])
-    assert len(llm.calls) == 7
+    assert len(llm.calls) == 8
     assert len({json.dumps(c["tools"], ensure_ascii=False).encode() for c in llm.calls}) == 1
     assert {"insert_visual", "update_visual"} <= {t["function"]["name"] for t in llm.calls[0]["tools"]}
     facts = []
@@ -220,9 +222,12 @@ async def test_editor_wire_and_guards_from_uncaptured_site_to_delivered_video(da
                 assert new == old
         previous = prefix
         facts.append(json.loads(next(m["content"] for m in messages if m.get("name") == "project_evidence")))
+    before_decision = facts.pop(0)
+    assert not before_decision["source_readiness"]["required_views_ready"]
     assert not facts[0]["source_readiness"]["required_views_ready"]
     assert facts[2]["source_readiness"]["required_views_ready"] and not facts[2]["has_composition"]
     assert facts[3]["has_composition"] and facts[6]["delivery_completed"]
     assert "exact exported version is attached" in facts[6]["delivery_scope"]
     async with database() as db:
-        assert (await db.scalars(select(CompositionVersion.version))).all() == [1, 2]
+        versions = select(CompositionVersion.version).order_by(CompositionVersion.version)
+        assert (await db.scalars(versions)).all() == [1, 2]

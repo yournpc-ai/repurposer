@@ -6,6 +6,7 @@
 | 产品定义与快速启动 | [README](../README.md) |
 | 官网营销叙事与页面表现 | [Landing](LANDING.md) |
 | 产品目标、用户如何创作与修订 | [产品要求](PRD.md)、[用户旅程](JOURNEYS.md) |
+| **制片必读 · 从一句话到共同审稿、制作、审片与续改** | [打开 AI 之前 · 十项制片原则及样稿](DIRECTING.md)、[分包施工与验收](tasks/directing-and-review.md) |
 | 已有个人 Agent 时的付费理由与验证 | [本地剪辑工作流对比](research/agent-video-editors.md)、[同素材续改对照](JOURNEYS.md#同素材续改对照) |
 | 个人 Agent 直接剪辑、MCP 与 Studio 接手、CLI 取舍 | [Rookie for Agents 需求优先级与验收](tasks/rookie-for-agents.md) |
 | Agent 与 Native Tools 长期产品合同 | [总合同](tasks/new-agent.md) |

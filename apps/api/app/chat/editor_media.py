@@ -18,7 +18,7 @@ from app.chat.service import (
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import canonical_json_hash
 from app.models.tables import Composition, Conversation, Message, Output, Project
-from app.pipeline.media_jobs import KINDS, MAX_VIDEO_SHOTS_PER_TURN, enqueue_media, media_quote
+from app.pipeline.media_jobs import KINDS, MAX_VIDEO_SHOTS_PER_TURN, VoiceEstimate, enqueue_media, media_quote
 from app.tools.video.audio_playback import playback_item
 
 logger = structlog.get_logger()
@@ -74,6 +74,13 @@ async def _record_audio(db, project, receipt, result, request):
     else:
         facts.update(alignment_id=result["alignment_id"], text=request["text"],
                      language=request["language"], voice_id=request["voice_id"])
+    if receipt.intent.get("silent_chat_receipt"):
+        # This recording is a production input. Keep its measured evidence
+        # and charge on the tool receipt without creating a Chat deliverable.
+        receipt.intent = {**receipt.intent, "media_result": {**facts, "delivered_to_chat": False}}
+        receipt.content = ""
+        receipt.blocks = []
+        return receipt
     receipt.intent = {**receipt.intent, "media_result": facts}
     zh = (project.language or "").startswith("zh")
     if music:
@@ -373,6 +380,8 @@ async def answer_media_permission(db, project, receipt, approved):
         if auth.get("recovery_quote"):
             return receipt
         return None
+    from app.chat.creative_review import ensure_current_opening
+    await ensure_current_opening(db, await db.get(Message, receipt.turn_id))
     if receipt.intent.get("composition_id"):
         head = await db.scalar(select(Composition.current_version_id).where(
             Composition.id == UUID(receipt.intent["composition_id"]), Composition.owner_id == project.user_id,
@@ -387,6 +396,13 @@ async def answer_media_permission(db, project, receipt, approved):
         from app.editing.store import get_video_version
         from app.tools.video.export import export_quote, fixed_export_spec
 
+        from app.chat.creative_review import require_file_request
+
+        request_id = await require_file_request(
+            db, project, await db.get(Message, receipt.turn_id), receipt.intent["composition_id"]
+        )
+        if request_id != receipt.intent.get("file_request"):
+            raise ValueError("The file request changed. Request a fresh quote.")
         comp, version = await get_video_version(db, owner_id=project.user_id, version_id=UUID(receipt.intent["version_id"]))
         spec, missing = await fixed_export_spec(db, project, comp, version)
         if missing:
@@ -406,7 +422,15 @@ async def answer_media_permission(db, project, receipt, approved):
         or any(new[1] > old[1] for new, old in zip(estimate.per_task, auth["quote"]["per_task"], strict=True))
     ):
         raise ValueError("A shot price has changed. Request a new quote.")
+    if isinstance(estimate, VoiceEstimate):
+        authorized = receipt.intent.get("tts_characters")
+        if authorized is None:  # Legacy cache-only quotes cannot authorize synthesis.
+            authorized = estimate.tts_characters if auth["quote"]["total"][1] else 0
+        if estimate.tts_characters > authorized:
+            raise ValueError("The recording needs new synthesis. Request a fresh quote.")
     base = {k: v for k, v in receipt.intent.items() if k != "media_permission"}
+    if isinstance(estimate, VoiceEstimate):
+        base["tts_characters"] = estimate.tts_characters
     base["authorization_ref"] = str(receipt.id)
     execution = await _enqueue_media_executions(
         db,
@@ -440,6 +464,12 @@ async def _prepare_media_submission(
         from app.tools.video.export import fixed_export_spec
 
         preview = getattr(turn, "_editor_last_preview", None) or {}
+        reviews = [r for r in getattr(turn, "_editor_draft_review_history", [])
+                   if r["composition_id"] == str(composition.id)]
+        whole = next((r for r in reversed(reviews) if not r["focused"]), None)
+        if whole and (whole["version_id"] != version_id or whole["content_digest"] != version.content_digest
+                      or current_group_id() and whole["decision"] == current_group_id()):
+            raise ValueError("Recheck the edited draft before deciding to export this version.")
         spec, missing = await fixed_export_spec(db, project, composition, version)
         if not missing and (
             preview.get("composition_version_id") != version_id
@@ -536,12 +566,25 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
         if receipt and pins_version and receipt.intent.get("composition_id") == composition_id:
             # Replay a native call against the version it originally selected.
             fingerprint = canonical_json_hash({"tool": name, "version": receipt.intent["version_id"], "params": params})
+        from app.chat.creative_review import from_message
+        review = from_message(opening)
+        if not receipt and review and review.single_operation == name:
+            previous = await db.scalar(select(Message).where(
+                Message.turn_id == opening.id, Message.intent["tool"].astext == name,
+                Message.intent.has_key("editor_media"),
+            ).order_by(Message.seq.desc()).limit(1))
+            if previous:
+                # Freeform quote revisions explicitly replace an uncharged proposal.
+                status = (previous.intent.get("media_result") or {}).get("status")
+                revised = status == "declined" and (previous.answer or {}).get("kind") == "freeform"
+                if not revised and status != "failed":
+                    receipt = previous
         if not receipt and name == "export_video":
             receipt = await db.scalar(select(Message).where(
                 Message.turn_id == opening.id, Message.intent["fingerprint"].astext == fingerprint,
                 (Message.intent.has_key("export_job") | Message.intent.has_key("media_permission")),
             ).order_by(Message.seq.desc()).limit(1))
-        if not receipt and (opening.intent or {}).get("resumed_media"):
+        if not receipt and ((opening.intent or {}).get("resumed_media") or (opening.intent or {}).get("resume_after_seq")):
             # A resumed model can repeat the exact request with a fresh native
             # id. Return the existing receipt without acquiring another hold.
             receipt = await db.scalar(select(Message).where(
@@ -562,7 +605,9 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 raise ValueError(error)
             if opening.turn_state != "in_flight":
                 raise ValueError("This media request has ended.")
-            if composition and name == "export_video":
+            from app.chat.creative_review import ensure_current_opening
+            await ensure_current_opening(db, opening)
+            if composition and (name == "export_video" or (opening.intent or {}).get("creative_review")):
                 head = await db.scalar(select(Composition.current_version_id).where(
                     Composition.id == composition.id, Composition.origin_project_id == project.id,
                     Composition.owner_id == turn.user_id,
@@ -573,6 +618,11 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             if pending and (pending.intent or {}).get("media_permission"):
                 raise ValueError("Resolve the outstanding authorization before generating more media.")
 
+            file_request = None
+            if name == "export_video":
+                from app.chat.creative_review import require_file_request
+
+                file_request = await require_file_request(db, project, opening, composition_id)
             prepared = await _prepare_media_submission(
                 db,
                 turn=turn,
@@ -595,9 +645,12 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
                 intent={"editor_media": identity, "native_call_id": call_id, "fingerprint": fingerprint,
                         "composition_id": composition_id, "version_id": version_id, "tool": name,
                         **({"run_id": turn.run_id} if getattr(turn, "run_id", None) else {}),
-                        **({"export_preview": prepared.preview} if prepared.preview else {}),
+                        **({"export_preview": prepared.preview, "file_request": file_request} if prepared.preview else {}),
                         "activity_id": str(activity_id) if activity_id else None},
             )
+            # Pin the audio's purpose before dispatch, including across a fee confirmation.
+            if name in {"generate_voice", "generate_music"} and review and review.can_make and not review.single_operation:
+                receipt.intent = {**receipt.intent, "silent_chat_receipt": True}
             if name == "extract_subject":
                 await enqueue_media(db, project, receipt, params, 0)
                 await db.commit()
@@ -619,14 +672,29 @@ async def submit_editor_media(turn, name, args, composition, version, call_id, *
             quote = estimate.model_dump(mode="json") if estimate else None
             if not quote:
                 raise ValueError("A bounded media quote is unavailable.")
-            # Global account confirmation preference is the single source of truth:
-            # when confirm_credits/confirm_execution is "auto" (and within the
-            # guardrail), charge and execute directly without per-tool regex gates.
+            # A failed quality gate released its entire hold. A paid re-render of
+            # this same work needs fresh consent, even with automatic billing.
             recovering = bool((opening.intent or {}).get("resumed_media"))
             paid = estimate.total[1] > 0
             visual = name in {"generate_image", "generate_video"}
-            fixed_reuse = recovering and not paid and name in {"generate_voice", "generate_image"}
-            if need.requires_confirmation and not fixed_reuse:
+            if isinstance(estimate, VoiceEstimate):
+                receipt.intent = {**receipt.intent, "tts_characters": estimate.tts_characters}
+            fixed_reuse = recovering and not paid and (
+                name == "generate_image" or isinstance(estimate, VoiceEstimate) and not estimate.tts_characters
+            )
+            reexport = False
+            if paid and name == "export_video":
+                from app.models.tables import CompositionVersion, ExportJob
+
+                previous = await db.scalar(
+                    select(Message.intent["media_result"]["status"].astext)
+                    .join(ExportJob, ExportJob.receipt_id == Message.id)
+                    .join(CompositionVersion, CompositionVersion.id == ExportJob.version_id)
+                    .where(ExportJob.project_id == project.id, CompositionVersion.composition_id == composition.id)
+                    .order_by(ExportJob.created_at.desc()).limit(1)
+                )
+                reexport = previous == "quality_blocked"
+            if (need.requires_confirmation or reexport) and not fixed_reuse:
                 zh = (project.language or "").startswith("zh")
                 text = (f"允许这次素材生成吗？最多使用 {need.quote_high} 积分。" if zh else
                         f"Authorize this media generation for up to {need.quote_high} credits?")
@@ -719,7 +787,8 @@ async def _sfx_spec(args, version):
 
     if custom_graph is not None:
         if args.target_duration_ms is not None and "length_scale" not in explicit_tune:
-            base_ms = float(custom_graph.get("durationMs") or 400)
+            from app.editing.catalog import normalize_custom_sound_graph
+            base_ms = normalize_custom_sound_graph(custom_graph)["durationMs"]
             if base_ms > 0:
                 tune["length_scale"] = args.target_duration_ms / base_ms
         return build_custom_sound_spec(custom_graph, seed=seed, tune=tune)
@@ -788,6 +857,7 @@ async def execute_generate_sfx(turn, args, composition, version):
     from app.chat.editor import InsertAudioArgs, TrackEdit, _remember_labels, _track_item_ops
     from app.chat.editor_recovery import editor_lock_key
     from app.chat.service import TurnStopped
+    from app.chat.creative_review import ensure_current_opening
     from app.editing.catalog import SOUND_RECIPE_CATALOG, sound_spec_digest
     from app.editing.edits import apply_op_in_place
     from app.editing.store import apply_composition_edits, content_of
@@ -804,7 +874,14 @@ async def execute_generate_sfx(turn, args, composition, version):
     if version is None and any(i.place_at_seconds is not None or i.align_peak_at_seconds is not None for i in items):
         raise ValueError("Select a saved composition before placing effects.")
     identity = uuid5(turn.turn_id, call_id)
-    specs = [await _sfx_spec(item, version) for item in items]
+    specs = []
+    for index, item in enumerate(items):
+        try:
+            specs.append(await _sfx_spec(item, version))
+        except ValueError as exc:
+            path = f"items[{index}]." if batch else ""
+            field = "graph." if item.graph is not None else ""
+            raise ValueError(f"{path}{field}{exc}") from exc
     placements = [
         {"spec_sha256": sound_spec_digest(spec), "place_at_seconds": item.place_at_seconds,
          "align_peak_at_seconds": item.align_peak_at_seconds, "gain_db": item.gain_db}
@@ -836,6 +913,7 @@ async def execute_generate_sfx(turn, args, composition, version):
                 Conversation.user_id == turn.user_id, Project.id == turn.project.id, Project.user_id == turn.user_id))
             if project is None or opening.role != "user":
                 raise ValueError("SFX request is outside the current project.")
+            await ensure_current_opening(db, opening, call_identity=identity)
             receipt = await existing_receipt(db, opening)
             if receipt:
                 return observation(receipt.intent["media_result"])
@@ -860,6 +938,7 @@ async def execute_generate_sfx(turn, args, composition, version):
             opening = await _lock_turn_for_transcript_write(db, turn.turn_id)
             if opening.turn_state != "in_flight":
                 raise TurnStopped(str(turn.turn_id))
+            await ensure_current_opening(db, opening, call_identity=identity)
             receipt = await existing_receipt(db, opening)
             if receipt:
                 return observation(receipt.intent["media_result"])
@@ -935,6 +1014,16 @@ async def execute_generate_sfx(turn, args, composition, version):
                     content=candidate, commit=False)
                 facts.update(composition_id=str(composition.id), version_id=str(saved.id),
                              version=saved.version, content_digest=saved.content_digest)
+                # The placement is an edit as well as a media receipt. Commit all three together.
+                marker = {
+                    "request": saved.request_id, "tool": "insert_sfx", "native_call_id": call_id,
+                    "fingerprint": fingerprint, "activity_row": receipt.intent["activity_id"],
+                    "composition_id": str(composition.id), "base_version_id": str(version.id),
+                    "version_id": str(saved.id), "content_digest": saved.content_digest,
+                }
+                opening.intent = {
+                    **opening.intent, "editor_commits": [*opening.intent.get("editor_commits", []), marker],
+                }
             facts["delivered_to_chat"] = bool(playback)
             receipt.blocks = [{"kind": "audio_playback", "project_id": str(project.id), "items": playback}] if playback else []
             receipt.intent = {**receipt.intent, "media_result": facts, "silent_chat_receipt": not playback}
@@ -954,6 +1043,11 @@ async def execute_generate_sfx(turn, args, composition, version):
         if pin := getattr(turn, "_editor_output_pin", None):
             pin["version_id"] = facts["version_id"]
         turn._video_base_ref = base
+        recent = getattr(turn, "_editor_recent", None) or {}
+        turn._editor_recent = {
+            "clips": {}, **recent, "composition_id": facts["composition_id"], "version_id": facts["version_id"],
+            "applied": [*recent.get("applied", [])[-11:], {"tool": "insert_sfx", "version": facts["version"]}],
+        }
         turn._inspected_version = facts["version_id"]
         if group := current_group_id():
             ids = {row[key] for row in placed for key in ("clip_id", "object_id")}
@@ -1138,7 +1232,7 @@ async def generate_media(turn, name, args, composition, version, *, statements=(
     if facts.get("role") == "foreground":
         facts["delivered_to_chat"] = False  # The asset is in the library; the activity reports its status.
     elif facts.get("role") != "export":
-        facts["delivered_to_chat"] = facts.get("status") == "available"
+        facts["delivered_to_chat"] = facts.get("status") == "available" and facts.get("delivered_to_chat", True)
     else:
         facts.setdefault("delivered_to_chat", False)
     return ToolObservation(json.dumps(facts), images=images, ok=facts["status"] == "available",

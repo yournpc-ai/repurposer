@@ -1183,6 +1183,7 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 
 /* Use the Clean small button's visual dimensions inside a comfortable hit area. */
 .composer-control,
+[data-slot="chat-composer"] .ui-mdpc__trigger,
 .ui-icbc.composer-control {
   --composer-hit: 36px;
   --composer-inset: calc((var(--composer-hit) - 24px) / 2);
@@ -1208,7 +1209,7 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
   margin-inline-end: calc(0px - var(--composer-inset));
 }
 @media (pointer: coarse) {
-  .composer-control, .ui-icbc.composer-control { --composer-hit: 44px; }
+  .composer-control, [data-slot="chat-composer"] .ui-mdpc__trigger, .ui-icbc.composer-control { --composer-hit: 44px; }
   .ui-icbc.composer-control::after { inset: 0; }
 }
 

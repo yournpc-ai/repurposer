@@ -24,7 +24,7 @@ def shot(subject, camera="Locked off"):
 
 @pytest.mark.asyncio
 async def test_revise_then_authorize_two_shots_and_settle_each_once(database, monkeypatch, tmp_path):
-    owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
+    owner = await _user(database, settings={"confirm_execution": "ask", "confirm_credits": "ask"})
     project = await _project(database, owner, language="en")
     other_project = await _project(database, owner, language="en")
     monkeypatch.setattr(settings, "s3_endpoint_url", tmp_path.as_uri().replace("file:", "local:"))
@@ -32,6 +32,7 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
     revised = shot("Hong Kong waterfront", "Slow push toward the ferry")
     second = shot("Presenter greets viewers")
     llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Make two travel clips.", [
+        tool("record_creative_decision", {"kind": "operation", "operation": "generate_video", "quote": "Make two travel clips."}),
         tool("generate_video", {"shots": [first, second]}),
         tool("generate_video", {"shots": [revised, second]}),
         tool("answer", {}, "The ferry shot is ready. The presenter shot failed."),
@@ -96,7 +97,7 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
         assert changed.status_code == 200, changed.text
         replacement = changed.json()["turn"]["active_dock"]
         assert revised["camera"] in replacement["question"]["question"]
-        assert "Push toward the ferry." in str(llm.calls[1]["messages"])
+        assert "Push toward the ferry." in str(llm.calls[2]["messages"])
         assert not submitted
         async with database() as db:
             assert not await db.scalar(select(MediaJob.id))
@@ -131,7 +132,8 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
     from app.models.tables import Composition, CompositionVersion
 
     draft_project = await _project(database, owner, language="en")
-    await scripted_chat(database, monkeypatch, owner, draft_project, "Make a draft using this saved ferry clip.", [
+    await scripted_chat(database, monkeypatch, owner, draft_project, "Insert this saved ferry clip.", [
+        tool("record_creative_decision", {"kind": "operation", "operation": "insert_visual", "quote": "Insert this saved ferry clip."}),
         tool("prepare_video_materials", {"material_asset_ids": [str(asset.id)]}),
         tool("insert_visual", {"source_id": str(snapshot.id), "source_start_seconds":0,"source_end_seconds":5,
                                "start_seconds":0,"end_seconds":5,"layout_preset":"fullscreen"}),
@@ -169,10 +171,11 @@ async def test_reference_from_another_owner_rejected_before_quote(database, monk
         db.add(frame)
         await db.commit()
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, "Animate this first frame.", [
+        tool("record_creative_decision", {"kind": "operation", "operation": "generate_video", "quote": "Animate this first frame."}),
         tool("generate_video", {"shots": [{**shot("Ferry"), "first_frame_id": str(frame.id)}]}),
         tool("answer", {}, "Please choose an image from your library."),
     ])
-    assert "Select a reference image" in str(llm.calls[1]["messages"])
+    assert "Select a reference image" in str(llm.calls[2]["messages"])
     async with database() as db:
         assert not await db.scalar(select(Message.id).where(Message.intent.has_key("media_permission")))
         assert not await db.scalar(select(MediaJob.id))

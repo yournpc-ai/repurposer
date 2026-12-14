@@ -262,11 +262,12 @@ export function createFourBusWebAudio(audioBuses: unknown, events: unknown, load
       abort.signal.throwIfAborted()
       for (const e of timeline) {
         const samples = Math.round(buffers.get(e.source_sha256)!.duration * SAMPLE_RATE)
-        // A whole effect may round up to the nearest video frame. The offline
-        // mix leaves the tail silent. Never read past the decoded buffer.
+        // Start and end are rounded independently. An off-grid placement can
+        // span ceil(duration * fps) frames. play() stops at the last sample.
         const roundedEffect = e.bus === "sfx" && e.source_in_sample === 0 &&
           (e.playback_rate ?? 1) === 1 && fps !== undefined && Number.isFinite(fps) && fps > 0 &&
-          e.source_out_sample === Math.round(Math.round(samples * fps / SAMPLE_RATE) * SAMPLE_RATE / fps)
+          e.source_out_sample === e.duration_samples &&
+          e.source_out_sample === Math.round(Math.ceil(samples * fps / SAMPLE_RATE) * SAMPLE_RATE / fps)
         check(e.source_out_sample <= samples || roundedEffect, "Audio source window exceeds decoded duration")
       }
       ready = true

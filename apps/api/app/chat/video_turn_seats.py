@@ -134,7 +134,7 @@ async def video_context_lines(
 
     from sqlalchemy import select
 
-    from app.models.tables import Asset, Conversation
+    from app.models.tables import Conversation
     candidate_logs = list((await db.execute(
         select(Message.intent)
         .join(Conversation, Message.conversation_id == Conversation.id)
@@ -159,17 +159,6 @@ async def video_context_lines(
     if receipt:
         lines.append("正在审阅的视频：" + json.dumps(receipt, ensure_ascii=False))
     for mention in mentions or []:
-        if mention.type == "asset":
-            try:
-                asset_id = UUID(str(mention.id))
-            except ValueError:
-                continue  # A staged local file has no server asset id yet.
-            asset = await db.scalar(select(Asset).where(Asset.id == asset_id, Asset.user_id == project.user_id))
-            if asset is not None:
-                lines.append("用户提到的源素材：" + json.dumps({"asset_id": str(asset.id),
-                    "type": asset.type.value, "name": asset.title,
-                    "processing_status": asset.processing_status.value}, ensure_ascii=False))
-            continue
         if mention.type != "output":
             continue
         row = await _owned_video_output(db, project, mention)
@@ -231,176 +220,273 @@ async def compare_video_frames_seat(*, turn, args: CompareVideoFramesArgs) -> To
     return ToolObservation(json.dumps(facts), images=images)
 
 
+async def _review_saved_draft(turn, args):
+    from sqlalchemy import select
+
+    from app.agents.tool_progress import current_group_id
+    from app.editing.service import video_version_read
+    from app.editing.store import content_of, get_video_version
+    from app.models.database import AsyncSessionLocal
+    from app.models.schemas import VideoRangeScrubTarget
+    from app.models.tables import CompositionVersion, SourceSnapshot
+    from app.tools.video.preview import (
+        ScrubTargetError,
+        composition_diagnostics,
+        enrich_video_scrub,
+        inspect_preview_frames,
+        saved_preview_media,
+    )
+    from app.tools.video.review import build_draft_review_dossier, run_preview_director_review
+    from app.tools.video.review_evidence import changes_since, execution_map, focus_times
+
+    base = getattr(turn, "_video_base_ref", None) or {}
+    batch = getattr(turn, "_batch_commit", None)
+    if batch and batch[0] == current_group_id():
+        base = batch[1]
+    if not base.get("composition_version_id"):
+        raise ValueError("Select the saved draft to review.")
+    owner, project = turn.project.user_id, turn.project.id
+    version_id = UUID(str(base["composition_version_id"]))
+    async with AsyncSessionLocal() as db:
+        work, ver = await get_video_version(db, owner_id=owner, version_id=version_id)
+        if (
+            work.origin_project_id != project
+            or str(work.id) != base["composition_id"]
+            or work.current_version_id != version_id
+            or ver.content_digest != base.get("content_digest")
+        ):
+            raise ValueError("The selected draft changed. Inspect its current version first.")
+        content = content_of(ver, project_scenes=True)
+        end_tick = max((c.range.end for t in content.timeline.tracks for c in t.clips), default=0)
+        if not end_tick:
+            raise ValueError("The saved draft has no reviewable clips yet.")
+        duration = end_tick / content.settings.timebase
+        if any(not 0 <= ts < duration for ts in args.at_seconds or []):
+            raise ValueError("Review times must fall inside this draft.")
+        whole_attempt = 0
+        if not args.at_seconds:
+            counts = getattr(turn, "_whole_review_attempts", {})
+            whole_attempt = counts.get(str(work.id), 0) + 1
+            if whole_attempt > 2:
+                return ToolObservation(
+                    "Whole review limit reached for this cut. Stop polishing. "
+                    "Use preview(inspect_seconds=...) for any necessary spot check, "
+                    "then answer with the saved preview and concrete caveats.",
+                    ok=False,
+                )
+            turn._whole_review_attempts = {**counts, str(work.id): whole_attempt}
+        dossier, sources = await build_draft_review_dossier(
+            db,
+            project_id=project,
+            owner_id=owner,
+            version_id=version_id,
+            current_request=turn.request.message,
+            opening_id=turn.turn_id,
+        )
+        history = [
+            h
+            for h in getattr(turn, "_editor_draft_review_history", [])
+            if h["composition_id"] == str(work.id)
+        ]
+        previous = next(
+            (h for h in reversed(history) if not h["focused"]), history[-1] if history else {}
+        )
+        cached = getattr(turn, "_editor_last_preview_bundle", None) or {}
+        if (
+            not args.at_seconds
+            and not args.refresh
+            and cached.get("version_id") == str(version_id)
+            and cached.get("content_digest") == ver.content_digest
+            and (cached.get("evidence") or {}).get("windows")
+            and cached.get("media")
+        ):
+            spec, diagnostics = cached["spec"], cached["diagnostics"]
+            media, evidence = cached["media"], cached["evidence"]
+            preview = {
+                "video_spec": spec,
+                "scope": {"source_range_seconds": evidence["windows"][0]["window_seconds"]},
+            }
+        else:
+            read = await video_version_read(db, owner_id=owner, version_id=version_id)
+            target = VideoRangeScrubTarget(start_seconds=0, end_seconds=duration)
+            preview = (await enrich_video_scrub(db, read, owner_id=owner, target=target))[
+                "video_preview"
+            ]
+            if preview.get("status") != "ready":
+                raise ValueError("This draft is not ready for review.")
+            spec = preview["video_spec"]
+            ids = {
+                c.source.snapshot_id for t in content.timeline.tracks for c in t.clips if c.source
+            }
+            metas = (
+                {
+                    str(s.id): s.meta or {}
+                    for s in await db.scalars(
+                        select(SourceSnapshot).where(
+                            SourceSnapshot.id.in_(ids), SourceSnapshot.owner_id == owner
+                        )
+                    )
+                }
+                if ids
+                else {}
+            )
+            diagnostics = composition_diagnostics(content, spec, source_metas=metas)
+            if args.at_seconds:
+                media, evidence = await inspect_preview_frames(preview, version_id, args.at_seconds)
+                if evidence.get("visual_evidence_mode") != "microscope_frames":
+                    raise ValueError("Focused review requires image support.")
+            else:
+                media, evidence = await saved_preview_media([preview], version_id)
+                turn._editor_last_preview_bundle = {
+                    "version_id": str(version_id),
+                    "content_digest": ver.content_digest,
+                    "spec": spec,
+                    "diagnostics": diagnostics,
+                    "media": media,
+                    "evidence": evidence,
+                }
+        execution = await execution_map(db, owner, ver, spec)
+        issues = previous.get("findings", [])
+        if previous and previous["version_id"] != str(version_id):
+            prior = await db.get(CompositionVersion, UUID(previous["version_id"]))
+            if prior and prior.composition_id == work.id:
+                execution["changes"] = changes_since(prior, ver, issues)
+
+    # A video URL has no known per-frame provider sample list. Only label actual PNGs.
+    mode = evidence.get("visual_evidence_mode", "contact_sheet")
+    times = [] if mode == "native_video_stream" else list(evidence["sample_seconds"])
+    evidence = dict(evidence)
+    focus = [] if args.at_seconds else focus_times(spec, execution, dossier, issues)
+    if focus:
+        evidence["focus_requested"] = focus
+        try:
+            from app.providers.llm import get_llm_client
+
+            if not getattr(get_llm_client().capabilities, "supports_tool_result_images", False):
+                raise ScrubTargetError("High-resolution images unavailable.")
+            extra, detail = await inspect_preview_frames(preview, version_id, focus)
+            if detail.get("visual_evidence_mode") == "microscope_frames":
+                evidence["focus_returned"] = detail["sample_seconds"]
+                evidence["sample_frames"] = [
+                    *evidence.get("sample_frames", []),
+                    *detail["sample_frames"],
+                ]
+                media = (
+                    *media,
+                    *(
+                        m.model_copy(update={"caption": f"F{i:02d} {m.caption}"})
+                        for i, m in enumerate(extra, len(times) + 1)
+                    ),
+                )
+                times.extend(detail["sample_seconds"])
+                mode += "+microscope_frames"
+        except ScrubTargetError:
+            pass  # Missing requested samples remain visible in the evidence scope.
+
+    pixels = {str(row["seconds"]): row["frame_sha256"] for row in evidence.get("sample_frames", [])}
+    if changes := execution.get("changes"):
+        prior_pixels = previous.get("sample_hashes", {})
+        changes["same_time_pixel_hash_matches"] = {
+            sec: pixels[sec] == prior_pixels[sec] for sec in pixels if sec in prior_pixels
+        }
+    review_round = 2 if execution.get("changes") else previous.get("round", 1)
+    report = await run_preview_director_review(
+        requirements=dossier,
+        spec=spec,
+        diagnostics=diagnostics,
+        media=media,
+        sample_seconds=times,
+        visual_evidence_mode=mode,
+        evidence=evidence,
+        execution=execution,
+        source_materials=sources,
+        review_round=review_round,
+        previous_review_facts=(
+            [{k: previous[k] for k in ("version_id", "findings", "round")}] if previous else None
+        ),
+    )
+    if report is None:
+        raise ValueError("Independent director review could not complete right now.")
+    if not args.at_seconds:
+        window = preview["scope"]["source_range_seconds"]
+        last = getattr(turn, "_editor_last_preview", None) or {}
+        turn._editor_last_preview = {
+            **(last if last.get("version_id") == str(version_id) else {}),
+            **base,
+            "version_id": str(version_id),
+            "decision": current_group_id(),
+            "sheet_sha256": evidence["sheet_sha256"],
+            "window_seconds": window,
+            "model_media": [item.type for item in media],
+            "windows": [window],
+            "sample_seconds": times,
+            "visual_evidence_mode": mode,
+            "audio_available_to_model": report["evidence_scope"]["audio_available_to_model"],
+        }
+    record = {
+        "composition_id": str(work.id),
+        "version_id": str(version_id),
+        "content_digest": ver.content_digest,
+        "round": review_round,
+        "verdict": report["verdict"],
+        "decision": current_group_id(),
+        "sample_hashes": pixels,
+        "focused": bool(args.at_seconds),
+        "findings": [
+            {
+                k: f.get(k)
+                for k in (
+                    "category",
+                    "observed",
+                    "time_seconds",
+                    "clip_id",
+                    "preserve",
+                    "recheck_seconds",
+                )
+            }
+            for f in report["findings"]
+            if f["category"] != "preference"
+        ],
+    }
+    turn._editor_draft_review_history = [*getattr(turn, "_editor_draft_review_history", []), record]
+    payload = {
+        "scope": "focused_draft" if args.at_seconds else "draft",
+        "composition_version_id": str(version_id),
+        "content_digest": ver.content_digest,
+        "changes": execution.get("changes"),
+        **{k: v for k, v in report.items() if k != "findings"},
+        "preferences": [f for f in report["findings"] if f["category"] == "preference"],
+    }
+    if whole_attempt == 2:
+        payload["next"] = (
+            "Final whole review for this turn. Stop polishing. Only correct proven factual or technical "
+            "errors or explicit requirement violations, then inspect the affected moments with preview "
+            "and answer with the saved preview and remaining limitations. Local checks cannot clear export."
+        )
+    return ToolObservation(json.dumps(payload, ensure_ascii=False))
+
+
 async def review_video_seat(
     *,
     turn, args: ReviewVideoArgs,
 ) -> str | ToolObservation | TerminalRefusal:
     """First-class Independent Director Review for either the current saved draft or a delivered Output."""
 
-    import json
-
-    from sqlalchemy import select
-
-    from app.editing.service import video_version_read
-    from app.editing.store import content_of
     from app.models.database import AsyncSessionLocal
-    from app.models.schemas import VideoRangeScrubTarget
-    from app.models.tables import Composition, CompositionVersion, SourceSnapshot
-    from app.tools.video.preview import (
-        composition_diagnostics,
-        enrich_video_scrub,
-        inspect_preview_frames,
-        saved_preview_media,
-    )
-    from app.tools.video.review import (
-        ReviewAttemptFailed,
-        ReviewError,
-        build_draft_review_dossier,
-        review_video,
-        run_preview_director_review,
-    )
+    from app.tools.video.review import ReviewAttemptFailed, ReviewError, review_video
 
-    # Mode 1: Draft Independent Director Review (output_id omitted) — primary pre-export review flow.
     if args.output_id is None:
         if args.motion_scene_id is not None:
-            return ToolObservation("motion_scene_id applies only when reviewing a delivered output_id.", ok=False)
-        async with AsyncSessionLocal() as db:
-            ver = (
-                await db.scalars(
-                    select(CompositionVersion)
-                    .join(Composition, Composition.current_version_id == CompositionVersion.id)
-                    .where(
-                        Composition.origin_project_id == turn.project.id,
-                        Composition.owner_id == turn.project.user_id,
-                    )
-                    .order_by(CompositionVersion.created_at.desc())
-                    .limit(1)
-                )
-            ).one_or_none()
-            if ver is None:
-                return ToolObservation("No saved composition draft exists yet to review.", ok=False)
-            version_id = ver.id
-            content = content_of(ver, project_scenes=True)
-            used_snapshot_ids = {c.source.snapshot_id for t in content.timeline.tracks for c in t.clips if c.source}
-            cached = getattr(turn, "_editor_last_preview_bundle", None) or {}
-            use_cached = (
-                cached.get("version_id") == str(version_id)
-                and not args.at_seconds
-                and not args.refresh
-                and bool(cached.get("media"))
-            )
-            if use_cached:
-                spec = cached["spec"]
-                diagnostics = cached["diagnostics"]
-                media = cached["media"]
-                sample_seconds = cached.get("sample_seconds")
-                visual_mode = str(cached.get("visual_evidence_mode") or "contact_sheet")
-            else:
-                end_tick = max((c.range.end for t in content.timeline.tracks for c in t.clips), default=0)
-                if not end_tick:
-                    return ToolObservation("The saved draft has no reviewable clips yet.", ok=False)
-                read_base = await video_version_read(db, owner_id=turn.project.user_id, version_id=version_id)
-                target = VideoRangeScrubTarget(start_seconds=0, end_seconds=end_tick / content.settings.timebase)
-                read = await enrich_video_scrub(db, read_base, owner_id=turn.project.user_id, target=target)
-                preview_obj = read["video_preview"]
-                if preview_obj.get("status") != "ready":
-                    detail = preview_obj.get("detail") or preview_obj.get("reason") or preview_obj.get("status")
-                    return ToolObservation(f"Draft is not ready for review: {detail}", ok=False)
-                spec = preview_obj["video_spec"]
-                bound_ids = list(used_snapshot_ids)
-                source_metas: dict = {}
-                if bound_ids:
-                    snap_rows = (
-                        await db.scalars(select(SourceSnapshot).where(SourceSnapshot.id.in_(bound_ids)))
-                    ).all()
-                    source_metas = {str(s.id): dict(s.meta or {}) for s in snap_rows}
-                if args.at_seconds:
-                    media, evidence = await inspect_preview_frames(preview_obj, version_id, args.at_seconds)
-                else:
-                    media, evidence = await saved_preview_media([preview_obj], version_id)
-                diagnostics = composition_diagnostics(content, spec, source_metas=source_metas)
-                sample_seconds = evidence.get("sample_seconds")
-                visual_mode = str(evidence.get("visual_evidence_mode") or "contact_sheet")
-                turn._editor_last_preview_bundle = {
-                    "version_id": str(version_id),
-                    "spec": spec,
-                    "diagnostics": diagnostics,
-                    "media": media,
-                    "sample_seconds": sample_seconds,
-                    "visual_evidence_mode": visual_mode,
-                }
-                # Ensure export_video and subsequent edits share the exact same preview contract.
-                prev_last = getattr(turn, "_editor_last_preview", None) or {}
-                if prev_last.get("composition_version_id") != str(version_id) or not prev_last.get("version_id"):
-                    scope_window = preview_obj["scope"]["source_range_seconds"]
-                    turn._editor_last_preview = {
-                        "composition_id": str(ver.composition_id),
-                        "version_id": str(version_id),
-                        "composition_version_id": str(version_id),
-                        "content_digest": ver.content_digest,
-                        "sheet_sha256": evidence.get("sheet_sha256"),
-                        "window_seconds": scope_window,
-                        "model_media": [item.type for item in media],
-                        "windows": [scope_window],
-                    }
-
-            current_req = str(
-                getattr(getattr(turn, "request", None), "message", None)
-                or getattr(turn, "text", None)
-                or ""
-            )
-            explicit_skill_ref = getattr(turn, "explicit_skill", None) or getattr(turn, "skill", None)
-            explicit_skill_name = (
-                getattr(explicit_skill_ref, "slug", None)
-                or getattr(explicit_skill_ref, "name", None)
-                or (explicit_skill_ref if isinstance(explicit_skill_ref, str) else None)
-            )
-            dossier, source_materials = await build_draft_review_dossier(
-                db,
-                conversation_id=getattr(turn, "conversation_id", None),
-                project_id=turn.project.id,
-                owner_id=turn.project.user_id,
-                current_request=current_req,
-                timeline=ver.timeline,
-                explicit_skill=explicit_skill_name,
-            )
-
-        history: list[dict] = list(getattr(turn, "_editor_draft_review_history", None) or [])
-        review_round = len(history) + 1
-        director_report = await run_preview_director_review(
-            requirements=dossier,
-            spec=spec,
-            diagnostics=diagnostics,
-            media=media,
-            sample_seconds=sample_seconds,
-            visual_evidence_mode=visual_mode,
-            source_materials=source_materials,
-            review_round=review_round,
-            previous_review_facts=history or None,
-        )
-        if director_report is None:
-            return ToolObservation("Independent director review could not complete right now.", ok=False)
-        history.append({
-            "round": review_round,
-            "version_id": str(version_id),
-            "verdict": director_report.get("verdict"),
-            "hard_defects_count": len(director_report.get("hard_defects") or []),
-            "summary": director_report.get("summary") or "",
-            "raised": [
-                (f.get("observed") or "")[:140]
-                for f in (
-                    (director_report.get("hard_defects") or [])
-                    + (director_report.get("director_upgrades") or [])
-                )[:5]
-            ],
-        })
-        turn._editor_draft_review_history = history
-        payload = {
-            "scope": "draft",
-            "composition_version_id": str(version_id),
-            **director_report,
-        }
-        return ToolObservation(json.dumps(payload, ensure_ascii=False))
+            return ToolObservation("motion_scene_id requires a delivered Output.", ok=False)
+        try:
+            result = await _review_saved_draft(turn, args)
+        except ValueError as exc:
+            if not args.at_seconds:
+                turn._draft_review_failed = True
+            return ToolObservation(str(exc), ok=False)
+        if not args.at_seconds and result.ok:
+            turn._draft_review_failed = False
+        return result
 
     # Mode 2: Historical Delivered Output Review (explicit output_id provided).
     selected = getattr(turn, "_editor_output_pin", None) or {}
@@ -573,14 +659,8 @@ async def skill_read_seat(
 def _shared_material_summary(facts: dict) -> str:
     summary = {
         **facts,
-        "resources": [
-            {
-                key: value
-                for key, value in resource.items()
-                if key not in {"lines", "citable_lines", "views", "selected_target"}
-            }
-            for resource in facts.get("resources", [])
-        ],
+        "resources": [],
+        "media_attached": False,
         "selected_targets": [
             {
                 "snapshot_id": resource.get("snapshot_id"),
@@ -590,8 +670,18 @@ def _shared_material_summary(facts: dict) -> str:
             for resource in facts.get("resources", [])
             if resource.get("selected_target")
         ],
-        "source_body": "简要标识见 CURRENT PROJECT EVIDENCE；用 material_targets 取回所选目标的确切事实或媒体",
+        "source_body": "Prior observation only. Expand text or words with material_reads, visuals with material_targets.",
     }
+    for resource in facts.get("resources", []):
+        row = {key: value for key, value in resource.items()
+               if key not in {"lines", "citable_lines", "views", "selected_target", "asr", "audio_profile"}}
+        if resource.get("kind") in {"audio", "video"}:
+            row["audio_available_to_model"] = False
+        if lines := resource.get("citable_lines"):
+            row["line_count"] = len(lines)
+            row["citable_lines"] = [{"line_id": item.get("line_id"), "text": item["text"][:120],
+                                      "truncated": len(item["text"]) > 120} for item in lines[:4]]
+        summary["resources"].append(row)
     return json.dumps(summary, ensure_ascii=False)
 
 
@@ -651,7 +741,7 @@ async def prepare_video_materials_seat(
         images=tuple(images),
         context_lifetime="project",
         context_keys=keys,
-        project_text=_shared_material_summary(facts) if images else None,
+        project_text=_shared_material_summary(facts) if images or keys else None,
     )
 
 
@@ -743,6 +833,12 @@ async def freeze_director_ledger_seat(turn, ledger: DirectorLedger) -> ToolObser
             return ToolObservation("Project unavailable.", ok=False)
         pending = ProjectBrief.model_validate(owned.pending_brief or {})
         state = creative_state_for_pending(pending)
+        from app.chat.creative_review import ensure_current_opening, scoped_state
+        try:
+            await ensure_current_opening(db, opening)
+        except ValueError as exc:
+            return ToolObservation(str(exc), ok=False)
+        state = scoped_state(getattr(turn, "creative_review", None), state)
         pending.creative_state = seal_creative_state(state.model_copy(update={"director_ledger": ledger}))
         owned.pending_brief = pending.model_dump(mode="json")
         committed = owned.pending_brief
@@ -892,7 +988,8 @@ async def align_recording_seat(
         return ToolObservation(f"align_recording rejected: {exc}", ok=False)
     except (BotoCoreError, ClientError, OSError):
         return ToolObservation("Narration audio or its measured analysis is unavailable.", ok=False)
-    payload = (read.get("payload") or {})
+    payload = (read.get("payload") or {}) if read.get("status") in {"READY", "ALIGNED"} else {}
+    available = bool(payload.get("sentences"))
     duration_ticks = payload.get("duration_ticks")
     read.update({
         "actual_duration_seconds": (
@@ -909,7 +1006,13 @@ async def align_recording_seat(
             for sentence in payload.get("sentences") or []
         ],
         "analysis": analysis,
-        "scope": "结果仅含原速音频及其实际对齐，未创建 CompositionVersion 或视频 Output。",
+        "audio_snapshot_id": str(snapshot_id),
+        "audio_asset_id": str(args.audio_asset_id),
+        "timing_available": available,
+        "scope": (
+            "仅限本条原速录音。逐词核对 anchored 与 interpolated，插值是估计。成片位置还要换算入点、裁切与速度。"
+            if available else "尚无可用对齐。不能据此指定词的落点。"
+        ),
     })
     return ToolObservation(json.dumps(read, ensure_ascii=False))
 
@@ -971,6 +1074,8 @@ def guard_statements(request, decisions, opened_at):
 
     statements = [(utc_time(opened_at or datetime.min), request)]
     for decision in decisions:
+        if decision.get("mode") == "bail":
+            continue
         value = decision["value"]
         if decision["topic_key"] == "target_seconds" and str(value).isdigit():
             value = f"duration: {value} seconds"
@@ -980,17 +1085,39 @@ def guard_statements(request, decisions, opened_at):
     return [words for _, words in sorted(statements, key=lambda entry: entry[0])]
 
 
+def asks_for_new_video(text: str) -> bool:
+    """A production brief selects the creative workflow, never a file permission."""
+    return bool(re.search(
+        r"新品发布|(?:制作|生成|创作|做)(?:一[条个部支段]|个)?[^。！？\n]{0,20}(?:宣传片|发布片|短片|广告片|演示片|视频|成片)|"
+        r"\b(?:make|create|produce|generate)\s+(?:a|an|the)?\s*(?:[a-z0-9_-]+\s+){0,4}(?:promo|launch|product|marketing|brand)?\s*(?:video|film|commercial|trailer)\b",
+        text, re.I,
+    ))
+
+
 def asks_for_export(text: str) -> bool:
-    if draft_only_request(text) or re.search(
-        r"多少|多久|多长|如何|怎样|怎么|\b(?:how (?:much|long|do)|what|which|why|when)\b", text, re.I
+    """Conservative file requests in user speech. Discard links, quoted copy and examples."""
+    words = re.sub(r'https?://[^\s，。！？]+|\x60[^\x60]*\x60|“[^”]*”|「[^」]*」|"[^"]*"|[\w.-]+\.mp4\b', ' ', text, flags=re.I)
+    if draft_only_request(words) or re.search(
+        r"多少|多久|多长|如何|怎样|怎么|是否|如果|能否|报价|费用|多少钱|[?？]|"
+        r"(?:功能|演示|点击|按钮|展示|文案|字幕|教程|流程|示范|示例).{0,8}(?:导出|交付|下载)|"
+        r"(?:导出|下载).{0,8}(?:按钮|功能|选项|流程|说明|界面|教程)|"
+        r"\b(?:show|explain|demonstrate|click|describe|mention|example)\b.{0,40}\b(?:export|download)\b|"
+        r"(?:取消|暂停|停止|撤回|暂缓|别|不(?:要|用|必|再|需要)?).{0,8}(?:导出|交付|下载|发我|成片|文件|mp4)|"
+        r"\b(?:how|what|which|why|when|if|cost|price|without|cancel|stop|never|don.t|do not|not yet)\b.{0,50}\b(?:export|deliver|send|download|mp4)\b",
+        words, re.I,
     ):
         return False
     return bool(re.search(
-        r"导出|交付|(?:成片|mp4).{0,8}(?:发给|发我)|(?:发给我|给我发).{0,8}(?:成片|mp4)|"
-        r"新品发布|(?:制作|生成|创作|做)(?:一[条个部支段]|个)?[^。！？\n]{0,20}(?:宣传片|发布片|短片|广告片|演示片|视频|成片)|"
-        r"\b(?:export|deliver|send.{0,30}mp4|"
-        r"(?:make|create|produce|generate)\s+(?:a|an|the)?\s*(?:[a-z0-9_-]+\s+){0,4}(?:promo|launch|product|marketing|brand)?\s*(?:video|film|commercial|trailer))\b",
-        text, re.I,
+        r"(?:^|[，,。！!\s]|请|帮我|给我|直接|再|并|后|现在|需要|确认|可以|完成|做完|重新|继续|然后|就|要|去|和|这版|这一版|成片|定稿|视频)"
+        r"(?:导出(?:$|[，。！,!.\s]|吧|来|为|成|这|该|当前|视频|影片|正式|成片|文件|mp4|高清|最终|一份)|"
+        r"交付(?:$|[，。！,!.\s]|给我|视频|成片|正式|文件|mp4)|下载(?:这版|(?:这个?|该)?(?:视频|成片|文件|mp4|正式))|"
+        r"(?:发给我|发我|给我|我要|需要)\s*(?:一[份个支条部])?(?:最终|高清|正式|可下载的?)?\s*(?:成片|视频文件|mp4)|"
+        r"(?:生成|制作|做)(?:一[份个支条部])?(?:可下载的?(?:成片|视频)|视频文件|mp4))|"
+        r"(?:成片|视频文件|mp4).{0,8}(?:发给我|发我|给我下载)|"
+        r"\b(?:export|deliver)(?:\s+(?:the|a|this|my|that|it|as|an?|final|video|mp4|file|now|again|please)\b|\s*[.!,]?$)|"
+        r"\bdownload\s+(?:(?:this|the|my|a|final)\s+)*(?:video|file|mp4|cut)\b|"
+        r"\b(?:send|give|want|need|create|make|provide)\b.{0,28}\b(?:mp4|downloadable (?:file|video)|final (?:file|cut))\b",
+        words.strip(), re.I,
     ))
 
 
@@ -1030,7 +1157,7 @@ def is_continuation_utterance(text: str) -> bool:
 def draft_only_request(text: str) -> bool:
     return bool(re.search(
         r"(?:^\s*(?:取消|算了|cancel|stop)[。.!！]?\s*$|聊聊|只看方案|先讨论|先聊|取消制作|停止制作|先停|先不做|just (?:discuss|talk)|cancel (?:it|production))|"
-        r"(?:只(?:要|需|看|出|做)|仅(?:需|要)?)(?:可编辑的?)?(?:初稿|草稿|分镜|预览)|"
+        r"(?:只(?:要|需|看|出|做)|仅(?:需|要)?)(?:可编辑的?)?(?:初稿|初版|草稿|分镜|预览)|"
         r"(?:不要|不用|无需|不需要|暂不|先不|别|不)(?:正式)?(?:导出|交付)|"
         r"\b(?:preview only|draft only|only (?:a |the )?(?:draft|preview)|no new media or export|(?:do not|don't|no) (?:formal )?(?:export|render|deliver))\b",
         text, re.I,

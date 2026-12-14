@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { apiFetch, WALLET_REFRESH_EVENT } from "@/lib/api"
@@ -12,7 +12,6 @@ import { useReasoningEffort } from "@/lib/reasoningEffort"
 import { notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion, type MessageFeedbackSummary } from "@/lib/workbench"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
-import { AsyncJobStrip } from "@/components/workbench/AsyncJobStrip"
 import { Button } from "@/components/ui/button-clean"
 import type { ChatOutputEntry } from "@/lib/types"
 import { ChatOutputViewer } from "./ChatOutputViewer"
@@ -38,6 +37,7 @@ import type { BriefAnswerItem } from "./domainTypes"
 function Journal({
   turns,
   history,
+  restored,
   onOpen,
   send,
   resume,
@@ -46,9 +46,10 @@ function Journal({
 }: {
   turns: Turn[]
   history: Set<string>
+  restored?: Turn
   onOpen: (id: string) => void
   send: (message: string) => void
-  resume: () => void
+  resume?: () => void
   onFeedbackChange: (messageId: string, next: MessageFeedbackSummary | null) => void
   onReplyDrained: (turnId: string) => void
 }) {
@@ -72,6 +73,7 @@ function Journal({
               key={turn.turn_id}
               turn={turn}
               hydrated={history.has(turn.turn_id)}
+              restored={restored?.turn_id === turn.turn_id ? restored : undefined}
               isLatestTurn={i === turns.length - 1}
               onOpen={onOpen}
               onSelect={send}
@@ -111,6 +113,7 @@ export function ThreadScreen({
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [reconnecting, setReconnecting] = useState(false)
   const [entries, setEntries] = useState<ChatOutputEntry[]>([])
   const [viewing, setViewing] = useState<string | null>(null)
   const [answers, setAnswers] = useState<BriefAnswerItem[]>([])
@@ -122,6 +125,7 @@ export function ThreadScreen({
   const pendingStop = useRef(false)
   const [stopRequested, setStopRequested] = useState(false)
   const history = useRef(new Set<string>())
+  const restored = useRef<Turn | undefined>(undefined)
   const firstSent = useRef(false)
   const stopping = useRef<string | null>(null)
   const latest = turns.at(-1)
@@ -182,6 +186,10 @@ export function ThreadScreen({
       const snapshot = await res.json()
       if (controller.signal.aborted) return
       const loaded: Turn[] = snapshot.turns
+      // Reattach to the live tail only. Its saved notes and reply prefix
+      // were already visible, even though the turn itself hasn't settled.
+      const tail = loaded.at(-1)
+      restored.current = tail?.status === "working" || tail?.status === "streaming_final" ? tail : undefined
       history.current = new Set(
         loaded.filter((t) => t.status !== "working" && t.status !== "streaming_final").map((t) => t.turn_id),
       )
@@ -202,21 +210,70 @@ export function ThreadScreen({
 
   const cursor = useRef(0)
   cursor.current = Math.max(0, ...turns.map((t) => t.seq))
+  function syncProject() {
+    void workbench?.refresh()
+    onProjectChanged()
+    notifyConversationsChanged(projectId)
+    window.dispatchEvent(new Event(WALLET_REFRESH_EVENT))
+  }
+  // A second device (or a reloaded tab) only observes the GET stream. It
+  // won't run the sender's POST completion handler to refresh the workbench.
+  const syncObservedTurn = useEffectEvent((frame: Frame) => {
+    if (!frame.turn || !latest || !active || frame.turn_id !== latest.turn_id || frame.seq < latest.seq) return
+    if (frame.turn.status !== "working" && frame.turn.status !== "streaming_final") syncProject()
+  })
   useEffect(() => {
-    if (!cid || !active || busy || loading) return
+    if (!cid || !active || busy || loading) {
+      setReconnecting(false)
+      return
+    }
     const controller = new AbortController()
-    void streamTurns(
-      `/api/v1/chat/conversations/${cid}/events?after_seq=${cursor.current}`,
-      undefined,
-      controller.signal,
-      receive,
-    ).catch(() => {
-      if (!controller.signal.aborted) setAttempt((n) => n + 1)
-    })
-    return () => controller.abort()
+    const { signal } = controller
+    let retry: ReturnType<typeof setTimeout>
+    let delay = 400
+    async function subscribe() {
+      try {
+        await streamTurns(
+          `/api/v1/chat/conversations/${cid}/events?after_seq=${cursor.current}`,
+          undefined,
+          signal,
+          frame => {
+            if (signal.aborted) return
+            setReconnecting(false)
+            if (frame.seq > cursor.current) delay = 400
+            receive(frame)
+            syncObservedTurn(frame)
+          },
+        )
+      } catch (error) {
+        if (signal.aborted) return
+        if (error instanceof TurnRequestError) {
+          setAttempt(n => n + 1)
+          return
+        }
+      }
+      // A proxy may close cleanly without a terminal frame. A settled turn
+      // cancels this timer in the effect cleanup. Never resend the POST.
+      if (signal.aborted) return
+      retry = setTimeout(() => {
+        setReconnecting(true)
+        void subscribe()
+      }, delay)
+      delay = Math.min(8000, delay * 2)
+    }
+    void subscribe()
+    return () => {
+      clearTimeout(retry)
+      controller.abort()
+    }
   }, [cid, active, busy, loading, receive])
 
   useEffect(() => () => live.current?.abort(), [])
+  // The opening POST starts under a temporary project key. Release it
+  // when the server assigns the conversation, also on navigation.
+  useEffect(() => () => {
+    setConversationBusy(projectId, cid, false, { markCompleted: false })
+  }, [projectId, cid])
   useEffect(() => {
     setConversationBusy(projectId, cid, busy || active)
     setConversationPendingQuestion(projectId, cid, !!dock)
@@ -249,15 +306,22 @@ export function ThreadScreen({
     live.current = controller
     setStopRequested(false)
     setBusy(true)
+    let acknowledged = false
     try {
-      await streamTurns(path, body, controller.signal, receive)
-      void workbench?.refresh()
-      onProjectChanged()
-      notifyConversationsChanged(projectId)
-      window.dispatchEvent(new Event(WALLET_REFRESH_EVENT))
+      await streamTurns(path, body, controller.signal, frame => {
+        if (controller.signal.aborted) return
+        if (frame.turn) acknowledged = true
+        receive(frame)
+      })
+      syncProject()
       return true
     } catch (error) {
       if (!controller.signal.aborted) {
+        if (acknowledged && !(error instanceof TurnRequestError)) {
+          // Keep the mounted journal and resume through the active subscription.
+          setReconnecting(true)
+          return true
+        }
         const shortfall = error instanceof TurnRequestError && asCreditsInsufficient(error.detail)
         if (shortfall) openCreditTopup(shortfall)
         else toast.error(error instanceof Error ? error.message : t("common.requestFailed"))
@@ -272,11 +336,13 @@ export function ThreadScreen({
     }
   }
   function send(draft: FirstMessageHandoff, opening = false) {
-    const objects = draft.mentions?.filter((m) => m.type === "runtime_object").map((m) => m.target)
+    const objects = draft.mentions?.flatMap(m =>
+      m.type === "runtime_object" ? [m.target, ...(m.additionalTargets ?? [])] : [])
     return execute("/api/v1/chat", {
       project_id: projectId,
       conversation_id: cid,
       first_message: opening,
+      client_request_id: crypto.randomUUID(),
       message: objects?.length ? draft.text + "\n\n" + JSON.stringify({ runtime_objects: objects }) : draft.text,
       mentions: draft.mentions?.filter((m) => m.type !== "runtime_object"),
       attachments: draft.attachments,
@@ -348,9 +414,10 @@ export function ThreadScreen({
             <Journal
               turns={turns}
               history={history.current}
+              restored={restored.current}
               onOpen={open}
               send={(text) => void send({ text })}
-              resume={() => {
+              resume={busy || active ? undefined : () => {
                 if (latest) history.current.delete(latest.turn_id)
                 void execute(`/api/v1/chat/conversations/${cid}/resume`, {})
               }}
@@ -361,6 +428,9 @@ export function ThreadScreen({
         )}
       </div>
       <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2 md:px-6">
+        {active && reconnecting && (
+          <div role="status" className="pb-2 text-center text-xs text-muted-foreground">{t("chat.reconnecting")}</div>
+        )}
         {showDock && dock && (
           <div data-slot="question-dock" className="-mx-2 px-2 pb-2.5 pt-1">
             <QuestionDock
@@ -399,7 +469,6 @@ export function ThreadScreen({
             />
           </div>
         )}
-        <AsyncJobStrip />
         {showComposer && (
           <ThreadComposer
             projectId={projectId}

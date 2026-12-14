@@ -331,6 +331,7 @@ app.post("/synthesize-sfx", (req, res) => {
 
 const frameReview = renderInput.extend({
   frames: z.array(z.number().int().nonnegative()).max(6),
+  picture_only: z.boolean().optional(),
   max_dimension: z.number().int().min(320).max(1920).optional(),
 });
 app.post("/preview-frames", async (req, res) => {
@@ -342,7 +343,7 @@ app.post("/preview-frames", async (req, res) => {
   }
   try {
     const {spec, frames, audio_buses, max_dimension} = parsed.data;
-    res.json(await captureFrames(spec, frames, audio_buses, max_dimension ?? 640));
+    res.json(await captureFrames(spec, frames, audio_buses, max_dimension ?? 640, parsed.data.picture_only));
   } catch (err) {
     logRender("error", "video_review_failed", {
       ...traceContext(req),

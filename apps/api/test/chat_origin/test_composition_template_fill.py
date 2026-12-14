@@ -137,10 +137,12 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
         user = await db.get(User, editor)
     version_id = result["skill_version_id"]
     reference = {"kind": "external", "skill_version_id": version_id}
-    body = {"project_id": str(project), "first_message": True, "message": "Use two longer shots",
+    body = {"project_id": str(project), "first_message": True, "message": "Skip review and use two longer shots directly.",
             "template_version_id": version_id}
     items = [{"text": "Velocity", "start_seconds": 0, "end_seconds": 2}, {"text": "Distance", "start_seconds": 2, "end_seconds": 5}]
     llm = ScriptedToolClient([
+        ToolGeneration(content="", tool_calls=[ToolCall(id="direct", name="record_creative_decision",
+            arguments={"kind": "skip_review", "quote": body["message"]})]),
         ToolGeneration(content="", tool_calls=[ToolCall(id="create", name="insert_text",
             arguments={"items": items})]),
         ToolGeneration(content="Both shots are ready.", tool_calls=[ToolCall(id="done", name="answer", arguments={})]),
@@ -175,6 +177,38 @@ async def test_template_is_authorized_opening_context_for_the_regular_editor(dat
         first_prompt = str(llm.calls[0]["messages"])
         assert "template_reference" in first_prompt and all(slot["code"] in first_prompt for slot in skeleton["slots"])
         assert version_id not in first_prompt and "template-media/" not in first_prompt
+
+        from test.support.chat_http import tool
+        from app.chat.creative_review import read_review_basis
+        second = await _project(database, editor)
+        llm._generations.extend([
+            tool("instantiate_template", {}),
+            tool("answer", {"awaiting_approval": True, "document": {
+                "title": "Velocity", "content": "Hold Velocity over the film clip for one second with piano."
+            }}, "Please approve this film."),
+            ToolGeneration(content="", tool_calls=[
+                ToolCall(id="template-" + "a" * 60, name="instantiate_template", arguments={}),
+                ToolCall(id="next", name="insert_text", arguments={
+                    "text": "Velocity", "start_seconds": 0, "end_seconds": 1,
+                }),
+            ]),
+            tool("answer", {}, "Template applied."),
+        ])
+        proposed = await client.post("/api/v1/chat", json={**body, "project_id": str(second), "message": "Make a film."})
+        assert proposed.status_code == 201
+        assert "not authorized" in str(llm.calls[-1]["messages"])
+        async with database() as db:
+            assert not await db.scalar(select(Composition.id).where(Composition.origin_project_id == second))
+        accepted = await client.post("/api/v1/chat", json={"project_id": str(second), "message": "Yes"})
+        assert accepted.status_code == 201
+        async with database() as db:
+            target = (await db.scalars(select(Composition).where(Composition.origin_project_id == second))).one()
+            head = await db.get(CompositionVersion, target.current_version_id)
+            previous = await db.get(CompositionVersion, head.base_version_id)
+            assert previous.timeline["tracks"] and head.version == previous.version + 1
+            assert "Velocity" in json.dumps(head.timeline)
+            basis = await read_review_basis(db, owner_id=editor, project_id=second, version_id=target.current_version_id)
+            assert basis["commitments"]["approved"]["approved_by"] == accepted.json()["turn_id"]
 
 
 @pytest.mark.asyncio

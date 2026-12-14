@@ -51,7 +51,7 @@ async def scripted_chat(database, monkeypatch, owner_id, project_id, message, ge
 
 
 async def tool_result(database, monkeypatch, owner_id, project_id, message, name, args,
-                      *, operation, call_id=None, **fields):
+                      *, operation, call_id=None, explicit_operation=False, **fields):
     """Drive one editor action and observe its unabridged result before LLM projection."""
     from importlib import import_module
 
@@ -67,9 +67,11 @@ async def tool_result(database, monkeypatch, owner_id, project_id, message, name
 
     with monkeypatch.context() as patch:
         patch.setattr(module, attribute, record)
+        actions = [tool(name, args, call_id=call_id), tool("answer", {}, "Done.")]
+        if explicit_operation:
+            actions.insert(0, tool("record_creative_decision", {"kind": "operation", "operation": name, "quote": message}))
         llm, frames = await scripted_chat(
-            database, patch, owner_id, project_id, message,
-            [tool(name, args, call_id=call_id), tool("answer", {}, "Done.")], **fields,
+            database, patch, owner_id, project_id, message, actions, **fields,
         )
     assert len(observed) == 1, [call["messages"][-1] for call in llm.calls]
     return observed[0], frames

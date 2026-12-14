@@ -1,10 +1,11 @@
 """Reconcile interrupted Chat replies from editor writes in the immutable store."""
 
 import asyncio
+import re
 from collections import Counter
 from datetime import UTC, datetime
 from json import JSONDecodeError
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import httpx
 import structlog
@@ -22,6 +23,7 @@ def editor_lock_key(turn_id):
 
 
 EDIT_LABELS = {
+    "insert_sfx": ("放置音效", "place sound effects"),
     "configure_timeline": ("设置时间线", "configure timeline"),
     "insert_text": ("添加文字或字幕", "insert text or captions"),
     "edit_text": ("编辑文字与字幕", "edit text and captions"),
@@ -48,21 +50,77 @@ EDIT_LABELS = {
 
 
 async def _committed_edits(db, opening):
-    markers = (opening.intent or {}).get("editor_commits") or []
+    """Recover only attributable commits, including older placements with no edit marker."""
+    from app.chat.creative_review import from_message
+
+    if opening.role != "user":
+        return []
+    markers = {m["request"]: m for m in (opening.intent or {}).get("editor_commits", [])}
+    conversation = await db.get(Conversation, opening.conversation_id)
+    sounds = await db.scalars(select(Message).where(
+        Message.turn_id == opening.id, Message.conversation_id == opening.conversation_id,
+        Message.role == "assistant", Message.intent["tool"].astext == "insert_sfx",
+        Message.intent["media_result"]["placed"].astext == "true",
+    ))
+    verified = {}
+    for row in sounds:
+        intent = row.intent
+        facts = intent["media_result"]
+        call = intent.get("native_call_id")
+        if not call or facts.get("status") != "available":
+            continue
+        identity = str(uuid5(opening.id, call))
+        if intent.get("editor_media") != identity or intent.get("composition_id") != facts.get("composition_id"):
+            continue
+        key = f"sfx_place:{identity}"
+        marker = {
+            "tool": "insert_sfx", "request": key, "native_call_id": call,
+            "fingerprint": intent.get("fingerprint"), "activity_row": intent.get("activity_id"),
+            "base_version_id": intent.get("version_id"), "version_id": facts.get("version_id"),
+            "content_digest": facts.get("content_digest"), "composition_id": facts.get("composition_id"),
+        }
+        if marker["fingerprint"] and markers.setdefault(key, marker) == marker:
+            verified[key] = marker
     if not markers:
         return []
-    conversation = await db.get(Conversation, opening.conversation_id)
+    review = from_message(opening)
     rows = await db.scalars(
         select(CompositionVersion)
         .join(Composition, Composition.id == CompositionVersion.composition_id)
         .where(
-            CompositionVersion.request_id.in_([m["request"] for m in markers]),
+            CompositionVersion.request_id.in_(markers.keys()),
             Composition.owner_id == conversation.user_id,
             Composition.origin_project_id == conversation.project_id,
         )
     )
-    versions = {v.request_id: v for v in rows}
-    return [(m, versions[m["request"]]) for m in markers if m["request"] in versions]
+    commits = []
+    expected = review.version_id if review else None
+    work = review.composition_id if review else None
+    for version in sorted(rows, key=lambda v: v.version):
+        key = version.request_id
+        marker = markers[key]
+        if marker["tool"] == "insert_sfx" or key.startswith("sfx_place:"):
+            if key not in verified:
+                break
+        elif call := marker.get("native_call_id"):
+            name = f"template:{call}" if marker["tool"] == "instantiate_template" else call
+            if key != str(uuid5(opening.id, name)):
+                break
+        if work and work != version.composition_id or expected and expected != version.base_version_id:
+            break
+        if any(marker[field] != str(getattr(version, attr)) for field, attr in (
+            ("version_id", "id"), ("base_version_id", "base_version_id"),
+            ("composition_id", "composition_id"), ("content_digest", "content_digest"),
+        ) if field in marker):
+            break
+        if not expected and version.version > 1 and review:
+            # The implicit empty timeline may be born on the first write.
+            parent = await db.get(CompositionVersion, version.base_version_id)
+            if not parent or parent.composition_id != version.composition_id or parent.version != 1:
+                break
+        commits.append((marker, version))
+        expected, work = version.id, version.composition_id
+    return commits
 
 
 def _stopped_turn_text(opening) -> str:
@@ -117,6 +175,171 @@ async def _recent_completed_activity_summary(db, opening: Message) -> list[str]:
 def _saved_action(tool, version, base, zh):
     del version, base
     return EDIT_LABELS.get(tool, ("调整剪辑", "edit the draft"))[0 if zh else 1]
+
+
+def _watch_label(zh, name=None):
+    title = re.sub(r"[\[\]\\*_`\r\n]+", " ", str(name or "")).strip()
+    if title:
+        return f"观看 {title}" if zh else f"Watch {title}"
+    return "观看预览" if zh else "Watch preview"
+
+
+def draft_link(version, zh):
+    label = _watch_label(zh, (getattr(version, "settings", None) or {}).get("name"))
+    return f"[{label}](#workbench:version/{version.id})"
+
+
+# Remove an unsupported success claim without deleting the director's notes,
+# viewing cues, caveats or document links in other sentences.
+_REVIEW_SUCCESS = re.compile(
+    r"^(?:做好了|已完成制作|All done)[。.!！]?$|(?:审片|复审|复验|审核)(?:已经|已|全部|顺利|均|都)*(?:通过|完成|合格)|"
+    r"(?:已|顺利)通过(?:了)?(?:独立|整片)?(?:审片|复审|审核)|"
+    r"\breview (?:has |is )?(?:passed|complete[d]?|approved)\b|\bpassed (?:the )?(?:independent )?review\b",
+    re.I,
+)
+_FILE_SUCCESS = re.compile(
+    r"(?:正式文件|成片|视频)(?:已经|已)(?:导出|交付)|(?:已经|已)导出(?:了)?(?:正式文件|成片|视频)|"
+    r"导出(?:已)?成功|\b(?:export (?:succeeded|is complete)|(?:file|video) (?:has been |was )?(?:exported|delivered))\b",
+    re.I,
+)
+
+
+def _keep_supported_prose(text, *, review_pending, file_pending):
+    return "".join(
+        part
+        for part in re.split(r"(?<=[。！？\n])|(?<=[.!?])(?=\s)", text)
+        if not (review_pending and _REVIEW_SUCCESS.search(part.strip()))
+        and not (file_pending and _FILE_SUCCESS.search(part))
+    ).strip()
+
+
+async def attach_workbench_link(turn, message, *, completed):
+    """Finish against this turn's actual version or delivered file, never a guessed head."""
+    from app.chat.service import _prefers_zh
+
+    # A director can attach a shot list to a finished cut. Only invitations
+    # to approve a document are a reason to withhold the playback link.
+    if (
+        message.question
+        or (message.intent or {}).get("review_pause")
+        or not getattr(turn, "project", None)
+    ):
+        return completed
+    if any(b.get("awaiting_approval") for b in getattr(message, "blocks", None) or []):
+        return completed
+    delivered = getattr(turn, "_editor_delivery", None) or {}
+    recent = getattr(turn, "_editor_recent", None) or {}
+    export = getattr(turn, "_editor_export", None) or {}
+    reviews = getattr(turn, "_editor_draft_review_history", ())
+    stale_review = False
+    review_pending = False
+    failed = getattr(turn, "_draft_review_failed", False)
+    review = getattr(turn, "creative_review", None)
+    file_pending = bool(export or (review and review.file_request and review.can_make))
+    status = []
+    zh = _prefers_zh(turn.text)
+    title = getattr(turn.project, "title", None)
+    if delivered.get("delivered_to_chat"):
+        file_pending = False
+        playback = {"kind": "output", "id": str(delivered["output_id"])}
+        target = f"#workbench:output/{delivered['output_id']}"
+        label = _watch_label(zh, title) if title else ("观看成片" if zh else "Watch video")
+        link = f"[{label}]({target})"
+    else:
+        if not (recent or any(not r["focused"] for r in reviews) or failed or file_pending):
+            return completed
+        base = getattr(turn, "_video_base_ref", None) or {}
+        vid = recent.get("version_id") or base.get("composition_version_id")
+        if not vid:
+            return completed
+        version = await turn.db.scalar(
+            select(CompositionVersion)
+            .join(Composition, Composition.id == CompositionVersion.composition_id)
+            .where(
+                CompositionVersion.id == UUID(str(vid)),
+                Composition.owner_id == turn.project.user_id,
+                Composition.origin_project_id == turn.project.id,
+            )
+        )
+        if not version or not any(t.get("clips") for t in version.timeline.get("tracks", [])):
+            return completed
+        whole = next(
+            (
+                r
+                for r in reversed(reviews)
+                if not r["focused"]
+                and r.get("composition_id", str(version.composition_id))
+                == str(version.composition_id)
+            ),
+            None,
+        )
+        playback = {"kind": "version", "id": str(version.id)}
+        label = _watch_label(zh, (getattr(version, "settings", None) or {}).get("name") or title)
+        target = f"#workbench:version/{version.id}"
+        link = f"[{label}]({target})"
+        stale_review = bool(
+            whole
+            and (
+                whole["version_id"] != str(version.id)
+                or whole["content_digest"] != version.content_digest
+            )
+        )
+        if failed:
+            status.append("独立审片未完成。" if zh else "Independent review did not finish.")
+        elif stale_review:
+            if not re.search(
+                r"(?:尚未|还没(?:有)?|未能)[^。\n]{0,14}(?:复审|复验|重新审片)|not yet (?:been )?re-?reviewed",
+                message.content or "",
+                re.I,
+            ):
+                status.append(
+                    "最后的改动还没重新看过，请先看这版预览。"
+                    if zh
+                    else "The latest changes still need review."
+                )
+        elif whole and whole["verdict"] == "blocked":
+            status.append(
+                "审片发现的问题仍待修正。"
+                if zh
+                else "Issues found during review still need correction."
+            )
+        elif not whole and review and review.status == "approved":
+            status.append(
+                "这版尚未完成独立审片。"
+                if zh
+                else "Independent review is still pending for this draft."
+            )
+        review_pending = failed or not whole or stale_review or whole["verdict"] == "blocked"
+        if file_pending:
+            status.append("正式文件尚未交付。" if zh else "The final file has not been delivered.")
+        if (
+            await turn.db.scalar(
+                select(Composition.current_version_id).where(
+                    Composition.id == version.composition_id
+                )
+            )
+            != version.id
+        ):
+            status.append("此后作品已有新版。" if zh else "A newer version is available.")
+    # Keep time links to this cut. A different (or fabricated) draft must not
+    # become the destination for this delivery.
+    content = re.sub(
+        r"\[([^\]\n]+)\]\((#workbench:(?:version|output|storyboard)/[^)\s]+)\)",
+        lambda m: link if m[2] == target else (m[0] if m[2].split("?")[0] == target else ""),
+        message.content or "",
+    )
+    if completed:
+        content = _keep_supported_prose(
+            content, review_pending=review_pending, file_pending=file_pending
+        )
+        if recent or delivered.get("delivered_to_chat"):
+            message.intent = {**(message.intent or {}), "playback": {**playback, "title": label}}
+    if f"]({target})" not in content:
+        content = (content.strip() + "\n\n" + link).strip()
+    if status:
+        content += " " + ("" if zh else " ").join(status)
+    message.content = content
+    return completed and not status and not stale_review
 
 
 async def _saved_edit_reply(db, opening, reason, edits, zh):
@@ -176,7 +399,11 @@ async def _saved_edit_reply(db, opening, reason, edits, zh):
             if not delivered or (intent.get("media_result") or {}).get("output_id") != str(delivered[0]):
                 lines.append(receipt.content)
     lines.append("可以从当前稿接着改。" if zh else "We can keep editing from the current draft.")
-    return ("" if zh else " ").join(lines)
+    text = ("" if zh else " ").join(lines)
+    latest = edits[-1][1]
+    if any(track.get("clips") for track in latest.timeline.get("tracks", [])):
+        text += "\n\n" + draft_link(latest, zh)
+    return text
 
 
 async def compose_graceful_partial_reply(db, opening, reason, *, edits=None, allow_without_edits=False) -> str | None:

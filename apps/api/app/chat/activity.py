@@ -89,6 +89,8 @@ from app.chat.activity_receipts import (
     MusicSearchReceipt,
     MusicSelectionReceipt,
     SkillReadReceipt,
+    SourceFramesReceipt,
+    PreviewReceipt,
     VideoRevisionReceipt,
     VoiceSearchReceipt,
     VoiceSelectionReceipt,
@@ -463,6 +465,8 @@ _RECEIPT_TYPES = {
     "voice_search": VoiceSearchReceipt,
     "voice_selection": VoiceSelectionReceipt,
     "skill_read": SkillReadReceipt,
+    "source_frames": SourceFramesReceipt,
+    "preview": PreviewReceipt,
 }
 
 

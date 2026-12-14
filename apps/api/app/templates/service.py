@@ -458,6 +458,8 @@ async def instantiate_template_record(
     name: str | None = None,
     slot_bindings: list[dict[str, Any]] | None = None,
     propagate_shared: bool = True,
+    creative_state=None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Instantiate a first-class CompositionTemplate into a real editable CompositionVersion in one atomic commit."""
     blueprint = template.blueprint or {}
@@ -691,6 +693,8 @@ async def instantiate_template_record(
         composition_id=composition_id,
         base_version_id=resolved_base_version_id,
         content=content_model,
+        creative_state=creative_state,
+        request_id=request_id,
         name=name or template.name or project.title or "Template Edit",
     )
     template.use_count = int(template.use_count or 0) + 1
@@ -714,6 +718,7 @@ async def instantiate_template_record(
         "template_id": str(template.id),
         "composition_id": str(composition.id),
         "version_id": str(version.id),
+        "content_digest": version.content_digest,
         "version": version.version,
         "duration_seconds": template.duration_seconds,
         "clip_count": clip_count,

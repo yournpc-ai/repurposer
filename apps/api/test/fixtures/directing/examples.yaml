@@ -1,0 +1,272 @@
+# 手写的参考输出。测试以原生 answer 的正文和参数提交，不能当作模型评分结果。
+first:
+  prose: |-
+    我想拍给第一次在 Loop Store 付款的人看。新版结账页有钱包按钮，但我觉得更动人的是下一屏那个小小的收据入口。钱付出去，凭据在哪儿，一眼就知道。
+
+    我把指针停在付款键上半拍，再让它按下去。到收据入口出现，音乐才舒展开。三份转写里有一份把月费说成了 42 美元，和方案页的 24 美元对不上，我会用对得上的那份。
+
+    [付款之后](#workbench:document/current)里，我把最从容的几秒留给了收据。开头那半拍犹豫，像你想让观众经历的感觉吗？哪里想换都可以说，整稿合意我就按它开剪。
+  awaiting_approval: true
+  document:
+    title: 付款之后
+    subtitle: 约 30 秒横屏 · 英文原声与同文字幕
+    content: |-
+      **00:00–00:03 · 手指悬住的一刻**
+
+      “Meet Loop Store.”（意译 · 认识一下 Loop Store。）
+
+      （画面 · 从新版结账页的 Pay with wallet 按钮起。指针从左下靠近，刚碰到字边就停住，先不按。）
+
+      声音 · 一个低音渐弱，留半拍，等观众也想知道接下来会怎样。
+
+      **00:03–00:09 · 钱花在哪里**
+
+      “Choose the Studio plan for twenty-four dollars a month.”（意译 · 选择每月 24 美元的 Studio 方案。）
+
+      （画面 · 回到方案页，先看 Studio。念到 twenty-four 时，周围套餐暗下，月费留在原位，眼睛顺着同一列向下找。）
+
+      声音 · 两个轻轻的琴音接上来，金额读完前不加别的声响。
+
+      **00:09–00:16 · 把刚才的动作做完**
+
+      “Continue to checkout.”（意译 · 继续结账。）
+
+      （画面 · 指针顺着这一列按下 Continue。换到新版结账页，指针继续朝钱包按钮移动。）
+
+      声音 · 一声轻触带过页面变化，原声不断。
+
+      “Select Pay with wallet.”（意译 · 选择钱包支付。）
+
+      （画面 · 回到开头的近景，指针掠过刚才停住的位置，念到 wallet 时按下去。）
+
+      声音 · 点击声接住最后一个词，琴音悬着，等结果。
+
+      **00:16–00:25 · 给人一份踏实**
+
+      “Once your payment is confirmed, you can view your receipt.”（意译 · 付款确认后就能查看收据。）
+
+      （画面 · 先读清 Payment confirmed。视野向下展开，念到 receipt，View receipt 刚好落在刚才按钮的位置。画面停在入口，不点开。）
+
+      声音 · 成功时响一声，和弦到收据出现才落稳。让人安静地看两秒。
+
+      **00:25–00:30 · 记住名字**
+
+      “Loop Store. A simpler way to pay.”（意译 · Loop Store，支付更简单。）
+
+      （画面 · 页面轻轻隐去，Loop Store 从收据入口原来的位置浮现，定住。最后一句只留原声和字幕。）
+
+      声音 · 尾音散去，留一拍安静。
+revision:
+  prose: |-
+    我把[付款之后](#workbench:document/current)的开头换成了付款成功后的那一眼。先看见收据入口，再从容地回去选方案。指针一路走到付款键，音乐也一直陪着它。
+
+    月费和钱包操作都保留了。结尾回到开头的构图，这次有时间读清收据在哪儿。这样从第一秒就让人心里有底，感觉对吗？你认可这版整稿后我再开剪。
+  awaiting_approval: true
+  document:
+    title: 付款之后
+    subtitle: 约 30 秒横屏 · 英文原声与同文字幕
+    content: |-
+      **00:00–00:03 · 先让人心里有底**
+
+      “Meet Loop Store.”（意译 · 认识一下 Loop Store。）
+
+      （画面 · 先借片尾的一眼。Payment confirmed 和下方的 View receipt 一起入画，视线顺着这两行字落在收据入口上。）
+
+      声音 · 两个轻柔的琴音从第一秒就响起，尾音带进下一幕。
+
+      **00:03–00:09 · 钱花在哪里**
+
+      “Choose the Studio plan for twenty-four dollars a month.”（意译 · 选择每月 24 美元的 Studio 方案。）
+
+      （画面 · 回到方案页，先看 Studio。念到 twenty-four 时，周围套餐暗下，月费留在原位，眼睛顺着同一列向下找。）
+
+      声音 · 两个轻轻的琴音接上来，金额读完前不加别的声响。
+
+      **00:09–00:16 · 顺手完成付款**
+
+      “Continue to checkout.”（意译 · 继续结账。）
+
+      （画面 · 指针顺着这一列按下 Continue。换到新版结账页，指针继续朝钱包按钮移动。）
+
+      声音 · 一声轻触带过页面变化，原声不断。
+
+      “Select Pay with wallet.”（意译 · 选择钱包支付。）
+
+      （画面 · 钱包按钮先露全。指针顺势落到 Pay with wallet，念到 wallet 时自然按下。）
+
+      声音 · 轻轻一点融进琴声，旋律继续向前。
+
+      **00:16–00:25 · 回到第一眼**
+
+      “Once your payment is confirmed, you can view your receipt.”（意译 · 付款确认后就能查看收据。）
+
+      （画面 · 回到开场的构图，先看 Payment confirmed。念到 receipt，周围信息淡下去，View receipt 留在熟悉的位置。停在入口，不点开。）
+
+      声音 · 开场的两个音再响一次，这回让第二个音多留两秒。
+
+      **00:25–00:30 · 记住名字**
+
+      “Loop Store. A simpler way to pay.”（意译 · Loop Store，支付更简单。）
+
+      （画面 · 页面轻轻隐去，Loop Store 从收据入口原来的位置浮现，定住。最后一句只留原声和字幕。）
+
+      声音 · 尾音散去，留一拍安静。
+english:
+  prose: |-
+    The line I’d build the film around is “you can view your receipt.” For someone paying for the first time, knowing where to find proof of payment can be the moment they relax. One take says $42. I’d use a take that matches the $24 monthly price on the Studio page.
+
+    In [After You Pay](#workbench:document/current), the last piano note lands when the receipt link comes into view. Would you let that moment linger, or put the accent on the click for a quicker feel? I’d let it linger. Tell me what you’d change, or give the whole script the go-ahead and I’ll start the cut.
+  awaiting_approval: true
+  document:
+    title: After You Pay
+    subtitle: About 30 seconds · Landscape · Original English audio with matching captions
+    content: |-
+      **00:00–00:03 · Start with the destination**
+
+      “Meet Loop Store.”
+
+      (Picture · Open on Payment confirmed. Ease back just far enough for View receipt to come into focus below it.)
+
+      Sound · Two soft piano notes. Let the second carry across the cut.
+
+      **00:03–00:09 · Show the commitment**
+
+      “Choose the Studio plan for twenty-four dollars a month.”
+
+      (Picture · Cut back to the plans. Hold Studio where the link just was. As we hear “twenty-four,” dim the other plans so the monthly price is easy to read.)
+
+      Sound · Keep the piano low under the price.
+
+      **00:09–00:16 · Follow one gesture**
+
+      “Continue to checkout.”
+
+      (Picture · Follow the pointer down to Continue. Carry its movement into the current checkout page.)
+
+      Sound · A soft tap bridges the cut.
+
+      “Select Pay with wallet.”
+
+      (Picture · Give the wallet button a moment in full view. The pointer settles on the label and clicks on “wallet.”)
+
+      Sound · Let the click fall between the notes.
+
+      **00:16–00:25 · Pay off the opening**
+
+      “Once your payment is confirmed, you can view your receipt.”
+
+      (Picture · Return to the opening composition. Hold on the confirmation, then let the rest of the page recede around View receipt. Stay on the link without opening it.)
+
+      Sound · Resolve the piano phrase on “receipt.” Leave two quiet seconds to find the link.
+
+      **00:25–00:30 · Leave a name behind**
+
+      “Loop Store. A simpler way to pay.”
+
+      (Picture · Fade the page away. Set Loop Store in the space the link occupied and hold it still.)
+
+      Sound · Let the voice finish alone.
+script_only:
+  prose: |-
+    照片里杯沿和标志恰好都有一道弧。我想沿着这条弧把视线从杯子带到名字。[一口晨光](#workbench:document/current)写好了，先停在文字稿。你觉得最后那声轻碰要不要也留白？
+  awaiting_approval: false
+  document:
+    title: 一口晨光
+    subtitle: 约 10 秒 · 无旁白 · 光影为创意示意
+    content: |-
+      **00:00–00:06 · 先认出杯沿**
+
+      无字。
+
+      （画面 · 从照片里截出白瓷杯沿的一小段弧。让一小块晨光沿弧滑过，慢慢退到整只杯子可见。停在杯沿最亮的一点。）
+
+      声音 · 衬一点清晨的鸟鸣，光停下时静一拍。
+
+      **00:06–00:10 · 让弧线留下名字**
+
+      屏幕字「弧光」
+
+      （画面 · 杯子淡去，标志里的弧线接在同一个位置。下方现出品牌名，安静停住。）
+
+      声音 · 一声很轻的瓷器相碰，余音自然散尽。
+clarified:
+  prose: |-
+    我想让人先看见书页上的光，再看清灯。这样轻触底座的动作有了一个结果，读到一半的那行字又看得清了。
+
+    [再读一页](#workbench:document/current)里，我只留了纸页的声音。你想把这一刻留得这么安静吗？可以直接说哪里要改，等你认可整稿，我就照着做。
+  pending_disposition: answer
+  awaiting_approval: true
+  document:
+    title: 再读一页
+    subtitle: 约 10 秒 · 无旁白 · 按产品描述构思的画面示意
+    content: |-
+      **00:00–00:04 · 看清刚才读到的地方**
+
+      无字。
+
+      （画面 · 书页暗在前景，指尖碰到底座。灯带亮起，纸上原先看不清的一行字浮出来，视线跟着指尖落到行尾。）
+
+      声音 · 只听见手指抚过纸面的细响。
+
+      **00:04–00:10 · 让夜晚多出一页**
+
+      屏幕字「微光 · 再读一页」
+
+      （画面 · 书页翻起，露出后方的整盏灯。纸落平，灯带留在画面上方，片名落在下方的暗处。）
+
+      声音 · 翻页声散去，最后两秒留白。
+mixed:
+  prose: |-
+    我会把最重要的一拍留给付款之后。新版结账画面有钱包选项，成功画面还有收据入口。让第一次购买的人看到钱付出去以后去哪儿查，我觉得这比再讲一次付款有多方便更让人放心。
+
+    方案页写的是每月 24 美元。有一份转写说成了 42，我会排除它，也不把只显示银行卡的旧画面剪进来。另外两份都和方案页一致，先按这个版本排。
+
+    [这一笔，有着落](#workbench:document/current)里我想让音乐到收据出现才落稳。你喜欢这一下留给收据吗？也可以告诉我哪里想换，等整稿确认我再动手剪。
+  awaiting_approval: true
+  document:
+    title: 这一笔，有着落
+    subtitle: 约 16 秒 · 英文原声与同文字幕 · 指针为演示示意
+    content: |-
+      **00:00–00:05 · 让人先看清金额**
+
+      “Meet Loop Store.”（意译 · 认识一下 Loop Store。）
+
+      （画面 · 从品牌名开始，字渐隐，原来名字所在的地方露出方案页上的 Studio。）
+
+      声音 · 两个很轻的琴音拉开距离。
+
+      “Choose the Studio plan for twenty-four dollars a month.”（意译 · 选择每月 24 美元的 Studio 方案。）
+
+      （画面 · 沿着 Studio 这行移到月费，念到 twenty-four 时停住，让金额和计费周期一起留在眼前。）
+
+      声音 · 读金额时把琴声收轻。
+
+      **00:05–00:08 · 从方案走到钱包**
+
+      “Continue to checkout.”（意译 · 继续结账。）
+
+      （画面 · 沿着刚才的视线切到新版结账画面，钱包选项先完整露出来。）
+
+      声音 · 不断句，前一个音延到下一幅画面。
+
+      “Select Pay with wallet.”（意译 · 选择钱包支付。）
+
+      （画面 · 示意指针滑向 Pay with wallet，落在 wallet 上，轻点一下。）
+
+      声音 · 点击声跟在最后一个词后。
+
+      **00:08–00:13 · 让结果留得住**
+
+      “Once your payment is confirmed, you can view your receipt.”（意译 · 付款确认后就能查看收据。）
+
+      （画面 · 成功画面接住点击，先看 Payment confirmed。听到 receipt，视线移向 View receipt，停在入口，不打开。）
+
+      声音 · 琴声在入口出现时落稳，给人留一点找字的时间。
+
+      **00:13–00:16 · 把这份安心交给品牌**
+
+      “Loop Store. A simpler way to pay.”（意译 · Loop Store，支付更简单。）
+
+      （画面 · 入口淡出，Loop Store 在原位显现。保持静止，让最后一行字幕读完。）
+
+      声音 · 留下原声，音乐自然散去。

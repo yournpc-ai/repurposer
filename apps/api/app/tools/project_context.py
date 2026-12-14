@@ -20,6 +20,7 @@ from app.agents.tool_loop import ContextSnapshot
 from app.models.database import AsyncSessionLocal
 from app.models.schemas import AssetStatus, AssetType
 from app.models.tables import Asset, Composition, CompositionVersion, Conversation, PageReading, Project, SourceSnapshot
+from app.tools.material_evidence import accessible_asset, asset_record
 from app.tools.music.beats import working_audio_profile_summary
 from app.tools.world import normalize_page_url
 
@@ -44,19 +45,28 @@ def source_context(snapshot: Any) -> dict[str, Any]:
         "duration_ticks": snapshot.duration_ticks,
         "origin_project_id": str(snapshot.origin_project_id) if snapshot.origin_project_id else None,
     }
+    if getattr(snapshot, "asset_id", None):
+        resource["asset_id"] = str(snapshot.asset_id)
     if meta.get("reference_role"):
-        resource.update(reference_role=meta["reference_role"], asset_id=str(snapshot.asset_id))
+        resource["reference_role"] = meta["reference_role"]
+    if snapshot.kind in {"audio", "video"}:
+        resource["word_count"] = len(meta.get("words") or [])
+        resource["has_transcript"] = bool(meta.get("transcript"))
+    if captured := getattr(snapshot, "captured_at", None):
+        resource["captured_at"] = captured.isoformat()
     if snapshot.kind == "web":
         from app.tools.video.design import recapturable_web_elements
         from app.tools.video.preparation import frozen_source_lines
 
+        lines = frozen_source_lines(snapshot)
         resource.update({
+            "line_count": len(lines),
             "brand_colors": {k: v for k, v in (meta.get("css_facts") or {}).items()
                              if k in {"canvas_bg", "surface_bg", "accent_colors"}},
             "canonical_url": meta.get("canonical_url"),
             "citable_lines": [
                 {key: line.get(key) for key in ("line_id", "kind", "text") if line.get(key) is not None}
-                for line in frozen_source_lines(snapshot)[:24]
+                for line in lines[:24]
             ],
             "views": [
                 {
@@ -117,7 +127,12 @@ def render_resources(resources: list[tuple[str, dict[str, Any]]]) -> ContextSnap
         seen.add(key)
         text = json.dumps({"resource_key": key, **resource}, ensure_ascii=False, default=str)
         if len(text) > MAX_RESOURCE_CHARS or used + len(text) + 2 > MAX_CONTEXT_CHARS - 8_000:
-            if resource.get("snapshot_id"):
+            if resource.get("kind") == "asset":
+                projections.append((key + ":summary", {
+                    **{k: resource[k] for k in ("kind", "asset_id", "name", "type", "status", "scope", "reference_role")
+                       if k in resource}, "evidence": {"status": "omitted"},
+                }))
+            elif resource.get("snapshot_id"):
                 projections.append((key + ":summary", {
                     k: resource[k] for k in ("kind", "snapshot_id", "duration_ticks", "canonical_url",
                                              "view_id", "width", "height", "web_snapshot_id", "reference_role", "asset_id") if k in resource
@@ -128,7 +143,8 @@ def render_resources(resources: list[tuple[str, dict[str, Any]]]) -> ContextSnap
         projections.append((key, resource))
         sections.append(text)
         used += len(text) + 2
-        keys.add(key)
+        if not (resource.get("evidence") or {}).get("truncated"):
+            keys.add(key)
     if omitted:
         # Bound even an exceptionally large project's omitted-resource catalog.
         catalog = json.dumps({"omitted_resource_count": len(omitted), "omitted": omitted[:8]}, ensure_ascii=False)
@@ -203,7 +219,8 @@ async def settled_skill_read_receipts(
     return merge_skill_read_receipts([item["receipt"] for item in items])
 
 
-async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_reference: dict | None = None) -> ContextSnapshot:
+async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_reference: dict | None = None,
+                               mentioned_asset_ids: set[UUID] | None = None) -> ContextSnapshot:
     project = await db.scalar(select(Project).where(Project.id == project_id, Project.user_id == owner_id))
     if project is None:
         raise PermissionError("project context is not accessible")
@@ -285,8 +302,9 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             "receipt_contains_media": False,
             "note": "此回执证明此前读取过资源，但本身不含媒体。使用本次请求其他位置附上的实际媒体，只有证据缺失或不足时才读取预览。",
         }))
-    assets = (await db.scalars(select(Asset).where(Asset.project_id == project_id, Asset.user_id == owner_id)
-                               .order_by(Asset.created_at))).all()
+    assets = (await db.scalars(select(Asset).where(
+        accessible_asset(owner_id, project_id, library_ids=mentioned_asset_ids or ()),
+    ).order_by(Asset.created_at, Asset.id))).all()
     from app.pipeline.assets import asset_text_content
     for asset in assets:
         # Opportunistically auto-discovered subpages that failed capture are noise
@@ -298,16 +316,9 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             and (asset.meta or {}).get("discovered_from")
         ):
             continue
-        # Material content is available without manufacturing a new reading.
-        text = asset_text_content(asset)
         entry = {
-            "kind": "asset", "asset_id": str(asset.id), "type": getattr(asset.type, "value", asset.type),
-            "name": asset.title or asset.display_name, "status": getattr(asset.processing_status, "value", asset.processing_status),
-            "text": text if asset.processing_status == AssetStatus.COMPLETED else "",
-            "edited_text": asset.edited_transcript,
-            "url": (asset.meta or {}).get("capture_url"),
+            "kind": "asset", **asset_record(asset),
             "captured_view_count": len((asset.meta or {}).get("shots") or []),
-            "language": (asset.meta or {}).get("language"),
         }
         if profile := (asset.meta or {}).get("audio_profile"):
             entry["audio_profile"] = working_audio_profile_summary(profile, window_seconds=45.0, limit=12)
@@ -316,6 +327,7 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
         resources.append((f"asset:{asset.id}", entry))
     snapshots = (await db.scalars(
         select(SourceSnapshot).outerjoin(Asset, SourceSnapshot.asset_id == Asset.id)
+        .where(~SourceSnapshot.meta.has_key("proposal_frame"))
         .where(SourceSnapshot.owner_id == owner_id, or_(
             (Asset.project_id == project_id) & (Asset.user_id == owner_id),
             SourceSnapshot.origin_project_id == project_id,
@@ -329,7 +341,7 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
         ))
         .order_by(SourceSnapshot.captured_at)
     )).all()
-    text_seats: dict[str, UUID] = {}
+    frozen_text: dict[UUID, str] = {}
     snapshot_by_asset: dict[UUID, UUID] = {}
     snapshot_by_url: dict[str, UUID] = {}
     from app.tools.video.preparation import frozen_source_lines
@@ -337,12 +349,15 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
     audio_ids = [s.id for s in snapshots if s.kind == "audio" and s.origin_project_id == project_id]
     alignments = {}
     if audio_ids:
-        for key, identity, status, text_prefix in await db.execute(select(
+        for key, identity, status, text_prefix, length in await db.execute(select(
             NarrationAlignment.audio_snapshot_id, NarrationAlignment.id, NarrationAlignment.status,
-            func.left(NarrationAlignment.text, 160),
+            func.left(NarrationAlignment.text, 160), func.length(NarrationAlignment.text),
         ).where(NarrationAlignment.owner_id == owner_id, NarrationAlignment.audio_snapshot_id.in_(audio_ids))
          .order_by(NarrationAlignment.created_at)):
-            alignments[key] = {"alignment_id": str(identity), "status": status, "text": text_prefix}
+            alignments[key] = {
+                "alignment_id": str(identity), "status": status, "layer": "alignment_script",
+                "text": text_prefix, "total_chars": length, "truncated": length > len(text_prefix),
+            }
     for snapshot in snapshots:
         resource = source_context(snapshot)
         if snapshot.id in alignments:
@@ -357,26 +372,25 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             canonical_url = (snapshot.meta or {}).get("canonical_url")
             if canonical_url:
                 snapshot_by_url[normalize_page_url(canonical_url)] = snapshot.id
-            text = "".join("\n".join(line["text"] for line in lines).split())
+            text = " ".join("\n".join(line["text"] for line in lines).split())
             if text:
-                text_seats.setdefault(text, snapshot.id)
+                frozen_text[snapshot.id] = text
+    # A matching URL or shared wording alone never establishes provenance.
+    web_text = {str(a.id): asset_text_content(a) for a in assets if a.type == AssetType.WEB_PAGE}
     for _, resource in resources:
-        if resource.get("kind") not in {"web_page", "asset"}:
+        if resource.get("type") == AssetType.WEB_PAGE:
+            snapshot_id = snapshot_by_asset.get(UUID(resource["asset_id"]))
+            body = web_text[resource["asset_id"]]
+        elif resource.get("kind") == "web_page":
+            snapshot_id = snapshot_by_url.get(normalize_page_url(resource["url"]))
+            body = resource["text"]
+        else:
             continue
-        snapshot_id = None
-        if resource.get("kind") == "asset" and resource.get("asset_id"):
-            snapshot_id = snapshot_by_asset.get(UUID(str(resource["asset_id"])))
-        url = resource.get("url")
-        if snapshot_id is None and url:
-            snapshot_id = snapshot_by_url.get(normalize_page_url(str(url)))
-        if snapshot_id is None and resource.get("text"):
-            normalized = "".join(str(resource["text"]).split())
-            snapshot_id = text_seats.get(normalized)
-        if snapshot_id is not None:
-            resource["text"] = ""
-            resource["edited_text"] = None
+        if snapshot_id is not None and body and " ".join(body.split()) == frozen_text.get(snapshot_id):
             resource["text_snapshot_id"] = str(snapshot_id)
-            resource["text_projection"] = "deduplicated; snapshot citable_lines are the semantic text seat"
+            resource.pop("text", None)
+            if resource.get("evidence", {}).get("status") == "available":
+                resource["evidence"] = {"status": "see_snapshot", "snapshot_id": str(snapshot_id)}
     counts = dict(Counter(resource["kind"] for _, resource in resources))
     from app.models.schemas import Brief, BriefSlotSource
 
@@ -390,6 +404,8 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
             if item.value and item.source == BriefSlotSource.USER_STATED
         ],
     }))
+    # Reserve the catalog before large page bodies compete for the context budget.
+    resources.sort(key=lambda item: item[1]["kind"] == "web_page")
     snapshot = render_resources(resources)
     logger.info("project_context_loaded", project_id=str(project_id),
                 resources=dict(Counter(resource["kind"] for _, resource in resources)),
@@ -397,9 +413,15 @@ async def load_project_context(db, *, project_id: UUID, owner_id: UUID, skill_re
     return snapshot
 
 
-def project_context_reader(project_id: UUID, owner_id: UUID, skill_reference: dict | None = None):
+def project_context_reader(
+    project_id: UUID, owner_id: UUID, skill_reference: dict | None = None,
+    *, mentioned_asset_ids: set[UUID] | None = None,
+):
     """A fresh session sees tool writes committed outside the Chat transaction."""
     async def read() -> ContextSnapshot:
         async with AsyncSessionLocal() as db:
-            return await load_project_context(db, project_id=project_id, owner_id=owner_id, skill_reference=skill_reference)
+            return await load_project_context(
+                db, project_id=project_id, owner_id=owner_id, skill_reference=skill_reference,
+                mentioned_asset_ids=mentioned_asset_ids,
+            )
     return read

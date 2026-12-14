@@ -10,6 +10,7 @@ import { RotateCcw, TriangleAlert } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button-clean"
 import type { FailureCheckpoint } from "@/components/chat/domainTypes"
 import { cn } from "@/lib/utils"
+import { AssistantText } from "./AssistantText"
 
 export function MetaRow({
   icon,
@@ -98,7 +99,9 @@ export function FailureCheckpointCard({
           className="mt-0.5 size-4 shrink-0 text-destructive"
         />
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="text-sm leading-relaxed text-foreground">{text}</p>
+          <div className="text-sm leading-relaxed text-foreground">
+            {text.includes("#workbench:version/") ? <AssistantText text={text} hydrated /> : text}
+          </div>
           {showPreservedNote ? (
             <p className="text-xs text-muted-foreground">
               {t("chat.checkpoint.preservedNote")}

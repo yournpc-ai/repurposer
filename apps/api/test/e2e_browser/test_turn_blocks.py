@@ -18,6 +18,8 @@ pytestmark = [pytest.mark.e2e_browser, pytest.mark.asyncio]
 
 async def settled_pixels(page, article):
     await article.scroll_into_view_if_needed()
+    # The model chooser can mount after history.
+    await expect(page.locator('[data-slot="chat-composer"] .ui-mdpc__name')).to_be_visible()
     await article.evaluate("""async el => {
         await document.fonts.ready;
         await Promise.allSettled(document.getAnimations()
@@ -28,10 +30,16 @@ async def settled_pixels(page, article):
     await expect(bar).to_have_css("transform", "none")
     # Chromium can retain a separate compositor layer for one paint after the
     # ActionBar finishes moving. Compare only settled, consecutive paints.
+    # This comparison is about the journal and its controls. The composer's
+    # decorative snowfall has its own perpetual animation, even at rest.
+    style = '[data-slot="chat-composer"] [aria-hidden="true"]:has(> canvas) { visibility: hidden !important; }'
+    # Keep the header's translucent button corners on the same compositing
+    # path before and after navigation. Still compare every viewport pixel.
+    style += ' [data-slot="studio-header"] .ui-buttonc { transform: translateZ(0); }'
     previous = None
     for _ in range(12):
         await article.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
-        current = await page.screenshot(caret="hide")
+        current = await page.screenshot(caret="hide", style=style)
         if previous == current:
             return current
         previous = current
@@ -274,11 +282,22 @@ async def test_pure_thinking_freezes_at_first_text_and_survives_reload(studio, m
     first_text, finish = asyncio.Event(), asyncio.Event()
     provider = studio.llm.generate_stream_with_tools
 
+    from app.chat.routes import TurnStream
+
     async def gated(**kwargs):
         await first_text.wait()
-        result = await provider(**kwargs)
-        await finish.wait()
-        return result
+        return await provider(**kwargs)
+
+    # A provider fragment still has no seat until the terminal call is known.
+    # Hold after the production stream has published its first persisted reply.
+    refresh = TurnStream.refresh
+
+    async def hold_final(stream, *args, **kwargs):
+        await refresh(stream, *args, **kwargs)
+        if kwargs.get("current_only") and stream.partial_id:
+            await finish.wait()
+
+    monkeypatch.setattr(TurnStream, "refresh", hold_final)
 
     monkeypatch.setattr(studio.llm, "generate_stream_with_tools", gated)
     studio.script(tool("answer", {}, "The footage is ready."))
@@ -291,14 +310,15 @@ async def test_pure_thinking_freezes_at_first_text_and_survives_reload(studio, m
         await expect(article).to_have_attribute("data-turn-status", "streaming_final")
         await expect(article.get_by_text("The footage is ready.", exact=True)).to_be_visible()
         fold = article.locator('[data-slot="work-fold"]')
-        label = await fold.inner_text()
-        assert label.startswith("Worked for ")
-        await expect(fold.locator("button, [aria-expanded], svg")).to_have_count(0)
+        await expect(article.locator(".ui-thinkc__time")).to_have_count(0)
+        await expect(fold).to_have_count(0)  # no work items means no empty Worked
         await studio.page.reload()
-        await expect(fold).to_have_text(label)
+        await expect(article.get_by_text("The footage is ready.", exact=True)).to_be_visible()
+        await expect(fold).to_have_count(0)
     finally:
         first_text.set()
         finish.set()
     await expect(article).to_have_attribute("data-turn-status", "completed")
     await studio.page.reload()
-    await expect(fold).to_have_text(label)
+    await expect(article.get_by_text("The footage is ready.", exact=True)).to_be_visible()
+    await expect(fold).to_have_count(0)

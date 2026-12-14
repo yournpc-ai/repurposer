@@ -202,6 +202,13 @@ export async function downloadFile(
   url: string | null | undefined,
   filename: string
 ): Promise<void> {
+  if (url?.startsWith("blob:")) {
+    const anchor = document.createElement("a")
+    anchor.href = url
+    anchor.download = filename
+    anchor.click()
+    return
+  }
   const absolute = toAbsoluteUrl(url)
   if (!absolute) return
   // Public object-storage downloads use direct navigation, not a CORS fetch:

@@ -1,7 +1,6 @@
 "use client"
 
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -11,7 +10,12 @@ import {
   type ReactNode,
 } from "react"
 
+import { useTranslation } from "react-i18next"
+import { toast } from "sonner"
+
+import type { DirectorScriptBlock } from "@/components/chat/domainTypes"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { WorkbenchContext } from "./workbench-context-key"
 import type { ChatMention } from "@/lib/mentions"
 import {
   fetchProjectWorkbench,
@@ -31,6 +35,7 @@ export type WorkbenchArtifact =
       key: string
       kind: "output"
       outputId: string
+      followHead?: boolean
       title?: string
       selectRegion?: boolean
       seekSeconds?: number
@@ -40,6 +45,7 @@ export type WorkbenchArtifact =
       key: string
       kind: "version"
       versionId: string
+      pinned?: boolean
       title?: string
       startSeconds?: number
       endSeconds?: number
@@ -56,15 +62,7 @@ export type WorkbenchArtifact =
       skillVersionId: string
       title?: string
     }
-  | {
-      key: string
-      kind: "markdown"
-      id: string
-      title: string
-      content: string
-      subtitle?: string
-      awaitingApproval?: boolean
-    }
+  | (RegisteredMarkdownDocument & { key: string; kind: "markdown" })
   | {
       key: "sounds"
       kind: "sounds"
@@ -87,12 +85,25 @@ export type WorkbenchOpenTarget =
   | { tab: "sounds"; title?: string }
   | { tab: "document"; documentId: string; title?: string }
 
-export interface RegisteredMarkdownDocument {
+export interface RegisteredMarkdownDocument extends Pick<DirectorScriptBlock, "frames" | "frame_quotes" | "review_scope"> {
   id: string
   title: string
   subtitle?: string
   content: string
   awaitingApproval?: boolean
+}
+
+export function scriptDocument(block: DirectorScriptBlock): RegisteredMarkdownDocument {
+  return {
+    id: block.id,
+    title: block.title,
+    subtitle: block.subtitle ?? undefined,
+    content: block.content,
+    awaitingApproval: block.awaiting_approval,
+    frames: block.frames,
+    frame_quotes: block.frame_quotes,
+    review_scope: block.review_scope,
+  }
 }
 
 export interface WorkbenchContextValue {
@@ -110,7 +121,6 @@ export interface WorkbenchContextValue {
   activateArtifact: (key: string) => void
   /** Selections exposed to viewers and the shared composer. */
   activeTab: WorkbenchTab
-  selectedVersionId: string | null
   selectedOutputId: string | null
   selectedAssetId: string | null
   selectedSkillVersionId: string | null
@@ -118,7 +128,6 @@ export interface WorkbenchContextValue {
   closeWorkbench: () => void
   toggleWorkbench: () => void
   setActiveTab: (tab: WorkbenchTab) => void
-  setSelectedVersionId: (id: string | null) => void
   setSelectedOutputId: (id: string | null) => void
   setSelectedAssetId: (id: string | null) => void
   setSelectedSkillVersionId: (id: string | null) => void
@@ -132,14 +141,14 @@ export interface WorkbenchContextValue {
   /** Send a chat message from a side-pane action button. Returns true if delivered. */
   sendChatMessage?: (message: string) => boolean
   /** Register a markdown document block so inline #workbench:document/<id> links resolve cleanly. */
+  documentIds?: ReadonlySet<string>
+  documents?: ReadonlyMap<string, RegisteredMarkdownDocument>
   registerDocument?: (doc: RegisteredMarkdownDocument) => void
   /** Inject a mention (+ optional region selection) into the active composer. */
   registerTextHandler: (handler: ((text: string) => void) | null) => void
   citeText: (text: string) => boolean
   citeMention: (mention: ChatMention) => boolean
 }
-
-const WorkbenchContext = createContext<WorkbenchContextValue | null>(null)
 
 export function useOptionalWorkbench(): WorkbenchContextValue | null {
   return useContext(WorkbenchContext)
@@ -229,24 +238,26 @@ function pickPrimaryArtifact(data: WorkbenchData | null): WorkbenchArtifact | nu
   const headVersionId =
     headComp?.current_version_id ?? headComp?.versions[0]?.version_id ?? null
 
-  // Prefer the rendered 1080p MP4 matching the current head, or the latest delivered video.
+  // A previous delivery must never mask an updated, playable draft.
   const playableOutputs = data.outputs.filter((o) =>
     hasPlayableVideoOutput(o.files),
   )
   const headOutput =
-    (headVersionId
+    headVersionId
       ? playableOutputs.find((o) => o.composition_version_id === headVersionId)
-      : null) ?? playableOutputs[0] ?? null
+      : playableOutputs[0]
 
   if (headOutput) {
     return {
       key: `output:${headOutput.id}`,
       kind: "output",
       outputId: headOutput.id,
+      followHead: true,
       title: headComp?.name ?? undefined,
     }
   }
-  if (headVersionId) {
+  const head = headComp?.versions.find((v) => v.version_id === headVersionId)
+  if (headVersionId && head && head.duration_seconds > 0) {
     return {
       key: `version:${headVersionId}`,
       kind: "version",
@@ -254,6 +265,7 @@ function pickPrimaryArtifact(data: WorkbenchData | null): WorkbenchArtifact | nu
       title: headComp?.name ?? undefined,
     }
   }
+  if (data.documents?.length) return null
   const visualAsset = data.assets.find(
     (a) =>
       a.file_url &&
@@ -268,6 +280,28 @@ function pickPrimaryArtifact(data: WorkbenchData | null): WorkbenchArtifact | nu
     }
   }
   return null
+}
+
+function compositionForVersion(data: WorkbenchData | null, id: string) {
+  return data?.compositions.find((comp) =>
+    comp.current_version_id === id || comp.versions.some((v) => v.version_id === id),
+  )
+}
+
+function followDraft(artifact: WorkbenchArtifact, data: WorkbenchData) {
+  const id = artifact.kind === "version" && !artifact.pinned
+    ? artifact.versionId
+    : artifact.kind === "output" && artifact.followHead
+      ? data.outputs.find((o) => o.id === artifact.outputId)?.composition_version_id
+      : null
+  if (!id) return artifact
+  const comp = compositionForVersion(data, id)
+  const head = comp?.current_version_id
+  if (!head || id === head) return artifact
+  return {
+    key: `version:${head}`, kind: "version" as const, versionId: head,
+    title: comp.name ?? undefined,
+  }
 }
 
 function artifactToTab(artifact: WorkbenchArtifact | null): WorkbenchTab {
@@ -299,6 +333,7 @@ export function WorkbenchProvider({
   onCiteMention?: (mention: ChatMention) => void
   children: ReactNode
 }) {
+  const { t } = useTranslation()
   const [workbench, setWorkbench] = useState<WorkbenchData | null>(initialData)
   const [loading, setLoading] = useState(initialData == null)
   const [isOpen, setIsOpen] = useState(defaultOpen)
@@ -349,12 +384,6 @@ export function WorkbenchProvider({
       sessionStorage.setItem(paneStorageKey, JSON.stringify({ open: isOpen, artifacts: openArtifacts, active: activeArtifactKey }))
     } catch { /* Storage is optional in a private browsing session. */ }
   }, [paneStorageKey, restored, isOpen, openArtifacts, activeArtifactKey])
-  const [selectedVersionId, setSelectedVersionIdState] = useState<string | null>(
-    () =>
-      initialData?.compositions[0]?.current_version_id ??
-      initialData?.compositions[0]?.versions[0]?.version_id ??
-      null,
-  )
   const [selectedOutputId, setSelectedOutputIdState] = useState<string | null>(
     () => initialData?.outputs[0]?.id ?? null,
   )
@@ -386,7 +415,15 @@ export function WorkbenchProvider({
   const mentionHandlerRef = useRef<((mention: ChatMention) => void) | null>(null)
   const textRef = useRef<((text: string) => void) | null>(null)
   const sendHandlerRef = useRef<((message: string) => void) | null>(null)
-  const documentsRef = useRef<Map<string, RegisteredMarkdownDocument>>(new Map())
+  const documentsRef = useRef(new Map<string, RegisteredMarkdownDocument>())
+  const [liveDocuments, setLiveDocuments] = useState(documentsRef.current)
+  const documents = useMemo(() => {
+    const docs = new Map<string, RegisteredMarkdownDocument>()
+    for (const block of workbench?.documents ?? []) docs.set(block.id, scriptDocument(block))
+    for (const [id, doc] of liveDocuments) docs.set(id, doc)
+    return docs
+  }, [workbench?.documents, liveDocuments])
+  const documentIds = useMemo(() => new Set(documents.keys()), [documents])
   const registerTextHandler = useCallback(
     (handler: ((text: string) => void) | null) => {
       textRef.current = handler
@@ -406,7 +443,14 @@ export function WorkbenchProvider({
     return true
   }, [])
   const registerDocument = useCallback((doc: RegisteredMarkdownDocument) => {
-    documentsRef.current.set(doc.id, doc)
+    // A delivery can register and open its link in the same event.
+    const previous = documentsRef.current.get(doc.id)
+    if (previous && previous.content === doc.content && previous.title === doc.title &&
+        previous.subtitle === doc.subtitle && previous.frames === doc.frames &&
+        previous.frame_quotes === doc.frame_quotes && previous.review_scope === doc.review_scope &&
+        previous.awaitingApproval === doc.awaitingApproval) return
+    documentsRef.current = new Map(documentsRef.current).set(doc.id, doc)
+    setLiveDocuments(documentsRef.current)
     setOpenArtifacts((prev) => {
       const idx = prev.findIndex(
         (a) => a.kind === "markdown" && a.id === doc.id,
@@ -414,21 +458,10 @@ export function WorkbenchProvider({
       if (idx < 0) return prev
       const current = prev[idx]
       if (current.kind !== "markdown") return prev
-      if (
-        current.title === doc.title &&
-        current.subtitle === doc.subtitle &&
-        current.content === doc.content &&
-        current.awaitingApproval === doc.awaitingApproval
-      ) {
-        return prev
-      }
       const next = [...prev]
       next[idx] = {
         ...current,
-        title: doc.title,
-        subtitle: doc.subtitle,
-        content: doc.content,
-        awaitingApproval: doc.awaitingApproval,
+        ...doc,
       }
       return next
     })
@@ -446,21 +479,6 @@ export function WorkbenchProvider({
   workbenchRef.current = workbench
 
   const hydrateDefaults = useCallback((data: WorkbenchData) => {
-    const latestVersion =
-      data.compositions[0]?.current_version_id ??
-      data.compositions[0]?.versions[0]?.version_id ??
-      null
-    setSelectedVersionIdState((prev) => {
-      if (
-        prev &&
-        data.compositions.some((c) =>
-          c.versions.some((v) => v.version_id === prev),
-        )
-      ) {
-        return prev
-      }
-      return latestVersion
-    })
     setSelectedOutputIdState((prev) => {
       if (prev && data.outputs.some((o) => o.id === prev)) return prev
       return data.outputs[0]?.id ?? null
@@ -485,20 +503,24 @@ export function WorkbenchProvider({
     })
   }, [])
 
+  const request = useRef(0)
   const refresh = useCallback(async () => {
+    const seq = ++request.current
     try {
       const data = await fetchProjectWorkbench(projectId)
+      if (seq !== request.current) return
       setWorkbench(data)
       hydrateDefaults(data)
     } catch {
       // Best-effort refresh; keep previous projection visible
     } finally {
-      setLoading(false)
+      if (seq === request.current) setLoading(false)
     }
   }, [projectId, hydrateDefaults])
 
   useEffect(() => {
     if (initialData) {
+      ++request.current
       setWorkbench(initialData)
       hydrateDefaults(initialData)
       setLoading(false)
@@ -507,6 +529,23 @@ export function WorkbenchProvider({
     setLoading(true)
     void refresh()
   }, [projectId, initialData, hydrateDefaults, refresh])
+
+  useEffect(() => {
+    const sync = () => { if (document.visibilityState === "visible") void refresh() }
+    window.addEventListener("focus", sync)
+    return () => window.removeEventListener("focus", sync)
+  }, [refresh])
+
+  useEffect(() => {
+    if (!restored || !workbench) return
+    const updated = openArtifacts.map((item) => followDraft(item, workbench))
+    if (updated.every((item, i) => item === openArtifacts[i])) return
+    const active = updated[openArtifacts.findIndex((item) => item.key === activeArtifactKey)]
+    if (active?.kind === "version") {
+      setActiveArtifactKey(active.key)
+    }
+    setOpenArtifacts([...new Map(updated.map((item) => [item.key, item])).values()])
+  }, [restored, workbench, openArtifacts, activeArtifactKey])
 
   // Poll every 3s ONLY while active_jobs.length > 0 (zero polling when idle).
   const hasActiveJobs = (workbench?.active_jobs.length ?? 0) > 0
@@ -520,6 +559,16 @@ export function WorkbenchProvider({
 
   const openArtifact = useCallback((artifact: WorkbenchArtifact) => {
     setIsOpen(true)
+    if (artifact.kind === "version") {
+      // An explicit historical version (including a timed citation) stays put
+      // across refreshes. Opening the current draft resumes following edits.
+      const comp = compositionForVersion(workbenchRef.current, artifact.versionId)
+      artifact = { ...artifact, pinned: artifact.pinned ?? (
+        artifact.startSeconds != null || Boolean(comp && comp.current_version_id !== artifact.versionId)
+      ) }
+    } else if (artifact.kind === "output") {
+      artifact = { ...artifact, followHead: artifact.followHead ?? false }
+    }
     setOpenArtifacts((prev) => {
       const idx = prev.findIndex((item) => item.key === artifact.key)
       if (idx >= 0) {
@@ -538,18 +587,7 @@ export function WorkbenchProvider({
       // should update that composition's tab in place rather than spawning two
       // identical-looking tabs.
       if (artifact.kind === "version") {
-        const comps = workbenchRef.current?.compositions ?? []
-        const compIdOf = (versionId: string): string | null => {
-          for (const comp of comps) {
-            if (
-              comp.current_version_id === versionId ||
-              comp.versions.some((v) => v.version_id === versionId)
-            ) {
-              return comp.composition_id
-            }
-          }
-          return null
-        }
+        const compIdOf = (id: string) => compositionForVersion(workbenchRef.current, id)?.composition_id
         const targetCompId = compIdOf(artifact.versionId)
         const sameCompIdx = prev.findIndex((item) => {
           if (item.kind !== "version") return false
@@ -572,9 +610,6 @@ export function WorkbenchProvider({
 
     if (artifact.kind === "output") {
       setSelectedOutputIdState(artifact.outputId)
-      setSelectedVersionIdState(null)
-    } else if (artifact.kind === "version") {
-      setSelectedVersionIdState(artifact.versionId)
     } else if (artifact.kind === "asset") {
       setSelectedAssetIdState(artifact.assetId)
     } else if (artifact.kind === "skill") {
@@ -640,7 +675,7 @@ export function WorkbenchProvider({
       if (!target) {
         setIsOpen(true)
         setOpenArtifacts((prev) => {
-          if (prev.length > 0) return prev
+          if (prev.length > 0 || workbenchRef.current?.documents?.length || documentsRef.current.size) return prev
           const primary = pickPrimaryArtifact(workbenchRef.current)
           if (primary) {
             setActiveArtifactKey(primary.key)
@@ -744,25 +779,20 @@ export function WorkbenchProvider({
         return
       }
       if (target.tab === "document") {
-        const doc = documentsRef.current.get(target.documentId)
+        const doc = documentsRef.current.get(target.documentId) ?? documents.get(target.documentId)
         if (doc) {
           openArtifact({
             key: `document:${doc.id}`,
             kind: "markdown",
-            id: doc.id,
-            title: doc.title,
-            subtitle: doc.subtitle,
-            content: doc.content,
-            awaitingApproval: doc.awaitingApproval,
+            ...doc,
           })
           return
         }
-        const existingKey = `document:${target.documentId}`
-        setActiveArtifactKey(existingKey)
-        setIsOpen(true)
+        setIsOpen(false)
+        toast.error(t("workbench.missingDocument"))
       }
     },
-    [openArtifact, resolveDefaultArtifactForTab, selectedSkillVersionId],
+    [documents, openArtifact, resolveDefaultArtifactForTab, selectedSkillVersionId, t],
   )
 
   const closeWorkbench = useCallback(() => setIsOpen(false), [])
@@ -772,7 +802,7 @@ export function WorkbenchProvider({
       const next = !prev
       if (next) {
         setOpenArtifacts((existing) => {
-          if (existing.length > 0) return existing
+          if (existing.length > 0 || workbenchRef.current?.documents?.length || documentsRef.current.size) return existing
           const primary = pickPrimaryArtifact(workbenchRef.current)
           if (primary) {
             setActiveArtifactKey(primary.key)
@@ -792,32 +822,6 @@ export function WorkbenchProvider({
       else setIsOpen(true)
     },
     [openArtifact, resolveDefaultArtifactForTab],
-  )
-
-  const setSelectedVersionId = useCallback(
-    (id: string | null) => {
-      setSelectedVersionIdState(id)
-      if (!id) return
-      // Replace the active version tab in-place when switching versions inside the player
-      setOpenArtifacts((prev) => {
-        const activeIdx = prev.findIndex((a) => a.key === activeArtifactKey)
-        if (activeIdx >= 0 && prev[activeIdx].kind === "version") {
-          const nextKey = `version:${id}`
-          // Avoid duplicate tab keys
-          const dupIdx = prev.findIndex((a) => a.key === nextKey)
-          if (dupIdx >= 0) {
-            setActiveArtifactKey(nextKey)
-            return prev
-          }
-          const next = [...prev]
-          next[activeIdx] = { key: nextKey, kind: "version", versionId: id }
-          setActiveArtifactKey(nextKey)
-          return next
-        }
-        return prev
-      })
-    },
-    [activeArtifactKey],
   )
 
   const setSelectedOutputId = useCallback((id: string | null) => {
@@ -882,10 +886,6 @@ export function WorkbenchProvider({
   )
 
   // Sync active artifact's ids back to convenience selectors
-  const effectiveVersionId =
-    activeArtifact?.kind === "version"
-      ? activeArtifact.versionId
-      : selectedVersionId
   const effectiveOutputId =
     activeArtifact?.kind === "output"
       ? activeArtifact.outputId
@@ -911,7 +911,6 @@ export function WorkbenchProvider({
       closeArtifact,
       activateArtifact,
       activeTab,
-      selectedVersionId: effectiveVersionId,
       selectedOutputId: effectiveOutputId,
       selectedAssetId: effectiveAssetId,
       selectedSkillVersionId: effectiveSkillVersionId,
@@ -919,7 +918,6 @@ export function WorkbenchProvider({
       closeWorkbench,
       toggleWorkbench,
       setActiveTab,
-      setSelectedVersionId,
       setSelectedOutputId,
       setSelectedAssetId,
       setSelectedSkillVersionId,
@@ -929,6 +927,8 @@ export function WorkbenchProvider({
       registerTextHandler,
       registerSendHandler,
       sendChatMessage,
+      documentIds,
+      documents,
       registerDocument,
       citeText,
       citeMention,
@@ -946,7 +946,6 @@ export function WorkbenchProvider({
       closeArtifact,
       activateArtifact,
       activeTab,
-      effectiveVersionId,
       effectiveOutputId,
       effectiveAssetId,
       effectiveSkillVersionId,
@@ -954,7 +953,6 @@ export function WorkbenchProvider({
       closeWorkbench,
       toggleWorkbench,
       setActiveTab,
-      setSelectedVersionId,
       setSelectedOutputId,
       setSelectedAssetId,
       setSelectedSkillVersionId,
@@ -962,6 +960,8 @@ export function WorkbenchProvider({
       registerTextHandler,
       registerSendHandler,
       sendChatMessage,
+      documentIds,
+      documents,
       registerDocument,
       citeText,
       citeMention,

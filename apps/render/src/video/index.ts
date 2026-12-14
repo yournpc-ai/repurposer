@@ -40,7 +40,7 @@ export async function prepareHtmlBundle(spec: VideoSpec, directory: string, opti
   return { staged, manifest };
 }
 
-export async function captureFrames(spec: VideoSpec, frames: number[], audioBuses = defaultAudioBuses, maxDimension = 640) {
+export async function captureFrames(spec: VideoSpec, frames: number[], audioBuses = defaultAudioBuses, maxDimension = 640, pictureOnly = false) {
   const work = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-review-"));
   try {
     const staged = await stageVideoSpecSources(spec, undefined, {prepareSpeedAudio: false});
@@ -60,6 +60,7 @@ export async function captureFrames(spec: VideoSpec, frames: number[], audioBuse
       } finally { await renderer.close(); }
       return shots;
     };
+    if (pictureOnly) return {frames: await picture(), audio: null};
     const audio = async () => {
       const {input, sources} = await videoAudioPlan(staged, audioBuses);
       return measureFourBuses(input, sources, work);

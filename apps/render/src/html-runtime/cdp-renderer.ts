@@ -29,9 +29,11 @@ let activePages = 0;
  * background tabs past the CDP Runtime.evaluate deadline. Scale shard concurrency adaptively.
  */
 export function adaptiveShardLimit(spec: VideoSpec, options: RenderRangeOptions): number {
+  // A long preview must leave room for still frames and style checks.
+  const limit = options.frameStep === undefined ? pageLimit : pageLimit - 1;
   const scale = options.scale ?? 1;
   const maxDim = Math.max(spec.width, spec.height) * scale;
-  if (maxDim < 1280) return pageLimit;
+  if (maxDim < 1280) return limit;
   const hasGlobalPost = Boolean(spec.post_process);
   let hasHeavyClipFx = false;
   for (const track of spec.tracks) {
@@ -52,7 +54,7 @@ export function adaptiveShardLimit(spec: VideoSpec, options: RenderRangeOptions)
   }
   if (maxDim >= 1800 && hasGlobalPost && hasHeavyClipFx) return 1;
   if (hasGlobalPost || hasHeavyClipFx) return 2;
-  return pageLimit;
+  return limit;
 }
 const waiting: Array<() => void> = [];
 async function withPageSlot<T>(run: () => Promise<T>) {

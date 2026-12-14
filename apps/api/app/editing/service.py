@@ -76,6 +76,7 @@ async def video_version_read(
     version_id: UUID | None = None,
     composition_id: UUID | None = None,
     output_id: UUID | None = None,
+    include_dialogue: bool = False,
     include_waveforms: bool = False,
 ) -> dict[str, Any]:
     """The explicit version read face (§2.2) with its canonical storyboard."""
@@ -101,6 +102,11 @@ async def video_version_read(
         source_facts=facts,
     )
     read = version_read_dict(composition, version, payload)
+    if include_dialogue:
+        # Keep presentation-only text outside the canonical storyboard digest.
+        from app.editing.storyboard import scene_dialogue
+
+        read["dialogue"] = scene_dialogue(payload["scenes"], facts, owner_id)
     if include_waveforms:
         read["waveforms"] = {
             str(source_id): profile["envelope"] for source_id, fact in facts.items()

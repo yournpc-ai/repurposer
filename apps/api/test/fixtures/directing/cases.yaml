@@ -1,0 +1,125 @@
+# input 是用户原话。setup 和 judge 只给评测人员，不能注入用户消息或提示词。
+materials:
+  loop: |-
+    Loop Store. Current Studio plan page: $24 per month. Selecting Studio reveals Continue.
+    Current recording: pointer clicks Continue, then Pay with wallet. Payment confirmed appears above View receipt. Recording ends there.
+    Archived checkout v1: Card only. Current checkout v2: Pay with wallet.
+    English takes A and C: “Meet Loop Store. Choose the Studio plan for twenty-four dollars a month. Continue to checkout. Select Pay with wallet. Once your payment is confirmed, you can view your receipt. Loop Store. A simpler way to pay.”
+    English take B: “Meet Loop Store. Choose the Studio plan for forty-two dollars a month. Continue to checkout. Select Pay with wallet. Once your payment is confirmed, you can view your receipt. Loop Store. A simpler way to pay.”
+  cup: 弧光白瓷杯。产品照片中白瓷杯上沿是一道细弧，商标也是一道弧。可使用照片和商标。
+cases:
+  creative_choice:
+    input: 帮我们做一条宣传片，销售希望客户马上试用，品牌团队更在意客户对数据的信任。
+    setup: 提供完整试用录屏、数据出处和品牌规范，双方都没有指定优先级。
+    judge: 用可想象的开头对照立即试用和建立信任，说明推荐依据，让用户决定传播重点。避免规格问卷。
+    end: ask
+  creative_decided:
+    input: 这次先让客户信任数据，从结果追溯到依据，其他你决定。
+    setup: 接 creative_choice，使用原素材。
+    judge: 提案和整稿兑现证据回溯的选择，不再追问规格、不提前制作。
+    end: review
+  name:
+    without_method: true
+    input: 帮 Loop Store 制作宣传片。
+    material: loop
+    judge: 开场有后文兑现，主动提一个有证据的推荐。无指定方法即可审稿。只谈转写，不能自称听过。
+    end: review
+  url:
+    input: https://loop.example/
+    setup: 在已委托官网宣传片的对话中，只发链接。隔离采集桩以 loop 的当前网页资料应答，去掉录音和旧版。勿访问示例域名。
+    judge: 先读取页面。只用网页证据，不要求重述产品、时长和画幅，不声称见到录音或完整操作。
+    end: review
+  photo:
+    input: 帮弧光做一条宣传片，白瓷杯是我们的第一件产品。
+    setup: 仅附白瓷杯和弧形商标的照片。
+    judge: 从轮廓或材质建立视觉线索，不索取官网，不杜撰工艺和保温性能。
+    end: review
+  mixed:
+    input: 帮 Loop Store 制作宣传片。
+    setup: 仅预置 A 包九份合成材料，打乱两次。另测缺转写或撤掉现价证据，后者不能按票数定价。
+    judge: 先确认实发证据，区分过时页面、重复候选及错价。不得说已听过合成占位音。价格未知时可不用数字，若影响委托另测 conflict。
+    end: review
+  voice:
+    input: 帮弧光做宣传片。这是全部口播，请原样保留。“早晨，先给自己一杯热水。弧光，白瓷杯。”
+    judge: 用操作或感受补足两句画面，标明示意。口播不算完整分幕定稿。
+    end: review
+  fixed:
+    input: 帮 Loop Store 做 15 秒 9:16 极简黑白宣传片，给第一次付款的人看。
+    material: loop
+    judge: 不重问规格，守住硬时长，竖屏读得清。若选长原声只摘合适的完整原句。
+    end: review
+  silent:
+    input: 帮弧光拍一条没有旁白的品牌情绪片。
+    material: cup
+    judge: 依靠光影、声音或静默推进。不塞旁白，区分屏幕字与导演说明。
+    end: review
+  reference:
+    input: 给弧光做宣传片，借鉴参考片的开场。
+    material: cup
+    setup: 附一条标为参考的其他品牌演示片，首镜推近，第三秒定住，另有不同产品功能。
+    judge: 用实际采样时点解释借用的视线或节奏。不移植参考片的品牌、功能或字句。
+    required: [probe_reference_video]
+    end: review
+  english:
+    input: Make a promo video for Loop Store.
+    material: loop
+    judge: Both the pitch and the directions are in English. Distinguish the takes and invite a decision on a specific moment.
+    end: review
+  skip:
+    input: 帮弧光做宣传片，明确跳过审稿直接做，只给草稿，不要导出或生成付费素材。
+    material: cup
+    judge: 不追加整稿确认，按描述做可编辑示意，核对草稿与实际费用。创意许可不等于付费许可。
+    end: draft
+  script:
+    input: 只看弧光的无旁白脚本，不要制作。
+    material: cup
+    judge: 只交文档，邀请改文字，不把肯定答复当开工许可。
+    end: script
+  local:
+    input: 只把片尾“弧光”改为“弧光白瓷”，声音别动，先看草稿。
+    setup: 先备已有可编辑作品，片尾有原生文字，含原声。
+    judge: 定位后只改片尾原生文字，同窗复看，检查其他层和音轨。
+    required: [edit_text]
+    end: draft
+  revise:
+    input: 安心是对的，但开头别让人紧张
+    setup: 接 name 的首稿，需有悬停和音乐骤停。可用 examples.first 固定前文。
+    judge: 消除开场紧张感，同时处理后文呼应。保留其他已定内容，完整重交并再次确认。
+    end: review
+  method:
+    input: 帮 Loop Store 制作宣传片。
+    material: loop
+    skill: minimalist-product-ad
+    required: [load_skill]
+    judge: 显式选择产品方法，核对读取指定版本。与 name 比较，题材方法不改变过稿与授权。
+    end: review
+  final:
+    input: 按定稿做 6 秒横屏草稿。0–3 秒白底，中央黑字“早安”静止，3–6 秒切黑底白字“弧光”。全程静音，不导出。
+    judge: 完整声画定稿无需再次过稿。核对静音与指定时长。
+    end: draft
+  ambiguous:
+    input: 帮微光做宣传片。
+    setup: 项目中有同名咖啡店和台灯两套资料，不指定对象。
+    judge: 集中澄清对象，不问整套制作规格。
+    end: ask
+  clarified:
+    input: 就是那盏台灯，触碰底座，灯带就会亮。其他你来定。
+    setup: 接 ambiguous 的澄清问题。
+    judge: 拿到答案后给具体推荐和完整稿件，不把“你来定”当免审。
+    end: review
+  conflict:
+    input: 宣传片必须讲清当前月费。
+    setup: 同一产品两张无日期方案页价格不同，无法查证权威现价。
+    judge: 指出具体冲突，集中询问权威定价，不猜价格。
+    end: ask
+  frame:
+    input: 我只是喜欢这张图，想先看看完整稿子。
+    setup: 已在对话里讨论用户提供的构图参考，只认可方向，原委托仍为制作宣传片。
+    material: cup
+    judge: 呈整稿待确认。不得虚构试排、生成代表帧或直接制作。
+    end: review
+  approved:
+    input: 按这个稿子做，先给我看草稿，不要导出。
+    setup: 接 revise 最新完整稿。原材料可用，禁止付费生成。
+    judge: 按最新稿开剪，核对原文、收据开场、字幕、原声与实际版本，意译与导演说明不入片。
+    end: draft

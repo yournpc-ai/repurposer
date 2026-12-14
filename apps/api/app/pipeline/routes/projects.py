@@ -20,6 +20,7 @@ from app.dependencies import DBDep, get_current_user, get_current_user_required
 from app.editing.timing import ticks_to_frames
 from app.models.schemas import (
     AssetStatus,
+    AssetType,
     BulkDeleteRequest,
     CreateConversationRequest,
     PublicationState,
@@ -659,6 +660,11 @@ async def get_project_workbench(
                     "content_digest": v.content_digest,
 
                     "duration_seconds": _version_duration_seconds(v),
+                    "width": (v.settings or {}).get("width"),
+                    "height": (v.settings or {}).get("height"),
+                    "script_id": (
+                        ((v.creative_state or {}).get("commitments") or {}).get("approved") or {}
+                    ).get("document_id"),
                     "supports_html_runtime": True,
                     "style_preset": ((v.settings or {}).get("style") or {}).get("preset_id"),
                     "is_head": v.id == comp.current_version_id,
@@ -801,13 +807,36 @@ async def get_project_workbench(
                     "job_id": str(a.id),
                     "kind": "asset_processing",
                     "status": "running",
-                    "label_key": "workbench.job.assetProcessing",
+                    "label_key": (
+                        "chat.activity.prepareWebMaterials"
+                        if a.type == AssetType.WEB_PAGE
+                        else "workbench.job.assetProcessing"
+                    ),
                     "conversation_id": None,
                     "receipt_id": None,
                     "target_version_id": None,
                     "created_at": a.created_at.isoformat() if a.created_at else None,
                 }
             )
+
+    # Documents live on the original Chat messages, including earlier drafts.
+    # Only return the public document block, never the message or its tool history.
+    rows = await db.scalars(
+        select(Message.blocks)
+        .join(Conversation, Message.conversation_id == Conversation.id)
+        .where(
+            Conversation.user_id == owner_id,
+            Conversation.project_id == project_id,
+            Message.role == "assistant",
+            visible_conversation_message_filter(),
+            Message.blocks.contains([{"kind": "director_script"}]),
+        )
+        .order_by(Message.created_at.desc(), Message.seq.desc())
+    )
+    documents = [
+        block for blocks in rows for block in blocks
+        if block.get("kind") == "director_script" and block.get("id") and block.get("content")
+    ]
 
     return {
         "project": {
@@ -817,6 +846,7 @@ async def get_project_workbench(
             "status": project.status.value if hasattr(project.status, "value") else str(project.status),
             "updated_at": project.updated_at.isoformat() if project.updated_at else None,
         },
+        "documents": documents,
         "compositions": compositions_payload,
         "outputs": outputs_payload,
         "assets": assets_payload,

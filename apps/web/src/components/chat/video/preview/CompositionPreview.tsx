@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next"
 import { IconButton } from "@/components/ui/icon-button-clean"
 
 import { RenderedPreview } from "./RenderedPreview"
-import { parseScopedPreviewSpec, previewWithTextFontSize, type VideoScrubScope } from "./previewSpec"
+import { parseScopedPreviewSpec, type VideoScrubScope } from "./previewSpec"
 
 export interface CompositionPreviewSelection {
   id: string
@@ -27,7 +27,6 @@ export function CompositionPreview({
   onError,
   onOpenPreview,
   activePreviewId,
-  textSizeDraft,
 }: {
   preview: VideoPreviewRead
   identity: {
@@ -37,7 +36,6 @@ export function CompositionPreview({
   }
   onOpenPreview?: (selection: CompositionPreviewSelection) => void
   activePreviewId?: string | null
-  textSizeDraft?: { clipId: string; fontSize: number } | null
   onReady: () => void
   onError: () => void
 }) {
@@ -55,14 +53,11 @@ export function CompositionPreview({
   const spec = useMemo(() => {
     if (preview.status !== "ready") return null
     try {
-      const parsed = parseScopedPreviewSpec(preview.video_spec, preview.scope, identity)
-      return textSizeDraft
-        ? previewWithTextFontSize(parsed, textSizeDraft.clipId, textSizeDraft.fontSize)
-        : parsed
+      return parseScopedPreviewSpec(preview.video_spec, preview.scope, identity)
     } catch {
       return null
     }
-  }, [identity, preview, textSizeDraft])
+  }, [identity, preview])
 
   useEffect(() => {
     if (preview.status === "pending_media") onReady()
@@ -86,10 +81,6 @@ export function CompositionPreview({
   const params = new URLSearchParams({
     scrub: JSON.stringify(preview.scope!.target), content_digest: identity.content_digest,
   })
-  if (textSizeDraft) {
-    params.set("text_clip", textSizeDraft.clipId)
-    params.set("font_size", String(textSizeDraft.fontSize))
-  }
   const path = `/api/v1/chat/video/versions/${identity.composition_version_id}/preview.mp4?${params}`
   return (
     <div className="mt-2 max-w-lg">

@@ -264,7 +264,8 @@ const runtime: RookieRuntime = window.__ROOKIE_RUNTIME__={
             const context = surface.getContext("2d");
             if (context && !context.getImageData(column,row,1,1).data[3]) continue;
           } catch (error) {
-            if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;
+            if (error instanceof DOMException && error.name === "SecurityError") continue;
+            throw error;
           }
         }
       }

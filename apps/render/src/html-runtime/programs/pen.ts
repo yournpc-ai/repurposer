@@ -1,7 +1,7 @@
 import * as motion from "./motion";
 import type { VideoSpec } from "@rookie/video-spec";
 import rough from "roughjs";
-import { canvasOf } from "../media";
+import { canvasOf, checkReadable } from "../media";
 
 declare const ROOKIE_HEAVY: boolean;
 const d3 = require("./d3.js");
@@ -275,8 +275,10 @@ export function authoredDraw(surface: Surface, kind: string, timing: Timing, ren
   const assetMeta: Record<string, AssetMetaEntry> = {};
   const images = Promise.all(Object.entries(timing.assets).map(async ([id, url]) => {
     const image = new Image();
+    image.crossOrigin = "anonymous";
     image.src = url;
     await image.decode();
+    checkReadable(image);
     assetMeta[id] = { url, width: image.naturalWidth || 0, height: image.naturalHeight || 0, image };
   }));
   const sceneStart = timing.sceneStartFrame ?? 0;

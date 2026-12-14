@@ -21,8 +21,9 @@ from test.support.db_helpers import _project, _user
 from test.unit.test_recording_preview import recording
 
 
-@pytest.mark.chat_origin
-@pytest.mark.asyncio
+pytestmark = [pytest.mark.chat_origin, pytest.mark.asyncio]
+
+
 async def test_same_version_window_and_inline_playback(database, monkeypatch, tmp_path):
     owner = await _user(database)
     project = await _project(database, owner)

@@ -116,6 +116,7 @@ async def test_record_usage_accumulates_onto_the_bound_conversation_ledger() -> 
         await record_usage(_usage(100, 40))
         await record_usage(_usage(60, 10, prompt_cache_hit_tokens=80))
     assert bound.accrued == {
+        "model_calls": 2,
         "prompt_tokens": 160,
         "completion_tokens": 50,
         "cached_tokens": 80,

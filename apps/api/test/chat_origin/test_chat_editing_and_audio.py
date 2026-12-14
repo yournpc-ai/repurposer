@@ -28,7 +28,7 @@ from app.chat.editor import ConfigureTimelineArgs, edit_clip
 
 
 
-from app.editing.revisions import apply_composition_style
+from app.editing.revisions import composition_style_ops
 
 
 from app.editing.schemas import (
@@ -324,7 +324,8 @@ async def test_configure_timeline_atomic_commit_caption_and_audio_laws(database)
         assert clips_v3["clp_vo"].model_dump(mode="json") == audio_clip.model_dump(mode="json")
         assert c3.timeline.transitions[0].kind == "whip_pan"
 
-        c_with_local, _ = apply_composition_style(initial, preset_id="swiss_paper")
+        local_ops, _ = composition_style_ops(initial, preset_id="swiss_paper")
+        c_with_local = apply_ops(initial, local_ops, {image.id: image.digest, audio_id: audio_digest})
         local_clips = {c.clip_id: c for t in c_with_local.timeline.tracks for c in t.clips}
         assert local_clips["clp_1"].object == initial.timeline.tracks[0].clips[0].object
         assert c_with_local.settings.style == CompositionStyle(preset_id="swiss_paper")
@@ -369,13 +370,7 @@ from app.editing.alignment import NarrationPayload, NarrationSentence, Narration
 
 
 
-from app.editing.narration_audio import narration_audio_ops
-
-
-from app.editing.presets import expand_preset
-
-
-from app.editing.revisions import RevisionInputError, edit_text
+from app.editing.revisions import RevisionInputError, edit_text_ops
 
 
 from app.editing.schemas import (
@@ -402,12 +397,6 @@ from app.editing.schemas import (
     VersionSettings,
     speech_text_digest,
 )
-
-
-from app.editing.source_captions import source_caption_ops
-
-
-from app.editing.source_selection import SourceSentence
 
 
 from app.editing.store import (
@@ -942,9 +931,9 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
 
         # 6. Audio track rejection guard
         with pytest.raises(RevisionInputError):
-            edit_text(c6, scope="track", track_id="trk_audio", preset_id="vox_label")
+            edit_text_ops(c6, scope="track", track_id="trk_audio", preset_id="vox_label")
         with pytest.raises(RevisionInputError):
-            edit_text(c6, scope="clip", clip_id="clp_vo", preset_id="vox_label")
+            edit_text_ops(c6, scope="clip", clip_id="clp_vo", preset_id="vox_label")
 
         # 7. Observability: project_context + assemble_video_round project composition_style on Turn 1
         ctx_snapshot = await load_project_context(db, project_id=project_id, owner_id=owner)
@@ -1000,7 +989,10 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
         current = await db.get(Composition, comp.id)
         saved = await db.get(CompositionVersion, current.current_version_id)
         assert saved.base_version_id == v6.id
-    assert frames[-1][1]["turn"]["final_reply"]["text"] == "Updated the opening title."
+        title = saved.settings.get("name") or (await db.get(Project, current.origin_project_id)).title
+    assert frames[-1][1]["turn"]["final_reply"]["text"] == (
+        f"Updated the opening title.\n\n[Watch {title}](#workbench:version/{saved.id})"
+    )
     recent = next(json.loads(m["content"])["recently_edited_clips"] for m in llm.calls[-1]["messages"]
                   if isinstance(m["content"], str) and m["content"].startswith("{") and "recently_edited_clips" in m["content"])
     focused_title = next(clip for clip in recent if clip["clip_id"] == "clp_title")
@@ -1164,7 +1156,7 @@ async def test_h3_generate_sfx_atomic_placement_and_unplaced_next_step(database,
     owner = await _user(database)
     project_id = await _project(database, owner)
 
-    async def _fake_synthesize(*, owner_id, project_id, recipe_id, params, seed):
+    async def _fake_synthesize(*, owner_id, project_id, recipe_id, params, seed, graph=None, tune=None):
         import hashlib
 
         snap_id = uuid4()
@@ -1454,8 +1446,12 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
     async with database() as db:
         owner = await db.get(User, owner_id)
 
+    words = "做一个 5 秒深色开场草稿，明确跳过审稿，直接做。"
     turn1_client = ScriptedToolClient(
         [
+            ToolGeneration(content="", tool_calls=[ToolCall(
+                id="skip", name="record_creative_decision", arguments={"kind": "skip_review", "quote": words},
+            )]),
             ToolGeneration(
                 content="",
                 tool_calls=[
@@ -1479,7 +1475,7 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
     async with full_api_client(database, owner) as client:
         r1 = await client.post(
             "/api/v1/chat",
-            json={"project_id": str(project_id), "message": "做一个 5 秒深色开场草稿"},
+            json={"project_id": str(project_id), "message": words},
             headers={"Accept": "text/event-stream"},
         )
         assert r1.status_code == 200, r1.text
@@ -1645,7 +1641,9 @@ async def test_chat_global_dialogue_word_ruler_survives_visual_replacement_and_r
         db.add_all([aligned, unaligned, foreign])
         await db.commit()
 
-    _, frames = await scripted_chat(database, monkeypatch, owner, project, "Create a sequence of silent visual beats.", [
+    words = "Skip approval and create a sequence of silent visual beats."
+    _, frames = await scripted_chat(database, monkeypatch, owner, project, words, [
+        tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
         tool("insert_text", {"items":[{"text": text, "start_seconds": start, "end_seconds": end}
                                      for text,start,end in [("Hook",0,3),("In",3,4.25),("Out",4.25,6),("Hold",6,8.5),("End",8.5,12)]]}), tool("answer", {}, "Draft saved.")])
     chat = {"conversation_id": frames[-1][1]["conversation_id"]}
@@ -1716,13 +1714,14 @@ process.stdout.write(JSON.stringify(spec.tracks.find(t => t.track_id === "trk_di
         assert [w["gap_before_s"] for w in measured[1:]] == pytest.approx([.225, .3])
 
     for message, tool_name, tool_args in [
-        ("Move this visual right.", "translate", {"id": visual.object.object_id, "x": 10, "y": 0}),
+        ("Move this visual right.", "edit_text", {"scope": "clip", "clip_id": visual.clip_id,
+                                               "box": {"x": .2, "y": .35, "width": .75, "height": .3}}),
         ("Remove this visual clip.", "remove_clip", {"clip_id": visual.clip_id}),
     ]:
         await edit(message, tool_name, tool_args)
         version = await head()
         actual = [c for t in content_of(version).timeline.tracks for c in t.clips if c.clip_id == visual.clip_id]
-        assert [c.object.kind for c in actual] == ([visual.object.kind] if tool_name == "translate" else [])
+        assert [c.object.kind for c in actual] == ([visual.object.kind] if tool_name == "edit_text" else [])
         assert global_tracks(version) == tracks
         assert await read_clocks() == clocks
         assert (await head()).id == version.id
@@ -1892,7 +1891,7 @@ async def test_chat_clamps_video_tail_and_places_its_audio_independently(databas
               "end_seconds": (i + 1) * duration, "source_start_seconds": 0, "source_end_seconds": duration}
              for i in range(2)]
     created, frames = await tool_result(database, monkeypatch, owner, project, "Cut two shots.", "insert_visual",
-                                        {"items": items}, operation="app.chat.editor.edit_clip")
+                                        {"items": items}, explicit_operation=True, operation="app.chat.editor.edit_clip")
     chat = {"conversation_id": frames[-1][1]["conversation_id"]}
 
     llm, _ = await scripted_chat(database, monkeypatch, owner, project, "Place the location sound.", [

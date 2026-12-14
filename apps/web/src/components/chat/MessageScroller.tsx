@@ -11,6 +11,7 @@ type DivProps = React.ComponentProps<"div">
 type ThreadScroll = {
   viewport: React.RefObject<HTMLDivElement | null>
   following: React.RefObject<boolean>
+  pastReply: React.RefObject<HTMLElement | null>
   away: boolean
   measure: () => void
   scrollToEnd: (options?: ScrollOptions) => void
@@ -27,6 +28,7 @@ export function useMessageScroller() {
 export function MessageScrollerProvider({ children }: React.PropsWithChildren) {
   const viewport = React.useRef<HTMLDivElement>(null)
   const following = React.useRef(true)
+  const pastReply = React.useRef<HTMLElement | null>(null)
   const [away, setAway] = React.useState(false)
   const measure = React.useCallback(() => {
     const el = viewport.current
@@ -35,9 +37,18 @@ export function MessageScrollerProvider({ children }: React.PropsWithChildren) {
   const scrollToEnd = React.useCallback((options: ScrollOptions = {}) => {
     following.current = true
     const el = viewport.current
-    if (el) el.scrollTo({ ...options, top: el.scrollHeight })
+    if (el) {
+      // Chromium keeps the selection when the jump button takes focus.
+      // Otherwise the very next resize pauses following again.
+      const selection = window.getSelection()
+      if (selection && !selection.isCollapsed && el.contains(selection.anchorNode)) {
+        selection.removeAllRanges()
+      }
+      pastReply.current = illustratedReply(el)
+      el.scrollTo({ ...options, top: el.scrollHeight })
+    }
   }, [])
-  return <ThreadScrollContext.Provider value={{ viewport, following, away, measure, scrollToEnd }}>
+  return <ThreadScrollContext.Provider value={{ viewport, following, pastReply, away, measure, scrollToEnd }}>
     {children}
   </ThreadScrollContext.Provider>
 }
@@ -46,15 +57,33 @@ export function MessageScroller({ className, ...props }: DivProps) {
   return <div data-slot="message-scroller" className={cn("relative flex size-full min-h-0 flex-col overflow-hidden", className)} {...props} />
 }
 
+function illustratedReply(viewport: HTMLElement) {
+  return viewport.querySelector<HTMLElement>(
+    "article:last-child [data-reply-id]:has(figure[data-style-frame=chat]) > .ui-th-message",
+  )
+}
+
 export function MessageScrollerViewport({ className, ...props }: DivProps) {
-  const { viewport, following, measure } = useMessageScroller()
+  const { viewport, following, pastReply, measure } = useMessageScroller()
   const intentAt = React.useRef(-Infinity)
   const intent = () => { intentAt.current = performance.now() }
   React.useLayoutEffect(() => {
     const el = viewport.current
     if (!el) return
     const resize = () => {
-      if (following.current) el.scrollTop = el.scrollHeight
+      const selection = window.getSelection()
+      if (selection && !selection.isCollapsed && el.contains(selection.anchorNode)) following.current = false
+      if (following.current) {
+        // Follow the prose, not the bottom of a stack of illustrations. Let
+        // the reader scroll through the frames or explicitly jump to the end.
+        const illustrated = illustratedReply(el)
+        if (illustrated && illustrated !== pastReply.current) {
+          const rect = illustrated.getBoundingClientRect()
+          const top = el.getBoundingClientRect().top
+          const target = el.scrollTop + Math.max(rect.top - top - 24, rect.bottom - top - el.clientHeight + 24)
+          el.scrollTop = Math.min(el.scrollHeight, target)
+        } else el.scrollTop = el.scrollHeight
+      }
       measure()
     }
     const observer = new ResizeObserver(resize)
@@ -62,16 +91,24 @@ export function MessageScrollerViewport({ className, ...props }: DivProps) {
     if (el.firstElementChild) observer.observe(el.firstElementChild)
     resize()
     return () => observer.disconnect()
-  }, [following, measure, viewport])
+  }, [following, measure, pastReply, viewport])
 
   return <div {...props} ref={viewport} tabIndex={0} data-slot="message-scroller-viewport"
     className={cn("size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain contain-content", className)}
-    onWheel={intent} onPointerDown={intent} onTouchMove={intent} onKeyDown={intent}
+    onWheel={(event) => {
+      intent()
+      if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) following.current = false
+    }} onPointerDown={intent} onTouchMove={intent} onKeyDown={intent}
     onScroll={() => {
       const el = viewport.current
       if (!el) return
       const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop <= 8
-      if (atEnd || performance.now() - intentAt.current < 700) following.current = atEnd
+      // Resizing a short first line can temporarily clamp us to the end.
+      // Only a reader's gesture may opt out of anchoring the illustrated reply.
+      if (performance.now() - intentAt.current < 700) {
+        following.current = atEnd
+        if (atEnd) pastReply.current = illustratedReply(el)
+      }
       measure()
     }} />
 }

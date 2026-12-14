@@ -34,6 +34,32 @@ def model_history_rows(rows: list[Message]) -> list[Message]:
     return [row for row in rows if (row.turn_id or row.id) not in refused_turns]
 
 
+def _qa_line(pair):
+    if pair.get("muted"):
+        return f"[Skipped, delegated to director, no approval] {pair['question']}"
+    return f"{pair['question']} {pair['answer']}"
+
+
+def visible_attachments(row):
+    meta = row.intent or {}
+    if meta.get("answered_question_id") and "inherited_attachment_ids" not in meta:
+        # Legacy handoffs only recorded which files were added by this answer.
+        uploaded = set(meta.get("answered_upload_asset_ids", []))
+        return [a for a in row.attachments or [] if a.get("id") in uploaded]
+    inherited = set(meta.get("inherited_attachment_ids", []))
+    return [a for a in row.attachments or [] if a.get("id") not in inherited]
+
+
+def compact_cutoff(compact_summary):
+    compacted_through_seq = 0
+    if isinstance(compact_summary, dict) and compact_summary.get("summary"):
+        try:
+            compacted_through_seq = int(compact_summary.get("compacted_through_seq") or 0)
+        except (TypeError, ValueError):
+            compacted_through_seq = 0
+    return compacted_through_seq
+
+
 def conversation_messages(
     rows: list[Message],
     *,
@@ -46,12 +72,7 @@ def conversation_messages(
     context block) while newer messages stay verbatim.
     """
     rows = model_history_rows(rows)
-    compacted_through_seq = 0
-    if isinstance(compact_summary, dict) and compact_summary.get("summary"):
-        try:
-            compacted_through_seq = int(compact_summary.get("compacted_through_seq") or 0)
-        except (TypeError, ValueError):
-            compacted_through_seq = 0
+    compacted_through_seq = compact_cutoff(compact_summary)
     if compacted_through_seq > 0:
         rows = [row for row in rows if (row.seq or 0) > compacted_through_seq]
     linked = {
@@ -74,14 +95,14 @@ def conversation_messages(
         question = row.question or {}
         lines = [row.content] if row.content else []
         if pairs := (row.intent or {}).get("qa"):
-            lines = [f"{pair['question']} {pair['answer']}" for pair in pairs]
+            lines = [_qa_line(pair) for pair in pairs]
         for block in row.blocks or []:
             if isinstance(block, dict) and block.get("kind") == "director_script" and block.get("content"):
                 doc_title = str(block.get("title") or "Director Script").strip()
                 doc_subtitle = str(block.get("subtitle") or "").strip()
                 header = f"[Director Script: {doc_title}" + (f" ({doc_subtitle})" if doc_subtitle else "") + "]"
                 lines.append(f"{header}\n{block['content']}")
-        attached = [a["name"] for a in row.attachments or [] if a.get("name")]
+        attached = [a["name"] for a in visible_attachments(row) if a.get("name")]
         if attached:
             lines.append("[attached: " + ", ".join(attached) + "]")
         title = question.get("question")
@@ -113,6 +134,10 @@ def conversation_messages(
             )
             replies.append(f"{item.get('question') or pick['slot']} {value}")
         reply = "\n".join(replies) or answer.get("text") or answer.get("option_id") or answer["kind"]
+        if answer.get("kind") == "bail" and not (row.intent or {}).get("media_permission") and title:
+            from app.chat.turn_projection import question_pairs
+
+            reply = "\n".join(_qa_line(pair) for pair in question_pairs(question, answer))
         if answer.get("answered_at"):
             pending_answers.append((datetime.fromisoformat(answer["answered_at"]), reply))
             pending_answers.sort(key=lambda entry: entry[0])

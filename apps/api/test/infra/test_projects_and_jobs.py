@@ -13,7 +13,7 @@ from sqlalchemy import select, text
 from app.models.schemas import AssetType
 from app.models.tables import Asset, Conversation, CreditTransaction, MediaJob, Message, Output, Project, SourceSnapshot, Wallet
 from app.pipeline import export_jobs, media_jobs
-from test.support.db_helpers import _create, _project, _snapshots, _user, client_for, seed_project_with_receipt as seed, snapshot_db_state as state
+from test.support.db_helpers import _create, _project, _snapshots, _user, bind_export_request, client_for, seed_project_with_receipt as seed, snapshot_db_state as state
 
 
 projects = import_module("app.pipeline.routes.projects")
@@ -107,6 +107,12 @@ async def test_export_blocks_delete_until_reservation_is_released(database, clea
         receipt = await db.get(Message, receipt_id)
         receipt.intent = {**receipt.intent, "tool": "export_video", "export_preview": {**ref, "model_media": True, "sheet_sha256": "a"*64}}
         project = await db.get(Project, pid)
+        opening = Message(conversation_id=receipt.conversation_id, role="user", content="Export this version",
+                          seq=2, turn_state="in_flight")
+        db.add(opening)
+        await db.flush()
+        receipt.seq, receipt.turn_id = 3, opening.id
+        await bind_export_request(db, project, opening, receipt)
         await export_jobs.enqueue_export(db, project, receipt, {"provenance": ref}, 8)
         await db.commit()
         async with client_for(database, uid) as client:

@@ -303,9 +303,11 @@ class RoundSpeech:
     _list = re.compile(r"(?:^|\n)\s*(?:[-*+] |\d+\. )")
     _link_target = re.compile(r"\]\(#workbench:[^\s)]*$")
 
-    def __init__(self, *, working, project, emit, on_tool, note=None, tools=(), sensitive=()):
+    def __init__(self, *, working, project, emit, on_tool, note=None, tools=(), sensitive=(), guarded=False):
         self.working = working
-        self.final = False
+        # Only an unguarded tool-free round is unambiguously final on its
+        # first fragment. Documents, questions and working notes need a seat.
+        self.final = not tools and not guarded
         self.project = project
         self.emit = emit
         self.on_tool = on_tool
@@ -382,6 +384,9 @@ class RoundAssembly:
     # When true, non-empty prose with no tool calls settles cleanly as a direct reply.
     allow_bare_reply: bool = False
     trace: dict = field(default_factory=dict)
+    # A final that references an artifact must wait for the caller's commit, even at wrap-up.
+    validate_bare_reply: Callable[[str], str | None] | None = None
+    defer_prose: Callable[[str, list], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -435,6 +440,8 @@ class ToolObservation:
     # Identify a version-scoped result that a sibling write can supersede before first display.
     valid_for_key: str | None = None
     version_saved: bool = False
+    # Immutable source only. One captioned sample can survive the full-resolution observation.
+    retain_image_for: str | None = None
 
 
 @dataclass(frozen=True)
@@ -566,6 +573,7 @@ class ReadExecuting:
     params: BaseModel | None = None
     call_id: str = ""
     group_id: str | None = None
+    retry_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1027,12 +1035,13 @@ class ToolLoopAgent:
         # pairs, so corrections have the full candidate and prior evidence.
         observation_tail: list[dict] = []
         batch_keys: dict[int, tuple[str, str]] = {}
-        media_summaries: dict[int, tuple[str, int]] = {}
+        media_summaries: dict[int, tuple[str, int, str | None]] = {}
         # Repair-label truthfulness (交互完整性批 ②): set by the rejection
         # paths below, cleared at each iteration's top — on_repair marks a
         # rejection's retry, never an accepted read's continuation.
         prev_rejected = False
         pending_rejection_feedback: str | None = None
+        rejected_draft: str | None = None
         invitation: str | None = None
         rejections: list[ToolRejected] = []
         # Active (unresolved) rejections fed to `should_stop_rejection`.
@@ -1145,13 +1154,27 @@ class ToolLoopAgent:
                     summarized.append(observation_tail[index]["tool_call_id"])
             batch_keys.clear()
 
-            # Each fresh media observation reaches the model once. Keep its text on later iterations.
-            for index in list(media_summaries):
-                summary_text, added_iter = media_summaries[index]
-                if added_iter >= iteration - 1:
-                    continue
-                media_summaries.pop(index, None)
+            # Fresh batches arrive intact. Keep one labelled frame per recent immutable
+            # source for comparison. Previews and other mutable media never opt in.
+            sources = set()
+            remaining_chars = 2 * 1024 * 1024
+            for index in reversed(list(media_summaries)):
+                summary_text, added_iter, source = media_summaries[index]
                 message = observation_tail[index]
+                if added_iter >= iteration - 1:
+                    if source:
+                        sources.add(source)
+                    continue
+                if source and source not in sources and len(sources) < 4:
+                    parts = message["content"]
+                    sample = parts[1:3]
+                    size = len(sample[0]["image_url"]["url"])
+                    if size <= remaining_chars:
+                        sources.add(source)
+                        remaining_chars -= size
+                        observation_tail[index] = {**message, "content": [parts[0], *sample]}
+                        continue
+                media_summaries.pop(index, None)
                 observation_tail[index] = {**message, "content": summary_text}
                 summarized.append(message["tool_call_id"])
 
@@ -1208,6 +1231,11 @@ class ToolLoopAgent:
                 [{"role": "user", "content": pending_rejection_feedback}]
                 if pending_rejection_feedback is not None else []
             )
+            if rejected_draft:
+                # A rejected presentation has no durable message. Preserve its
+                # writing for this repair only, in the assistant's own role.
+                feedback.insert(0, {"role": "assistant", "content": rejected_draft})
+                rejected_draft = None
             # Rejection feedback is a ONE-ROUND control message. Assembling it
             # consumes it; later rounds retain only durable observations and
             # any newly rejected call's own feedback.
@@ -1237,7 +1265,7 @@ class ToolLoopAgent:
                 and (deadline - now_loop) <= 60.0
             )
             # Soft-landing wrap-up on the final iteration, Red-Zone deadline (<=60s left),
-            # or multi-tool breaker escalation: structurally narrow tools to [ask_user] (or [])
+            # or multi-tool breaker escalation: retain only terminal handoff tools
             # with a dedicated 60s grace window so the model always writes a real director handoff.
             soft_landing = bool(round_tools) and (
                 wrap_up_forced
@@ -1247,7 +1275,7 @@ class ToolLoopAgent:
             if soft_landing and self.per_tool_breaker:
                 round_tools = [
                     t for t in round_tools
-                    if t.name in ("ask_user", "export_video") and t.name not in tripped_tools
+                    if t.name in ("answer", "ask_user", "export_video") and t.name not in tripped_tools
                 ]
             # The editor owns video_target even while creating the first draft.
             thinking = "video_target" in (assembled.caller_state or {})
@@ -1272,7 +1300,8 @@ class ToolLoopAgent:
                     "[System notice] This turn is wrapping up now — do not attempt further timeline edits. "
                     "Reply concisely in the user's language like a senior creative editor: summarize what is "
                     "already saved or delivered on the current version, honestly note anything remaining or blocked, "
-                    "and either invite the user to reply '继续' / '导出' OR call ask_user if missing/inaccessible "
+                    "use answer with the complete document for a script handoff. Never claim an unattached "
+                    "draft or assume permission to export. Call ask_user only if missing/inaccessible "
                     "materials require the user's decision."
                     if round_tools
                     else (
@@ -1301,7 +1330,8 @@ class ToolLoopAgent:
                 # uses user-role content parts. Name the source separately from the human.
                 opening = [{**message, "name": "application_context"} for message in opening]
                 shared = [{**message, "name": "project_evidence"} for message in shared]
-                feedback = [{**message, "name": "tool_feedback"} for message in feedback]
+                feedback = [{**message, "name": "tool_feedback"} if message["role"] == "user" else message
+                            for message in feedback]
             round_dialogue = dialogue
             dialogue_window_audit: dict[str, int] | None = None
             if assembled.project_reply and dialogue is not None:
@@ -1370,7 +1400,7 @@ class ToolLoopAgent:
 
             # Old tool media may already have been folded into text. Only claim an
             # image is present if the current request actually includes its pixels.
-            sent_images: set[str] = set()
+            sent_images: dict[str, int] = {}
             for index, message in enumerate(messages):
                 parts = message.get("content")
                 if not isinstance(parts, list):
@@ -1385,9 +1415,9 @@ class ToolLoopAgent:
                     if ptype == "image_url":
                         digest = hashlib.sha256(part["image_url"]["url"].encode()).hexdigest()
                         if digest in sent_images:
-                            projected.append({"type": "text", "text": "Duplicate of an image included earlier in this request."})
+                            projected.append({"type": "text", "text": f"Same pixels as image {sent_images[digest]} in this request."})
                             continue
-                        sent_images.add(digest)
+                        sent_images[digest] = len(sent_images) + 1
                     projected.append(part)
                 if projected != parts:
                     messages[index] = {**message, "content": projected}
@@ -1466,6 +1496,10 @@ class ToolLoopAgent:
                                     project=assembled.project_reply,
                                     note=None if note_emitted else on_interim_prose,
                                     tools=round_tools,
+                                    guarded=bool(
+                                        assembled.defer_prose or assembled.validate_bare_reply
+                                        or assembled.missing_tool_feedback
+                                    ),
                                     sensitive=assembled.sensitive_tokens,
                                     emit=on_delta,
                                     on_tool=None if self.service_per_call else on_tool_call,
@@ -1480,7 +1514,8 @@ class ToolLoopAgent:
                                         on_reasoning=on_reasoning,
                                         on_tool_call=speech.tool,
                                     )
-                                    await speech.finish(result.tool_calls)
+                                    if not assembled.defer_prose or not assembled.defer_prose(result.content, result.tool_calls):
+                                        await speech.finish(result.tool_calls)
                                     break
                                 except LLMError as exc:
                                     note_emitted = note_emitted or speech.seated
@@ -1612,7 +1647,11 @@ class ToolLoopAgent:
                     if stopped is not None:
                         return stopped
                     continue
-                required_feedback = None if soft_landing else assembled.missing_tool_feedback
+                required_feedback = assembled.validate_bare_reply(prose) if assembled.validate_bare_reply else None
+                if required_feedback:
+                    rejected_draft = prose[:8000]
+                if not required_feedback and not soft_landing:
+                    required_feedback = assembled.missing_tool_feedback
                 has_terminal_tool = any(t.terminal for t in round_tools)
                 editor_can_finish = (
                     assembled.allow_bare_reply
@@ -1779,7 +1818,7 @@ class ToolLoopAgent:
                 if batched and observation.valid_for_key:
                     batch_keys[index] = (observation.valid_for_key, summary)
                 if observation.images:
-                    media_summaries[index] = (summary, iteration)
+                    media_summaries[index] = (summary, iteration, observation.retain_image_for)
                 observation_tail.append({"role": "tool", "tool_call_id": call_id, "name": call.name,
                                          "content": observation_wire_content(observation)})
                 await _emit(on_context_event, ToolExchange(

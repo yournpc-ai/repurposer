@@ -69,8 +69,8 @@ describe("VoiceLibraryPanel", () => {
     await waitFor(() => {
       expect(screen.getByText("创始人男声（视频复刻）")).toBeTruthy()
       expect(screen.getByText("旗舰商业宣传女声")).toBeTruthy()
+      expect(onCountChange).toHaveBeenCalledWith(2)
     })
-    expect(onCountChange).toHaveBeenCalledWith(2)
 
     const useButtons = screen.getAllByRole("button", { name: "presetsPage.usePreset" })
     fireEvent.click(useButtons[0])

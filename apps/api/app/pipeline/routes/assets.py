@@ -1,6 +1,6 @@
 """Asset router for projects and personas."""
 
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 import httpx
@@ -134,6 +134,8 @@ async def _insert_project_asset(
     project_id: UUID,
     current_user: User,
     request: AssetCreateRequest,
+    *,
+    asset_id: UUID | None = None,
 ) -> Asset:
     """Shared asset-row birth for direct-to-storage uploads (any gated prefix).
 
@@ -141,6 +143,7 @@ async def _insert_project_asset(
     object-exists check; this seat owns the row + its canvas twin.
     """
     asset = Asset(
+        id=asset_id,
         user_id=current_user.id,
         project_id=project_id,
         type=request.type,
@@ -267,6 +270,17 @@ async def create_asset_from_staging(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid staging key",
         )
+    # The same staged object can be retried after a lost response or a sibling failure.
+    # Serialize only this project/key pair, including concurrent browser retries.
+    from sqlalchemy import func
+
+    asset_id = uuid5(project_id, request.key)
+    await db.execute(select(func.pg_advisory_xact_lock(asset_id.int % (1 << 63))))
+    existing = await db.get(Asset, asset_id)
+    if existing:
+        if existing.user_id != current_user.id or existing.project_id != project_id or existing.type != request.type:
+            raise HTTPException(409, "Staged attachment conflict")
+        return existing
     if not await exists(request.key):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -274,7 +288,8 @@ async def create_asset_from_staging(
         )
     key = await get_upload_path(project_id, current_user.id, request.title or request.key.rsplit("/", 1)[-1])
     await storage.copy_object(request.key, key)
-    return await _insert_project_asset(db, project_id, current_user, request.model_copy(update={"key": key}))
+    return await _insert_project_asset(db, project_id, current_user, request.model_copy(update={"key": key}),
+                                       asset_id=asset_id)
 
 
 @router.post(

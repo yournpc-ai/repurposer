@@ -23,7 +23,7 @@ def image(title):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("draft", [True, False])
-async def test_review_separates_program_bindings_direct_clips_and_unused_sources(draft):
+async def test_review_separates_program_bindings_direct_clips_and_unused_sources(draft, monkeypatch):
     a, b, c, d = [image(name) for name in ("program", "direct", "both", "unused")]
     db = SimpleNamespace(scalars=AsyncMock(return_value=[a, b, c, d]))
     timeline = {
@@ -45,9 +45,26 @@ async def test_review_separates_program_bindings_direct_clips_and_unused_sources
     }
     args = dict(db=db, project_id=uuid4(), owner_id=uuid4(), timeline=timeline)
     if draft:
-        _, result = await build_draft_review_dossier(
-            **args, conversation_id=None, current_request="使用Motion库"
+        version_id = uuid4()
+        db.get = AsyncMock(return_value=SimpleNamespace(timeline=timeline))
+        pins = []
+        for snap in [a, b, c, d]:
+            snap.owner_id = args["owner_id"]
+            snap.origin_project_id = args["project_id"]
+            snap.digest = "d" * 64
+            pins.append({"snapshot_id": str(snap.id), "snapshot_digest": snap.digest})
+        basis = AsyncMock(return_value={
+            "project_id": str(args["project_id"]), "version_id": str(version_id),
+            "content_digest": "a" * 64, "composition_id": str(uuid4()), "sources": pins,
+            "commitments": None, "director_choices": {"style_anchor": "Unapproved"},
+        })
+        monkeypatch.setattr("app.chat.creative_review.read_review_basis", basis)
+        args.pop("timeline")
+        req, result = await build_draft_review_dossier(
+            **args, version_id=version_id, current_request="使用Motion库"
         )
+        assert req["commitments"] is None and "Unapproved" not in str(req)
+        basis.assert_awaited_once_with(db, owner_id=args["owner_id"], project_id=args["project_id"], version_id=version_id)
     else:
         result = await build_source_materials_manifest(**args, requirements="使用 Motion 库")
     assert result["raw_used"] == 3

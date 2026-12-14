@@ -11,8 +11,9 @@ export function StepsPlanCard({ steps }: { steps: StepPlanItem[] }) {
     <Card
       as="section"
       data-testid="steps-plan-card"
-      className="my-1.5 w-full md:my-3"
+      className="w-full"
       style={{
+        marginBlock: "var(--work-inset, 0px)",
         ["--ui-crdc-pad" as string]: "12px 14px",
         ["--ui-crdc-radius" as string]: "12px",
       }}

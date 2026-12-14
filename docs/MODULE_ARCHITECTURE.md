@@ -7,6 +7,7 @@ Studio 经项目会话向 Agent 提交用户意图。Agent 通过原生 Tool Cal
 | 模块 | 持有的数据与职责 | 主要代码 |
 | --- | --- | --- |
 | 项目与对话 | Project、Conversation、Message；用户约束、opening、原生调用、费用问题、Stop、回放与续行 | app/chat、app/platform/project_context.py |
+| 开拍前的代表帧 | Chat 校验回执和可见记录，原生工具取固定素材并渲染单帧，文档随同一终答提交 | app/chat/style_frames.py、app/tools/video/style_frames.py、app/chat/creative_review.py |
 | 创作与观察 | 唯一版本写口、CAS、不可变 CompositionVersion、SourceSnapshot、来源权限与 digest；固定窗口预览和审片 | app/editing、app/chat/editor.py、app/tools/video |
 | 模型 | 统一 ToolLoop 与 Provider 请求，按调用身份记录参数和结果 | app/agents/tool_loop.py、app/providers/llm |
 | 媒体生成 | MediaJob 的报价、预占、领取、原音或图片固定及结算；旁白占位与 Unknown 防重发由 narration_store 管理 | app/pipeline/media_jobs.py、app/tools/video/narration_store.py |

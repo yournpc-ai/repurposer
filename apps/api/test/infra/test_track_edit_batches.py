@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from app.chat.editor import EDITOR_TOOLS, WRITE_TOOLS, edit_clip
+from app.chat.editor import EDITOR_TOOLS, MAX_TRACK_EDIT_ITEMS, WRITE_TOOLS, edit_clip
 from app.chat.service import TurnStopped, _create_message
 from app.config import settings
 from app.editing.schemas import CompositionContent
@@ -40,8 +40,8 @@ MEDIA = Path(__file__).resolve().parents[1] / "fixtures/video_project/media"
 ])
 def test_native_track_arrays_are_bounded_and_exclusive(name, item):
     model = next(tool.params_model for tool in EDITOR_TOOLS if tool.name == name)
-    assert len(model.model_validate({"items": [item] * 64}).root.items) == 64
-    for bad in ({"items": []}, {"items": [item] * 65}, {"items": [item], **item}, {"items": [item, {}]}):
+    assert len(model.model_validate({"items": [item] * MAX_TRACK_EDIT_ITEMS}).items) == MAX_TRACK_EDIT_ITEMS
+    for bad in ({"items": []}, {"items": [item] * (MAX_TRACK_EDIT_ITEMS + 1)}, {"items": [item], **item}, {"items": [item, {}]}):
         with pytest.raises(ValidationError):
             model.model_validate(bad)
 

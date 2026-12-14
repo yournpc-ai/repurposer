@@ -23,7 +23,7 @@ import type { useComposerModels } from "@/lib/composerModels"
 import type { ReasoningEffort } from "@/lib/reasoningEffort"
 import { AssetChips } from "@/components/home/AssetChips"
 import type { Output } from "@/lib/types"
-import { acceptsStagedFile, probeMediaDims } from "@/lib/stagedFiles"
+import { additionsForComposer, MAX_ATTACHMENTS_PER_TURN, acceptsStagedFile, probeMediaDims } from "@/lib/stagedFiles"
 import { putWithProgress } from "@/lib/stagingUploads"
 import { useFileDrop } from "@/lib/useFileDrop"
 import type { ProjectAsset } from "./domainTypes"
@@ -224,7 +224,12 @@ export function ThreadComposer({
       if (files.length > 0) toast.error(t("composer.dropInvalid"))
       return
     }
-    handleFilesPicked(accepted)
+    const additions = additionsForComposer(accepted, staged.map((s) => s.file))
+    if (!additions) {
+      toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
+      return
+    }
+    handleFilesPicked(additions)
   }
   const { dragging: fileDragging, dropProps: fileDropProps } = useFileDrop(pickFiles)
 
@@ -249,6 +254,14 @@ export function ThreadComposer({
   }
 
   const handleSend = async () => {
+    if (staged.length > MAX_ATTACHMENTS_PER_TURN) {
+      toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
+      return
+    }
+    if (staged.some((s) => s.status === "error")) {
+      toast.error(t("composer.retryUploadFirst"))
+      return
+    }
     const ready = staged.filter(
       (s): s is StagedUpload & { asset: ProjectAsset } => s.status === "done" && !!s.asset,
     )
@@ -262,9 +275,11 @@ export function ThreadComposer({
     }
     editorRef.current?.clear()
     setStaged((prev) => prev.filter((s) => s.status !== "done"))
-    if (!(await send(draft)) && !inputMirrorRef.current) {
-      editorRef.current?.insertText(draft.text)
-      for (const mention of mentions) editorRef.current?.insertMention(mention)
+    if (!(await send(draft))) {
+      if (!inputMirrorRef.current) {
+        editorRef.current?.insertText(draft.text)
+        for (const mention of mentions) editorRef.current?.insertMention(mention)
+      }
       setStaged((prev) => [...ready, ...prev])
     } else if (ready.length) {
       void fetchAssets()
@@ -284,7 +299,7 @@ export function ThreadComposer({
         disabled: !canStop && (
           chatBusy ||
           (!input.trim() && !staged.some((s) => s.status === "done")) ||
-          staged.some((s) => s.status === "uploading")
+          staged.some((s) => s.status !== "done" || !s.asset)
         ),
         onClick: canStop ? handleStop : handleSend,
         label: t(canStop ? "chat.stop" : "chat.send"),

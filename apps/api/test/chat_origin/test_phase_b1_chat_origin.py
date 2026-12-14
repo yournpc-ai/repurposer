@@ -48,7 +48,9 @@ async def test_incomplete_turn_without_saved_work_persists_loop_outcome(database
     async def exhausted(*args, **kwargs):
         return LoopResult(prose="", tool_name=None, params=None, iterations=2, exhausted=True)
 
-    monkeypatch.setattr(intent_router, "call_loop", exhausted)
+    # Restore the descriptor, not a bound method on the singleton. Otherwise
+    # copy(intent_router) in later tests can bypass their scripted client.
+    monkeypatch.setattr(type(intent_router), "call_loop", exhausted)
     owner, project = await _seed_user_and_project(database)
     _, frames = await scripted_chat(database, monkeypatch, owner, project, "请剪这段片子", [])
     reply = frames[-1][1]["turn"]["final_reply"]
@@ -559,13 +561,12 @@ async def test_interrupted_turn_without_committed_edits_freezes_steps_and_writes
         and "按节奏拆出八个镜头的骨架" in str(m.get("content", ""))
         for m in resume_wire
     )
-    # active_goal.wants_delivery MUST survive "继续" so export_video honors confirm_credits="auto",
-    # and "继续" must NEVER overwrite project/conversation titles.
+    # A legacy goal without an explicit file request preserves the brief, not export permission.
     async with database() as db:
         conv_after = await db.get(Conversation, conv_id)
         proj_after = await db.get(Project, project_id)
         goal_after = (conv_after.context or {}).get("working_context", {}).get("active_goal", {})
-        assert goal_after.get("wants_delivery") is True
+        assert goal_after.get("wants_delivery") is False
         assert "kaggle.com" in (goal_after.get("request") or "")
         assert proj_after.title != "继续"
         assert conv_after.title != "继续"

@@ -127,7 +127,7 @@ export function ThinkingState({
         },
       } : {})}>
         <span className="ui-thinkc__title" key={live ? "busy" : "done"}>
-          <span className={live ? "ui-thinkc__shimmer" : undefined} data-text={headerLabel}>{headerLabel}</span>
+          <span className={live ? "ui-thinkc__shimmer" : undefined} data-text={headerLabel} title={headerLabel}>{headerLabel}</span>
           {live && startedAtMs != null && <Elapsed since={startedAtMs} />}
           {!live && elapsedLabel && <span className="ui-thinkc__time">{elapsedLabel}</span>}
         </span>
@@ -287,11 +287,12 @@ const css = /* css */ `
 /* Header row: "Thinking 4s" / "Worked for 18s" + chevron – unified muted tone at rest, cohesive brighten on hover/expanded */
 .ui-thinkc__head {
   display: flex;
+  min-width: 0;
   width: fit-content;
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  height: 36px;
+  height: calc(20px + 2 * var(--work-inset, 8px));
   padding: 0 4px 0 0;
   border-radius: calc(var(--aui-radius, 7px) + 1px);
   text-align: left;
@@ -332,6 +333,15 @@ const css = /* css */ `
 .ui-thinkc__title .ui-thinkc__shimmer {
   color: inherit;
 }
+.ui-thinkc__title > [data-text],
+.ui-thinkc__title > [data-text]::after {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-thinkc__title > .ui-thinkc__time,
+.ui-thinkc__head > .ui-thinkc__chevron { flex: none; }
 .ui-thinkc__time {
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -936,11 +946,11 @@ a.ui-thinkc__source:hover {
 }
 /* Touch screens & mobile: keep status row compact vertically */
 @media (pointer: coarse) {
-  .ui-thinkc__head { height: 32px; }
+  .ui-thinkc__head { height: calc(20px + 2 * var(--work-inset, 6px)); }
   .ui-thinkc__source { height: 32px; }
 }
 @media (max-width: 767px) {
-  .ui-thinkc__head { height: 26px; }
+  .ui-thinkc__head { height: calc(20px + 2 * var(--work-inset, 3px)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-thinkc *,

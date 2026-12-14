@@ -68,27 +68,3 @@ export function parseScopedPreviewSpec(
   }
   return spec
 }
-
-export function previewWithTextFontSize(
-  spec: VideoSpec,
-  clipId: string,
-  fontSize: number,
-): VideoSpec {
-  return {
-    ...spec,
-    tracks: spec.tracks.map((track) => ({
-      ...track,
-      clips: track.clips.map((clip) =>
-        clip.clip_id === clipId && clip.object.kind === "text"
-          ? {
-              ...clip,
-              object: {
-                ...clip.object,
-                style: { ...clip.object.style, font_size: fontSize },
-              },
-            }
-          : clip,
-      ),
-    })),
-  }
-}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
+import { useTypewriter } from "./useTypewriter"
 import { useTranslation } from "react-i18next"
 import { ToolCallGroup } from "@/components/ui/tool-call-group-clean"
 import { ThinkingState } from "@/components/ui/thinking-state-clean"
@@ -11,6 +12,16 @@ function formatStepSummary(value: unknown, zh: boolean): string {
   if (typeof value === "string") return value
   if (typeof value !== "object" || value === null || Array.isArray(value)) return String(value)
   const obj = value as Record<string, unknown>
+  if ((obj.kind === "source_frames" || obj.kind === "preview") && Array.isArray(obj.times)) {
+    const times = obj.times.filter((n): n is number => typeof n === "number" && Number.isFinite(n))
+    const sampled = times.map(n => Number(n.toFixed(3))).join(zh ? "、" : ", ")
+    if (obj.kind === "preview" && typeof obj.version === "number") {
+      const medium = obj.video ? (zh ? "视频" : "Video") : (zh ? "画面" : "Frames")
+      const points = sampled && (zh ? "取样 " + sampled + " 秒" : "Samples at " + sampled + " s")
+      return [`v${obj.version}`, medium, points].filter(Boolean).join(" · ")
+    }
+    return [typeof obj.name === "string" && obj.name, sampled && sampled + (zh ? " 秒" : " s")].filter(Boolean).join(" · ")
+  }
   const parts: string[] = []
   if (typeof obj.error === "string" && obj.error.trim()) parts.push(obj.error.trim())
   if (obj.delivered_to_chat === true && obj.role === "export") {
@@ -68,24 +79,30 @@ function RunRow({ run, allowLive = true, paused }: { run: ActionRun; allowLive?:
             .filter(([, value]) => value != null)
             .map(([title, value]) => [title, formatStepSummary(value, zh)] as const)
             .filter(([, text]) => text.length > 0)
+          // A failed call can retain its active translation key. Use the
+          // neutral operation and the actual terminal state in that case.
+          const state = isError ? t("chat.callState.failed")
+            : c.status === "awaiting_approval" ? t("chat.callState.awaiting_authorization")
+            : c.status === "cancelled" || (c.status === "active" && !live) ? t("chat.callState.cancelled")
+            : null
           return {
-          id: c.id,
-          label: c.key ? t(c.key, { defaultValue: c.label }) : c.label,
-          kind: isError ? "error" : "step",
-          status: c.status === "active" && live ? "running" : isError ? "error" : "done",
-          meta: c.duration_ms == null ? undefined : formatElapsed(c.duration_ms),
-          detail:
-            rows.length > 0 ? (
+            id: c.id,
+            label: state ? `${c.label} · ${state}` : c.key ? t(c.key, { defaultValue: c.label }) : c.label,
+            kind: isError ? "error" : "step",
+            status: c.status === "active" && live ? "running" : isError ? "error" : "done",
+            meta: c.duration_ms == null ? undefined : formatElapsed(c.duration_ms),
+            detail: rows.length > 0 ? (
               <dl className="space-y-1 text-xs">
                 {rows.map(([title, text]) => (
                   <div key={title} className="flex flex-wrap items-baseline gap-1.5">
                     <dt className="text-muted-foreground">{title}</dt>
-                    <dd className="whitespace-pre-wrap break-words text-foreground/85">{text}</dd>
+                    <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/85">{text}</dd>
                   </div>
                 ))}
               </dl>
             ) : undefined,
-        }})}
+          }
+        })}
       />
     </div>
   )
@@ -102,29 +119,7 @@ function StageNote({
   collapsed: boolean
   stopped: boolean
 }) {
-  const characters = Array.from(text)
-  const total = characters.length
-  const immediate = hydrated || collapsed
-  const [length, setLength] = useState(immediate ? total : 0)
-  const drained = immediate || length >= total
-  useEffect(() => {
-    if (immediate) {
-      setLength(total)
-      return
-    }
-    if (drained || stopped) return
-    const timer = setInterval(
-      () => setLength((n) => Math.min(total, n + Math.max(2, Math.ceil((total - n) / 10)))),
-      24,
-    )
-    return () => clearInterval(timer)
-  }, [drained, total, immediate, stopped])
-  const painted = drained ? text : characters.slice(0, length).join("")
-  const pending = !drained && /\[([^\]\n]+)\]\(([^)\s]*)$/.exec(painted)
-  let shown = painted
-  if (pending && ("#workbench:".startsWith(pending[2]) || pending[2].startsWith("#workbench:"))) {
-    shown = painted.slice(0, pending.index + pending[1].length + 2)
-  }
+  const { shown, drained } = useTypewriter(text, { immediate: hydrated || collapsed, paused: stopped })
   return <AssistantText text={shown} stageNote hydrated={hydrated} streaming={!drained && !stopped} />
 }
 
@@ -139,11 +134,13 @@ function WorkEntry({
   collapsed: boolean
   stopped: boolean
 }) {
+  const { t } = useTranslation()
   if (item.kind === "action_run") return <RunRow run={item} allowLive={false} />
   if (item.kind === "inline_ask")
     return (
       <div data-slot="inline-ask" className="text-sm text-muted-foreground">
         <p>{item.question}</p>
+        {item.status === "skipped" && <p>{t("chat.steps.skipped")}</p>}
         {item.answer_summary && <p>{item.answer_summary}</p>}
       </div>
     )
@@ -165,12 +162,14 @@ export function WorkFold({
   work,
   status,
   hydrated = true,
+  restored,
   paused,
 }: {
   paused?: boolean
   work: NonNullable<Turn["work"]>
   status: Turn["status"]
   hydrated?: boolean
+  restored?: Turn["work"]
 }) {
   const { t } = useTranslation()
   const [choice, setChoice] = useState({ collapsed: work.collapsed, open: !work.collapsed })
@@ -192,27 +191,27 @@ export function WorkFold({
     if (work.collapsed) return null
     const live = status === "working"
     return (
-      <ThinkingState live={live} headerLabel={t("chat.thinking")} steps={[]}
+      <ThinkingState live={live} headerLabel={live ? t("chat.thinking") : t("chat.activityFold.elapsed")} steps={[]}
         startedAtMs={live && !paused ? work.started_at_ms : undefined}
         elapsedLabel={!live ? formatElapsed(work.elapsed_ms) : undefined} />
     )
   }
   return (
     <ToolCallGroup label={label} open={open} onOpenChange={(open) => setChoice({ collapsed: true, open })}>
-      <div className="flex flex-col gap-1.5 md:gap-3">
+      <div className="flex min-w-0 flex-col gap-1.5 [--work-inset:3px] md:gap-3 md:[--work-inset:8px]">
         {work.collapsed && plan}
         {visible.map((item) => (
           <WorkEntry
             key={item.id}
             item={item}
-            hydrated={hydrated}
+            hydrated={hydrated || !!restored?.items.some(saved => saved.id === item.id)}
             collapsed={work.collapsed}
             stopped={status === "stopped"}
           />
         ))}
         {!work.collapsed && plan}
         {active ? (
-          <RunRow run={active} paused={paused} />
+          <RunRow run={active} paused={paused} allowLive={status === "working"} />
         ) : !work.collapsed && status === "working" ? (
           <ThinkingState live headerLabel={t("chat.thinking")} steps={[]} />
         ) : null}

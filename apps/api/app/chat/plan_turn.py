@@ -69,12 +69,12 @@ from app.models.schemas import (
 from app.models.tables import Asset, Composition, CompositionVersion, Message, Persona, Project, User
 from app.pipeline.asset_processing import has_any_text_material
 from app.pipeline.assets import (
-    asset_text_content,
     create_transcript_asset_from_text,
     create_web_page_assets_committed_from_urls,
     prime_web_page_captures_from_text,
 )
 from app.platform.project_context import resolve_default_persona
+from app.tools.material_evidence import accessible_asset
 from app.platform.user_settings import read_confirmation_prefs
 
 logger = structlog.get_logger()
@@ -215,6 +215,18 @@ async def resolve_runtime_selection(
     ]
 
 
+_DOCUMENT_TARGET = re.compile(r"#workbench:(?:document|script)/([^\s)\]]*)", re.I)
+_SHOT_LINE = re.compile(r"(?m)^.{0,10}\d{1,2}(?::\d{2})?\s*[-—–~至]\s*\d{1,2}(?::\d{2})?.{8,}")
+_DOCUMENT_REPAIR = (
+    "No new script was delivered. For a revision submit answer(document={title, content}, "
+    "awaiting_approval=true) with the complete changed script, preserving agreed material. "
+    "For a script-only commission keep awaiting_approval=false. "
+    "Use [actual title](#workbench:document/current) in new prose. "
+    "Only for discussion without edits, answer with feedback.kind=clarify or partial, "
+    "quote the user and do not claim a delivery or ask approval."
+)
+
+
 class PlanTurn:
     """Native tool dispatch and conversation facts for one project opening."""
 
@@ -264,6 +276,8 @@ class PlanTurn:
         # request_id (a repair-loop retry of the SAME call replays; distinct
         # calls mint distinct ids).
         self._video_call_counter: int = 0
+        self.document_ids: set[str] = set()
+        self.delegated: list[dict] = []
         self.observed_videos: set[UUID] = set()
         self.observed_windows: set[tuple[UUID, tuple[float, ...]]] = set()
         self.reference_windows: dict[UUID, list[tuple[float, float, float]]] = {}
@@ -299,6 +313,7 @@ class PlanTurn:
         self.merged_brief: Brief | None = None
         self.settled_pending: Message | None = None
         self.outcome: PlanTurnOutcome | None = None
+        self._pending_invitation: tuple[PlanAnswerArgs, str] | None = None
         self.saw_rootless_rejection = False
         self.echo_override: str | None = None
         # 建议点选 provenance (ADR-099 §4): this turn's message IS a
@@ -422,19 +437,17 @@ class PlanTurn:
                 await db.execute(
                     select(Asset)
                     .where(
-                        Asset.user_id == project.user_id,
-                        or_(Asset.project_id == project.id, Asset.id.in_(request.mentioned_asset_ids)),
+                        accessible_asset(project.user_id, project.id, library_ids=request.mentioned_asset_ids),
                         # A captured page has no bytes by design (file_url
                         # stays NULL) yet IS attached material — the film
                         # family's whole input.
                         or_(
                             Asset.file_url.isnot(None),
                             Asset.type == AssetType.WEB_PAGE,
+                            Asset.id.in_(request.mentioned_asset_ids),
                         ),
                     )
-                    # Deterministic "first asset" for filename/excerpt picks —
-                    # the repo convention (jobs.py / projects.py).
-                    .order_by(Asset.created_at)
+                    .order_by(Asset.created_at, Asset.id)
                     .execution_options(populate_existing=True)
                 )
             )
@@ -442,46 +455,7 @@ class PlanTurn:
             .all()
         )
         self.assets = assets
-        first_file = next((a for a in assets if a.file_url), None)
-        filename = first_file.display_name if first_file else None
-        # Multi-asset block (ADR-078): with ≥2 files the router must SEE the
-        # roster to judge the remix shape (which is the user's material, which
-        # the reference) — the single-file filename/excerpt surface stays for
-        # the common case; this lists every file in upload order.
-        asset_lines: list[str] | None = None
-        if len(assets) > 1:
-            lines = []
-            for a in assets:
-                name = a.display_name or "(text)"
-                kind_bits = [a.type.value]
-                if a.duration_seconds:
-                    kind_bits.append(f"{int(a.duration_seconds)}s")
-                lang = (a.meta or {}).get("language")
-                if lang:
-                    kind_bits.append(str(lang))
-                lines.append(f"- {name} ({' · '.join(kind_bits)})")
-            asset_lines = lines
-        # The plan layer reads the material's opening, not just its filename
-        # (track-model §7.4 折中版 — mechanical slice, zero extra LLM): the first
-        # asset carrying text, capped — the ONE text seat (ADR-113) picks
-        # the layer (transcript beats extracted_text).
-        material_excerpt = next(
-            (
-                excerpt
-                for a in assets
-                if (excerpt := asset_text_content(a).strip())
-            ),
-            None,
-        )
-        if material_excerpt:
-            material_excerpt = material_excerpt[:800]
-        # 信任锚注入 (ADR-083, 2026-09-17): the READY material understanding
-        # rides the context at assemble time — a plain DB read off the
-        # content-addressed row (zero LLM, zero extra round), so the echo's
-        # judgment duty has top-tier semantic evidence in iteration 0
-        # without an extra read in the opening beat. Not
-        # ready / stale shape → absent, the grounding hierarchy falls
-        # through to the excerpt / the user's own words.
+        # Fresh per-source text and status come from the project projection.
         understanding_lines: list[str] | None = None
         if assets:
             from app.pipeline.understanding import (  # deferred: pipeline weight
@@ -498,7 +472,7 @@ class PlanTurn:
                     understanding_lines = understanding_digest_lines(
                         MaterialUnderstanding.model_validate(
                             understanding_row.payload
-                        )
+                        ), assets,
                     ) or None
                 except Exception:  # noqa: BLE001 — a stale-shaped row reads as absent
                     understanding_lines = None
@@ -529,23 +503,25 @@ class PlanTurn:
             # plan talk comes after the read, never before. (The line lands
             # as its own interim_prose segment — tool_loop's iteration-0 seat.)
             material_pending_line = (
-                f"素材状态：{processing_count} 个上传文件仍在处理，暂时无法读取内容。若本轮答复取决于文件内容，用 prepare_video_materials 准备所选素材，再根据返回的事实作答。"
+                f"开场时有 {processing_count} 个上传文件尚未就绪，当前状态以 project_evidence.assets 为准。若本轮答复取决于文件内容，用 prepare_video_materials 准备所选素材，再根据返回的事实作答。"
                 f"调用前只用用户的语言简短说明已收到文件，将先查看，首次查看需要几分钟。尚未看到内容时不提方案、不推荐方向、不提问，读完再讨论方案。"
             )
         elif failed_count:
             material_pending_line = (
-                f"素材状态：{failed_count} 个上传文件处理失败，内容将无法读取。"
+                f"开场时有 {failed_count} 个上传文件处理失败，当前状态以 project_evidence.assets 为准。"
             )
-        from app.chat.readiness import infer_task_kind
+        from app.chat.readiness import canonical_url, infer_task_kind, urls_from_text
         if material_pending_line is None and infer_task_kind(text) == "website_promo":
-            web_assets = [asset for asset in assets if asset.type == AssetType.WEB_PAGE]
+            urls = {canonical_url(url) for url in urls_from_text(text)}
+            web_assets = [a for a in assets if a.type == AssetType.WEB_PAGE
+                          and canonical_url((a.meta or {}).get("capture_url") or "") in urls]
             if any(asset.processing_status == AssetStatus.FAILED for asset in web_assets):
                 material_pending_line = (
-                    "此 URL 的网站采集失败。页面尚不能用作可读证据，不要推断品牌方向或询问创意偏好。"
+                    "开场时所选网站有采集失败，当前状态见 source_readiness。页面尚不能用作可读证据，不要推断品牌方向或询问创意偏好。"
                 )
             elif any(asset.processing_status in {AssetStatus.PENDING, AssetStatus.PROCESSING} for asset in web_assets):
                 material_pending_line = (
-                    "此 URL 的网站采集仍在等待，页面尚不能用作可读证据。"
+                    "开场时所选网站尚未采集完成，当前状态见 source_readiness。"
                 )
 
         recent_lines: list[str] = []
@@ -609,19 +585,13 @@ class PlanTurn:
             brief=brief_in,
             persona=persona,
             pending_question=pending_q,
-            filename=filename,
             recent=recent_lines or None,
-            # The transform-target rule's authoritative signal (同源语言护栏 —
-            # the plan surface's only other language hint is the filename).
-            file_language=(first_file.meta or {}).get("language") if first_file else None,
-            material_excerpt=material_excerpt,
             understanding_lines=understanding_lines,
             # The footage's speaker form (deterministic, off asset.meta —
             # independent of the understanding row's readiness): the framing
             # direction's evidence seat, so a vertical ask on interview /
             # single-speaker footage never silently defaults to center crop.
             speaker_form_lines=speaker_form_lines(assets) or None,
-            asset_lines=asset_lines,
             material_pending_line=material_pending_line,
             # The sender's surface (2026-09-25 canvas↔chat 联动): "canvas" =
             # the plan's draft graph lives beside the conversation — the
@@ -782,20 +752,6 @@ class PlanTurn:
                 next_steps[idx]["status"] = patch.status
         return next_steps
 
-    def _advance_steps_for_export(self) -> list[dict[str, str]] | None:
-        """Deterministically advance the roadmap to the final export step when export_video starts."""
-        previous = self._latest_steps
-        if not previous or len(previous) < 2:
-            return None
-        if previous[-1]["status"] in ("in_progress", "done"):
-            return None
-        next_steps = [dict(item) for item in previous]
-        for item in next_steps[:-1]:
-            if item["status"] in ("pending", "in_progress"):
-                item["status"] = "done"
-        next_steps[-1]["status"] = "in_progress"
-        return next_steps
-
     async def execute(self, name: str, params, prose: str) -> str | None | ToolObservation | TerminalRefusal:
         """The LoopExecute seat: validate → (reject: feedback, zero writes) →
         accept: writes + the outcome stashed → None (terminal stop). A
@@ -811,7 +767,34 @@ class PlanTurn:
         confirmation = getattr(self, "video_confirmation", None) or {}
         if not delivered and confirmation.get("action") in {"wait", "stale", "existing_export"} and name not in {"ask_user", "answer"}:
             return ToolObservation("Report the confirmation status before taking another action.", ok=False)
+        if getattr(self, "creative_review", None):
+            from app.chat.creative_review import production_error, record_decision
+            if name in {"render_style_frame", "read_style_frame"}:
+                from app.chat.style_frames import execute_style_frame
+                return await execute_style_frame(self, params)
+            if name == "record_creative_decision":
+                try:
+                    await record_decision(self, params)
+                except ValueError as exc:
+                    return ToolObservation(str(exc), ok=False)
+                return ToolObservation(self.creative_review.status, persist=False)
+            if error := production_error(self, name, params):
+                if (name in WRITE_TOOLS or name == "instantiate_template") and self.creative_review.status == "discussion":
+                    self._unapproved_edit = True
+                if name == "review_video" and not params.output_id and not params.at_seconds:
+                    self._draft_review_failed = True
+                return ToolObservation(error, ok=False)
+            if self._freeze_group and self._freeze_group == current_group_id() and name in WRITE_TOOLS:
+                return ToolObservation("Write in a new response after the director ledger freeze.", ok=False)
         first_write = name in WRITE_TOOLS and not getattr(self, "_timeline_has_clips", False)
+        if first_write and getattr(self, "creative_review", None) and self.creative_review.status == "approved":
+            for scope in ("approved", "style"):
+                for frame in ((self.creative_facts or {}).get(scope) or {}).get("frames", []):
+                    if frame["snapshot_id"] not in getattr(self, "seen_style_frames", set()):
+                        return ToolObservation(
+                            f"Read approved shot {frame['snapshot_id']} with read_style_frame before the first edit. "
+                            "Carry its composition and source choices into the film.", ok=False, persist=False,
+                        )
         if first_write and self.pending_q is not None:
             return ToolObservation("Resolve the pending creative choices before saving the first version.", ok=False)
         if name == "update_focus":
@@ -883,8 +866,14 @@ class PlanTurn:
     def observed_source(self, name, params):
         if name == "inspect_source_frames":
             key = (params.source_id, tuple(sorted(set(params.timestamps_seconds or []))))
+            if (params.recheck_reason or "").strip():
+                return None
             if key in self.observed_windows or (not key[1] and key[0] in self.observed_videos):
-                return ToolObservation("These source frames have already been shown. Use the observations above or request specific new timestamps.", persist=False)
+                return ToolObservation(
+                    f"Already sampled snapshot {key[0]}, source seconds {key[1] or 'overview'}. "
+                    "Use the matching receipt and findings. For an unresolved detail specify "
+                    "recheck_reason, or request new source seconds.", persist=False,
+                )
         if name == "probe_reference_video":
             for start, end, duration in self.reference_windows.get(params.snapshot_id, ()):
                 target_end = duration if params.end_seconds is None else params.end_seconds
@@ -897,7 +886,7 @@ class PlanTurn:
                         "request a specific timestamp with inspect_source_frames.", persist=False,
                     )
         if name == "prepare_video_materials" and not (
-            params.material_urls or params.material_output_ids or params.material_music_ids
+            params.material_urls or params.material_output_ids or params.material_music_ids or params.material_reads
         ):
             assets = params.material_asset_ids or []
             targets = params.material_targets or []
@@ -1206,6 +1195,19 @@ class PlanTurn:
 
     async def _ask_user(self, params: PlanAskArgs, prose: str) -> str | None:
         """Dock one clarification interaction through the ask_user machinery."""
+        if _DOCUMENT_TARGET.search(prose):
+            return _DOCUMENT_REPAIR
+        if self.delegated:
+            for item in params.items or [params]:
+                topic = item.slot if item.slot and not item.slot.startswith("item_") else None
+                if any(
+                    d["question"].strip() == item.question.strip() or d["topic_key"] == topic
+                    for d in self.delegated
+                ):
+                    return (
+                        "The user delegated this choice. Continue with your recommendation. "
+                        "The complete script still needs review before production."
+                    )
         stored = self._current_pending()
         from app.chat.readiness import creative_state_for_pending, creative_state_with_brief
 
@@ -1337,6 +1339,121 @@ class PlanTurn:
         return None
 
 
+    def _document_feedback(self, prose: str, params: PlanAnswerArgs | None = None) -> str | None:
+        error = self._document_error(prose, params)
+        if not error:
+            return None
+        if params and params.document:
+            self._missing_document = True
+        # Differentiate a new shot sequence from a repeated delivery claim.
+        # This only informs repair. Plain prose can never become a signed draft.
+        if params is None and getattr(self, "_missing_document", False):
+            if len(set(_SHOT_LINE.findall(prose))) > 1:
+                self._shot_outline = True
+            if getattr(self, "_shot_outline", False):
+                return ("Your shot sequence is still an unsent draft. Preserve the action, timing and sound "
+                        "in answer.document.content. Send the short invitation as prose alongside that tool. " + error)
+        return error
+
+    def _document_error(self, prose, params):
+        from app.chat.video_turn_seats import asks_for_new_video
+
+        review = getattr(self, "creative_review", None)
+        if getattr(self, "unpublished_frame", None) and not (params and params.frame_ids):
+            if params:
+                return (
+                    f"answer omitted frame_ids. The latest rendered ID is {self.unpublished_frame}. "
+                    "Attach your selected frame IDs with the document and a short user-facing reply."
+                )
+            return (
+                "正文和链接不会交付图片。请写面向用户的简短正文并同时调用 answer，"
+                "带 document、frame_ids、review_scope、awaiting_approval=true。"
+                "独立风格帧用 style 和简短镜头构想，整稿用 script。"
+            )
+        if getattr(self, "frame_failed", False) and params and (params.frame_ids or params.review_scope == "style"):
+            return "The still failed. Present the complete written script without a frame or style approval."
+        if (review and review.status == "style" and review.basis.style_by == self.turn_id
+                and not (params and params.document and params.review_scope == "script"
+                         and (params.awaiting_approval or review.basis.limit == "script"))):
+            self._missing_document = True
+            return (
+                "The user approved the visual direction only. Present the complete script now. "
+                "Include conversational prose and call answer(document={title, content}, "
+                "review_scope='script', awaiting_approval=true). Keep the approved style. "
+                "Do not reuse old frame IDs or begin production."
+            )
+        current = (getattr(self, "creative_facts", None) or {}).get("pending")
+        pending = current and current["scope"] == "script"
+        decision = (params and params.feedback) or (review and review.decision)
+        revision = decision and (decision.kind == "revise" or decision.change)
+        targets = _DOCUMENT_TARGET.findall(prose)
+        new_video = asks_for_new_video(getattr(self, "text", ""))
+        if params and params.document:
+            if any(t.lower() not in {"current", "latest"} for t in targets):
+                self._missing_document = True
+                return "Use only #workbench:document/current for the new draft."
+            if _DOCUMENT_TARGET.search(params.document.content) or _DOCUMENT_TARGET.search(params.document.title):
+                return "The document itself needs the actual script. Put its link only in the accompanying reply."
+            if params.review_scope == "style":
+                if not params.awaiting_approval or (new_video and not re.search(
+                    r"(?:先|单独|只|首先).{0,25}(?:风格|方向|画面|样张|效果|看图|一帧|分镜|视觉|构图|海报|定帧)|"
+                    r"\b(?:first|only|before (?:the )?script)\b.{0,55}\b(?:frame|still|style|look|direction)\b|"
+                    r"\b(?:frame|still|style|look|direction)\b.{0,25}\b(?:first|only|before (?:the )?script)\b",
+                    self.text, re.I,
+                )):
+                    return "Present the frame with the full script for joint approval. " + _DOCUMENT_REPAIR
+                return None
+            if review and review.basis.limit == "script" and params.awaiting_approval:
+                return "This is a script-only request. Submit the document without production approval."
+            if (review and new_video and not params.awaiting_approval and review.basis.limit != "script"
+                    and not (review.can_make and getattr(self, "_timeline_has_clips", False)
+                             and getattr(self, "_editor_recent", None))):
+                return _DOCUMENT_REPAIR
+            previous = current or (getattr(self, "creative_facts", None) or {}).get("revision_source")
+            if previous and previous["scope"] == "script":
+                unchanged = "".join(previous["document"]["content"].split()) == "".join(params.document.content.split())
+                if unchanged and (revision or not params.frame_ids):
+                    self._missing_document = True
+                    return "The submitted script is unchanged. " + _DOCUMENT_REPAIR
+                if not params.awaiting_approval and review.basis.limit != "script":
+                    self._missing_document = True
+                    return _DOCUMENT_REPAIR
+            return None
+        discussion = decision and decision.kind in {"partial", "clarify"} and not revision
+        unknown_target = any(t not in self.document_ids for t in targets)
+        # Written beats on a new commission are a proposal attempt. Keep a
+        # normal question or chat reply free of document and approval state.
+        written_proposal = (
+            review and new_video and review.status == "discussion" and not discussion
+            and (getattr(self, "frame_failed", False) or len(set(_SHOT_LINE.findall(prose))) > 1
+                 or (getattr(self, "_unapproved_edit", False) and not getattr(self, "_editor_recent", None)))
+        )
+        if (written_proposal or unknown_target or revision or (params and params.awaiting_approval)
+                or (getattr(self, "_missing_document", False) and not discussion)
+                or (pending and not discussion and not review.decision and not review.unresolved)):
+            self._missing_document = True
+            return _DOCUMENT_REPAIR
+        return None
+
+    def _defer_prose(self, text, calls):
+        # No partial row should outlive a rejected terminal call, or precede its bound document.
+        if (getattr(self, "_unapproved_edit", False) or getattr(self, "unpublished_frame", None) or getattr(self, "_missing_document", False)
+                or getattr(self, "_editor_recent", None) or getattr(self, "_editor_export", None)
+                or getattr(self, "_draft_review_failed", False) or getattr(self, "_editor_draft_review_history", None)):
+            return True
+        if (_DOCUMENT_TARGET.search(text or "") or getattr(self, "frame_failed", False)
+                or _SHOT_LINE.search(text or "")):
+            return True
+        if any(
+            c.name == "answer" and isinstance(c.arguments, dict)
+            and any(c.arguments.get(k) for k in ("document", "awaiting_approval", "feedback"))
+            for c in calls
+        ):
+            return True
+        review = self.creative_review
+        return bool(review and (review.pending or review.basis.style_by == self.turn_id
+                                or (review.decision and review.decision.kind == "revise")))
+
     async def _answer(self, params: PlanAnswerArgs, prose: str) -> str | None:
         """answer → a plain assistant message; the stored plan stays
         untouched. The envelope seats still absorb (an answer can carry the
@@ -1346,8 +1463,53 @@ class PlanTurn:
             params.material_text,
             getattr(params, "material_urls", None),
         )
+        # A citation correction completes the same unsent answer. Any other
+        # change (including scope, frame identity or blockers) needs new prose.
+        pending = getattr(self, "_pending_invitation", None)
+        self._pending_invitation = None
+        if pending and pending[0] == params.model_copy(update={"frame_quotes": []}):
+            prose = pending[1]
         if not prose.strip():
+            if params.document or params.awaiting_approval:
+                self._missing_document = True
             return "请在消息正文中直接用用户的语言给出完整答复，再调用 answer。"
+        review = getattr(self, "creative_review", None)
+        if (not review or not params.document) and (error := self._document_feedback(prose, params)):
+            return error
+        if (params.frame_ids or params.review_scope == "style" or params.frame_quotes) and not (review and params.document):
+            return "Attach the frames to this work's document."
+        if review:
+            from app.chat.creative_review import FrameQuoteMismatch, present, proposal_material, record_decision
+            if params.awaiting_approval and not params.document:
+                return "Attach the complete document to the invitation."
+            if params.document and review.status == "ambiguous":
+                return "Select a single current work before presenting a proposal."
+            try:
+                if params.document:
+                    base = getattr(self, "_video_base_ref", None)
+                    if base:
+                        if review.composition_id and str(review.composition_id) != base["composition_id"]:
+                            return "The selected work changed before presentation."
+                        review.composition_id = review.basis.composition_id = UUID(base["composition_id"])
+                        review.version_id = UUID(base["composition_version_id"])
+                    from app.chat.creative_review import ensure_current_opening
+                    await ensure_current_opening(self.db, await self.db.get(Message, self.turn_id))
+                    try:
+                        material = await proposal_material(self.db, self.project, self.turn_id, review, params)
+                    except FrameQuoteMismatch:
+                        self._pending_invitation = (params.model_copy(update={"frame_quotes": []}), prose)
+                        raise
+                    if error := self._document_feedback(prose, params):
+                        return error
+                if params.feedback:
+                    if params.feedback.kind not in {"partial", "revise", "clarify"}:
+                        return "Use record_creative_decision for an explicit approval."
+                    await record_decision(self, params.feedback)
+                    review = self.creative_review
+            except ValueError as exc:
+                if params.document and not (getattr(self, "frame_failed", False) and params.review_scope == "style"):
+                    self._missing_document = True
+                return str(exc)
         await self._settle_pending_by_disposition(params.pending_disposition)
         blocks: list[dict[str, Any]] | None = None
         rendered_prose = prose
@@ -1363,14 +1525,24 @@ class PlanTurn:
                 flags=re.IGNORECASE,
             )
             doc_href = f"#workbench:document/{doc_id}"
-            if doc_href not in rendered_prose:
+            link_title = re.sub(r"[\[\]\r\n]", " ", doc_title).strip() or "📄"
+            rendered_prose = rendered_prose.replace(f"[稿名]({doc_href})", f"[{link_title}]({doc_href})")
+            if not re.search(r"\[[^\]\n]+\]\(" + re.escape(doc_href) + r"\)", rendered_prose):
+                rendered_prose = rendered_prose.replace(doc_href, "").strip()
                 first_line, sep, rest = rendered_prose.partition("\n")
-                link_md = f"[{doc_title}]({doc_href})"
+                link_md = f"[{link_title}]({doc_href})"
                 rendered_prose = (
                     f"{first_line} {link_md}{sep}{rest}"
                     if first_line.strip()
                     else f"{link_md}\n\n{rendered_prose}"
                 )
+            if getattr(self, "frame_failed", False) and not params.frame_ids:
+                from app.chat.service import _prefers_zh
+
+                note = ("本次试画未成功，随稿没有附图，请按文字判断。"
+                        if _prefers_zh(self.text) else
+                        "The still could not be rendered. This draft is text only.")
+                rendered_prose = f"{rendered_prose}\n\n{note}"
             blocks = [
                 {
                     "kind": "director_script",
@@ -1389,6 +1561,8 @@ class PlanTurn:
             intent={"review_pause": True} if params.awaiting_approval else None,
             blocks=blocks,
         )
+        if review and blocks:
+            present(review, assistant_message, params, material)
         self.outcome = (assistant_message, self.settled_pending)
         return None
 
@@ -1495,7 +1669,9 @@ class PlanTurn:
         if message is None or message.role != "assistant":
             return
         from app.chat.activity import finalize_steps
+        from app.chat.editor_recovery import attach_workbench_link
 
+        completed = await attach_workbench_link(self, message, completed=completed)
         intent = dict(message.intent or {})
         if (
             (message.content or "").strip()
@@ -1563,6 +1739,24 @@ class PlanTurn:
             await self._stamp_presentation(self.outcome[0])
             await self._stamp_turn_metadata(self.outcome[0], completed=normal_completion)
             return self.outcome
+        if getattr(self, "unpublished_frame", None) or getattr(self, "_missing_document", False):
+            from app.chat.service import _prefers_zh
+
+            text = ("这次未能交付新的完整编导稿。已有稿件不会被替换，这次没有新版需要你确认。"
+                    if _prefers_zh(self.text) else
+                    "I couldn’t deliver a new script. Earlier drafts remain available. No new draft is awaiting approval.")
+            if getattr(self, "unpublished_frame", None):
+                text = ("这次没能把新画面附上。可以继续讨论构图，或再试一次。"
+                        if _prefers_zh(self.text) else
+                        "I couldn't attach the new frame. We can discuss the composition or try again.")
+            message = await _create_message(self.db, self.conversation_id, "assistant", text, turn_id=self.turn_id)
+            if review := self.creative_review:
+                if review.pending and (review.pending.scope == "script" or getattr(self, "unpublished_frame", None)):
+                    review.revision_source, review.pending = review.pending, None
+                    review.status = "discussion"
+                    review.stamp(message)
+            await self._stamp_turn_metadata(message, completed=False)
+            return message, self.settled_pending
         if getattr(self, "_editor_delivery", None) and (not normal_completion or not result.prose.strip()):
             message = await _create_message(
                 self.db, self.conversation_id, "assistant",
@@ -1758,7 +1952,7 @@ async def run_plan_turn(
         on_row_append=on_row_append, turn_id=turn_id,
     )
     turn.run_id = run_id = run_id or (str(turn_id) if turn_id else None)
-    from app.chat.context import conversation_messages
+    from app.chat.context import compact_cutoff, conversation_messages, model_history_rows
     from app.chat.prompts import assemble_video_round
     from app.chat.speech_language import conversation_speech_language
     from app.chat.video_turn_seats import video_target_hint
@@ -1773,7 +1967,13 @@ async def run_plan_turn(
     turn._template_reference = template_reference
     context_reader = project_context_reader(
         project.id, project.user_id, skill.model_dump(mode="json") if skill else None,
+        mentioned_asset_ids=request.mentioned_asset_ids,
     ) if project else None
+    history = model_history_rows(recent or [])
+    turn.document_ids = {
+        b["id"] for row in history if row.role == "assistant" and row.conversation_id == conversation.id
+        for b in row.blocks or [] if isinstance(b, dict) and b.get("kind") == "director_script" and b.get("id")
+    }
     await turn.assemble(recent)
     mention_target = await video_target_hint(db, project, request.mentions)
     runtime_objects = (opening.intent or {}).get("runtime_objects", []) if opening else []
@@ -1806,9 +2006,59 @@ async def run_plan_turn(
                 from app.chat.editor_media import blocked_export_images
 
                 recovered_gate_images = tuple(await blocked_export_images(turn._editor_export, project))
+    from app.chat.creative_review import from_message, review_facts, scoped_state
+    from app.models.schemas import CreativeState
+    turn.frame_resume_seq = (opening.intent or {}).get("resume_after_seq") if opening else None
+    turn.creative_review = review = from_message(opening)
+    if opening and project and not review:
+        from app.chat.creative_review import recover_legacy_review
+        turn.creative_review = review = await recover_legacy_review(turn, mention_target)
+    turn.creative_question = bool(creative_choice_submitted or resumed_from_ask_user or authorized_media
+                                  or (opening and (opening.intent or {}).get("answered_question_id")))
+    turn.creative_facts = None
+    saved_state = None
+    if review:
+        if review.composition_id and not mention_target:
+            mention_target = {"composition_id": str(review.composition_id)}
+        if review.version_id:
+            version = await db.get(CompositionVersion, review.version_id)
+            if version and version.creative_state:
+                saved_state = CreativeState.model_validate(version.creative_state)
+        turn.creative_facts = await review_facts(db, project, review)
+        cited = [m.id for m in request.mentions if m.type == "proposal_frame"]
+        if cited:
+            turn.creative_facts["cited_frames"] = cited
+        # Question answers are project history. Only the selected work supplies active decisions.
+        relevant = set(review.basis.user_messages)
+        relevant.add(opening.id)
+        question_ids = {str(m.id) for m in recent or [] if m.turn_id in relevant and m.question}
+        turn.working["user_decisions"] = [
+            item for item in turn.working["user_decisions"] if item.get("question_id") in question_ids
+        ]
+    if resumed_from_ask_user and opening:
+        # The handoff created another opening, but did not change immutable sample windows.
+        from app.chat.conversation_context import context_items
+
+        answered_id = (opening.intent or {}).get("answered_question_id")
+        source_turn = next((m.turn_id for m in history if str(m.id) == answered_id), None)
+        answered = {answered_id} if answered_id else {
+            str(m.id) for m in history if m.turn_id == turn_id and m.question and m.answer
+        }
+        turn.delegated = [
+            d for d in turn.working["user_decisions"]
+            if d["question_id"] in answered and d["mode"] == "bail"
+        ]
+        if source_turn:
+            for entry in context_items(conversation.context):
+                if (entry["turn_id"] == str(source_turn) and entry["ok"] and entry.get("media_refs")
+                        and (entry.get("target_tool") or entry["tool"]) == "inspect_source_frames"):
+                    args = entry.get("executed_arguments") or entry["arguments"]
+                    turn.observed_windows.add((UUID(args["source_id"]), tuple(sorted(set(args.get("timestamps_seconds") or [])))))
     turn._editor_output_pin = mention_target
     from app.chat.video_turn_seats import guard_statements
     turn.guard_statements = guard_statements(request.message, turn.working["user_decisions"], opening.created_at if opening else None)
+    if turn.creative_facts:
+        turn.guard_statements[:0] = [item["text"] for item in turn.creative_facts["user_history"][:-1]]
     goal_request = turn.working["active_goal"].get("request")
     if goal_request and goal_request != request.message:
         turn.guard_statements.insert(0, goal_request)
@@ -1865,15 +2115,18 @@ async def run_plan_turn(
                     if steps:
                         from app.chat.turn_tools import UpdateStepsArgs
                         event = replace(event, params=UpdateStepsArgs(steps=steps))
-                elif isinstance(event, ReadExecuting) and event.tool_name == "export_video":
-                    export_steps = turn._advance_steps_for_export()
-                    if export_steps:
-                        turn._latest_steps = export_steps
-                        await turn._persist_live_steps(export_steps)
-                        from app.chat.turn_tools import UpdateStepsArgs
-                        await base_on_loop_event(
-                            ReadExecuting(tool_name="update_steps", params=UpdateStepsArgs(steps=export_steps))
-                        )
+                elif isinstance(event, ReadExecuting):
+                    from app.models.schemas import canonical_json_hash
+
+                    # Match retries on the very same target. Never expose the
+                    # arguments (which can contain copy or program source).
+                    batch = getattr(turn, "_batch_commit", None)
+                    base = batch[1] if batch and batch[0] == event.group_id else turn._video_base_ref
+                    event = replace(event, retry_key=canonical_json_hash({
+                        "tool": event.tool_name,
+                        "version": (base or {}).get("composition_version_id"),
+                        "params": event.params.model_dump(mode="json") if event.params else {},
+                    }))
                 await base_on_loop_event(event)
 
         on_loop_event = project_loop_event
@@ -1883,7 +2136,11 @@ async def run_plan_turn(
             await base_on_loop_event(
                 ReadExecuting(tool_name="update_steps", params=UpdateStepsArgs(steps=turn._latest_steps))
             )
-    interim_prose_hook = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
+    persist_note = _interim_prose_callback(db, turn.conversation_id, on_interim_prose, turn_id, run_id=run_id)
+
+    async def interim_prose_hook(text):
+        if not _DOCUMENT_TARGET.search(text):
+            await persist_note(text)
     from app.chat.conversation_context import ConversationContext, conversation_context_tool
     from app.chat.turn_tools import tools_for_bound_skill, video_rejection_stop
     from app.skills.resolution import list_available_skills
@@ -1905,6 +2162,19 @@ async def run_plan_turn(
     turn.infer_kwargs["pending_question"] = None
 
     compact_summary = (getattr(conversation, "context", None) or {}).get("compact_summary")
+    if compact_summary and turn.creative_facts:
+        # Preserve the director's own judgments as attributed notes, never as verified facts.
+        cutoff = compact_cutoff(compact_summary)
+        turn.creative_facts["prior_director_notes"] = [
+            {"source_turn_id": str(m.turn_id), "note": m.content[:320]}
+            for m in history if m.turn_id in relevant and (m.seq or 0) <= cutoff
+            and (m.intent or {}).get("type") == "interim_prose" and m.content
+        ][-4:]
+    mentioned_ids = request.mentioned_asset_ids
+    asset_mentions = {str(a.id): a.display_name for a in turn.assets if a.id in mentioned_ids}
+    # Chat admission verified ownership. Only these pins may be reported as
+    # unavailable, never an arbitrary ID absent from the project context.
+    unavailable_pins = [str(uid) for uid in sorted(mentioned_ids) if str(uid) not in asset_mentions]
 
     def assemble_round(**facts):
         import hashlib
@@ -1927,12 +2197,14 @@ async def run_plan_turn(
             "opening_references": turn.infer_kwargs.get("recent"),
             "user_text": request.message,
             "attachments": request.attachments,
-            "asset_mentions": {str(a.id): a.display_name for a in turn.assets if a.id in request.mentioned_asset_ids},
+            "inherited_attachment_ids": (opening.intent or {}).get("inherited_attachment_ids") if opening else None,
+            "asset_mentions": asset_mentions,
+            "unavailable_asset_pins": unavailable_pins,
             "referenced_assets": [
                 {"asset_id": str(a.id), "type": a.type.value,
                  "generation": {key: a.meta[key] for key in ("prompt", "model", "direction", "references")
                                 if key in (a.meta or {})}}
-                for a in turn.assets if a.id in request.mentioned_asset_ids
+                for a in turn.assets if a.id in mentioned_ids
             ],
             "source_text": source_text,
             "video_confirmation": confirmation,
@@ -1948,11 +2220,30 @@ async def run_plan_turn(
             "target_hint": target_hint,
             "runtime_objects": runtime_objects,
             "template_reference": template_reference,
-            "creative_state": creative_state_for_pending(current_pending),
+            "creative_state": scoped_state(turn.creative_review, creative_state_for_pending(current_pending), saved_state),
+            "creative_review": turn.creative_review,
+            "creative_facts": turn.creative_facts,
             "compact_summary": compact_summary,
             "current_steps": turn._latest_steps,
             "resumed_from_interrupted": turn._resumed_from_interrupted,
         })
+        assembly = replace(assembly, validate_bare_reply=turn._document_feedback, defer_prose=turn._defer_prose)
+        if turn.creative_review and turn.creative_review.pending and turn.creative_review.unresolved:
+            from app.chat.video_turn_seats import approves_review
+
+            # A bare acknowledgement cannot answer an outstanding fact. Keep
+            # the director in the conversation instead of starting a false run.
+            if approves_review(request.message) and not (request.attachments or request.mentions):
+                assembly = replace(
+                    assembly,
+                    tools=[tool for tool in assembly.tools if tool.name in {"answer", "ask_user"}],
+                    missing_tool_feedback=None,
+                    allow_bare_reply=True,
+                )
+        # Two distinct directions plus one correction. A Studio run otherwise spent
+        # nine minutes iterating on a single highlight without handing back a shot.
+        if len(getattr(turn, "frame_candidates", ())) >= 3:
+            assembly = replace(assembly, tools=[t for t in assembly.tools if t.name != "render_style_frame"])
         if recovered_gate_images and facts.get("iteration", 0) == 0:
             assembly = replace(assembly, media=(*assembly.media, *recovered_gate_images))
         target = (assembly.caller_state or {}).get("video_target") or {}

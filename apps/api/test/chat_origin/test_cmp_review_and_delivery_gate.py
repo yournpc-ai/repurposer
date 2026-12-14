@@ -143,8 +143,11 @@ async def test_first_delivery_replays_verified_gate_and_settles_once(database, m
         db.add(Wallet(user_id=owner, balance=500))
         await db.commit()
 
-    _, created = await scripted_chat(database, monkeypatch, owner, pid, "做一秒静音标题片。", [
-        tool("insert_text", {"text":"Opening","start_seconds":0,"end_seconds":1}),
+    # One second rounds to zero at the current tariff. Exercise a real nonzero hold.
+    words = "跳过审稿，直接做五秒静音标题片。"
+    _, created = await scripted_chat(database, monkeypatch, owner, pid, words, [
+        tool("record_creative_decision", {"kind": "skip_review", "quote": words}),
+        tool("insert_text", {"text":"Opening","start_seconds":0,"end_seconds":5}),
         tool("answer", {}, "草稿已保存。"),
     ])
     thread = created[-1][1]["conversation_id"]

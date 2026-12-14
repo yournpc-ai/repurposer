@@ -54,7 +54,7 @@ export function AnsweredQuestion({
             </div>
             <div className="flex items-start gap-2">
               <span className="mt-0.5 shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                {t("chat.qa.a")}
+                {t(item.muted ? "chat.qa.delegated" : "chat.qa.a")}
               </span>
               <p className={cn("min-w-0 break-words leading-relaxed", item.muted ? "text-muted-foreground" : "text-foreground")}>
                 {item.answer}
@@ -78,7 +78,7 @@ export function AnsweredQuestion({
             </div>
             <div className="flex items-start gap-2">
               <span className="mt-0.5 shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                {t("chat.qa.a")}
+                {t(muted ? "chat.qa.delegated" : "chat.qa.a")}
               </span>
               <p className={cn("min-w-0 break-words leading-relaxed", muted ? "text-muted-foreground" : "text-foreground")}>
                 {answer}

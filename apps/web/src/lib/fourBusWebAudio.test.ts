@@ -169,6 +169,21 @@ describe("fourBusWebAudio", () => {
     }
   })
 
+  it("plays a 780ms effect spanning 24 frames when its two endpoints round apart", async () => {
+    const effect = { ...voice, bus: "sfx", start_sample: 224000, source_in_sample: 0, source_out_sample: 38400,
+      duration_samples: 38400, fade_in_samples: 0, fade_out_samples: 0 }
+    ctx.decodeAudioData.mockResolvedValue({ duration: 0.78, numberOfChannels: 2, length: 37440 })
+    const graph = createFourBusWebAudio(audioBuses(), [effect], async () => wav, 30)
+    await graph.prepare()
+    graph.play(4)
+    const when = 3 + (224000 - 4 * SAMPLE_RATE) / SAMPLE_RATE
+    expect(ctx.createBufferSource.mock.results[0].value.stop).toHaveBeenCalledWith(when + 0.78)
+    await graph.dispose()
+    const invalid = { ...effect, duration_samples: 40000, source_out_sample: 40000 }
+    await expect(createFourBusWebAudio(audioBuses(), [invalid], async () => wav, 30).prepare())
+      .rejects.toThrow("exceeds decoded duration")
+  })
+
   it("verifies byte identity and closes before allowing playback on a decode or load error", async () => {
     for (const reason of ["load", "digest", "decode", "empty", "length"]) {
       ctx = recordingContext()

@@ -14,6 +14,20 @@ import {
 export const ASSETS_ACCEPT =
   ".mp4,.mov,.webm,.mp3,.wav,.m4a,.png,.jpg,.jpeg,.webp,.txt,.md,.pdf,.doc,.docx,.srt,.vtt"
 
+// Per-message metadata limit in chat/service.py. Library mentions have their own budget.
+export const MAX_ATTACHMENTS_PER_TURN = 10
+
+export function additionsForComposer(files: File[], existing: File[], reserved = 0) {
+  const seen = new Set(existing.map(stagedFileKey))
+  const additions = files.filter((file) => {
+    const key = stagedFileKey(file)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return existing.length + additions.length + reserved > MAX_ATTACHMENTS_PER_TURN ? null : additions
+}
+
 const ASSETS_ACCEPT_SET = new Set(ASSETS_ACCEPT.split(","))
 
 /** Drop-gate counterpart of ASSETS_ACCEPT (the file picker enforces the

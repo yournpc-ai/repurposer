@@ -732,7 +732,9 @@ def _compile_rhythm(
                 words = (media_info or {}).get("words") or []
                 if not words and clip.source:
                     snap_meta = (snapshots.get(clip.source.snapshot_id) or {}).get("meta") or {}
-                    words = (snap_meta.get("transcript") or {}).get("words") or []
+                    transcript = snap_meta.get("transcript")
+                    nested = transcript.get("words") if isinstance(transcript, dict) else None
+                    words = nested or snap_meta.get("words") or []
                 src_start_s = (
                     float(clip.source.source_range.start) / float(SOURCE_TIMEBASE)
                     if clip.source and clip.source.source_range
@@ -746,9 +748,11 @@ def _compile_rhythm(
                     txt = str(w.get("text", w.get("word", ""))).strip()
                     if not txt or not isinstance(ws, (int, float)) or not isinstance(we, (int, float)):
                         continue
-                    os_t = clip_start_s + (float(ws) - src_start_s)
-                    oe_t = clip_start_s + (float(we) - src_start_s)
-                    if oe_t > clip_start_s and os_t < clip_end_s:
+                    if clip.source_time_curve or clip.audio_override or clip.playback_rate <= 0:
+                        continue
+                    os_t = max(clip_start_s, clip_start_s + (float(ws) - src_start_s) / clip.playback_rate)
+                    oe_t = min(clip_end_s, clip_start_s + (float(we) - src_start_s) / clip.playback_rate)
+                    if oe_t > os_t:
                         speech_words.append({
                             "text": txt,
                             "start_s": round(max(0.0, os_t), 4),

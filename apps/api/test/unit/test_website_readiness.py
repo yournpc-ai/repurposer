@@ -327,7 +327,7 @@ async def test_brand_agent_receives_real_png_and_server_preserves_evidence(monke
         def __init__(self):
             self.messages = None
 
-        async def generate(self, *, messages, response_model, **kwargs):
+        async def generate_stream(self, *, messages, response_model, **kwargs):
             self.messages = messages
             return extraction
 

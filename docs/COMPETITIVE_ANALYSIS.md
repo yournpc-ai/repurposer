@@ -1,5 +1,7 @@
 # Competitive Analysis — 竞品能力全景与分类（Round 1.2）
 
+> 当前研究见 [个人 Agent 与本地剪辑工作流对比](research/agent-video-editors.md)。付费理由和验证方法见 [PRD](PRD.md) 与 [用户旅程](JOURNEYS.md#同素材续改对照)。
+
 > **状态**：历史竞品研究。以下比较与产品推论属于采样时点，供追溯设计依据。当前产品方向归 [Agent 总合同](tasks/new-agent.md)。
 > **日期**: 2026-07-19
 > **覆盖**: Opus.pro (OpusClip) / Descript / Submagic / Repurpose.io / Revid.ai / Crayo.ai / ChatCut

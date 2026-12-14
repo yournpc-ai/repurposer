@@ -12,6 +12,13 @@ export function canvasOf(width: number, height: number) {
   canvas.height = Math.max(1, Math.round(height));
   return canvas;
 }
+// The live iframe has an opaque origin. A successful decode alone can still
+// taint every canvas the source touches, including a program's private caches.
+export function checkReadable(source: HTMLImageElement | HTMLVideoElement) {
+  const ctx = canvasOf(1, 1).getContext("2d")!;
+  ctx.drawImage(source, 0, 0, 1, 1);
+  ctx.getImageData(0, 0, 1, 1);
+}
 export function ticksFor(spec: VideoSpec, clip: VideoClip, frame: number) {
   const raw = evaluateSourceTicksAtFrame({
     fps: spec.fps,
@@ -145,6 +152,7 @@ export function createMedia(clip: VideoClip, spec: VideoSpec, offline: boolean) 
   const video = obj.kind === "video" && !offline ? document.createElement("video") : undefined;
   const image = new Image();
   const element = video ?? image;
+  element.crossOrigin = "anonymous";
   const crop = "crop" in obj ? obj.crop : undefined;
   const fx = obj.visual_fx;
   const composite = clip.primitives?.mirror_tile || clip.primitives?.motion_blur || crop || fx?.chroma_key || fx?.luma_key;
@@ -155,6 +163,7 @@ export function createMedia(clip: VideoClip, spec: VideoSpec, offline: boolean) 
     video.preload = "auto"; video.muted = true; video.playsInline = true;
     loaded = mediaEvent(video, "loadeddata", () => { video.src = clip.source!.url; });
   } else if (obj.kind !== "video") { image.src = clip.source.url; loaded = image.decode(); }
+  if (paint && loaded) loaded = loaded.then(() => checkReadable(element));
   const style = (canvas || element).style;
   Object.assign(style, { width: "100%", height: "100%", objectFit: obj.fit });
   let previous: string | undefined;

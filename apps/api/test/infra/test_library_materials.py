@@ -47,6 +47,9 @@ async def test_library_ownership_and_pinned_bytes_after_project_deletion(databas
         source = created.json()
         assert source["file_url"].startswith(f"{owner}/projects/{origin}/uploads/")
         await storage.delete(staged)
+        retried = await client.post(f"/api/v1/projects/{origin}/assets/from-staging",
+                                    json={"key": staged, "title": "cover.png", "type": "image"})
+        assert retried.json()["id"] == source["id"]
         saved = (await client.post(f"{MATERIALS}/{source['id']}")).json()
         assert saved["project_id"] is None and saved["persona_id"] is None
         assert saved["file_url"].startswith(f"{owner}/library/{saved['id']}/")

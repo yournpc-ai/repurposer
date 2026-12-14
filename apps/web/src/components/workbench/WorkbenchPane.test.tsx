@@ -14,7 +14,6 @@ beforeAll(() => {
 })
 
 import { AssistantText } from "@/components/chat/rows/AssistantText"
-import { AsyncJobStrip } from "@/components/workbench/AsyncJobStrip"
 import {
   parseWorkbenchHref,
   WorkbenchProvider,
@@ -42,6 +41,8 @@ vi.mock("@/lib/api", () => ({
           composition_version_id: "ver-2",
           version: 2,
           content_digest: "d".repeat(64),
+          dialogue: { "scn-2": "Here are the numbers." },
+          script_pictures: { "scn-2": "三组关键指标跃升呈现" },
           words: url.includes("output_id=newer") ? [
             { text: "Billions", start: 0.325, end: 0.657, clip_id: "vo1" },
           ] : [],
@@ -49,17 +50,18 @@ vi.mock("@/lib/api", () => ({
             {
               scene_id: "scn-1",
               number: 1,
-              range_seconds: { start: 0, end: 5 },
-              intent: "开场主张幕",
+              range_seconds: { start: 0, end: 5.25 },
+              intent: "开场主张",
               visual_description: "产品核心定位与品牌视觉推近",
               narration: "专利和无形资产的价值，缺的是站得住的证据。",
             },
             {
               scene_id: "scn-2",
               number: 2,
-              range_seconds: { start: 5, end: 15 },
-              intent: "数据对比幕",
-              visual_description: "三组关键指标跃升呈现",
+              range_seconds: { start: 5.25, end: 15 },
+              intent: "数据对比",
+              visual_description: null,
+              sfx_count: 5,
               narration: null,
             },
           ],
@@ -87,7 +89,7 @@ vi.mock("react-i18next", () => {
             ? `${key}:${opts.name}`
             : opts?.count != null
               ? `${key}:${opts.count}`
-              : key,
+              : opts?.description ?? key,
     i18n: { language: "zh" },
   }
   return { useTranslation: () => translation }
@@ -155,18 +157,7 @@ const sampleWorkbench: WorkbenchData = {
       created_at: "2026-11-24T11:40:00Z",
     },
   ],
-  active_jobs: [
-    {
-      job_id: "job-1",
-      kind: "export",
-      status: "running",
-      label_key: "workbench.job.export",
-      conversation_id: "conv-1",
-      receipt_id: "msg-1",
-      target_version_id: "ver-2",
-      created_at: new Date(Date.now() - 18_000).toISOString(),
-    },
-  ],
+  active_jobs: [],
   skills: [],
 }
 
@@ -176,7 +167,6 @@ function WorkbenchStateProbe() {
     activeTab,
     activeArtifactKey,
     openArtifacts,
-    selectedVersionId,
     selectedAssetId,
   } = useWorkbench()
   return (
@@ -186,13 +176,78 @@ function WorkbenchStateProbe() {
       data-tab={activeTab}
       data-artifact={activeArtifactKey ?? ""}
       data-artifact-count={String(openArtifacts.length)}
-      data-version={selectedVersionId ?? ""}
       data-asset={selectedAssetId ?? ""}
     />
   )
 }
 
 describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => {
+  it("follows edits in the default player and remembers intentional history across reloads", async () => {
+    const base = sampleWorkbench.compositions[0]
+    const viewer = (version: number) => {
+      const current = `ver-${version}`
+      const data: WorkbenchData = {
+        ...sampleWorkbench, active_jobs: [],
+        outputs: [{ id: "published", type: "video", status: "completed", composition_id: base.composition_id,
+          composition_version_id: "ver-1", files: { video: "old.mp4" }, created_at: "2026-11-27T12:00:00Z" }],
+        compositions: [{ ...base, current_version_id: current, versions: [
+          ...Array.from({ length: version - 1 }, (_, n) => ({
+            ...base.versions[0], version_id: `ver-${version-n}`, version: version-n, is_head: n === 0,
+          })), base.versions[1],
+        ] }],
+      }
+      return <WorkbenchProvider projectId="proj-1" initialData={data} defaultOpen>
+        <WorkbenchStateProbe />
+        <AssistantText text={`[History](#workbench:version/ver-1) [Current](#workbench:version/${current}) [Old](#workbench:version/ver-2)`} hydrated />
+      </WorkbenchProvider>
+    }
+    const check = (n: number) => waitFor(() => {
+      expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe(`version:ver-${n}`)
+      expect(screen.getByTestId("wb-probe").getAttribute("data-artifact-count")).toBe("1")
+    })
+    const start = render(viewer(2))
+    await check(2)
+    start.rerender(viewer(3))
+    await check(3)
+    fireEvent.click(screen.getByText("History"))
+    start.unmount()
+    const again = render(viewer(4))
+    await check(1)
+    fireEvent.click(screen.getByText("Current"))
+    again.rerender(viewer(5))
+    await check(5)
+    fireEvent.click(screen.getByText("Old"))
+    again.rerender(viewer(6))
+    await check(2)
+  })
+
+  it("never displays a previous draft for an unknown target", () => {
+    function DraftLinks() {
+      const { registerDocument, openWorkbench } = useWorkbench()
+      return (
+        <>
+          <button onClick={() => {
+            registerDocument?.({ id: "doc-old", title: "Original", content: "First version" })
+            openWorkbench({ tab: "document", documentId: "doc-old" })
+          }}>Original</button>
+          <button onClick={() => openWorkbench({ tab: "document", documentId: "current" })}>Missing</button>
+        </>
+      )
+    }
+    render(
+      <WorkbenchProvider projectId="proj-1" initialData={sampleWorkbench}>
+        <WorkbenchStateProbe />
+        <DraftLinks />
+      </WorkbenchProvider>,
+    )
+    const probe = screen.getByTestId("wb-probe")
+    fireEvent.click(screen.getByText("Original"))
+    expect(probe.dataset.artifact).toBe("document:doc-old")
+    expect(probe.dataset.open).toBe("true")
+    fireEvent.click(screen.getByText("Missing"))
+    expect(probe.dataset.open).toBe("false")
+  })
+
   it("parses #workbench:* internal links and ignores external URLs", () => {
     expect(parseWorkbenchHref("#workbench:version/ver-2")).toEqual({
       tab: "player",
@@ -389,23 +444,57 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(screen.getByText("workbench.projectFilesHeading")).toBeTruthy()
   })
 
-  it("renders AsyncJobStrip for active jobs and opens WorkbenchPane on click", () => {
+  it("opens a saved project script before there is a playable cut, without its chat mounted", async () => {
+    const comp = sampleWorkbench.compositions[0]
+    const snapshot: WorkbenchData = {
+      ...sampleWorkbench,
+      compositions: [{ ...comp, versions: comp.versions.map(v => ({ ...v, duration_seconds: 0 })) }],
+      documents: [{ kind: "director_script", id: "first", title: "开场方案", subtitle: "约 44 秒", content: "画面从海面开始。" }],
+    }
     render(
-      <WorkbenchProvider projectId="proj-1" initialData={sampleWorkbench}>
-        <WorkbenchStateProbe />
-        <AsyncJobStrip />
+      <WorkbenchProvider projectId="proj-1" initialData={snapshot} defaultOpen>
         <WorkbenchPane />
       </WorkbenchProvider>,
     )
-
-    const jobButton = screen.getByRole("button", { name: /workbench\.job\.export/ })
-    expect(jobButton).toBeTruthy()
-    fireEvent.click(jobButton)
-    expect(screen.getByTestId("wb-probe").getAttribute("data-open")).toBe("true")
-    expect(screen.getByTestId("wb-probe").getAttribute("data-artifact")).toBe("version:ver-2")
+    expect(screen.queryByText(/v\d+ · 0s/)).toBeNull()
+    expect(screen.getByText("约 44 秒")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: /开场方案/ }))
+    expect(await screen.findByText("画面从海面开始。")).toBeTruthy()
   })
 
-  it("keeps OutputArtifactView video stage non-shrinking and formats 0:00 scene timestamps cleanly", async () => {
+  it("shows the current film above its script with actual runtime and only its own language notes", () => {
+    const comp = sampleWorkbench.compositions[0]
+    const snapshot: WorkbenchData = {
+      ...sampleWorkbench,
+      compositions: [{ ...comp, versions: [{ ...comp.versions[0], width: 1920, height: 1080, script_id: "first" }] }],
+      documents: [
+        { kind: "director_script", id: "other", title: "另一个提案", subtitle: "中文旁白", content: "另一版" },
+        { kind: "director_script", id: "first", title: "开场方案", subtitle: "约 14 秒 · 16:9 横屏 · 英文旁白", content: "原稿" },
+      ],
+      outputs: [{
+        id: "film", type: "video", status: "completed", composition_id: "comp-1",
+        composition_version_id: "ver-2", files: { video: "/film.mp4" }, created_at: null,
+      }],
+    }
+    function Overview() {
+      const { toggleWorkbench } = useWorkbench()
+      return <button onClick={toggleWorkbench}>Open overview</button>
+    }
+    const { container } = render(
+      <WorkbenchProvider projectId="proj-1" initialData={snapshot}>
+        <Overview />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    fireEvent.click(screen.getByText("Open overview"))
+    expect(container.querySelector("video")?.getAttribute("src")).toBe("/film.mp4")
+    expect(screen.getByText(/workbench.landscape · 英文旁白/)).toBeTruthy()
+    expect(screen.queryByText(/中文旁白|14 秒|v2/)).toBeNull()
+    expect(screen.getByRole("button", { name: /开场方案/ })).toBeTruthy()
+    expect(screen.getAllByRole("button", { name: "workbench.openScenes" })).toHaveLength(1)
+  })
+
+  it("keeps OutputArtifactView video stage non-shrinking and keeps fractional time ranges precise", async () => {
     const workbenchWithOutput: WorkbenchData = {
       ...sampleWorkbench,
       outputs: [
@@ -429,7 +518,10 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     const video = container.querySelector("video")
     expect(video).toBeTruthy()
     expect(video?.parentElement?.className).toContain("shrink-0")
-    expect((await screen.findAllByText("0:00–0:05")).length).toBeGreaterThanOrEqual(1)
+    expect((await screen.findAllByText("0:00–0:05.25")).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/Here are the numbers/)).toBeTruthy()
+    expect(screen.getByText("三组关键指标跃升呈现")).toBeTruthy()
+    expect(screen.queryByText(/storyboard.sfxCount/)).toBeNull()
   })
 })
 

@@ -56,15 +56,17 @@ async def test_launch_from_free_text_through_saved_template(database, monkeypatc
         end = start + (0.35 if i % 2 else 1.25)
         items.append({"text": f"Beat {i}", "start_seconds": start, "end_seconds": end})
         start = end
+    words = "跳过审稿，按鼓点给产品直接做一条无旁白发布片。"
     llm = ScriptedToolClient([
         call("load_skill", {"skill_id": "minimalist-product-ad"}),
+        call("record_creative_decision", {"kind": "skip_review", "quote": words}),
         call("insert_text", {"items": items}),
         call("answer", {}, "初稿已保存。"),
     ], streaming=True)
     monkeypatch.setattr(intent_router, "client", llm)
     monkeypatch.setattr("app.providers.llm.get_llm_client", lambda: llm)
     async with full_api_client(database, owner) as client:
-        await post(client, pid, "按鼓点给产品做一条无旁白发布片。")
+        await post(client, pid, words)
         assert "available_skills" in wire(llm, 0) and "minimalist-product-ad" in wire(llm, 0)
         assert "creative_catalog" not in wire(llm, 0)
         pack = SKILL_REGISTRY["minimalist-product-ad"]

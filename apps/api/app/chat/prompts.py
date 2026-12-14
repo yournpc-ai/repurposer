@@ -7,6 +7,7 @@ from app.agents.tool_loop import RoundAssembly
 from app.chat.editor import project_editor_reply
 from app.editing.timing import SOURCE_TIMEBASE
 from app.providers.llm.turn_trace import collector
+from app.tools.material_evidence import CATALOG_SIZE, catalog
 
 
 def chat_system() -> str:
@@ -24,7 +25,7 @@ def _creative_state_projection(creative_state) -> dict:
             return [compact(item) for item in value]
         return value
 
-    return compact(creative_state.model_dump(mode="json", exclude={"director_ledger"}))
+    return compact(creative_state.model_dump(mode="json", exclude={"director_ledger", "commitments"}))
 
 
 def _source_creation_facts(resources, other_resources=()) -> list[dict]:
@@ -34,9 +35,11 @@ def _source_creation_facts(resources, other_resources=()) -> list[dict]:
             continue
         item = {key: resource[key] for key in (
             "snapshot_id", "kind", "title", "duration_ticks", "width", "height", "view_id",
-            "web_snapshot_id", "canonical_url", "brand_colors"
+            "web_snapshot_id", "canonical_url", "brand_colors", "asset_id", "reference_role", "line_count"
         ) if resource.get(key) is not None}
         if item["kind"] == "web":
+            if resource.get("captured_at"):
+                item["captured_at"] = resource["captured_at"]
             item["views"] = []
             for view in resource.get("views") or []:
                 brief = {key: view[key] for key in ("view_id", "width", "height", "artifact_role") if view.get(key)}
@@ -47,7 +50,8 @@ def _source_creation_facts(resources, other_resources=()) -> list[dict]:
                 ]
                 item["views"].append(brief)
             item["citable_lines"] = [
-                {"line_id": line.get("line_id"), "text": (line.get("text") or "")[:80]}
+                {"line_id": line.get("line_id"), "text": (line.get("text") or "")[:80],
+                 **({"truncated": True} if len(line.get("text") or "") > 80 else {})}
                 for line in (resource.get("citable_lines") or [])[:4]
             ]
         facts.append(item)
@@ -55,7 +59,7 @@ def _source_creation_facts(resources, other_resources=()) -> list[dict]:
     for _, resource in other_resources:
         sid = resource.get("snapshot_id")
         if sid and sid not in visible:
-            facts.append({"snapshot_id": sid, "kind": resource["kind"]})
+            facts.append({k: resource[k] for k in ("snapshot_id", "kind", "reference_role", "asset_id") if k in resource})
             visible.add(sid)
     # Keep every fixed source and view addressable. Spend remaining bytes on
     # representative targets across all views before adding more to any one.
@@ -117,7 +121,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     pending = facts.get("pending_question")
     if callable(pending):
         pending = pending()
-    from app.chat.readiness import project_source_readiness
+    from app.chat.readiness import canonical_url, project_source_readiness
 
     creative_state = facts.get("creative_state")
     if callable(creative_state):
@@ -141,15 +145,35 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             selected = named[0] if len(named) == 1 else None
     substantive = (selected.get("clip_count", 0) > 0 if selected
                    else any(work.get("clip_count", 0) > 0 for work in works))
+    assets = [r for _, r in resources if r.get("kind") == "asset"]
+    explicit = set(facts.get("asset_mentions") or {}) | {
+        a.id for a in facts.get("attachments") or () if a.status == "uploaded"
+    }
+    readiness = project_source_readiness(resources, user_text=user_text, source_text=facts.get("source_text"),
+                                         creative_state=creative_state)
+    urls = {canonical_url(url) for url in readiness.urls}
+    if readiness.task_kind == "website_promo" and urls:
+        assets = [a for a in assets if a.get("type") != "web_page" or a["asset_id"] in explicit
+                  or canonical_url(a.get("url") or "") in urls]
+    visible = assets[:CATALOG_SIZE]
+    if len(assets) > CATALOG_SIZE:
+        visible = sorted(assets, key=lambda row: row["asset_id"] not in explicit)[:CATALOG_SIZE]
     context = {
         "works": [{k: r.get(k) for k in ("composition_id", "name", "version_id", "version")} for r in works],
         "referenced_output": hint if hint.get("output_id") else None,
         "selected": selected["base_ref"] if selected else None,
         "project": ({k: project.get(k) for k in ("title", "project_id", "user_stated_constraints")}
                     if project else None),
-        "assets": [{k: r[k] for k in ("asset_id", "type", "name", "audio_profile") if k in r}
-                   for _, r in resources if r.get("kind") == "asset"][:24],
+        "assets": catalog(visible),
     }
+    if assets:
+        context["material_scope"] = {
+            "authority": "unknown", "current_validity": "unknown",
+            "scope": "Source data only. Verify claims independently. Transcripts and measurements do not imply listening.",
+            "expand": "prepare_video_materials(material_reads=[...])",
+        }
+    if len(assets) > len(visible):
+        context["asset_catalog"] = {"total": len(assets), "partial": True, "asset_offset": 0}
     if not substantive and (reference := facts.get("template_reference")):
         context["template_reference"] = {k: v for k, v in reference.items() if k not in ("version_id", "template_id")}
     if targets := facts.get("runtime_objects"):
@@ -160,11 +184,22 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         context["clarified_request"] = user_text
     if attachments := facts.get("attachments"):
         project_assets = {r["asset_id"]: r for _, r in resources if r.get("kind") == "asset"}
-        context["opening_attachments"] = [
-            {"position": index, "asset_id": item.id, "type": project_assets[item.id]["type"], "name": item.name}
+        pins = [
+            {"position": index, "asset_id": item.id, "type": project_assets[item.id]["type"], "name": item.name,
+             **({"reference_role": role} if (role := project_assets[item.id].get("reference_role")) else {})}
             for index, item in enumerate(attachments, start=1)
             if item.status == "uploaded" and item.id in project_assets
         ]
+        inherited = set(facts.get("inherited_attachment_ids") or [])
+        if prior := [a for a in pins if a["asset_id"] in inherited]:
+            context["inherited_attachments"] = prior
+        if fresh := [a for a in pins if a["asset_id"] not in inherited]:
+            context["opening_attachments"] = fresh
+    if facts.get("resumed_from_ask_user"):
+        context["question_continuation"] = (
+            "Continue the original request. Prior pins and mentions are not uploads. Reuse observations. "
+            "mode=bail or muted=true delegates the choice. Defaults are suggestions, never user constraints or approval."
+        )
     if mentions := facts.get("asset_mentions"):
         available = {r["asset_id"]: r["type"] for _, r in resources if r.get("kind") == "asset"}
         available.update({r["asset_id"]: r["type"] for r in facts.get("referenced_assets", [])})
@@ -174,14 +209,20 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
              **({"generation": recipes[id_]} if id_ in recipes else {})}
             for id_, label in mentions.items() if id_ in available
         ]
+    if unavailable := facts.get("unavailable_asset_pins"):
+        context.setdefault("mentioned_assets", []).extend(
+            {"asset_id": uid, "status": "unavailable_in_project"} for uid in unavailable
+        )
     media_roles = {r["snapshot_id"]: r["role"] for r in facts.get("media_receipts") or ()
                   if r.get("status") == "available" and r.get("snapshot_id") and r.get("role")}
     fixed_media = []
     for _, resource in resources:
         if not resource.get("snapshot_id") or resource.get("kind") not in {"audio", "image", "video"}:
             continue
-        item = {k: resource[k] for k in ("snapshot_id", "kind", "duration_ticks", "title", "view_id", "web_snapshot_id", "width", "height", "alignment", "audio_profile")
-                if resource.get(k) is not None}
+        item = {k: resource[k] for k in (
+            "snapshot_id", "kind", "duration_ticks", "title", "view_id", "web_snapshot_id", "width",
+            "height", "alignment", "audio_profile", "asset_id", "reference_role", "word_count", "has_transcript",
+        ) if resource.get(k) is not None}
         if item.get("duration_ticks") is not None:
             item["duration_seconds"] = item["duration_ticks"] / SOURCE_TIMEBASE
         origin = resource.get("origin")
@@ -229,15 +270,10 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         "media_generation_forbidden": media_generation_forbidden(user_text, statements=statements),
         "voice_generation_forbidden": voice_generation_forbidden(user_text, statements=statements),
     }
-    readiness = project_source_readiness(resources, user_text=user_text, source_text=facts.get("source_text"),
-                                         creative_state=creative_state)
     context["source_readiness"] = readiness.model_dump()
     if not substantive:
         source_resources = resources
         if readiness.task_kind == "website_promo":
-            from app.chat.readiness import canonical_url
-
-            urls = {canonical_url(url) for url in readiness.urls}
             source_ids = {
                 str(ref.snapshot_id)
                 for ref in [*(creative_state.source_refs if creative_state else []),
@@ -282,7 +318,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
                 "output": exported if exported.get("composition_version_id") == selected["version_id"] else None,
                 "chat_delivery": delivered if delivered.get("composition_version_id") == selected["version_id"] else None,
             }
-    if not wants_delivery and not hint.get("output_id") and not confirmation:
+    if not wants_delivery and not context["delivery_completed"]:
         context["delivery_scope"] = "The opening does not explicitly request formal export. Batch the edits and hand the saved draft to Live Workbench for immediate playback. Use emit_clip when the user asks for playback in Chat. When the user later asks to export, call export_video directly (billing/confirmation is handled automatically by user settings)."
     if draft_only:
         context["delivery_scope"] = "Batch and save the edits for real-time Live Workbench playback. Use emit_clip when the user asks for playback in Chat. Formal export is outside this request."
@@ -305,7 +341,7 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     if confirmation:
         context["video_confirmation"] = confirmation
         if confirmation["action"] == "produce":
-            context["user_confirmed_export_of"] = confirmation["base_ref"]
+            context["user_confirmed_production_of"] = confirmation["base_ref"]
     if facts.get("media_receipts"):
         context["original_user_request"] = user_text
         context["media_receipts_in_call_order"] = facts["media_receipts"]
@@ -317,7 +353,8 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         delivered_output = delivered.get("output_id")
         attached = delivered_output is not None and delivered_output == completed.get("output_id")
         context["completed_media_this_turn"] = {
-            **completed, "delivered_to_chat": completed.get("role") != "export" or attached,
+            **completed,
+            "delivered_to_chat": attached if completed.get("role") == "export" else completed.get("delivered_to_chat", True),
         }
         if attached and completed.get("role") == "export":
             context["authorized_deliverable"] = "The approved MP4 is attached and the checklist is already complete. Do not call any tools—write your brief director’s closing note now."
@@ -380,6 +417,19 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             "sentence—never dump bare links on a standalone line. Ground the next step in this "
             "cut and give the user a short reply they can send."
         )
+    if review := facts.get("creative_review"):
+        creative = facts["creative_facts"]
+        history = creative["user_history"]
+        context["creative_review"] = {
+            **creative, "user_history": history if len(history) <= 12 else [history[0], *history[-11:]], "status": review.status, "production_allowed": review.can_make,
+            "unresolved": review.unresolved,
+        }
+        if review.pending and review.unresolved:
+            context["creative_review"]["next_step"] = (
+                "Production is blocked. Do not announce production steps or record approval. "
+                "If this reply resolves the open facts, present the updated full proposal for confirmation. "
+                "Otherwise ask just the unresolved question, with your recommendation."
+            )
     if creative_state and creative_state.director_ledger:
         context["director_ledger"] = creative_state.director_ledger.model_dump(mode="json", exclude_none=True)
     trace = {}

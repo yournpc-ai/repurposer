@@ -37,7 +37,6 @@ from app.chat.service import (
     execute_chat_turn,
     list_conversation_messages,
     persist_partial_prose,
-    persist_turn_failed_line,
     prepare_chat_turn,
     record_activity_forensics,
     record_candidates_log,
@@ -241,6 +240,7 @@ def _make_activity_persister(
             merged = {
                 **frame,
                 "call_state": "running",
+                "retry_key": event.retry_key,
                 "key": key,
                 "started_at": datetime.now(UTC).isoformat(),
                 **({"detail": detail} if detail is not None else {}),
@@ -253,7 +253,7 @@ def _make_activity_persister(
         await _append(
             {
                 "activity_id": activity_id,
-                **({"call_id": event.call_id, "tool_name": event.tool_name} if event else {}),
+                **({"call_id": event.call_id, "tool_name": event.tool_name, "retry_key": event.retry_key} if event else {}),
                 "kind": kind,
                 "status": STATUS_ACTIVE,
                 "key": key,
@@ -511,6 +511,10 @@ class TurnStream:
                     self.send("turn.settled" if settled else "turn.started", {**header, "turn": turn})
                     continue
                 for name, patch in turn_changes(prev, turn):
+                    # The owning stream sends its terminal snapshot after all
+                    # hooks close. Other turns may finish in this refresh.
+                    if name == "turn.settled" and tid == str(self.turn_id):
+                        continue
                     self.send(name, {**header, **patch})
 
     def hooks(self, db):
@@ -599,19 +603,13 @@ class TurnStream:
             logger.exception("chat_execution_failed", turn_id=str(self.turn_id))
             detail = _failure_detail(exc, language)
             if self.turn_id:
-                await settle_failed_chat_turn(self.turn_id, self.conversation_id)
-                if isinstance(detail, dict) and detail.get("code") == "credits.insufficient":
-                    line = "积分不足" if language.startswith("zh") else "Insufficient credits"
-                    await persist_turn_failed_line(
-                        self.conversation_id, line, self.turn_id, credit_topup=detail
-                    )
-                elif isinstance(detail, str):
-                    await persist_turn_failed_line(
-                        self.conversation_id,
-                        detail,
-                        self.turn_id,
-                        checkpoint=_build_failure_checkpoint(exc, detail),
-                    )
+                topup = isinstance(detail, dict) and detail.get("code") == "credits.insufficient"
+                line = ("积分不足" if language.startswith("zh") else "Insufficient credits") if topup else detail
+                await settle_failed_chat_turn(
+                    self.turn_id, self.conversation_id, line if isinstance(line, str) else None,
+                    checkpoint=_build_failure_checkpoint(exc, detail),
+                    credit_topup=detail if topup else None,
+                )
             else:
                 self.send("turn.settled", {"error": detail})
         finally:
@@ -735,33 +733,49 @@ def _resume_stream(user_id, conversation_id, ui_language):
             conversation = await db.get(Conversation, conversation_id)
             await stream.prime(db, conversation_id)
             project = await db.get(Project, conversation.project_id)
-            opening = await db.scalar(
-                select(Message)
-                .where(Message.conversation_id == conversation_id, Message.role == "user")
-                .order_by(Message.seq.desc())
-                .limit(1)
-                .with_for_update()
-            )
-            if opening is None or opening.turn_state not in ("failed", "cancelled"):
-                raise HTTPException(409, "No interrupted turn to resume")
-            intent = dict(opening.intent or {})
-            intent.pop("stop_requested_at", None)
-            intent.pop("focus", None)
-            intent.pop("focus_seq", None)
-            if steps := intent.get("steps"):
-                intent["steps"] = [
-                    {**s, "status": "in_progress"} if s["status"] in ("failed", "stopped") else s
-                    for s in steps
-                ]
-            intent["resume_after_seq"] = await alloc_message_seq(conversation_id, db)
-            intent["revision_seq"] = intent["resume_after_seq"]
-            opening.intent, opening.turn_state = intent, "in_flight"
-            await db.execute(
-                delete(Message).where(
-                    Message.turn_id == opening.id, Message.intent["type"].astext == "partial"
+            from sqlalchemy import func
+            from app.chat.editor_recovery import editor_lock_key
+
+            async with AsyncSessionLocal() as writer:
+                opening = await writer.scalar(
+                    select(Message)
+                    .where(Message.conversation_id == conversation_id, Message.role == "user")
+                    .order_by(Message.seq.desc())
+                    .limit(1)
+                    .with_for_update()
                 )
-            )
-            await db.commit()
+                if opening is None or opening.turn_state not in ("failed", "cancelled"):
+                    raise HTTPException(409, "No interrupted turn to resume")
+                # Publish in_flight only after the outer writer owns the recovery
+                # lock. A history GET on another device may arrive before the
+                # first tool, and previous attempts can already have batch rows.
+                if not await db.scalar(select(func.pg_try_advisory_xact_lock(editor_lock_key(opening.id)))):
+                    raise HTTPException(409, "This turn is still running")
+                intent = dict(opening.intent or {})
+                last_write = await writer.scalar(
+                    select(func.max(func.coalesce(Message.updated_at, Message.created_at)))
+                    .where(Message.turn_id == opening.id)
+                )
+                if last_write is not None:
+                    pause = max(0, int((datetime.now(UTC) - last_write).total_seconds() * 1000))
+                    intent["retry_wait_ms"] = intent.get("retry_wait_ms", 0) + pause
+                intent.pop("stop_requested_at", None)
+                intent.pop("focus", None)
+                intent.pop("focus_seq", None)
+                if steps := intent.get("steps"):
+                    intent["steps"] = [
+                        {**s, "status": "in_progress"} if s["status"] in ("failed", "stopped") else s
+                        for s in steps
+                    ]
+                intent["resume_after_seq"] = await alloc_message_seq(conversation_id, writer)
+                intent["revision_seq"] = intent["resume_after_seq"]
+                opening.intent, opening.turn_state = intent, "in_flight"
+                await writer.execute(
+                    delete(Message).where(
+                        Message.turn_id == opening.id, Message.intent["type"].astext == "partial"
+                    )
+                )
+                await writer.commit()
             await stream.start(conversation_id, opening.id)
             from app.providers.llm.base import bind_chat_model, bind_reasoning_effort
 
@@ -1198,6 +1212,7 @@ async def read_video_storyboard(
     try:
         read = await video_version_read(
             db, owner_id=UUID(str(current_user.id)), version_id=version_id,
+            include_dialogue=scrub is None,
             include_waveforms=include_waveforms,
         )
         if output_id is not None:
@@ -1211,6 +1226,9 @@ async def read_video_storyboard(
                 raise HTTPException(404, "Output not found")
             read["words"] = await output_words(db, current_user.id, output.render_spec)
         if scrub is None:
+            from app.chat.script_pictures import script_pictures
+
+            read["script_pictures"] = await script_pictures(db, current_user.id, read)
             return read
         try:
             target = TypeAdapter(VideoScrubTarget | VideoRangeScrubTarget).validate_python(json.loads(scrub))
@@ -1232,7 +1250,6 @@ async def read_video_storyboard(
 async def scoped_preview_mp4(
     version_id: UUID, scrub: str, content_digest: str, db: DBDep,
     current_user: User = Depends(get_current_user_required),
-    text_clip: str | None = None, font_size: int | None = None,
 ) -> Response:
     from app.tools.video.preview import ScrubTargetError, render_preview
 
@@ -1243,11 +1260,6 @@ async def scoped_preview_mp4(
     if preview["status"] != "ready":
         raise HTTPException(422, "The selected window has unavailable media")
     spec = preview["video_spec"]
-    if text_clip is not None or font_size is not None:
-        clip = next((c for t in spec["tracks"] for c in t["clips"] if c["clip_id"] == text_clip), None)
-        if not clip or clip["object"]["kind"] != "text" or font_size is None or not 1 <= font_size <= 400:
-            raise HTTPException(422, "Choose native text in the selected window and a valid size")
-        clip["object"]["style"]["font_size"] = font_size
     try:
         return Response(await render_preview(spec), media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
     except ScrubTargetError as exc:
@@ -1563,3 +1575,47 @@ async def regenerate_output(
         "message_id": (envelope["turn"].get("final_reply") or {}).get("message_id"),
         "conversation_id": envelope["conversation_id"],
     }
+
+
+@chat_router.get("/projects/{project_id}/style-frames/{snapshot_id}")
+async def get_style_frame(
+    project_id: UUID, snapshot_id: UUID, db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+):
+    from app.chat.style_frames import presented_frame
+    from app.tools.video.style_frames import png_bytes
+
+    project = await get_project_for_user(db, project_id, current_user.id)
+    try:
+        snap, _, _ = await presented_frame(db, project, snapshot_id)
+        png = await png_bytes(snap)
+    except ValueError:
+        raise HTTPException(404, "Frame unavailable.") from None
+    return Response(png, media_type="image/png", headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
+
+
+class FrameView(BaseModel):
+    visible_at_ms: int = Field(gt=0, lt=10**14)
+    surface: str = Field(pattern="^(chat|document)$")
+
+
+@chat_router.post("/projects/{project_id}/style-frames/{snapshot_id}/visible", status_code=204)
+async def record_style_frame_view(
+    project_id: UUID, snapshot_id: UUID, view: FrameView, db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+):
+    from app.chat.style_frames import presented_frame
+
+    project = await get_project_for_user(db, project_id, current_user.id)
+    try:
+        _, opening, _ = await presented_frame(db, project, snapshot_id, lock=True)
+    except ValueError:
+        raise HTTPException(404, "Frame unavailable.") from None
+    views = (opening.intent or {}).get("frame_views", {})
+    if str(snapshot_id) not in views:
+        observation = {**view.model_dump(), "received_at": datetime.now(UTC).isoformat()}
+        opening.intent = {**opening.intent, "frame_views": {**views, str(snapshot_id): observation}}
+        await db.commit()
+    return Response(status_code=204)

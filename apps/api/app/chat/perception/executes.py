@@ -116,8 +116,13 @@ def _fmt_ts(seconds: float) -> str:
     return f"{total // 60}:{total % 60:02d}"
 
 
-def understanding_digest_lines(u: MaterialUnderstanding) -> list[str]:
+def understanding_digest_lines(u: MaterialUnderstanding, assets: list[Asset]) -> list[str]:
     """Summarize the available analysis for the turn context."""
+    from app.pipeline.assets import asset_text_content
+
+    # Content-addressed analyses can originate in a different project. Only
+    # reproduce quotations verifiable against this source in this project.
+    sources = {str(a.id): asset_text_content(a) for a in assets if a.processing_status == "completed"}
     lines: list[str] = []
     if u.overall_summary:
         lines.append(f"- Summary: {u.overall_summary[:300]}")
@@ -127,11 +132,9 @@ def understanding_digest_lines(u: MaterialUnderstanding) -> list[str]:
         lines.append(f"- Themes: {', '.join(u.themes[:8])}")
     if u.target_audience:
         lines.append(f"- Audience: {u.target_audience[:120]}")
-    if u.quotable_lines:
-        quotes = "; ".join(f"“{q.text[:100]}”" for q in u.quotable_lines[:3])
-        lines.append(
-            f"- Quotable lines: {len(u.quotable_lines)} — e.g. {quotes}"
-        )
+    for quote in u.quotable_lines[:3]:
+        if quote.text and quote.text in sources.get(quote.asset_id, ""):
+            lines.append(f"- Quote ({quote.asset_id}): “{quote.text[:100]}{'…' if len(quote.text) > 100 else ''}”")
     if u.topic_boundaries:
         # Label-less beats drop BEFORE the cap, so "(+N more)" counts only
         # what the reader could have seen (test-locked semantics).
@@ -139,8 +142,8 @@ def understanding_digest_lines(u: MaterialUnderstanding) -> list[str]:
         beats: list[str] = []
         for b in labeled[:8]:
             label = (b.label or "").strip()[:40]
-            if b.start is not None and b.end is not None:
-                beats.append(f"{_fmt_ts(b.start)}-{_fmt_ts(b.end)} {label}")
+            if b.asset_id in sources and b.start is not None and b.end is not None:
+                beats.append(f"{b.asset_id} {_fmt_ts(b.start)}-{_fmt_ts(b.end)} {label}")
             else:
                 beats.append(label)
         if beats:
@@ -153,15 +156,15 @@ def understanding_digest_lines(u: MaterialUnderstanding) -> list[str]:
     if u.climax_spans:
         climaxes: list[str] = []
         for c in u.climax_spans[:3]:
-            text = (c.text or "").strip()[:60]
-            if not text:
+            text = (c.text or "").strip()
+            if not text or text not in sources.get(c.asset_id, ""):
                 continue
             anchor = (
                 f"{_fmt_ts(c.start)}-{_fmt_ts(c.end)} "
                 if c.start is not None and c.end is not None
                 else ""
             )
-            climaxes.append(f"{anchor}“{text}”")
+            climaxes.append(f"{c.asset_id} {anchor}“{text[:60]}{'…' if len(text) > 60 else ''}”")
         if climaxes:
             lines.append("- Climaxes: " + "; ".join(climaxes))
     return lines
@@ -174,7 +177,7 @@ def speaker_form_lines(assets: list[Asset]) -> list[str]:
         speaker_map = (a.meta or {}).get("speaker_map") or {}
         form = speaker_map.get("form")
         turns = len(speaker_map.get("turns") or [])
-        name = a.display_name or a.title or "(video)"
+        name = f"{a.display_name or a.title or '(video)'} [{a.id}]"
         if form == "interview":
             out.append(
                 f"- Speaker form: {name} is a two-speaker interview — "
@@ -327,7 +330,7 @@ async def search_voices(db: AsyncSession, project: Project, params: SearchVoices
                 lines.append(
                     f"- {item['voice_id']} — langs={','.join(item['languages'])} · {item['style']}"
                 )
-    lines.append("Tip: Reuse an existing voice_id first; call design_voice only when no existing voice fits the brand timbre.")
+    lines.append("Use the library for auditioning. Designing or recording a voice requires production authorization or a separate explicit commission.")
     return "\n".join(lines)
 
 

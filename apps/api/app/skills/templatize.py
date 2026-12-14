@@ -1364,6 +1364,8 @@ async def instantiate_composition_template(
     name: str | None = None,
     slot_bindings: list[dict] | None = None,
     propagate_shared: bool = True,
+    creative_state=None,
+    request_id: str | None = None,
 ) -> dict:
     """Instantiate an audited composition template into a real editable CompositionVersion in one atomic commit."""
     from app.editing.sources import register_snapshot
@@ -1603,6 +1605,8 @@ async def instantiate_composition_template(
         composition_id=composition_id,
         base_version_id=resolved_base_version_id,
         content=content_model,
+        creative_state=creative_state,
+        request_id=request_id,
         name=name or project.title or "Template Edit",
     )
 
@@ -1624,6 +1628,7 @@ async def instantiate_composition_template(
     return {
         "composition_id": str(composition.id),
         "version_id": str(version.id),
+        "content_digest": version.content_digest,
         "version": version.version,
         "duration_seconds": round(spec["duration_frames"] * spec["fps"]["den"] / spec["fps"]["num"], 2),
         "clip_count": clip_count,

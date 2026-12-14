@@ -287,7 +287,7 @@ async def _asr_processor(asset: Asset, prior: ProcessResult) -> ProcessResult:
         return ProcessResult(
             transcript=result["transcript"],
             duration_seconds=int(duration) if duration else None,
-            meta={"words": result["words"], "language": result["language"]},
+            meta={"words": result["words"], "language": result["language"], "word_provenance": "asr"},
         )
     finally:
         if own_copy:

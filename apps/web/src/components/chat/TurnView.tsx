@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef } from "react"
+import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { useTranslation } from "react-i18next"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import type { CreditTopupRequest } from "@/lib/credits"
@@ -10,6 +11,7 @@ import { AnsweredQuestion } from "./AnsweredQuestion"
 import { AnchorCards } from "./AnchorCards"
 import { CandidateSurfaceCard } from "./CandidateSurface"
 import { AudioPlaybackSurface } from "./video/AudioPlaybackSurface"
+import { StyleFrames } from "./video/StyleFrames"
 import { DirectorScriptCard } from "./video/DirectorScriptCard"
 import { StoryboardCard } from "./video/StoryboardCard"
 import { VisualPreview } from "./video/VisualPreview"
@@ -41,6 +43,7 @@ function FinalReply({
   preview,
   turn,
   hydrated,
+  restored,
   onRetry,
   onFeedbackChange,
   onDrained,
@@ -48,39 +51,28 @@ function FinalReply({
   turn: Turn
   preview?: TurnPreview
   hydrated: boolean
+  restored?: boolean
   onRetry?: () => void
   onFeedbackChange?: (messageId: string, next: MessageFeedbackSummary | null) => void
   onDrained?: (turnId: string) => void
 }) {
   const { t } = useTranslation()
   const reply = turn.final_reply!
-  const characters = Array.from(reply.text)
-  const total = characters.length
-  const hasWorkDetails = !!(turn.work && (turn.work.items.length > 0 || (turn.work.steps?.length ?? 0) > 0))
-  const [bulkStreaming, setBulkStreaming] = useState(
-    () => !hydrated && !hasWorkDetails && !!reply.streaming && total > 36,
-  )
-  const immediate =
-    hydrated ||
-    (!!reply.streaming && !hasWorkDetails && !bulkStreaming) ||
-    reply.role === "stopped" ||
-    reply.role === "error"
-  const { length, drained } = useTypewriter(total, { immediate, paused: preview?.paused })
-  if (!hydrated && !hasWorkDetails && reply.streaming && !bulkStreaming && total - length > 36) {
-    setBulkStreaming(true)
-  }
+  const { shown, drained } = useTypewriter(reply.text, {
+    restored,
+    immediate: hydrated || reply.role === "stopped" || reply.role === "error",
+    paused: preview?.paused,
+    streaming: reply.streaming,
+  })
   useEffect(() => {
     if (drained && !reply.streaming) onDrained?.(turn.turn_id)
   }, [drained, reply.streaming, onDrained, turn.turn_id])
-  const painted = drained ? reply.text : characters.slice(0, length).join("")
-  // Streamdown can synthesize a blocked link while the typewriter is inside
-  // a target. Show the label until its complete workbench address is visible.
-  const pending = (reply.streaming || !drained) && /\[([^\]\n]+)\]\(([^)\s]*)$/.exec(painted)
-  let shown = painted
-  if (pending && ("#workbench:".startsWith(pending[2]) || pending[2].startsWith("#workbench:"))) {
-    shown = painted.slice(0, pending.index + pending[1].length + 2)
-  }
-  if (reply.credit_topup) return <CreditTopup shortfall={reply.credit_topup} />
+  if (reply.credit_topup) return (
+    <>
+      {reply.text.includes("#workbench:version/") && <AssistantText text={reply.text} hydrated />}
+      <CreditTopup shortfall={reply.credit_topup} />
+    </>
+  )
   if (reply.role === "error")
     return <FailureCheckpointCard text={reply.text} checkpoint={reply.error_checkpoint} onRetry={onRetry} />
   return (
@@ -90,6 +82,22 @@ function FinalReply({
         hydrated={hydrated}
         streaming={!!reply.streaming || !drained}
       />
+      {!preview && reply.role === "final" && turn.delivery?.blocks.map(({ message_id, block }) =>
+        block.kind === "director_script" && message_id === reply.message_id
+          ? (
+            <div key={block.id}>
+              {drained && block.unresolved && (
+                <aside className="my-3 border-s-2 border-border ps-3 text-sm leading-relaxed [overflow-wrap:anywhere]"
+                  data-slot="proposal-questions">
+                  <p className="font-medium">{t("chat.proposalQuestions")}</p>
+                  {block.unresolved.map((question, i) => <p key={i}>{question}</p>)}
+                </aside>
+              )}
+              {drained && <StyleFrames frames={block.frames} surface="chat" />}
+            </div>
+          )
+          : null,
+      )}
       {reply.role === "stopped" && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           {t("chat.turnStopped")}
@@ -119,6 +127,7 @@ export function TurnView({
   preview,
   turn,
   hydrated,
+  restored,
   isLatestTurn = false,
   onOpen,
   onSelect,
@@ -129,6 +138,7 @@ export function TurnView({
   turn: Turn
   preview?: TurnPreview
   hydrated: boolean
+  restored?: Turn
   isLatestTurn?: boolean
   onOpen: (id: string) => void
   onSelect: (message: string) => void
@@ -137,6 +147,26 @@ export function TurnView({
   onReplyDrained?: (turnId: string) => void
 }) {
   const { user, work, delivery } = turn
+  const workbench = useOptionalWorkbench()
+  const opened = useRef(false)
+  const playback = turn.final_reply?.playback
+  useEffect(() => {
+    if (!playback || !workbench?.workbench || opened.current || hydrated || restored || preview ||
+        !isLatestTurn || turn.status !== "completed" || turn.final_reply?.streaming) return
+    if (window.matchMedia?.("(max-width: 767px)").matches) return
+    const { id, title, kind } = playback
+    const data = workbench.workbench
+    // Wait for the normal turn-end refresh. Never substitute another cut or open history.
+    const available = kind === "version"
+      ? data.compositions.some(c => c.current_version_id === id || c.versions.some(v => v.version_id === id))
+      : data.outputs.some(output => output.id === id)
+    if (!available) return
+    opened.current = true
+    workbench.openWorkbench(kind === "version"
+      ? { tab: "player", versionId: id, title }
+      : { tab: "player", outputId: id, title })
+  }, [playback, workbench, hydrated, restored, preview, isLatestTurn, turn.status, turn.final_reply?.streaming])
+
   const directorScripts = (delivery?.blocks ?? []).filter(
     (entry): entry is { message_id: string; block: Extract<typeof entry.block, { kind: "director_script" }> } =>
       entry.block.kind === "director_script",
@@ -163,7 +193,7 @@ export function TurnView({
           skill={user.skill && skillOptionForReference(user.skill)}
         />
       )}
-      {work && <WorkFold work={work} status={turn.status} hydrated={hydrated} paused={preview?.paused} />}
+      {work && <WorkFold work={work} status={turn.status} hydrated={hydrated} restored={restored?.work} paused={preview?.paused} />}
       {delivery && (
         <>
           <AnchorCards outputs={delivery.outputs} onOpen={onOpen} />
@@ -200,6 +230,7 @@ export function TurnView({
           preview={preview}
           turn={turn}
           hydrated={hydrated}
+          restored={!!restored?.final_reply && restored.final_reply.message_id === turn.final_reply.message_id}
           onRetry={onRetry}
           onFeedbackChange={onFeedbackChange}
           onDrained={onReplyDrained}
@@ -209,7 +240,7 @@ export function TurnView({
         <DirectorScriptCard
           key={`${message_id}-script-${block.id}-${index}`}
           block={block}
-          hydrated={hydrated}
+          hydrated={hydrated || !!playback}
           canApprove={isLatestTurn && turn.status === "completed"}
           onApprove={onSelect}
         />

@@ -352,9 +352,20 @@ class ConversationContext:
             for message in assembled_messages
         )
         slots = 2 - fresh_media_count
+        sampled = set()
         preview_media_retained = 0
         for item in reversed(selected):
             if item.get("media_refs"):
+                if (item.get("target_tool") or item["tool"]) == "inspect_source_frames":
+                    source = (item.get("executed_arguments") or item["arguments"]).get("source_id")
+                    # Do not let one long sampling burst displace all other sources.
+                    if source in sampled or len(sampled) >= MAX_PROJECTED_MEDIA:
+                        item["media_refs"] = []
+                        item["text"] = item.get("project_text") or item["text"]
+                    else:
+                        sampled.add(source)
+                        item["media_refs"] = item["media_refs"][:1]
+                    continue
                 is_preview = item.get("tool") in {"preview", "preview_range"}
                 base_versions = item.get("base_versions") or []
                 obsolete_preview = (
@@ -391,7 +402,10 @@ class ConversationContext:
                     "arguments": json.dumps(item["arguments"], ensure_ascii=False)}}]})
             item_images = tuple(image for image in images if image.caption.startswith(f"Historical observation {item['id']}:"))
             provenance = json.dumps({"source_turn_id": item["turn_id"],
-                                     "item_id": item["id"], "ok": item["ok"]}, ensure_ascii=False)
+                                     "item_id": item["id"], "ok": item["ok"],
+                                     "media_attached": len(item_images)}, ensure_ascii=False)
+            if not item_images and item.get("media_refs") and item.get("project_text"):
+                item["text"] = item["project_text"]
             messages.append({"role": "tool", "name": item["tool"], "tool_call_id": wire_id,
                 "content": observation_wire_content(ToolObservation(provenance + "\n" + item["text"], images=item_images))})
         audit = {"retained_ids": [item["id"] for item in selected], "omitted": omitted,

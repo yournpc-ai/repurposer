@@ -52,10 +52,15 @@ export function render({ localTime, root }) {
 
 ## 4. 预览
 
-`POST /runtime-bundle` 接受含不可变版本身份的 `{spec, audio_buses?}`，成功返回 201，以及 `entry_url`、`manifest_url`、`composition_id`、`version_id`、`content_digest`、`runtime_digest`。相对 URL 以渲染服务为基址。Web 宿主以 HTTPS 和 `<iframe sandbox="allow-scripts">` 加载入口，等待 `rookie-runtime-v1` 的 `ready` 后发送带版本、摘要与请求 ID 的消息。包按清单提供资源，24 小时后失效。用 `ROOKIE_PREVIEW_PARENT_ORIGIN` 固定父页来源，用 `ROOKIE_PREVIEW_MEDIA_ORIGINS` 指定允许暂存的 HTTPS 媒体来源（逗号分隔）。工作台从清单的 `output.fps` 读取版本帧率，实际播放流畅度还取决于浏览器和设备。
+**网页像素读取**　Live 入口保持不透明来源和 `sandbox="allow-scripts"`。使用已获授权的包内图片与视频，先设置匿名跨域模式再赋予资源地址。图片解码后用独立画布试读，避免画到主画布后才发现无法取像素，致使作者程序走备用绘制。点击取样失败时不扩大权限。复验同时看实际网页截图、原尺寸画布和同一工程帧号的服务端结果。动作需覆盖起、中、止。
+
+提案静帧沿用 `/preview-frames`。仅[风格帧调用方](../apps/api/app/tools/video/style_frames.py)传 `picture_only=true`、第 0 帧和最长边 1920，跳过音频总线。按拟用画幅在本地时刻零摆好姿态，影片预计时点另存。沿用程序审计和资源打包，解码校验 PNG 尺寸并拒绝空白或原字节复制。无须创建时间线、缓存一次完整预览或启动导出。普通预览与审片保持原有视听路径。
+
+`POST /runtime-bundle` 接受含不可变版本身份的 `{spec, audio_buses?}`，成功返回 201，以及 `entry_url`、`manifest_url`、`composition_id`、`version_id`、`content_digest`、`runtime_digest`。相对 URL 以渲染服务为基址。Web 宿主以 HTTPS 和 `<iframe sandbox="allow-scripts">` 加载入口，等待 `rookie-runtime-v1` 的 `ready` 后发送带版本、摘要与请求 ID 的消息。包按清单提供资源，24 小时后失效。用 `ROOKIE_PREVIEW_PARENT_ORIGIN` 固定父页来源，用 `ROOKIE_PREVIEW_MEDIA_ORIGINS` 指定允许暂存的 HTTPS 媒体来源（逗号分隔）。本机 `pnpm dev` 优先采用进程或根目录 `.env` 中显式配置的来源列表，显式空值仍禁止远程来源。未设置时只取 `S3_PUBLIC_URL` 的源。工作台从清单的 `output.fps` 读取版本帧率，实际播放流畅度还取决于浏览器和设备。
 
 Composer 和 MCP 的内联快速预览共用 `/preview`。时长不超过 4.05 秒的窗口按工程帧率取帧，长边最多 1280 像素。较长窗口长边最多 960 像素，工程帧率达到 24 fps 且至少有 12 帧时每两帧取一帧。工具回执区分工程帧率与 MP4 解码帧率。不能从快速预览反推工程或交付规格。
 
+[独立审片](VIDEO_PROJECT.md#85-独立审片与复验)区分实际送达的抽帧、视频流和总线测量。视频必须同时有音轨且审片模型支持理解视频声音，才标可听。预览的计划取样时间不能用作模型在视频里实际看见的帧。词轴以固定对齐或源快照为据，按剪入范围和线性速度投影。纯文本转写没有词时点，替换音轨和非线性映射不沿用原词轴。
 
 分镜默认静态。显式局部 Scrub 使用确切版本、digest 和目标窗口，经过同一媒体与动画求值边界。浏览器预览只产生该版本的预览观察；连续视听与正式交付各自取证。
 

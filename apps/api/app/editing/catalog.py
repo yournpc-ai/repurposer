@@ -200,24 +200,34 @@ def _canonical_num(value: float | int, decimals: int = 4) -> int | float:
     return int(val) if val == int(val) else val
 
 
-def _clamp_finite(value: Any, lo: float, hi: float, name: str, decimals: int = 4) -> int | float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError(f"{name} must be a finite number.")
-    return _canonical_num(max(lo, min(hi, float(value))), decimals)
+def _graph_number(value: Any, lo: float, hi: float, name: str, decimals: int = 4) -> int | float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
+        raise ValueError(f"{name} must be a finite number in [{lo}, {hi}].")
+    if decimals == 0 and int(value) != value:
+        raise ValueError(f"{name} must be an integer.")
+    return _canonical_num(value, decimals)
 
 
 def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("Custom SoundGraph must be a JSON object.")
+    for section, fields in (
+        ("reverb", "predelayMs, decaySec, dampHz, mix"),
+        ("echo", "delayMs, feedback, dampHz, mix"),
+        ("reflections", "amount, taps"),
+        ("glitch", "sampleHoldSteps, bitDepth, mix"),
+    ):
+        if section in raw and not isinstance(raw[section], dict):
+            raise ValueError(f"{section} must be an object with {fields}. Omit it to disable.")
     raw_layers = raw.get("layers")
     if not isinstance(raw_layers, list) or not (1 <= len(raw_layers) <= 8):
         raise ValueError("Custom SoundGraph requires 1 to 8 layers.")
-    duration_ms = _clamp_finite(raw.get("durationMs"), 25, 8000, "durationMs", 2)
+    duration_ms = _graph_number(raw.get("durationMs"), 25, 8000, "durationMs", 2)
 
-    def _norm_env(env: Any, idx: int) -> dict[str, Any]:
+    def _norm_env(env: Any) -> dict[str, Any]:
         if not isinstance(env, dict):
-            raise ValueError(f"layers[{idx}].envelope is required.")
-        out: dict[str, Any] = {"attackMs": _clamp_finite(env.get("attackMs"), 0.4, 4000, f"layers[{idx}].envelope.attackMs", 2)}
+            raise ValueError("envelope is required.")
+        out: dict[str, Any] = {"attackMs": _graph_number(env.get("attackMs"), 0.4, 4000, "envelope.attackMs", 2)}
         for k, lo, hi, dec in (
             ("riseMs", 0, 4000, 2), ("holdMs", 0, 4000, 2), ("decayMs", 0.4, 8000, 2),
             ("attackCurve", 0.1, 8, 4), ("riseCurve", 0.1, 8, 4), ("decayCurve", 0.1, 8, 4),
@@ -225,54 +235,54 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
             ("bellPower", 0.2, 8, 4), ("risePower", 0.2, 8, 4),
         ):
             if env.get(k) is not None:
-                out[k] = _clamp_finite(env[k], lo, hi, k, dec)
+                out[k] = _graph_number(env[k], lo, hi, f"envelope.{k}", dec)
         return out
 
     def _norm_filter(flt: Any) -> dict[str, Any]:
-        if not isinstance(flt, dict) or flt.get("kind") not in {"lowpass", "highpass", "bandpass", "peaking", "notch"}:
+        if not isinstance(flt, dict) or flt.get("kind") not in ("lowpass", "highpass", "bandpass", "peaking", "notch"):
             raise ValueError(f"Unsupported filter kind: {flt.get('kind') if isinstance(flt, dict) else flt}")
         out: dict[str, Any] = {
             "kind": flt["kind"],
-            "freqStart": _clamp_finite(flt.get("freqStart"), 20, 20000, "filter.freqStart", 2),
-            "q": _clamp_finite(flt.get("q"), 0.2, 20, "filter.q"),
+            "freqStart": _graph_number(flt.get("freqStart"), 20, 20000, "filter.freqStart", 2),
+            "q": _graph_number(flt.get("q"), 0.2, 20, "filter.q"),
         }
         if flt.get("freqEnd") is not None:
-            out["freqEnd"] = _clamp_finite(flt["freqEnd"], 20, 20000, "filter.freqEnd", 2)
+            out["freqEnd"] = _graph_number(flt["freqEnd"], 20, 20000, "filter.freqEnd", 2)
         if flt.get("curve") is not None:
-            out["curve"] = _clamp_finite(flt["curve"], 0.1, 8, "filter.curve")
+            out["curve"] = _graph_number(flt["curve"], 0.1, 8, "filter.curve")
         if flt.get("gainDb") is not None:
-            out["gainDb"] = _clamp_finite(flt["gainDb"], -24, 24, "filter.gainDb", 2)
+            out["gainDb"] = _graph_number(flt["gainDb"], -24, 24, "filter.gainDb", 2)
         return out
 
     def _norm_pan(pan: Any) -> dict[str, Any]:
         if not isinstance(pan, dict):
             raise ValueError("pan must be an object.")
-        out: dict[str, Any] = {"start": _clamp_finite(pan.get("start"), -1, 1, "pan.start")}
+        out: dict[str, Any] = {"start": _graph_number(pan.get("start"), -1, 1, "pan.start")}
         if pan.get("end") is not None:
-            out["end"] = _clamp_finite(pan["end"], -1, 1, "pan.end")
+            out["end"] = _graph_number(pan["end"], -1, 1, "pan.end")
         return out
 
     def _norm_pc(pc: Any) -> dict[str, Any]:
         if not isinstance(pc, dict):
             raise ValueError("pitchCurve must be an object.")
         return {
-            "start": _clamp_finite(pc.get("start"), 0.05, 8, "pitchCurve.start"),
-            "end": _clamp_finite(pc.get("end"), 0.05, 8, "pitchCurve.end"),
-            "exponent": _clamp_finite(pc.get("exponent"), 0.1, 8, "pitchCurve.exponent"),
+            "start": _graph_number(pc.get("start"), 0.05, 8, "pitchCurve.start"),
+            "end": _graph_number(pc.get("end"), 0.05, 8, "pitchCurve.end"),
+            "exponent": _graph_number(pc.get("exponent"), 0.1, 8, "pitchCurve.exponent"),
         }
 
-    layers: list[dict[str, Any]] = []
-    for idx, layer in enumerate(raw_layers):
+    def normalize_layer(layer):
+
         if not isinstance(layer, dict):
-            raise ValueError(f"layers[{idx}] must be an object.")
+            raise ValueError("expected an object.")
         common: dict[str, Any] = {
-            "gain": _clamp_finite(layer.get("gain"), 0.01, 4, f"layers[{idx}].gain"),
-            "envelope": _norm_env(layer.get("envelope"), idx),
+            "gain": _graph_number(layer.get("gain"), 0.01, 4, f"layers[{idx}].gain"),
+            "envelope": _norm_env(layer.get("envelope")),
         }
         if layer.get("startMs") is not None:
-            common["startMs"] = _clamp_finite(layer["startMs"], 0, float(duration_ms), "startMs", 2)
+            common["startMs"] = _graph_number(layer["startMs"], 0, float(duration_ms), "startMs", 2)
         if layer.get("durationMs") is not None:
-            common["durationMs"] = _clamp_finite(layer["durationMs"], 4, float(duration_ms), "durationMs", 2)
+            common["durationMs"] = _graph_number(layer["durationMs"], 4, float(duration_ms), "durationMs", 2)
         if layer.get("filter") is not None:
             common["filter"] = _norm_filter(layer["filter"])
         if layer.get("pan") is not None:
@@ -283,71 +293,81 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
         kind = layer.get("kind")
         if kind == "oscillator":
             wf = layer.get("waveform")
-            if wf not in {"sine", "triangle", "sawtooth", "square"}:
-                raise ValueError(f"Invalid oscillator waveform: {wf}")
-            out = {"kind": "oscillator", "waveform": wf, "freqStart": _clamp_finite(layer.get("freqStart"), 20, 20000, "freqStart", 2), **common}
+            if wf not in ("sine", "triangle", "sawtooth", "square"):
+                raise ValueError("waveform must be sine, triangle, sawtooth or square.")
+            out = {"kind": "oscillator", "waveform": wf, "freqStart": _graph_number(layer.get("freqStart"), 20, 20000, "freqStart", 2), **common}
             if layer.get("freqEnd") is not None:
-                out["freqEnd"] = _clamp_finite(layer["freqEnd"], 20, 20000, "freqEnd", 2)
+                out["freqEnd"] = _graph_number(layer["freqEnd"], 20, 20000, "freqEnd", 2)
             if layer.get("voices") is not None:
-                out["voices"] = int(_clamp_finite(layer["voices"], 1, 8, "voices", 0))
+                out["voices"] = int(_graph_number(layer["voices"], 1, 8, "voices", 0))
             if layer.get("detune") is not None:
-                out["detune"] = _clamp_finite(layer["detune"], 0, 100, "detune", 2)
+                out["detune"] = _graph_number(layer["detune"], 0, 100, "detune", 2)
             if layer.get("curve") is not None:
-                out["curve"] = _clamp_finite(layer["curve"], 0.1, 8, "curve")
+                out["curve"] = _graph_number(layer["curve"], 0.1, 8, "curve")
             if layer.get("pitchDecayRate") is not None:
-                out["pitchDecayRate"] = _clamp_finite(layer["pitchDecayRate"], 0.1, 200, "pitchDecayRate", 2)
-            layers.append(out)
+                out["pitchDecayRate"] = _graph_number(layer["pitchDecayRate"], 0.1, 200, "pitchDecayRate", 2)
+            return out
         elif kind == "noise":
             color = layer.get("color", "white")
-            if color not in {"white", "pink", "brown"}:
+            if color not in ("white", "pink", "brown"):
                 raise ValueError(f"Invalid noise color: {color}")
             if layer.get("filter") is None:
-                raise ValueError(f"layers[{idx}] noise layer requires a filter.")
-            layers.append({"kind": "noise", "color": color, **common, "filter": _norm_filter(layer["filter"])})
+                raise ValueError("noise layer requires a filter.")
+            return {"kind": "noise", "color": color, **common}
         elif kind == "fm":
             out = {
                 "kind": "fm",
-                "carrierFreqStart": _clamp_finite(layer.get("carrierFreqStart"), 20, 18000, "carrierFreqStart", 2),
-                "modRatio": _clamp_finite(layer.get("modRatio"), 0.1, 16, "modRatio"),
-                "modIndexStart": _clamp_finite(layer.get("modIndexStart"), 0, 24, "modIndexStart"),
-                "modIndexEnd": _clamp_finite(layer.get("modIndexEnd"), 0, 24, "modIndexEnd"),
+                "carrierFreqStart": _graph_number(layer.get("carrierFreqStart"), 20, 18000, "carrierFreqStart", 2),
+                "modRatio": _graph_number(layer.get("modRatio"), 0.1, 16, "modRatio"),
+                "modIndexStart": _graph_number(layer.get("modIndexStart"), 0, 24, "modIndexStart"),
+                "modIndexEnd": _graph_number(layer.get("modIndexEnd"), 0, 24, "modIndexEnd"),
                 **common,
             }
             if layer.get("carrierFreqEnd") is not None:
-                out["carrierFreqEnd"] = _clamp_finite(layer["carrierFreqEnd"], 20, 18000, "carrierFreqEnd", 2)
+                out["carrierFreqEnd"] = _graph_number(layer["carrierFreqEnd"], 20, 18000, "carrierFreqEnd", 2)
             if layer.get("secondaryRatio") is not None:
-                out["secondaryRatio"] = _clamp_finite(layer["secondaryRatio"], 0.1, 16, "secondaryRatio")
+                out["secondaryRatio"] = _graph_number(layer["secondaryRatio"], 0.1, 16, "secondaryRatio")
             if layer.get("secondaryIndex") is not None:
-                out["secondaryIndex"] = _clamp_finite(layer["secondaryIndex"], 0, 12, "secondaryIndex")
-            layers.append(out)
+                out["secondaryIndex"] = _graph_number(layer["secondaryIndex"], 0, 12, "secondaryIndex")
+            return out
         elif kind == "pluck":
-            layers.append({
+            return {
                 "kind": "pluck",
-                "freqStart": _clamp_finite(layer.get("freqStart"), 40, 6000, "freqStart", 2),
-                "damping": _clamp_finite(layer.get("damping"), 0.85, 0.999, "damping"),
-                "brightness": _clamp_finite(layer.get("brightness"), 0, 1, "brightness"),
+                "freqStart": _graph_number(layer.get("freqStart"), 40, 6000, "freqStart", 2),
+                "damping": _graph_number(layer.get("damping"), 0.85, 0.999, "damping"),
+                "brightness": _graph_number(layer.get("brightness"), 0, 1, "brightness"),
                 **common,
-            })
+            }
         elif kind == "modal":
             ratios = layer.get("ratios")
             if not isinstance(ratios, list) or not (1 <= len(ratios) <= 12):
-                raise ValueError(f"layers[{idx}].ratios requires 1 to 12 positive numbers.")
-            norm_ratios = [_clamp_finite(r, 0.25, 24, f"ratios[{k}]") for k, r in enumerate(ratios)]
+                raise ValueError("ratios requires 1 to 12 positive numbers.")
+            norm_ratios = [_graph_number(r, 0.25, 24, f"ratios[{k}]") for k, r in enumerate(ratios)]
             out = {
                 "kind": "modal",
-                "freqStart": _clamp_finite(layer.get("freqStart"), 30, 8000, "freqStart", 2),
+                "freqStart": _graph_number(layer.get("freqStart"), 30, 8000, "freqStart", 2),
                 "ratios": norm_ratios,
                 **common,
             }
+            for key in ("amps", "decaysMs"):
+                if key in layer and (not isinstance(layer[key], list) or len(layer[key]) > len(ratios)):
+                    raise ValueError(f"{key} must be an array with at most {len(ratios)} entries.")
             if layer.get("amps") is not None:
-                out["amps"] = [_clamp_finite(a, 0, 2, f"amps[{k}]") for k, a in enumerate(layer["amps"][: len(norm_ratios)])]
+                out["amps"] = [_graph_number(a, 0, 2, f"amps[{k}]") for k, a in enumerate(layer["amps"][: len(norm_ratios)])]
             if layer.get("decaysMs") is not None:
-                out["decaysMs"] = [_clamp_finite(d, 4, 6000, f"decaysMs[{k}]", 2) for k, d in enumerate(layer["decaysMs"][: len(norm_ratios)])]
+                out["decaysMs"] = [_graph_number(d, 4, 6000, f"decaysMs[{k}]", 2) for k, d in enumerate(layer["decaysMs"][: len(norm_ratios)])]
             if layer.get("strike") is not None:
-                out["strike"] = _clamp_finite(layer["strike"], 0, 1, "strike")
-            layers.append(out)
+                out["strike"] = _graph_number(layer["strike"], 0, 1, "strike")
+            return out
         else:
             raise ValueError(f"Unsupported SoundGraph layer kind: {kind}")
+
+    layers = []
+    for idx, layer in enumerate(raw_layers):
+        try:
+            layers.append(normalize_layer(layer))
+        except ValueError as exc:
+            raise ValueError(f"layers[{idx}].{exc}") from exc
 
     graph: dict[str, Any] = {"durationMs": duration_ms, "layers": layers}
     if raw.get("pitchCurve") is not None:
@@ -355,55 +375,73 @@ def normalize_custom_sound_graph(raw: dict[str, Any]) -> dict[str, Any]:
     if raw.get("glitch") is not None:
         g = raw["glitch"]
         graph["glitch"] = {
-            "sampleHoldSteps": int(_clamp_finite(g.get("sampleHoldSteps"), 1, 128, "glitch.sampleHoldSteps", 0)),
-            "bitDepth": int(_clamp_finite(g.get("bitDepth"), 2, 16, "glitch.bitDepth", 0)),
-            "mix": _clamp_finite(g.get("mix"), 0, 1, "glitch.mix"),
+            "sampleHoldSteps": int(_graph_number(g.get("sampleHoldSteps"), 1, 128, "glitch.sampleHoldSteps", 0)),
+            "bitDepth": int(_graph_number(g.get("bitDepth"), 2, 16, "glitch.bitDepth", 0)),
+            "mix": _graph_number(g.get("mix"), 0, 1, "glitch.mix"),
         }
     if raw.get("drive") is not None:
-        graph["drive"] = _clamp_finite(raw["drive"], 0, 8, "drive")
+        graph["drive"] = _graph_number(raw["drive"], 0, 8, "drive")
     if raw.get("bias") is not None:
-        graph["bias"] = _clamp_finite(raw["bias"], -1, 1, "bias")
+        graph["bias"] = _graph_number(raw["bias"], -1, 1, "bias")
     if raw.get("echo") is not None:
         e = raw["echo"]
         graph["echo"] = {
-            "delayMs": _clamp_finite(e.get("delayMs"), 8, 1200, "echo.delayMs", 2),
-            "feedback": _clamp_finite(e.get("feedback"), 0, 0.85, "echo.feedback"),
-            "dampHz": _clamp_finite(e.get("dampHz"), 200, 18000, "echo.dampHz", 2),
-            "mix": _clamp_finite(e.get("mix"), 0, 1, "echo.mix"),
+            "delayMs": _graph_number(e.get("delayMs"), 8, 1200, "echo.delayMs", 2),
+            "feedback": _graph_number(e.get("feedback"), 0, 0.85, "echo.feedback"),
+            "dampHz": _graph_number(e.get("dampHz"), 200, 18000, "echo.dampHz", 2),
+            "mix": _graph_number(e.get("mix"), 0, 1, "echo.mix"),
         }
     if raw.get("tiltDb") is not None:
-        graph["tiltDb"] = _clamp_finite(raw["tiltDb"], -12, 12, "tiltDb", 2)
+        graph["tiltDb"] = _graph_number(raw["tiltDb"], -12, 12, "tiltDb", 2)
     if raw.get("volumeDb") is not None:
-        graph["volumeDb"] = _clamp_finite(raw["volumeDb"], -24, 6, "volumeDb", 2)
+        graph["volumeDb"] = _graph_number(raw["volumeDb"], -24, 6, "volumeDb", 2)
     if raw.get("reflections") is not None:
         rf = raw["reflections"]
+        taps = rf.get("taps")
+        if not isinstance(taps, list) or len(taps) > 12:
+            raise ValueError("reflections.taps must be an array of at most 12 objects.")
+        normalized = []
+        for idx, tap in enumerate(taps):
+            path = f"reflections.taps[{idx}]"
+            if not isinstance(tap, dict):
+                raise ValueError(f"{path} must be an object with channel, delayMs and gain.")
+            normalized.append({
+                "channel": _graph_number(tap.get("channel"), 0, 1, f"{path}.channel", 0),
+                "delayMs": _graph_number(tap.get("delayMs"), 1, 250, f"{path}.delayMs", 2),
+                "gain": _graph_number(tap.get("gain"), 0, 1, f"{path}.gain"),
+            })
         graph["reflections"] = {
-            "amount": _clamp_finite(rf.get("amount"), 0, 1, "reflections.amount"),
-            "taps": [
-                {
-                    "channel": 1 if tap.get("channel") == 1 else 0,
-                    "delayMs": _clamp_finite(tap.get("delayMs"), 1, 250, "reflections.delayMs", 2),
-                    "gain": _clamp_finite(tap.get("gain"), 0, 1, "reflections.gain"),
-                }
-                for tap in (rf.get("taps") or [])[:12]
-            ],
+            "amount": _graph_number(rf.get("amount"), 0, 1, "reflections.amount"),
+            "taps": normalized,
         }
     if raw.get("reverb") is not None:
         rv = raw["reverb"]
         graph["reverb"] = {
-            "predelayMs": _clamp_finite(rv.get("predelayMs"), 0, 120, "reverb.predelayMs", 2),
-            "decaySec": _clamp_finite(rv.get("decaySec"), 0.05, 4, "reverb.decaySec"),
-            "dampHz": _clamp_finite(rv.get("dampHz"), 400, 18000, "reverb.dampHz", 2),
-            "mix": _clamp_finite(rv.get("mix"), 0, 1, "reverb.mix"),
+            "predelayMs": _graph_number(rv.get("predelayMs"), 0, 120, "reverb.predelayMs", 2),
+            "decaySec": _graph_number(rv.get("decaySec"), 0.05, 4, "reverb.decaySec"),
+            "dampHz": _graph_number(rv.get("dampHz"), 400, 18000, "reverb.dampHz", 2),
+            "mix": _graph_number(rv.get("mix"), 0, 1, "reverb.mix"),
         }
     if raw.get("width") is not None:
-        graph["width"] = _clamp_finite(raw["width"], 0, 2, "width")
+        graph["width"] = _graph_number(raw["width"], 0, 2, "width")
     if raw.get("highpass") is not None:
-        graph["highpass"] = _clamp_finite(raw["highpass"], 20, 4000, "highpass", 2)
+        graph["highpass"] = _graph_number(raw["highpass"], 20, 4000, "highpass", 2)
     if raw.get("lowpass") is not None:
-        graph["lowpass"] = _clamp_finite(raw["lowpass"], 200, 20000, "lowpass", 2)
+        graph["lowpass"] = _graph_number(raw["lowpass"], 200, 20000, "lowpass", 2)
     if raw.get("tailFadeMs") is not None:
-        graph["tailFadeMs"] = _clamp_finite(raw["tailFadeMs"], 1, 2000, "tailFadeMs", 2)
+        graph["tailFadeMs"] = _graph_number(raw["tailFadeMs"], 1, 2000, "tailFadeMs", 2)
+    # No unrecognized or null DSP settings may disappear during normalization.
+    def check_fields(source, normalized, path):
+        if isinstance(source, dict):
+            for key, value in source.items():
+                if key not in normalized:
+                    raise ValueError(f"{path}.{key} is unsupported or null. Omit unused fields.")
+                check_fields(value, normalized[key], f"{path}.{key}")
+        elif isinstance(source, list):
+            for i, value in enumerate(source):
+                check_fields(value, normalized[i], f"{path}[{i}]")
+
+    check_fields(raw, graph, "graph")
     return graph
 
 

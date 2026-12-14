@@ -404,7 +404,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
     ("story-talking-head", "1.0.0", "mixed_real_video"),
     ("vox-editorial-explainer", "1.0.0", "narration_alignment"),
     ("paper-collage-explainer", "1.0.0", "native_motion_graphics"),
-    ("minimalist-product-ad", "1.0.0", "website_capture"),
+    ("minimalist-product-ad", "1.1.0", "website_capture"),
     ("beat-vlog", "1.0.0", "mixed_real_video"),
     ("reference-recreator", "1.0.0", "probe_reference_video"),
 ])

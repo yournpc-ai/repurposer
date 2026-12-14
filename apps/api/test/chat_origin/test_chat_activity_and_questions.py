@@ -219,6 +219,10 @@ async def test_group_bail_preserves_only_submitted_answers(database, monkeypatch
     )
     assert answered.answer["kind"] == "bail"
     assert len(answered.answer["answers"]) == 1
+    from app.chat.turn_projection import question_pairs
+
+    pairs = question_pairs(answered.question, answered.answer)
+    assert sum(not p["muted"] for p in pairs) == 1
     assert stored.brief.target_seconds.value == 60
     assert stored.brief.target_seconds.source == BriefSlotSource.USER_STATED
     assert stored.brief.production_direction.value is None
@@ -258,7 +262,7 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         "recommended_id": "piano", "default_path": "Warm piano"})
     checklist = [{"title": "Select music", "status": "in_progress"}, {"title": "Edit the film", "status": "pending"}]
     ask.tool_calls.extend(tool("update_steps", {"steps": checklist}).tool_calls)
-    llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Create a promo video.", [
+    llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Create a promo video and export it.", [
         tool("load_skill", {"skill_id": "minimalist-product-ad"}, call_id="method"),
         tool("search_music", {"mood": "warm"}, "开场先让钢琴落下，再切入产品画面。", call_id="library"),
         tool("prepare_video_materials", {"material_music_ids": [music_id]}, "这段钢琴的留白适合放第一句旁白。", call_id="materials"), ask,
@@ -290,8 +294,12 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
             assert wire[0] == original_system and "working_context" not in str(wire[0])
             replayed_observations.extend(m for m in wire if m["role"] == "tool")
             assert shared["active_goal"]["wants_delivery"]
+            return tool("answer", {"awaiting_approval": True, "document": {
+                "title": "Opening", "content": "0–3s. Product title over a soft piano bed. Hold the title through the chord."
+            }}, "Please review the opening script.")
+        if len(continued) == 2:
             return tool("insert_audio", {"music_id":pick["value"],"start_seconds":0,"duration_seconds":3}, "开头留给钢琴，标题随后出现。")
-        return tool("answer", {"awaiting_approval": len(continued) == 2}, "Please review the opening script.")
+        return tool("answer", {}, "The opening is saved.")
 
     monkeypatch.setattr(intent_router.client, "generate_with_tools", choose_from_context)
     async with full_api_client(database, user) as client:
@@ -314,10 +322,19 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
         assert answered["status"] == "skipped" and answered["answer_summary"] == "Warm piano"
         assert not final["active_dock"]
         async with database() as db:
+            assert await db.scalar(select(CompositionVersion.id)) is None
+        approval = await client.post("/api/v1/chat", json={"project_id": str(project),
+            "conversation_id": cid, "message": "Looks good"})
+        assert approval.status_code == 201 and continued[-1]["active_goal"]["wants_delivery"]
+        async with database() as db:
             assert (await db.get(Music, UUID(music_id))).use_count >= 1
             version = await db.scalar(select(CompositionVersion).order_by(CompositionVersion.version.desc()))
             assert any(t["role"] == "music" for t in version.timeline["tracks"])
-        for text, wants_delivery in [("Looks good", True), ("先只改第 3 幕不导出", False), ("先聊聊方案", False)]:
+            from app.chat.creative_review import read_review_basis
+            basis = await read_review_basis(db, owner_id=owner, project_id=project, version_id=version.id)
+            choice, = basis["commitments"]["user_history"][0]["qa"]
+            assert choice["answer"] == "Warm piano" and choice["muted"]
+        for text, wants_delivery in [("先只改第 3 幕不导出", False), ("先聊聊方案", False)]:
             response = await client.post("/api/v1/chat", json={"project_id": str(project),
                 "conversation_id": cid, "message": text})
             assert response.status_code == 201, response.text[:600]
@@ -329,10 +346,12 @@ async def test_midrun_music_choice_survives_refresh_review_and_two_revisions(dat
 
 
 @pytest.mark.asyncio
-async def test_stop_or_paid_action_after_creative_question(database, monkeypatch):
+async def test_stop_or_paid_action_after_creative_question(database, monkeypatch, tmp_path):
+    from app.config import settings
     from app.models.tables import CreditTransaction, MediaJob
     from test.support.db_helpers import _project, _user
 
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
     owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
     project = await _project(database, owner)
     async with database() as db:
@@ -341,6 +360,7 @@ async def test_stop_or_paid_action_after_creative_question(database, monkeypatch
         llm, frames = await scripted_chat(database, monkeypatch, owner, project, "Let's discuss visual directions.", [
             tool("ask_user", {"inline": True, "question": "Which look?", "options": [{"id": "amber", "label": "Amber"}]}),
             tool("generate_image", {"shots": [{"subject": "An amber circle", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}]}),
+            tool("answer", {}, "Amber selected."),
         ])
         result = frames[-1][1]
         question = result["turn"]["active_dock"]
@@ -356,7 +376,18 @@ async def test_stop_or_paid_action_after_creative_question(database, monkeypatch
             else:
                 response = await client.post(path, json={"kind": "option", "option_id": "amber"})
                 assert response.status_code == 200, response.text[:400]
-                permission = response.json()["turn"]["active_dock"]
+                assert not response.json()["turn"]["active_dock"]
+                assert not await db.scalar(select(MediaJob.id))
+                # A separately requested image has its own fee decision.
+                user.settings = {"confirm_execution": "ask", "confirm_credits": "ask"}
+                db.add(user)
+                await db.commit()
+                words = "Generate one amber circle image."
+                _, media = await scripted_chat(database, monkeypatch, owner, project, words, [
+                    tool("record_creative_decision", {"kind": "operation", "operation": "generate_image", "quote": words}),
+                    tool("generate_image", {"shots": [{"subject": "An amber circle", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}]}),
+                ])
+                permission = media[-1][1]["turn"]["active_dock"]
                 assert permission["approval"] and permission["inline"]
                 assert "media_permission" in (await db.get(Message, UUID(permission["id"]))).intent
                 assert await db.scalar(select(func.count()).select_from(MediaJob)) == 0
@@ -376,7 +407,7 @@ async def test_typed_dock_choice_and_json_turn_match_history(database, monkeypat
         tool("ask_user", {"inline": inline, "question": "Which lighting?", "options": options}),
     ])
     opening = frames[-1][1]
-    llm._generations.extend([tool("load_skill", {"skill_id": "kinetic-typography"}), tool("answer", {}, "Lights ready.")])
+    llm._generations.extend([tool("load_skill", {"skill_id": "kinetic-typography-craft"}), tool("answer", {}, "Lights ready.")])
     async with database() as db:
         user = await db.get(User, owner)
     async with full_api_client(database, user) as client:

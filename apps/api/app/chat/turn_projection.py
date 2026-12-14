@@ -20,7 +20,8 @@ def question_pairs(question, answer):
     picks = {p["slot"]: p for p in answer.get("answers", [])}
     pairs = []
     for question_item in question.get("items") or [question]:
-        pick = picks.get(question_item.get("slot"), answer)
+        fallback = {"kind": "bail"} if question.get("items") and answer["kind"] == "bail" else answer
+        pick = picks.get(question_item.get("slot"), fallback)
         option_id = pick.get("option_id")
         if pick.get("kind") == "bail":
             option_id = question_item.get("recommended_id")
@@ -30,7 +31,7 @@ def question_pairs(question, answer):
             {
                 "question": question_item["question"],
                 "answer": label or upload_text or pick.get("text") or question_item.get("default_path") or "",
-                "muted": answer["kind"] == "bail",
+                "muted": pick.get("kind") == "bail",
             }
         )
     return pairs
@@ -44,9 +45,16 @@ _KEY_LABELS = {
 
 
 _VERBS = (
+    (("read_conversation_context",), "回看对话记录", "Read conversation history"),
+    (("align_recording",), "核对录音词轴", "Check recording timing"),
+    (("inspect_source_frames",), "查看原片画面", "Inspect source frames"),
+    (("design_voice",), "设计音色", "Design a voice"),
     (("get_web_page",), "读取网页", "Read the web page"),
     (("capture_web",), "采集网页画面", "Capture the web page"),
     (("analyze_brand",), "分析品牌", "Analyze the brand"),
+    (("render_style_frame",), "试排关键画面", "Compose a style frame"),
+    (("read_style_frame",), "回看关键画面", "Revisit a style frame"),
+    (("record_creative_decision",), "核对创作要求", "Check creative instructions"),
     (("freeze_director_ledger",), "确定导演方案", "Save the directing plan"),
     (("instantiate_template",), "载入模板", "Apply template"),
     (("configure_timeline",), "设置时间线", "Configure the timeline"),
@@ -103,14 +111,25 @@ def append_call(items, row_id, frame, start, zh, *, run_id=None):
     raw_status = frame.get("status", "completed")
     if frame.get("call_state") == "awaiting_authorization":
         raw_status = "awaiting_approval"
+    # A native request is visible before dispatch and proves no execution by itself.
+    if (frame.get("tool_name") in {"design_voice", "generate_voice", "generate_image", "generate_video", "generate_music"}
+            and "receipt" not in frame and raw_status != "completed"):
+        call.pop("key", None)
+        label = "核对制作请求" if zh else "Check production request"
+    if frame.get("tool_name") == "review_video":
+        issued = frame.get("key") in {"chat.activity.videoReview", "chat.activity.videoReviewDone"}
+        if raw_status == "failed" and issued:
+            call.pop("key", None)
+            label = "独立审片未完成" if zh else "Director review incomplete"
+        elif issued and raw_status in {"active", "completed"}:
+            label = "独立审片" if zh else "Director review"
+        else:
+            call.pop("key", None)
+            label = "核对审片条件" if zh else "Check review request"
+    if frame.get("tool_name") == "export_video" and "receipt" not in frame:
+        call.pop("key", None)
+        label = "核对导出请求" if zh else "Check export request"
     call.update(id=row_id, label=label, status=raw_status)
-    # Fold superseded internal retries of the same tool once a subsequent call succeeds.
-    tool_name = call.get("tool_name")
-    if tool_name and raw_status == "completed":
-        run["calls"] = [
-            c for c in run["calls"]
-            if not (c.get("tool_name") == tool_name and c.get("status") == "failed")
-        ]
     run["calls"].append(call)
     active = next((c for c in reversed(run["calls"]) if c["status"] == "active"), None)
     run["status"] = "running" if active else "thinking"
@@ -124,34 +143,20 @@ def append_call(items, row_id, frame, start, zh, *, run_id=None):
     run["elapsed_ms"] = max(run["elapsed_ms"], end - run["started_at_ms"])
 
 
-def _fold_recovered_internal_failures(items, turn_status, zh):
-    """Hide self-healed internal tool failures from the user-facing WorkFold.
-
-    Developer audit evidence remains persisted in DB / activity_forensics.
-    Paid/delivery media receipts and terminal unrecovered failures stay visible.
-    """
-    flat: list[tuple[int, int, dict]] = []
-    for item_idx, item in enumerate(items):
-        if item.get("kind") == "action_run":
-            for call_idx, call in enumerate(item.get("calls") or []):
-                flat.append((item_idx, call_idx, call))
-    if not flat:
-        return items
-
-    last_progress_pos = -1
-    for pos, (_, _, call) in enumerate(flat):
-        if call.get("status") in ("completed", "active", "awaiting_approval"):
-            last_progress_pos = pos
-
-    turn_settled_ok = turn_status in ("completed", "streaming_final", "awaiting_user_reply")
-    hide: set[tuple[int, int]] = set()
-    for pos, (item_idx, call_idx, call) in enumerate(flat):
-        if call.get("status") != "failed":
-            continue
-        if call.get("receipt"):
-            continue
-        if turn_settled_ok or pos < last_progress_pos:
-            hide.add((item_idx, call_idx))
+def _fold_recovered_internal_failures(items, retry_keys, zh):
+    """Only a successful retry of this request can supersede its failure."""
+    succeeded, hide = set(), set()
+    for i in reversed(range(len(items))):
+        calls = items[i].get("calls", [])
+        for j in reversed(range(len(calls))):
+            call = calls[j]
+            key = retry_keys.get(call["id"])
+            if not key or "receipt" in call:
+                continue
+            if call["status"] == "completed":
+                succeeded.add(key)
+            elif call["status"] == "failed" and key in succeeded:
+                hide.add((i, j))
 
     if not hide:
         return items
@@ -205,6 +210,8 @@ def media_receipt(intent):
 
 
 def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
+    from app.chat.context import visible_attachments
+
     meta = opening.intent or {}
     start = milliseconds(opening.created_at)
     end = milliseconds(opening.updated_at or opening.created_at)
@@ -215,7 +222,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         "status": {"in_flight": "working", "cancelled": "stopped", "failed": "failed"}.get(
             opening.turn_state, "completed"
         ),
-        "user": {"at": start, "text": opening.content or "", "assets": opening.attachments or []},
+        "user": {"at": start, "text": opening.content or "", "assets": visible_attachments(opening)},
         "active_dock": None,
     }
     if meta.get("skill"):
@@ -228,12 +235,13 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         else any("\u4e00" <= c <= "\u9fff" for c in opening.content or "")
     )
     items, blocks, cards, candidates = [], [], {}, {}
-    steps, waited = meta.get("steps"), 0
+    steps, waited = meta.get("steps"), meta.get("retry_wait_ms", 0)
     work_finished = None
     run_anchor = str(opening.id)
     last_boundary_seq = opening.seq or 0
     media = {}
     represented = set()
+    retry_keys = {}
     for row in rows:
         intent = row.intent or {}
         if intent.get("editor_media") and (intent.get("media_job") or intent.get("export_job")):
@@ -248,6 +256,14 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         if row.id == opening.id:
             continue
         for block in row.blocks or []:
+            if block.get("kind") == "director_script" and block.get("awaiting_approval"):
+                # Project separately from the signed document, including older invitations.
+                blockers = (intent.get("creative_review") or {}).get("unresolved")
+                if blockers:
+                    from app.chat.activity import sanitize_focus_text
+
+                    questions = [sanitize_focus_text(q, max_len=240) for q in blockers if isinstance(q, str)]
+                    block = {**block, "unresolved": [q for q in questions if q]}
             blocks.append({"message_id": mid, "block": block})
         for output_id in intent.get("output_refs", []):
             if output_id in outputs:
@@ -264,8 +280,12 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             steps = intent["steps"]
         if kind == "activity":
             if frame := intent.get("frame"):
-                if frame.get("call_state") == "not_executed":
+                # Batch declaration reserves a row for each proposed call. The
+                # dispatcher can skip later members entirely, e.g. a review
+                # proposed alongside a preview. Only show work after dispatch.
+                if frame.get("call_state") in {"queued", "not_executed"}:
                     continue
+                retry_keys[mid] = frame.get("retry_key")
                 key = (frame.get("tool_name"), frame.get("call_id"))
                 if key in media and key[1]:
                     frame = {**frame, **media[key]}
@@ -354,6 +374,8 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             }
             if mid in feedback:
                 reply["feedback"] = feedback[mid]
+            if playback := intent.get("playback"):
+                reply["playback"] = playback
             if topup := intent.get("credit_topup"):
                 reply["credit_topup"] = topup
             if checkpoint := intent.get("checkpoint"):
@@ -370,13 +392,17 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
     if status in ("failed", "stopped"):
         role = "stopped" if status == "stopped" else "error"
         reply = turn.setdefault("final_reply", {"text": ""})
+        if status == "failed" and not reply["text"]:
+            # The prior attempt's checkpoint is outside the current revision.
+            # A second interruption may have no durable reply of its own.
+            reply["text"] = "本轮已中断。" if zh else "This turn was interrupted."
         reply.update(role=role, streaming=False)
         steps = [
             {**s, "status": "stopped"} if s["status"] in ("failed", "in_progress") else s
             for s in steps or []
         ]
     if items or steps or status == "working" or turn.get("final_reply") is not None:
-        items = _fold_recovered_internal_failures(items, status, zh)
+        items = _fold_recovered_internal_failures(items, retry_keys, zh)
         inline = (turn.get("active_dock") or {}).get("inline")
         collapsed = status in ("completed", "streaming_final") or (
             status == "awaiting_user_reply" and not inline
@@ -392,7 +418,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             and items[-1]["kind"] == "action_run"
             and items[-1]["status"] == "running"
             and not any(
-                c["status"] == "active" and "export" in (c.get("tool_name") or "")
+                c["status"] == "active" and c.get("tool_name") in {"export_video", "review_video"}
                 for c in items[-1]["calls"]
             )
         ):
@@ -400,7 +426,9 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         turn["work"] = {
             "collapsed": collapsed or (not latest and status in ("failed", "stopped")),
             "items": items,
-            "started_at_ms": start,
+            # Use the same active-time origin as the eventual Worked label.
+            # Do not count time spent waiting for an answer or a manual retry.
+            "started_at_ms": start + waited,
             "elapsed_ms": max(0, (work_finished or end) - start - waited),
         }
         if steps:
@@ -412,6 +440,31 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
             "candidates": list(candidates.values()),
         }
     return turn
+
+
+def _saved_cut(row, turn):
+    """Identify older post-production documents that omitted their playback link."""
+    intent = row.intent or {}
+    proposal = intent.get("proposal") or {}
+    version_id = proposal.get("base_version_id")
+    reply = turn.get("final_reply") or {}
+    if (
+        not version_id or turn["status"] != "completed" or reply.get("role") != "final"
+        or reply.get("message_id") != str(row.id) or intent.get("review_pause")
+        or (intent.get("creative_review") or {}).get("version_id") != version_id
+        or (intent.get("eval_meta") or {}).get("composition_version_id") != version_id
+        or any(tag in reply["text"] for tag in ("#workbench:version/", "#workbench:output/"))
+        or not any(b.get("kind") == "director_script" and b.get("awaiting_approval") is False for b in row.blocks or [])
+        or not any(
+            c.get("tool_name") == "preview" and c.get("status") == "completed"
+            for item in (turn.get("work") or {}).get("items", []) for c in item.get("calls", [])
+        )
+    ):
+        return None
+    try:
+        return UUID(str(version_id))
+    except ValueError:
+        return None
 
 
 async def conversation_turns(db, conversation_id, *, current_turn=None):
@@ -468,6 +521,45 @@ async def conversation_turns(db, conversation_id, *, current_turn=None):
         )
         for o in openings
     ]
+    # Recover the immutable version recorded on a legacy turn, never a newer
+    # project head. Only query when a completed document actually needs it.
+    missing = []
+    for opening, turn in zip(openings, turns):
+        reply = turn.get("final_reply") or {}
+        if (turn["status"] in {"failed", "stopped"} and (opening.intent or {}).get("editor_commits")
+                and "#workbench:version/" not in reply.get("text", "")):
+            # Older failures persisted a separate error after the recovery row.
+            # A stopped turn can also have a committed, playable partial cut.
+            from app.chat.editor_recovery import _committed_edits
+
+            edits = await _committed_edits(db, opening)
+            if edits:
+                missing.append((edits[-1][1].id, reply, opening))
+            continue
+        for row in groups[opening.id]:
+            if (row.intent or {}).get("proposal") and (vid := _saved_cut(row, turn)):
+                missing.append((vid, turn["final_reply"], opening))
+    if missing:
+        from app.chat.editor_recovery import draft_link
+        from app.models.tables import Composition, CompositionVersion
+
+        versions = {
+            v.id: v for v in await db.scalars(
+                select(CompositionVersion).join(Composition, Composition.id == CompositionVersion.composition_id)
+                .where(
+                    CompositionVersion.id.in_([vid for vid, _, _ in missing]),
+                    Composition.origin_project_id == select(Conversation.project_id)
+                    .where(Conversation.id == conversation_id).scalar_subquery(),
+                    Composition.owner_id == select(Conversation.user_id)
+                    .where(Conversation.id == conversation_id).scalar_subquery(),
+                )
+            ) if any(t.get("clips") for t in v.timeline.get("tracks", []))
+        }
+        for vid, reply, opening in missing:
+            if version := versions.get(vid):
+                lang = (opening.intent or {}).get("language")
+                zh = lang.startswith("zh") if lang else any("\u4e00" <= c <= "\u9fff" for c in opening.content or "")
+                reply["text"] += "\n\n" + draft_link(version, zh)
     surfaces = {
         c["candidateSetId"]: (turn, c)
         for turn in turns

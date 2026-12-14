@@ -7,7 +7,7 @@ import { Upload } from "@/components/ui/icons"
 
 import { useProjectLaunch } from "@/lib/useProjectLaunch"
 import { useStagingUploads } from "@/lib/stagingUploads"
-import { acceptsStagedFile } from "@/lib/stagedFiles"
+import { additionsForComposer, MAX_ATTACHMENTS_PER_TURN, acceptsStagedFile } from "@/lib/stagedFiles"
 import { useFileDrop } from "@/lib/useFileDrop"
 import { fileKindOf, type ChatMention } from "@/lib/mentions"
 import type { SkillOption } from "@/lib/skills"
@@ -121,7 +121,12 @@ export function HomeComposer({
       if (files.length > 0) toast.error(t("composer.dropInvalid"))
       return
     }
-    addFiles(accepted)
+    const additions = additionsForComposer(accepted, staged.map((s) => s.file), Number(!!reference && !reference.demo.templateId && !reference.demo.templateReference))
+    if (!additions) {
+      toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
+      return
+    }
+    addFiles(additions)
   }
   const { dragging, dropProps } = useFileDrop(pickFiles, isGenerating)
 
@@ -366,7 +371,7 @@ export function HomeComposer({
               disabled={isGenerating} side="bottom" data-tour="composer-effort" />
             <ComposerSendButton
               data-tour="composer-send"
-              disabled={isGenerating}
+              disabled={isGenerating || staged.some(item => item.status !== "done" || !item.key)}
               generating={isGenerating}
               onClick={handleGenerate}
               label={t("chat.send")}

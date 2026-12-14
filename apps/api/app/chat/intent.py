@@ -15,13 +15,9 @@ def _assemble_plan_turn(
     brief: Brief | None = None,
     persona: Persona | None = None,
     pending_question: Message | None = None,
-    filename: str | None = None,
     recent: list[str] | None = None,
-    file_language: str | None = None,
-    material_excerpt: str | None = None,
     understanding_lines: list[str] | None = None,
     speaker_form_lines: list[str] | None = None,
-    asset_lines: list[str] | None = None,
     material_pending_line: str | None = None,
     confirmation: tuple[str, str] | None = None,
 ):
@@ -49,26 +45,14 @@ def _assemble_plan_turn(
     current message excluded) — the material/content judgment needs to SEE
     what just happened (e.g. the assistant asking for source material), not
     read the text in a vacuum (G-7).
-    ``file_language``: the uploaded file's ASR-detected language — the
-    transform-target rule's authoritative signal (2026-08-17 同源语言护栏).
-    ``material_excerpt``: the material's opening excerpt (track-model §7.4
-    折中版 — the plan layer is no longer blind to what the material SAYS;
-    mechanical slice, zero extra LLM).
-    ``understanding_lines``: the READY material understanding's digest
-    (ADR-083 信任锚注入 — top-tier semantic evidence for the echo's
-    judgment duty, injected at assemble time off the content-addressed
-    row: zero LLM, zero extra loop round; None when not yet materialized —
-    the grounding hierarchy then falls through to the excerpt / the user's
-    own words).
+    ``understanding_lines``: optional derived analysis from a READY,
+    content-addressed row (ADR-083). The refreshed project evidence
+    carries current per-source excerpts and processing status.
     ``speaker_form_lines``: each form-bearing video's deterministic
     speaker-form fact (interview / single-speaker + turn count, off
     ``asset.meta`` — independent of the understanding row's readiness) —
     the framing direction's evidence seat: with it in context a vertical
     ask never silently defaults to a center crop; None when no map exists.
-    ``asset_lines``: every attached file as one roster line (≥2 files only —
-    ADR-078: the remix judgment must SEE the full roster to know a role
-    question decides the plan; the single-file surface stays filename +
-    excerpt).
     ``material_pending_line``: the readiness gate's code-stamped fact
     (I-PFA-07, 2026-09-18) — "N file(s) still processing / failed
     processing", rendered verbatim when uploads haven't drained; None when
@@ -156,13 +140,9 @@ def _assemble_plan_turn(
             "brief_lines": brief_lines,
             "persona_lines": persona_lines,
             "pending_lines": pending_lines,
-            "filename": filename,
             "recent": recent,
-            "file_language": file_language,
-            "material_excerpt": material_excerpt,
             "understanding_lines": understanding_lines,
             "speaker_form_lines": speaker_form_lines,
-            "asset_lines": asset_lines,
             "material_pending_line": material_pending_line,
             # The confirmation-settings FACT (ADR-117 D1): the system
             # template carries the mode-conditional close law (one law,

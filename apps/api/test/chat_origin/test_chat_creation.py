@@ -529,7 +529,7 @@ async def test_analyze_brand_seat_commits_state_independently_without_mutating_s
     )
 
     class FakeClient:
-        async def generate(self, *, messages, response_model, **kwargs):
+        async def generate_stream(self, *, messages, response_model, **kwargs):
             assert (
                 sum(
                     part.get("type") == "image_url"
@@ -665,8 +665,11 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
     async with database() as db:
         owner = await db.get(User, owner_id)
 
+    words = "明确跳过审稿，直接做一个 13 秒三幕深色发布动效短片"
     scripted = ScriptedToolClient(
         [
+            ToolGeneration(content="", tool_calls=[ToolCall(id="direct", name="record_creative_decision",
+                           arguments={"kind": "skip_review", "quote": words})]),
             ToolGeneration(
                 content="",
                 tool_calls=[
@@ -710,7 +713,7 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
         async with full_api_client(database, owner) as client:
             resp = await client.post(
                 "/api/v1/chat",
-                json={"project_id": str(project_id), "message": "做一个 13 秒三幕深色发布动效短片"},
+                json={"project_id": str(project_id), "message": words},
                 headers={"Accept": "text/event-stream"},
             )
             assert resp.status_code == 200, resp.text
@@ -720,7 +723,7 @@ async def test_chat_endpoint_sse_creates_native_video_with_focus_steps_and_zero_
             telemetry = collect_sse_telemetry(frames)
             score = score_chat_turn(
                 turn_index=1,
-                prompt="做一个 13 秒三幕深色发布动效短片",
+                prompt=words,
                 telemetry=telemetry,
                 elapsed_seconds=0.5,
                 require_steps_or_focus=True,

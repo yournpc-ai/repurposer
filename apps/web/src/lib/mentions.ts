@@ -35,7 +35,7 @@ import type { RuntimeHit, RuntimeIdentity } from "@/lib/rookieRuntimeBridge"
  * PASSAGE the user selected on the card face (段落级指认 — the agent never
  * guesses which sentence "改这段" means). */
 export interface EntityMention {
-  type: "asset" | "output" | "transcript_segment" | "workflow_step"
+  type: "asset" | "output" | "transcript_segment" | "workflow_step" | "proposal_frame"
   id: string
   label: string
   quote?: string
@@ -48,18 +48,23 @@ export type RuntimeObjectTarget = RuntimeIdentity & RuntimeHit & { frame: number
 interface RuntimeObjectMention extends Omit<EntityMention, "type"> {
   type: "runtime_object"
   target: RuntimeObjectTarget
+  // One drag is one removable chip, including when objects overlap.
+  additionalTargets?: RuntimeObjectTarget[]
 }
 
 export type ChatMention = EntityMention | RuntimeObjectMention
 
 /** A draft object has an immutable version and frame even before an output exists. */
-export function makeRuntimeObjectMention(target: RuntimeObjectTarget, label: string): RuntimeObjectMention {
+export function makeRuntimeObjectMention(
+  target: RuntimeObjectTarget, label: string, additionalTargets: RuntimeObjectTarget[] = [],
+): RuntimeObjectMention {
   return {
     type: "runtime_object",
     id: JSON.stringify([target.version_id, target.content_digest, target.frame,
-      target.scene_id, target.clip_id, target.object_id]),
+      target.scene_id, target.clip_id, target.object_id, target.bbox, additionalTargets.map(t => t.clip_id)]),
     label,
     target,
+    ...(additionalTargets.length ? { additionalTargets } : {}),
   }
 }
 
@@ -205,6 +210,12 @@ export const MENTION_REGISTRY: MentionTypeDef[] = [
     icon: Layers,
     i18nKey: "mentions.types.output",
     source: outputSource,
+  },
+  {
+    type: "proposal_frame",
+    icon: Image,
+    i18nKey: "mentions.types.proposal_frame",
+    source: () => [],
   },
   {
     type: "workflow_step",

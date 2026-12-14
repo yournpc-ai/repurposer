@@ -155,7 +155,7 @@ async def test_rest_voices_and_upgraded_music_library_with_duplicate_moods_and_i
     project = await _project(database, owner_b_id)
     placed, _ = await tool_result(database, monkeypatch, owner_b_id, project, "Place the public music.",
                                   "insert_audio", {"music_id": str(m1.id), "start_seconds": 0},
-                                  operation="app.chat.editor.edit_clip")
+                                  operation="app.chat.editor.edit_clip", explicit_operation=True)
     audio, = placed["audio_clips"]
     assert audio["clip_id"] and "onsets" in audio["audio_profile"]
     async with database() as db:
@@ -248,9 +248,9 @@ async def test_rest_voices_and_upgraded_music_library_with_duplicate_moods_and_i
 async def test_align_recording_word_axis_drives_narration_and_insert_text(database, tmp_path, monkeypatch, needs_review):
     from test.support.chat_http import tool_result
     from app.editing.edits import apply_ops
-    from app.editing.narration_audio import narration_audio_ops
+    from app.editing.narration_audio import aligned_dialogue_ops
     from app.editing.revisions import text_safe_layout
-    from app.editing.schemas import CompositionContent, Scene, TimeRange
+    from app.editing.schemas import CompositionContent
     from app.editing.store import apply_composition_edits
     from app.models.tables import Asset, AssetType, NarrationAlignment
     from app.tools.video import alignment_store
@@ -296,16 +296,18 @@ async def test_align_recording_word_axis_drives_narration_and_insert_text(databa
         assert row.payload["sentences"][0]["semantics"] is None
         assert row.payload["sentences"][-1]["status"] == ("review_required" if needs_review else "aligned")
         await alignment_store.ready_alignment(db, owner_id=owner, alignment_id=row.id)
-        content = CompositionContent(settings={"width": 1280, "height": 720}, scenes=[
-            Scene(scene_id="intro", range=TimeRange(start=0, end=360000))
-        ])
-        ops = narration_audio_ops(
-            content, scene_id="intro", snapshot_id=row.audio_snapshot_id, snapshot_digest=row.audio_digest, alignment=row,
+        content = CompositionContent(settings={"width": 1280, "height": 720})
+        ops = aligned_dialogue_ops(
+            content, clip_id="clp_dialogue_intro", start_ticks=0, end_ticks=360000, captions=True,
+            snapshot_id=row.audio_snapshot_id, snapshot_digest=row.audio_digest, alignment=row,
         )
         content = apply_ops(content, ops, {row.audio_snapshot_id: row.audio_digest})
         captions = next(t.clips for t in content.timeline.tracks if t.role == "caption")
         assert len(captions) > 1
-        assert " ".join(c.object.text for c in captions) == script
+        # Each caption ends on its own word boundary. Punctuation at these
+        # boundaries is hidden in display text, never in the aligned script.
+        assert " ".join(c.object.text for c in captions) == script.translate(str.maketrans("", "", ",."))
+        assert " ".join(cue["text"] for cue in facts["cues"]) == script
         for c in captions:
             assert c.object.layout == text_safe_layout(1280, 720, "bottom", role="caption")
             assert c.object.caption.narration_alignment_id == row.id
@@ -359,7 +361,8 @@ async def test_uploaded_audio_freezes_asr_words_for_caption_insertion(database, 
 
 
 @pytest.mark.asyncio
-async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settings(database, tmp_path, monkeypatch):
+@pytest.mark.parametrize("price_scale,film", [(1, False), (1000, False), (1000, True)])
+async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settings(database, tmp_path, monkeypatch, price_scale, film):
     from app.chat import editor_media
     from app.chat.editor import GenerateVoiceArgs
     from app.models.tables import MediaJob, Message
@@ -370,6 +373,10 @@ async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settin
 
     bind_test_database(monkeypatch, database)
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
+    # A short uncached utterance can legitimately round to zero credits.
+    from app.platform import configs
+
+    monkeypatch.setitem(configs._cache, "credits.per_cost_usd", price_scale)
     script = "Go then repeat, 18 wins. Go again."
     voice = GenerateVoiceArgs(text=script, language="en", speed=1.15, emotion="calm")
     calls = []
@@ -400,16 +407,29 @@ async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settin
         async with database() as db:
             job_id, token = await media_jobs.claim_media(db, "generate_voice")
             assert str(job_id) == receipt.intent["media_job"]
-            assert (await db.get(MediaJob, job_id)).request == voice.model_dump()
+            job = await db.get(MediaJob, job_id)
+            assert job.request == voice.model_dump()
+            assert (job.authorized_credits > 0) == (price_scale == 1000)
+            assert receipt.intent["tts_characters"] == len(script)
         await media_jobs.execute_media(job_id, token)
         async with database() as db:
             receipt = await db.get(Message, receipt.id)
             facts = receipt.intent["media_result"]
             assert facts["status"] == "available", facts
+            from app.chat.turn_projection import project_turn
+
+            live = project_turn(opening, [opening, receipt], latest=True, outputs={}, jobs={}, feedback={})
+            if film:
+                assert not live.get("delivery")
+                assert live["work"]["items"][-1]["calls"][-1]["receipt"]["role"] == "narration"
+                assert not receipt.blocks and facts["delivered_to_chat"] is False
+                assert receipt.intent["silent_chat_receipt"] and receipt.content == ""
+                return receipt
             assert set(facts) == {"status", "project_id", "role", "snapshot_id", "digest", "duration_seconds",
                                   "analysis_digest", "peak", "cache_hit", "added_to_composition", "alignment_id",
                                   "text", "language", "voice_id", "charged_credits", "reserved_credits"}
             block, = receipt.blocks
+            assert live["delivery"]["blocks"][0]["block"] == block
             assert block["kind"] == "audio_playback"
             assert set(block["items"][0]) == {"snapshot_id", "digest", "duration_seconds", "role", "scene_id",
                                               "title", "peaks", "analysis_digest"}
@@ -426,6 +446,14 @@ async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settin
         db.add(conv)
         await db.commit()
         opening = await _create_message(db, conv.id, "user", "Record the narration")
+        if film:
+            from app.chat.creative_review import Review
+
+            opening.content = "Make the film from the final script."
+            Review(status="direct", basis={
+                "project_id": project_id, "work_id": project_id, "conversation_id": conv.id,
+                "exception": "final_script", "exception_by": opening.id,
+            }).stamp(opening)
         opening.turn_state = "in_flight"
         await db.commit()
         turn = SimpleNamespace(db=db, project=project, user_id=owner, conversation_id=conv.id,
@@ -433,13 +461,16 @@ async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settin
         with bind_progress("record-continuous", None):
             observation = await editor_media.generate_media(turn, "generate_voice", voice, None, None)
         facts = json.loads(observation.text)
+        assert facts["delivered_to_chat"] is (not film)
         assert facts["word_cues"] == [{"text": "Go then repeat, 18 wins.", "start_s": 0.4, "end_s": 2.12},
                                       {"text": "Go again.", "start_s": 5, "end_s": 5.8}]
         assert calls == [(script, "en", 1.15, "calm")]
         for params, cached in [(voice.model_dump(), True), ({**voice.model_dump(), "speed": 1}, False),
                                ({**voice.model_dump(), "emotion": "happy"}, False)]:
             quote = await media_jobs.media_quote(db, "generate_voice", params, project=project)
-            assert (quote.total[1] == 0) is cached
+            assert quote.tts_characters == (0 if cached else len(script))
+            assert (quote.total[1] == 0) == (cached or price_scale == 1)
+            assert "tts_characters" not in quote.model_dump()
 
         from test.support.db_helpers import timeline_edit
 

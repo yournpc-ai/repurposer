@@ -17,7 +17,7 @@ export type LandingGalleryItem = {
 export const LANDING_GALLERY: readonly LandingGalleryItem[] = [
   {
     id: "product-promo",
-    skill: { kind: "builtin", skill_id: "minimalist-product-ad", version: "1.0.0" },
+    skill: { kind: "builtin", skill_id: "minimalist-product-ad", version: "1.1.0" },
     videoUrl:
       "https://repurposer.tos-ap-southeast-1.volces.com/demo/outputs/product-promo-legitevi-49082075.mp4",
     posterUrl: "/gallery/showcase/product-promo.webp",

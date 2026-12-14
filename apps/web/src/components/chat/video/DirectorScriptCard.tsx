@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react"
 
-import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
-import { useIsMobile } from "@/hooks/use-mobile"
+import { scriptDocument, useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import type { DirectorScriptBlock } from "../domainTypes"
 
 /**
@@ -20,30 +19,17 @@ export function DirectorScriptCard({
   onApprove?: (message: string) => void
 }) {
   const workbench = useOptionalWorkbench()
-  const mobile = useIsMobile()
   const autoOpenedRef = useRef(false)
 
   useEffect(() => {
-    workbench?.registerDocument?.({
-      id: block.id,
-      title: block.title,
-      subtitle: block.subtitle ?? undefined,
-      content: block.content,
-    })
-  }, [workbench, block.id, block.title, block.subtitle, block.content])
-
-  useEffect(() => {
-    if (hydrated || mobile || !workbench || autoOpenedRef.current) return
+    const doc = scriptDocument(block)
+    workbench?.registerDocument?.(doc)
+    if (hydrated || !workbench || autoOpenedRef.current || block.review_scope === "style") return
+    // A newly mounted delivery runs this effect before useIsMobile settles.
+    if (window.matchMedia?.("(max-width: 767px)").matches) return
     autoOpenedRef.current = true
-    workbench.openArtifact({
-      key: `document:${block.id}`,
-      kind: "markdown",
-      id: block.id,
-      title: block.title,
-      subtitle: block.subtitle ?? undefined,
-      content: block.content,
-    })
-  }, [hydrated, mobile, workbench, block.id, block.title, block.subtitle, block.content])
+    workbench.openArtifact({ key: `document:${doc.id}`, kind: "markdown", ...doc })
+  }, [workbench, block, hydrated])
 
   return null
 }

@@ -1267,6 +1267,7 @@ def insert_aligned_captions_ops(
     background_padding: tuple[float, float] | None = None,
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
+    post_process_bypass: bool = False,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a full derived caption track from aligned audio/speech cues."""
     if not cues:
@@ -1333,6 +1334,7 @@ def insert_aligned_captions_ops(
                 layout=layout.model_copy(deep=True),
                 style=style.model_copy(deep=True),
                 caption=caption_obj,
+                post_process_bypass=post_process_bypass,
                 **(treatment or {}),
             ),
             animations=[],

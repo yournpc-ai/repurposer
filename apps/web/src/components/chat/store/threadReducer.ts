@@ -56,6 +56,7 @@ export interface Turn {
     message_id?: string
     text: string
     streaming?: boolean
+    playback?: { kind: "version" | "output"; id: string; title: string }
     feedback?: MessageFeedbackSummary
     created_at?: string
     credit_topup?: { balance: number; required: number }
@@ -138,6 +139,22 @@ export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
   if (index < 0) return turn ? [...turns, turn] : turns
   const previous = turns[index]
   if (seq < previous.seq) return turns
+  if (seq === previous.seq) {
+    // Work, delivery and prose can legitimately share one revision. Only
+    // discard a stale replay of an already committed prefix or terminal state.
+    const status = turn?.status ?? patch.status
+    if (["completed", "failed", "stopped"].includes(previous.status)
+      && (status === "working" || status === "streaming_final")) return turns
+    const reply = previous.final_reply
+    const repeated = turn?.final_reply ?? reply_delta?.meta
+    if (reply && repeated?.streaming && reply.message_id === repeated.message_id) {
+      const prior = Array.from(reply.text)
+      const offset = reply_delta?.offset ?? 0
+      const chunk = reply_delta?.text ?? turn?.final_reply?.text
+      if (chunk != null && prior.length > offset + Array.from(chunk).length
+        && prior.slice(offset).join("").startsWith(chunk)) return turns
+    }
+  }
   const next: Turn = turn ?? { ...previous, ...patch, seq }
   if (work_meta || Array.isArray(work_item_ids)) {
     let items = previous.work?.items ?? []
@@ -156,9 +173,9 @@ export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
   }
   if (reply_delta === null) delete next.final_reply
   else if (reply_delta) {
-    const prefix = Array.from(previous.final_reply?.text ?? "")
-      .slice(0, reply_delta.offset)
-      .join("")
+    const chars = Array.from(previous.final_reply?.text ?? "")
+    if (reply_delta.offset < 0 || reply_delta.offset > chars.length) return turns
+    const prefix = chars.slice(0, reply_delta.offset).join("")
     next.final_reply = { ...reply_delta.meta, text: prefix + reply_delta.text }
   }
   return turns.map((t, i) => (i === index ? next : t))

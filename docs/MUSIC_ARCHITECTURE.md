@@ -14,6 +14,8 @@
 
 ## 共享纯 TS 分层音效引擎（`@rookie/sound-engine` v3）
 
+Chat 先逐项校验整批声音图。混响、回声和图层的嵌套类型、字段、范围有错时返回参数路径，整批不合成、不落轨。纠正后可在同一轮继续。放置的版本和重放见[批准稿与工程版本](VIDEO_PROJECT.md#批准稿与工程版本)。无可用曲目时仍须遵守来源和生成授权。以原声、留白、音效疏密和局部避让安排主次，不能靠整体抬增益盖住叠音。
+
 **现行架构（`SOUND_ENGINE_VERSION = 3`，0 新 SQL 表，零浏览器依赖）。** 洁净室编写纯数学 TypeScript 共享包 `packages/sound-engine`，直接输出 48 kHz 双声道 `Float32Array` 与 PCM16 WAV：
 
 - **前后端同构与零降级 DSP**：前端与服务端（`apps/render` 内部端点 `/synthesize-sfx`）运行完全相同的纯 TS 代码，**无需 Headless Chrome 或 `OfflineAudioContext`**，同参数同 seed 逐字节一致。DSP 内核包含：

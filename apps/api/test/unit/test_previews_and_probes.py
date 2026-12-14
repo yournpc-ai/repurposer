@@ -943,3 +943,19 @@ async def test_saved_preview_media_prefers_full_video_stream_and_falls_back(monk
     assert len(fb_media) == 1
     assert fb_media[0].type == "image" and fb_media[0].mime == "image/png"
     assert fb_evidence["visual_evidence_mode"] == "contact_sheet"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["preview", "preview-frames"])
+async def test_timed_out_preview_is_not_submitted_twice(monkeypatch, route):
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    from app.tools.video.preview import _preview_request
+
+    post = AsyncMock(side_effect=httpx.ReadTimeout("busy"))
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with pytest.raises(ScrubTargetError, match="ReadTimeout"):
+        await _preview_request(route, {})
+    post.assert_awaited_once()

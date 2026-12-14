@@ -107,6 +107,18 @@ async def _create(factory, owner_id: UUID, project_id: UUID, request_id=None, na
         )
 
 
+async def bind_export_request(db, project, opening, receipt):
+    """Give low-level job race fixtures the same source as an explicit chat export."""
+    from app.chat.creative_review import begin_review
+
+    review = await begin_review(db, project, opening, [], None)
+    assert review.can_make and review.basis.limit == "delivery"
+    review.file_request = opening.id
+    review.stamp(opening)
+    receipt.intent = {**receipt.intent, "file_request": str(opening.id)}
+    await db.flush()
+
+
 def client_for(database, uid: UUID) -> httpx.AsyncClient:
     """Lightweight ASGI client exposing project + output routes for lock/deletion races."""
     projects = import_module("app.pipeline.routes.projects")

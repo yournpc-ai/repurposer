@@ -1,19 +1,17 @@
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { ArrowUpRight, Film } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { apiFetch } from "@/lib/api"
-import { formatTimestamp } from "@/lib/utils"
+import { formatTimeRange } from "@/lib/mediaRegionSelection"
 import type { VideoStoryboardBlock, VideoScrubTarget } from "../domainTypes"
 import { presentationAckReady } from "../video/presentation"
 import { CompositionPreview, type VideoPreviewRead } from "./preview/CompositionPreview"
 import { sameScrubTarget } from "./preview/previewSpec"
-import { TextSizeScrubInput, type ScrubVersionRead } from "./TextSizeScrubInput"
 
-const SHOW_TEXT_SIZE_SCRUB = false
-
-interface VideoVersionRead extends ScrubVersionRead {
+interface VideoVersionRead {
+  storyboard?: { scenes: unknown[] }
   composition_id: string
   composition_version_id: string
   version?: number
@@ -44,33 +42,19 @@ export function StoryboardCard({
   const { t } = useTranslation()
   const workbench = useOptionalWorkbench()
   const inWorkbench = workbench != null
-  const [activeVersionId, setActiveVersionId] = useState(block.composition_version_id)
   const [read, setRead] = useState<VideoVersionRead | null>(null)
   const [failed, setFailed] = useState(false)
   const [previewReady, setPreviewReady] = useState(!block.scrub)
-  const [textSizeDraft, setTextSizeDraft] = useState<{
-    clipId: string
-    fontSize: number
-  } | null>(null)
-  const handleDraftChange = useCallback((draft: { clipId: string; fontSize: number } | null) => {
-    setTextSizeDraft(draft)
-  }, [])
-  const handleApplied = useCallback((versionId: string) => {
-    setTextSizeDraft(null)
-    setRead(null)
-    setPreviewReady(true)
-    setActiveVersionId(versionId)
-  }, [])
 
   useEffect(() => {
     let cancelled = false
-    const scrub = activeVersionId === block.composition_version_id ? block.scrub : undefined
+    const scrub = block.scrub
     setRead(null)
     setFailed(false)
     setPreviewReady(!scrub)
     const query = scrub ? `?scrub=${encodeURIComponent(JSON.stringify(scrub))}` : ""
     apiFetch(
-      `/api/v1/chat/video/versions/${activeVersionId}/storyboard${query}`,
+      `/api/v1/chat/video/versions/${block.composition_version_id}/storyboard${query}`,
       { toast: false },
     )
       .then(async (res) => {
@@ -78,9 +62,8 @@ export function StoryboardCard({
         const data = (await res.json()) as VideoVersionRead
         if (
           data.composition_id !== block.composition_id ||
-          data.composition_version_id !== activeVersionId ||
+          data.composition_version_id !== block.composition_version_id ||
           (
-            activeVersionId === block.composition_version_id &&
             block.content_digest != null &&
             data.content_digest !== block.content_digest
           ) ||
@@ -104,7 +87,6 @@ export function StoryboardCard({
       cancelled = true
     }
   }, [
-    activeVersionId,
     block.composition_id,
     block.composition_version_id,
     block.content_digest,
@@ -119,7 +101,6 @@ export function StoryboardCard({
   useEffect(() => {
     if (
       block.scrub?.kind === "range" ||
-      activeVersionId !== block.composition_version_id ||
       !read ||
       !presentationAckReady({
         allowed: allowPresentationAck,
@@ -149,7 +130,6 @@ export function StoryboardCard({
       cancelled = true
     }
   }, [
-    activeVersionId,
     read,
     previewReady,
     prosePresented,
@@ -168,7 +148,7 @@ export function StoryboardCard({
   }
   if (!read) return null
 
-  const player = activeVersionId === block.composition_version_id && !textSizeDraft && block.playback_url ? (
+  const player = block.playback_url ? (
     <video
       src={block.playback_url}
       onLoadedData={() => setPreviewReady(true)}
@@ -187,7 +167,6 @@ export function StoryboardCard({
         composition_version_id: read.composition_version_id,
         content_digest: read.content_digest,
       }}
-      textSizeDraft={textSizeDraft}
       onReady={() => setPreviewReady(read.video_preview?.status === "ready")}
       onError={() => setPreviewReady(false)}
     />
@@ -212,11 +191,11 @@ export function StoryboardCard({
     const metaParts = [
       versionNumber != null ? `v${versionNumber}` : null,
       scrubRange
-        ? `${formatTimestamp(scrubRange.start)}–${formatTimestamp(scrubRange.end)}`
+        ? formatTimeRange(scrubRange.start, scrubRange.end)
         : verMeta?.duration_seconds
           ? `${Math.round(verMeta.duration_seconds * 10) / 10}s`
           : null,
-      sceneCount > 0 ? `${sceneCount} ${t("workbench.player.scenesHeading")}` : null,
+      sceneCount > 0 ? t("workbench.storyboard.scenesSummary", { count: sceneCount }) : null,
     ].filter(Boolean)
 
     workbenchEntry = (
@@ -266,13 +245,6 @@ export function StoryboardCard({
     <>
       {(!workbenchEntry || block.scrub?.kind === "range") && player}
       {workbenchEntry}
-      {SHOW_TEXT_SIZE_SCRUB && (
-        <TextSizeScrubInput
-          read={read}
-          onDraftChange={handleDraftChange}
-          onApplied={handleApplied}
-        />
-      )}
     </>
   )
 }

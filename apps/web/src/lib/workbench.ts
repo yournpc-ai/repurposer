@@ -1,4 +1,5 @@
 import { apiFetch, API_URL } from "@/lib/api"
+import type { DirectorScriptBlock } from "@/components/chat/domainTypes"
 import type { SkillOption } from "@/lib/skills"
 
 export type StepPlanStatus = "pending" | "in_progress" | "done" | "skipped" | "failed" | "stopped"
@@ -79,6 +80,9 @@ export interface HtmlRuntimePreview {
 
 export interface WorkbenchVersion {
   supports_html_runtime?: boolean
+  width?: number | null
+  height?: number | null
+  script_id?: string | null
 
   content_digest: string
   version_id: string
@@ -136,6 +140,7 @@ export interface WorkbenchActiveJob {
 }
 
 export interface WorkbenchData {
+  documents?: DirectorScriptBlock[]
   project: {
     id: string
     title: string
@@ -366,7 +371,7 @@ export function formatRelativeTime(
   const parsed = Date.parse(iso)
   if (Number.isNaN(parsed)) return ""
   const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000))
-  if (diffSec < 45) return t("notifications.justNow")
+  if (diffSec < 60) return t("notifications.justNow")
   const diffMin = Math.floor(diffSec / 60)
   if (diffMin < 60) return t("notifications.minutesAgo", { count: diffMin })
   const diffHr = Math.floor(diffMin / 60)

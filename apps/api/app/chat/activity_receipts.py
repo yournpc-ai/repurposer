@@ -12,6 +12,31 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+class SourceFramesReceipt(BaseModel):
+    kind: Literal["source_frames"] = "source_frames"
+    name: str | None = None
+    times: list[float]
+
+
+class PreviewReceipt(BaseModel):
+    """What was actually returned, independent of the requested inspection scope."""
+
+    kind: Literal["preview"] = "preview"
+    version: int
+    video: bool
+    times: list[float]
+
+
+def source_frames_receipt(name: object, times: list[float]) -> SourceFramesReceipt:
+    from app.chat.activity import sanitize_snippet
+
+    # Only a display title from the decoded source, never its URL or storage path.
+    title = None
+    if isinstance(name, str) and not any(ch in name for ch in "/\\?#=:"):
+        title = sanitize_snippet(name, max_len=48)
+    return SourceFramesReceipt(name=title, times=times)
+
+
 class SkillReadReceipt(BaseModel):
     """Successful package evidence reusable after a failed or settled turn."""
 
@@ -110,6 +135,8 @@ ActivityReceipt = (
     | VoiceSearchReceipt
     | VoiceSelectionReceipt
     | SkillReadReceipt
+    | SourceFramesReceipt
+    | PreviewReceipt
 )
 
 

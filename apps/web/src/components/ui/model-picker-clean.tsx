@@ -765,7 +765,8 @@ const css = /* css */ `
 .ui-mdpc__caption { flex: 1; min-width: 0; overflow: hidden; font-size: 12px; line-height: 16px; color: var(--ui-mdpc-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ui-mdpc__dot { color: var(--ui-mdpc-faint); }
 .ui-mdpc__swap { display: grid; min-width: 0; }
-.ui-mdpc__swap-item { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: ui-mdpc-swap-in 320ms ease both; }
+.ui-mdpc__swap-item { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-mdpc__swap-item[data-out] + .ui-mdpc__swap-item { animation: ui-mdpc-swap-in 260ms ease backwards; }
 .ui-mdpc__swap-item[data-out] { animation: ui-mdpc-swap-out 220ms ease both; }
 /* The caption may take two lines – a price or a long description is never cut off on one */
 .ui-mdpc__caption .ui-mdpc__swap-item { display: -webkit-box; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

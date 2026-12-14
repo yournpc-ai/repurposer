@@ -221,7 +221,9 @@ export function MentionEditor({
     ).flatMap<ChatMention>((node) => {
       if (node.dataset.mentionType === "runtime_object") {
         const target = readChipData<RuntimeObjectTarget>(node.dataset.mentionTarget)
-        return target && node.dataset.mentionLabel ? [makeRuntimeObjectMention(target, node.dataset.mentionLabel)] : []
+        const extra = readChipData<RuntimeObjectTarget[]>(node.dataset.additionalTargets)
+        return target && node.dataset.mentionLabel
+          ? [makeRuntimeObjectMention(target, node.dataset.mentionLabel, Array.isArray(extra) ? extra : [])] : []
       }
       const region = readChipData<MediaRegionSelection>(node.dataset.mentionRegion)
       return [{
@@ -258,7 +260,10 @@ export function MentionEditor({
       chip.dataset.mentionType = mention.type
       chip.dataset.mentionId = mention.id
       chip.dataset.mentionLabel = mention.label
-      if (mention.type === "runtime_object") chip.dataset.mentionTarget = JSON.stringify(mention.target)
+      if (mention.type === "runtime_object") {
+        chip.dataset.mentionTarget = JSON.stringify(mention.target)
+        if (mention.additionalTargets) chip.dataset.additionalTargets = JSON.stringify(mention.additionalTargets)
+      }
       if (mention.quote) chip.dataset.mentionQuote = mention.quote
       if (mention.region) chip.dataset.mentionRegion = JSON.stringify(mention.region)
       chip.className = mention.region ? REGION_CHIP_CLASS_NAME : MENTION_CHIP_CLASS_NAME

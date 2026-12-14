@@ -77,7 +77,7 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
             f"Apply {name}.",
             name,
             args,
-            operation="app.chat.editor.edit_clip",
+            operation="app.chat.editor.edit_clip", explicit_operation=True,
         )
         return result
 

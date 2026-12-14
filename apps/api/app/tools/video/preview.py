@@ -364,7 +364,7 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
         await ensure_font_resources({font["digest"] for font in spec["fonts"]})
     endpoint = settings.render_url.removesuffix("/render") + "/" + route
     # Bound preview calls tightly so a stalled Chromium/render socket never hangs a live chat turn.
-    preview_timeout = min(60.0, float(settings.render_timeout_seconds))
+    preview_timeout = min(120.0 if route == "preview" else 60.0, float(settings.render_timeout_seconds))
     last_exc: httpx.HTTPError | None = None
     from app.observability import trace_headers
 
@@ -390,7 +390,9 @@ async def _preview_request(route: str, spec: dict, **fields) -> httpx.Response:
             ) from exc
         except httpx.HTTPError as exc:
             last_exc = exc
-            if attempt == 0:
+            # The renderer keeps computing after a read timeout. Resubmitting
+            # the same job delays the fallback frames behind its own work.
+            if attempt == 0 and not isinstance(exc, httpx.ReadTimeout):
                 await asyncio.sleep(1.0)
                 continue
             raise ScrubTargetError(f"Preview renderer request failed ({type(exc).__name__}).") from exc
@@ -664,13 +666,19 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
 
             video_bytes, audio_levels = await asyncio.gather(_fetch_video(), _fetch_audio_only())
             if video_bytes and len(video_bytes) <= 12 * 1024 * 1024:
+                has_audio = False
+                try:
+                    with av.open(io.BytesIO(video_bytes)) as container:
+                        has_audio = bool(container.streams.audio)
+                except av.FFmpegError:
+                    pass
                 video_sha = hashlib.sha256(video_bytes).hexdigest()
                 video_media = MediaInput(
                     type=MediaInputType.VIDEO,
                     mime="video/mp4",
                     caption=(
-                        "Full saved composition video (watch continuous narrative flow, motion, transitions, "
-                        "and readability from start to finish; read audio_windows and diagnostics in JSON for loudness and sound)."
+                        "Preview MP4. Provider sampling is unknown. Check visible stages, transitions, "
+                        "and readability. See audio diagnostics separately."
                     ),
                     data_url="data:video/mp4;base64," + base64.b64encode(video_bytes).decode("ascii"),
                 )
@@ -679,7 +687,8 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
                     "windows": [{"window_seconds": bounds, "sample_seconds": sampled_seconds, "audio": audio_levels}],
                     "window_count": 1,
                     "sample_seconds": sampled_seconds,
-                    "audio_available_to_model": bool(getattr(caps, "understands_video_audio", False)),
+                    "video_has_audio_stream": has_audio,
+                    "audio_available_to_model": has_audio and bool(getattr(caps, "understands_video_audio", False)),
                     "sheet_sha256": video_sha,
                     "visual_evidence_mode": "native_video_stream",
                 }
@@ -707,7 +716,7 @@ async def saved_preview_media(previews: list[dict], version_id: UUID):
         "window_count": len(windows),
         "sample_seconds": [s for _, s in frames],
         "sample_frames": sampled_frame_facts(frames, background=previews[-1]["video_spec"]["background"]),
-        "audio_available_to_model": bool(getattr(caps, "understands_video_audio", False)),
+        "audio_available_to_model": False,
     }
 
     width, height = 640, 382
@@ -793,7 +802,7 @@ async def inspect_preview_frames(
         "window_count": 1,
         "sample_seconds": sampled_seconds,
         "sample_frames": sampled_frame_facts(raw_frames, background=spec["background"]),
-        "audio_available_to_model": bool(getattr(caps, "understands_video_audio", False)),
+        "audio_available_to_model": False,
         "sheet_sha256": hasher.hexdigest(),
         "visual_evidence_mode": "microscope_frames",
     }

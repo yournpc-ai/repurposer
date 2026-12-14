@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { apiFetch } from "@/lib/api"
+import { MAX_ATTACHMENTS_PER_TURN } from "@/lib/stagedFiles"
 import { inferAssetType } from "@/lib/asset-type"
 import { chatAttachmentFromAsset } from "@/lib/chatAttachments"
 import { useAuth } from "@/lib/auth-context"
@@ -105,6 +106,7 @@ export function useProjectLaunch() {
   const [launching, setLaunching] = useState(false)
 
   const pending = useRef(false)
+  const retry = useRef<{ batch: string; project: CreatedProject } | null>(null)
   const launch = useCallback(
     async (input: LaunchInput) => {
       await requireAuth(async () => {
@@ -116,7 +118,15 @@ export function useProjectLaunch() {
         // The staging gate: an unfinished upload blocks the send (same
         // posture as the chat dock's handleSend) — Generate never carries
         // upload time, and a failed chip is the user's call (retry or ×).
-        if (input.staged.some((s) => s.status !== "done")) {
+        if (input.staged.length + Number(!!input.referenceDemoSlug) > MAX_ATTACHMENTS_PER_TURN) {
+          toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
+          return
+        }
+        if (input.staged.some((s) => s.status === "error")) {
+          toast.error(t("composer.retryUploadFirst"))
+          return
+        }
+        if (input.staged.some((s) => s.status !== "done" || !s.key)) {
           toast.error(t("composer.uploadInProgress"))
           return
         }
@@ -125,16 +135,16 @@ export function useProjectLaunch() {
         setLaunching(true)
         input.onStart?.()
         try {
-          const title = deriveInitialProjectTitle(text, t("common.untitled"))
-          const projectRes = await apiFetch("/api/v1/projects", {
-            method: "POST",
-            body: {
-              title,
-              event_name: "",
-            },
-          })
-          if (!projectRes.ok) throw new Error("Failed to create project")
-          const project = (await projectRes.json()) as CreatedProject
+          const batch = JSON.stringify([input.referenceDemoSlug, ...input.staged.map((s) => s.key)])
+          if (retry.current?.batch !== batch) {
+            const title = deriveInitialProjectTitle(text, t("common.untitled"))
+            const response = await apiFetch("/api/v1/projects", {
+              method: "POST", body: { title, event_name: "" },
+            })
+            if (!response.ok) throw new Error("Failed to create project")
+            retry.current = { batch, project: await response.json() as CreatedProject }
+          }
+          const { project } = retry.current
 
           // Attach only — the bytes are already in storage (Batch A). A
           // prompt-only send creates NO asset: pasted text is promoted
@@ -156,6 +166,11 @@ export function useProjectLaunch() {
             if (!assetRes.ok) throw new Error("Failed to attach staged asset")
             return chatAttachmentFromAsset(await assetRes.json(), { name: s.file.name, size: s.file.size })
           })
+          const results = await Promise.allSettled(uploads)
+          const attachments = results.map((result) => {
+            if (result.status === "rejected") throw result.reason
+            return result.value
+          })
           if (input.referenceDemoSlug) {
             const reference = apiFetch(`/api/v1/projects/${project.id}/assets/from-showcase`, {
               method: "POST", body: { slug: input.referenceDemoSlug },
@@ -163,13 +178,8 @@ export function useProjectLaunch() {
               if (!res.ok) throw new Error("Failed to attach reference video")
               return chatAttachmentFromAsset(await res.json(), { name: t("recipes.shelf.referenceVideo") })
             })
-            uploads.push(reference)
+            attachments.push(await reference)
           }
-          const attachments = await Promise.all(uploads)
-
-          // Send consumes the draft (chip law ②) — the caller clears its
-          // editor/state, then we hand the draft to the project's chat dock.
-          input.onSent?.()
 
           await navigate({
             to: "/projects/$id",
@@ -188,6 +198,8 @@ export function useProjectLaunch() {
               },
             } as Record<string, unknown>,
           })
+          retry.current = null
+          input.onSent?.()
         } catch {
           // apiFetch already toasted the server's reason; just reset the UI.
           pending.current = false

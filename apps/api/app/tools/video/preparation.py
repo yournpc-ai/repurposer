@@ -386,6 +386,84 @@ def canonical_resource(snapshot: SourceSnapshot, *, target: Any = None) -> dict[
     return resource
 
 
+async def read_material_evidence(db, *, owner_id: UUID, project_id: UUID, args):
+    """Read existing evidence without fetching media again or creating new snapshots."""
+    from app.editing.sources import snapshot_accessible_in_project
+    from app.pipeline.step_context import media_input_for_image
+    from app.tools.material_evidence import (
+        CATALOG_SIZE, DOCUMENTS, MEDIA, accessible_asset, asset_record, catalog, snapshot_evidence, word_window,
+    )
+
+    result: dict[str, Any] = {"resources": [], "context_keys": [], "media_files": 0, "media_omitted": []}
+    if args.asset_offset is not None:
+        rows = (await db.scalars(select(Asset).where(
+            Asset.user_id == owner_id, Asset.project_id == project_id,
+        ).order_by(Asset.created_at, Asset.id).offset(args.asset_offset).limit(CATALOG_SIZE + 1))).all()
+        result["assets"] = catalog([asset_record(a) for a in rows[:CATALOG_SIZE]])
+        if len(rows) > CATALOG_SIZE:
+            result["next_asset_offset"] = args.asset_offset + CATALOG_SIZE
+        return result, []
+
+    reads = args.material_reads
+    asset_ids = {r.asset_id for r in reads if r.asset_id}
+    snapshot_ids = {r.snapshot_id for r in reads if r.snapshot_id}
+    assets = {a.id: a for a in await db.scalars(select(Asset).where(
+        Asset.id.in_(asset_ids), accessible_asset(owner_id, project_id, library_ids=asset_ids),
+    ))} if asset_ids else {}
+    snapshots = {s.id: s for s in await db.scalars(select(SourceSnapshot).where(
+        SourceSnapshot.id.in_(snapshot_ids), SourceSnapshot.owner_id == owner_id,
+    ))} if snapshot_ids else {}
+    if (assets.keys() != asset_ids or snapshots.keys() != snapshot_ids
+            or any(a.type not in DOCUMENTS | MEDIA | {AssetType.WEB_PAGE} for a in assets.values())
+            or any(not snapshot_accessible_in_project(s, owner_id=owner_id, project_id=project_id)
+                   for s in snapshots.values())):
+        raise ValueError("every requested source must be readable in this project")
+
+    images = []
+    results = []
+    for read in reads:
+        if read.snapshot_id:
+            snapshot = snapshots[read.snapshot_id]
+            row = {"snapshot_id": str(snapshot.id), "kind": snapshot.kind, "digest": snapshot.digest}
+            if snapshot.asset_id:
+                row["asset_id"] = str(snapshot.asset_id)
+            for key in ("title", "reference_role", "canonical_url"):
+                if value := (snapshot.meta or {}).get(key):
+                    row[key] = value
+            if snapshot.kind in MEDIA:
+                row["audio_available_to_model"] = False
+            if read.layer == "words":
+                row["asr"] = word_window(snapshot, read.offset)
+            else:
+                row["evidence"] = snapshot_evidence(snapshot, limit=3000, offset=read.offset)
+        else:
+            asset = assets[read.asset_id]
+            if read.layer == "page":
+                row = asset_record(asset)
+                pages = asset.slide_pages or []
+                if (asset.type != AssetType.SLIDES or asset.processing_status != AssetStatus.COMPLETED
+                        or read.offset >= len(pages) or not isinstance(pages[read.offset], str)):
+                    raise ValueError("no rendered PDF page at this offset")
+                image = await media_input_for_image(
+                    pages[read.offset], max_px=1280, include_dimensions=True,
+                    caption=f"Document asset {asset.id}, page {read.offset + 1} of {len(pages)}",
+                )
+                row["page"] = {"offset": read.offset, "status": "sampled" if image else "unavailable"}
+                if read.offset + 1 < len(pages):
+                    row["page"]["next_offset"] = read.offset + 1
+                if image is not None:
+                    images.append(image)
+                else:
+                    result["media_omitted"].append({"asset_id": str(asset.id), "offset": read.offset,
+                                                    "reason": "page unreadable"})
+            else:
+                row = asset_record(asset, limit=3000, offset=read.offset, edited=read.layer == "edited")
+        if read.text_sha256 and read.text_sha256 != row.get("evidence", {}).get("text_sha256"):
+            raise ValueError("source text changed or unavailable; restart this read at offset 0")
+        results.append(row)
+    return {**result, "material_reads": results, "media_files": len(images)}, images
+
+
 async def snapshot_web_asset(db: AsyncSession, asset: Asset, *, owner_id: UUID) -> SourceSnapshot:
     """Freeze every captured view and the page manifest of a WEB_PAGE Asset.
 
@@ -618,9 +696,18 @@ async def _snapshot_audio_bytes(
         container.close()
 
     meta: dict[str, Any] = {"media": media, "audio_profile": await _source_audio_profile(db, asset, data, digest)}
-    if asset is not None and (words := (asset.meta or {}).get("words")):
-        meta["words"] = words
-        identity = uuid5(asset.id, canonical_json_hash({"words": words}))
+    if asset is not None:
+        # Include only source evidence in the immutable identity, never user edits.
+        speech = {}
+        if words := (asset.meta or {}).get("words"):
+            speech["words"] = words
+            if provenance := asset.meta.get("word_provenance"):
+                speech["word_provenance"] = provenance
+        if asset.transcript:
+            speech["transcript"] = asset.transcript
+        if speech:
+            meta.update(speech)
+            identity = uuid5(asset.id, canonical_json_hash(speech))
     if origin is not None:
         meta["origin"] = origin
     anchor = identity or asset.id
@@ -764,7 +851,7 @@ async def snapshot_video_asset(
         "words": source_meta.get("words") or [],
         "language": source_meta.get("language"),
     }
-    for key in ("origin", "reference_role"):
+    for key in ("origin", "reference_role", "word_provenance"):
         if source_meta.get(key) is not None:
             meta[key] = source_meta[key]
     return await _snapshot_video_bytes(
@@ -877,9 +964,11 @@ async def _snapshot_video_bytes(
                         local.flush()
                         speech = await asyncio.to_thread(transcribe, Path(local.name))
                     asset.transcript = speech["transcript"]
-                    asset.meta = {**(asset.meta or {}), "words": speech["words"], "language": speech["language"]}
+                    asset.meta = {**(asset.meta or {}), "words": speech["words"], "language": speech["language"], "word_provenance": "asr"}
             if "words" in (asset.meta or {}):
                 meta.update(transcript=asset.transcript, words=asset.meta["words"], language=asset.meta.get("language"))
+                if provenance := asset.meta.get("word_provenance"):
+                    meta["word_provenance"] = provenance
     if meta.get("origin") == "web_recording":
         media["duration_seconds"] = float(duration)
     identity = uuid5(identity or asset.id, "video-facts:" + canonical_json_hash(

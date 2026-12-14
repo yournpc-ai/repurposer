@@ -58,6 +58,7 @@ def test_journal_merges_reads_and_excludes_wait_from_the_final_timer():
     rows.append(message(7, 98, {"type": "partial"}, "完成"))
     replying = project()
     assert replying["work"]["elapsed_ms"] == 8000 and replying["work"]["collapsed"]
+    assert replying["work"]["started_at_ms"] == live["work"]["started_at_ms"] + 90000
     assert [i["kind"] for i in replying["work"]["items"]] == [
         "action_run",
         "note",
@@ -190,7 +191,10 @@ def test_live_focus_surfaces_on_running_work_and_yields_to_export():
 
     active_export = message(3, 5, {"type": "activity", "frame": {"tool_name": "export_video", "status": "active"}})
     exporting = project_turn(opening, [opening, active_export], latest=True, outputs={}, jobs={}, feedback={})
-    assert exporting["work"]["items"][0]["active_label"] == "导出成片"
+    assert exporting["work"]["items"][0]["active_label"] == "核对导出请求"
+    active_export.intent["frame"]["receipt"] = {}
+    issued = project_turn(opening, [opening, active_export], latest=True, outputs={}, jobs={}, feedback={})
+    assert issued["work"]["items"][0]["active_label"] == "导出成片"
 
 
 def test_pure_thinking_freezes_at_the_persisted_first_character():
@@ -274,10 +278,11 @@ def test_recovered_internal_tool_failures_are_hidden_while_receipts_and_terminal
         jobs={},
         feedback={},
     )
-    # Cross-run / cross-tool internal failures are silently hidden once subsequent work succeeds.
+    # A preview tells us nothing about whether the failed edit actually landed.
     runs = [item for item in live["work"]["items"] if item["kind"] == "action_run"]
-    assert len(runs) == 1
-    assert [c["tool_name"] for c in runs[0]["calls"]] == ["preview"]
+    assert [[c["tool_name"] for c in run["calls"]] for run in runs] == [
+        ["inspect_source_frames"], ["insert_visual", "preview"],
+    ]
 
     # Terminal unrecovered failure on a failed turn remains visible.
     failed_opening = message(1, 0, {}, "Cut a UK montage", role="user", turn_state="failed")
@@ -295,6 +300,7 @@ def test_recovered_internal_tool_failures_are_hidden_while_receipts_and_terminal
     )
     failed_calls = failed_turn["work"]["items"][0]["calls"]
     assert [(c["tool_name"], c["status"]) for c in failed_calls] == [
+        ("inspect_source_frames", "failed"),
         ("preview", "completed"),
         ("review_video", "failed"),
     ]
@@ -413,3 +419,196 @@ def test_stable_action_run_id_prevents_ghost_rows_on_first_call_failure_and_prun
     emptied = project_turn(solo_opening, [solo_opening, solo_fail], latest=True, outputs={}, jobs={}, feedback={})
     prune_events = list(turn_changes(live_one, emptied))
     assert prune_events and prune_events[0][1]["work_item_ids"] == []
+
+
+def test_preflight_and_research_are_not_recording_or_editing():
+    from app.chat.turn_projection import action_label, append_call
+
+    assert action_label("align_recording", True) == "核对录音词轴"
+    assert action_label("read_conversation_context", True) == "回看对话记录"
+    for name in ("design_voice", "generate_voice"):
+        for status in ("active", "failed", "cancelled"):
+            items = []
+            append_call(items, "voice", {
+                "tool_name": name, "key": "chat.activity.recordVoice", "status": status,
+            }, 0, True)
+            call = items[0]["calls"][0]
+            assert "key" not in call
+            assert call["label"] == "核对制作请求" and call["status"] == status
+
+
+def test_review_in_a_declared_batch_is_not_active_until_dispatch():
+    opening = message(1, 0, {}, "审片", role="user", turn_state="in_flight")
+    preview = read(2, "preview")
+    review = message(3, 2, {"type": "activity", "frame": {
+        "tool_name": "review_video", "key": "chat.activity.checkReview",
+        "status": "active", "call_state": "queued",
+    }})
+
+    def calls():
+        turn = project_turn(opening, [opening, preview, review],
+                            latest=True, outputs={}, jobs={}, feedback={})
+        return turn["work"]["items"][0]["calls"]
+
+    assert [call["tool_name"] for call in calls()] == ["preview"]
+    review.intent["frame"].update(call_state="running")
+    assert calls()[-1]["label"] == "核对审片条件"
+    review.intent["frame"].update(key="chat.activity.videoReview")
+    assert calls()[-1]["label"] == "独立审片"
+    review.intent["frame"].update(status="failed", call_state="failed")
+    assert calls()[-1]["status"] == "failed"
+
+
+def test_review_progress_and_retries_require_matching_evidence():
+    opening = message(1, 0, {}, "审片", role="user", turn_state="settled")
+
+    def activity(n, status, retry, key=""):
+        return message(n, n, {"type": "activity", "frame": {
+            "tool_name": "review_video", "key": key, "status": status, "retry_key": retry,
+        }})
+
+    def calls(*rows):
+        turn = project_turn(opening, [opening, *rows], latest=True, outputs={}, jobs={}, feedback={})
+        assert "retry_key" not in str(turn)
+        return turn["work"]["items"][0]["calls"]
+
+    rejected = activity(2, "failed", "v1")
+    failed = activity(3, "failed", "v2", "chat.activity.videoReview")
+    focused = activity(4, "completed", "v2-focused", "chat.activity.videoReviewDone")
+    retried = activity(5, "completed", "v2", "chat.activity.videoReviewDone")
+    items = calls(rejected, failed, focused, read(6, "preview"))
+    assert [c["status"] for c in items] == ["failed", "failed", "completed", "completed"]
+    assert items[0]["label"] == "核对审片条件" and "key" not in items[0]
+    assert items[1]["label"] == "独立审片未完成" and "key" not in items[1]
+    assert [c["status"] for c in calls(rejected, failed, retried)] == ["failed", "completed"]
+
+
+@pytest.mark.asyncio
+async def test_only_an_unconditional_reply_releases_early_fragments():
+    fragments = []
+    speech = RoundSpeech(working=False, project=None, emit=fragments.append, on_tool=None)
+    await speech.delta("先看")
+    assert fragments == ["先看"]
+    await speech.delta("这张。")
+    await speech.finish([])
+    assert fragments == ["先看", "这张。"]
+    guarded = RoundSpeech(working=False, project=None, emit=fragments.append, on_tool=None, guarded=True)
+    await guarded.delta("仍需校验")
+    assert fragments[-1] == "这张。"
+
+
+def test_history_can_link_only_the_finished_preview_referenced_by_the_document():
+    from app.chat.turn_projection import _saved_cut
+
+    vid = uuid4()
+    row = message(
+        3, 1,
+        {
+            "proposal": {"base_version_id": str(vid)},
+            "creative_review": {"version_id": str(vid)},
+            "eval_meta": {"composition_version_id": str(vid)},
+        },
+        blocks=[{"kind": "director_script", "awaiting_approval": False}],
+    )
+    call = {"tool_name": "preview", "status": "completed"}
+    reply = {"role": "final", "text": "成片分镜", "message_id": str(row.id)}
+    turn = {"status": "completed", "final_reply": reply, "work": {"items": [{"calls": [call]}]}}
+    assert _saved_cut(row, turn) == vid
+    call["status"] = "failed"
+    assert _saved_cut(row, turn) is None
+    call["status"] = "completed"
+    row.blocks[0]["awaiting_approval"] = True
+    assert _saved_cut(row, turn) is None
+    row.blocks[0]["awaiting_approval"] = False
+    reply["text"] = f"[草稿](#workbench:version/{vid})"
+    assert _saved_cut(row, turn) is None
+    reply["text"] = "分镜"
+    row.intent["creative_review"]["version_id"] = str(uuid4())
+    assert _saved_cut(row, turn) is None
+
+
+@pytest.mark.asyncio
+async def test_shot_list_and_delivery_can_coexist_but_approval_stays_separate():
+    from unittest.mock import AsyncMock
+
+    from app.chat.editor_recovery import attach_workbench_link
+
+    version = SimpleNamespace(
+        id=uuid4(), composition_id=uuid4(), version=3, timeline={"tracks": [{"clips": [{}]}]}
+    )
+    db = SimpleNamespace(scalar=AsyncMock(side_effect=[version, version.id]))
+    turn = SimpleNamespace(
+        text="可以。", db=db, project=SimpleNamespace(id=uuid4(), user_id=uuid4()),
+        _editor_recent={"version_id": str(version.id)},
+    )
+    doc = {"kind": "director_script", "awaiting_approval": True}
+    row = message(2, 1, {"proposal": {"name": "分镜"}}, "分镜", blocks=[doc])
+    assert await attach_workbench_link(turn, row, completed=True)
+    assert row.content == "分镜"
+    doc["awaiting_approval"] = False
+    row.question = {"title": "选哪版？"}
+    assert await attach_workbench_link(turn, row, completed=True)
+    assert row.content == "分镜"
+    row.question = None
+    assert await attach_workbench_link(turn, row, completed=True)
+    assert row.content == f"分镜\n\n[观看预览](#workbench:version/{version.id})"
+
+
+@pytest.mark.asyncio
+async def test_unreviewed_edit_keeps_watch_notes_and_verified_target():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.chat.editor_recovery import attach_workbench_link
+
+    version = SimpleNamespace(
+        id=uuid4(), composition_id=uuid4(), settings={"name": "微光宣传片"},
+        content_digest="new", timeline={"tracks": [{"clips": [{}]}]},
+    )
+    turn = SimpleNamespace(
+        text="可以", project=SimpleNamespace(id=uuid4(), user_id=uuid4()),
+        db=SimpleNamespace(scalar=AsyncMock(side_effect=[version, version.id])),
+        _editor_recent={"version_id": str(version.id)},
+        _editor_draft_review_history=[{
+            "version_id": str(uuid4()), "focused": False, "content_digest": "old",
+            "composition_id": str(version.composition_id), "verdict": "blocked",
+        }],
+    )
+    notes = "开头先让你看见杯沿的光。最后一批修改还没有重新预览和复审。你觉得落版要不要再停一拍？"
+    row = message(2, 1, {}, notes + "独立审片已通过。")
+    assert not await attach_workbench_link(turn, row, completed=True)
+    assert row.content == f"{notes}\n\n[观看 微光宣传片](#workbench:version/{version.id})"
+    assert row.intent["playback"] == {"kind": "version", "id": str(version.id), "title": "观看 微光宣传片"}
+
+
+def test_second_interruption_never_shows_a_blank_error_or_the_previous_checkpoint():
+    opening = message(1, 0, {"resume_after_seq": 4}, "可以。", role="user", turn_state="failed")
+    failed = message(3, 1, {"type": "turn_failed"}, "上次失败的原因")
+    turn = project_turn(opening, [opening, failed], latest=True, outputs={}, jobs={}, feedback={})
+    assert turn["final_reply"] == {"role": "error", "text": "本轮已中断。", "streaming": False}
+
+
+@pytest.mark.asyncio
+async def test_error_during_closing_emits_one_terminal_snapshot(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.chat.routes import TurnStream
+
+    stream = TurnStream()
+    stream.turn_id = uuid4()
+    tid = str(stream.turn_id)
+    stream.previous = {tid: {"turn_id": tid, "status": "working", "seq": 2}}
+    failed = {
+        "turn_id": tid,
+        "seq": 3,
+        "status": "failed",
+        "final_reply": {"text": "本轮已中断。", "role": "error"},
+    }
+    monkeypatch.setattr("app.models.database.AsyncSessionLocal", MagicMock())
+    monkeypatch.setattr("app.chat.routes.conversation_turns", AsyncMock(return_value=[failed]))
+    sent = []
+    stream.send = lambda name, payload: sent.append((name, payload))
+    await stream.refresh()
+    await stream.refresh(settled=True)
+    assert [name for name, _ in sent] == ["reply.delta", "turn.settled"]
+    assert sent[-1][1]["turn"] == failed

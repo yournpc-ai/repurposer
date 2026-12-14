@@ -59,6 +59,11 @@ async def enqueue_export(db, project, receipt, spec, credits):
     await lock_project_for_job(db, project)
     owner = project.user_id
     ref = spec["provenance"]
+    from app.chat.creative_review import require_file_request
+
+    source = await require_file_request(db, project, await db.get(Message, receipt.turn_id), ref["composition_id"])
+    if source != receipt.intent.get("file_request"):
+        raise ValueError("The file request does not match this export.")
     preview = receipt.intent["export_preview"]
     prior = (
         await db.execute(

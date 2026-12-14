@@ -130,6 +130,7 @@ async def record_usage(
             accrued["token_cost_usd"] = float(accrued["token_cost_usd"] or 0.0) + cost_usd
     conversation = _current_conversation_ledger.get()
     if conversation is not None:
+        conversation["model_calls"] += 1
         conversation["prompt_tokens"] += prompt
         conversation["completion_tokens"] += completion
         if provider is not None:
@@ -191,6 +192,7 @@ def _new_conversation_ledger() -> dict:
     return {
         "prompt_tokens": 0,
         "completion_tokens": 0,
+        "model_calls": 0,
         "cached_tokens": None,
         "provider": None,
         "model": None,
@@ -319,6 +321,9 @@ async def fold_conversation_usage(
             model=model,
         )
     )
+    if turn_id is not None:
+        logger.info("chat_turn_usage", turn_id=str(turn_id), model_calls=accrued.get("model_calls"),
+                    cost_usd=round(cost, 6), phase=billing_phase)
     if turn_id is not None and cost > 0 and hasattr(db, "execute"):
         try:
             from app.platform.billing import charge_chat_tokens

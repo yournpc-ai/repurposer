@@ -396,7 +396,7 @@ class ChatMention(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["asset", "output", "transcript_segment"]
+    type: Literal["asset", "output", "transcript_segment", "proposal_frame"]
     id: str
     label: str
     # 段落级指认 (2026-09-11 — 选区引用): an output mention may pin the exact
@@ -947,7 +947,7 @@ class PlanAskArgs(BaseModel):
     items: list[BriefQuestionItem] = Field(
         default_factory=list,
         max_length=13,
-        description="可选，提供一组澄清问题。每项用独立的主题键，可承载创作取舍或缺失的 Brief 字段。服务端会滤除已知值并签发 group_digest。",
+        description="创意取舍优先用单题。确需一起决定的方向或澄清事项才合并。每项用独立的主题键，不用来补齐所有空字段。服务端会滤除已知值并签发 group_digest。",
     )
     allow_freeform: bool = True
     recommended_id: str | None = Field(
@@ -1125,11 +1125,40 @@ class PrepareVideoMaterialTarget(BaseModel):
     element_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
+class MaterialRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_id: UUID | None = None
+    snapshot_id: UUID | None = None
+    layer: Literal["original", "edited", "words", "page"] = "original"
+    offset: int = Field(default=0, ge=0, description="从 0 开始的字符、词或页索引。续读用 next_offset。")
+    text_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$",
+                                    description="续读可传回原文摘要，内容改变时拒绝拼接。")
+
+    @model_validator(mode="after")
+    def _source(self) -> "MaterialRead":
+        if bool(self.asset_id) == bool(self.snapshot_id):
+            raise ValueError("choose one asset_id or snapshot_id")
+        if self.layer in {"edited", "page"} and not self.asset_id:
+            raise ValueError("edited text and document pages require asset_id")
+        if self.layer == "words" and not self.snapshot_id:
+            raise ValueError("word timing requires a fixed snapshot_id")
+        if self.text_sha256 and self.layer not in {"original", "edited"}:
+            raise ValueError("text_sha256 applies only to text reads")
+        return self
+
+
 class PrepareVideoMaterialsArgs(BaseModel):
     """在分步编排 Composition 前，固定明确选定的素材。"""
 
     model_config = ConfigDict(extra="forbid")
 
+    material_reads: list[MaterialRead] | None = Field(
+        default=None, max_length=4,
+        description="单独使用。按 asset_id 读已处理原文、修订稿或 PDF 页图，按 snapshot_id 读冻结原文或词轴。不重复采样。",
+    )
+    asset_offset: int | None = Field(default=None, ge=0, le=2147483647,
+                                     description="单独使用。项目素材清单起始索引，从 0 开始，每页 24 份。")
     material_urls: list[str] | None = Field(
         default=None,
         max_length=4,
@@ -1164,11 +1193,17 @@ class PrepareVideoMaterialsArgs(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _read_tolerance(cls, data: Any) -> Any:
-        return tolerate_null_keys(data, "material_urls", "material_asset_ids", "material_output_ids", "material_music_ids", "material_targets", "video_observation")
+        return tolerate_null_keys(data, "material_urls", "material_asset_ids", "material_output_ids",
+                                  "material_music_ids", "material_targets", "material_reads", "asset_offset", "video_observation")
 
     @model_validator(mode="after")
     def _some_material(self) -> "PrepareVideoMaterialsArgs":
-        if not (self.material_urls or self.material_asset_ids or self.material_output_ids or self.material_music_ids or self.material_targets):
+        prepare = self.material_urls or self.material_asset_ids or self.material_output_ids or self.material_music_ids or self.material_targets
+        if self.material_reads or self.asset_offset is not None:
+            if prepare or (self.material_reads and self.asset_offset is not None) or self.video_observation == "continuous":
+                raise ValueError("use material_reads or asset_offset separately from media preparation")
+            return self
+        if not prepare:
             raise ValueError("select at least one URL, asset, Output, music-library piece or existing source target; existing project resources are already in context")
         if len(self.material_asset_ids or []) + len(self.material_output_ids or []) + len(self.material_music_ids or []) > 24:
             raise ValueError("one preparation call accepts at most 24 assets, Outputs and music-library pieces")
@@ -1514,7 +1549,7 @@ class GetVideoVersionParams(BaseModel):
 class DirectorDocument(BaseModel):
     """独立在右侧审阅栏展开的完整编导脚本与分镜方案。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     title: str = Field(
         ...,
@@ -1525,14 +1560,45 @@ class DirectorDocument(BaseModel):
     subtitle: str | None = Field(
         default=None,
         max_length=200,
-        description="一行规格摘要，例如「16:9 · 30s · 60fps · 英文旁白」。",
+        description="可选的一行创作概览，例如「约 30 秒横屏 · 英文原声」。",
     )
     content: str = Field(
         ...,
         min_length=20,
         max_length=32000,
-        description="面向用户的电影级编导脚本与分镜方案 Markdown：顶部引用块写清规格与基调，接全片节奏结构与逐幕详案（时间区间、核心任务、具象画面与动态手法、精确旁白与意译、声音氛围）。全部用电影导演白话，禁写 CSS 像素/十六进制色号/音频 dB 值或内部代码函数名。",
+        description="独立风格帧的短说明或完整 Markdown 编导稿。用日常语言按时间写叙事意图，原句后紧跟括号画面和声音节拍。无旁白可写动作或静默。意译与导演说明不入片。",
     )
+
+
+class CreativeDecision(BaseModel):
+    """A reading of this opening only. Identity and authority are server-owned."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    kind: Literal["approve", "skip_review", "final_script", "operation", "partial", "revise", "clarify"]
+    quote: str = Field(min_length=1, description="Exact user words supporting this decision.")
+    document_id: str | None = None
+    limit: Literal["script", "preview", "delivery"] | None = Field(default=None, description="Only when the user explicitly changes the requested stage.")
+    operation: str | None = Field(default=None, description="One explicitly requested tool, not a film commission.")
+    picture: str | None = Field(default=None, description="Verbatim shot design from a user-supplied executable final.")
+    sound: str | None = Field(default=None, description="Verbatim sound design or explicit silence from that final.")
+    keep: list[str] = Field(default_factory=list, max_length=12, description="Exact user words to preserve.")
+    change: list[str] = Field(default_factory=list, max_length=12, description="Exact requested changes or prohibitions.")
+
+
+class ProposalFrame(BaseModel):
+    """Trusted receipt from a proposal-only image producer, never model-authored."""
+
+    model_config = ConfigDict(extra="forbid")
+    snapshot_id: UUID
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    at_seconds: float = Field(ge=0, allow_inf_nan=False)
+    intent: str = Field(min_length=1, max_length=500)
+    # Preserve the exact JSON of approvals saved before dimensions were included.
+    width: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
+    height: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
+    kind: Literal["mockup", "illustration"]
+    sources: list[UUID] = Field(default_factory=list)
+    input_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class PlanAnswerArgs(BaseModel):
@@ -1549,10 +1615,23 @@ class PlanAnswerArgs(BaseModel):
             )
         )
 
-    awaiting_approval: bool = Field(default=False, description="仅在正文呈交编导方案、等待用户批准再制作时填 true。")
+    review_scope: Literal["script", "style"] = "script"
+    frame_ids: list[UUID] = Field(default_factory=list, max_length=8, description="Current render_style_frame receipts, in display order. Normally one.")
+    frame_quotes: list[str] = Field(default_factory=list, max_length=8, description="One short verbatim shot passage from document.content per frame, in the same order.")
+    evidence_ids: list[UUID] = Field(default_factory=list, max_length=64, description="Fixed source snapshot IDs supporting the proposal.")
+    unresolved: list[str] = Field(
+        default_factory=list, max_length=12,
+        description=(
+            "Only facts that prevent approval. Each is a short question shown to the user. "
+            "When nonempty, ask for the missing decision in your invitation. A simple yes cannot start production. "
+            "Omit optional alternatives if accepting your stated recommendation settles them."
+        ),
+    )
+    feedback: CreativeDecision | None = Field(default=None, description="Partial acceptance or changes in this reply, with exact quotes.")
+    awaiting_approval: bool = Field(default=False, description="呈交独立风格帧或整稿等待用户确认时填 true。只要脚本时填 false。")
     document: DirectorDocument | None = Field(
         default=None,
-        description="呈交完整编导脚本与分镜方案（搭配 awaiting_approval=true）时传入。完整稿件在右侧审阅栏展开；聊天正文用用户对话语言写：首句内联 [标题](#workbench:document/current) + 3–4 条要点概括 + 结尾完整写清待拍板问题并邀请回复（绝不留悬空冒号）。",
+        description="独立风格帧只附简短镜头构想。完整编导稿在审阅栏展开。正文用对话语言讲发现和推荐，自然带入 [稿名](#workbench:document/current)，邀请用户就具体画面反馈并说清下一步。",
     )
     brief: SkipJsonSchema[Brief | None] = Field(
         default=None,
@@ -1649,6 +1728,7 @@ class ChatRequest(BaseModel):
     project_id: UUID
     conversation_id: UUID | None = None
     first_message: bool = False
+    client_request_id: UUID | None = None
     template_id: UUID | None = None
     template_version_id: UUID | None = None
     message: str
@@ -2008,6 +2088,35 @@ class DirectorLedger(BaseModel):
         description="Observed reference findings, including what needs additional footage. Omit without a probe.")
 
 
+class ProposalRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    conversation_id: UUID
+    message_id: UUID
+    document_id: str
+    digest: str
+    scope: Literal["script", "style"]
+    base_version_id: UUID | None
+
+
+class CreativeCommitments(BaseModel):
+    """Immutable version provenance. No production tools accept this as input."""
+
+    model_config = ConfigDict(extra="forbid")
+    project_id: UUID
+    conversation_id: UUID
+    work_id: UUID
+    composition_id: UUID | None = None
+    approved: ProposalRef | None = None
+    approved_by: UUID | None = None
+    style: ProposalRef | None = None
+    style_by: UUID | None = None
+    exception: Literal["skip_review", "final_script"] | None = None
+    exception_by: UUID | None = None
+    user_messages: list[UUID] = Field(default_factory=list)
+    inline_questions: list[UUID] = Field(default_factory=list, exclude_if=lambda ids: not ids)
+    limit: Literal["script", "preview", "delivery"] = "preview"
+
+
 class CreativeState(BaseModel):
     """The single authoring-state payload shared by plans and saved versions."""
 
@@ -2016,6 +2125,7 @@ class CreativeState(BaseModel):
     schema_version: int = 1
     brief: Brief = Field(default_factory=Brief)
     brand_profile: BrandProfile | None = None
+    commitments: CreativeCommitments | None = Field(default=None, exclude_if=lambda value: value is None)
     director_ledger: DirectorLedger | None = Field(default=None, exclude_if=lambda value: value is None)
     source_refs: list[BrandSourceRef] = Field(default_factory=list)
     content_digest: str | None = None

@@ -375,6 +375,13 @@ async def test_multi_conversation_compact_feedback_and_workbench_api(database, m
                     processing_status=AssetStatus.PROCESSING,
                 )
                 db.add(asset_proc)
+                db.add(Asset(
+                    user_id=owner_id,
+                    project_id=project_id,
+                    type=AssetType.WEB_PAGE,
+                    title="Website",
+                    processing_status=AssetStatus.PROCESSING,
+                ))
                 receipt_exp = await _create_message(db, c2_id, "assistant", "", turn_id=user_msg_id)
                 receipt_med = await _create_message(db, c1_id, "assistant", "", turn_id=user_msg_id)
                 db.add(
@@ -421,7 +428,12 @@ async def test_multi_conversation_compact_feedback_and_workbench_api(database, m
             assert len(wb["compositions"]) == 1
             assert wb["compositions"][0]["versions"][0]["style_preset"] == "institutional_dark"
             assert wb["compositions"][0]["versions"][0]["is_head"] is True
-            assert len(wb["assets"]) == 1
+            assert len(wb["assets"]) == 2
+            labels = {job["job_id"]: job["label_key"] for job in wb["active_jobs"]}
+            assert {asset["type"]: labels[asset["id"]] for asset in wb["assets"]} == {
+                "image": "workbench.job.assetProcessing",
+                "web_page": "chat.activity.prepareWebMaterials",
+            }
             kinds = {j["kind"] for j in wb["active_jobs"]}
             assert kinds == {"export", "image", "asset_processing"}
 

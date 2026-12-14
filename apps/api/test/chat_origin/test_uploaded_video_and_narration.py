@@ -36,7 +36,8 @@ async def _project(database, *, generated):
 
 
 @pytest.mark.asyncio
-async def test_generated_narration_reuses_owned_source_without_mention(database, monkeypatch):
+@pytest.mark.parametrize("state", ["READY", "PROCESSING"])
+async def test_generated_narration_reuses_owned_source_without_mention(database, monkeypatch, state):
     project, asset = await _project(database, generated=True)
     monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
     snapshot = SimpleNamespace(id=uuid4())
@@ -54,7 +55,10 @@ async def test_generated_narration_reuses_owned_source_without_mention(database,
         return {"alignment_id": str(alignment_id)}
 
     async def fake_wait(*, owner_id, alignment_id):
-        return {"alignment_id": str(alignment_id), "status": "READY"}
+        return {"alignment_id": str(alignment_id), "status": state}
+
+    # Import the dependent seat before patching so its module alias never captures this fake.
+    import app.tools.video.design  # noqa: F401
 
     monkeypatch.setattr("app.tools.video.preparation.snapshot_audio_asset", fake_snapshot)
     monkeypatch.setattr("app.tools.video.alignment_store.request_alignment", fake_request)
@@ -67,7 +71,9 @@ async def test_generated_narration_reuses_owned_source_without_mention(database,
     )
     assert read.ok
     facts = json.loads(read.text)
-    assert facts["alignment_id"] == str(alignment_id) and facts["status"] == "READY"
+    assert facts["alignment_id"] == str(alignment_id) and facts["status"] == state
+    assert facts["audio_snapshot_id"] == str(snapshot.id)
+    assert not facts["timing_available"] and not facts["cues"]
 
 
 @pytest.mark.asyncio

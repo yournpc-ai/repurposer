@@ -136,8 +136,24 @@ export interface VisualPreviewBlock {
   description: string
 }
 
+export interface ProposalFrame {
+  width?: number
+  height?: number
+  snapshot_id: string
+  at_seconds: number
+  intent: string
+  kind: "mockup" | "illustration"
+  sources: string[]
+  digest: string
+  input_digest: string
+}
+
 export interface DirectorScriptBlock {
   kind: "director_script"
+  unresolved?: string[]
+  review_scope?: "script" | "style"
+  frames?: ProposalFrame[]
+  frame_quotes?: string[]
   id: string
   title: string
   subtitle?: string | null

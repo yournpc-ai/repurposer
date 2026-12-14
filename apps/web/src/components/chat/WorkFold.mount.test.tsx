@@ -11,6 +11,21 @@ vi.mock("react-i18next", () => ({
   }),
 }))
 afterEach(() => { cleanup(); vi.useRealTimers() })
+it("paints restored notes immediately while new work still types", () => {
+  vi.useFakeTimers()
+  const restored: NonNullable<Turn["work"]> = {
+    collapsed: false, elapsed_ms: 1000,
+    items: [{ kind: "note", id: "saved", text: "The original opening lasts 12 seconds." }],
+  }
+  const dom = render(<WorkFold status="working" work={restored} hydrated={false} restored={restored} />)
+  expect(dom.container.textContent).toContain("The original opening lasts 12 seconds.")
+  const text = "The new opening lasts 8 seconds."
+  dom.rerender(<WorkFold status="working" hydrated={false} restored={restored}
+    work={{...restored, items: [...restored.items, {kind: "note", id: "new", text}]}} />)
+  expect(dom.container.textContent).not.toContain(text)
+  act(() => vi.advanceTimersByTime(1500))
+  expect(dom.container.textContent).toContain(text)
+})
 it("keeps Steps above the active row and moves them to the top of the completed journal", () => {
   const work: NonNullable<Turn["work"]> = {
     items: [
@@ -82,6 +97,10 @@ it("ticks during pure thinking, freezes on Stop and omits empty Worked on pure t
   expect(dom.container.textContent).not.toContain("·")
   dom.rerender(<WorkFold status="stopped" work={{ ...work, elapsed_ms: 3250 }} />)
   act(() => vi.advanceTimersByTime(5000))
+  expect(dom.getByText("3s")).toBeTruthy()
+  expect(dom.queryByText("Thinking")).toBeNull()
+  dom.rerender(<WorkFold status="failed" work={{ ...work, elapsed_ms: 3250 }} />)
+  expect(dom.queryByText("Thinking")).toBeNull()
   expect(dom.getByText("3s")).toBeTruthy()
   dom.rerender(<WorkFold status="completed" work={{ ...work, collapsed: true, elapsed_ms: 3250 }} />)
   expect(dom.container.innerHTML).toBe("")
@@ -189,4 +208,61 @@ it("keeps the opening, directing decisions and questions live and preserves ever
   fireEvent.click(dom.getByText(/Worked for/))
   expect(dom.container.textContent).toContain("接着把录好的")
   expect(dom.container.textContent).toContain("check the timing")
+})
+
+it("uses the action row clock when a tool opens and does not call a failed tool active", () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(60_000)
+  const work: NonNullable<Turn["work"]> = {
+    started_at_ms: 12_000, elapsed_ms: 48_000, collapsed: false,
+    items: [{
+      kind: "action_run", id: "r", status: "thinking", summary: "Prepare",
+      started_at_ms: 59_100, elapsed_ms: 900,
+      calls: [
+        { id: "bad", label: "Setup", key: "Configuring…", status: "failed" },
+        { id: "preview", label: "Preview", status: "completed", receipt: { kind: "preview", version: 5, video: false, times: [3.5, 9] } },
+        { id: "ok", label: "Checked", status: "completed", receipt: { kind: "source_frames", name: "Studio.mp4", times: [0, 2.5] } },
+      ],
+    }],
+  }
+  const dom = render(<WorkFold status="working" work={work} />)
+  expect(dom.getByText("0s")).toBeTruthy()
+  expect(dom.queryByText("48s")).toBeNull()
+  expect(dom.queryByText("Configuring…")).toBeNull()
+  expect(dom.getByText("Setup · chat.callState.failed")).toBeTruthy()
+  expect(dom.getByText("Studio.mp4 · 0, 2.5 s")).toBeTruthy()
+  expect(dom.getByText("v5 · Frames · Samples at 3.5, 9 s")).toBeTruthy()
+})
+
+it("times successive rows independently across updates and reload, keeping the total for Worked", () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(480_000)
+  const work: NonNullable<Turn["work"]> = {
+    started_at_ms: 0, elapsed_ms: 480_000, collapsed: false,
+    items: [
+      { kind: "action_run", id: "site", status: "done", summary: "Browse website",
+        calls: [], started_at_ms: 0, elapsed_ms: 435_000 },
+      { kind: "note", id: "note", text: "The site is ready." },
+    ],
+  }
+  const dom = render(<WorkFold status="working" work={work} />)
+  expect(dom.getByText("7m 15s")).toBeTruthy()
+  expect(dom.queryByText("8m 0s")).toBeNull()
+  const run = {
+    kind: "action_run" as const, id: "frames", status: "running" as const,
+    summary: "Inspect frames", calls: [], started_at_ms: Date.now(), elapsed_ms: 0,
+  }
+  dom.rerender(<WorkFold status="working" work={{ ...work, items: [...work.items, run] }} />)
+  expect(dom.getByText("0s")).toBeTruthy()
+  act(() => vi.advanceTimersByTime(61_000))
+  const updated = { ...work, elapsed_ms: 541_000, items: [...work.items, { ...run, active_label: "Inspect product" }] }
+  dom.rerender(<WorkFold status="working" work={updated} />)
+  expect(dom.getByText("1m 1s")).toBeTruthy()
+  dom.unmount()
+  const reload = render(<WorkFold status="working" work={updated} hydrated />)
+  expect(reload.getByText("7m 15s")).toBeTruthy()
+  expect(reload.getByText("1m 1s")).toBeTruthy()
+  reload.rerender(<WorkFold status="completed" work={{ ...updated, collapsed: true,
+    items: [...work.items, { ...run, status: "done", elapsed_ms: 61_000 }] }} />)
+  expect(reload.getByText("Worked for 9m 1s")).toBeTruthy()
 })

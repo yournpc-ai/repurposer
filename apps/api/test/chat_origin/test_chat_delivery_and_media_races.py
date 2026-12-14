@@ -31,8 +31,11 @@ pytestmark = pytest.mark.chat_origin
     "请生成一张图片的提示词。",
 ])
 @pytest.mark.asyncio
-async def test_unrequested_paid_image_uses_exact_quote(database, monkeypatch, words):
+async def test_unrequested_paid_image_uses_exact_quote(database, monkeypatch, words, tmp_path):
     from app.chat.editor import GenerateImageArgs
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
 
     monkeypatch.setattr("app.models.database.AsyncSessionLocal", database)
     monkeypatch.setattr(editor_media, "AsyncSessionLocal", database)
@@ -41,14 +44,23 @@ async def test_unrequested_paid_image_uses_exact_quote(database, monkeypatch, wo
     async with database() as db:
         project = await db.get(Project, project_id)
         user = await db.get(User, owner)
-        user.settings = {"confirm_execution": "auto", "confirm_credits": "never"}
+        user.settings = {"confirm_execution": "auto", "confirm_credits": "auto"}
         convo = Conversation(project_id=project.id, user_id=owner)
         db.add(convo)
         await db.commit()
         args = GenerateImageArgs(shots=[{"subject": "A small amber circle", "style": "graphic", "framing": "wide", "lighting": "soft", "material": "paper", "camera": "locked"}])
         _, frames = await scripted_chat(database, monkeypatch, owner, project_id, words,
-            [tool("generate_image", args.model_dump(mode="json"), call_id="unrequested-image")],
-            conversation_id=str(convo.id))
+            [tool("generate_image", args.model_dump(mode="json"), call_id="unrequested-image"),
+             tool("answer", {}, "No image generated.")], conversation_id=str(convo.id))
+        assert not frames[-1][1]["turn"]["active_dock"]
+        assert not await db.scalar(select(MediaJob.id))
+        user.settings = {"confirm_execution": "ask", "confirm_credits": "ask"}
+        await db.commit()
+        request = "Generate a single amber circle image."
+        _, frames = await scripted_chat(database, monkeypatch, owner, project_id, request, [
+            tool("record_creative_decision", {"kind": "operation", "operation": "generate_image", "quote": request}),
+            tool("generate_image", args.model_dump(mode="json"), call_id="requested-image"),
+        ], conversation_id=str(convo.id))
         terminal = frames[-1][1]
         receipt = await db.get(Message, UUID(terminal["turn"]["active_dock"]["id"]))
         assert receipt.question["options"][0]["id"] == "approve"
@@ -56,7 +68,9 @@ async def test_unrequested_paid_image_uses_exact_quote(database, monkeypatch, wo
         # Duplicate submission of the exact native call reuses the durable quote.
         turn = SimpleNamespace(project=project, user_id=owner, turn_id=UUID(terminal["turn_id"]),
                                conversation_id=convo.id)
-        replay = await editor_media.submit_editor_media(turn, "generate_image", args, None, None, "unrequested-image")
+        replay = await editor_media.submit_editor_media(turn, "generate_image", args, None, None, "requested-image")
+        assert replay.id == receipt.id
+        replay = await editor_media.submit_editor_media(turn, "generate_image", args, None, None, "fresh-id")
         assert replay.id == receipt.id
         async with full_api_client(database, user) as client:
             declined = await client.post(f"/api/v1/chat/messages/{receipt.id}/answer",

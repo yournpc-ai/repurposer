@@ -1,11 +1,4 @@
-"""Frame-evidenced content review of one exact delivered video Output.
-
-The reviewer sees decoded pixels from the Output's own media, never a fresh
-render or the Composition's current head. ``render_probe`` remains the media
-file's hard-check seat; this module adds advisory content review and separate
-deterministic sampled-frame/audio-signal observations. Its report lives on
-that Output's existing quality read face.
-"""
+"""Independent review of one pinned preview or a delivered Output's own bytes."""
 from __future__ import annotations
 
 import asyncio
@@ -33,23 +26,45 @@ from sqlalchemy import case, cast, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.editing.service import video_version_read
 from app.models.schemas import CompareVideoFramesArgs, MediaInput, MediaInputType, ReviewVideoArgs
-from app.models.tables import Asset, Composition, CompositionVersion, Conversation, Message, Output, Project, SourceSnapshot
+from app.models.tables import (
+    Composition,
+    CompositionVersion,
+    Conversation,
+    Message,
+    Output,
+    Project,
+    SourceSnapshot,
+)
 from app.providers import storage
 from app.providers.llm.base import LLMError
-from app.tools.video.contact_sheet import SheetPage, build_comparison_sheet, build_contact_sheets, sheet_sample
+from app.tools.video.contact_sheet import (
+    SheetPage,
+    build_comparison_sheet,
+    build_contact_sheets,
+    sheet_sample,
+)
 from app.tools.video.output_checks import (
     OUTPUT_CHECKER_VERSION,
     FrameSample,
     OutputInspection,
     inspect_output_media,
 )
+from app.tools.video.review_style import (
+    StyleComparison, append_references, assessed_styles, load_references,
+)
+from app.tools.video.review_evidence import (
+    attachment_facts,
+    execution_map,
+    focus_times,
+    review_requirements,
+    source_pins,
+)
 
 _MAX_SCENE_FRAMES = 16
 _MOTION_SAMPLES_PER_SECOND = 2
 _FRAME_LONG_EDGE = 1280
-_REVIEW_SCHEMA_VERSION = 5
+_REVIEW_SCHEMA_VERSION = 6
 
 
 class ReviewError(ValueError):
@@ -88,6 +103,12 @@ class ReviewFinding(BaseModel):
         return data
 
     kind: Literal["observed_issue", "aesthetic_suggestion"]
+    category: Literal["correctness", "commitment", "upgrade", "preference", "unknown"] | None = None
+    channel: Literal["pixels", "video", "audio", "signal", "word_axis", "timeline"] | None = None
+    style_id: str | None = Field(default=None, max_length=8)
+    impact: str | None = Field(default=None, max_length=300)
+    preserve: str | None = Field(default=None, max_length=300)
+    recheck_seconds: tuple[float, float] | None = None
     frame_id: str = Field(min_length=2, max_length=8)
     observed: str = Field(min_length=1, max_length=600)
     requirement: str | None = Field(default=None, max_length=400)
@@ -118,6 +139,7 @@ class ContentReviewAnswer(BaseModel):
     verdict: Literal["ready", "needs_polish", "blocked"] | None = None
     summary: str | None = Field(default=None, max_length=1000)
     findings: list[ReviewFinding] = Field(default=[], max_length=8)
+    style_comparisons: list[StyleComparison] = Field(default_factory=list, max_length=2)
 
 
 @dataclass
@@ -546,6 +568,7 @@ def _extract_frames(
     at_seconds: list[float] | None,
     motion_scene_id: str | None = None,
     *, windows: list[SceneWindow] | None = None, in_request_order: bool = False,
+    focus: list[float] | None = None,
 ) -> list[ReviewFrame]:
     fps = _fps(spec)
     duration_frames = int(spec.get("duration_frames") or 0)
@@ -574,6 +597,11 @@ def _extract_frames(
         targets.extend(_visual_targets(spec))
     else:
         targets.extend(_scene_targets(spec, windows if windows is not None else _scene_windows(spec)))
+
+        for sec in (focus or [])[:4]:
+            n = round(sec * float(fps))
+            scene = next((w.scene_id for w in windows or [] if any(a <= n < b for a, b in w.spans)), None)
+            targets.append((Fraction(n), scene))
 
     # Exact requested times take priority; duplicate targets decode only once.
     unique: dict[int, tuple[Fraction, str | None]] = {}
@@ -635,11 +663,11 @@ def _presentation_mode(args: ReviewVideoArgs) -> str:
 
 
 def _observe(
-    video: bytes, spec: dict, args: ReviewVideoArgs,
+    video: bytes, spec: dict, args: ReviewVideoArgs, focus=None,
 ) -> tuple[list[ReviewFrame], list[SheetPage], list[SceneWindow], float]:
     started = perf_counter_ns()
     windows = _scene_windows(spec)
-    frames = _extract_frames(video, spec, args.at_seconds, args.motion_scene_id, windows=windows)
+    frames = _extract_frames(video, spec, args.at_seconds, args.motion_scene_id, windows=windows, focus=focus)
     pages = []
     if _presentation_mode(args) == "contact_sheet_3x3":
         pages = build_contact_sheets(frames, width=spec["width"], height=spec["height"])
@@ -682,41 +710,84 @@ def _motion_sampling_facts(
     }
 
 
-def _report_findings(
-    answer: ContentReviewAnswer,
-    frames: list[ReviewFrame],
-    spec: dict[str, Any],
-    requirements: str,
-) -> list[dict[str, Any]]:
-    by_id = {frame.frame_id: frame for frame in frames}
-    findings: list[dict[str, Any]] = []
-    for finding in answer.findings:
-        frame = by_id.get(finding.frame_id)
-        if frame is None:
-            raise ReviewError(f"the reviewer cited unknown frame {finding.frame_id!r}")
-        active = _active_clip_facts(spec, frame.frame)
-        clip = next((item for item in active if item.get("clip_id") == finding.clip_id), None)
-        object_id = finding.object_id if clip and clip.get("object_id") == finding.object_id else None
-        findings.append(
-            {
-                "kind": finding.kind,
-                "frame_id": frame.frame_id,
-                "time_seconds": frame.time_seconds,
-                "frame": frame.frame,
-                "scene_id": frame.scene_id,
-                "observed": finding.observed,
-                # A missing prose slot must not erase an otherwise grounded
-                # observation. Reuse the exact request / observed pixels rather
-                # than inventing a more specific requirement or evidence claim.
-                "requirement": finding.requirement or requirements,
-                "evidence": finding.evidence or finding.observed,
-                "suggestion": finding.suggestion,
-                # Time evidence survives when identity cannot be proven.
-                "clip_id": clip.get("clip_id") if clip else None,
-                "object_id": object_id,
-            }
+def _judgment(answer, index, spec, access, *, review_round=1, dossier=None):
+    """Server owns evidence identity, coverage and severity ceilings on both paths."""
+    fps = float(_fps(spec))
+    duration = spec["duration_frames"] / fps
+    findings = []
+    comparisons = assessed_styles(answer, access, index, dossier)
+    unverified = any(r["result"] == "unknown" for r in comparisons.values())
+    summary = answer.summary or ""
+    # Catch explicit listening claims even in legacy replies without a modality label.
+    hearing = re.compile(
+        r"(?:我(?:已经|已|能|可以)?(?:听到|听见|听过|试听)|(?:旁白|口播|人声)(?:非常|很|依然)?清晰"
+        r"|\bI (?:can hear|heard|listened to)\b|\b(?:narration|voiceover) (?:is|sounds) clear\b)", re.I
+    )
+    unsupported_summary = not access["audio_available_to_model"] and hearing.search(summary)
+    if unsupported_summary or unverified:
+        summary = ""
+    for item in answer.findings:
+        if item.frame_id not in index:
+            raise ReviewError(f"the reviewer cited unknown frame {item.frame_id!r}")
+        point = index[item.frame_id]
+        t = point.get("time_seconds")
+        window = item.recheck_seconds
+        if window and not (0 <= window[0] < window[1] <= duration + 1e-5):
+            window = None
+        if t is None and window:
+            t = sum(window) / 2
+        if t is not None and (not window or not window[0] <= t <= window[1]):
+            window = (max(0, t - .35), min(duration, t + .35))
+        category = item.category or ("correctness" if item.kind == "observed_issue" else "upgrade")
+        reference = comparisons.get(item.style_id, {})
+        unsupported = (
+            item.style_id is not None and (
+                reference.get("result") != "departure" or reference.get("frame_id") != item.frame_id
+            )
+            or not access["audio_available_to_model"] and (
+                item.channel == "audio" or hearing.search(item.observed + (item.evidence or ""))
+            )
+            or item.frame_id == "VIDEO" and not window
+            or item.channel == "video" and not access["video_attached"]
+            or item.channel == "word_axis" and not access["word_count"]
+            or item.channel == "signal" and not access["audio_signal_checked"]
         )
-    return findings
+        row = item.model_dump(mode="json", exclude_none=True)
+        if unsupported:
+            category = "unknown"
+            summary = ""
+            row = {"frame_id": item.frame_id, "channel": item.channel,
+                   "observed": "Requested evidence was unavailable.",
+                   "suggestion": "Verify the missing modality before drawing a conclusion."}
+        if category == "commitment" and not item.requirement:
+            category = "unknown"
+        if item.kind == "aesthetic_suggestion" and category in ("correctness", "commitment"):
+            category = "upgrade"
+        hard = category in ("correctness", "commitment")
+        active = _active_clip_facts(spec, point["frame"]) if "frame" in point else []
+        clip = next((c for c in active if c["clip_id"] == item.clip_id), None)
+        findings.append({
+            **row, **point, "category": category, "time_seconds": t,
+            "kind": "observed_issue" if hard else "aesthetic_suggestion",
+            "clip_id": item.clip_id if clip else None,
+            "object_id": item.object_id if clip and clip["object_id"] == item.object_id else None,
+            "recheck_seconds": list(window) if window else None,
+        })
+    defects = [f for f in findings if f["kind"] == "observed_issue"]
+    upgrades = [f for f in findings if f["category"] == "upgrade"]
+    gaps = [f for f in findings if f["category"] == "unknown"]
+    verdict = "ready"
+    if defects:
+        verdict = "blocked"
+    elif upgrades and review_round == 1 and answer.verdict != "ready":
+        verdict = "needs_polish"
+    return {
+        "verdict": verdict, "summary": summary, "findings": findings,
+        "hard_defects": defects, "director_upgrades": upgrades[:3],
+        "evidence_gaps": gaps, "evidence_scope": access,
+        **({"style_comparisons": list(comparisons.values())} if comparisons else {}),
+        "verification_incomplete": bool(unverified or unsupported_summary or gaps or access.get("focus_missing")),
+    }
 
 
 def _media_inputs(
@@ -747,7 +818,7 @@ def _build_review_report(
     output_facts: dict[str, Any],
     args: ReviewVideoArgs,
     requirements: str,
-    answer: ContentReviewAnswer,
+    judgment: dict,
     frames: list[ReviewFrame],
     spec: dict[str, Any],
     inspection: OutputInspection,
@@ -792,11 +863,11 @@ def _build_review_report(
         "execution_digest": output_facts["execution_digest"],
         "video_sha256": output_facts["video_sha256"],
         "reviewed_at": datetime.now(UTC).isoformat(),
-        "requirements": requirements,
+        "requirements_sha256": requirements,
         "at_seconds": args.at_seconds,
         "motion_scene_id": motion_scene_id,
         "motion_sampling": motion_sampling,
-        "summary": answer.summary or "",
+        **judgment,
         "scope": {
             "actual_output_decoded": True,
             "static_frames_checked": True,
@@ -825,7 +896,6 @@ def _build_review_report(
             }
             for frame in frames
         ],
-        "findings": _report_findings(answer, frames, spec, requirements),
     }
 
 
@@ -874,8 +944,10 @@ def _reusable_report(
         or not isinstance(saved, dict)
         or saved.get("output_id") != str(output_id)
         or saved.get("video_sha256") != video_sha256
-        or saved.get("requirements") != requirements
+        or saved.get("requirements_sha256") != requirements
         or saved.get("schema_version") != _REVIEW_SCHEMA_VERSION
+        or not isinstance(saved.get("evidence_scope"), dict)
+        or saved.get("verdict") not in ("ready", "needs_polish", "blocked")
         or "execution_digest" not in saved or saved["execution_digest"] != execution_digest
         or not _complete_presentation(saved, _presentation_mode(args), review_dir)
         or not isinstance(saved.get("media_inspection"), dict)
@@ -945,6 +1017,25 @@ async def read_output_video(key: str) -> bytes:
         raise ReviewError("The delivered MP4 cannot be read from storage.") from exc
 
 
+async def _legacy_user_edits(db, pinned, opening):
+    """Only old user messages that produced a version on this exact ancestry."""
+    lineage = select(CompositionVersion.id, CompositionVersion.base_version_id,
+                     CompositionVersion.request_id).where(CompositionVersion.id == pinned.id).cte(
+                         "review_lineage", recursive=True)
+    lineage = lineage.union(select(
+        CompositionVersion.id, CompositionVersion.base_version_id, CompositionVersion.request_id,
+    ).join(lineage, CompositionVersion.id == lineage.c.base_version_id).where(
+        CompositionVersion.composition_id == pinned.composition_id))
+    marker = func.jsonb_build_array(func.jsonb_build_object("request", lineage.c.request_id))
+    made_version = select(lineage.c.id).where(
+        lineage.c.request_id.is_not(None), Message.intent["editor_commits"].contains(marker)
+    ).exists()
+    return list(await db.scalars(select(Message.content).where(
+        Message.conversation_id == opening.conversation_id, Message.role == "user",
+        Message.seq < opening.seq, made_version,
+    ).order_by(Message.seq.desc()).limit(4)))
+
+
 async def _user_review_requirements(db, *, opening_id: UUID, output: Output, owner_id: UUID) -> str:
     opening = await db.scalar(select(Message).join(Conversation).where(
         Message.id == opening_id, Message.role == "user", Conversation.user_id == owner_id,
@@ -957,17 +1048,7 @@ async def _user_review_requirements(db, *, opening_id: UUID, output: Output, own
     pinned = await db.get(CompositionVersion, output.composition_version_id)
     if pinned is None or pinned.composition_id != output.composition_id:
         raise ReviewError("The exported version is unavailable.")
-    edit_marker = func.jsonb_build_array(func.jsonb_build_object("request", CompositionVersion.request_id))
-    made_version = select(CompositionVersion.id).where(
-        CompositionVersion.composition_id == pinned.composition_id,
-        CompositionVersion.version <= pinned.version,
-        CompositionVersion.request_id.is_not(None),
-        Message.intent["editor_commits"].contains(edit_marker),
-    ).exists()
-    prior = list(await db.scalars(select(Message.content).where(
-        Message.conversation_id == opening.conversation_id, Message.role == "user",
-        Message.seq < opening.seq, made_version,
-    ).order_by(Message.seq.desc()).limit(4)))
+    prior = [] if (pinned.creative_state or {}).get("commitments") else await _legacy_user_edits(db, pinned, opening)
     comparison = {}
     if pinned.base_version_id:
         from app.editing.store import content_of
@@ -1103,14 +1184,36 @@ async def review_video(
     # Cache identity includes the actual delivered bytes, not just the Output id.
     video = await read_output_video(video_key)
     video_sha256 = hashlib.sha256(video).hexdigest()
-    requirements = await _user_review_requirements(db, opening_id=opening_id, output=output, owner_id=owner_id)
+    from app.chat.creative_review import read_review_basis
+    from app.tools.video.agents import video_reviewer
+
+    basis = await read_review_basis(db, owner_id=owner_id, project_id=project_id, output_id=output.id)
+    version = await db.get(CompositionVersion, output.composition_version_id)
+    legacy = json.loads(await _user_review_requirements(db, opening_id=opening_id, output=output, owner_id=owner_id))
+    dossier = review_requirements(basis, legacy.pop("current_user_request"))
+    if basis["commitments"]:
+        legacy.pop("prior_user_requests_for_this_work", None)
+    dossier.update(legacy)
+    style_images = await load_references(
+        db, owner_id, dossier, supports_images=_reviewer_supports_images(video_reviewer),
+    )
+    req_json = json.dumps(dossier, ensure_ascii=False)
+    execution = await execution_map(db, owner_id, version, spec)
+    manifest = await build_source_materials_manifest(
+        db, project_id=project_id, owner_id=owner_id, timeline=version.timeline,
+        requirements=req_json, pins=source_pins(basis),
+    )
+    # Keep private user messages and the approved script out of the persisted quality report.
+    requirements = hashlib.sha256(json.dumps(
+        [dossier, manifest, execution], sort_keys=True, ensure_ascii=False
+    ).encode()).hexdigest()
     execution_digest = (output.payload or {}).get("execution_digest")
     review_dir = f"{storage.get_project_output_dir(project_id, owner_id)}/review"
     saved = _reusable_report(output.quality, output.id, execution_digest, video_sha256, args, requirements, review_dir)
     if (saved is not None and saved.get("file") and
             all(saved.get(k) == v for k, v in pinned.items())):
         try:
-            for page in saved["contact_sheets"]:
+            for page in saved["contact_sheets"] or saved["frames"]:
                 if not await storage.exists(page["storage_key"]):
                     break
             else:
@@ -1131,10 +1234,9 @@ async def review_video(
     if [file_facts["width"], file_facts["height"]] != [spec.get("width"), spec.get("height")]:
         raise ReviewError("The decoded Output size differs from its executed spec.")
 
-    # This read resolves the Output's exact version, including when it is old.
-    read = await video_version_read(db, owner_id=owner_id, output_id=output.id)
+    focus = focus_times(spec, execution, dossier) if _presentation_mode(args) == "contact_sheet_3x3" else []
     try:
-        frames, pages, windows, elapsed_ms = await asyncio.to_thread(_observe, video, spec, args)
+        frames, pages, windows, elapsed_ms = await asyncio.to_thread(_observe, video, spec, args, focus)
     except (av.FFmpegError, OSError) as exc:
         raise ReviewError("The Output could not be decoded into review evidence.") from exc
     rhythm = _editorial_rhythm(spec, windows)
@@ -1165,7 +1267,6 @@ async def review_video(
         "duration_frames": spec.get("duration_frames"),
         "fps": str(_fps(spec)),
     }
-    from app.tools.video.agents import video_reviewer  # deferred: declaration/import cycle
 
     saved_report = (output.quality or {}).get("content_review")
     previous_report = (
@@ -1174,60 +1275,48 @@ async def review_video(
         and saved_report.get("output_id") == str(output.id)
         and all(saved_report.get(k) == v for k, v in pinned.items())
         and saved_report.get("execution_digest") == execution_digest
-        and saved_report.get("requirements") == requirements
+        and saved_report.get("requirements_sha256") == requirements
         and saved_report.get("video_sha256") == output_facts["video_sha256"]
         else None
     )
-    from app.providers.llm.base import bind_reasoning_effort
+    from app.agents.tool_progress import report_progress
 
-    # Compiled source URLs omit snapshot IDs. Read the exported timeline, never the current head.
-    version = await db.get(CompositionVersion, output.composition_version_id)
-    if version is None or version.composition_id != output.composition_id:
-        raise ReviewError("The exported version is unavailable.")
-    source_materials_manifest = await build_source_materials_manifest(
-        db,
-        project_id=project_id,
-        owner_id=owner_id,
-        timeline=version.timeline,
-        requirements=requirements,
+    index = {f.frame_id: {"time_seconds": f.time_seconds, "frame": f.frame, "scene_id": f.scene_id}
+             for f in frames}
+    media, style_scope = append_references(
+        _media_inputs(frames, pages), style_images, dossier, execution, spec, index,
     )
-
+    access = {
+        **style_scope,
+        "video_attached": False, "audio_available_to_model": False,
+        "audio_signal_checked": inspection.audio.decode_ok, "word_count": len(execution["words"]),
+        "attachments": attachment_facts(media), "sample_seconds": [f.time_seconds for f in frames],
+        "continuous_playback_verified": False,
+    }
     try:
-        with bind_reasoning_effort("low"):
-            answer = await video_reviewer.call(
-                requirements=requirements,
-                source_materials=json.dumps(source_materials_manifest, ensure_ascii=False),
-                review_round=2 if previous_report else 1,
-                output_facts=json.dumps({k: output_facts[k] for k in ("output_id", "composition_version_id",
-                                                                     "duration_frames", "fps")}),
-                storyboard=json.dumps([{k: scene[k] for k in ("scene_id", "intent", "visual_description")
-                                        if scene.get(k)} for scene in read["storyboard"]["scenes"]], ensure_ascii=False),
-                presentation_mode=_presentation_mode(args),
-                editorial_rhythm=json.dumps(rhythm, ensure_ascii=False, separators=(",", ":")),
-                frame_facts=_frame_facts(frames, spec),
-                deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
-                motion_review=json.dumps(motion_sampling, ensure_ascii=False),
-                previous_review_facts=json.dumps(
-                    _previous_review_facts(previous_report), ensure_ascii=False
-                ),
-                frames=_media_inputs(frames, pages),
-            )
+        await report_progress("review")
+        answer = await video_reviewer.call(
+            requirements=req_json,
+            source_materials=json.dumps(manifest, ensure_ascii=False),
+            review_round=1,
+            output_facts=json.dumps({k: output_facts[k] for k in ("output_id", "composition_version_id",
+                                                                 "duration_frames", "fps")}),
+            storyboard=json.dumps(execution, ensure_ascii=False),
+            presentation_mode=_presentation_mode(args),
+            editorial_rhythm=json.dumps(rhythm, ensure_ascii=False, separators=(",", ":")),
+            frame_facts=_frame_facts(frames, spec),
+            deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
+            motion_review=json.dumps({"access": access, "sequence": motion_sampling}, ensure_ascii=False),
+            previous_review_facts=json.dumps(_previous_review_facts(previous_report), ensure_ascii=False),
+            frames=media,
+        )
     except LLMError as exc:
-        # A failed focused recheck must not erase or inherit the earlier report's
-        # success. The shared seat closes from these real world facts instead.
         raise ReviewAttemptFailed(previous_report=previous_report) from exc
     report = _build_review_report(
-        output_facts=output_facts,
-        args=args,
-        requirements=requirements,
-        answer=answer,
-        frames=frames,
-        spec=spec,
-        inspection=inspection,
-        contact_sheets=contact_sheets,
-        extract_and_sheet_ms=elapsed_ms,
-        editorial_rhythm=rhythm,
-        motion_sampling=motion_sampling,
+        output_facts=output_facts, args=args, requirements=requirements,
+        judgment=_judgment(answer, index, spec, access, dossier=dossier),
+        frames=frames, spec=spec, inspection=inspection, contact_sheets=contact_sheets,
+        extract_and_sheet_ms=elapsed_ms, editorial_rhythm=rhythm, motion_sampling=motion_sampling,
     )
     report["file"] = file_facts
     # Merge on the database row so a concurrent writer of another quality key survives.
@@ -1253,6 +1342,8 @@ def _review_references(
             source = clip.get("source") or {}
             if source.get("snapshot_id"):
                 direct.add(UUID(str(source["snapshot_id"])))
+            if override := clip.get("audio_override"):
+                direct.add(UUID(str(override["snapshot_id"])))
             obj = clip.get("object") or {}
             if obj.get("kind") != "program":
                 continue
@@ -1294,38 +1385,35 @@ async def build_source_materials_manifest(
     owner_id: UUID,
     timeline: dict[str, Any],
     requirements: str,
+    pins: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Summarize the project's prepared raw source materials and which ones made it into the cut."""
-    snaps = list(
-        await db.scalars(
-            select(SourceSnapshot)
-            .where(
-                SourceSnapshot.origin_project_id == project_id,
-                SourceSnapshot.owner_id == owner_id,
-            )
-            .order_by(SourceSnapshot.captured_at.asc())
-            .limit(48)
-        )
-    )
-    asset_ids = [s.asset_id for s in snaps if s.asset_id is not None]
-    assets_by_id: dict[UUID, Asset] = {}
-    if asset_ids:
-        asset_rows = list(await db.scalars(select(Asset).where(Asset.id.in_(asset_ids))))
-        assets_by_id = {a.id: a for a in asset_rows}
+    """Use immutable snapshot text only. Mutable asset names and later transcripts are excluded."""
+    from app.editing.sources import snapshot_accessible_in_project
+    from app.tools.material_evidence import snapshot_evidence
 
+    query = select(SourceSnapshot).where(SourceSnapshot.owner_id == owner_id)
+    if pins is not None:
+        query = query.where(SourceSnapshot.id.in_([UUID(str(sid)) for sid in pins]))
+    else:
+        query = query.where(SourceSnapshot.origin_project_id == project_id)
+    snaps = list(await db.scalars(query.order_by(SourceSnapshot.captured_at, SourceSnapshot.id).limit(48)))
     direct, bound, motion = _review_references(timeline, requirements)
     raw_items: list[dict[str, Any]] = []
     derived_count = 0
     for snap in snaps:
+        if pins is not None and (
+            not snapshot_accessible_in_project(snap, owner_id=owner_id, project_id=project_id)
+            or pins.get(str(snap.id)) != snap.digest
+        ):
+            continue
         meta = dict(snap.meta or {})
-        if _is_derived_snapshot(meta):
+        if _is_derived_snapshot(meta) or meta.get("proposal_frame"):
             derived_count += 1
             continue
-        asset = assets_by_id.get(snap.asset_id) if snap.asset_id else None
-        title = str(meta.get("title") or (asset.title if asset else None) or snap.kind or "source").strip()
+        title = str(meta.get("title") or snap.kind or "source").strip()
         item: dict[str, Any] = {
             "title": title[:100],
-            "kind": str(snap.kind or (asset.type if asset else "unknown")),
+            "kind": str(snap.kind), "snapshot_id": str(snap.id), "digest": getattr(snap, "digest", None),
             "used_in_cut": snap.id in direct or snap.id in bound,
         }
         if snap.id in bound:
@@ -1333,7 +1421,7 @@ async def build_source_materials_manifest(
         w, h = meta.get("width"), meta.get("height")
         if w and h:
             item["dimensions"] = f"{int(w)}x{int(h)}"
-        dur = (asset.duration_seconds if asset else None) or (
+        dur = (
             round(float(snap.duration_ticks) / 90000.0, 2) if snap.duration_ticks else None
         )
         if dur:
@@ -1355,9 +1443,12 @@ async def build_source_materials_manifest(
                 for sec in ap["sections"][:8]
                 if isinstance(sec, dict)
             ]
-        transcript = (asset.transcript or asset.extracted_text) if asset else None
-        if isinstance(transcript, str) and any(ch.isalnum() for ch in transcript):
-            item["text_excerpt"] = transcript.strip()[:200]
+        if isinstance(meta.get("transcript"), dict):
+            text = meta["transcript"].get("text")
+            if text:
+                item["text_excerpt"] = str(text)[:600]
+        else:
+            item["evidence"] = snapshot_evidence(snap, limit=600)
         raw_items.append(item)
         if len(raw_items) >= 32:
             break
@@ -1365,6 +1456,7 @@ async def build_source_materials_manifest(
     unused_titles = [it["title"] for it in raw_items if not it["used_in_cut"]]
     return {
         **({"motion_source_hints": motion} if motion else {}),
+        "unavailable_or_omitted": sorted(set(pins or {}) - {it["snapshot_id"] for it in raw_items})[:48],
         "raw_total": len(raw_items),
         "raw_used": len(raw_items) - len(unused_titles),
         "raw_unused_titles": unused_titles[:16],
@@ -1373,82 +1465,40 @@ async def build_source_materials_manifest(
     }
 
 
-def _extract_qa_decisions(question: dict[str, Any], answer: dict[str, Any]) -> list[dict[str, str]]:
-    from app.chat.turn_projection import question_pairs
-
-    out: list[dict[str, str]] = []
-    try:
-        for pair in question_pairs(question, answer):
-            q = str(pair.get("question") or "").strip()
-            a = str(pair.get("answer") or "").strip()
-            if q and a:
-                out.append({"question": q[:200], "answer": a[:240]})
-    except Exception:  # noqa: BLE001
-        return out
-    return out
+def _reviewer_supports_images(reviewer):
+    return getattr(getattr(reviewer.client, "capabilities", None), "supports_image_input", True)
 
 
 async def build_draft_review_dossier(
-    db: AsyncSession,
-    *,
-    conversation_id: UUID | None,
-    project_id: UUID,
-    owner_id: UUID,
-    current_request: str,
-    timeline: dict[str, Any],
-    explicit_skill: str | None = None,
+    db: AsyncSession, *, project_id: UUID, owner_id: UUID, version_id: UUID, current_request: str,
+    opening_id: UUID | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Collect the user's full multi-turn intent/Q&A dossier and the project's raw material manifest."""
-    opening_request = ""
-    follow_ups: list[str] = []
-    creative_decisions: list[dict[str, str]] = []
-    skill_name = explicit_skill
+    from app.chat.creative_review import read_review_basis
 
-    if conversation_id is not None:
-        rows = list(
-            await db.scalars(
-                select(Message)
-                .where(Message.conversation_id == conversation_id)
-                .order_by(Message.seq.asc())
-            )
-        )
-        for row in rows:
-            intent = row.intent or {}
-            if not skill_name and isinstance(intent.get("skill"), str) and intent["skill"].strip():
-                skill_name = intent["skill"].strip()
-            if row.role == "user" and isinstance(row.content, str) and row.content.strip():
-                txt = row.content.strip()
-                if not opening_request:
-                    opening_request = txt[:2400]
-                elif txt != opening_request:
-                    follow_ups.append(txt[:800])
-            if isinstance(row.question, dict) and isinstance(row.answer, dict):
-                creative_decisions.extend(_extract_qa_decisions(row.question, row.answer))
-
-    cur = (current_request or "").strip()
-    if not opening_request and cur:
-        opening_request = cur[:2400]
-    follow_ups = [t for t in follow_ups if t != cur][-6:]
-
-    dossier: dict[str, Any] = {
-        "opening_request": opening_request or "Review this cut against the highest visual and editorial bar.",
-    }
-    if follow_ups:
-        dossier["follow_up_requests"] = follow_ups
-    if cur and cur != opening_request:
-        dossier["current_turn_request"] = cur[:800]
-    if creative_decisions:
-        dossier["creative_decisions_from_qa"] = creative_decisions[-10:]
-    if skill_name:
-        dossier["selected_skill"] = skill_name
-
+    basis = await read_review_basis(db, owner_id=owner_id, project_id=project_id, version_id=version_id)
+    version = await db.get(CompositionVersion, version_id)
+    dossier = review_requirements(basis, current_request)
+    if opening_id and not basis["commitments"]:
+        opening = await db.scalar(select(Message).join(Conversation).where(
+            Message.id == opening_id, Message.role == "user", Conversation.user_id == owner_id,
+            Conversation.project_id == project_id,
+        ))
+        if opening:
+            dossier["prior_user_requests_for_this_work"] = list(reversed(
+                await _legacy_user_edits(db, version, opening)
+            ))
     manifest = await build_source_materials_manifest(
-        db,
-        project_id=project_id,
-        owner_id=owner_id,
-        timeline=timeline,
-        requirements=json.dumps(dossier, ensure_ascii=False),
+        db, project_id=project_id, owner_id=owner_id, timeline=version.timeline,
+        requirements=json.dumps(dossier, ensure_ascii=False), pins=source_pins(basis),
     )
+    from app.tools.video.agents import video_reviewer
+
+    images = await load_references(
+        db, owner_id, dossier, supports_images=_reviewer_supports_images(video_reviewer),
+    )
+    if images:
+        # Transport separately from the serializable dossier and the preview cache.
+        dossier["_reference_media"] = images
     return dossier, manifest
 
 
@@ -1459,21 +1509,24 @@ async def run_preview_director_review(
     diagnostics: dict[str, Any],
     media: tuple[MediaInput, ...],
     sample_seconds: list[float] | None = None,
+    evidence: dict | None = None,
+    execution: dict | None = None,
     visual_evidence_mode: str = "contact_sheet",
     source_materials: dict[str, Any] | None = None,
     review_round: int = 1,
     previous_review_facts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """Run an independent, fresh-context Executive Director review on a pre-export full-film preview.
-
-    Sees the user's full verbatim intent & Q&A dossier, the project's raw source material manifest,
-    the rendered preview pixels/video, and deterministic macro pacing/repetition/FX/layout diagnostics
-    — zero authoring sunk-cost history.
-    """
+    """One independent reviewer request over the explicitly attached media and pinned evidence."""
+    evidence = evidence or {}
+    execution = execution or {}
     if not media:
         return None
+    dossier = {}
+    style_images = []
     if isinstance(requirements, dict):
-        req_json = json.dumps(requirements, ensure_ascii=False)
+        dossier = dict(requirements)
+        style_images = dossier.pop("_reference_media", [])
+        req_json = json.dumps(dossier, ensure_ascii=False)
     else:
         if not requirements.strip():
             return None
@@ -1484,16 +1537,49 @@ async def run_preview_director_review(
     dur_frames = int(spec.get("duration_frames") or 0)
     output_facts = {
         "stage": "pre_export_preview",
+        "provenance": spec.get("provenance"),
         "width": spec.get("width"),
         "height": spec.get("height"),
         "duration_frames": dur_frames,
         "duration_seconds": round(dur_frames / float(fps), 2) if dur_frames else 0.0,
         "fps": str(fps),
     }
-    sample_index = [
-        {"frame_id": f"F{i + 1:02d}", "time_seconds": round(float(sec), 2)}
-        for i, sec in enumerate(sample_seconds or [])
-    ]
+    video = any(m.type == MediaInputType.VIDEO for m in media)
+    caps = getattr(video_reviewer.client, "capabilities", None)
+    windows = evidence.get("windows") or []
+    if video:
+        # The preview plan never establishes which frames a video provider decoded.
+        windows = [{k: v for k, v in w.items() if k != "sample_seconds"} for w in windows]
+    access = {
+        "video_attached": video,
+        "picture_source": "saved_version_server_preview",
+        "workbench_playback_verified": False,
+        "audio_available_to_model": bool(video and evidence.get("video_has_audio_stream")
+                                         and getattr(caps, "understands_video_audio", False)),
+        "audio_signal_checked": any(w.get("audio") for w in windows),
+        "word_count": len(execution.get("words", [])),
+        "sample_seconds": sample_seconds or [],
+        "continuous_playback_verified": False,
+        "focus_requested": evidence.get("focus_requested", []),
+        "focus_returned": evidence.get("focus_returned", []),
+        "focus_missing": [t for t in evidence.get("focus_requested", [])
+                          if not any(abs(t - actual) <= .5 / float(fps)
+                                     for actual in evidence.get("focus_returned", []))],
+    }
+    index = {}
+    sample_index = []
+    for i, sec in enumerate(sample_seconds or []):
+        fid = f"F{i + 1:02d}"
+        n = round(float(sec) * float(fps))
+        index[fid] = {"frame": n, "time_seconds": sec}
+        sample_index.append({"frame_id": fid, **index[fid], "active_clips": _active_clip_facts(spec, n),
+                             "transitions": _active_transitions(spec, n)})
+    if video:
+        index["VIDEO"] = {}
+    if not index:
+        return None
+    media, style_scope = append_references(media, style_images, dossier, execution, spec, index)
+    access.update(style_scope, attachments=attachment_facts(media))
     macro_rhythm = {
         k: diagnostics[k]
         for k in (
@@ -1515,40 +1601,36 @@ async def run_preview_director_review(
         if k in diagnostics
     }
     det_checks = {
+        "audio_windows": windows,
+        "sample_frames": evidence.get("sample_frames", []),
+        "partial_occlusion": diagnostics.get("partial_occlusion", []),
+        "track_anchor_drift": diagnostics.get("track_anchor_drift", []),
         "layout_checks": diagnostics.get("layout_checks") or [],
         "av_sync_deltas": diagnostics.get("av_sync_deltas") or [],
         "portrait_cover_crops": diagnostics.get("portrait_cover_crops") or [],
     }
-    from app.providers.llm.base import bind_reasoning_effort
+    from app.agents.tool_progress import report_progress
 
     try:
-        with bind_reasoning_effort("low"):
-            answer = await video_reviewer.call(
-                requirements=req_json,
-                source_materials=json.dumps(source_materials, ensure_ascii=False) if source_materials else "null",
-                review_round=max(1, int(review_round)),
-                output_facts=json.dumps(output_facts, ensure_ascii=False),
-                storyboard="[]",
-                presentation_mode=visual_evidence_mode,
-                editorial_rhythm=json.dumps(macro_rhythm, ensure_ascii=False, separators=(",", ":")),
-                frame_facts=json.dumps(sample_index, ensure_ascii=False),
-                deterministic_checks=json.dumps(det_checks, ensure_ascii=False),
-                motion_review="null",
-                previous_review_facts=(
-                    json.dumps(previous_review_facts, ensure_ascii=False) if previous_review_facts else "null"
-                ),
-                frames=list(media),
-            )
-    except Exception:  # noqa: BLE001 — never crash review if critic call fails or is unconfigured in offline tests
+        await report_progress("review")
+        answer = await video_reviewer.call(
+            requirements=req_json,
+            source_materials=json.dumps(source_materials, ensure_ascii=False) if source_materials else "null",
+            review_round=max(1, int(review_round)),
+            output_facts=json.dumps(output_facts, ensure_ascii=False),
+            storyboard=json.dumps(execution, ensure_ascii=False),
+            presentation_mode=visual_evidence_mode,
+            editorial_rhythm=json.dumps(macro_rhythm, ensure_ascii=False, separators=(",", ":")),
+            frame_facts=json.dumps(sample_index, ensure_ascii=False),
+            deterministic_checks=json.dumps(det_checks, ensure_ascii=False),
+            motion_review=json.dumps({"access": access}, ensure_ascii=False),
+            previous_review_facts=(
+                json.dumps(previous_review_facts, ensure_ascii=False) if previous_review_facts else "null"
+            ),
+            frames=list(media),
+        )
+    except LLMError:
         return None
 
-    hard_defects = [f.model_dump(mode="json", exclude_none=True) for f in answer.findings if f.kind == "observed_issue"]
-    upgrades = [f.model_dump(mode="json", exclude_none=True) for f in answer.findings if f.kind == "aesthetic_suggestion"]
-    verdict = answer.verdict or ("blocked" if hard_defects else ("needs_polish" if upgrades else "ready"))
-    return {
-        "review_round": max(1, int(review_round)),
-        "verdict": verdict,
-        "summary": answer.summary or "",
-        "hard_defects": hard_defects,
-        "director_upgrades": upgrades[:4],
-    }
+    judgment = _judgment(answer, index, spec, access, review_round=review_round, dossier=dossier)
+    return {"review_round": review_round, **judgment}

@@ -17,7 +17,7 @@ from app.chat import editor_media, service
 from app.models.schemas import ChatTurnStopRequest
 from app.models.tables import MessageSeqCounter, CreditTransaction, ExportJob, Message, Output, Project, Wallet
 from app.pipeline import export_jobs
-from test.support.db_helpers import _create, _snapshots, client_for
+from test.support.db_helpers import _create, _snapshots, bind_export_request, client_for
 from test.support.db_helpers import seed_project_with_receipt as seed
 from test.support.db_helpers import snapshot_db_state as state
 
@@ -46,7 +46,9 @@ async def export(database, monkeypatch):
         db.add(MessageSeqCounter(conversation_id=receipt.conversation_id, last_seq=3))
         receipt.intent = {**receipt.intent, "tool": "export_video",
                           "export_preview": {**ref, "model_media": True, "sheet_sha256": "a" * 64}}
-        await export_jobs.enqueue_export(db, await db.get(Project, pid), receipt, spec, 8)
+        project = await db.get(Project, pid)
+        await bind_export_request(db, project, opening, receipt)
+        await export_jobs.enqueue_export(db, project, receipt, spec, 8)
         await db.commit()
         return SimpleNamespace(owner=owner, pid=pid, turn=opening.id, rid=rid,
                                job=UUID(receipt.intent["export_job"]), key=receipt.intent["export_location"])
@@ -68,7 +70,7 @@ def renderer(monkeypatch):
     async def remove(key):
         objects.discard(key)
 
-    async def post(url, *, json):
+    async def post(url, *, json, headers):
         if url.endswith("/prepare-export"):
             prepared.set()
             await allow_prepare.wait()
@@ -99,7 +101,7 @@ def renderer(monkeypatch):
 
     monkeypatch.setattr(export_jobs, "object_head", head)
     wire.remove = AsyncMock(side_effect=remove)
-    monkeypatch.setattr(export_jobs, "httpx", SimpleNamespace(AsyncClient=Client))
+    monkeypatch.setattr(export_jobs, "httpx", SimpleNamespace(AsyncClient=Client, HTTPStatusError=httpx.HTTPStatusError))
     monkeypatch.setattr(export_jobs, "exists", probe)
     monkeypatch.setattr(export_jobs.storage, "delete", wire.remove)
     monkeypatch.setattr(export_jobs, "presign_upload", AsyncMock(return_value="https://fixture.invalid/put"))
@@ -354,6 +356,7 @@ async def test_repeat_export_from_a_new_opening_attaches_verified_bytes_without_
         receipt = await service._create_message(db, cid, "assistant", "", turn_id=opening.id, intent={
             "tool": "export_video", "editor_media": str(uuid4()), "export_preview": original.intent["export_preview"],
         })
+        await bind_export_request(db, project, opening, receipt)
         await export_jobs.enqueue_export(db, project, receipt, job.render_spec, 8)
         await db.commit()
         turn = SimpleNamespace(project=project, conversation_id=cid, turn_id=opening.id, on_row_append=None, working={})

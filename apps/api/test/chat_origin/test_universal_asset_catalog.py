@@ -94,8 +94,8 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
         assert empty["items"] == [] and empty["hint"]
     llm = ScriptedToolClient(
         [
-            call("search_color_grades", queries=["kodak_warm"], limit=1),
-            call("search_text_presets", ids=["karaoke_focus", "bold_impact"]),
+            call("record_creative_decision", kind="operation", operation="insert_text",
+                 quote="查调色、字效、音效目录，制作一个三秒标题，无旁白。"),
             call("search_sfx_library", ids=["foley_switch", "dsp_select_tick"]),
             call(
                 "insert_text", text="Console", start_seconds=0, end_seconds=3,
@@ -111,11 +111,16 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
     async with full_api_client(database, owner) as client:
         await post(client, project, "查调色、字效、音效目录，制作一个三秒标题，无旁白。")
         await post(client, project, "将刚才的 foley_switch 音效在 0.5 秒加入时间线。")
-    payloads = []
+    # Only SFX discovery remains a Chat tool. The gallery owns the two visual catalogs.
+    async with database() as db:
+        payloads = [
+            (await search_catalog(db, owner_id, "color_grade", SearchArgs(queries=["kodak_warm"], limit=1)))["items"],
+            (await search_catalog(db, owner_id, "text_preset", SearchArgs(ids=["karaoke_focus", "bold_impact"])))["items"],
+        ]
     seen_calls = set()
     for iteration in llm.calls:
         for msg in iteration["messages"]:
-            if msg.get("role") != "tool" or msg.get("name") not in ('search_color_grades', 'search_text_presets', 'search_sfx_library'):
+            if msg.get("role") != "tool" or msg.get("name") != "search_sfx_library":
                 continue
             call_id = msg["tool_call_id"]
             if call_id not in seen_calls and not call_id.startswith("history_"):

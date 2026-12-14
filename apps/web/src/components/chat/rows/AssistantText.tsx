@@ -22,6 +22,11 @@ const workbenchSafeUrlTransform: UrlTransform = (url, key, node) => {
   return defaultUrlTransform(url, key, node)
 }
 
+// Let Streamdown apply changed blocks on its live path. A deferred transition
+// can be starved by the next burst while a workbench preview is mounting.
+// The shared typewriter is the only clock for the actual character reveal.
+const liveBlocks = { duration: 0 }
+
 function chipIcon(target: WorkbenchOpenTarget) {
   if (target.tab === "document") return <FileText className="size-3 shrink-0" />
   if (target.tab === "slots") return <Sparkles className="size-3 shrink-0" />
@@ -42,6 +47,48 @@ function extractNodeText(node: ReactNode): string {
   return ""
 }
 
+function AssistantLink({ href, children, className, ...rest }: ComponentPropsWithoutRef<"a">) {
+  const { t } = useTranslation()
+  const workbench = useOptionalWorkbench()
+  const target = parseWorkbenchHref(href)
+  if (target?.tab === "document" && workbench?.documentIds && !workbench.documentIds.has(target.documentId)) {
+    return <span>{children}</span>
+  }
+  if (target) {
+    const linkTitle = extractNodeText(children).trim()
+    return (
+      <button
+        type="button"
+        data-workbench-href={href}
+        onClick={() =>
+          workbench?.openWorkbench(
+            linkTitle ? { ...target, title: linkTitle } : target,
+          )
+        }
+        title={t("workbench.openInWorkbench")}
+        className={cn(
+          "mx-0.5 inline-flex max-w-full cursor-pointer items-center gap-1 rounded px-1 py-0.5 align-baseline text-[0.95em] font-medium leading-[1.35] text-sky-600 transition-colors hover:bg-sky-500/10 hover:text-sky-500 focus-visible:outline-2 focus-visible:outline-ring dark:text-sky-400 dark:hover:bg-sky-400/12 dark:hover:text-sky-300",
+          !workbench && "cursor-default opacity-80",
+        )}
+      >
+        <span className="inline-flex opacity-85">{chipIcon(target)}</span>
+        <span className="min-w-0 text-start [overflow-wrap:anywhere]">{children}</span>
+      </button>
+    )
+  }
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn("[overflow-wrap:anywhere] underline underline-offset-2 hover:text-foreground", className)}
+      {...rest}
+    >
+      {children}
+    </a>
+  )
+}
+
 export function AssistantText({
   text,
   streaming,
@@ -53,47 +100,9 @@ export function AssistantText({
   hydrated?: boolean
   stageNote?: boolean
 }) {
-  const { t } = useTranslation()
-  const workbench = useOptionalWorkbench()
-
   const components = useMemo<Components>(() => {
     return {
-      a: ({ href, children, className, ...rest }: ComponentPropsWithoutRef<"a">) => {
-        const target = parseWorkbenchHref(href)
-        if (target) {
-          const linkTitle = extractNodeText(children).trim()
-          return (
-            <button
-              type="button"
-              data-workbench-href={href}
-              onClick={() =>
-                workbench?.openWorkbench(
-                  linkTitle ? { ...target, title: linkTitle } : target,
-                )
-              }
-              title={t("workbench.openInWorkbench")}
-              className={cn(
-                "mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 align-baseline text-[0.95em] font-medium leading-[1.35] text-sky-600 transition-colors hover:bg-sky-500/10 hover:text-sky-500 focus-visible:outline-2 focus-visible:outline-ring dark:text-sky-400 dark:hover:bg-sky-400/12 dark:hover:text-sky-300",
-                !workbench && "cursor-default opacity-80",
-              )}
-            >
-              <span className="inline-flex opacity-85">{chipIcon(target)}</span>
-              <span>{children}</span>
-            </button>
-          )
-        }
-        return (
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={cn("underline underline-offset-2 hover:text-foreground", className)}
-            {...rest}
-          >
-            {children}
-          </a>
-        )
-      },
+      a: AssistantLink,
       code: ({ children, className, ...rest }: ComponentPropsWithoutRef<"code">) => {
         const isBlock = Boolean(className && /\blanguage-/.test(className))
         if (isBlock) {
@@ -168,13 +177,15 @@ export function AssistantText({
         )
       },
     }
-  }, [workbench, t])
+  }, [])
 
   return (
     <div className="ui-th-message" data-stage-note={stageNote ? "true" : undefined}>
       <Streamdown
         mode={streaming ? "streaming" : "static"}
         isAnimating={streaming}
+        animated={streaming && liveBlocks}
+        remend={{ linkMode: "text-only" }}
         components={components}
         urlTransform={workbenchSafeUrlTransform}
         className={cn(
@@ -183,7 +194,11 @@ export function AssistantText({
             "motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-300",
         )}
       >
-        {text}
+        {streaming
+          ? text.replace(/\[([^\[\]\n]*)\]$/, "$1")
+              .replace(/(^|\n)\d{1,3}\.?$/, "$1")
+              .replace(/(?<!\\)\*{1,2}$/, "")
+          : text}
       </Streamdown>
     </div>
   )

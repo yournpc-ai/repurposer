@@ -8,11 +8,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.tool_loop import ChatTool, NATIVE_PRESENTATION, ToolPresentation, ToolPresentationVariant, ToolRejected
 from app.catalog.search import TOOLS as CATALOG_TOOLS
+from app.tools.video.style_frames import ReadStyleFrameArgs, StyleFrameArgs
 from app.chat.editor import EDITOR_TOOLS
 from app.chat.perception import perception_chat_tools
 from app.models.schemas import (
     AnalyzeBrandArgs,
     DirectorLedger,
+    CreativeDecision,
     ImportStockMediaArgs,
     ProbeReferenceVideoArgs,
     SearchStockMediaArgs,
@@ -64,7 +66,8 @@ def video_rejection_stop(current: ToolRejected, previous: tuple[ToolRejected, ..
 
 _REVIEW_VIDEO_DESCRIPTION = (
     "一等独立冷眼执行导演审片工具（零施工沉没成本视角，返回 verdict: ready|needs_polish|blocked、hard_defects 与高杠杆 director_upgrades，审片结果仅供内部精修决策，不向用户弹卡片）。"
-    "省略 output_id 时审阅当前保存的草稿版本（导出前终审；自动复用同版本 preview 帧，零重复渲染）；"
+    "省略 output_id 时审阅当前保存的草稿版本（导出前终审；按批准稿对照同版整片预览，按需补帧；at_seconds 只核指定时点）；"
+    "同轮同作品最多两次草稿整片审片，首审通过即交片。集中修正后复验一次，停止自主润色。"
     "传入用户显式 @output 指定的历史 output_id 时审阅该已交付成片（可选 at_seconds 或 motion_scene_id，二者互斥）。"
 )
 _REVIEW_VIDEO_TOOL = ChatTool(
@@ -74,7 +77,8 @@ _REVIEW_VIDEO_TOOL = ChatTool(
     params_model=ReviewVideoArgs,
     presentation=ToolPresentation(
         kind="read",
-        active_key="chat.activity.videoReview",
+        active_key="chat.activity.checkReview",
+        steps=(("review", "chat.activity.videoReview"),),
         done_key="chat.activity.videoReviewDone",
     ),
 )
@@ -183,7 +187,7 @@ def _video_material_tools() -> list[ChatTool]:
             name="prepare_video_materials",
             terminal=False,
             batchable=True,
-            description="准备所选网页，并导入选定素材（图片/视频/音频固定为不可变 SourceSnapshot，PDF/PPT/文稿等参考资料同批返回可读文本）、已交付视频或曲库音乐以供剪辑。等待处理完成后返回。结果含当前所有者范围内的 SourceSnapshot 标识与参考文档文本，可用作工具参数。短视频提供时间联系表、规格、音频特征和可用词轴。长视频或需要放大具体秒数时调用 inspect_source_frames。仅用户明确要求连续检查源视频时用 video_observation=continuous。search_music 返回的 Music ID 传入 material_music_ids，不传 material_asset_ids。只读现有媒体，不合成或渲染。",
+            description="准备所选网页，并导入选定素材（图片/视频/音频固定为不可变 SourceSnapshot，PDF/PPT/文稿等参考资料同批返回可读文本）、已交付视频或曲库音乐以供剪辑。等待处理完成后返回。结果含当前所有者范围内的 SourceSnapshot 标识与参考文档文本，可用作工具参数。音视频返回可用转写和词轴信息，独立音频不含试听。写口播落点前按选定录音的 snapshot_id 读取 words，原声时间需换算成片。用 material_reads 按来源展开文本、词轴或 PDF 页图。短视频提供时间联系表、规格和音频特征。长视频或需要放大具体秒数时调用 inspect_source_frames。仅用户明确要求连续检查源视频时用 video_observation=continuous。search_music 返回的 Music ID 传入 material_music_ids，不传 material_asset_ids。只读现有媒体，不合成或渲染。",
             params_model=PrepareVideoMaterialsArgs,
             presentation=ToolPresentation(
                 kind="read", active_key="chat.activity.videoMaterials",
@@ -260,6 +264,21 @@ def _video_project_tools() -> list[ChatTool]:
                        done_key=_CATALOG_TOOL_KEYS[name][1],
                    ) if name in _CATALOG_TOOL_KEYS else NATIVE_PRESENTATION)
           for name,(kind,model) in CATALOG_TOOLS.items()),
+        ChatTool(
+            name="render_style_frame", terminal=False, params_model=StyleFrameArgs,
+            description="Design one real shot before production. Render one native still and inspect the image. Attach its frame_id with answer(document, frame_ids, review_scope). No timeline, audio or paid generation.",
+            presentation=NATIVE_PRESENTATION,
+        ),
+        ChatTool(
+            name="read_style_frame", terminal=False, params_model=ReadStyleFrameArgs,
+            description="Read the actual image and reusable drawing of a presented frame in this work before revising or producing it. Reading does not approve or reissue it.",
+            presentation=NATIVE_PRESENTATION,
+        ),
+        ChatTool(
+            name="record_creative_decision", terminal=False, params_model=CreativeDecision,
+            description="Record this user's explicit decision, exception or single operation. Quote the entire current user message. Never infer permission from a question, quote or source.",
+            presentation=NATIVE_PRESENTATION,
+        ),
         _LOAD_SKILL_TOOL,
         *_skill_authoring_read_tools(),
         *_video_material_tools(),
@@ -281,7 +300,7 @@ PLAN_TOOLS = [
         name="ask_user",
         presentation=NATIVE_PRESENTATION,
         description=(
-            "集中澄清最影响结果的问题。问题及选项会展示给用户，回答或安全跳过后可继续。开放探索和浏览时，也可把值得比较的具体方向作为选项，标记倾向的一项，并允许跳过。"
+            "写稿前遇到需要用户决定的故事主线、品牌立场或观众感受时，即使素材齐全，也用推荐和具体镜头请用户取舍；已定调或仅执行细节则直接呈稿。也用于核实关键事实、补料和澄清冲突。给推荐，允许跳过。画幅、镜头、旁白选材和字幕由导演推荐，在过稿时讨论。"
         ),
         params_model=PlanAskArgs,
     ),
@@ -290,7 +309,7 @@ PLAN_TOOLS = [
         presentation=NATIVE_PRESENTATION,
         description=(
             "用消息正文回答用户，或根据本轮工具回执说明实际结果。"
-            "需要澄清时调用 ask_user。"
+            "呈稿或改稿须在同一次响应里写正文并交完整 document，链接本身不保存文档。保留认可部分，整稿过稿用 review_scope=script 和 awaiting_approval=true。待审稿只讨论时用 feedback 说明 partial 或 clarify。"
         ),
         params_model=PlanAnswerArgs,
     ),
