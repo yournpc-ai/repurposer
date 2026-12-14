@@ -128,7 +128,7 @@ flowchart TD
 
 ThreadScreen 使用 MessageScroller、TurnMinimap 和 Workbench，输入框沿用 MentionEditor 与 Home 共享的 Composer 原语。Home 画廊点击 Demo「拍同款」时挂载 Reference 视频芯片（保持 `probe_reference_video` 真实参考能力）并将输入框 `placeholder` 动态切换为该 Demo 的真实提示词；点击模板卡片「Use template」时在输入框顶部 `AssetChips` 挂载带海报缩略图与 `Template` 标签的一等模板芯片（不插入行内 mention 胶囊，切换模板时保留用户已上传照片，支持零正文直接发送并透传 `ChatRequest.template_id`）；模型选择器底部通过 `/api/v1/catalog/composer-models` 返回的 `output_credits_per_million`（经 `credits_at_ratio` 与 `credits.per_cost_usd` 统一换算）展示每百万输出 token 的积分成本。
 
-流式正文和手记共用 `useTypewriter`。协议使用 Unicode 码点，屏幕按字素簇展示。目标长度跟随数据更新，积压期间不重启计时。跨包的表情可以短暂等待组合，Markdown 链接目的地一次消费，工作台文档注册后再开放点击。渲染层与字数一起更新，历史和减少动态效果模式不重播。经校验只在 `turn.settled` 到达的整稿，展示动画与模型实时增量必须分开计量。
+流式正文和手记共用帧同步 rAF `useTypewriter`（`requestAnimationFrame` + 小数字符累积），配合 `AssistantText` 的 Streamdown 词级淡入动画（`fadeIn` 150ms `ease-out`）。直播态 `WorkFold` 按顺序等待当前活跃 `StageNote` 吐字完成后再浮现后续状态行（`StepsPlanCard` 保持常驻不闪烁）。长用户消息气泡超过 152px 时自动折叠并经 `mask-image` 渐隐配下方独立 `More` 行，点击在 `max-height` 与完整高度间切换。协议使用 Unicode 码点，屏幕按字素簇展示；跨包的表情可以短暂等待组合，Markdown 链接与 `#workbench:` 内联媒介目的地一次消费，历史和减少动态效果模式不重播。经校验只在 `turn.settled` 到达的整稿，展示动画与模型实时增量必须分开计量。
 
 滚动跟随为读者保留插图前的正文位置。滚轮上翻、选择文字等阅读操作可以暂停跟随。只有主动跳到末尾或开始新一轮时才释放会话内旧选区，短正文加载过程触底不会吞掉插图前的阅读位置。
 
