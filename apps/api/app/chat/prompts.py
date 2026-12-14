@@ -389,24 +389,6 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
     )
     if working := facts.get("working_context"):
         context["working_context"] = {k: working[k] for k in ("user_decisions", "active_goal", "latest_preview")}
-    resumed_from_interrupted = bool(facts.get("resumed_from_interrupted"))
-    if (current_steps := facts.get("current_steps")) and not context["delivery_completed"]:
-        context["current_roadmap"] = {
-            "steps": [
-                {"step": idx + 1, "title": item["title"], "status": item["status"]}
-                for idx, item in enumerate(current_steps)
-            ],
-            **({"resumed_from_interrupted": True} if resumed_from_interrupted else {}),
-            "rule": (
-                "This turn resumes an interrupted roadmap. All prior materials, brand reads, skill loads, and confirmed "
-                "user decisions are ALREADY in conversation context—do NOT repeat completed discovery or call update_steps "
-                "to invent a brand-new plan from scratch. Pick up directly from the current in_progress step and advance "
-                "progress with update_steps(updates=...)."
-                if resumed_from_interrupted
-                else "Whenever a stage completes or you enter the next stage, "
-                "call update_steps(updates=...) in parallel with your tool call to advance the checklist."
-            ),
-        }
     if context["delivery_completed"]:
         context["delivery_scope"] = (
             "The exact exported version is attached and the checklist is already complete. "
@@ -432,6 +414,20 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
             )
     if creative_state and creative_state.director_ledger:
         context["director_ledger"] = creative_state.director_ledger.model_dump(mode="json", exclude_none=True)
+    # Keep the live plan after the potentially long script and director ledger.
+    if (current_steps := facts.get("current_steps")) and not context["delivery_completed"]:
+        resumed = facts.get("resumed_from_interrupted")
+        steps = [dict(step=i, title=s["title"], status=s["status"]) for i, s in enumerate(current_steps, 1)]
+        context["current_roadmap"] = {
+            "steps": steps,
+            **({"resumed_from_interrupted": True} if resumed else {}),
+            "in_progress": [s["step"] for s in steps if s["status"] == "in_progress"],
+            "rule": (
+                ("从中断处继续，沿用已取素材、技能和用户决定，不重复调研或重建计划。" if resumed else "")
+                + "核对实际进度。阶段完成或切换时，同批调用 update_steps(updates=...)，"
+                "已完成项标 done，新阶段随首个工具标 in_progress。"
+            ),
+        }
     trace = {}
     if collector() is not None:
         output_ids = {

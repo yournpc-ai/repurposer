@@ -95,7 +95,7 @@ it("ticks during pure thinking, freezes on Stop and omits empty Worked on pure t
   act(() => vi.advanceTimersByTime(3000))
   expect(dom.getByText("3s")).toBeTruthy()
   expect(dom.container.textContent).not.toContain("·")
-  dom.rerender(<WorkFold status="stopped" work={{ ...work, elapsed_ms: 3250 }} />)
+  dom.rerender(<WorkFold status="stopped" work={{ ...work, collapsed: true, elapsed_ms: 3250 }} />)
   act(() => vi.advanceTimersByTime(5000))
   expect(dom.getByText("3s")).toBeTruthy()
   expect(dom.queryByText("Thinking")).toBeNull()
@@ -142,6 +142,20 @@ it("typewrites live interim notes when not hydrated and freezes on Stop", () => 
   dom.rerender(<WorkFold status="completed" work={{ ...work, collapsed: true }} hydrated={false} />)
   fireEvent.click(dom.getByRole("button", { name: "Worked for 1s" }))
   expect(dom.container.querySelector('[data-stage-note="true"]')?.textContent).toBe(full)
+})
+
+it("closes Worked on Stop even if expanded during the final reply, then lets the user reopen it", () => {
+  const work: NonNullable<Turn["work"]> = {
+    collapsed: true, elapsed_ms: 3200, items: [{ kind: "note", id: "1", text: "Opening assembled" }],
+  }
+  const dom = render(<WorkFold status="streaming_final" work={work} />)
+  const worked = () => dom.getByRole("button", { name: "Worked for 3s" })
+  fireEvent.click(worked())
+  expect(worked().getAttribute("aria-expanded")).toBe("true")
+  dom.rerender(<WorkFold status="stopped" work={work} />)
+  expect(worked().getAttribute("aria-expanded")).toBe("false")
+  fireEvent.click(worked())
+  expect(worked().getAttribute("aria-expanded")).toBe("true")
 })
 
 it("never renders two live shimmering rows even if a non-tail action_run carries stale running status", () => {

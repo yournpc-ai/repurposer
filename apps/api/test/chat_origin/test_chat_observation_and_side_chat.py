@@ -88,7 +88,14 @@ async def test_update_steps_parallel_batch_sanitization_and_persistence(database
             tool_calls=[ToolCall(id="report", name="answer", arguments={})],
         ),
     ]
-    _, frames = await scripted_chat(database, monkeypatch, owner, project_id, "先盘点素材再做三幕短片", generations)
+    llm, frames = await scripted_chat(database, monkeypatch, owner, project_id, "先盘点素材再做三幕短片", generations)
+    messages = llm.calls[1]["messages"]
+    evidence = json.loads(next(m["content"] for m in messages if m.get("name") == "project_evidence"))
+    assert list(evidence)[-1] == "current_roadmap"
+    roadmap = evidence["current_roadmap"]
+    assert roadmap["in_progress"] == [1]
+    assert roadmap["steps"][0] == {"step": 1, "title": "盘点项目素材", "status": "in_progress"}
+    assert "update_steps(updates=" in roadmap["rule"]
     work = frames[-1][1]["turn"]["work"]
     assert len(work["steps"]) == 3
     assert all(c.get("tool_name") != "update_steps" for i in work["items"] for c in i.get("calls", []))

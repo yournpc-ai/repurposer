@@ -125,14 +125,14 @@ async def test_redaction_across_every_packet_and_workbench_markdown():
     assert "".join(pieces) == f"查看 该项目 和 该项目 然后打开 {link}。"
 
 
-def test_stopped_plan_stays_visible_until_the_next_opening():
+def test_stop_collapses_work_immediately_and_preserves_frozen_steps():
     steps = [{"title": "Mix the soundtrack", "status": "in_progress"}]
     opening = message(1, 0, {"steps": steps}, role="user", turn_state="cancelled")
     args = dict(outputs={}, jobs={}, feedback={})
     current = project_turn(opening, [opening], latest=True, **args)
     past = project_turn(opening, [opening], latest=False, **args)
     assert current["work"]["steps"] == [{"title": "Mix the soundtrack", "status": "stopped"}]
-    assert not current["work"]["collapsed"] and past["work"]["collapsed"]
+    assert current["work"]["collapsed"] and current["work"] == past["work"]
     assert past["final_reply"]["role"] == "stopped"
 
 

@@ -412,7 +412,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
     if items or steps or status == "working" or turn.get("final_reply") is not None:
         items = _fold_recovered_internal_failures(items, retry_keys, zh)
         inline = (turn.get("active_dock") or {}).get("inline")
-        collapsed = status in ("completed", "streaming_final") or (
+        collapsed = status in ("completed", "streaming_final", "stopped") or (
             status == "awaiting_user_reply" and not inline
         )
         focus_seq = meta.get("focus_seq")
@@ -432,7 +432,7 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
         ):
             items[-1]["active_label"] = meta["focus"]
         turn["work"] = {
-            "collapsed": collapsed or (not latest and status in ("failed", "stopped")),
+            "collapsed": collapsed or (not latest and status == "failed"),
             "items": items,
             # Use the same active-time origin as the eventual Worked label.
             # Do not count time spent waiting for an answer or a manual retry.

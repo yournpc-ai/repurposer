@@ -26,6 +26,7 @@ it("replays item revisions and Unicode deltas idempotently, then freezes on Stop
   apply({ seq: 1, status: "failed" })
   expect(turns[0].final_reply?.text).toBe("🎬ready")
   const [stopped] = threadReducer(turns, { type: "stop", id: "t", text: "🎬", at: 1000 })
+  expect(stopped.work?.collapsed).toBe(true)
   expect(stopped.work?.steps?.[0].status).toBe("stopped")
   expect(stopped.final_reply).toMatchObject({ role: "stopped", text: "🎬" })
 })

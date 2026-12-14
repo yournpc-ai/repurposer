@@ -110,8 +110,8 @@ export function threadReducer(turns: Turn[], action: ThreadAction): Turn[] {
               final_reply: { role: "stopped", text: action.text, streaming: false },
               work: turn.work && {
                 ...turn.work,
-                collapsed: false,
-                elapsed_ms: turn.status === "working" && !turn.work.items.length && !turn.work.steps?.length && turn.work.started_at_ms != null
+                collapsed: true,
+                elapsed_ms: turn.status === "working" && turn.work.started_at_ms != null
                   ? Math.max(turn.work.elapsed_ms, action.at - turn.work.started_at_ms)
                   : turn.work.elapsed_ms,
                 steps: turn.work.steps?.map((s) => (s.status === "in_progress" ? { ...s, status: "stopped" } : s)),

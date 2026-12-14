@@ -187,9 +187,11 @@ export function WorkFold({
   restored?: Turn["work"]
 }) {
   const { t } = useTranslation()
-  const [choice, setChoice] = useState({ collapsed: work.collapsed, open: !work.collapsed })
-  if (choice.collapsed !== work.collapsed) setChoice({ collapsed: work.collapsed, open: !work.collapsed })
-  const open = !work.collapsed || choice.open
+  // Stop also closes a journal manually opened while the final reply was streaming.
+  const mode = !work.collapsed ? "live" : status === "stopped" ? "stopped" : "settled"
+  const [expanded, setExpanded] = useState<typeof mode | null>(null)
+  if (expanded && expanded !== mode) setExpanded(null)
+  const open = !work.collapsed || expanded === mode
   const last = work.items.at(-1)
   const active = last?.kind === "action_run" && last.status !== "done" ? last : null
   // One live row across the dock handoff and the first post-answer tokens.
@@ -206,7 +208,7 @@ export function WorkFold({
     : undefined
   const hasDetails = work.items.length > 0 || Boolean(work.steps?.length)
   if (!hasDetails) {
-    if (work.collapsed) return null
+    if (work.collapsed && status !== "stopped") return null
     const live = status === "working"
     return (
       <ThinkingState live={live} headerLabel={live ? t("chat.thinking") : t("chat.activityFold.elapsed")} steps={[]}
@@ -215,7 +217,7 @@ export function WorkFold({
     )
   }
   return (
-    <ToolCallGroup label={label} open={open} onOpenChange={(open) => setChoice({ collapsed: true, open })}>
+    <ToolCallGroup label={label} open={open} onOpenChange={(open) => setExpanded(open ? mode : null)}>
       <div className="flex min-w-0 flex-col gap-1.5 [--work-inset:3px] md:gap-3 md:[--work-inset:8px]">
         {work.collapsed && plan}
         {visible.map((item) => (
