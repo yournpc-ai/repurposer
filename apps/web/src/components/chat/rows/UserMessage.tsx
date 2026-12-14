@@ -148,8 +148,7 @@ export function UserBubble({
   return (
     <div className="ui-th-user group/user-msg">
       {(text || skill) && (
-        <p
-          ref={bubbleRef}
+        <div
           className={cn(
             "ui-th-user__bubble",
             collapsible && "ui-th-user__bubble--collapsible",
@@ -171,15 +170,17 @@ export function UserBubble({
               : undefined
           }
         >
-          {skill && <SkillChip option={skill} className="mr-1 align-middle" />}
-          {text}
+          <p ref={bubbleRef} className="ui-th-user__text">
+            {skill && <SkillChip option={skill} className="mr-1 align-middle" />}
+            {text}
+          </p>
           {collapsible && !expanded ? (
             <span className="ui-th-user__more" aria-hidden="true">
               <ChevronDown className="size-3" />
               <span>{t("chat.userActions.more")}</span>
             </span>
           ) : null}
-        </p>
+        </div>
       )}
       {assets?.map((asset) => {
         const mediaUrl = asset.stream_url ?? (asset.file_url?.startsWith("http") ? asset.file_url : null)
