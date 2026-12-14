@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useTypewriter } from "./useTypewriter"
 import { useTranslation } from "react-i18next"
 import { ToolCallGroup } from "@/components/ui/tool-call-group-clean"
@@ -113,13 +113,18 @@ function StageNote({
   hydrated,
   collapsed,
   stopped,
+  onDrainedLength,
 }: {
   text: string
   hydrated: boolean
   collapsed: boolean
   stopped: boolean
+  onDrainedLength?: (length: number) => void
 }) {
   const { shown, drained } = useTypewriter(text, { immediate: hydrated || collapsed, paused: stopped })
+  useEffect(() => {
+    if (drained) onDrainedLength?.(text.length)
+  }, [drained, text.length, onDrainedLength])
   return <AssistantText text={shown} stageNote hydrated={hydrated} streaming={!drained && !stopped} />
 }
 
@@ -151,15 +156,25 @@ function WorkEntry({
   hydrated,
   collapsed,
   stopped,
+  onDrainedLength,
 }: {
   item: WorkItem
   hydrated: boolean
   collapsed: boolean
   stopped: boolean
+  onDrainedLength?: (length: number) => void
 }) {
   if (item.kind === "action_run") return <RunRow run={item} allowLive={false} />
   if (item.kind === "inline_ask") return <AskRow item={item} />
-  return <StageNote text={item.text} hydrated={hydrated} collapsed={collapsed} stopped={stopped} />
+  return (
+    <StageNote
+      text={item.text}
+      hydrated={hydrated}
+      collapsed={collapsed}
+      stopped={stopped}
+      onDrainedLength={onDrainedLength}
+    />
+  )
 }
 
 // Hide routine first-person progress only in the live view. Leave the journal,
@@ -190,6 +205,10 @@ export function WorkFold({
   // Stop also closes a journal manually opened while the final reply was streaming.
   const mode = !work.collapsed ? "live" : status === "stopped" ? "stopped" : "settled"
   const [expanded, setExpanded] = useState<typeof mode | null>(null)
+  const [drainedLengths, setDrainedLengths] = useState<Record<string, number>>({})
+  const markDrained = useCallback((id: string, length: number) => {
+    setDrainedLengths((prev) => (prev[id] === length ? prev : { ...prev, [id]: length }))
+  }, [])
   if (expanded && expanded !== mode) setExpanded(null)
   const open = !work.collapsed || expanded === mode
   const last = work.items.at(-1)
@@ -202,6 +221,17 @@ export function WorkFold({
   const visible = work.collapsed ? entries : entries.filter((item, index) =>
     item.kind !== "note" || index === firstNote || work.items[index + 1]?.kind === "inline_ask" || !isRoutineUpdate(item.text)
   )
+  // Gate subsequent rows in live streaming until the active StageNote finishes its typewriter drain,
+  // so Thinking / next action rows never jump ahead of prose that is still typing.
+  const blockingIndex = !work.collapsed && status !== "stopped" && !hydrated
+    ? visible.findIndex((item) => {
+        if (item.kind !== "note" || !item.text) return false
+        if (restored?.items.some((saved) => saved.id === item.id)) return false
+        return (drainedLengths[item.id] ?? -1) < item.text.length
+      })
+    : -1
+  const gatedVisible = blockingIndex === -1 ? visible : visible.slice(0, blockingIndex + 1)
+  const noteTyping = blockingIndex !== -1
   const plan = work.steps?.length ? <StepsPlanCard steps={work.steps} /> : null
   const label = work.collapsed
     ? t("chat.activityFold.worked", { elapsed: formatElapsed(work.elapsed_ms) })
@@ -220,17 +250,18 @@ export function WorkFold({
     <ToolCallGroup label={label} open={open} onOpenChange={(open) => setExpanded(open ? mode : null)}>
       <div className="flex min-w-0 flex-col gap-1.5 [--work-inset:3px] md:gap-3 md:[--work-inset:8px]">
         {work.collapsed && plan}
-        {visible.map((item) => (
+        {gatedVisible.map((item) => (
           <WorkEntry
             key={item.id}
             item={item}
             hydrated={hydrated || !!restored?.items.some(saved => saved.id === item.id)}
             collapsed={work.collapsed}
             stopped={status === "stopped"}
+            onDrainedLength={item.kind === "note" ? (len) => markDrained(item.id, len) : undefined}
           />
         ))}
-        {!work.collapsed && plan}
-        {ask ? (
+        {!work.collapsed && !noteTyping && plan}
+        {noteTyping ? null : ask ? (
           <AskRow key={ask.id} item={ask} active={status === "awaiting_user_reply" ? "waiting" : "thinking"} />
         ) : active ? (
           <RunRow run={active} paused={paused} allowLive={status === "working"} />

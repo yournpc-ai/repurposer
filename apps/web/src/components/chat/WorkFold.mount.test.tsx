@@ -295,3 +295,35 @@ it("times successive rows independently across updates and reload, keeping the t
     items: [...work.items, { ...run, status: "done", elapsed_ms: 61_000 }] }} />)
   expect(reload.getByText("Worked for 9m 1s")).toBeTruthy()
 })
+
+it("holds the next status row until a live StageNote finishes draining its typewriter", () => {
+  vi.useFakeTimers()
+  const noteText = "The frame holds up — checking what voices are available before I lock the script."
+  const work: NonNullable<Turn["work"]> = {
+    started_at_ms: Date.now(),
+    elapsed_ms: 500,
+    collapsed: false,
+    items: [
+      { kind: "note", id: "live-note", text: noteText },
+      {
+        kind: "action_run",
+        id: "next-run",
+        status: "thinking",
+        summary: "Find voices",
+        calls: [],
+        started_at_ms: Date.now(),
+        elapsed_ms: 0,
+      },
+    ],
+  }
+  const dom = render(<WorkFold status="working" work={work} hydrated={false} />)
+  // Mid-typewriter: the trailing Thinking/action row waits until the note above finishes painting.
+  act(() => vi.advanceTimersByTime(60))
+  expect(dom.container.querySelector('[data-slot="action-run"]')).toBeNull()
+  expect(dom.queryByText("Thinking")).toBeNull()
+  // Once the typewriter drains, the trailing status row appears immediately.
+  act(() => vi.advanceTimersByTime(3000))
+  expect(dom.container.textContent).toContain(noteText)
+  expect(dom.container.querySelector('[data-slot="action-run"]')).toBeTruthy()
+  expect(dom.getByText("Thinking")).toBeTruthy()
+})
