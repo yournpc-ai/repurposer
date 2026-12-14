@@ -49,6 +49,7 @@ export interface ProjectConversationSummary {
   message_count: number
   has_active_job: boolean
   has_pending_question?: boolean
+  session_state?: "working" | "awaiting_approval" | "awaiting_input" | "failed" | "idle"
   compacted: boolean
   compacted_at: string | null
 }
@@ -161,6 +162,7 @@ export const CONVERSATION_ACTIVITY_EVENT = "repurposer:conversation-activity"
 const busyConversationKeys = new Set<string>()
 const completedConversationKeys = new Set<string>()
 const pendingQuestionKeys = new Map<string, boolean>()
+const seenConversationUpdates = new Map<string, number>()
 
 function emitConversationActivity(projectId: string) {
   if (typeof window === "undefined") return
@@ -210,10 +212,17 @@ export function setConversationPendingQuestion(
 export function markConversationSeen(
   projectId: string,
   conversationId: string | null | undefined,
+  updatedAt?: string | null,
 ) {
   const key = conversationId || `${projectId}:__active__`
   const activeKey = `${projectId}:__active__`
   let changed = false
+  // Compare server timestamps only, independent of the browser clock.
+  const timestamp = updatedAt ? Date.parse(updatedAt) : NaN
+  if (timestamp > (seenConversationUpdates.get(key) ?? 0)) {
+    seenConversationUpdates.set(key, timestamp)
+    changed = true
+  }
   if (completedConversationKeys.delete(key)) changed = true
   if (completedConversationKeys.delete(activeKey)) changed = true
   if (changed) emitConversationActivity(projectId)
@@ -223,11 +232,13 @@ export function getConversationActivitySnapshot(): {
   busy: ReadonlySet<string>
   completed: ReadonlySet<string>
   pendingQuestion: ReadonlyMap<string, boolean>
+  seenUpdates: ReadonlyMap<string, number>
 } {
   return {
     busy: new Set(busyConversationKeys),
     completed: new Set(completedConversationKeys),
     pendingQuestion: new Map(pendingQuestionKeys),
+    seenUpdates: new Map(seenConversationUpdates),
   }
 }
 

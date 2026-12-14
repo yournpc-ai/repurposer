@@ -32,6 +32,7 @@ def _set_query(project, conversation_id, set_id):
     return select(Message.intent).join(Conversation).where(
         Conversation.id == conversation_id, Conversation.project_id == project.id,
         Conversation.user_id == project.user_id, Message.role == "assistant",
+        Message.turn_state.is_distinct_from("retracted"),
         Message.intent["type"].astext == "candidates_log",
         Message.intent["ref"].astext == f"stock:{set_id}",
     )

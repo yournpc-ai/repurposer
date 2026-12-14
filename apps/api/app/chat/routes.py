@@ -24,6 +24,7 @@ from app.chat.activity import (
     project_tool_detail,
 )
 from app.chat.turn_projection import conversation_turns, turn_changes
+from app.chat.rewind import rewind_turn
 from app.chat.run_bus import run_bus
 from app.chat.service import (
     alloc_message_seq,
@@ -63,6 +64,9 @@ from app.models.schemas import (
     MessageFeedbackSummary,
     ProjectConversationSummary,
     RenameConversationRequest,
+    RewindPreviewResponse,
+    RewindRequest,
+    RewindResultResponse,
 )
 from app.models.tables import Conversation, ExportJob, MediaJob, Message, Project, User
 from app.pipeline.errors import user_error_line
@@ -739,7 +743,8 @@ def _resume_stream(user_id, conversation_id, ui_language):
             async with AsyncSessionLocal() as writer:
                 opening = await writer.scalar(
                     select(Message)
-                    .where(Message.conversation_id == conversation_id, Message.role == "user")
+                    .where(Message.conversation_id == conversation_id, Message.role == "user",
+                           Message.turn_state.is_distinct_from("retracted"))
                     .order_by(Message.seq.desc())
                     .limit(1)
                     .with_for_update()
@@ -904,6 +909,7 @@ async def stop_chat_turn(
     if (
         message is None
         or message.role != "user"
+        or message.turn_state == "retracted"
         or message.turn_id != turn_id
         or conversation is None
         or conversation.user_id != current_user.id
@@ -914,6 +920,29 @@ async def stop_chat_turn(
         _cancel_active_turn_task(turn_id)
     turns = await conversation_turns(db, conversation.id)
     return {"turn": next(t for t in turns if t["turn_id"] == str(turn_id))}
+
+
+@chat_router.get(
+    "/conversations/{conversation_id}/turns/{turn_id}/rewind-preview",
+    response_model=RewindPreviewResponse,
+)
+async def preview_chat_rewind(
+    conversation_id: UUID, turn_id: UUID, db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+):
+    return await rewind_turn(db, current_user.id, conversation_id, turn_id)
+
+
+@chat_router.post(
+    "/conversations/{conversation_id}/turns/{turn_id}/rewind",
+    response_model=RewindResultResponse,
+)
+async def rewind_chat_turn(
+    conversation_id: UUID, turn_id: UUID, db: DBDep,
+    data: RewindRequest = RewindRequest(),
+    current_user: User = Depends(get_current_user_required),
+):
+    return await rewind_turn(db, current_user.id, conversation_id, turn_id, data)
 
 
 @chat_router.get("/conversations/{id}")
@@ -947,7 +976,7 @@ async def rename_chat_conversation(
     """Rename an owned project conversation."""
     from sqlalchemy import func
 
-    conversation = await db.get(Conversation, conversation_id)
+    conversation = await db.get(Conversation, conversation_id, with_for_update=True)
     if (
         conversation is None
         or conversation.user_id != current_user.id
@@ -1342,6 +1371,8 @@ async def complete_video_presentation(
     project = await get_project_for_user(db, conversation.project_id, current_user.id)
     await db.refresh(project, with_for_update=True)
     await db.refresh(message, with_for_update=True)
+    if message.turn_state == "retracted":
+        raise HTTPException(404, "Presentation not found")
     from app.editing.service import video_version_read
     from app.models.schemas import ProjectBrief
     stored = ProjectBrief.model_validate(project.pending_brief or {})

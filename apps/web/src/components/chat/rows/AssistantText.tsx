@@ -103,26 +103,11 @@ export function AssistantText({
   const components = useMemo<Components>(() => {
     return {
       a: AssistantLink,
-      code: ({ children, className, ...rest }: ComponentPropsWithoutRef<"code">) => {
-        const isBlock = Boolean(className && /\blanguage-/.test(className))
-        if (isBlock) {
-          return (
-            <code className={className} {...rest}>
-              {children}
-            </code>
-          )
+      code: ({ children, className, node: _node, ...rest }) => {
+        if ("data-block" in rest || className?.includes("language-")) {
+          return <pre className="overflow-x-auto rounded-lg bg-muted/45 p-3 text-xs thin-scroll"><code className={className}>{children}</code></pre>
         }
-        return (
-          <code
-            className={cn(
-              "mx-0.5 inline-flex items-center rounded-[5px] border border-border/55 bg-muted/55 px-1.5 py-[0.5px] font-mono text-[0.83em] font-normal leading-[1.35] text-foreground/90",
-              className,
-            )}
-            {...rest}
-          >
-            {children}
-          </code>
-        )
+        return <code className="ui-inline-code" {...rest}>{children}</code>
       },
       table: ({ children, className, ...rest }) => {
         const { node: _node, ...tableProps } = rest as ComponentPropsWithoutRef<"table"> & { node?: unknown }
@@ -189,7 +174,7 @@ export function AssistantText({
         components={components}
         urlTransform={workbenchSafeUrlTransform}
         className={cn(
-          "text-sm leading-relaxed",
+          "ui-markdown text-sm leading-relaxed",
           shouldAnimateEntrance(hydrated) &&
             "motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-300",
         )}

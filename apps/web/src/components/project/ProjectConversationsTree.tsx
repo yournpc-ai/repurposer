@@ -59,6 +59,32 @@ export interface ProjectConversationsTreeProps {
   onNavigate?: () => void
 }
 
+function conversationState(
+  conv: ProjectConversationSummary,
+  activity: ReturnType<typeof getConversationActivitySnapshot>,
+  active: boolean,
+) {
+  const fallback = `${conv.project_id}:__active__`
+  if (conv.session_state === "working" || conv.has_active_job ||
+      activity.busy.has(conv.id) || (active && activity.busy.has(fallback))) return "working"
+  const pending = activity.pendingQuestion.get(conv.id) ??
+    (active ? activity.pendingQuestion.get(fallback) : undefined) ??
+    (conv.session_state === "awaiting_input" || conv.has_pending_question)
+  if (pending) return "awaiting_input"
+  if (conv.session_state === "awaiting_approval") return "awaiting_approval"
+  return conv.session_state === "failed" ? "failed" : "idle"
+}
+
+const IDLE_PROJECT_LIMIT = 5
+const RUNNING_REFRESH_MS = 15_000
+
+interface ConversationRow {
+  proj: SidebarProject
+  conv: ProjectConversationSummary
+  active: boolean
+  state: ReturnType<typeof conversationState>
+}
+
 function formatHoverTimestamp(
   iso: string | null | undefined,
   isZh: boolean,
@@ -190,12 +216,9 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
     })
   }, [projectId])
 
-  // Load conversations once per expanded project when sidebar is expanded.
   useEffect(() => {
     if (collapsed) return
-    for (const pid of expandedIds) {
-      void loadConversations(pid)
-    }
+    for (const pid of expandedIds) void loadConversations(pid)
   }, [expandedIds, collapsed, loadConversations])
 
   useEffect(() => {
@@ -242,6 +265,7 @@ export function ProjectConversationsTree({
     useState<SidebarProject | null>(null)
   const [deletingConv, setDeletingConv] =
     useState<ProjectConversationSummary | null>(null)
+  const [showAllIdle, setShowAllIdle] = useState(false)
   const [renameDraft, setRenameDraft] = useState("")
   const [renameBusy, setRenameBusy] = useState(false)
   const [nowMs, setNowMs] = useState<number | null>(null)
@@ -262,6 +286,16 @@ export function ProjectConversationsTree({
     return () => window.clearInterval(timer)
   }, [])
 
+  const currentItems = projectId ? conversationsByProject[projectId] : undefined
+  const currentId = activeConversationId ?? currentItems?.[0]?.id
+  const current = currentItems?.find(item => item.id === currentId)
+  const currentUpdate = current?.updated_at ?? current?.created_at
+  useEffect(() => {
+    if (projectId && currentId && currentUpdate) {
+      markConversationSeen(projectId, currentId, currentUpdate)
+    }
+  }, [projectId, currentId, currentUpdate])
+
   // Keep projects in true server-returned recency order (last chat timestamp desc).
   // Never hoist a clicked/active project to index 0; only append if deep-linked
   // outside the fetched top-N window.
@@ -281,6 +315,28 @@ export function ProjectConversationsTree({
     }
     return list
   }, [projects, projectId, t])
+
+  // Running conversations can belong to an unopened folder, even beyond the first five.
+  // The recent-project request is bounded, and loadConversations deduplicates by project.
+  useEffect(() => {
+    if (collapsed) return
+    for (const { id } of projects) void loadConversations(id)
+  }, [projects, collapsed, loadConversations])
+
+  // Once a conversation leaves the open thread it no longer has a live subscription.
+  // Recheck only projects with a running server snapshot until they settle.
+  useEffect(() => {
+    if (collapsed) return
+    const pending = orderedProjects.filter(({ id }) => conversationsByProject[id]?.some(
+      (conv) => (conv.session_state === "working" || conv.has_active_job) && !activityState.busy.has(conv.id),
+    ))
+    if (!pending.length) return
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      for (const { id } of pending) void loadConversations(id, true)
+    }, RUNNING_REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [collapsed, orderedProjects, conversationsByProject, activityState.busy, loadConversations])
 
   const toggleProject = (pid: string) => {
     setExpandedIds((prev) => {
@@ -317,8 +373,9 @@ export function ProjectConversationsTree({
     }
   }
 
-  const handleSelect = (pid: string, conversationId: string) => {
-    markConversationSeen(pid, conversationId)
+  const handleSelect = (pid: string, conv: ProjectConversationSummary) => {
+    const conversationId = conv.id
+    markConversationSeen(pid, conversationId, conv.updated_at ?? conv.created_at)
     onNavigate?.()
     void navigate({
       to: "/projects/$id",
@@ -404,17 +461,11 @@ export function ProjectConversationsTree({
       proj.updated_at ??
       proj.created_at
     const formattedTime = formatHoverTimestamp(latestIso, isZh)
-    const hasBusy = Boolean(
-      convs?.some((c) => c.has_active_job || activityState.busy.has(c.id)),
+    const states = convs?.map((conv) =>
+      conversationState(conv, activityState, proj.id === projectId && conv.id === currentId),
     )
-    const hasPending = Boolean(
-      !hasBusy &&
-        convs?.some(
-          (c) =>
-            activityState.pendingQuestion.get(c.id) ??
-            Boolean(c.has_pending_question),
-        ),
-    )
+    const hasBusy = states?.includes("working")
+    const hasPending = states?.includes("awaiting_input")
 
     return (
       <span className="flex flex-col gap-1.5 text-left">
@@ -467,8 +518,7 @@ export function ProjectConversationsTree({
   const renderConversationHoverCard = (
     proj: SidebarProject,
     conv: ProjectConversationSummary,
-    working: boolean,
-    awaitingInput: boolean,
+    statusLabel: string,
   ) => {
     const formattedTime = formatHoverTimestamp(
       conv.updated_at ?? conv.created_at,
@@ -484,7 +534,7 @@ export function ProjectConversationsTree({
             <Folder className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
             <span className="truncate">{proj.title}</span>
           </span>
-          {(formattedTime || conv.message_count > 0 || working || awaitingInput) && (
+          {(formattedTime || conv.message_count > 0) && (
             <span className="flex items-center gap-1.5 tabular-nums">
               <History className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
               <span className="truncate">
@@ -497,20 +547,24 @@ export function ProjectConversationsTree({
                         count: conv.message_count,
                       })
                     : null,
-                  working
-                    ? t("conversations.activeJob")
-                    : awaitingInput
-                      ? t("conversations.awaitingInput")
-                      : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
             </span>
           )}
+          {statusLabel && <span className="text-foreground/85">{statusLabel}</span>}
         </span>
       </span>
     )
+  }
+
+  const statusLabels = {
+    working: t("conversations.activeJob"),
+    awaiting_approval: t("conversations.awaitingApproval"),
+    awaiting_input: t("conversations.awaitingInput"),
+    failed: t("conversations.failed"),
+    idle: "",
   }
 
   if (orderedProjects.length === 0) return null
@@ -560,31 +614,185 @@ export function ProjectConversationsTree({
     )
   }
 
+  const running: ConversationRow[] = []
+  const idleProjects: { proj: SidebarProject; items: ConversationRow[] }[] = []
+  const pendingFirstChat = projectId && !currentItems?.length && activityState.busy.has(`${projectId}:__active__`)
+  for (const proj of orderedProjects) {
+    if (pendingFirstChat && proj.id === projectId) continue
+    const conversations = conversationsByProject[proj.id] ?? []
+    const items: ConversationRow[] = []
+    for (const conv of conversations) {
+      const active = proj.id === projectId && conv.id === currentId
+      const state = conversationState(conv, activityState, active)
+      const group = state === "working" ? running : items
+      group.push({ proj, conv, active, state })
+    }
+    // Keep empty folders available for a first chat, without listing running-only projects twice.
+    if (!conversations.length || items.length) idleProjects.push({ proj, items })
+  }
+  const hiddenCount = idleProjects.length - IDLE_PROJECT_LIMIT
+  const visibleProjects = idleProjects.slice(0, showAllIdle ? undefined : IDLE_PROJECT_LIMIT)
+  if (!showAllIdle && hiddenCount > 0) {
+    const currentIndex = idleProjects.findIndex(({ proj }) => proj.id === projectId)
+    if (currentIndex >= IDLE_PROJECT_LIMIT) visibleProjects[IDLE_PROJECT_LIMIT - 1] = idleProjects[currentIndex]
+  }
+
+  const renderConversation = ({ proj, conv, active, state }: ConversationRow) => {
+    const statusLabel = statusLabels[state]
+    const seen = activityState.seenUpdates.get(conv.id)
+    const unread = !active && seen != null && conv.updated_at &&
+      Date.parse(conv.updated_at) > seen
+    const relTime =
+      nowMs != null
+        ? formatCompactAge(
+            conv.updated_at ?? conv.created_at,
+            nowMs,
+            isZh,
+          )
+        : ""
+
+    return (
+      <div
+        key={conv.id}
+        data-conversation-id={conv.id}
+        data-active={active || undefined}
+        className={cn(
+          "group relative flex h-8 items-center rounded-lg border transition-colors",
+          active
+            ? "border-foreground/15 bg-[var(--select)] text-foreground"
+            : "border-transparent text-muted-foreground hover:bg-[var(--hover)] hover:text-foreground",
+        )}
+      >
+        <Tooltip
+          content={renderConversationHoverCard(
+            proj,
+            conv,
+            statusLabel,
+          )}
+          side="right"
+          offset={10}
+          delay={380}
+          className="ui-sidebar-hover-card"
+        >
+          <button
+            type="button"
+            onClick={() => handleSelect(proj.id, conv)}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "flex h-full min-w-0 flex-1 items-center justify-between gap-2 rounded-lg pr-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring max-md:pr-10",
+              state === "working" ? "pl-2" : "pl-8",
+            )}
+          >
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-[13px] leading-5",
+                active
+                  ? "font-medium text-foreground"
+                  : "font-normal",
+              )}
+            >
+              {conv.title || t("conversations.defaultTitle")}
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground/65 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-[[aria-expanded='true']]:opacity-0">
+              {state === "working" ? (
+                <ConversationActivityDots />
+              ) : state === "awaiting_input" ? (
+                <span
+                  data-slot="awaiting-input-indicator"
+                  aria-label={statusLabel}
+                  className="relative inline-flex size-5 items-center justify-center text-foreground/80"
+                >
+                  <CircleHelp
+                    className="size-3.5"
+                    aria-hidden="true"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-0 top-0 size-1.5 rounded-full bg-foreground/80"
+                  />
+                </span>
+              ) : (
+                <>
+                  {unread && <span data-slot="unread-indicator" aria-label={t("conversations.unread")}
+                    className="size-1.5 rounded-full bg-foreground/75" />}
+                  {relTime}
+                </>
+              )}
+            </span>
+          </button>
+        </Tooltip>
+        <div className="pointer-events-none absolute inset-y-0.5 right-0.5 flex items-center rounded-r-lg bg-gradient-to-l from-[var(--page)] via-[var(--page)]/90 to-transparent pl-5 pr-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-has-[[aria-expanded='true']]:pointer-events-auto group-has-[[aria-expanded='true']]:opacity-100 max-md:pointer-events-auto max-md:opacity-100">
+          <DropdownMenu
+            align="start"
+            trigger={({ triggerProps }) => (
+              <IconButton
+                {...triggerProps}
+                size="sm"
+                variant="ghost"
+                className="rounded-full"
+                icon={<EllipsisVertical className="size-3.5" />}
+                label={t("conversations.moreActions")}
+              />
+            )}
+            items={[
+              {
+                label: t("conversations.rename"),
+                icon: <Pencil className="size-3.5" />,
+                onSelect: () => openRenameConv(conv),
+              },
+              {
+                label: t("conversations.compact"),
+                icon: <Minimize2 className="size-3.5" />,
+                onSelect: () => {
+                  void handleCompact(conv)
+                },
+              },
+              {
+                label: t("conversations.deleteConversation"),
+                icon: <Trash2 className="size-3.5" />,
+                danger: true,
+                divider: true,
+                onSelect: () => setDeletingConv(conv),
+              },
+            ]}
+          />
+        </div>
+      </div>
+    )
+  }
+
+  const hasRunning = running.length > 0 || pendingFirstChat
+  const headingClass = "px-2 pb-0.5 text-xs font-medium text-muted-foreground/75"
+  const linkClass = "flex h-7 w-full shrink-0 items-center rounded-lg px-2 text-xs text-muted-foreground/80 transition-colors hover:bg-[var(--hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+
   return (
     <div
       data-slot="project-conversations-tree"
       className="mt-3 flex min-h-0 flex-1 flex-col gap-1"
     >
-      {/* Pure static gray section label — matches affectUI AppShell .ui-au-shell-side__label */}
-      <span className="px-2 pb-0.5 text-xs font-medium text-muted-foreground/75">
-        {t("conversations.sectionTitle")}
-      </span>
-
-      {/* Projects & Nested Indented Conversations */}
       <div className="thin-scroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
-        {orderedProjects.map((proj) => {
+        {hasRunning && (
+          <section className="mb-3 flex flex-col gap-0.5" aria-label={t("conversations.running")}>
+            <h3 className={headingClass}>{t("conversations.running")}</h3>
+            {pendingFirstChat && (
+              <div
+                data-slot="pending-conversation-row"
+                data-active="true"
+                className="flex h-8 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-2 pr-2.5 text-foreground"
+              >
+                <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium">
+                  {t("conversations.defaultTitle")}
+                </span>
+                <ConversationActivityDots />
+              </div>
+            )}
+            {running.map(renderConversation)}
+          </section>
+        )}
+        {idleProjects.length > 0 && <h3 className={headingClass}>{t("conversations.idle")}</h3>}
+        {visibleProjects.map(({ proj, items }) => {
           const isExpanded = expandedIds.has(proj.id)
-          const isCurrentProject = proj.id === projectId
-          const items = conversationsByProject[proj.id] ?? []
           const isLoaded = conversationsByProject[proj.id] !== undefined
-          const hasPendingFirstChat =
-            isCurrentProject &&
-            items.length === 0 &&
-            activityState.busy.has(`${proj.id}:__active__`)
-          const resolvedActiveId = isCurrentProject
-            ? (activeConversationId ?? items[0]?.id)
-            : undefined
-
           return (
             <div key={proj.id} className="flex flex-col gap-0.5">
               {/* Project Folder Row — owns expand/collapse with AppShell hover chevron, hover ⋮ menu, and + new chat */}
@@ -670,164 +878,35 @@ export function ProjectConversationsTree({
               {/* Indented Conversations under this Project — pl-8 + 1px border aligns flush with project title (1px + px-2 + size-4 + gap-2 = 33px) */}
               {isExpanded ? (
                 <div className="flex flex-col gap-0.5">
-                  {hasPendingFirstChat ? (
-                    <div
-                      data-slot="pending-conversation-row"
-                      data-active="true"
-                      className="flex h-8 items-center justify-between gap-2 rounded-lg border border-foreground/15 bg-[var(--select)] pl-8 pr-2.5 text-foreground"
-                    >
-                      <span className="min-w-0 flex-1 truncate text-[13px] leading-5 font-medium text-foreground">
-                        {t("conversations.defaultTitle")}
-                      </span>
-                      <ConversationActivityDots />
-                    </div>
-                  ) : isLoaded && items.length === 0 ? (
+                  {isLoaded && items.length === 0 ? (
                     <p className="py-1 pl-[33px] pr-2 text-xs text-muted-foreground/60">
                       {t("conversations.empty")}
                     </p>
                   ) : (
-                    items.map((conv) => {
-                      const active =
-                        isCurrentProject && conv.id === resolvedActiveId
-                      const fallbackActiveKey = `${proj.id}:__active__`
-                      const working =
-                        conv.has_active_job ||
-                        activityState.busy.has(conv.id) ||
-                        (active && activityState.busy.has(fallbackActiveKey))
-                      const pendingOverride =
-                        activityState.pendingQuestion.get(conv.id) ??
-                        (active
-                          ? activityState.pendingQuestion.get(fallbackActiveKey)
-                          : undefined)
-                      const awaitingInput =
-                        !working &&
-                        (pendingOverride ?? Boolean(conv.has_pending_question))
-                      const relTime =
-                        nowMs != null
-                          ? formatCompactAge(
-                              conv.updated_at ?? conv.created_at,
-                              nowMs,
-                              isZh,
-                            )
-                          : ""
-
-                      return (
-                        <div
-                          key={conv.id}
-                          data-conversation-id={conv.id}
-                          data-active={active || undefined}
-                          className={cn(
-                            "group relative flex h-8 items-center rounded-lg border transition-colors",
-                            active
-                              ? "border-foreground/15 bg-[var(--select)] text-foreground"
-                              : "border-transparent text-muted-foreground hover:bg-[var(--hover)] hover:text-foreground",
-                          )}
-                        >
-                          <Tooltip
-                            content={renderConversationHoverCard(
-                              proj,
-                              conv,
-                              working,
-                              awaitingInput,
-                            )}
-                            side="right"
-                            offset={10}
-                            delay={380}
-                            className="ui-sidebar-hover-card"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleSelect(proj.id, conv.id)}
-                              className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 rounded-lg pl-8 pr-2.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
-                            >
-                            <span
-                              className={cn(
-                                "min-w-0 flex-1 truncate text-[13px] leading-5",
-                                active
-                                  ? "font-medium text-foreground"
-                                  : "font-normal",
-                              )}
-                            >
-                              {conv.title || t("conversations.defaultTitle")}
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground/65 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-[[aria-expanded='true']]:opacity-0">
-                              {working ? (
-                                <ConversationActivityDots />
-                              ) : awaitingInput ? (
-                                <span
-                                  data-slot="awaiting-input-indicator"
-                                  aria-label={t(
-                                    "conversations.awaitingInput",
-                                  )}
-                                  className="relative inline-flex size-5 items-center justify-center text-foreground/80"
-                                >
-                                  <CircleHelp
-                                    className="size-3.5"
-                                    aria-hidden="true"
-                                  />
-                                  <span
-                                    aria-hidden="true"
-                                    className="absolute right-0 top-0 size-1.5 rounded-full bg-[var(--aui-warning)]"
-                                  />
-                                </span>
-                              ) : relTime ? (
-                                <span>{relTime}</span>
-                              ) : null}
-                            </span>
-                            </button>
-                          </Tooltip>
-                          <div className="pointer-events-none absolute inset-y-0.5 right-0.5 flex items-center rounded-r-lg bg-gradient-to-l from-[var(--page)] via-[var(--page)]/90 to-transparent pl-5 pr-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-has-[[aria-expanded='true']]:pointer-events-auto group-has-[[aria-expanded='true']]:opacity-100 max-md:pointer-events-auto max-md:opacity-100">
-                            <DropdownMenu
-                              align="start"
-                              trigger={({ triggerProps }) => (
-                                <IconButton
-                                  {...triggerProps}
-                                  size="sm"
-                                  variant="ghost"
-                                  className="rounded-full"
-                                  icon={<EllipsisVertical className="size-3.5" />}
-                                  label={t("conversations.moreActions")}
-                                />
-                              )}
-                              items={[
-                                {
-                                  label: t("conversations.rename"),
-                                  icon: <Pencil className="size-3.5" />,
-                                  onSelect: () => openRenameConv(conv),
-                                },
-                                {
-                                  label: t("conversations.compact"),
-                                  icon: <Minimize2 className="size-3.5" />,
-                                  onSelect: () => {
-                                    void handleCompact(conv)
-                                  },
-                                },
-                                {
-                                  label: t("conversations.deleteConversation"),
-                                  icon: <Trash2 className="size-3.5" />,
-                                  danger: true,
-                                  divider: true,
-                                  onSelect: () => setDeletingConv(conv),
-                                },
-                              ]}
-                            />
-                          </div>
-                        </div>
-                      )
-                    })
+                    items.map(renderConversation)
                   )}
                 </div>
               ) : null}
             </div>
           )
         })}
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            aria-expanded={showAllIdle}
+            onClick={() => setShowAllIdle((expanded) => !expanded)}
+            className={linkClass}
+          >
+            {showAllIdle ? t("conversations.showLess") : t("conversations.showMore", { count: hiddenCount })}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
             onNavigate?.()
             void navigate({ to: "/projects" })
           }}
-          className="mt-1 flex h-7 w-full items-center justify-between rounded-lg px-2 text-xs text-muted-foreground/80 transition-colors hover:bg-[var(--hover)] hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          className={cn(linkClass, "mt-1 justify-between")}
         >
           <span>{t("conversations.viewAllProjects")}</span>
           <ArrowRight className="size-3 shrink-0 opacity-70" />

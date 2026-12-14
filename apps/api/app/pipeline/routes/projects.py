@@ -391,7 +391,10 @@ async def list_chat_delivered_outputs(
         await db.execute(
             select(Message)
             .join(Conversation, Message.conversation_id == Conversation.id)
-            .where(Conversation.project_id == project_id, Message.role == "assistant")
+            .where(
+                Conversation.project_id == project_id, Message.role == "assistant",
+                Message.turn_state.is_distinct_from("retracted"),
+            )
             .order_by(Message.seq, Message.created_at)
         )
     ).scalars().all())
@@ -482,6 +485,7 @@ async def list_project_conversations(
             .join(ExportJob, ExportJob.receipt_id == Message.id)
             .where(
                 Message.conversation_id.in_(conv_ids),
+                Message.turn_state.is_distinct_from("retracted"),
                 ExportJob.status.in_(("queued", "running")),
             )
         )
@@ -492,6 +496,7 @@ async def list_project_conversations(
             .join(MediaJob, MediaJob.receipt_id == Message.id)
             .where(
                 Message.conversation_id.in_(conv_ids),
+                Message.turn_state.is_distinct_from("retracted"),
                 MediaJob.status.in_(("queued", "running")),
             )
         )
@@ -511,6 +516,7 @@ async def list_project_conversations(
         await db.execute(
             select(Message.conversation_id, Message.question).where(
                 Message.conversation_id.in_(conv_ids),
+                Message.turn_state.is_distinct_from("retracted"),
                 Message.question.isnot(None),
                 Message.answer.is_(None),
             )
@@ -522,6 +528,41 @@ async def list_project_conversations(
         if isinstance(question, dict) and bool(question.get("options") or question.get("items"))
     }
     active_convs = active_export_convs | active_media_convs | (active_turn_convs - pending_question_convs)
+
+    # Pick the latest user turn for failed status, and the latest creative_review
+    # across both user & assistant messages because `present()` stamps `pending`
+    # on the assistant reply row rather than the user opening row.
+    latest_turns = {
+        cid: turn_state
+        for cid, turn_state in await db.execute(
+            select(Message.conversation_id, Message.turn_state)
+            .where(
+                Message.conversation_id.in_(conv_ids),
+                Message.role == "user",
+                Message.turn_state.is_distinct_from("refused"),
+                Message.turn_state.is_distinct_from("retracted"),
+            )
+            .distinct(Message.conversation_id)
+            .order_by(Message.conversation_id, Message.seq.desc().nullslast(), Message.id.desc())
+        )
+    }
+    latest_reviews = {
+        cid: review_status
+        for cid, review_status in await db.execute(
+            select(
+                Message.conversation_id,
+                Message.intent["creative_review"]["status"].astext,
+            )
+            .where(
+                Message.conversation_id.in_(conv_ids),
+                Message.intent.has_key("creative_review"),
+                Message.turn_state.is_distinct_from("refused"),
+                Message.turn_state.is_distinct_from("retracted"),
+            )
+            .distinct(Message.conversation_id)
+            .order_by(Message.conversation_id, Message.seq.desc().nullslast(), Message.id.desc())
+        )
+    }
 
     # Sort strictly by real last chat message time (fallback to created_at when empty),
     # so viewing or renaming a conversation never hijacks its chronological order.
@@ -537,6 +578,18 @@ async def list_project_conversations(
     for conv in conversations:
         compact = (conv.context or {}).get("compact_summary")
         last_activity_at = last_chat_at_by_conv.get(conv.id) or conv.created_at
+        turn_state = latest_turns.get(conv.id)
+        review_status = latest_reviews.get(conv.id)
+        if conv.id in active_convs:
+            session_state = "working"
+        elif review_status == "pending":
+            session_state = "awaiting_approval"
+        elif conv.id in pending_question_convs:
+            session_state = "awaiting_input"
+        elif turn_state == "failed":
+            session_state = "failed"
+        else:
+            session_state = "idle"
         summaries.append(
             ProjectConversationSummary(
                 id=conv.id,
@@ -547,6 +600,7 @@ async def list_project_conversations(
                 message_count=counts.get(conv.id, 0),
                 has_active_job=conv.id in active_convs,
                 has_pending_question=conv.id in pending_question_convs,
+                session_state=session_state,
                 compacted=bool(isinstance(compact, dict) and compact.get("summary")),
                 compacted_at=compact.get("compacted_at") if isinstance(compact, dict) else None,
             )
@@ -723,11 +777,28 @@ async def get_project_workbench(
             .order_by(Asset.created_at.desc())
         )
     )
+    def _workbench_asset_title(asset: Asset) -> str | None:
+        raw = (asset.title or asset.display_name or "").strip()
+        if raw and not re.fullmatch(r"[0-9a-f]{24,}(?:\.[a-z0-9]+)?", raw, re.I):
+            return raw
+        meta = asset.meta or {}
+        snippet = next(
+            (
+                " ".join(str(v).split())
+                for v in (asset.transcript, meta.get("text"), meta.get("prompt"))
+                if isinstance(v, str) and v.strip()
+            ),
+            "",
+        )
+        if snippet:
+            return snippet if len(snippet) <= 36 else snippet[:35].rstrip() + "…"
+        return None
+
     assets_payload = [
         {
             "id": str(a.id),
             "type": a.type.value if hasattr(a.type, "value") else str(a.type),
-            "title": a.title or a.display_name,
+            "title": _workbench_asset_title(a),
             "file_url": resolve_stored_url(a.file_url) if a.file_url else None,
             "processing_status": (
                 a.processing_status.value

@@ -10,7 +10,7 @@ from app.models.tables import Conversation, Message
 
 def visible_conversation_message_filter():
     """SQL predicate matching visible chat messages (excluding internal activity/forensics/partial rows)."""
-    return or_(
+    return Message.turn_state.is_distinct_from("retracted") & or_(
         Message.intent.is_(None),
         Message.intent["type"].astext.is_(None),
         ~Message.intent["type"].astext.in_(
@@ -55,6 +55,7 @@ async def latest_pending_question(
         select(Message)
         .where(
             Message.conversation_id == conversation_id,
+            Message.turn_state.is_distinct_from("retracted"),
             Message.question.isnot(None),
             Message.answer.is_(None),
         )
@@ -73,6 +74,7 @@ async def get_project_prompt(db: AsyncSession, project_id: UUID) -> str | None:
             Conversation.project_id == project_id,
             Conversation.asset_id.is_(None),
             Message.role == "user",
+            Message.turn_state.is_distinct_from("retracted"),
         )
         .order_by(Conversation.created_at.asc(), Message.seq.asc())
         .limit(1)

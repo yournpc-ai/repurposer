@@ -165,6 +165,7 @@ function WorkbenchStateProbe() {
   const {
     isOpen,
     activeTab,
+    activeArtifact,
     activeArtifactKey,
     openArtifacts,
     selectedAssetId,
@@ -173,6 +174,7 @@ function WorkbenchStateProbe() {
     <div
       data-testid="wb-probe"
       data-open={String(isOpen)}
+      data-section={activeArtifact?.kind === "sounds" ? activeArtifact.section : undefined}
       data-tab={activeTab}
       data-artifact={activeArtifactKey ?? ""}
       data-artifact-count={String(openArtifacts.length)}
@@ -441,7 +443,114 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     fireEvent.click(closeBtn)
     expect(screen.getByTestId("wb-probe").getAttribute("data-open")).toBe("true")
     expect(screen.getByTestId("wb-probe").getAttribute("data-artifact-count")).toBe("0")
-    expect(screen.getByText("workbench.projectFilesHeading")).toBeTruthy()
+    expect(screen.getByText("workbench.home.movies")).toBeTruthy()
+  })
+
+  it("keeps both libraries accessible on an empty Home", () => {
+    render(
+      <WorkbenchProvider projectId="empty" initialData={{ ...sampleWorkbench, compositions: [], assets: [] }} defaultOpen>
+        <WorkbenchStateProbe />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    expect(screen.getByText("workbench.home.empty")).toBeTruthy()
+    expect(screen.getAllByRole("heading", { name: / 0$/ })).toHaveLength(3)
+    for (const section of ["music", "voices"]) {
+      fireEvent.click(screen.getByText("workbench.home." + section))
+      expect(screen.getByTestId("wb-probe").dataset.section).toBe(section)
+      fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+      expect(screen.getByTestId("wb-probe").dataset.artifact).toBe("")
+      expect(screen.getAllByRole("tab")).toHaveLength(1)
+    }
+  })
+
+  it("filters all Home groups before limiting assets and opens audio", () => {
+    const data: WorkbenchData = {
+      ...sampleWorkbench,
+      assets: [
+        ...Array.from({ length: 5 }, (_, i) => ({ ...sampleWorkbench.assets[0], id: String(i), title: "Frame " + i })),
+        { ...sampleWorkbench.assets[0], id: "song", title: "Theme", type: "audio", file_url: "/theme.mp3" },
+      ],
+      documents: [{ kind: "director_script", id: "a", title: "Story", content: "Hello" }],
+    }
+    const { container } = render(
+      <WorkbenchProvider projectId="home" initialData={data} defaultOpen>
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+    expect(screen.getByRole("heading", { name: "workbench.home.assets 6" })).toBeTruthy()
+    expect(screen.queryByText("Theme")).toBeNull()
+    fireEvent.click(screen.getByText("workbench.home.expand"))
+    expect(screen.getByText("Theme")).toBeTruthy()
+    fireEvent.click(screen.getByText("workbench.home.collapse"))
+    const input = screen.getByRole("searchbox")
+    fireEvent.change(input, { target: { value: "missing" } })
+    expect(screen.getByText("workbench.home.noResults")).toBeTruthy()
+    fireEvent.change(input, { target: { value: " THEME " } })
+    expect(screen.queryByText("Story")).toBeNull()
+    expect(screen.getByRole("tabpanel").textContent).not.toContain("旗舰宣传片")
+    fireEvent.click(screen.getByText("Theme"))
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("/theme.mp3")
+  })
+
+  it("switches revisions in place from Home and chat and restores Home with tabs intact", () => {
+    const data: WorkbenchData = {
+      ...sampleWorkbench, compositions: [],
+      documents: [
+        { kind: "director_script", id: "new", title: "Script", content: "New copy" },
+        { kind: "director_script", id: "old", title: "Script", content: "Old copy" },
+      ],
+    }
+    const view = (
+      <WorkbenchProvider projectId="docs" initialData={data} defaultOpen>
+        <AssistantText text="[Earlier](#workbench:document/old) [Image](#workbench:asset/asset-img-1)" hydrated />
+        <WorkbenchPane />
+      </WorkbenchProvider>
+    )
+    const { unmount } = render(view)
+    fireEvent.click(screen.getByRole("button", { name: /Script\s*workbench.home.latest/ }))
+    expect(screen.getByText("New copy")).toBeTruthy()
+    fireEvent.click(screen.getByText("Image"))
+    fireEvent.click(screen.getByText("Earlier"))
+    expect(screen.getByText("Old copy")).toBeTruthy()
+    expect(screen.getAllByRole("tab").map(tab => tab.getAttribute("aria-selected"))).toEqual(["true", "false"])
+    fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+    unmount()
+    render(view)
+    expect(screen.getAllByRole("tab")).toHaveLength(2)
+    expect(screen.getAllByText("Script")).toHaveLength(3)
+    fireEvent.click(screen.getByRole("button", { name: /Script\s*workbench.home.latest/ }))
+    expect(screen.getByText("New copy")).toBeTruthy()
+    expect(screen.getAllByRole("tab")).toHaveLength(2)
+  })
+
+  it("renders a scrollable script flow and preserves unsupported Mermaid as code", () => {
+    const flow = 'flowchart LR\n A["01 开场提问<br/>0:00–0:05"] --> B["02 证据展开<br/>0:05–0:20"]'
+    const branch = 'flowchart TD\n A[One] --> B[Two]\n A --> C'
+    const broken = 'flowchart LR\n A[One] --> B[Two] -->'
+    const prose = "# Title\n\n## Section\n\n### Beat\n\n> Line one\n> Line two\n\n1. **Bold**\n   - *Em* `inline`\n\n---\n\n| A | B |\n|---|---|\n| 1 | 2 |"
+    const content = [prose, ...[flow, branch, broken].map(source => "```mermaid\n" + source + "\n```")].join("\n\n")
+    const data: WorkbenchData = {
+      ...sampleWorkbench, compositions: [], assets: [],
+      documents: [{ kind: "director_script", id: "diagram", title: "Diagram", content }],
+    }
+    const { container } = render(
+      <WorkbenchProvider projectId="diagram" initialData={data} defaultOpen>
+        <AssistantText text={prose} hydrated />
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+    fireEvent.click(screen.getByText("Diagram"))
+    const chain = container.querySelector("[data-script-flow]")
+    expect(chain?.classList.contains("overflow-x-auto")).toBe(true)
+    expect(chain?.querySelectorAll("li")).toHaveLength(2)
+    expect(screen.getByText("01 开场提问")).toBeTruthy()
+    expect(screen.getByText("0:00–0:05")).toBeTruthy()
+    expect(Array.from(container.querySelectorAll("pre code"), el => el.textContent?.trim())).toEqual([branch, broken])
+    for (const selector of ["h1", "h2", "h3", "blockquote", "ol ul", "em", "[data-streamdown=strong]", ".ui-inline-code", "hr", ".ui-th-table"]) {
+      expect(container.querySelectorAll(".ui-markdown " + selector), selector).toHaveLength(2)
+    }
   })
 
   it("opens a saved project script before there is a playable cut, without its chat mounted", async () => {
@@ -462,7 +571,7 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(await screen.findByText("画面从海面开始。")).toBeTruthy()
   })
 
-  it("shows the current film above its script with actual runtime and only its own language notes", () => {
+  it("keeps the overview compact and opens the current film with its own language notes", () => {
     const comp = sampleWorkbench.compositions[0]
     const snapshot: WorkbenchData = {
       ...sampleWorkbench,
@@ -487,11 +596,13 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
       </WorkbenchProvider>,
     )
     fireEvent.click(screen.getByText("Open overview"))
+    expect(container.querySelector("video")).toBeNull()
+    expect(screen.getByRole("heading", { name: "workbench.home.movies 2" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: /开场方案/ })).toBeTruthy()
+    fireEvent.click(screen.getByText("workbench.playOutput"))
     expect(container.querySelector("video")?.getAttribute("src")).toBe("/film.mp4")
     expect(screen.getByText(/workbench.landscape · 英文旁白/)).toBeTruthy()
     expect(screen.queryByText(/中文旁白|14 秒|v2/)).toBeNull()
-    expect(screen.getByRole("button", { name: /开场方案/ })).toBeTruthy()
-    expect(screen.getAllByRole("button", { name: "workbench.openScenes" })).toHaveLength(1)
   })
 
   it("keeps OutputArtifactView video stage non-shrinking and keeps fractional time ranges precise", async () => {

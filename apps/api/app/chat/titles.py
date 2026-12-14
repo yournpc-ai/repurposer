@@ -443,6 +443,11 @@ async def maybe_refine_titles_after_turn(
             llm_client=llm_client,
             timeout=timeout,
         )
+        # A rewind or a new opening can supersede the evidence while the
+        # title request is in flight. Never put the old tool context back.
+        await session.refresh(conv, with_for_update=True)
+        if ctx != conv.context:
+            return None
         updated: dict[str, str] = {}
         if can_upgrade_proj and proj is not None and new_proj:
             proj.title = new_proj

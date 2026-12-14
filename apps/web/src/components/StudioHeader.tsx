@@ -22,7 +22,6 @@ export function StudioHeader() {
   const hasRouteSlot = Boolean(left || actions)
   const showNotifications = !hideNotifications && !onProjectChat
   const desktopPanelOpen = Boolean(workbench?.isOpen)
-  const showDesktopTabs = desktopPanelOpen && (workbench?.openArtifacts.length ?? 0) > 0
 
   return (
     <header
@@ -67,12 +66,10 @@ export function StudioHeader() {
             : undefined
         }
       >
-        {showDesktopTabs ? (
+        {desktopPanelOpen ? (
           <div className="hidden min-w-0 flex-1 items-center md:flex">
             <WorkbenchTabStrip />
           </div>
-        ) : desktopPanelOpen ? (
-          <div className="hidden min-w-0 flex-1 md:block" />
         ) : null}
 
         <div className="flex shrink-0 items-center gap-1.5">

@@ -1,5 +1,6 @@
 "use client"
 
+import { ScriptFlow } from "./ScriptFlow"
 import { StyleFrames } from "@/components/chat/video/StyleFrames"
 import type { RegisteredMarkdownDocument } from "./WorkbenchContext"
 import {
@@ -19,6 +20,9 @@ import {
   Download,
   FileText,
   Film,
+  Home,
+  Mic,
+  Search,
   Image as ImageIcon,
   MessageSquarePlus,
   Music2,
@@ -32,11 +36,12 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
-import { Streamdown } from "streamdown"
+import { Streamdown, type Components } from "streamdown"
 
 import { MediaRegionSelectionOverlay } from "@/components/results/MediaRegionSelectionOverlay"
 import { Popover } from "@/components/ui/popover-clean"
 import { formatMediaTimeMs, formatTimeRange } from "@/lib/mediaRegionSelection"
+import { TextField } from "@/components/ui/text-field-clean"
 import { Button } from "@/components/ui/button-clean"
 import { Dialog } from "@/components/ui/dialog-clean"
 import { EmptyState } from "@/components/ui/empty-state-clean"
@@ -866,10 +871,9 @@ function OutputArtifactView({
   )
 }
 
-function MovieHeading({ version, title, onDetails }: {
+function MovieHeading({ version, title }: {
   version?: WorkbenchVersion
   title: string
-  onDetails?: () => void
 }) {
   const { t } = useTranslation()
   const { documents } = useWorkbench()
@@ -892,7 +896,6 @@ function MovieHeading({ version, title, onDetails }: {
         <h3 className="truncate text-sm font-medium">{title}</h3>
         {specs.length > 0 && <p className="mt-1 text-xs text-muted-foreground">{specs.join(" · ")}</p>}
       </div>
-      {onDetails && <Button size="sm" variant="ghost" onClick={onDetails}>{t("workbench.openScenes")}</Button>}
     </div>
   )
 }
@@ -900,9 +903,7 @@ function MovieHeading({ version, title, onDetails }: {
 function VersionArtifactView({
   versionId,
   initialStartSeconds,
-  onDetails,
 }: {
-  onDetails?: (seconds: number) => void
   versionId: string
   initialStartSeconds?: number
   initialEndSeconds?: number
@@ -956,7 +957,7 @@ function VersionArtifactView({
   )
 
   useEffect(() => {
-    if (onDetails || !selectedId || emptyTimeline || !runtimeMatchesSelected) return
+    if (!selectedId || emptyTimeline || !runtimeMatchesSelected) return
     const abort = new AbortController()
     void apiFetch(`/api/v1/chat/video/versions/${selectedId}/storyboard`, {
       toast: false,
@@ -971,7 +972,7 @@ function VersionArtifactView({
       })
       .catch(() => {})
     return () => abort.abort()
-  }, [selectedId, emptyTimeline, runtimeMatchesSelected, onDetails])
+  }, [selectedId, emptyTimeline, runtimeMatchesSelected])
 
   const storyboardData =
     storyboardLoaded && storyboardLoaded.versionId === selectedId
@@ -1044,11 +1045,10 @@ function VersionArtifactView({
     matchingOutput?.composition_version_id === activeVersion.version_id
 
   return (
-    <div className={cn("flex flex-col gap-3", onDetails ? "shrink-0" : "flex-1 overflow-y-auto p-4 thin-scroll")}>
+    <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 thin-scroll">
       <MovieHeading
         title={activeVersion.compositionName}
         version={activeVersion}
-        onDetails={onDetails && (() => onDetails(currentTime))}
       />
 
       {/* Main Live Draft Stage */}
@@ -1094,7 +1094,7 @@ function VersionArtifactView({
       </div>
 
       {/* Quick Actions */}
-      {!onDetails && matchingOutput ? (
+      {matchingOutput ? (
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-xs">
           <Button
             size="sm"
@@ -1114,7 +1114,7 @@ function VersionArtifactView({
         </div>
       ) : null}
 
-      {!onDetails && <SceneBreakdownSection
+      <SceneBreakdownSection
         title={activeVersion.compositionName}
         durationSeconds={
           storyboardData?.storyboard?.duration_seconds ??
@@ -1128,7 +1128,7 @@ function VersionArtifactView({
           setSeekTarget({ seconds, nonce: Date.now() })
         }}
         onCiteScene={handleCiteScene}
-      />}
+      />
     </div>
   )
 }
@@ -1147,32 +1147,16 @@ function MarkdownArtifactView({
     [content],
   )
 
-  const markdownComponents = useMemo(
+  const markdownComponents = useMemo<Components>(
     () => ({
-      code: ({
-        children,
-        className,
-        ...rest
-      }: React.ComponentPropsWithoutRef<"code">) => {
-        const isBlock = Boolean(className && /\blanguage-/.test(className))
-        if (isBlock) {
-          return (
-            <code className={className} {...rest}>
-              {children}
-            </code>
-          )
+      code: ({ children, className, node: _node, ...rest }) => {
+        if (className === "language-mermaid" && typeof children === "string") {
+          return <ScriptFlow source={children} />
         }
-        return (
-          <code
-            className={cn(
-              "mx-0.5 inline-flex items-center rounded-[5px] border border-border/50 bg-muted/45 px-1.5 py-[0.5px] font-mono text-[0.82em] font-normal leading-[1.35] text-foreground/85",
-              className,
-            )}
-            {...rest}
-          >
-            {children}
-          </code>
-        )
+        if ("data-block" in rest || className?.includes("language-")) {
+          return <pre className="overflow-x-auto rounded-lg bg-muted/45 p-3 text-xs thin-scroll"><code className={className}>{children}</code></pre>
+        }
+        return <code className="ui-inline-code" {...rest}>{children}</code>
       },
       table: ({
         children,
@@ -1288,19 +1272,7 @@ function MarkdownArtifactView({
         </Button>
       </div>
       <div className="flex-1 overflow-y-auto px-7 py-6 thin-scroll">
-        <article
-          className={cn(
-            "ui-th-message max-w-none text-[14px] leading-[1.75] text-foreground/90",
-            "[&_h1]:mb-3 [&_h1]:pr-20 [&_h1]:text-[20px] [&_h1]:leading-[1.32] [&_h1]:font-semibold [&_h1]:tracking-[-0.02em] [&_h1]:text-foreground",
-            "[&_h2]:mt-7 [&_h2]:mb-2.5 [&_h2]:text-[16px] [&_h2]:leading-[1.38] [&_h2]:font-semibold [&_h2]:tracking-[-0.015em] [&_h2]:text-foreground",
-            "[&_h3]:mt-5 [&_h3]:mb-2 [&_h3]:text-[14.5px] [&_h3]:leading-[1.42] [&_h3]:font-semibold [&_h3]:text-foreground",
-            "[&_strong]:font-semibold [&_strong]:text-foreground",
-            "[&_blockquote]:my-3.5 [&_blockquote]:border-l-[3px] [&_blockquote]:border-border/80 [&_blockquote]:pl-4 [&_blockquote]:py-0.5 [&_blockquote]:text-[13.5px] [&_blockquote]:leading-[1.7] [&_blockquote]:text-muted-foreground",
-            "[&_hr]:my-6 [&_hr]:border-subtle/80",
-            "[&_ul]:my-2 [&_ul]:space-y-1.5 [&_ol]:my-2 [&_ol]:space-y-1.5",
-            "[&_ul_ul]:mt-1.5 [&_ul_ul]:space-y-1.5",
-          )}
-        >
+        <article className="ui-th-message ui-markdown max-w-none text-[14px] leading-[1.75] text-foreground/90 [&_h1]:pr-20">
           {!hasLeadingH1 ? <h1>{title}</h1> : null}
           {subtitle && !content.includes(subtitle) ? (
             <p className="-mt-1 mb-2 text-xs text-muted-foreground">{subtitle}</p>
@@ -1393,6 +1365,16 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
     },
     [activeItem, citeMention, region, t],
   )
+
+  const audio = workbench?.assets.find(asset => asset.id === assetId && asset.type === "audio")
+  if (audio?.file_url) {
+    return (
+      <div className="space-y-3 p-4">
+        <h3 className="truncate text-sm font-medium">{audio.title || t("workbench.chip.asset")}</h3>
+        <audio className="w-full" src={audio.file_url} controls preload="metadata" />
+      </div>
+    )
+  }
 
   if (!activeItem) {
     return (
@@ -1724,56 +1706,214 @@ export function WorkbenchTabStrip({ className }: { className?: string }) {
   const { t } = useTranslation()
   const ctx = useOptionalWorkbench()
   const resolveArtifactLabel = useResolveArtifactLabel()
-  if (!ctx || ctx.openArtifacts.length === 0) return null
+  if (!ctx) return null
   const { openArtifacts, activeArtifact, activateArtifact, closeArtifact } = ctx
 
   return (
     <div
-      role="tablist"
-      aria-label={t("workbench.title")}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1 no-scrollbar",
+        "flex min-w-0 flex-1 items-center gap-1 py-1",
         className,
       )}
     >
-      {openArtifacts.map((artifact) => {
-        const selected = artifact.key === activeArtifact?.key
-        const label = resolveArtifactLabel(artifact)
-        return (
-          <div
-            key={artifact.key}
-            className={cn(
-              "group flex h-7 max-w-[180px] shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors",
-              selected
-                ? "border-border/70 bg-[var(--panel,var(--card))] font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
-                : "border-transparent text-muted-foreground hover:bg-accent/70 hover:text-foreground",
-            )}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onClick={() => activateArtifact(artifact.key)}
-              title={label}
-              className="flex min-w-0 items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+      <button type="button" aria-label={t("workbench.home.title")} title={t("workbench.home.title")}
+        aria-pressed={!activeArtifact} onClick={() => activateArtifact(null)}
+        className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent aria-pressed:bg-accent aria-pressed:text-foreground">
+        <Home className="size-4" />
+      </button>
+      <div role="tablist" aria-label={t("workbench.title")} className="flex min-w-0 gap-1 overflow-x-auto no-scrollbar">
+        {openArtifacts.map((artifact) => {
+          const selected = artifact.key === activeArtifact?.key
+          const label = resolveArtifactLabel(artifact)
+          return (
+            <div
+              key={artifact.key}
+              className={cn(
+                "group flex h-7 max-w-[180px] shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors",
+                selected
+                  ? "border-border/70 bg-[var(--panel,var(--card))] font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
+                  : "border-transparent text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+              )}
             >
-              {artifactTabIcon(artifact)}
-              <span className="truncate">{label}</span>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => activateArtifact(artifact.key)}
+                title={label}
+                className="flex min-w-0 items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                {artifactTabIcon(artifact)}
+                <span className="truncate">{label}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={t("workbench.closeTab", { title: label })}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  closeArtifact(artifact.key)
+                }}
+                className="ml-0.5 rounded-sm p-0.5 text-muted-foreground opacity-60 transition-opacity hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function WorkbenchHome() {
+  const { t } = useTranslation()
+  const { workbench, documents, openArtifact } = useWorkbench()
+  const [query, setQuery] = useState("")
+  const [expanded, setExpanded] = useState(false)
+  const search = query.trim().toLowerCase()
+  type Entry = {
+    label: string
+    artifact: WorkbenchArtifact
+    meta?: string
+    icon?: React.ReactNode
+    badge?: string
+    frameId?: string
+  }
+  const movies: Entry[] = []
+  const scripts: Entry[] = []
+  const assets: Entry[] = []
+  const outputs = (workbench?.outputs ?? []).filter(out => out.type === "video" && resolveOutputVideoUrl(out))
+  for (const [i, out] of outputs.entries()) {
+    const comp = workbench?.compositions.find(c => c.composition_id === out.composition_id)
+    const title = comp?.name || t("workbench.chip.output")
+    movies.push({
+      label: title + " · MP4" + (outputs.length > 1 ? " #" + (outputs.length - i) : ""),
+      artifact: { key: `output:${out.id}`, kind: "output", outputId: out.id, title },
+    })
+  }
+  let latest: Entry | undefined
+  for (const comp of workbench?.compositions ?? []) {
+    const head = comp.versions.find(v => v.version_id === comp.current_version_id) ?? comp.versions[0]
+    if (!head || head.duration_seconds <= 0) continue
+    const title = comp.name || t("workbench.tabs.player")
+    const draft: Entry = {
+      label: title,
+      meta: t("workbench.movieDuration", { seconds: Math.round(head.duration_seconds * 10) / 10 }),
+      artifact: { key: `version:${head.version_id}`, kind: "version", versionId: head.version_id, title },
+    }
+    // Prefer the current cut over an export from a previous edit.
+    latest ??= movies[outputs.findIndex(out => out.composition_version_id === head.version_id)] ?? draft
+    movies.push(draft)
+  }
+  latest ??= movies[0]
+
+  const frames = new Set<string>()
+  const revisions = Array.from(documents?.values() ?? [])
+  for (const doc of revisions) {
+    const artifact = { ...doc, key: `document:${doc.id}`, kind: "markdown" } as const
+    scripts.push({
+      label: doc.title,
+      artifact,
+      meta: doc.subtitle,
+      badge: scripts.length ? "#" + (revisions.length - scripts.length) : t("workbench.home.latest"),
+    })
+    for (const frame of doc.frames ?? []) {
+      if (frames.has(frame.snapshot_id)) continue
+      frames.add(frame.snapshot_id)
+      assets.push({
+        frameId: frame.snapshot_id,
+        label: frame.intent || doc.title,
+        meta: t("mentions.types.proposal_frame"),
+        icon: <ImageIcon className="size-3.5" />,
+        artifact,
+      })
+    }
+  }
+  for (const asset of workbench?.assets ?? []) {
+    if (!asset.file_url || !(
+      ["image", "video", "audio", "web_page"].includes(asset.type) ||
+      /\.(png|jpe?g|webp|gif)(\?|$)/i.test(asset.file_url)
+    )) continue
+    const title = asset.title || t("workbench.chip.asset")
+    const Icon = asset.type === "audio" ? Music2 : asset.type === "video" ? VideoIcon : ImageIcon
+    assets.push({
+      label: title,
+      icon: <Icon className="size-3.5" />,
+      artifact: { key: `asset:${asset.id}`, kind: "asset", assetId: asset.id, title },
+    })
+  }
+
+  const groups = [
+    { title: t("workbench.home.movies"), items: movies },
+    { title: t("workbench.home.scripts"), items: scripts },
+    { title: t("workbench.home.assets"), items: assets },
+  ].map(group => ({
+    ...group,
+    matches: group.items.filter(item => item.label.toLowerCase().includes(search)),
+  }))
+  const row = "flex min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left text-[13px] hover:bg-accent/70 focus-visible:outline-ring"
+  const heading = "mb-1 flex items-center gap-2 px-2 text-xs font-medium text-muted-foreground"
+  return (
+    <div className="flex-1 space-y-5 overflow-y-auto p-4 thin-scroll">
+      <TextField
+        type="search"
+        prefix={<Search className="size-4" />}
+        placeholder={t("workbench.home.search")}
+        aria-label={t("workbench.home.search")}
+        value={query}
+        onChange={event => { setQuery(event.target.value); setExpanded(false) }}
+      />
+      {!search && (
+        <section>
+          <h2 className={heading}>{t("workbench.home.quick")}</h2>
+          {latest && (
+            <button type="button" className={cn(row, "w-full")} onClick={() => openArtifact(latest.artifact)}>
+              <Play className="size-3.5 shrink-0" />
+              <span className="flex-1 truncate">{latest.label}</span>
+              <span className="text-xs text-muted-foreground">
+                {t(latest.artifact.kind === "output" ? "workbench.playOutput" : "workbench.playPreview")}
+              </span>
             </button>
-            <button
-              type="button"
-              aria-label={t("workbench.closeTab", { title: label })}
-              onClick={(e) => {
-                e.stopPropagation()
-                closeArtifact(artifact.key)
-              }}
-              className="ml-0.5 rounded-sm p-0.5 text-muted-foreground opacity-60 transition-opacity hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <X className="size-3" />
-            </button>
+          )}
+          <div className="grid grid-cols-2 gap-1">
+            {(["music", "voices"] as const).map(section => (
+              <button key={section} type="button" className={row}
+                onClick={() => openArtifact({ key: "sounds", kind: "sounds", section })}>
+                {section === "music" ? <Music2 className="size-4" /> : <Mic className="size-4" />}
+                {t(`workbench.home.${section}`)}
+              </button>
+            ))}
           </div>
-        )
-      })}
+        </section>
+      )}
+      {groups.map(({ title, items, matches }) => (
+        <section key={title}>
+          <h2 className={heading}>
+            {title}{" "}
+            <span className="rounded bg-muted/60 px-1.5 text-[11px] tabular-nums">{matches.length}</span>
+          </h2>
+          {(items === assets && !expanded ? matches.slice(0, 5) : matches).map(({ label, artifact, meta, icon, badge, frameId }) => (
+            <button key={frameId ?? artifact.key} type="button" title={label}
+              className={cn(row, "w-full")} onClick={() => openArtifact(artifact)}>
+              <span className="shrink-0 text-muted-foreground">{icon ?? artifactTabIcon(artifact)}</span>
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              {meta && <span className="max-w-[40%] truncate text-xs text-muted-foreground">{meta}</span>}
+              {badge && <span className="text-xs text-muted-foreground">{badge}</span>}
+            </button>
+          ))}
+          {items === assets && matches.length > 5 && (
+            <button type="button" aria-expanded={expanded} className="px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setExpanded(!expanded)}>
+              {t(expanded ? "workbench.home.collapse" : "workbench.home.expand")}
+            </button>
+          )}
+        </section>
+      ))}
+      {groups.every(group => !group.matches.length) && (
+        <p className="px-2 text-xs leading-relaxed text-muted-foreground">
+          {t(search ? "workbench.home.noResults" : "workbench.home.empty")}
+        </p>
+      )}
     </div>
   )
 }
@@ -1792,11 +1932,8 @@ export function WorkbenchPane({
   const {
     isOpen,
     closeWorkbench,
-    openArtifacts,
     activeArtifact,
-    openArtifact,
     workbench,
-    documents,
     paneWidth: width,
     setPaneWidth: setWidth,
   } = useWorkbench()
@@ -1855,130 +1992,11 @@ export function WorkbenchPane({
     window.addEventListener("pointerup", onUp)
   }
 
-  const { featured, files: availableItems } = useMemo(() => {
-    const items: {
-      key: string
-      label: string
-      meta?: string
-      icon: React.ReactNode
-      artifact: WorkbenchArtifact
-    }[] = []
-    const playableOutputs = (workbench?.outputs ?? []).filter((o) =>
-      Boolean(resolveOutputVideoUrl(o)),
-    )
-    for (let i = 0; i < playableOutputs.length; i += 1) {
-      const out = playableOutputs[i]
-      const comp = workbench?.compositions.find(
-        (c) => c.composition_id === out.composition_id,
-      )
-      const label = comp?.name
-        ? playableOutputs.length > 1
-          ? `${comp.name} · MP4 #${playableOutputs.length - i}`
-          : `${comp.name} · MP4`
-        : `${t("workbench.chip.output")} #${playableOutputs.length - i}`
-      items.push({
-        key: `output:${out.id}`,
-        label,
-        meta: "MP4",
-        icon: <Play className="size-3.5 shrink-0 text-muted-foreground" />,
-        artifact: {
-          key: `output:${out.id}`,
-          kind: "output",
-          outputId: out.id,
-          title: label,
-        },
-      })
-    }
-
-    for (const comp of workbench?.compositions ?? []) {
-      const head =
-        comp.versions.find((v) => v.version_id === comp.current_version_id) ??
-        comp.versions[0]
-      if (!head || head.duration_seconds <= 0) continue
-      const title = comp.name || t("workbench.tabs.player")
-      items.push({
-        key: `version:${head.version_id}`,
-        label: title,
-        meta: t("workbench.movieDuration", { seconds: Math.round(head.duration_seconds * 10) / 10 }),
-        icon: <Film className="size-3.5 shrink-0 text-muted-foreground" />,
-        artifact: {
-          key: `version:${head.version_id}`,
-          kind: "version",
-          versionId: head.version_id,
-          title,
-        },
-      })
-    }
-
-    const hasMovie = items.length > 0
-    const scripts = Array.from(documents?.values() ?? [])
-    for (const doc of scripts) {
-      const key = `document:${doc.id}`
-      const sameTitle = scripts.filter((item) => item.title === doc.title)
-      const revision = sameTitle.length > 1 ? ` · #${sameTitle.length - sameTitle.indexOf(doc)}` : ""
-      items.push({
-        key,
-        label: doc.title + revision,
-        meta: hasMovie ? undefined : doc.subtitle,
-        icon: <FileText className="size-4 shrink-0 text-muted-foreground" />,
-        artifact: { key, kind: "markdown", ...doc },
-      })
-    }
-
-    const visualAssets = (workbench?.assets ?? []).filter(
-      (a) =>
-        a.file_url &&
-        (a.type === "image" ||
-          a.type === "video" ||
-          a.type === "web_page" ||
-          /\.(png|jpe?g|webp|gif)(\?|$)/i.test(a.file_url)),
-    )
-    for (const asset of visualAssets) {
-      const label = asset.title || t("workbench.chip.asset")
-      items.push({
-        key: `asset:${asset.id}`,
-        label,
-        icon: <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />,
-        artifact: {
-          key: `asset:${asset.id}`,
-          kind: "asset",
-          assetId: asset.id,
-          title: label,
-        },
-      })
-    }
-
-    // Feature the current cut. An older export is still available in the list.
-    const firstCut = items.find(item => item.artifact.kind === "version")?.artifact
-    const headId = firstCut?.kind === "version" ? firstCut.versionId : null
-    const output = playableOutputs.find(out => !headId || out.composition_version_id === headId)
-    if (output) {
-      const comp = workbench?.compositions.find(c => c.composition_id === output.composition_id)
-      const version = comp?.versions.find(v => v.version_id === output.composition_version_id)
-      return {
-        featured: { output, version, name: comp?.name },
-        files: items.filter(item => item.key !== `output:${output.id}` && item.key !== firstCut?.key),
-      }
-    }
-    return {
-      featured: firstCut?.kind === "version" ? firstCut : null,
-      files: items.filter(item => item.key !== firstCut?.key),
-    }
-  }, [documents, workbench, t])
-
-  const showInternalTabBar = mobile || (!tabsInHeader && openArtifacts.length > 0)
-
   const paneContent = (
     <div className="flex h-full min-h-0 flex-col bg-transparent">
-      {showInternalTabBar ? (
+      {mobile || !tabsInHeader ? (
         <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-subtle px-2.5">
-          {openArtifacts.length > 0 ? (
-            <WorkbenchTabStrip />
-          ) : (
-            <span className="flex-1 truncate px-1 text-xs font-medium text-foreground">
-              {t("workbench.title")}
-            </span>
-          )}
+          <WorkbenchTabStrip />
           {mobile ? (
             <IconButton
               size="sm"
@@ -1998,75 +2016,7 @@ export function WorkbenchPane({
         role="tabpanel"
       >
         {!activeArtifact ? (
-          featured || availableItems.length > 0 ? (
-            <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-5 thin-scroll">
-              {featured && ("output" in featured ? (
-                <div className="flex shrink-0 flex-col gap-3">
-                  <MovieHeading
-                    title={featured.name || t("workbench.player.outputMode")}
-                    version={featured.version}
-                    onDetails={() => openArtifact({ key: `output:${featured.output.id}`, kind: "output", outputId: featured.output.id })}
-                  />
-                  <video
-                    className="max-h-[52svh] w-full rounded-lg bg-black"
-                    src={resolveOutputVideoUrl(featured.output) ?? undefined}
-                    poster={resolveOutputPosterUrl(featured.output) ?? undefined}
-                    controls playsInline preload="metadata"
-                  />
-                </div>
-              ) : (
-                <VersionArtifactView
-                  key={featured.versionId}
-                  versionId={featured.versionId}
-                  onDetails={(startSeconds) => openArtifact({ ...featured, startSeconds, pinned: false })}
-                />
-              ))}
-              {availableItems.length > 0 && <h2 className="text-sm font-medium text-foreground">
-                {t("workbench.projectFilesHeading")}
-              </h2>}
-              <div className="flex shrink-0 flex-col gap-2">
-                {availableItems.map(({ key, artifact, icon, label, meta }, index) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => openArtifact(artifact)}
-                    className="flex flex-col items-center overflow-hidden rounded-xl border border-subtle bg-card text-left text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    {index === 0 && !featured && artifact.kind === "markdown" && (
-                      <StyleFrames frames={artifact.frames?.slice(0, 1)} surface="cover" />
-                    )}
-                    <span className="flex w-full items-center gap-3 px-3.5 py-3">
-                      {icon}
-                      <span className="flex min-w-0 flex-1 flex-col gap-1">
-                        <span className="break-words text-[13px] font-medium">{label}</span>
-                        {meta ? <span className="text-xs text-muted-foreground">{meta}</span> : null}
-                      </span>
-                      <span className="shrink-0 text-xs font-medium text-primary">
-                        {artifact.kind === "markdown"
-                          ? t(artifact.review_scope === "style" ? "workbench.viewFrames" : "workbench.readScript")
-                          : artifact.kind === "version" ? t("workbench.playPreview")
-                          : artifact.kind === "output" ? t("workbench.playOutput")
-                          : t("workbench.viewAsset")}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center p-8">
-              <div className="flex w-full max-w-[300px] flex-col items-center gap-5">
-                <div className="space-y-1.5 text-center">
-                  <p className="text-[13px] font-medium text-foreground">
-                    {t("workbench.emptyStageTitle")}
-                  </p>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {t("workbench.emptyStageText")}
-                  </p>
-                </div>
-              </div>
-            </div>
-          )
+          <WorkbenchHome />
         ) : activeArtifact.kind === "output" ? (
           <OutputArtifactView
             outputId={activeArtifact.outputId}

@@ -184,6 +184,13 @@ def _watch_label(zh, name=None):
     return "观看预览" if zh else "Watch preview"
 
 
+def _details_label(zh, name=None):
+    title = re.sub(r"[\[\]\\*_`\r\n]+", " ", str(name or "")).strip()
+    if title:
+        return f"{title} 详情" if zh else f"{title} details"
+    return "视频详情" if zh else "Video details"
+
+
 def draft_link(version, zh):
     label = _watch_label(zh, (getattr(version, "settings", None) or {}).get("name"))
     return f"[{label}](#workbench:version/{version.id})"
@@ -243,7 +250,7 @@ async def attach_workbench_link(turn, message, *, completed):
         file_pending = False
         playback = {"kind": "output", "id": str(delivered["output_id"])}
         target = f"#workbench:output/{delivered['output_id']}"
-        label = _watch_label(zh, title) if title else ("观看成片" if zh else "Watch video")
+        label = _details_label(zh, title)
         link = f"[{label}]({target})"
     else:
         if not (recent or any(not r["focused"] for r in reviews) or failed or file_pending):
@@ -325,7 +332,11 @@ async def attach_workbench_link(turn, message, *, completed):
     # become the destination for this delivery.
     content = re.sub(
         r"\[([^\]\n]+)\]\((#workbench:(?:version|output|storyboard)/[^)\s]+)\)",
-        lambda m: link if m[2] == target else (m[0] if m[2].split("?")[0] == target else ""),
+        lambda m: (
+            m[0]
+            if m[2] == target and delivered.get("delivered_to_chat") and m[1].strip()
+            else (link if m[2] == target else (m[0] if m[2].split("?")[0] == target else ""))
+        ),
         message.content or "",
     )
     if completed:
@@ -369,6 +380,7 @@ async def _saved_edit_reply(db, opening, reason, edits, zh):
         .join(Conversation, Conversation.id == Message.conversation_id)
         .where(
             Message.conversation_id == opening.conversation_id, Message.role == "assistant",
+            Message.turn_state.is_distinct_from("retracted"),
             or_(Message.seq < opening.seq, Message.turn_id == opening.id),
             func.coalesce(Message.intent["delivered_version"], Message.intent["reviewed_version"])
             == Output.render_spec["provenance"],

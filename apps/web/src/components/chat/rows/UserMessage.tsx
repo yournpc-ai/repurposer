@@ -43,6 +43,24 @@ function assetFilename(fileUrl: string | null): string {
   return fileUrl.split("/").pop() || fileUrl
 }
 
+export function UndoMessageButton({ onUndo }: { onUndo?: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <Tooltip content={onUndo ? t("chat.userActions.undo") : t("chat.rewind.blocked")} side="bottom">
+      <span className="inline-flex">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          disabled={!onUndo}
+          icon={<Undo2 className="size-3.5" />}
+          label={t("chat.userActions.undo")}
+          onClick={onUndo}
+        />
+      </span>
+    </Tooltip>
+  )
+}
+
 export function UserBubble({
   text,
   assets,
@@ -143,7 +161,7 @@ export function UserBubble({
           className={cn(
             "flex items-center justify-end gap-0.5 text-muted-foreground transition-opacity duration-150",
             !copied &&
-              "opacity-0 group-hover/user-msg:opacity-100 group-has-[:focus-visible]/user-msg:opacity-100",
+              "opacity-0 pointer-coarse:opacity-100 group-hover/user-msg:opacity-100 group-has-[:focus-visible]/user-msg:opacity-100",
           )}
         >
           {relativeTime ? (
@@ -165,21 +183,7 @@ export function UserBubble({
               />
             </Tooltip>
           ) : null}
-          <Tooltip
-            content={onUndo ? t("chat.userActions.undo") : t("chat.userActions.undoSoon")}
-            side="bottom"
-          >
-            <span className="inline-flex">
-              <IconButton
-                size="sm"
-                variant="ghost"
-                disabled={!onUndo}
-                icon={<Undo2 className="size-3.5" />}
-                label={onUndo ? t("chat.userActions.undo") : t("chat.userActions.undoSoon")}
-                onClick={onUndo}
-              />
-            </span>
-          </Tooltip>
+          <UndoMessageButton onUndo={onUndo} />
         </div>
       ) : null}
     </div>

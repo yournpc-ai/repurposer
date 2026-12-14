@@ -1,23 +1,30 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { cleanup, render, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { notifyConversationsChanged, setConversationBusy, setConversationPendingQuestion } from "@/lib/workbench"
+import en from "@/lib/i18n/locales/en"
 import { ThinkingState } from "./thinking-state-clean"
 import { ProjectConversationsTree, useSidebarProjects } from "@/components/project/ProjectConversationsTree"
 
-const { listConversationsMock } = vi.hoisted(() => ({
+const { listConversationsMock, apiFetchMock, navigate } = vi.hoisted(() => ({
   listConversationsMock: vi.fn(),
+  apiFetchMock: vi.fn(async () => ({ ok: true, json: async (): Promise<unknown[]> => [] })),
+  navigate: vi.fn(),
 }))
 
+vi.mock("@/lib/api", () => ({ apiFetch: apiFetchMock }))
+
 vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigate,
 }))
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, args?: { count?: number }) =>
+      key === "conversations.showMore" ? en.conversations.showMore.replace("{{count}}", String(args?.count)) : key,
   }),
 }))
 
@@ -39,6 +46,8 @@ vi.mock("@/lib/workbench", async () => {
 afterEach(() => {
   cleanup()
   listConversationsMock.mockReset()
+  apiFetchMock.mockReset()
+  navigate.mockReset()
 })
 
 const FORBIDDEN_BLUE_GREEN_PATTERNS = [
@@ -57,9 +66,13 @@ const FORBIDDEN_BLUE_GREEN_PATTERNS = [
   /\btext-emerald-\d+/,
 ]
 
-function TestProjectTree({ activeConversationId }: { activeConversationId: string }) {
-  const tree = useSidebarProjects("proj-1", false, true)
-  return <ProjectConversationsTree tree={tree} projectId="proj-1" activeConversationId={activeConversationId} />
+function TestProjectTree({ activeConversationId, projectId = "proj-1", collapsed = false }: {
+  activeConversationId: string
+  projectId?: string
+  collapsed?: boolean
+}) {
+  const tree = useSidebarProjects(projectId, collapsed, true)
+  return <ProjectConversationsTree tree={tree} projectId={projectId} activeConversationId={activeConversationId} collapsed={collapsed} />
 }
 
 describe("Studio monochrome UI contract", () => {
@@ -159,6 +172,135 @@ describe("Studio monochrome UI contract", () => {
     for (const pattern of FORBIDDEN_BLUE_GREEN_PATTERNS) {
       expect(decisionCardSource).not.toMatch(pattern)
     }
+  })
+
+  it("shows working chats once above idle folders, including unopened projects beyond the fold", async () => {
+    const projects = Array.from({ length: 8 }, (_, i) => ({ id: `p${i+1}`, title: `Project ${i+1}` }))
+    apiFetchMock.mockResolvedValue({ ok: true, json: async () => projects })
+    listConversationsMock.mockImplementation(async (project_id: string) => {
+      const chat = (title: string, session_state: string) => ({
+        id: title, project_id, title, session_state, has_active_job: false,
+        message_count: 1, created_at: new Date().toISOString(),
+      })
+      if (project_id === "p7") return [chat("Export", "working")]
+      if (project_id === "p8") return [
+        chat("Preview", "working"), chat("Waiting", "awaiting_input"),
+        chat("Script", "awaiting_approval"), chat("Stopped", "failed"),
+      ]
+      return [chat("Draft " + project_id, "idle")]
+    })
+    const view = render(<TestProjectTree projectId="p8" activeConversationId="Script" />)
+    const running = within(await view.findByRole("region", { name: "conversations.running" }))
+    expect(await running.findByText("Export")).toBeTruthy()
+    expect(running.getByText("Preview")).toBeTruthy()
+    expect(running.getAllByTitle("conversations.activeJob")).toHaveLength(2)
+    expect(view.getAllByText("Preview")).toHaveLength(1)
+    expect(view.queryByText("Project 7")).toBeNull()
+    expect(view.getByRole("heading", { name: "conversations.idle" })).toBeTruthy()
+    expect(view.getByLabelText("conversations.awaitingInput")).toBeTruthy()
+    expect(view.getByText("Script").closest("button")?.getAttribute("aria-current")).toBe("page")
+    for (const title of ["Script", "Stopped"]) {
+      const button = view.getByText(title).closest("button")!
+      expect(button.textContent).toBe(title + "now")
+      expect(button.querySelector("svg")).toBeNull()
+    }
+
+    fireEvent.click(running.getByText("Export"))
+    expect(navigate).toHaveBeenCalledWith({ to: "/projects/$id", params: { id: "p7" }, search: { c: "Export" } })
+    const folders = () => view.getAllByText(/^Project \d+$/).map(node => node.textContent)
+    expect(folders()).toEqual(["Project 1", "Project 2", "Project 3", "Project 4", "Project 8"])
+    const toggle = view.getByRole("button", { name: "Show 2 More" })
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    fireEvent.click(toggle)
+    expect(folders()).toEqual(["Project 1", "Project 2", "Project 3", "Project 4", "Project 5", "Project 6", "Project 8"])
+    fireEvent.click(view.getByText("Project 6"))
+    expect(view.getByText("Draft p6")).toBeTruthy()
+    fireEvent.click(view.getByRole("button", { name: "conversations.showLess" }))
+    expect(view.queryByText("Draft p6")).toBeNull()
+    expect(view.getByText("Script")).toBeTruthy()
+    fireEvent.click(view.getByText("conversations.viewAllProjects"))
+    expect(navigate).toHaveBeenLastCalledWith({ to: "/projects" })
+  })
+
+  it("keeps the 48px rail as folder shortcuts without grouping or a five-project limit", async () => {
+    const projects = Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, title: `Folder ${i}` }))
+    apiFetchMock.mockResolvedValue({ ok: true, json: async () => projects })
+    const view = render(<TestProjectTree projectId="p6" activeConversationId="current" collapsed />)
+    await waitFor(() => expect(view.getAllByRole("button", { name: /^Folder/ })).toHaveLength(7))
+    expect(listConversationsMock).not.toHaveBeenCalled()
+    expect(view.queryByRole("heading")).toBeNull()
+    expect(view.queryByText(/Show .* More/)).toBeNull()
+    fireEvent.click(view.getByLabelText("Folder 5"))
+    expect(navigate).toHaveBeenCalledWith({ to: "/projects/$id", params: { id: "p5" } })
+  })
+
+  it("returns a background conversation to its folder when the server reports completion", async () => {
+    const chat = { id: "background", project_id: "proj-1", title: "Final cut", message_count: 1,
+      created_at: new Date().toISOString(), has_active_job: false }
+    listConversationsMock.mockResolvedValueOnce([{ ...chat, session_state: "working" }])
+      .mockResolvedValueOnce([{ ...chat, session_state: "idle" }])
+    vi.useFakeTimers()
+    try {
+      const view = render(<TestProjectTree activeConversationId="other" />)
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(view.getByRole("heading", { name: "conversations.running" })).toBeTruthy()
+      await act(() => vi.advanceTimersByTimeAsync(15_000))
+      expect(view.queryByText("conversations.running")).toBeNull()
+      expect(view.getByText("Final cut")).toBeTruthy()
+      expect(view.queryByTitle("conversations.activeJob")).toBeNull()
+      expect(view.queryByText(/Show .* More/)).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      expect(listConversationsMock).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps resting states calm with timestamps while honoring live input and busy indicators", async () => {
+    const id = "conv-calm"
+    listConversationsMock.mockResolvedValueOnce([{
+      id, project_id: "proj-1", title: "Draft", message_count: 3, has_active_job: false,
+      session_state: "awaiting_approval", created_at: new Date().toISOString(),
+    }])
+    const { container } = render(<TestProjectTree activeConversationId="other" />)
+    await waitFor(() => expect(container.textContent).toContain("Draft"))
+    expect(container.textContent).not.toContain("conversations.running")
+    expect(container.querySelector('[data-slot="awaiting-approval-indicator"]')).toBeNull()
+    expect(container.querySelector('[data-slot="failed-indicator"]')).toBeNull()
+
+    act(() => setConversationPendingQuestion("proj-1", id, true))
+    expect(container.querySelector('[data-slot="awaiting-input-indicator"]')).toBeTruthy()
+    act(() => setConversationBusy("proj-1", id, true))
+    expect(container.textContent).toContain("conversations.running")
+    expect(container.querySelector('[title="conversations.activeJob"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="awaiting-input-indicator"]')).toBeNull()
+    act(() => {
+      setConversationBusy("proj-1", id, false, { markCompleted: false })
+      setConversationPendingQuestion("proj-1", id, false)
+    })
+    expect(container.textContent).not.toContain("conversations.running")
+    expect(container.textContent).toContain("Draft")
+    expect(container.querySelector('[data-slot="awaiting-input-indicator"]')).toBeNull()
+  })
+
+  it("marks a later idle update unread only away from the conversation and clears it on click", async () => {
+    const conv = {
+      id: "seen", project_id: "proj-1", title: "Background cut", message_count: 2,
+      has_active_job: false, session_state: "idle", created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:01:00Z",
+    }
+    listConversationsMock.mockResolvedValueOnce([conv])
+      .mockResolvedValueOnce([{ ...conv, updated_at: "2026-01-01T00:02:00Z" }])
+    const { container, rerender, findByText } = render(<TestProjectTree activeConversationId="seen" />)
+    const title = await findByText(conv.title)
+    const dot = () => container.querySelector('[data-slot="unread-indicator"]')
+    expect(dot()).toBeNull()
+    rerender(<TestProjectTree activeConversationId="other" />)
+    expect(dot()).toBeNull()
+    act(() => notifyConversationsChanged("proj-1"))
+    await waitFor(() => expect(dot()).toBeTruthy())
+    fireEvent.click(title)
+    expect(dot()).toBeNull()
   })
 
   it("defines strictly monochrome global AffectUI tokens in styles.css", () => {

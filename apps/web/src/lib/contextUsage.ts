@@ -9,6 +9,11 @@ export interface ContextUsage {
 const changed = "rookie:context-usage"
 const remaining = new Map<string, { percent: number; estimated: boolean; observedAt: number }>()
 
+export function clearContextUsage(id: string) {
+  // The post-rewind estimate can predate the last live provider reading.
+  if (remaining.delete(id)) window.dispatchEvent(new Event(changed))
+}
+
 export function rememberContextUsage(usage: ContextUsage) {
   if (!usage.conversation_id || !(usage.capacity > 0) || !Number.isFinite(usage.input_tokens)) return
   const previous = remaining.get(usage.conversation_id)

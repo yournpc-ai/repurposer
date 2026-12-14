@@ -28,7 +28,7 @@ from uuid import UUID, uuid4, uuid5
 
 from pydantic import ValidationError
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -324,8 +324,6 @@ async def _replay_request(
 
 async def project_timeline(db: AsyncSession, project: Project, *, initial_state=None, require_new=False):
     """Select the sole project work or initialize an empty timeline in this transaction."""
-    from sqlalchemy import func
-
     await db.execute(select(func.pg_advisory_xact_lock(int.from_bytes(project.id.bytes[:8], "big", signed=True))))
     works = (await db.scalars(select(Composition).where(
         Composition.origin_project_id == project.id, Composition.owner_id == project.user_id,
@@ -495,10 +493,16 @@ async def apply_composition_edits(
         validate_content(candidate, candidate_facts)
 
         # --- land the version + move the head (same transaction) -------------
+        # Rewind moves the head, never the high-water mark. The composition
+        # row lock serializes allocation even when the base is an older cut.
+        last_number = await db.scalar(
+            select(func.max(CompositionVersion.version))
+            .where(CompositionVersion.composition_id == composition.id)
+        ) if base_version else 0
         version = CompositionVersion(
             id=uuid4(),
             composition_id=composition.id,
-            version=(base_version.version + 1) if base_version else 1,
+            version=last_number + 1,
             base_version_id=base_version.id if base_version else None,
             schema_version=candidate.schema_version,
             settings=candidate.settings.model_dump(mode="json"),

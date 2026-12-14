@@ -629,3 +629,49 @@ async def test_error_during_closing_emits_one_terminal_snapshot(monkeypatch):
     await stream.refresh(settled=True)
     assert [name for name, _ in sent] == ["reply.delta", "turn.settled"]
     assert sent[-1][1]["turn"] == failed
+
+
+@pytest.mark.asyncio
+async def test_delivered_output_preserves_natural_details_anchor_and_uses_details_label():
+    from types import SimpleNamespace
+
+    from app.chat.editor_recovery import attach_workbench_link
+
+    out_id = uuid4()
+    turn = SimpleNamespace(
+        text="可以",
+        project=SimpleNamespace(id=uuid4(), user_id=uuid4(), title="Oxvalue"),
+        _editor_delivery={"delivered_to_chat": True, "output_id": str(out_id)},
+    )
+    row = message(2, 1, {}, f"成片已做好，这里是分镜与下载详情：[Oxvalue 视频详情](#workbench:output/{out_id})。")
+    assert await attach_workbench_link(turn, row, completed=True)
+    assert f"[Oxvalue 视频详情](#workbench:output/{out_id})" in row.content
+    assert row.intent["playback"] == {"kind": "output", "id": str(out_id), "title": "Oxvalue 详情"}
+
+    row_missing = message(3, 1, {}, "成片已经做好。")
+    assert await attach_workbench_link(turn, row_missing, completed=True)
+    assert row_missing.content == f"成片已经做好。\n\n[Oxvalue 详情](#workbench:output/{out_id})"
+
+
+def test_post_delivery_edit_revise_never_demotes_edit_status():
+    from types import SimpleNamespace
+
+    from app.chat.creative_review import CreativeCommitments, CreativeDecision, Review, decide
+
+    review = Review(
+        basis=CreativeCommitments(project_id=uuid4(), conversation_id=uuid4(), work_id=uuid4()),
+        status="edit",
+        pending=None,
+    )
+    opening = SimpleNamespace(content="可以换个字幕吗不要这个背景色", intent={})
+    decide(
+        review,
+        CreativeDecision(
+            kind="revise",
+            quote="可以换个字幕吗不要这个背景色",
+            change=["可以换个字幕吗不要这个背景色"],
+        ),
+        opening,
+    )
+    assert review.status == "edit"
+    assert review.can_make is True

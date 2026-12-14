@@ -1098,6 +1098,7 @@ async def _settle_open_questions(
             await db.execute(
                 select(Message).where(
                     Message.conversation_id == conversation_id,
+                    Message.turn_state.is_distinct_from("retracted"),
                     Message.question.isnot(None),
                     Message.answer.is_(None),
                 )
@@ -1464,7 +1465,8 @@ async def answer_question(
     from app.models.database import AsyncSessionLocal
 
     source = await db.scalar(select(Message).join(Conversation, Conversation.id == Message.conversation_id)
-                             .where(Message.id == message_id, Conversation.user_id == user_id))
+                             .where(Message.id == message_id, Conversation.user_id == user_id,
+                                    Message.turn_state.is_distinct_from("retracted")))
     if source is None:
         raise HTTPException(404, "Message not found")
     turn_id = turn_id or source.turn_id
@@ -2467,7 +2469,7 @@ async def list_conversation_messages(
     """Load the model transcript in its durable sequence order."""
     result = await db.execute(
         select(Message)
-        .where(Message.conversation_id == conversation_id)
+        .where(Message.conversation_id == conversation_id, Message.turn_state.is_distinct_from("retracted"))
         .order_by(Message.seq)
     )
     return model_history_rows(list(result.scalars().all()))
@@ -2864,6 +2866,14 @@ async def compact_conversation_context(
         "compacted_at": now.isoformat(),
         "message_count": total_conv_messages,
     }
+    # The summarizer runs outside the lock. Don't publish a stale snapshot
+    # if a rewind invalidated its source while the provider was responding.
+    await db.refresh(conversation, with_for_update=True)
+    prior_ctx = dict(conversation.context or {})
+    if prior_ctx.get("compact_summary") != prior_summary or (all_rows and await db.scalar(
+        select(Message.id).where(Message.id == all_rows[-1].id, Message.turn_state == "retracted")
+    )):
+        raise HTTPException(409, "Conversation changed while summarizing. Please try again.")
     prior_ctx.pop("context_usage", None)
     conversation.context = {**prior_ctx, "compact_summary": compact_record}
     conversation.updated_at = now
@@ -2888,7 +2898,7 @@ async def upsert_message_feedback(
         if message is not None
         else None
     )
-    if message is None or conversation is None or conversation.user_id != user_id:
+    if message is None or message.turn_state == "retracted" or conversation is None or conversation.user_id != user_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found")
     if message.role != "assistant":
         raise HTTPException(
@@ -2916,6 +2926,7 @@ async def upsert_message_feedback(
             .where(
                 Message.conversation_id == conversation.id,
                 Message.role == "user",
+                Message.turn_state.is_distinct_from("retracted"),
                 Message.seq < (message.seq or 0),
             )
             .order_by(Message.seq.desc())

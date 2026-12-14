@@ -1452,7 +1452,7 @@ class PlanTurn:
         if not prose.strip():
             if params.document or params.awaiting_approval:
                 self._missing_document = True
-                return "请在本次 answer 的消息正文中重新写出完整提案，说明请用户判断什么、如何回复和同意后的下一步。上次未送达。"
+                return "完整编导稿放在 document 中供右侧工作台展开；请在本次 answer 的消息正文中写简短导读（承接用户请求、内联稿件链接、要点并邀请拍板），不要把完整提案全文贴进正文。上次未送达。"
             return "请在消息正文中直接用用户的语言给出完整答复，再调用 answer。"
         review = getattr(self, "creative_review", None)
         if (not review or not params.document) and (error := self._document_feedback(prose, params)):
@@ -1938,6 +1938,7 @@ async def run_plan_turn(
     if not template_reference and not request.first_message:
         template_reference = await db.scalar(select(Message.intent["template_reference"]).where(
             Message.conversation_id == conversation.id, Message.role == "user",
+            Message.turn_state.is_distinct_from("retracted"),
             Message.intent.has_key("template_reference"),
         ).order_by(Message.seq).limit(1))
     turn._template_reference = template_reference
@@ -2222,9 +2223,14 @@ async def run_plan_turn(
         turn._video_preview_style = target.get("composition_style_input")
         turn._video_base_ref = target.get("base_ref")
         turn._timeline_has_clips = bool(target.get("clip_count"))
+        hidden_tools: set[str] = set()
         if (turn._timeline_has_clips or (turn.creative_review and turn.creative_review.can_make)
                 or len(getattr(turn, "frame_candidates", ())) >= 3):
-            assembly = replace(assembly, tools=[t for t in assembly.tools if t.name != "render_style_frame"])
+            hidden_tools.add("render_style_frame")
+        if turn.creative_review and turn.creative_review.status == "edit" and not turn.creative_review.pending:
+            hidden_tools.add("record_creative_decision")
+        if hidden_tools:
+            assembly = replace(assembly, tools=[t for t in assembly.tools if t.name not in hidden_tools])
         try:
             model_name = get_llm_client().model
         except Exception:  # noqa: BLE001

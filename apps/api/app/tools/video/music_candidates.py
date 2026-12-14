@@ -236,6 +236,7 @@ async def persisted_candidate_events(
                 .where(
                     Conversation.project_id == project.id,
                     Conversation.user_id == project.user_id,
+                    Message.turn_state.is_distinct_from("retracted"),
                     Message.intent["type"].astext == "candidates_log",
                     Message.intent["events"].astext.contains(str(candidate_set_id)),
                 )

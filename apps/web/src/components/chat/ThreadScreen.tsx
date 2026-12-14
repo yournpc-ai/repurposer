@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useReducer, useRef, us
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { apiFetch, WALLET_REFRESH_EVENT } from "@/lib/api"
-import { rememberContextUsage } from "@/lib/contextUsage"
+import { clearContextUsage, rememberContextUsage } from "@/lib/contextUsage"
 import type { FirstMessageHandoff } from "@/lib/chatAttachments"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
 import { asCreditsInsufficient } from "@/lib/credits"
@@ -23,6 +23,7 @@ import { QuestionDock } from "./QuestionDock"
 import { ThreadLoadingSkeleton } from "./ThreadLoadingSkeleton"
 import { loadQuestionGroupDrafts, saveQuestionGroupDrafts } from "./questionGroupDrafts"
 import { ThreadComposer } from "./ThreadComposer"
+import { RewindConfirmDialog, type RewindResult } from "./RewindConfirmDialog"
 import {
   MessageScrollerProvider,
   MessageScroller,
@@ -41,6 +42,7 @@ function Journal({
   onOpen,
   send,
   resume,
+  onUndo,
   onFeedbackChange,
   onReplyDrained,
 }: {
@@ -50,6 +52,7 @@ function Journal({
   onOpen: (id: string) => void
   send: (message: string) => void
   resume?: () => void
+  onUndo?: (turnId: string) => void
   onFeedbackChange: (messageId: string, next: MessageFeedbackSummary | null) => void
   onReplyDrained: (turnId: string) => void
 }) {
@@ -77,6 +80,7 @@ function Journal({
               isLatestTurn={i === turns.length - 1}
               onOpen={onOpen}
               onSelect={send}
+              onUndo={onUndo && (() => onUndo(turn.turn_id))}
               onRetry={i === turns.length - 1 ? resume : undefined}
               onFeedbackChange={onFeedbackChange}
               onReplyDrained={onReplyDrained}
@@ -122,6 +126,9 @@ export function ThreadScreen({
   const live = useRef<AbortController | null>(null)
   const announcedCid = useRef<string | null>(conversationId ?? null)
   const editorRef = useRef<MentionEditorHandle>(null)
+  const [rewindId, setRewindId] = useState<string | null>(null)
+  const rewindText = useRef<string | null>(null)
+  const refreshing = useRef<AbortController | null>(null)
   const pendingStop = useRef(false)
   const [stopRequested, setStopRequested] = useState(false)
   const history = useRef(new Set<string>())
@@ -148,6 +155,9 @@ export function ThreadScreen({
   const showDock = Boolean(dock && !waitForFraming)
   const showComposer = !isMobile || !dock || (showDock && dockFolded)
   const active = latest?.status === "working" || latest?.status === "streaming_final"
+  const canRewind = cid && !busy && !stopRequested && !turns.some(
+    turn => turn.status === "working" || turn.status === "streaming_final" || turn.active_dock?.inline,
+  )
   const receive = useCallback((frame: Frame) => {
     if (stopping.current === frame.turn_id && frame.turn?.status !== "stopped") return
     if (frame.conversation_id) {
@@ -163,6 +173,23 @@ export function ThreadScreen({
       void stopTurn(frame.turn)
     }
   }, [projectId])
+
+  const loadHistory = useCallback(async (id: string, signal: AbortSignal) => {
+    const res = await apiFetch(`/api/v1/chat/conversations/${id}`, { signal, toast: false })
+    if (!res.ok) throw new Error(res.statusText)
+    const snapshot = await res.json()
+    if (signal.aborted) return
+    const loaded: Turn[] = snapshot.turns
+    // Reattach to the live tail only. Its saved notes and reply prefix
+    // were already visible, even though the turn itself hasn't settled.
+    const tail = loaded.at(-1)
+    restored.current = tail?.status === "working" || tail?.status === "streaming_final" ? tail : undefined
+    history.current = new Set(
+      loaded.filter((t) => t.status !== "working" && t.status !== "streaming_final").map((t) => t.turn_id),
+    )
+    dispatch({ type: "history", turns: loaded })
+    if (snapshot.context_usage) rememberContextUsage(snapshot.context_usage)
+  }, [])
 
   useEffect(() => {
     announcedCid.current = conversationId ?? null
@@ -181,20 +208,8 @@ export function ThreadScreen({
         if (!res.ok) throw new Error(res.statusText)
         id = (await res.json()).id as string
       }
-      const res = await apiFetch(`/api/v1/chat/conversations/${id}`, options)
-      if (!res.ok) throw new Error(res.statusText)
-      const snapshot = await res.json()
+      await loadHistory(id, controller.signal)
       if (controller.signal.aborted) return
-      const loaded: Turn[] = snapshot.turns
-      // Reattach to the live tail only. Its saved notes and reply prefix
-      // were already visible, even though the turn itself hasn't settled.
-      const tail = loaded.at(-1)
-      restored.current = tail?.status === "working" || tail?.status === "streaming_final" ? tail : undefined
-      history.current = new Set(
-        loaded.filter((t) => t.status !== "working" && t.status !== "streaming_final").map((t) => t.turn_id),
-      )
-      dispatch({ type: "history", turns: loaded })
-      if (snapshot.context_usage) rememberContextUsage(snapshot.context_usage)
       announcedCid.current = id
       setCid(id)
       setLoading(false)
@@ -206,7 +221,7 @@ export function ThreadScreen({
       }
     })
     return () => controller.abort()
-  }, [projectId, conversationId, attempt, receive])
+  }, [projectId, conversationId, attempt, loadHistory])
 
   const cursor = useRef(0)
   cursor.current = Math.max(0, ...turns.map((t) => t.seq))
@@ -216,6 +231,37 @@ export function ThreadScreen({
     notifyConversationsChanged(projectId)
     window.dispatchEvent(new Event(WALLET_REFRESH_EVENT))
   }
+
+  function finishRewind(result: RewindResult) {
+    if (!cid || !rewindId) return
+    // Keep the journal mounted and drop the acknowledged tail immediately.
+    // A fresh projection also restores the last remaining turn's dock/status.
+    firstSent.current = true
+    const kept = turns.slice(0, turns.findIndex(turn => turn.turn_id === rewindId))
+    history.current = new Set(kept.map(turn => turn.turn_id))
+    restored.current = undefined
+    dispatch({ type: "history", turns: kept })
+    rewindText.current = result.restored_user_text
+    setRewindId(null)
+    workbench?.retractDocuments?.(result.retracted_document_ids)
+    syncProject()
+    clearContextUsage(cid)
+    refreshing.current?.abort()
+    const controller = new AbortController()
+    refreshing.current = controller
+    void loadHistory(cid, controller.signal).catch(() => {
+      if (!controller.signal.aborted) toast.error(t("common.requestFailed"))
+    })
+  }
+  useEffect(() => {
+    // Wait for the native modal to release focus and a mobile composer to mount.
+    if (rewindId || !showComposer || rewindText.current === null || !editorRef.current) return
+    const editor = editorRef.current
+    editor.clear()
+    if (rewindText.current) editor.insertText(rewindText.current)
+    editor.focus()
+    rewindText.current = null
+  }, [rewindId, showComposer])
   // A second device (or a reloaded tab) only observes the GET stream. It
   // won't run the sender's POST completion handler to refresh the workbench.
   const syncObservedTurn = useEffectEvent((frame: Frame) => {
@@ -268,7 +314,10 @@ export function ThreadScreen({
     }
   }, [cid, active, busy, loading, receive])
 
-  useEffect(() => () => live.current?.abort(), [])
+  useEffect(() => () => {
+    live.current?.abort()
+    refreshing.current?.abort()
+  }, [])
   // The opening POST starts under a temporary project key. Release it
   // when the server assigns the conversation, also on navigation.
   useEffect(() => () => {
@@ -300,6 +349,7 @@ export function ThreadScreen({
 
   async function execute(path: string, body: object) {
     if (live.current) return false
+    refreshing.current?.abort()
     const controller = new AbortController()
     stopping.current = null
     pendingStop.current = false
@@ -416,6 +466,7 @@ export function ThreadScreen({
               history={history.current}
               restored={restored.current}
               onOpen={open}
+              onUndo={canRewind ? setRewindId : undefined}
               send={(text) => void send({ text })}
               resume={busy || active ? undefined : () => {
                 if (latest) history.current.delete(latest.turn_id)
@@ -490,6 +541,15 @@ export function ThreadScreen({
           />
         )}
       </div>
+      {cid && rewindId && (
+        <RewindConfirmDialog
+          key={rewindId}
+          conversationId={cid}
+          turnId={rewindId}
+          onCancel={() => setRewindId(null)}
+          onRewound={finishRewind}
+        />
+      )}
       <ChatOutputViewer
         onMention={(output, region) => {
           editorRef.current?.insertMention({

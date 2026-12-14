@@ -176,6 +176,7 @@ async def _attach_output_to_chat(db, turn, receipt_id):
     turn_goal = turn.working.get("active_goal")
     latest = await db.scalar(select(Message.id).where(
         Message.conversation_id == turn.conversation_id, Message.role == "user",
+        Message.turn_state.is_distinct_from("retracted"),
     ).order_by(Message.seq.desc()).limit(1))
     if latest == opening.id and goal and turn_goal and goal["request"] == turn_goal["request"]:
         working["active_goal"] = {**goal, "delivered": True}
@@ -1288,6 +1289,7 @@ async def continue_media_turn(db, project, receipt, **hooks):
         identity = receipt.intent["editor_media"]
         latest = await state.scalar(select(Message.id).where(
             Message.conversation_id == opening.conversation_id, Message.role == "user",
+            Message.turn_state.is_distinct_from("retracted"),
         ).order_by(Message.seq.desc()).limit(1))
         comp_id = receipt.intent.get("composition_id")
         head = await state.scalar(select(Composition.current_version_id).where(

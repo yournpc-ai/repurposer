@@ -70,7 +70,7 @@ class Review(BaseModel):
 
 
 def from_message(row):
-    raw = (row.intent or {}).get("creative_review") if row else None
+    raw = (row.intent or {}).get("creative_review") if row and row.turn_state != "retracted" else None
     return Review.model_validate(raw) if raw else None
 
 
@@ -91,6 +91,7 @@ def _proposal(row, ref, basis):
     if not (
         row
         and row.role == "assistant"
+        and row.turn_state != "retracted"
         and row.conversation_id == ref.conversation_id
         and row.id == ref.message_id
         and proposal
@@ -196,7 +197,7 @@ def present(review, row, args, material):
     review.stamp(row)
 
 
-def decide(review, decision, opening):
+def decide(review, decision, opening, *, version=None):
     """Validate the model's interpretation against the current opening, never tool prose."""
     words = opening.content or ""
     if any(
@@ -208,6 +209,8 @@ def decide(review, decision, opening):
         raise ValueError("This is not the current proposal.")
     basis = review.basis
     if decision.kind in {"partial", "revise", "clarify"}:
+        if review.status == "edit" and not review.pending:
+            return
         if decision.kind == "revise":
             review.revision_source = review.pending or review.revision_source
             review.pending = None
@@ -227,7 +230,7 @@ def decide(review, decision, opening):
             if (
                 not ref
                 or decision.document_id != ref.document_id
-                or ref.base_version_id != review.version_id
+                or (ref.base_version_id != review.version_id and not _initial_base(review, version))
             ):
                 raise ValueError("Approval requires the exact current invitation and version.")
             if ref.scope == "style":
@@ -272,6 +275,28 @@ def _limit(words, previous):
     if asks_for_export(words):
         return "delivery"
     return previous or "delivery"
+
+
+async def _has_retracted_requests(db, message_ids):
+    if not message_ids:
+        return False
+    return await db.scalar(
+        select(Message.id).where(Message.id.in_(message_ids), Message.turn_state == "retracted").limit(1)
+    ) is not None
+
+
+def _initial_base(review, version):
+    # The first edit can initialize v1 after an invitation was issued.
+    # Only the project's original blank version can stand in for that base.
+    return (
+        review.pending.base_version_id is None
+        and review.basis.work_id == review.basis.project_id
+        and version is not None
+        and version.id == review.version_id
+        and version.composition_id == review.composition_id
+        and version.version == 1
+        and not any(t.get("clips") for t in version.timeline.get("tracks", []))
+    )
 
 
 async def begin_review(db, project, opening, history, hint, *, question=False):
@@ -331,12 +356,16 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
         ),
         None,
     )
+    # Keeping a cut keeps its immutable provenance, not the withdrawn grant.
+    withdrawn = saved and await _has_retracted_requests(
+        db, [UUID(mid) for mid in saved.get("user_messages", [])]
+    )
     basis = (
         previous.basis.model_copy(deep=True)
         if previous
         else (
             CreativeCommitments.model_validate(saved)
-            if saved
+            if saved and not withdrawn
             else CreativeCommitments(
                 project_id=project.id, conversation_id=opening.conversation_id, work_id=key
             )
@@ -366,6 +395,10 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
         review.goal = previous.goal
         review.revision_source = previous.revision_source
     has_clips = version and any(t.get("clips") for t in version.timeline.get("tracks", []))
+    if withdrawn and has_clips and review.pending and review.pending.base_version_id != version.id:
+        # Chat-only rewind. The earlier invitation is readable, but cannot
+        # authorize the different cut that the user chose to keep.
+        review.revision_source, review.pending = review.pending, None
     if review.pending:
         ref = review.pending
         row = next((m for m in history if m.id == ref.message_id), None)
@@ -376,7 +409,8 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
                     "message_id": str(row.id), "at": opening.created_at.isoformat(),
                     "frame_ids": [f["snapshot_id"] for f in proposal["frames"]],
                 }}
-            review.status = "pending" if ref.base_version_id == review.version_id else "stale"
+            initial = withdrawn and _initial_base(review, version)
+            review.status = "pending" if ref.base_version_id == review.version_id or initial else "stale"
         except ValueError:
             review.status = "stale"
         if (
@@ -395,6 +429,7 @@ async def begin_review(db, project, opening, history, hint, *, question=False):
                 review,
                 CreativeDecision(kind="approve", document_id=ref.document_id, quote=words),
                 opening,
+                version=version,
             )
     elif has_clips and (
         not previous
@@ -471,6 +506,7 @@ async def resolve_basis(db, project, basis, pending=None):
                 Conversation.project_id == project.id,
                 Conversation.user_id == project.user_id,
                 Message.id.in_(ids),
+                Message.turn_state.is_distinct_from("retracted"),
             )
             .execution_options(populate_existing=True)
         )
@@ -585,7 +621,7 @@ async def read_review_basis(db, *, owner_id, project_id, version_id=None, output
     }
     state = CreativeState.model_validate(version.creative_state or {})
     basis = state.commitments
-    if basis:
+    if basis and not await _has_retracted_requests(db, basis.user_messages):
         if basis.composition_id != work.id or basis.work_id not in {work.id, project.id}:
             raise ValueError("Wrong creative record for this work.")
         result["commitments"] = await resolve_basis(db, project, basis)
@@ -643,6 +679,7 @@ async def ensure_current_opening(db, opening, *, call_identity=None):
             Message.role == "user",
             Message.seq > opening.seq,
             Message.turn_state.is_distinct_from("refused"),
+            Message.turn_state.is_distinct_from("retracted"),
             Message.intent["creative_review"]["basis"]["work_id"].astext
             == str(review.basis.work_id),
         )
@@ -713,12 +750,15 @@ async def record_decision(turn, decision):
         }:
             raise ValueError("A question or fee confirmation cannot authorize production.")
         await ensure_current_opening(db, opening)
+        version = None
         if decision.kind == "approve" and review.pending:
             from app.chat.style_frames import ready_for_approval
             row = await db.get(Message, review.pending.message_id)
             if not await ready_for_approval(db, turn.project, _proposal(row, review.pending, review.basis)):
                 raise ValueError("The attached frame is unavailable.")
-        decide(review, decision, opening)
+            if review.status == "pending" and review.pending.base_version_id is None and review.version_id:
+                version = await db.get(CompositionVersion, review.version_id)
+        decide(review, decision, opening, version=version)
         if review.status in {"approved", "direct"}:
             review.goal["wants_delivery"] = review.basis.limit == "delivery"
             turn.working["active_goal"] = review.goal

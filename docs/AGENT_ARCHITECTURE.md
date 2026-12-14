@@ -60,9 +60,8 @@
 - 长制作自主决定是否建立 Steps。默认 `ask_user` 收尾交权，支持多态 `input_kind: "choice" | "upload"`（当用户缺素材或套用模板缺照片时可直接下发 `UploadQuestionSpec`，在 `QuestionDock` 内嵌上传区一次性提交项目 `Asset` 并自动附入下一轮 opening）；inline 问题与付费确认在原轮续行。
 - 工具参数通过 `app/agents/arguments.py` 的 Schema 校验与审计。对外参数明细由 `project_tool_detail` 投影。
 - **多会话、上下文压缩与工作台投影**：
-  - 同一 `Project` 支持多条独立 `Conversation`（`/projects/$id?c=<conversationId>`），支持 `POST /api/v1/chat/conversations/{id}/compact` 上下文压缩与 `message_feedback` 评估快照；
-  - `GET /api/v1/projects/{id}/workbench` 聚合草稿版本、成片 `Output`、项目 `Asset`、活跃后台任务与通用模板；
-  - Home 与 Chat 共用紧凑 `AssetChips`；分镜草稿卡与产物工作台去除空间方位词（兼容移动端）；右侧已彻底合并为单一「视频详情（审片与指改台）」视图（无独立分镜表 Tab）：成片与草稿播放器下方直接联动展示多轨分幕（`scenes.py` 主轨优先 + 空档补位，`storyboard.py` 投影 `ProgramObject` 标签、屏幕字、画面构成、白闪/转场、音效与顶部配乐摘要），支持点击原地跳帧、一键引用该幕修改、画内框选区域、复制脚本与下载 MP4（有旁白时支持分幕/逐字稿切换）；交付收尾统一只给单入口 `[视频详情](#workbench:output/<output_id>)`；`MessageActionBar` 仅展示在已完成且打字结束的 final 回复底部。
+  - 同一 `Project` 支持多条独立 `Conversation`（`/projects/$id?c=<conversationId>`），支持 `POST /api/v1/chat/conversations/{id}/compact` 上下文压缩、线性无损回溯（`GET/POST .../turns/{turn_id}/rewind[-preview]`）与 `message_feedback` 评估快照；
+  - `GET /api/v1/projects/{id}/workbench` 聚合草稿版本、成片 `Output`、项目 `Asset`、编导稿文档、活跃后台任务与通用模板；右侧工作台提供 **Workbench Home 分类首页**（搜索 + 快捷入口 + 成片/编导稿/素材三分组）与编导稿 Tab 原地去重；成片与草稿详情联动展示多轨分幕、原地跳帧、画内框选、词级引用、复制脚本与下载 MP4；成片正文上方直出播放器，内联链接保留模型自然锚文本引向右侧详情页；`MessageActionBar` 仅展示在已完成且打字结束的 final 回复底部。
 - **生产结构化日志、全链路 Trace 归档与一键排障**：
   - `app/observability.py` 统一配置 `api` 与 `worker` 的 `structlog` + stdlib 日志（容器默认 JSON、本地终端彩色，受 `LOG_FORMAT` / `LOG_LEVEL` 控制），自动经 `contextvars` 贯穿 `request_id`（响应头回传 `X-Request-Id`）、`user_id`、`project_id`、`conversation_id`、`turn_id`、`job_kind`、`job_id`，并在所有渲染 HTTP 调用中通过 `X-Request-Id` / `X-Project-Id` / `X-Turn-Id` / `X-Job-Id` 透传至 `apps/render/src/server.ts`（同步输出单行 JSON 渲染日志）；`docker-compose.yml` 全服务启用 `json-file` 轮转（`50m × 5`）；
   - 生产环境开启 `TURN_TRACE_STORAGE_ENABLED=true`（默认）时，`turn_trace.py` 无需本地 `LLM_TRACE_PATH` 即可在内存有界缓冲每轮脱敏事件（`prompt_assembly` / `llm_exchange` / `tool_span` / `turn_summary`，剥离密钥/签名参数/base64 字节），回合结束时异步归档至私有对象存储 `_traces/turns/{YYYY-MM-DD}/{project_id}/{turn_id}.jsonl` 并在容器日志输出 `turn_trace_finished`（含 `trace_key`）；本地开发设置 `LLM_TRACE_PATH` 后仍完整落盘本地 JSONL 与 `.summary.md`；

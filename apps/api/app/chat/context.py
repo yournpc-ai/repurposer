@@ -26,12 +26,14 @@ from app.pipeline.outputs import list_visible_outputs
 
 
 def model_history_rows(rows: list[Message]) -> list[Message]:
-    refused_turns = {
-        row.turn_id or row.id for row in rows if row.role == "user" and row.turn_state == "refused"
+    hidden_turns = {
+        row.turn_id or row.id for row in rows
+        if row.role == "user" and row.turn_state in {"refused", "retracted"}
     }
-    if not refused_turns:
-        return rows
-    return [row for row in rows if (row.turn_id or row.id) not in refused_turns]
+    return [
+        row for row in rows
+        if row.turn_state != "retracted" and (row.turn_id or row.id) not in hidden_turns
+    ]
 
 
 def _qa_line(pair):

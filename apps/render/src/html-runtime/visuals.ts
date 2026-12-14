@@ -25,6 +25,12 @@ let nextId = 0;
 function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"], font: string) {
   const el = document.createElement("div");
   const s = obj.style;
+  const effectiveStrokes = obj.strokes?.length ? obj.strokes : s.stroke && s.stroke.width > 0 ? [s.stroke] : [];
+  const effectiveShadows = obj.shadows?.length ? obj.shadows : s.shadow ? [s.shadow] : [];
+  const animatedStroke = clip.animations.some(a => a.property === "text.stroke_width");
+  // An animation may introduce a stroke on a previously unpainted part.
+  const strokes = animatedStroke && !effectiveStrokes.length
+    ? [{color: s.stroke?.color ?? "currentColor", width: 0}] : effectiveStrokes;
   if (!font) throw new Error("No verified font for "+obj.object_id);
   const compact = (s.background_mode === "pill" || s.background_mode === "box") && !!(s.background || s.border || s.finish === "gradient_pill");
   const centered = compact || !obj.text_path;
@@ -40,9 +46,7 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
   Object.assign(el.style, { width: "100%", height: "100%", position: "relative", overflow: "hidden", whiteSpace: "pre-wrap",
     fontFamily: font, fontSize: px(s.font_size), fontWeight: String(s.weight), textAlign: s.align, lineHeight: String(s.line_height),
     letterSpacing: s.letter_spacing + "em", color: s.color, textTransform: s.text_transform,
-    textWrap: "balance", paintOrder: "stroke fill",
-    webkitTextStroke: s.stroke ? px(s.stroke.width) + " " + s.stroke.color : "",
-    textShadow: s.shadow ? [...s.shadow.offset.map(px), px(s.shadow.blur), s.shadow.color].join(" ") : "" });
+    textWrap: "balance" });
   (el.style as CSSStyleDeclaration & { webkitFontSmoothing?: string }).webkitFontSmoothing = "antialiased";
   Object.assign(plate.style, {
     padding: [...s.background_padding].reverse().map(px).join(" "),
@@ -53,21 +57,17 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
       ? { backdropFilter: "blur(12px) saturate(1.2)", webkitBackdropFilter: "blur(12px) saturate(1.2)", boxShadow: "0 8px 24px rgba(0, 0, 0, 0.14)" }
       : {}),
   });
-  if (s.finish === "chrome" || s.finish === "split_ink") {
-    plate.style.backgroundImage = s.finish === "chrome" ? "linear-gradient(#fff 8%,#dce6ed 44%,#80909d 50%,#e9f3fb 80%)" : "linear-gradient(100deg,#fff2dc 53%,#ff9e87 53%)";
-    plate.style.backgroundClip="text"; plate.style.webkitTextFillColor="transparent";
-  }
-  if (s.finish === "outline") el.style.webkitTextFillColor="transparent";
   if (s.finish === "gradient_pill") plate.style.backgroundImage="linear-gradient(110deg,#e2e9fd,#ebdaf5 60%,#f8e7ef)";
   const animatedIds = new Set(clip.animations.map(a => a.target_text_part_id).filter(Boolean));
   const wordAnchors = clip.primitives?.typography?.word_windows ?? [];
   const motion = obj.motion;
-  const styled = !!(obj.spans || obj.strokes || obj.shadows || obj.fill_gradient || motion || obj.text_path);
+  const styled = !!(obj.spans || obj.fill_gradient || motion || obj.text_path || s.finish === "chrome" || s.finish === "split_ink");
+  const needsLines = styled || s.background_mode === "line" || s.secondary_line_scale !== 1 || s.secondary_line_opacity !== 1;
   const motionKind = motion?.unit === "character" ? "grapheme" : motion?.unit === "line" ? "line" : motion ? "word" : undefined;
   const clipRise = motion?.effect === "clip_rise" && !obj.text_path;
   const sourceParts = [...obj.parts];
   for (const kind of ["line", "word", "grapheme"] as const) {
-    if ((kind === "line" && styled || kind === motionKind || kind === "word" && wordAnchors.length) &&
+    if ((kind === "line" && needsLines || kind === motionKind || kind === "word" && wordAnchors.length) &&
         !sourceParts.some(p => p.kind === kind)) sourceParts.push(...deriveTextParts(obj.text, kind));
   }
   if (wordAnchors.length && sourceParts.filter(p => p.kind === "word").length !== wordAnchors.length)
@@ -76,54 +76,77 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
     .sort((a,b) => a.text_range.start-b.text_range.start || b.text_range.end-a.text_range.end ||
       ["line","word","grapheme"].indexOf(a.kind)-["line","word","grapheme"].indexOf(b.kind));
   const chars = Array.from(obj.text);
-  const paint = textPaint(plate, obj, "type" + nextId++);
-  const spans: {el: HTMLSpanElement | SVGTSpanElement; id: string; word: number; line: number}[] = [];
+  const paint = textPaint(plate, {...obj, strokes, shadows: effectiveShadows}, "type" + nextId++);
+  // One traversal assigns ranges, run boundaries and stagger indices to every paint pass.
+  const spans: {nodes: Inline[]; id: string; word: number; line: number}[] = [];
   let index = 0, word = 0, line = 0;
   const runs = obj.spans ?? [{text: obj.text}];
-  const leaves: {el: Inline; size: number; unit: number}[] = [];
+  const leaves: {nodes: Inline[]; size: number; unit: number}[] = [];
   const clipRiseUnits: {wrapper: HTMLSpanElement; el: HTMLSpanElement; unit: number}[] = [];
   let runIndex = 0, runEnd = Array.from(runs[0].text).length, unitIndex = 0;
-  function append(node: Inline, start: number, end: number, lineNo: number, unitNo: number) {
+  function append(parents: Inline[], start: number, end: number, lineNo: number, unitNo: number) {
+    if (start === end) return;
     if (!styled) {
-      node.append(chars.slice(start, end).join(""));
+      const text = chars.slice(start, end).join("").replace(/\r\n?/g, "\n");
+      for (const parent of parents) parent.append(text);
       return;
     }
     while (start < end) {
-      if (start === runEnd) runEnd += Array.from(runs[++runIndex].text).length;
+      // Keep explicit breaks in the containing line flow, even across a rich-run boundary.
+      if (!obj.text_path && (chars[start] === "\n" || chars[start] === "\r")) {
+        if (chars[start] !== "\n" || chars[start-1] !== "\r") {
+          for (const parent of parents) parent.append("\n");
+        }
+        start++;
+        continue;
+      }
+      while (start >= runEnd) runEnd += Array.from(runs[++runIndex].text).length;
       const run = runs[runIndex], until = Math.min(end, runEnd);
       const value = chars.slice(start, until).join("");
-      const leaf = paint.append(node, value, run);
-      if (run.weight) {
-        leaf.style.fontWeight = String(run.weight);
-        leaf.style.fontVariationSettings = `"wght" ${run.weight}`;
-      }
       const lineSize = s.font_size * (lineNo > 0 ? s.secondary_line_scale : 1);
       const size = Math.max(1, Math.round(run.font_size ?? (lineSize * (run.font_size_scale ?? 1))));
-      leaf.style.fontSize = px(size);
-      if (motion && !clipRise && unitNo >= 0) leaves.push({el: leaf, size, unit: unitNo});
+      const nodes = parents.map((parent, pass) => {
+        const leaf = paint.append(parent, value, run, pass);
+        if (run.weight) {
+          leaf.style.fontWeight = String(run.weight);
+          leaf.style.fontVariationSettings = `"wght" ${run.weight}`;
+        }
+        leaf.style.fontSize = px(size);
+        return leaf;
+      });
+      if (motion && !clipRise && unitNo >= 0) leaves.push({nodes, size, unit: unitNo});
       start = until;
     }
   }
-  function populate(node: Inline, start: number, end: number, lineNo = 0, unitNo = -1) {
+  function populate(parents: Inline[], start: number, end: number, lineNo = 0, unitNo = -1) {
     let cursor = start;
     while (index < parts.length) {
       const p = parts[index], range = p.text_range;
       if (range.start >= end || range.end > end) break;
-      if (range.start < cursor || range.end <= range.start) { index++; continue; }
-      append(node, cursor, range.start, lineNo, unitNo);
-      const span = obj.text_path ? svg("tspan") : document.createElement("span");
-      span.dataset.partId = p.part_id;
-      Object.assign(span.style, { position: "relative", display: "inline-block" });
-      const lineIndex=p.kind === "line" ? line++ : -1;
-      if(lineIndex>0) span.style.fontSize=px(Math.round(s.font_size*s.secondary_line_scale));
-      if(lineIndex>=0 && s.background_mode==="line"){
-        Object.assign(span.style,{backgroundColor:plate.style.backgroundColor,borderRadius:plate.style.borderRadius,border:plate.style.border});
-      }
-      spans.push({el:span, id:p.part_id, word:p.kind === "word" ? word++ : -1,line:lineIndex});
       index++;
-      let childTarget: Inline = span;
+      if (range.start < cursor || range.end <= range.start || /^[\r\n]+$/.test(p.text)) continue;
+      append(parents, cursor, range.start, lineNo, unitNo);
+      const lineIndex = p.kind === "line" ? line++ : -1;
       const nextUnit = p.kind === motionKind ? unitIndex++ : unitNo;
-      if (clipRise && p.kind === motionKind && span instanceof HTMLSpanElement) {
+      const nodes = parents.map((parent, pass) => {
+        const span = obj.text_path ? svg("tspan") : document.createElement("span");
+        span.dataset.partId = p.part_id;
+        Object.assign(span.style, {position: "relative", display: "inline-block"});
+        if (lineIndex > 0) span.style.fontSize = px(Math.round(s.font_size*s.secondary_line_scale));
+        if (lineIndex >= 0 && s.background_mode === "line") {
+          // Paint the plate once but preserve identical border metrics on all passes.
+          span.style.border = plate.style.border;
+          if (pass === 0) {
+            span.style.backgroundColor = plate.style.backgroundColor;
+            span.style.borderRadius = plate.style.borderRadius;
+          } else span.style.borderColor = "transparent";
+        }
+        parent.append(span);
+        return span;
+      });
+      spans.push({nodes, id: p.part_id, word: p.kind === "word" ? word++ : -1, line: lineIndex});
+      const children = clipRise && p.kind === motionKind ? nodes.map(span => {
+        if (!(span instanceof HTMLSpanElement)) return span;
         Object.assign(span.style, {
           overflow: "hidden",
           verticalAlign: "bottom",
@@ -131,62 +154,76 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
           margin: "-0.08em -0.14em -0.12em",
         });
         const inner = document.createElement("span");
-        Object.assign(inner.style, { display: "inline-block", willChange: "transform" });
+        // Keep this local translation in 2D. A promoted glyph can retain the
+        // raster scale of a previous frame when a parent also scales or blurs.
+        inner.style.display = "inline-block";
         span.append(inner);
         clipRiseUnits.push({wrapper: span, el: inner, unit: nextUnit});
-        childTarget = inner;
-      }
-      populate(childTarget, range.start, range.end, lineIndex < 0 ? lineNo : lineIndex, nextUnit);
-      node.append(span);
+        return inner;
+      }) : nodes;
+      populate(children, range.start, range.end, lineIndex < 0 ? lineNo : lineIndex, nextUnit);
       cursor = range.end;
     }
-    append(node, cursor, end, lineNo, unitNo);
+    append(parents, cursor, end, lineNo, unitNo);
   }
-  populate(paint.container, 0, chars.length);
+  populate(paint.layers, 0, chars.length);
   if (s.background_mode==="line"){ plate.style.backgroundColor=""; plate.style.border=""; }
+  function animateText(nodes: Inline[], local: number, id: string | null) {
+    for (const [p, css, suffix] of [
+      ["text.color","color",""],["text.weight","fontWeight",""],["text.letter_spacing","letterSpacing","em"],
+    ] as const) {
+      const value = prop(clip, p, local, id);
+      if (value !== undefined) for (const node of nodes) node.style[css] = value + suffix;
+    }
+    const width = prop(clip, "text.stroke_width", local, id);
+    const color = prop(clip, "text.stroke_color", local, id);
+    if (width !== undefined || color !== undefined) {
+      paint.setStroke(id === null ? paint.layers : nodes,
+        typeof width === "number" ? width : undefined, typeof color === "string" ? color : undefined);
+    }
+  }
   return { element: el, draw(frame:number, local:number, progress:number) {
-    if(s.finish==="neon") el.style.textShadow="0 0 "+px(8+4*Math.cos(local*0.13))+" #13c9c0";
     const typo = clip.primitives?.typography;
     const typ = typo && typographyAt(frame * fps.den / fps.num, progress, typo);
     if (typ) Object.assign(el.style, { left:px(typ.left_px), top:px(typ.top_px), fontWeight:String(typ.wght),
       fontVariationSettings:'"wght" ' + typ.wght, letterSpacing:px(typ.letter_spacing_px), lineHeight:String(typ.line_height), clipPath:typ.clip_path });
-    for (const [p, css, suffix] of [
-      ["text.color","color",""],["text.stroke_color","webkitTextStrokeColor",""],["text.stroke_width","webkitTextStrokeWidth","px"],
-      ["text.weight","fontWeight",""],["text.letter_spacing","letterSpacing","em"],
-    ] as const) {
-      const v = prop(clip,p,local);
-      if (v !== undefined) el.style[css] = v + suffix;
-      for (const part of spans) {
-        const value = prop(clip,p,local,part.id);
-        if (value !== undefined) part.el.style[css] = value + suffix;
-      }
-    }
+    animateText([el], local, null);
+    for (const part of spans) animateText(part.nodes, local, part.id);
     if (motion && clipRise) for (const item of clipRiseUnits) {
       const p = unit((local - item.unit * motion.stagger_frames) / motion.duration_frames);
       const eased = speedGraph(p, .16, 1, .3, 1);
       item.wrapper.style.overflow = p >= 1 ? "visible" : "hidden";
-      item.el.style.transform = `translate3d(0, ${((1 - eased) * 112).toFixed(2)}%, 0)`;
+      item.el.style.transform = `translateY(${((1 - eased) * 112).toFixed(2)}%)`;
     } else if (motion) for (const leaf of leaves) {
       const p = unit((local - leaf.unit * motion.stagger_frames) / motion.duration_frames);
       const factor = motion.effect === "spring" ? overshoot(p, {cycles: 1.25, decay: 4}) : speedGraph(p, .16, 1, .3, 1);
-      leaf.el.style.fontSize = px(Math.round(leaf.size * factor));
+      const size = px(Math.round(leaf.size * factor));
+      for (const node of leaf.nodes) node.style.fontSize = size;
     }
     for (const part of spans) {
       const at = prop(clip,"transform.position",local,part.id) as Vec2 | undefined;
-      if (at) { part.el.style.left=px(Math.round(at[0])); part.el.style.top=px(Math.round(at[1])); }
       const scale = number(prop(clip,"transform.scale",local,part.id),1), angle = number(prop(clip,"transform.rotation",local,part.id),0);
-      part.el.style.transform = (scale !== 1 ? "scale("+scale+")" : "") + (angle ? " rotate("+angle+"deg)" : "");
-      part.el.style.opacity=String(number(prop(clip,"opacity",local,part.id),1)*(part.line>0?s.secondary_line_opacity:1));
-      const blur=number(prop(clip,"filter.blur",local,part.id),0);
-      part.el.style.filter=blur?"blur("+px(blur)+")":"";
-      if (part.word >= 0 && wordAnchors[part.word]) {
+      const transform = (scale !== 1 ? "scale("+scale+")" : "") + (angle ? " rotate("+angle+"deg)" : "");
+      const opacity = String(number(prop(clip,"opacity",local,part.id),1)*(part.line>0?s.secondary_line_opacity:1));
+      const blur = number(prop(clip,"filter.blur",local,part.id),0);
+      const w = wordAnchors[part.word];
+      let clipPath = "";
+      if (w) {
         const seconds = frame * fps.den / fps.num;
-        const w = wordAnchors[part.word];
-        const reveal = Math.round((part.el instanceof SVGTSpanElement ? part.el.getComputedTextLength() : part.el.offsetWidth) * (1-unit((seconds-w.start_s)/(w.end_s-w.start_s))));
-        part.el.style.clipPath = "inset(0 " + px(reveal) + " 0 0)";
+        const node = part.nodes[0];
+        const width = node instanceof HTMLElement ? node.offsetWidth : node.getComputedTextLength();
+        const reveal = Math.round(width * (1-unit((seconds-w.start_s)/(w.end_s-w.start_s))));
+        if (reveal) clipPath = "inset(0 " + px(reveal) + " 0 0)";
+      }
+      for (const node of part.nodes) {
+        if (at) { node.style.left = px(Math.round(at[0])); node.style.top = px(Math.round(at[1])); }
+        node.style.transform = transform;
+        node.style.opacity = opacity;
+        node.style.filter = blur ? "blur("+px(blur)+")" : "";
+        if (w) node.style.clipPath = clipPath;
       }
     }
-    paint.draw();
+    paint.draw(local);
   }};
 }
 

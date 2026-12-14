@@ -7,13 +7,11 @@ Chat 历史与 SSE 已使用单一 TurnView。工作手记、两类问答、Stop
 
 ## 0. 当前里程碑与施工序列
 
-**2026-12-14 · Studio Chat 制片稳定性**　真实 M4 / XHigh 首跑中，Loop Store 的 v18 可从项目播放，首次交付缺少草稿入口。弧光 v5 无声、v10 停在第 0 帧。AgentVeil 只交出文字稿，用户未批准。已修复同轮编辑和模板写入后的授权基版、失败时的版本入口、整段音效在非整帧起点导致的播放中断，以及工作手记、显字、重连和跟随滚动问题。修后由首页新建空工程做隔离回放，Loop v18 与弧光桌面、窄屏 v10 都能播完并刷新重播，官网重新采集后可呈图文稿。保留一次独立工程的动效审核服务不可用。真实成功轮次的受校验正文随终态到达，尚无修后三组自主制片均通过的结论。旧工程续跑不计新工程验收。现场、回放与矩阵在本机 `scratch/studio-chat-20261214/delivery/index.html`。
-
-**2026-12-14 · Composer A–E 集成**　沿用原对话和工程，已对交稿补正、制作与正式文件的许可、音效落轨恢复、网页读像素、独立审片和交付链接做隔离回归。脚本化 Studio 在一条对话里改稿、批准、修改、复审并刷新重播。旧工程 v5 另做同帧对照。两者均不代表新片的自主创作验收。[现状和待验旅程](tasks/directing-and-review.md#现状核对)以本轮为准。
-
-**Composer 制片迭代 · 首批进行中**　制作前保留用户共同过稿。所有涉及创作、选材、审稿、审片与修订的工作先读[十项制片原则](DIRECTING.md)。[任务表与验收](tasks/directing-and-review.md)首批含 A 逐来源取证与 B 导演提案和括号稿。A 已通过合成九份素材的 Provider 请求回归，见[证据合同](VIDEO_PROJECT.md#9-素材快照与多轮上下文)。A+B 首轮真实联验暴露首页附件拦截、重复查帧和改稿未交付。[专项修复](tasks/directing-and-review.md#ab-真实共创联验)已做本地协议和脚本化 Studio 回归，真实创作复验待授权。C 已接入[批准稿与版本读口](VIDEO_PROJECT.md#批准稿与工程版本)，真实自然语言授权与视听旅程待验。E 已接入[独立对稿与复验](VIDEO_PROJECT.md#85-独立审片与复验)，脚本化 Studio 状态行与刷新通过，真实模型修复、动态听感与陌生观众盲评待验。D [风格帧](tasks/directing-and-review.md#d--开拍前的一张代表帧)已接入原生单帧试排、Chat 与稿件、引用改图和双范围确认。隔离 Studio 已用真实模型跑过联合呈稿、连续两次改图与独立认可后呈交整稿。首图等待仍长，成片还原度待验。批量复看见任务表。该迭代与既有盲测分开验收。
-
-原生 Chat 本轮范围与停止条件见[剪辑与审片三项验收](tasks/native-chat-luma-exit.md)。
+**2026-12-14 · 「打开 AI 之前」架构减法收口、首片自动交付与全栈体验升级（已完成）**
+- **0→1 全自动交付跑通**：拆除过度设计门禁（恢复普通新片默认 `delivery`、删除 `file_request`/`/visible` 阻塞/首刀强制读帧/`_freeze_group`/`frame_quotes`，独立审片绑定 `low` 推理深度并建立二审强制收敛与定点修正导出通路），OxValue.AI 48 秒横屏宣传片已真机跑通全流程（18 轨 85 片段、整片预览、两轮审片、自动 `export_video()` 交付 MP4）。
+- **续改直通与交互减法**：修复已有成片续改（`status="edit"`）误调 `record_creative_decision` 导致权限降级自锁的 P0 Bug；成片链接不再硬改写成「观看 XX」，改为自然引向右侧 `{片名} 详情`；每轮新消息首次调工具前必发服务感回应；全面放开标准 GFM Markdown，右侧编导稿升级为分行定调 + 横向 `ScriptFlow` 流程图 + 拍点级时间窗分镜。
+- **Workbench Home、极简侧栏与线性回溯（Rewind）**：右侧工作台升级为分类索引首页（常驻 Home 键 + 搜索 + 快捷入口 + 成片/编导稿/素材三分组）与编导稿 Tab 原地去重；左侧 Sidebar 保持极简（仅运行中与阻塞问答展示图标，其余静止会话统一安静显示相对时间，详细状态放悬浮卡）；端到端落地「回溯到此节点（`GET .../rewind-preview` + `POST .../rewind` + `affectUI` 确认弹窗 + 软标 `retracted` + 时间线指针安全切回 + 原文回填 Composer）」。
+- **下一阶段聚焦**：按 [Composer 制片迭代](tasks/directing-and-review.md) 推进 **F（成片连续批注与一次提交）** 与 **G（修改处连播复看与版本对比）**。
 
 **当前主线（Wave 0–3 新代视频引擎与 Agentic 创作重构）：** 已合流 HTML+CDP 薄帧核、双缓存（`scene_digest` + `audio_digest`）、四总线 FFmpeg 混音与 Live iframe 预览，现按 [跨会话总章程](tasks/nextgen-video-engine-and-creation-plan.md) 推进：
 - **Wave 0（强前置收口）**：`WS-0A` 全仓 `@repurposer` → `@rookie/*`、核对 `rookie` DB 基线；`WS-0B` 彻底退役 Remotion 与 `GeneratorObject`、冻结纯 HTML `ProgramObject` 与新代对象 Schema；`WS-0C` TOS 分域（`{user_id}/library/` 用户永久资产库 + `{user_id}/projects/{project_id}/` 项目目录，严禁混入 `demo/`）。

@@ -290,6 +290,7 @@ class ProjectConversationSummary(BaseModel):
     message_count: int = 0
     has_active_job: bool = False
     has_pending_question: bool = False
+    session_state: Literal["working", "awaiting_approval", "awaiting_input", "failed", "idle"] = "idle"
     compacted: bool = False
     compacted_at: str | None = None
 
@@ -1725,6 +1726,45 @@ class ChatTurnStopRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reply_id: UUID | None = None
     visible_chars: int = Field(default=0, ge=0)
+
+
+class RewindRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revert_timeline: bool = True
+
+
+class RewindComposition(BaseModel):
+    composition_id: UUID
+    name: str
+    current_version: int
+    current_version_id: UUID
+    current_clip_count: int
+    target_version: int
+    target_version_id: UUID
+    target_clip_count: int
+    edit_count: int
+
+
+class RewindDocument(BaseModel):
+    id: str
+    title: str
+    frame_count: int
+
+
+class RewindPreviewResponse(BaseModel):
+    can_rewind: bool
+    blocked_reason: str | None
+    retracted_turns: int
+    compositions: list[RewindComposition]
+    documents: list[RewindDocument]
+    has_billed_artifacts: bool
+
+
+class RewindResultResponse(BaseModel):
+    restored_user_text: str
+    retracted_turn_count: int
+    retracted_document_ids: list[str]
+    reverted_compositions: list[RewindComposition]
 
 
 class ChatRequest(BaseModel):

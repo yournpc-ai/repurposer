@@ -1053,6 +1053,7 @@ async def _legacy_user_edits(db, pinned, opening):
     ).exists()
     return list(await db.scalars(select(Message.content).where(
         Message.conversation_id == opening.conversation_id, Message.role == "user",
+        Message.turn_state.is_distinct_from("retracted"),
         Message.seq < opening.seq, made_version,
     ).order_by(Message.seq.desc()).limit(4)))
 

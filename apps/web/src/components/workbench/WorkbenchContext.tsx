@@ -117,7 +117,7 @@ export interface WorkbenchContextValue {
   activeArtifact: WorkbenchArtifact | null
   openArtifact: (artifact: WorkbenchArtifact) => void
   closeArtifact: (key: string) => void
-  activateArtifact: (key: string) => void
+  activateArtifact: (key: string | null) => void
   /** Selections exposed to viewers and the shared composer. */
   activeTab: WorkbenchTab
   selectedOutputId: string | null
@@ -143,6 +143,7 @@ export interface WorkbenchContextValue {
   documentIds?: ReadonlySet<string>
   documents?: ReadonlyMap<string, RegisteredMarkdownDocument>
   registerDocument?: (doc: RegisteredMarkdownDocument) => void
+  retractDocuments?: (ids: string[]) => void
   /** Inject a mention (+ optional region selection) into the active composer. */
   registerTextHandler: (handler: ((text: string) => void) | null) => void
   citeText: (text: string) => boolean
@@ -364,12 +365,15 @@ export function WorkbenchProvider({
                   (item as { kind?: unknown }).kind !== "storyboard",
               ),
           )
-          setOpenArtifacts(valid)
+          // Older sessions could have one tab per script revision.
+          const script = valid.find(a => a.kind === "markdown" && a.key === pane.active)
+            ?? [...valid].reverse().find(a => a.kind === "markdown")
+          setOpenArtifacts(valid.filter(a => a.kind !== "markdown" || a === script))
           const active =
             typeof pane.active === "string" && valid.some((a) => a.key === pane.active)
               ? pane.active
               : (valid[valid.length - 1]?.key ?? null)
-          setActiveArtifactKey(active)
+          setActiveArtifactKey(pane.active === null ? null : active)
         } else {
           setActiveArtifactKey(pane.active ?? null)
         }
@@ -419,10 +423,33 @@ export function WorkbenchProvider({
   const documents = useMemo(() => {
     const docs = new Map<string, RegisteredMarkdownDocument>()
     for (const block of workbench?.documents ?? []) docs.set(block.id, scriptDocument(block))
-    for (const [id, doc] of liveDocuments) docs.set(id, doc)
-    return docs
+    // Saved scripts arrive newest first. Live deliveries append in chat order.
+    const pending = [...liveDocuments].filter(([id]) => !docs.has(id)).reverse()
+    for (const [id, doc] of liveDocuments) {
+      if (docs.has(id)) docs.set(id, doc)
+    }
+    return new Map([...pending, ...docs])
   }, [workbench?.documents, liveDocuments])
   const documentIds = useMemo(() => new Set(documents.keys()), [documents])
+  const retractDocuments = useCallback((ids: string[]) => {
+    if (!ids.length) return
+    const removed = new Set(ids)
+    // The live registry otherwise reintroduces withdrawn scripts on refresh.
+    documentsRef.current = new Map([...documentsRef.current].filter(([id]) => !removed.has(id)))
+    setLiveDocuments(documentsRef.current)
+    setWorkbench(prev => prev && ({
+      ...prev, documents: prev.documents?.filter(doc => !removed.has(doc.id)),
+    }))
+    const tab = openArtifacts.find(item => item.kind === "markdown" && removed.has(item.id))
+    if (!tab) return
+    const active = tab.key === activeArtifactKey
+    const prior = active && [...documents.values()].find(doc => !removed.has(doc.id))
+    const replacement: WorkbenchArtifact | null = prior
+      ? { key: `document:${prior.id}`, kind: "markdown", ...prior }
+      : null
+    setOpenArtifacts(prev => prev.flatMap(item => item.key === tab.key ? replacement ?? [] : item))
+    if (active) setActiveArtifactKey(replacement?.key ?? null)
+  }, [activeArtifactKey, documents, openArtifacts])
   const registerTextHandler = useCallback(
     (handler: ((text: string) => void) | null) => {
       textRef.current = handler
@@ -568,6 +595,13 @@ export function WorkbenchProvider({
       artifact = { ...artifact, followHead: artifact.followHead ?? false }
     }
     setOpenArtifacts((prev) => {
+      if (artifact.kind === "markdown") {
+        const index = prev.findIndex(item => item.kind === "markdown")
+        if (index < 0) return [...prev, artifact]
+        const next = [...prev]
+        next[index] = artifact
+        return next
+      }
       const idx = prev.findIndex((item) => item.key === artifact.key)
       if (idx >= 0) {
         const existing = prev[idx]
@@ -615,7 +649,7 @@ export function WorkbenchProvider({
     }
   }, [])
 
-  const activateArtifact = useCallback((key: string) => {
+  const activateArtifact = useCallback((key: string | null) => {
     setActiveArtifactKey(key)
     setIsOpen(true)
   }, [])
@@ -870,7 +904,7 @@ export function WorkbenchProvider({
   }, [])
 
   const activeArtifact = useMemo<WorkbenchArtifact | null>(() => {
-    if (openArtifacts.length === 0) return null
+    if (activeArtifactKey === null) return null
     return (
       openArtifacts.find((a) => a.key === activeArtifactKey) ??
       openArtifacts[openArtifacts.length - 1] ??
@@ -928,6 +962,7 @@ export function WorkbenchProvider({
       documentIds,
       documents,
       registerDocument,
+      retractDocuments,
       citeText,
       citeMention,
     }),
@@ -961,6 +996,7 @@ export function WorkbenchProvider({
       documentIds,
       documents,
       registerDocument,
+      retractDocuments,
       citeText,
       citeMention,
     ],

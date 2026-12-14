@@ -527,7 +527,8 @@ async def video_request_id(db, conversation_id: UUID, counter: int) -> str:
 
     message_id = await db.scalar(
         select(Message.id)
-        .where(Message.conversation_id == conversation_id, Message.role == "user")
+        .where(Message.conversation_id == conversation_id, Message.role == "user",
+               Message.turn_state.is_distinct_from("retracted"))
         .order_by(Message.seq.desc())
         .limit(1)
     )
@@ -1136,10 +1137,12 @@ async def preceding_delivery(db, conversation_id, opening):
         return None
     prior = select(Message.id).where(
         Message.conversation_id == conversation_id, Message.role == "user",
+        Message.turn_state.is_distinct_from("retracted"),
         Message.seq < opening.seq,
     ).order_by(Message.seq.desc()).limit(1).scalar_subquery()
     receipt = await db.scalar(select(Message.intent).where(
         Message.conversation_id == conversation_id, Message.turn_id == prior,
+        Message.turn_state.is_distinct_from("retracted"),
         Message.intent.has_key("delivered_version"), Message.intent.has_key("output_refs"),
     ).order_by(Message.seq.desc()).limit(1))
     if receipt and receipt["output_refs"]:
@@ -1205,7 +1208,7 @@ async def short_video_confirmation(db, project, conversation_id, text, pending):
     if not receipt.get("production_invited"):
         return None
     presented = await db.get(Message, UUID(receipt["presented_message_id"]))
-    if presented is None or presented.conversation_id != conversation_id:
+    if presented is None or presented.turn_state == "retracted" or presented.conversation_id != conversation_id:
         return None
     base_ref = {key: receipt[key] for key in ("composition_id", "composition_version_id", "content_digest")}
     target = {"base_ref": base_ref, "presented_message_id": str(presented.id)}
@@ -1216,6 +1219,7 @@ async def short_video_confirmation(db, project, conversation_id, text, pending):
     last = await db.scalar(
         select(Message).where(
             Message.conversation_id == conversation_id, Message.role == "assistant",
+            Message.turn_state.is_distinct_from("retracted"),
             Message.seq >= presented.seq, Message.intent["type"].as_string().is_distinct_from("interim_prose"),
         ).order_by(Message.seq.desc()).limit(1)
     )

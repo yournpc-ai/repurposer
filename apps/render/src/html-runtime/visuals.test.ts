@@ -9,12 +9,12 @@ import { bundleHandler } from "./bundle-server";
 import { launchChrome, createPage } from "./cdp";
 import { defaultAudioBuses } from "../video/audio-plan";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { videoSpecSchema } from "@rookie/video-spec";
+import { deriveTextParts, videoSpecSchema } from "@rookie/video-spec";
 import type { AudioBusGroup } from "@rookie/html-runtime-contract";
 import { mediaBinaries } from "../ffmpeg";
 import { compileRuntimeBundle, describeRuntimeScenes } from "./compiler";
@@ -71,6 +71,102 @@ test("title-only scenes define independent render windows", () => {
   assert.deepEqual(scenes.map(s => [s.scene_id, s.start_frame, s.end_frame]), [["s", 0, 3], ["closing", 3, 6]]);
 });
 
+test("bilingual karaoke_focus keeps both lines and every face pixel above animated strokes", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-karaoke-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const font = fileURLToPath(new URL("../../../api/assets/fonts/NotoSansSC-Bold.otf", import.meta.url));
+  const digest = createHash("sha256").update(await readFile(font)).digest("hex");
+  const width = 1500, height = 224, duration = 90;
+  const stroke = {color: "#FFFFFF", width: 7}, shadow = {color: "#FFFFFF", offset: [0, 0], blur: 14};
+  const style = {font_size: 60, weight: 700, color: "#102953", background: null, align: "center",
+    line_height: 1.5, secondary_line_scale: .76, font: {font_id: "noto", digest}};
+  const first = "What is a technology worth?", second = "一项技术，到底值多少钱？";
+  const clips = ["plural", "singular", "noStroke", "animated", "mixed"].map((id, index) => {
+    const text = first + (id === "animated" ? "\r\n" : "\n") + second;
+    const parts = deriveTextParts(text, "grapheme");
+    const key = (at: number, value: number | string, kind = "hold") => ({at, value, easing: {kind}});
+    const animation = (target: string | null, property: string, keyframes: ReturnType<typeof key>[]) => ({
+      target_object_id: id, target_text_part_id: target, property, keyframes, animation_id: [id, target, property].join("-"),
+    });
+    const animations = parts.flatMap(({part_id}, i) => [
+      animation(part_id, "transform.scale", [key(0, 1), key(2*i+1, 1.08, "linear"), key(2*i+3, 1)]),
+      animation(part_id, "text.color", [key(0, style.color), key(2*i+1, "#185495"), key(2*i+3, style.color)]),
+    ]);
+    if (id === "animated") {
+      animations.push(animation(null, "text.stroke_width", [key(0, 0), key(5, 7)]),
+        animation(null, "text.stroke_color", [key(0, "#ff0000"), key(5, stroke.color)]),
+        animation(parts[0].part_id, "text.stroke_width", [key(0, 0), key(5, 7), key(30, 10)]),
+        animation(parts[0].part_id, "text.stroke_color", [key(0, stroke.color), key(30, "#ff0000")]));
+    }
+    return {clip_id: id, scene_id: "s", start_frame: index*duration, end_frame: (index+1)*duration, source: null, animations,
+      object: {kind: "text", object_id: id, text, parts: [...deriveTextParts(text, "line"), ...parts],
+        segmentation_version: "scalar-grapheme-v1", layout_version: "explicit-line-inline-v1",
+        layout: {x: 0, y: 0, width, height}, transform: {x: 0, y: 0, scale: 1, rotation: 0, origin: "center"}, opacity: 1,
+        style: id === "singular" ? {...style, stroke, shadow} : id === "mixed"
+          ? {...style, stroke: {...stroke, color: "#ff0000"}, shadow: {...shadow, color: "#00ff00"}} : style,
+        ...(id === "plural" || id === "mixed" ? {strokes: [stroke], shadows: [shadow]} : {}),
+        ...(id === "animated" || id === "noStroke" ? {shadows: [shadow]} : {}),
+        ...(id === "animated" ? {spans: [{text: first+"\r"}, {text: "\n"}, {text: second}]} : {}),
+      }};
+  });
+  const scene = videoSpecSchema.parse({...spec, width, height, duration_frames: duration*clips.length, background: "#96BCFF",
+    fonts: [{font_id: "noto", family: "Noto", font_set_digest: digest, digest, url: "type.otf", weight: 700, format: "opentype"}],
+    tracks: [{track_id: "captions", order: 0, role: "caption", kind: "visual", clips}]});
+  const manifest = await compileRuntimeBundle(scene, dir, {mode: "export_offline", audioBuses: defaultAudioBuses,
+    scenes: describeRuntimeScenes(scene).map(({seed, ...s}) => ({...s, scene_digest: hash})),
+    resolveAsset: () => font, runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash}});
+  const {ffmpeg} = await mediaBinaries();
+  const render = await createCdpRenderer(dir, manifest, scene);
+  const samples = new Map<number, Buffer>();
+  const frameOf = (id: string, local = 29) => clips.find(c => c.clip_id === id)!.start_frame + local;
+  try {
+    const frames = [29, 61, 0, 61, 29, frameOf("singular"), frameOf("noStroke"), frameOf("noStroke", 0),
+      frameOf("animated", 0), frameOf("animated", 31), frameOf("animated"), frameOf("mixed")];
+    await render.capture(frames, async (frame, png) => {
+      const file = path.join(dir, frame + ".png");
+      await writeFile(file, png);
+      if (frame === 29 && !samples.has(frame) && process.env.ROOKIE_ACCEPTANCE_DIR) {
+        await mkdir(process.env.ROOKIE_ACCEPTANCE_DIR, {recursive: true});
+        await writeFile(path.join(process.env.ROOKIE_ACCEPTANCE_DIR, "bilingual-karaoke.png"), png);
+      }
+      const {stdout: rgb} = await promisify(execFile)(ffmpeg,
+        ["-v", "error", "-i", file, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], {encoding: "buffer"});
+      if (samples.has(frame)) assert.ok(rgb.equals(samples.get(frame)!), "identical RGB on shuffled seek to " + frame);
+      samples.set(frame, rgb);
+    });
+  } finally { await render.close(); }
+
+  const sample = (id: string, local?: number) => samples.get(frameOf(id, local))!;
+  const painted = sample("plural"), plain = sample("noStroke"), override = sample("animated", 31);
+  // Background, stroke and glow all have B=255. Only the face changes B, even at antialiased edges.
+  const rows: number[] = [];
+  let changed = 0, white = 0, red = 0, glow = 0;
+  for (let y = 0; y < height; y++) {
+    let ink = 0;
+    for (let x = 0; x < width; x++) {
+      const i = 3*(y*width+x);
+      if (painted[i+2] < 180) ink++;
+      if (painted[i+2] !== plain[i+2]) changed++;
+      if (painted.readUIntBE(i, 3) === 0xffffff) white++;
+      if (override.readUIntBE(i, 3) === 0xff0000) red++;
+      if (plain[i+2] === 255 && plain[i] > 160) glow++;
+    }
+    if (ink > 20) rows.push(y);
+  }
+  const gaps = rows.filter((y, i) => i > 0 && y - rows[i-1] > 12);
+  assert.equal(gaps.length, 1, "exactly two rows of ink");
+  assert.ok(gaps[0] - rows[0] > 60 && rows.at(-1)! - gaps[0] > 20, "the Chinese line is below the English line");
+  assert.ok(white > 5000, "a visible white stroke surrounds the glyphs");
+  assert.ok(glow > 500, "the glow extends beyond the fill");
+  assert.equal(changed, 0, "no neighbouring stroke covers any face pixel");
+  assert.ok(painted.equals(sample("singular")), "style.stroke/shadow and strokes/shadows match exactly");
+  assert.ok(painted.equals(sample("mixed")), "plural paint takes precedence over legacy fields");
+  assert.ok(sample("noStroke", 0).equals(sample("animated", 0)), "zero animated width leaves only the glow");
+  assert.ok(red > 100, "a part can override the animated stroke");
+  assert.ok(painted.equals(sample("animated")), "CRLF and animated stroke width/color match the same frame");
+  assert.ok(!painted.equals(samples.get(61)!), "the karaoke highlight moves between lines");
+});
+
 test("rich title, curved type and rough sticker render identical RGB on live and shuffled offline seeks", async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-rich-"));
   const font = fileURLToPath(new URL("../../../api/assets/fonts/Inter-Variable.ttf", import.meta.url));
@@ -97,13 +193,25 @@ test("rich title, curved type and rough sticker render identical RGB on live and
   ];
   objects.push({...title, object_id:"pill", text:"Hi", spans:[{text:"Hi",color:"#ffffff",background:"#000000"}],
     layout:{x:8,y:120,width:200,height:40}, style:{...title.style,align:"center",background_mode:"pill"}})
-  const scene = videoSpecSchema.parse({...spec, width: 300, height: 160, duration_frames: 12,
+  const letters = deriveTextParts("Title", "grapheme");
+  const finishes = ["chrome", "split_ink"].map((finish, index) => ({
+    ...title, object_id: finish, text: "Title", parts: letters, spans: undefined, fill_gradient: undefined, shadows: undefined,
+    style: {...title.style, finish, align: "center", background: null, background_mode: "box"},
+    strokes: [{color: "#223344", width: 3}], layout: {x: index*150, y: 160, width: 150, height: 56},
+    motion: {unit: "character", effect: "clip_rise", duration_frames: 5, stagger_frames: 1},
+  }));
+  const scene = videoSpecSchema.parse({...spec, width: 300, height: 216, duration_frames: 12,
     fonts: [{font_id: "inter", family: "Inter", font_set_digest: digest, digest, url: "type.ttf", weight: 700, format: "truetype"}],
-    tracks: objects.map((object, index) => ({track_id: "track" + index, order: index, role: index ? "overlay" : "main", kind: "visual",
+    tracks: [...objects, ...finishes].map((object, index) => ({track_id: "track" + index, order: index, role: index ? "overlay" : "main", kind: "visual",
       clips: [{clip_id: object.object_id, scene_id: "s", start_frame: 0, end_frame: 12, source: null, object,
         animations: index === 2 ? [{animation_id: "slide", target_object_id: object.object_id, target_text_part_id: null,
           property: "transform.position", keyframes: [{at: 0, value: [0, 0], easing: {kind: "linear"}},
-            {at: 11, value: [-12, 0], easing: {kind: "linear"}}]}] : []}]}))});
+            {at: 11, value: [-12, 0], easing: {kind: "linear"}}]}]
+          : object.object_id === "chrome" ? ["transform.scale", "filter.blur"].map(property => ({
+            animation_id: property, target_object_id: object.object_id, target_text_part_id: letters[2].part_id, property,
+            keyframes: [{at: 0, value: 1.15, easing: {kind: "linear"}},
+              {at: 11, value: property === "filter.blur" ? 0 : 1, easing: {kind: "linear"}}],
+          })) : []}]}))});
   const chrome = await launchChrome(path.join(dir, "profile"));
   t.after(async () => { await chrome.close(); await rm(dir, {recursive: true, force: true}); });
   const samples = new Map<number, Buffer>();
@@ -116,7 +224,7 @@ test("rich title, curved type and rough sticker render identical RGB on live and
     await once(server, "listening");
     try {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/index.html`;
-      const page = await createPage(chrome.endpoint, url, 300, 160, `window.__ROOKIE_EXPORT__=${mode === "export_offline"}`);
+      const page = await createPage(chrome.endpoint, url, scene.width, scene.height, `window.__ROOKIE_EXPORT__=${mode === "export_offline"}`);
       try {
         for (const frame of mode === "preview_live" ? [0, 2, 6, 11] : [11, 2, 0, 6, 11]) {
           await page.evaluate(`window.__ROOKIE_RUNTIME__.seek(${frame})`);
@@ -135,11 +243,11 @@ test("rich title, curved type and rough sticker render identical RGB on live and
             Math.abs((a.top+a.bottom)-(b.top+b.bottom)) < 2 && inner.style.borderRadius === "999px";
         })()`);
         assert.ok(snug, "the centered pill fits its text");
-        const hit = (x: number, y: number) => page.evaluate(`window.__ROOKIE_RUNTIME__.hitTest({x:${x/300},y:${y/160}})?.object_id`);
+        const hit = (x: number, y: number) => page.evaluate(`window.__ROOKIE_RUNTIME__.hitTest({x:${x/scene.width},y:${y/scene.height}})?.object_id`);
         assert.equal(await hit(45, 30), "flat");
         assert.equal(await hit(80, 108), "curved");
         assert.equal(await hit(240, 41), "sticker");
-        const hitBox = () => page.evaluate<{x: number}>("window.__ROOKIE_RUNTIME__.hitTest({x:.8,y:.25}).bbox");
+        const hitBox = () => page.evaluate<{x: number}>(`window.__ROOKIE_RUNTIME__.hitTest({x:.8,y:${40/scene.height}}).bbox`);
         assert.equal((await hitBox()).x, 208/300);
         assert.equal(await hit(221, 11), "flat", "empty corner of the sticker passes through");
         assert.equal(await hit(298, 155), undefined);
@@ -152,6 +260,12 @@ test("rich title, curved type and rough sticker render identical RGB on live and
   }
   assert.equal(new Set([...samples.values()].map(rgb => createHash("sha256").update(rgb).digest("hex"))).size, 4);
   const final = samples.get(11)!;
+  const chromeInk = new Set<number>(), splitInk = new Set<number>();
+  for (let y = 160; y < scene.height; y++) for (let x = 0; x < scene.width; x++) {
+    (x < 150 ? chromeInk : splitInk).add(final.readUIntBE(3*(scene.width*y+x), 3));
+  }
+  assert.ok([...chromeInk].filter(c => (c >> 16) > 180).length > 10, "chrome highlights survive transformed glyphs");
+  assert.ok(splitInk.has(0xfff2dc) && splitInk.has(0xff9e87), "both halves of the split fill are visible");
   for (const [top, bottom] of [[8, 63], [67, 155]]) {
     const colors = new Set<number>();
     for (let y = top; y < bottom; y++) for (let x = 8; x < 210; x++) colors.add(final.readUIntBE(3*(300*y+x), 3));

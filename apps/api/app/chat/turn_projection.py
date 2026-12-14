@@ -486,7 +486,11 @@ def _saved_cut(row, turn):
 
 
 async def conversation_turns(db, conversation_id, *, current_turn=None):
-    scope = [Message.conversation_id == conversation_id, Message.turn_id.is_not(None)]
+    scope = [
+        Message.conversation_id == conversation_id,
+        Message.turn_id.is_not(None),
+        Message.turn_state.is_distinct_from("retracted"),
+    ]
     if current_turn is not None:
         scope.append(Message.turn_id == current_turn)
     rows = list(

@@ -269,6 +269,30 @@
 
 /* Message anatomy from affectUI Agent Thread. */
 .ui-th-message { display: flex; flex-direction: column; min-width: 0; gap: 8px; overflow-wrap: anywhere; }
+.ui-markdown :is(h1, h2, h3) { color: var(--foreground); font-weight: 600; line-height: 1.4; }
+.ui-markdown h1 { font-size: 20px; letter-spacing: -0.02em; margin: 0 0 12px; }
+.ui-markdown h2 { font-size: 16px; margin: 24px 0 10px; }
+.ui-markdown h3 { font-size: 15px; margin: 18px 0 8px; }
+.ui-markdown :is(strong, [data-streamdown="strong"]) { color: var(--foreground); font-weight: 600; }
+.ui-markdown em { font-style: italic; }
+.ui-markdown blockquote {
+  margin: 14px 0;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--border);
+  color: var(--muted-foreground);
+  font-style: normal;
+}
+.ui-markdown blockquote p { white-space: pre-line; }
+.ui-markdown hr { margin: 22px 0; border-color: var(--border); }
+.ui-markdown :is(ul, ol):not([data-script-flow]) { margin: 6px 0; padding-left: 1.5em; list-style-position: outside; }
+.ui-markdown .ui-inline-code {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  font-size: 0.83em;
+}
+
 
 /* Wide Markdown breakout tables: normal prose stays in .ui-th-col (48rem),
    while tables expand symmetrically inside ui-th-lane up to 72rem minus safe gutters. */

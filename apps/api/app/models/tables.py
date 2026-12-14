@@ -570,15 +570,14 @@ class Message(Base):
     )
     intent = Column(JSONB(none_as_null=True), nullable=True)  # Durable activity, tool receipt or delivery facts.
     # Turn identity (交互完整性批 A, 2026-09-17 — the minimal in-flight
-    # contract): set ONLY on the user row that opens a chat turn — durable
+    # contract): execution state lives on the user row that opens a chat turn — durable
     # from the turn's first beat (prepare's own commit), so "the message is
-    # received" never again dies with the turn's outcome. NULL everywhere
-    # else (assistant rows, legacy rows, non-turn seats). Values:
+    # received" never again dies with the turn's outcome. Other rows stay
+    # NULL until rewind marks the entire withdrawn tail as retracted. Values:
     # in_flight (the turn owns it — the trigger admission gate's read) →
     # settled (the turn's final commit stamps it) | failed (best-effort
     # failure/disconnect stamp) | cancelled (explicit Stop after a visible
-    # reply/fact). A Stop with no visible reply deletes the whole Turn instead
-    # of leaving a retracted tombstone.
+    # reply/fact).
     # A crashed turn's row AGES OUT of in_flight via the stale bound, never
     # holds the gate forever.
     turn_state = Column(String(20), nullable=True)

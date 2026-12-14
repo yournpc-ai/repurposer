@@ -17,7 +17,7 @@ import { StoryboardCard } from "./video/StoryboardCard"
 import { VisualPreview } from "./video/VisualPreview"
 import { MessageActionBar } from "./rows/MessageActionBar"
 import { FailureCheckpointCard } from "./rows/MetaRow"
-import { UserBubble } from "./rows/UserMessage"
+import { UndoMessageButton, UserBubble } from "./rows/UserMessage"
 import { AssistantText } from "./rows/AssistantText"
 import { useTypewriter } from "./useTypewriter"
 import { WorkFold } from "./WorkFold"
@@ -127,6 +127,7 @@ export function TurnView({
   isLatestTurn = false,
   onOpen,
   onSelect,
+  onUndo,
   onRetry,
   onFeedbackChange,
   onReplyDrained,
@@ -138,6 +139,7 @@ export function TurnView({
   isLatestTurn?: boolean
   onOpen: (id: string) => void
   onSelect: (message: string) => void
+  onUndo?: () => void
   onRetry?: () => void
   onFeedbackChange?: (messageId: string, next: MessageFeedbackSummary | null) => void
   onReplyDrained?: (turnId: string) => void
@@ -174,15 +176,23 @@ export function TurnView({
       className={preview ? "flex min-w-0 flex-col gap-2 md:gap-1.5" : "flex min-w-0 flex-col gap-3"}
     >
       {user.qa?.length ? (
-        <AnsweredQuestion
-          question={user.qa[0].question}
-          answer={user.qa[0].answer}
-          items={user.qa}
-          hydrated={hydrated}
-        />
+        <div className="group/answer">
+          <AnsweredQuestion
+            question={user.qa[0].question}
+            answer={user.qa[0].answer}
+            items={user.qa}
+            hydrated={hydrated}
+          />
+          {!preview && (
+            <div className="flex justify-end opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/answer:opacity-100 focus-within:opacity-100">
+              <UndoMessageButton onUndo={onUndo} />
+            </div>
+          )}
+        </div>
       ) : (
         <UserBubble
           text={user.text ?? ""}
+          onUndo={onUndo}
           showActions={!preview}
           createdAt={preview ? undefined : new Date(user.at).toISOString()}
           assets={messageAssetsFromAttachments(user.assets ?? [])}
