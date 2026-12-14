@@ -855,6 +855,95 @@ def _is_punct_or_space(text: str) -> bool:
     return bool(text) and all(unicodedata.category(ch)[0] in {"P", "S", "Z"} for ch in text)
 
 
+def _needs_cjk_karaoke_chunks(lexical_words: list[Any]) -> bool:
+    return (
+        (len(lexical_words) == 1 and len(lexical_words[0].text) > 2 and _has_cjk(lexical_words[0].text))
+        or (
+            bool(lexical_words)
+            and any(len(part.text) >= 5 and _has_cjk(part.text) for part in lexical_words)
+        )
+    )
+
+
+def _distribute_karaoke_frames(weights: list[int], total_frames: int) -> list[tuple[int, int]]:
+    """Allocate contiguous [start, end) frame spans proportional to token weights."""
+    total_weight = sum(weights)
+    if total_weight <= 0 or total_frames < 1:
+        return []
+    ranges: list[tuple[int, int]] = []
+    acc_weight = 0
+    prev_end = 0
+    n_tokens = len(weights)
+    for idx, weight in enumerate(weights):
+        if prev_end >= total_frames:
+            break
+        sf = prev_end
+        if idx == n_tokens - 1:
+            ef = total_frames
+        else:
+            acc_weight += weight
+            remaining = n_tokens - 1 - idx
+            target = round(total_frames * acc_weight / total_weight)
+            max_end = max(sf + 1, total_frames - remaining)
+            ef = min(total_frames, max(sf + 1, min(max_end, target)))
+        if sf < ef <= total_frames:
+            ranges.append((sf, ef))
+            prev_end = ef
+    return ranges
+
+
+def _karaoke_line_spans(text: str) -> list[tuple[int, int]]:
+    """Return character [start, end) spans for each non-empty line in text."""
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    for segment in text.splitlines(keepends=True):
+        stripped = segment.rstrip("\r\n")
+        if stripped.strip():
+            spans.append((pos, pos + len(stripped)))
+        pos += len(segment)
+    return spans
+
+
+def _karaoke_line_tokens_for_kind(
+    line_words: list[Any],
+    line_graphemes: list[Any],
+    part_kind: Literal["word", "grapheme"],
+) -> list[tuple[list[str], int]]:
+    """Build karaoke token groups for one line using the clip's unified TextPart kind."""
+    lexical = [p for p in line_words if not _is_punct_or_space(p.text)]
+    if part_kind == "word":
+        chosen = lexical or line_words
+        return [([p.part_id], max(1, len(p.text))) for p in chosen]
+    if _needs_cjk_karaoke_chunks(lexical):
+        chunks: list[tuple[list[str], int]] = []
+        idx = 0
+        while idx < len(line_graphemes):
+            first = line_graphemes[idx]
+            if (
+                idx + 1 < len(line_graphemes)
+                and line_graphemes[idx + 1].layout_range == first.layout_range
+                and _has_cjk(first.text)
+                and _has_cjk(line_graphemes[idx + 1].text)
+            ):
+                pair = [first, line_graphemes[idx + 1]]
+                chunks.append(([p.part_id for p in pair], 2))
+                idx += 2
+            else:
+                chunks.append(([first.part_id], 1))
+                idx += 1
+        return chunks
+    # Keep non-CJK lines (e.g. English paired with Chinese) highlighting whole words atomically.
+    word_groups: list[tuple[list[str], int]] = []
+    for word in lexical or line_words:
+        ids = [
+            g.part_id for g in line_graphemes
+            if g.text_range.start >= word.text_range.start and g.text_range.end <= word.text_range.end
+        ]
+        if ids:
+            word_groups.append((ids, len(ids)))
+    return word_groups
+
+
 def _karaoke_tokens(
     text: str,
     *,
@@ -863,16 +952,7 @@ def _karaoke_tokens(
     """Segment text into deterministic (part_ids, char_weight) karaoke groups."""
     word_parts = derive_text_parts(text, "word")
     lexical_words = [part for part in word_parts if not _is_punct_or_space(part.text)]
-    use_cjk_chunks = (
-        not force_words
-        and (
-            (len(lexical_words) == 1 and len(lexical_words[0].text) > 2 and _has_cjk(lexical_words[0].text))
-            or (
-                bool(lexical_words)
-                and any(len(part.text) >= 5 and _has_cjk(part.text) for part in lexical_words)
-            )
-        )
-    )
+    use_cjk_chunks = not force_words and _needs_cjk_karaoke_chunks(lexical_words)
     if use_cjk_chunks:
         graphemes = [
             part
@@ -923,70 +1003,126 @@ def _build_karaoke_animations(
         return []
 
     part_kind: Literal["word", "grapheme"]
-    tokens: list[tuple[list[str], int]]
+    tokens: list[tuple[list[str], int]] = []
     frame_ranges: list[tuple[int, int]] = []
+    line_spans = _karaoke_line_spans(obj.text)
 
-    # When measured word timings include character spans (e.g. from NarrationAlignment),
-    # align directly to exact word or grapheme TextParts even for unspaced CJK text.
-    span_matched = False
-    if word_timings and all(
-        isinstance(item, dict) and "text_start" in item and "text_end" in item
-        for item in word_timings
-    ):
-        word_parts = [p for p in derive_text_parts(obj.text, "word") if not _is_punct_or_space(p.text)]
-        if len(word_parts) == len(word_timings):
-            part_kind = "word"
-            tokens = [([p.part_id], max(1, len(p.text))) for p in word_parts]
-            for item in word_timings:
-                sf = max(0, min(total_frames - 1, round(float(item["start_s"]) * fps_num / fps_den)))
-                ef = max(sf + 1, min(total_frames, round(float(item["end_s"]) * fps_num / fps_den)))
-                frame_ranges.append((sf, ef))
-            span_matched = True
-        else:
-            graphemes = [
-                p for p in derive_text_parts(obj.text, "grapheme")
-                if p.text.strip() and not _is_punct_or_space(p.text)
-            ]
-            matched_tokens: list[tuple[list[str], int]] = []
-            matched_ranges: list[tuple[int, int]] = []
-            used_ids: set[str] = set()
-            for item in word_timings:
-                ts, te = int(item["text_start"]), int(item["text_end"])
-                ids = [
-                    g.part_id for g in graphemes
-                    if g.text_range.start >= ts and g.text_range.end <= te and g.part_id not in used_ids
-                ]
-                if not ids:
+    if len(line_spans) >= 2:
+        # Bilingual / multi-line captions represent parallel translations of the same
+        # utterance: animate every line simultaneously across [0, total_frames] instead
+        # of finishing line 1 before starting line 2.
+        all_words = derive_text_parts(obj.text, "word")
+        all_graphemes = [
+            p for p in derive_text_parts(obj.text, "grapheme")
+            if p.text.strip() and not _is_punct_or_space(p.text)
+        ]
+        per_line_words = [
+            [p for p in all_words if p.text_range.start >= ls and p.text_range.end <= le]
+            for ls, le in line_spans
+        ]
+        per_line_graphemes = [
+            [p for p in all_graphemes if p.text_range.start >= ls and p.text_range.end <= le]
+            for ls, le in line_spans
+        ]
+        has_span_timings = bool(
+            word_timings
+            and all(isinstance(item, dict) and "text_start" in item and "text_end" in item for item in word_timings)
+        )
+        any_cjk_chunk = any(
+            _needs_cjk_karaoke_chunks([p for p in lw if not _is_punct_or_space(p.text)])
+            for lw in per_line_words
+        )
+        part_kind = "grapheme" if (any_cjk_chunk or has_span_timings) else "word"
+        for line_idx, ((ls, le), l_words, l_graphemes) in enumerate(
+            zip(line_spans, per_line_words, per_line_graphemes, strict=True)
+        ):
+            line_tokens: list[tuple[list[str], int]] = []
+            line_ranges: list[tuple[int, int]] = []
+            if has_span_timings and word_timings:
+                used_ids: set[str] = set()
+                for item in word_timings:
+                    ts, te = int(item["text_start"]), int(item["text_end"])
+                    if ts < ls or te > le:
+                        continue
+                    ids = [
+                        g.part_id for g in l_graphemes
+                        if g.text_range.start >= ts and g.text_range.end <= te and g.part_id not in used_ids
+                    ]
+                    if not ids:
+                        continue
+                    used_ids.update(ids)
+                    sf = max(0, min(total_frames - 1, round(float(item["start_s"]) * fps_num / fps_den)))
+                    ef = max(sf + 1, min(total_frames, round(float(item["end_s"]) * fps_num / fps_den)))
+                    line_tokens.append((ids, len(ids)))
+                    line_ranges.append((sf, ef))
+            if not line_tokens:
+                line_tokens = _karaoke_line_tokens_for_kind(l_words, l_graphemes, part_kind)
+                if not line_tokens:
                     continue
-                used_ids.update(ids)
-                sf = max(0, min(total_frames - 1, round(float(item["start_s"]) * fps_num / fps_den)))
-                ef = max(sf + 1, min(total_frames, round(float(item["end_s"]) * fps_num / fps_den)))
-                matched_tokens.append((ids, len(ids)))
-                matched_ranges.append((sf, ef))
-            if matched_tokens:
-                part_kind = "grapheme"
-                tokens = matched_tokens
-                frame_ranges = matched_ranges
-                span_matched = True
-
-    if not span_matched:
-        part_kind, tokens = _karaoke_tokens(obj.text, force_words=False)
-        if not tokens:
-            return []
-        if word_timings is not None and len(word_timings) == len(tokens):
-            for item in word_timings:
-                if isinstance(item, dict):
-                    s_sec, e_sec = float(item["start_s"]), float(item["end_s"])
+                if line_idx == 0 and word_timings is not None and not has_span_timings and len(word_timings) == len(line_tokens):
+                    for item in word_timings:
+                        s_sec, e_sec = (
+                            (float(item["start_s"]), float(item["end_s"]))
+                            if isinstance(item, dict)
+                            else (float(item[0]), float(item[1]))
+                        )
+                        sf = max(0, min(total_frames - 1, round(s_sec * fps_num / fps_den)))
+                        ef = max(sf + 1, min(total_frames, round(e_sec * fps_num / fps_den)))
+                        line_ranges.append((sf, ef))
                 else:
-                    s_sec, e_sec = float(item[0]), float(item[1])
-                sf = max(0, min(total_frames - 1, round(s_sec * fps_num / fps_den)))
-                ef = max(sf + 1, min(total_frames, round(e_sec * fps_num / fps_den)))
-                frame_ranges.append((sf, ef))
-        else:
-            # Also try exact lexical word match if word_timings matches lexical words directly
-            word_kind, word_tokens = _karaoke_tokens(obj.text, force_words=True)
-            if word_timings is not None and len(word_timings) == len(word_tokens):
-                part_kind, tokens = word_kind, word_tokens
+                    line_ranges = _distribute_karaoke_frames([w for _, w in line_tokens], total_frames)
+            for tok, rng in zip(line_tokens, line_ranges):
+                tokens.append(tok)
+                frame_ranges.append(rng)
+    else:
+        # When measured word timings include character spans (e.g. from NarrationAlignment),
+        # align directly to exact word or grapheme TextParts even for unspaced CJK text.
+        span_matched = False
+        if word_timings and all(
+            isinstance(item, dict) and "text_start" in item and "text_end" in item
+            for item in word_timings
+        ):
+            word_parts = [p for p in derive_text_parts(obj.text, "word") if not _is_punct_or_space(p.text)]
+            if len(word_parts) == len(word_timings):
+                part_kind = "word"
+                tokens = [([p.part_id], max(1, len(p.text))) for p in word_parts]
+                for item in word_timings:
+                    sf = max(0, min(total_frames - 1, round(float(item["start_s"]) * fps_num / fps_den)))
+                    ef = max(sf + 1, min(total_frames, round(float(item["end_s"]) * fps_num / fps_den)))
+                    frame_ranges.append((sf, ef))
+                span_matched = True
+            else:
+                graphemes = [
+                    p for p in derive_text_parts(obj.text, "grapheme")
+                    if p.text.strip() and not _is_punct_or_space(p.text)
+                ]
+                matched_tokens: list[tuple[list[str], int]] = []
+                matched_ranges: list[tuple[int, int]] = []
+                used_ids: set[str] = set()
+                for item in word_timings:
+                    ts, te = int(item["text_start"]), int(item["text_end"])
+                    ids = [
+                        g.part_id for g in graphemes
+                        if g.text_range.start >= ts and g.text_range.end <= te and g.part_id not in used_ids
+                    ]
+                    if not ids:
+                        continue
+                    used_ids.update(ids)
+                    sf = max(0, min(total_frames - 1, round(float(item["start_s"]) * fps_num / fps_den)))
+                    ef = max(sf + 1, min(total_frames, round(float(item["end_s"]) * fps_num / fps_den)))
+                    matched_tokens.append((ids, len(ids)))
+                    matched_ranges.append((sf, ef))
+                if matched_tokens:
+                    part_kind = "grapheme"
+                    tokens = matched_tokens
+                    frame_ranges = matched_ranges
+                    span_matched = True
+
+        if not span_matched:
+            part_kind, tokens = _karaoke_tokens(obj.text, force_words=False)
+            if not tokens:
+                return []
+            if word_timings is not None and len(word_timings) == len(tokens):
                 for item in word_timings:
                     if isinstance(item, dict):
                         s_sec, e_sec = float(item["start_s"]), float(item["end_s"])
@@ -996,25 +1132,20 @@ def _build_karaoke_animations(
                     ef = max(sf + 1, min(total_frames, round(e_sec * fps_num / fps_den)))
                     frame_ranges.append((sf, ef))
             else:
-                total_weight = sum(weight for _, weight in tokens)
-                acc_weight = 0
-                prev_end = 0
-                n_tokens = len(tokens)
-                for idx, (_, weight) in enumerate(tokens):
-                    if prev_end >= total_frames:
-                        break
-                    sf = prev_end
-                    if idx == n_tokens - 1:
-                        ef = total_frames
-                    else:
-                        acc_weight += weight
-                        remaining = n_tokens - 1 - idx
-                        target = round(total_frames * acc_weight / total_weight)
-                        max_end = max(sf + 1, total_frames - remaining)
-                        ef = min(total_frames, max(sf + 1, min(max_end, target)))
-                    if sf < ef <= total_frames:
+                # Also try exact lexical word match if word_timings matches lexical words directly
+                word_kind, word_tokens = _karaoke_tokens(obj.text, force_words=True)
+                if word_timings is not None and len(word_timings) == len(word_tokens):
+                    part_kind, tokens = word_kind, word_tokens
+                    for item in word_timings:
+                        if isinstance(item, dict):
+                            s_sec, e_sec = float(item["start_s"]), float(item["end_s"])
+                        else:
+                            s_sec, e_sec = float(item[0]), float(item[1])
+                        sf = max(0, min(total_frames - 1, round(s_sec * fps_num / fps_den)))
+                        ef = max(sf + 1, min(total_frames, round(e_sec * fps_num / fps_den)))
                         frame_ranges.append((sf, ef))
-                        prev_end = ef
+                else:
+                    frame_ranges = _distribute_karaoke_frames([w for _, w in tokens], total_frames)
 
     if not tokens or not frame_ranges:
         return []

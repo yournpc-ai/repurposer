@@ -70,3 +70,42 @@ describe("AssistantText breakout tables", () => {
     expect(container.querySelector('[data-streamdown="table-wrapper"]')).toBeNull()
   })
 })
+
+describe("AssistantText inline workbench media embeds", () => {
+  it("renders verified #workbench:output embeds inline and ignores unknown #workbench images", () => {
+    const onOpen = vi.fn()
+    const md = [
+      "成片做好了，先看一遍整体节奏：",
+      "",
+      "![OxValue 宣传片](#workbench:output/out-123)",
+      "",
+      "![伪造帧](#workbench:frame/unknown-frame)",
+      "",
+      "重点可以留意数字段。",
+    ].join("\n")
+    const { container } = render(
+      <AssistantText
+        text={md}
+        hydrated
+        inlineMedia={{
+          outputs: [
+            {
+              id: "out-123",
+              project_id: "proj-1",
+              type: "video",
+              render_status: "completed",
+              files: { video: "https://cdn.example.com/film.mp4" },
+              publishing: { title: "OxValue 宣传片", cover_image_url: "https://cdn.example.com/poster.jpg" },
+              payload: { duration_seconds: 48 },
+              created_at: "2026-12-14T00:00:00Z",
+            } as never,
+          ],
+          onOpenOutput: onOpen,
+        }}
+      />,
+    )
+    expect(container.querySelector("video, img[src*='poster.jpg']")).toBeTruthy()
+    expect(container.querySelector("img[src*='unknown-frame']")).toBeNull()
+    expect(container.textContent).toContain("重点可以留意数字段")
+  })
+})

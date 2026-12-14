@@ -328,15 +328,19 @@ async def attach_workbench_link(turn, message, *, completed):
             != version.id
         ):
             status.append("此后作品已有新版。" if zh else "A newer version is available.")
-    # Keep time links to this cut. A different (or fabricated) draft must not
-    # become the destination for this delivery.
+    # Keep valid inline embeds and natural links to this exact cut (including ?t= time jumps).
+    # Different or fabricated versions/outputs are stripped.
+    def _keep_valid_target(m: re.Match[str]) -> str:
+        bang, text, href = m.group(1), m.group(2), m.group(3)
+        if bang == "!":
+            return m.group(0) if href == target and delivered.get("delivered_to_chat") else ""
+        if href == target or href.split("?")[0] == target:
+            return m.group(0) if text.strip() else link
+        return ""
+
     content = re.sub(
-        r"\[([^\]\n]+)\]\((#workbench:(?:version|output|storyboard)/[^)\s]+)\)",
-        lambda m: (
-            m[0]
-            if m[2] == target and delivered.get("delivered_to_chat") and m[1].strip()
-            else (link if m[2] == target else (m[0] if m[2].split("?")[0] == target else ""))
-        ),
+        r"(!?)\[([^\]\n]*)\]\((#workbench:(?:version|output|storyboard)/[^)\s]+)\)",
+        _keep_valid_target,
         message.content or "",
     )
     if completed:
@@ -345,7 +349,7 @@ async def attach_workbench_link(turn, message, *, completed):
         )
         if recent or delivered.get("delivered_to_chat"):
             message.intent = {**(message.intent or {}), "playback": {**playback, "title": label}}
-    if f"]({target})" not in content:
+    if f"]({target})" not in content and f"]({target}?" not in content:
         content = (content.strip() + "\n\n" + link).strip()
     if status:
         content += " " + ("" if zh else " ").join(status)

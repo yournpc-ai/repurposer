@@ -7,7 +7,7 @@ import { LEGAL_CONFIG, resolvedLegalDomain } from "@/lib/legal"
 export const Route = createFileRoute("/terms")({
   head: () => ({
     meta: [
-      { title: `Terms of Service — ${LEGAL_CONFIG.brandName}` },
+      { title: `Terms of Service · ${LEGAL_CONFIG.brandName}` },
       { name: "description", content: `Terms of Service for ${LEGAL_CONFIG.brandName}.` },
     ],
   }),

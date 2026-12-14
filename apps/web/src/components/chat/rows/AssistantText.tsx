@@ -12,8 +12,12 @@ import {
   useOptionalWorkbench,
   type WorkbenchOpenTarget,
 } from "@/components/workbench/WorkbenchContext"
+import type { Output } from "@/lib/types"
 import { cn } from "@/lib/utils"
+import type { ProposalFrame } from "../domainTypes"
+import { OutputDeliveryCard } from "../OutputDeliveryCard"
 import { shouldAnimateEntrance } from "../video/presentation"
+import { StyleFrames } from "../video/StyleFrames"
 
 const workbenchSafeUrlTransform: UrlTransform = (url, key, node) => {
   if (typeof url === "string" && url.trim().startsWith("#workbench:")) {
@@ -89,16 +93,50 @@ function AssistantLink({ href, children, className, ...rest }: ComponentPropsWit
   )
 }
 
+export interface InlineWorkbenchMedia {
+  frames?: ProposalFrame[]
+  outputs?: Output[]
+  onOpenOutput?: (outputId: string) => void
+}
+
+type TextSegment =
+  | { kind: "markdown"; text: string }
+  | { kind: "frame"; id: string; alt: string }
+  | { kind: "output"; id: string; alt: string }
+
+const WORKBENCH_EMBED_RE = /!\[([^\]\n]*)\]\(#workbench:(frame|output)\/([^/?#\s)]+)\)/gi
+
+function splitWorkbenchEmbeds(text: string): TextSegment[] {
+  const segments: TextSegment[] = []
+  let cursor = 0
+  for (const match of text.matchAll(WORKBENCH_EMBED_RE)) {
+    const start = match.index ?? 0
+    const before = text.slice(cursor, start).trim()
+    if (before) segments.push({ kind: "markdown", text: before })
+    segments.push({
+      kind: match[2].toLowerCase() as "frame" | "output",
+      id: decodeURIComponent(match[3]),
+      alt: (match[1] ?? "").trim(),
+    })
+    cursor = start + match[0].length
+  }
+  const tail = text.slice(cursor).trim()
+  if (tail) segments.push({ kind: "markdown", text: tail })
+  return segments
+}
+
 export function AssistantText({
   text,
   streaming,
   hydrated,
   stageNote,
+  inlineMedia,
 }: {
   text: string
   streaming?: boolean
   hydrated?: boolean
   stageNote?: boolean
+  inlineMedia?: InlineWorkbenchMedia
 }) {
   const components = useMemo<Components>(() => {
     return {
@@ -164,27 +202,65 @@ export function AssistantText({
     }
   }, [])
 
+  const preparedText = streaming
+    ? text.replace(/\[([^\[\]\n]*)\]$/, "$1")
+        .replace(/(^|\n)\d{1,3}\.?$/, "$1")
+        .replace(/(?<!\\)\*{1,2}$/, "")
+    : text
+  const segments = useMemo(() => splitWorkbenchEmbeds(preparedText), [preparedText])
+  const framesById = useMemo(
+    () => new Map((inlineMedia?.frames ?? []).map((f) => [f.snapshot_id, f])),
+    [inlineMedia?.frames],
+  )
+  const outputsById = useMemo(
+    () => new Map((inlineMedia?.outputs ?? []).map((o) => [o.id, o])),
+    [inlineMedia?.outputs],
+  )
+  const streamClassName = cn(
+    "ui-markdown text-sm leading-relaxed",
+    shouldAnimateEntrance(hydrated) &&
+      "motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-300",
+  )
+
   return (
     <div className="ui-th-message" data-stage-note={stageNote ? "true" : undefined}>
-      <Streamdown
-        mode={streaming ? "streaming" : "static"}
-        isAnimating={streaming}
-        animated={streaming && liveBlocks}
-        remend={{ linkMode: "text-only" }}
-        components={components}
-        urlTransform={workbenchSafeUrlTransform}
-        className={cn(
-          "ui-markdown text-sm leading-relaxed",
-          shouldAnimateEntrance(hydrated) &&
-            "motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-300",
-        )}
-      >
-        {streaming
-          ? text.replace(/\[([^\[\]\n]*)\]$/, "$1")
-              .replace(/(^|\n)\d{1,3}\.?$/, "$1")
-              .replace(/(?<!\\)\*{1,2}$/, "")
-          : text}
-      </Streamdown>
+      {segments.map((seg, idx) => {
+        if (seg.kind === "frame") {
+          const frame = framesById.get(seg.id)
+          if (!frame) return null
+          return (
+            <StyleFrames
+              key={`frame-${seg.id}-${idx}`}
+              frames={[seg.alt ? { ...frame, intent: seg.alt } : frame]}
+              surface="chat"
+            />
+          )
+        }
+        if (seg.kind === "output") {
+          const output = outputsById.get(seg.id)
+          if (!output) return null
+          return (
+            <div key={`output-${seg.id}-${idx}`} className="my-2 flex flex-wrap items-start gap-4">
+              <OutputDeliveryCard output={output} onOpen={inlineMedia?.onOpenOutput ?? (() => {})} />
+            </div>
+          )
+        }
+        const isLast = idx === segments.length - 1
+        return (
+          <Streamdown
+            key={`md-${idx}`}
+            mode={streaming && isLast ? "streaming" : "static"}
+            isAnimating={streaming && isLast}
+            animated={streaming && isLast && liveBlocks}
+            remend={{ linkMode: "text-only" }}
+            components={components}
+            urlTransform={workbenchSafeUrlTransform}
+            className={streamClassName}
+          >
+            {seg.text}
+          </Streamdown>
+        )
+      })}
     </div>
   )
 }

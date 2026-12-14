@@ -7,7 +7,7 @@ import { LEGAL_CONFIG, resolvedLegalDomain } from "@/lib/legal"
 export const Route = createFileRoute("/privacy")({
   head: () => ({
     meta: [
-      { title: `Privacy Policy — ${LEGAL_CONFIG.brandName}` },
+      { title: `Privacy Policy · ${LEGAL_CONFIG.brandName}` },
       { name: "description", content: `Privacy Policy for ${LEGAL_CONFIG.brandName}.` },
     ],
   }),

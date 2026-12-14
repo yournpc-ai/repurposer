@@ -203,7 +203,7 @@ const zh: Resources = {
   landing: {
 
   meta: {
-    title: "Rookie — AI 视频剪辑师",
+    title: "Rookie AI 视频剪辑师",
     description: "Rookie 从实拍和录屏中挑选镜头，对齐讲解，平衡人声和配乐。在同一份云端工程里看片、按时间精修，保留每次导出的成片。",
   },
   "heroEyebrow": "你的下一代 AI 视频剪辑师",
@@ -852,7 +852,7 @@ const zh: Resources = {
     dialogTitle: "新建项目",
     dialogDesc: "选择人设并输入项目信息，开始把你现有的素材变成可复用的内容。",
     labelTitle: "标题",
-    titlePlaceholder: "例如：AI 安全治理框架 — 欧盟合规视角",
+    titlePlaceholder: "例如：AI 安全治理框架（欧盟合规视角）",
     labelEvent: "活动名称（可选）",
     eventPlaceholder: "例如：2026 欧洲 AI 治理峰会",
     labelPersona: "人设",

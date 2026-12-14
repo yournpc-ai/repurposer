@@ -253,7 +253,7 @@ def test_cross_scene_dialogue_with_silent_beats_compiles_on_word_ruler(status):
     assert all(c["scene_id"] is None and set(c["object"]) == {"kind", "object_id", "gain_db"} for c in audio)
     caps = [c for t in saved.timeline.tracks if t.role == "caption" for c in t.clips]
     assert [c.range for c in caps] == [TimeRange(start=ticks(s), end=ticks(s+3)) for s in (3, 8.5)]
-    assert all(c.scene_id is None and c.object.caption.narration_alignment_id == row.id and c.animations for c in caps)
+    assert all(c.scene_id is None and c.object.caption.narration_alignment_id == row.id and not c.animations for c in caps)
     clip = clip_by_id(saved, "clp_second")
     assert clip.range.start == saved.scenes[-1].range.start - ticks(.137)
     ruler = project_word_timings(clip, payload.sentences, timebase=90000)
@@ -264,3 +264,49 @@ def test_cross_scene_dialogue_with_silent_beats_compiles_on_word_ruler(status):
     legacy = {"kind": "audio", "object_id": "original", "gain_db": 0.0}
     assert AudioObject.model_validate(legacy).alignment is None
     assert AudioObject.model_validate(legacy).model_dump(mode="json") == legacy
+
+
+def test_bilingual_karaoke_focus_animates_both_lines_in_parallel():
+    from app.editing.animation import derive_text_parts
+    from app.editing.revisions import insert_text_ops
+    from app.editing.timing import seconds_to_ticks
+
+    content = initial_content()
+    content.scenes.clear()
+    content.sources = [SourceBinding(snapshot_id=VIDEO_ID, snapshot_digest=VIDEO_DIGEST)]
+    text = "Market.\n市场条件。"
+    ops, summary = insert_text_ops(
+        content,
+        clip_id="clp_bilingual_karaoke",
+        object_id="obj_bilingual_karaoke",
+        text=text,
+        start=0,
+        end=seconds_to_ticks(2.0),
+        role="caption",
+        preset_id="karaoke_focus",
+    )
+    assert summary["karaoke_active"] is True
+    updated = apply_ops(content, ops, {VIDEO_ID: VIDEO_DIGEST})
+    validate_content(updated, FACTS)
+    clip = next(c for t in updated.timeline.tracks if t.role == "caption" for c in t.clips)
+    color_anims = [a for a in clip.animations if a.property == "text.color"]
+    assert color_anims
+    # Every animation on the clip shares one TextPart kind (validator-safe)
+    assert {a.text_part.kind for a in color_anims} == {"grapheme"}
+    graphemes = {p.part_id: p for p in derive_text_parts(text, "grapheme")}
+    newline_pos = text.index("\n")
+    line1_starts = [
+        a.keyframes[0].at
+        for a in color_anims
+        if all(graphemes[pid].text_range.end <= newline_pos for pid in a.text_part.part_ids)
+        and a.keyframes[0].value != clip.object.style.color
+    ]
+    line2_starts = [
+        a.keyframes[0].at
+        for a in color_anims
+        if all(graphemes[pid].text_range.start > newline_pos for pid in a.text_part.part_ids)
+        and a.keyframes[0].value != clip.object.style.color
+    ]
+    # Both line 1 and line 2 begin highlighting at tick 0 simultaneously (not line 1 then line 2).
+    assert line1_starts == [0]
+    assert line2_starts == [0]

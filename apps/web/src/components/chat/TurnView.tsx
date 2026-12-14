@@ -39,11 +39,21 @@ function CreditTopup({ shortfall }: { shortfall: CreditTopupRequest }) {
 /** Public playback renders a scripted turn without submitting feedback or exposing account actions. */
 type TurnPreview = { paused: boolean }
 
+function embeddedWorkbenchIds(text: string, kind: "frame" | "output"): Set<string> {
+  const ids = new Set<string>()
+  const pattern = new RegExp(`!\\[[^\\]\\n]*\\]\\(#workbench:${kind}/([^/?#\\s)]+)\\)`, "gi")
+  for (const match of text.matchAll(pattern)) {
+    ids.add(decodeURIComponent(match[1]))
+  }
+  return ids
+}
+
 function FinalReply({
   preview,
   turn,
   hydrated,
   restored,
+  onOpen,
   onRetry,
   onFeedbackChange,
   onDrained,
@@ -52,6 +62,7 @@ function FinalReply({
   preview?: TurnPreview
   hydrated: boolean
   restored?: boolean
+  onOpen: (id: string) => void
   onRetry?: () => void
   onFeedbackChange?: (messageId: string, next: MessageFeedbackSummary | null) => void
   onDrained?: (turnId: string) => void
@@ -80,29 +91,40 @@ function FinalReply({
   )
   if (reply.role === "error")
     return <FailureCheckpointCard text={reply.text} checkpoint={reply.error_checkpoint} onRetry={onRetry} />
+  const replyScripts = (turn.delivery?.blocks ?? []).filter(
+    (entry): entry is { message_id: string; block: Extract<typeof entry.block, { kind: "director_script" }> } =>
+      entry.block.kind === "director_script" && entry.message_id === reply.message_id,
+  )
+  const allReplyFrames = replyScripts.flatMap(({ block }) => block.frames ?? [])
+  const embeddedFrames = embeddedWorkbenchIds(reply.text, "frame")
+  const inlineMedia =
+    allReplyFrames.length > 0 || (turn.delivery?.outputs?.length ?? 0) > 0
+      ? { frames: allReplyFrames, outputs: turn.delivery?.outputs, onOpenOutput: onOpen }
+      : undefined
   return (
     <div className="min-w-0" data-reply-id={reply.message_id} data-visible-chars={Array.from(shown).length}>
       <AssistantText
         text={shown}
         hydrated={hydrated}
         streaming={!!reply.streaming || !drained}
+        inlineMedia={inlineMedia}
       />
-      {!preview && reply.role === "final" && turn.delivery?.blocks.map(({ message_id, block }) =>
-        block.kind === "director_script" && message_id === reply.message_id
-          ? (
-            <div key={block.id}>
-              {drained && block.unresolved && (
-                <aside className="my-3 border-s-2 border-border ps-3 text-sm leading-relaxed [overflow-wrap:anywhere]"
-                  data-slot="proposal-questions">
-                  <p className="font-medium">{t("chat.proposalQuestions")}</p>
-                  {block.unresolved.map((question, i) => <p key={i}>{question}</p>)}
-                </aside>
-              )}
-              {drained && <StyleFrames frames={block.frames} surface="chat" />}
-            </div>
-          )
-          : null,
-      )}
+      {!preview && reply.role === "final" && replyScripts.map(({ block }) => {
+        const remainingFrames = (block.frames ?? []).filter((f) => !embeddedFrames.has(f.snapshot_id))
+        if (!block.unresolved && remainingFrames.length === 0) return null
+        return (
+          <div key={block.id}>
+            {drained && block.unresolved && (
+              <aside className="my-3 border-s-2 border-border ps-3 text-sm leading-relaxed [overflow-wrap:anywhere]"
+                data-slot="proposal-questions">
+                <p className="font-medium">{t("chat.proposalQuestions")}</p>
+                {block.unresolved.map((question, i) => <p key={i}>{question}</p>)}
+              </aside>
+            )}
+            {drained && remainingFrames.length > 0 && <StyleFrames frames={remainingFrames} surface="chat" />}
+          </div>
+        )
+      })}
       {stopped && <AssistantText text={stopText} hydrated />}
       {showActions && !reply.streaming && drained && (
         <MessageActionBar
@@ -202,7 +224,14 @@ export function TurnView({
       {work && <WorkFold work={work} status={turn.status} hydrated={hydrated} restored={restored?.work} paused={preview?.paused} />}
       {delivery && (
         <>
-          <AnchorCards outputs={delivery.outputs} onOpen={onOpen} />
+          <AnchorCards
+            outputs={
+              turn.final_reply?.text
+                ? delivery.outputs.filter((o) => !embeddedWorkbenchIds(turn.final_reply!.text, "output").has(o.id))
+                : delivery.outputs
+            }
+            onOpen={onOpen}
+          />
           {delivery.blocks.map(({ message_id, block }, index) => {
             const key = `${message_id}-${index}`
             if (block.kind === "director_script") return null
@@ -237,6 +266,7 @@ export function TurnView({
           turn={turn}
           hydrated={hydrated}
           restored={!!restored?.final_reply && restored.final_reply.message_id === turn.final_reply.message_id}
+          onOpen={onOpen}
           onRetry={onRetry}
           onFeedbackChange={onFeedbackChange}
           onDrained={onReplyDrained}

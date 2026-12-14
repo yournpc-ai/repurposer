@@ -215,7 +215,7 @@ const en = {
   landing: {
 
   meta: {
-    title: "Rookie — AI Video Editor",
+    title: "Rookie AI Video Editor",
     description: "Rookie selects takes, syncs screen recordings to narration and mixes sound. Review and revise by timestamp in one cloud project, with earlier exports intact.",
   },
   "heroEyebrow": "Your next-generation AI video editor",

@@ -263,9 +263,10 @@ async def execute_style_frame(turn, args):
                 "frame_id": str(frame.snapshot_id),
                 "kind": frame.kind,
                 "intent": frame.intent,
+                "markdown_embed": f"![{frame.intent}](#workbench:frame/{frame.snapshot_id})",
                 "delivery": (
-                    "Only answer(document, frame_ids, review_scope, awaiting_approval=true) "
-                    "attaches this PNG. Include short prose in the same response. "
+                    "Pass frame_ids in answer(document, frame_ids, review_scope, awaiting_approval=true) "
+                    "and place the markdown_embed right inside your prose where you introduce this visual direction. "
                     "For style only, use a brief shot note as document."
                 ),
             }

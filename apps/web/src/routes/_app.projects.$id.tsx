@@ -166,7 +166,7 @@ function ProjectThreadPage({
     const projectTitle = project?.title?.trim()
     if (!projectTitle) return
     const prevTitle = document.title
-    document.title = `${projectTitle} — Rookie`
+    document.title = `${projectTitle} · Rookie`
     return () => {
       document.title = prevTitle
     }

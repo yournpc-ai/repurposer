@@ -181,7 +181,7 @@ def aligned_dialogue_ops(
         )
         if cues:
             caption_ops, _ = insert_aligned_captions_ops(
-                content, audio_clip=clip, cues=cues, id_prefix=clip_id.removeprefix("clp_"), preset_id="karaoke_focus",
+                content, audio_clip=clip, cues=cues, id_prefix=clip_id.removeprefix("clp_"),
             )
             ops.extend(caption_ops)
     return ops

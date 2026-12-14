@@ -1696,7 +1696,7 @@ process.stdout.write(JSON.stringify(spec.tracks.find(t => t.track_id === "trk_di
     captions = [c for t in tracks.values() if t["role"] == "caption" for c in t["clips"]]
     assert len(captions) >= 2 and all(c["scene_id"] is None for c in [*audio, *captions])
     assert {c["object"]["caption"]["narration_alignment_id"] for c in captions} == {str(aligned.id)}
-    assert all(c["animations"] for c in captions)
+    assert all(not c["animations"] for c in captions)
 
     async def read_clocks():
         clocks = []

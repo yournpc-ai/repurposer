@@ -17,7 +17,7 @@ function paintUnits(text: string) {
       for (const char of chunk) units.push(char)
     }
   }
-  for (const match of text.matchAll(/\]\([^\s)]*\)/g)) {
+  for (const match of text.matchAll(/!\[[^\]\n]*\]\(#workbench:[^\s)]+\)|\]\([^\s)]*\)/g)) {
     append(match.index)
     units.push(match[0])
     start = match.index + match[0].length
@@ -48,7 +48,9 @@ export function useTypewriter(text: string, {
 }: { immediate?: boolean; restored?: boolean; paused?: boolean; streaming?: boolean } = {}) {
   const reduced = useReducedTyping(immediate)
   const direct = immediate || reduced
-  const source = streaming ? text.replace(/(\[[^\]\n]*\])\([^\s)]*$/, "$1") : text
+  const source = streaming
+    ? text.replace(/!\[[^\]\n]*(?:\]\([^\s)]*)?$/, "").replace(/(\[[^\]\n]*\])\([^\s)]*$/, "$1")
+    : text
   const units = useMemo(() => immediate ? [source] : paintUnits(source), [source, immediate])
   // A provider can split 👩🏽‍💻 across several deltas. Only the last
   // pictograph can still grow. Don't delay the rest of the sentence.

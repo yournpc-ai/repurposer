@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import {
-  ArrowRight,
   CircleHelp,
   EllipsisVertical,
   Folder,
@@ -159,7 +158,7 @@ export function useSidebarProjects(projectId: string | undefined, collapsed: boo
     const sequence = ++projectRequest.current
     try {
       const res = await apiFetch(
-        "/api/v1/projects?skip=0&limit=10&include_thumbnail=false",
+        "/api/v1/projects?skip=0&limit=50&include_thumbnail=false",
         { toast: false },
       )
       if (!res.ok) return
@@ -900,17 +899,6 @@ export function ProjectConversationsTree({
             {showAllIdle ? t("conversations.showLess") : t("conversations.showMore", { count: hiddenCount })}
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => {
-            onNavigate?.()
-            void navigate({ to: "/projects" })
-          }}
-          className={cn(linkClass, "mt-1 justify-between")}
-        >
-          <span>{t("conversations.viewAllProjects")}</span>
-          <ArrowRight className="size-3 shrink-0 opacity-70" />
-        </button>
       </div>
 
       <Dialog

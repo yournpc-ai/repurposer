@@ -390,13 +390,12 @@ def assemble_video_round(facts: dict) -> RoundAssembly:
         context["working_context"] = {k: working[k] for k in ("user_decisions", "active_goal", "latest_preview")}
     if context["delivery_completed"]:
         context["delivery_scope"] = (
-            "The exact exported version is attached and the checklist is already complete. "
-            "Do not call any tools—write your brief director’s closing note now, and weave "
-            "[视频详情](#workbench:output/<output_id>) (localized to the user's language, e.g. "
-            "[Video details](#workbench:output/<output_id>) in English; it already includes the "
-            "player, scene breakdown, and region selection) naturally inside one conversational "
-            "sentence—never dump bare links on a standalone line. Ground the next step in this "
-            "cut and give the user a short reply they can send."
+            "The exact exported version is ready and the checklist is complete. "
+            "Do not call any tools—write a warm, natural director's handoff in the user's language. "
+            "Place ![Film title](#workbench:output/<output_id>) on its own line where the film fits "
+            "best in your narrative (e.g. right after your opening sentence), and weave a natural "
+            "details link like [片名详情](#workbench:output/<output_id>) (or [Film details](#workbench:output/<output_id>)) "
+            "into a sentence for scene breakdown, download, and region refinement."
         )
     if review := facts.get("creative_review"):
         creative = facts["creative_facts"]

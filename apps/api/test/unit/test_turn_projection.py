@@ -652,6 +652,44 @@ async def test_delivered_output_preserves_natural_details_anchor_and_uses_detail
     assert await attach_workbench_link(turn, row_missing, completed=True)
     assert row_missing.content == f"成片已经做好。\n\n[Oxvalue 详情](#workbench:output/{out_id})"
 
+    # Inline video embed + details link both survive without appending a duplicate fallback link.
+    row_embed = message(
+        4, 1, {},
+        f"成片好了：\n\n![Oxvalue 宣传片](#workbench:output/{out_id})\n\n展开 [Oxvalue 详情](#workbench:output/{out_id}) 可看分镜。",
+    )
+    assert await attach_workbench_link(turn, row_embed, completed=True)
+    assert f"![Oxvalue 宣传片](#workbench:output/{out_id})" in row_embed.content
+    assert f"[Oxvalue 详情](#workbench:output/{out_id})" in row_embed.content
+    assert row_embed.content.count(f"#workbench:output/{out_id}") == 2
+
+
+@pytest.mark.asyncio
+async def test_draft_edit_preserves_natural_anchor_and_timed_links_without_appending_watch():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.chat.editor_recovery import attach_workbench_link
+
+    version = SimpleNamespace(
+        id=uuid4(), composition_id=uuid4(), settings={"name": "OxValue.AI 宣传片"},
+        content_digest="v17", timeline={"tracks": [{"clips": [{}]}]},
+    )
+    turn = SimpleNamespace(
+        text="可以换个字幕吗不要这个背景色",
+        project=SimpleNamespace(id=uuid4(), user_id=uuid4(), title="OxValue"),
+        db=SimpleNamespace(scalar=AsyncMock(side_effect=[version, version.id])),
+        _editor_recent={"version_id": str(version.id)},
+        _editor_draft_review_history=[],
+    )
+    body = (
+        f"字幕底色已经去掉，点这里看新版：[无底色字幕草稿](#workbench:version/{version.id})，"
+        f"尤其可以留意 [0:34 这一拍](#workbench:version/{version.id}?t=34)。"
+    )
+    row = message(5, 1, {}, body)
+    assert await attach_workbench_link(turn, row, completed=True)
+    assert row.content == body
+    assert "观看 OxValue" not in row.content
+
 
 def test_post_delivery_edit_revise_never_demotes_edit_status():
     from types import SimpleNamespace

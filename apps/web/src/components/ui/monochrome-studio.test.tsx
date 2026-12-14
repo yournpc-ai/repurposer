@@ -218,8 +218,7 @@ describe("Studio monochrome UI contract", () => {
     fireEvent.click(view.getByRole("button", { name: "conversations.showLess" }))
     expect(view.queryByText("Draft p6")).toBeNull()
     expect(view.getByText("Script")).toBeTruthy()
-    fireEvent.click(view.getByText("conversations.viewAllProjects"))
-    expect(navigate).toHaveBeenLastCalledWith({ to: "/projects" })
+    expect(view.queryByText("conversations.viewAllProjects")).toBeNull()
   })
 
   it("keeps the 48px rail as folder shortcuts without grouping or a five-project limit", async () => {
