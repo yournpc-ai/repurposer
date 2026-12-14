@@ -1,16 +1,17 @@
-# PROGRESS — 进展、排期与需求池
+# PROGRESS · 进展、排期与需求池
 
 
 Chat 历史与 SSE 已使用单一 TurnView。工作手记、两类问答、Stop 和刷新验证入口见 [Chat 架构](CHAT_ARCHITECTURE.md)。
 
-> 更新于 2026-12-14，主分支开发基线为 `main`（合流 `feat/next`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
+> 更新于 2026-12-15，主分支开发基线为 `main`（合流 `feat/next`）。跨会话新代施工总进度章程见 [下一代视频引擎与 Agentic 创作总章程](tasks/nextgen-video-engine-and-creation-plan.md)，作品模型和执行边界见 [Agent 合同](tasks/new-agent.md)。
 
 ## 0. 当前里程碑与施工序列
 
-**2026-12-14 · 「打开 AI 之前」架构减法收口、首片自动交付与全栈体验升级（已完成）**
-- **0→1 全自动交付跑通**：拆除过度设计门禁（恢复普通新片默认 `delivery`、删除 `file_request`/`/visible` 阻塞/首刀强制读帧/`_freeze_group`/`frame_quotes`，独立审片绑定 `low` 推理深度并建立二审强制收敛与定点修正导出通路），OxValue.AI 48 秒横屏宣传片已真机跑通全流程（18 轨 85 片段、整片预览、两轮审片、自动 `export_video()` 交付 MP4）。
-- **续改直通与交互减法**：修复已有成片续改（`status="edit"`）误调 `record_creative_decision` 导致权限降级自锁的 P0 Bug；成片链接不再硬改写成「观看 XX」，改为自然引向右侧 `{片名} 详情`；每轮新消息首次调工具前必发服务感回应；全面放开标准 GFM Markdown，右侧编导稿升级为分行定调 + 横向 `ScriptFlow` 流程图 + 拍点级时间窗分镜。
-- **Workbench Home、极简侧栏与线性回溯（Rewind）**：右侧工作台升级为分类索引首页（常驻 Home 键 + 搜索 + 快捷入口 + 成片/编导稿/素材三分组）与编导稿 Tab 原地去重；左侧 Sidebar 保持极简（仅运行中与阻塞问答展示图标，其余静止会话统一安静显示相对时间，详细状态放悬浮卡）；端到端落地「回溯到此节点（`GET .../rewind-preview` + `POST .../rewind` + `affectUI` 确认弹窗 + 软标 `retracted` + 时间线指针安全切回 + 原文回填 Composer）」。
+**2026-12-15 · 「打开 AI 之前」架构减法收口、首片自动交付、统一渲染与全栈体验升级（已完成）**
+- **0→1 全自动交付与续改直通**：拆除过度设计门禁（恢复普通新片默认 `delivery`、删除 `file_request`/`/visible` 阻塞/首刀强制读帧/`_freeze_group`/`frame_quotes`，独立审片绑定 `low` 推理深度并建立二审强制收敛与定点修正导出通路），OxValue.AI 48 秒横屏宣传片已真机跑通全流程；修复已有成片续改（`status="edit"`）误调 `record_creative_decision` 导致自锁的 P0 Bug。
+- **统一 Markdown 媒介协议与自然导演对话**：全面放开标准 GFM Markdown；风格帧 `![...](#workbench:frame/<id>)`、成片 `![...](#workbench:output/<id>)` 与草稿/时间点跳转 `[...](#workbench:version/<vid>?t=秒)` 统一由模型在正文自然落位，前端 `AssistantText` 原位渲染、`TurnView` 自动去重并向下兼容老历史；后端保留模型自然锚文本（不再覆写为「观看 XX」）；右侧编导稿升级为分行定调 + 横向 `ScriptFlow` 流程图 + 拍点级时间窗分镜；精简 `_tool_service.j2` 至四句自然原则并清理页面 Meta 标题中的破折号。
+- **统一 `TextObject` 原生渲染与 Agentic 字幕**：`visuals.ts` + `text-paint.ts` 归一单复数描边/阴影，纯文字零额外包裹直走原生 HTML+CSS，有描边/阴影时 CSS grid 同格分层彻底根治逐字动画啃字；取消 `narration_audio.py` 对 `preset_id="karaoke_focus"` 的硬编码劫持，恢复由模型按题材、Skill 与用户意图自由选预设或手写样式；多行双语 `karaoke_focus` 改为按 `\n` 逐行并行映射 `[0, total_frames]` 同步高亮。
+- **Workbench Home、冷静侧栏与线性回溯（Rewind）**：右侧工作台升级为分类索引首页（常驻 Home 键 + 搜索 + 快捷入口 + 成片/编导稿/素材三分组，口播音频以正文摘录命名）与编导稿 Tab 原地去重；左侧 Sidebar 对齐 Antigravity 冷静单色分组（`Running`/`Idle` + `Show N More`/`Show Less`，移除冗余「查看全部项目」，仅运行中与阻塞问答展示图标，静止会话安静显示相对时间）；端到端落地「回溯到此节点（`GET .../rewind-preview` + `POST .../rewind` + `affectUI` 确认弹窗 + 软标 `retracted` + 时间线指针安全切回 + 不可退扣费记录保留 + 原文回填 Composer）」。
 - **下一阶段聚焦**：按 [Composer 制片迭代](tasks/directing-and-review.md) 推进 **F（成片连续批注与一次提交）** 与 **G（修改处连播复看与版本对比）**。
 
 **当前主线（Wave 0–3 新代视频引擎与 Agentic 创作重构）：** 已合流 HTML+CDP 薄帧核、双缓存（`scene_digest` + `audio_digest`）、四总线 FFmpeg 混音与 Live iframe 预览，现按 [跨会话总章程](tasks/nextgen-video-engine-and-creation-plan.md) 推进：
@@ -38,7 +39,7 @@ Chat 历史与 SSE 已使用单一 TurnView。工作手记、两类问答、Stop
 | **P0 · 回归维护** | ③ 个人 Agent 与 Studio 接力 | 隔离验收通过。Codex 从候选官网安装，经 Studio 授权，自主上传五份素材并完成 30 秒多轨作品。Studio 手调片尾后，新会话仅改片头，未调用 Rookie 模型或扣积分。保留截图接力与五秒换镜回归。生产签名上传、桌面宿主审批及同素材盲测待验。P1 公开分发和交付验证，P2 插件目录、OAuth 与独立 CLI。 | [需求优先级与协作](tasks/rookie-for-agents.md) |
 | **当前（独立门禁）** | **Renderer 音频时钟候选生产切换** | `verifyAudioWindow` 基线探测失败闭与注错单测已合入 `main@17b0e3dc`；待执行 Linux x86_64 目标架构验收、旧缓存排空与生产切换。 | [渲染合同](RENDERING.md) / [I8 候选证据](tasks/agent-editor-evidence/iteration-8/final-acceptance/README.md) |
 | 开放 | 跨素材剪辑与恢复 | 六个独立素材首次验收为三完整、两部分和一失败。自然语言事实、留边和人物画面误述、字幕漏报、接缝、片尾卡及媒体生成的 Worker 恢复均需复核。 | [跨素材证据](tasks/agent-editor-evidence/iteration-5/closure/cross-material/first-error-repair/README.md) |
-| 开放 | 视频创作与修改 | 确切版本和原子编辑批承载保存与回放，真实模型的通用成功率、完整 live 矩阵、主观视听、样片、Remotion 许可和发布未验收。 | [作品模型](VIDEO_PROJECT.md) |
+| 开放 | 视频创作与修改 | 确切版本和原子编辑批承载保存与回放，真实模型的通用成功率、完整 live 矩阵、主观视听、样片与公开发布仍需持续验收。 | [作品模型](VIDEO_PROJECT.md) |
 | 开放 | 官网品牌与问题组 | 官网样本支持实测品牌事实、集中作答与创作状态继承。生产 migration 与恢复、真实浏览器下的问题组仍待验收。 | [作品模型](VIDEO_PROJECT.md) / [验证](VERIFICATION.md) |
 | 开放 | **网页采集批 1：通用协议、部分成功与集合采集** | `capture_web` 已改用 CaptureRequest；服务端自动 baseline/scale/血缘，逐 output/member/state 与写盘部分成功，有界 issues 进入 Asset/Snapshot 和即时结果；支持共同 blank plate、普通/透明纹理，单 Generator 固定资源上限 64 且既有字节预算不变。纯采集/Generator/app-boot focused 107 项已通过；digest 复用与结果投影两个 DB 用例断言均通过，但临时库 fixture 收尾未正常退出；数据库 focused、完整 core 与真实 Chat 素材采集/首稿仍待当前环境或用户验收。批 2 `page_script` 未实现，正式 Composition/Renderer 未改 | [采集合同](VIDEO_PROJECT.md#92-网页理解与镜头素材采集两阶段) |
 | **当前** | **Stripe 一次性积分充值** | €10/€20/€50 输入预设、自由金额 input、服务端统一 `price_data` 下单（无 Stripe Price 配置）、payment_orders/migration、Checkout/webhook/purchase、Settings 购买面与返回确认已落码；既有 €10 订单已验证本地 Checkout → webhook → paid/purchase → UI 且仅有一条 purchase 台账，migration 已由 dev 执行；`payment_webhook_events` 持久审计与 worker Resend 告警已落码，但新 migration、真实 DB 重放/并发/故障恢复与邮件投递未运行；统一金额链改动后的真实联调、€20/€50、取消/过期、pytest/web 检查、公网 test 仍未运行 | [支付架构](PAYMENTS.md) / [施工与验收](tasks/stripe-credit-topup.md) |

@@ -1,4 +1,4 @@
-# UI Guidelines — Studio 视觉与交互设计系统
+# UI Guidelines · Studio 视觉与交互设计系统
 
 > 通用组件使用 affectUI Clean，Tailwind CSS v4 负责布局和响应式。Chat 使用单一原生滚动视口，跟随行为取自 Agent Thread，展开工具组时保存当前阅读位置。
 >
@@ -117,7 +117,7 @@ Home 示例预填可编辑的普通语言。旧配方卡和货架布局保留在
 
 ## 9. 历史结果画布
 
-FlowView、ResultsCanvas 和多 Output 画廊的视觉规则已随默认入口退役。现役项目在 TurnView 中呈现工具回执、真实预览及具体 Output。[Clean 合同](tasks/affectui-migration.md) · [旧画布细节](https://github.com/yournpc-ai/repurposer/blob/b01823d614ddff4972e26fc1a56987f5f5f30336/docs/UI_GUIDELINES.md)
+FlowView、ResultsCanvas 和多 Output 画廊的视觉规则已随默认入口退役。现役项目在 TurnView 中呈现工具回执、真实预览及具体 Output。[Clean 迁移清单](tasks/affectui-evidence/README.md) · [旧画布细节](https://github.com/yournpc-ai/repurposer/blob/b01823d614ddff4972e26fc1a56987f5f5f30336/docs/UI_GUIDELINES.md)
 
 ## 10. 颜色与字重
 
@@ -127,11 +127,11 @@ FlowView、ResultsCanvas 和多 Output 画廊的视觉规则已随默认入口�
 - 正文字体 = Inter Variable，展示标题 = Geist Variable；body 使用 `tracking-body` / `leading-body`，展示标题使用 `tracking-display` / `leading-display`。文字尺寸吃全局 `text-xs`～`text-5xl` token，不在组件里另建平行字号体系。
 - 间距以 4px 为基步；圆角与控件高度见 §1。入场动效统一 `ease-enter = cubic-bezier(0.16, 1, 0.3, 1)`，并继续遵守 `prefers-reduced-motion`。
 - 正文与控件保持常规字重；pill / 次级按钮文字不加粗。
-- **数据 vs 文案**：一切 UI 文案走 i18n；用户数据（人设名、项目标题等）原样显示——别因为中文就当「未国际化」；但**默认值不得回退到某个具体数据条目**（如 Persona 默认显示本地化占位，让用户主动选）。
+- **数据 vs 文案**：一切 UI 文案走 i18n；用户数据（人设名、项目标题等）原样显示，不因为中文就当「未国际化」；**默认值不得回退到某个具体数据条目**。页面 Meta 标题与 UI 提示语保持自然克制，不滥用破折号（`—` / `——`），例如 `Rookie AI 视频剪辑师`、`{项目名} · Rookie`。
 
-## 现有素材与成片检视面
+## 现有素材、风格帧、工作台与成片检视面
 
-[风格帧](../apps/web/src/components/chat/video/StyleFrames.tsx)在原 Chat 正文之后按原比例居中，点图进现有灯箱，图注用一段灰色小字解释创意，不另列时点和来源标签。用户直接在原 Composer 说修改意见。独立试排留在对话，联合呈稿在桌面同时打开完整稿，图下可见对应原句。手机按正文链接打开文档。重载历史只注册文档，不自动展开。
+[风格帧](../apps/web/src/components/chat/video/StyleFrames.tsx)与成片卡片统一走 Markdown 内联协议（`![图注/片名](#workbench:frame|output/<id>)`）：模型可在正文最自然位置原位嵌入，前端 `AssistantText` 按块切分并渲染，未内联时由 `TurnView` 兜底展示且自动去重。风格帧按原比例居中、点图进灯箱，图注仅显示单行短标题 `frame.intent`（≤120 字）。联合呈稿在桌面自动打开右侧编导稿 Tab（同类型原地去重），手机按正文链接打开；重载历史只注册文档，不自动展开。左侧项目树采用 `Running` / `Idle` + `Show N More` / `Show Less` 分组（无底部「查看全部项目」），右侧工作台默认展示 **Workbench Home** 分类索引首页。
 
 素材卡以 media/divider/transcript 共用 rounded-lg border-subtle，medialess 不造空槽；StageSkin 底缘3px、cue/停顿/播放针与真实源时间一致，点击只 seek 不自动发声；overlay 时隐藏不可靠时间皮、恢复原文回归。成片NLE轴是检视面：34px视频道、22px连续字幕道、26px修饰道，字幕块不塞残字；NLE_AXIS_PX=116 与 graph_store 镜像、port base/lanes/handles 同批。L0结构常驻、L1唯一HoverChip portal/overlay-surface且不遮挡、L2既有inspector；空间不足用折叠点击，不用hover藏结构。血缘只cross-highlight，视频边锚视频道中心，不新建子元素边。
 

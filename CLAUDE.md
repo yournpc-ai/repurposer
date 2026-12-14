@@ -1,4 +1,4 @@
-# Repurposer — Claude Collaboration Guidelines
+# Rookie (Repurposer) Collaboration Guidelines
 
 > 通用交互使用 affectUI Clean。涉及 Chat、Turn、Tool Loop、SSE、Stop 或折叠时，先读 `docs/CHAT_ARCHITECTURE.md` 与 `docs/AGENT_ARCHITECTURE.md`。历史与直播共用后端 TurnView 投影。
 
@@ -21,6 +21,7 @@
 
 **固定入口只有两层**：先读本文与 `docs/PROGRESS.md` §0，再读当前任务的状态/合同。随后只读下表命中的具体章节；完整导航与文档职责见 `docs/README.md`。不创建历史文档库；排障需要证据时查当前代码、测试与运行数据。
 
+- **制片原则与 Composer 迭代**：`docs/DIRECTING.md`（打开 AI 之前 · 十项制片原则）与 `docs/tasks/directing-and-review.md`（已完成基线与 F/G/H 路线）。
 - **测试体系与门禁**：docs/TESTING.md
 - **当前状态 / 排期**：`docs/PROGRESS.md` §0 是唯一事实源；局部任务可以维护实施状态，但不得复制全局排期。
 - **Video Project**：项目、作品、版本与唯一内容写口读 `docs/VIDEO_PROJECT.md` §0、§8 与命中章节，目录契约见 §12。当前唯一的视频引擎、风格与创作主规划读 `docs/tasks/nextgen-video-engine-and-creation-plan.md`；当前优先级见 PROGRESS §0。
@@ -57,11 +58,12 @@ Use Hugeicons (`@/components/ui/icons` or `@hugeicons/core-free-icons` for affec
 
 共享 Composer、预览与媒体查看控件使用 Clean 的尺寸、边界、交互和焦点样式。媒体选区坐标、帧时间、字幕字号草稿与缩放值由各自的领域组件提供。Studio 页面沿用现有 Shell 的内容区和滚动容器。新增导航入口同步 `nav.*` 翻译。通知入口继续使用当前 Studio chrome 的位置。
 
-## 核心产品哲学（五面一体 · Agentic · 激发而非限制）
+## 核心产品哲学（五面一体 · Agentic · 减法优先 · 打开 AI 之前）
 
-1. **五面一体（统一正交 Clip 语法）**：实拍视频、图片、官网实录、原生文字/图形、以及确定性 HTML/SVG/D3/Canvas2D/WebGL 代码动效（一等 `ProgramObject`），落到时间线上都是**同一个 Clip**——完全正交共享同一套轨道、蒙版与跨层 Track Matte、关键帧动效、转场、变速、色彩调色（`set_color_grade`）、全片光学与物理介质后处理（`set_post_process`）、局部调整层（`insert_adjustment`）及四总线音频管线；绝不为动效、音效或特定片种另建分裂的执行、预览或交付链。
-2. **彻底 Agentic（导演自主判断，拒绝僵化流水线）**：Agent 作为专业 AI 导演自主读证、识别分叉、经 `ask_user` 对齐方向、动刀前呈交全片分幕编排表请用户拍板（`awaiting_approval=true`），再自主调用原生工具批量落轨、经 `preview()` 亲审并调用显式一等工具 `review_video()` 做独立冷眼导演终审精修后交付；彻底禁止恢复 Plan / DAG / Graph 固定流水线或对用户不可见的隐形自动返工链路。模型管导演判断与视听审美，服务端守确定性工程边界（权限、参数、版本、审计、计费与渲染一致性）。
-3. **激发而非限制（Inspire, Don't Constrain）**：系统提示词与后台工艺 Skill 只立世界级品位标尺、精准命名平庸敌人（如避免机械翻页，让运动引导视线，允许完全静止以承接阅读和情绪），**绝不把审美写死成固定模板、固定色板或僵化套路**；同时贯彻「真实素材/实录 → 原生代码引擎直出 B-roll/动效 → 付费 AI 生成按需精准兜底」优先级，充分释放引擎创造力，而非靠堆砌禁令或无脑调用付费生成敷衍画面。
+1. **五面一体（统一正交 Clip 语法）**：实拍视频、图片、官网实录、原生文字/图形（统一 `TextObject` 原生 HTML+CSS 渲染管线：纯文字零额外包裹，描边/阴影用 CSS grid 同格分层防啃字），以及确定性 HTML/SVG/D3/Canvas2D/WebGL 代码动效（一等 `ProgramObject`），落到时间线上都是**同一个 Clip**，正交共享同一套轨道、蒙版与跨层 Track Matte、关键帧动效、转场、变速、色彩调色（`set_color_grade`）、全片光学与物理介质后处理（`set_post_process`）、局部调整层（`insert_adjustment`）及四总线音频管线；绝不为动效、音效或特定片种另建分裂的执行、预览或交付链。
+2. **彻底 Agentic 与做减法（Inspire, Don't Constrain）**：信任强 LLM 的导演判断与审美选择。不在代码层暗中硬编码创作偏好（如绝不给旁白字幕硬编码 `karaoke_focus`，由模型按题材、所载 Skill 与用户意图自由选预设或手写样式），不在代码层堆叠隐形门禁、字面校验或平行状态机；彻底禁止恢复 Plan / DAG / Graph 固定流水线。模型管导演判断与视听审美，服务端守确定性工程边界（权限、参数、版本、审计、计费与渲染一致性）。系统提示词与工艺 Skill 只立世界级品位标尺、精准命名平庸敌人，贯彻「真实素材/实录 → 原生代码引擎直出 B-roll/动效 → 付费 AI 生成按需精准兜底」优先级。
+3. **打开 AI 之前（共同过稿 → 默认交付 → 续改直通 → 线性回溯）**：普通新片先取证并带着有态度的推荐回来，有核心分叉经 `ask_user` 讨论；开工前按需试排单张代表性风格帧（单行 ≤120 字图注）并呈交双栏编导稿（左侧简短导读，右侧分行定调 + 横向 `ScriptFlow` + 拍点级分镜）。整稿获批后默认进入 `delivery`：同批冻结账本与批量落轨 → 一次无参整片 `preview()` → 独立审片 `review_video`（`low` 推理深度，二审硬伤清零强制收敛）→ 自动 `export_video()` 交付 MP4。已有成片续改（`status="edit"` 且无待审提案）隐藏 `record_creative_decision` 且禁止自撤权限，直接局改预览；任意 user opening 支持「回溯到此节点（Rewind）」线性无损回退（软标 `retracted`，保留历史版本与不可退扣费记录）。
+4. **统一 Markdown 媒介协议与冷静工作台**：全面放开标准 GFM Markdown；风格帧 `![图注](#workbench:frame/<id>)`、成片 `![片名](#workbench:output/<id>)`、草稿与时间点 `[新版预览](#workbench:version/<vid>)`、`[0:34 这一拍](#workbench:version/<vid>?t=34)` 统一由模型在正文自然位置自由落位，前端原位渲染并自动去重。右侧采用 **Workbench Home** 分类首页与编导稿 Tab 原地去重；左侧 Sidebar 冷静单色（`Running`/`Idle` + `Show N More`，无「查看全部项目」，仅运行中与阻塞问答展示图标，静止会话安静显示相对时间）。产品文案与页面 Meta 标题克制自然，不滥用破折号（`—` / `——`）。
 
 ## Composer、Chat 与产品定位
 
@@ -179,4 +181,4 @@ Agent 从参考片与许可明确的视觉素材取证，按导演总账本组�
 
 诊断脚本不是部署门禁，其读数不能替代上述测试或真实验收。
 
-**Prompt authoring law**: prompt files carry ONLY current-state law. Model-facing text never names dates / ADR numbers / batch or incident labels / retired forms — every law reads as if it was always the law. `{# #}` comment headers stay one-anchor-line: what the file is + operational constraints (include placement, mirror contracts) — no incident narratives; history lives in git and `docs/DECISIONS.md`. Prose-field schema changes still carry the two typewriter teeth (null-read tolerance + settled-prose pacing).
+**Prompt authoring law**: prompt files carry ONLY current-state law. Model-facing text never names dates / ADR numbers / batch or incident labels / retired forms — every law reads as if it was always the law. `{# #}` comment headers stay one-anchor-line: what the file is + operational constraints (include placement, mirror contracts) — no incident narratives; history lives in git and `docs/DECISIONS.md`. Keep director prose natural and human (no stiff four-bullet status reports, no em-dash overuse, weave `#workbench:` embeds and links inline). Prose-field schema changes still carry the two typewriter teeth (null-read tolerance + settled-prose pacing).

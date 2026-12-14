@@ -18,7 +18,7 @@ export_video 在事务内固定版本、digest、授权上限与原生回执。W
 |---|---|
 | `apps/api/app/tools/video/export.py` | 固定版本的规格与报价 |
 | `apps/api/app/editing/video_spec.py` / `packages/video-spec` | Python 编译与共享 TS schema、定时/动画契约 |
-| `apps/render/src/html-runtime/` | 原生 HTML 编译、浏览器运行时（Resolve 光学 LUT/Halation/色散、Adjustment Layer/Power Window、AE Track Matte、一等 `ProgramObject`、亚像素 `translate3d`、定向模糊转场）、实拍 PTS 索引（含转场 edge-clamp）及 Node/CDP 帧核 |
+| `apps/render/src/html-runtime/` | 原生 HTML 编译、浏览器运行时（统一 `TextObject` 原生 HTML+CSS 渲染与 grid 分层描边防啃字、Resolve 光学 LUT/Halation/色散、Adjustment Layer/Power Window、AE Track Matte、一等 `ProgramObject`、亚像素 `translate3d`、定向模糊转场）、实拍 PTS 索引（含转场 edge-clamp）及 Node/CDP 帧核 |
 | `apps/render/src/server.ts` / `video/` | `/render`、`/preview`、`/runtime-bundle`、`/audit-program`（含 3 帧 VM 冒烟审计）与 `/upload`、场景分片缓存与四总线音频混音 |
 | `apps/api/app/pipeline/rendering.py` / `render_probe.py` / `export_jobs.py` | 编排、探测、围栏、缓存重传与结果落库 |
 

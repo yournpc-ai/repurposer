@@ -40,7 +40,7 @@ flowchart TD
     V1 --> RV1["独立审片 review_video (low)"]
     RV1 -->|硬伤清零| EX["默认自动 export_video() 交付 MP4"]
     RV1 -->|有硬伤/高收益改善| FIX["集中精修 1 轮 → preview() → 二审收敛"] --> EX
-    EX --> D["正文上方直出视频播放器<br/>自然内联「片名详情」链接"]
+    EX --> D["统一 Markdown 内联视频播放器<br/>自然内联「片名详情」与时间点链接"]
     D -->|续改如「去掉字幕底色」| ED["status=edit 隐藏决策工具<br/>直通 edit_text → 局部预览 → 重导出"]
     D -->|任意节点回溯| RW["回溯到此节点（Confirm Undo Dialog）<br/>软标 retracted + 可选切回时间线 + 原文回填"]
 ```
@@ -77,7 +77,7 @@ flowchart TD
 
 工作台默认首页采用 **Workbench Home 分类索引**（顶部 Tab 栏常驻极简 Home 键，支持实时搜索、最新成片/草稿与曲库/音色库快捷入口，以及「成片与草稿 / 编导稿 / 项目素材」三分组；音频素材优先显示口播摘录而非内部哈希文件名）。编导稿 Tab 按类型原地去重，始终只占 1 个最新编导稿 Tab 位（旧稿归档在首页「编导稿」分组及历史消息链接中随时可切换）；右侧 `MarkdownArtifactView` 与聊天 `AssistantText` 完整放开标准 GFM Markdown，并内置零依赖横向流程卡片组件 `ScriptFlow` 渲染编导稿中的 `mermaid flowchart LR` 结构总览。
 
-左侧 Sidebar 会话项右侧保持极简克制：仅在真正运行中（`working` 动效点）或卡在阻塞式问答/授权（`awaiting_input` 问号与提示点）时展示状态图标，其余静止会话（含交完编导稿、普通空闲或已停止）统一安静显示相对时间（非激活会话后台更新时可叠极简未读点），详细状态留在悬浮卡片。
+左侧 Sidebar 采用 Antigravity 风格分组（`Running` / `Idle` + `Show N More` / `Show Less`，无底部「查看全部项目」），会话项右侧保持极简克制：仅在真正运行中（`working` 动效点）或卡在阻塞式问答/授权（`awaiting_input` 问号与提示点）时展示状态图标，其余静止会话（含交完编导稿、普通空闲或已停止）统一安静显示相对时间（非激活会话后台更新时可叠极简未读点），详细状态留在悬浮卡片。
 
 「旁白与画面」按实际剪辑时间跳转。旁白取该段录音原文或已有分段文字，画面优先使用工程描述，缺失时可展示该版所用编导稿的画面构思。无法确定来源时省略相应内容。这里只帮助用户读片，不产生审片结论、审批动作或额外模型调用。
 
@@ -103,7 +103,7 @@ flowchart TD
 
 **改稿交付**　待审整稿只讨论时，用 `answer.feedback` 标明局部意见或澄清并引用原话。普通咨询仍可直接回答。改稿须提交完整文档，正文中 `current` 只在同一条消息创建新块时解析。工具循环在裸回复、收尾与 `answer` 路径检查交付。漏稿、伪目标或原文仅改空白时先反馈纠正，未通过的链接不进入直播或手记。独立更换附帧遵守原风格帧合同。补交仍失败要明示，旧稿保留为修订依据，不能据此确认新版。回看按文档 ID 打开，缺失时关闭侧栏并提示。
 
-**风格帧随 Turn 交付**　`render_style_frame` 仅在开工前试排，同轮最多三张不同的成功候选，默认展示一张。`intent` 用不超过 120 字的单行短标题。`answer(document, frame_ids, review_scope, awaiting_approval=true)` 附本轮成功回执，style 附镜头构想，script 附完整稿。TurnView 在正文后显示原比例图片。用户在原 Chat 直接提改图意见，历史 `proposal_frame` 只供参考。
+**风格帧随 Turn 交付**　`render_style_frame` 仅在开工前试排，同轮最多三张不同的成功候选，默认展示一张。`intent` 用不超过 120 字的单行短标题，回执同时返回 `markdown_embed`（`![图注](#workbench:frame/<snapshot_id>)`）。`answer(document, frame_ids, review_scope, awaiting_approval=true)` 附本轮成功回执，style 附镜头构想，script 附完整稿。模型可直接在正文最自然位置内联嵌入，未内联时 TurnView 在正文后兜底显示原比例图片。用户在原 Chat 直接提改图意见，历史 `proposal_frame` 只供参考。
 
 原图经项目鉴权的 `GET /api/v1/chat/projects/{project_id}/style-frames/{snapshot_id}` 读出。浏览器解码且页面及图片进入可见区后向同路径 `POST /visible`，首次时间按 opening 和图片幂等记录。该事件只供观测。确认时核对附图归属和文件完整性，无需等待可见回执。加载失败可重试，渲染失败可以继续讨论。失效图、旧链接及局部认可都不能批准当前制作。
 

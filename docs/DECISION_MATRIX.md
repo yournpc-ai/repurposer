@@ -1,6 +1,6 @@
 # 历史竞品能力对照
 
-保留截至 2026-10-25 的竞品观察。原决策、优先级、当时的实现判断与脚注在[历史矩阵](https://github.com/yournpc-ai/repurposer/blob/b01823d614ddff4972e26fc1a56987f5f5f30336/docs/DECISION_MATRIX.md)。现行要求见[产品要求](PRD.md)，视频剪辑施工见 [I8](tasks/i8.md)。
+保留截至 2026-10-25 的竞品观察。原决策、优先级、当时的实现判断与脚注在[历史矩阵](https://github.com/yournpc-ai/repurposer/blob/b01823d614ddff4972e26fc1a56987f5f5f30336/docs/DECISION_MATRIX.md)。现行要求见[产品要求](PRD.md)，当前进度见 [PROGRESS §0](PROGRESS.md)。
 
 O = Opus.pro，D = Descript，S = Submagic，R = Repurpose.io，V = Revid.ai，C = Crayo，T = ChatCut。✓ 表示当时观察到，~ 表示部分，✗ 表示当时未见，⚠️ 表示未核实。
 

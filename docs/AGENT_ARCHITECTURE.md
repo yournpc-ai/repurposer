@@ -1,6 +1,6 @@
 # Agent Editor 执行架构
 
-> **现行法（2026-12-14）** · 本文聚焦 Agent 能力矩阵、五面一体工具架构、单源 Skill 注册表、双主时钟创作管线与系统提示词契约。完整的 **Turn / Chat / Tool Loop 状态机流程图、DB `Message.intent` 数据结构及前端折叠防回归红线** 见 [Chat、Turn 与 Tool Loop 架构](CHAT_ARCHITECTURE.md)。
+> **现行法（2026-12-15）** · 本文聚焦 Agent 能力矩阵、五面一体工具架构、单源 Skill 注册表、双主时钟创作管线与系统提示词契约。完整的 **Turn / Chat / Tool Loop 状态机流程图、DB `Message.intent` 数据结构及前端折叠防回归红线** 见 [Chat、Turn 与 Tool Loop 架构](CHAT_ARCHITECTURE.md)。
 
 用户的当前要求保存在项目会话的 opening 消息。Agent 通过原生工具读取素材与作品、修改时间线、查看预览、生成素材及交付。实际注册与调度见 `app/chat/turn_tools.py`、`app/chat/editor.py`、`app/chat/plan_turn.py` 与 `app/agents/tool_loop.py`。
 
@@ -20,7 +20,7 @@
 | 图片、旁白、音乐 | `MediaJob` 复用媒体领域实现，固定 `SourceSnapshot`，结算已有钱包 | 项目、opening、call、Job、claim_token |
 | 音效合成 | `insert_sfx` 经 `apps/render` 调 `@rookie/sound-engine` v3（24 类 80 配方）零积分确定性合成 48 kHz 立体声 WAV，固定为 `SourceSnapshot`；已有作品时支持传 `place_at_seconds` / `align_peak_at_seconds` / `gain_db` 原子一步落轨至 `effect` 音频轨 | owner、project、spec_sha256、wav_digest、可选版本回执 |
 | 工程设置 | `configure_timeline` 经 `apply_composition_edits` 原子保存名称、画幅、帧率、画布底色、风格与新字幕的默认预设和字体。可选择将配色应用于已有派生字幕 | 原生调用、版本、风格回执。属性已满足时返回 `unchanged` 并沿用当前版本 |
-| 文字与字幕增改 | `insert_text`（直写花字/角标/双语字幕，传 `spans` 可省 `text`，完整开放 `weight`/`letter_spacing`/`line_height`/`text_transform`/`background_radius`/`background_padding` 等，或由已对齐音频/ASR 派生字幕轨）与 `edit_text`（按 `clip`/`clips`/`scenes`/`track`/`all_derived_captions` 原子编辑文案、安全区位置与预设，含 `karaoke_focus` 逐词动画自动重建与 `independent` 字幕保护） | 原生调用、版本、文字回执 |
+| 文字与字幕增改 | `insert_text`（直写花字/角标/双语字幕，传 `spans` 可省 `text`，完整开放 `weight`/`letter_spacing`/`line_height`/`text_transform`/`background_radius`/`background_padding` 等，或由已对齐音频/ASR 派生字幕轨；旁白默认中性干净字幕不硬编码 `karaoke_focus`，由模型按题材、Skill 与用户意图自由选预设或手写样式；多行双语显式选用 `karaoke_focus` 时按行并行同步高亮）与 `edit_text`（按 `clip`/`clips`/`scenes`/`track`/`all_derived_captions` 原子编辑文案、安全区位置与预设，含 `independent` 字幕保护） | 原生调用、版本、文字回执 |
 | 模板固化与一键套版 | 一等 **`CompositionTemplate`**（`composition_templates` 表 + `/api/v1/templates` + `showcase_demos.template_id` 外键，与 `SkillVersion` 彻底解耦）保存单源脱敏 `template_composition`、审核白名单资产（含 Wave B 公开贴纸留用、`ProgramObject` 内联资产重写与 SHA-256、`AdjustmentObject` 放行）、跨页关联 `source_group`、按画页分组的 `pages` 语义摘要与可选公开示例文案 `sample_text`；项目绑定 `template_id` 后，普通新片仍先过稿。允许开工后，原生写入工具 **`instantiate_template`** 并发拉取母版资产并在一击内克隆时间线、按 `source_group` / `slot_code` 批量换料、改字与可选 `font_family` 覆盖，随后按交付范围预览、审片，正式交付按授权导出（遗留 `POST /api/v1/skills/templatize` 仅作历史 SkillVersion 兼容保留） | CompositionTemplate、资产摘要、CompositionVersion |
 | 正式导出与自动交付 | `ExportJob` 锁定版本，上传后用实物探针和确定性视听检查核验同一份 MP4（含每 ~0.5s 全片扫描拦截 ≥2.0s 黑屏空洞 `VIDEO_BLACK_GAP`）。通过后提交 Output 并结算，Chat 依回执自动附卡。硬缺陷拦在成功结算前，原回执记录原因与关键帧，释放全部预占。修复后的付费重导需重新授权。已交付成片可用 `review_video(output_id=...)` 定向复审 | 原 opening、版本、ExportJob、实际字节摘要、回执与费用流水 |
 
@@ -61,7 +61,7 @@
 - 工具参数通过 `app/agents/arguments.py` 的 Schema 校验与审计。对外参数明细由 `project_tool_detail` 投影。
 - **多会话、上下文压缩与工作台投影**：
   - 同一 `Project` 支持多条独立 `Conversation`（`/projects/$id?c=<conversationId>`），支持 `POST /api/v1/chat/conversations/{id}/compact` 上下文压缩、线性无损回溯（`GET/POST .../turns/{turn_id}/rewind[-preview]`）与 `message_feedback` 评估快照；
-  - `GET /api/v1/projects/{id}/workbench` 聚合草稿版本、成片 `Output`、项目 `Asset`、编导稿文档、活跃后台任务与通用模板；右侧工作台提供 **Workbench Home 分类首页**（搜索 + 快捷入口 + 成片/编导稿/素材三分组）与编导稿 Tab 原地去重；成片与草稿详情联动展示多轨分幕、原地跳帧、画内框选、词级引用、复制脚本与下载 MP4；成片正文上方直出播放器，内联链接保留模型自然锚文本引向右侧详情页；`MessageActionBar` 仅展示在已完成且打字结束的 final 回复底部。
+  - `GET /api/v1/projects/{id}/workbench` 聚合草稿版本、成片 `Output`、项目 `Asset`、编导稿文档、活跃后台任务与通用模板；右侧工作台提供 **Workbench Home 分类首页**（搜索 + 快捷入口 + 成片/编导稿/素材三分组）与编导稿 Tab 原地去重；风格帧、成片播放器、草稿与时间点跳转统一走 Markdown 内联协议（`![...](#workbench:frame|output/<id>)` 与 `[自然锚文本](#workbench:version|output/<id>[?t=秒])`），前端原位渲染并自动去重；`MessageActionBar` 仅展示在已完成且打字结束的 final 回复底部。
 - **生产结构化日志、全链路 Trace 归档与一键排障**：
   - `app/observability.py` 统一配置 `api` 与 `worker` 的 `structlog` + stdlib 日志（容器默认 JSON、本地终端彩色，受 `LOG_FORMAT` / `LOG_LEVEL` 控制），自动经 `contextvars` 贯穿 `request_id`（响应头回传 `X-Request-Id`）、`user_id`、`project_id`、`conversation_id`、`turn_id`、`job_kind`、`job_id`，并在所有渲染 HTTP 调用中通过 `X-Request-Id` / `X-Project-Id` / `X-Turn-Id` / `X-Job-Id` 透传至 `apps/render/src/server.ts`（同步输出单行 JSON 渲染日志）；`docker-compose.yml` 全服务启用 `json-file` 轮转（`50m × 5`）；
   - 生产环境开启 `TURN_TRACE_STORAGE_ENABLED=true`（默认）时，`turn_trace.py` 无需本地 `LLM_TRACE_PATH` 即可在内存有界缓冲每轮脱敏事件（`prompt_assembly` / `llm_exchange` / `tool_span` / `turn_summary`，剥离密钥/签名参数/base64 字节），回合结束时异步归档至私有对象存储 `_traces/turns/{YYYY-MM-DD}/{project_id}/{turn_id}.jsonl` 并在容器日志输出 `turn_trace_finished`（含 `trace_key`）；本地开发设置 `LLM_TRACE_PATH` 后仍完整落盘本地 JSONL 与 `.summary.md`；
