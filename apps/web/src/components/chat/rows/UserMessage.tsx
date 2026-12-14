@@ -61,6 +61,8 @@ export function UndoMessageButton({ onUndo }: { onUndo?: () => void }) {
   )
 }
 
+const USER_BUBBLE_MAX_COLLAPSED_PX = 168
+
 export function UserBubble({
   text,
   assets,
@@ -80,6 +82,29 @@ export function UserBubble({
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
   const [nowMs, setNowMs] = useState<number | null>(null)
+  const bubbleRef = useRef<HTMLParagraphElement | null>(null)
+  const [collapsible, setCollapsible] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+
+  useEffect(() => {
+    const el = bubbleRef.current
+    if (!el) return
+    const measure = () => {
+      setCollapsible(el.scrollHeight > USER_BUBBLE_MAX_COLLAPSED_PX + 4)
+    }
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [text, skill])
+
+  const handleToggleExpand = useCallback(() => {
+    if (!collapsible) return
+    const sel = typeof window !== "undefined" ? window.getSelection()?.toString() : ""
+    if (sel) return
+    setExpanded((prev) => !prev)
+  }, [collapsible])
 
   useEffect(() => {
     if (!createdAt) return
@@ -122,7 +147,29 @@ export function UserBubble({
   return (
     <div className="ui-th-user group/user-msg">
       {(text || skill) && (
-        <p className="ui-th-user__bubble" dir="auto">
+        <p
+          ref={bubbleRef}
+          className={cn(
+            "ui-th-user__bubble",
+            collapsible && "ui-th-user__bubble--collapsible",
+            collapsible && !expanded && "ui-th-user__bubble--collapsed",
+          )}
+          dir="auto"
+          role={collapsible ? "button" : undefined}
+          tabIndex={collapsible ? 0 : undefined}
+          aria-expanded={collapsible ? expanded : undefined}
+          onClick={collapsible ? handleToggleExpand : undefined}
+          onKeyDown={
+            collapsible
+              ? (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    handleToggleExpand()
+                  }
+                }
+              : undefined
+          }
+        >
           {skill && <SkillChip option={skill} className="mr-1 align-middle" />}
           {text}
         </p>

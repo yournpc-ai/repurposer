@@ -362,7 +362,10 @@
   font-weight: 500;
 }
 .ui-th-user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.ui-th-user__bubble { max-width: 80%; margin: 0; padding: 8px 14px; border-radius: calc(var(--aui-radius-lg) + 6px); background: var(--chip, var(--muted)); color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-th-user__bubble { position: relative; max-width: 80%; margin: 0; padding: 8px 14px; border-radius: calc(var(--aui-radius-lg) + 6px); background: var(--chip, var(--muted)); color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-th-user__bubble--collapsible { cursor: pointer; }
+.ui-th-user__bubble--collapsed { max-height: 168px; overflow: hidden; }
+.ui-th-user__bubble--collapsed::after { content: ""; position: absolute; inset: auto 0 0 0; height: 42px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--chip, var(--muted)) 85%); }
 .ui-th-user__files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 80%; margin: 0; padding: 0; list-style: none; }
 @media (max-width: 767px) { .ui-th-user__bubble, .ui-th-user__files { max-width: 88%; } }
 
