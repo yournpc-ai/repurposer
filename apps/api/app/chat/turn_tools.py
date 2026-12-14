@@ -300,7 +300,7 @@ PLAN_TOOLS = [
         name="ask_user",
         presentation=NATIVE_PRESENTATION,
         description=(
-            "写稿前遇到需要用户决定的故事主线、品牌立场或观众感受时，即使素材齐全，也用推荐和具体镜头请用户取舍；已定调或仅执行细节则直接呈稿。也用于核实关键事实、补料和澄清冲突。给推荐，允许跳过。画幅、镜头、旁白选材和字幕由导演推荐，在过稿时讨论。"
+            "写稿前遇到需要用户决定的故事主线、品牌立场或观众感受时，即使素材齐全，也用推荐和具体镜头请用户取舍，完整提问用默认 inline=false 收尾。只需中途确认、答完继续原轮时显式传 inline=true。已定调或仅执行细节则直接呈稿。也用于核实关键事实、补料和澄清冲突。给推荐，允许跳过。画幅、镜头、旁白选材和字幕由导演推荐，在过稿时讨论。"
         ),
         params_model=PlanAskArgs,
     ),
@@ -309,7 +309,7 @@ PLAN_TOOLS = [
         presentation=NATIVE_PRESENTATION,
         description=(
             "用消息正文回答用户，或根据本轮工具回执说明实际结果。"
-            "呈稿或改稿须在同一次响应里写正文并交完整 document，链接本身不保存文档。保留认可部分，整稿过稿用 review_scope=script 和 awaiting_approval=true。待审稿只讨论时用 feedback 说明 partial 或 clarify。"
+            "呈稿或改稿须在同一次响应里写正文并交完整 document，链接本身不保存文档。保留认可部分，整稿过稿用 review_scope=script 和 awaiting_approval=true。正文用自己的话邀请用户回应，写明确认后做什么，重交也要完整写出。待审稿只讨论时用 feedback 说明 partial 或 clarify。"
         ),
         params_model=PlanAnswerArgs,
     ),

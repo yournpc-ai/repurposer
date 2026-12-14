@@ -58,6 +58,9 @@ function FinalReply({
 }) {
   const { t } = useTranslation()
   const reply = turn.final_reply!
+  const showActions = reply.role === "framing"
+    ? !!reply.message_id && !!reply.text.trim() && (turn.status === "awaiting_user_reply" || turn.status === "completed")
+    : reply.role === "final" && turn.status === "completed"
   const { shown, drained } = useTypewriter(reply.text, {
     restored,
     immediate: hydrated || reply.role === "stopped" || reply.role === "error",
@@ -108,7 +111,7 @@ function FinalReply({
           )}
         </div>
       )}
-      {reply.role === "final" && turn.status === "completed" && !reply.streaming && drained && (
+      {showActions && !reply.streaming && drained && (
         <MessageActionBar
           className={preview ? "transform-none! mt-2! mb-0! gap-1" : "transform-none!"}
           localOnly={!!preview}

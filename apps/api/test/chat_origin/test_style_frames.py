@@ -341,7 +341,7 @@ async def test_stop_offering_redraw_after_three_candidates(database, monkeypatch
 
 
 @pytest.mark.parametrize("changed", [None, "script", "blocker", "scope"])
-async def test_quote_retry_preserves_only_the_same_proposal(database, monkeypatch, tmp_path, changed):
+async def test_quote_retry_uses_accepted_model_prose(database, monkeypatch, tmp_path, changed):
     renders = fake_png(monkeypatch, tmp_path)
     owner = await _user(database)
     project = await _project(database, owner)
@@ -350,7 +350,7 @@ async def test_quote_retry_preserves_only_the_same_proposal(database, monkeypatc
         "Does the quiet opening work? Approve the script to start the preview."
     ))
     first.tool_calls[0].arguments["frame_quotes"] = ["The last ray of light"]
-    retry = replace(invite(), content="I fixed the quote and resubmitted.")
+    retry = replace(invite(), content="Watch the light fade in [Sun](#workbench:document/current). Shall I cut a preview?")
     args = retry.tool_calls[0].arguments
     args["frame_quotes"] = ["Hold for two beats."]
     if changed == "script":
@@ -369,7 +369,7 @@ async def test_quote_retry_preserves_only_the_same_proposal(database, monkeypatc
         turn = events[-1][1]["turn"]
         entry, = turn["delivery"]["blocks"]
         block = entry["block"]
-        expected = (retry if changed else first).content.replace("document/current", "document/" + block["id"])
+        expected = retry.content.replace("document/current", "document/" + block["id"])
         assert turn["final_reply"]["text"] == expected
         assert "resubmitted" not in str(events)
         assert block["frame_quotes"] == args["frame_quotes"] and len(renders) == 1
@@ -380,3 +380,37 @@ async def test_quote_retry_preserves_only_the_same_proposal(database, monkeypatc
         assert review.unresolved == args.get("unresolved", [])
         history = await client.get("/api/v1/chat/conversations/" + events[-1][1]["conversation_id"])
         assert history.json()["turns"][-1]["final_reply"]["text"] == expected
+
+
+async def test_quote_repair_requires_model_to_write_final_prose(database, monkeypatch, tmp_path):
+    """A malformed intermediate retry cannot supply the final invitation."""
+    fake_png(monkeypatch, tmp_path)
+    owner = await _user(database)
+    project = await _project(database, owner)
+    first = replace(invite(), content=(
+        "我把最后一道光写进了[完整编导稿](#workbench:document/current)。音乐停在这一拍。"
+    ))
+    first.tool_calls[0].arguments["frame_quotes"] = ["Not in the document"]
+    invalid = tool("answer", {
+        "awaiting_approval": True, "document": {"content": "缺少标题"},
+    }, "无效重试。回复「可以」，我就开始制作预览。")
+    retry = replace(invite(), content="")
+    retry.tool_calls[0].arguments["frame_quotes"] = ["Hold for two beats."]
+    final = replace(invite(), content=(
+        "我把最后一道光写进了[完整编导稿](#workbench:document/current)。"
+        "如果这一拍合适，回我一句可以，我就按这个节奏剪预览。想让光多停一会儿也可以告诉我。"
+    ))
+    final.tool_calls[0].arguments["frame_quotes"] = ["Hold for two beats."]
+    setup(database, monkeypatch, drawing(), first, invalid, retry, final)
+    async with database() as db, full_api_client(database, await db.get(User, owner)) as client:
+        events = await post_chat(client, project, "给品牌做宣传片。")
+        view = events[-1][1]["turn"]
+        entry, = view["delivery"]["blocks"]
+        text = view["final_reply"]["text"]
+        assert "无效重试" not in str(events)
+        assert text == final.content.replace("document/current", "document/" + entry["block"]["id"])
+        assert entry["block"]["frames"] and entry["block"]["review_scope"] == "script"
+        row = await db.get(Message, UUID(entry["message_id"]))
+        assert row.content == text and from_message(row).pending.document_id == entry["block"]["id"]
+        history = await client.get("/api/v1/chat/conversations/" + events[-1][1]["conversation_id"])
+        assert history.json()["turns"][-1]["final_reply"]["text"] == text

@@ -340,7 +340,15 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 work_finished = (
                     milliseconds(intent["reply_started_at"]) if intent.get("reply_started_at") else at
                 )
-                turn["final_reply"] = {"role": "framing", "message_id": mid, "text": row.content or ""}
+                reply = {
+                    "role": "framing",
+                    "message_id": mid,
+                    "created_at": row.created_at.isoformat(),
+                    "text": row.content or "",
+                }
+                if mid in feedback:
+                    reply["feedback"] = feedback[mid]
+                turn["final_reply"] = reply
             if not row.answer:
                 turn["status"] = "awaiting_user_reply"
                 turn["active_dock"] = {

@@ -114,10 +114,6 @@ async def _source(db, project, sid):
     return snap
 
 
-class FrameQuoteMismatch(ValueError):
-    """Only the attachment's shot citation needs correction."""
-
-
 async def proposal_material(db, project, opening_id, review, args):
     """Verify the drawing, receipt and bytes before attaching a proposal."""
     from app.chat.style_frames import check_base, check_receipt
@@ -129,8 +125,8 @@ async def proposal_material(db, project, opening_id, review, args):
         len(args.frame_quotes) != len(set(args.frame_ids))
         or any(not q.strip() or len(q) > 500 or q not in args.document.content.strip() for q in args.frame_quotes)
     ):
-        raise FrameQuoteMismatch(
-            "Use one short exact quote from the document per frame. Correct frame_quotes only. "
+        raise ValueError(
+            "Use one short exact quote from the document per frame. Keep the document and correct frame_quotes. "
             "Repeat the full proposal and user-facing invitation. Internal retries are invisible to the user."
         )
     frames = []

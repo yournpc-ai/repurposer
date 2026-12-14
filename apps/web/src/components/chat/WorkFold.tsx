@@ -123,6 +123,29 @@ function StageNote({
   return <AssistantText text={shown} stageNote hydrated={hydrated} streaming={!drained && !stopped} />
 }
 
+function AskRow({ item, active }: {
+  item: Extract<WorkItem, { kind: "inline_ask" }>
+  active?: "waiting" | "thinking"
+}) {
+  const { t } = useTranslation()
+  const label = active === "waiting" ? t("chat.activity.askUser")
+    : active === "thinking" ? t("chat.thinking")
+    : item.status === "skipped" ? t("chat.steps.skipped")
+    : item.status === "answered" ? t("chat.activity.askUserDone") : t("chat.turnStopped")
+  return (
+    <div data-slot="inline-ask">
+      <ThinkingState
+        live={!!active}
+        headerLabel={label}
+        steps={active === "waiting" ? [] : [{
+          id: item.id, kind: "step", status: "done", label: item.question,
+          detail: item.answer_summary && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.answer_summary}</p>,
+        }]}
+      />
+    </div>
+  )
+}
+
 function WorkEntry({
   item,
   hydrated,
@@ -134,16 +157,8 @@ function WorkEntry({
   collapsed: boolean
   stopped: boolean
 }) {
-  const { t } = useTranslation()
   if (item.kind === "action_run") return <RunRow run={item} allowLive={false} />
-  if (item.kind === "inline_ask")
-    return (
-      <div data-slot="inline-ask" className="text-sm text-muted-foreground">
-        <p>{item.question}</p>
-        {item.status === "skipped" && <p>{t("chat.steps.skipped")}</p>}
-        {item.answer_summary && <p>{item.answer_summary}</p>}
-      </div>
-    )
+  if (item.kind === "inline_ask") return <AskRow item={item} />
   return <StageNote text={item.text} hydrated={hydrated} collapsed={collapsed} stopped={stopped} />
 }
 
@@ -177,10 +192,13 @@ export function WorkFold({
   const open = !work.collapsed || choice.open
   const last = work.items.at(-1)
   const active = last?.kind === "action_run" && last.status !== "done" ? last : null
-  const entries = active ? work.items.slice(0, -1) : work.items
+  // One live row across the dock handoff and the first post-answer tokens.
+  const ask = last?.kind === "inline_ask" && !work.collapsed &&
+    (status === "awaiting_user_reply" || status === "working") ? last : null
+  const entries = active || ask ? work.items.slice(0, -1) : work.items
   const firstNote = entries.findIndex(item => item.kind === "note")
   const visible = work.collapsed ? entries : entries.filter((item, index) =>
-    item.kind !== "note" || index === firstNote || entries[index + 1]?.kind === "inline_ask" || !isRoutineUpdate(item.text)
+    item.kind !== "note" || index === firstNote || work.items[index + 1]?.kind === "inline_ask" || !isRoutineUpdate(item.text)
   )
   const plan = work.steps?.length ? <StepsPlanCard steps={work.steps} /> : null
   const label = work.collapsed
@@ -210,7 +228,9 @@ export function WorkFold({
           />
         ))}
         {!work.collapsed && plan}
-        {active ? (
+        {ask ? (
+          <AskRow key={ask.id} item={ask} active={status === "awaiting_user_reply" ? "waiting" : "thinking"} />
+        ) : active ? (
           <RunRow run={active} paused={paused} allowLive={status === "working"} />
         ) : !work.collapsed && status === "working" ? (
           <ThinkingState live headerLabel={t("chat.thinking")} steps={[]} />

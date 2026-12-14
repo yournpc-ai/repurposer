@@ -907,7 +907,13 @@ def _drop_bad_brief(data: Any) -> Any:
 class PlanAskArgs(BaseModel):
     """方案阶段的 ask_user 参数，沿用 QuestionProposal 的澄清结构，面向用户的正文通过消息发送。slot 指明所填的 Brief 字段，仅方案阶段使用，运行后的问题不回填 Brief。本轮的 Brief 更新和素材提升与该调用一并且只提交一次。"""
 
-    inline: bool = False
+    inline: bool = Field(
+        default=False,
+        description=(
+            "中途小确认用 true，回答后原轮继续。"
+            "完整交还用户决定、回答后另开新轮用 false（默认）。slot 只标记主题。"
+        ),
+    )
 
     model_config = ConfigDict(extra="forbid")
 

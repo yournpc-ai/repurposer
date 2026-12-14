@@ -1,4 +1,5 @@
 """Live Studio turns and their durable browser and PostgreSQL projections."""
+import asyncio
 import re
 import subprocess
 from pathlib import Path
@@ -703,3 +704,70 @@ async def test_live_title_selection_reaches_chat(studio):
     assert hit["version_id"] == str(version.id)
     assert saved.intent["runtime_objects"] == [{**hit, "composition_id": str(version.composition_id)}]
     assert "Read this selected title." in turn["user"]["text"] and "runtime_objects" not in turn["user"]["text"]
+
+
+async def test_story_direction_stays_in_one_turn_until_script_review(studio, monkeypatch):
+    page = studio.page
+    direction = "让观众记住什么？"
+    studio.script(
+        tool("prepare_video_materials", await prepared_document_args(studio.database, studio.project)),
+        tool("ask_user", {
+            "inline": True, "slot": "story_direction", "question": direction,
+            "items": [
+                {"slot": "story_direction", "question": direction, "options": [
+                    {"id": "trust", "label": "每个数字都有依据"},
+                    {"id": "quick", "label": "几秒钟就能完成"},
+                ]},
+                {"slot": "film_language", "question": "怎样讲述？", "options": [
+                    {"id": "silent", "label": "只用屏幕字"},
+                    {"id": "voice", "label": "用旁白"},
+                ]},
+            ],
+        }, "我想从一个数字往回追，给观众看它的来处。"),
+    )
+    response = await studio.send("给产品制作一条宣传片。")
+    first = parse_sse_frames(await response.text())[-1][1]["turn"]
+    assert first["active_dock"]["inline"] and not first.get("final_reply")
+    dock = page.locator('[data-slot="question-dock"]')
+    await expect(page.get_by_text(direction, exact=True)).to_have_count(1)
+    await dock.get_by_role("option").first.click()
+    await expect(dock.get_by_text("怎样讲述？", exact=True)).to_be_visible()
+    await dock.get_by_role("option").first.click()
+    studio.script(tool("answer", {
+        "document": {"title": "数字从哪里来", "content": "0–3 秒　一个数字亮起。（点击后展开出处。）"},
+        "awaiting_approval": True,
+    }, "我把从数字回到依据的过程写进了[完整编导稿](#workbench:document/current)。音乐在出处出现时停一拍。**如果这个停顿合适，回我可以，我就开始剪预览。**"))
+    release = asyncio.Event()
+    generate = studio.llm.generate_stream_with_tools
+
+    async def wait_for_resume(**kwargs):
+        await release.wait()
+        return await generate(**kwargs)
+
+    monkeypatch.setattr(studio.llm, "generate_stream_with_tools", wait_for_resume)
+    articles = page.locator("article[data-turn-status]")
+    try:
+        await dock.get_by_role("button", name="Submit", exact=True).click()
+        await expect(dock).to_have_count(0)
+        await expect(articles).to_have_count(1)
+        await expect(articles.get_by_text("Thinking", exact=True)).to_have_count(1)
+        await expect(articles.locator('[data-slot="inline-ask"] button')).to_have_attribute("aria-expanded", "false")
+        # The shared disclosure keeps its clipped children mounted for animation.
+        await expect(articles.get_by_text(direction, exact=True)).not_to_be_in_viewport()
+        await expect(articles.get_by_text("每个数字都有依据 · 只用屏幕字", exact=True)).not_to_be_in_viewport()
+        await studio.capture("inline-resumed", articles)
+    finally:
+        release.set()
+    for reload in (False, True):
+        if reload:
+            await page.reload()
+        await expect(articles).to_have_count(1)
+        await expect(articles).to_have_attribute("data-turn-status", "completed")
+        await expect(articles.get_by_text("如果这个停顿合适，回我可以，我就开始剪预览。", exact=True)).to_be_visible()
+        await expect(articles.get_by_text("每个数字都有依据", exact=True)).to_have_count(0)
+        await articles.get_by_role("button", name=re.compile("^Worked")).first.click()
+        ask = articles.locator('[data-slot="inline-ask"]')
+        await ask.get_by_role("button", name="Answered").click()
+        await expect(ask.get_by_text("每个数字都有依据 · 只用屏幕字", exact=True)).to_be_visible()
+    rows = await studio.messages()
+    assert [str(m.id) for m in rows if m.role == "user"] == [first["turn_id"]]

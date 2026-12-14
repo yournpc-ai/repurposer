@@ -193,7 +193,7 @@ it("keeps the opening, directing decisions and questions live and preserves ever
       { kind: "inline_ask", id: "q", question: "喜欢哪个方向？", status: "awaiting_user" },
     ],
   }
-  const dom = render(<WorkFold status="working" work={work} />)
+  const dom = render(<WorkFold status="awaiting_user_reply" work={work} />)
   expect(dom.container.textContent).toContain("我先录旁白")
   expect(dom.container.textContent).not.toContain("接着把录好的")
   expect(dom.container.textContent).not.toContain("check the timing")
@@ -203,7 +203,22 @@ it("keeps the opening, directing decisions and questions live and preserves ever
   expect(dom.container.textContent).toContain("我会改用静帧")
   expect(dom.container.textContent).toContain("我会让时间先亮起")
   expect(dom.container.textContent).toContain("我先核对两种方向")
-  expect(dom.container.textContent).toContain("喜欢哪个方向")
+  expect(dom.queryByText("喜欢哪个方向？")).toBeNull()
+  expect(dom.getByText("chat.activity.askUser")).toBeTruthy()
+  expect(dom.queryByText("Thinking")).toBeNull()
+  work.items[work.items.length - 1] = {
+    kind: "inline_ask", id: "q", question: "喜欢哪个方向？", status: "answered", answer_summary: "安静一点",
+  }
+  dom.rerender(<WorkFold status="working" work={work} />)
+  expect(dom.queryByText("chat.activity.askUser")).toBeNull()
+  expect(dom.getByRole("button", { name: "Thinking" }).getAttribute("aria-expanded")).toBe("false")
+  expect(dom.getByText("安静一点").closest("[aria-hidden]")?.getAttribute("aria-hidden")).toBe("true")
+  work.items.push({kind: "note", id: "n7", text: "我把开场留空两秒。"})
+  dom.rerender(<WorkFold status="working" work={work} />)
+  const answered = dom.getByRole("button", { name: "chat.activity.askUserDone" })
+  expect(answered.getAttribute("aria-expanded")).toBe("false")
+  fireEvent.click(answered)
+  expect(dom.getByText("安静一点").closest("[aria-hidden]")?.getAttribute("aria-hidden")).toBe("false")
   dom.rerender(<WorkFold status="completed" work={{ ...work, collapsed: true }} />)
   fireEvent.click(dom.getByText(/Worked for/))
   expect(dom.container.textContent).toContain("接着把录好的")

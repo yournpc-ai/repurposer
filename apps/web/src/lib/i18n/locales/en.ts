@@ -1578,7 +1578,7 @@ const en = {
      * self-reflection. */
     activity: {
       askUser: "Waiting for your answer…",
-      askUserDone: "Confirmed",
+      askUserDone: "Answered",
       askUserOption: "Selected option",
       askUserFreeform: "Written answer",
       askUserDefault: "Skipped with the recommended choice",

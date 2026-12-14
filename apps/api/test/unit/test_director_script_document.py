@@ -152,3 +152,12 @@ async def test_plan_turn_answer_injects_inline_link_when_omitted_by_model():
 
     doc_id = captured["blocks"][0]["id"]
     assert f"[品牌宣传片 · 编导脚本与分镜方案](#workbench:document/{doc_id})" in captured["content"]
+
+
+def test_question_topic_does_not_choose_the_turn_boundary():
+    from app.models.schemas import PlanAskArgs
+
+    for slot in ("story_direction", "language", None):
+        assert not PlanAskArgs(question="怎么开场？", slot=slot).inline
+        assert not PlanAskArgs(question="怎么开场？", slot=slot, inline=False).inline
+        assert PlanAskArgs(question="怎么开场？", slot=slot, inline=True).inline

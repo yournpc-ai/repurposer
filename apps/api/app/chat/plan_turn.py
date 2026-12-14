@@ -313,7 +313,6 @@ class PlanTurn:
         self.merged_brief: Brief | None = None
         self.settled_pending: Message | None = None
         self.outcome: PlanTurnOutcome | None = None
-        self._pending_invitation: tuple[PlanAnswerArgs, str] | None = None
         self.saw_rootless_rejection = False
         self.echo_override: str | None = None
         # 建议点选 provenance (ADR-099 §4): this turn's message IS a
@@ -1463,15 +1462,10 @@ class PlanTurn:
             params.material_text,
             getattr(params, "material_urls", None),
         )
-        # A citation correction completes the same unsent answer. Any other
-        # change (including scope, frame identity or blockers) needs new prose.
-        pending = getattr(self, "_pending_invitation", None)
-        self._pending_invitation = None
-        if pending and pending[0] == params.model_copy(update={"frame_quotes": []}):
-            prose = pending[1]
         if not prose.strip():
             if params.document or params.awaiting_approval:
                 self._missing_document = True
+                return "请在本次 answer 的消息正文中重新写出完整提案，说明请用户判断什么、如何回复和同意后的下一步。上次未送达。"
             return "请在消息正文中直接用用户的语言给出完整答复，再调用 answer。"
         review = getattr(self, "creative_review", None)
         if (not review or not params.document) and (error := self._document_feedback(prose, params)):
@@ -1479,7 +1473,7 @@ class PlanTurn:
         if (params.frame_ids or params.review_scope == "style" or params.frame_quotes) and not (review and params.document):
             return "Attach the frames to this work's document."
         if review:
-            from app.chat.creative_review import FrameQuoteMismatch, present, proposal_material, record_decision
+            from app.chat.creative_review import present, proposal_material, record_decision
             if params.awaiting_approval and not params.document:
                 return "Attach the complete document to the invitation."
             if params.document and review.status == "ambiguous":
@@ -1494,11 +1488,7 @@ class PlanTurn:
                         review.version_id = UUID(base["composition_version_id"])
                     from app.chat.creative_review import ensure_current_opening
                     await ensure_current_opening(self.db, await self.db.get(Message, self.turn_id))
-                    try:
-                        material = await proposal_material(self.db, self.project, self.turn_id, review, params)
-                    except FrameQuoteMismatch:
-                        self._pending_invitation = (params.model_copy(update={"frame_quotes": []}), prose)
-                        raise
+                    material = await proposal_material(self.db, self.project, self.turn_id, review, params)
                     if error := self._document_feedback(prose, params):
                         return error
                 if params.feedback:

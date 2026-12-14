@@ -199,6 +199,12 @@ async def test_dock_ownership_and_stop(studio, monkeypatch, layout):
         await (await studio.send(prompt)).finished()
         dock = page.locator('[data-slot="question-dock"]')
         await expect(dock).to_be_visible()
+        pending = page.locator("article[data-turn-status]").last
+        await expect(pending.locator('[data-slot="message-action-bar"]')).to_have_count(0 if inline else 1)
+        await expect(page.get_by_text(question, exact=True)).to_have_count(1)
+        if inline:
+            await expect(pending.locator('[data-slot="inline-ask"]')).to_contain_text("Waiting for your answer")
+            await expect(pending.get_by_text("Thinking", exact=True)).to_have_count(0)
         await studio.capture("09-inline-dock" if inline else "08-handoff-dock", dock)
         studio.script(tool("answer", {}, "The choice is saved."))
         await dock.get_by_text("Warm", exact=True).click()
@@ -211,7 +217,12 @@ async def test_dock_ownership_and_stop(studio, monkeypatch, layout):
                 "data-collapsed", "true"
             )
             await articles.last.get_by_role("button", name="Worked", exact=False).first.click()
-            await expect(articles.last.locator('[data-slot="inline-ask"]')).to_have_text(question + "Warm")
+            ask = articles.last.locator('[data-slot="inline-ask"]')
+            toggle = ask.get_by_role("button", name="Answered")
+            await expect(toggle).to_have_attribute("aria-expanded", "false")
+            await toggle.click()
+            await expect(ask.get_by_text(question, exact=True)).to_be_visible()
+            await expect(ask.get_by_text("Warm", exact=True)).to_be_visible()
         else:
             await expect(articles.last.get_by_text(question, exact=True)).to_be_visible()
         await studio.capture("09-inline-answer" if inline else "08-handoff-answer", articles.last)

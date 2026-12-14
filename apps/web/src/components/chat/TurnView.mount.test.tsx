@@ -29,6 +29,11 @@ it("mounts the actions after painting the last character of a completed final", 
   dom.rerender(view({ ...turn, final_reply: { role: "framing", text: "Choose a style." } }))
   act(() => vi.advanceTimersByTime(2000))
   expect(dom.queryByTestId("actions")).toBeNull()
+  const framing = { role: "framing" as const, message_id: "q", text: "Choose a style." }
+  dom.rerender(view({ ...turn, status: "awaiting_user_reply", final_reply: framing }))
+  expect(dom.getByTestId("actions")).toBeTruthy()
+  dom.rerender(view({ ...turn, final_reply: framing }))
+  expect(dom.getByTestId("actions")).toBeTruthy()
 })
 
 it("paints a workbench label while its URL is still arriving", () => {
