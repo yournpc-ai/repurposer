@@ -456,8 +456,8 @@ const en = {
     },
   },
   composer: {
-    contextRemaining: "Context remaining {{percent}}%",
-    contextEstimated: "Context remaining ≈{{percent}}%",
+    contextRemaining: "Context remaining · {{percent}}%",
+    contextEstimated: "Context remaining · ~{{percent}}%",
     persona: "Persona",
     autoGenerate: "Auto",
     assets: "Assets",

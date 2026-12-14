@@ -444,8 +444,8 @@ const zh: Resources = {
     },
   },
   composer: {
-    contextRemaining: "上下文剩余 {{percent}}%",
-    contextEstimated: "上下文预计剩余 {{percent}}%",
+    contextRemaining: "上下文剩余 · {{percent}}%",
+    contextEstimated: "上下文预计剩余 · {{percent}}%",
     persona: "人设",
     autoGenerate: "自动",
     assets: "素材",
