@@ -37,7 +37,7 @@ from app.models.tables import (
     SourceSnapshot,
 )
 from app.providers import storage
-from app.providers.llm.base import LLMError, bind_reasoning_effort
+from app.providers.llm.base import LLMError
 from app.tools.video.contact_sheet import (
     SheetPage,
     build_comparison_sheet,
@@ -1331,23 +1331,22 @@ async def review_video(
     }
     try:
         await report_progress("review")
-        with bind_reasoning_effort("low"):
-            answer = await video_reviewer.call(
-                requirements=req_json,
-                source_materials=json.dumps(manifest, ensure_ascii=False),
-                review_round=1,
-                output_facts=json.dumps({k: output_facts[k] for k in ("output_id", "composition_version_id",
-                                                                     "duration_frames", "fps")}),
-                storyboard=json.dumps(execution, ensure_ascii=False),
-                presentation_mode=_presentation_mode(args),
-                editorial_rhythm=json.dumps(rhythm, ensure_ascii=False, separators=(",", ":")),
-                frame_facts=_frame_facts(frames, spec),
-                deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
-                motion_review=json.dumps({"access": access, "sequence": motion_sampling}, ensure_ascii=False),
-                previous_review_facts=json.dumps(_previous_review_facts(previous_report), ensure_ascii=False),
-                craft_skills=_reviewer_craft_skills(),
-                frames=media,
-            )
+        answer = await video_reviewer.call(
+            requirements=req_json,
+            source_materials=json.dumps(manifest, ensure_ascii=False),
+            review_round=1,
+            output_facts=json.dumps({k: output_facts[k] for k in ("output_id", "composition_version_id",
+                                                                 "duration_frames", "fps")}),
+            storyboard=json.dumps(execution, ensure_ascii=False),
+            presentation_mode=_presentation_mode(args),
+            editorial_rhythm=json.dumps(rhythm, ensure_ascii=False, separators=(",", ":")),
+            frame_facts=_frame_facts(frames, spec),
+            deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
+            motion_review=json.dumps({"access": access, "sequence": motion_sampling}, ensure_ascii=False),
+            previous_review_facts=json.dumps(_previous_review_facts(previous_report), ensure_ascii=False),
+            craft_skills=_reviewer_craft_skills(),
+            frames=media,
+        )
     except LLMError as exc:
         raise ReviewAttemptFailed(previous_report=previous_report) from exc
     report = _build_review_report(
@@ -1651,24 +1650,23 @@ async def run_preview_director_review(
 
     try:
         await report_progress("review")
-        with bind_reasoning_effort("low"):
-            answer = await video_reviewer.call(
-                requirements=req_json,
-                source_materials=json.dumps(source_materials, ensure_ascii=False) if source_materials else "null",
-                review_round=max(1, int(review_round)),
-                output_facts=json.dumps(output_facts, ensure_ascii=False),
-                storyboard=json.dumps(execution, ensure_ascii=False),
-                presentation_mode=visual_evidence_mode,
-                editorial_rhythm=json.dumps(macro_rhythm, ensure_ascii=False, separators=(",", ":")),
-                frame_facts=json.dumps(sample_index, ensure_ascii=False),
-                deterministic_checks=json.dumps(det_checks, ensure_ascii=False),
-                motion_review=json.dumps({"access": access}, ensure_ascii=False),
-                previous_review_facts=(
-                    json.dumps(previous_review_facts, ensure_ascii=False) if previous_review_facts else "null"
-                ),
-                craft_skills=_reviewer_craft_skills(),
-                frames=list(media),
-            )
+        answer = await video_reviewer.call(
+            requirements=req_json,
+            source_materials=json.dumps(source_materials, ensure_ascii=False) if source_materials else "null",
+            review_round=max(1, int(review_round)),
+            output_facts=json.dumps(output_facts, ensure_ascii=False),
+            storyboard=json.dumps(execution, ensure_ascii=False),
+            presentation_mode=visual_evidence_mode,
+            editorial_rhythm=json.dumps(macro_rhythm, ensure_ascii=False, separators=(",", ":")),
+            frame_facts=json.dumps(sample_index, ensure_ascii=False),
+            deterministic_checks=json.dumps(det_checks, ensure_ascii=False),
+            motion_review=json.dumps({"access": access}, ensure_ascii=False),
+            previous_review_facts=(
+                json.dumps(previous_review_facts, ensure_ascii=False) if previous_review_facts else "null"
+            ),
+            craft_skills=_reviewer_craft_skills(),
+            frames=list(media),
+        )
     except LLMError:
         return None
 

@@ -160,7 +160,7 @@ def _assemble_plan_turn(
 # The registries are static once imported (the tools door opens them), so
 # the system prompts are built once at declaration time.
 #
-# max_iterations=45: generous headroom for multi-scene creation, full-film
+# max_iterations=80: generous headroom for multi-scene creation, full-film
 # preview refinement, and export while keeping every turn finite.
 intent_router = ToolLoopAgent(
     name="intent_router",
@@ -170,7 +170,7 @@ intent_router = ToolLoopAgent(
     assemble=_assemble_plan_turn,
     # The current Composition authoring and production tools share one loop.
     tools=[*PLAN_TOOLS, *PLAN_READ_TOOLS],
-    max_iterations=45,
+    max_iterations=80,
     # Generous turn budget for multi-shot generation, visual review, and final export.
     turn_timeout_seconds=2400,
     service_per_call=True,

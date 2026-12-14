@@ -219,7 +219,7 @@ def decide(review, decision, opening, *, version=None):
     else:
         if (
             review.status in {"ambiguous", "stale", "duplicate"}
-            or decision.change
+            or (decision.change and decision.kind != "approve")
             or review.unresolved
             or (opening.intent or {}).get("answered_question_id")
         ):

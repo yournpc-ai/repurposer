@@ -116,13 +116,24 @@ async def _owned_video_output(db, project, mention):
 async def video_target_hint(db, project, mentions=()):
     pins = [m for m in mentions or [] if m.type == "output"]
     if pins:
-        if len(pins) > 1:
+        unique_ids = list(dict.fromkeys(m.id for m in pins))
+        if len(unique_ids) > 1:
             return {"unavailable": True, "multiple_outputs": True}
         row = await _owned_video_output(db, project, pins[0])
         if row is None or not row.composition_id or not row.composition_version_id:
             return {"unavailable": True}
-        return {"output_id": str(row.id), "output_version_id": str(row.composition_version_id), "composition_id": str(row.composition_id), "version_id": str(row.composition_version_id),
-                **({"selected_region": pins[0].region.model_dump(mode="json")} if pins[0].region else {})}
+        regions = [m.region.model_dump(mode="json") for m in pins if m.region]
+        hint = {
+            "output_id": str(row.id),
+            "output_version_id": str(row.composition_version_id),
+            "composition_id": str(row.composition_id),
+            "version_id": str(row.composition_version_id),
+        }
+        if len(regions) == 1:
+            hint["selected_region"] = regions[0]
+        elif len(regions) > 1:
+            hint["selected_regions"] = regions
+        return hint
     return None
 
 

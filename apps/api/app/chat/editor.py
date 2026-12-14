@@ -848,8 +848,12 @@ class GenerateVoiceArgs(BaseModel):
         max_length=9000,
         description=(
             "Complete, natural, well-structured spoken script with full sentences and smooth transitions between ideas. "
+            "For a single-voice short film (up to ~60s), prefer recording the whole narration in ONE continuous take "
+            "using MiniMax pause tags like '<#0.35#>' / '<#0.6#>' between beats rather than splitting into many "
+            "one-sentence calls—this keeps cadence cohesive, gives one unified word axis, and avoids multi-clip seams. "
+            "Split into separate calls only when changing voice/speed/emotion or leaving a long music-only break. "
             "Must read smoothly aloud on its own without visuals—never write telegraphic noun lists, comma-separated UI "
-            "labels, or literal translations. Supports MiniMax pause tags like '<#0.3#>' and restrained '(breath)' tags."
+            "labels, or literal translations."
         ),
     )
     speed: float = Field(default=1.0, ge=0.5, le=2.0, exclude_if=lambda v: v == 1.0)
@@ -1701,7 +1705,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "generate_voice",
-        "Record one standalone narration clip using a permanent library voice_id (from search_voices/design_voice). Place with insert_audio(role='dialogue').",
+        "Record one narration clip with word-level alignment using a permanent library voice_id (from search_voices/design_voice). Prefer ONE continuous take with '<#0.35#>' pause tags for a single-voice short film instead of splitting sentence-by-sentence. Place with insert_audio(role='dialogue').",
         GenerateVoiceArgs,
         "recordVoice",
     ),
@@ -1725,8 +1729,8 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "remove_clip",
-        "Remove clips or whole scenes in one version. Use ripple='forward' to close gaps.",
-        TemporalTargetArgs, "removeClip",
+        "Remove one or more clips or whole scenes in one version (pass items for batch removal). Use ripple='forward' to close gaps.",
+        TrackEdit[TemporalTargetArgs], "removeClip",
     ),
     _editor_tool(
         "split_clip",
@@ -1742,8 +1746,8 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "move_clip",
-        "Move a clip, scene, or selection to start_seconds as one unit. Use ripple='forward' to shift downstream content.",
-        MoveClipArgs,
+        "Move one or more clips, scenes, or selections to start_seconds in one version (pass items for batch moves). Use ripple='forward' to shift downstream content.",
+        TrackEdit[MoveClipArgs],
         "moveClip",
     ),
     _editor_tool(
@@ -2294,9 +2298,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
         )
         if args.narration_alignment_id or args.role == "dialogue":
             role = "dialogue"
-        if role != "music" and (source_end > snapshot.duration_ticks or args.fade_in_seconds is not None
-                                or args.fade_out_seconds is not None):
-            raise ValueError("Only music can loop or use insertion fades.")
+        if role != "music" and source_end > snapshot.duration_ticks:
+            raise ValueError("Only music can loop beyond its recording duration.")
         if role == "effect":
             def _overlaps(t):
                 return any(c.range.start < end and start < c.range.end for c in t.clips)
@@ -2329,6 +2332,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 content, clip_id=f"clp_{identity.hex}", snapshot_id=snapshot.id, snapshot_digest=snapshot.digest,
                 alignment=row, start_ticks=start, end_ticks=end, source_start_ticks=source_start,
                 gain_db=args.gain_db, captions=args.captions,
+                fade_in_seconds=args.fade_in_seconds, fade_out_seconds=args.fade_out_seconds,
             )
         elif role == "music":
             music = music_clips_for_window(
@@ -2350,7 +2354,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             ops = fixed_audio_ops(content, source_id=snapshot.id, source_digest=snapshot.digest,
                                   track_id=track_id, role=role, clip_id=f"clp_{identity.hex}",
                                   object_id=f"obj_{identity.hex}", scene_id=None, start=start, end=end,
-                                  source_start=source_start, source_end=source_end, gain_db=args.gain_db)
+                                  source_start=source_start, source_end=source_end, gain_db=args.gain_db,
+                                  fade_in_seconds=args.fade_in_seconds, fade_out_seconds=args.fade_out_seconds)
     elif isinstance(args, InsertTextArgs):
         from app.editing.revisions import insert_aligned_captions_ops, insert_text_ops
 
@@ -2938,6 +2943,43 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             "right_clip_id": right,
             "cut_seconds": cut / rate,
         }
+    elif isinstance(args, MoveClipArgs):
+        edit_target = args.edit_target()
+        related = resolve_temporal_target(content, edit_target, action="move")
+        target_range = related.range
+        extra["target_before_seconds"] = [target_range.start / rate, target_range.end / rate]
+        start = _ticks(args.time, rate)
+        if start == target_range.start:
+            raise ValueError("The selection is already at that start time.")
+        ops = [TemporalEdit(op="temporal_edit", action="move", target=edit_target,
+                            ripple=args.ripple, start=start)]
+    elif isinstance(args, TemporalTargetArgs):
+        edit_target = args.edit_target()
+        related = resolve_temporal_target(content, edit_target, action="delete")
+        target_range = related.range
+        extra["target_before_seconds"] = [target_range.start / rate, target_range.end / rate]
+        if edit_target.kind == "clip" and args.ripple == "none":
+            from app.editing.edits import RemoveClip
+
+            if related.clip_ids != {args.clip_id}:
+                raise ValueError("Removing this clip would also remove linked clips or derived captions.")
+            if sum(len(track.clips) for track in content.timeline.tracks) == 1:
+                raise ValueError("delete_clip cannot remove the version's only Clip.")
+            ops = [RemoveClip(op="remove_clip", clip_id=args.clip_id)]
+            remaining_end = max((c.range.end for _, c in entries if c.clip_id != args.clip_id), default=0)
+            for scene in content.scenes:
+                if scene.range.start < remaining_end < scene.range.end:
+                    ops.append(UpdateScene(op="update_scene", scene_id=scene.scene_id,
+                                           range=TimeRange(start=scene.range.start, end=remaining_end)))
+        else:
+            ops = [TemporalEdit(op="temporal_edit", action="delete", target=edit_target, ripple=args.ripple)]
+        if edit_target.kind == "clip":
+            extra["removed_clip_id"] = args.clip_id
+        extra["media_preserved"] = True
+        extra["note"] = (
+            "Timeline clip(s) removed; underlying project assets and SourceSnapshots remain intact "
+            "and available for reuse without re-fetching or regenerating."
+        )
     return ops, extra, target
 
 
@@ -3651,41 +3693,6 @@ async def edit_clip(
         if settings != content.settings:
             ops.insert(0, SetSettings(op="set_settings", settings=settings))
         extra["settings"] = settings.model_dump(mode="json")
-    elif isinstance(args, TemporalTargetArgs):
-        edit_target = args.edit_target()
-        action = "move" if name == "move_clip" else "delete"
-        related = resolve_temporal_target(content, edit_target, action=action)
-        target_range = related.range
-        extra["target_before_seconds"] = [target_range.start / rate, target_range.end / rate]
-        if action == "move":
-            start = _ticks(args.time, rate)
-            if start == target_range.start:
-                raise ValueError("The selection is already at that start time.")
-            op = TemporalEdit(op="temporal_edit", action="move", target=edit_target,
-                              ripple=args.ripple, start=start)
-        elif edit_target.kind == "clip" and args.ripple == "none":
-            from app.editing.edits import RemoveClip
-
-            if related.clip_ids != {args.clip_id}:
-                raise ValueError("Removing this clip would also remove linked clips or derived captions.")
-            if sum(len(track.clips) for track in content.timeline.tracks) == 1:
-                raise ValueError("delete_clip cannot remove the version's only Clip.")
-            ops = [RemoveClip(op="remove_clip", clip_id=args.clip_id)]
-            remaining_end = max((c.range.end for _, c in entries if c.clip_id != args.clip_id), default=0)
-            for scene in content.scenes:
-                if scene.range.start < remaining_end < scene.range.end:
-                    ops.append(UpdateScene(op="update_scene", scene_id=scene.scene_id,
-                                           range=TimeRange(start=scene.range.start, end=remaining_end)))
-        else:
-            op = TemporalEdit(op="temporal_edit", action="delete", target=edit_target, ripple=args.ripple)
-        if action == "delete":
-            if edit_target.kind == "clip":
-                extra["removed_clip_id"] = args.clip_id
-            extra["media_preserved"] = True
-            extra["note"] = (
-                "Timeline clip(s) removed; underlying project assets and SourceSnapshots remain intact "
-                "and available for reuse without re-fetching or regenerating."
-            )
     else:
         raise ValueError(f"Unsupported editor operation {name!r}.")
     attribute_edit = isinstance(args, (
@@ -3776,6 +3783,13 @@ async def edit_clip(
     if name in {"remove_clip", "trim_clip"}:
         remaining = {c.clip_id for t in saved_content.timeline.tracks for c in t.clips}
         extra["removed_clip_ids"] = sorted(clips.keys() - remaining)
+        if name == "remove_clip":
+            extra["media_preserved"] = True
+            extra.setdefault(
+                "note",
+                "Timeline clip(s) removed; underlying project assets and SourceSnapshots remain intact "
+                "and available for reuse without re-fetching or regenerating.",
+            )
     # Stacking edits change the owning track or its order without changing the Clip.
     old_layers = {c.clip_id: (t.track_id, t.order) for t, c in entries} if name == "set_layer_order" else {}
     changed_entries = [
@@ -4534,8 +4548,9 @@ async def execute_editor(turn, name, args, *, statements=()):
                     target_ids = {getattr(item, "clip_id", None) or getattr(item, "id", None) for item in items}
                     target_ids.update(getattr(item, "from_audio_clip_id", None) for item in items)
                     target_ids.update(getattr(item, "audio_clip_id", None) for item in items)
-                    if isinstance(args, TemporalTargetArgs):
-                        target_ids.update(args.clip_ids or [])
+                    for item in items:
+                        if isinstance(item, TemporalTargetArgs):
+                            target_ids.update(item.clip_ids or [])
                     if target_ids.intersection(previous_write[2]):
                         raise ValueError("Observe the saved split before addressing the new clip or object.")
                 if not turn.turn_id or not current_call_id():

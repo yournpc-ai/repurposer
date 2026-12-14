@@ -384,7 +384,8 @@ def build_audio_gain_animation(
 
 
 def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_id, object_id,
-                    scene_id, start, end, source_start, source_end, gain_db):
+                    scene_id, start, end, source_start, source_end, gain_db,
+                    fade_in_seconds: float | None = None, fade_out_seconds: float | None = None):
     ops: list[Op] = []
     if source_id not in {binding.snapshot_id for binding in content.sources}:
         ops.append(BindSource(op="bind_source", snapshot_id=source_id))
@@ -402,6 +403,20 @@ def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_i
                 "clips": [],
             },
         ))
+    gain_anim = (
+        build_audio_gain_animation(
+            object_id=object_id,
+            clip_start_ticks=start,
+            clip_end_ticks=end,
+            timebase=content.settings.timebase,
+            fps_num=content.settings.fps.num,
+            fps_den=content.settings.fps.den,
+            fade_in_seconds=fade_in_seconds,
+            fade_out_seconds=fade_out_seconds,
+        )
+        if (fade_in_seconds is not None or fade_out_seconds is not None)
+        else None
+    )
     ops.append(AddClip(
         op="add_clip",
         track_id=track_id,
@@ -422,7 +437,7 @@ def fixed_audio_ops(content, *, source_id, source_digest, track_id, role, clip_i
                 object_id=object_id,
                 gain_db=gain_db,
             ).model_dump(mode="json"),
-            "animations": [],
+            "animations": [gain_anim] if gain_anim else [],
         },
     ))
     return ops

@@ -22,6 +22,6 @@ R 是认可的风格参考。找承担同一叙事任务的 F 比较主体、留
 {% endif %}
 只有确证的可用性或事实硬伤才报 category=correctness、kind=observed_issue，判 blocked。包括异常黑屏、空洞、卡死帧、严重裁切或遮挡致不可读、产品名/价格/版本/核心数字错误、漏用或错用指定关键素材、关键操作缺失、意外静音、严重削波。违反用户明确硬约束也归此类，引用原话。字幕或标题压在实拍主体、界面、卡片或背景画面上属常态，不按外框相交判遮挡：只要字重、高对比配色（如白/黄/深色）或细描边/轻柔影让文字在实帧一眼可读，且未挡死此刻必看的核心操作、数字或人物双眼，就不算遮挡，也不据此要求加厚重底条；`deterministic_checks` 中的外框重合/安全区仅作线索，一律以实帧可读性为准。
 
-普通 commitment 偏差只报 upgrade（明显改善观感）或 preference（个人偏好）。逐卡点亮改为整体亮、时点或推镜、闪烁、停顿的细微变化、字幕高亮误差 <0.5s 都不阻塞交付。证据不足用 unknown。无硬伤即 ready，只有首审且值得集中修改时给 needs_polish。二审看修复处和新硬伤，无 correctness 一律 ready，余下小问题写入 summary，停止润色。
+普通 commitment 偏差只报 upgrade（明显改善观感）或 preference（个人偏好）。逐卡点亮改为整体亮、时点或推镜、闪烁、停顿的细微变化、字幕高亮误差 <0.5s 都不阻塞交付。首审若发现画面退化为多元素/多卡片同权平铺抢视线、失去单一视觉重心，可用 upgrade 给出 1–2 条一轮即可落地的减法改法（删抢戏元素、拉大主角对比或留足停顿），不要求推翻整片结构重拍。证据不足用 unknown。无硬伤即 ready，只有首审且值得集中修改时给 needs_polish。二审看修复处和新硬伤，无 correctness 一律 ready，余下小问题写入 summary，停止润色。
 
 只输出 JSON，包含 verdict、summary（1–3 句观感和局限）、findings（最多 3 条最有价值的具体改法，可空）。每条写 kind（除硬伤外用 aesthetic_suggestion）、category、frame_id（F 编号或 VIDEO 加 recheck_seconds 起止秒数组）、channel（pixels/video/audio/signal/word_axis/timeline）、observed、evidence、impact、suggestion、preserve。可附 requirement、clip_id、object_id。

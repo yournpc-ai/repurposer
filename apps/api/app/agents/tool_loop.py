@@ -312,9 +312,13 @@ class RoundSpeech:
         self.emit = emit
         self.on_tool = on_tool
         self.note = note
+        self.status_tools = {
+            t.name for t in tools
+            if not t.terminal and getattr(getattr(t, "presentation", None), "kind", None) in ("focus", "steps")
+        }
         self.reads = {
             t.name for t in tools
-            if not t.terminal and getattr(getattr(t, "presentation", None), "kind", None) not in ("focus", "steps")
+            if not t.terminal and t.name not in self.status_tools
         }
         self.sensitive = sensitive
         self.text = ""
@@ -360,7 +364,10 @@ class RoundSpeech:
         await _emit(self.on_tool, name)
 
     async def finish(self, calls):
-        if not calls or all(call.name not in self.reads and call.name != "ask_user" for call in calls):
+        if not calls or all(
+            call.name not in self.reads and call.name not in self.status_tools and call.name != "ask_user"
+            for call in calls
+        ):
             await self._release(end=True)
 
 
@@ -996,6 +1003,8 @@ class ToolLoopAgent:
         speech_parts: list[str] = []
         # Count published process notes for the per-turn trace.
         interim_proses_sent = 0
+        last_emitted_note: str | None = None
+        activity_since_last_note = True
         # Turn-summary observability (ADR-085 评审 2026-09-17 — 「不需要
         # dashboard，日志里能查就够」): ONE line per turn answers the
         # hit-rate questions — reads × interim_proses conversion (ADR-109:
@@ -1806,8 +1815,11 @@ class ToolLoopAgent:
                     and on_interim_prose is not None
                 ):
                     prose_handled = True
-                    if not (speech and speech.seated):
-                        await _emit(on_interim_prose, response_prose.strip())
+                    note_text = response_prose.strip()
+                    if not (speech and speech.seated) and (activity_since_last_note or note_text != last_emitted_note):
+                        await _emit(on_interim_prose, note_text)
+                        last_emitted_note = note_text
+                        activity_since_last_note = False
                     interim_proses_sent += 1
                 if members:
                     await _emit(on_loop_event, BatchDeclared(tuple(members.values())))
@@ -1997,19 +2009,31 @@ class ToolLoopAgent:
                         await remember(call, call_id, previous)
                         continue
                 # Read speech lands before execution. Terminal speech belongs to its
-                # answer/card. With no delivery hook, the ledger keeps both.
-                prose_handled = True
+                # answer/card. Pure status updates (focus/steps) emit no activity row,
+                # so skip standalone interim_prose to prevent back-to-back duplicate notes.
+                is_status_only = getattr(getattr(tool, "presentation", None), "kind", None) in ("focus", "steps")
+                if not is_status_only:
+                    prose_handled = True
                 interim_prose_route = (
                     not tool.terminal
+                    and not is_status_only
                     and bool(prose.strip())
                     and on_interim_prose is not None
                 )
                 if interim_prose_route:
-                    if not (speech and speech.seated):
-                        await _emit(on_interim_prose, prose.strip())
+                    note_text = prose.strip()
+                    if speech and speech.seated:
+                        last_emitted_note = note_text
+                        activity_since_last_note = False
+                    elif activity_since_last_note or note_text != last_emitted_note:
+                        await _emit(on_interim_prose, note_text)
+                        last_emitted_note = note_text
+                        activity_since_last_note = False
                     interim_proses_sent += 1
-                elif not tool.terminal:
+                elif not tool.terminal and not is_status_only:
                     speech_parts.append(prose)
+                if not is_status_only and not tool.terminal:
+                    activity_since_last_note = True
                 if self.service_per_call and not parallel_params:
                     await _emit(on_tool_call, dispatch_name)
                 if not parallel_params:

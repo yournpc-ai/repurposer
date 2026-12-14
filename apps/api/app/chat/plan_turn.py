@@ -1371,7 +1371,7 @@ class PlanTurn:
         current = (getattr(self, "creative_facts", None) or {}).get("pending")
         pending = current and current["scope"] == "script"
         decision = (params and params.feedback) or (review and review.decision)
-        revision = decision and (decision.kind == "revise" or decision.change)
+        revision = decision and (decision.kind == "revise" or (decision.kind != "approve" and decision.change))
         targets = _DOCUMENT_TARGET.findall(prose)
         new_video = asks_for_new_video(getattr(self, "text", ""))
         if params and params.document:

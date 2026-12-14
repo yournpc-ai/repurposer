@@ -130,8 +130,9 @@ def aligned_dialogue_ops(
     content: CompositionContent, *, clip_id: str, snapshot_id: UUID, snapshot_digest: str,
     alignment, start_ticks: int, end_ticks: int, source_start_ticks: int = 0,
     gain_db: float = 0, captions: bool = False,
+    fade_in_seconds: float | None = None, fade_out_seconds: float | None = None,
 ) -> list[Op]:
-    from app.editing.revisions import insert_aligned_captions_ops
+    from app.editing.revisions import build_audio_gain_animation, insert_aligned_captions_ops
 
     if alignment.audio_snapshot_id != snapshot_id or alignment.audio_digest != snapshot_digest:
         raise ValueError("Narration alignment and fixed audio snapshot differ.")
@@ -151,13 +152,29 @@ def aligned_dialogue_ops(
                      else output_ticks_to_source_ticks(duration, rate))
     if source_length > remaining or source_ticks_to_output_ticks(source_length, rate) != duration:
         raise ValueError("Dialogue window must fit the recording at original speed.")
+    obj_id = f"obj_{clip_id.removeprefix('clp_')}"
+    gain_anim = (
+        build_audio_gain_animation(
+            object_id=obj_id,
+            clip_start_ticks=start_ticks,
+            clip_end_ticks=end_ticks,
+            timebase=rate,
+            fps_num=content.settings.fps.num,
+            fps_den=content.settings.fps.den,
+            fade_in_seconds=fade_in_seconds,
+            fade_out_seconds=fade_out_seconds,
+        )
+        if (fade_in_seconds is not None or fade_out_seconds is not None)
+        else None
+    )
     clip = Clip(
         clip_id=clip_id, range=TimeRange(start=start_ticks, end=end_ticks), scene_id=None,
         source=dict(snapshot_id=snapshot_id, snapshot_digest=snapshot_digest,
                     source_range=TimeRange(start=source_start_ticks, end=source_start_ticks + source_length)),
-        object=AudioObject(kind="audio", object_id=f"obj_{clip_id.removeprefix('clp_')}", gain_db=gain_db,
+        object=AudioObject(kind="audio", object_id=obj_id, gain_db=gain_db,
                            alignment=NarrationAlignmentRef(alignment_id=alignment.id, content_digest=alignment.content_digest,
                                                            audio_snapshot_id=snapshot_id, audio_digest=snapshot_digest)),
+        animations=[gain_anim] if gain_anim else [],
     )
     ops: list[Op] = []
     if all(source.snapshot_id != snapshot_id for source in content.sources):

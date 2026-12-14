@@ -274,7 +274,7 @@ def _video_project_tools() -> list[ChatTool]:
             ),
         ),
         ChatTool(
-            name="read_style_frame", terminal=False, params_model=ReadStyleFrameArgs,
+            name="read_style_frame", terminal=False, batchable=True, params_model=ReadStyleFrameArgs,
             description="Read the actual image and reusable drawing of a presented style frame when needed. Reading does not approve or reissue it.",
             presentation=ToolPresentation(
                 kind="read",
