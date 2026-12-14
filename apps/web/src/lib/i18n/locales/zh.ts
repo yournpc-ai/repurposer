@@ -1991,6 +1991,7 @@ const zh: Resources = {
     userActions: {
       copy: "复制消息",
       undo: "回溯到此节点",
+      more: "展开",
     },
     rewind: {
       title: "确认回溯到此节点",

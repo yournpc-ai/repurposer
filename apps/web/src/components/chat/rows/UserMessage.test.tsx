@@ -16,20 +16,23 @@ describe("UserBubble long-message collapse", () => {
       .spyOn(HTMLElement.prototype, "scrollHeight", "get")
       .mockReturnValue(420)
     try {
-      const { getByRole } = render(
+      const { getByRole, queryByText } = render(
         <UserBubble text={"Line\n".repeat(30)} showActions={false} />,
       )
       const bubble = getByRole("button")
       expect(bubble.className).toContain("ui-th-user__bubble--collapsed")
       expect(bubble.getAttribute("aria-expanded")).toBe("false")
+      expect(queryByText("chat.userActions.more")).toBeTruthy()
 
       fireEvent.click(bubble)
       expect(bubble.className).not.toContain("ui-th-user__bubble--collapsed")
       expect(bubble.getAttribute("aria-expanded")).toBe("true")
+      expect(queryByText("chat.userActions.more")).toBeNull()
 
       fireEvent.click(bubble)
       expect(bubble.className).toContain("ui-th-user__bubble--collapsed")
       expect(bubble.getAttribute("aria-expanded")).toBe("false")
+      expect(queryByText("chat.userActions.more")).toBeTruthy()
     } finally {
       scrollHeightSpy.mockRestore()
     }

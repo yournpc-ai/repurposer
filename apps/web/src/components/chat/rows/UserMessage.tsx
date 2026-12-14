@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import {
   Check,
+  ChevronDown,
   Copy,
   FileText,
   Image as ImageIcon,
@@ -172,6 +173,12 @@ export function UserBubble({
         >
           {skill && <SkillChip option={skill} className="mr-1 align-middle" />}
           {text}
+          {collapsible && !expanded ? (
+            <span className="ui-th-user__more" aria-hidden="true">
+              <ChevronDown className="size-3" />
+              <span>{t("chat.userActions.more")}</span>
+            </span>
+          ) : null}
         </p>
       )}
       {assets?.map((asset) => {

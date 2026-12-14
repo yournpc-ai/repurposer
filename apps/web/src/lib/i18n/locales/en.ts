@@ -2056,6 +2056,7 @@ const en = {
     userActions: {
       copy: "Copy message",
       undo: "Rewind to this point",
+      more: "More",
     },
     rewind: {
       title: "Rewind to this point?",
