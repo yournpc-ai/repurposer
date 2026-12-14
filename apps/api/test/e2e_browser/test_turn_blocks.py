@@ -273,7 +273,8 @@ async def test_dock_ownership_and_stop(studio, monkeypatch, layout):
             page.locator('[data-slot="chat-composer"]').get_by_role("button", name="Stop", exact=True)
         ).to_have_count(0)
         await expect(worked).to_have_attribute("aria-expanded", "false")
-        await expect(last.get_by_text("This turn has been stopped.", exact=True)).to_be_visible()
+        await expect(last.get_by_text("You stopped this turn.", exact=True)).to_be_visible()
+        await expect(retry).to_have_count(0)
         await expect(plan.locator('[data-status="stopped"]')).to_have_count(1)
         await expect(last.locator('[data-slot="message-action-bar"]')).to_have_count(0)
         async with page.expect_response(lambda r: r.url.endswith("/stop") and r.request.method == "POST") as pending:
@@ -286,19 +287,25 @@ async def test_dock_ownership_and_stop(studio, monkeypatch, layout):
     finally:
         allow_stop.set()
         release.set()
-    await expect(retry).to_be_visible()
+    bar = last.locator('[data-slot="message-action-bar"]')
+    await expect(retry).to_have_count(0)
+    await expect(bar.get_by_role("button", name="Copy response")).to_be_visible()
+    await expect(bar.get_by_role("button", name="Bad response")).to_be_visible()
+    good = bar.get_by_role("button", name="Good response")
+    receipt = turn["final_reply"]["message_id"]
+    async with page.expect_response(lambda r: r.url.endswith(f"/messages/{receipt}/feedback")) as saved:
+        await good.click()
+    assert (await saved.value).ok
     await page.reload()
     await expect(last).to_have_attribute("data-turn-status", "stopped")
     await expect(worked).to_have_attribute("aria-expanded", "false")
-    await expect(retry).to_be_visible()
+    await expect(last.get_by_text("You stopped this turn.", exact=True)).to_have_count(1)
+    await expect(retry).to_have_count(0)
+    await expect(good).to_have_attribute("aria-pressed", "true")
     await studio.capture("10-stop", last)
     await worked.click()
     await expect(plan.locator('[data-status="stopped"]')).to_be_visible()
     await worked.click()
-    studio.script(tool("answer", {}, "Editing resumed."))
-    await retry.click()
-    await expect(last.get_by_text("Editing resumed.", exact=True)).to_be_visible()
-    await studio.capture("11-resume", last)
 
 
 async def test_pure_thinking_freezes_at_first_text_and_survives_reload(studio, monkeypatch):

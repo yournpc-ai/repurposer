@@ -1352,7 +1352,7 @@ const zh: Resources = {
     },
     proposalQuestions: "这份稿件还需确认以下问题才能开工",
     reconnecting: "连接已中断，正在重新连接…",
-    turnStopped: "本轮对话已终止",
+    turnStopped: "你已停止本轮对话。",
     directorScript: {
       open: "审阅编导稿",
       openHint: "点击在右侧打开完整编导分镜稿",

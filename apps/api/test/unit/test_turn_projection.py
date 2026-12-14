@@ -136,6 +136,23 @@ def test_stop_collapses_work_immediately_and_preserves_frozen_steps():
     assert past["final_reply"]["role"] == "stopped"
 
 
+def test_stop_keeps_visible_fragment_but_owns_its_feedback_until_resume():
+    opening = message(1, 0, {}, role="user", turn_state="cancelled")
+    partial = message(2, 2, {"type": "partial"}, "Visible fragment")
+    stop = message(3, 3, {"type": "turn_stopped"}, "This turn has been stopped.")
+    feedback = {str(stop.id): {"rating": "good"}}
+    rows = [opening, partial, stop]
+    args = dict(latest=True, outputs={}, jobs={}, feedback=feedback)
+    assert project_turn(opening, rows, **args)["final_reply"] == {
+        "role": "stopped", "streaming": False, "text": partial.content,
+        "message_id": str(stop.id), "created_at": stop.created_at.isoformat(),
+        "feedback": feedback[str(stop.id)],
+    }
+    opening.turn_state = "in_flight"
+    opening.intent = {"resume_after_seq": stop.seq}
+    assert "final_reply" not in project_turn(opening, rows, **args)
+
+
 def test_resumed_opening_steps_are_never_overwritten_by_stale_recovery_row():
     resumed_steps = [
         {"title": "搭出初版时间线", "status": "done"},

@@ -58,12 +58,14 @@ function FinalReply({
 }) {
   const { t } = useTranslation()
   const reply = turn.final_reply!
+  const stopped = reply.role === "stopped"
+  const stopText = stopped ? t("chat.turnStopped") : ""
   const showActions = reply.role === "framing"
     ? !!reply.message_id && !!reply.text.trim() && (turn.status === "awaiting_user_reply" || turn.status === "completed")
-    : reply.role === "final" && turn.status === "completed"
+    : (reply.role === "final" && turn.status === "completed") || (stopped && !!reply.message_id)
   const { shown, drained } = useTypewriter(reply.text, {
     restored,
-    immediate: hydrated || reply.role === "stopped" || reply.role === "error",
+    immediate: hydrated || stopped || reply.role === "error",
     paused: preview?.paused,
     streaming: reply.streaming,
   })
@@ -101,22 +103,13 @@ function FinalReply({
           )
           : null,
       )}
-      {reply.role === "stopped" && (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          {t("chat.turnStopped")}
-          {onRetry && (
-            <Button variant="ghost" size="sm" onClick={onRetry}>
-              {t("common.retry")}
-            </Button>
-          )}
-        </div>
-      )}
+      {stopped && <AssistantText text={stopText} hydrated />}
       {showActions && !reply.streaming && drained && (
         <MessageActionBar
           className={preview ? "transform-none! mt-2! mb-0! gap-1" : "transform-none!"}
           localOnly={!!preview}
           messageId={reply.message_id}
-          text={reply.text}
+          text={stopped ? [reply.text, stopText].filter(Boolean).join("\n\n") : reply.text}
           createdAt={reply.created_at}
           feedback={reply.feedback}
           onFeedbackChange={onFeedbackChange}

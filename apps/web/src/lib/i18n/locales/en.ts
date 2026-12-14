@@ -1392,7 +1392,7 @@ const en = {
     },
     proposalQuestions: "Please resolve these questions before production",
     reconnecting: "Connection lost. Reconnecting…",
-    turnStopped: "This turn has been stopped.",
+    turnStopped: "You stopped this turn.",
     directorScript: {
       open: "Open script",
       openHint: "Click to read the full director's script in the side pane",

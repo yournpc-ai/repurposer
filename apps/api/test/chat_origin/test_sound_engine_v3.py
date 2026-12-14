@@ -203,6 +203,7 @@ async def test_resume_after_placed_effect_replays_v5_then_reviews_v6(database, m
         async with full_api_client(database, await db.get(User, uid)) as client:
             stopped = await client.post(f"/api/v1/chat/turns/{opening.id}/stop", json={})
             assert stopped.json()["turn"]["status"] == "stopped"
+            assert "#workbench:" not in stopped.json()["turn"]["final_reply"]["text"]
             # An explicit Stop preserves visible text. Check its durable head separately.
             from app.chat.editor_recovery import _committed_edits
 

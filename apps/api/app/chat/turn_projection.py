@@ -364,9 +364,18 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 append_call(items, mid, media[key], at, zh, run_id=f"run:{run_anchor}")
             if opening.turn_state != "refused" and not intent.get("media_result") and turn["status"] == "completed":
                 turn["status"] = "working"
+        elif kind == "turn_stopped":
+            if opening.turn_state == "cancelled" and row.seq > meta.get("resume_after_seq", 0):
+                # Keep the visible fragment, but bind actions to this stop receipt.
+                turn["final_reply"] = {
+                    "text": turn.get("final_reply", {}).get("text", ""),
+                    "message_id": mid,
+                    "created_at": row.created_at.isoformat(),
+                }
+                if mid in feedback:
+                    turn["final_reply"]["feedback"] = feedback[mid]
         elif (
-            kind != "turn_stopped"
-            and row.content
+            row.content
             and row.seq > meta.get("resume_after_seq", 0)
             and row.role == "assistant"
             and not intent.get("editor_media")
@@ -534,10 +543,9 @@ async def conversation_turns(db, conversation_id, *, current_turn=None):
     missing = []
     for opening, turn in zip(openings, turns):
         reply = turn.get("final_reply") or {}
-        if (turn["status"] in {"failed", "stopped"} and (opening.intent or {}).get("editor_commits")
+        if (turn["status"] == "failed" and (opening.intent or {}).get("editor_commits")
                 and "#workbench:version/" not in reply.get("text", "")):
             # Older failures persisted a separate error after the recovery row.
-            # A stopped turn can also have a committed, playable partial cut.
             from app.chat.editor_recovery import _committed_edits
 
             edits = await _committed_edits(db, opening)
