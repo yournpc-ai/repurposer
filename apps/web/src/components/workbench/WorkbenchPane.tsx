@@ -1272,7 +1272,7 @@ function MarkdownArtifactView({
         </Button>
       </div>
       <div className="flex-1 overflow-y-auto px-7 py-6 thin-scroll">
-        <article className="ui-th-message ui-markdown max-w-none text-[14px] leading-[1.75] text-foreground/90 [&_h1]:pr-20">
+        <article className="ui-th-message ui-markdown max-w-none text-[14px] leading-[1.78] text-foreground [&_h1]:pr-20">
           {!hasLeadingH1 ? <h1>{title}</h1> : null}
           {subtitle && !content.includes(subtitle) ? (
             <p className="-mt-1 mb-2 text-xs text-muted-foreground">{subtitle}</p>
@@ -1287,8 +1287,35 @@ function MarkdownArtifactView({
   )
 }
 
+type CapturedWebShot = {
+  id: string
+  label: string
+  url: string
+}
+
+function capturedWebShotsOf(asset: WorkbenchAsset): CapturedWebShot[] {
+  if (asset.type !== "web_page") return []
+  const raw = asset.meta?.captured_shots
+  if (!Array.isArray(raw)) return []
+  const out: CapturedWebShot[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const url = typeof rec.url === "string" ? rec.url.trim() : ""
+    if (!url) continue
+    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `s${out.length}`
+    const label =
+      typeof rec.label === "string" && rec.label.trim()
+        ? rec.label.trim()
+        : `View ${out.length + 1}`
+    out.push({ id, label, url })
+  }
+  return out
+}
+
 type VisualAssetItem = {
   id: string
+  citeAssetId: string
   label: string
   url: string
   mediaType: "image" | "video"
@@ -1302,6 +1329,21 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
   const visualAssets = useMemo<VisualAssetItem[]>(() => {
     const out: VisualAssetItem[] = []
     for (const asset of workbench?.assets ?? []) {
+      const baseTitle = asset.title || t("workbench.chip.asset")
+      const webShots = capturedWebShotsOf(asset)
+      if (webShots.length > 0) {
+        webShots.forEach((shot, idx) => {
+          out.push({
+            id: idx === 0 ? asset.id : `${asset.id}#shot:${shot.id}`,
+            citeAssetId: asset.id,
+            label: webShots.length === 1 ? baseTitle : `${baseTitle} · ${shot.label}`,
+            url: shot.url,
+            mediaType: "image",
+            asset,
+          })
+        })
+        continue
+      }
       if (!asset.file_url) continue
       const isVideo = asset.type === "video"
       const isImage =
@@ -1311,7 +1353,8 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
       if (!isVideo && !isImage) continue
       out.push({
         id: asset.id,
-        label: asset.title || t("workbench.chip.asset"),
+        citeAssetId: asset.id,
+        label: baseTitle,
         url: asset.file_url,
         mediaType: isVideo ? "video" : "image",
         asset,
@@ -1321,7 +1364,10 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
   }, [workbench?.assets, t])
 
   const activeItem =
-    visualAssets.find((a) => a.id === assetId) ?? visualAssets[0] ?? null
+    visualAssets.find((a) => a.id === assetId) ??
+    visualAssets.find((a) => a.citeAssetId === assetId.split("#shot:")[0]) ??
+    visualAssets[0] ??
+    null
 
   const mediaRef = useRef<HTMLVideoElement | HTMLImageElement | null>(null)
   const [selecting, setSelecting] = useState(
@@ -1354,7 +1400,7 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
       if (!activeItem) return
       const ok = citeMention({
         type: "asset",
-        id: activeItem.id,
+        id: activeItem.citeAssetId,
         label: activeItem.label,
         ...(includeRegion && region ? { region } : {}),
       })
@@ -1425,6 +1471,20 @@ function AssetArtifactView({ assetId }: { assetId: string }) {
                 : "workbench.inspector.citeInChat",
             )}
           </Button>
+          <a
+            href={activeItem.url}
+            download
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex"
+          >
+            <IconButton
+              size="sm"
+              variant="secondary"
+              icon={<Download className="size-3.5" />}
+              label={t("workbench.player.download")}
+            />
+          </a>
         </div>
       </div>
 
@@ -1682,7 +1742,9 @@ function useResolveArtifactLabel() {
         return t("workbench.tabs.player")
       }
       if (artifact.kind === "asset") {
-        const asset = workbench?.assets.find((a) => a.id === artifact.assetId)
+        if (artifact.title) return artifact.title
+        const baseId = artifact.assetId.split("#shot:")[0]
+        const asset = workbench?.assets.find((a) => a.id === baseId)
         return asset?.title || t("workbench.chip.asset")
       }
       if (artifact.kind === "skill") {
@@ -1830,16 +1892,35 @@ function WorkbenchHome() {
     }
   }
   for (const asset of workbench?.assets ?? []) {
+    const baseTitle = asset.title || t("workbench.chip.asset")
+    const webShots = capturedWebShotsOf(asset)
+    if (webShots.length > 0) {
+      webShots.forEach((shot, idx) => {
+        const shotAssetId = idx === 0 ? asset.id : `${asset.id}#shot:${shot.id}`
+        const shotTitle =
+          webShots.length === 1 ? baseTitle : `${baseTitle} · ${shot.label}`
+        assets.push({
+          label: shotTitle,
+          icon: <ImageIcon className="size-3.5" />,
+          artifact: {
+            key: `asset:${shotAssetId}`,
+            kind: "asset",
+            assetId: shotAssetId,
+            title: shotTitle,
+          },
+        })
+      })
+      continue
+    }
     if (!asset.file_url || !(
       ["image", "video", "audio", "web_page"].includes(asset.type) ||
       /\.(png|jpe?g|webp|gif)(\?|$)/i.test(asset.file_url)
     )) continue
-    const title = asset.title || t("workbench.chip.asset")
     const Icon = asset.type === "audio" ? Music2 : asset.type === "video" ? VideoIcon : ImageIcon
     assets.push({
-      label: title,
+      label: baseTitle,
       icon: <Icon className="size-3.5" />,
-      artifact: { key: `asset:${asset.id}`, kind: "asset", assetId: asset.id, title },
+      artifact: { key: `asset:${asset.id}`, kind: "asset", assetId: asset.id, title: baseTitle },
     })
   }
 

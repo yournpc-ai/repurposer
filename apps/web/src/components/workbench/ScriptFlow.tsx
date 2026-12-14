@@ -35,19 +35,44 @@ export function ScriptFlow({ source }: { source: string }) {
       </pre>
     )
   }
+  const fitRow = steps.length <= 5
   return (
-    <ol data-script-flow className="my-3 flex list-none overflow-x-auto pb-2 thin-scroll">
-      {steps.map((lines, index) => (
-        <li key={index} className="flex shrink-0 items-center">
-          {index > 0 && <ArrowRight aria-hidden className="mx-2 size-4 text-muted-foreground" />}
-          <div className="flex h-full min-w-28 max-w-52 flex-col justify-center gap-1 rounded-lg border border-border/60 bg-card/80 px-3 py-2.5 text-[13px] leading-snug">
-            <span className="font-medium text-foreground">{lines[0]}</span>
-            {lines.slice(1).map((line, i) => (
-              <span key={i} className="text-xs text-muted-foreground tabular-nums">{line}</span>
-            ))}
-          </div>
-        </li>
-      ))}
-    </ol>
+    <div className="my-3.5 rounded-xl border border-border/55 bg-card/45 px-3 py-3">
+      <ol
+        data-script-flow
+        className={`flex list-none items-stretch overflow-x-auto thin-scroll ${fitRow ? "w-full" : "pb-1"}`}
+      >
+        {steps.map((lines, index) => (
+          <li
+            key={index}
+            className={`flex items-center ${fitRow ? "min-w-0 flex-1" : "shrink-0"}`}
+          >
+            {index > 0 && (
+              <ArrowRight
+                aria-hidden
+                className="mx-1.5 size-3 shrink-0 text-muted-foreground/65"
+              />
+            )}
+            <div
+              className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-lg border border-border/60 bg-background/85 px-2.5 py-2 text-center ${
+                fitRow ? "w-full min-w-0" : "min-w-[92px] max-w-[148px]"
+              }`}
+            >
+              <span className="text-[11.5px] leading-tight font-semibold text-foreground">
+                {lines[0]}
+              </span>
+              {lines.slice(1).map((line, i) => (
+                <span
+                  key={i}
+                  className="text-[10.5px] leading-snug text-muted-foreground tabular-nums"
+                >
+                  {line}
+                </span>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
   )
 }
