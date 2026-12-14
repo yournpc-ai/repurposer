@@ -19,6 +19,7 @@ def _assemble_review(
     previous_review_facts: str,
     source_materials: str = "null",
     review_round: int = 1,
+    craft_skills: str = "",
     frames: list | None = None,
 ) -> AssembleResult:
     return (
@@ -34,6 +35,7 @@ def _assemble_review(
             "previous_review_facts": previous_review_facts,
             "source_materials": source_materials,
             "review_round": review_round,
+            "craft_skills": craft_skills,
         },
         list(frames or []),
     )

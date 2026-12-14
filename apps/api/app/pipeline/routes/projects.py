@@ -782,10 +782,17 @@ async def get_project_workbench(
         if raw and not re.fullmatch(r"[0-9a-f]{24,}(?:\.[a-z0-9]+)?", raw, re.I):
             return raw
         meta = asset.meta or {}
+        research_title = (
+            (meta.get("research") or {}).get("title")
+            if isinstance(meta.get("research"), dict)
+            else None
+        )
+        capture_url = meta.get("capture_url") if isinstance(meta.get("capture_url"), str) else None
+        clean_url = re.sub(r"^https?://(?:www\.)?", "", capture_url).rstrip("/") if capture_url else None
         snippet = next(
             (
                 " ".join(str(v).split())
-                for v in (asset.transcript, meta.get("text"), meta.get("prompt"))
+                for v in (research_title, clean_url, asset.transcript, meta.get("text"), meta.get("prompt"))
                 if isinstance(v, str) and v.strip()
             ),
             "",
@@ -794,22 +801,85 @@ async def get_project_workbench(
             return snippet if len(snippet) <= 36 else snippet[:35].rstrip() + "…"
         return None
 
-    assets_payload = [
-        {
-            "id": str(a.id),
-            "type": a.type.value if hasattr(a.type, "value") else str(a.type),
-            "title": _workbench_asset_title(a),
-            "file_url": resolve_stored_url(a.file_url) if a.file_url else None,
-            "processing_status": (
-                a.processing_status.value
-                if hasattr(a.processing_status, "value")
-                else str(a.processing_status)
-            ),
-            "meta": a.meta or {},
-            "created_at": a.created_at.isoformat() if a.created_at else None,
-        }
-        for a in asset_rows
-    ]
+    def _workbench_asset_media(asset: Asset) -> tuple[str | None, dict]:
+        meta = dict(asset.meta or {})
+        asset_type = asset.type.value if hasattr(asset.type, "value") else str(asset.type)
+        if asset.file_url:
+            return resolve_stored_url(asset.file_url), meta
+        if asset_type != "web_page":
+            return None, meta
+
+        # Project web_page screenshots stored in meta (screenshot_key / shots / page)
+        # into resolved URLs so Workbench Home and AssetArtifactView can display them.
+        captured_shots: list[dict[str, str]] = []
+        seen_keys: set[str] = set()
+
+        def _append_shot(key: object, shot_id: str, label: str) -> None:
+            if not isinstance(key, str) or not key.strip() or key in seen_keys:
+                return
+            url = resolve_stored_url(key)
+            if not url:
+                return
+            seen_keys.add(key)
+            captured_shots.append({"id": shot_id, "label": label, "url": url})
+
+        raw_shots = meta.get("shots")
+        if isinstance(raw_shots, list):
+            for idx, shot in enumerate(raw_shots):
+                if not isinstance(shot, dict):
+                    continue
+                if shot.get("artifact_role") in {"blank_plate", "blank"}:
+                    continue
+                label_raw = (
+                    shot.get("heading")
+                    or shot.get("output_id")
+                    or shot.get("view_id")
+                    or f"View {idx + 1}"
+                )
+                label = " ".join(str(label_raw).split()).strip()
+                if len(label) > 36:
+                    label = label[:35].rstrip() + "…"
+                shot_id = str(shot.get("output_id") or shot.get("view_id") or f"s{idx}")
+                _append_shot(shot.get("key"), shot_id, label)
+                if len(captured_shots) >= 8:
+                    break
+
+        screenshot_key = meta.get("screenshot_key")
+        if isinstance(screenshot_key, str) and screenshot_key.strip() and screenshot_key not in seen_keys:
+            _append_shot(screenshot_key, "hero", "Viewport")
+
+        if not captured_shots:
+            page_meta = meta.get("page")
+            if isinstance(page_meta, dict):
+                _append_shot(page_meta.get("key"), "page", "Full page")
+
+        primary_url = (
+            resolve_stored_url(screenshot_key)
+            if isinstance(screenshot_key, str) and screenshot_key.strip()
+            else (captured_shots[0]["url"] if captured_shots else None)
+        )
+        if captured_shots:
+            meta["captured_shots"] = captured_shots
+        return primary_url, meta
+
+    assets_payload = []
+    for a in asset_rows:
+        resolved_url, resolved_meta = _workbench_asset_media(a)
+        assets_payload.append(
+            {
+                "id": str(a.id),
+                "type": a.type.value if hasattr(a.type, "value") else str(a.type),
+                "title": _workbench_asset_title(a),
+                "file_url": resolved_url,
+                "processing_status": (
+                    a.processing_status.value
+                    if hasattr(a.processing_status, "value")
+                    else str(a.processing_status)
+                ),
+                "meta": resolved_meta,
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+            }
+        )
 
     active_jobs: list[dict] = []
     export_rows = (

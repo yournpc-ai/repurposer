@@ -332,3 +332,37 @@ def test_aligned_caption_cues_strip_broadcast_punctuation_and_preserve_karaoke_a
     for op in sp_ops:
         apply_op_in_place(sp_content, op, {})
     validate_content(sp_content, {snap_id: {"kind": "audio", "digest": digest, "duration_ticks": 720000}})
+
+
+def test_viral_storytelling_craft_registered_and_projected_to_reviewer():
+    from app.agents.base import jinja_env
+    from app.skills.resolution import INTERNAL_CRAFT_SKILLS
+    from app.tools.video.review import _reviewer_craft_skills
+
+    assert "viral-storytelling-craft" in SKILL_REGISTRY
+    assert "viral-storytelling-craft" in INTERNAL_CRAFT_SKILLS
+    pack = SKILL_REGISTRY["viral-storytelling-craft"]
+    assert pack.metadata.get("visibility") == "internal"
+    assert "Stop" in pack.body and "Finish" in pack.body and "Send" in pack.body
+
+    lens = _reviewer_craft_skills()
+    assert "viral-storytelling-craft" in lens
+    assert "Stop" in lens and "Finish" in lens
+
+    rendered = jinja_env.get_template("video/reviewer.j2").render(
+        requirements="{}",
+        source_materials="null",
+        output_facts="{}",
+        storyboard="{}",
+        motion_review="{}",
+        presentation_mode="frames",
+        frame_facts="[]",
+        editorial_rhythm="{}",
+        deterministic_checks="{}",
+        review_round=1,
+        previous_review_facts="null",
+        craft_skills=lens,
+    )
+    assert "可选工艺标尺" in rendered
+    assert "Stop" in rendered
+    assert "绝不冒充 correctness 硬伤" in rendered

@@ -756,4 +756,59 @@ describe("HTML version previews", () => {
     expect(container.querySelector("iframe")).toBeNull()
     expect(apiFetch).toHaveBeenCalledTimes(1)
   })
+
+  it("shows captured web_page screenshots in WorkbenchHome and cites the underlying asset id", async () => {
+    const onCite = vi.fn()
+    const data: WorkbenchData = {
+      ...sampleWorkbench,
+      compositions: [],
+      outputs: [],
+      assets: [
+        {
+          id: "web-asset-1",
+          type: "web_page",
+          title: "Skillin",
+          file_url: "https://cdn.example/skillin-hero.png",
+          processing_status: "completed",
+          meta: {
+            capture_url: "https://getskillin.app/",
+            captured_shots: [
+              { id: "hero", label: "Hero", url: "https://cdn.example/skillin-hero.png" },
+              { id: "reps", label: "5-Min Money Reps", url: "https://cdn.example/skillin-reps.png" },
+            ],
+          },
+          created_at: "2026-12-15T00:00:00Z",
+        },
+      ],
+    }
+
+    render(
+      <WorkbenchProvider
+        projectId="proj-1"
+        initialData={data}
+        defaultOpen
+        onCiteMention={onCite}
+      >
+        <WorkbenchPane />
+      </WorkbenchProvider>,
+    )
+
+    // Go to Workbench Home and verify both captured web screenshots are listed in overview.
+    fireEvent.click(screen.getByRole("button", { name: "workbench.home.title" }))
+    expect(await screen.findByText("Skillin · Hero")).toBeTruthy()
+    const secondShot = await screen.findByText("Skillin · 5-Min Money Reps")
+    fireEvent.click(secondShot)
+
+    const imgs = await screen.findAllByRole("img", { name: "Skillin · 5-Min Money Reps" })
+    expect(imgs.some((img) => img.getAttribute("src") === "https://cdn.example/skillin-reps.png")).toBe(true)
+
+    fireEvent.click(screen.getByRole("button", { name: "workbench.inspector.citeInChat" }))
+    expect(onCite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "asset",
+        id: "web-asset-1",
+        label: "Skillin · 5-Min Money Reps",
+      }),
+    )
+  })
 })

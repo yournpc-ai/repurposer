@@ -1190,6 +1190,20 @@ async def compare_video_frames(
         raise ReviewError("The delivered MP4 could not be decoded for comparison.") from exc
 
 
+def _reviewer_craft_skills() -> str:
+    """Project compact reviewer-relevant craft skill guidance from the single SKILL_REGISTRY source."""
+    from app.skills import SKILL_REGISTRY
+
+    pack = SKILL_REGISTRY.get("viral-storytelling-craft")
+    if pack is None:
+        return ""
+    # Extract the concise 5-stage lens section so the reviewer stays lightweight and context-selective.
+    body = pack.body.strip()
+    cutoff = body.find("\n## 二、")
+    lens = body[:cutoff].strip() if cutoff != -1 else body
+    return f"[{pack.name}] {pack.description}\n{lens}"
+
+
 async def review_video(
     db: AsyncSession,
     *,
@@ -1331,6 +1345,7 @@ async def review_video(
                 deterministic_checks=json.dumps(inspection.model_dump(mode="json"), ensure_ascii=False),
                 motion_review=json.dumps({"access": access, "sequence": motion_sampling}, ensure_ascii=False),
                 previous_review_facts=json.dumps(_previous_review_facts(previous_report), ensure_ascii=False),
+                craft_skills=_reviewer_craft_skills(),
                 frames=media,
             )
     except LLMError as exc:
@@ -1651,6 +1666,7 @@ async def run_preview_director_review(
                 previous_review_facts=(
                     json.dumps(previous_review_facts, ensure_ascii=False) if previous_review_facts else "null"
                 ),
+                craft_skills=_reviewer_craft_skills(),
                 frames=list(media),
             )
     except LLMError:
