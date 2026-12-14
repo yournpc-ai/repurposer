@@ -398,18 +398,19 @@ export function ThreadScreen({
       syncProject()
       return true
     } catch (error) {
-      if (!controller.signal.aborted) {
-        if (acknowledged && !(error instanceof TurnRequestError)) {
-          // Keep the mounted journal and resume through the active subscription.
-          setReconnecting(true)
-          return true
-        }
-        const shortfall = error instanceof TurnRequestError && asCreditsInsufficient(error.detail)
-        if (shortfall) openCreditTopup(shortfall)
-        else toast.error(error instanceof Error ? error.message : t("common.requestFailed"))
-        setAttempt((n) => n + 1)
+      if (controller.signal.aborted) {
+        return true
       }
-      return false
+      if (acknowledged && !(error instanceof TurnRequestError)) {
+        // Keep the mounted journal and resume through the active subscription.
+        setReconnecting(true)
+        return true
+      }
+      const shortfall = error instanceof TurnRequestError && asCreditsInsufficient(error.detail)
+      if (shortfall) openCreditTopup(shortfall)
+      else toast.error(error instanceof Error ? error.message : t("common.requestFailed"))
+      setAttempt((n) => n + 1)
+      return acknowledged
     } finally {
       if (live.current === controller) {
         live.current = null

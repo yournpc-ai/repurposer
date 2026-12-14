@@ -241,9 +241,16 @@ export function WorkFold({
     if (work.collapsed && status !== "stopped") return null
     const live = status === "working"
     return (
-      <ThinkingState live={live} headerLabel={live ? t("chat.thinking") : t("chat.activityFold.elapsed")} steps={[]}
+      <ThinkingState
+        live={live}
+        headerLabel={
+          live
+            ? t("chat.thinking")
+            : t("chat.activityFold.worked", { elapsed: formatElapsed(work.elapsed_ms) })
+        }
+        steps={[]}
         startedAtMs={live && !paused ? work.started_at_ms : undefined}
-        elapsedLabel={!live ? formatElapsed(work.elapsed_ms) : undefined} />
+      />
     )
   }
   return (
