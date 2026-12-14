@@ -218,6 +218,18 @@ def test_p1_a_layout_checks_detects_text_over_card():
     checks = _layout_checks(spec)
     assert any(c["kind"] == "text_over_card" and set(c["clip_ids"]) == {"txt_1", "card_1"} for c in checks)
 
+    # Spoken captions naturally float over cards/UI and must NOT trigger text_over_card.
+    caption_spec = {
+        "width": 1920,
+        "height": 1080,
+        "transitions": [],
+        "tracks": [
+            {"role": "overlay", "clips": [spec["tracks"][0]["clips"][0]]},
+            {"role": "caption", "clips": [spec["tracks"][0]["clips"][1]]},
+        ],
+    }
+    assert not any(c["kind"] == "text_over_card" for c in _layout_checks(caption_spec))
+
 
 def test_p1_b_working_audio_profile_summary_front_45s_dense_onsets():
     onsets = [{"t": round(i * 0.5, 2), "strength": 0.5 + (i % 5) * 0.1} for i in range(214)]

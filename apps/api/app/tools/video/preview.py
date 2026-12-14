@@ -1231,6 +1231,7 @@ def _layout_checks(spec):
             })
 
     for track in spec.get("tracks", []):
+        track_role = track.get("role")
         for clip in track["clips"]:
             obj = clip["object"]
             if obj.get("opacity") == 0:
@@ -1288,20 +1289,25 @@ def _layout_checks(spec):
                 checks.append({"kind":"out_of_bounds", "clip_id":cid, "frames":[start,end], "bbox":bounds})
             if obj["kind"] == "text":
                 _check_portrait_safe_zone(cid, start, end, bounds)
-                for other, lo, hi, (l,t,r,b) in texts:
+                for other, lo, hi, (l,t,r,b), _ in texts:
                     a, z = max(start,lo), min(end,hi)
-                    if a < z and left < r and l < right and top < b and t < bottom and not any(
+                    ix = min(right, r) - max(left, l)
+                    iy = min(bottom, b) - max(top, t)
+                    if a < z and ix > 16 and iy > 16 and not any(
                         {other, cid} == {tr["from_clip_id"], tr["to_clip_id"]}
                         and tr["start_frame"] <= a and z <= tr["end_frame"] for tr in transitions
                     ):
                         checks.append({"kind":"overlap", "clip_ids":[other,cid], "frames":[a,z]})
-                texts.append((cid,start,end,bounds))
-    for tid, tstart, tend, (tl, tt, tr_, tb) in texts:
+                texts.append((cid, start, end, bounds, track_role))
+    for tid, tstart, tend, (tl, tt, tr_, tb), trole in texts:
+        # Spoken captions naturally float over footage, UI, and cards; judge their readability on pixels, not box overlap.
+        if trole == "caption":
+            continue
         for cid, cstart, cend, (cl, ct, cr, cb) in cards:
             a, z = max(tstart, cstart), min(tend, cend)
             ix = min(tr_, cr) - max(tl, cl)
             iy = min(tb, cb) - max(tt, ct)
-            if a < z and ix > 8 and iy > 8:
+            if a < z and ix > 16 and iy > 16:
                 checks.append({"kind": "text_over_card", "clip_ids": [tid, cid], "frames": [a, z]})
     return checks
 

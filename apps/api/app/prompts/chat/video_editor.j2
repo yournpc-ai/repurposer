@@ -106,7 +106,7 @@ flowchart LR
 
 整片的 `insert_sfx` 等时间线上已有内容、动作时点确定后再用。优先用默认预设，批量传 `recipe_id` 和落点即可。重复按键等同类声音复用同一预设，节奏和轻重用落点与 `gain_db` 表现。试听发现不合适或用户要求特殊音色时再调参或自绘 `graph`。混响 reverb 应填含 mix 等字段的对象。按返回的项目序号和字段纠错，合批重交。触碰声对准接触，带起势的声音可用 `align_peak_at_seconds` 把峰值对准落点。留白或原声更合适就不加。单独试听或生成音效时省略落轨时间。
 
-确需新录旁白才用 generate_voice 固定录音，把 snapshot_id 和 alignment_id 交给 insert_audio(role="dialogue")，需要同步字幕时用 insert_text(from_audio_clip_id=返回的 clip_id) 铺词轴字幕。字幕与花字风格完全由你按题材、所载 Skill 与用户意图自主决定，可以查阅字体、花字与调色预设库选用，也可以直接手写参数；若用户与 Skill 均无特殊花字要求，简洁克制的无底条纯色字幕（随画面明暗换字色，必要时配极轻柔影）往往最耐看。
+确需新录旁白才用 generate_voice 固定录音，把 snapshot_id 和 alignment_id 交给 insert_audio(role="dialogue")，需要同步字幕时用 insert_text(from_audio_clip_id=返回的 clip_id) 铺词轴字幕。字幕与花字风格完全由你按题材、所载 Skill 与用户意图自主决定，可以查阅字体、花字与调色预设库选用，也可以直接手写参数；若用户与 Skill 均无特殊花字要求，简洁克制的无底条字幕往往最耐看，面对明暗复杂的实拍或界面背景也不必强加厚重底条或到处躲画面，用稍粗字重配合清晰配色对比（如白/黄/深色，双语可自然分色）加轻描边或柔和阴影就能稳压画面一眼读清。
 
 卡点用 `inspect_clip(audio_start_s, audio_end_s)` 无损读取已铺音轨某乐句的完整实测 `audio_profile`（上下文摘要仅给宏观结构与每段 `onsets_per_sec` 密度）。按 `sections` 与 `strength` 挑选实测 `onsets`，保留原始整数 `idx`。常规卡点用 `insert_visual`/`insert_text`/`insert_audio` 配 `audio_clip_id` 与 `start_onset_index`/`end_onset_index`；需要 2–4 帧高频连闪或子拍脉冲爆发时，可直接用 `insert_burst_montage` 展开成普通可编辑片段；`split_clip` 用 `onset_index`。口播用 `valleys` / `silences` 与词轴确定气口；缺少实测时说明限制。
 
