@@ -1,14 +1,48 @@
 import { useEffect, useState } from "react"
 import { apiFetch } from "@/lib/api"
 import { inferAssetType } from "@/lib/asset-type"
+import type { MessageAttachmentAsset } from "@/lib/chatAttachments"
+import type { MentionFileKind } from "@/lib/mentions"
 
-interface LibraryMaterial {
+export interface ExistingAssetAttachment {
+  sourceKind: "asset" | "output"
+  sourceId: string
+  title: string
+  mediaKind: MentionFileKind
+  previewUrl?: string | null
+  posterUrl?: string | null
+  durationSeconds?: number | null
+}
+
+export interface LibraryMaterial {
   id: string
   title: string
   type: string
+  source_kind?: ExistingAssetAttachment["sourceKind"]
+  thumbnail_url?: string | null
+  preview_url?: string | null
+  project_id?: string | null
+  project_title?: string | null
+  duration_seconds?: number | null
 }
 
 const path = "/api/v1/assets/library/materials"
+
+// Temporary identity for the editor. Never send it as a ChatMention.
+export function existingKey(item: ExistingAssetAttachment) {
+  return `existing:${item.sourceKind}:${item.sourceId}`
+}
+
+export async function attachExistingAsset(
+  projectId: string, item: ExistingAssetAttachment,
+): Promise<MessageAttachmentAsset> {
+  const response = await apiFetch(`/api/v1/projects/${projectId}/assets/from-existing`, {
+    method: "POST",
+    body: { source_kind: item.sourceKind, source_id: item.sourceId },
+  })
+  if (!response.ok) throw new Error("Failed to attach library material")
+  return response.json()
+}
 
 export function useLibraryMaterials() {
   const [items, setItems] = useState<LibraryMaterial[]>([])

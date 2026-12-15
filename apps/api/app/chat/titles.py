@@ -40,6 +40,7 @@ _LEADING_VERB_ZH_RE = re.compile(
     r"^(做|制作|生成|剪辑|剪|编写|写|创作|策划|设计|整理|分析|总结)(?:一?[支条个份部段篇张套次])?\s*"
 )
 _TRAILING_PUNCT_RE = re.compile(r"[\s,，。！？!?：:；;、]+$")
+_EN_DANGLING_TAIL_RE = re.compile(r"(?:^|\s+)(?:for|about|on|of|with|to|from)$", re.IGNORECASE)
 _WRAPPER_QUOTES_RE = re.compile(r"^[\s\"'“”‘’「」『』《》【】\[\]`*#\-]+|[\s\"'“”‘’「」『』《》【】\[\]`*]+$")
 _RAW_URL_HINT_RE = re.compile(r"https?://", re.IGNORECASE)
 
@@ -146,6 +147,9 @@ def derive_conversation_title(
     cleaned = _normalize_zh_task_phrase(cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     cleaned = _TRAILING_PUNCT_RE.sub("", cleaned)
+    if brand:
+        cleaned = _EN_DANGLING_TAIL_RE.sub("", cleaned).strip()
+        cleaned = _TRAILING_PUNCT_RE.sub("", cleaned)
 
     proj_norm = (project_title or "").strip().lower()
     if brand and cleaned:
@@ -159,6 +163,9 @@ def derive_conversation_title(
         remainder = cleaned[len(project_title or ""):].lstrip(" ·-:：—–")
         if len(remainder) >= 3:
             cleaned = remainder
+
+    if cleaned and "a" <= cleaned[0] <= "z":
+        cleaned = cleaned[0].upper() + cleaned[1:]
 
     if not cleaned:
         return _truncate(first_line, max_len)

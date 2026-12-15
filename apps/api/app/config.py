@@ -11,6 +11,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 MINIMAX_FLASH_MODEL = "MiniMax-M3.1-Flash"
+DEFAULT_CHAT_MODEL = "DeepSeek-Flash"
 
 
 class Settings(BaseSettings):
@@ -33,7 +34,7 @@ class Settings(BaseSettings):
     minimax_generation_api_key: str = Field(default="", repr=False)  # Pay-as-you-go media.
     minimax_video_model: Literal["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite"] = "MiniMax-H3"
     minimax_cny_per_usd: float = Field(default=7.2, gt=0)
-    minimax_model: str = MINIMAX_FLASH_MODEL
+    minimax_model: str = DEFAULT_CHAT_MODEL
     minimax_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "xhigh"
     minimax_base_url: str = "https://api.minimax.io/v1"
     minimax_base_gen_url: str = "https://api.minimax.chat/v1"

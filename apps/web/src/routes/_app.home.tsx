@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { toast } from "sonner"
-import { demoPrompt, fetchShowcaseDemo, type Demo } from "@/lib/showcase"
+import { demoPrompt, fetchShowcaseDemo, isTemplateDemo, type Demo } from "@/lib/showcase"
+import type { ExistingAssetAttachment } from "@/lib/libraryMaterials"
+import { MAX_ATTACHMENTS_PER_TURN } from "@/lib/stagedFiles"
 import type { ChatMention } from "@/lib/mentions"
 import { fetchChatSkills, skillOptionForReference, type SkillOption } from "@/lib/skills"
 import { consumeLandingCreate, type LandingCreateHandoff } from "@/lib/landingCreate"
@@ -29,6 +31,7 @@ function Home() {
   const [skillOptions, setSkillOptions] = useState<SkillOption[]>([])
   const [selectedSkill, setSelectedSkill] = useState<SkillOption | null>(null)
   const [referenceDemo, setReferenceDemo] = useState<Demo | null>(null)
+  const [fileCount, setFileCount] = useState(0)
   const [handoff, setHandoff] = useState<LandingCreateHandoff | { demo: Demo | null } | null>(null)
   const editorRef = useRef<MentionEditorHandle>(null)
   useEffect(() => {
@@ -56,6 +59,10 @@ function Home() {
   )
 
   const selectDemo = useCallback((demo: Demo) => {
+    if (!isTemplateDemo(demo) && fileCount >= MAX_ATTACHMENTS_PER_TURN) {
+      toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
+      return
+    }
     if (selectedSkill?.capabilities.includes("composition_template_v1")) {
       setSelectedSkill(null)
     }
@@ -76,7 +83,7 @@ function Home() {
       editor?.focus()
     }
     scrollRef.current?.scrollTo({ top: 0, behavior: "instant" })
-  }, [isZh, selectedSkill])
+  }, [isZh, selectedSkill, fileCount, t])
 
   function removeReference() {
     setReferenceDemo(null)
@@ -124,6 +131,7 @@ function Home() {
     | {
         prefillPrompt?: string
         prefillMention?: ChatMention
+        prefillAttachments?: ExistingAssetAttachment[]
         prefillSkillVersionId?: string
       }
     | undefined
@@ -186,6 +194,8 @@ function Home() {
         <div className="ui-as-start__composer">
           <HomeComposer
             reference={referenceDemo ? { demo: referenceDemo, remove: removeReference } : undefined}
+            prefillAttachments={navState?.prefillAttachments}
+            onFileCountChange={setFileCount}
             prompt={prompt}
             mentions={mentions}
             onPromptChange={setPrompt}

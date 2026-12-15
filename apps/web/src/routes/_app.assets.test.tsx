@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener() {}, removeEventListener() {} })
   if (typeof globalThis.ResizeObserver === "undefined") {
     globalThis.ResizeObserver = class ResizeObserver {
       observe() {}
@@ -138,81 +141,92 @@ afterEach(() => {
   apiFetchMock.mockReset()
 })
 
+function showLibrary(data = SAMPLE_LIBRARY) {
+  apiFetchMock.mockResolvedValueOnce(Response.json(data))
+  render(<AssetsPage />)
+}
+
+const button = (name: string) => screen.getByRole("button", { name })
+
 describe("AssetsPage (/assets)", () => {
-  it("loads project folders and filters library items by project folder and category", async () => {
-    apiFetchMock.mockResolvedValueOnce({
-      ok: true,
-      json: async () => SAMPLE_LIBRARY,
-    })
-
-    render(<AssetsPage />)
-
-    await waitFor(() => {
-      expect(screen.getByText("hero-demo.mp4")).toBeTruthy()
-    })
-
-    expect(screen.getByText("OxValue Final Cut")).toBeTruthy()
+  it("keeps one toolbar, clean cards, search by project and the five categories", async () => {
+    showLibrary()
+    await screen.findByText("hero-demo.mp4")
+    expect(screen.getAllByRole("article")).toHaveLength(5)
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(
+      ["all", "exports", "uploads", "audio", "skills"].map(tab => `assetsPage.tabs.${tab}`),
+    )
+    expect(screen.queryByText("assetsPage.projectFolders")).toBeNull()
+    expect(screen.queryByRole("combobox")).toBeNull()
+    expect(screen.queryByText(/v4/)).toBeNull()
+    expect(screen.queryByText("assetsPage.download")).toBeNull()
+    expect(screen.getByText("0:30")).toBeTruthy()
+    expect(button("common.upload")).toBeTruthy()
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Hiring" } })
+    expect(screen.getAllByRole("article")).toHaveLength(1)
     expect(screen.getByText("team-photo.png")).toBeTruthy()
-    expect(screen.getByText("Obsidian Pulse")).toBeTruthy()
-    expect(screen.getByText("OxValue Blueprint")).toBeTruthy()
-
-    // Click the "Hiring Teaser" project folder button to filter down to its asset only
-    const hiringFolderBtn = screen.getByRole("button", {
-      name: /Hiring Teaser/i,
-      pressed: false,
-    })
-    fireEvent.click(hiringFolderBtn)
-
-    expect(screen.getByText("team-photo.png")).toBeTruthy()
-    expect(screen.queryByText("hero-demo.mp4")).toBeNull()
-    expect(screen.queryByText("OxValue Final Cut")).toBeNull()
-
-    // Clear project filter brings everything back
-    fireEvent.click(screen.getByRole("button", { name: /assetsPage.clearProjectFilter/i }))
-    expect(screen.getByText("hero-demo.mp4")).toBeTruthy()
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } })
+    fireEvent.click(screen.getByRole("tab", { name: "assetsPage.tabs.exports" }))
+    expect(screen.getAllByRole("article")).toHaveLength(1)
+    fireEvent.click(button("assetsPage.useInNewChat"))
+    expect(navigateMock).toHaveBeenCalledWith({ to: "/home", state: {
+      prefillAttachments: [{
+        sourceKind: "output", sourceId: "out-1", title: "OxValue Final Cut", mediaKind: "video",
+        previewUrl: SAMPLE_LIBRARY.exports[0].video_url, posterUrl: SAMPLE_LIBRARY.exports[0].poster_url,
+        durationSeconds: 30,
+      }],
+    } })
   })
 
-  it("requests presigned download endpoint for uploads and hands off @asset mention to /home", async () => {
-    apiFetchMock
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          projects: [SAMPLE_LIBRARY.projects[0]],
-          uploads: [SAMPLE_LIBRARY.uploads[0]],
-          exports: [],
-          audio: [],
-          skills: [],
-        }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          url: "https://tos.example/presigned/hero-demo.mp4",
-          expires_in: 300,
-        }),
-      })
+  it("previews an uncropped image, downloads it, opens its project and sends a structured attachment", async () => {
+    showLibrary()
+    const anchor = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    fireEvent.click(await screen.findByText("team-photo.png"))
+    const dialog = within(screen.getByRole("dialog"))
+    expect(dialog.getByRole("img").className).toContain("max-h-[70svh] w-full object-contain")
+    apiFetchMock.mockResolvedValueOnce(Response.json({ url: "https://cdn.example/signed" }))
+    fireEvent.click(dialog.getByText("assetsPage.download"))
+    await waitFor(() => expect(anchor).toHaveBeenCalledOnce())
+    anchor.mockRestore()
+    expect(apiFetchMock).toHaveBeenCalledWith("/api/v1/assets/asset-2/download")
+    fireEvent.click(dialog.getByText("assetsPage.openProject"))
+    expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$id", params: { id: "proj-2" } })
+    fireEvent.click(dialog.getByText("assetsPage.useInNewChat"))
+    expect(navigateMock).toHaveBeenLastCalledWith({ to: "/home", state: {
+      prefillAttachments: [{
+        sourceKind: "asset", sourceId: "asset-2", title: "team-photo.png", mediaKind: "image",
+        previewUrl: SAMPLE_LIBRARY.uploads[1].stream_url, posterUrl: null, durationSeconds: null,
+      }],
+    } })
+  })
 
+  it.each([
+    ["proj-2", "/api/v1/projects/proj-2/assets/asset-2"],
+    [null, "/api/v1/assets/library/materials/asset-2"],
+  ])("confirms and refreshes deletion of an upload with project %s", async (projectId, path) => {
+    const upload = { ...SAMPLE_LIBRARY.uploads[1], project_id: projectId, project_title: null }
+    apiFetchMock.mockResolvedValueOnce(Response.json({ ...SAMPLE_LIBRARY, uploads: [upload] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({ ...SAMPLE_LIBRARY, uploads: [] }))
     render(<AssetsPage />)
+    fireEvent.click(await screen.findByText("team-photo.png"))
+    if (!projectId) expect(screen.queryByText("assetsPage.openProject")).toBeNull()
+    fireEvent.click(button("common.delete"))
+    const confirmation = screen.getByRole("alertdialog")
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(confirmation).getByText("common.delete"))
+    await waitFor(() => expect(screen.queryByText("team-photo.png")).toBeNull())
+    expect(apiFetchMock).toHaveBeenCalledWith(path, { method: "DELETE" })
+    expect(apiFetchMock).toHaveBeenLastCalledWith("/api/v1/assets/library", expect.anything())
+  })
 
-    await waitFor(() => {
-      expect(screen.getByText("hero-demo.mp4")).toBeTruthy()
-    })
-
-    fireEvent.click(screen.getByRole("button", { name: "assetsPage.download" }))
-    await waitFor(() => {
-      expect(apiFetchMock).toHaveBeenCalledWith("/api/v1/assets/asset-1/download")
-    })
-
-    fireEvent.click(screen.getByRole("button", { name: "assetsPage.useInNewChat" }))
-    expect(navigateMock).toHaveBeenCalledWith({
-      to: "/home",
-      state: {
-        prefillMention: {
-          type: "asset",
-          id: "asset-1",
-          label: "hero-demo.mp4",
-        },
-      },
-    })
+  it.each(["music", "voice"])("uses a human-readable %s prompt without a raw ID", async kind => {
+    const item = { ...SAMPLE_LIBRARY.audio[0], kind, id: "99a89f78-f10b-4583-afb9-dd755f0379b6" }
+    showLibrary({ ...SAMPLE_LIBRARY, audio: [item] })
+    const card = (await screen.findByText(item.title)).closest("article")!
+    fireEvent.click(within(card).getByText("assetsPage.useInNewChat"))
+    const state = navigateMock.mock.calls[0][0].state
+    expect(state.prefillPrompt).toContain(item.title)
+    expect(state.prefillPrompt).not.toContain(item.id)
   })
 })

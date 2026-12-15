@@ -2,10 +2,11 @@
  * incomplete markdown safely mid-stream, so the live preview and the settled
  * message share one renderer. */
 
-import { isValidElement, useMemo, type ComponentPropsWithoutRef, type ReactNode } from "react"
+import { isValidElement, useEffect, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from "react"
 import { FileText, Film, Image as ImageIcon, Play, SlidersHorizontal, Sparkles } from "@/components/ui/icons"
 import { defaultUrlTransform, Streamdown, type Components, type UrlTransform } from "streamdown"
 import { useTranslation } from "react-i18next"
+import { streamdownPlugins } from "@/lib/streamdownMermaid"
 
 import {
   parseWorkbenchHref,
@@ -16,7 +17,6 @@ import type { Output } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import type { ProposalFrame } from "../domainTypes"
 import { OutputDeliveryCard } from "../OutputDeliveryCard"
-import { shouldAnimateEntrance } from "../video/presentation"
 import { StyleFrames } from "../video/StyleFrames"
 
 const workbenchSafeUrlTransform: UrlTransform = (url, key, node) => {
@@ -26,13 +26,48 @@ const workbenchSafeUrlTransform: UrlTransform = (url, key, node) => {
   return defaultUrlTransform(url, key, node)
 }
 
-// Let Streamdown fade arriving words softly on its live path (matches affectUI smoothness)
-// while the rAF-synced typewriter smooths bursty SSE arrivals without layout judder.
-const liveBlocks = {
-  animation: "fadeIn" as const,
-  duration: 150,
-  easing: "ease-out",
-  sep: "word" as const,
+const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+}
+
+/** Pure GPU-composited Streamdown word/char fadeIn stagger — gives both live
+ * SSE chunks and newly arrived whole blocks a crisp, typewriter-like cadence
+ * without JS rAF loops or repeated Markdown re-parsing. */
+function animationFor(text: string, streaming: boolean) {
+  const isCjk = CJK_RE.test(text)
+  if (streaming) {
+    return {
+      options: {
+        animation: "fadeIn" as const,
+        duration: 130,
+        easing: "ease-out",
+        sep: isCjk ? ("char" as const) : ("word" as const),
+        stagger: isCjk ? 8 : 12,
+      },
+      totalMs: 0,
+    }
+  }
+  const units = isCjk
+    ? Math.max(1, text.replace(/\s+/g, "").length)
+    : Math.max(1, text.trim().split(/\s+/).length)
+  const maxStagger = isCjk ? 12 : 18
+  const stagger = Math.max(3, Math.min(maxStagger, Math.round(520 / units)))
+  return {
+    options: {
+      animation: "fadeIn" as const,
+      duration: 120,
+      easing: "ease-out",
+      sep: isCjk ? ("char" as const) : ("word" as const),
+      stagger,
+    },
+    totalMs: Math.min(720, units * stagger + 160),
+  }
 }
 
 function chipIcon(target: WorkbenchOpenTarget) {
@@ -146,12 +181,6 @@ export function AssistantText({
   const components = useMemo<Components>(() => {
     return {
       a: AssistantLink,
-      code: ({ children, className, node: _node, ...rest }) => {
-        if ("data-block" in rest || className?.includes("language-")) {
-          return <pre className="overflow-x-auto rounded-lg bg-muted/45 p-3 text-xs thin-scroll"><code className={className}>{children}</code></pre>
-        }
-        return <code className="ui-inline-code" {...rest}>{children}</code>
-      },
       table: ({ children, className, ...rest }) => {
         const { node: _node, ...tableProps } = rest as ComponentPropsWithoutRef<"table"> & { node?: unknown }
         return (
@@ -221,11 +250,28 @@ export function AssistantText({
     () => new Map((inlineMedia?.outputs ?? []).map((o) => [o.id, o])),
     [inlineMedia?.outputs],
   )
-  const streamClassName = cn(
-    "ui-markdown text-sm leading-relaxed",
-    shouldAnimateEntrance(hydrated) &&
-      "motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-300",
+  const [entering, setEntering] = useState(
+    () => !hydrated && !streaming && !prefersReducedMotion(),
   )
+  const entranceAnim = useMemo(
+    () => (entering ? animationFor(preparedText, false) : null),
+    // Lock initial wave timing on mount so a settled block never restarts mid-wave.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [entering],
+  )
+  useEffect(() => {
+    if (!entering || !entranceAnim) return
+    const timer = window.setTimeout(() => setEntering(false), entranceAnim.totalMs)
+    return () => window.clearTimeout(timer)
+  }, [entering, entranceAnim])
+
+  const streamAnim = useMemo(
+    () => (streaming && !prefersReducedMotion() ? animationFor(preparedText, true).options : null),
+    // Re-evaluate only if streaming state or script family (CJK vs Latin) changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [streaming, CJK_RE.test(preparedText)],
+  )
+  const streamClassName = "ui-markdown text-sm leading-relaxed"
 
   return (
     <div className="ui-th-message" data-stage-note={stageNote ? "true" : undefined}>
@@ -255,14 +301,17 @@ export function AssistantText({
           )
         }
         const isLast = idx === segments.length - 1
+        const liveStream = Boolean(streaming && isLast && streamAnim)
+        const activeAnim = liveStream ? streamAnim : entering ? entranceAnim?.options : undefined
         return (
           <Streamdown
             key={`md-${idx}`}
             mode={streaming && isLast ? "streaming" : "static"}
-            isAnimating={streaming && isLast}
-            animated={streaming && isLast && liveBlocks}
+            isAnimating={Boolean(activeAnim)}
+            animated={activeAnim ?? false}
             remend={{ linkMode: "text-only" }}
             components={components}
+            plugins={streamdownPlugins}
             urlTransform={workbenchSafeUrlTransform}
             className={streamClassName}
           >

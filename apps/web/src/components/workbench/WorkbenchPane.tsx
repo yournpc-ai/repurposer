@@ -1,6 +1,6 @@
 "use client"
 
-import { ScriptFlow } from "./ScriptFlow"
+import { streamdownPlugins } from "@/lib/streamdownMermaid"
 import { OutputShareAction } from "./OutputShareDialog"
 import { StyleFrames } from "@/components/chat/video/StyleFrames"
 import type { RegisteredMarkdownDocument } from "./WorkbenchContext"
@@ -1758,15 +1758,6 @@ function MarkdownArtifactView({
 
   const markdownComponents = useMemo<Components>(
     () => ({
-      code: ({ children, className, node: _node, ...rest }) => {
-        if (className === "language-mermaid" && typeof children === "string") {
-          return <ScriptFlow source={children} />
-        }
-        if ("data-block" in rest || className?.includes("language-")) {
-          return <pre className="overflow-x-auto rounded-lg bg-muted/45 p-3 text-xs thin-scroll"><code className={className}>{children}</code></pre>
-        }
-        return <code className="ui-inline-code" {...rest}>{children}</code>
-      },
       table: ({
         children,
         className,
@@ -1887,7 +1878,7 @@ function MarkdownArtifactView({
             <p className="-mt-1 mb-2 text-xs text-muted-foreground">{subtitle}</p>
           ) : null}
           <StyleFrames frames={frames} surface="document" />
-          <Streamdown mode="static" components={markdownComponents}>
+          <Streamdown mode="static" components={markdownComponents} plugins={streamdownPlugins}>
             {content}
           </Streamdown>
         </article>

@@ -44,7 +44,6 @@ function Journal({
   resume,
   onUndo,
   onFeedbackChange,
-  onReplyDrained,
 }: {
   turns: Turn[]
   history: Set<string>
@@ -54,7 +53,6 @@ function Journal({
   resume?: () => void
   onUndo?: (turnId: string) => void
   onFeedbackChange: (messageId: string, next: MessageFeedbackSummary | null) => void
-  onReplyDrained: (turnId: string) => void
 }) {
   const { viewport, scrollToEnd } = useMessageScroller()
   const newestId = turns.at(-1)?.turn_id
@@ -83,7 +81,6 @@ function Journal({
               onUndo={onUndo && (() => onUndo(turn.turn_id))}
               onRetry={i === turns.length - 1 ? resume : undefined}
               onFeedbackChange={onFeedbackChange}
-              onReplyDrained={onReplyDrained}
             />
           ))}
         </MessageScrollerContent>
@@ -141,20 +138,11 @@ export function ThreadScreen({
   const dockTurn = [...turns].reverse().find((turn) => turn.active_dock)
   const dock = dockTurn?.active_dock
   const [dockFolded, setDockFolded] = useState(false)
-  const [drainedTurnId, setDrainedTurnId] = useState<string | null>(null)
   useEffect(() => {
     setDockFolded(false)
   }, [dock?.id])
-  const waitForFraming = Boolean(
-    dock &&
-      !dock.inline &&
-      dockTurn &&
-      !history.current.has(dockTurn.turn_id) &&
-      dockTurn.final_reply?.text &&
-      drainedTurnId !== dockTurn.turn_id,
-  )
   const isMobile = useIsMobile()
-  const showDock = Boolean(dock && !waitForFraming)
+  const showDock = Boolean(dock)
   const showComposer = !isMobile || !dock || (showDock && dockFolded)
   const active = latest?.status === "working" || latest?.status === "streaming_final"
   const canRewind = cid && !busy && !stopRequested && !turns.some(
@@ -506,7 +494,6 @@ export function ThreadScreen({
                 void execute(`/api/v1/chat/conversations/${cid}/resume`, {})
               }}
               onFeedbackChange={(messageId, feedback) => dispatch({ type: "feedback", messageId, feedback })}
-              onReplyDrained={setDrainedTurnId}
             />
           </MessageScrollerProvider>
         )}

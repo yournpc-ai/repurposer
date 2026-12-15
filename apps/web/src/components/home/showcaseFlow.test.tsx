@@ -9,6 +9,7 @@ import { setAuth } from "@/lib/auth"
 import { stageLandingCreate } from "@/lib/landingCreate"
 import { fetchShowcaseDemo } from "@/lib/showcase"
 import { Route as HomeRoute } from "@/routes/_app.home"
+import { AssetsPage } from "@/routes/_app.assets"
 import { ShowcasePage } from "@/routes/s.$slug"
 
 const nav = vi.hoisted(() => ({ navigate: vi.fn(), pathname: "", state: {} }))
@@ -51,6 +52,14 @@ const template = {
   prompt: "Turn my uploaded photos and clips into a similar cut for ", prompt_zh: "用我上传的照片和素材剪一支同款，主题是：",
 }
 const topic = "为什么天空是蓝色的？"
+const delivered = {
+  id: "output", title: "Last delivery", video_url: "/original.mp4", poster_url: "/original.jpg",
+  project_id: "old", project_title: "Launch", duration_seconds: 32, created_at: "2026-12-01T00:00:00Z",
+}
+const photo = {
+  id: "photo", title: "Cover", type: "image", source_kind: "asset",
+  project_title: "Launch", thumbnail_url: "/cover.png",
+}
 const requests = vi.fn(async (url: string, init?: RequestInit) => {
   const path = new URL(url).pathname
   if (path.endsWith("/auth/oauth/exchange")) {
@@ -59,6 +68,15 @@ const requests = vi.fn(async (url: string, init?: RequestInit) => {
   if (path.endsWith("/showcase-demos/moon")) return Response.json(row)
   if (path.endsWith("/showcase-demos")) return Response.json({ items: [row, template] })
   if (path.endsWith("/projects") && init?.method === "POST") return Response.json({ id: "project" })
+  if (path.endsWith("/assets/library")) return Response.json({ uploads: [], exports: [delivered], audio: [], skills: [] })
+  if (path.endsWith("/library/materials")) return Response.json([photo])
+  if (path.endsWith("/staging/upload-url")) return Response.json({ key: "temp", upload_url: "/put" })
+  if (path.endsWith("/assets/from-staging")) return Response.json({ id: "document", type: "transcript" })
+  if (path.endsWith("/assets/from-existing")) {
+    const { source_id } = JSON.parse(String(init?.body))
+    return Response.json({ id: `local-${source_id}`, type: source_id === "photo" ? "image" : "video",
+      stream_url: `/project/${source_id}` })
+  }
   if (path.endsWith("/assets/from-showcase")) {
     return Response.json({ id: "asset", type: "video", title: row.title, stream_url: "/project/moon.mp4" })
   }
@@ -79,6 +97,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", observer)
   vi.stubGlobal("IntersectionObserver", observer)
   HTMLElement.prototype.scrollTo = vi.fn()
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", { configurable: true, value: () => new DOMRect() })
   document.execCommand = (_command, _ui, text) => {
     document.activeElement?.append(document.createTextNode(text ?? ""))
     return true
@@ -89,8 +108,106 @@ afterEach(() => {
   window.history.replaceState({}, "", "/")
   localStorage.clear()
   sessionStorage.clear()
+  Reflect.deleteProperty(Range.prototype, "getBoundingClientRect")
   vi.clearAllMocks()
   vi.unstubAllGlobals()
+})
+
+function typeMention(editor: HTMLElement, text: string) {
+  editor.focus()
+  const node = document.createTextNode(text)
+  editor.append(node)
+  window.getSelection()!.collapse(node, text.length)
+  fireEvent.input(editor)
+}
+
+it("takes a gallery export through Home, Attached and the first message alongside a staged file", async () => {
+  nav.pathname = "/assets"
+  setAuth("token", { id: "user", email: "user@example.test", name: null })
+  const view = render(tree(<AssetsPage />))
+  fireEvent.click(await screen.findByRole("button", { name: "Use in chat" }))
+  expect(nav.navigate).toHaveBeenCalledWith({ to: "/home", state: {
+    prefillAttachments: [expect.objectContaining({ sourceKind: "output", sourceId: "output" })],
+  } })
+  nav.state = nav.navigate.mock.calls[0][0].state
+  nav.pathname = "/home"
+  view.rerender(tree(<Home />))
+  const editor = screen.getByRole("textbox")
+  const chip = (await screen.findByTitle(delivered.title)).closest('[data-chip-kind="existing"]')!
+  expect(chip.querySelector("img")?.getAttribute("src")).toBe(delivered.poster_url)
+  expect(chip.textContent).toContain("0:32")
+  expect(editor.textContent).toBe("")
+  expect(document.activeElement).toBe(editor)
+  expect(screen.queryByRole("dialog", { name: "Composer tour" })).toBeNull()
+  typeMention(editor, "Reuse @")
+  fireEvent.click(await screen.findByRole("tab", { name: /Attached/ }))
+  fireEvent.click(screen.getByRole("option", { name: /Last delivery/ }))
+  expect(editor.textContent?.trim()).toBe("Reuse @Last delivery")
+  expect(requests.mock.calls.some(([url]) => url.endsWith("/from-existing"))).toBe(false)
+  vi.stubGlobal("XMLHttpRequest", class {
+    upload = {}
+    status = 200
+    onload?: () => void
+    open() {}
+    setRequestHeader() {}
+    send() { this.onload?.() }
+  })
+  fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["brief"], "brief.txt", { type: "text/plain" })] },
+  })
+  await waitFor(() => expect(document.querySelector('[data-upload-state="done"]')).toBeTruthy())
+  fireEvent.keyDown(editor, { key: "Enter" })
+  await waitFor(() => expect(nav.navigate).toHaveBeenLastCalledWith(expect.objectContaining({
+    to: "/projects/$id",
+    state: { firstMessage: expect.objectContaining({
+      text: "Reuse @Last delivery",
+      mentions: [{ type: "asset", id: "local-output", label: delivered.title }],
+      attachments: [expect.objectContaining({ id: "document" }),
+        expect.objectContaining({ id: "local-output", type: "video", url: "/project/output" })],
+    }) },
+  })))
+  expect(requests).toHaveBeenCalledWith(expect.stringContaining("/projects/project/assets/from-existing"),
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ source_kind: "output", source_id: "output" }) }))
+  expect(document.querySelector('[data-chip-kind="existing"]')).toBeNull()
+})
+
+it("adds a library pick to Home, deduplicates it and removes its inline pin with the attachment", async () => {
+  nav.pathname = "/home"
+  setAuth("token", { id: "user", email: "user@example.test", name: null })
+  render(tree(<Home />))
+  const editor = screen.getByRole("textbox")
+  for (const text of ["Animate @", " @"]) {
+    typeMention(editor, text)
+    fireEvent.click(await screen.findByRole("tab", { name: /Library/ }))
+    fireEvent.click(await screen.findByRole("option", { name: /Cover/ }))
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull())
+  }
+  expect(editor.textContent).toContain("@Cover")
+  expect(document.querySelectorAll('[data-chip-kind="existing"]')).toHaveLength(1)
+  expect(document.querySelector('[data-chip-kind="existing"] img')?.getAttribute("src")).toBe("/cover.png")
+  fireEvent.click(screen.getByRole("button", { name: "Remove Cover" }))
+  expect(editor.textContent?.trim()).toBe("Animate")
+  expect(document.querySelector('[data-chip-kind="existing"]')).toBeNull()
+  expect(requests.mock.calls.some(([url]) => url.endsWith("/from-existing"))).toBe(false)
+})
+
+it("counts distinct library attachments, local files and the reference pill against the same ten places", async () => {
+  nav.pathname = "/home"
+  const items = Array.from({ length: 9 }, (_, i) => ({
+    sourceKind: "asset", sourceId: String(i), title: `Shot ${i}`, mediaKind: "video", previewUrl: "/scene.mp4",
+  }))
+  nav.state = { prefillAttachments: [...items, items[0]] }
+  setAuth("token", { id: "user", email: "user@example.test", name: null })
+  const view = render(tree(<Home />))
+  fireEvent.click((await screen.findAllByRole("button", { name: "Make a similar video · Moon phases" }))[0])
+  expect(document.querySelectorAll('[data-chip-kind="existing"]')).toHaveLength(9)
+  expect(document.querySelector('[data-chip-kind="existing"] video')?.getAttribute("src")).toBe("/scene.mp4#t=0.001")
+  expect(document.querySelector('[data-chip-kind="reference"]')).toBeTruthy()
+  fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["brief"], "brief.txt", { type: "text/plain" })] },
+  })
+  expect(requests.mock.calls.some(([url]) => url.endsWith("/staging/upload-url"))).toBe(false)
+  expect(screen.queryByTitle("brief.txt")).toBeNull()
 })
 
 it("plays publicly without an input, returns from login to home with a clean truncated reference chip, and attaches it only on send", async () => {

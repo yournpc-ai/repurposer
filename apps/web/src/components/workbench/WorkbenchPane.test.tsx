@@ -726,31 +726,37 @@ describe("Studio WorkbenchPane focused artifact viewer & Markdown links", () => 
     expect(screen.getAllByRole("tab")).toHaveLength(2)
   })
 
-  it("renders a scrollable script flow and preserves unsupported Mermaid as code", () => {
-    const flow = 'flowchart LR\n A["01 开场提问<br/>0:00–0:05"] --> B["02 证据展开<br/>0:05–0:20"]'
-    const branch = 'flowchart TD\n A[One] --> B[Two]\n A --> C'
-    const broken = 'flowchart LR\n A[One] --> B[Two] -->'
+  it("renders Mermaid flowcharts via Streamdown plugin alongside standard markdown", async () => {
+    const singleLine = 'flowchart LR\n A["01 开场提问<br/>0:00–0:05"] --> B["02 证据展开<br/>0:05–0:20"]'
+    const multiLine = 'flowchart LR\n A["01 主张<br/>0:00–0:05"] --> B["02 四根支柱<br/>0:05–0:09"]\n B --> C["03 落版<br/>0:09–0:15"]'
     const prose = "# Title\n\n## Section\n\n### Beat\n\n> Line one\n> Line two\n\n1. **Bold**\n   - *Em* `inline`\n\n---\n\n| A | B |\n|---|---|\n| 1 | 2 |"
-    const content = [prose, ...[flow, branch, broken].map(source => "```mermaid\n" + source + "\n```")].join("\n\n")
+    const content = [prose, ...[singleLine, multiLine].map(source => "```mermaid\n" + source + "\n```")].join("\n\n")
     const data: WorkbenchData = {
       ...sampleWorkbench, compositions: [], assets: [],
       documents: [{ kind: "director_script", id: "diagram", title: "Diagram", content }],
     }
-    const { container } = render(
-      <WorkbenchProvider projectId="diagram" initialData={data} defaultOpen>
-        <AssistantText text={prose} hydrated />
-        <WorkbenchPane />
-      </WorkbenchProvider>,
-    )
-    fireEvent.click(screen.getByText("Diagram"))
-    const chain = container.querySelector("[data-script-flow]")
-    expect(chain?.classList.contains("overflow-x-auto")).toBe(true)
-    expect(chain?.querySelectorAll("li")).toHaveLength(2)
-    expect(screen.getByText("01 开场提问")).toBeTruthy()
-    expect(screen.getByText("0:00–0:05")).toBeTruthy()
-    expect(Array.from(container.querySelectorAll("pre code"), el => el.textContent?.trim())).toEqual([branch, broken])
-    for (const selector of ["h1", "h2", "h3", "blockquote", "ol ul", "em", "[data-streamdown=strong]", ".ui-inline-code", "hr", ".ui-th-table"]) {
-      expect(container.querySelectorAll(".ui-markdown " + selector), selector).toHaveLength(2)
+    const prevIO = globalThis.IntersectionObserver
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver
+    try {
+      const { container } = render(
+        <WorkbenchProvider projectId="diagram" initialData={data} defaultOpen>
+          <AssistantText text={prose} hydrated />
+          <WorkbenchPane />
+        </WorkbenchProvider>,
+      )
+      fireEvent.click(screen.getByText("Diagram"))
+      await waitFor(() => {
+        expect(container.querySelectorAll('[data-streamdown="mermaid-block"]')).toHaveLength(2)
+      })
+      for (const selector of ["h1", "h2", "h3", "blockquote", "ol ul", "em", "[data-streamdown=strong]", "[data-streamdown=inline-code]", "hr", ".ui-th-table"]) {
+        expect(container.querySelectorAll(".ui-markdown " + selector), selector).toHaveLength(2)
+      }
+    } finally {
+      globalThis.IntersectionObserver = prevIO
     }
   })
 

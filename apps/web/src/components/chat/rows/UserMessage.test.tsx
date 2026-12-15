@@ -71,4 +71,28 @@ describe("UserBubble long-message collapse", () => {
     expect(strip!.querySelectorAll("img").length).toBe(2)
     expect(strip!.compareDocumentPosition(bubble!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
+
+  it("renders uploaded image and video attachments (including reference chips) in the same compact strip without a full video player", () => {
+    const { container, getByText } = render(
+      <UserBubble
+        text="Make a similar video for https://getskillin.app/"
+        showActions={false}
+        assets={[
+          { id: "img-1", type: "image", title: "Shot 1", file_url: "https://cdn.example.com/1.png", stream_url: null, processing_status: "completed" },
+          { id: "vid-1", type: "video", title: "Stripe — SaaS Launch", file_url: "https://cdn.example.com/ref.mp4", stream_url: "https://cdn.example.com/ref.mp4", processing_status: "completed" },
+        ]}
+      />,
+    )
+    const strip = container.querySelector("[data-slot='user-message-images']")
+    const bubble = getByText("Make a similar video for https://getskillin.app/").closest(".ui-th-user__bubble")
+    expect(strip).toBeTruthy()
+    expect(bubble).toBeTruthy()
+    expect(strip!.querySelectorAll("a").length).toBe(2)
+    expect(strip!.querySelectorAll("img").length).toBe(1)
+    const video = strip!.querySelector("video")
+    expect(video).toBeTruthy()
+    expect(video!.hasAttribute("controls")).toBe(false)
+    expect(video!.getAttribute("src")).toBe("https://cdn.example.com/ref.mp4#t=0.001")
+    expect(strip!.compareDocumentPosition(bubble!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
 })

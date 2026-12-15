@@ -2357,6 +2357,25 @@ class ProjectResponse(ProjectBase):
     thumbnail_aspect: str | None = None
 
 
+class ExistingAssetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_kind: Literal["asset", "output"]
+    source_id: UUID
+
+
+class LibraryMentionItem(BaseModel):
+    id: UUID
+    title: str
+    type: AssetType
+    source_kind: Literal["asset", "output"] = "asset"
+    thumbnail_url: str | None = None
+    preview_url: str | None = None
+    project_id: UUID | None = None
+    project_title: str | None = None
+    duration_seconds: float | None = None
+
+
 class AssetResponse(BaseModel):
     """Asset response."""
 

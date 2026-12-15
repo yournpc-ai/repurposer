@@ -108,4 +108,18 @@ describe("AssistantText inline workbench media embeds", () => {
     expect(container.querySelector("img[src*='unknown-frame']")).toBeNull()
     expect(container.textContent).toContain("重点可以留意数字段")
   })
+
+  it("applies staggered Streamdown fadeIn on newly arrived whole blocks and skips animation when hydrated", () => {
+    const liveEn = render(<AssistantText text="Opening cut is ready now." hydrated={false} />)
+    const animatedEn = liveEn.container.querySelectorAll("[data-sd-animate]")
+    expect(animatedEn.length).toBeGreaterThanOrEqual(4)
+    expect(animatedEn[animatedEn.length - 1]?.getAttribute("style")).toContain("--sd-delay:")
+
+    const liveZh = render(<AssistantText text="开场画面已经就绪。" hydrated={false} />)
+    const animatedZh = liveZh.container.querySelectorAll("[data-sd-animate]")
+    expect(animatedZh.length).toBeGreaterThanOrEqual(6)
+
+    const hydrated = render(<AssistantText text="Opening cut is ready now." hydrated />)
+    expect(hydrated.container.querySelectorAll("[data-sd-animate]")).toHaveLength(0)
+  })
 })

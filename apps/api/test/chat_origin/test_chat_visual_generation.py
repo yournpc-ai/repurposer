@@ -127,7 +127,8 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
         preview = await client.get(f"/api/v1/projects/{other_project}/video/{snapshot.id}/preview")
         assert preview.status_code == 200 and preview.json()["digest"] == snapshot.digest
         materials = await client.get("/api/v1/assets/library/materials")
-        assert {"id": str(asset.id), "title": asset.title, "type": "video"} in materials.json()
+        item = next(row for row in materials.json() if row["id"] == str(asset.id))
+        assert (item["title"], item["type"], item["source_kind"]) == (asset.title, "video", "asset")
     # A new work starts through configure_timeline before insert_visual is available.
     from app.models.tables import Composition, CompositionVersion
 
@@ -160,6 +161,45 @@ async def test_revise_then_authorize_two_shots_and_settle_each_once(database, mo
         assert updated.base_version_id == original.id
         assert any(source["snapshot_id"] == str(snapshot.id) for source in updated.sources)
         assert await db.scalar(select(func.count()).select_from(MediaJob)) == 2
+
+
+@pytest.mark.asyncio
+async def test_first_message_can_cut_a_mounted_video_after_source_project_deletion(database, monkeypatch, tmp_path):
+    from app.models.tables import Composition, CompositionVersion
+
+    monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
+    owner = await _user(database)
+    old = await _project(database, owner, language="en")
+    new = await _project(database, owner, language="en")
+    async with database() as db:
+        user = await db.get(User, owner)
+    mp4 = encode_mp4(tmp_path / "coast.mp4", width=320, height=180, fps=30, frames=90)
+    async with full_api_client(database, user) as client:
+        upload = await client.post(f"/api/v1/projects/{old}/assets/upload", data={"type": "video"},
+                                   files={"file": ("coast.mp4", mp4.read_bytes(), "video/mp4")})
+        assert upload.status_code == 201, upload.text
+        mounted = await client.post(f"/api/v1/projects/{new}/assets/from-existing",
+                                    json={"source_kind": "asset", "source_id": upload.json()["id"]})
+        assert mounted.status_code == 201, mounted.text
+        assert (await client.delete(f"/api/v1/projects/{old}")).status_code == 204
+    asset_id = mounted.json()["id"]
+    async with database() as db:
+        snapshot_id = await db.scalar(select(SourceSnapshot.id).where(SourceSnapshot.asset_id == UUID(asset_id)))
+    prompt = "Insert the first two seconds of @coast.mp4."
+    llm, _ = await scripted_chat(database, monkeypatch, owner, new, prompt, [
+        tool("record_creative_decision", {"kind": "operation", "operation": "insert_visual", "quote": prompt}),
+        tool("prepare_video_materials", {"material_asset_ids": [asset_id]}),
+        tool("insert_visual", {"source_id": str(snapshot_id), "source_start_seconds": 0, "source_end_seconds": 2,
+                               "start_seconds": 0, "end_seconds": 2, "layout_preset": "fullscreen"}),
+        tool("answer", {}, "Inserted the opening shot."),
+    ], first_message=True, attachments=[{"type": "video", "id": asset_id, "name": "coast.mp4"}],
+       mentions=[{"type": "asset", "id": asset_id, "label": "coast.mp4"}])
+    assert asset_id in str(llm.calls[0]["messages"])
+    async with database() as db:
+        draft = await db.scalar(select(CompositionVersion).join(
+            Composition, Composition.current_version_id == CompositionVersion.id,
+        ).where(Composition.origin_project_id == new))
+        assert draft and any(source["snapshot_id"] == str(snapshot_id) for source in draft.sources)
 
 
 @pytest.mark.asyncio

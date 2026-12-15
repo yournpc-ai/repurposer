@@ -1,11 +1,12 @@
 """Asset router for projects and personas."""
 
+from pathlib import Path
 from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 import httpx
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.catalog.showcase import published_showcase_demo, showcase_video_bytes
 from app.editing.timing import SOURCE_TIMEBASE
@@ -20,11 +21,17 @@ from app.models.schemas import (
     AssetType,
     AssetUploadUrlRequest,
     AssetUploadUrlResponse,
+    ExistingAssetRequest,
     PersonaAssetCreateRequest,
     PersonaAssetUpdateRequest,
     PersonaMediaCreateRequest,
 )
-from app.models.tables import Asset, Composition, CompositionVersion, Conversation, ExportJob, Message, Persona, Project, SourceSnapshot, User
+from app.models.tables import (
+    Asset, Composition, CompositionVersion, Conversation, ExportJob, Message, Output,
+    Persona, Project, SourceSnapshot, User, now_utc,
+)
+from app.pipeline.outputs import is_delivered_output, visible_outputs_stmt
+from app.pipeline.routes.library import output_title, output_video_key
 from app.providers import storage
 from app.providers.storage import (
     exists,
@@ -51,6 +58,9 @@ def _asset_response(asset: Asset) -> AssetResponse:
     (ADR-095 §2), present only mid-processing (终态清除 server-side)."""
     resp = AssetResponse.model_validate(asset)
     meta = asset.meta if isinstance(asset.meta, dict) else {}
+    for field in ("width", "height"):
+        if isinstance(meta.get(field), int):
+            setattr(resp, field, meta[field])
     stage = meta.get("processing_stage")
     if isinstance(stage, str):
         resp.processing_stage = stage
@@ -208,7 +218,6 @@ async def create_asset_from_showcase(
     project_id: UUID, request: ShowcaseAssetRequest, db: DBDep,
     current_user: User = Depends(get_current_user_required),
 ):
-    from app.models.tables import now_utc
     from app.tools.video.preparation import snapshot_video_asset
 
     await _get_user_project(project_id, current_user.id, db)
@@ -272,8 +281,6 @@ async def create_asset_from_staging(
         )
     # The same staged object can be retried after a lost response or a sibling failure.
     # Serialize only this project/key pair, including concurrent browser retries.
-    from sqlalchemy import func
-
     asset_id = uuid5(project_id, request.key)
     await db.execute(select(func.pg_advisory_xact_lock(asset_id.int % (1 << 63))))
     existing = await db.get(Asset, asset_id)
@@ -290,6 +297,105 @@ async def create_asset_from_staging(
     await storage.copy_object(request.key, key)
     return await _insert_project_asset(db, project_id, current_user, request.model_copy(update={"key": key}),
                                        asset_id=asset_id)
+
+
+async def _snapshot_existing_media(db: DBDep, asset: Asset) -> None:
+    from app.tools.video.preparation import snapshot_audio_asset, snapshot_image_asset, snapshot_video_asset
+
+    try:
+        if asset.type == AssetType.VIDEO:
+            # Import never starts a new transcription. Preparation can request it on demand.
+            snapshot = await snapshot_video_asset(db, asset, owner_id=asset.user_id, allow_transcription=False)
+        elif asset.type == AssetType.IMAGE:
+            snapshot = await snapshot_image_asset(db, asset, owner_id=asset.user_id)
+        elif asset.type == AssetType.AUDIO:
+            snapshot = await snapshot_audio_asset(db, asset, owner_id=asset.user_id)
+        else:
+            return  # Documents use ordinary project processing, including rebuilding slide pages.
+    except (ValueError, IndexError, OSError) as exc:
+        raise HTTPException(422, "This media file could not be read") from exc
+    media = snapshot.meta.get("media", snapshot.meta)
+    asset.meta = {**asset.meta, "content_sha256": snapshot.digest,
+                  **{key: media[key] for key in ("width", "height") if key in media}}
+    if snapshot.duration_ticks:
+        asset.duration_seconds = round(snapshot.duration_ticks / SOURCE_TIMEBASE)
+    asset.processing_status = AssetStatus.COMPLETED
+    asset.processed_at = now_utc()
+
+
+@router.post("/{project_id}/assets/from-existing", response_model=AssetResponse, status_code=201)
+async def create_asset_from_existing(
+    project_id: UUID, request: ExistingAssetRequest, db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+) -> AssetResponse:
+    owner_id = current_user.id
+    await _get_user_project(project_id, owner_id, db)
+    if request.source_kind == "asset":
+        source = await db.scalar(select(Asset).where(
+            Asset.id == request.source_id, Asset.user_id == owner_id, Asset.persona_id.is_(None),
+        ))
+        if source is None or not (source.file_url or "").strip():
+            raise HTTPException(404, "Asset not found")
+        if source.project_id == project_id:
+            return _asset_response(source)
+        source_key = source.file_url
+        prefixes = [f"{owner_id}/library/"]
+        if source.project_id:
+            prefixes.append(f"{owner_id}/projects/{source.project_id}/")
+        if not source_key.startswith(tuple(prefixes)) or ".." in source_key.split("/"):
+            raise HTTPException(404, "Asset not found")
+        title = source.display_name[:255]
+        suffix = Path(source_key).suffix
+        filename = title if title.lower().endswith(suffix.lower()) else title + suffix
+        meta = source.meta if isinstance(source.meta, dict) else {}
+        safe_fields = ("width", "height", "size_bytes", "file_size", "content_type", "words", "language", "word_provenance")
+        asset = Asset(
+            type=source.type, title=title, duration_seconds=source.duration_seconds,
+            transcript=source.transcript, edited_transcript=source.edited_transcript, extracted_text=source.extracted_text,
+            meta={key: meta[key] for key in safe_fields if key in meta},
+        )
+    else:
+        row = (await db.execute(
+            visible_outputs_stmt().add_columns(Project.title).join(Project, Output.project_id == Project.id)
+            .where(Output.id == request.source_id, Project.user_id == owner_id)
+        )).one_or_none()
+        if row is None or not is_delivered_output(row.Output):
+            raise HTTPException(404, "Output not found")
+        source_key = output_video_key(row.Output, owner_id)
+        if not source_key:
+            raise HTTPException(404, "Export file unavailable")
+        title = output_title(row.Output, row.title)
+        filename = title if title.lower().endswith(".mp4") else f"{title}.mp4"
+        asset = Asset(type=AssetType.VIDEO, title=title, meta={})
+
+    # A lost response or a failed sibling in a parallel batch must not create
+    # another copy. Use a fresh asset identity after an intentional deletion.
+    source_ref = f"{request.source_kind}:{request.source_id}"
+    lock = uuid5(project_id, source_ref).int % (1 << 63)
+    await db.execute(select(func.pg_advisory_xact_lock(lock)))
+    existing = await db.scalar(select(Asset).where(
+        Asset.user_id == owner_id, Asset.project_id == project_id, Asset.meta["reused_from"].astext == source_ref,
+    ))
+    if existing:
+        return _asset_response(existing)
+    if not await exists(source_key):
+        raise HTTPException(404, "Source file unavailable")
+
+    key = await get_upload_path(project_id, owner_id, filename)
+    await storage.copy_object(source_key, key)
+    try:
+        asset.user_id, asset.project_id, asset.file_url = owner_id, project_id, key
+        asset.meta = {**asset.meta, "reused_from": source_ref}
+        db.add(asset)
+        await db.flush()
+        await _snapshot_existing_media(db, asset)
+        response = _asset_response(asset)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        await storage.delete(key)
+        raise
+    return response
 
 
 @router.post(

@@ -5,6 +5,8 @@ import { IconButton } from "@/components/ui/icon-button-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
 import { X } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
+import { existingKey, type ExistingAssetAttachment } from "@/lib/libraryMaterials"
+import { assetIcons } from "@/lib/mentions"
 
 import {
   fileFormatLabel,
@@ -30,16 +32,20 @@ export interface StagedChipItem {
  * typed meta label as before. */
 export function AssetChips<T extends StagedChipItem>({
   items,
+  existing = [],
+  onRemoveExisting,
   onRemove,
   onRetry,
   className,
 }: {
   items: T[]
+  existing?: ExistingAssetAttachment[]
+  onRemoveExisting?: (item: ExistingAssetAttachment) => void
   onRemove: (item: T) => void
   onRetry: (item: T) => void
   className?: string
 }) {
-  if (items.length === 0) return null
+  if (!items.length && !existing.length) return null
   return (
     <div className={cn("mb-3 flex flex-wrap gap-2", className)}>
       {items.map((item) => (
@@ -50,7 +56,37 @@ export function AssetChips<T extends StagedChipItem>({
           onRetry={() => onRetry(item)}
         />
       ))}
+      {existing.map(item => (
+        <ExistingChip key={existingKey(item)} item={item} onRemove={() => onRemoveExisting?.(item)} />
+      ))}
     </div>
+  )
+}
+
+const chipClass = "inline-flex h-8 max-w-52 min-w-0 items-center gap-1.5 rounded-md bg-muted py-0 pr-1.5 pl-1 text-xs text-foreground"
+const thumbClass = "size-6 flex-none rounded-[5px] object-cover"
+
+function ExistingChip({ item, onRemove }: { item: ExistingAssetAttachment; onRemove: () => void }) {
+  const { t } = useTranslation()
+  const Icon = assetIcons[item.mediaKind]
+  const thumbnail = item.mediaKind === "image" ? item.previewUrl : item.posterUrl
+  return (
+    <span data-chip-kind="existing" className={chipClass}>
+      {thumbnail ? (
+        <img src={thumbnail} alt="" className={thumbClass} />
+      ) : item.mediaKind === "video" && item.previewUrl ? (
+        <video src={item.previewUrl + "#t=0.001"} muted playsInline preload="metadata" aria-hidden className={thumbClass} />
+      ) : (
+        <span className="grid size-6 flex-none place-items-center rounded-[5px] bg-icon-chip">
+          <Icon className="size-3.5 text-muted-foreground" aria-hidden />
+        </span>
+      )}
+      <span className="min-w-0 truncate" title={item.title}>{item.title}</span>
+      <span className="flex-none text-[10px] text-meta-foreground">
+        {item.durationSeconds != null ? formatChipDuration(item.durationSeconds) : t(`mentions.fileType.${item.mediaKind}`)}
+      </span>
+      <IconButton label={`${t("common.remove")} ${item.title}`} size="sm" icon={<X />} onClick={onRemove} />
+    </span>
   )
 }
 
@@ -77,10 +113,10 @@ function AssetChip({
   return (
     <span
       data-upload-state={item.status}
-      className="inline-flex h-8 max-w-52 min-w-0 items-center gap-1.5 rounded-md bg-muted py-0 pr-1.5 pl-1 text-xs text-foreground"
+      className={chipClass}
     >
       {meta.thumbUrl ? (
-        <img src={meta.thumbUrl} alt="" className="size-6 flex-none rounded-[5px] object-cover" />
+        <img src={meta.thumbUrl} alt="" className={thumbClass} />
       ) : (
         <span className="flex h-6 w-6 flex-none items-center justify-center rounded-[5px] bg-icon-chip">
           <Icon className="h-3.5 w-3.5 text-muted-foreground" />

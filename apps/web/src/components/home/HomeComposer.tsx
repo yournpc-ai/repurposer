@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState, type RefObject } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Upload, X } from "@/components/ui/icons"
@@ -10,7 +10,8 @@ import { hasPendingLandingCreate } from "@/lib/landingCreate"
 import { useStagingUploads } from "@/lib/stagingUploads"
 import { additionsForComposer, MAX_ATTACHMENTS_PER_TURN, acceptsStagedFile } from "@/lib/stagedFiles"
 import { useFileDrop } from "@/lib/useFileDrop"
-import { fileKindOf, type ChatMention } from "@/lib/mentions"
+import { fileKindOf, type ChatMention, type MentionContext } from "@/lib/mentions"
+import { existingKey, type ExistingAssetAttachment } from "@/lib/libraryMaterials"
 import { demoPrompt, isTemplateDemo, type Demo } from "@/lib/showcase"
 import type { SkillOption } from "@/lib/skills"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
@@ -83,6 +84,8 @@ function ReferenceDemoPill({ reference, disabled }: { reference: DemoReference; 
 
 interface HomeComposerProps {
   reference?: DemoReference
+  prefillAttachments?: ExistingAssetAttachment[]
+  onFileCountChange?: (count: number) => void
   onGenerateStart?: () => void
   /** The draft (prompt + mentions) is the editor's reported mirror — the DOM
    * owns the text (MentionEditor); Home keeps it only as the send payload. */
@@ -131,6 +134,8 @@ const PLACEHOLDER_ROTATE_MS = 3500
 
 export function HomeComposer({
   reference,
+  prefillAttachments,
+  onFileCountChange,
   onGenerateStart,
   prompt,
   onPromptChange,
@@ -152,11 +157,31 @@ export function HomeComposer({
   // staging session (useStagingUploads) — Generate never waits on the wire;
   // the chips carry the upload lifecycle (spinner+% / retry / ×).
   const { staged, addFiles, removeStaged, retryStaged, clearStaged } = useStagingUploads()
+  const [existing, setExisting] = useState<ExistingAssetAttachment[]>([])
+  const referenceCount = Number(!!reference && !isRefTemplate)
+  const fileCount = staged.length + existing.length
+  useEffect(() => onFileCountChange?.(fileCount), [fileCount, onFileCountChange])
+  const addExisting = useCallback((items: ExistingAssetAttachment[]) => {
+    const merged = new Map(existing.map(item => [existingKey(item), item]))
+    for (const item of items) merged.set(existingKey(item), item)
+    if (staged.length + merged.size + referenceCount > MAX_ATTACHMENTS_PER_TURN) {
+      toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
+      return false
+    }
+    setExisting([...merged.values()])
+    return true
+  }, [existing, staged.length, referenceCount, t])
+  const consumedPrefill = useRef<ExistingAssetAttachment[] | undefined>(undefined)
+  useEffect(() => {
+    if (!prefillAttachments?.length || consumedPrefill.current === prefillAttachments) return
+    consumedPrefill.current = prefillAttachments
+    if (addExisting(prefillAttachments)) editorRef.current?.focus()
+  }, [prefillAttachments, addExisting, editorRef])
   const selection = useComposerModels()
   const [reasoningEffort, setReasoningEffort] = useReasoningEffort()
   const [tourOpen, setTourOpen] = useState(false)
   // Remember the entry before Home consumes it. The tour would steal the draft's caret.
-  const [arrivedWithDraft] = useState(hasPendingLandingCreate)
+  const [arrivedWithDraft] = useState(() => !!prefillAttachments?.length || hasPendingLandingCreate())
 
   // Drag-drop upload (2026-09-24, user ruling — MiniMax/Lovart parity): the
   // shell IS the drop target in BOTH forms (expanded card / docked bar);
@@ -170,7 +195,7 @@ export function HomeComposer({
       if (files.length > 0) toast.error(t("composer.dropInvalid"))
       return
     }
-    const additions = additionsForComposer(accepted, staged.map((s) => s.file), Number(!!reference && !isRefTemplate))
+    const additions = additionsForComposer(accepted, staged.map(s => s.file), existing.length + referenceCount)
     if (!additions) {
       toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
       return
@@ -226,14 +251,16 @@ export function HomeComposer({
     }
   }
 
-  // The asset mention's candidate feed (memoized — the picker reloads when
-  // the identity changes, so it must track `staged`, not renders).
-  const mentionContext = useMemo(
-    () => ({
-      files: staged.map((s) => ({ name: s.file.name, kind: fileKindOf(s.file.type) })),
-    }),
-    [staged],
-  )
+  const mentionContext = useMemo<MentionContext>(() => ({
+    files: [
+      ...staged.map(s => ({ name: s.file.name, kind: fileKindOf(s.file.type) })),
+      ...existing.map(item => ({
+        id: existingKey(item), name: item.title, kind: item.mediaKind,
+        thumbnailUrl: item.mediaKind === "image" ? item.previewUrl : item.posterUrl,
+      })),
+    ],
+    onPickLibrary: item => addExisting([item]) ? existingKey(item) : null,
+  }), [staged, existing, addExisting])
 
   // Mention chip laws (MENTIONS §4): visible (inline chip in the sentence,
   // MentionEditor), consumed on send (onSent clears the draft, before
@@ -261,6 +288,7 @@ export function HomeComposer({
       skill: legacySkillTemplate ? undefined : selectedSkill?.reference,
       skillOption: legacySkillTemplate ? undefined : selectedSkill ?? undefined,
       staged,
+      existing,
       referenceDemoSlug: isRefTemplate ? undefined : reference?.demo.slug,
       chatModel: selection.model ?? undefined,
       reasoningEffort,
@@ -268,6 +296,7 @@ export function HomeComposer({
       onSent: () => {
         editorRef.current?.clear()
         clearStaged()
+        setExisting([])
         reference?.remove()
       },
     })
@@ -353,7 +382,11 @@ export function HomeComposer({
             </div>
           </div>
         )}
-        <AssetChips items={staged} onRemove={removeStaged} onRetry={retryStaged} />
+        <AssetChips items={staged} onRemove={removeStaged} onRetry={retryStaged}
+          existing={existing} onRemoveExisting={item => {
+            editorRef.current?.removeAssetMention(existingKey(item))
+            setExisting(prev => prev.filter(other => existingKey(other) !== existingKey(item)))
+          }} />
         <div
           className="relative flex min-h-7 min-w-0 cursor-text flex-col"
           data-tour="composer-prompt"

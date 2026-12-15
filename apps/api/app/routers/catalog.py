@@ -1,7 +1,6 @@
 """Authenticated studio catalog outlines and bundled open-source font files."""
 
 from pathlib import Path
-from typing import get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
@@ -123,8 +122,11 @@ async def composer_models(db: DBDep):
     from app.pipeline.music import USER_MODEL
     from app.providers.voice import tts_model
 
-    models = get_args(ChatModel)
-    enabled = settings.llm_provider == "minimax" and settings.minimax_model in models
+    models: tuple[ChatModel, ...] = ("MiniMax-M4", "DeepSeek-Flash")
+    enabled = settings.llm_provider == "minimax"
+    default_model = (
+        settings.minimax_model if settings.minimax_model in models else "DeepSeek-Flash"
+    )
     usd_per_million = (
         {model: price_tokens(0, 1_000_000, model=model) for model in models} if enabled else {}
     )
@@ -140,7 +142,7 @@ async def composer_models(db: DBDep):
     )
     return {
         "models": models if enabled else [],
-        "default_model": settings.minimax_model if enabled else None,
+        "default_model": default_model if enabled else None,
         "output_usd_per_million": usd_per_million,
         "output_credits_per_million": credits_per_million,
         "media": {"music": USER_MODEL, "video": settings.minimax_video_model,

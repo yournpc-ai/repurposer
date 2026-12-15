@@ -11,8 +11,7 @@ vi.mock("react-i18next", () => ({
   }),
 }))
 afterEach(() => { cleanup(); vi.useRealTimers() })
-it("paints restored notes immediately while new work still types", () => {
-  vi.useFakeTimers()
+it("renders restored and newly arrived notes directly without typewriter stalls", () => {
   const restored: NonNullable<Turn["work"]> = {
     collapsed: false, elapsed_ms: 1000,
     items: [{ kind: "note", id: "saved", text: "The original opening lasts 12 seconds." }],
@@ -22,8 +21,6 @@ it("paints restored notes immediately while new work still types", () => {
   const text = "The new opening lasts 8 seconds."
   dom.rerender(<WorkFold status="working" hydrated={false} restored={restored}
     work={{...restored, items: [...restored.items, {kind: "note", id: "new", text}]}} />)
-  expect(dom.container.textContent).not.toContain(text)
-  act(() => vi.advanceTimersByTime(1500))
   expect(dom.container.textContent).toContain(text)
 })
 it("keeps Steps above the active row and moves them to the top of the completed journal", () => {
@@ -120,8 +117,7 @@ it("shows live Thinking below a trailing note while the turn is still working", 
   expect(dom.queryByText("Thinking")).toBeNull()
 })
 
-it("typewrites live interim notes when not hydrated and freezes on Stop", () => {
-  vi.useFakeTimers()
+it("renders live interim notes cleanly and preserves them inside Worked after completion", () => {
   const full = "方向定了：机构白皮书式、30 秒、16:9、英文旁白。"
   const work: NonNullable<Turn["work"]> = {
     items: [{ kind: "note", id: "live-1", text: full }],
@@ -131,14 +127,7 @@ it("typewrites live interim notes when not hydrated and freezes on Stop", () => 
   }
   const dom = render(<WorkFold status="working" work={work} hydrated={false} />)
   const noteEl = dom.container.querySelector('[data-stage-note="true"]')!
-  expect(noteEl.textContent).toBe("")
-  act(() => vi.advanceTimersByTime(48))
-  const partial = noteEl.textContent || ""
-  expect(partial.length).toBeGreaterThan(0)
-  expect(partial.length).toBeLessThan(full.length)
-  dom.rerender(<WorkFold status="stopped" work={work} hydrated={false} />)
-  act(() => vi.advanceTimersByTime(1000))
-  expect(noteEl.textContent).toBe(partial)
+  expect(noteEl.textContent).toBe(full)
   dom.rerender(<WorkFold status="completed" work={{ ...work, collapsed: true }} hydrated={false} />)
   fireEvent.click(dom.getByRole("button", { name: "Worked for 1s" }))
   expect(dom.container.querySelector('[data-stage-note="true"]')?.textContent).toBe(full)
@@ -296,8 +285,7 @@ it("times successive rows independently across updates and reload, keeping the t
   expect(reload.getByText("Worked for 9m 1s")).toBeTruthy()
 })
 
-it("holds the next status row until a live StageNote finishes draining its typewriter", () => {
-  vi.useFakeTimers()
+it("keeps Steps anchored above the trailing live action row alongside a StageNote", () => {
   const noteText = "The frame holds up — checking what voices are available before I lock the script."
   const work: NonNullable<Turn["work"]> = {
     started_at_ms: Date.now(),
@@ -318,14 +306,8 @@ it("holds the next status row until a live StageNote finishes draining its typew
     ],
   }
   const dom = render(<WorkFold status="working" work={work} hydrated={false} />)
-  // Mid-typewriter: Steps card stays rock-steady while the trailing Thinking/action row waits.
-  act(() => vi.advanceTimersByTime(60))
-  expect(dom.getByTestId("steps-plan-card")).toBeTruthy()
-  expect(dom.container.querySelector('[data-slot="action-run"]')).toBeNull()
-  expect(dom.queryByText("Thinking")).toBeNull()
-  // Once the typewriter drains, the trailing status row appears immediately.
-  act(() => vi.advanceTimersByTime(3000))
   expect(dom.container.textContent).toContain(noteText)
+  expect(dom.getByTestId("steps-plan-card")).toBeTruthy()
   expect(dom.container.querySelector('[data-slot="action-run"]')).toBeTruthy()
   expect(dom.getByText("Thinking")).toBeTruthy()
 })

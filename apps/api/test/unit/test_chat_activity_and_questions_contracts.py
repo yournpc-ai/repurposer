@@ -636,3 +636,66 @@ def test_preview_reports_real_samples_without_claiming_audio_review():
     receipt = PreviewReceipt(version=5, video=False, times=[3.5, 5.2, 9, 13.4])
     end, = projector.feed_event(ReadAccepted(tool_name="preview", receipt=receipt))
     assert end.receipt == receipt
+
+
+@pytest.mark.asyncio
+async def test_ask_user_rejects_empty_prose_only_for_turn_ending_docked_questions(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.chat.plan_turn import PlanAskArgs, PlanTurn
+    from app.models.schemas import Brief, Option
+
+    def make_runner():
+        runner = object.__new__(PlanTurn)
+        runner.db = SimpleNamespace()
+        runner.conversation_id = uuid4()
+        runner.turn_id = uuid4()
+        runner.project = Project(id=uuid4(), user_id=uuid4(), title="Skillin")
+        runner.text = "Make a similar video for https://getskillin.app/"
+        runner.request = SimpleNamespace(persona_id=None)
+        runner.delegated = []
+        runner.pending_q = None
+        runner.settled_pending = None
+        runner._video_base_ref = None
+        runner._current_pending = lambda: None
+        runner._absorb = AsyncMock(return_value=Brief())
+        runner._hydrate_option_audio = AsyncMock(side_effect=lambda opts: (opts, None))
+        runner._role_pins = lambda: {}
+        return runner
+
+    dock_mock = AsyncMock(side_effect=lambda *args, **kwargs: SimpleNamespace(id=uuid4(), intent={}))
+    monkeypatch.setattr("app.chat.plan_turn._dock_question", dock_mock)
+    monkeypatch.setattr("app.providers.llm.turn_trace.record_mid_run_ask", lambda *args, **kwargs: None)
+
+    options = [
+        Option(id="landscape_30", label="16:9 landscape, 30s"),
+        Option(id="vertical_20", label="9:16 vertical, 20s"),
+    ]
+
+    # 1. Turn-ending docked question (inline=False + options) with empty prose -> rejected.
+    runner = make_runner()
+    err = await runner._ask_user(
+        PlanAskArgs(question="What shape should the Skillin film take?", options=options, inline=False),
+        prose="   ",
+    )
+    assert err is not None and "empty" in err.lower()
+    assert dock_mock.await_count == 0
+
+    # 2. Inline docked question (inline=True) with empty prose -> allowed.
+    runner_inline = make_runner()
+    err_inline = await runner_inline._ask_user(
+        PlanAskArgs(question="Pick a voice?", options=options, inline=True),
+        prose="",
+    )
+    assert err_inline is None
+    assert dock_mock.await_count == 1
+
+    # 3. Plain-text turn-ending question (no options/items/upload) with empty prose -> allowed.
+    runner_text = make_runner()
+    err_text = await runner_text._ask_user(
+        PlanAskArgs(question="Which product link should I use?", inline=False),
+        prose="",
+    )
+    assert err_text is None
+    assert dock_mock.await_count == 2

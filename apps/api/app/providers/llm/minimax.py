@@ -335,6 +335,83 @@ def _check_chat_safety(data: dict) -> None:
         raise LLMError("MiniMax blocked the request", user_key="provider_content_blocked")
 
 
+_DEEPSEEK_FLASH_MODEL = "deepseek-flash"
+
+
+def _normalize_messages_for_model(model: str, messages: list[dict]) -> list[dict]:
+    """Adapt message wire format for third-party models hosted on MiniMax.
+
+    DeepSeek-Flash (DeepSeek-V4.1-Flash-1214 on MiniMax) supports text + image
+    only — ``video_url`` returns HTTP 400 (2013), and ``image_url`` nested
+    inside ``role: "tool"`` is silently ignored by the vision tower. For
+    DeepSeek-Flash we strip any stray ``video_url`` parts and lift tool-result
+    images (with their captions) into a single synthetic ``role: "user"``
+    message immediately after each consecutive ``role: "tool"`` batch.
+    """
+    if model.casefold() != _DEEPSEEK_FLASH_MODEL:
+        return messages
+
+    out: list[dict] = []
+    pending_visuals: list[dict] = []
+
+    def flush_visuals() -> None:
+        if not pending_visuals:
+            return
+        out.append({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Visual observations returned by the tool calls above:"},
+                *pending_visuals,
+            ],
+        })
+        pending_visuals.clear()
+
+    for msg in messages:
+        role = msg.get("role")
+        content = msg.get("content")
+        if role != "tool":
+            flush_visuals()
+            if isinstance(content, list):
+                kept = [p for p in content if not (isinstance(p, dict) and p.get("type") == "video_url")]
+                if len(kept) != len(content):
+                    out.append({**msg, "content": kept or [{"type": "text", "text": "(video omitted for text+image model)"}]})
+                else:
+                    out.append(msg)
+            else:
+                out.append(msg)
+            continue
+
+        if not isinstance(content, list):
+            out.append(msg)
+            continue
+
+        tool_texts: list[str] = []
+        seen_image = False
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            ptype = part.get("type")
+            if ptype == "video_url":
+                continue
+            if ptype == "image_url":
+                seen_image = True
+                pending_visuals.append(part)
+            elif ptype == "text":
+                if seen_image:
+                    pending_visuals.append(part)
+                else:
+                    tool_texts.append(str(part.get("text") or ""))
+            else:
+                pending_visuals.append(part)
+        joined = "\n".join(t for t in tool_texts if t).strip()
+        if not joined:
+            joined = "(visual observation attached below)"
+        out.append({**msg, "content": joined})
+
+    flush_visuals()
+    return out
+
+
 class MiniMaxClient:
     """MiniMax M3 API client with structured output."""
 
@@ -354,7 +431,7 @@ class MiniMaxClient:
     # plain string fragment, so the liveness extraction is unchanged).
     # _ThinkStripper (ADR-066) stays as the fallback for any path where the
     # flag is not honored — upstream layers never see either dialect.
-    capabilities = ProviderCapabilities(
+    _MINIMAX_CAPABILITIES = ProviderCapabilities(
         supports_native_tools=True,
         supports_json_schema=False,
         reasoning_dialect="reasoning_split",
@@ -370,6 +447,26 @@ class MiniMaxClient:
         # 模型自答「无法处理音频」）——语音主导素材走 ASR 文本进上下文。
         understands_video_audio=False,
     )
+    _DEEPSEEK_FLASH_CAPABILITIES = ProviderCapabilities(
+        supports_native_tools=True,
+        supports_json_schema=False,
+        reasoning_dialect="reasoning_split",
+        supports_constrained_decoding=False,
+        prompt_cache="passive_prefix",
+        supports_image_input=True,
+        # DeepSeek-Flash on MiniMax supports text + image only; video_url fails
+        # with HTTP 400 (2013). Tool-result images are lifted into synthetic
+        # user messages in _normalize_messages_for_model().
+        supports_video_input=False,
+        supports_tool_result_images=True,
+        understands_video_audio=False,
+    )
+
+    @property
+    def capabilities(self) -> ProviderCapabilities:
+        if self.model.casefold() == _DEEPSEEK_FLASH_MODEL:
+            return self._DEEPSEEK_FLASH_CAPABILITIES
+        return self._MINIMAX_CAPABILITIES
 
     def __init__(
         self,
@@ -409,9 +506,10 @@ class MiniMaxClient:
         if not self.api_key:
             raise LLMError("MINIMAX_API_KEY not configured")
 
+        wire_messages = _normalize_messages_for_model(self.model, messages)
         payload: dict = {
             "model": self.model,
-            "messages": messages,
+            "messages": wire_messages,
             "response_format": {"type": "json_object"},
             **_generation_options(temperature, thinking),
             # Thinking out of the content channel (see capabilities note).
@@ -519,9 +617,10 @@ class MiniMaxClient:
         if not self.api_key:
             raise LLMError("MINIMAX_API_KEY not configured")
 
+        wire_messages = _normalize_messages_for_model(self.model, messages)
         payload: dict = {
             "model": self.model,
-            "messages": messages,
+            "messages": wire_messages,
             "response_format": {"type": "json_object"},
             **_generation_options(temperature, thinking),
             "stream": True,
@@ -716,9 +815,10 @@ class MiniMaxClient:
         if not self.api_key:
             raise LLMError("MINIMAX_API_KEY not configured")
 
+        wire_messages = _normalize_messages_for_model(self.model, messages)
         payload: dict = {
             "model": self.model,
-            "messages": messages,
+            "messages": wire_messages,
             "tools": tools,
             "tool_choice": tool_choice,
             **_generation_options(temperature, thinking),
@@ -813,9 +913,10 @@ class MiniMaxClient:
         if not self.api_key:
             raise LLMError("MINIMAX_API_KEY not configured")
 
+        wire_messages = _normalize_messages_for_model(self.model, messages)
         payload: dict = {
             "model": self.model,
-            "messages": messages,
+            "messages": wire_messages,
             "tools": tools,
             "tool_choice": tool_choice,
             **_generation_options(temperature, thinking),

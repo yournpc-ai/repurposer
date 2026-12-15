@@ -61,6 +61,7 @@ export interface MentionEditorHandle {
    * the end of the text. Registry rules apply: same type+id dedupes, an
    * exclusive type replaces its previous chip. */
   insertMention: (mention: ChatMention) => void
+  removeAssetMention: (id: string) => void
   /** Insert plain text at the end ("\n" becomes a line break). */
   insertText: (text: string) => void
   /** Replace non-chip plain text while preserving existing @mention and skill chips. */
@@ -592,6 +593,12 @@ export function MentionEditor({
     ref,
     () => ({
       insertMention,
+      removeAssetMention(id) {
+        editorRef.current?.querySelectorAll<HTMLElement>('[data-mention-type="asset"]').forEach(node => {
+          if (node.dataset.mentionId === id) node.remove()
+        })
+        syncNow()
+      },
       insertText,
       replacePlainText,
       insertBrief,
@@ -602,7 +609,7 @@ export function MentionEditor({
       focus,
       getContentHeight: () => editorRef.current?.scrollHeight ?? 0,
     }),
-    [insertMention, insertText, replacePlainText, insertBrief, selectFirstRequired, selectText, clear, focus],
+    [insertMention, insertText, replacePlainText, insertBrief, selectFirstRequired, selectText, clear, focus, syncNow],
   )
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {

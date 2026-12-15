@@ -36,7 +36,11 @@ class StyleFrameArgs(BaseModel):
     intent: str = Field(
         min_length=1,
         max_length=120,
-        description="用对话语言写极简单行短标题，如「00:05 · 开场提问与估值引擎」。不要写长段构图说明或复述聊天正文。",
+        description=(
+            "Short single-line caption in the user's conversation language "
+            "(e.g. '00:05 · Opening hook & live card'). Never write multi-sentence "
+            "layout notes or repeat chat prose."
+        ),
     )
     kind: Literal["html", "svg", "canvas2d", "webgl"]
     source: str = Field(

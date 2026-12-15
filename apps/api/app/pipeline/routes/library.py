@@ -1,7 +1,7 @@
 """Owner-scoped global media & asset library routes (/api/v1/assets).
 
 Library uploads and an owner-scoped index over persistent TOS-backed entities:
-- User-library, project and persona assets (``Asset`` with stored ``file_url``)
+- User-library and project assets (``Asset`` with stored ``file_url``)
 - Delivered video exports (``Output`` passing ``is_delivered_output``)
 - User-generated BGM tracks (``Music`` where ``generated_by_user_id == owner``)
 - User-designed custom voices (``Voice`` where ``owner_id == owner`` and ``scope == "user"``)
@@ -20,11 +20,11 @@ from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import load_only
 
 from app.dependencies import DBDep, get_current_user_required
-from app.models.schemas import AssetResponse, AssetStatus, AssetType
+from app.models.schemas import AssetResponse, AssetStatus, AssetType, LibraryMentionItem, RenderStatus
 from app.providers import storage
 from app.models.tables import (
     Asset,
@@ -33,6 +33,7 @@ from app.models.tables import (
     Output,
     Project,
     SkillVersion,
+    SourceSnapshot,
     User,
     UserSkill,
     Voice,
@@ -51,6 +52,8 @@ from app.skills.templatize import COMPOSITION_TEMPLATE_CAPABILITY, load_composit
 router = APIRouter()
 
 _MAX_LIBRARY_ITEMS = 200
+_MAX_MENTION_ITEMS = 60
+_INTERNAL_ORIGINS = ("extract_subject", "extract_frame", "proposal_frame")
 
 
 class LibraryProjectFolder(BaseModel):
@@ -73,18 +76,13 @@ class LibraryUploadItem(BaseModel):
     project_id: UUID | None = None
     project_title: str | None = None
     stream_url: str | None = None
+    thumbnail_url: str | None = None
     duration_seconds: int | None = None
     size_bytes: int | None = None
     width: int | None = None
     height: int | None = None
     processing_status: str
     created_at: datetime | None = None
-
-
-class LibraryMentionItem(BaseModel):
-    id: UUID
-    title: str
-    type: AssetType
 
 
 class LibraryExportItem(BaseModel):
@@ -168,47 +166,36 @@ def _safe_float(val: object) -> float | None:
     return None
 
 
-def _resolve_output_video_and_poster(
-    output: Output, *, owner_id: UUID
-) -> tuple[str | None, str | None]:
-    files = output.files if isinstance(output.files, dict) else {}
-    raw_video = None
-    for key in ("video", "mp4", "stream", "url", "final"):
-        candidate = files.get(key)
-        if isinstance(candidate, str) and candidate.strip():
-            raw_video = candidate
-            break
-    video_url: str | None = None
-    if raw_video:
-        if is_export_location(raw_video):
-            video_url = (
-                resolve_stored_url(raw_video)
-                if matches_export_location(raw_video, owner_id, output.project_id, output.id)
-                else None
-            )
-        else:
-            video_url = resolve_stored_url(raw_video)
-
-    raw_poster = None
-    for key in ("poster", "thumbnail", "cover", "image"):
-        candidate = files.get(key)
-        if isinstance(candidate, str) and candidate.strip():
-            raw_poster = candidate
-            break
-    poster_url = resolve_stored_url(raw_poster) if raw_poster else None
-    return video_url, poster_url
+def output_video_key(output: Output, owner_id: UUID) -> str | None:
+    """Only server-owned MP4 objects are reusable. Never copy an arbitrary URL."""
+    video = (output.files or {}).get("video")
+    if not isinstance(video, str) or not video.lower().endswith(".mp4"):
+        return None
+    if is_export_location(video):
+        return video if matches_export_location(video, owner_id, output.project_id, output.id) else None
+    export = f"exports/{owner_id}/{output.project_id}/{output.id}.mp4"
+    if video in (export, public_url(export)):
+        return export
+    if video.startswith(f"{owner_id}/projects/{output.project_id}/") and ".." not in video.split("/"):
+        return video
+    return None
 
 
-def _output_title(output: Output, project_title: str | None, version_number: int | None) -> str:
+def _thumbnail(meta: dict) -> str | None:
+    for key in ("thumbnail_url", "poster_url", "poster", "thumbnail", "cover", "image", "share_poster_key", "cover_image_url"):
+        value = meta.get(key)
+        if isinstance(value, str) and value.strip():
+            return resolve_stored_url(value)
+    return None
+
+
+def output_title(output: Output, project_title: str | None) -> str:
     payload = output.payload if isinstance(output.payload, dict) else {}
     for key in ("name", "title", "hook"):
         raw = payload.get(key)
         if isinstance(raw, str) and raw.strip():
             return raw.strip()[:120]
-    base = (project_title or "Video").strip()
-    if version_number is not None:
-        return f"{base} · v{version_number}"
-    return base
+    return (project_title or "Video").strip()[:120]
 
 
 def _output_duration_and_dims(output: Output) -> tuple[float | None, int | None, int | None]:
@@ -232,10 +219,40 @@ async def library_materials(
     db: DBDep, response: Response, current_user: User = Depends(get_current_user_required)
 ) -> list[LibraryMentionItem]:
     response.headers["Cache-Control"] = "private, no-store"
-    rows = await db.scalars(select(Asset).options(load_only(Asset.id, Asset.title, Asset.file_url, Asset.type)).where(
-        Asset.user_id == current_user.id, Asset.project_id.is_(None), Asset.persona_id.is_(None)
-    ).order_by(Asset.created_at.desc(), Asset.id))
-    return [LibraryMentionItem(id=row.id, title=row.display_name, type=row.type) for row in rows]
+    uploads, exports = await _library_media(db, current_user.id, for_picker=True)
+    recent = sorted([*uploads, *exports], key=lambda r: r.created_at.timestamp() if r.created_at else 0, reverse=True)
+    items = []
+    for row in recent[:_MAX_MENTION_ITEMS]:
+        export = isinstance(row, LibraryExportItem)
+        items.append(LibraryMentionItem(
+            id=row.id, title=row.title, type=AssetType.VIDEO if export else row.type,
+            source_kind="output" if export else "asset",
+            thumbnail_url=row.poster_url if export else row.thumbnail_url,
+            preview_url=row.video_url if export else row.stream_url,
+            project_id=row.project_id, project_title=row.project_title, duration_seconds=row.duration_seconds,
+        ))
+    return items
+
+
+@router.delete("/library/materials/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_library_material(
+    asset_id: UUID, db: DBDep, current_user: User = Depends(get_current_user_required),
+) -> None:
+    asset = await db.scalar(select(Asset).where(
+        Asset.id == asset_id, Asset.user_id == current_user.id,
+        Asset.project_id.is_(None), Asset.persona_id.is_(None),
+    ).with_for_update())
+    if asset is None:
+        raise HTTPException(404, "Asset not found")
+    key = asset.file_url
+    if key and (not key.startswith(storage.library_dir(current_user.id, asset_id) + "/") or ".." in key.split("/")):
+        raise HTTPException(404, "Asset not found")
+    # Some generated originals are themselves immutable snapshot objects.
+    # Preserve those bytes for works that already pin them.
+    if key and not await db.scalar(select(SourceSnapshot.id).where(SourceSnapshot.storage_key == key).limit(1)):
+        await storage.delete(key)
+    await db.delete(asset)
+    await db.commit()
 
 
 @router.post("/library/materials", response_model=AssetResponse, status_code=201)
@@ -278,8 +295,13 @@ async def save_project_material(source_id: UUID, db: DBDep, current_user: User =
     # Slide renders belong to the source project. Rebuild them from the
     # durable copy when the library material is first requested.
     complete = source.processing_status == AssetStatus.COMPLETED and not source.slide_pages
+    meta = dict(source.meta or {})
+    # An explicit save promotes the material out of the internal working set.
+    meta.pop("reference_role", None)
+    if isinstance(meta.get("origin"), dict) and meta["origin"].get("kind") in _INTERNAL_ORIGINS:
+        meta.pop("origin")
     asset = Asset(id=asset_id, user_id=current_user.id, type=source.type, title=source.display_name[:255],
-                  file_url=key, meta={**(source.meta or {}), "reference_asset_ids": [str(source.id)]},
+                  file_url=key, meta={**meta, "reference_asset_ids": [str(source.id)]},
                   transcript=source.transcript, edited_transcript=source.edited_transcript,
                   extracted_text=source.extracted_text,
                   duration_seconds=source.duration_seconds,
@@ -290,20 +312,40 @@ async def save_project_material(source_id: UUID, db: DBDep, current_user: User =
     return asset
 
 
-@router.get("/library", response_model=AssetLibraryResponse)
-async def get_asset_library(
-    db: DBDep,
-    current_user: User = Depends(get_current_user_required),
-) -> AssetLibraryResponse:
-    """Return an owner-scoped index of the user's TOS-backed assets, exports, audio, and saved skills."""
-    owner_id = UUID(str(current_user.id))
+def _distinct_materials(assets: list[Asset], outputs: list[Output], owner_id: UUID) -> list[Asset]:
+    """Prefer explicit saves and originals, then the latest surviving copy. Titles are not identities."""
+    permanent = {a.id for a in assets if a.project_id is None}
+    seen = {f"asset:{a.id}" for a in assets} | {f"output:{o.id}" for o in outputs}
+    result = []
+    for asset in assets:
+        if asset.project_id is not None:
+            if uuid5(owner_id, f"library-material:{asset.id}") in permanent:
+                continue
+            source = asset.meta.get("reused_from") if isinstance(asset.meta, dict) else None
+            if isinstance(source, str):
+                if source in seen:
+                    continue
+                seen.add(source)
+        result.append(asset)
+    return result
 
+
+async def _library_media(
+    db: DBDep, owner_id: UUID, *, for_picker: bool,
+) -> tuple[list[LibraryUploadItem], list[LibraryExportItem]]:
+    """Gallery and @ picker share ownership, visibility, playback and title rules."""
     # 1. User-uploaded assets that carry an actual stored object key
     asset_rows = list(
         await db.scalars(
             select(Asset)
-            .where(Asset.user_id == owner_id, Asset.file_url.is_not(None))
-            .order_by(Asset.created_at.desc())
+            .options(load_only(Asset.id, Asset.title, Asset.type, Asset.file_url, Asset.project_id, Asset.meta,
+                               Asset.duration_seconds, Asset.processing_status, Asset.created_at))
+            .where(
+                Asset.user_id == owner_id, Asset.persona_id.is_(None), func.trim(Asset.file_url) != "",
+                Asset.meta["reference_role"].astext.is_distinct_from("showcase_reference"),
+                func.coalesce(Asset.meta["origin"]["kind"].astext, "").not_in(_INTERNAL_ORIGINS),
+            )
+            .order_by(Asset.created_at.desc(), Asset.id)
             .limit(_MAX_LIBRARY_ITEMS)
         )
     )
@@ -313,12 +355,18 @@ async def get_asset_library(
         await db.scalars(
             visible_outputs_stmt()
             .join(Project, Output.project_id == Project.id)
-            .where(Project.user_id == owner_id)
-            .order_by(Output.created_at.desc())
+            .where(Project.user_id == owner_id, Output.render_status == RenderStatus.COMPLETED)
+            .order_by(Output.created_at.desc(), Output.id)
             .limit(_MAX_LIBRARY_ITEMS)
         )
     )
-    delivered_outputs = [out for out in output_rows if is_delivered_output(out)]
+    video_keys = {
+        out.id: key for out in output_rows
+        if is_delivered_output(out) and (key := output_video_key(out, owner_id))
+    }
+    delivered_outputs = [out for out in output_rows if out.id in video_keys]
+    if for_picker:
+        asset_rows = _distinct_materials(asset_rows, delivered_outputs, owner_id)
 
     # 3. Resolve project titles for referenced projects
     project_ids = {
@@ -332,7 +380,7 @@ async def get_asset_library(
     if project_ids:
         proj_rows = list(
             await db.scalars(
-                select(Project).where(
+                select(Project).options(load_only(Project.id, Project.title)).where(
                     Project.id.in_(project_ids),
                     Project.user_id == owner_id,
                 )
@@ -349,34 +397,15 @@ async def get_asset_library(
         )
     )
     version_numbers: dict[UUID, int] = {}
-    if version_ids:
+    if not for_picker and version_ids:
         ver_rows = list(
             await db.scalars(
-                select(CompositionVersion).where(CompositionVersion.id.in_(version_ids))
+                select(CompositionVersion).options(load_only(CompositionVersion.id, CompositionVersion.version)).where(CompositionVersion.id.in_(version_ids))
             )
         )
         version_numbers = {v.id: v.version for v in ver_rows}
 
     uploads: list[LibraryUploadItem] = []
-    folder_stats: dict[UUID, dict] = {}
-
-    def _bump_folder(pid: UUID | None, field: Literal["upload_count", "export_count"], ts: datetime | None) -> None:
-        if pid is None:
-            return
-        entry = folder_stats.get(pid)
-        if entry is None:
-            entry = {
-                "id": pid,
-                "title": project_titles.get(pid) or "Untitled",
-                "upload_count": 0,
-                "export_count": 0,
-                "latest_at": ts,
-            }
-            folder_stats[pid] = entry
-        entry[field] += 1
-        if ts is not None and (entry["latest_at"] is None or ts > entry["latest_at"]):
-            entry["latest_at"] = ts
-
     for asset in asset_rows:
         meta = asset.meta if isinstance(asset.meta, dict) else {}
         asset_type = asset.type.value if hasattr(asset.type, "value") else str(asset.type)
@@ -393,6 +422,7 @@ async def get_asset_library(
                 project_id=asset.project_id,
                 project_title=project_titles.get(asset.project_id) if asset.project_id else None,
                 stream_url=public_url(asset.file_url),
+                thumbnail_url=public_url(asset.file_url) if asset.type == AssetType.IMAGE else _thumbnail(meta),
                 duration_seconds=asset.duration_seconds,
                 size_bytes=_safe_int(meta.get("size_bytes") or meta.get("file_size")),
                 width=_safe_int(meta.get("width")),
@@ -401,11 +431,11 @@ async def get_asset_library(
                 created_at=asset.created_at,
             )
         )
-        _bump_folder(asset.project_id, "upload_count", asset.created_at)
 
     exports: list[LibraryExportItem] = []
     for out in delivered_outputs:
-        video_url, poster_url = _resolve_output_video_and_poster(out, owner_id=owner_id)
+        video_url = resolve_stored_url(video_keys[out.id])
+        poster_url = _thumbnail(out.files) or _thumbnail(getattr(out, "publishing", None) or {})
         if not video_url:
             continue
         ver_num = (
@@ -418,7 +448,7 @@ async def get_asset_library(
         exports.append(
             LibraryExportItem(
                 id=out.id,
-                title=_output_title(out, p_title, ver_num),
+                title=output_title(out, p_title),
                 project_id=out.project_id,
                 project_title=p_title,
                 composition_id=out.composition_id,
@@ -432,7 +462,41 @@ async def get_asset_library(
                 created_at=out.created_at,
             )
         )
-        _bump_folder(out.project_id, "export_count", out.created_at)
+    return uploads, exports
+
+
+@router.get("/library", response_model=AssetLibraryResponse)
+async def get_asset_library(
+    db: DBDep,
+    current_user: User = Depends(get_current_user_required),
+) -> AssetLibraryResponse:
+    """Return an owner-scoped index of the user's TOS-backed assets, exports, audio, and saved skills."""
+    owner_id = UUID(str(current_user.id))
+
+    uploads, exports = await _library_media(db, owner_id, for_picker=False)
+    folder_stats: dict[UUID, dict] = {}
+
+    def _bump_folder(pid: UUID | None, title: str | None, field: Literal["upload_count", "export_count"], ts: datetime | None) -> None:
+        if pid is None:
+            return
+        entry = folder_stats.get(pid)
+        if entry is None:
+            entry = {
+                "id": pid,
+                "title": title or "Untitled",
+                "upload_count": 0,
+                "export_count": 0,
+                "latest_at": ts,
+            }
+            folder_stats[pid] = entry
+        entry[field] += 1
+        if ts is not None and (entry["latest_at"] is None or ts > entry["latest_at"]):
+            entry["latest_at"] = ts
+
+    for asset in uploads:
+        _bump_folder(asset.project_id, asset.project_title, "upload_count", asset.created_at)
+    for out in exports:
+        _bump_folder(out.project_id, out.project_title, "export_count", out.created_at)
 
     # 5. User-owned generated music & designed voices
     music_rows = list(

@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/icons"
 
 import i18n from "@/lib/i18n"
+import type { ExistingAssetAttachment, LibraryMaterial } from "@/lib/libraryMaterials"
 import type { MediaRegionSelection } from "@/lib/mediaRegionSelection"
 import type { RuntimeHit, RuntimeIdentity } from "@/lib/rookieRuntimeBridge"
 
@@ -80,6 +81,9 @@ export interface MentionCandidate {
   kind: MentionFileKind
   group?: "project" | "library"
   icon?: AppIcon
+  thumbnailUrl?: string | null
+  projectTitle?: string | null
+  attachment?: ExistingAssetAttachment
 }
 
 /** The file-kind vocabulary the asset feed speaks (the `mentions.fileType.*`
@@ -127,13 +131,13 @@ export function outputMentionLabel(
  * surface (composer/chat) through the picker, so registry entries stay
  * static config while their feeds stay dynamic. */
 export interface MentionContext {
-  /** The composer's attached files (pre-upload — the name IS the identity,
-   * deduped on attach). */
-  library?: { id: string; title: string; type: string }[]
-  files?: { name: string; kind: MentionFileKind }[]
+  library?: LibraryMaterial[]
+  /** Home returns a draft key. A project resolves to the new local Asset ID. */
+  onPickLibrary?: (item: ExistingAssetAttachment) => string | null | Promise<string>
+  files?: { id?: string; name: string; kind: MentionFileKind; thumbnailUrl?: string | null }[]
   /** A project's settled assets (chat surfaces) — same asset family, named
    * by title. */
-  assets?: { id?: string; name: string; kind: MentionFileKind }[]
+  assets?: { id?: string; name: string; kind: MentionFileKind; thumbnailUrl?: string | null }[]
   /** A project's outputs (chat surfaces) — id is the real UUID: the server
    * resolves it into `target_output_id` deterministically. */
   outputs?: { id: string; label: string; kind: string; chipLabel?: string; hint?: string }[]
@@ -155,25 +159,43 @@ export type MentionTypeDef = {
  * assets (chat surfaces). Effect family: context enrichment — the chip
  * serializes into the sentence as `@label`, so the intent agent reads which
  * file the instruction points at. */
-const assetIcons = { video: Video, image: Image, audio: Mic2, document: FileText }
+export const assetIcons = { video: Video, image: Image, audio: Mic2, document: FileText }
 
 function assetSource(ctx: MentionContext): MentionCandidate[] {
   const project: MentionCandidate[] = [...(ctx.files ?? []), ...(ctx.assets ?? [])].map((f) => ({
-    id: ("id" in f && typeof f.id === "string" ? f.id : undefined) || f.name,
+    id: f.id || f.name,
     group: "project",
     label: f.name,
     kind: f.kind,
     icon: assetIcons[f.kind],
+    thumbnailUrl: f.thumbnailUrl,
     hint: i18n.t(`mentions.fileType.${f.kind}`),
   }))
-  return [...project, ...(ctx.library ?? []).map((asset): MentionCandidate => ({
-    id: asset.id,
-    group: "library",
-    label: asset.title,
-    kind: assetTypeKind(asset.type),
-    icon: assetIcons[assetTypeKind(asset.type)],
-    hint: i18n.t(`mentions.fileType.${assetTypeKind(asset.type)}`),
-  }))]
+  const library: MentionCandidate[] = []
+  for (const asset of ctx.library ?? []) {
+    // Keep the project's native @output reference and @asset identity.
+    if (asset.source_kind === "output"
+      ? ctx.outputs?.some(o => o.id === asset.id)
+      : ctx.assets?.some(a => a.id === asset.id)) continue
+    const kind = assetTypeKind(asset.type)
+    library.push({
+      id: asset.id,
+      group: "library",
+      label: asset.title,
+      kind,
+      icon: assetIcons[kind],
+      hint: i18n.t(`mentions.fileType.${kind}`),
+      thumbnailUrl: asset.thumbnail_url,
+      projectTitle: asset.project_title,
+      attachment: asset.source_kind ? {
+        sourceId: asset.id, sourceKind: asset.source_kind, title: asset.title, mediaKind: kind,
+        previewUrl: asset.preview_url ?? (kind === "image" ? asset.thumbnail_url : null),
+        posterUrl: kind === "video" ? asset.thumbnail_url : null,
+        durationSeconds: asset.duration_seconds,
+      } : undefined,
+    })
+  }
+  return [...project, ...library]
 }
 
 /** Output candidates = the project's outputs (reference family, MENTIONS

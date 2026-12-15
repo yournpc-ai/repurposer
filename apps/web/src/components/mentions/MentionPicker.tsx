@@ -1,12 +1,13 @@
 "use client"
 
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { Fragment, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { usePickerNavigation } from "@/components/composer/usePickerNavigation"
 import { ChevronDown, FolderOpen, Search } from "@/components/ui/icons"
 import { SegmentedControl } from "@/components/ui/segmented-control-clean"
 import { Loading, Skeleton } from "@/components/ui/skeleton-clean"
+import { Spinner } from "@/components/ui/spinner-clean"
 import { TextField } from "@/components/ui/text-field-clean"
-import { useLibraryMaterials } from "@/lib/libraryMaterials"
+import { existingKey, useLibraryMaterials } from "@/lib/libraryMaterials"
 import { usePresence } from "motion/react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
@@ -82,16 +83,44 @@ export function MentionPicker({
   const q = search.trim().toLowerCase()
   const matches = candidates.filter(({ candidate }) =>
     (kind === "all" || candidate.kind === kind) &&
-    (candidate.label.toLowerCase().includes(q) || candidate.id.toLowerCase().includes(q)),
+    (candidate.label.toLowerCase().includes(q) || candidate.id.toLowerCase().includes(q)
+      || candidate.projectTitle?.toLowerCase().includes(q)),
   )
-  const filtered = matches.filter(row => tab === "all" || tab === row.group)
+  // Show an attached item once in All. Library still supports citing it again.
+  const attached = new Set(matches.filter(row => row.group === "project").map(row => row.candidate.id))
+  const all = matches.filter(({ candidate }) => !candidate.attachment || !attached.has(existingKey(candidate.attachment)))
+  const filtered = tab === "all" ? all : matches.filter(row => tab === row.group)
+  const [attachingId, setAttachingId] = useState<string | null>(null)
+  const pick = useCallback(async ({ type, candidate }: typeof candidates[number]) => {
+    if (attachingId) return
+    let id = candidate.id
+    if (candidate.attachment && context.onPickLibrary) {
+      const result = context.onPickLibrary(candidate.attachment)
+      if (!result) return
+      if (typeof result === "string") {
+        id = result
+      } else {
+        setAttachingId(id)
+        try {
+          id = await result
+          // A closed picker no longer owns a caret in the editor.
+          if (!menuRef.current || menuRef.current.dataset.exiting) return
+        } catch {
+          return // apiFetch reports the failure. Leave the query in place for retry.
+        } finally {
+          setAttachingId(null)
+        }
+      }
+    }
+    onSelect({ type, id, label: candidate.chipLabel ?? candidate.label })
+  }, [attachingId, context, onSelect])
   const tabs: Tab[] = ["all", "project", "library"]
   if (context.outputs) tabs.push("output")
   const options = tabs.map(value => ({
     value,
     label: t(`mentions.picker.${value === "project" && context.files ? "attached" : value}`),
     count: (value === "all" || value === "library") && library.state !== "ready"
-      ? "–" : matches.filter(row => value === "all" || row.group === value).length,
+      ? "–" : value === "all" ? all.length : matches.filter(row => row.group === value).length,
     controls: `${listId}-panel`,
   }))
   const includesLibrary = tab === "all" || tab === "library"
@@ -132,9 +161,7 @@ export function MentionPicker({
         e.preventDefault()
         e.stopPropagation()
         const picked = filtered[activeIndex]
-        if (picked) {
-          onSelect({ type: picked.type, id: picked.candidate.id, label: picked.candidate.chipLabel ?? picked.candidate.label })
-        }
+        if (picked) void pick(picked)
       } else if (e.key === "Escape") {
         e.preventDefault()
         e.stopPropagation()
@@ -143,7 +170,7 @@ export function MentionPicker({
     }
     window.addEventListener("keydown", handler, true)
     return () => window.removeEventListener("keydown", handler, true)
-  }, [filtered, activeIndex, move, onSelect, onClose, present])
+  }, [filtered, activeIndex, move, pick, onClose, present])
 
   const viewport = window.visualViewport
   const viewportTop = viewport?.offsetTop ?? 0
@@ -189,7 +216,7 @@ export function MentionPicker({
         <div className="mention-menu__panel" id={`${listId}-panel`} role="tabpanel"
           aria-label={options.find(option => option.value === tab)?.label}>
           <div ref={listRef} id={listId} className="composer-picker mention-list" role="listbox"
-            aria-label={t("mentions.pickReference")} aria-busy={loading}>
+            aria-label={t("mentions.pickReference")} aria-busy={loading || !!attachingId}>
             {highlight && active && (
               <span className="mention-list__highlight" aria-hidden="true"
                 style={{ transform: `translateY(${highlight.top}px)`, height: highlight.height }} />
@@ -200,7 +227,7 @@ export function MentionPicker({
               const showHeading = index === 0 || group !== filtered[index - 1].candidate.group
               const match = q ? candidate.label.toLowerCase().indexOf(q) : -1
               return (
-                <Fragment key={`${type}:${group}:${candidate.id}`}>
+                <Fragment key={`${candidate.attachment?.sourceKind ?? type}:${group}:${candidate.id}`}>
                   {tab === "all" && showHeading && (
                     <div className="mention-list__heading">
                       {t(group === "library" ? "mentions.library" : type === "output" ? "mentions.outputs"
@@ -208,15 +235,23 @@ export function MentionPicker({
                     </div>
                   )}
                   <button type="button" role="option" tabIndex={-1} id={`${listId}-${index}`}
-                    aria-label={candidate.hint ? `${candidate.label} · ${candidate.hint}` : candidate.label}
+                    aria-label={[candidate.label, candidate.projectTitle, candidate.hint].filter(Boolean).join(" · ")}
+                    aria-disabled={!!attachingId}
                     aria-selected={index === activeIndex} data-picker-index={index} className="mention-list__option"
                     onMouseDown={event => event.preventDefault()}
                     onPointerMove={event => { if (event.pointerType === "mouse") setActiveIndex(index) }}
-                    onClick={() => onSelect({ type, id: candidate.id, label: candidate.chipLabel ?? candidate.label })}>
-                    {Icon && <span className="mention-list__glyph"><Icon aria-hidden="true" className="size-3.5" /></span>}
+                    onClick={() => void pick(filtered[index])}>
+                    {candidate.id === attachingId ? <Spinner size={20} /> : candidate.thumbnailUrl ? (
+                      <img src={candidate.thumbnailUrl} alt="" loading="lazy" className="size-5 shrink-0 rounded object-cover" />
+                    ) : Icon && <span className="mention-list__glyph"><Icon aria-hidden="true" className="size-3.5" /></span>}
                     <span className="min-w-0 flex-1 truncate">{match < 0 ? candidate.label : <>
                       {candidate.label.slice(0, match)}<strong className="font-semibold">{candidate.label.slice(match, match + q.length)}</strong>{candidate.label.slice(match + q.length)}
                     </>}</span>
+                    {candidate.projectTitle && (
+                      <span title={candidate.projectTitle} className="max-w-[30%] truncate text-xs text-muted-foreground">
+                        {candidate.projectTitle}
+                      </span>
+                    )}
                     {candidate.hint && <span className="text-xs text-muted-foreground">{candidate.hint}</span>}
                     <kbd aria-hidden="true" className="mention-list__return">↵</kbd>
                   </button>

@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 
 from app.chat.editor import SplitClipArgs, edit_clip
 from app.chat.service import TurnStopped, stop_turn
-from app.editing.revisions import fixed_visual_ops
+from app.editing.revisions import _opacity, fixed_audio_ops, fixed_visual_ops
 from app.editing.service import compute_change_set, revise_video, video_version_read
 from app.editing.store import (
     PermissionDenied,
@@ -19,7 +19,7 @@ from app.editing.store import (
     content_of,
     get_video_version,
 )
-from app.models.schemas import ChatTurnStopRequest, ReviseVideoOpsArgs
+from app.models.schemas import ChatTurnStopRequest, ReviseVideoArgs
 from app.models.tables import (
     Composition,
     CompositionVersion,
@@ -34,7 +34,6 @@ from app.skills.resolution import get_builtin_skill_option
 from test.support.db_helpers import _create, _snapshots
 from test.support.revision_fixtures import (
     VIDEO_ID,
-    revision_args,
     revision_content,
     snapshot_facts,
 )
@@ -649,16 +648,7 @@ async def test_overlay_saves_change_set_and_stale_base_never_overwrites(database
         assert len(overlay.animations) == 1
         with pytest.raises(StaleBase):
             await revise_video(
-                db,
-                owner_id=owner,
-                args=revision_args(
-                    base,
-                    {
-                        "op": "set_text",
-                        "clip_id": "clp_open_name",
-                        "text": "Must not overwrite",
-                    },
-                ),
+                db, owner_id=owner, args=_title_revision(base, "Must not overwrite"),
                 request_id="promo-stale-base",
             )
         assert await db.scalar(select(func.count()).select_from(CompositionVersion)) == 2
@@ -691,18 +681,16 @@ async def test_add_audio_effect_loads_new_source_and_saves_version(database, ins
         )
         await db.commit()
     async with database() as db:
-        read = await revise_video(
-            db,
-            owner_id=owner,
-            args=revision_args(base, {
-                "op": "add_audio_effect",
-                "source_id": str(audio_id),
-                "scene_id": "proof",
-                "start_seconds": 4.5,
-                "duration_seconds": 0.2,
-            }),
-            request_id="audio-effect-v2",
+        ops = fixed_audio_ops(
+            content_of(base), source_id=audio_id, source_digest="e" * 64, track_id="trk_audio_effect",
+            role="effect", clip_id="clp_effect", object_id="obj_effect", scene_id="proof",
+            start=405000, end=423000, source_start=0, source_end=18000, gain_db=0,
         )
+        _, version, _ = await apply_composition_edits(
+            db, owner_id=owner, composition_id=composition.id, base_version_id=base.id,
+            base_digest=base.content_digest, ops=ops, request_id="audio-effect-v2",
+        )
+        read = await video_version_read(db, owner_id=owner, version_id=version.id)
     assert read["version"] == 2
     async with database() as db:
         version = await db.get(CompositionVersion, read["composition_version_id"])
@@ -711,6 +699,24 @@ async def test_add_audio_effect_loads_new_source_and_saves_version(database, ins
     assert track.kind == "audio" and track.role == "effect"
     assert len(track.clips) == 1
     assert track.clips[0].source.snapshot_id == audio_id
+
+
+def _title_revision(base, opening, proof=None):
+    track = next(t for t in content_of(base).timeline.tracks if t.track_id == "trk_title")
+    clips = []
+    for clip, text in zip(track.clips, (opening, proof)):
+        if text is None:
+            continue
+        value = clip.model_dump(mode="json")
+        value["object"]["text"] = text
+        if clip.clip_id == "clp_open_name":
+            value["animations"] = [_opacity("reveal", clip.object.object_id, clip.range.duration)]
+        clips.append({"track_id": track.track_id, "clip": value})
+    return ReviseVideoArgs.model_validate({
+        "base_ref": {"composition_id": base.composition_id, "composition_version_id": base.id,
+                     "content_digest": base.content_digest},
+        "clips": clips,
+    })
 
 
 @pytest.mark.asyncio
@@ -725,18 +731,7 @@ async def test_direct_op_batch_saves_one_version_for_one_user_intent(database, i
             content=revision_content(),
             name="Direct Op batch",
         )
-    args = ReviseVideoOpsArgs.model_validate({
-        "base_ref": {
-            "composition_id": str(composition.id),
-            "composition_version_id": str(base.id),
-            "content_digest": base.content_digest,
-        },
-        "ops": [
-            {"op": "set_text", "clip_id": "clp_open_name", "text": "Direct opening"},
-            {"op": "apply_preset", "clip_id": "clp_open_name", "preset_id": "text-reveal"},
-            {"op": "set_text", "clip_id": "clp_proof_name", "text": "Direct proof"},
-        ],
-    })
+    args = _title_revision(base, "Direct opening", "Direct proof")
     async with database() as db:
         read = await revise_video(db, owner_id=owner, args=args, request_id="direct-op-batch")
         assert read["version"] == 2

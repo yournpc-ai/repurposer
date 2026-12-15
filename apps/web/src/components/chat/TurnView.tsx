@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import { useTranslation } from "react-i18next"
 import { useSettingsDialog } from "@/components/settings/settings-dialog-context"
@@ -19,7 +19,6 @@ import { MessageActionBar } from "./rows/MessageActionBar"
 import { FailureCheckpointCard } from "./rows/MetaRow"
 import { UndoMessageButton, UserBubble } from "./rows/UserMessage"
 import { AssistantText } from "./rows/AssistantText"
-import { useTypewriter } from "./useTypewriter"
 import { WorkFold } from "./WorkFold"
 import type { Turn } from "./store/threadReducer"
 
@@ -48,41 +47,56 @@ function embeddedWorkbenchIds(text: string, kind: "frame" | "output"): Set<strin
   return ids
 }
 
+function streamSafeText(text: string, streaming: boolean): string {
+  if (!streaming) return text
+  return text
+    .replace(/!\[[^\]\n]*(?:\]\([^\s)]*)?$/, "")
+    .replace(/(\[[^\]\n]*\])\([^\s)]*$/, "$1")
+}
+
 function FinalReply({
   preview,
   turn,
   hydrated,
-  restored,
   onOpen,
   onRetry,
   onFeedbackChange,
-  onDrained,
 }: {
   turn: Turn
   preview?: TurnPreview
   hydrated: boolean
-  restored?: boolean
   onOpen: (id: string) => void
   onRetry?: () => void
   onFeedbackChange?: (messageId: string, next: MessageFeedbackSummary | null) => void
-  onDrained?: (turnId: string) => void
 }) {
   const { t } = useTranslation()
   const reply = turn.final_reply!
   const stopped = reply.role === "stopped"
   const stopText = stopped ? t("chat.turnStopped") : ""
+  const streaming = Boolean(reply.streaming && !hydrated && !stopped && reply.role !== "error")
   const showActions = reply.role === "framing"
     ? !!reply.message_id && !!reply.text.trim() && (turn.status === "awaiting_user_reply" || turn.status === "completed")
     : (reply.role === "final" && turn.status === "completed") || (stopped && !!reply.message_id)
-  const { shown, drained } = useTypewriter(reply.text, {
-    restored,
-    immediate: hydrated || stopped || reply.role === "error",
-    paused: preview?.paused,
-    streaming: reply.streaming,
-  })
-  useEffect(() => {
-    if (drained && !reply.streaming) onDrained?.(turn.turn_id)
-  }, [drained, reply.streaming, onDrained, turn.turn_id])
+  const shown = streamSafeText(reply.text, streaming)
+  const replyScripts = useMemo(
+    () =>
+      (turn.delivery?.blocks ?? []).filter(
+        (entry): entry is { message_id: string; block: Extract<typeof entry.block, { kind: "director_script" }> } =>
+          entry.block.kind === "director_script" && entry.message_id === reply.message_id,
+      ),
+    [turn.delivery?.blocks, reply.message_id],
+  )
+  const allReplyFrames = useMemo(
+    () => replyScripts.flatMap(({ block }) => block.frames ?? []),
+    [replyScripts],
+  )
+  const inlineMedia = useMemo(
+    () =>
+      allReplyFrames.length > 0 || (turn.delivery?.outputs?.length ?? 0) > 0
+        ? { frames: allReplyFrames, outputs: turn.delivery?.outputs, onOpenOutput: onOpen }
+        : undefined,
+    [allReplyFrames, turn.delivery?.outputs, onOpen],
+  )
   if (reply.credit_topup) return (
     <>
       {reply.text.includes("#workbench:version/") && <AssistantText text={reply.text} hydrated />}
@@ -91,22 +105,13 @@ function FinalReply({
   )
   if (reply.role === "error")
     return <FailureCheckpointCard text={reply.text} checkpoint={reply.error_checkpoint} onRetry={onRetry} />
-  const replyScripts = (turn.delivery?.blocks ?? []).filter(
-    (entry): entry is { message_id: string; block: Extract<typeof entry.block, { kind: "director_script" }> } =>
-      entry.block.kind === "director_script" && entry.message_id === reply.message_id,
-  )
-  const allReplyFrames = replyScripts.flatMap(({ block }) => block.frames ?? [])
   const embeddedFrames = embeddedWorkbenchIds(reply.text, "frame")
-  const inlineMedia =
-    allReplyFrames.length > 0 || (turn.delivery?.outputs?.length ?? 0) > 0
-      ? { frames: allReplyFrames, outputs: turn.delivery?.outputs, onOpenOutput: onOpen }
-      : undefined
   return (
     <div className="min-w-0" data-reply-id={reply.message_id} data-visible-chars={Array.from(shown).length}>
       <AssistantText
         text={shown}
         hydrated={hydrated}
-        streaming={!!reply.streaming || !drained}
+        streaming={streaming}
         inlineMedia={inlineMedia}
       />
       {!preview && reply.role === "final" && replyScripts.map(({ block }) => {
@@ -114,19 +119,19 @@ function FinalReply({
         if (!block.unresolved && remainingFrames.length === 0) return null
         return (
           <div key={block.id}>
-            {drained && block.unresolved && (
+            {!streaming && block.unresolved && (
               <aside className="my-3 border-s-2 border-border ps-3 text-sm leading-relaxed [overflow-wrap:anywhere]"
                 data-slot="proposal-questions">
                 <p className="font-medium">{t("chat.proposalQuestions")}</p>
                 {block.unresolved.map((question, i) => <p key={i}>{question}</p>)}
               </aside>
             )}
-            {drained && remainingFrames.length > 0 && <StyleFrames frames={remainingFrames} surface="chat" />}
+            {!streaming && remainingFrames.length > 0 && <StyleFrames frames={remainingFrames} surface="chat" />}
           </div>
         )
       })}
       {stopped && <AssistantText text={stopText} hydrated />}
-      {showActions && !reply.streaming && drained && (
+      {showActions && !streaming && (
         <MessageActionBar
           className={preview ? "transform-none! mt-2! mb-0! gap-1" : "transform-none!"}
           localOnly={!!preview}
@@ -152,7 +157,6 @@ export function TurnView({
   onUndo,
   onRetry,
   onFeedbackChange,
-  onReplyDrained,
 }: {
   turn: Turn
   preview?: TurnPreview
@@ -164,7 +168,6 @@ export function TurnView({
   onUndo?: () => void
   onRetry?: () => void
   onFeedbackChange?: (messageId: string, next: MessageFeedbackSummary | null) => void
-  onReplyDrained?: (turnId: string) => void
 }) {
   const { user, work, delivery } = turn
   const workbench = useOptionalWorkbench()
@@ -264,12 +267,10 @@ export function TurnView({
         <FinalReply
           preview={preview}
           turn={turn}
-          hydrated={hydrated}
-          restored={!!restored?.final_reply && restored.final_reply.message_id === turn.final_reply.message_id}
+          hydrated={hydrated || Boolean(restored?.final_reply && restored.final_reply.message_id === turn.final_reply.message_id)}
           onOpen={onOpen}
           onRetry={onRetry}
           onFeedbackChange={onFeedbackChange}
-          onDrained={onReplyDrained}
         />
       )}
       {directorScripts.map(({ message_id, block }, index) => (

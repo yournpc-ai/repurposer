@@ -285,12 +285,12 @@
 }
 .ui-markdown blockquote p { white-space: pre-line; }
 .ui-markdown hr { margin: 24px 0; border-color: var(--border); }
-.ui-markdown :is(ul, ol):not([data-script-flow]) { margin: 6px 0; padding-left: 1.45em; list-style-position: outside; }
-.ui-markdown ul:not([data-script-flow]) { list-style-type: disc; }
-.ui-markdown ul:not([data-script-flow]) ul { list-style-type: circle; margin: 4px 0; }
-.ui-markdown ol:not([data-script-flow]) { list-style-type: decimal; }
+.ui-markdown :is(ul, ol) { margin: 6px 0; padding-left: 1.45em; list-style-position: outside; }
+.ui-markdown ul { list-style-type: disc; }
+.ui-markdown ul ul { list-style-type: circle; margin: 4px 0; }
+.ui-markdown ol { list-style-type: decimal; }
 .ui-markdown li { margin: 4px 0; }
-.ui-markdown .ui-inline-code {
+.ui-markdown :is(.ui-inline-code, [data-streamdown="inline-code"]) {
   padding: 1.5px 6px;
   border-radius: 5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -299,7 +299,7 @@
   background: rgba(37, 99, 235, 0.08);
   color: #2457b3;
 }
-.dark .ui-markdown .ui-inline-code {
+.dark .ui-markdown :is(.ui-inline-code, [data-streamdown="inline-code"]) {
   background: rgba(147, 197, 253, 0.12);
   color: #9dc2ff;
 }

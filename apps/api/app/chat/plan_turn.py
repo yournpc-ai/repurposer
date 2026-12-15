@@ -1263,6 +1263,14 @@ class PlanTurn:
                 }
             )
 
+        has_dock = bool(params.options or group_items or params.input_kind == "upload")
+        if not params.inline and has_dock and not prose.strip():
+            return (
+                "Your assistant message content outside the tool call was empty, so only the raw "
+                "question title would appear above the card. Write 1–2 concise sentences of findings "
+                "or recommendation in the message text (in the user's language) alongside calling ask_user."
+            )
+
         from app.editing.service import video_carry_state  # deferred: editing seam
         self.project.pending_brief = ProjectBrief(
             # The birth prompt stays frozen (stored.prompt wins) — the

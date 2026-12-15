@@ -10,6 +10,7 @@ import { apiFetch } from "@/lib/api"
 import { MAX_ATTACHMENTS_PER_TURN } from "@/lib/stagedFiles"
 import { inferAssetType } from "@/lib/asset-type"
 import { chatAttachmentFromAsset } from "@/lib/chatAttachments"
+import { attachExistingAsset, existingKey, type ExistingAssetAttachment } from "@/lib/libraryMaterials"
 import { useAuth } from "@/lib/auth-context"
 import type { ChatMention } from "@/lib/mentions"
 import type { SkillOption, SkillReference } from "@/lib/skills"
@@ -30,6 +31,7 @@ export interface LaunchInput {
    * fire while any item is mid-flight or failed — Generate never waits on
    * the wire and never silently drops a file. */
   staged: StagingUpload[]
+  existing?: ExistingAssetAttachment[]
   /** Fires when the send begins (spinner on). */
   onStart?: () => void
   /** Fires right before navigating — the sender consumes its own draft
@@ -118,7 +120,8 @@ export function useProjectLaunch() {
         // The staging gate: an unfinished upload blocks the send (same
         // posture as the chat dock's handleSend) — Generate never carries
         // upload time, and a failed chip is the user's call (retry or ×).
-        if (input.staged.length + Number(!!input.referenceDemoSlug) > MAX_ATTACHMENTS_PER_TURN) {
+        const existing = input.existing ?? []
+        if (input.staged.length + existing.length + Number(!!input.referenceDemoSlug) > MAX_ATTACHMENTS_PER_TURN) {
           toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
           return
         }
@@ -135,7 +138,7 @@ export function useProjectLaunch() {
         setLaunching(true)
         input.onStart?.()
         try {
-          const batch = JSON.stringify([input.referenceDemoSlug, ...input.staged.map((s) => s.key)])
+          const batch = JSON.stringify([input.referenceDemoSlug, input.staged.map(s => s.key), existing.map(existingKey)])
           if (retry.current?.batch !== batch) {
             const title = deriveInitialProjectTitle(text, t("common.untitled"))
             const response = await apiFetch("/api/v1/projects", {
@@ -166,10 +169,20 @@ export function useProjectLaunch() {
             if (!assetRes.ok) throw new Error("Failed to attach staged asset")
             return chatAttachmentFromAsset(await assetRes.json(), { name: s.file.name, size: s.file.size })
           })
-          const results = await Promise.allSettled(uploads)
+          const imports = existing.map(async item =>
+            chatAttachmentFromAsset(await attachExistingAsset(project.id, item), { name: item.title }),
+          )
+          const results = await Promise.allSettled([...uploads, ...imports])
           const attachments = results.map((result) => {
             if (result.status === "rejected") throw result.reason
             return result.value
+          })
+          const localIds = new Map(existing.map((item, index) =>
+            [existingKey(item), attachments[input.staged.length + index].id],
+          ))
+          const mentions = input.mentions.map(mention => {
+            const id = mention.type === "asset" && localIds.get(mention.id)
+            return id ? { ...mention, id } : mention
           })
           if (input.referenceDemoSlug) {
             const reference = apiFetch(`/api/v1/projects/${project.id}/assets/from-showcase`, {
@@ -189,7 +202,7 @@ export function useProjectLaunch() {
                 text,
                 chatModel: input.chatModel,
                 reasoningEffort: input.reasoningEffort,
-                mentions: input.mentions,
+                mentions,
                 skill: input.skill,
                 skillOption: input.skillOption,
                 attachments,

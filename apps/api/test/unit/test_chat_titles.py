@@ -34,6 +34,12 @@ def test_derive_project_and_conversation_titles_strip_urls_and_filler():
     short_prompt = "给 https://agent.oxvalue.ai/ 制作一个宣传片"
     assert derive_conversation_title(short_prompt, project_title="Oxvalue") == "制作宣传片"
 
+    # Starter prompt + trailing URL strips the dangling preposition ("for") cleanly
+    starter_prompt = "Make a similar video for https://getskillin.app/"
+    starter_proj = derive_project_title(starter_prompt)
+    assert starter_proj == "Getskillin"
+    assert derive_conversation_title(starter_prompt, project_title=starter_proj) == "Similar video"
+
 
 def test_refine_title_from_composition_dedupes_project_prefix():
     assert (

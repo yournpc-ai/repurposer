@@ -12,6 +12,7 @@ import {
   FileText,
   Image as ImageIcon,
   Mic2,
+  Play,
   Undo2,
   Video,
 } from "@/components/ui/icons"
@@ -20,6 +21,7 @@ import { Card, CardHeader } from "@/components/ui/card-clean"
 import { IconButton } from "@/components/ui/icon-button-clean"
 import { Tooltip } from "@/components/ui/tooltip-clean"
 import { SkillChip } from "@/components/composer/SkillChip"
+import { useOptionalWorkbench } from "@/components/workbench/WorkbenchContext"
 import type { SkillOption } from "@/lib/skills"
 import { cn } from "@/lib/utils"
 import { formatRelativeTime } from "@/lib/workbench"
@@ -82,6 +84,7 @@ export function UserBubble({
   onUndo?: () => void
 }) {
   const { t } = useTranslation()
+  const workbench = useOptionalWorkbench()
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
   const [nowMs, setNowMs] = useState<number | null>(null)
@@ -146,64 +149,87 @@ export function UserBubble({
       })()
     : undefined
   const showActionRow = showActions && Boolean(relativeTime || text.trim())
-  const imageAssets = (assets ?? [])
+  const mediaAssets = (assets ?? [])
     .map((asset) => ({
       asset,
       mediaUrl: asset.stream_url ?? (asset.file_url?.startsWith("http") ? asset.file_url : null),
     }))
     .filter((entry): entry is { asset: ProjectAsset; mediaUrl: string } =>
-      entry.asset.type === "image" && Boolean(entry.mediaUrl),
+      (entry.asset.type === "image" || entry.asset.type === "video") && Boolean(entry.mediaUrl),
     )
-  const videoAssets = (assets ?? [])
-    .map((asset) => ({
-      asset,
-      mediaUrl: asset.stream_url ?? (asset.file_url?.startsWith("http") ? asset.file_url : null),
-    }))
-    .filter((entry): entry is { asset: ProjectAsset; mediaUrl: string } =>
-      entry.asset.type === "video" && Boolean(entry.mediaUrl),
-    )
-  const otherAssets = (assets ?? []).filter(
-    (asset) => asset.type !== "video" && asset.type !== "image",
-  )
+  const mediaAssetIds = new Set(mediaAssets.map((entry) => entry.asset.id))
+  const otherAssets = (assets ?? []).filter((asset) => !mediaAssetIds.has(asset.id))
 
   return (
     <div className="ui-th-user group/user-msg">
-      {imageAssets.length > 0 ? (
+      {mediaAssets.length > 0 ? (
         <div
           data-slot="user-message-images"
           className="flex max-w-[80%] flex-wrap justify-end gap-1.5"
         >
-          {imageAssets.map(({ asset, mediaUrl }) => (
-            <a
-              key={asset.id}
-              href={mediaUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={asset.title || undefined}
-              className="group/thumb relative block h-14 w-16 shrink-0 overflow-hidden rounded-lg border border-subtle/80 bg-muted/40 transition-colors hover:border-foreground/30"
-            >
-              <img
-                src={mediaUrl}
-                alt={asset.title ?? ""}
-                loading="lazy"
-                className="size-full object-cover transition-transform duration-150 group-hover/thumb:scale-105"
-              />
-            </a>
-          ))}
-        </div>
-      ) : null}
-      {videoAssets.length > 0 ? (
-        <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5">
-          {videoAssets.map(({ asset, mediaUrl }) => (
-            <video
-              key={asset.id}
-              className="max-h-56 w-56 max-w-full overflow-hidden rounded-lg border border-subtle/80 bg-black"
-              src={mediaUrl}
-              controls
-              playsInline
-              preload="metadata"
-            />
-          ))}
+          {mediaAssets.map(({ asset, mediaUrl }) => {
+            const isVideo = asset.type === "video"
+            const videoThumbUrl = mediaUrl.includes("#") ? mediaUrl : `${mediaUrl}#t=0.001`
+            const canInspect = Boolean(
+              workbench?.workbench?.assets.some((candidate) => candidate.id === asset.id),
+            )
+            return (
+              <a
+                key={asset.id}
+                href={mediaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={asset.title || undefined}
+                onClick={(e) => {
+                  if (
+                    canInspect &&
+                    workbench &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.shiftKey &&
+                    !e.altKey &&
+                    e.button === 0
+                  ) {
+                    e.preventDefault()
+                    workbench.openWorkbench({
+                      tab: "inspector",
+                      assetId: asset.id,
+                      title: asset.title ?? undefined,
+                    })
+                  }
+                }}
+                className="group/thumb relative block h-14 w-16 shrink-0 overflow-hidden rounded-lg border border-subtle/80 bg-muted/40 transition-colors hover:border-foreground/30"
+              >
+                {isVideo ? (
+                  <>
+                    <video
+                      src={videoThumbUrl}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      aria-hidden="true"
+                      className="pointer-events-none size-full object-cover transition-transform duration-150 group-hover/thumb:scale-105"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20"
+                    >
+                      <span className="flex size-5 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-[2px]">
+                        <Play className="size-2.5 translate-x-[0.5px] fill-current" />
+                      </span>
+                    </span>
+                  </>
+                ) : (
+                  <img
+                    src={mediaUrl}
+                    alt={asset.title ?? ""}
+                    loading="lazy"
+                    className="size-full object-cover transition-transform duration-150 group-hover/thumb:scale-105"
+                  />
+                )}
+              </a>
+            )
+          })}
         </div>
       ) : null}
       {(text || skill) && (

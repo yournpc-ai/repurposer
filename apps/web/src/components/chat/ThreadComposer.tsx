@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Upload } from "@/components/ui/icons"
 import { apiFetch } from "@/lib/api"
+import { attachExistingAsset } from "@/lib/libraryMaterials"
 import { chatAttachmentFromAsset, type FirstMessageHandoff } from "@/lib/chatAttachments"
 import { inferAssetType } from "@/lib/asset-type"
 import {
@@ -79,6 +80,7 @@ export function ThreadComposer({
   const [staged, setStaged] = useState<StagedUpload[]>([])
 
   const [assets, setAssets] = useState<ProjectAsset[]>([])
+  const [attaching, setAttaching] = useState(false)
 
   const fetchAssets = useCallback(async () => {
     try {
@@ -136,10 +138,21 @@ export function ThreadComposer({
       if (item.asset) mentionAssets.set(item.asset.id, item.asset)
     }
     return {
+      async onPickLibrary(item) {
+        setAttaching(true)
+        try {
+          const asset = await attachExistingAsset(projectId, item)
+          setAssets(prev => prev.some(row => row.id === asset.id) ? prev : [asset, ...prev])
+          return asset.id
+        } finally {
+          setAttaching(false)
+        }
+      },
       assets: Array.from(mentionAssets.values(), (asset) => {
         const kind = assetTypeKind(asset.type)
         const name = asset.title || assetNames.get(asset.id)
-        return { id: asset.id, kind, name: name && name !== asset.id ? name : t(`mentions.fileType.${kind}`) }
+        return { id: asset.id, kind, name: name && name !== asset.id ? name : t(`mentions.fileType.${kind}`),
+          thumbnailUrl: kind === "image" ? asset.stream_url : null }
       }),
       outputs: [
         ...new Map(
@@ -160,7 +173,7 @@ export function ThreadComposer({
         ).values(),
       ].filter((o) => currentOutputIds.has(o.id) && ["clip", "film", "video"].includes(o.kind)),
     }
-  }, [assets, staged, chatOutputs, globalReferences, t])
+  }, [assets, staged, chatOutputs, globalReferences, projectId, t])
 
   const uploadStaged = async (localId: string, material: File) => {
     try {
@@ -254,6 +267,7 @@ export function ThreadComposer({
   }
 
   const handleSend = async () => {
+    if (attaching) return
     if (staged.length > MAX_ATTACHMENTS_PER_TURN) {
       toast.error(t("composer.attachmentLimit", { limit: MAX_ATTACHMENTS_PER_TURN }))
       return
@@ -297,7 +311,7 @@ export function ThreadComposer({
       send={{
         stop: canStop,
         disabled: !canStop && (
-          chatBusy ||
+          chatBusy || attaching ||
           (!input.trim() && !staged.some((s) => s.status === "done")) ||
           staged.some((s) => s.status !== "done" || !s.asset)
         ),

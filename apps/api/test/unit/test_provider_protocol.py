@@ -739,3 +739,50 @@ async def test_composer_model_and_effort_are_scoped_to_each_turn(monkeypatch):
         ("MiniMax-M4", "max"), (flash, "medium"),
     ]
     assert minimax.minimax_client.model == flash
+
+
+def test_deepseek_flash_capabilities_and_multimodal_wire_adaptation(monkeypatch):
+    from app.providers.llm.base import bind_chat_model
+    from app.providers.llm import minimax
+
+    monkeypatch.setattr(minimax.settings, "minimax_model", "MiniMax-M3.1-Flash")
+    assert minimax.minimax_client.capabilities.supports_video_input is True
+    assert minimax.minimax_client.capabilities.supports_tool_result_images is True
+    with bind_chat_model("DeepSeek-Flash"):
+        assert minimax.minimax_client.capabilities.supports_video_input is False
+        assert minimax.minimax_client.capabilities.supports_tool_result_images is True
+
+    raw_messages = [
+        {"role": "system", "content": "You are a video director."},
+        {"role": "user", "content": "Make a similar video."},
+        {"role": "assistant", "content": "Inspecting.", "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "prepare_video_materials", "arguments": "{}"}},
+            {"id": "c2", "type": "function", "function": {"name": "probe_reference_video", "arguments": "{}"}},
+        ]},
+        {"role": "tool", "tool_call_id": "c1", "name": "prepare_video_materials", "content": [
+            {"type": "text", "text": "Site JSON"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}},
+            {"type": "text", "text": "Hero screenshot"},
+        ]},
+        {"role": "tool", "tool_call_id": "c2", "name": "probe_reference_video", "content": [
+            {"type": "text", "text": "Probe JSON"},
+            {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,VVV"}},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,BBB"}},
+            {"type": "text", "text": "Contact sheet"},
+        ]},
+    ]
+
+    # Native MiniMax models keep messages untouched.
+    assert minimax._normalize_messages_for_model("MiniMax-M4", raw_messages) is raw_messages
+
+    # DeepSeek-Flash drops video_url and lifts tool-role images into one trailing user message.
+    adapted = minimax._normalize_messages_for_model("DeepSeek-Flash", raw_messages)
+    assert [m["role"] for m in adapted] == ["system", "user", "assistant", "tool", "tool", "user"]
+    assert adapted[3]["content"] == "Site JSON"
+    assert adapted[4]["content"] == "Probe JSON"
+    lifted = adapted[5]["content"]
+    assert [p["type"] for p in lifted] == ["text", "image_url", "text", "image_url", "text"]
+    assert lifted[1]["image_url"]["url"] == "data:image/png;base64,AAA"
+    assert lifted[2]["text"] == "Hero screenshot"
+    assert lifted[3]["image_url"]["url"] == "data:image/jpeg;base64,BBB"
+    assert lifted[4]["text"] == "Contact sheet"
