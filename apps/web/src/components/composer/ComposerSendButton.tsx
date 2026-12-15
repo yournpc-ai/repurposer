@@ -3,6 +3,7 @@
 import { ArrowUp, Square } from "@/components/ui/icons"
 import { IconButton, type IconButtonProps } from "@/components/ui/icon-button-clean"
 import { Spinner } from "@/components/ui/spinner-clean"
+import { Tooltip } from "@/components/ui/tooltip-clean"
 import { cn } from "@/lib/utils"
 
 type ComposerSendButtonProps = Omit<IconButtonProps, "icon"> & {
@@ -13,6 +14,8 @@ type ComposerSendButtonProps = Omit<IconButtonProps, "icon"> & {
 export function ComposerSendButton({
   generating,
   stop,
+  label,
+  title,
   className,
   ...props
 }: ComposerSendButtonProps) {
@@ -24,12 +27,16 @@ export function ComposerSendButton({
     <ArrowUp className="size-4" />
   )
   return (
-    <IconButton
-      variant="primary"
-      icon={icon}
-      data-stop={stop ? "" : undefined}
-      className={cn("composer-control", className)}
-      {...props}
-    />
+    <Tooltip className="composer-tip" content={title || label} side="top">
+      <IconButton
+        variant="primary"
+        icon={icon}
+        label={label}
+        title=""
+        data-stop={stop ? "" : undefined}
+        className={cn("composer-control", className)}
+        {...props}
+      />
+    </Tooltip>
   )
 }

@@ -1209,6 +1209,11 @@ dialog.login-modal button[type="submit"] { --h: 44px; }
 .ui-icbc.composer-control[data-variant="primary"] {
   margin-inline-end: calc(0px - var(--composer-inset));
 }
+.ui-icbc.composer-control[data-stop] {
+  --ui-icbc-solid: var(--muted);
+  --ui-icbc-solid-hover: color-mix(in srgb, var(--foreground) 12%, var(--muted));
+  --ui-icbc-on-solid: #ef4444;
+}
 
 /* Fit the selected film alongside the real model name, even in a narrow pane. */
 [data-slot="home-composer"]:has([data-chip-kind]) {
