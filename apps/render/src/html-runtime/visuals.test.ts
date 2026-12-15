@@ -791,3 +791,79 @@ test("orthogonal color_grade + post_process compose simultaneously on world-stag
   assert.deepEqual(captionPx, [255, 255, 255],
     `caption track must remain untouched on hud-stage when color_grade + post_process are both active, got ${JSON.stringify(captionPx)}`);
 });
+
+test("camera moves only the world, parent transforms drive hit testing, and velocity blur clears on seek", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-camera-"));
+  const font = fileURLToPath(new URL("../../../api/assets/fonts/Inter-Variable.ttf", import.meta.url));
+  const digest = createHash("sha256").update(await readFile(font)).digest("hex");
+  const curve = (id: string, property: string, a: unknown, b: unknown) => ({
+    animation_id: id + property, target_object_id: id, target_text_part_id: null, property,
+    keyframes: [{at: 0, value: a, easing: {kind: "linear"}}, {at: 4, value: b, easing: {kind: "linear"}}],
+  });
+  const base = spec.tracks[0].clips[0];
+  const layer = (id: string, x: number, y: number, width: number, height: number) => ({
+    ...base, primitives: undefined, clip_id: id, end_frame: 10,
+    object: {...base.object, object_id: id, layout: {x, y, width, height}},
+  });
+  const parent = layer("parent", 160, 60, 80, 60);
+  const title = layer("captions", 0, 4, 320, 24);
+  const scene = videoSpecSchema.parse({...spec, width: 320, height: 180, duration_frames: 10,
+    fonts: [{font_id: "inter", family: "Inter", font_set_digest: digest, digest, url: "type.ttf", weight: 700, format: "truetype"}],
+    camera: {animations: [curve("camera", "camera.zoom", 1, 2), curve("camera", "camera.pan", [0, 0], [-128, -60]),
+      curve("camera", "camera.rotate_x", 6, 0), curve("camera", "camera.rotation", -3, 0)]},
+    tracks: [
+      // Reverse declaration order also exercises evaluation before the parent is painted.
+      {...layer("dot", 218, 88, 4, 4), parent_clip_id: "label"},
+      {...layer("label", 215, 85, 10, 10), parent_clip_id: "parent"},
+      {...parent, velocity_blur: .6, object: {...parent.object, transform: {
+        x: 0, y: 0, rotation: 0, scale: 1, origin: "center", rotate_x: 20, perspective: 850}},
+        animations: [curve("parent", "transform.position", [0, 0], [24, 0]), curve("parent", "transform.scale", 1, 1.5),
+          curve("parent", "transform.rotation", 0, 90), curve("parent", "transform.rotate_x", 20, 0),
+          curve("parent", "transform.rotate_y", -12, 0)]},
+      {...title, object: {object_id: "captions", kind: "text", text: "Fixed", layout: title.object.layout,
+        opacity: 1, transform: {x: 0, y: 0, rotation: 0, scale: 1, origin: "center"}, parts: deriveTextParts("Fixed", "line"),
+        segmentation_version: "scalar-grapheme-v1", layout_version: "explicit-line-inline-v1",
+        style: {font_size: 14, font: {font_id: "inter", digest}, weight: 700, color: "#ffffff", align: "center",
+          line_height: 1, background: null}}},
+    ].map((c, i) => ({...spec.tracks[0], track_id: "t" + i, role: i === 3 ? "caption" : i === 2 ? "main" : "overlay",
+      order: i === 3 ? 3 : 2 - i, clips: [c]}))});
+  const manifest = await compileRuntimeBundle(scene, dir, {mode: "preview_live", audioBuses: defaultAudioBuses,
+    scenes: [{scene_id: "s", scene_digest: hash, start_frame: 0, end_frame: 10, heavy_3d: false}],
+    resolveAsset: () => font, runtime: {contract_version: 1, runtime_digest: hash, compiler_digest: hash, renderer_digest: hash}});
+  const chrome = await launchChrome(path.join(dir, "profile"));
+  const server = createServer(await bundleHandler(dir, manifest)).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/index.html";
+  const page = await createPage(chrome.endpoint, url, 640, 360, "");
+  t.after(async () => {
+    await page.close();
+    server.close(); server.closeAllConnections();
+    await chrome.close(); await rm(dir, {recursive: true, force: true});
+  });
+  const seek = (frame: number) => page.evaluate<{
+    camera: string; css: string; filter: string; hud: number[]; hit: string; box: string[]; label: number[];
+  }>(`(async () => {
+    const api = window.__ROOKIE_RUNTIME__;
+    await api.seek(${frame});
+    const el = id => document.querySelector('[data-clip-id="' + id + '"]');
+    const bounds = id => { const r=el(id).getBoundingClientRect(); return [r.x, r.y, r.width, r.height] };
+    return {
+      camera: document.querySelector('[data-rookie-stage-content="world"]').style.transform,
+      css: el('parent').style.transform, filter: el('parent').style.filter,
+      hud: bounds('captions'), hit: api.hitTest({x:.5,y:.5})?.clip_id,
+      box: api.hitTestBox({x:.5,y:.5,width:.01,height:.01}).map(h => h.clip_id), label: bounds('label')
+    };
+  })()`);
+  const moving = await seek(2), landed = await seek(4), sharp = await seek(5);
+  assert.match(moving.css, /perspective\(850px\).*rotateX\(10deg\).*rotateY\(-6deg\)/);
+  assert.match(moving.filter, /dirblur/);
+  assert.match(landed.filter, /dirblur/);
+  assert.equal(sharp.filter, "");
+  assert.notEqual(moving.camera, sharp.camera);
+  assert.deepEqual(moving.hud, sharp.hud);
+  assert.deepEqual(sharp.hud, [0, 8, 640, 48]);
+  assert.equal(sharp.hit, "dot");
+  assert.deepEqual(sharp.label, [290, 150, 60, 60]);
+  assert.deepEqual(sharp.box, ["dot", "label", "parent"]);
+  assert.deepEqual(await seek(2), moving);
+});

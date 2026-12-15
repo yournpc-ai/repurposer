@@ -16,11 +16,14 @@ from app.editing.sources import snapshot_accessible_in_project, video_has_audio_
 from app.editing.catalog import SoundRecipeId, SoundTuneArgs
 from app.editing.color_grades import ColorGradePresetId
 from app.editing.post_process import PostProcessCaptionScope, PostProcessPresetId, SurfaceTextureKind
-from app.editing.edits import apply_op_in_place, AddClip, AddTrack, BindSource, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
+from app.editing.edits import apply_op_in_place, AddClip, AddTrack, BindSource, SetCamera, SetTransition, SplitClip, TemporalEdit, UpdateClip, UpdateScene
 from app.editing.revisions import TextPosition
 from app.editing.schemas import (
     AdjustmentObject,
     Animation,
+    AnimatableProperty,
+    SpringParams,
+    WiggleParams,
     AudioObject,
     BlendMode,
     Clip,
@@ -41,7 +44,7 @@ from app.editing.schemas import (
     VoiceEmotion,
 )
 from app.editing.fonts import FontId
-from app.editing.motion_presets import MotionPresetId, SpeedRampPresetId
+from app.editing.motion_presets import MOTION_PRESET_DESCRIPTION, MotionPresetId, SpeedRampPresetId
 from app.editing.styles import BackdropStyle, StylePresetId, resolve_style_tokens
 from app.editing.text_presets import TextBackgroundMode, TextStylePresetId
 from app.editing.store import (
@@ -165,7 +168,22 @@ VisualLayoutPreset = Literal[
 ]
 
 
-class InsertShapeArgs(OnsetWindow):
+class _ParentLayer(BaseModel):
+    parent_clip_id: str | None = Field(default=None, min_length=1, max_length=64,
+        description="Follow this visual clip's movement, scale and angles while keeping canvas layout.")
+
+
+class _SpatialLayer(_ParentLayer):
+    rotate_x: float = Field(default=0, ge=-180, le=180, description="Pitch in degrees. Use with rotate_y for a tilted card.")
+    rotate_y: float = Field(default=0, ge=-180, le=180, description="Yaw in degrees. A corner_pin takes precedence.")
+    perspective: float = Field(default=1200, ge=200, le=5000, description="Perspective distance in px. Smaller exaggerates depth.")
+
+
+_EditParent = Annotated[str, Field(max_length=64, description="Follow a visual clip by ID. Pass an empty string to detach.")]
+_BlurAmount = Annotated[float, Field(ge=0, le=1, description="Velocity blur during fast moves. Try 0.35–0.7, or 0 for sharp motion.")]
+
+
+class InsertShapeArgs(OnsetWindow, _ParentLayer):
     model_config = ConfigDict(extra="forbid")
     geometry: ShapeGeometry
     layout: LayoutBox
@@ -207,7 +225,8 @@ class InlineMaskArg(BaseModel):
     wipe_out_seconds: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
 
 
-class InsertVisualArgs(OnsetWindow):
+class InsertVisualArgs(OnsetWindow, _SpatialLayer):
+    velocity_blur: _BlurAmount | None = None
     model_config = ConfigDict(extra="forbid")
     source_id: UUID | None = Field(default=None, description="An owned project or library visual snapshot.")
     asset_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None, description="An owned library or project image/video asset.")
@@ -252,7 +271,7 @@ class InsertVisualArgs(OnsetWindow):
     playback_rate: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False)
     preserve_pitch: bool = True
     mask: InlineMaskArg | None = Field(default=None, description="Optional inline geometric mask applied on insert.")
-    motion_preset: MotionPresetId | None = Field(default=None, description="Optional inline motion preset compiled into keyframes on insert.")
+    motion_preset: MotionPresetId | None = Field(default=None, description=MOTION_PRESET_DESCRIPTION)
     motion_intensity: float = Field(default=1.0, ge=0.2, le=2.0, allow_inf_nan=False)
     color_grade: ColorGradePresetId | None = Field(default=None, description="Optional inline color grade preset applied on insert.")
     post_process_bypass: bool = Field(
@@ -262,6 +281,11 @@ class InsertVisualArgs(OnsetWindow):
 
 
 class UpdateVisualArgs(BaseModel):
+    parent_clip_id: _EditParent | None = None
+    velocity_blur: _BlurAmount | None = None
+    rotate_x: float | None = Field(default=None, ge=-180, le=180, description="Pitch in degrees.")
+    rotate_y: float | None = Field(default=None, ge=-180, le=180, description="Yaw in degrees.")
+    perspective: float | None = Field(default=None, ge=200, le=5000, description="Perspective distance in px.")
     model_config = ConfigDict(extra="forbid")
     clip_id: str = Field(min_length=1, max_length=64)
     layout_preset: VisualLayoutPreset | None = None
@@ -304,53 +328,71 @@ class SetLayerOrderArgs(BaseModel):
     reference_clip_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
-class AnimateKeyframeArg(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    at_seconds: float = Field(ge=0.0, allow_inf_nan=False, description="Clip-local timestamp in seconds (0 = clip start).")
-    value: float | str | tuple[float, float] = Field(description="Target value: [dx, dy] canvas px for transform.position, [x, y] normalized for mask.center/mask.size, '#RRGGBB' for text.color, scalar for all other properties.")
-    easing: Literal["linear", "ease_in", "ease_out", "ease_in_out", "spring_soft", "hold"] | tuple[float, float, float, float] = "ease_out"
+class _EasedPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    easing: Literal["linear", "hold", "ease_out", "ease_in", "ease_in_out", "spring",
+                    "spring_snappy", "spring_smooth", "spring_bouncy"] | tuple[float, float, float, float] = Field(
+        default="ease_out", description="Curve from this key to the next. Use snappy for stops, smooth for cameras, bouncy for pops."
+    )
+    bezier: tuple[float, float, float, float] | None = Field(default=None, description="Custom [x1,y1,x2,y2] curve.")
+    spring_params: SpringParams | None = Field(default=None, description="Custom physical spring in place of a named easing.")
+
+    @model_validator(mode="after")
+    def _one_curve(self):
+        if self.bezier and self.spring_params:
+            raise ValueError("Choose one custom curve.")
+        if isinstance(self.easing, tuple) and (self.bezier or self.spring_params):
+            raise ValueError("Use only one custom easing.")
+        return self
 
 
-ObjectAnimatableProperty = Literal[
-    "transform.position",
-    "transform.scale",
-    "transform.rotation",
-    "transform.corner_tl",
-    "transform.corner_tr",
-    "transform.corner_br",
-    "transform.corner_bl",
-    "opacity",
-    "filter.blur",
-    "filter.motion_blur",
-    "filter.bloom",
-    "filter.anamorphic_streak",
-    "color_grade.intensity",
-    "color_grade.saturation",
-    "fx.invert",
-    "fx.thermal",
-    "fx.posterize",
-    "fx.hue_rotate",
-    "fx.fisheye",
-    "mask.progress",
-    "mask.center",
-    "mask.size",
-    "mask.feather",
-    "text.letter_spacing",
-    "text.color",
-    "text.weight",
-    "text.stroke_width",
-    "path.reveal",
-    "audio.gain",
-]
+class AnimateKeyframeArg(_EasedPoint):
+    at_seconds: float = Field(ge=0.0, description="Clip-local seconds before stagger.")
+    value: float | str | tuple[float, float] = Field(
+        description="Pixel offset [dx,dy] for position, normalized pairs for corners and masks, degrees for rotation/tilt, #RRGGBB for colors."
+    )
+
+
+_Focus = Annotated[float, Field(ge=0, le=1)]
+
+
+class CameraShot(_EasedPoint):
+    at_seconds: float = Field(ge=0, description="Absolute timeline seconds. A later first shot starts from the default wide frame at 0.")
+    zoom: float | None = Field(default=None, gt=0, description="1 shows the canvas, 1.8 pushes into detail.")
+    focus_xy: tuple[_Focus, _Focus] | None = Field(default=None, description="Normalized [x,y] to center. Top left is [0,0].")
+    rotation: float | None = Field(default=None, description="Roll in degrees.")
+    rotate_x: float | None = Field(default=None, ge=-180, le=180)
+    rotate_y: float | None = Field(default=None, ge=-180, le=180)
+
+
+class SetCameraArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    clear: bool = Field(default=False, description="Remove camera motion and restore the default wide view.")
+    shots: list[CameraShot] = Field(default_factory=list, max_length=256,
+        validation_alias=AliasChoices("shots", "keyframes"),
+        description="Replace the world camera track. Omitted coordinates carry forward from the last shot.")
+    perspective: float = Field(default=1200, ge=200, le=5000)
+    wiggle: WiggleParams | None = Field(default=None, description="Handheld pan noise in canvas pixels over the film or a time window.")
+    wiggle_seconds: tuple[float, float] | None = Field(default=None, description="Optional [start,end) in absolute seconds for handheld noise.")
+
+    @model_validator(mode="after")
+    def _check_camera(self):
+        if self.clear == bool(self.shots or self.wiggle):
+            raise ValueError("Supply shots or wiggle, or use clear alone.")
+        if self.wiggle_seconds and (not self.wiggle or not 0 <= self.wiggle_seconds[0] < self.wiggle_seconds[1]):
+            raise ValueError("wiggle_seconds needs wiggle and an increasing nonnegative time window.")
+        return self
 
 
 class AnimateObjectArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    clip_id: str = Field(min_length=1, max_length=64)
-    preset_id: MotionPresetId | None = Field(
-        default=None,
-        description="Optional motion preset compiled into editable keyframes/mask; omit to author custom keyframes directly.",
-    )
+    clip_id: str | None = Field(default=None, min_length=1, max_length=64)
+    clip_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(
+        default=None, min_length=2, max_length=32, description="Ordered visual or audio targets instead of clip_id.")
+    stagger_seconds: float = Field(default=0, ge=0, le=5, description="Delay each successive target by this many seconds.")
+    wiggle: WiggleParams | None = Field(default=None, description="Add seeded motion to a numeric property, with or without keyframes.")
+    velocity_blur: _BlurAmount | None = None
+    preset_id: MotionPresetId | None = Field(default=None, description=MOTION_PRESET_DESCRIPTION)
     intensity: float = Field(
         default=1.0, ge=0.2, le=2.0, allow_inf_nan=False,
         description="Optional preset intensity multiplier in [0.2, 2.0] when preset_id is provided.",
@@ -359,7 +401,7 @@ class AnimateObjectArgs(BaseModel):
         default=None, ge=0.08, le=30.0, allow_inf_nan=False,
         description="Optional preset duration override in seconds when preset_id is provided.",
     )
-    property: ObjectAnimatableProperty | None = Field(
+    property: AnimatableProperty | None = Field(
         default=None,
         description="Target property for custom keyframes (required when preset_id is omitted).",
     )
@@ -368,10 +410,20 @@ class AnimateObjectArgs(BaseModel):
 
     @model_validator(mode="after")
     def _validate_motion_target(self):
-        if self.preset_id is not None and self.property is not None:
-            raise ValueError("Provide either preset_id or custom property/keyframes in one call, not both.")
-        if self.preset_id is None and self.property is None:
-            raise ValueError("Provide either preset_id or property + keyframes.")
+        if bool(self.clip_id) == bool(self.clip_ids):
+            raise ValueError("Provide exactly one of clip_id or clip_ids.")
+        if self.clip_ids and len(set(self.clip_ids)) != len(self.clip_ids):
+            raise ValueError("clip_ids must be distinct.")
+        if self.stagger_seconds and (not self.clip_ids or self.mode == "clear"):
+            raise ValueError("Stagger requires an ordered batch of animations.")
+        if self.preset_id and (self.property or self.keyframes or self.wiggle or self.mode != "replace"):
+            raise ValueError("Choose either a preset or a custom property animation.")
+        if not self.preset_id and not self.property and (
+            self.velocity_blur is None or self.keyframes or self.wiggle or self.stagger_seconds or self.mode != "replace"
+        ):
+            raise ValueError("Provide a preset, an animated property or velocity_blur.")
+        if self.wiggle and (self.property in {"text.color", "text.stroke_color"} or self.mode == "clear"):
+            raise ValueError("wiggle requires a numeric property animation.")
         return self
 
 
@@ -381,7 +433,11 @@ class SetMaskArgs(BaseModel):
     shape: Literal[
         "rect", "circle", "ellipse", "pill", "linear_wipe", "polygon", "matte",
         "stepped_blinds", "diagonal_wipe", "iris_circle", "inset_pill", "svg_path_morph", "none",
-    ]
+    ] = Field(description=(
+        "Spotlight a detail with iris_circle, inset_pill, circle, ellipse, rect or pill. "
+        "Reveal motion with diagonal_wipe, linear_wipe or stepped_blinds. "
+        "Cut through another layer with a text or object matte. Morph with polygon or svg_path_morph. Clear with none."
+    ))
     center: tuple[float, float] | None = Field(default=None, description="Normalized [x, y] center inside this clip's own layout box (0.5, 0.5 = box center).")
     size: tuple[float, float] | None = Field(default=None, description="Normalized [w, h] mask size relative to this clip's own layout box in [0.0, 2.0]. For circular portrait PiP, shrink the clip box first and use corner_radius=500 or center=[0.5,0.5], size=[1.0,1.0]—never punch a small circle hole in a fullscreen video.")
     corner_radius: float | None = Field(default=None, ge=0.0, le=500.0, allow_inf_nan=False)
@@ -1016,13 +1072,21 @@ class EditAudioClipArgs(BaseModel):
         return self
 
 
+_TRANSITION_DESCRIPTION = (
+    "Cut on rhythm with whip_pan, whip_pan_up, zoom_through, zoom_pull or glitch_slice. "
+    "Dissolve for mood with crossfade, luma_fade, dip_to_black, dip_to_white or film_flash. "
+    "Reveal geometry with wipe_reveal, split_open or iris_focus. "
+    "For a fade to black at the final cut, prefer dip_to_black over animating a black rectangle."
+)
+
+
 class TransitionPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     from_clip_id: str = Field(min_length=1, max_length=64, description="Outgoing clip_id on the visual track.")
     to_clip_id: str = Field(min_length=1, max_length=64, description="Adjacent incoming clip_id on the same visual track.")
     kind: TransitionKind = Field(
         default="crossfade",
-        description="Transition kind (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice).",
+        description=_TRANSITION_DESCRIPTION,
     )
     duration_seconds: float = Field(
         default=0.4, ge=0.1, le=2.0, allow_inf_nan=False,
@@ -1036,7 +1100,7 @@ class SetTransitionArgs(BaseModel):
     to_clip_id: str | None = Field(default=None, min_length=1, max_length=64, description="Adjacent incoming clip_id for a single transition.")
     kind: TransitionKind = Field(
         default="crossfade",
-        description="Transition kind (crossfade, dip_to_black, dip_to_white, luma_fade, whip_pan, whip_pan_up, zoom_through, zoom_pull, film_flash, wipe_reveal, split_open, iris_focus, glitch_slice).",
+        description=_TRANSITION_DESCRIPTION,
     )
     duration_seconds: float = Field(
         default=0.4, ge=0.1, le=2.0, allow_inf_nan=False,
@@ -1161,7 +1225,7 @@ class _EditorTextTreatment(TextTreatment):
         return value
 
 
-class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
+class InsertTextArgs(OnsetWindow, _EditorTextTreatment, _SpatialLayer):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     text: Annotated[str, StringConstraints(strip_whitespace=False)] | None = Field(
         default=None, min_length=1, max_length=600,
@@ -1252,6 +1316,7 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
 
 
 class EditTextArgs(_EditorTextTreatment):
+    parent_clip_id: _EditParent | None = None
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     scope: Literal["clip", "clips", "scenes", "track", "all_derived_captions"] = Field(
         description="Target scope: 'clip' (single clip_id), 'clips' (batch clip_ids array), 'scenes' (all text/captions in scene_ids array), 'track' (all TextObjects on track_id), or 'all_derived_captions' (all derived captions only)."
@@ -1589,8 +1654,13 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "animate_object",
-        "Apply an optional motion preset OR author clip-local keyframes on any property (transform.position/scale/rotation, opacity, filter.blur/motion_blur/bloom/anamorphic_streak, color_grade.intensity/saturation, fx.invert/thermal/posterize/hue_rotate/fisheye, mask.progress/center/size/feather, text.letter_spacing/color/weight/stroke_width, path.reveal, audio.gain) with easing presets or cubic-bezier.",
+        "Animate one clip or cascade clip_ids with stagger_seconds. Use a preset, custom keys with spring or Bezier easing, seeded wiggle, or velocity_blur.",
         TrackEdit[AnimateObjectArgs], "animateObject",
+    ),
+    _editor_tool(
+        "set_camera",
+        "Pan, zoom, roll or tilt the world around normalized focus points. Captions and HUD stay fixed. Use shots in timeline seconds, optional handheld wiggle, or clear.",
+        SetCameraArgs, "setCamera",
     ),
     _editor_tool(
         "set_mask",
@@ -1756,7 +1826,7 @@ WRITE_TOOLS = {
     t.name: t
     for t in EDITOR_TOOLS
     if t.name == "remove_clip" or (issubclass(t.params_model, TrackEdit) and t.name != "insert_sfx") or t.params_model in (
-        TrimClipArgs, MoveClipArgs, ConfigureTimelineArgs, SetTransitionArgs, SetPostProcessArgs, InsertBurstMontageArgs,
+        TrimClipArgs, MoveClipArgs, ConfigureTimelineArgs, SetTransitionArgs, SetCameraArgs, SetPostProcessArgs, InsertBurstMontageArgs,
     )
 }
 
@@ -1777,6 +1847,7 @@ def _object_animations(animations, timebase: int):
             continue
         out.append({
             "animation_id": anim.animation_id,
+            **anim.model_dump(mode="json", include={"wiggle", "wiggle_range", "sample_offset"}),
             "property": anim.property,
             "keyframes": [
                 {
@@ -2056,6 +2127,7 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
         "scene_id": clip.scene_id,
         "scene_number": scene_number,
         "linked_group_id": clip.linked_group_id,
+        **clip.model_dump(mode="json", include={"parent_clip_id", "velocity_blur"}),
         "start_seconds": clip.range.start / rate,
         "end_seconds": clip.range.end / rate,
         "source": clip.source.model_dump(mode="json") if clip.source else None,
@@ -2184,6 +2256,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             args.flip_x,
             args.flip_y,
             args.corner_pin is not None,
+            args.rotate_x, args.rotate_y, args.perspective != 1200,
+            args.parent_clip_id, args.velocity_blur, args.post_process_bypass,
             args.opacity != 1.0,
             args.layer != "below_captions",
             args.source_start_seconds is not None,
@@ -2238,6 +2312,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 flip_x=args.flip_x,
                 flip_y=args.flip_y,
                 corner_pin=args.corner_pin,
+                rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+                parent_clip_id=args.parent_clip_id, velocity_blur=args.velocity_blur or 0.0,
                 opacity=args.opacity,
                 layer=args.layer,
                 source_start_seconds=source_in,
@@ -2301,10 +2377,12 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                         new_clip,
                         preset_id=args.motion_preset,
                         intensity=args.motion_intensity,
+                        velocity_blur=args.velocity_blur,
                     )
                     if mp_ops and isinstance(mp_ops[0], UpdateClip):
                         upd = mp_ops[0]
                         new_clip = new_clip.model_copy(update={
+                            **({"velocity_blur": upd.velocity_blur} if upd.velocity_blur is not None else {}),
                             **({"object": upd.object} if upd.object is not None else {}),
                             **({"animations": upd.animations} if upd.animations is not None else {}),
                         })
@@ -2420,6 +2498,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 position=args.position,
                 box=args.box.model_dump() if args.box else None,
                 rotation=args.rotation,
+                rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+                parent_clip_id=args.parent_clip_id,
                 preset_id=args.preset_id,
                 font_id=args.font_id,
                 font_size=args.font_size,
@@ -2460,6 +2540,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 position=args.position,
                 box=args.box.model_dump() if args.box else None,
                 rotation=args.rotation,
+                rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+                parent_clip_id=args.parent_clip_id,
                 preset_id=args.preset_id,
                 font_id=args.font_id,
                 font_size=args.font_size,
@@ -2481,31 +2563,32 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             )
             extra["text_summary"] = summary
     elif isinstance(args, AnimateObjectArgs):
-        target = clips.get(args.clip_id)
-        if target is None:
-            raise ValueError(f"Clip {args.clip_id!r} was not found in the current version.")
-        if args.preset_id is not None:
-            from app.editing.motion_presets import compile_motion_preset_ops
+        from app.editing.advanced_ops import build_animate_object_ops
+        from app.editing.motion_presets import compile_motion_preset_ops
 
-            ops, anim_extra = compile_motion_preset_ops(
-                content,
-                target,
-                preset_id=args.preset_id,
-                intensity=args.intensity,
-                duration_seconds=args.duration_seconds,
-            )
-        else:
-            from app.editing.advanced_ops import build_animate_object_ops
-
-            assert args.property is not None
-            ops, anim_extra = build_animate_object_ops(
-                content,
-                target,
-                prop=args.property,
-                mode=args.mode,
-                keyframes=[kf.model_dump() for kf in args.keyframes],
-            )
-        extra.update(anim_extra)
+        summaries = []
+        for index, clip_id in enumerate(args.clip_ids or [args.clip_id]):
+            target = clips.get(clip_id)
+            if target is None:
+                raise ValueError(f"Clip {clip_id!r} was not found in the current version.")
+            delay = index * args.stagger_seconds
+            if args.preset_id:
+                updates, summary = compile_motion_preset_ops(
+                    content, target, preset_id=args.preset_id, intensity=args.intensity,
+                    duration_seconds=args.duration_seconds, delay_seconds=delay, velocity_blur=args.velocity_blur,
+                )
+            elif args.property:
+                updates, summary = build_animate_object_ops(
+                    content, target, prop=args.property, mode=args.mode,
+                    keyframes=[kf.model_dump() for kf in args.keyframes],
+                    delay_seconds=delay, wiggle=args.wiggle, velocity_blur=args.velocity_blur,
+                )
+            else:
+                updates = [UpdateClip(op="update_clip", clip_id=clip_id, velocity_blur=args.velocity_blur)]
+                summary = {"clip_id": clip_id, "velocity_blur": args.velocity_blur}
+            ops.extend(updates)
+            summaries.append(summary)
+        extra.update(summaries[0] if args.clip_id else {"animations": summaries})
     elif isinstance(args, SetMaskArgs):
         from app.editing.advanced_ops import build_set_mask_ops
 
@@ -2572,6 +2655,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                           **args.geometry.model_dump())
         ops.append(AddClip(op="add_clip", track_id=track_id, clip=Clip(
             clip_id=f"clp_shape_{identity.hex[:12]}", range=TimeRange(start=start, end=end),
+            parent_clip_id=args.parent_clip_id,
             scene_id=scene.scene_id if scene else None, object=obj)))
     elif isinstance(args, UpdateVisualArgs):
         from app.editing.advanced_ops import build_update_visual_ops
@@ -2601,6 +2685,8 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             flip_y=args.flip_y,
             corner_pin=args.corner_pin,
             clear_corner_pin=args.clear_corner_pin,
+            rotate_x=args.rotate_x, rotate_y=args.rotate_y, perspective=args.perspective,
+            parent_clip_id=args.parent_clip_id, velocity_blur=args.velocity_blur,
             opacity=args.opacity,
             muted=args.muted,
             gain_db=args.gain_db,
@@ -2928,6 +3014,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             position=args.position,
             box=args.box.model_dump() if args.box else None,
             rotation=args.rotation,
+            parent_clip_id=args.parent_clip_id,
             post_process_bypass=args.post_process_bypass,
         )
         target = clips.get(args.clip_id)
@@ -3430,6 +3517,16 @@ async def edit_clip(
         ops, extra, target = await _track_item_ops(
             db, project, content, args, identity, {}, historical_split=bool(previous and not prior),
         )
+    elif isinstance(args, SetCameraArgs):
+        from app.editing.advanced_ops import build_camera_track
+
+        camera = None if args.clear else build_camera_track(
+            content, [shot.model_dump() for shot in args.shots], perspective=args.perspective,
+            wiggle=args.wiggle, wiggle_seconds=args.wiggle_seconds,
+        )
+        if camera != content.camera:
+            ops.append(SetCamera(op="set_camera", camera=camera))
+        extra["camera"] = {"cleared": args.clear, "shots": len(args.shots), "handheld": bool(args.wiggle)}
     elif isinstance(args, SetTransitionArgs):
         items = (
             list(args.transitions)
@@ -3752,7 +3849,7 @@ async def edit_clip(
     else:
         raise ValueError(f"Unsupported editor operation {name!r}.")
     attribute_edit = isinstance(args, (
-        EditShapeArgs, EditTextArgs, EditAudioClipArgs, ConfigureTimelineArgs, SetColorGradeArgs, SetPostProcessArgs, SetVisualFxArgs,
+        EditShapeArgs, EditTextArgs, EditAudioClipArgs, ConfigureTimelineArgs, SetCameraArgs, SetColorGradeArgs, SetPostProcessArgs, SetVisualFxArgs,
     ))
     unchanged_batch = isinstance(args, TrackEdit) and name in {
         "edit_text", "edit_shape", "edit_audio_clip", "set_color_grade", "set_visual_fx",
@@ -4605,7 +4702,8 @@ async def execute_editor(turn, name, args, *, statements=()):
                     target_ids.update(getattr(item, "from_audio_clip_id", None) for item in items)
                     target_ids.update(getattr(item, "audio_clip_id", None) for item in items)
                     for item in items:
-                        if isinstance(item, TemporalTargetArgs):
+                        target_ids.add(getattr(item, "parent_clip_id", None))
+                        if isinstance(item, (TemporalTargetArgs, AnimateObjectArgs)):
                             target_ids.update(item.clip_ids or [])
                     if target_ids.intersection(previous_write[2]):
                         raise ValueError("Observe the saved split before addressing the new clip or object.")
@@ -4819,6 +4917,10 @@ async def execute_editor(turn, name, args, *, statements=()):
                         "settings": content.settings.model_dump(mode="json"),
                         "tracks": [t.model_dump(exclude={"clips"}) for t in content.timeline.tracks],
                         "fps": content.settings.fps.model_dump(),
+                        **({"camera": {
+                            "perspective": content.camera.perspective,
+                            "animations": _object_animations(content.camera.animations, content.settings.timebase),
+                        }} if content.camera else {}),
                         "scenes": [
                             {"scene_id": scene.scene_id, "scene_number": number,
                              "start_seconds": scene.range.start / content.settings.timebase,

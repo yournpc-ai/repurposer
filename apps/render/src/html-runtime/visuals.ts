@@ -18,11 +18,13 @@ export const px = (n: number) => n + "px";
 const unit = (n: number) => Math.max(0, Math.min(1, n));
 const number = (v: unknown, fallback: number) => typeof v === "number" ? v : fallback;
 type Prop = Parameters<typeof evaluateProperty>[2];
-const prop = (clip: VideoClip, p: Prop, f: number, part: string | null = null) =>
-  evaluateProperty(clip.animations, clip.object.object_id, p, f, part);
+const propertyReader = (fps: VideoSpec["fps"]) =>
+  (clip: VideoClip, p: Prop, f: number, part: string | null = null) =>
+    evaluateProperty(clip.animations, clip.object.object_id, p, f, part, fps);
 let nextId = 0;
 
 function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"], font: string) {
+  const prop = propertyReader(fps);
   const el = document.createElement("div");
   const s = obj.style;
   const strokes = obj.strokes ?? [];
@@ -204,7 +206,10 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
     for (const part of spans) {
       const at = prop(clip,"transform.position",local,part.id) as Vec2 | undefined;
       const scale = number(prop(clip,"transform.scale",local,part.id),1), angle = number(prop(clip,"transform.rotation",local,part.id),0);
-      const transform = (scale !== 1 ? "scale("+scale+")" : "") + (angle ? " rotate("+angle+"deg)" : "");
+      const rx = number(prop(clip, "transform.rotate_x", local, part.id), 0);
+      const ry = number(prop(clip, "transform.rotate_y", local, part.id), 0);
+      const transform = (rx || ry ? `perspective(${obj.transform.perspective ?? 1200}px) rotateX(${rx}deg) rotateY(${ry}deg) ` : "") +
+        (scale !== 1 ? "scale("+scale+")" : "") + (angle ? " rotate("+angle+"deg)" : "");
       const opacity = String(number(prop(clip,"opacity",local,part.id),1)*(part.line>0?s.secondary_line_opacity:1));
       const blur = number(prop(clip,"filter.blur",local,part.id),0);
       const w = wordAnchors[part.word];
@@ -228,7 +233,8 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
   }};
 }
 
-function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline: boolean, nativeOnly = false) {
+function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline: boolean, motion: SceneMotion, nativeOnly = false) {
+  const prop = propertyReader(spec.fps);
   const obj = clip.object;
   if (obj.kind === "audio") return;
   const mask = obj.mask;
@@ -249,8 +255,6 @@ function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline:
     if (matteClip && matteClip.clip_id !== clip.clip_id && matteClip.object.kind !== "audio") {
       const mode = mask.matte_mode ?? "alpha";
       const mObj = matteClip.object;
-      const clipBaseX = obj.layout.x + obj.transform.x;
-      const clipBaseY = obj.layout.y + obj.transform.y;
 
       // Pure SVG mask for text and shape mattes: Chromium Blink skips <foreignObject> inside
       // CSS mask-image: url(#mask), so native SVG <text>/<path> guarantees razor-sharp matte cutouts.
@@ -292,6 +296,9 @@ function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline:
           });
         } else {
           const shp = shapeLayer(mObj);
+          // A percentage size would inherit the zero-size defs host.
+          shp.element.setAttribute("width", String(mObj.layout.width));
+          shp.element.setAttribute("height", String(mObj.layout.height));
           for (const p of shp.paths) {
             if (mObj.fill) p.setAttribute("fill", inkFill);
             if (mObj.stroke) p.setAttribute("stroke", inkFill);
@@ -312,19 +319,14 @@ function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline:
               return;
             }
             const mLocal = frame - matteClip.start_frame;
-            const mOff = (prop(matteClip, "transform.position", mLocal) ?? [0, 0]) as Vec2;
-            const mScale = number(prop(matteClip, "transform.scale", mLocal), mObj.transform.scale);
-            const mRot = number(prop(matteClip, "transform.rotation", mLocal), mObj.transform.rotation);
-            const mOp = number(prop(matteClip, "opacity", mLocal), mObj.opacity);
-            const dx = mObj.layout.x + mObj.transform.x + mOff[0] - clipBaseX;
-            const dy = mObj.layout.y + mObj.transform.y + mOff[1] - clipBaseY;
-            const ox = mObj.transform.origin === "center" ? mObj.layout.width / 2 : 0;
-            const oy = mObj.transform.origin === "center" ? mObj.layout.height / 2 : 0;
-            g.setAttribute("opacity", String(mOp));
-            g.setAttribute(
-              "transform",
-              `translate(${(dx + ox).toFixed(2)} ${(dy + oy).toFixed(2)}) rotate(${mRot}) scale(${mScale}) translate(${(-ox).toFixed(2)} ${(-oy).toFixed(2)})`,
-            );
+            const resolved = motion.at(frame);
+            // The SVG mask lives in the receiving layer's local coordinates.
+            // Both layers can have independent animated parent chains.
+            const relative = projectedPlane(resolved.globalMatrix(clip)).inverse()
+              .multiply(projectedPlane(resolved.globalMatrix(matteClip)));
+            const opacity = number(prop(matteClip, "opacity", mLocal), mObj.opacity);
+            g.setAttribute("opacity", String(Number.isFinite(relative.m11) ? opacity : 0));
+            if (Number.isFinite(relative.m11)) g.style.transform = relative.toString();
             if (mObj.kind === "text" && mObj.motion?.effect === "clip_rise") {
               for (let i = 0; i < textNodes.length; i++) {
                 const p = unit((mLocal - i * mObj.motion.stagger_frames) / mObj.motion.duration_frames);
@@ -354,7 +356,7 @@ function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline:
       const foBody = document.createElement("div");
       Object.assign(foBody.style, { position: "relative", width: px(spec.width), height: px(spec.height), overflow: "hidden" });
       fo.append(foBody);
-      const matteLayer = createLayer(matteClip, spec, foBody, offline, true);
+      const matteLayer = createLayer(matteClip, spec, foBody, offline, motion);
       m.append(fo);
       defs.append(m);
       host.append(defs);
@@ -412,7 +414,159 @@ function maskLayer(clip: VideoClip, root: HTMLElement, spec: VideoSpec, offline:
   }, dispose() { host.remove(); } };
 }
 
-export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElement, offline: boolean, inMatte = false) {
+function glitchOffset(frame: number, incoming: boolean) {
+  const hash = Math.sin(frame * 12.9898 + (incoming ? 1.7 : 0)) * 43758.5453;
+  return hash - Math.floor(hash);
+}
+
+type SceneMotion = ReturnType<typeof sceneMotion>;
+
+function around(css: string, x: number, y: number) {
+  return new DOMMatrix().translate(x, y).multiply(new DOMMatrix(css)).translate(-x, -y);
+}
+
+// Keep the projective mapping of z=0 while dropping depth between flattened layers.
+function projectedPlane(matrix: DOMMatrix) {
+  if (matrix.is2D) return matrix;
+  const plane = DOMMatrix.fromMatrix(matrix);
+  plane.m13 = plane.m23 = plane.m43 = plane.m31 = plane.m32 = plane.m34 = 0;
+  plane.m33 = 1;
+  return plane;
+}
+
+/** Resolve an entire parent chain in canvas coordinates, independent of paint order.
+ * Only followers and velocity samples need numeric matrices. Ordinary layers keep CSS transforms. */
+export function sceneMotion(spec: VideoSpec, clips: VideoClip[], isHud: (clip: VideoClip) => boolean) {
+  const byId = new Map(clips.map(c => [c.clip_id, c]));
+  const prop = propertyReader(spec.fps);
+  function localPlacement(clip: VideoClip, frame: number) {
+    const obj = clip.object;
+    if (obj.kind === "audio") throw new Error("Audio has no placement");
+    const local = frame - clip.start_frame;
+    const offset = (prop(clip, "transform.position", local) ?? [0, 0]) as Vec2;
+    let left = obj.layout.x + obj.transform.x + offset[0], top = obj.layout.y + obj.transform.y + offset[1];
+    let scale = number(prop(clip, "transform.scale", local), obj.transform.scale);
+    for (const t of spec.transitions ?? []) {
+      if (frame < t.start_frame || frame >= t.end_frame || (t.to_clip_id !== clip.clip_id && t.from_clip_id !== clip.clip_id)) continue;
+      const incoming = clip.clip_id === t.to_clip_id, p = (frame - t.start_frame) / (t.end_frame - t.start_frame);
+      const s = p*p*(3-2*p);
+      if (t.kind === "whip_pan") left += (incoming ? 1-s : -s) * spec.width;
+      if (t.kind === "whip_pan_up") top += (incoming ? 1-s : -s) * spec.height;
+      if (t.kind === "zoom_through") scale *= incoming ? 0.8+0.2*s : 1+0.25*s;
+      if (t.kind === "zoom_pull") scale *= incoming ? 1.28-0.28*s : 1-0.22*s;
+      if (t.kind === "glitch_slice") {
+        left += (glitchOffset(frame, incoming) - 0.5) * spec.width * 0.08 * (1 - Math.abs(2*p-1));
+      }
+    }
+    const animTl = prop(clip, "transform.corner_tl", local) as Vec2 | undefined;
+    const animTr = prop(clip, "transform.corner_tr", local) as Vec2 | undefined;
+    const animBr = prop(clip, "transform.corner_br", local) as Vec2 | undefined;
+    const animBl = prop(clip, "transform.corner_bl", local) as Vec2 | undefined;
+    const staticPin = obj.transform.corner_pin;
+    if (staticPin || animTl || animTr || animBr || animBl) {
+      const bx0 = obj.layout.x / spec.width, by0 = obj.layout.y / spec.height;
+      const bx1 = (obj.layout.x + obj.layout.width) / spec.width, by1 = (obj.layout.y + obj.layout.height) / spec.height;
+      const tl = animTl ?? staticPin?.[0] ?? [bx0, by0];
+      const tr = animTr ?? staticPin?.[1] ?? [bx1, by0];
+      const br = animBr ?? staticPin?.[2] ?? [bx1, by1];
+      const bl = animBl ?? staticPin?.[3] ?? [bx0, by1];
+      const dx = left - obj.layout.x, dy = top - obj.layout.y;
+      const dst: [Vec2, Vec2, Vec2, Vec2] = [
+        [tl[0] * spec.width + dx, tl[1] * spec.height + dy],
+        [tr[0] * spec.width + dx, tr[1] * spec.height + dy],
+        [br[0] * spec.width + dx, br[1] * spec.height + dy],
+        [bl[0] * spec.width + dx, bl[1] * spec.height + dy],
+      ];
+      const mat = computeCornerPinMatrix3d(obj.layout.width, obj.layout.height, dst);
+      if (mat) return {css: mat, origin: "0 0", ox: 0, oy: 0};
+    }
+    const tf = obj.transform;
+    const rx = number(prop(clip, "transform.rotate_x", local), tf.rotate_x ?? 0);
+    const ry = number(prop(clip, "transform.rotate_y", local), tf.rotate_y ?? 0);
+    const rot = number(prop(clip, "transform.rotation", local), tf.rotation);
+    const sx = scale * (tf.flip_x ? -1 : 1), sy = scale * (tf.flip_y ? -1 : 1);
+    const center = tf.origin === "center";
+    const move = `translate3d(${left.toFixed(3)}px,${top.toFixed(3)}px,0)`;
+    const tilt = rx || ry ? `perspective(${tf.perspective ?? 1200}px) ${move} rotateX(${rx}deg) rotateY(${ry}deg)` : move;
+    const css = tilt + (sx !== 1 || sy !== 1 ? ` scale(${sx},${sy})` : "") + (rot ? ` rotate(${rot}deg)` : "");
+    return {css, origin: center ? "center" : "top left",
+      ox: center ? obj.layout.width / 2 : 0, oy: center ? obj.layout.height / 2 : 0};
+  }
+
+  function resolve(frame: number) {
+    const camera = spec.camera;
+    let cameraCss = "";
+    if (camera) {
+      const get = (key: string) => evaluateProperty(camera.animations, "camera", "camera." + key, frame, spec.fps);
+      const [x, y] = (get("pan") ?? [0, 0]) as Vec2;
+      const zoom = Math.max(0.001, number(get("zoom"), 1));
+      const rx = number(get("rotate_x"), 0), ry = number(get("rotate_y"), 0), roll = number(get("rotation"), 0);
+      cameraCss = (rx || ry ? `perspective(${camera.perspective}px) rotateX(${rx}deg) rotateY(${ry}deg) ` : "") +
+        `rotate(${roll}deg) translate3d(${x}px,${y}px,0) scale(${zoom})`;
+    }
+    const world = new Map<VideoClip, DOMMatrix>();
+    const placements = new Map<VideoClip, ReturnType<typeof localPlacement>>();
+    function placement(clip: VideoClip): ReturnType<typeof localPlacement> {
+      const cached = placements.get(clip);
+      if (cached) return cached;
+      let own = localPlacement(clip, frame);
+      if (clip.parent_clip_id) {
+        const parent = byId.get(clip.parent_clip_id)!;
+        if (parent.object.kind === "audio") throw new Error("Invalid parent");
+        const {x, y} = parent.object.layout;
+        const matrix = globalMatrix(parent).translate(-x, -y).multiply(around(own.css, own.ox, own.oy));
+        world.set(clip, matrix);
+        own = {css: matrix.toString(), origin: "0 0", ox: 0, oy: 0};
+      }
+      placements.set(clip, own);
+      return own;
+    }
+    function globalMatrix(clip: VideoClip): DOMMatrix {
+      const {css, ox, oy} = placement(clip);
+      if (!world.has(clip)) world.set(clip, around(css, ox, oy));
+      return world.get(clip)!;
+    }
+    function screen(clip: VideoClip) {
+      const matrix = globalMatrix(clip);
+      if (!cameraCss || isHud(clip)) return matrix;
+      // worldContent flattens its children before applying the camera projection.
+      return around(cameraCss, spec.width / 2, spec.height / 2).multiply(projectedPlane(matrix));
+    }
+    return {cameraCss, placement, screen, globalMatrix};
+  }
+  const frames = new Map<number, ReturnType<typeof resolve>>();
+  function at(frame: number) {
+    if (!frames.has(frame)) {
+      if (frames.size === 2) frames.delete(frames.keys().next().value!);
+      frames.set(frame, resolve(frame));
+    }
+    return frames.get(frame)!;
+  }
+
+  function blur(clip: VideoClip, frame: number, amount: number): Vec2 {
+    if (clip.object.kind === "audio") return [0, 0];
+    const {width, height} = clip.object.layout;
+    const sample = (f: number) => {
+      const m = at(f).screen(clip);
+      const center = m.transformPoint({x: width/2, y: height/2});
+      const x = center.x / center.w, y = center.y / center.w;
+      const edge = m.transformPoint({x: width, y: height/2});
+      const scale = Math.hypot(edge.x / edge.w - x, edge.y / edge.w - y) * 2 / width;
+      return {x, y, scale};
+    };
+    const a = sample(frame - 1), b = sample(frame);
+    // Approximate shutter travel in local pixels, including the motion of a zooming edge.
+    const sigma = (distance: number, extent: number) => {
+      const speed = Math.hypot(distance, extent * (b.scale - a.scale) / 2);
+      return speed > 1 ? Math.min(48, speed * amount / (3 * Math.max(0.01, b.scale))) : 0;
+    };
+    return [sigma(b.x - a.x, width), sigma(b.y - a.y, height)];
+  }
+  return {at, blur};
+}
+
+export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElement, offline: boolean, motion: SceneMotion) {
+  const prop = propertyReader(spec.fps);
   const obj = clip.object;
   if (obj.kind === "audio") throw new Error("Invalid visual layer");
   const root = document.createElement("div");
@@ -420,7 +574,7 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
   Object.assign(root.style,{position:"absolute",width:px(obj.layout.width),height:px(obj.layout.height),
     transformOrigin:obj.transform.origin === "center" ? "center" : "top left",mixBlendMode:obj.blend_mode ?? "normal"});
   const combinedMask = obj.mask && clip.primitives?.mask;
-  const mask = maskLayer(clip,root,spec,offline,Boolean(combinedMask));
+  const mask = maskLayer(clip,root,spec,offline,motion,Boolean(combinedMask));
   if (mask) parent.append(mask.host);
   parent.append(root);
   const text = obj.kind === "text" && textLayer(obj,clip,spec.fps,spec.fonts
@@ -477,7 +631,7 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
     const content = document.createElement("div");
     Object.assign(content.style,{width:"100%",height:"100%"});
     content.append(...Array.from(root.childNodes));
-    innerMask=maskLayer(clip,content,spec,offline);
+    innerMask=maskLayer(clip,content,spec,offline,motion);
     root.append(innerMask!.host,content);
   }
   const grade="color_grade" in obj ? obj.color_grade : undefined;
@@ -494,7 +648,7 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
   let dirBlurHost: SVGSVGElement | undefined;
   let dirBlurEl: SVGFEGaussianBlurElement | undefined;
   let dirBlurId = "";
-  if (hasWhipTransition) {
+  if (hasWhipTransition || clip.velocity_blur) {
     dirBlurId = "dirblur" + nextId++;
     dirBlurHost = svg("svg");
     Object.assign(dirBlurHost.style, { width: "0", height: "0", position: "absolute" });
@@ -514,11 +668,11 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
   }
   return { root, async draw(frame:number,override?:string) {
     const local=frame-clip.start_frame, progress=unit(local/Math.max(1,clip.end_frame-clip.start_frame-1));
-    const offset=(prop(clip,"transform.position",local) ?? [0,0]) as Vec2;
-    let left=obj.layout.x+obj.transform.x+offset[0], top=obj.layout.y+obj.transform.y+offset[1];
     let opacity=number(prop(clip,"opacity",local),obj.opacity);
-    let scale=number(prop(clip,"transform.scale",local),obj.transform.scale);
-    const rot=number(prop(clip,"transform.rotation",local),obj.transform.rotation);
+    let blurX = 0, blurY = 0;
+    if (local > 0 && clip.velocity_blur) {
+      [blurX, blurY] = motion.blur(clip, frame, clip.velocity_blur);
+    }
     root.style.clipPath="";
     const transitionFilters: string[] = [];
     for (const t of spec.transitions ?? []) {
@@ -549,33 +703,17 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
           break;
         }
         case "whip_pan":
-          left += (incoming ? 1-s : -s)*spec.width;
-          if (peak > 0.04) {
-            if (dirBlurEl) {
-              dirBlurEl.setAttribute("stdDeviation", (18 * peak).toFixed(2) + " 0");
-              transitionFilters.push("url(#" + dirBlurId + ")");
-            } else {
-              transitionFilters.push("blur("+(5.5*peak).toFixed(2)+"px)");
-            }
-          }
+          if (peak > 0.04) blurX = Math.max(blurX, 18 * peak);
           break;
         case "whip_pan_up":
-          top += (incoming ? 1-s : -s)*spec.height;
-          if (peak > 0.04) {
-            if (dirBlurEl) {
-              dirBlurEl.setAttribute("stdDeviation", "0 " + (18 * peak).toFixed(2));
-              transitionFilters.push("url(#" + dirBlurId + ")");
-            } else {
-              transitionFilters.push("blur("+(5.5*peak).toFixed(2)+"px)");
-            }
-          }
+          if (peak > 0.04) blurY = Math.max(blurY, 18 * peak);
           break;
         case "zoom_through":
-          scale*=incoming ? 0.8+0.2*s : 1+0.25*s; opacity*=fade;
+          opacity*=fade;
           if (peak > 0.04) transitionFilters.push("blur("+(4.2*peak).toFixed(2)+"px)");
           break;
         case "zoom_pull":
-          scale*=incoming ? 1.28-0.28*s : 1-0.22*s; opacity*=fade;
+          opacity*=fade;
           if (peak > 0.04) transitionFilters.push("blur("+(3.6*peak).toFixed(2)+"px)");
           break;
         case "film_flash": {
@@ -587,11 +725,9 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
         case "split_open": if(incoming) { const m=(50*(1-s)).toFixed(3); root.style.clipPath="inset(0 "+m+"% 0 "+m+"%)"; } break;
         case "iris_focus": if(incoming) root.style.clipPath="circle("+px(Math.hypot(obj.layout.width,obj.layout.height)/2*p)+" at center)"; break;
         case "glitch_slice": {
-          const hash = Math.sin(frame * 12.9898 + (incoming ? 1.7 : 0.3)) * 43758.5453;
-          const rand = hash - Math.floor(hash);
-          left += (rand - 0.5) * spec.width * 0.08 * peak;
           opacity *= incoming ? (p < 0.35 ? 0 : 1) : (p > 0.65 ? 0 : 1);
           if (incoming && peak > 0.05) {
+            const rand = glitchOffset(frame, incoming);
             const topCut = Math.round(rand * 30 * peak);
             const bottomCut = Math.round((1 - rand) * 20 * peak);
             root.style.clipPath = "inset(" + topCut + "% 0 " + bottomCut + "% 0)";
@@ -602,38 +738,12 @@ export function createLayer(clip: VideoClip, spec: VideoSpec, parent: HTMLElemen
       }
     }
     root.style.left="0px"; root.style.top="0px"; root.style.opacity=String(opacity);
-    const animTl = prop(clip, "transform.corner_tl", local) as Vec2 | undefined;
-    const animTr = prop(clip, "transform.corner_tr", local) as Vec2 | undefined;
-    const animBr = prop(clip, "transform.corner_br", local) as Vec2 | undefined;
-    const animBl = prop(clip, "transform.corner_bl", local) as Vec2 | undefined;
-    const staticPin = obj.transform.corner_pin;
-    if (staticPin || animTl || animTr || animBr || animBl) {
-      const bx0 = obj.layout.x / spec.width, by0 = obj.layout.y / spec.height;
-      const bx1 = (obj.layout.x + obj.layout.width) / spec.width, by1 = (obj.layout.y + obj.layout.height) / spec.height;
-      const tl = animTl ?? staticPin?.[0] ?? [bx0, by0];
-      const tr = animTr ?? staticPin?.[1] ?? [bx1, by0];
-      const br = animBr ?? staticPin?.[2] ?? [bx1, by1];
-      const bl = animBl ?? staticPin?.[3] ?? [bx0, by1];
-      const dx = left - obj.layout.x, dy = top - obj.layout.y;
-      const dst: [Vec2, Vec2, Vec2, Vec2] = [
-        [tl[0] * spec.width + dx, tl[1] * spec.height + dy],
-        [tr[0] * spec.width + dx, tr[1] * spec.height + dy],
-        [br[0] * spec.width + dx, br[1] * spec.height + dy],
-        [bl[0] * spec.width + dx, bl[1] * spec.height + dy],
-      ];
-      const mat = computeCornerPinMatrix3d(obj.layout.width, obj.layout.height, dst);
-      if (mat) {
-        root.style.transformOrigin = "0 0";
-        root.style.transform = mat;
-      } else {
-        root.style.transformOrigin = obj.transform.origin === "center" ? "center" : "top left";
-        root.style.transform = "translate3d("+left.toFixed(3)+"px,"+top.toFixed(3)+"px,0)";
-      }
-    } else {
-      root.style.transformOrigin = obj.transform.origin === "center" ? "center" : "top left";
-      const sx=scale*(obj.transform.flip_x?-1:1), sy=scale*(obj.transform.flip_y?-1:1);
-      const move = inMatte ? "translate("+left.toFixed(3)+"px,"+top.toFixed(3)+"px)" : "translate3d("+left.toFixed(3)+"px,"+top.toFixed(3)+"px,0)";
-      root.style.transform=move+(sx!==1 || sy!==1 ? " scale("+sx+","+sy+")" : "")+(rot ? " rotate("+rot+"deg)" : "");
+    const placement = motion.at(frame).placement(clip);
+    root.style.transformOrigin = placement.origin;
+    root.style.transform = placement.css;
+    if (dirBlurEl) {
+      dirBlurEl.setAttribute("stdDeviation", blurX.toFixed(2) + " " + blurY.toFixed(2));
+      if (blurX || blurY) transitionFilters.push("url(#" + dirBlurId + ")");
     }
     const adjBlur = obj.kind === "adjustment" ? (obj.blur_px ?? 0) : 0;
     const adjBloom = obj.kind === "adjustment" ? (obj.bloom ?? 0) : 0;

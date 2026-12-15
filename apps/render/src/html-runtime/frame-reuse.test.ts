@@ -86,7 +86,8 @@ test("lossless export matches every real screenshot through matte holds, cuts, t
   const key = (at: number, value: unknown, kind = "linear") => ({at, value, easing: {kind}});
   const spec = film(30, [
     clip("fill", 0, 8, {...rect, mask: {shape: "matte", matte_clip_id: "mask", center: [.5, .5], size: [1, 1]}}),
-    clip("mask", 0, 8, rect, {animations: [{animation_id: "slide", target_object_id: "mask",
+    clip("mask", 0, 8, rect, {parent_clip_id: "matte_parent"}),
+    clip("matte_parent", 0, 8, {...rect, opacity: 0}, {animations: [{animation_id: "slide", target_object_id: "matte_parent",
       target_text_part_id: null, property: "transform.position", keyframes: [
         key(0, [0, 0]), key(2, [20, 0], "hold"), key(5, [40, 0]), key(7, [40, 0])]}]}),
     clip("title", 8, 16, {...visual, kind: "text", text: "One Two", parts, segmentation_version: "scalar-grapheme-v1",
@@ -102,6 +103,7 @@ test("lossless export matches every real screenshot through matte holds, cuts, t
   const {renderer, output, pages, file, source} = await setup(t, spec);
   await renderer.renderRange(0, 30, file, {frameFormat: "png"});
   assert.deepEqual(source, [0, 0, 1, 1, 2, 2, 3, 3]);
+  assert.ok(!output[0].equals(output[2]), "the matte follows its invisible parent");
   const captured = frames(30).filter(f => output[f] !== output[f-1]);
   assert.deepEqual(captured, [0, 1, 2, 5, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 21, 23, 25, 27]);
   assert.equal(pages[0].capturedFrames, captured.length);
@@ -182,4 +184,32 @@ test("the page budget respects configuration, preview reservations and heavy-fil
     assert.equal(adaptiveShardLimit(post, {}), Math.min(limit, 2));
     assert.equal(adaptiveShardLimit(heavy, {}), 1);
   }
+});
+
+test("camera, spring, wiggle, ancestors and the last shutter trail guard adjacent frame reuse", async t => {
+  const reuse = (spec: VideoSpec) => frames(spec.duration_frames).filter(frameReuse(spec, scenes(spec), {}, new Set()));
+  const key = (at: number, value: unknown) => ({at, value, easing: {kind: "linear"}});
+  const slide = {animation_id: "slide", target_object_id: "parent", target_text_part_id: null, property: "transform.position",
+    keyframes: [{...key(0, [-42, 0]), easing: {kind: "spring", spring: {stiffness: 260, damping: 14}}}, key(6, [0, 0])]};
+  const parent = clip("parent", 0, 10, {...rect, opacity: 0}, {animations: [slide]});
+  const child = clip("child", 0, 10, {...rect, layout: {x: 48, y: 8, width: 32, height: 48}},
+    {parent_clip_id: "parent", velocity_blur: .7});
+  const linked = film(10, [child, parent], {fps: {num: 24, den: 1}});
+  assert.deepEqual(reuse(linked), [8, 9]);
+  const {renderer, output, file} = await setup(t, linked);
+  await renderer.renderRange(0, 10, file, {frameFormat: "png"});
+  assert.ok(!output[6].equals(output[7]), "first sharp frame replaces last motion blur");
+  assert.equal(output[7], output[8]);
+  await renderer.capture(frames(10), (i, png) => assert.ok(png.equals(output[i])), {sample: new Set(frames(10))});
+  const still = clip("plate", 0, 10, rect, {velocity_blur: 0.5});
+  const pan = {...slide, property: "camera.pan", target_object_id: "camera"};
+  assert.deepEqual(reuse(film(10, [still], {camera: {animations: [pan]}})), [8, 9]);
+  assert.deepEqual(reuse(film(10, [still], {camera: {animations: [{...pan, keyframes: [key(0, [1, 2])]}]}})), frames(10).slice(1));
+  const wiggle = {frequency: 30, amplitude: 2};
+  assert.deepEqual(reuse(film(10, [still], {fps: {num: 30, den: 1}, camera: {animations: [{...pan, wiggle}]}})), []);
+  assert.deepEqual(reuse(film(10, [{...parent, animations: [{...slide, wiggle}]}])), []);
+  // Inactive ancestors need no direct layer, yet their transform clocks still govern followers.
+  const inactive = {...parent, end_frame: 1, animations: [{...slide, wiggle}]};
+  const middle = clip("middle", 0, 1, rect, {parent_clip_id: "parent"});
+  assert.deepEqual(reuse(film(10, [{...child, parent_clip_id: "middle"}, middle, inactive])), []);
 });

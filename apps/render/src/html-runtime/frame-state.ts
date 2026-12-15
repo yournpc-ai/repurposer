@@ -1,5 +1,5 @@
 import type { FrameOverrides } from "@rookie/html-runtime-contract";
-import { deriveTextParts, evaluateKeyframes, type VideoClip, type VideoSpec } from "@rookie/video-spec";
+import { deriveTextParts, evaluateAnimation, type VideoAnimation, type VideoClip, type VideoSpec } from "@rookie/video-spec";
 
 // The browser and the export planner must agree about which layers participate,
 // including sources drawn only through a track matte.
@@ -26,10 +26,14 @@ function motionEnd(clip: VideoClip) {
   return clip.start_frame + duration_frames + (units - 1) * stagger_frames;
 }
 
-function unchanged(clip: VideoClip, local: number) {
-  return clip.animations.every(({keyframes}) => {
-    const a = evaluateKeyframes(keyframes, local - 1);
-    const b = evaluateKeyframes(keyframes, local);
+function unchanged(animations: VideoAnimation[], local: number, fps: VideoSpec["fps"]) {
+  return animations.every(anim => {
+    // Noise can cross zero on adjacent samples. Never infer a hold from that coincidence.
+    const sample = local + (anim.sample_offset ?? 0);
+    if (anim.wiggle && (!anim.wiggle_range ||
+        (sample >= anim.wiggle_range[0] && sample <= anim.wiggle_range[1]))) return false;
+    const a = evaluateAnimation(anim, local - 1, fps);
+    const b = evaluateAnimation(anim, local, fps);
     return a === b || (Array.isArray(a) && Array.isArray(b) && a[0] === b[0] && a[1] === b[1]);
   });
 }
@@ -41,13 +45,23 @@ export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: numbe
   // Between these boundaries the active IDs and their direct/matte roles are invariant.
   const boundaries = new Set(scenes.map(s => s.start_frame));
   const motionEnds = new Map<string, number>();
+  const byId = new Map(clips.map(c => [c.clip_id, c]));
+  const transforms = new Map(clips.map(c => [c, c.animations.filter(a =>
+    a.target_text_part_id === null && a.property.startsWith("transform."))]));
+  const cameraStill = (frame: number) => !spec.camera || unchanged(spec.camera.animations, frame, spec.fps);
+  function chainStill(clip: VideoClip, frame: number): boolean {
+    for (let parent: VideoClip | undefined = clip; parent; parent = byId.get(parent.parent_clip_id!)) {
+      if (!unchanged(transforms.get(parent)!, frame - parent.start_frame, spec.fps)) return false;
+    }
+    return true;
+  }
   for (const clip of clips) {
     boundaries.add(clip.start_frame);
     boundaries.add(clip.end_frame);
     motionEnds.set(clip.clip_id, motionEnd(clip));
   }
   return (frame: number) => {
-    if (boundaries.has(frame) || (spec.post_process ?? spec.color_grade)?.grain) return false;
+    if (!cameraStill(frame) || boundaries.has(frame) || (spec.post_process ?? spec.color_grade)?.grain) return false;
     // Include the first frame *after* the transition: its predecessor still had the effect.
     if (spec.transitions?.some(t => t.start_frame <= frame && frame <= t.end_frame)) return false;
     const current = overrides[frame] ?? [];
@@ -63,7 +77,12 @@ export function frameReuse(spec: VideoSpec, scenes: readonly {start_frame: numbe
       if (object.kind === "text" && (object.style.finish === "neon" || frame <= motionEnds.get(clip_id)!)) return false;
       // Without an explicit progress animation the primitive uses elapsed clip time.
       if (primitives?.mask && !clip.animations.some(a => a.property === "mask.progress" && a.target_text_part_id === null)) return false;
-      if (!unchanged(clip, frame - clip.start_frame)) return false;
+      if (!unchanged(clip.animations, frame - clip.start_frame, spec.fps)) return false;
+      if (clip.parent_clip_id && !chainStill(byId.get(clip.parent_clip_id)!, frame)) return false;
+      // At rest the preceding image may still contain a one-frame shutter trail.
+      if (clip.velocity_blur && frame > clip.start_frame + 1 &&
+          (!chainStill(clip, frame - 1) || !cameraStill(frame - 1) ||
+           spec.transitions?.some(t => t.end_frame === frame - 1))) return false;
     }
     return true;
   };

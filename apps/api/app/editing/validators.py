@@ -312,6 +312,11 @@ def _quantized_keys_have_collisions(
         ticks_to_frames(kf.at + shift, settings.timebase, settings.fps.num, settings.fps.den)
         for kf in anim.keyframes
     ]
+    if anim.wiggle_range:
+        start, end = anim.wiggle_range
+        clock = (settings.timebase, settings.fps.num, settings.fps.den)
+        if ticks_to_frames(start + shift, *clock) >= ticks_to_frames(end + shift, *clock):
+            return True
     return len(frames) != len(set(frames))
 
 
@@ -325,6 +330,8 @@ def _validate_animation(
 ) -> None:
     obj = clip.object
     clip_ticks = clip.range.duration
+    if anim.property.startswith("camera."):
+        _fail(problems, f"animation {anim.animation_id}: camera properties belong on camera")
     if anim.target_object_id != obj.object_id:
         _fail(
             problems,
@@ -383,7 +390,7 @@ def _validate_animation(
         if kf.at in seen_at:
             _fail(problems, f"animation {anim.animation_id}: duplicate keyframe at {kf.at}")
         seen_at.add(kf.at)
-        if kf.at > clip_ticks:
+        if anim.sample_offset is None and kf.at > clip_ticks:
             _fail(
                 problems,
                 f"animation {anim.animation_id}: keyframe at {kf.at} is past the clip's "
@@ -484,7 +491,7 @@ def _validate_animation(
         )
         shifts = [index * target.stagger for index in range(len(ordered))]
         for shift in shifts:
-            if anim.keyframes and max(kf.at for kf in anim.keyframes) + shift > clip_ticks:
+            if anim.sample_offset is None and anim.keyframes and max(kf.at for kf in anim.keyframes) + shift > clip_ticks:
                 _fail(
                     problems,
                     f"animation {anim.animation_id}: staggered keyframes exceed the clip window",
@@ -539,7 +546,7 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
                 for t in content.timeline.tracks
                 for c in t.clips
                 for a in c.animations
-            ],
+            ] + ([a.animation_id for a in content.camera.animations] if content.camera else []),
         ),
     ):
         dupes = {item for item in ids if ids.count(item) > 1}
@@ -612,6 +619,29 @@ def validate_content(content: CompositionContent, snapshots: SnapshotFacts) -> N
                 _validate_animation(
                     clip, anim, content, problems, animation_index=animation_index
                 )
+
+    checked: set[str] = set()
+    for clip in clips_by_id.values():
+        if isinstance(clip.object, (AudioObject, SpeechObject)) and (clip.parent_clip_id or clip.velocity_blur):
+            _fail(problems, f"clip {clip.clip_id}: parenting and velocity blur require visual clips")
+        cursor = clip
+        path: set[str] = set()
+        while cursor.parent_clip_id and cursor.clip_id not in checked:
+            if cursor.clip_id in path:
+                _fail(problems, f"clip {cursor.clip_id}: parent_clip_id cycle or self-reference")
+                break
+            path.add(cursor.clip_id)
+            parent = clips_by_id.get(cursor.parent_clip_id)
+            if parent is None or isinstance(parent.object, (AudioObject, SpeechObject)):
+                _fail(problems, f"clip {cursor.clip_id}: parent_clip_id must identify a visual clip")
+                break
+            cursor = parent
+        checked.update(path)
+
+    if content.camera:
+        for a in content.camera.animations:
+            if _quantized_keys_have_collisions(a, content, 0):
+                _fail(problems, f"camera {a.property}: keyframes collapse onto one frame")
 
     speech_clips = {
         clip.object.object_id: clip

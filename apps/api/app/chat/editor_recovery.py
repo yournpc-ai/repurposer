@@ -35,6 +35,7 @@ EDIT_LABELS = {
     "update_visual": ("调整画面外观", "update visual styling"),
     "insert_program": ("添加场景动效", "add scene graphics"),
     "set_layer_order": ("调整图层顺序", "adjust layer order"),
+    "set_camera": ("调整镜头", "Animate camera"),
     "animate_object": ("调整关键帧动效", "animate object keyframes"),
     "set_mask": ("设置几何蒙版", "apply geometric mask"),
     "set_clip_speed": ("调整片段变速", "adjust clip speed"),

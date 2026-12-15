@@ -95,6 +95,40 @@ def test_segment_scrub_rebases_time_and_preserves_frame_sampled_animation():
     assert result["scope"]["source_range_seconds"] == {"start": 1.5, "end": 2.5}
 
 
+def test_scoped_preview_keeps_spring_time_noise_phase_and_isolated_parent_transform():
+    from app.editing.advanced_ops import build_camera_track
+    from app.editing.schemas import Animation, WiggleParams
+
+    content = valid_content()
+    noise = WiggleParams(amplitude=2, frequency=3)
+    content.camera = build_camera_track(content, [{"at_seconds": 2, "zoom": 1.5, "easing": "spring_smooth"}], wiggle=noise)
+    parent = content.timeline.tracks[0].clips[0]
+    child = content.timeline.tracks[1].clips[0]
+    child.parent_clip_id = parent.clip_id
+    for c in (parent, child):
+        c.animations.append(Animation(
+            animation_id="turn_" + c.clip_id, target_object_id=c.object.object_id, property="transform.rotation",
+            keyframes=[{"at": 0, "value": 10, "easing": {"kind": "spring", "spring": {}}},
+                       {"at": 180000, "value": 0}], wiggle=noise,
+        ))
+    original = content.model_dump()
+    spec = compile_preview(content, target=VideoSegmentScrubTarget(
+        clip_id=child.clip_id, start_seconds=1.25, end_seconds=2.5,
+    ))["video_spec"]
+    assert all(a["sample_offset"] == 75 for a in spec["camera"]["animations"])
+    turns = {c["clip_id"]: a for t in spec["tracks"] for c in t["clips"] for a in c["animations"]
+             if a["property"] == "transform.rotation"}
+    assert turns[child.clip_id]["sample_offset"] == 15
+    assert turns[parent.clip_id]["sample_offset"] == 75
+    assert turns[child.clip_id]["keyframes"][0]["easing"]["kind"] == "spring"
+    isolated = compile_preview(content)
+    assert isolated["scope"]["clip_ids"] == [child.clip_id]
+    anchor = next(c for t in isolated["video_spec"]["tracks"] for c in t["clips"] if c["clip_id"] == parent.clip_id)
+    assert anchor["object"]["opacity"] == 0 and anchor["source"] is None
+    assert anchor["animations"][0]["sample_offset"] == 60
+    assert content.model_dump() == original
+
+
 def test_full_timeline_segment_is_refused_even_when_explicitly_requested():
     with pytest.raises(ScrubTargetError, match="cannot contain the complete video"):
         project_video_scrub(valid_content(), VideoSegmentScrubTarget(
@@ -127,6 +161,8 @@ def test_revision_scrub_must_intersect_the_server_computed_delta():
     assert not revision_scrub_affected(read, VideoSegmentScrubTarget(
         clip_id="clp_other", start_seconds=1, end_seconds=2,
     ))
+    read["storyboard"]["scenes"][0]["clips"][1]["parent_clip_id"] = "clp_title"
+    assert revision_scrub_affected(read, VideoObjectScrubTarget(object_id="obj_other"))
 
 
 def test_unrelated_pending_media_does_not_block_an_isolated_object():

@@ -284,3 +284,37 @@ test("source-time curves cover both output boundaries and quantize to the declar
     assert.equal(parse(curve), false, JSON.stringify(curve));
   }
 });
+
+test("camera and numeric motion have closed, disjoint targets and bounded parameters", () => {
+  const spec = textSpec();
+  const clip = spec.tracks[0].clips[0];
+  const axis = {...clip.animations[0], property: "transform.rotate_x",
+    keyframes: [{at: 0, value: -30, easing: {kind: "spring", spring: {}}}]};
+  const pan = {...axis, target_object_id: "camera", property: "camera.pan",
+    wiggle: {frequency: 2, amplitude: 4}, keyframes: [{at: 0, value: [12, 4], easing: {kind: "hold"}}]};
+  const parse = (camera = {}, patch = {}) => videoSpecSchema.safeParse({...spec,
+    camera: {animations: [pan], ...camera}, tracks: [{...spec.tracks[0], clips: [{...clip, animations: [axis], ...patch}]}]});
+  const result = parse();
+  assert.ok(result.success);
+  assert.equal(result.data.camera?.perspective, 1200);
+  assert.equal(result.data.camera?.animations[0].wiggle?.seed, 1);
+  assert.deepEqual(result.data.tracks[0].clips[0].animations[0].keyframes[0].easing.spring,
+    {stiffness: 180, damping: 20, mass: 1, velocity: 0});
+  for (const easing of [{kind: "spring"}, {kind: "hold", spring: {}}, {kind: "spring", spring: {damping: 0}},
+    {kind: "spring", spring: {velocity: 101}}, {kind: "spring", spring: {mass: 21}},
+    {kind: "spring", spring: {stiffness: 2001}}, {kind: "spring", spring: {}, params: [0, 0, 1, 1]}]) {
+    assert.equal(parse({}, {animations: [{...axis, keyframes: [{at: 0, value: 0, easing}]}]}).success, false);
+  }
+  for (const patch of [{target_object_id: "obj"}, {target_text_part_id: "line"}, {property: "transform.position"},
+    {property: "camera.zoom"}, {wiggle: {frequency: 0, amplitude: 1}}, {wiggle: {frequency: 1, amplitude: 501}}]) {
+    assert.equal(parse({animations: [{...pan, ...patch}]}).success, false);
+  }
+  assert.equal(parse({animations: [pan, pan]}).success, false);
+  assert.equal(parse({perspective: 100}).success, false);
+  assert.equal(parse({}, {animations: [pan]}).success, false);
+  assert.equal(parse({}, {velocity_blur: 1.01}).success, false);
+  for (const parent_clip_id of ["clp", "missing"]) assert.equal(parse({}, {parent_clip_id}).success, false);
+  const follower = {...clip, clip_id: "other", parent_clip_id: "clp"};
+  assert.equal(videoSpecSchema.safeParse({...spec, tracks: [{...spec.tracks[0],
+    clips: [follower, {...clip, parent_clip_id: "other"}]}]}).success, false);
+});

@@ -1566,6 +1566,8 @@ const zh: Resources = {
       insertProgramDone: "已添加动效",
       setLayerOrder: "正在调整图层顺序…",
       setLayerOrderDone: "已调整图层顺序",
+      setCamera: "正在调整镜头…",
+      setCameraDone: "已调整镜头",
       animateObject: "正在编排关键帧动效…",
       animateObjectDone: "已更新关键帧动效",
       setMask: "正在设置几何蒙版…",

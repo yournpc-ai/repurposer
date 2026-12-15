@@ -33,6 +33,7 @@ from app.editing.schemas import (
     Animation,
     AudioObject,
     BlendMode,
+    CameraTrack,
     ChromaKey,
     Clip,
     ClipSource,
@@ -47,6 +48,8 @@ from app.editing.schemas import (
     MatteMode,
     ProgramObject,
     SpeechObject,
+    SpringParams,
+    WiggleParams,
     TimeRange,
     Track,
     Transform,
@@ -72,13 +75,16 @@ EASING_PRESETS: dict[str, Easing] = {
     "ease_in": Easing(kind="cubic_bezier", params=(0.42, 0.0, 1.0, 1.0)),
     "ease_out": Easing(kind="cubic_bezier", params=(0.16, 1.0, 0.3, 1.0)),
     "ease_in_out": Easing(kind="cubic_bezier", params=(0.42, 0.0, 0.58, 1.0)),
-    "spring_soft": Easing(kind="cubic_bezier", params=(0.22, 1.25, 0.36, 1.0)),
+    "spring": Easing(kind="spring", spring=SpringParams()),
+    "spring_snappy": Easing(kind="spring", spring=SpringParams(stiffness=280, damping=24)),
+    "spring_smooth": Easing(kind="spring", spring=SpringParams(stiffness=140, damping=20)),
+    "spring_bouncy": Easing(kind="spring", spring=SpringParams(stiffness=260, damping=14)),
 }
 
 
 def resolve_easing(spec: str | list[float] | tuple[float, float, float, float] | None) -> Easing:
     if spec is None:
-        return Easing(kind="ease_out" if False else "linear")
+        return EASING_PRESETS["linear"]
     if isinstance(spec, str):
         preset = EASING_PRESETS.get(spec)
         if preset is None:
@@ -91,7 +97,48 @@ def resolve_easing(spec: str | list[float] | tuple[float, float, float, float] |
     raise ValueError("Easing must be a named preset or [x1, y1, x2, y2].")
 
 
-def _snap_local_ticks(seconds: float, content: CompositionContent, max_ticks: int) -> int:
+def _key_easing(raw: dict[str, Any]) -> Easing:
+    if raw.get("spring_params") is not None:
+        return Easing(kind="spring", spring=SpringParams.model_validate(raw["spring_params"]))
+    return resolve_easing(raw.get("bezier") or raw.get("easing"))
+
+
+def build_camera_track(
+    content: CompositionContent, shots: list[dict[str, Any]], *, perspective: float = 1200,
+    wiggle: WiggleParams | None = None, wiggle_seconds: tuple[float, float] | None = None,
+) -> CameraTrack:
+    """Resolve normalized focal points once, before compiling absolute project ticks."""
+    settings = content.settings
+    rate = settings.timebase
+    shots = sorted(shots, key=lambda shot: shot["at_seconds"])
+    if not shots:
+        shots = [{"at_seconds": 0}]
+    elif shots[0]["at_seconds"] > 0:
+        # A single destination implicitly starts from the neutral wide shot.
+        shots.insert(0, {**{k: shots[0].get(k) for k in ("easing", "spring_params", "bezier")}, "at_seconds": 0})
+    state = {"zoom": 1.0, "focus_xy": (0.5, 0.5), "rotation": 0.0, "rotate_x": 0.0, "rotate_y": 0.0}
+    curves: dict[str, list[Keyframe]] = {}
+    for shot in shots:
+        at = seconds_to_ticks(shot["at_seconds"], rate)
+        state.update({k: shot[k] for k in state if shot.get(k) is not None})
+        x, y = state["focus_xy"]
+        zoom = state["zoom"]
+        # Pan precedes the camera rotations, so a centered focus remains centered under tilt.
+        pan = ((0.5 - x) * settings.width * zoom, (0.5 - y) * settings.height * zoom)
+        easing = _key_easing(shot)
+        for prop in ("zoom", "pan", "rotation", "rotate_x", "rotate_y"):
+            value = pan if prop == "pan" else state[prop]
+            curves.setdefault(prop, []).append(Keyframe(at=at, value=value, easing=easing))
+    window = tuple(seconds_to_ticks(t, rate) for t in wiggle_seconds) if wiggle_seconds else None
+    return CameraTrack(perspective=perspective, animations=[
+        Animation(animation_id=f"camera_{prop}", target_object_id="camera", property=f"camera.{prop}",
+                  keyframes=keys, wiggle=wiggle if prop == "pan" else None,
+                  wiggle_range=window if prop == "pan" else None)
+        for prop, keys in curves.items()
+    ])
+
+
+def snap_local_ticks(seconds: float, content: CompositionContent, max_ticks: int) -> int:
     settings = content.settings
     raw = seconds_to_ticks(seconds, settings.timebase)
     clamped = max(0, min(max_ticks, raw))
@@ -270,6 +317,11 @@ def build_insert_visual_ops(
     blend_mode: BlendMode = "normal",
     flip_x: bool = False,
     flip_y: bool = False,
+    rotate_x: float = 0.0,
+    rotate_y: float = 0.0,
+    perspective: float = 1200.0,
+    parent_clip_id: str | None = None,
+    velocity_blur: float = 0.0,
     corner_pin: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
     opacity: float = 1.0,
     layer: str = "below_captions",
@@ -285,7 +337,7 @@ def build_insert_visual_ops(
 ) -> tuple[list[Any], dict[str, Any]]:
     settings = content.settings
     rate = settings.timebase
-    start = _snap_local_ticks(start_seconds, content, max(seconds_to_ticks(start_seconds, rate), 0))
+    start = snap_local_ticks(start_seconds, content, max(seconds_to_ticks(start_seconds, rate), 0))
     end = seconds_to_ticks(end_seconds, rate)
     # Frame-align end cleanly
     end = frames_to_ticks(
@@ -356,7 +408,8 @@ def build_insert_visual_ops(
         )
     crop_obj = CropBox(**crop) if crop is not None else None
     pin_tuple = tuple((float(p[0]), float(p[1])) for p in corner_pin) if corner_pin is not None else None
-    transform = Transform(flip_x=flip_x, flip_y=flip_y, corner_pin=pin_tuple)  # type: ignore[arg-type]
+    transform = Transform(flip_x=flip_x, flip_y=flip_y, corner_pin=pin_tuple,
+                          rotate_x=rotate_x, rotate_y=rotate_y, perspective=perspective)
     origin_val = source_meta.get("origin")
     origin_kind = origin_val.get("kind") if isinstance(origin_val, dict) else origin_val
     is_web_image = not is_video and bool(
@@ -483,6 +536,8 @@ def build_insert_visual_ops(
         range=TimeRange(start=start, end=end),
         scene_id=scene.scene_id if scene else None,
         source=clip_source,
+        parent_clip_id=parent_clip_id,
+        velocity_blur=velocity_blur,
         object=obj,
         playback_rate=playback_rate,
         preserve_pitch=preserve_pitch,
@@ -531,6 +586,11 @@ def build_update_visual_ops(
     flip_y: bool | None = None,
     corner_pin: list[tuple[float, float]] | tuple[tuple[float, float], ...] | None = None,
     clear_corner_pin: bool = False,
+    rotate_x: float | None = None,
+    rotate_y: float | None = None,
+    perspective: float | None = None,
+    parent_clip_id: str | None = None,
+    velocity_blur: float | None = None,
     opacity: float | None = None,
     muted: bool | None = None,
     gain_db: float | None = None,
@@ -566,7 +626,10 @@ def build_update_visual_ops(
             raise ValueError("post_process_bypass is not supported on adjustment layers.")
         obj.post_process_bypass = post_process_bypass
         changed.append("post_process_bypass")
-    tf_updates: dict[str, Any] = {}
+    tf_updates: dict[str, Any] = {
+        k: v for k, v in (("rotate_x", rotate_x), ("rotate_y", rotate_y), ("perspective", perspective))
+        if v is not None
+    }
     if x is not None:
         tf_updates["x"] = x
     if y is not None:
@@ -620,9 +683,15 @@ def build_update_visual_ops(
         if audio_trail_seconds is not None:
             obj.audio_trail_seconds = audio_trail_seconds
         changed.append("audio")
+    clip_updates = {}
+    if parent_clip_id is not None:
+        clip_updates["parent_clip_id"] = parent_clip_id or None
+    if velocity_blur is not None:
+        clip_updates["velocity_blur"] = velocity_blur
+    changed.extend(clip_updates)
     if not changed:
         raise ValueError("Specify at least one visual property to update.")
-    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj)], {
+    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, object=obj, **clip_updates)], {
         "clip_id": clip.clip_id,
         "updated_fields": changed,
     }
@@ -724,6 +793,33 @@ def build_set_layer_order_ops(
     return ops, receipt
 
 
+def _wiggle_base(content: CompositionContent, obj: Any, prop: str) -> float | tuple[float, float]:
+    if prop == "transform.position":
+        return (0.0, 0.0)
+    if prop.startswith("transform.corner_"):
+        corner = prop[-2:]
+        if obj.transform.corner_pin:
+            return obj.transform.corner_pin[("tl", "tr", "br", "bl").index(corner)]
+        # Same unpinned corners as the HTML layer, in normalized canvas space.
+        box = obj.layout
+        return (
+            (box.x + (box.width if corner[1] == "r" else 0)) / content.settings.width,
+            (box.y + (box.height if corner[0] == "b" else 0)) / content.settings.height,
+        )
+    if prop == "opacity":
+        return obj.opacity
+    family, name = prop.split(".")
+    target = getattr(obj, {"text": "style", "fx": "visual_fx"}.get(family, family), None)
+    if family == "filter":
+        target = getattr(obj, "color_grade", None)
+        if name == "blur":
+            return getattr(obj, "blur_px", 0.0)
+    if prop == "mask.feather":
+        name = "feather_px"
+    defaults = {"audio.gain": 1.0, "path.reveal": 1.0, "mask.progress": 1.0, "color_grade.intensity": 1.0}
+    return getattr(target, name, defaults.get(prop, 0.0))
+
+
 def build_animate_object_ops(
     content: CompositionContent,
     clip: Clip,
@@ -731,6 +827,9 @@ def build_animate_object_ops(
     prop: str,
     mode: str,
     keyframes: list[dict[str, Any]],
+    wiggle: WiggleParams | None = None,
+    delay_seconds: float = 0.0,
+    velocity_blur: float | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     obj = clip.object
     if prop == "audio.gain" and not isinstance(obj, (AudioObject, SpeechObject, VideoObject)):
@@ -758,17 +857,21 @@ def build_animate_object_ops(
     )
 
     if mode == "clear":
-        return [UpdateClip(op="update_clip", clip_id=clip.clip_id, animations=kept_others)], {
+        return [UpdateClip(op="update_clip", clip_id=clip.clip_id, animations=kept_others, velocity_blur=velocity_blur)], {
             "clip_id": clip.clip_id,
             "property": prop,
             "mode": "clear",
             "removed": existing is not None,
         }
 
-    if not keyframes:
-        raise ValueError("Provide at least one keyframe when mode is 'replace' or 'upsert'.")
-
+    if not keyframes and not wiggle:
+        raise ValueError("Provide at least one keyframe or wiggle when replacing or upserting.")
     clip_ticks = clip.range.duration
+    delay_ticks = snap_local_ticks(delay_seconds, content, clip_ticks)
+    if delay_ticks >= clip_ticks:
+        raise ValueError(f"Stagger starts beyond the end of clip {clip.clip_id}.")
+    if not keyframes and not existing:
+        keyframes = [{"at_seconds": 0, "value": _wiggle_base(content, obj, prop)}]
     vec2_props = {
         "transform.position",
         "transform.corner_tl",
@@ -779,18 +882,23 @@ def build_animate_object_ops(
         "mask.size",
     }
     by_at: dict[int, Keyframe] = {}
-    if mode == "upsert" and existing is not None:
+    sample_offset = None
+    if (mode == "upsert" or not keyframes) and existing is not None:
+        sample_offset = existing.sample_offset
         for kf in existing.keyframes:
             by_at[kf.at] = copy.deepcopy(kf)
 
     for raw in keyframes:
-        at_tick = _snap_local_ticks(float(raw["at_seconds"]), content, clip_ticks)
+        seconds = float(raw["at_seconds"]) + delay_seconds
+        if delay_seconds and seconds_to_ticks(seconds, content.settings.timebase) > clip_ticks:
+            raise ValueError(f"Staggered keyframe exceeds the duration of clip {clip.clip_id}.")
+        at_tick = snap_local_ticks(seconds, content, clip_ticks) + (sample_offset or 0)
         val = raw["value"]
         if prop in vec2_props:
             if not isinstance(val, (list, tuple)) or len(val) != 2:
                 raise ValueError(f"{prop} requires [x, y] pair values.")
             parsed_val: Any = (float(val[0]), float(val[1]))
-        elif prop == "text.color":
+        elif prop in {"text.color", "text.stroke_color"}:
             if not isinstance(val, str) or not val.startswith("#") or len(val) != 7:
                 raise ValueError("text.color requires '#RRGGBB' hex color strings.")
             parsed_val = val.upper()
@@ -807,7 +915,7 @@ def build_animate_object_ops(
                 raise ValueError(f"{prop} requires a numeric scalar value.") from exc
             if not math.isfinite(parsed_val):
                 raise ValueError(f"{prop} requires a finite numeric scalar value.")
-        by_at[at_tick] = Keyframe(at=at_tick, value=parsed_val, easing=resolve_easing(raw.get("easing")))
+        by_at[at_tick] = Keyframe(at=at_tick, value=parsed_val, easing=_key_easing(raw))
 
     sorted_kfs = [by_at[t] for t in sorted(by_at)]
     anim_id = (
@@ -815,15 +923,24 @@ def build_animate_object_ops(
         if existing is not None
         else f"anim_{uuid5(NAMESPACE_URL, f'{clip.clip_id}:{prop}').hex[:12]}"
     )
+    window = None
+    if wiggle and delay_seconds:
+        offset = sample_offset or 0
+        window = (delay_ticks + offset, clip_ticks + offset)
+    elif not wiggle and mode == "upsert" and existing:
+        wiggle, window = existing.wiggle, existing.wiggle_range
     new_anim = Animation(
         animation_id=anim_id,
         target_object_id=obj.object_id,
         property=prop,  # type: ignore[arg-type]
         keyframes=sorted_kfs,
+        sample_offset=sample_offset,
+        wiggle=wiggle,
+        wiggle_range=window,
     )
     all_anims = [*kept_others, new_anim]
     rate = content.settings.timebase
-    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, animations=all_anims)], {
+    return [UpdateClip(op="update_clip", clip_id=clip.clip_id, animations=all_anims, velocity_blur=velocity_blur)], {
         "clip_id": clip.clip_id,
         "animation_id": anim_id,
         "property": prop,
@@ -986,13 +1103,13 @@ def build_set_mask_ops(
         ease_out = EASING_PRESETS["ease_out"]
         ease_io = EASING_PRESETS["ease_in_out"]
         if wi > 0:
-            t_in = _snap_local_ticks(wi, content, clip_ticks)
+            t_in = snap_local_ticks(wi, content, clip_ticks)
             if t_in <= 0:
                 raise ValueError("wipe_in_seconds is too short to span one frame.")
             kfs_by_at[0] = Keyframe(at=0, value=0.0, easing=ease_out)
             kfs_by_at[t_in] = Keyframe(at=t_in, value=1.0, easing=Easing(kind="linear"))
         if wo > 0:
-            t_out_start = _snap_local_ticks(clip_dur_s - wo, content, clip_ticks)
+            t_out_start = snap_local_ticks(clip_dur_s - wo, content, clip_ticks)
             if t_out_start >= clip_ticks:
                 raise ValueError("wipe_out_seconds is too short to span one frame.")
             if 0 not in kfs_by_at:
@@ -1366,7 +1483,7 @@ def build_insert_adjustment_ops(
 ) -> tuple[list[Any], dict[str, Any]]:
     settings = content.settings
     rate = settings.timebase
-    start = _snap_local_ticks(start_seconds, content, max(seconds_to_ticks(start_seconds, rate), 0))
+    start = snap_local_ticks(start_seconds, content, max(seconds_to_ticks(start_seconds, rate), 0))
     end = frames_to_ticks(
         ticks_to_frames(seconds_to_ticks(end_seconds, rate), rate, settings.fps.num, settings.fps.den),
         rate,

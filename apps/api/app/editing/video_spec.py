@@ -59,6 +59,8 @@ def _compile_easing(easing: Easing) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": easing.kind}
     if easing.params is not None:
         out["params"] = list(easing.params)
+    if easing.spring is not None:
+        out["spring"] = easing.spring.model_dump(mode="json")
     return out
 
 
@@ -83,6 +85,8 @@ def _compile_animation(
                 "easing": _compile_easing(kf.easing),
             }
         )
+    offset = anim.sample_offset or 0
+    offset_frames = _quantize_frames(abs(offset), content) * (-1 if offset < 0 else 1)
     animation_id = (
         anim.animation_id if text_part_id is None else f"{anim.animation_id}:{text_part_id}"
     )
@@ -92,6 +96,10 @@ def _compile_animation(
         "target_text_part_id": text_part_id,
         "property": anim.property,
         "keyframes": keyframes,
+        **({"sample_offset": offset_frames} if offset_frames else {}),
+        **({"wiggle": anim.wiggle.model_dump(mode="json")} if anim.wiggle else {}),
+        **({"wiggle_range": [_quantize_frames(t + shift, content) for t in anim.wiggle_range]}
+           if anim.wiggle_range else {}),
     }
 
 
@@ -496,7 +504,7 @@ def _compile_derived_caption(
             "source": None,
             "object": _compile_object(clip.model_copy(update={"object": cue_object})),
             "animations": [],
-            **clip.model_dump(mode="json", include={"primitives"}),
+            **clip.model_dump(mode="json", include={"primitives", "parent_clip_id", "velocity_blur"}),
         })
         previous_end = end
     if not compiled:
@@ -523,7 +531,7 @@ def _compile_clip(
         "source": None,
         "object": _compile_object(clip),
         "animations": _compile_animations(clip, content),
-        **clip.model_dump(mode="json", include={"primitives", "source_time_curve"}),
+        **clip.model_dump(mode="json", include={"primitives", "source_time_curve", "parent_clip_id", "velocity_blur"}),
         **(
             {
                 "playback_rate": clip.playback_rate,
@@ -805,6 +813,7 @@ def compile_video_spec(
             f"the timeline has {total_frames}. Shorten the work before production."
         )
     tracks = []
+    cue_parents: dict[str, str] = {}
     for track in content.timeline.tracks:
         clips = []
         for clip in sorted(track.clips, key=lambda item: item.range.start):
@@ -815,7 +824,11 @@ def compile_video_spec(
                 and clip.object.caption.state == "derived"
                 and clip.object.caption.alignment != "faster-whisper-script-v1"
             ):
-                clips.extend(_compile_derived_caption(clip, content, speech_media))
+                cues = _compile_derived_caption(clip, content, speech_media)
+                # Every cue shares the same static layout and transform. The original
+                # clip ID no longer exists on the wire, so bind followers to one cue.
+                cue_parents[clip.clip_id] = cues[0]["clip_id"]
+                clips.extend(cues)
             else:
                 clips.append(_compile_clip(clip, content, snapshots, speech_media))
         tracks.append(
@@ -830,6 +843,10 @@ def compile_video_spec(
     from app.editing.transitions import transition_windows
     transitions = transition_windows(content, snapshots)
     by_id = {clip["clip_id"]: clip for track in tracks for clip in track["clips"]}
+    if cue_parents:
+        for compiled in by_id.values():
+            if compiled.get("parent_clip_id") in cue_parents:
+                compiled["parent_clip_id"] = cue_parents[compiled["parent_clip_id"]]
     clip_by_id_raw = {c.clip_id: c for track in content.timeline.tracks for c in track.clips}
     for transition in transitions:
         cut = transition["cut_frame"]
@@ -853,6 +870,11 @@ def compile_video_spec(
             wanted_start = incoming["source"]["start_frame"] - (max(1, round(before * incoming.get("playback_rate", 1.0))) if before else 0)
             incoming["source"]["start_frame"] = max(0, wanted_start)
         for animation in incoming["animations"]:
+            if "wiggle" in animation and "wiggle_range" not in animation:
+                length = incoming["end_frame"] - incoming["start_frame"] - before
+                animation["wiggle_range"] = [0, length + animation.get("sample_offset", 0)]
+            if "wiggle_range" in animation:
+                animation["wiggle_range"] = [t + before for t in animation["wiggle_range"]]
             for keyframe in animation["keyframes"]:
                 keyframe["at"] += before
     bindings = {str(b.snapshot_id): b.snapshot_digest for b in content.sources}
@@ -876,6 +898,10 @@ def compile_video_spec(
         **({"style": resolve_style_tokens(settings.style)} if settings.style is not None else {}),
         **({"color_grade": settings.color_grade.model_dump(mode="json")} if settings.color_grade is not None else {}),
         **({"post_process": settings.post_process.model_dump(mode="json")} if settings.post_process is not None else {}),
+        **({"camera": {
+            "perspective": content.camera.perspective,
+            "animations": [_compile_animation(a, content) for a in content.camera.animations],
+        }} if content.camera else {}),
         **({"rhythm": rhythm} if rhythm is not None else {}),
         "sample_rate": settings.sample_rate,
         "duration_frames": total_frames,

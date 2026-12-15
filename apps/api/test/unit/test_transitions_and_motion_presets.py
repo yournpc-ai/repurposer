@@ -1,4 +1,4 @@
-"""Unit tests for the 13 Golden Transitions, 14 Motion Presets, and 3 Speed Ramp Presets."""
+"""Unit tests for the 13 Golden Transitions, 10 Motion Presets, and 3 Speed Ramp Presets."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import pytest
 from pydantic import ValidationError
 
 from app.catalog.search import SearchArgs, TOOLS, search_catalog
-from app.chat.editor import AnimateObjectArgs, SetClipSpeedArgs
+from app.chat.editor import AnimateObjectArgs, InsertVisualArgs, SetClipSpeedArgs, SetMaskArgs, SetTransitionArgs
+from app.editing.advanced_ops import build_animate_object_ops
 from app.editing.edits import apply_ops
 from app.editing.motion_presets import (
     MOTION_PRESET_CATALOG,
@@ -209,9 +210,12 @@ def test_search_transition_catalog_filters_and_ranking():
 
 
 @pytest.mark.parametrize("clip_seconds", [3.0, 0.25])
-def test_all_14_motion_presets_compile_and_pass_validation(clip_seconds: float):
+def test_all_10_motion_presets_compile_and_pass_validation(clip_seconds: float):
     schema_presets = set(get_args(MotionPresetId))
-    assert len(schema_presets) == 14
+    assert schema_presets == {
+        "spring_pop", "float_3d_in", "slide_blur_in", "scale_reveal", "curtain_reveal",
+        "focus_rack_in", "ken_burns_in", "ken_burns_out", "handheld_wiggle", "beat_punch",
+    }
     assert set(MOTION_PRESET_CATALOG.keys()) == schema_presets
 
     base = _two_clip_content(clip_seconds=clip_seconds)
@@ -223,21 +227,24 @@ def test_all_14_motion_presets_compile_and_pass_validation(clip_seconds: float):
     }
 
     for preset_id in sorted(schema_presets):
-        target_clip = txt_clip if preset_id == "tracking_expand" else img_clip
-        ops, extra = compile_motion_preset_ops(base, target_clip, preset_id=preset_id, intensity=1.1)
-        assert len(ops) == 1
-        assert extra["preset_id"] == preset_id
-        assert extra["keyframe_count"] >= 2
-        updated = apply_ops(base, ops, {})
-        updated_clip = updated.timeline.tracks[1 if preset_id == "tracking_expand" else 0].clips[0]
-        assert len(updated_clip.animations) == len(extra["compiled_properties"])
-        if preset_id == "curtain_reveal":
-            assert updated_clip.object.mask is not None
-            assert updated_clip.object.mask.shape == "linear_wipe"
-        if preset_id == "mask_rise":
-            assert updated_clip.object.mask is not None
-            assert updated_clip.object.mask.shape == "rect"
-        validate_content(updated, snapshots)
+        for track, target_clip in enumerate((img_clip, txt_clip)):
+            ops, extra = compile_motion_preset_ops(base, target_clip, preset_id=preset_id, intensity=1.1)
+            assert len(ops) == 1
+            assert extra["preset_id"] == preset_id
+            assert extra["keyframe_count"] >= 2
+            updated = apply_ops(base, ops, {})
+            clip = updated.timeline.tracks[track].clips[0]
+            assert len(clip.animations) == len(extra["compiled_properties"])
+            if preset_id == "curtain_reveal":
+                assert clip.object.mask is not None
+                assert clip.object.mask.shape == "linear_wipe"
+            if preset_id == "handheld_wiggle":
+                assert all(a.wiggle and len(a.keyframes) == 1 for a in clip.animations)
+            if preset_id in {"slide_blur_in", "beat_punch"}:
+                assert clip.velocity_blur > 0
+            if preset_id in {"spring_pop", "float_3d_in", "slide_blur_in", "beat_punch", "curtain_reveal"}:
+                assert any(a.keyframes[0].easing.kind == "spring" for a in clip.animations)
+            validate_content(updated, snapshots)
 
 
 @pytest.mark.parametrize("with_transition", [False, True])
@@ -260,9 +267,52 @@ def test_all_3_speed_ramp_presets_compile_and_pass_validation(with_transition: b
         validate_content(updated, snapshots)
 
 
+def test_custom_curves_wiggle_and_stagger_use_the_local_clip_clock():
+    content = _two_clip_content()
+    clip = content.timeline.tracks[0].clips[0]
+    args = AnimateObjectArgs(clip_ids=["clp_a", "clp_b"], stagger_seconds=0.2,
+        property="transform.rotate_y", keyframes=[
+            {"at_seconds": 0, "value": -20, "spring_params": {"velocity": 3}},
+            {"at_seconds": 1, "value": 5, "bezier": [0.16, 1, 0.3, 1]},
+            {"at_seconds": 2, "value": 0},
+        ])
+    keys = [k.model_dump() for k in args.keyframes]
+    ops, _ = build_animate_object_ops(content, clip, prop=args.property, mode=args.mode,
+                                      keyframes=keys, delay_seconds=args.stagger_seconds)
+    animation = ops[0].animations[0]
+    assert [k.at for k in animation.keyframes] == [120, 720, 1320]
+    first, second, _ = animation.keyframes
+    assert first.easing.spring.velocity == 3 and first.easing.spring.stiffness == 180
+    assert second.easing.params == (0.16, 1, 0.3, 1)
+    with pytest.raises(ValueError, match="Staggered keyframe"):
+        build_animate_object_ops(content, clip, prop=args.property, mode=args.mode, keyframes=keys, delay_seconds=2)
+
+    args = AnimateObjectArgs(clip_id=clip.clip_id, property="transform.position", wiggle={"frequency": 2, "amplitude": 5})
+    ops, _ = build_animate_object_ops(content, clip, prop=args.property, mode=args.mode, keyframes=[], wiggle=args.wiggle)
+    noise = ops[0].animations[0]
+    assert noise.keyframes[0].value == (0, 0) and noise.wiggle.seed == 1
+    ops, _ = compile_motion_preset_ops(content, clip, preset_id="beat_punch", delay_seconds=0.2)
+    before, beat, after = ops[0].animations[0].keyframes
+    assert before.easing.kind == "hold" and before.value == after.value < beat.value
+    assert beat.at == 120 and beat.easing.kind == "spring"
+
+
+def test_director_tool_descriptions_cover_their_full_choices():
+    for model, field, choices in (
+        (InsertVisualArgs, "motion_preset", MOTION_PRESET_CATALOG),
+        (AnimateObjectArgs, "preset_id", MOTION_PRESET_CATALOG),
+        (SetTransitionArgs, "kind", TRANSITION_CATALOG),
+        (SetMaskArgs, "shape", get_args(SetMaskArgs.model_fields["shape"].annotation)),
+    ):
+        description = model.model_json_schema()["properties"][field]["description"]
+        assert all(name in description for name in choices)
+    with pytest.raises(ValidationError, match="distinct"):
+        AnimateObjectArgs(clip_ids=["a", "a"], preset_id="spring_pop")
+
+
 def test_animate_and_speed_args_validation():
-    preset_args = AnimateObjectArgs(clip_id="clp_a", preset_id="mask_rise", intensity=1.2)
-    assert preset_args.preset_id == "mask_rise"
+    preset_args = AnimateObjectArgs(clip_id="clp_a", preset_id="float_3d_in", intensity=1.2)
+    assert preset_args.preset_id == "float_3d_in"
 
     ramp_args = SetClipSpeedArgs(clip_id="clp_va", ramp_preset="ramp_beat_dip", intensity=1.1)
     assert ramp_args.ramp_preset == "ramp_beat_dip"
@@ -296,5 +346,5 @@ async def test_catalog_search_dispatches_transitions_motions_and_speed_ramps():
     }
     assert mp_res["items"][0]["usage"]["tool"] == "set_clip_speed"
 
-    direct = search_motion_preset_catalog(query="apple baseline mask")
-    assert direct["items"][0]["id"] == "mask_rise"
+    direct = search_motion_preset_catalog(query="apple tilt 3d")
+    assert direct["items"][0]["id"] == "float_3d_in"

@@ -59,6 +59,7 @@ def _kf_summary(kf: Any, timebase: int, fps_num: int, fps_den: int) -> dict[str,
         "at_frame": ticks_to_frames(kf.at, timebase, fps_num, fps_den),
         "value": list(kf.value) if isinstance(kf.value, tuple) else kf.value,
         "easing": kf.easing.kind,
+        **({"spring": kf.easing.spring.model_dump()} if kf.easing.spring else {}),
     }
 
 
@@ -78,6 +79,7 @@ def _clip_summary(
         "clip": clip.model_dump(mode="json"),
         "linked_group_id": clip.linked_group_id,
         "object_id": clip.object.object_id,
+        **clip.model_dump(mode="json", include={"parent_clip_id", "velocity_blur"}),
         "object_kind": clip.object.kind,
         "track_id": track_id,
         "track_role": track_role,
@@ -94,6 +96,7 @@ def _clip_summary(
             {
                 "animation_id": anim.animation_id,
                 "property": anim.property,
+                **anim.model_dump(mode="json", include={"wiggle", "wiggle_range", "sample_offset"}),
                 "text_part": anim.text_part.kind if anim.text_part is not None else None,
                 "keyframes": [
                     _kf_summary(kf, timebase, fps_num, fps_den) for kf in anim.keyframes
@@ -448,6 +451,7 @@ def storyboard_payload(
             "fps": fps_num / fps_den,
             "background": settings.background,
         },
+        **({"camera": content.camera.model_dump(mode="json")} if content.camera else {}),
         "duration_seconds": timeline_duration(content) / timebase,
         "music": music_summary,
         "audio_windows": audio_windows,

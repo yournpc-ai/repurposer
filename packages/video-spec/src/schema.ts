@@ -34,12 +34,18 @@ const cornerPinSchema = z.tuple([
   cornerPointSchema,
 ]);
 
+const tilt = z.number().finite().min(-180).max(180);
+const perspective = z.number().finite().min(200).max(5000);
+
 const transformSchema = z
   .object({
     x: z.number().finite(),
     y: z.number().finite(),
     scale: z.number().finite().positive(),
     rotation: z.number().finite(),
+    rotate_x: tilt.optional(),
+    rotate_y: tilt.optional(),
+    perspective: perspective.optional(),
     origin: z.enum(["center", "top_left"]),
     flip_x: z.boolean().optional(),
     flip_y: z.boolean().optional(),
@@ -530,9 +536,23 @@ const objectSchema = z.discriminatedUnion("kind", [
   audioObjectSchema,
 ]);
 
+export const springParamsSchema = z.object({
+  stiffness: z.number().finite().min(1).max(2000).default(180),
+  damping: z.number().finite().min(0.1).max(500).default(20),
+  mass: z.number().finite().min(0.1).max(20).default(1),
+  velocity: z.number().finite().min(-100).max(100).default(0),
+}).strict();
+
+export const wiggleParamsSchema = z.object({
+  seed: z.number().int().min(0).max(2147483647).default(1),
+  frequency: z.number().finite().min(0.05).max(30),
+  amplitude: z.number().finite().min(0).max(500),
+}).strict();
+
 const easingSchema = z
   .object({
-    kind: z.enum(["linear", "hold", "cubic_bezier"]),
+    kind: z.enum(["linear", "hold", "cubic_bezier", "spring"]),
+    spring: springParamsSchema.optional(),
     params: z.tuple([
       z.number().finite(),
       z.number().finite(),
@@ -542,6 +562,9 @@ const easingSchema = z
   })
   .strict()
   .superRefine((easing, ctx) => {
+    if ((easing.kind === "spring") !== !!easing.spring) {
+      ctx.addIssue({ code: "custom", message: "spring parameters belong exclusively to spring easing" });
+    }
     if (easing.kind === "cubic_bezier" && !easing.params) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "cubic_bezier requires params" });
     }
@@ -574,6 +597,7 @@ const holdOnlyTextProperties = new Set([
 const stringTextProperties = new Set(["text.color", "text.stroke_color"]);
 
 const vec2Properties = new Set([
+  "camera.pan",
   "transform.position",
   "transform.corner_tl",
   "transform.corner_tr",
@@ -593,6 +617,13 @@ const animationSchema = z
       "transform.position",
       "transform.scale",
       "transform.rotation",
+      "transform.rotate_x",
+      "transform.rotate_y",
+      "camera.zoom",
+      "camera.pan",
+      "camera.rotation",
+      "camera.rotate_x",
+      "camera.rotate_y",
       "transform.corner_tl",
       "transform.corner_tr",
       "transform.corner_br",
@@ -621,13 +652,28 @@ const animationSchema = z
       "audio.gain",
     ]),
     keyframes: z.array(keyframeSchema).min(1),
+    wiggle: wiggleParamsSchema.optional(),
+    sample_offset: z.number().int().optional(),
+    wiggle_range: z.tuple([z.number().int().nonnegative(), z.number().int().positive()]).optional(),
   })
   .strict()
   .superRefine((animation, ctx) => {
     const holdOnly = holdOnlyTextProperties.has(animation.property);
     const expectsString = stringTextProperties.has(animation.property);
     const expectsVec2 = vec2Properties.has(animation.property);
+    if (expectsString && animation.wiggle)
+      ctx.addIssue({ code: "custom", message: "wiggle requires a numeric property" });
+    if (animation.wiggle_range && (!animation.wiggle || animation.wiggle_range[0] >= animation.wiggle_range[1]))
+      ctx.addIssue({ code: "custom", message: "wiggle_range requires wiggle and a positive frame window" });
+    const times = new Set<number>();
     animation.keyframes.forEach((keyframe, index) => {
+      if (times.has(keyframe.at))
+        ctx.addIssue({ code: "custom", path: ["keyframes", index, "at"], message: "Duplicate keyframe" });
+      times.add(keyframe.at);
+      if (animation.property === "camera.zoom" && typeof keyframe.value === "number" && keyframe.value <= 0)
+        ctx.addIssue({ code: "custom", path: ["keyframes", index], message: "camera.zoom must be positive" });
+      if (/(rotate_x|rotate_y)$/.test(animation.property) && typeof keyframe.value === "number" && Math.abs(keyframe.value) > 180)
+        ctx.addIssue({ code: "custom", path: ["keyframes", index], message: "Tilt must stay in [-180, 180]" });
       const validShape = expectsString
         ? typeof keyframe.value === "string"
         : expectsVec2
@@ -811,9 +857,25 @@ const primitives = z.object({
     aperture: finite.nonnegative(), color: hexColor.optional() }).strict().optional(),
 }).strict();
 
+export const cameraTrackSchema = z.object({
+  perspective: perspective.default(1200),
+  animations: z.array(animationSchema),
+}).strict().superRefine((camera, ctx) => {
+  const properties = new Set<string>();
+  camera.animations.forEach((a, i) => {
+    if (a.target_object_id !== "camera" || a.target_text_part_id !== null ||
+        !a.property.startsWith("camera.") || properties.has(a.property))
+      ctx.addIssue({ code: "custom", path: ["animations", i], message: "Expected a unique camera property on camera" });
+    properties.add(a.property);
+  });
+});
+
 const clipSchema = z
   .object({
     clip_id: z.string().min(1),
+    // Compiled caption IDs can include a generated cue suffix.
+    parent_clip_id: z.string().min(1).optional(),
+    velocity_blur: z.number().finite().min(0).max(1).optional(),
     start_frame: z.number().int().nonnegative(),
     end_frame: z.number().int().positive(),
     scene_id: z.string().min(1).nullable(),
@@ -877,7 +939,11 @@ const clipSchema = z
     if (["text", "shape"].includes(clip.object.kind) && clip.source) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "native objects take no media source" });
     }
+    if (clip.object.kind === "audio" && (clip.parent_clip_id || clip.velocity_blur))
+      ctx.addIssue({ code: "custom", message: "Parenting and velocity blur require visual clips" });
     clip.animations.forEach((animation, index) => {
+      if (animation.property.startsWith("camera."))
+        ctx.addIssue({ code: "custom", path: ["animations", index], message: "Camera animations belong on camera" });
       if (animation.property !== "path.reveal") return;
       if (clip.object.kind !== "shape" || clip.object.shape !== "path" || !clip.object.path) {
         ctx.addIssue({
@@ -1006,6 +1072,7 @@ export const videoSpecSchema = z
     style: videoStyleSchema.optional(),
     color_grade: colorGradeSchema.optional(),
     post_process: postProcessSchema.optional(),
+    camera: cameraTrackSchema.optional(),
     rhythm: rhythmSchema.optional(),
     sample_rate: z.number().int().positive(),
     duration_frames: z.number().int().positive(),
@@ -1041,6 +1108,23 @@ export const videoSpecSchema = z
       if (object.kind === "program" && object.asset_ids?.some(id => !Object.hasOwn(spec.program_assets ?? {}, id)))
         ctx.addIssue({code:"custom", path:["program_assets"], message:"Program image IDs must resolve to pinned assets"});
     }
+    const visual = new Map(spec.tracks.filter(t => t.kind === "visual").flatMap(t =>
+      t.clips.filter(c => c.object.kind !== "audio").map(c => [c.clip_id, c] as const)));
+    const checked = new Set<string>();
+    for (const clip of visual.values()) {
+      let cursor: typeof clip | undefined = clip;
+      const path = new Set<string>();
+      while (cursor?.parent_clip_id && !checked.has(cursor.clip_id)) {
+        if (path.has(cursor.clip_id)) {
+          ctx.addIssue({ code: "custom", message: "parent_clip_id cycle at " + cursor.clip_id });
+          break;
+        }
+        path.add(cursor.clip_id);
+        cursor = visual.get(cursor.parent_clip_id);
+        if (!cursor) ctx.addIssue({ code: "custom", message: "parent_clip_id must identify a visual clip" });
+      }
+      for (const id of path) checked.add(id);
+    }
     const sourceFrame = (tick: number) => ticksToFrames(tick, SOURCE_TICKS_PER_SECOND, spec.fps.num, spec.fps.den);
     spec.tracks.forEach((track, ti) => track.clips.forEach((clip, ci) => {
       const curve = clip.source_time_curve;
@@ -1062,6 +1146,9 @@ export type VideoColorGrade = z.infer<typeof colorGradeSchema>;
 export type VideoPostProcess = z.infer<typeof postProcessSchema>;
 export type VideoVisualMask = z.infer<typeof visualMaskSchema>;
 export type VideoVisualFx = z.infer<typeof visualFxSchema>;
+export type SpringParams = z.infer<typeof springParamsSchema>;
+export type WiggleParams = z.infer<typeof wiggleParamsSchema>;
+export type CameraTrack = z.infer<typeof cameraTrackSchema>;
 export type VideoSpec = z.infer<typeof videoSpecSchema>;
 export type VideoClip = VideoSpec["tracks"][number]["clips"][number];
 export type VideoAnimation = VideoClip["animations"][number];

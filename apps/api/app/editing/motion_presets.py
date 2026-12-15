@@ -1,11 +1,4 @@
-"""Curated 80/20 Final Cut Pro / Montage 12-Motion Preset library & pure compiler.
-
-Every motion preset compiles deterministically into standard atomic ``Animation``
-keyframes (and ``VisualMask`` for ``curtain_reveal``) on the target clip:
-- Zero new render-engine primitives or lock-in: compiled clips stay 100%
-  inspectable and editable via ``animate_object`` / ``set_keyframe``.
-- Discovery metadata never enters ``content_digest`` or ``video-spec``.
-"""
+"""Motion and speed presets compile into ordinary editable clip data."""
 
 from __future__ import annotations
 
@@ -14,6 +7,7 @@ import re
 from typing import Any, Literal
 from uuid import NAMESPACE_URL, uuid5
 
+from app.editing.advanced_ops import EASING_PRESETS, snap_local_ticks
 from app.editing.edits import UpdateClip
 from app.editing.schemas import (
     Animation,
@@ -24,28 +18,23 @@ from app.editing.schemas import (
     Keyframe,
     SourceTimePoint,
     SpeechObject,
-    TextObject,
+    WiggleParams,
     VideoObject,
     VisualMask,
 )
-from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, seconds_to_ticks, ticks_to_frames
+from app.editing.timing import SOURCE_TIMEBASE, frames_to_ticks, ticks_to_frames
 
 MotionPresetId = Literal[
-    "ken_burns_in",
-    "ken_burns_out",
-    "handheld_drift",
-    "beat_punch",
-    "editorial_rise",
-    "mask_rise",
-    "tracking_expand",
-    "spring_pop",
-    "slide_blur_in",
-    "focus_rack_in",
-    "curtain_reveal",
-    "float_idle",
-    "bloom_pulse",
-    "camera_shake",
+    "spring_pop", "float_3d_in", "slide_blur_in", "scale_reveal", "curtain_reveal",
+    "focus_rack_in", "ken_burns_in", "ken_burns_out", "handheld_wiggle", "beat_punch",
 ]
+MOTION_PRESET_DESCRIPTION = (
+    "spring_pop bounces badges into view, float_3d_in lifts tilted UI cards, "
+    "slide_blur_in slides headlines to a sharp stop, scale_reveal fades in understated titles, "
+    "curtain_reveal wipes on charts, focus_rack_in brings products into focus, "
+    "ken_burns_in pushes into stills, ken_burns_out reveals a wider scene, "
+    "handheld_wiggle adds organic camera drift, beat_punch snaps back on a music hit."
+)
 
 SpeedRampPresetId = Literal[
     "ramp_in_slow",
@@ -55,10 +44,10 @@ SpeedRampPresetId = Literal[
 
 MotionCategory = Literal["camera", "entrance", "accent", "speed_ramp"]
 
-_EASE_OUT = Easing(kind="cubic_bezier", params=(0.16, 1.0, 0.3, 1.0))
-_EASE_IN_OUT = Easing(kind="cubic_bezier", params=(0.42, 0.0, 0.58, 1.0))
-_SPRING_SOFT = Easing(kind="cubic_bezier", params=(0.22, 1.25, 0.36, 1.0))
-_LINEAR = Easing(kind="linear")
+_EASE_OUT = EASING_PRESETS["ease_out"]
+_LINEAR = EASING_PRESETS["linear"]
+_SNAPPY = EASING_PRESETS["spring_snappy"]
+_SMOOTH = EASING_PRESETS["spring_smooth"]
 
 MOTION_PRESET_CATALOG: dict[MotionPresetId, dict[str, Any]] = {
     "ken_burns_in": {
@@ -91,16 +80,16 @@ MOTION_PRESET_CATALOG: dict[MotionPresetId, dict[str, Any]] = {
         "tags": ["ken_burns", "zoom_out", "pull", "pan", "camera", "reveal"],
         "properties": ["transform.scale", "transform.position"],
     },
-    "handheld_drift": {
-        "id": "handheld_drift",
-        "name": "Handheld Drift",
+    "handheld_wiggle": {
+        "id": "handheld_wiggle",
+        "name": "Handheld Wiggle",
         "name_zh": "手持呼吸微晃",
         "category": "camera",
         "energy": "subtle",
         "default_duration_seconds": None,
         "moods": ["organic", "authentic", "cinematic", "lifestyle"],
-        "summary": "Subtle figure-8 handheld float with 1.03x safety scale and micro-tilt for organic cinema presence.",
-        "summary_zh": "带 1.03x 防黑边安全缩放的有机手持微晃与轻度倾角，消除僵硬静态感。",
+        "summary": "Seeded handheld sway, micro-tilt and a gentle breathing zoom for documentary footage.",
+        "summary_zh": "模拟自然手持微晃、轻微倾角与呼吸变焦，适合纪实空镜。",
         "use_for": ["Humanizing static B-roll, studio shots, or talking-head frames", "Documentary & vlog realism"],
         "avoid": ["Avoid on dense small-print UI tables where micro-tilt hurts legibility"],
         "tags": ["handheld", "drift", "organic", "camera", "float", "breathing"],
@@ -114,57 +103,42 @@ MOTION_PRESET_CATALOG: dict[MotionPresetId, dict[str, Any]] = {
         "energy": "high",
         "default_duration_seconds": 0.42,
         "moods": ["energetic", "rhythmic", "montage", "bold"],
-        "summary": "Snappy 1.14x impact zoom-snap with subtle highlight bloom settling cleanly back to 1.0x on the beat.",
-        "summary_zh": "在鼓点瞬时放大冲击并伴随轻柔高光，随后快速回弹落稳，卡点感极强。",
+        "summary": "A brief zoom impulse with subtle shutter blur and a snappy spring return on the beat.",
+        "summary_zh": "在鼓点瞬时放大，伴随轻微动态模糊与快速回弹。",
         "use_for": ["Music beat drops and hook cuts", "High-energy montage accent clips"],
         "avoid": ["Avoid on slow calm corporate narration"],
         "tags": ["beat", "punch", "zoom", "drop", "rhythm", "montage", "camera"],
-        "properties": ["transform.scale", "filter.bloom"],
+        "properties": ["transform.scale", "velocity_blur"],
     },
-    "editorial_rise": {
-        "id": "editorial_rise",
-        "name": "Editorial Rise",
-        "name_zh": "优雅浮现",
-        "category": "entrance",
-        "energy": "subtle",
-        "default_duration_seconds": 0.55,
-        "moods": ["editorial", "clean", "luxury", "modern"],
-        "summary": "Crisp upward float-in with smooth opacity fade using Apple/Linear-grade ease-out timing.",
-        "summary_zh": "克制的向上位移淡入与流畅缓出曲线，自带苹果发布会与杂志级高级感。",
-        "use_for": ["Headlines, lower-thirds, UI cards, and callout overlays", "Clean product walkthrough reveals"],
-        "avoid": ["Avoid on ultra-short (<0.3s) flash cuts"],
-        "tags": ["rise", "fade_up", "slide_up", "entrance", "clean", "editorial"],
-        "properties": ["opacity", "transform.position"],
-    },
-    "mask_rise": {
-        "id": "mask_rise",
-        "name": "Mask Rise",
-        "name_zh": "基线遮罩切出",
+    "float_3d_in": {
+        "id": "float_3d_in",
+        "name": "3D Float In",
+        "name_zh": "透视浮卡入场",
         "category": "entrance",
         "energy": "medium",
-        "default_duration_seconds": 0.5,
-        "moods": ["keynote", "apple", "clean", "editorial"],
-        "summary": "Apple/Stripe keynote-grade masked baseline reveal slicing typography or cards sharply up into view.",
-        "summary_zh": "苹果与 Stripe 发布会标配的无形基线遮罩切出，字块与卡片利落滑出画框。",
-        "use_for": ["Hero headlines, section titles, and crisp UI cards", "Modern SaaS/product launch intros"],
-        "avoid": ["Avoid stacking on clips that already carry a circular spotlight mask"],
-        "tags": ["mask", "rise", "keynote", "apple", "baseline", "track_matte", "ae", "entrance"],
-        "properties": ["mask.progress", "transform.position", "opacity"],
+        "default_duration_seconds": 0.8,
+        "moods": ["premium", "tech", "modern"],
+        "summary": "A tilted UI card rises and levels out on a smooth spring.",
+        "summary_zh": "卡片从斜下方浮起，双轴倾角随柔和弹簧回正。",
+        "use_for": ["Feature cards and floating product screens"],
+        "avoid": ["Avoid on corner-pinned screens"],
+        "tags": ["3d", "float", "tilt", "apple", "linear", "perspective"],
+        "properties": ["opacity", "transform.position", "transform.rotate_x", "transform.rotate_y"],
     },
-    "tracking_expand": {
-        "id": "tracking_expand",
-        "name": "Tracking Expand",
-        "name_zh": "字距优雅展开",
+    "scale_reveal": {
+        "id": "scale_reveal",
+        "name": "Scale Reveal",
+        "name_zh": "轻推淡入",
         "category": "entrance",
         "energy": "subtle",
-        "default_duration_seconds": 0.65,
-        "moods": ["cinematic", "luxury", "minimal", "title"],
-        "summary": "After Effects cinematic title classic: expands letter-spacing smoothly while fading cleanly into focus.",
-        "summary_zh": "After Effects 电影片头经典字距拉开动效，配合柔和淡入营造品牌大片开场感（仅限文字片段）。",
-        "use_for": ["Opening brand titles, luxury hero slogans, and end-card lockups", "Minimal dark-mode typography"],
-        "avoid": ["Text clips only; avoid on dense multi-line spoken subtitles"],
-        "tags": ["tracking", "letter_spacing", "typography", "title", "ae", "cinema", "entrance"],
-        "properties": ["text.letter_spacing", "opacity"],
+        "default_duration_seconds": 0.52,
+        "moods": ["calm", "clean", "minimal"],
+        "summary": "A restrained fade and small scale lift that ease to a stop.",
+        "summary_zh": "微幅放大配合淡入，急起缓停，适合简洁标题。",
+        "use_for": ["Quiet title cards and understated logos"],
+        "avoid": ["Avoid for emphatic beat hits"],
+        "tags": ["scale", "fade", "title", "minimal"],
+        "properties": ["opacity", "transform.scale"],
     },
     "spring_pop": {
         "id": "spring_pop",
@@ -194,7 +168,7 @@ MOTION_PRESET_CATALOG: dict[MotionPresetId, dict[str, Any]] = {
         "use_for": ["Fast promo headlines and kinetic B-roll cards", "Tech/AI product feature launches"],
         "avoid": ["Avoid on slow pastoral or handwritten explainer scenes"],
         "tags": ["slide", "motion_blur", "whip", "kinetic", "entrance", "fast"],
-        "properties": ["opacity", "transform.position", "filter.motion_blur"],
+        "properties": ["opacity", "transform.position", "velocity_blur"],
     },
     "focus_rack_in": {
         "id": "focus_rack_in",
@@ -225,51 +199,6 @@ MOTION_PRESET_CATALOG: dict[MotionPresetId, dict[str, Any]] = {
         "avoid": ["Avoid if you need a custom circular or polygon mask shape (use set_mask directly)"],
         "tags": ["curtain", "mask", "wipe", "reveal", "entrance", "editorial"],
         "properties": ["mask.progress"],
-    },
-    "float_idle": {
-        "id": "float_idle",
-        "name": "Float Idle",
-        "name_zh": "悬浮呼吸",
-        "category": "accent",
-        "energy": "subtle",
-        "default_duration_seconds": None,
-        "moods": ["modern", "dreamy", "ui", "ambient"],
-        "summary": "Gentle vertical levitation cycle across the clip duration so floating UI cards and stickers stay alive.",
-        "summary_zh": "贯穿片段的轻柔上下悬浮循环，让悬浮 UI 卡片、贴纸与产品主体保持生命力。",
-        "use_for": ["Floating product mockups, PiP callouts, and UI cards", "Ambient decorative badges"],
-        "avoid": ["Avoid on full-canvas footage without overscan (edges would show)"],
-        "tags": ["float", "hover", "idle", "bob", "ambient", "accent"],
-        "properties": ["transform.position"],
-    },
-    "bloom_pulse": {
-        "id": "bloom_pulse",
-        "name": "Bloom Pulse",
-        "name_zh": "高光呼吸",
-        "category": "accent",
-        "energy": "medium",
-        "default_duration_seconds": 1.2,
-        "moods": ["luminous", "highlight", "luxury", "emphasis"],
-        "summary": "Luminous highlight bloom swell with a subtle 1.03x breath scale to spotlight a key moment.",
-        "summary_zh": "柔和电影高光辉光呼吸叠加微幅缩放，温柔点亮核心卖点或品牌徽标。",
-        "use_for": ["Logo end-cards, hero metrics, and glowing tech highlights", "Warm emphasis beats"],
-        "avoid": ["Avoid on already overexposed bright white frames"],
-        "tags": ["bloom", "glow", "pulse", "highlight", "luxury", "accent"],
-        "properties": ["filter.bloom", "transform.scale"],
-    },
-    "camera_shake": {
-        "id": "camera_shake",
-        "name": "Camera Shake",
-        "name_zh": "冲击震屏",
-        "category": "accent",
-        "energy": "explosive",
-        "default_duration_seconds": 0.45,
-        "moods": ["explosive", "impact", "kinetic", "dramatic"],
-        "summary": "Deterministic damped micro-earthquake impulse with safety overscan for heavy bass drops and impacts.",
-        "summary_zh": "确定性阻尼震屏冲击并自带防黑边缩放，完美契合重低音落点与高燃碰撞镜头。",
-        "use_for": ["Heavy SFX hits, bass drops, and kinetic action cuts", "High-impact text slams"],
-        "avoid": ["Avoid on calm corporate explainers or subtle lifestyle reels"],
-        "tags": ["shake", "impact", "quake", "hit", "drop", "explosive", "accent"],
-        "properties": ["transform.scale", "transform.position", "transform.rotation"],
     },
 }
 
@@ -322,36 +251,6 @@ SPEED_RAMP_CATALOG: dict[SpeedRampPresetId, dict[str, Any]] = {
 }
 
 
-def _snap_tick(seconds: float, content: CompositionContent, max_ticks: int) -> int:
-    settings = content.settings
-    raw = seconds_to_ticks(seconds, settings.timebase)
-    clamped = max(0, min(max_ticks, raw))
-    frame = ticks_to_frames(clamped, settings.timebase, settings.fps.num, settings.fps.den)
-    snapped = frames_to_ticks(frame, settings.timebase, settings.fps.num, settings.fps.den)
-    return max(0, min(max_ticks, snapped))
-
-
-def _make_keyframes(
-    content: CompositionContent,
-    clip_ticks: int,
-    points: list[tuple[float, float | tuple[float, float], Easing]],
-) -> list[Keyframe]:
-    """Build strictly-increasing clip-local keyframes snapped to frame boundaries."""
-    by_at: dict[int, Keyframe] = {}
-    for t_sec, val, easing in points:
-        at = _snap_tick(t_sec, content, clip_ticks)
-        by_at[at] = Keyframe(at=at, value=val, easing=easing)
-    ordered = [by_at[k] for k in sorted(by_at)]
-    if len(ordered) == 1 and clip_ticks > 0:
-        # Ensure at least two distinct frames when clip duration allows.
-        last_val = points[-1][1]
-        end_at = clip_ticks if ordered[0].at < clip_ticks else 0
-        if end_at != ordered[0].at:
-            ordered.append(Keyframe(at=end_at, value=last_val, easing=_LINEAR))
-            ordered.sort(key=lambda kf: kf.at)
-    return ordered
-
-
 def _anim_id(clip_id: str, preset_id: str, prop: str) -> str:
     return f"mp_{uuid5(NAMESPACE_URL, f'{clip_id}:{preset_id}:{prop}').hex[:10]}"
 
@@ -363,8 +262,10 @@ def compile_motion_preset_ops(
     preset_id: MotionPresetId,
     intensity: float = 1.0,
     duration_seconds: float | None = None,
+    delay_seconds: float = 0.0,
+    velocity_blur: float | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
-    """Compile one of the 12 Golden Motion Presets into standard Clip Animations (and optional Mask)."""
+    """Replace only the whole-object curves owned by the chosen preset."""
     if preset_id not in MOTION_PRESET_CATALOG:
         raise ValueError(f"Unsupported motion preset {preset_id!r}.")
     obj = clip.object
@@ -373,246 +274,70 @@ def compile_motion_preset_ops(
 
     clip_ticks = clip.range.duration
     rate = float(content.settings.timebase)
-    clip_s = clip_ticks / rate
-    w = float(content.settings.width)
-    h = float(content.settings.height)
+    remaining = clip_ticks / rate - delay_seconds
+    if remaining <= 0:
+        raise ValueError(f"Stagger starts beyond the end of clip {clip.clip_id}.")
+    w, h = content.settings.width, content.settings.height
     strength = max(0.2, min(2.0, float(intensity)))
-    meta = MOTION_PRESET_CATALOG[preset_id]
-
-    default_dur = meta["default_duration_seconds"]
-    if duration_seconds is not None:
-        dur_s = max(0.08, min(clip_s, float(duration_seconds)))
-    elif default_dur is not None:
-        # Clamp entrance/accent presets cleanly so they never exceed the clip
-        cap = clip_s * 0.85 if meta["category"] == "entrance" else clip_s
-        dur_s = max(min(0.08, clip_s), min(cap, float(default_dur)))
-    else:
-        dur_s = clip_s
-
+    default = MOTION_PRESET_CATALOG[preset_id]["default_duration_seconds"]
+    dur_s = min(remaining, duration_seconds or default or remaining)
+    start = snap_local_ticks(delay_seconds, content, clip_ticks)
+    end = snap_local_ticks(delay_seconds + dur_s, content, clip_ticks)
+    if start >= end:
+        raise ValueError("Motion needs at least one frame after the stagger.")
     compiled: dict[str, list[Keyframe]] = {}
+    noise: dict[str, WiggleParams] = {}
     updated_obj = None
+    scale = obj.transform.scale
 
-    if preset_id == "ken_burns_in":
-        scale_end = round(1.0 + 0.12 * strength, 4)
-        dx = round(-w * 0.012 * strength, 2)
-        dy = round(-h * 0.01 * strength, 2)
-        compiled["transform.scale"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 1.0, _EASE_IN_OUT),
-            (dur_s, scale_end, _LINEAR),
-        ])
-        compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
-            (0.0, (0.0, 0.0), _EASE_IN_OUT),
-            (dur_s, (dx, dy), _LINEAR),
-        ])
+    def curve(prop: str, a: Any, b: Any, ease: Easing, portion: float = 1.0) -> None:
+        stop = snap_local_ticks(delay_seconds + dur_s * portion, content, clip_ticks)
+        compiled[prop] = [
+            Keyframe(at=start, value=a, easing=ease),
+            Keyframe(at=stop if stop > start else end, value=b, easing=_LINEAR),
+        ]
 
-    elif preset_id == "ken_burns_out":
-        scale_start = round(1.0 + 0.12 * strength, 4)
-        dx = round(w * 0.012 * strength, 2)
-        dy = round(h * 0.008 * strength, 2)
-        compiled["transform.scale"] = _make_keyframes(content, clip_ticks, [
-            (0.0, scale_start, _EASE_IN_OUT),
-            (dur_s, 1.0, _LINEAR),
-        ])
-        compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
-            (0.0, (dx, dy), _EASE_IN_OUT),
-            (dur_s, (0.0, 0.0), _LINEAR),
-        ])
-
-    elif preset_id == "handheld_drift":
-        safe_scale = round(1.0 + 0.03 * strength, 4)
-        ax = round(w * 0.008 * strength, 2)
-        ay = round(h * 0.008 * strength, 2)
-        ar = round(0.65 * strength, 3)
-        compiled["transform.scale"] = _make_keyframes(content, clip_ticks, [
-            (0.0, safe_scale, _EASE_IN_OUT),
-            (dur_s * 0.5, round(safe_scale + 0.012 * strength, 4), _EASE_IN_OUT),
-            (dur_s, safe_scale, _LINEAR),
-        ])
-        compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
-            (0.0, (0.0, 0.0), _EASE_IN_OUT),
-            (dur_s * 0.22, (ax, -ay * 0.6), _EASE_IN_OUT),
-            (dur_s * 0.48, (-ax * 0.7, -ay), _EASE_IN_OUT),
-            (dur_s * 0.74, (-ax * 0.5, ay * 0.8), _EASE_IN_OUT),
-            (dur_s, (0.0, 0.0), _LINEAR),
-        ])
-        compiled["transform.rotation"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_IN_OUT),
-            (dur_s * 0.3, ar, _EASE_IN_OUT),
-            (dur_s * 0.68, -ar * 0.85, _EASE_IN_OUT),
-            (dur_s, 0.0, _LINEAR),
-        ])
-
+    if preset_id in {"ken_burns_in", "ken_burns_out"}:
+        push = preset_id == "ken_burns_in"
+        close = scale * (1 + 0.12 * strength)
+        pan = (-w * 0.012 * strength, -h * 0.01 * strength)
+        curve("transform.scale", scale if push else close, close if push else scale, _LINEAR)
+        curve("transform.position", (0, 0) if push else pan, pan if push else (0, 0), _LINEAR)
+    elif preset_id == "handheld_wiggle":
+        for prop, base, seed, hz, amplitude in (
+            ("transform.position", (0, 0), 1, 1.7, min(w, h) * 0.006),
+            ("transform.rotation", obj.transform.rotation, 23, 1.1, 0.45),
+            ("transform.scale", scale * (1 + 0.03 * strength), 91, 0.5, 0.005),
+        ):
+            compiled[prop] = [Keyframe(at=start, value=base)]
+            noise[prop] = WiggleParams(seed=seed, frequency=hz, amplitude=amplitude * strength)
     elif preset_id == "beat_punch":
-        punch_scale = round(1.0 + 0.14 * strength, 4)
-        bloom_peak = round(min(1.5, 0.38 * strength), 3)
-        compiled["transform.scale"] = _make_keyframes(content, clip_ticks, [
-            (0.0, punch_scale, _EASE_OUT),
-            (dur_s, 1.0, _LINEAR),
-        ])
-        compiled["filter.bloom"] = _make_keyframes(content, clip_ticks, [
-            (0.0, bloom_peak, _EASE_OUT),
-            (dur_s * 0.8, 0.0, _LINEAR),
-        ])
-
-    elif preset_id == "editorial_rise":
-        dy = round(h * 0.042 * strength, 2)
-        compiled["opacity"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_OUT),
-            (dur_s, 1.0, _LINEAR),
-        ])
-        compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
-            (0.0, (0.0, dy), _EASE_OUT),
-            (dur_s, (0.0, 0.0), _LINEAR),
-        ])
-
-    elif preset_id == "mask_rise":
-        dy = round(h * 0.052 * strength, 2)
-        if getattr(obj, "mask", None) is None:
-            updated_obj = copy.deepcopy(obj)
-            updated_obj.mask = VisualMask(
-                shape="rect",
-                center=(0.5, 0.5),
-                size=(1.0, 1.0),
-                progress=1.0,
-                feather_px=0.0,
-            )
-        compiled["mask.progress"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_OUT),
-            (dur_s, 1.0, _LINEAR),
-        ])
-        compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
-            (0.0, (0.0, dy), _EASE_OUT),
-            (dur_s, (0.0, 0.0), _LINEAR),
-        ])
-        compiled["opacity"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_OUT),
-            (dur_s * 0.4, 1.0, _LINEAR),
-        ])
-
-    elif preset_id == "tracking_expand":
-        if not isinstance(obj, TextObject):
-            raise ValueError("Motion preset 'tracking_expand' applies only to text clips.")
-        base_ls = float(obj.style.letter_spacing)
-        start_ls = round(max(-0.2, min(0.5, base_ls - 0.06 * strength)), 4)
-        end_ls = round(max(-0.2, min(0.5, base_ls + 0.06 * strength)), 4)
-        compiled["text.letter_spacing"] = _make_keyframes(content, clip_ticks, [
-            (0.0, start_ls, _EASE_OUT),
-            (dur_s, end_ls, _LINEAR),
-        ])
-        compiled["opacity"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_OUT),
-            (dur_s * 0.6, 1.0, _LINEAR),
-        ])
-
-    elif preset_id == "spring_pop":
-        start_scale = round(max(0.55, 1.0 - 0.24 * strength), 4)
-        compiled["opacity"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_OUT),
-            (dur_s * 0.45, 1.0, _LINEAR),
-        ])
-        compiled["transform.scale"] = _make_keyframes(content, clip_ticks, [
-            (0.0, start_scale, _SPRING_SOFT),
-            (dur_s, 1.0, _LINEAR),
-        ])
-
-    elif preset_id == "slide_blur_in":
-        dx = round(-w * 0.14 * strength, 2)
-        mblur = round(min(40.0, 18.0 * strength), 2)
-        compiled["opacity"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_OUT),
-            (dur_s * 0.55, 1.0, _LINEAR),
-        ])
-        compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
-            (0.0, (dx, 0.0), _EASE_OUT),
-            (dur_s, (0.0, 0.0), _LINEAR),
-        ])
-        compiled["filter.motion_blur"] = _make_keyframes(content, clip_ticks, [
-            (0.0, mblur, _EASE_OUT),
-            (dur_s, 0.0, _LINEAR),
-        ])
-
-    elif preset_id == "focus_rack_in":
-        blur_px = round(min(36.0, 14.0 * strength), 2)
-        start_scale = round(1.0 + 0.06 * strength, 4)
-        compiled["opacity"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_OUT),
-            (dur_s * 0.5, 1.0, _LINEAR),
-        ])
-        compiled["filter.blur"] = _make_keyframes(content, clip_ticks, [
-            (0.0, blur_px, _EASE_OUT),
-            (dur_s, 0.0, _LINEAR),
-        ])
-        compiled["transform.scale"] = _make_keyframes(content, clip_ticks, [
-            (0.0, start_scale, _EASE_OUT),
-            (dur_s, 1.0, _LINEAR),
-        ])
-
+        curve("transform.scale", scale * (1 + 0.14 * strength), scale, _SNAPPY)
+        if start:
+            compiled["transform.scale"].insert(0, Keyframe(at=0, value=scale, easing=EASING_PRESETS["hold"]))
+        if velocity_blur is None:
+            velocity_blur = 0.35
     elif preset_id == "curtain_reveal":
-        if getattr(obj, "mask", None) is None:
-            updated_obj = copy.deepcopy(obj)
-            updated_obj.mask = VisualMask(
-                shape="linear_wipe",
-                center=(0.5, 0.5),
-                size=(1.0, 1.0),
-                angle_deg=0.0,
-                progress=1.0,
-                feather_px=round(min(40.0, 8.0 * strength), 1),
-            )
-        compiled["mask.progress"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_OUT),
-            (dur_s, 1.0, _LINEAR),
-        ])
-
-    elif preset_id == "float_idle":
-        ay = round(h * 0.014 * strength, 2)
-        compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
-            (0.0, (0.0, 0.0), _EASE_IN_OUT),
-            (dur_s * 0.25, (0.0, -ay), _EASE_IN_OUT),
-            (dur_s * 0.5, (0.0, 0.0), _EASE_IN_OUT),
-            (dur_s * 0.75, (0.0, round(ay * 0.7, 2)), _EASE_IN_OUT),
-            (dur_s, (0.0, 0.0), _LINEAR),
-        ])
-
-    elif preset_id == "bloom_pulse":
-        bloom_peak = round(min(1.6, 0.55 * strength), 3)
-        scale_peak = round(1.0 + 0.03 * strength, 4)
-        compiled["filter.bloom"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _EASE_IN_OUT),
-            (dur_s * 0.45, bloom_peak, _EASE_IN_OUT),
-            (dur_s, 0.0, _LINEAR),
-        ])
-        compiled["transform.scale"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 1.0, _EASE_IN_OUT),
-            (dur_s * 0.45, scale_peak, _EASE_IN_OUT),
-            (dur_s, 1.0, _LINEAR),
-        ])
-
-    elif preset_id == "camera_shake":
-        safe_scale = round(1.0 + 0.045 * strength, 4)
-        ax = round(w * 0.016 * strength, 2)
-        ay = round(h * 0.014 * strength, 2)
-        ar = round(2.0 * strength, 3)
-        compiled["transform.scale"] = _make_keyframes(content, clip_ticks, [
-            (0.0, safe_scale, _EASE_OUT),
-            (dur_s, 1.0, _LINEAR),
-        ])
-        compiled["transform.position"] = _make_keyframes(content, clip_ticks, [
-            (0.0, (0.0, 0.0), _LINEAR),
-            (dur_s * 0.14, (ax, -ay * 0.8), _LINEAR),
-            (dur_s * 0.30, (-ax * 0.85, ay * 0.75), _LINEAR),
-            (dur_s * 0.48, (ax * 0.55, ay * 0.4), _LINEAR),
-            (dur_s * 0.68, (-ax * 0.3, -ay * 0.25), _LINEAR),
-            (dur_s * 0.84, (ax * 0.12, ay * 0.1), _LINEAR),
-            (dur_s, (0.0, 0.0), _LINEAR),
-        ])
-        compiled["transform.rotation"] = _make_keyframes(content, clip_ticks, [
-            (0.0, 0.0, _LINEAR),
-            (dur_s * 0.16, ar, _LINEAR),
-            (dur_s * 0.34, -ar * 0.75, _LINEAR),
-            (dur_s * 0.56, ar * 0.4, _LINEAR),
-            (dur_s * 0.78, -ar * 0.15, _LINEAR),
-            (dur_s, 0.0, _LINEAR),
-        ])
+        updated_obj = obj.model_copy(update={"mask": VisualMask(shape="linear_wipe", feather_px=8 * strength)})
+        curve("mask.progress", 0, 1, _SMOOTH)
+    else:
+        curve("opacity", 0, obj.opacity, _EASE_OUT, 0.5)
+        if preset_id == "spring_pop":
+            curve("transform.scale", scale * (1 - 0.3 * strength), scale, EASING_PRESETS["spring_bouncy"])
+        elif preset_id == "float_3d_in":
+            curve("transform.position", (0, h * 0.095 * strength), (0, 0), _SMOOTH)
+            for axis, delta in (("rotate_x", 22), ("rotate_y", -14)):
+                rest = getattr(obj.transform, axis)
+                curve(f"transform.{axis}", max(-180, min(180, rest + delta * strength)), rest, _SMOOTH)
+        elif preset_id == "slide_blur_in":
+            curve("transform.position", (-w * 0.22 * strength, 0), (0, 0), _SNAPPY)
+            if velocity_blur is None:
+                velocity_blur = 0.65
+        elif preset_id == "scale_reveal":
+            curve("transform.scale", scale * (1 - 0.06 * strength), scale, _EASE_OUT)
+        elif preset_id == "focus_rack_in":
+            curve("filter.blur", 14 * strength, 0, _EASE_OUT)
+            curve("transform.scale", scale * (1 - 0.04 * strength), scale, _EASE_OUT)
 
     replaced_props = set(compiled.keys())
     kept_others = [
@@ -627,6 +352,8 @@ def compile_motion_preset_ops(
             text_part=None,
             property=prop,  # type: ignore[arg-type]
             keyframes=kfs,
+            wiggle=noise.get(prop),
+            wiggle_range=(start, end) if prop in noise and (start or end < clip_ticks) else None,
         )
         for prop, kfs in compiled.items()
     ]
@@ -636,6 +363,8 @@ def compile_motion_preset_ops(
         "clip_id": clip.clip_id,
         "animations": [*kept_others, *new_anims],
     }
+    if velocity_blur is not None:
+        op_kwargs["velocity_blur"] = velocity_blur
     if updated_obj is not None:
         op_kwargs["object"] = updated_obj
 

@@ -22,6 +22,24 @@ const template: VideoSpec = {
   provenance: { composition_id: "comp", composition_version_id: "rev", content_digest: "a".repeat(64) },
 };
 
+test("cached scenes depend on the camera and on parents outside the scene window", async () => {
+  const spec = structuredClone(template);
+  const [parent, middle, child] = spec.tracks[0].clips;
+  child.parent_clip_id = middle.clip_id;
+  middle.parent_clip_id = parent.clip_id;
+  const digest = async () => (await htmlScenePlan(spec)).scenes.at(-1)!.scene_digest;
+  const original = await digest();
+  assert.ok(parent.object.kind === "shape");
+  parent.object.transform.rotate_x = 14;
+  const tilted = await digest();
+  assert.notEqual(original, tilted);
+  spec.camera = {perspective: 1200, animations: [{
+    animation_id: "zoom", property: "camera.zoom", target_object_id: "camera", target_text_part_id: null,
+    keyframes: [{at: 0, value: 1.8, easing: {kind: "linear"}}],
+  }]};
+  assert.notEqual(tilted, await digest());
+});
+
 test("scene cache reuses untouched MP4s, invalidates transition neighbors and copies exact NTSC packet PTS", async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rookie-scene-cache-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

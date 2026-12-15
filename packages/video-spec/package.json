@@ -13,6 +13,7 @@
     "test": "node --import tsx --test src/*.test.ts"
   },
   "dependencies": {
+    "@rookie/motion-math": "workspace:*",
     "zod": "^3.25.0"
   },
   "devDependencies": {

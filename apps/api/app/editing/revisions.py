@@ -1309,6 +1309,10 @@ def insert_text_ops(
     secondary_line_scale: float | None = None,
     word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
     post_process_bypass: bool = False,
+    parent_clip_id: str | None = None,
+    rotate_x: float = 0.0,
+    rotate_y: float = 0.0,
+    perspective: float = 1200.0,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a direct native TextObject clip."""
     eff_position = position or ("bottom" if role == "caption" else "center")
@@ -1338,14 +1342,15 @@ def insert_text_ops(
         align=align,
         secondary_line_scale=secondary_line_scale,
     )
-    if rotation is not None:
-        text_kwargs["transform"] = Transform(rotation=rotation)
+    text_kwargs["transform"] = Transform(rotation=rotation or 0.0, rotate_x=rotate_x,
+                                         rotate_y=rotate_y, perspective=perspective)
     if post_process_bypass:
         text_kwargs["post_process_bypass"] = True
     clip = Clip(
         clip_id=clip_id,
         range=TimeRange(start=start, end=end),
         scene_id=scene_id,
+        parent_clip_id=parent_clip_id,
         source=None,
         object=TextObject(
             kind="text",
@@ -1411,6 +1416,10 @@ def insert_aligned_captions_ops(
     align: Literal["left", "center", "right"] | None = None,
     secondary_line_scale: float | None = None,
     post_process_bypass: bool = False,
+    parent_clip_id: str | None = None,
+    rotate_x: float = 0.0,
+    rotate_y: float = 0.0,
+    perspective: float = 1200.0,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a full derived caption track from aligned audio/speech cues."""
     if not cues:
@@ -1446,8 +1455,8 @@ def insert_aligned_captions_ops(
         align=align,
         secondary_line_scale=secondary_line_scale,
     )
-    if rotation is not None:
-        text_kwargs["transform"] = Transform(rotation=rotation)
+    text_kwargs["transform"] = Transform(rotation=rotation or 0.0, rotate_x=rotate_x,
+                                         rotate_y=rotate_y, perspective=perspective)
     eff_highlight = _karaoke_highlight(content.settings, highlight_color) if karaoke else None
 
     clips: list[Clip] = []
@@ -1461,6 +1470,7 @@ def insert_aligned_captions_ops(
             clip_id=clip_id,
             range=clip_range,
             scene_id=audio_clip.scene_id,
+            parent_clip_id=parent_clip_id,
             source=None,
             object=TextObject(
                 kind="text",
@@ -1541,6 +1551,7 @@ def edit_text_ops(
     rotation: float | None = None,
     word_timings_by_clip: dict[str, list[dict[str, Any]]] | None = None,
     post_process_bypass: bool | None = None,
+    parent_clip_id: str | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to update text content, style, preset, or position.
 
@@ -1592,6 +1603,7 @@ def edit_text_ops(
             position,
             box,
             rotation,
+            parent_clip_id,
             post_process_bypass,
         )
     ) or clear_background or bool(treatment)
@@ -1824,12 +1836,14 @@ def edit_text_ops(
             if new_animations != clip.animations:
                 karaoke_clips_updated += 1
 
-        if updated_obj != obj or new_animations != clip.animations:
+        parent = clip.parent_clip_id if parent_clip_id is None else parent_clip_id or None
+        if updated_obj != obj or new_animations != clip.animations or parent != clip.parent_clip_id:
             ops.append(
                 UpdateClip(
                     op="update_clip",
                     clip_id=clip.clip_id,
                     object=updated_obj,
+                    parent_clip_id=parent,
                     animations=new_animations,
                 )
             )

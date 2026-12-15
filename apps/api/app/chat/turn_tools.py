@@ -34,7 +34,7 @@ _CORE_EDIT_TOOLS = frozenset({
     "instantiate_template",
     "insert_text", "edit_text", "insert_visual", "update_visual", "insert_shape", "edit_shape",
     "insert_audio", "edit_audio_clip", "insert_sfx", "insert_program", "insert_adjustment",
-    "animate_object", "set_mask", "set_transition", "set_color_grade", "set_post_process", "set_clip_speed",
+    "animate_object", "set_camera", "set_mask", "set_transition", "set_color_grade", "set_post_process", "set_clip_speed",
     "set_layer_order", "trim_clip", "split_clip", "move_clip", "remove_clip",
 })
 _CORE_EDIT_PARAMS_IDENTICAL_STOP = 3  # stop on 3rd identical params_validation failure

@@ -1,4 +1,4 @@
-/* Live hover/loop CSS preview stages for the 12 Golden Transitions & 12 Golden Motion Presets */
+/* Live previews for transitions, motion presets and speed ramps. */
 
 .preset-stage {
   position: relative;
@@ -277,8 +277,8 @@
   to { transform: scale(1) translate(0, 0); }
 }
 
-.preset-preview-host:hover .preset-mp-handheld_drift,
-.preset-preview-host:focus-within .preset-mp-handheld_drift {
+.preset-preview-host:hover .preset-mp-handheld_wiggle,
+.preset-preview-host:focus-within .preset-mp-handheld_wiggle {
   animation: mp-handheld 2.2s ease-in-out infinite;
 }
 @keyframes mp-handheld {
@@ -297,14 +297,13 @@
   45%, 100% { transform: scale(1); filter: brightness(1); }
 }
 
-.preset-preview-host:hover .preset-mp-editorial_rise,
-.preset-preview-host:focus-within .preset-mp-editorial_rise {
-  animation: mp-rise 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+.preset-preview-host:hover .preset-mp-scale_reveal,
+.preset-preview-host:focus-within .preset-mp-scale_reveal {
+  animation: mp-scale-reveal 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
-@keyframes mp-rise {
-  0% { opacity: 0; transform: translateY(14px); }
-  45%, 85% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; transform: translateY(0); }
+@keyframes mp-scale-reveal {
+  0%, 100% { opacity: 0; transform: scale(0.94); }
+  45%, 85% { opacity: 1; transform: scale(1); }
 }
 
 .preset-preview-host:hover .preset-mp-spring_pop,
@@ -347,54 +346,13 @@
   100% { clip-path: inset(0 100% 0 0); }
 }
 
-.preset-preview-host:hover .preset-mp-float_idle,
-.preset-preview-host:focus-within .preset-mp-float_idle {
-  animation: mp-float 2s ease-in-out infinite;
+.preset-preview-host:hover .preset-mp-float_3d_in,
+.preset-preview-host:focus-within .preset-mp-float_3d_in {
+  animation: mp-float-3d 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
-@keyframes mp-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
-}
-
-.preset-preview-host:hover .preset-mp-bloom_pulse,
-.preset-preview-host:focus-within .preset-mp-bloom_pulse {
-  animation: mp-bloom 1.8s ease-in-out infinite;
-}
-@keyframes mp-bloom {
-  0%, 100% { transform: scale(1); filter: brightness(1); box-shadow: 0 0 0 rgba(45, 212, 191, 0); }
-  50% { transform: scale(1.05); filter: brightness(1.3); box-shadow: 0 0 18px rgba(45, 212, 191, 0.55); }
-}
-
-.preset-preview-host:hover .preset-mp-camera_shake,
-.preset-preview-host:focus-within .preset-mp-camera_shake {
-  animation: mp-shake 1.2s linear infinite;
-}
-@keyframes mp-shake {
-  0%, 55%, 100% { transform: scale(1) translate(0, 0) rotate(0deg); }
-  10% { transform: scale(1.06) translate(5px, -3px) rotate(2deg); }
-  20% { transform: scale(1.05) translate(-4px, 3px) rotate(-1.6deg); }
-  30% { transform: scale(1.03) translate(3px, 2px) rotate(1deg); }
-  42% { transform: scale(1.01) translate(-2px, -1px) rotate(-0.4deg); }
-}
-
-.preset-preview-host:hover .preset-mp-mask_rise,
-.preset-preview-host:focus-within .preset-mp-mask_rise {
-  animation: mp-mask-rise 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
-@keyframes mp-mask-rise {
-  0% { opacity: 0.2; transform: translateY(18px); clip-path: inset(0 0 100% 0); }
-  46%, 85% { opacity: 1; transform: translateY(0); clip-path: inset(0 0 0 0); }
-  100% { opacity: 0.2; transform: translateY(18px); clip-path: inset(0 0 100% 0); }
-}
-
-.preset-preview-host:hover .preset-mp-tracking_expand,
-.preset-preview-host:focus-within .preset-mp-tracking_expand {
-  animation: mp-tracking 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
-@keyframes mp-tracking {
-  0% { opacity: 0; letter-spacing: -0.06em; transform: scale(0.98); }
-  50%, 85% { opacity: 1; letter-spacing: 0.28em; transform: scale(1); }
-  100% { opacity: 0; letter-spacing: -0.06em; transform: scale(0.98); }
+@keyframes mp-float-3d {
+  0%, 100% { opacity: 0; transform: perspective(240px) translateY(18px) rotateX(22deg) rotateY(-14deg); }
+  48%, 85% { opacity: 1; transform: perspective(240px) translateY(0) rotateX(0) rotateY(0); }
 }
 
 .preset-preview-host:hover .preset-mp-ramp_in_slow,

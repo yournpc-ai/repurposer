@@ -27,6 +27,16 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
   const transitions = spec.transitions ?? [];
   const active = transitions.filter(intersects);
   const neighbors = new Set(active.flatMap(t => [t.from_clip_id, t.to_clip_id]));
+  // A child can outlive its parent. Its placement still depends on the parent's curves.
+  const byId = new Map(spec.tracks.flatMap(t => t.clips.map(c => [c.clip_id, c] as const)));
+  for (const clip of byId.values()) {
+    if (!intersects(clip) && !neighbors.has(clip.clip_id)) continue;
+    let id = clip.parent_clip_id;
+    while (id && !neighbors.has(id)) {
+      neighbors.add(id);
+      id = byId.get(id)?.parent_clip_id;
+    }
+  }
   const digests = new Set(spec.fonts.map(f => f.digest));
   const programImages = new Set<string>();
   const visuals: SceneDigestInput["visuals"] = [];
@@ -60,7 +70,7 @@ export async function sceneKey(spec: VideoSpec, scene: SceneDigestInput["scene"]
     ],
     transitions: active.map(t => ({ id: t.transition_id, start_frame: t.start_frame, end_frame: t.end_frame, properties: t })),
     global_visual_windows: [{ id: "composition", start_frame: scene.start_frame, end_frame: scene.end_frame,
-      properties: JSON.parse(JSON.stringify({ background: spec.background, style: spec.style, color_grade: spec.color_grade, post_process: spec.post_process,
+      properties: JSON.parse(JSON.stringify({ background: spec.background, style: spec.style, color_grade: spec.color_grade, post_process: spec.post_process, camera: spec.camera,
         ...(sceneRhythm ? { rhythm: sceneRhythm } : {}),
         duration_frames: spec.duration_frames, fonts: spec.fonts.map(({ url, ...font }) => font) })) }],
   });

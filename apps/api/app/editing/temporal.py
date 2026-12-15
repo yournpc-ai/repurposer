@@ -115,6 +115,16 @@ def slice_clip(content: CompositionContent, clip: Clip, kept: TimeRange, *, exte
         result.source.source_range = TimeRange(start=first_tick, end=first_tick + max(1, source_length))
     result.animations = []
     for animation in clip.animations:
+        if animation.wiggle or animation.sample_offset is not None or any(
+            k.easing.kind == "spring" for k in animation.keyframes
+        ):
+            # Preserve the initial velocity and noise phase instead of baking a
+            # truncated curve to linear keys. The shared evaluator owns the math.
+            delta = frames_to_ticks(abs(offset), settings.timebase, settings.fps.num, settings.fps.den)
+            anim = copy.deepcopy(animation)
+            anim.sample_offset = (animation.sample_offset or 0) + (delta if offset >= 0 else -delta)
+            result.animations.append(anim)
+            continue
         parts = [None]
         if animation.text_part:
             assert isinstance(clip.object, TextObject)
@@ -360,6 +370,10 @@ def _time_mapped_clip(
                 end=source_start + source_duration,
             )
     for animation in result.animations:
+        if animation.sample_offset is not None:
+            animation.sample_offset = quantize_ticks(scale * animation.sample_offset)
+        if animation.wiggle_range:
+            animation.wiggle_range = tuple(quantize_ticks(scale * t) for t in animation.wiggle_range)
         for keyframe in animation.keyframes:
             # Quantize on the SAME output grid as the Clip, then rebase. This
             # keeps local 0 at 0 and a terminal keyframe exactly on the new

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { computeAudioDigest } from "@rookie/html-runtime-contract";
-import type { VideoSpec } from "@rookie/video-spec";
+import { evaluateAnimation, type VideoSpec } from "@rookie/video-spec";
 import { videoAudioPlan } from "./audio-plan";
 
 test("staged video-spec projects absolute sample boundaries, speed and linear gain into the audio cache", async () => {
@@ -45,4 +45,14 @@ test("staged video-spec projects absolute sample boundaries, speed and linear ga
   spec.transitions = [{transition_id: "cut", kind: "crossfade", from_clip_id: "other", to_clip_id: clip.clip_id,
     start_frame: 1, cut_frame: 2, end_frame: 3}];
   assert.equal((await videoAudioPlan(spec)).input.events[0].fade_in_samples, 3203);
+
+  const gain = clip.animations[0];
+  gain.keyframes[0].easing = {kind: "spring", spring: {mass: 1, damping: 14, stiffness: 260, velocity: 0}};
+  gain.wiggle = {seed: 1, frequency: 3, amplitude: .2};
+  const sampled = (await videoAudioPlan(spec)).input.events[0].gain_automation!;
+  assert.deepEqual(sampled.map(k => k.sample), [0, 1601, 3203, 4804, 6406]);
+  sampled.forEach((k, frame) => {
+    assert.equal(k.easing.kind, "linear");
+    assert.equal(k.gain, Math.max(0, Number(evaluateAnimation(gain, frame, spec.fps))));
+  });
 });

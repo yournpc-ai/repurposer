@@ -1630,6 +1630,8 @@ const en = {
       insertProgramDone: "Added motion graphics",
       setLayerOrder: "Adjusting layer order…",
       setLayerOrderDone: "Adjusted layer order",
+      setCamera: "Animating camera…",
+      setCameraDone: "Animated camera",
       animateObject: "Animating keyframes…",
       animateObjectDone: "Updated keyframe animation",
       setMask: "Applying geometric mask…",

@@ -23,11 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.editing.schemas import (
     CaptionDerivation,
+    Clip,
     CompositionContent,
+    ShapeObject,
     SpeechObject,
     TextObject,
     TimeRange,
     Timeline,
+    Track,
 )
 from app.editing.store import content_of, get_video_version, snapshot_facts
 from app.editing.temporal import slice_clip, ticks_to_frames
@@ -206,10 +209,43 @@ def project_video_scrub(
             "range": TimeRange(start=start - window.start, end=end - window.start),
             "speech_clip_ids": [clip_id for clip_id in scene.speech_clip_ids if clip_id in selected],
         }, deep=True))
+    # A bounded or isolated scrub can exclude a visible layer's parent. Keep its
+    # coordinate system and clock without including its pixels, media or sound.
+    originals = {clip.clip_id: clip for _, clip in owners}
+    required = [c.parent_clip_id for t in tracks for c in t.clips if c.parent_clip_id]
+    included = set(selected)
+    order = max((t.order for t in tracks if t.kind == "visual"), default=-1)
+    while required:
+        parent_id = required.pop()
+        if parent_id in included:
+            continue
+        parent = originals[parent_id]
+        obj = parent.object
+        curves = []
+        for anim in parent.animations:
+            if anim.text_part is None and anim.property.startswith("transform."):
+                curve = deepcopy(anim)
+                curve.sample_offset = (anim.sample_offset or 0) + window.start - parent.range.start
+                curves.append(curve)
+        anchor = Clip(
+            clip_id=parent_id, parent_clip_id=parent.parent_clip_id, range=TimeRange(start=0, end=window.duration),
+            object=ShapeObject(kind="shape", object_id=obj.object_id, shape="rect", layout=obj.layout,
+                               transform=obj.transform, fill="#000000", opacity=0),
+            animations=curves,
+        )
+        order += 1
+        tracks.append(Track(track_id=f"anchor_{order}", kind="visual", role="overlay", order=order, clips=[anchor]))
+        included.add(parent_id)
+        if parent.parent_clip_id:
+            required.append(parent.parent_clip_id)
+
     projected = content.model_copy(update={
         "scenes": scenes,
         "timeline": Timeline(tracks=tracks, transitions=transitions),
     }, deep=True)
+    if projected.camera and window.start:
+        for anim in projected.camera.animations:
+            anim.sample_offset = (anim.sample_offset or 0) + window.start
     facts = {
         "target": target.model_dump(mode="json"),
         "source_range_seconds": {
@@ -301,6 +337,8 @@ def revision_scrub_affected(read: dict[str, Any], target: VideoScrubTarget) -> b
         for group in ("added", "updated")
         for item in clip_changes.get(group) or []
     }
+    if changes.get("camera"):
+        affected.update(c["clip_id"] for c in clips if c.get("object_kind") not in {"audio", "speech"})
     scene_changes = changes.get("scenes") or {}
     affected_scenes = set(scene_changes.get("added") or []) | {
         str(item.get("scene_id")) for item in scene_changes.get("moved") or []
@@ -323,6 +361,14 @@ def revision_scrub_affected(read: dict[str, Any], target: VideoScrubTarget) -> b
             for scene in scenes if scene.get("scene_id") == target.scene_id
             for clip in scene.get("clips") or []
         }
+    # A changed ancestor can move a target without modifying its own clip data.
+    parents = {c["clip_id"]: c["parent_clip_id"] for c in clips if c.get("parent_clip_id")}
+    pending = list(scope)
+    while pending:
+        parent = parents.get(pending.pop())
+        if parent and parent not in scope:
+            scope.add(parent)
+            pending.append(parent)
     return bool(scope & affected)
 
 

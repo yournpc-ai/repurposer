@@ -106,7 +106,7 @@ export function browserAudio(spec: VideoSpec, groups: AudioBusGroup[], offline: 
           rate = (ticksFor(spec, clip, frame + 1) / 90000 - at) / seconds;
         }
         const animLocal = Math.max(0, Math.min(Math.max(0, clip.end_frame - clip.start_frame - 1), local));
-        const gain = evaluateProperty(clip.animations, clip.object.object_id, "audio.gain", animLocal) as number | undefined;
+        const gain = evaluateProperty(clip.animations, clip.object.object_id, "audio.gain", animLocal, spec.fps) as number | undefined;
         let fadeMult = 1;
         if (leadFrames > 0 || trailFrames > 0) {
           const antiClickFrames = Math.min(Math.floor((audioEnd - audioStart) / 4), Math.max(1, Math.round(0.03 / seconds)));
@@ -117,7 +117,7 @@ export function browserAudio(spec: VideoSpec, groups: AudioBusGroup[], offline: 
             if (toEnd < antiClickFrames) fadeMult = Math.min(fadeMult, (toEnd + 1) / (antiClickFrames + 1));
           }
         }
-        gains.get(audio)!.gain.value = Math.pow(10, gainDb / 20) * (gain ?? 1) * fadeMult;
+        gains.get(audio)!.gain.value = Math.pow(10, gainDb / 20) * Math.max(0, gain ?? 1) * fadeMult;
         if (audio.paused || Math.abs(audio.currentTime - at) > 2 * seconds) audio.currentTime = at;
         if (rate <= 0) { audio.pause(); return; }
         audio.playbackRate = Math.max(0.0625, Math.min(16, rate));

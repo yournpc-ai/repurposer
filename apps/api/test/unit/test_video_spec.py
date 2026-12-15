@@ -9,9 +9,17 @@ import subprocess
 import pytest
 from pydantic import ValidationError
 
+from app.editing.advanced_ops import build_camera_track
+from app.editing.validators import ContentValidationError, validate_content
 from app.editing.video_spec import CompileError, compile_video_spec
 from app.editing.schemas import (
+    Animation,
+    CameraTrack,
     Clip,
+    Easing,
+    SpringParams,
+    Transform,
+    WiggleParams,
     LayoutBox,
     ShapeObject,
     TextObject,
@@ -59,6 +67,17 @@ def compile_sample(*, rich=False):
             "text_path": "M0 0 Q10 20 30 40", "motion": {"unit": "word", "effect": "spring",
                                                          "duration_frames": 8, "stagger_frames": 2},
         })
+        content.camera = build_camera_track(content, [
+            {"at_seconds": 2, "zoom": 1.8, "focus_xy": (0.72, 0.35), "rotate_y": 10, "easing": "spring_smooth"},
+        ], wiggle=WiggleParams(frequency=1, amplitude=2), wiggle_seconds=(1, 3))
+        title.parent_clip_id = "clp_bg"
+        title.velocity_blur = 0.5
+        title.object.transform = Transform(rotate_x=16, rotate_y=-6, perspective=900)
+        title.animations.append(Animation(
+            animation_id="tilt", target_object_id=title.object.object_id, property="transform.rotate_y",
+            keyframes=[{"at": 0, "value": 15, "easing": {"kind": "spring", "spring": {"damping": 14}}},
+                       {"at": 90000, "value": 0}], wiggle=WiggleParams(frequency=2, amplitude=0.5),
+        ))
         shape = content.timeline.tracks[-1].clips[0]
         shape.object = ShapeObject.model_validate({
             **shape.object.model_dump(), "shape": "svg_icon", "corner_radius": 0,
@@ -189,6 +208,13 @@ def test_spec_round_trips_the_ts_schema(rich):
         assert objects["text"]["shadows"][0]["opacity"] == 0.5
         assert {"rough", "svg_icon"} <= objects["shape"].keys()
         assert any(f["weight"] == 900 for f in spec["fonts"])
+        assert objects["text"]["transform"]["perspective"] == 900
+        pan = next(a for a in spec["camera"]["animations"] if a["property"] == "camera.pan")
+        assert pan["wiggle_range"] == [60, 180]
+        assert pan["keyframes"][1]["value"] == pytest.approx([-760.32, 291.6])
+        assert pan["keyframes"][0]["easing"]["spring"]["stiffness"] == 140
+    else:
+        assert "camera" not in spec
     repo = Path(__file__).resolve().parents[4]
     probe = (
         "import { readFileSync } from 'node:fs';"
@@ -197,7 +223,10 @@ def test_spec_round_trips_the_ts_schema(rich):
         "const r = videoSpecSchema.safeParse(spec);"
         "import assert from 'node:assert/strict';"
         "if (!r.success) { console.error(JSON.stringify(r.error.issues)); process.exit(1); }"
+        "assert.deepEqual(r.data.camera, spec.camera);"
         "for (const [i,t] of spec.tracks.entries()) for (const [j,c] of t.clips.entries()) {"
+        "for (const k of ['animations','velocity_blur','parent_clip_id']) assert.deepEqual(r.data.tracks[i].clips[j][k], c[k]);"
+        "assert.deepEqual(r.data.tracks[i].clips[j].object.transform, c.object.transform);"
         "for (const k of ['spans','strokes','shadows','fill_gradient','text_path','motion','rough','svg_icon'])"
         "assert.deepEqual(r.data.tracks[i].clips[j].object[k], c.object[k]);}"
     )
@@ -221,6 +250,7 @@ def test_speech_cues_slice_rich_spans_across_bilingual_repeated_phrases():
     content = valid_content()
     title = next(c for t in content.timeline.tracks for c in t.clips if c.object.kind == "text")
     title.animations = []
+    content.timeline.tracks[0].clips[0].parent_clip_id = title.clip_id
     spans = [{"text": "Yes, ", "color": "#FF0000"}, {"text": "yes.\n", "color": "#00FF00"},
              {"text": "是。", "weight": 700}, {"text": "是！", "weight": 900}]
     title.object = TextObject.model_validate({
@@ -234,6 +264,7 @@ def test_speech_cues_slice_rich_spans_across_bilingual_repeated_phrases():
                                   "cues": [{"text": "Yes,", "time_begin": 0, "time_end": 300},
                                            {"text": "yes.", "time_begin": 300, "time_end": 600}],
                               }})
+    assert spec["tracks"][0]["clips"][0]["parent_clip_id"] == spec["tracks"][1]["clips"][0]["clip_id"]
     cues = [c["object"] for t in spec["tracks"] for c in t["clips"] if c["clip_id"].startswith(title.clip_id + ":cue:")]
     assert [o["text"] for o in cues] == ["Yes\n是", "yes\n是！"]
     assert [o["spans"][0]["color"] for o in cues] == ["#FF0000", "#00FF00"]
@@ -283,3 +314,36 @@ for (const [kind, patch] of changes) {
     repo = Path(__file__).resolve().parents[4]
     subprocess.run(["node", "--import", "tsx", "--input-type=module", "-e", probe], check=True,
                    cwd=repo / "apps" / "render", input=json.dumps({"sample": sample, "changes": changes}), text=True)
+
+
+@pytest.mark.parametrize("parent", ["clp_bg", "clp_bed", "missing", "clp_title"])
+def test_parent_must_be_an_acyclic_visual_reference(parent):
+    content = valid_content()
+    content.timeline.tracks[0].clips[0].parent_clip_id = parent
+    content.timeline.tracks[1].clips[0].parent_clip_id = "clp_bg"
+    with pytest.raises(ContentValidationError, match="parent_clip_id"):
+        validate_content(content, SNAPSHOT_FACTS)
+
+
+def test_motion_wire_bounds_and_camera_scope():
+    assert Easing(kind="spring", spring={}).spring == SpringParams(stiffness=180, damping=20, mass=1, velocity=0)
+    assert "spring" not in Easing().model_dump()
+    assert {"rotate_x", "rotate_y", "perspective"}.isdisjoint(Transform().model_dump())
+    for kwargs in ({"kind": "spring"}, {"kind": "linear", "spring": {}}, {"kind": "spring", "spring": {"mass": 0}},
+                   {"kind": "spring", "spring": {}, "params": (0, 0, 1, 1)}):
+        with pytest.raises(ValidationError):
+            Easing.model_validate(kwargs)
+    for patch in ({"seed": 2147483648}, {"frequency": 0}, {"amplitude": -1}):
+        with pytest.raises(ValidationError):
+            WiggleParams.model_validate({"frequency": 1, "amplitude": 2, **patch})
+    raw = dict(animation_id="zoom", target_object_id="camera", property="camera.zoom",
+               keyframes=[{"at": 0, "value": 2}])
+    for patch in ({"target_object_id": "obj"}, {"property": "transform.scale"}, {"property": "camera.pan"},
+                  {"keyframes": [{"at": 0, "value": 0}]}):
+        with pytest.raises(ValidationError):
+            CameraTrack(animations=[{**raw, **patch}])
+    with pytest.raises(ValidationError):
+        CameraTrack(animations=[raw, raw])
+    with pytest.raises(ValidationError):
+        Animation(**{**raw, "property": "text.color", "keyframes": [{"at": 0, "value": "#FFFFFF"}]},
+                  wiggle={"frequency": 2, "amplitude": 1})

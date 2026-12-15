@@ -278,3 +278,73 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
     reviewer.assert_not_awaited()
     assert any("diagnostics" in str(m.get("content")) and "layout_checks" in str(m.get("content"))
                for call in llm.calls for m in call["messages"] if m.get("name") == "preview")
+
+
+async def test_camera_and_staggered_layers_survive_editor_versions(database, monkeypatch):
+    bind_test_database(monkeypatch, database)
+    owner = await _user(database, settings={"confirm_execution": "auto", "confirm_credits": "auto"})
+    async with database() as db:
+        user = await db.get(User, owner)
+    async with full_api_client(database, user) as api:
+        response = await api.post("/api/v1/projects", json={"title": "Camera study"})
+    assert response.status_code == 201
+    project = UUID(response.json()["id"])
+    image = uuid4()
+    async with database.begin() as db:
+        db.add(SourceSnapshot(id=image, owner_id=owner, origin_project_id=project, kind="image",
+                              digest="a" * 64, storage_key="card.png", meta={"media": {"width": 800, "height": 600}}))
+
+    async def edit(name, **args):
+        result, _ = await tool_result(database, monkeypatch, owner, project, f"Apply {name}.", name, args,
+                                      operation="app.chat.editor.edit_clip", explicit_operation=True)
+        return result
+
+    async def saved(result):
+        async with database() as db:
+            version = await db.get(CompositionVersion, UUID(result["version_id"]))
+            return content_of(version), version.content_digest
+
+    plate, = (await edit("insert_visual", source_id=str(image), start_seconds=0, end_seconds=4,
+                         layout_preset="fullscreen", rotate_x=8, perspective=900,
+                         motion_preset="slide_blur_in"))["added_clips"]
+    labels = (await edit("insert_text", items=[
+        dict(text=text, parent_clip_id=plate, rotate_y=-5, start_seconds=0, end_seconds=4)
+        for text in ("Card", "Detail")
+    ]))["added_clips"]
+    badge, = (await edit("insert_shape", geometry={"shape": "ellipse", "fill": "#FF0000"},
+                         layout={"x": 200, "y": 200, "width": 24, "height": 24},
+                         parent_clip_id=labels[1], start_seconds=0, end_seconds=4))["added_clips"]
+    camera = await edit("set_camera", shots=[{"at_seconds": 2, "zoom": 1.8, "focus_xy": [0.72, 0.35],
+                                               "easing": "spring_smooth"}], wiggle={"frequency": 2, "amplitude": 3})
+    await edit("animate_object", clip_ids=labels, stagger_seconds=0.15, preset_id="spring_pop")
+    cascade = await edit("animate_object", clip_ids=labels + [badge], property="transform.rotate_x",
+                         keyframes=[{"at_seconds": 0, "value": 16, "easing": "spring_snappy"},
+                                    {"at_seconds": 0.8, "value": 0}],
+                         stagger_seconds=0.1, velocity_blur=0.4, wiggle={"frequency": 1, "amplitude": 0.5})
+    content, _ = await saved(cascade)
+    assert content.camera == (await saved(camera))[0].camera
+    pan = next(a for a in content.camera.animations if a.property == "camera.pan")
+    assert pan.keyframes[-1].value == pytest.approx((-760.32, 291.6))
+    assert pan.wiggle.seed == 1 and pan.keyframes[0].easing.spring.stiffness == 140
+    clips = {c.clip_id: c for t in content.timeline.tracks for c in t.clips}
+    assert clips[plate].velocity_blur == 0.65
+    assert clips[plate].object.transform.perspective == 900
+    for i, cid in enumerate([*labels, badge]):
+        clip = clips[cid]
+        assert clip.parent_clip_id == (plate if i < 2 else labels[1])
+        assert clip.velocity_blur == 0.4
+        tilt = next(a for a in clip.animations if a.property == "transform.rotate_x")
+        assert tilt.keyframes[0].at == i * 9000 and tilt.keyframes[0].easing.spring.stiffness == 280
+        assert tilt.wiggle.amplitude == 0.5
+        if i < 2:
+            scale = next(a for a in clip.animations if a.property == "transform.scale")
+            assert scale.keyframes[0].at == i * 13500 and scale.keyframes[0].easing.spring.damping == 14
+            assert clip.object.transform.rotate_y == -5
+    await edit("edit_text", scope="clips", clip_ids=labels, parent_clip_id="")
+    unlinked = await edit("update_visual", clip_id=badge, rotate_x=20, velocity_blur=0, parent_clip_id="")
+    cleared = await edit("set_camera", clear=True)
+    before, before_digest = await saved(unlinked)
+    after, after_digest = await saved(cleared)
+    assert before.camera and after.camera is None and before_digest != after_digest
+    assert all(c.parent_clip_id is None for t in after.timeline.tracks for c in t.clips)
+    assert (await edit("set_camera", clear=True))["noop"]

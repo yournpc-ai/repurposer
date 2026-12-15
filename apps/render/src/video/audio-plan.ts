@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import type { AudioBusGroup, AudioDigestInput, AudioEvent } from "@rookie/html-runtime-contract";
-import { resolveAudioBus, SOURCE_TICKS_PER_SECOND, type VideoSpec } from "@rookie/video-spec";
+import { evaluateAnimation, resolveAudioBus, SOURCE_TICKS_PER_SECOND, type VideoSpec } from "@rookie/video-spec";
 import { runFfprobe } from "../ffmpeg";
 import { stagedFile } from "../stage";
 
@@ -49,10 +49,21 @@ export async function videoAudioPlan(spec: VideoSpec, audioBuses = defaultAudioB
       ? sample(source.end_frame) : sourceIn + Math.round(outputLength * (rate ?? 1)));
     const gain = clip.animations.find(a => a.property === "audio.gain" &&
       a.target_object_id === object.object_id && a.target_text_part_id === null);
-    const automation = gain && [...gain.keyframes].sort((a, b) => a.at - b.at).map(k => ({
-      sample: localSample(k.at), gain: Number(k.value),
-      easing: k.easing.kind === "cubic_bezier" ? { kind: k.easing.kind, params: k.easing.params! } : { kind: k.easing.kind },
-    }));
+    let automation: AudioEvent["gain_automation"];
+    if (gain?.wiggle || gain?.keyframes.some(k => k.easing.kind === "spring")) {
+      // The sample-domain mixer accepts piecewise gain curves. Sample the same
+      // physical evaluator at video frame boundaries, then ramp between samples.
+      automation = Array.from({length: clip.end_frame - clip.start_frame + 1}, (_, frame) => ({
+        sample: localSample(frame), gain: Math.max(0, Number(evaluateAnimation(gain, frame, spec.fps))),
+        easing: {kind: "linear"},
+      }));
+    } else if (gain) {
+      automation = [...gain.keyframes].sort((a, b) => a.at - b.at).map(k => ({
+        sample: localSample(k.at), gain: Number(k.value),
+        easing: k.easing.kind === "cubic_bezier" ? {kind: "cubic_bezier", params: k.easing.params!}
+          : {kind: k.easing.kind === "hold" ? "hold" : "linear"},
+      }));
+    }
     // Compiled visual transitions extend the incoming/outgoing source windows across the cut.
     const incoming = object.kind === "video" && spec.transitions?.find(t => t.to_clip_id === clip.clip_id);
     const outgoing = object.kind === "video" && spec.transitions?.find(t => t.from_clip_id === clip.clip_id);

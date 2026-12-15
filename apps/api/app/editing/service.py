@@ -197,6 +197,10 @@ def compute_change_set(
             a.model_dump(mode="json") for a in after.animations
         ]:
             changes.append("animations")
+        if before.parent_clip_id != after.parent_clip_id:
+            changes.append("parent_clip_id")
+        if before.velocity_blur != after.velocity_blur:
+            changes.append("velocity_blur")
         if before.scene_id != after.scene_id:
             changes.append("scene_id")
         if before.source != after.source:
@@ -226,6 +230,9 @@ def compute_change_set(
         )
 
     return {
+        **({"camera": {"before": base.camera.model_dump(mode="json") if base.camera else None,
+                       "after": new.camera.model_dump(mode="json") if new.camera else None}}
+           if base.camera != new.camera else {}),
         **({"transitions": {"before": [t.model_dump(mode="json") for t in base.timeline.transitions],
                             "after": [t.model_dump(mode="json") for t in new.timeline.transitions]}}
            if base.timeline.transitions != new.timeline.transitions else {}),

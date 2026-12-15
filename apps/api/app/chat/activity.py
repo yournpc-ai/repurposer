@@ -114,7 +114,7 @@ _FILE_PATH_RE = re.compile(r"(?:(?:/[\w.-]+){2,}|(?:apps|packages|src)/[\w./-]+)
 _SNAKE_TOOL_RE = re.compile(
     r"\b(?:update_focus|update_steps|set_step_status|configure_timeline|"
     r"insert_program|"
-    r"insert_shape|edit_shape|insert_visual|update_visual|set_layer_order|animate_object|"
+    r"insert_shape|edit_shape|insert_visual|update_visual|set_layer_order|animate_object|set_camera|"
     r"set_mask|set_clip_speed|set_color_grade|set_post_process|insert_adjustment|inspect_source_frames|probe_reference_video|load_skill|search_color_grades|"
     r"search_transitions|search_motion_presets|search_sfx_library|"
     r"insert_text|edit_text|generate_image|generate_video|insert_sfx|edit_audio_clip|set_transition|"

@@ -14,7 +14,12 @@
  * - cubic_bezier solves x(t) = progress by bisection, then reads y(t).
  */
 
-import type { VideoKeyframe } from "./schema";
+import { springAt, wiggle } from "@rookie/motion-math";
+import type { VideoAnimation, VideoKeyframe, VideoSpec } from "./schema";
+
+type Fps = VideoSpec["fps"];
+const defaultFps = { num: 60, den: 1 };
+type Curve = Pick<VideoAnimation, "keyframes" | "wiggle" | "wiggle_range" | "sample_offset">;
 
 type Vec2 = [number, number];
 export type AnimValue = number | Vec2 | string;
@@ -52,9 +57,11 @@ function interpolate(from: AnimValue, to: AnimValue, p: number): AnimValue {
 }
 
 /** Evaluate one animation's value at a clip-local frame. */
-export function evaluateKeyframes(keyframes: VideoKeyframe[], frame: number): AnimValue {
+export function evaluateKeyframes(keyframes: VideoKeyframe[], frame: number, fps: Fps = defaultFps): AnimValue {
   if (keyframes.length === 0) throw new Error("an animation needs at least one keyframe");
-  const sorted = [...keyframes].sort((a, b) => a.at - b.at);
+  // Compiled keys are ordered. Also accept unordered keys from direct callers.
+  const sorted = keyframes.every((k, i) => !i || k.at >= keyframes[i - 1].at)
+    ? keyframes : [...keyframes].sort((a, b) => a.at - b.at);
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
   if (frame <= first.at) return first.value;
@@ -62,7 +69,11 @@ export function evaluateKeyframes(keyframes: VideoKeyframe[], frame: number): An
   const idx = sorted.findIndex((k, i) => k.at <= frame && frame < sorted[i + 1].at);
   const from = sorted[idx];
   const to = sorted[idx + 1];
-  if (from.easing.kind === "hold") return from.value;
+  if (frame === from.at || from.easing.kind === "hold") return from.value;
+  if (from.easing.kind === "spring") {
+    const t = (frame - from.at) * fps.den / fps.num;
+    return interpolate(from.value, to.value, springAt(t, { from: 0, to: 1, ...from.easing.spring! }));
+  }
   const span = to.at - from.at;
   const progress = (frame - from.at) / span;
   const eased =
@@ -72,25 +83,40 @@ export function evaluateKeyframes(keyframes: VideoKeyframe[], frame: number): An
   return interpolate(from.value, to.value, eased);
 }
 
+/** Pure seek. Optional windows are half-open and restart the noise clock at their cue. */
+export function evaluateAnimation(anim: Curve, frame: number, fps: Fps = defaultFps): AnimValue {
+  frame += anim.sample_offset ?? 0;
+  const value = evaluateKeyframes(anim.keyframes, frame, fps);
+  const { wiggle: noise, wiggle_range: range } = anim;
+  if (!noise || (range && (frame < range[0] || frame >= range[1]))) return value;
+  const t = (frame - (range?.[0] ?? 0)) * fps.den / fps.num;
+  const dx = wiggle(t, noise);
+  if (isVec2(value)) return [value[0] + dx, value[1] + wiggle(t, { ...noise, seed: noise.seed + 1013 })];
+  if (typeof value !== "number") throw new Error("wiggle requires numeric values");
+  return value + dx;
+}
+
 /** Evaluate one (object, property) of a clip's animation list; undefined =
  * no animation governs the property at all (the object's static value). */
 export function evaluateProperty(
-  animations: {
+  animations: (Curve & {
     target_object_id: string;
     target_text_part_id?: string | null;
     property: string;
-    keyframes: VideoKeyframe[];
-  }[],
+  })[],
   objectId: string,
   property: string,
   frame: number,
-  textPartId: string | null = null,
+  partOrFps: string | null | Fps = null,
+  fps: Fps = defaultFps,
 ): AnimValue | undefined {
+  const textPartId = typeof partOrFps === "string" ? partOrFps : null;
+  if (partOrFps && typeof partOrFps !== "string") fps = partOrFps;
   const anim = animations.find(
     (a) =>
       a.target_object_id === objectId &&
       (a.target_text_part_id ?? null) === textPartId &&
       a.property === property,
   );
-  return anim ? evaluateKeyframes(anim.keyframes, frame) : undefined;
+  return anim ? evaluateAnimation(anim, frame, fps) : undefined;
 }

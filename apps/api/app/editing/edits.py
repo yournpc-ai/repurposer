@@ -43,6 +43,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.editing.schemas import (
     Animation,
     AudioObject,
+    CameraTrack,
     Clip,
     ClipPrimitives,
     ClipSource,
@@ -75,6 +76,13 @@ class SetSettings(BaseModel):
 
     op: Literal["set_settings"]
     settings: VersionSettings
+
+
+class SetCamera(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["set_camera"]
+    camera: CameraTrack | None
 
 
 class BindSource(BaseModel):
@@ -161,6 +169,8 @@ class UpdateClip(BaseModel):
     range: TimeRange | None = None
     # Absent = keep; explicit null = detach from the scene.
     scene_id: str | None = None
+    parent_clip_id: str | None = Field(default=None, min_length=1, max_length=64)
+    velocity_blur: float | None = Field(default=None, ge=0, le=1)
     source: ClipSource | None = None
     object: Object | None = None
     animations: list[Animation] | None = None
@@ -489,6 +499,7 @@ def apply_entity_writes(
 
 Op = Annotated[
     SetSettings
+    | SetCamera
     | TemporalEdit
     | BindSource
     | UnbindSource
@@ -601,6 +612,8 @@ def apply_op_in_place(content: CompositionContent, op: Op, bound_digests: dict[U
     digest, never a caller-supplied one)."""
     if isinstance(op, TemporalEdit):
         _apply_temporal_in_place(content, op)
+    elif isinstance(op, SetCamera):
+        content.camera = copy.deepcopy(op.camera)
     elif isinstance(op, SetSettings):
         if content.settings != op.settings:
             for scene in content.scenes:
@@ -692,12 +705,16 @@ def apply_op_in_place(content: CompositionContent, op: Op, bound_digests: dict[U
                 or (isinstance(op.object, TextObject) and op.object.caption is not None)
             )
         )
-        if not audio_only and not caption_only and op.model_fields_set & {"range", "scene_id", "source", "object", "animations", "primitives", "playback_rate", "source_time_curve"}:
+        if not audio_only and not caption_only and op.model_fields_set & {"range", "scene_id", "source", "object", "animations", "primitives", "playback_rate", "source_time_curve", "parent_clip_id", "velocity_blur"}:
             _invalidate_visual_description(content, old_scene_id)
         if "range" in op.model_fields_set and op.range is not None:
             clip.range = op.range
         if "scene_id" in op.model_fields_set:
             clip.scene_id = op.scene_id
+        if "parent_clip_id" in op.model_fields_set:
+            clip.parent_clip_id = op.parent_clip_id
+        if op.velocity_blur is not None:
+            clip.velocity_blur = op.velocity_blur
         if "source" in op.model_fields_set:
             clip.source = op.source
         if "object" in op.model_fields_set and op.object is not None:

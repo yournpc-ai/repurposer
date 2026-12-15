@@ -197,14 +197,24 @@ def _stored_timeline(version: CompositionVersion) -> dict:
     return timeline
 
 
+def _version_timeline(content: CompositionContent) -> dict:
+    # Persist the global camera track in the existing timeline JSON column.
+    timeline = content.timeline.model_dump(mode="json")
+    if content.camera is not None:
+        timeline["camera"] = content.camera.model_dump(mode="json")
+    return timeline
+
+
 def content_of(version: CompositionVersion, *, project_scenes: bool = False) -> CompositionContent:
+    timeline = dict(_stored_timeline(version))
     content = CompositionContent(
         schema_version=version.schema_version,
+        camera=timeline.pop("camera", None),
         settings=version.settings,
         creative_state=version.creative_state,
         sources=version.sources,
         scenes=version.scenes,
-        timeline=_stored_timeline(version),
+        timeline=timeline,
     )
     if project_scenes and not content.scenes:
         from app.editing.scenes import derive_scenes
@@ -227,7 +237,7 @@ def content_digest_of(
         "settings": content.settings.model_dump(mode="json"),
         "sources": [b.model_dump(mode="json") for b in content.sources],
         "scenes": [s.model_dump(mode="json") for s in content.scenes],
-        "timeline": content.timeline.model_dump(mode="json"),
+        "timeline": _version_timeline(content),
     }
     if content.creative_state is not None:
         parts["creative_state"] = content.creative_state.model_dump(mode="json")
@@ -512,7 +522,7 @@ async def apply_composition_edits(
             ),
             sources=[b.model_dump(mode="json") for b in candidate.sources],
             scenes=[s.model_dump(mode="json") for s in candidate.scenes],
-            timeline=candidate.timeline.model_dump(mode="json"),
+            timeline=_version_timeline(candidate),
             skill_provenance=skill_provenance,
             content_digest=content_digest_of(candidate, skill_provenance=skill_provenance),
             request_id=request_id,

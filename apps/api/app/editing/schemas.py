@@ -161,6 +161,9 @@ class Transform(BaseModel):
     y: float = Field(default=0.0, description="相对于布局框的垂直偏移，单位为画布像素。")
     scale: float = Field(default=1.0, gt=0, description="正的缩放倍数。1 为原大小，2 为布局尺寸的两倍，不使用像素或百分比。")
     rotation: float = Field(default=0.0, description="绕指定原点旋转的角度，单位为度，不使用弧度。")
+    rotate_x: float = Field(default=0.0, ge=-180, le=180, exclude_if=lambda v: v == 0)
+    rotate_y: float = Field(default=0.0, ge=-180, le=180, exclude_if=lambda v: v == 0)
+    perspective: float = Field(default=1200.0, ge=200, le=5000, exclude_if=lambda v: v == 1200)
     origin: Literal["center", "top_left"] = "center"
     flip_x: bool = Field(default=False, exclude_if=lambda v: not v)
     flip_y: bool = Field(default=False, exclude_if=lambda v: not v)
@@ -773,12 +776,30 @@ Object = Annotated[
 ]
 
 
+class SpringParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    stiffness: float = Field(default=180.0, ge=1, le=2000)
+    damping: float = Field(default=20.0, ge=0.1, le=500)
+    mass: float = Field(default=1.0, ge=0.1, le=20)
+    velocity: float = Field(default=0.0, ge=-100, le=100)
+
+
+class WiggleParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    seed: int = Field(default=1, ge=0, le=2147483647)
+    frequency: float = Field(ge=0.05, le=30, description="Noise frequency in Hz.")
+    amplitude: float = Field(ge=0, le=500, description="Peak deviation in property units, e.g. pixels for pan.")
+
+
 class Easing(BaseModel):
     """分段缓动（§5.1），作用于当前关键帧至下一关键帧的区间。hold 将当前值保持至下一关键帧，再跳变。"""
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["linear", "hold", "cubic_bezier"] = "linear"
+    kind: Literal["linear", "hold", "cubic_bezier", "spring"] = "linear"
+    spring: SpringParams | None = Field(default=None, exclude_if=lambda v: v is None)
     # Cubic-bezier control points (x1, y1, x2, y2); required iff kind asks.
     params: tuple[float, float, float, float] | None = None
 
@@ -790,7 +811,9 @@ class Easing(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _params_when_bezier(self) -> Easing:
+    def _matching_parameters(self) -> Easing:
+        if (self.kind == "spring") != (self.spring is not None):
+            raise ValueError("spring easing requires spring parameters exclusively")
         if self.kind == "cubic_bezier" and self.params is None:
             raise ValueError("cubic_bezier easing requires params (x1, y1, x2, y2)")
         if self.kind != "cubic_bezier" and self.params is not None:
@@ -803,7 +826,7 @@ class Easing(BaseModel):
 class Keyframe(BaseModel):
     """at 使用 Clip 局部整数刻度，时基为 settings.timebase，0 表示片段开始。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     at: int = Field(ge=0, description="以 settings.timebase 表示的片段局部整数刻度。0 对应该 Clip 在成片中的起点，不使用秒数、帧数或绝对时间线时间。")
     value: float | tuple[float, float] | str = Field(description="单位由所属 Animation.property 决定：opacity/path.reveal 为 [0,1] 的归一化值，transform.scale 为倍数，transform.rotation 为度，transform.position 为画布像素偏移 [x,y]，filter.blur/text.stroke_width 为像素，text.letter_spacing 为 em，audio.gain 为线性倍数。仅 text.color/text.stroke_color 使用精确的 #RRGGBB 字符串。")
@@ -815,6 +838,8 @@ AnimatableProperty = Literal[
     "transform.position",
     "transform.scale",
     "transform.rotation",
+    "transform.rotate_x",
+    "transform.rotate_y",
     "transform.corner_tl",
     "transform.corner_tr",
     "transform.corner_br",
@@ -842,6 +867,9 @@ AnimatableProperty = Literal[
     "path.reveal",
     "audio.gain",
 ]
+
+
+CameraProperty = Literal["camera.zoom", "camera.pan", "camera.rotation", "camera.rotate_x", "camera.rotate_y"]
 
 
 class TextPartTarget(BaseModel):
@@ -873,9 +901,28 @@ class Animation(BaseModel):
     animation_id: str = _ID
     target_object_id: str = Field(..., description="该 Animation 所属 Clip 内的 object_id，不可跨片段指定目标。", min_length=1, max_length=64)
     text_part: TextPartTarget | None = None
-    property: AnimatableProperty
+    property: AnimatableProperty | CameraProperty
     keyframes: list[Keyframe] = Field(min_length=1)
     narration_anchor: NarrationAnchor | None = None
+    wiggle: WiggleParams | None = Field(default=None, exclude_if=lambda v: v is None)
+    # A cut through a spring or noise must keep sampling the original local clock.
+    sample_offset: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Half-open local ticks, optional for delayed entrances and short handheld shots.
+    wiggle_range: tuple[int, int] | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _motion_values(self) -> Animation:
+        if self.wiggle is not None and self.property in {"text.color", "text.stroke_color"}:
+            raise ValueError("wiggle requires a numeric property")
+        if self.wiggle_range is not None:
+            start, end = self.wiggle_range
+            if self.wiggle is None or not 0 <= start < end:
+                raise ValueError("wiggle_range requires wiggle and a positive time window")
+        if self.property.endswith((".rotate_x", ".rotate_y")) and any(
+            not isinstance(k.value, float) or abs(k.value) > 180 for k in self.keyframes
+        ):
+            raise ValueError("tilt must stay in [-180, 180]")
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -924,6 +971,30 @@ class Animation(BaseModel):
                         frame = {**frame, "value": number}
             copied.append(frame)
         return {**value, "keyframes": copied}
+
+
+class CameraTrack(BaseModel):
+    """World-space curves in absolute composition ticks."""
+
+    model_config = ConfigDict(extra="forbid")
+    perspective: float = Field(default=1200.0, ge=200, le=5000)
+    animations: list[Animation]
+
+    @model_validator(mode="after")
+    def _camera_targets(self) -> CameraTrack:
+        seen = set()
+        for a in self.animations:
+            if (a.target_object_id != "camera" or not a.property.startswith("camera.")
+                    or a.text_part is not None or a.narration_anchor is not None or a.property in seen):
+                raise ValueError("expected a unique camera property targeting camera")
+            seen.add(a.property)
+            for k in a.keyframes:
+                if a.property == "camera.pan":
+                    if not isinstance(k.value, tuple):
+                        raise ValueError("camera.pan requires a pixel offset [x, y]")
+                elif not isinstance(k.value, float) or (a.property == "camera.zoom" and k.value <= 0):
+                    raise ValueError("camera needs scalar angles and positive zoom")
+        return self
 
 
 class _SpecRecord(TypedDict):
@@ -1050,6 +1121,8 @@ class Clip(BaseModel):
     range: TimeRange = Field(description="以 settings.timebase 整数刻度表示的左闭右开成片时间范围，不使用源时间、秒数或帧数。")
     scene_id: str | None = None
     linked_group_id: str | None = None
+    parent_clip_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda v: v is None)
+    velocity_blur: float = Field(default=0.0, ge=0, le=1, exclude_if=lambda v: v == 0)
     source: ClipSource | None = None
     audio_override: AudioOverride | None = Field(default=None, exclude_if=lambda v: v is None)
     object: Object
@@ -1075,6 +1148,10 @@ class Clip(BaseModel):
     @model_validator(mode="after")
     def _render_fields_match_object(self):
         kind = self.object.kind
+        if kind in {"audio", "speech"} and (self.parent_clip_id or self.velocity_blur):
+            raise ValueError("parenting and velocity blur require visual clips")
+        if any(a.property.startswith("camera.") for a in self.animations):
+            raise ValueError("camera animations belong on camera")
         if self.audio_override is not None and kind not in {"audio", "video"}:
             raise ValueError("audio override requires an audio or video clip")
         if self.primitives is not None:
@@ -1211,3 +1288,4 @@ class CompositionContent(BaseModel):
     sources: list[SourceBinding] = []
     scenes: list[Scene] = []
     timeline: Timeline = Timeline()
+    camera: CameraTrack | None = Field(default=None, exclude_if=lambda v: v is None)

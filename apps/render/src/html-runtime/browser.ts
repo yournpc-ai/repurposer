@@ -7,7 +7,7 @@ import type { VideoSpec } from "@rookie/video-spec";
 import { type Paint } from "./programs/pen";
 import { gradeLayer } from "./grade";
 import { browserAudio } from "./browser-audio";
-import { createLayer, px } from "./visuals";
+import { createLayer, px, sceneMotion } from "./visuals";
 import { sameOverrides, visibleLayers } from "./frame-state";
 
 type Scene = RuntimeManifest["scenes"][number];
@@ -32,7 +32,7 @@ hudStage.dataset.rookieStage = "hud";
 const canvasBg = spec.style?.canvas_bg ?? spec.background;
 Object.assign(root.style,{width:px(spec.width),height:px(spec.height),background:canvasBg});
 Object.assign(worldStage.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",isolation:"isolate"});
-Object.assign(worldContent.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",background:canvasBg});
+Object.assign(worldContent.style,{transformOrigin:"center center",position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",background:canvasBg});
 Object.assign(hudStage.style,{position:"absolute",inset:"0",width:px(spec.width),height:px(spec.height),overflow:"hidden",pointerEvents:"none"});
 const backdropStyle = spec.style?.backdrop_style ?? "clean";
 if (backdropStyle !== "clean") {
@@ -148,8 +148,9 @@ const isHudClip=(clip:typeof clips[number])=>{
   const obj=clip.object;
   if (obj.kind==="audio" || obj.kind==="adjustment") return false;
   if ("post_process_bypass" in obj && obj.post_process_bypass) return true;
-  return Boolean(hasGlobalPipeline && exemptCaptions && clipRole.get(clip.clip_id)==="caption");
+  return Boolean((spec.camera || (hasGlobalPipeline && exemptCaptions)) && clipRole.get(clip.clip_id)==="caption");
 };
+const motion = sceneMotion(spec, clips, isHudClip);
 const layers=new Map<string,ReturnType<typeof createLayer>>();
 let mounted: Scene | undefined;
 function mount(scene:Scene) {
@@ -177,6 +178,7 @@ async function paint(frame:number, supplied?:FrameOverrides) {
   await fonts;
   const scene=scenes.find(s=>s.start_frame<=frame && frame<s.end_frame)!;
   mount(scene);
+  worldContent.style.transform = motion.at(frame).cameraCss;
   const {visible,matteSources}=visibleLayers(clips,frame);
   const directVisible=visible.filter(c=>!matteSources.has(c.clip_id));
   const ids=new Set(directVisible.map(c=>c.clip_id));
@@ -186,7 +188,7 @@ async function paint(frame:number, supplied?:FrameOverrides) {
     let layer=layers.get(clip.clip_id);
     if(!layer) {
       const hud=isHudClip(clip);
-      layer=createLayer(clip,spec,hud?hudStage:worldContent,offline); layers.set(clip.clip_id,layer);
+      layer=createLayer(clip,spec,hud?hudStage:worldContent,offline,motion); layers.set(clip.clip_id,layer);
       layer.root.style.zIndex=String(2*(clips.indexOf(clip)+1));
       if (hud && clip.object.kind!=="shape") layer.root.style.pointerEvents="auto";
     }
@@ -205,6 +207,7 @@ function hits(view = fitViewport()): HitResult[] {
   const els=[...hudEls,...worldEls];
   return els.flatMap(el=>{
     if(el.style.opacity==="0") return [];
+    // DOM bounds include the camera, parent chain and fitted viewport exactly once.
     const r=el.getBoundingClientRect(), left=Math.max(view.left,r.left),top=Math.max(view.top,r.top),
       width=Math.min(view.right,r.right)-left,height=Math.min(view.bottom,r.bottom)-top;
     return width>0 && height>0 ? [{scene_id:mounted!.scene_id,clip_id:el.dataset.clipId!,object_id:el.dataset.objectId!,
@@ -249,9 +252,18 @@ const runtime: RookieRuntime = window.__ROOKIE_RUNTIME__={
       if (e?.dataset.objectKind === "program") {
         const surface = e.querySelector("canvas[data-program-surface]");
         if (surface instanceof HTMLCanvasElement) {
-          const box = surface.getBoundingClientRect();
-          const column = Math.floor((view.x+x*view.width-box.left) * surface.width / box.width);
-          const row = Math.floor((view.y+y*view.height-box.top) * surface.height / box.height);
+          const clip = clips.find(c => c.clip_id === e.dataset.clipId)!;
+          if (clip.object.kind !== "program") continue;
+          // Invert the projected z=0 plane, including perspective. A transformed
+          // bounding rectangle alone cannot locate a transparent canvas pixel.
+          const m = motion.at(current).screen(clip);
+          const u = x * spec.width, v = y * spec.height;
+          const a = m.m11 - u*m.m14, b = m.m21 - u*m.m24, c = u*m.m44 - m.m41;
+          const d = m.m12 - v*m.m14, f = m.m22 - v*m.m24, g = v*m.m44 - m.m42;
+          const det = a*f - b*d;
+          if (!det) continue;
+          const column = Math.floor((c*f - b*g) / det * surface.width / clip.object.layout.width);
+          const row = Math.floor((a*g - c*d) / det * surface.height / clip.object.layout.height);
           try {
             const context = surface.getContext("2d");
             if (context && !context.getImageData(column,row,1,1).data[3]) continue;
