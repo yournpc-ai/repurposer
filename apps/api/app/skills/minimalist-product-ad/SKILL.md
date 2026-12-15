@@ -1,9 +1,9 @@
 ---
 name: minimalist-product-ad
-description: Product demos and brand films. Check claims against current footage, reveal one benefit through action, and shape the opening, sound and emotional payoff.
+description: SaaS and App promo films, website launches, product launches, feature demos and walkthroughs. Move from 3D UI to virtual camera close-ups at 60fps with translucent data overlays.
 license: Proprietary
 metadata:
-  version: "1.1.0"
+  version: "2.0.0"
   visibility: public
   capabilities: [website_capture, generate_video]
   prompt_placeholder:
@@ -20,3 +20,23 @@ metadata:
 **同一证据可以有不同的心情。** 比如实录有撤销操作。要拍“敢试”，可以从满屏颜色突然变掉起笔，轻轻一点退回原样，笑意落在恢复的瞬间。要拍“掌控”，先让人认清原图的一处细节，改变颜色时保持构图，撤销后让那点颜色安静回来。用真实按钮的反馈接下一拍，不必把两条路线都交给用户。
 
 **从品牌里找开场。** 工具演示可先亮结果再回到手势，让点击位置成为下一镜的视线落点。实物也能只拍一个细节。若照片里杯沿的弧线呼应标志，让光沿弧线走到尽头，杯子退开，原处留下品牌。让材质和留白说话，不必硬接一串功能或促销口号。
+
+## 60fps 电影级产品片镜头工艺
+
+**让景别跟着问题走。** 别把一串功能剪成「左字右卡」的中景循环。假如实录里点一下「按日」就能看到每天的订单曲线，试试让观众自己找出答案。
+
+- **远景定调。** 一屏密密麻麻的订单退去，大片留白里只剩一行大字「哪天订单最多？」
+- **中景认路。** 用 `insert_visual` 放入真实报表，让 `float_3d_in` 带着轻微倾角把整张界面托起来。也可用小角度 `rotate_y` 配 `perspective` 表现纵深。点击前让卡片正对观众，留一拍认清「按日」在哪儿。
+- **特写给答案。** 用 `set_camera` 推近按钮，点击后沿曲线摇到峰值。周围信息太密时，略压暗底图，给与它对齐的清晰副本加 `set_mask`，只露出峰值和对应的日期、订单数。等观众能把两者读完，再拉回全貌或用 `set_transition` 过渡到品牌落版。
+
+推近、摇移、停留和拉回可以写在同一组 `shots` 里。比如按钮中心在画布的 `[0.64, 0.42]`，可在点击前 0.6 秒（36 帧）起推，起点用 `easing="spring_smooth"`，点下时到达 `zoom=1.8`、`focus_xy=[0.64, 0.42]`。摇到峰值后，在读数起止两拍保持相同的焦点与倍率。拉回时一并还原 `zoom=1` 和 `focus_xy=[0.5, 0.5]`。按实录和气口调整，单个静止特写就能说清时，镜头可以不动。
+
+**让标注跟着证据走。** 高亮框、价格或状态角标、手绘圈和箭头独立落层，用 `parent_clip_id` 绑定主卡片，随它一起移动、缩放和倾转。
+
+曲线峰值、进度条或点击路径需要动态指引时，优先用 `insert_program` 在真实官网截图上叠一层透明 `ProgramObject`。用 `d3` 沿原图定位，用 `motion` 按 `ctx.localTime` 采样，让一条淡淡的扫描线跟随旁白走到峰值，或让落点轻轻脉动一次。保留原始曲线和读数，绝不重画整张假 UI。
+
+**让声音落在动作上。** 多张卡片依次入场时，把 `clip_ids` 按阅读顺序交给 `animate_object`，用 `stagger_seconds` 错峰。手写关键帧用 `spring_snappy` 利落停住或 `spring_smooth` 平稳收势，高速位移时适量加 `velocity_blur`。
+
+焦点落位时，可用 `insert_sfx` 把一声触碰对准点击，或让一声轻呼的峰值对准停镜，增益从 `-16 ~ -20 dB` 试起。实录里已有清楚的反馈声就保留原声。
+
+**守住 1px 界面锐度。** 按画面明暗和底纹选字幕。白底用 `clean`，自动呈现零阴影深墨字。明暗交错时可用 `glass` 毛玻璃胶囊，避开按钮和读数。极简白底、SaaS 界面与高密度数据表严禁调用 `set_post_process`。
