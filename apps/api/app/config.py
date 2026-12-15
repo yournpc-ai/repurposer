@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     minimax_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "xhigh"
     minimax_base_url: str = "https://api.minimax.io/v1"
     minimax_base_gen_url: str = "https://api.minimax.chat/v1"
+    # Unified credit markup multiplier applied to all USD provider costs
+    # (Chat LLM tokens, TTS, music, image, video, export):
+    #   credits = round(cost_usd * CREDITS_COST_MULTIPLIER * 100)
+    # 1.5 -> 1.5x cost (~33.3% gross margin, 150 credits per $1 cost).
+    # 0.0 disables credit deduction (meter-only).
+    credits_cost_multiplier: float = Field(default=1.5, ge=0.0)
     # Startup prefix-cache warmup (批3): one throwaway call per chat agent at
     # API boot seeds the passive prefix cache on one backend pod (forensics
     # 2026-09-27). Fire-and-forget, never blocks startup.

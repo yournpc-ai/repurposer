@@ -361,7 +361,7 @@ async def test_uploaded_audio_freezes_asr_words_for_caption_insertion(database, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("price_scale,film", [(1, False), (1000, False), (1000, True)])
+@pytest.mark.parametrize("price_scale,film", [(0.01, False), (10.0, False), (10.0, True)])
 async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settings(database, tmp_path, monkeypatch, price_scale, film):
     from app.chat import editor_media
     from app.chat.editor import GenerateVoiceArgs
@@ -374,9 +374,7 @@ async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settin
     bind_test_database(monkeypatch, database)
     monkeypatch.setattr(settings, "s3_endpoint_url", f"local://{tmp_path}")
     # A short uncached utterance can legitimately round to zero credits.
-    from app.platform import configs
-
-    monkeypatch.setitem(configs._cache, "credits.per_cost_usd", price_scale)
+    monkeypatch.setattr(settings, "credits_cost_multiplier", price_scale)
     script = "Go then repeat, 18 wins. Go again."
     voice = GenerateVoiceArgs(text=script, language="en", speed=1.15, emotion="calm")
     calls = []
@@ -409,7 +407,7 @@ async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settin
             assert str(job_id) == receipt.intent["media_job"]
             job = await db.get(MediaJob, job_id)
             assert job.request == voice.model_dump()
-            assert (job.authorized_credits > 0) == (price_scale == 1000)
+            assert (job.authorized_credits > 0) == (price_scale == 10.0)
             assert receipt.intent["tts_characters"] == len(script)
         await media_jobs.execute_media(job_id, token)
         async with database() as db:
@@ -469,7 +467,7 @@ async def test_continuous_voice_job_produces_timed_audio_and_caches_voice_settin
                                ({**voice.model_dump(), "emotion": "happy"}, False)]:
             quote = await media_jobs.media_quote(db, "generate_voice", params, project=project)
             assert quote.tts_characters == (0 if cached else len(script))
-            assert (quote.total[1] == 0) == (cached or price_scale == 1)
+            assert (quote.total[1] == 0) == (cached or price_scale == 0.01)
             assert "tts_characters" not in quote.model_dump()
 
         from test.support.db_helpers import timeline_edit

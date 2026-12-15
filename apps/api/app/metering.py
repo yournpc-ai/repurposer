@@ -276,7 +276,7 @@ async def fold_conversation_usage(
     ``conversation_usage`` row, added to the turn's own session so the row
     rides the SAME commit as the assistant message (billing write
     discipline). When ``turn_id`` is supplied on a real DB session, also
-    idempotently bills ``actual_cost_usd * credits.chat_token_multiplier``
+    idempotently bills ``actual_cost_usd * CREDITS_COST_MULTIPLIER * 100``
     as user credits. An empty turn writes NO row.
     """
     if not accrued or not (

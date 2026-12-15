@@ -18,8 +18,8 @@ def test_units_price_against_their_own_sku_lines() -> None:
     assert price_units({"tts_chars": 1_000_000}) == pytest.approx(100.0)
     assert price_units({"voice_clones": 2}) == pytest.approx(3.0)
     assert price_units({"images": 1000}) == pytest.approx(3.5)
-    # The free music SKU prices at zero but the line EXISTS.
-    assert price_units({"music_pieces": 5}) == 0.0
+    # MiniMax Music 3.0 bills $0.15 per track on api.minimax.io.
+    assert price_units({"music_pieces": 5}) == pytest.approx(0.75)
 
 
 def test_tokens_default_to_the_configured_chat_model() -> None:
@@ -32,12 +32,43 @@ def test_tokens_default_to_the_configured_chat_model() -> None:
     assert price_tokens(1_000_000, 1_000_000, model="minimax-m3") == pytest.approx(expected)
 
 
-def test_m4_prices_cache_reads_once_at_the_accounting_exchange_rate(monkeypatch):
-    monkeypatch.setattr(settings, "minimax_cny_per_usd", 7.0)
-    assert price_tokens(2_000_000, 1_000_000, model="MiniMax-M4", cached_tokens=1_000_000) == pytest.approx(25.30 / 7)
-    assert price_tokens(1_000_000, 0, model="MiniMax-M4") == pytest.approx(5 / 7)
-    assert price_tokens(2_000_000, 1_000_000, model="DeepSeek-Flash", cached_tokens=1_000_000) == pytest.approx(10.04 / 7)
+def test_m4_and_deepseek_flash_price_cache_reads_once_in_usd():
+    assert price_tokens(2_000_000, 1_000_000, model="MiniMax-M4", cached_tokens=1_000_000) == pytest.approx(3.95)
+    assert price_tokens(1_000_000, 0, model="MiniMax-M4") == pytest.approx(0.80)
+    assert price_tokens(2_000_000, 1_000_000, model="DeepSeek-Flash", cached_tokens=1_000_000) == pytest.approx(1.506)
     assert price_tokens(2_000_000, 1_000_000, model="MiniMax-M3.1-Flash", cached_tokens=1_000_000) == pytest.approx(0.765)
+
+
+def test_credits_for_usd_uses_single_env_multiplier(monkeypatch):
+    from app.platform.billing import credits_for_usd
+
+    monkeypatch.setattr(settings, "credits_cost_multiplier", 1.5)
+    assert credits_for_usd(1.0) == 150
+    assert credits_for_usd(0.15) == 23
+    assert credits_for_usd(0.0) == 0
+    monkeypatch.setattr(settings, "credits_cost_multiplier", 2.0)
+    assert credits_for_usd(1.0) == 200
+    monkeypatch.setattr(settings, "credits_cost_multiplier", 0.0)
+    assert credits_for_usd(10.0) == 0
+
+
+@pytest.mark.asyncio
+async def test_minimax_record_usage_prices_mixed_models_per_call():
+    from app.providers.llm.minimax import _record_minimax_usage
+
+    with bind_conversation_turn() as bound:
+        await _record_minimax_usage(
+            {"prompt_tokens": 1_000_000, "completion_tokens": 0},
+            provider="minimax",
+            model="MiniMax-M4",
+        )
+        await _record_minimax_usage(
+            {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000, "prompt_cache_hit_tokens": 500_000},
+            provider="minimax",
+            model="DeepSeek-Flash",
+        )
+    # MiniMax-M4: $0.80 + DeepSeek-Flash: 0.5*0.30 + 0.5*0.006 + 1.0*1.20 = $1.353 -> total $2.153
+    assert bound.accrued["cost_usd"] == pytest.approx(2.153)
 
 
 def test_unknown_model_raises_never_zero_prices() -> None:
@@ -60,7 +91,7 @@ def test_config_peek_reads_default_or_override_without_database(monkeypatch, cac
     """Quote/meter configuration must share a deterministic sync read."""
     from app.platform import configs
 
-    key = "credits.per_cost_usd"
+    key = "wallet.signup_grant"
     if cached:
         monkeypatch.setitem(configs._cache, key, 1234)
     else:

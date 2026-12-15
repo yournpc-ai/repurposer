@@ -16,10 +16,13 @@ from sqlalchemy import String, case, exists, func, literal, select, tuple_, unio
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models.tables import CreditTransaction, Wallet
 from app.platform.configs import get_config
 from app.providers.llm import price_text_tokens
 from app.providers.llm.minimax import price_tokens, price_units
+
+CREDITS_PER_USD = 100  # Matches Stripe $1.00 = 100 credits face value
 
 logger = structlog.get_logger()
 
@@ -95,28 +98,26 @@ def cost_usd(cost: dict | None) -> float:
     return token_cost + float(cost.get("fixed_cost") or 0.0)
 
 
-async def credits_for_cost(db: AsyncSession, usd: float) -> int:
-    """USD → credits at the single consumption ratio (``credits.per_cost_usd``).
-
-    The ONLY conversion point — the estimate fold and captures read the same
-    value here, so one config edit moves every price display and every charge
-    together (调参不动历史账: written rows stay as they were).
-    """
-    if usd <= 0:
-        return 0
-    return credits_at_ratio(usd, await get_config(db, "credits.per_cost_usd"))
-
-
-def credits_at_ratio(usd: float, ratio: int) -> int:
-    """Pure USD → credits at a caller-fetched ratio — the serialization
-    layer's form (one ``get_config`` read per response, then every step
-    derives with zero further I/O). Same rounding as ``credits_for_cost`` —
-    the two stay the single conversion point's two sleeves."""
-    if usd <= 0:
+def credits_for_usd(usd: float, multiplier: float | None = None) -> int:
+    """Pure USD → credits using the single CREDITS_COST_MULTIPLIER env."""
+    m = settings.credits_cost_multiplier if multiplier is None else multiplier
+    if usd <= 0 or m <= 0:
         return 0
     return int(
-        (Decimal(str(usd)) * ratio).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        (Decimal(str(usd)) * Decimal(str(m)) * CREDITS_PER_USD).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
     )
+
+
+async def credits_for_cost(db: AsyncSession, usd: float) -> int:
+    """USD → credits at the single CREDITS_COST_MULTIPLIER env (1.5 default).
+
+    The ONLY conversion point shared by estimates, media/export captures, and
+    Chat LLM token billing (调参不动历史账: written rows stay as they were).
+    """
+    del db
+    return credits_for_usd(usd)
 
 
 # ---- wallet verbs ------------------------------------------------------------
@@ -205,11 +206,10 @@ async def charge_chat_tokens(
     """
     if cost_usd <= 0:
         return 0
-    multiplier = float(await get_config(db, "credits.chat_token_multiplier"))
+    multiplier = float(settings.credits_cost_multiplier)
     if multiplier <= 0:
         return 0
-    ratio = int(await get_config(db, "credits.per_cost_usd"))
-    credits = credits_at_ratio(cost_usd * multiplier, ratio)
+    credits = credits_for_usd(cost_usd, multiplier)
     if credits <= 0:
         return 0
 
@@ -250,7 +250,7 @@ async def charge_chat_tokens(
                 **({"cached_tokens": cached_tokens} if cached_tokens is not None else {}),
                 "cost_usd": round(cost_usd, 6),
                 "multiplier": multiplier,
-                "credits_per_usd": ratio,
+                "credits_per_usd": CREDITS_PER_USD,
             },
             idempotency_key=idem_key,
             note="AI chat tokens",

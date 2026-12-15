@@ -48,22 +48,6 @@ CONFIG_REGISTRY: dict[str, ConfigDef] = {
         desc="Credits granted when a wallet is opened on first login "
         "(kind=grant, ref.source=signup).",
     ),
-    "credits.per_cost_usd": ConfigDef(
-        default=200,
-        type=int,
-        desc="Credits per $1 of provider cost — the single consumption ratio "
-        "shared by the estimate fold and captures (BILLING §4), so one edit "
-        "moves every price display without a deploy and without rewriting "
-        "history. NOT the purchase ratio (money→credits is the W11 pricing "
-        "decision, deliberately decoupled).",
-    ),
-    "credits.chat_token_multiplier": ConfigDef(
-        default=1.1,
-        type=float,
-        desc="Multiplier applied to actual Chat LLM provider token cost (USD) "
-        "when converting to billed user credits (credits = round(cost_usd * "
-        "multiplier * credits.per_cost_usd)). Set to 0.0 to disable Chat token billing.",
-    ),
     "billing.always_confirm_above": ConfigDef(
         default=5000,
         type=int,

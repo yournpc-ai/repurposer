@@ -69,8 +69,16 @@ PRICING = {
     "MiniMax-H3": {"video_768p_second": 0.08},
     "MiniMax-H3-Highspeed": {"video_768p_second": 0.06},
     "MiniMax-H3-Lite": {"video_768p_second": 0.04},
-    "MiniMax-M4": {"input_cny_per_mtoken": 5.00, "output_cny_per_mtoken": 20.00, "cache_read_cny_per_mtoken": 0.30},
-    "DeepSeek-Flash": {"input_cny_per_mtoken": 2.00, "output_cny_per_mtoken": 8.00, "cache_read_cny_per_mtoken": 0.04},
+    "MiniMax-M4": {
+        "prompt_per_mtoken": 0.80,
+        "completion_per_mtoken": 3.10,
+        "cache_read_per_mtoken": 0.05,
+    },
+    "DeepSeek-Flash": {
+        "prompt_per_mtoken": 0.30,
+        "completion_per_mtoken": 1.20,
+        "cache_read_per_mtoken": 0.006,
+    },
     MINIMAX_FLASH_MODEL: {"prompt_per_mtoken": 0.15, "completion_per_mtoken": 0.60, "cache_read_per_mtoken": 0.015},
     # minimax-m3 standard tier (≤512K input): $0.30 / $1.20 per 1M tokens.
     "minimax-m3": {
@@ -89,9 +97,9 @@ PRICING = {
     "image-01": {
         "image_per_piece": 0.0035,
     },
-    # music-3.0 (MiniMax Music 3.0) & legacy music-2.6-free SKU.
+    # music-3.0 (MiniMax Music 3.0): $0.15 per track; legacy music-2.6-free SKU stays $0.
     "music-3.0": {
-        "music_per_piece": 0.0,
+        "music_per_piece": 0.15,
     },
     "music-2.6-free": {
         "music_per_piece": 0.0,
@@ -115,7 +123,7 @@ def price_units(units: dict[str, float]) -> float:
         units.get("tts_chars", 0.0) / 1_000_000 * PRICING["speech-2.6-hd"]["tts_per_mchar"]
         + units.get("voice_clones", 0.0) * PRICING["voice-clone"]["voice_clone_per_use"]
         + units.get("images", 0.0) * PRICING["image-01"]["image_per_piece"]
-        + units.get("music_pieces", 0.0) * PRICING["music-2.6-free"]["music_per_piece"]
+        + units.get("music_pieces", 0.0) * PRICING["music-3.0"]["music_per_piece"]
         + sum(units.get(model, 0.0) * sku["video_768p_second"]
               for model, sku in PRICING.items() if "video_768p_second" in sku)
         + units.get("video_seconds", 0.0) * peek_config("video.usd_per_second")
@@ -154,6 +162,38 @@ def price_tokens(
         prompt_tokens / 1_000_000 * line["prompt_per_mtoken"]
         + completion_tokens / 1_000_000 * line["completion_per_mtoken"]
     )
+
+
+def _cached_tokens_from_usage(usage: dict | None) -> int:
+    if not usage:
+        return 0
+    direct = usage.get("prompt_cache_hit_tokens")
+    if direct is None:
+        direct = usage.get("cached_tokens")
+    if direct is not None:
+        return int(direct)
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict) and details.get("cached_tokens") is not None:
+        return int(details["cached_tokens"])
+    return 0
+
+
+async def _record_minimax_usage(usage: dict | None, *, provider: str, model: str) -> None:
+    from app.metering import record_usage
+
+    _log_usage(usage)
+    if not usage:
+        return
+    prompt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    cached = _cached_tokens_from_usage(usage)
+    cost_usd: float | None = None
+    if prompt or completion:
+        try:
+            cost_usd = price_tokens(prompt, completion, model=model, cached_tokens=cached)
+        except Exception as exc:  # noqa: BLE001 — metering must never break generation
+            logger.warning("minimax_call_price_failed", model=model, error=str(exc))
+    await record_usage(usage, provider=provider, model=model, cost_usd=cost_usd)
 
 
 @dataclass(frozen=True)
@@ -560,10 +600,7 @@ class MiniMaxClient:
 
         # ADR-025 metering: report usage to the bound workflow step (no-op when
         # unbound). Done before validation — tokens were consumed either way.
-        from app.metering import record_usage
-
-        _log_usage(data.get("usage"))
-        await record_usage(data.get("usage"), provider=self.provider, model=self.model)
+        await _record_minimax_usage(data.get("usage"), provider=self.provider, model=self.model)
 
         raw_content = data["choices"][0]["message"]["content"]
         content = self._clean_json(raw_content)
@@ -769,10 +806,7 @@ class MiniMaxClient:
 
         # ADR-025 metering (same contract as ``generate``: report before
         # validation — tokens were consumed either way).
-        from app.metering import record_usage
-
-        _log_usage(usage)
-        await record_usage(usage, provider=self.provider, model=self.model)
+        await _record_minimax_usage(usage, provider=self.provider, model=self.model)
 
         content = self._clean_json(accumulated)
         try:
@@ -853,10 +887,7 @@ class MiniMaxClient:
 
         # ADR-025 metering: report usage to the bound workflow step (no-op when
         # unbound). Done before validation — tokens were consumed either way.
-        from app.metering import record_usage
-
-        _log_usage(data.get("usage"))
-        await record_usage(data.get("usage"), provider=self.provider, model=self.model)
+        await _record_minimax_usage(data.get("usage"), provider=self.provider, model=self.model)
 
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}
@@ -1085,10 +1116,7 @@ class MiniMaxClient:
 
         # ADR-025 metering (same contract as ``generate``: report before
         # validation — tokens were consumed either way).
-        from app.metering import record_usage
-
-        _log_usage(usage)
-        await record_usage(usage, provider=self.provider, model=self.model)
+        await _record_minimax_usage(usage, provider=self.provider, model=self.model)
 
         content = _strip_minimax_tool_markup(
             _THINK_BLOCK.sub("", accumulated).strip()
