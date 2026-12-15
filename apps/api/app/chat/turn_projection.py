@@ -41,6 +41,8 @@ _KEY_LABELS = {
     "chat.activity.prepareWebMaterials": ("截取官网画面", "Capture website visuals"),
     "chat.activity.prepareWebMaterialsDone": ("截取官网画面", "Capture website visuals"),
     "chat.activity.importMusic": ("导入配乐", "Import music"),
+    "chat.activity.repair": ("调整方式", "Changing approach"),
+    "chat.activity.repairDone": ("换了个方式", "Changed approach"),
 }
 
 
@@ -291,7 +293,29 @@ def project_turn(opening, rows, *, latest, outputs, jobs, feedback):
                 if key in media and key[1]:
                     frame = {**frame, **media[key]}
                     represented.add(key)
-                append_call(items, mid, frame, at, zh, run_id=f"run:{run_anchor}")
+                # TerminalAccepted emits repairDone right after ask_user(inline=true)
+                # persists its question row, so the repair receipt can carry a seq
+                # after the unanswered inline_ask. Keep it on the pre-ask run so the
+                # inline_ask remains the live tail ("正在向用户提问").
+                if (
+                    frame.get("kind") == "repair"
+                    and items
+                    and items[-1]["kind"] == "inline_ask"
+                    and items[-1]["status"] == "awaiting_user"
+                ):
+                    pending_ask = items.pop()
+                    lead_note = (
+                        items.pop()
+                        if items and items[-1].get("id") == f"{pending_ask['id']}-note"
+                        else None
+                    )
+                    append_call(items, mid, frame, at, zh, run_id=f"run:{mid}")
+                    seal(items)
+                    if lead_note is not None:
+                        items.append(lead_note)
+                    items.append(pending_ask)
+                else:
+                    append_call(items, mid, frame, at, zh, run_id=f"run:{run_anchor}")
         elif kind == "interim_prose":
             seal(items)
             items.append({"id": mid, "kind": "note", "text": row.content})

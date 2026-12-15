@@ -747,3 +747,61 @@ def test_decide_trusts_semantic_summary_without_verbatim_substring_match():
     )
     assert review.status == "approved"
     assert review.can_make is True
+
+
+def test_repair_done_after_inline_ask_stays_in_pre_ask_run_and_keeps_ask_active():
+    opening = message(
+        1,
+        0,
+        {"language": "zh", "steps": [{"title": "Step 1", "status": "in_progress"}]},
+        "继续",
+        role="user",
+        turn_state="in_flight",
+    )
+    note = message(2, 5, {"type": "interim_prose"}, "收到，继续开工。")
+    act = message(
+        3,
+        6,
+        {
+            "type": "activity",
+            "frame": {
+                "kind": "read",
+                "tool_name": "record_creative_decision",
+                "status": "failed",
+                "duration_ms": 120,
+            },
+        },
+    )
+    ask = message(
+        4,
+        10,
+        {"inline": True, "ask": {"prose": ""}},
+        "确认按这份编导稿开机制作吗？",
+        question={"kind": "question", "question": "确认按这份编导稿开机制作吗？", "options": []},
+    )
+    repair = message(
+        5,
+        10,
+        {
+            "type": "activity",
+            "frame": {
+                "kind": "repair",
+                "key": "chat.activity.repairDone",
+                "status": "completed",
+                "duration_ms": 3800,
+            },
+        },
+    )
+
+    before = project_turn(opening, [opening, note, act, ask], latest=True, outputs={}, jobs={}, feedback={})
+    after = project_turn(opening, [opening, note, act, ask, repair], latest=True, outputs={}, jobs={}, feedback={})
+
+    items = after["work"]["items"]
+    assert [it["kind"] for it in items] == ["note", "action_run", "inline_ask"]
+    assert items[1]["status"] == "done"
+    assert items[1]["summary"] == "核对创作要求、换了个方式"
+    assert items[2]["id"] == str(ask.id)
+    assert items[2]["status"] == "awaiting_user"
+    assert after["status"] == "awaiting_user_reply"
+    changes = list(turn_changes(before, after))
+    assert any(event == "work.item.update" and payload["item"]["id"] == items[1]["id"] for event, payload in changes)
