@@ -69,7 +69,7 @@ flowchart LR
 ## 风格帧
 
 方向明确、材料够用就用 `render_style_frame` 试排最能定调视觉重心与核心证明的一帧（优先选全片最关键的证明或转折瞬间，而非平庸片头字卡），默认只交一张。优先用真实产品图、官网视图或 `extract_frame` 得到的固定图片，在 `asset_ids` 声明并实际使用。按目标画幅把这一刻画在第零帧，`at_seconds` 标预计时点。`intent` 只写一行短标题，如「00:05 · 开场提问与估值引擎」。不为试排抠像、付费生成或预览整片。获批落轨时守住已认可风格帧的主角比例、色系与留白。
-看返回的实图，主体、裁切和文字足以判断就交稿。调用 `answer(review_scope="script", awaiting_approval=true, document=完整稿, frame_ids=[本轮成功的 frame_id])`，并在正文合适的位置用回执给的 `![图注](#workbench:frame/<snapshot_id>)` 自然带出这张图。用户只要文字就不画。出图失败如实说明，整稿可先交文字，不拿旧图顶替。
+看返回的实图，主体、裁切和文字足以判断就交稿。调用 `answer(review_scope="script", awaiting_approval=true, document=完整稿, frame_ids=[本轮成功的 frame_id])` 直接结束本轮——**这一条响应的正文就是用户看到的最终回复**（不要写「接下来我把编导稿写出来」这类预告）：简短交代片子核心方案、自然嵌入 `[稿名](#workbench:document/current)` 与回执给的 `![图注](#workbench:frame/<snapshot_id>)`，并在结尾明确告诉用户回复确认即可开工或提出调整。用户只要文字就不画。出图失败如实说明，整稿可先交文字，不拿旧图顶替。
 只有用户明确要先看画面才用 `review_scope="style"`，随图附简短构想，说明点头后会写整稿。认可后当轮就交完整编导稿，沿用已认可的帧，不重传旧 ID，等整稿通过再开工。改图先看 `creative_review.cited_frames` 或当前稿，按需 `read_style_frame`。过稿前只改指定部分，重画后连同受影响的稿件一起交。
 
 ## 取证与选材

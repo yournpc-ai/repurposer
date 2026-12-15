@@ -316,8 +316,8 @@ PLAN_TOOLS = [
         name="answer",
         presentation=NATIVE_PRESENTATION,
         description=(
-            "用消息正文回答用户，或根据本轮工具回执说明实际结果。"
-            "呈稿或改稿须在同一次响应里把完整长稿放在 document（右侧工作台展开），消息正文只写简短导读并用自然句子嵌入 [稿名](#workbench:document/current)，不要把完整方案全文贴进正文。保留认可部分，整稿过稿用 review_scope=script 和 awaiting_approval=true。待审稿只讨论时用 feedback 说明 partial 或 clarify。"
+            "【终态工具：调用后本轮立刻结束，不会再有后续回合】本条响应的消息正文就是发给用户的最终回复，切勿写「接下来我来写编导稿」这类过程预告。"
+            "呈稿或改稿须在同一次响应里把完整长稿放在 document（右侧工作台展开），消息正文简短交代创作要点、自然嵌入 [稿名](#workbench:document/current)（不要贴完整全文），当 awaiting_approval=true 时在正文结尾明确告诉用户回复确认即可开工或指出想调整之处。保留认可部分，整稿过稿用 review_scope=script 和 awaiting_approval=true；待审稿只讨论时用 feedback 说明 partial 或 clarify。"
         ),
         params_model=PlanAnswerArgs,
     ),
