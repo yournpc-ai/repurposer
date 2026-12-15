@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import unicodedata
+from copy import deepcopy
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -53,6 +54,8 @@ from app.editing.styles import (
     CompositionStyle,
     StylePresetId,
     contrast_ratio,
+    pick_contrast_ink,
+    relative_luminance,
     resolve_style_tokens,
 )
 from app.editing.caption_timing import is_cjk_char
@@ -63,10 +66,8 @@ from app.editing.text_presets import (
     KARAOKE_DEFAULT_HIGHLIGHT_COLOR,
     TextBackgroundMode,
     TextStylePresetId,
-    canonical_text_preset_id,
+    TextStylePresetToken,
     resolve_text_preset_token,
-    text_style_from_token,
-    text_style_updates_from_token,
 )
 from app.editing.timing import (
     frames_to_ticks,
@@ -492,8 +493,8 @@ def composition_style_ops(
 
     Guardrails:
     - Never touches any audio track (``track.kind == "audio"``).
-    - Never mutates ``independent`` captions or non-caption TextObjects; only
-      updates ``derived`` captions when ``update_captions=True``.
+    - Preserve independent captions and readable titles. Apply the caption
+      treatment only to derived captions when ``update_captions=True``.
     """
     new_style = CompositionStyle(
         preset_id=preset_id,
@@ -516,9 +517,6 @@ def composition_style_ops(
     title_texts_contrast_adapted = 0
     transitions_updated = 0
 
-    cap_token = tokens["caption_style"]
-    cap_updates = text_style_updates_from_token(cap_token)
-
     for track in content.timeline.tracks:
         if track.kind != "visual":
             # Audio decoupling law: never touch dialogue, music, or effect audio tracks.
@@ -531,26 +529,37 @@ def composition_style_ops(
                     if (
                         obj.style.background is None
                         and contrast_ratio(obj.style.color, tokens["canvas_bg"]) < 3.0
+                        and not any(
+                            layer.width >= 1 and layer.opacity >= 0.5
+                            and contrast_ratio(layer.color, tokens["canvas_bg"]) >= 3.0
+                            for layer in obj.strokes or []
+                        )
                     ):
                         adapted_color = (
                             tokens["ink"]
                             if (obj.style.weight >= 700 or obj.style.font_size >= 48)
                             else tokens["secondary_ink"]
                         )
-                        updated_text_style = obj.style.model_copy(update={"color": adapted_color})
-                        if updated_text_style != obj.style:
-                            updated_obj = obj.model_copy(update={"style": updated_text_style})
-                            ops.append(UpdateClip(op="update_clip", clip_id=clip.clip_id, object=updated_obj))
+                        updates = _text_appearance(obj, color=adapted_color)
+                        updated_obj = TextObject.model_validate({**obj.model_dump(), **updates})
+                        if updated_obj != obj:
+                            ops.append(UpdateClip(
+                                op="update_clip", clip_id=clip.clip_id, object=updated_obj,
+                                animations=_recolor_karaoke(clip, obj.style.color, adapted_color),
+                            ))
                             title_texts_contrast_adapted += 1
                     continue
                 if obj.caption.state == "independent":
                     independent_captions_preserved += 1
                     continue
                 if update_captions and obj.caption.state == "derived":
-                    updated_text_style = obj.style.model_copy(update=cap_updates)
-                    if updated_text_style != obj.style:
-                        updated_obj = obj.model_copy(update={"style": updated_text_style})
-                        ops.append(UpdateClip(op="update_clip", clip_id=clip.clip_id, object=updated_obj))
+                    updates = _text_appearance(obj, token=tokens["caption_style"])
+                    updated_obj = TextObject.model_validate({**obj.model_dump(), **updates})
+                    if updated_obj != obj:
+                        ops.append(UpdateClip(
+                            op="update_clip", clip_id=clip.clip_id, object=updated_obj,
+                            animations=_recolor_karaoke(clip, obj.style.color, updated_obj.style.color),
+                        ))
                         captions_updated += 1
 
     if update_transitions:
@@ -648,16 +657,6 @@ def text_safe_layout(
     return LayoutBox(x=x, y=y, width=corner_w, height=corner_h)
 
 
-def _default_position(
-    role: Literal["title", "caption"], preset_id: TextStylePresetId | None
-) -> TextPosition:
-    if preset_id == "lower_third_tag":
-        return "bottom_left"
-    if role == "caption":
-        return "bottom"
-    return "center"
-
-
 def _default_align_for_position(position: TextPosition) -> Literal["left", "center", "right"]:
     if position.endswith("left"):
         return "left"
@@ -669,22 +668,13 @@ def _default_align_for_position(position: TextPosition) -> Literal["left", "cent
 def _default_font_size(
     width: int,
     role: Literal["title", "caption"],
-    preset_id: TextStylePresetId | None,
     *,
     height: int | None = None,
 ) -> int:
     if height is not None and height > width:
-        if preset_id == "lower_third_tag":
-            return max(28, round(width * 38 / 1080))
-        if preset_id == "editorial_callout":
-            return max(32, round(width * 42 / 1080))
         if role == "caption":
             return max(36, round(width * 52 / 1080))
         return max(48, round(width * 76 / 1080))
-    if preset_id == "lower_third_tag":
-        return max(24, round(width * 32 / 1920))
-    if preset_id == "editorial_callout":
-        return max(26, round(width * 36 / 1920))
     if role == "caption":
         return max(28, round(width * 40 / 1920))
     return max(36, round(width * 56 / 1920))
@@ -763,103 +753,104 @@ def _pick_or_create_text_track(
     return track_id, ops
 
 
-def _resolve_text_style_for_insert(
-    content: CompositionContent,
+def _text_token(settings: VersionSettings, preset_id: TextStylePresetId) -> TextStylePresetToken:
+    if settings.style is None:
+        theme = "dark" if relative_luminance(settings.background) < 0.35 else "light"
+    else:
+        tokens = resolve_style_tokens(settings.style)
+        theme = tokens["theme"]
+        if tokens["preset_id"] == "custom":
+            # Custom canvases can contradict the requested UI theme.
+            if preset_id == "clean":
+                return tokens["caption_style"]
+            ink = pick_contrast_ink(tokens["canvas_bg"], dark_candidate="#000000")
+            theme = "dark" if ink == "#FFFFFF" else "light"
+    return resolve_text_preset_token(preset_id, theme)
+
+
+def _text_appearance(
+    obj: TextObject | None,
     *,
-    role: Literal["title", "caption"],
-    position: TextPosition,
-    preset_id: str | None = None,
+    token: TextStylePresetToken | None = None,
+    treatment: dict[str, Any] | None = None,
+    clear_background: bool = False,
     font_id: FontId | None = None,
-    font_size: int | None = None,
-    weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
-    letter_spacing: float | None = None,
-    line_height: float | None = None,
-    text_transform: Literal["none", "uppercase"] | None = None,
     color: str | None = None,
     background: str | None = None,
     background_mode: TextBackgroundMode | None = None,
     background_opacity: float | None = None,
     background_radius: float | None = None,
     background_padding: tuple[float, float] | None = None,
-    align: Literal["left", "center", "right"] | None = None,
-    secondary_line_scale: float | None = None,
-) -> TextStyle:
-    from app.editing.styles import relative_luminance
-
-    if role == "caption":
-        font_id = font_id or content.settings.caption_font_id
-        preset_id = preset_id or content.settings.caption_preset
-    canonical_preset = canonical_text_preset_id(preset_id) if preset_id else (
-        "minimal_ink" if relative_luminance(content.settings.background) >= 0.35 else "cinema_clean"
-    )
-    eff_size = font_size if font_size is not None else _default_font_size(
-        content.settings.width, role, canonical_preset, height=content.settings.height
-    )
-    eff_align = align if align is not None else _default_align_for_position(position)
-    style_tokens = (
-        resolve_style_tokens(content.settings.style)
-        if content.settings.style is not None
-        else None
-    )
-
-    token = resolve_text_preset_token(canonical_preset, style_tokens)
-    style = text_style_from_token(
-        token,
-        font_size=eff_size,
-        align=eff_align,
-        line_height=line_height if line_height is not None else (1.3 if role == "caption" else 1.25),
-    )
-
+    **typography: Any,
+) -> dict[str, Any]:
+    """Merge the current object, optional preset and explicit CSS in that order."""
+    style = obj.style.model_dump() if obj else {}
     updates: dict[str, Any] = {}
+    if token is not None:
+        style.update({k: v for k, v in token.items() if k not in ("strokes", "shadows")})
+        updates.update(strokes=token["strokes"], shadows=token["shadows"])
+    updates.update(treatment or {})
     if font_id is not None:
-        updates["font"] = FontRef(**font_ref_for_id(font_id))
-    if weight is not None:
-        updates["weight"] = weight
-    if letter_spacing is not None:
-        updates["letter_spacing"] = letter_spacing
-    if text_transform is not None:
-        updates["text_transform"] = text_transform
+        style["font"] = FontRef(**font_ref_for_id(font_id))
     if color is not None:
-        updates["color"] = color.upper()
+        style["color"] = color.upper()
+        if token is None and "shadows" not in updates and relative_luminance(color) < 0.35:
+            shadows = obj.shadows if obj else None
+            updates["shadows"] = [sh for sh in shadows or [] if relative_luminance(sh.color) >= 0.2]
+    if clear_background:
+        style.update(background=None, background_mode="box", background_opacity=1.0,
+                     background_padding=(0.0, 0.0), background_radius=0.0, border=None)
     if background is not None:
-        updates["background"] = background.upper()
+        # A plain fill gets a fitted plate. Never rewrite an explicit mode or a preset's plate.
+        if background_mode is None and not style.get("background") and style.get("background_mode", "box") == "box":
+            background_mode = "pill"
+            if background_opacity is None and style.get("background_opacity", 1.0) == 1.0:
+                background_opacity = 0.78
+        style["background"] = background.upper()
     if background_mode is not None:
-        updates["background_mode"] = background_mode
+        style["background_mode"] = background_mode
     if background_opacity is not None:
-        updates["background_opacity"] = background_opacity
-    if background_radius is not None:
-        updates["background_radius"] = background_radius
+        style["background_opacity"] = background_opacity
     if background_padding is not None:
-        updates["background_padding"] = background_padding
-    if secondary_line_scale is not None:
-        updates["secondary_line_scale"] = secondary_line_scale
-    if updates:
-        style = style.model_copy(update=updates)
-    if (
-        background is not None
-        and background_mode is None
-        and style.background_mode == "box"
-    ):
-        pill_updates: dict[str, Any] = {"background_mode": "pill"}
-        if style.background_padding == (0.0, 0.0):
-            pill_updates["background_padding"] = (20.0, 10.0)
-        if style.background_radius == 0.0:
-            pill_updates["background_radius"] = 10.0
-        if background_opacity is None and style.background_opacity == 1.0:
-            pill_updates["background_opacity"] = 0.78
-        style = style.model_copy(update=pill_updates)
-    if background_mode in ("pill", "line") and style.background_padding == (0.0, 0.0):
-        default_pad = (20.0, 10.0) if background_mode == "pill" else (20.0, 8.0)
-        default_rad = 10.0 if background_mode == "pill" else 4.0
-        style = style.model_copy(
-            update={
-                "background_padding": default_pad,
-                "background_radius": style.background_radius or default_rad,
-            }
-        )
-    if style.background and style.background_mode == "box" and style.background_padding == (0.0, 0.0):
-        style = style.model_copy(update={"background_padding": (18.0, 10.0)})
-    return style
+        style["background_padding"] = background_padding
+    elif (background or background_mode) and not any(style.get("background_padding", ())):
+        mode = style.get("background_mode", "box")
+        if mode in ("pill", "line", "box"):
+            style["background_padding"] = {"pill": (20, 10), "line": (20, 8), "box": (18, 10)}[mode]
+            if not style.get("background_radius"):
+                style["background_radius"] = {"pill": 10, "line": 4, "box": 0}[mode]
+    if background_radius is not None:
+        style["background_radius"] = background_radius
+    style.update({k: v for k, v in typography.items() if v is not None})
+    updates["style"] = TextStyle.model_validate(style)
+    return updates
+
+
+def _insert_text_appearance(
+    settings: VersionSettings,
+    *,
+    role: Literal["title", "caption"],
+    position: TextPosition,
+    preset_id: TextStylePresetId | None,
+    treatment: dict[str, Any] | None,
+    font_id: FontId | None,
+    font_size: int | None,
+    align: Literal["left", "center", "right"] | None,
+    line_height: float | None,
+    color: str | None,
+    **overrides: Any,
+) -> dict[str, Any]:
+    token = _text_token(settings, preset_id or "clean")
+    if preset_id is None and color is not None and "shadows" not in (treatment or {}) and relative_luminance(color) < 0.35:
+        token["shadows"] = [sh for sh in token["shadows"] if relative_luminance(sh["color"]) >= 0.2]
+    return _text_appearance(
+        None, token=token, treatment=treatment, color=color,
+        font_id=font_id or (settings.caption_font_id if role == "caption" else None),
+        font_size=font_size or _default_font_size(settings.width, role, height=settings.height),
+        align=align or _default_align_for_position(position),
+        line_height=line_height or (1.3 if role == "caption" else 1.25),
+        **overrides,
+    )
 
 
 def _has_cjk(text: str) -> bool:
@@ -1192,16 +1183,11 @@ def _build_karaoke_animations(
     for idx, ((part_ids, _), (sf, ef)) in enumerate(zip(tokens, frame_ranges)):
         target = TextPartTarget(kind=part_kind, part_ids=part_ids, stagger=0)
 
-        color_raw: list[tuple[int, Any, Easing]] = []
-        if sf == 0:
-            color_raw.append((0, highlight_color, hold))
-            if ef < total_frames:
-                color_raw.append((ef, base_color, hold))
-        else:
-            color_raw.append((0, base_color, hold))
-            color_raw.append((sf, highlight_color, hold))
-            if ef < total_frames:
-                color_raw.append((ef, base_color, hold))
+        # Always close the active interval, even at the clip end. The active
+        # key remains identifiable when the face and highlight share a color.
+        color_raw: list[tuple[int, Any, Easing]] = [(sf, highlight_color, hold), (ef, base_color, hold)]
+        if sf > 0:
+            color_raw.insert(0, (0, base_color, hold))
         color_kfs = dedup_keyframes(color_raw)
         if color_kfs:
             animations.append(
@@ -1252,6 +1238,31 @@ def _extract_karaoke_highlight_color(clip: Clip, base_color: str) -> str | None:
     return None
 
 
+def _karaoke_highlight(settings: VersionSettings, color: str | None) -> str:
+    if color is not None:
+        return color.upper()
+    if settings.style is not None:
+        return resolve_style_tokens(settings.style)["accent"]
+    return KARAOKE_DEFAULT_HIGHLIGHT_COLOR
+
+
+def _recolor_karaoke(
+    clip: Clip, old_base: str, new_base: str, highlight: str | None = None,
+) -> list[Animation]:
+    """Change paint in place on the time axis, preserving measured word boundaries."""
+    animations = []
+    for anim in clip.animations:
+        if anim.animation_id.startswith("karaoke_color_") and anim.property == "text.color":
+            keys = []
+            same_color = all(key.value == old_base for key in anim.keyframes)
+            for index, key in enumerate(anim.keyframes):
+                active = index == len(anim.keyframes) - 2 if same_color else key.value != old_base
+                keys.append(key.model_copy(update={"value": (highlight or key.value) if active else new_base}))
+            anim = anim.model_copy(update={"keyframes": keys})
+        animations.append(anim)
+    return animations
+
+
 def _normalized_text_layout(width: int, height: int, box: dict[str, float]) -> LayoutBox:
     bx = max(0.0, min(1.0, float(box["x"])))
     by = max(0.0, min(1.0, float(box["y"])))
@@ -1279,7 +1290,7 @@ def insert_text_ops(
     position: TextPosition | None = None,
     box: dict[str, float] | None = None,
     rotation: float | None = None,
-    preset_id: str | None = None,
+    preset_id: TextStylePresetId | None = None,
     font_id: FontId | None = None,
     font_size: int | None = None,
     weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
@@ -1287,6 +1298,7 @@ def insert_text_ops(
     line_height: float | None = None,
     text_transform: Literal["none", "uppercase"] | None = None,
     color: str | None = None,
+    karaoke: bool | None = None,
     highlight_color: str | None = None,
     background: str | None = None,
     background_mode: TextBackgroundMode | None = None,
@@ -1299,20 +1311,18 @@ def insert_text_ops(
     post_process_bypass: bool = False,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to insert a direct native TextObject clip."""
-    if role == "caption":
-        preset_id = preset_id or content.settings.caption_preset
-    canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
-    eff_position = position if position is not None else _default_position(role, canonical_preset)
+    eff_position = position or ("bottom" if role == "caption" else "center")
     layout = (
         _normalized_text_layout(content.settings.width, content.settings.height, box)
         if box is not None
         else text_safe_layout(content.settings.width, content.settings.height, eff_position, role=role)
     )
-    style = _resolve_text_style_for_insert(
-        content,
+    text_kwargs = _insert_text_appearance(
+        content.settings,
+        treatment=treatment,
         role=role,
         position=eff_position,
-        preset_id=canonical_preset,
+        preset_id=preset_id,
         font_id=font_id,
         font_size=font_size,
         weight=weight,
@@ -1328,7 +1338,6 @@ def insert_text_ops(
         align=align,
         secondary_line_scale=secondary_line_scale,
     )
-    text_kwargs: dict[str, Any] = dict(treatment or {})
     if rotation is not None:
         text_kwargs["transform"] = Transform(rotation=rotation)
     if post_process_bypass:
@@ -1343,32 +1352,19 @@ def insert_text_ops(
             object_id=object_id,
             text=text,
             layout=layout,
-            style=style,
             **text_kwargs,
         ),
         animations=[],
     )
-    karaoke_active = False
-    if canonical_preset == "karaoke_focus":
-        style_tokens = (
-            resolve_style_tokens(content.settings.style)
-            if content.settings.style is not None
-            else None
-        )
-        eff_highlight = (
-            highlight_color.upper()
-            if highlight_color is not None
-            else (style_tokens["accent"] if style_tokens is not None else KARAOKE_DEFAULT_HIGHLIGHT_COLOR)
-        )
+    if karaoke:
         karaoke_anims = _build_karaoke_animations(
             content,
             clip,
-            base_color=style.color,
-            highlight_color=eff_highlight,
+            base_color=text_kwargs["style"].color,
+            highlight_color=_karaoke_highlight(content.settings, highlight_color),
             word_timings=word_timings,
         )
         clip = clip.model_copy(update={"animations": karaoke_anims})
-        karaoke_active = bool(karaoke_anims)
 
     track_id, ops = _pick_or_create_text_track(
         content, role=role, ranges=[clip.range], preferred_prefix=f"trk_{role}"
@@ -1382,7 +1378,7 @@ def insert_text_ops(
         "clips_inserted": 1,
         "position": eff_position,
         "preset_id": preset_id,
-        "karaoke_active": karaoke_active,
+        "karaoke_active": bool(clip.animations),
     }
     return ops, summary
 
@@ -1397,7 +1393,7 @@ def insert_aligned_captions_ops(
     position: TextPosition | None = None,
     box: dict[str, float] | None = None,
     rotation: float | None = None,
-    preset_id: str | None = None,
+    preset_id: TextStylePresetId | None = None,
     font_id: FontId | None = None,
     font_size: int | None = None,
     weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
@@ -1405,6 +1401,7 @@ def insert_aligned_captions_ops(
     line_height: float | None = None,
     text_transform: Literal["none", "uppercase"] | None = None,
     color: str | None = None,
+    karaoke: bool | None = None,
     highlight_color: str | None = None,
     background: str | None = None,
     background_mode: TextBackgroundMode | None = None,
@@ -1422,19 +1419,18 @@ def insert_aligned_captions_ops(
             loc=["from_audio_clip_id"],
             kind="target_not_found",
         )
-    preset_id = preset_id or content.settings.caption_preset
-    canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
-    eff_position = position if position is not None else _default_position("caption", canonical_preset)
+    eff_position = position or "bottom"
     layout = (
         _normalized_text_layout(content.settings.width, content.settings.height, box)
         if box is not None
         else text_safe_layout(content.settings.width, content.settings.height, eff_position, role="caption")
     )
-    style = _resolve_text_style_for_insert(
-        content,
+    text_kwargs = _insert_text_appearance(
+        content.settings,
+        treatment=treatment,
         role="caption",
         position=eff_position,
-        preset_id=canonical_preset,
+        preset_id=preset_id,
         font_id=font_id,
         font_size=font_size,
         weight=weight,
@@ -1450,16 +1446,9 @@ def insert_aligned_captions_ops(
         align=align,
         secondary_line_scale=secondary_line_scale,
     )
-    style_tokens = (
-        resolve_style_tokens(content.settings.style)
-        if content.settings.style is not None
-        else None
-    )
-    eff_highlight = (
-        highlight_color.upper()
-        if highlight_color is not None
-        else (style_tokens["accent"] if style_tokens is not None else KARAOKE_DEFAULT_HIGHLIGHT_COLOR)
-    )
+    if rotation is not None:
+        text_kwargs["transform"] = Transform(rotation=rotation)
+    eff_highlight = _karaoke_highlight(content.settings, highlight_color) if karaoke else None
 
     clips: list[Clip] = []
     karaoke_count = 0
@@ -1478,18 +1467,17 @@ def insert_aligned_captions_ops(
                 object_id=object_id,
                 text=str(cue["text"]),
                 layout=layout.model_copy(deep=True),
-                style=style.model_copy(deep=True),
                 caption=caption_obj,
                 post_process_bypass=post_process_bypass,
-                **(treatment or {}),
+                **deepcopy(text_kwargs),
             ),
             animations=[],
         )
-        if canonical_preset == "karaoke_focus":
+        if eff_highlight is not None:
             anims = _build_karaoke_animations(
                 content,
                 clip,
-                base_color=style.color,
+                base_color=text_kwargs["style"].color,
                 highlight_color=eff_highlight,
                 word_timings=cue.get("word_timings"),
             )
@@ -1529,9 +1517,10 @@ def edit_text_ops(
     track_id: str | None = None,
     text: str | None = None,
     keep_derived: bool = False,
-    preset_id: str | None = None,
+    preset_id: TextStylePresetId | None = None,
     font_id: FontId | None = None,
     color: str | None = None,
+    karaoke: bool | None = None,
     highlight_color: str | None = None,
     font_size: int | None = None,
     weight: Literal[400, 500, 600, 700, 800, 900] | None = None,
@@ -1550,7 +1539,7 @@ def edit_text_ops(
     position: TextPosition | None = None,
     box: dict[str, float] | None = None,
     rotation: float | None = None,
-    word_timings: list[tuple[float, float]] | list[dict[str, Any]] | None = None,
+    word_timings_by_clip: dict[str, list[dict[str, Any]]] | None = None,
     post_process_bypass: bool | None = None,
 ) -> tuple[list[Op], dict[str, Any]]:
     """Build atomic edit ops to update text content, style, preset, or position.
@@ -1561,10 +1550,8 @@ def edit_text_ops(
       captions and non-caption text clips.
     - ``text`` edits are restricted to ``scope="clip"``; editing text on a
       ``derived`` caption promotes it to ``independent`` unless ``keep_derived=True``.
-    - Applying ``karaoke_focus`` replaces any prior ``karaoke_*`` TextPart
-      animations with fresh deterministic keyframes; switching to any other
-      preset strips prior ``karaoke_*`` animations; editing ``text`` on an
-      active karaoke clip rebuilds its ``karaoke_*`` animations cleanly.
+    - Only an explicit karaoke switch toggles word animation. Style changes
+      preserve the timing of active words and text edits rebuild their targets.
     """
     effective_scope = scope
     if effective_scope == "clip" and not clip_id and clip_ids:
@@ -1588,6 +1575,7 @@ def edit_text_ops(
             preset_id,
             font_id,
             color,
+            karaoke,
             highlight_color,
             font_size,
             weight,
@@ -1738,11 +1726,8 @@ def edit_text_ops(
     else:
         raise RevisionInputError(f"Unsupported scope {scope!r}.", loc=["scope"])
 
-    style_tokens = (
-        resolve_style_tokens(content.settings.style)
-        if content.settings.style is not None
-        else None
-    )
+    token = _text_token(content.settings, preset_id) if preset_id else None
+    highlight = _karaoke_highlight(content.settings, highlight_color) if karaoke or highlight_color else None
 
     ops: list[Op] = []
     updated_clip_ids: list[str] = []
@@ -1754,7 +1739,14 @@ def edit_text_ops(
     for track, clip in targets:
         obj = clip.object
         assert isinstance(obj, TextObject)
-        obj_updates: dict[str, Any] = dict(treatment or {})
+        obj_updates = _text_appearance(
+            obj, token=token, treatment=treatment, clear_background=clear_background,
+            font_id=font_id, font_size=font_size, weight=weight, color=color,
+            letter_spacing=letter_spacing, line_height=line_height, text_transform=text_transform,
+            background=background, background_mode=background_mode, background_opacity=background_opacity,
+            background_radius=background_radius, background_padding=background_padding,
+            align=align, secondary_line_scale=secondary_line_scale,
+        )
         new_text = obj.text
         text_changed = False
 
@@ -1798,89 +1790,7 @@ def edit_text_ops(
         if post_process_bypass is not None:
             obj_updates["post_process_bypass"] = post_process_bypass
 
-        style_updates: dict[str, Any] = {}
-        canonical_preset = canonical_text_preset_id(preset_id) if preset_id is not None else None
-        if canonical_preset is not None:
-            token = resolve_text_preset_token(canonical_preset, style_tokens)
-            style_updates.update(text_style_updates_from_token(token))
-        if font_id is not None:
-            style_updates["font"] = FontRef(**font_ref_for_id(font_id))
-
-        if clear_background:
-            style_updates.update(
-                {
-                    "background": None,
-                    "background_mode": "box",
-                    "background_opacity": 1.0,
-                    "background_padding": (0.0, 0.0),
-                    "background_radius": 0.0,
-                    "border": None,
-                }
-            )
-        if color is not None:
-            style_updates["color"] = color.upper()
-        if font_size is not None:
-            style_updates["font_size"] = font_size
-        if weight is not None:
-            style_updates["weight"] = weight
-        if letter_spacing is not None:
-            style_updates["letter_spacing"] = letter_spacing
-        if line_height is not None:
-            style_updates["line_height"] = line_height
-        if text_transform is not None:
-            style_updates["text_transform"] = text_transform
-        if background is not None:
-            style_updates["background"] = background.upper()
-        if background_mode is not None:
-            style_updates["background_mode"] = background_mode
-        if background_opacity is not None:
-            style_updates["background_opacity"] = background_opacity
-        if background_radius is not None:
-            style_updates["background_radius"] = background_radius
-        if background_padding is not None:
-            style_updates["background_padding"] = background_padding
-        if align is not None:
-            style_updates["align"] = align
-        if secondary_line_scale is not None:
-            style_updates["secondary_line_scale"] = secondary_line_scale
-
-        new_style = obj.style.model_copy(update=style_updates) if style_updates else obj.style
-        if (
-            not clear_background
-            and background is not None
-            and (background_mode is None or (scope == "all_derived_captions" and background_mode == "box"))
-            and new_style.background_mode == "box"
-            and (track.role == "caption" or obj.caption is not None or obj.style.background_mode == "box")
-        ):
-            pill_updates: dict[str, Any] = {"background_mode": "pill"}
-            if new_style.background_padding == (0.0, 0.0):
-                pill_updates["background_padding"] = (20.0, 10.0)
-            if new_style.background_radius == 0.0:
-                pill_updates["background_radius"] = 10.0
-            if background_opacity is None and new_style.background_opacity == 1.0:
-                pill_updates["background_opacity"] = 0.78
-            new_style = new_style.model_copy(update=pill_updates)
-        if (
-            not clear_background
-            and background_mode in ("pill", "line")
-            and new_style.background_padding == (0.0, 0.0)
-        ):
-            default_pad = (20.0, 10.0) if background_mode == "pill" else (20.0, 8.0)
-            default_rad = 10.0 if background_mode == "pill" else 4.0
-            new_style = new_style.model_copy(
-                update={
-                    "background_padding": default_pad,
-                    "background_radius": new_style.background_radius or default_rad,
-                }
-            )
-        if new_style.background and new_style.background_mode == "box" and new_style.background_padding == (0.0, 0.0):
-            new_style = new_style.model_copy(update={"background_padding": (18.0, 10.0)})
-        if new_style != obj.style:
-            obj_updates["style"] = new_style
-
-        updated_obj = TextObject.model_validate({**obj.model_dump(), **obj_updates}) if obj_updates else obj
-        working_clip = clip.model_copy(update={"object": updated_obj})
-
+        updated_obj = TextObject.model_validate({**obj.model_dump(), **obj_updates})
         had_karaoke = any(a.animation_id.startswith("karaoke_") for a in clip.animations)
         kept_anims = [a for a in clip.animations if not a.animation_id.startswith("karaoke_")]
         new_animations = list(clip.animations)
@@ -1894,43 +1804,25 @@ def edit_text_ops(
                 ) from exc
             new_animations = list(kept_anims)
 
-        if canonical_preset == "karaoke_focus":
-            eff_highlight = (
-                highlight_color.upper()
-                if highlight_color is not None
-                else (style_tokens["accent"] if style_tokens is not None else KARAOKE_DEFAULT_HIGHLIGHT_COLOR)
-            )
-            karaoke_anims = _build_karaoke_animations(
-                content,
-                working_clip,
-                base_color=new_style.color,
-                highlight_color=eff_highlight,
-                word_timings=word_timings,
-            )
-            new_animations = kept_anims + karaoke_anims
-            karaoke_clips_updated += 1
-        elif preset_id is not None and had_karaoke:
+        if karaoke is False and had_karaoke:
             new_animations = kept_anims
             karaoke_clips_cleared += 1
-        elif preset_id is None and had_karaoke and (highlight_color is not None or text_changed or color is not None):
-            prev_hl = _extract_karaoke_highlight_color(clip, obj.style.color)
-            eff_highlight = (
-                highlight_color.upper()
-                if highlight_color is not None
-                else (
-                    prev_hl
-                    or (style_tokens["accent"] if style_tokens is not None else KARAOKE_DEFAULT_HIGHLIGHT_COLOR)
+        elif karaoke or (had_karaoke and karaoke is None):
+            if text_changed or not had_karaoke:
+                new_animations = kept_anims + _build_karaoke_animations(
+                    content,
+                    clip.model_copy(update={"object": updated_obj}),
+                    base_color=updated_obj.style.color,
+                    highlight_color=(
+                        highlight or _extract_karaoke_highlight_color(clip, obj.style.color)
+                        or _karaoke_highlight(content.settings, None)
+                    ),
+                    word_timings=(word_timings_by_clip or {}).get(clip.clip_id),
                 )
-            )
-            karaoke_anims = _build_karaoke_animations(
-                content,
-                working_clip,
-                base_color=new_style.color,
-                highlight_color=eff_highlight,
-                word_timings=word_timings,
-            )
-            new_animations = kept_anims + karaoke_anims
-            karaoke_clips_updated += 1
+            elif obj.style.color != updated_obj.style.color or highlight is not None:
+                new_animations = _recolor_karaoke(clip, obj.style.color, updated_obj.style.color, highlight)
+            if new_animations != clip.animations:
+                karaoke_clips_updated += 1
 
         if updated_obj != obj or new_animations != clip.animations:
             ops.append(

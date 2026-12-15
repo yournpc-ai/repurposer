@@ -54,7 +54,7 @@ def compile_sample(*, rich=False):
                                                        "color": "#123456", "background": "#FEDCBA"}],
             "fill_gradient": {"colors": ["#FF0000", "#00FFFF"], "angle": 65},
             "style": {**title.object.style.model_dump(), "background_mode": "slant"},
-            "strokes": [{"width": 2, "color": "#FF0000"}, {"width": 1, "color": "#FFFFFF"}],
+            "strokes": [{"width": 2, "color": "#FF0000"}, {"width": 1, "color": "#FFFFFF", "opacity": 0.33}],
             "shadows": [{"color": "#000000", "offset": [1, 2], "blur": 4}],
             "text_path": "M0 0 Q10 20 30 40", "motion": {"unit": "word", "effect": "spring",
                                                          "duration_frames": 8, "stagger_frames": 2},
@@ -184,6 +184,8 @@ def test_spec_round_trips_the_ts_schema(rich):
     if rich:
         objects = {c["object"]["kind"]: c["object"] for t in spec["tracks"] for c in t["clips"]}
         assert {"spans", "strokes", "shadows", "fill_gradient", "text_path", "motion"} <= objects["text"].keys()
+        assert [layer["opacity"] for layer in objects["text"]["strokes"]] == [1, 0.33]
+        assert objects["text"]["shadows"][0]["opacity"] == 0.5
         assert {"rough", "svg_icon"} <= objects["shape"].keys()
         assert any(f["weight"] == 900 for f in spec["fonts"])
     repo = Path(__file__).resolve().parents[4]
@@ -244,6 +246,14 @@ def test_both_schemas_reject_unrenderable_treatments():
     title = next(c for t in valid_content().timeline.tracks for c in t.clips if c.object.kind == "text")
     changes = [
         ("text", {"text_path": "M0 2 Q4"}),
+        ("text", {"strokes": [{"color": "#ABABAB", "width": 2, "opacity": 1.1}]}),
+        ("text", {"strokes": [{"color": "#ABABAB", "width": 2, "opacity": "0.5"}]}),
+        ("text", {"shadows": [{"color": "#000000", "offset": [0, True], "blur": 2}]}),
+        ("text", {"shadows": [{"color": "#000000", "offset": [0, 1], "blur": 2, "opacity": -0.1}]}),
+        ("text", {"strokes": [{"color": "#ABC", "width": 2}]}),
+        ("text", {"shadows": [{"color": "#ABCDEF", "offset": [0, 1, 2], "blur": 2}]}),
+        ("text", {"style": {**title.object.style.model_dump(mode="json"), "stroke": None}}),
+        ("text", {"style": {**title.object.style.model_dump(mode="json"), "shadow": None}}),
         ("text", {"spans": [{"text": title.object.text, "font_size_scale": 1.4, "font_size": 40}]}),
         ("text", {"fill_gradient": {"colors": ["#113377"]}}),
         ("shape", {"svg_icon": {"collection": "lucide", "name": "unlisted-icon"}}),

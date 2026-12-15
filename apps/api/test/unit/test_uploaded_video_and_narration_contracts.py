@@ -266,7 +266,7 @@ def test_cross_scene_dialogue_with_silent_beats_compiles_on_word_ruler(status):
     assert AudioObject.model_validate(legacy).model_dump(mode="json") == legacy
 
 
-def test_bilingual_karaoke_focus_animates_both_lines_in_parallel():
+def test_bilingual_karaoke_animates_both_lines_in_parallel():
     from app.editing.animation import derive_text_parts
     from app.editing.revisions import insert_text_ops
     from app.editing.timing import seconds_to_ticks
@@ -283,7 +283,7 @@ def test_bilingual_karaoke_focus_animates_both_lines_in_parallel():
         start=0,
         end=seconds_to_ticks(2.0),
         role="caption",
-        preset_id="karaoke_focus",
+        karaoke=True,
     )
     assert summary["karaoke_active"] is True
     updated = apply_ops(content, ops, {VIDEO_ID: VIDEO_DIGEST})

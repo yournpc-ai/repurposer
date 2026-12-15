@@ -316,7 +316,7 @@ async def test_align_recording_word_axis_drives_narration_and_insert_text(databa
         await db.commit()
         result, _ = await tool_result(
             database, monkeypatch, owner, project_id, "Caption the recording with measured karaoke text.",
-            "insert_text", {"from_audio_clip_id": "clp_dialogue_intro", "preset_id": "karaoke_focus"},
+            "insert_text", {"from_audio_clip_id": "clp_dialogue_intro", "preset_id": "clean", "karaoke": True},
             conversation_id=str(chat.id), call_id="measured_captions", operation="app.chat.editor.edit_clip",
         )
         assert result["text_summary"]["karaoke_clips"] == len(captions)

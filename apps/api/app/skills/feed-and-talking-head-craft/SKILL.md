@@ -46,7 +46,7 @@ metadata:
 - **贴谷底留余量防吃字**：口播跳剪切点优先落于 `audio_profile.valleys` / `silences` 中点，词首前留 **`40–60ms`**、词尾后留 **`60–80ms`**；无意义长停顿可试压至 `0.08–0.15s`，保留有意义的犹豫和呼吸。
 - **B-roll / 前景叠画强制静音**：叠在主口播之上的 B-roll / 录屏 / 透明前景视频**务必设 `muted=True`**。
 - **字幕可读性与字效避坑**：
-  - 常规实拍口播字幕优先使用 **`preset_id="feed_stroke"`**（`3.5px` 干净炭黑描边）或 `karaoke_focus`（逐词变色弹跳）；
+  - 常规实拍口播字幕优先使用 **`preset_id="outline"`**（白字加 3px 炭黑描边），短视频开场可用 `yellow_pop`（黄字黑边）。需要逐词变色弹跳时叠加 `karaoke=true`，黄字选用对比鲜明的 `highlight_color`；
   - **严禁给自定义 `strokes` 设 `8–14px` 巨厚描边**（单层一律 `2–4px`）；
   - 同行 `spans` 强调优先走「变色 + 加粗」，避免大幅混排 `font_size_scale` 引发字距挤压；
   - 重铺派生字幕前先清掉旧字幕轨，严禁叠出两轨重复字幕；
@@ -83,7 +83,7 @@ metadata:
 | **同机位跳剪接缝 / 情绪逐级递进** | **3 档景别微跳（Punch-in）**：常规 `1.00x` ↔ 强调 `1.08–1.12x` ↔ 爆点句 `1.22–1.28x` 特写，相邻切口保持**眼线高度对齐（`y ≈ 0.26–0.35`）** | `insert_visual` / `update_visual(scale=..., y=...)` | 镜头本身已有丰富机位切换或自然推拉运动时无需硬跳 |
 | **逻辑大转折 / 商业转化片尾 CTA** | **统一质感底反转卡 / CTA 卡**：突切主题深色纹理底（或纯黑底）+ 居中正方圆框人像 + 上方超大 `2–6` 字结论或清晰 CTA（**走心观点片片尾则优先裸镜卸妆收尾，不硬切黑底卡**） | 质感底板 + 缩框圆形 `insert_visual` + `insert_text` + 转场轻音效 | 走心观点/个人成长片尾 5–10 秒应撤掉包装回归真人眼神 |
 | **否定爆点 / 关键数字 / 手势呼应** | **视觉重音贴片**：① 句内 `spans` 变色+加粗；② 强烈否定/痛点词用高对比红框盖章大字（倾斜 `±5–8°`）；③ 肩侧空白安全区弹轻巧符号/关键词贴片 | `edit_text(spans=[...])` / `insert_text(box=..., rotation=..., border=...)` + `insert_sfx(gain_db=-15)` | 贴片全片克制 **≤ 2–3 处**；高端/B2B/严肃口径收掉 |
-| **口播基础词轴字幕** | 一次 `insert_text(from_audio_clip_id=...)` 铺全片；首选 `preset_id="feed_stroke"`（3.5px 干净细描边）或 `karaoke_focus`；重点 1–3 句用 `edit_text(spans=...)` 局部变色提亮 | `insert_text(from_audio_clip_id=..., preset_id="feed_stroke")` | 严禁加 `10–14px` 巨厚 `strokes` 或叠加两轨字幕 |
+| **口播基础词轴字幕** | 一次 `insert_text(from_audio_clip_id=...)` 铺全片；首选 `preset_id="outline"` 或 `yellow_pop`，按节奏叠加 `karaoke=true`；重点 1–3 句用 `edit_text(spans=...)` 局部变色提亮 | `insert_text(from_audio_clip_id=..., preset_id="outline")` | 严禁加 `10–14px` 巨厚 `strokes` 或叠加两轨字幕 |
 
 ### 3. 高效批量落位与 1–2 轮快速收敛纪律（避免碎片改版与超时）
 - **先算清坐标再下笔**：基于 `inspect_source_frames` 读出人物眼线、头顶和胸肩占比，一次性算好所有 `box`（确保全部落在 `x: 0.06–0.84, y: 0.13–0.77` 安全区内，文字与圆框/前景互不踩踏）。

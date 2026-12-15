@@ -149,14 +149,14 @@ Build graphic acts as first-class **`ProgramObject`** clips via `insert_program(
 ## 3. Exact Schema Discipline, Typography & Self-Review
 
 ### Strict `insert_text`, `set_color_grade` & `set_post_process` Schema Rules (Zero 422 Retries)
-- **Strict Hex Rule**: `fill_gradient.colors`, `strokes[].color`, `shadows[].color`, `anamorphic_tint` MUST be 6-digit `#RRGGBB` hex (NEVER `rgba(...)`). Omit boxed presets (`editorial_callout`, `cinema_glass`, `vox_label`) on luxury/editorial titles!
+- **Strict Hex Rule**: `fill_gradient.colors`, `strokes[].color`, `shadows[].color`, `anamorphic_tint` MUST be 6-digit `#RRGGBB` hex (NEVER `rgba(...)`). Control each stroke and shadow with its own `opacity` from 0 to 1 (defaults 1 and 0.5 respectively). Avoid boxed presets (`glass`, `subtitle_box`, `label_strip`) on luxury/editorial titles.
 - **Strict `letter_spacing` Unit**: Always in **`em` units**, valid range **`[-0.2, 0.5]`** (e.g. `0.22` for tracked caps—NEVER pixels like `4.0`!).
 - **Strict Newline Rule**: Never emit literal `\\n` in `insert_text`; use an actual newline or separate stacked `TextObject` clips.
 - **Luminous Champagne Gold Hero Lockup** *(bright-only stops—NEVER dark brown `#8C5410` or thick dark stroke which turn type dark bronze!)*:
   - `font_id`: `"playfair-display"` (`weight: 800`) or `"bebas-neue"` (bold `2027` numerals).
   - `fill_gradient`: `{"angle": 175, "colors": ["#FFFFFF", "#FFF5CC", "#FADF84", "#E6B442", "#FFF2BF"]}`
-  - `strokes`: `[{"color": "#F7D47A", "width": 0.6}]` (or omit!)
-  - `shadows`: `[{"color": "#1A0D02", "offset": [0, 4], "blur": 12}, {"color": "#F5C24C", "offset": [0, 0], "blur": 26}]`
+  - `strokes`: `[{"color": "#F7D47A", "width": 0.6, "opacity": 0.65}]` (or `[]` for no outline)
+  - `shadows`: `[{"color": "#1A0D02", "offset": [0, 4], "blur": 12, "opacity": 0.4}, {"color": "#F5C24C", "offset": [0, 0], "blur": 26, "opacity": 0.22}]`
   - `motion`: `{"unit": "character", "effect": "clip_rise", "duration_frames": 18, "stagger_frames": 2}`
 - **Post-Processing Safety Rule**: On bright archival paper acts (`surface_texture="warm_paper"`), ALWAYS keep `bloom=0.0` so cream paper never washes out; reserve `bloom` (`0.18–0.34`, `bloom_threshold=0.74`) and `anamorphic_streak` (`0.18–0.28`) for dark jewel-tone candlelight/gala acts or 35mm film montages!
 

@@ -1,10 +1,4 @@
-import {
-  TEXT_STYLE_PRESETS,
-  cloneTextStylePresetToken,
-  type TextShadowToken,
-  type TextStrokeToken,
-  type TextStylePresetToken,
-} from "./textPresets";
+import { STYLE_CAPTIONS, resolveTextPresetToken, type TextStylePresetToken } from "./textPresets";
 
 export type StylePresetId =
   | "custom"
@@ -58,10 +52,6 @@ export interface CompositionStyleInput {
   theme?: "dark" | "light" | null;
 }
 
-export type CaptionStrokeToken = TextStrokeToken;
-export type CaptionShadowToken = TextShadowToken;
-export type CaptionStyleToken = TextStylePresetToken;
-
 export interface ResolvedStyleTokens {
   preset_id: StylePresetId;
   theme: "dark" | "light";
@@ -79,7 +69,7 @@ export interface ResolvedStyleTokens {
   headline_treatment: HeadlineTreatment;
   heading_weight: 700 | 900;
   default_transition: StyleTransitionKind;
-  caption_style: CaptionStyleToken;
+  caption_style: TextStylePresetToken;
 }
 
 /**
@@ -104,7 +94,7 @@ export const STYLE_PRESETS: Record<Exclude<StylePresetId, "custom">, ResolvedSty
     headline_treatment: "clean",
     heading_weight: 700,
     default_transition: "crossfade",
-    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.cinema_clean),
+    caption_style: resolveTextPresetToken(STYLE_CAPTIONS.institutional_dark, "dark"),
   },
   swiss_paper: {
     preset_id: "swiss_paper",
@@ -123,7 +113,7 @@ export const STYLE_PRESETS: Record<Exclude<StylePresetId, "custom">, ResolvedSty
     headline_treatment: "swiss_rule",
     heading_weight: 700,
     default_transition: "wipe_reveal",
-    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.editorial_callout),
+    caption_style: resolveTextPresetToken(STYLE_CAPTIONS.swiss_paper, "light"),
   },
   vox_editorial: {
     preset_id: "vox_editorial",
@@ -142,7 +132,7 @@ export const STYLE_PRESETS: Record<Exclude<StylePresetId, "custom">, ResolvedSty
     headline_treatment: "highlight_tape",
     heading_weight: 900,
     default_transition: "wipe_reveal",
-    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.vox_label),
+    caption_style: resolveTextPresetToken(STYLE_CAPTIONS.vox_editorial, "light"),
   },
   kinetic_anime: {
     preset_id: "kinetic_anime",
@@ -161,7 +151,7 @@ export const STYLE_PRESETS: Record<Exclude<StylePresetId, "custom">, ResolvedSty
     headline_treatment: "outlined_impact",
     heading_weight: 900,
     default_transition: "whip_pan",
-    caption_style: cloneTextStylePresetToken(TEXT_STYLE_PRESETS.bold_impact),
+    caption_style: resolveTextPresetToken(STYLE_CAPTIONS.kinetic_anime, "dark"),
   },
 };
 
@@ -272,17 +262,17 @@ export function resolveStyleTokens(style: CompositionStyleInput): ResolvedStyleT
     const canvas = (style.canvas_bg ?? THEME_BASES[style.theme ?? "dark"].canvas_bg).toUpperCase();
     const ink = pickContrastInk(canvas, "#000000");
     const dark = ink === "#FFFFFF";
-    const theme = style.theme ?? (dark ? "dark" : "light");
-    const base = THEME_BASES[dark ? "dark" : "light"];
+    const canvasTheme = dark ? "dark" : "light";
+    const theme = style.theme ?? canvasTheme;
+    const base = THEME_BASES[canvasTheme];
     const surface = style.canvas_bg ? mixHex(canvas, dark ? "#000000" : "#FFFFFF", 0.08) : base.surface_bg;
     const accent = (style.accent_color ?? base.secondary_ink).toUpperCase();
     const readable = (color: string) => ensureContrastText(color, canvas, surface, dark, 4.5, "#000000");
-    const caption = cloneTextStylePresetToken(TEXT_STYLE_PRESETS.minimal_ink);
-    caption.color = readable(base.ink);
-    caption.secondary_line_opacity = 1;
+    const caption = resolveTextPresetToken(STYLE_CAPTIONS.custom, canvasTheme);
+    caption.color = readable(caption.color);
     return {
       preset_id: "custom", theme, backdrop_style: style.backdrop_style ?? "clean",
-      canvas_bg: canvas, surface_bg: surface, ink: caption.color,
+      canvas_bg: canvas, surface_bg: surface, ink: readable(base.ink),
       secondary_ink: readable(base.secondary_ink), line_color: mixHex(canvas, ink, 0.20),
       accent, accent_secondary: mixHex(accent, ink, 0.25),
       accent_ink: pickContrastInk(accent, "#000000"), accent_text: readable(accent),
@@ -291,10 +281,7 @@ export function resolveStyleTokens(style: CompositionStyleInput): ResolvedStyleT
     };
   }
   const preset = STYLE_PRESETS[style.preset_id];
-  const tokens: ResolvedStyleTokens = {
-    ...preset,
-    caption_style: cloneTextStylePresetToken(preset.caption_style),
-  };
+  const tokens = { ...preset };
 
   const themeChanged = style.theme != null && style.theme !== preset.theme;
   if (themeChanged && style.theme) {
@@ -305,15 +292,6 @@ export function resolveStyleTokens(style: CompositionStyleInput): ResolvedStyleT
     tokens.ink = base.ink;
     tokens.secondary_ink = base.secondary_ink;
     tokens.line_color = base.line_color;
-    if (tokens.caption_style.background === null) {
-      const preservedWeight = tokens.caption_style.weight;
-      tokens.caption_style = cloneTextStylePresetToken(
-        style.theme === "dark"
-          ? TEXT_STYLE_PRESETS.cinema_clean
-          : TEXT_STYLE_PRESETS.editorial_callout,
-      );
-      tokens.caption_style.weight = preservedWeight;
-    }
   }
 
   let effectiveThemeChanged = themeChanged;
@@ -326,15 +304,6 @@ export function resolveStyleTokens(style: CompositionStyleInput): ResolvedStyleT
       tokens.theme = targetTheme;
       tokens.ink = base.ink;
       tokens.secondary_ink = base.secondary_ink;
-      if (tokens.caption_style.background === null) {
-        const preservedWeight = tokens.caption_style.weight;
-        tokens.caption_style = cloneTextStylePresetToken(
-          targetTheme === "dark"
-            ? TEXT_STYLE_PRESETS.cinema_clean
-            : TEXT_STYLE_PRESETS.editorial_callout,
-        );
-        tokens.caption_style.weight = preservedWeight;
-      }
       effectiveThemeChanged = true;
     }
     tokens.canvas_bg = customBg;
@@ -347,6 +316,7 @@ export function resolveStyleTokens(style: CompositionStyleInput): ResolvedStyleT
     }
   }
 
+  tokens.caption_style = resolveTextPresetToken(STYLE_CAPTIONS[style.preset_id], tokens.theme);
   if (style.backdrop_style != null) {
     tokens.backdrop_style = style.backdrop_style;
   }

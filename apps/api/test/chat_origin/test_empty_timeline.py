@@ -86,7 +86,6 @@ async def test_empty_project_to_reviewed_multitrack_export(database, monkeypatch
         aspect="16:9",
         fps=24,
         background="#FFFFFF",
-        caption_preset="minimal_ink",
         caption_font_id="inter",
     )
     configured = await edit("configure_timeline", **config)

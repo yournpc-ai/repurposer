@@ -264,6 +264,7 @@ const textStrokeSchema = z
   .object({
     color: hexColor,
     width: z.number().finite().min(0).max(64),
+    opacity: z.number().finite().min(0).max(1).default(1),
   })
   .strict();
 
@@ -272,6 +273,7 @@ const textShadowSchema = z
     color: hexColor,
     offset: z.tuple([z.number().finite(), z.number().finite()]),
     blur: z.number().finite().min(0).max(100),
+    opacity: z.number().finite().min(0).max(1).default(0.5),
   })
   .strict();
 
@@ -306,8 +308,6 @@ const textStyleSchema = z
     text_transform: z.enum(textTransforms).default("none"),
     secondary_line_scale: z.number().finite().min(0.4).max(1).default(1),
     secondary_line_opacity: z.number().finite().min(0.2).max(1).default(1),
-    stroke: textStrokeSchema.nullable().default(null),
-    shadow: textShadowSchema.nullable().default(null),
     font: fontRefSchema,
   })
   .strict();
@@ -387,8 +387,8 @@ const textObjectSchema = z
     fill_gradient: z.object({
       colors: z.array(hexColor).min(2).max(8), angle: z.number().min(-360).max(360).default(90),
     }).strict().optional(),
-    strokes: z.array(textStrokeSchema).min(1).max(8).optional(),
-    shadows: z.array(textShadowSchema).min(1).max(8).optional(),
+    strokes: z.array(textStrokeSchema).max(8).nullish().transform(layers => layers?.length ? layers : undefined),
+    shadows: z.array(textShadowSchema).max(8).nullish().transform(layers => layers?.length ? layers : undefined),
     text_path: z.string().max(4096).refine(validPathData, "Invalid SVG text path").optional(),
     motion: z.object({
       unit: z.enum(["line", "word", "character"]), effect: z.enum(["spring", "scale", "clip_rise"]),
@@ -951,33 +951,12 @@ export const headlineTreatments = [
   "outlined_impact",
 ] as const;
 
-const videoCaptionStyleSchema = z
-  .object({
-    finish: textFinishSchema.optional(),
-    color: hexColor,
-    weight: z.union([
-      z.literal(400),
-      z.literal(500),
-      z.literal(600),
-      z.literal(700),
-      z.literal(800),
-      z.literal(900),
-    ]),
-    background: hexColor.nullable(),
-    background_mode: z.enum(textBackgroundModes).default("box"),
-    background_opacity: z.number().finite().min(0).max(1).default(1),
-    background_padding: z
-      .tuple([z.number().finite().min(0).max(120), z.number().finite().min(0).max(120)])
-      .default([0, 0]),
-    background_radius: z.number().finite().min(0).max(999).default(0),
-    border: textBorderSchema.nullable().default(null),
-    stroke: textStrokeSchema.nullable(),
-    shadow: textShadowSchema.nullable(),
-    text_transform: z.enum(textTransforms).default("none"),
-    secondary_line_scale: z.number().finite().min(0.4).max(1).default(1),
-    secondary_line_opacity: z.number().finite().min(0.2).max(1).default(1),
-  })
-  .strict();
+export const videoCaptionStyleSchema = textStyleSchema
+  .omit({ font: true, font_size: true, letter_spacing: true, align: true, line_height: true })
+  .extend({
+    strokes: z.array(textStrokeSchema).max(8),
+    shadows: z.array(textShadowSchema).max(8),
+  });
 
 export const videoStyleSchema = z
   .object({

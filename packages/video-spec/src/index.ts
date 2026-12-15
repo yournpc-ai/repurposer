@@ -46,3 +46,4 @@ export { deriveTextParts, deriveTextPartFamilies, SEGMENTATION_VERSION, LAYOUT_V
 export type { TextPart, TextPartKind, TextRange } from "./text";
 export { STYLE_PRESETS, resolveStyleTokens } from "./styles";
 export { TEXT_STYLE_PRESETS, resolveTextPresetToken } from "./textPresets";
+export type { TextStylePresetId, TextStylePresetToken } from "./textPresets";

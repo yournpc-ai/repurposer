@@ -245,7 +245,7 @@ async def test_preview_refuses_invalid_package_before_resolving_urls(database, m
                 assert preview.status_code == 400, (invalid, preview.text)
 
 
-def test_historical_composition_serialization_and_digest():
+def test_unpainted_text_serialization_and_digest():
     from app.models.schemas import canonical_json_hash
 
     window = {"start": 0, "end": 15000}
@@ -255,12 +255,14 @@ def test_historical_composition_serialization_and_digest():
     content = CompositionContent(settings={"width": 320, "height": 180}, scenes=[{"scene_id": "s", "range": window}],
                                  timeline={"tracks": [{"track_id": "a", "kind": "visual", "role": "title",
                                                        "order": 0, "clips": [title]}]})
-    # All three hashes were captured from feat/next@3991b2df.
-    assert canonical_json_hash(content.model_dump(mode="json")) == "3dbd70cdee9ae622cb0d6c50ca375172ce67ac9a07a0993fd624e5856d5a631a"
+    # Pin the wire contract for a title without any paint layers.
+    wire = content.model_dump(mode="json")
+    assert {"strokes", "shadows"}.isdisjoint(wire["timeline"]["tracks"][0]["clips"][0]["object"])
+    assert canonical_json_hash(wire) == "945e69bc6d7e503c149c10ff881bff56bee0a0b19de607c14c0dfd0a9a80ce49"
     digest = content_digest_of(content)
-    assert digest == "7cc15980996e9128271fa0e2df04b75e2681e31876a9a975b82cf231db2da9fc"
+    assert digest == "3958a7f996ed84620e3e8a2a850386d044014728fd98625bb6bfdbcc1d0070d4"
     spec = compile_video_spec(content, {}, composition_id=UUID(int=1), version_id=UUID(int=2), content_digest=digest)
-    assert canonical_json_hash(spec) == "466a405b187ebf50221e8880a2ec0105b11486ab25a6452b3917083a1636bf18"
+    assert canonical_json_hash(spec) == "1d69dcddd7b6b472e6ba134f67cad5b94a9a05d12012442c6bea25e007ddc3fd"
 
 
 @pytest.mark.parametrize(("out_frame", "source_ticks", "error"), [

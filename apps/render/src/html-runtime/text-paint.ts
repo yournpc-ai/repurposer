@@ -4,6 +4,12 @@ import { svg } from "./media";
 type Run = NonNullable<VideoTextObject["spans"]>[number];
 export type Inline = HTMLElement | SVGTextContentElement;
 
+export function hexWithOpacity(hex: string, opacity: number): string {
+  if (hex === "currentColor") return hex;
+  const rgb = parseInt(hex.slice(1), 16);
+  return `rgba(${rgb >> 16}, ${(rgb >> 8) & 255}, ${rgb & 255}, ${opacity})`;
+}
+
 const backplates = {
   tape: "polygon(1% 8%,99% 0,98% 93%,0 100%)",
   slant: "polygon(5% 0,100% 0,95% 100%,0 100%)",
@@ -25,7 +31,7 @@ export function textPaint(el: HTMLElement, obj: VideoTextObject, id: string) {
   let radius = 0;
   const outlines = [...(obj.strokes ?? [])].reverse().map(stroke => {
     radius += stroke.width;
-    return {color: stroke.color, width: radius};
+    return {...stroke, width: radius};
   }).reverse();
   const gradient = obj.fill_gradient;
   const finishGradient = style.finish === "chrome"
@@ -34,6 +40,7 @@ export function textPaint(el: HTMLElement, obj: VideoTextObject, id: string) {
   const neon = (local: number) => `0 0 ${8 + 4*Math.cos(local*.13)}px #13c9c0`;
   // A width keyframe controls the band against the face. Outer bands keep their own thickness.
   const innerWidth = outlines.at(-1)?.width ?? 0;
+  const innerOpacity = outlines.at(-1)?.opacity ?? 1;
   if (obj.text_path) {
     const highlights: {run: SVGTSpanElement; boxes: SVGElement}[] = [];
     const drawing = svg("svg"), defs = svg("defs"), path = svg("path");
@@ -84,9 +91,10 @@ export function textPaint(el: HTMLElement, obj: VideoTextObject, id: string) {
       filter.setAttribute("x", "0");
       filter.setAttribute("y", "0");
       filter.setAttribute("color-interpolation-filters", "sRGB");
-      function composite(color: string, alpha: string) {
+      function composite(color: string, opacity: number, alpha: string) {
         const flood = svg("feFlood"), tint = svg("feComposite"), layer = svg("feMergeNode");
         flood.setAttribute("flood-color", color);
+        flood.setAttribute("flood-opacity", String(opacity));
         tint.setAttribute("operator", "in");
         tint.setAttribute("in2", alpha);
         const result = "layer" + merge.children.length;
@@ -104,7 +112,7 @@ export function textPaint(el: HTMLElement, obj: VideoTextObject, id: string) {
         offset.setAttribute("dy", String(shadow.offset[1]));
         offset.setAttribute("result", "shadow");
         filter.append(blur, offset);
-        composite(shadow.color, "shadow");
+        composite(shadow.color, shadow.opacity, "shadow");
       }
       for (const stroke of outlines) {
         const outer = svg("feMorphology");
@@ -113,7 +121,7 @@ export function textPaint(el: HTMLElement, obj: VideoTextObject, id: string) {
         outer.setAttribute("radius", String(stroke.width));
         outer.setAttribute("result", "outline");
         filter.append(outer);
-        bands.push({outer, flood: composite(stroke.color, "outline")});
+        bands.push({outer, flood: composite(stroke.color, stroke.opacity, "outline")});
       }
       const foreground = svg("feMergeNode");
       foreground.setAttribute("in", "SourceGraphic");
@@ -150,7 +158,7 @@ export function textPaint(el: HTMLElement, obj: VideoTextObject, id: string) {
       } else {
         // A path filter paints the whole curve. Local overrides belong to the selected tspan.
         if (width != null) nodes[0].style.webkitTextStrokeWidth = width + "px";
-        if (color) nodes[0].style.webkitTextStrokeColor = color;
+        if (color) nodes[0].style.webkitTextStrokeColor = hexWithOpacity(color, innerOpacity);
       }
     }
     return {layers: [curve], append: appendPath, setStroke, draw(local: number) {
@@ -184,13 +192,13 @@ export function textPaint(el: HTMLElement, obj: VideoTextObject, id: string) {
     el.append(node);
     return node;
   }
-  const shadows = (obj.shadows ?? []).map(({offset, blur, color}) =>
-    `${offset[0]}px ${offset[1]}px ${blur}px ${color}`).join(", ");
+  const shadows = (obj.shadows ?? []).map(({offset, blur, color, opacity}) =>
+    `${offset[0]}px ${offset[1]}px ${blur}px ${hexWithOpacity(color, opacity)}`).join(", ");
   const shadow = shadows || style.finish === "neon" ? layer(true) : undefined;
   if (shadow) shadow.style.textShadow = shadows;
   const firstBand = layers.length;
   for (const stroke of outlines) {
-    layer(true).style.webkitTextStroke = `${2*stroke.width}px ${stroke.color}`;
+    layer(true).style.webkitTextStroke = `${2*stroke.width}px ${hexWithOpacity(stroke.color, stroke.opacity)}`;
   }
   if (layers.length) {
     el.style.display = "grid";
@@ -205,7 +213,7 @@ export function textPaint(el: HTMLElement, obj: VideoTextObject, id: string) {
     if (width != null) outlines.forEach((band, i) => {
       nodes[firstBand+i].style.webkitTextStrokeWidth = 2*(band.width - innerWidth + width) + "px";
     });
-    if (color && outlines.length) nodes[face-1].style.webkitTextStrokeColor = color;
+    if (color && outlines.length) nodes[face-1].style.webkitTextStrokeColor = hexWithOpacity(color, innerOpacity);
   }
 
   // A parent background-clip:text cannot see glyphs inside transformed inline blocks.

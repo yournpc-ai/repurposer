@@ -18,11 +18,9 @@ from typing import Any, Literal, TypedDict
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.editing.text_presets import (
-    TEXT_STYLE_PRESETS,
-    TextShadowToken,
-    TextStrokeToken,
+    STYLE_CAPTIONS,
     TextStylePresetToken,
-    copy_text_preset_token,
+    resolve_text_preset_token,
 )
 
 StylePresetId = Literal[
@@ -94,11 +92,6 @@ class CompositionStyle(BaseModel):
     )
 
 
-CaptionStrokeToken = TextStrokeToken
-CaptionShadowToken = TextShadowToken
-CaptionStyleToken = TextStylePresetToken
-
-
 class ResolvedStyleTokens(TypedDict):
     preset_id: StylePresetId
     theme: Literal["dark", "light"]
@@ -116,7 +109,7 @@ class ResolvedStyleTokens(TypedDict):
     headline_treatment: HeadlineTreatment
     heading_weight: Literal[700, 900]
     default_transition: StyleTransitionKind
-    caption_style: CaptionStyleToken
+    caption_style: TextStylePresetToken
 
 
 # Closed deterministic token table (mirrors packages/video-spec/src/styles.ts).
@@ -138,7 +131,7 @@ STYLE_PRESETS: dict[StylePresetId, ResolvedStyleTokens] = {
         "headline_treatment": "clean",
         "heading_weight": 700,
         "default_transition": "crossfade",
-        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["cinema_clean"]),
+        "caption_style": resolve_text_preset_token(STYLE_CAPTIONS["institutional_dark"], "dark"),
     },
     "swiss_paper": {
         "preset_id": "swiss_paper",
@@ -157,7 +150,7 @@ STYLE_PRESETS: dict[StylePresetId, ResolvedStyleTokens] = {
         "headline_treatment": "swiss_rule",
         "heading_weight": 700,
         "default_transition": "wipe_reveal",
-        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["editorial_callout"]),
+        "caption_style": resolve_text_preset_token(STYLE_CAPTIONS["swiss_paper"], "light"),
     },
     "vox_editorial": {
         "preset_id": "vox_editorial",
@@ -176,7 +169,7 @@ STYLE_PRESETS: dict[StylePresetId, ResolvedStyleTokens] = {
         "headline_treatment": "highlight_tape",
         "heading_weight": 900,
         "default_transition": "wipe_reveal",
-        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["vox_label"]),
+        "caption_style": resolve_text_preset_token(STYLE_CAPTIONS["vox_editorial"], "light"),
     },
     "kinetic_anime": {
         "preset_id": "kinetic_anime",
@@ -195,7 +188,7 @@ STYLE_PRESETS: dict[StylePresetId, ResolvedStyleTokens] = {
         "headline_treatment": "outlined_impact",
         "heading_weight": 900,
         "default_transition": "whip_pan",
-        "caption_style": copy_text_preset_token(TEXT_STYLE_PRESETS["bold_impact"]),
+        "caption_style": resolve_text_preset_token(STYLE_CAPTIONS["kinetic_anime"], "dark"),
     },
 }
 
@@ -222,7 +215,7 @@ STYLE_PRESET_CATALOG: dict[StylePresetId, dict[str, Any]] = {
     "vox_editorial": {
         "id": "vox_editorial",
         "name": "Vox Editorial",
-        "desc": "Warm newsprint paper with 900 Black display headlines, left-to-right highlighter tape sweeps, 2px ink borders with hard print shadows, and compact dark editorial captions.",
+        "desc": "Warm newsprint paper with 900 Black display headlines, left-to-right highlighter tape sweeps, 2px ink borders with hard print shadows, and tight editorial caption strips.",
         "visual_signature": "light editorial_paper, 4px ink-bordered cards with 4px hard shadow, 900 weight highlight_tape headings, wipe_reveal transitions",
         "default_transition": "wipe_reveal",
         "bgm_mood": "Curious narrative / crisp groove",
@@ -339,8 +332,9 @@ def _custom_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
     canvas = (style.canvas_bg or _THEME_BASES[style.theme or "dark"]["canvas_bg"]).upper()
     ink = pick_contrast_ink(canvas, dark_candidate="#000000")
     dark = ink == "#FFFFFF"
-    theme = style.theme or ("dark" if dark else "light")
-    base = _THEME_BASES["dark" if dark else "light"]
+    canvas_theme: Literal["dark", "light"] = "dark" if dark else "light"
+    theme = style.theme or canvas_theme
+    base = _THEME_BASES[canvas_theme]
     # Keep both surfaces on the same side of the WCAG black/white crossover.
     surface = mix_hex(canvas, "#000000" if dark else "#FFFFFF", 0.08) if style.canvas_bg else base["surface_bg"]
     accent = (style.accent_color or base["secondary_ink"]).upper()
@@ -348,12 +342,12 @@ def _custom_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
     def readable(color: str) -> str:
         return ensure_contrast_text(color, canvas, surface, dark_surface=dark, dark_ink="#000000")
 
-    caption = copy_text_preset_token(TEXT_STYLE_PRESETS["minimal_ink"])
-    caption["color"] = readable(base["ink"])
-    caption["secondary_line_opacity"] = 1.0
+    # Custom backgrounds can contradict the declared theme or sit near the contrast crossover.
+    caption = resolve_text_preset_token(STYLE_CAPTIONS["custom"], canvas_theme)
+    caption["color"] = readable(caption["color"])
     return {
         "preset_id": "custom", "theme": theme, "backdrop_style": style.backdrop_style or "clean",
-        "canvas_bg": canvas, "surface_bg": surface, "ink": caption["color"],
+        "canvas_bg": canvas, "surface_bg": surface, "ink": readable(base["ink"]),
         "secondary_ink": readable(base["secondary_ink"]), "line_color": mix_hex(canvas, ink, 0.20),
         "accent": accent, "accent_secondary": mix_hex(accent, ink, 0.25),
         "accent_ink": pick_contrast_ink(accent, dark_candidate="#000000"), "accent_text": readable(accent),
@@ -367,10 +361,7 @@ def resolve_style_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
     if style.preset_id == "custom":
         return _custom_tokens(style)
     preset = STYLE_PRESETS[style.preset_id]
-    tokens: ResolvedStyleTokens = {
-        **preset,
-        "caption_style": copy_text_preset_token(preset["caption_style"]),
-    }
+    tokens = preset.copy()
 
     theme_changed = style.theme is not None and style.theme != preset["theme"]
     if theme_changed and style.theme is not None:
@@ -381,11 +372,6 @@ def resolve_style_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
         tokens["ink"] = base["ink"]
         tokens["secondary_ink"] = base["secondary_ink"]
         tokens["line_color"] = base["line_color"]
-        if tokens["caption_style"]["background"] is None:
-            preserved_weight = tokens["caption_style"]["weight"]
-            fallback_id = "cinema_clean" if style.theme == "dark" else "editorial_callout"
-            tokens["caption_style"] = copy_text_preset_token(TEXT_STYLE_PRESETS[fallback_id])
-            tokens["caption_style"]["weight"] = preserved_weight
 
     if style.canvas_bg is not None:
         custom_bg = style.canvas_bg.upper()
@@ -396,11 +382,6 @@ def resolve_style_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
             tokens["theme"] = target_theme
             tokens["ink"] = base["ink"]
             tokens["secondary_ink"] = base["secondary_ink"]
-            if tokens["caption_style"]["background"] is None:
-                preserved_weight = tokens["caption_style"]["weight"]
-                fallback_id = "cinema_clean" if target_theme == "dark" else "editorial_callout"
-                tokens["caption_style"] = copy_text_preset_token(TEXT_STYLE_PRESETS[fallback_id])
-                tokens["caption_style"]["weight"] = preserved_weight
             theme_changed = True
         tokens["canvas_bg"] = custom_bg
         if custom_dark:
@@ -410,6 +391,7 @@ def resolve_style_tokens(style: CompositionStyle) -> ResolvedStyleTokens:
             tokens["surface_bg"] = "#FFFFFF" if relative_luminance(custom_bg) < 0.96 else "#F1F5F9"
             tokens["line_color"] = mix_hex(custom_bg, "#111820", 0.16)
 
+    tokens["caption_style"] = resolve_text_preset_token(STYLE_CAPTIONS[style.preset_id], tokens["theme"])
     if style.backdrop_style is not None:
         tokens["backdrop_style"] = style.backdrop_style
 

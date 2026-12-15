@@ -11,7 +11,7 @@ from app.editing.catalog import SOUND_ACOUSTICS, SOUND_RECIPE_CATALOG
 from app.editing.color_grades import COLOR_GRADE_CATALOG, COLOR_GRADE_PRESETS, ColorGrade
 from app.editing.text_presets import (
     TEXT_STYLE_PRESET_CATALOG,
-    TEXT_STYLE_PRESETS,
+    resolve_text_preset_token,
     TextStylePresetToken,
 )
 from app.models.tables import SoundEffect, VisualPreset
@@ -48,6 +48,7 @@ def _styles(energy):
 @lru_cache(maxsize=1)
 def builtin_rows():
     visuals, sounds = [], []
+    text_schema = TypeAdapter(TextStylePresetToken).json_schema()
     for key, meta in TEXT_STYLE_PRESET_CATALOG.items():
         visuals.append(
             dict(
@@ -68,8 +69,8 @@ def builtin_rows():
                 compatible_styles=_styles(meta["energy"]),
                 recommended_sfx=["dsp_title_bloom"],
                 slot_summary={"needs_media": "none", "required": ["text"]},
-                props_schema=TypeAdapter(TextStylePresetToken).json_schema(),
-                example_props=TEXT_STYLE_PRESETS[key],
+                props_schema=text_schema,
+                example_props=resolve_text_preset_token(key),
                 director_notes=meta["visual_signature"],
             )
         )

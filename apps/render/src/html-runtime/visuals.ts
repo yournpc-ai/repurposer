@@ -2,7 +2,7 @@ import { overshoot, speedGraph, maskAt, subpathMorph, typographyAt, type Vec2 } 
 import { deriveTextParts, evaluateProperty, type VideoClip, type VideoSpec, type VideoTextObject } from "@rookie/video-spec";
 import { canvasOf, createMedia, svg } from "./media";
 import { computeCornerPinMatrix3d } from "./homography";
-import { textPaint, type Inline } from "./text-paint";
+import { hexWithOpacity, textPaint, type Inline } from "./text-paint";
 import { shapeLayer } from "./shapes";
 import { gradeLayer } from "./grade";
 import { authoredDraw, buildProgramTiming, type AuthoredDrawHandle, type Paint, type Surface } from "./programs/pen";
@@ -25,12 +25,10 @@ let nextId = 0;
 function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"], font: string) {
   const el = document.createElement("div");
   const s = obj.style;
-  const effectiveStrokes = obj.strokes?.length ? obj.strokes : s.stroke && s.stroke.width > 0 ? [s.stroke] : [];
-  const effectiveShadows = obj.shadows?.length ? obj.shadows : s.shadow ? [s.shadow] : [];
-  const animatedStroke = clip.animations.some(a => a.property === "text.stroke_width");
-  // An animation may introduce a stroke on a previously unpainted part.
-  const strokes = animatedStroke && !effectiveStrokes.length
-    ? [{color: s.stroke?.color ?? "currentColor", width: 0}] : effectiveStrokes;
+  const strokes = obj.strokes ?? [];
+  const shadows = obj.shadows ?? [];
+  // A width animation can introduce its own band on an unpainted glyph.
+  const animatedStroke = !strokes.length && clip.animations.some(a => a.property === "text.stroke_width");
   if (!font) throw new Error("No verified font for "+obj.object_id);
   const compact = (s.background_mode === "pill" || s.background_mode === "box") && !!(s.background || s.border || s.finish === "gradient_pill");
   const centered = compact || !obj.text_path;
@@ -49,11 +47,11 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
     textWrap: "balance" });
   (el.style as CSSStyleDeclaration & { webkitFontSmoothing?: string }).webkitFontSmoothing = "antialiased";
   Object.assign(plate.style, {
-    padding: [...s.background_padding].reverse().map(px).join(" "),
+    padding: s.background_mode === "line" ? "" : [...s.background_padding].reverse().map(px).join(" "),
     borderRadius: px(s.background_mode === "pill" ? 999 : s.background_radius),
-    backgroundColor: s.background ? s.background + Math.round(s.background_opacity * 255).toString(16).padStart(2, "0") : "",
+    backgroundColor: s.background ? hexWithOpacity(s.background, s.background_opacity) : "",
     border: s.border ? px(s.border.width) + " solid " + s.border.color : "",
-    ...(compact && s.background && s.background_opacity < 1
+    ...(s.background_mode === "pill" && s.background && s.background_opacity < 1
       ? { backdropFilter: "blur(12px) saturate(1.2)", webkitBackdropFilter: "blur(12px) saturate(1.2)", boxShadow: "0 8px 24px rgba(0, 0, 0, 0.14)" }
       : {}),
   });
@@ -76,7 +74,9 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
     .sort((a,b) => a.text_range.start-b.text_range.start || b.text_range.end-a.text_range.end ||
       ["line","word","grapheme"].indexOf(a.kind)-["line","word","grapheme"].indexOf(b.kind));
   const chars = Array.from(obj.text);
-  const paint = textPaint(plate, {...obj, strokes, shadows: effectiveShadows}, "type" + nextId++);
+  const paint = textPaint(plate, {
+    ...obj, shadows, strokes: animatedStroke ? [{color: "currentColor", width: 0, opacity: 1}] : strokes,
+  }, "type" + nextId++);
   // One traversal assigns ranges, run boundaries and stagger indices to every paint pass.
   const spans: {nodes: Inline[]; id: string; word: number; line: number}[] = [];
   let index = 0, word = 0, line = 0;
@@ -135,6 +135,7 @@ function textLayer(obj: VideoTextObject, clip: VideoClip, fps: VideoSpec["fps"],
         if (lineIndex > 0) span.style.fontSize = px(Math.round(s.font_size*s.secondary_line_scale));
         if (lineIndex >= 0 && s.background_mode === "line") {
           // Paint the plate once but preserve identical border metrics on all passes.
+          span.style.padding = [...s.background_padding].reverse().map(px).join(" ");
           span.style.border = plate.style.border;
           if (pass === 0) {
             span.style.backgroundColor = plate.style.backgroundColor;

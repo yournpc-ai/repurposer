@@ -6,7 +6,7 @@ from fractions import Fraction
 from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID, uuid5
 
-from pydantic import AliasChoices, StringConstraints, WithJsonSchema, BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
+from pydantic import AliasChoices, StringConstraints, BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
 from sqlalchemy import func, select
 
 from app.agents.tool_loop import ChatTool, ToolObservation, ToolPresentation
@@ -43,7 +43,7 @@ from app.editing.schemas import (
 from app.editing.fonts import FontId
 from app.editing.motion_presets import MotionPresetId, SpeedRampPresetId
 from app.editing.styles import BackdropStyle, StylePresetId, resolve_style_tokens
-from app.editing.text_presets import TextBackgroundMode, TextStylePresetId, canonical_text_preset_id
+from app.editing.text_presets import TextBackgroundMode, TextStylePresetId
 from app.editing.store import (
     RequestMismatch,
     StaleBase,
@@ -1075,7 +1075,6 @@ class ConfigureTimelineArgs(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     aspect: Literal["16:9", "9:16", "1:1", "3:4"] | None = None
     fps: int | None = Field(default=None, ge=1, le=120)
-    caption_preset: TextStylePresetId | None = None
     caption_font_id: FontId | None = None
     style_preset: StylePresetId | None = None
     accent_color: str | None = Field(
@@ -1130,6 +1129,26 @@ def _repair_text_spans(text, spans):
 
 
 class _EditorTextTreatment(TextTreatment):
+    preset_id: TextStylePresetId | None = Field(
+        default=None,
+        description=(
+            "Optional curated caption preset (auto-adapts light/dark, freely overridable): "
+            "'clean' (borderless: soft shadow on dark, zero-shadow ink on light), "
+            "'outline' (bold white + crisp dark stroke for busy footage), "
+            "'yellow_pop' (bold yellow + dark stroke for shorts/hooks), "
+            "'glass' (frosted backdrop-blur pill), 'subtitle_box' (classic translucent dark bar), "
+            "'label_strip' (tight per-line editorial/highlighter strip). Omit to hand-style freely."
+        ),
+    )
+    karaoke: bool | None = Field(
+        default=None,
+        description="Enable or disable word-by-word active highlight animation on derived captions, orthogonal to any preset or custom styling.",
+    )
+    highlight_color: str | None = Field(
+        default=None, pattern=r"^#[0-9a-fA-F]{6}$",
+        description="Active word color for karaoke=true. Defaults to the current style accent or #FACC15.",
+    )
+
     @field_validator("spans", mode="before")
     @classmethod
     def _plain_spans(cls, value):
@@ -1169,7 +1188,7 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
     )
     position: TextPosition | None = Field(
         default=None,
-        description="Safe-area placement ('bottom', 'top', 'center', 'bottom_left', 'top_left', 'bottom_right', 'top_right'). Defaults to 'bottom' for captions, 'bottom_left' for lower_third_tag, 'center' for titles.",
+        description="Safe-area placement ('bottom', 'top', 'center', 'bottom_left', 'top_left', 'bottom_right', 'top_right'). Defaults to 'bottom' for captions and 'center' for titles.",
     )
     box: NormalizedBoxArg | None = Field(
         default=None,
@@ -1182,31 +1201,16 @@ class InsertTextArgs(OnsetWindow, _EditorTextTreatment):
         allow_inf_nan=False,
         description="Optional static text tilt/rotation in degrees (e.g. -6 for playful handwritten vlog titles).",
     )
-    preset_id: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
-        default=None,
-        description="Optional text style preset—omit to style font/color/size/motion freely.",
-    )
     font_id: FontId | None = Field(
         default=None,
         description="Optional independent font family ID (including caveat for Latin handwriting and lxgw-wenkai for Chinese).",
     )
-
-    @field_validator("preset_id", mode="before")
-    @classmethod
-    def _normalize_preset_id(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            return canonical_text_preset_id(value)
-        return value
     font_size: int | None = Field(default=None, gt=0, le=400, description="Optional font size in canvas pixels.")
     weight: Literal[400, 500, 600, 700, 800, 900] | None = Field(default=None, description="Optional font weight (400..900).")
     letter_spacing: float | None = Field(default=None, ge=-0.2, le=0.5, allow_inf_nan=False, description="Optional letter-spacing in em [-0.2..0.5].")
     line_height: float | None = Field(default=None, gt=0.5, le=3.0, allow_inf_nan=False, description="Optional line-height multiplier (e.g. 1.15).")
     text_transform: Literal["none", "uppercase"] | None = None
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional text fill hex color override.")
-    highlight_color: str | None = Field(
-        default=None, pattern=r"^#[0-9a-fA-F]{6}$",
-        description="Optional active-word highlight hex color for karaoke_focus.",
-    )
     background: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$", description="Optional pill/chip background hex color.")
     background_mode: TextBackgroundMode | None = Field(default=None, description="Backplate shape: box, pill, line, tape, slant or brush.")
     background_opacity: float | None = Field(default=None, ge=0.0, le=1.0, description="Optional background opacity in [0, 1].")
@@ -1279,28 +1283,13 @@ class EditTextArgs(_EditorTextTreatment):
         default=False,
         description="When editing text on a derived caption, set false (default) to promote it to independent (protecting manual edits), or true to keep it derived (e.g. appending a bilingual translation line that still follows style switches).",
     )
-    preset_id: Annotated[TextStylePresetId, WithJsonSchema({"type": "string"})] | None = Field(
-        default=None,
-        description="Optional text style preset—omit to style font/color/size/motion freely.",
-    )
     font_id: FontId | None = Field(
         default=None,
         description="Optional independent font family ID (including caveat for Latin handwriting and lxgw-wenkai for Chinese).",
     )
-
-    @field_validator("preset_id", mode="before")
-    @classmethod
-    def _normalize_preset_id(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            return canonical_text_preset_id(value)
-        return value
     color: str | None = Field(
         default=None, pattern=r"^#[0-9a-fA-F]{6}$",
         description="Optional text fill hex color override.",
-    )
-    highlight_color: str | None = Field(
-        default=None, pattern=r"^#[0-9a-fA-F]{6}$",
-        description="Optional active-word highlight hex color for karaoke_focus (defaults to current style accent or #FACC15).",
     )
     font_size: int | None = Field(
         default=None, gt=0, le=400,
@@ -1655,7 +1644,7 @@ EDITOR_TOOLS = (
     ),
     _editor_tool(
         "configure_timeline",
-        "Configure project name, aspect, fps, canvas_bg (background), style and default captions. Omitted settings are preserved.",
+        "Configure project name, aspect, fps, canvas_bg (background), style and default caption font. Omitted settings are preserved.",
         ConfigureTimelineArgs, "configureTimeline",
     ),
     _editor_tool(
@@ -1966,6 +1955,59 @@ async def _resolve_aligned_caption_cues(db, project, content, audio_clip) -> lis
     )
 
 
+async def _caption_edit_timings(db, project, content, entries, args: EditTextArgs, text: str | None):
+    """Recover measured word edges when enabling karaoke, without storing a second word axis."""
+    from app.editing.validators import source_caption_matches_clip
+    from app.models.tables import SourceSnapshot
+
+    if args.karaoke is False or (not args.karaoke and text is None):
+        return {}
+    sources = [c for _, c in entries if c.source and isinstance(c.object, (SpeechObject, AudioObject, VideoObject))]
+    scenes = [s for s in content.scenes if s.scene_id in (args.scene_ids or [])]
+    by_source = {}
+    timings = {}
+    for track, clip in entries:
+        caption = getattr(clip.object, "caption", None)
+        if not caption or caption.state != "derived":
+            continue
+        if args.scope in ("clip", "clips") and clip.clip_id not in (args.clip_ids or [args.clip_id]):
+            continue
+        if args.scope == "track" and track.track_id != args.track_id:
+            continue
+        if args.scope == "scenes" and not any(
+            s.scene_id == clip.scene_id or s.range.start < clip.range.end and clip.range.start < s.range.end
+            for s in scenes
+        ):
+            continue
+        active = any(a.animation_id.startswith("karaoke_") for a in clip.animations)
+        if active and (text is None or text == clip.object.text):
+            continue
+        if not active and not args.karaoke:
+            continue
+        source = next((c for c in sources if (
+            c.object.object_id == getattr(caption, "speech_object_id", None)
+            or source_caption_matches_clip(c, clip, content.settings.timebase, derived_scenes=True)
+        )), None)
+        if source is None:
+            continue
+        if source.clip_id not in by_source:
+            if not caption.narration_alignment_id:
+                snapshot = await db.get(SourceSnapshot, source.source.snapshot_id)
+                if not snapshot or not (snapshot.meta or {}).get("words"):
+                    by_source[source.clip_id] = {}
+                    continue
+            cues = await _resolve_aligned_caption_cues(db, project, content, source)
+            by_source[source.clip_id] = {
+                (cue["output_start"], cue["output_end"], cue["text"]): cue["word_timings"] for cue in cues
+            }
+        # A translation can change independently. Never reuse stale offsets for rewritten words.
+        primary = (text or clip.object.text).partition("\n")[0]
+        edges = by_source[source.clip_id].get((clip.range.start, clip.range.end, primary))
+        if edges:
+            timings[clip.clip_id] = edges
+    return timings
+
+
 def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any]] | None = None):
     rate = content.settings.timebase
     obj = clip.object
@@ -1980,9 +2022,10 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
     )
     text_fields: dict[str, Any] = {}
     if obj.kind == "text":
+        treatment = obj.model_dump(mode="json", include=set(TextTreatment.model_fields), exclude_none=True)
         text_fields = {
             "text": obj.text[:400],
-            "treatment": obj.model_dump(mode="json", include=set(TextTreatment.model_fields), exclude_none=True),
+            "treatment": treatment,
             "style": {
                 "font_size": obj.style.font_size,
                 "color": obj.style.color,
@@ -1992,8 +2035,8 @@ def _clip_facts(track, clip, content, snapshot_origins: dict[UUID, dict[str, Any
                 "background_mode": obj.style.background_mode,
                 "background_opacity": obj.style.background_opacity,
                 "secondary_line_scale": obj.style.secondary_line_scale,
-                "has_stroke": obj.style.stroke is not None and obj.style.stroke.width > 0,
-                "has_shadow": obj.style.shadow is not None,
+                "strokes": treatment.get("strokes", []),
+                "shadows": treatment.get("shadows", []),
                 "has_border": obj.style.border is not None and obj.style.border.width > 0,
             },
             "caption_state": obj.caption.state if obj.caption is not None else None,
@@ -2381,6 +2424,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 line_height=args.line_height,
                 text_transform=args.text_transform,
                 color=args.color,
+                karaoke=args.karaoke,
                 highlight_color=args.highlight_color,
                 background=args.background,
                 background_mode=args.background_mode,
@@ -2420,6 +2464,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
                 line_height=args.line_height,
                 text_transform=args.text_transform,
                 color=args.color,
+                karaoke=args.karaoke,
                 highlight_color=args.highlight_color,
                 background=args.background,
                 background_mode=args.background_mode,
@@ -2831,7 +2876,7 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             and all(
                 getattr(args, field) is None
                 for field in (
-                    "preset_id", "font_id", "color", "highlight_color", "font_size", "weight",
+                    "preset_id", "font_id", "color", "karaoke", "highlight_color", "font_size", "weight",
                     "letter_spacing", "line_height", "text_transform", "background",
                     "background_mode", "background_opacity", "background_radius",
                     "background_padding", "align", "secondary_line_scale",
@@ -2856,10 +2901,12 @@ async def _track_item_ops(db, project, content, args, identity, sources, *, hist
             track_id=args.track_id,
             text=effective_text,
             keep_derived=args.keep_derived,
+            word_timings_by_clip=await _caption_edit_timings(db, project, content, entries, args, effective_text),
             treatment=treatment,
             preset_id=args.preset_id,
             font_id=args.font_id,
             color=args.color,
+            karaoke=args.karaoke,
             highlight_color=args.highlight_color,
             font_size=args.font_size,
             weight=args.weight,
@@ -3680,7 +3727,7 @@ async def edit_clip(
             extra.update(style=summary["style"], style_summary=summary)
             if ops and isinstance(ops[0], SetSettings):
                 settings = ops.pop(0).settings
-        updates = args.model_dump(include={"name", "caption_preset", "caption_font_id"}, exclude_none=True)
+        updates = args.model_dump(include={"name", "caption_font_id"}, exclude_none=True)
         same_unversioned_name = (previous.settings.get("name") is None if previous else args.name == composition.name)
         if same_unversioned_name and settings.name is None:
             updates.pop("name", None)

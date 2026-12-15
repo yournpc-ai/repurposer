@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveAudioBus, videoSpecSchema, videoStyleSchema } from "./schema";
 import { resolveStyleTokens, STYLE_PRESETS } from "./styles";
+import { resolveTextPresetToken, TEXT_STYLE_PRESETS } from "./textPresets";
 
 test("all resolved caption presets retain their finish in the render contract", () => {
   for (const preset of Object.values(STYLE_PRESETS)) {
@@ -99,6 +100,47 @@ test("text styles default to zero letter spacing", () => {
   if (object.kind === "text") assert.equal(object.style.letter_spacing, 0);
 });
 
+test("caption paint is theme-aware, isolated and unaffected by unrelated presets", () => {
+  assert.deepEqual(Object.keys(TEXT_STYLE_PRESETS), ["clean", "outline", "yellow_pop", "glass", "subtitle_box", "label_strip"]);
+  const light = resolveTextPresetToken("clean", "light");
+  assert.equal(light.color, "#18181B");
+  assert.deepEqual([light.strokes, light.shadows], [[], []]);
+  const dark = resolveTextPresetToken("clean");
+  assert.equal(dark.shadows[0].opacity, 0.45);
+  dark.shadows[0].offset[1] = 30;
+  assert.deepEqual(resolveTextPresetToken("clean").shadows[0].offset, [0, 2]);
+  for (const id of ["outline", "yellow_pop", "subtitle_box"] as const) {
+    assert.deepEqual(resolveTextPresetToken(id, "light"), resolveTextPresetToken(id, "dark"));
+  }
+  assert.equal(resolveStyleTokens({preset_id: "kinetic_anime", canvas_bg: "#FFFFFF"}).caption_style.color, "#FFFFFF");
+});
+
+test("text layers default opacity independently and reject out-of-range paint", () => {
+  const stroke = {color: "#ABCDEF", width: 64};
+  const shadow = {color: "#000000", offset: [-1.5, 2], blur: 100};
+  function parse(fields: Record<string, unknown>) {
+    const spec = textSpec();
+    Object.assign(spec.tracks[0].clips[0].object, fields);
+    const object = videoSpecSchema.parse(spec).tracks[0].clips[0].object;
+    assert.equal(object.kind, "text");
+    return object;
+  }
+  const cleared = parse({strokes: [], shadows: []});
+  assert.equal(cleared.strokes, undefined);
+  assert.equal(cleared.shadows, undefined);
+  const obj = parse({strokes: [stroke, {...stroke, opacity: 0}], shadows: [shadow, {...shadow, opacity: 1}]});
+  assert.deepEqual(obj.strokes?.map(layer => layer.opacity), [1, 0]);
+  assert.deepEqual(obj.shadows?.map(layer => layer.opacity), [0.5, 1]);
+  for (const opacity of [-0.01, 1.01, Infinity, NaN]) {
+    assert.throws(() => parse({strokes: [{...stroke, opacity}]}));
+    assert.throws(() => parse({shadows: [{...shadow, opacity}]}));
+  }
+  assert.throws(() => parse({strokes: [{...stroke, width: 65}]}));
+  assert.throws(() => parse({shadows: [{...shadow, blur: 101}]}));
+  assert.throws(() => parse({style: {...textSpec().tracks[0].clips[0].object.style, stroke}}));
+  assert.throws(() => parse({style: {...textSpec().tracks[0].clips[0].object.style, shadow}}));
+});
+
 test("centered transitions preserve cinematic kinds and default to crossfade", () => {
   const transition = { transition_id: "cut", from_clip_id: "a", to_clip_id: "b", start_frame: 24, cut_frame: 30, end_frame: 36 };
   function parse(fields: Record<string, unknown>) {
@@ -149,13 +191,7 @@ test("video-spec accepts optional closed style tokens", () => {
       headline_treatment: "highlight_tape",
       heading_weight: 900,
       default_transition: "wipe_reveal",
-      caption_style: {
-        color: "#FFFDF7",
-        weight: 700,
-        background: "#141413",
-        stroke: null,
-        shadow: null,
-      },
+      caption_style: resolveTextPresetToken("label_strip", "light"),
     },
   });
   assert.equal(styled.style?.preset_id, "vox_editorial");

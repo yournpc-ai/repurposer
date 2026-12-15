@@ -35,10 +35,10 @@ def test_portrait_text_safe_layout_clears_platform_ui_zones():
 
 
 def test_portrait_default_font_size_scales_for_mobile_readability():
-    assert _default_font_size(1080, "caption", None, height=1920) == 52
-    assert _default_font_size(1080, "title", None, height=1920) == 76
-    assert _default_font_size(1920, "caption", None, height=1080) == 40
-    assert _default_font_size(1920, "title", None, height=1080) == 56
+    assert _default_font_size(1080, "caption", height=1920) == 52
+    assert _default_font_size(1080, "title", height=1920) == 76
+    assert _default_font_size(1920, "caption", height=1080) == 40
+    assert _default_font_size(1920, "title", height=1080) == 56
 
 
 def test_portrait_aligned_caption_cues_wrap_tighter_than_landscape():
@@ -134,9 +134,9 @@ def test_extract_subject_args_window_validation():
         ExtractSubjectArgs(source_id=sid, start_seconds=3.0, end_seconds=3.0)
 
 
-def test_feed_stroke_preset_and_craft_skill_registration():
-    assert "feed_stroke" in TEXT_STYLE_PRESETS
-    assert TEXT_STYLE_PRESETS["feed_stroke"]["stroke"] == {"color": "#111318", "width": 3.5}
+def test_outline_preset_and_craft_skill_registration():
+    assert "outline" in TEXT_STYLE_PRESETS
+    assert TEXT_STYLE_PRESETS["outline"]["strokes"] == [{"color": "#0F0F12", "width": 3, "opacity": 0.92}]
     assert KARAOKE_ACTIVE_SCALE == 1.08
 
     assert "feed-and-talking-head-craft" in INTERNAL_CRAFT_SKILLS
@@ -263,7 +263,7 @@ def test_aligned_caption_cues_strip_broadcast_punctuation_and_preserve_karaoke_a
         assert forbidden not in joined_zh
     assert "？" in joined_zh
 
-    # Full pipeline check: insert_aligned_captions_ops with karaoke_focus + validate_content
+    # Full pipeline check: insert_aligned_captions_ops with karaoke + validate_content
     content = CompositionContent(
         settings={"width": 1080, "height": 1920, "timebase": 30000},
         sources=[SourceBinding(snapshot_id=snap_id, snapshot_digest=digest)],
@@ -274,7 +274,7 @@ def test_aligned_caption_cues_strip_broadcast_punctuation_and_preserve_karaoke_a
         audio_clip=clip,
         cues=en_cues,
         id_prefix="en_clean",
-        preset_id="karaoke_focus",
+        preset_id="outline", karaoke=True,
     )
     assert summary["karaoke_clips"] == len(en_cues)
     for op in ops:
@@ -327,7 +327,7 @@ def test_aligned_caption_cues_strip_broadcast_punctuation_and_preserve_karaoke_a
         audio_clip=speech_clip,
         cues=sp_cues,
         id_prefix="sp_clean",
-        preset_id="feed_stroke",
+        preset_id="outline",
     )
     for op in sp_ops:
         apply_op_in_place(sp_content, op, {})

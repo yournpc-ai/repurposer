@@ -42,11 +42,11 @@ def strip_pause_tags(text: str) -> str:
 # Broadcast subtitle punctuation cleanup:
 # - Chinese: omit 。，、；： (replace internal pause marks with single spaces, strip trailing),
 #   while preserving ？ ！ 《》 “” ‘’ …… —— · decimals, domains, and time ratios (10:30).
-# - English: strip trailing sentence/clause punctuation (. , ; :) without touching ellipses (...),
+# - English: strip trailing sentence/clause punctuation (. , ; : — –) without touching ellipses (...),
 #   decimals (£18.7m), domains (OxValue.AI), or single-letter abbreviations (U.S.).
 _ZH_OMIT_INTERNAL_RE = re.compile(r"[，、；：]|(?<!\d)[,;](?!\d)|(?<!\d):(?!\d|//)")
 _ZH_OMIT_PERIOD_RE = re.compile(r"。+")
-_EN_TRAILING_PUNCT_RE = re.compile(r"(?:[,;:]|(?<!\.)(?<!\b[A-Za-z])\.)+$")
+_EN_TRAILING_PUNCT_RE = re.compile(r"(?:[,;:]|\s*[—–]|(?<!\.)(?<!\b[A-Za-z])\.)+$")
 
 
 def _format_single_caption_line(line: str, language: str | None = None) -> str:

@@ -22,7 +22,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
     owner, outsider = await _user(database), await _user(database)
     async with database.begin() as db:
         await sync_builtin_catalog(db)
-        row = await db.scalar(select(VisualPreset).where(VisualPreset.preset_id == "cinema_clean"))
+        row = await db.scalar(select(VisualPreset).where(VisualPreset.preset_id == "clean"))
         row.use_count = 42
         await db.flush()
         await sync_builtin_catalog(db)
@@ -82,7 +82,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
         assert (await search_catalog(db, owner, "sfx", SearchArgs(ids=[hidden.slug])))["items"][0][
             "storage_ready"
         ] is False
-        for kind, args in (("color_grade", SearchArgs(query="kodak_warm")), ("text_preset", SearchArgs(query="cinema_clean"))):
+        for kind, args in (("color_grade", SearchArgs(query="kodak_warm")), ("text_preset", SearchArgs(query="clean"))):
             outline = (await search_catalog(db, owner, kind, args, gallery=False))["items"][0]
             assert outline["id"] == args.query
             assert "preview_spec" not in outline and outline["props_schema"] and outline["example_props"]
@@ -90,7 +90,7 @@ async def test_catalog_sync_visibility_and_gallery(database):
     async with full_api_client(database, user) as client:
         for path, key in (
             ("color-grades", "kodak_warm"),
-            ("text-presets", "cinema_clean"),
+            ("text-presets", "clean"),
             ("sfx", "dsp_deep_hit"),
         ):
             r = await client.get(f"/api/v1/catalog/{path}", params={"query": key, "limit": 1})

@@ -42,7 +42,7 @@
 | 文字问 / 选项问 | question | options 或 items 给出可选择的答案，普通文字问题允许自由回答 | 分组使用同一问题 ID |
 | 回答 | answer | messages.answer 记录 option、freeform、group 或 bail | 原问题行可在刷新后读取 |
 | 派生来源 | `derived_from_output_id` | 派生行 `source_ref` 内的溯源指针（住 JSONB） | 不新建表列 |
-| 字幕样式目录 | `CAPTION_PRESETS` | 字幕样式注册表（packages/clip）：preset id → 原语组合；TS 类型由它推导，Python 只校验成员 | 不是自由样式（preset 枚举纪律不变） |
+| 字幕样式目录 | `TEXT_STYLE_PRESETS` | 由 API 和 video-spec 共享的六套字幕样式，按明暗解析 | `insert_text` 与 `edit_text` 可用显式样式覆盖 |
 | 布局 / 进场 / 词级高亮 | `layout` / `entrance` / `wordHighlight` | 字幕样式三原语：single\|stack × none\|fade-in\|pop-in\|slide-up × bool | — |
 | 堆叠 | `stacking` | catalog 成员：新行淡入、旧行驻留、超 maxLines 滑动窗口 | — |
 | 工作室 | `studio` | 登录后的应用区域 | 产品角色见 Agent |

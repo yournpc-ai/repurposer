@@ -160,9 +160,9 @@ async def test_configure_timeline_atomic_commit_caption_and_audio_laws(database)
                     background="#222222",
                     weight=800,
                     align="center",
-                    stroke=TextStroke(color="#000000", width=2.0),
-                    shadow=TextShadow(color="#000000", offset=(1.0, 1.0), blur=2.0),
                 ),
+                strokes=[TextStroke(color="#000000", width=2.0)],
+                shadows=[TextShadow(color="#000000", offset=(1.0, 1.0), blur=2.0)],
                 caption=SourceCaptionDerivation(
                     snapshot_id=audio_id,
                     snapshot_digest=audio_digest,
@@ -289,8 +289,8 @@ async def test_configure_timeline_atomic_commit_caption_and_audio_laws(database)
         for clip in initial.timeline.tracks[0].clips:
             assert clips_v2[clip.clip_id].object == clip.object
         # Derived caption got Vox compact dark pill; independent caption & plain text untouched!
-        assert clips_v2["clp_cap_derived"].object.style.background == "#141413"
-        assert clips_v2["clp_cap_derived"].object.style.color == "#FFFDF7"
+        assert clips_v2["clp_cap_derived"].object.style.background == "#FEF08A"
+        assert clips_v2["clp_cap_derived"].object.style.color == "#141413"
         assert clips_v2["clp_cap_derived"].object.style.font_size == 42
         assert clips_v2["clp_cap_independent"].object.model_dump(mode="json") == independent_cap.object.model_dump(mode="json")
         assert clips_v2["clp_plain_title"].object.model_dump(mode="json") == plain_text.object.model_dump(mode="json")
@@ -319,7 +319,9 @@ async def test_configure_timeline_atomic_commit_caption_and_audio_laws(database)
         clips_v3 = {c.clip_id: c for t in c3.timeline.tracks for c in t.clips}
         assert c3.settings.background == "#111220"
         assert clips_v3["clp_cap_derived"].object.style.background is None
-        assert clips_v3["clp_cap_derived"].object.style.weight == 900
+        assert clips_v3["clp_cap_derived"].object.strokes[0].opacity == 0.92
+        assert clips_v3["clp_cap_derived"].object.shadows[0].opacity == 0.35
+        assert clips_v3["clp_cap_derived"].object.style.weight == 700
         assert clips_v3["clp_cap_independent"].object.model_dump(mode="json") == independent_cap.object.model_dump(mode="json")
         assert clips_v3["clp_vo"].model_dump(mode="json") == audio_clip.model_dump(mode="json")
         assert c3.timeline.transitions[0].kind == "whip_pan"
@@ -329,8 +331,8 @@ async def test_configure_timeline_atomic_commit_caption_and_audio_laws(database)
         local_clips = {c.clip_id: c for t in c_with_local.timeline.tracks for c in t.clips}
         assert local_clips["clp_1"].object == initial.timeline.tracks[0].clips[0].object
         assert c_with_local.settings.style == CompositionStyle(preset_id="swiss_paper")
-        assert local_clips["clp_cap_derived"].object.style.background == "#FFFFFF"
-        assert local_clips["clp_cap_derived"].object.style.color == "#111820"
+        assert local_clips["clp_cap_derived"].object.style.background is None
+        assert local_clips["clp_cap_derived"].object.style.color == "#18181B"
 
 
 # --- Symmetric insert_text & edit_text contracts ---
@@ -589,14 +591,14 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
                 "content_digest": ver.content_digest,
             }
 
-        # 1. Direct insert_text: lower_third_tag defaults to bottom_left + left align + style accent border
+        # 1. Direct insert_text: explicit bottom-left placement is independent of the per-line strips
         res1 = await edit_clip(
             db, name="insert_text", project=project, opening_id=opening.id,
             conversation_id=chat.id, call_id="ins_tag", base=_ref(v1),
             args=InsertTextArgs(
                 text="Chapter 01 · Launch",
                 start_seconds=0.0, end_seconds=2.5,
-                role="title", preset_id="lower_third_tag",
+                role="title", preset_id="label_strip", position="bottom_left",
             ),
         )
         assert res1["text_summary"]["position"] == "bottom_left"
@@ -605,8 +607,9 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
         tag_clip = next(c for t in c2.timeline.tracks for c in t.clips if c.clip_id == res1["text_summary"]["clip_ids"][0])
         assert tag_clip.object.style.align == "left"
         assert tag_clip.object.style.text_transform == "none"
-        assert tag_clip.object.style.border is not None
-        assert tag_clip.object.style.border.color == "#7CCAB8"  # institutional_dark accent
+        assert tag_clip.object.style.border is None
+        assert tag_clip.object.style.background == "#18181B"
+        assert tag_clip.object.style.background_mode == "line"
         assert tag_clip.object.layout.x < 200 and tag_clip.object.layout.y > 800
 
         # 2. Direct insert_text: bilingual caption placed on caption track above title track
@@ -616,7 +619,7 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
             args=InsertTextArgs(
                 text="让每一帧都干净\nMake every frame clean",
                 start_seconds=0.0, end_seconds=1.5,
-                role="caption", preset_id="cinema_glass",
+                role="caption", preset_id="glass",
             ),
         )
         _, v3 = await get_video_version(db, owner_id=owner, version_id=UUID(res2["version_id"]))
@@ -631,18 +634,18 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
             args=InsertTextArgs(
                 text="Fast bold hook",
                 start_seconds=0.5, end_seconds=2.0,
-                role="caption", position="top", preset_id="karaoke_focus",
+                role="caption", position="top", color="#F0F0F0", weight=800, strokes=[], karaoke=True,
             ),
         )
         assert res3["text_summary"]["karaoke_active"] is True
         assert res3["text_summary"]["track_id"] != res2["text_summary"]["track_id"]
         _, v4 = await get_video_version(db, owner_id=owner, version_id=UUID(res3["version_id"]))
 
-        # 4. from_audio_clip_id with READY NarrationAlignment + karaoke_focus uses measured word timings!
+        # 4. from_audio_clip_id with READY NarrationAlignment + karaoke uses measured word timings!
         res4 = await edit_clip(
             db, name="insert_text", project=project, opening_id=opening.id,
             conversation_id=chat.id, call_id="ins_aligned", base=_ref(v4),
-            args=InsertTextArgs(from_audio_clip_id="clp_vo", preset_id="karaoke_focus"),
+            args=InsertTextArgs(from_audio_clip_id="clp_vo", preset_id="outline", karaoke=True),
         )
         assert res4["text_summary"]["mode"] == "from_audio_clip"
         assert res4["text_summary"]["clips_inserted"] == 2
@@ -659,6 +662,9 @@ async def test_insert_text_direct_and_from_audio_clip_modes(database):
         en_cap = next(c for c in aligned_clips if "Ship" in c.object.text)
         word2_color = [a for a in en_cap.animations if a.property == "text.color"][1]
         assert word2_color.keyframes[1].at == 27000
+        assert word2_color.keyframes[1].value == "#7CCAB8"
+        assert en_cap.object.strokes[0].model_dump() == TEXT_STYLE_PRESETS["outline"]["strokes"][0]
+        assert en_cap.object.shadows[0].model_dump(mode="json") == TEXT_STYLE_PRESETS["outline"]["shadows"][0]
         # Second sentence (Chinese, 4 measured 2-char words) uses grapheme span matching
         zh_cap = next(c for c in aligned_clips if "一行" in c.object.text)
         zh_colors = [a for a in zh_cap.animations if a.property == "text.color"]
@@ -695,6 +701,21 @@ process.stdout.write(JSON.stringify({ tracks: parsed.tracks.length }));
                 conversation_id=chat.id, call_id="ins_unaligned", base=_ref(v5),
                 args=InsertTextArgs(from_audio_clip_id="clp_bgm"),
             )
+
+        # Switching karaoke off and on must recover both word axes, including pauses.
+        previous = v5
+        for enabled in (False, True):
+            result = await edit_clip(
+                db, name="edit_text", project=project, opening_id=opening.id,
+                conversation_id=chat.id, call_id=f"toggle_{enabled}", base=_ref(previous),
+                args=EditTextArgs(scope="all_derived_captions", karaoke=enabled),
+            )
+            _, previous = await get_video_version(db, owner_id=owner, version_id=UUID(result["version_id"]))
+            clips = {c.clip_id: c for t in content_of(previous).timeline.tracks for c in t.clips}
+            for original in aligned_clips:
+                updated = clips[original.clip_id]
+                assert updated.object == original.object
+                assert updated.animations == (original.animations if enabled else [])
 
 
 @pytest.mark.asyncio
@@ -837,11 +858,11 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
                 "content_digest": ver.content_digest,
             }
 
-        # 1. Apply karaoke_focus to all_derived_captions (protects independent caption, plain title, audio)
+        # 1. Apply karaoke to all_derived_captions (protects independent caption, plain title, audio)
         res_k = await edit_clip(
             db, name="edit_text", project=project, opening_id=opening.id,
             conversation_id=chat.id, call_id="ed_karaoke", base=_ref(v1),
-            args=EditTextArgs(scope="all_derived_captions", preset_id="karaoke_focus", highlight_color="#00F0FF"),
+            args=EditTextArgs(scope="all_derived_captions", karaoke=True, highlight_color="#00F0FF"),
         )
         assert res_k["text_summary"]["clips_updated"] == 2
         assert res_k["text_summary"]["independent_captions_preserved"] == 1
@@ -889,7 +910,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
                 scope="clip",
                 clip_id="clp_cap_zh",
                 text="一行指令搞定全片\nOne prompt edits the whole film",
-                preset_id="cinema_glass",
+                preset_id="glass", karaoke=False,
             ),
         )
         assert res_txt_ind["text_summary"]["promoted_independent"] == 1
@@ -902,16 +923,16 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
         assert cap_zh_v4.object.style.background_mode == "pill"
         assert cap_zh_v4.animations == []
 
-        # 4. Switch all_derived_captions to cinema_glass -> updates clp_cap_en only (skips both independent captions!)
+        # 4. Switch all_derived_captions to glass -> updates clp_cap_en only (skips both independent captions!)
         res_glass = await edit_clip(
             db, name="edit_text", project=project, opening_id=opening.id,
             conversation_id=chat.id, call_id="ed_glass", base=_ref(v4),
-            args=EditTextArgs(scope="all_derived_captions", preset_id="cinema_glass"),
+            args=EditTextArgs(scope="all_derived_captions", preset_id="glass"),
         )
         assert res_glass["text_summary"]["clips_updated"] == 1
         assert res_glass["text_summary"]["updated_clip_ids"] == ["clp_cap_en"]
         assert res_glass["text_summary"]["independent_captions_preserved"] == 2
-        assert res_glass["text_summary"]["karaoke_clips_cleared"] == 1
+        assert res_glass["text_summary"]["karaoke_clips_cleared"] == 0
         _, v5 = await get_video_version(db, owner_id=owner, version_id=UUID(res_glass["version_id"]))
 
         # 5. clear_background=True strips pill background cleanly
@@ -928,12 +949,17 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
         assert cap_en_v6.object.style.background_padding == (0.0, 0.0)
         assert cap_en_v6.object.style.background_radius == 0.0
         assert cap_en_v6.object.style.border is None
+        updated_colors = [a for a in cap_en_v6.animations if a.property == "text.color"]
+        assert [[k.at for k in a.keyframes] for a in updated_colors] == [
+            [k.at for k in a.keyframes] for a in rebuilt_colors
+        ]
+        assert {k.value for a in updated_colors for k in a.keyframes} == {"#F8FAFC", "#00F0FF"}
 
         # 6. Audio track rejection guard
         with pytest.raises(RevisionInputError):
-            edit_text_ops(c6, scope="track", track_id="trk_audio", preset_id="vox_label")
+            edit_text_ops(c6, scope="track", track_id="trk_audio", preset_id="label_strip")
         with pytest.raises(RevisionInputError):
-            edit_text_ops(c6, scope="clip", clip_id="clp_vo", preset_id="vox_label")
+            edit_text_ops(c6, scope="clip", clip_id="clp_vo", preset_id="label_strip")
 
         # 7. Observability: project_context + assemble_video_round project composition_style on Turn 1
         ctx_snapshot = await load_project_context(db, project_id=project_id, owner_id=owner)
@@ -962,7 +988,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
     llm, frames = await scripted_chat(database, monkeypatch, owner, project_id,
         "Inspect the timeline and Chinese caption, then highlight the opening title.", [
             tool("inspect_timeline", {"offset": 0}), tool("inspect_clip", {"clip_id": "clp_cap_zh"}),
-            tool("edit_text", {"scope": "clip", "clip_id": "clp_title", "preset_id": "vox_highlighter"}),
+            tool("edit_text", {"scope": "clip", "clip_id": "clp_title", "preset_id": "label_strip"}),
             tool("answer", {}, "Updated the opening title."),
         ])
     def observation(index, name):
@@ -976,7 +1002,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
     assert by_id["clp_cap_zh"]["caption_state"] == "independent"
     assert by_id["clp_cap_zh"]["style"]["secondary_line_scale"] == 0.76
     assert by_id["clp_cap_zh"]["style"]["background_mode"] == "pill"
-    assert by_id["clp_cap_zh"]["style"]["has_stroke"] is False
+    assert by_id["clp_cap_zh"]["style"]["strokes"] == []
     assert by_id["clp_cap_zh"]["karaoke_active"] is False
     assert by_id["clp_title"]["caption_state"] is None
     assert by_id["clp_vo"]["has_gain_automation"] is True
@@ -984,6 +1010,8 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
     clip_data = observation(2, "inspect_clip")
     assert clip_data["composition_style"]["preset_id"] == "institutional_dark"
     assert clip_data["background"] == "#0A0F16"
+    zh_style = next(c["style"] for c in clip_data["clips"] if c["clip_id"] == "clp_cap_zh")
+    assert zh_style["strokes"] == zh_style["shadows"] == []
 
     async with database() as db:
         current = await db.get(Composition, comp.id)
@@ -998,7 +1026,7 @@ async def test_edit_text_content_position_clear_background_protection_and_observ
     focused_title = next(clip for clip in recent if clip["clip_id"] == "clp_title")
     assert focused_title["text"] == "Opening Title"
     assert focused_title["style"]["background_mode"] == "line"
-    assert focused_title["style"]["has_border"] is True
+    assert focused_title["style"]["has_border"] is False
     assert focused_title["caption_state"] is None
     assert focused_title["karaoke_active"] is False
 
@@ -1505,7 +1533,7 @@ async def test_chat_endpoint_sse_followup_switches_style_and_inserts_text(databa
                                 "text": "一分钟出片",
                                 "start_seconds": 0.5,
                                 "end_seconds": 4.5,
-                                "preset_id": "editorial_callout",
+                                "preset_id": "glass",
                                 "position": "top",
                             },
                         )
@@ -1830,7 +1858,16 @@ async def test_rich_text_and_shape_tools_commit_replay_and_stop(database, monkey
         patch = EditTextArgs(scope="clip", clip_id=current["clip_id"], fill_gradient=None,
                              shadows=[{"color": "#FF2200", "offset": [2, 0], "blur": 4}])
         edited = await call("edit_text", "emphasis", patch)
-        assert set(edited["changed_clips"][0]["treatment"]) == {"spans", "shadows"}
+        painted = edited["changed_clips"][0]
+        assert set(painted["treatment"]) == {"spans", "strokes", "shadows"}
+        assert painted["style"]["shadows"] == [{"color": "#FF2200", "offset": [2, 0], "blur": 4, "opacity": 0.5}]
+        assert painted["style"]["strokes"] == TEXT_STYLE_PRESETS["clean"]["strokes"]
+        cleared = await call("edit_text", "clear-layers", EditTextArgs(
+            scope="clip", clip_id=current["clip_id"], shadows=[], strokes=[]))
+        assert cleared["changed_clips"][0]["treatment"] == {"spans": spans}
+        _, version = await get_video_version(db, owner_id=owner, version_id=UUID(cleared["version_id"]))
+        saved_title = next(c.object for t in content_of(version).timeline.tracks for c in t.clips if c.clip_id == current["clip_id"])
+        assert saved_title.shadows is None and saved_title.strokes is None
         geometry = {"shape": "svg_icon", "svg_icon": {"collection": "lucide", "name": "star"},
                     "fill": "#AA22AA", "rough": {"seed": 102, "roughness": 2, "bowing": 1, "stroke_sketch": False}}
         sticker = await call("insert_shape", "star", InsertShapeArgs(
@@ -1851,7 +1888,7 @@ async def test_rich_text_and_shape_tools_commit_replay_and_stop(database, monkey
         await db.flush()
         with pytest.raises(TurnStopped):
             await call("edit_shape", "late", change)
-        assert len(opening.intent["editor_commits"]) == 4
+        assert len(opening.intent["editor_commits"]) == 5
         await db.commit()
 
     from test.support.chat_http import scripted_chat, tool

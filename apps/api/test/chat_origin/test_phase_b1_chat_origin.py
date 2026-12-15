@@ -495,7 +495,7 @@ async def test_interrupted_turn_without_committed_edits_freezes_steps_and_writes
                         "call_id": "call_blocks",
                         "group_id": group_id,
                         "call_state": "completed",
-                        "tool_name": "search_text_presets",
+                        "tool_name": "search_sfx_library",
                         "kind": "read",
                         "status": "completed",
                         "key": "chat.activity.searchBlocksDone",

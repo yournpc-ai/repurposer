@@ -32,7 +32,7 @@ from app.editing.fonts import FONT_ID, FONT_SET_DIGEST, LAYOUT_VERSION, SEGMENTA
 from app.editing.primitives import PathData
 from app.editing.styles import CompositionStyle
 from app.editing.fonts import FontId
-from app.editing.text_presets import TextBackgroundMode, TextStylePresetId
+from app.editing.text_presets import TextBackgroundMode
 from app.editing.timing import DEFAULT_TIMEBASE
 
 if TYPE_CHECKING:
@@ -81,7 +81,6 @@ class VersionSettings(BaseModel):
     channels: int = Field(default=2, gt=0)
     background: str = Field(default="#000000", pattern=r"^#[0-9a-fA-F]{6}$")
     name: str | None = Field(default=None, min_length=1, max_length=120, exclude_if=lambda v: v is None)
-    caption_preset: TextStylePresetId | None = Field(default=None, exclude_if=lambda v: v is None)
     caption_font_id: FontId | None = Field(default=None, exclude_if=lambda v: v is None)
     style: CompositionStyle | None = Field(default=None, exclude_if=lambda v: v is None)
     color_grade: ColorGrade | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -317,7 +316,8 @@ class TextStroke(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     color: str = _HEX_COLOR
-    width: float = Field(ge=0, le=64, description="描边宽度，单位为画布像素。")
+    width: float = Field(strict=True, ge=0, le=64, description="描边宽度，单位为画布像素。")
+    opacity: float = Field(default=1.0, strict=True, ge=0, le=1)
 
 
 class TextShadow(BaseModel):
@@ -326,8 +326,9 @@ class TextShadow(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     color: str = _HEX_COLOR
-    offset: tuple[float, float] = Field(description="阴影的 [x, y] 偏移，单位为画布像素。")
-    blur: float = Field(ge=0, le=100, description="阴影模糊半径，单位为画布像素。")
+    offset: tuple[StrictFloat, StrictFloat] = Field(description="阴影的 [x, y] 偏移，单位为画布像素。")
+    blur: float = Field(strict=True, ge=0, le=100, description="阴影模糊半径，单位为画布像素。")
+    opacity: float = Field(default=0.5, strict=True, ge=0, le=1)
 
 
 _PADDING_PX = Annotated[float, Field(ge=0.0, le=120.0)]
@@ -373,8 +374,6 @@ class TextStyle(BaseModel):
     secondary_line_opacity: float = Field(
         default=1.0, ge=0.2, le=1.0, exclude_if=lambda v: v == 1.0
     )
-    stroke: TextStroke | None = None
-    shadow: TextShadow | None = None
     font: FontRef = FontRef()
 
     @field_validator("weight", mode="before")
@@ -491,8 +490,14 @@ class TextTreatment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     spans: list[TextSpan] | None = Field(default=None, min_length=1, max_length=512, exclude_if=lambda v: v is None)
-    strokes: list[TextStroke] | None = Field(default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
-    shadows: list[TextShadow] | None = Field(default=None, min_length=1, max_length=8, exclude_if=lambda v: v is None)
+    strokes: list[TextStroke] | None = Field(
+        default=None, min_length=0, max_length=8, exclude_if=lambda v: v is None,
+        description="Ordered text strokes. Supply [] to clear all strokes, including preset layers.",
+    )
+    shadows: list[TextShadow] | None = Field(
+        default=None, min_length=0, max_length=8, exclude_if=lambda v: v is None,
+        description="Ordered text shadows. Supply [] to clear all shadows, including preset layers.",
+    )
     text_path: PathData | None = Field(default=None, min_length=1, max_length=4096, pattern=r"^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$", exclude_if=lambda v: v is None)
     motion: TextMotion | None = Field(default=None, exclude_if=lambda v: v is None)
     fill_gradient: TextGradient | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -519,6 +524,12 @@ class TextObject(TextTreatment):
     blend_mode: BlendMode = Field(default="normal", exclude_if=lambda v: v == "normal")
     post_process_bypass: bool = Field(default=False, exclude_if=lambda v: not v)
 
+    @field_validator("strokes", "shadows")
+    @classmethod
+    def _empty_layers(
+        cls, layers: list[TextStroke] | list[TextShadow] | None,
+    ) -> list[TextStroke] | list[TextShadow] | None:
+        return layers or None
 
     @model_validator(mode="after")
     def _span_text(self) -> TextObject:

@@ -71,7 +71,7 @@ test("title-only scenes define independent render windows", () => {
   assert.deepEqual(scenes.map(s => [s.scene_id, s.start_frame, s.end_frame]), [["s", 0, 3], ["closing", 3, 6]]);
 });
 
-test("bilingual karaoke_focus keeps both lines and every face pixel above animated strokes", async t => {
+test("bilingual karaoke keeps both lines and every face pixel above animated strokes", async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "rookie-karaoke-"));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const font = fileURLToPath(new URL("../../../api/assets/fonts/NotoSansSC-Bold.otf", import.meta.url));
@@ -81,7 +81,7 @@ test("bilingual karaoke_focus keeps both lines and every face pixel above animat
   const style = {font_size: 60, weight: 700, color: "#102953", background: null, align: "center",
     line_height: 1.5, secondary_line_scale: .76, font: {font_id: "noto", digest}};
   const first = "What is a technology worth?", second = "一项技术，到底值多少钱？";
-  const clips = ["plural", "singular", "noStroke", "animated", "mixed"].map((id, index) => {
+  const clips = ["painted", "transparent", "noStroke", "animated", "translucent"].map((id, index) => {
     const text = first + (id === "animated" ? "\r\n" : "\n") + second;
     const parts = deriveTextParts(text, "grapheme");
     const key = (at: number, value: number | string, kind = "hold") => ({at, value, easing: {kind}});
@@ -102,10 +102,11 @@ test("bilingual karaoke_focus keeps both lines and every face pixel above animat
       object: {kind: "text", object_id: id, text, parts: [...deriveTextParts(text, "line"), ...parts],
         segmentation_version: "scalar-grapheme-v1", layout_version: "explicit-line-inline-v1",
         layout: {x: 0, y: 0, width, height}, transform: {x: 0, y: 0, scale: 1, rotation: 0, origin: "center"}, opacity: 1,
-        style: id === "singular" ? {...style, stroke, shadow} : id === "mixed"
-          ? {...style, stroke: {...stroke, color: "#ff0000"}, shadow: {...shadow, color: "#00ff00"}} : style,
-        ...(id === "plural" || id === "mixed" ? {strokes: [stroke], shadows: [shadow]} : {}),
-        ...(id === "animated" || id === "noStroke" ? {shadows: [shadow]} : {}),
+        style,
+        ...(id === "painted" ? {strokes: [stroke]} : {}),
+        ...(id === "transparent" ? {strokes: [{...stroke, opacity: 0}]} : {}),
+        ...(id === "translucent" ? {strokes: [{...stroke, opacity: 0.3}]} : {}),
+        shadows: [shadow],
         ...(id === "animated" ? {spans: [{text: first+"\r"}, {text: "\n"}, {text: second}]} : {}),
       }};
   });
@@ -120,8 +121,8 @@ test("bilingual karaoke_focus keeps both lines and every face pixel above animat
   const samples = new Map<number, Buffer>();
   const frameOf = (id: string, local = 29) => clips.find(c => c.clip_id === id)!.start_frame + local;
   try {
-    const frames = [29, 61, 0, 61, 29, frameOf("singular"), frameOf("noStroke"), frameOf("noStroke", 0),
-      frameOf("animated", 0), frameOf("animated", 31), frameOf("animated"), frameOf("mixed")];
+    const frames = [29, 61, 0, 61, 29, frameOf("transparent"), frameOf("noStroke"), frameOf("noStroke", 0),
+      frameOf("animated", 0), frameOf("animated", 31), frameOf("animated"), frameOf("translucent")];
     await render.capture(frames, async (frame, png) => {
       const file = path.join(dir, frame + ".png");
       await writeFile(file, png);
@@ -137,7 +138,7 @@ test("bilingual karaoke_focus keeps both lines and every face pixel above animat
   } finally { await render.close(); }
 
   const sample = (id: string, local?: number) => samples.get(frameOf(id, local))!;
-  const painted = sample("plural"), plain = sample("noStroke"), override = sample("animated", 31);
+  const painted = sample("painted"), plain = sample("noStroke"), override = sample("animated", 31);
   // Background, stroke and glow all have B=255. Only the face changes B, even at antialiased edges.
   const rows: number[] = [];
   let changed = 0, white = 0, red = 0, glow = 0;
@@ -159,8 +160,11 @@ test("bilingual karaoke_focus keeps both lines and every face pixel above animat
   assert.ok(white > 5000, "a visible white stroke surrounds the glyphs");
   assert.ok(glow > 500, "the glow extends beyond the fill");
   assert.equal(changed, 0, "no neighbouring stroke covers any face pixel");
-  assert.ok(painted.equals(sample("singular")), "style.stroke/shadow and strokes/shadows match exactly");
-  assert.ok(painted.equals(sample("mixed")), "plural paint takes precedence over legacy fields");
+  assert.ok(plain.equals(sample("transparent")), "a zero-opacity stroke leaves only the glow");
+  const translucent = sample("translucent");
+  const edge = painted.findIndex((value, i) => value === 255 && plain[i] < 190 && i % 3 === 0);
+  assert.ok(edge >= 0 && Math.abs(translucent[edge] - (plain[edge]*0.7 + 255*0.3)) < 3,
+    "a 30% stroke blends into the underlying shadow");
   assert.ok(sample("noStroke", 0).equals(sample("animated", 0)), "zero animated width leaves only the glow");
   assert.ok(red > 100, "a part can override the animated stroke");
   assert.ok(painted.equals(sample("animated")), "CRLF and animated stroke width/color match the same frame");
@@ -178,8 +182,8 @@ test("rich title, curved type and rough sticker render identical RGB on live and
     style: {font_size: 26, color: "#ffffff", background: "#352144", background_mode: "brush",
       weight: 700, align: "left", line_height: 1.3, font: {font_id: "inter", digest}},
     spans: [{text: "One ", color: "#00ff00", background: "#4b3100"}, {text: "TWO", font_size_scale: 1.2, weight: 900}],
-    strokes: [{color: "#ff2200", width: 4}, {color: "#ffffff", width: 2}],
-    shadows: [{color: "#0077ff", offset: [4, 3], blur: 0}, {color: "#ffff00", offset: [0, 0], blur: 4}],
+    strokes: [{color: "#010203", width: 1, opacity: .3}, {color: "#ff2200", width: 3}, {color: "#ffffff", width: 2}],
+    shadows: [{color: "#0077ff", offset: [4, 3], blur: 0, opacity: .45}, {color: "#ffff00", offset: [0, 0], blur: 4}],
     fill_gradient: {angle: 90, colors: ["#00ffff", "#ff00ff"]},
     motion: {unit: "word", effect: "spring", duration_frames: 4, stagger_frames: 2},
   };
@@ -243,6 +247,18 @@ test("rich title, curved type and rough sticker render identical RGB on live and
             Math.abs((a.top+a.bottom)-(b.top+b.bottom)) < 2 && inner.style.borderRadius === "999px";
         })()`);
         assert.ok(snug, "the centered pill fits its text");
+        const paint = await page.evaluate<{floods: string[]; shadows: string; band: string}>(`(() => {
+          const layers = Array.from(document.querySelectorAll('[data-object-id="flat"] [aria-hidden="true"]'));
+          return {
+            floods: Array.from(document.querySelectorAll('[data-object-id="curved"] feFlood'), f => f.getAttribute("flood-opacity")),
+            shadows: layers.find(l => l.style.textShadow)?.style.textShadow,
+            band: layers.find(l => l.style.webkitTextStrokeWidth)?.style.webkitTextStrokeColor,
+          };
+        })()`);
+        assert.deepEqual(paint.floods, ["0.5", "0.45", "0.3", "1", "1"]);
+        assert.match(paint.shadows, /rgba\(0, 119, 255, 0.45\)/);
+        assert.match(paint.shadows, /rgba\(255, 255, 0, 0.5\)/);
+        assert.equal(paint.band, "rgba(1, 2, 3, 0.3)");
         const hit = (x: number, y: number) => page.evaluate(`window.__ROOKIE_RUNTIME__.hitTest({x:${x/scene.width},y:${y/scene.height}})?.object_id`);
         assert.equal(await hit(45, 30), "flat");
         assert.equal(await hit(80, 108), "curved");

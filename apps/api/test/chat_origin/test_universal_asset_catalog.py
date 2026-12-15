@@ -115,7 +115,7 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
     async with database() as db:
         payloads = [
             (await search_catalog(db, owner_id, "color_grade", SearchArgs(queries=["kodak_warm"], limit=1)))["items"],
-            (await search_catalog(db, owner_id, "text_preset", SearchArgs(ids=["karaoke_focus", "bold_impact"])))["items"],
+            (await search_catalog(db, owner_id, "text_preset", SearchArgs(ids=["outline", "yellow_pop"])))["items"],
         ]
     seen_calls = set()
     for iteration in llm.calls:
@@ -128,7 +128,10 @@ async def test_catalog_discovery_and_sample_placement(database, monkeypatch, tmp
                 seen_calls.add(call_id)
     assert [len(rows) for rows in payloads] == [1, 2, 2]
     assert payloads[0][0]["id"] == "kodak_warm" and payloads[0][0]["props_schema"]
-    assert payloads[1][0]["example_props"]["color"] == "#FFFFFF"
+    assert {row["id"]: row["example_props"]["color"] for row in payloads[1]} == {
+        "outline": "#FFFFFF", "yellow_pop": "#FACC15",
+    }
+    assert all(row["example_props"]["strokes"][0]["opacity"] < 1 for row in payloads[1])
     assert payloads[2][0]["storage_ready"] and payloads[2][1]["params_schema"]
     async with database() as db:
         version = (

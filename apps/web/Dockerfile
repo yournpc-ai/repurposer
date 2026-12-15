@@ -28,6 +28,7 @@ COPY packages/html-runtime-contract packages/html-runtime-contract
 COPY packages/motion-math packages/motion-math
 COPY packages/sound-engine packages/sound-engine
 COPY packages/video-spec packages/video-spec
+COPY apps/api/app/editing/text_presets.json apps/api/app/editing/text_presets.json
 COPY apps/web apps/web
 WORKDIR /repo/apps/web
 ARG VITE_API_URL

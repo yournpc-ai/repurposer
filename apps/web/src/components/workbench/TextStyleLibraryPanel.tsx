@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react"
-import { TEXT_STYLE_PRESETS } from "@rookie/video-spec"
+import { TEXT_STYLE_PRESETS, resolveTextPresetToken, type TextStylePresetId } from "@rookie/video-spec"
 import { Copy, MessageSquarePlus, Search, Sparkles } from "@/components/ui/icons"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -10,12 +10,13 @@ import { Pagination } from "@/components/ui/pagination-clean"
 import { Select } from "@/components/ui/select-clean"
 import { TextField } from "@/components/ui/text-field-clean"
 import { apiFetch } from "@/lib/api"
+import { useTheme } from "@/lib/theme/ThemeProvider"
 import { PresetLoading } from "./PresetLoading"
 import { usePresetPagination } from "./usePresetPagination"
 import { useOptionalWorkbench } from "./WorkbenchContext"
 
 interface CuratedTextStyle {
-  id: string
+  id: TextStylePresetId
   name: string
   name_zh: string
   category: string
@@ -34,75 +35,70 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
-function isDarkInk(hex: string): boolean {
-  const clean = hex.replace("#", "")
-  const r = parseInt(clean.slice(0, 2), 16)
-  const g = parseInt(clean.slice(2, 4), 16)
-  const b = parseInt(clean.slice(4, 6), 16)
-  return 0.299 * r + 0.587 * g + 0.114 * b < 110
-}
+function TextStylePreview({ id, compact = false }: { id: TextStylePresetId; compact?: boolean }) {
+  const { t } = useTranslation()
+  const { resolved } = useTheme()
+  if (!Object.hasOwn(TEXT_STYLE_PRESETS, id)) return null
 
-function TextStylePreview({
-  id,
-  zh,
-  compact = false,
-}: {
-  id: string
-  zh: boolean
-  compact?: boolean
-}) {
-  const token = TEXT_STYLE_PRESETS[id as keyof typeof TEXT_STYLE_PRESETS]
-  const lightCanvas = token ? !token.background && isDarkInk(token.color) : false
+  const token = resolveTextPresetToken(id, resolved)
+  const scale = (compact ? 14 : 16) / 40
+  const px = (n: number) => `${n * scale}px`
+  const perLine = token.background_mode === "line"
+  const glass = token.background_mode === "pill" && token.background_opacity < 1
+  const plate: CSSProperties = {
+    backgroundColor: token.background ? hexToRgba(token.background, token.background_opacity) : undefined,
+    padding: `${px(token.background_padding[1])} ${px(token.background_padding[0])}`,
+    borderRadius: px(token.background_radius),
+    border: token.border ? `${token.border.width}px solid ${token.border.color}` : undefined,
+    backdropFilter: glass ? "blur(12px) saturate(1.2)" : undefined,
+    WebkitBackdropFilter: glass ? "blur(12px) saturate(1.2)" : undefined,
+    boxShadow: glass ? "0 3px 10px rgba(0, 0, 0, 0.14)" : undefined,
+  }
+  const textShadow = token.shadows.map(({ offset, blur, color, opacity }) =>
+    `${px(offset[0])} ${px(offset[1])} ${px(blur)} ${hexToRgba(color, opacity)}`
+  ).join(", ")
+  let radius = 0
+  const bands = [...token.strokes].reverse().map(({ width, color, opacity }) => {
+    radius += width
+    return `${px(2 * radius)} ${hexToRgba(color, opacity)}`
+  }).reverse()
 
-  const textStyle: CSSProperties = token
-    ? {
-        color: token.color,
-        fontWeight: token.weight,
-        textTransform: token.text_transform,
-        backgroundColor: token.background ? hexToRgba(token.background, token.background_opacity) : undefined,
-        padding: token.background
-          ? `${Math.max(3, Math.round(token.background_padding[1] * 0.45))}px ${Math.max(8, Math.round(token.background_padding[0] * 0.45))}px`
-          : undefined,
-        borderRadius: token.background ? `${Math.round(token.background_radius * 0.65)}px` : undefined,
-        border: token.border ? `${token.border.width}px solid ${token.border.color}` : undefined,
-        textShadow: token.shadow
-          ? `${token.shadow.offset[0]}px ${token.shadow.offset[1]}px ${token.shadow.blur}px ${token.shadow.color}`
-          : undefined,
-      }
-    : {}
-
-  const samplePrimary = zh ? "高光剪辑瞬间" : "Headline Cut"
-  const sampleSecondary = zh ? "Bilingual Rhythm" : "Subtitle rhythm"
+  const lines = [t("visualGallery.textPreview.primary")]
+  if (!compact) lines.push(t("visualGallery.textPreview.secondary"))
 
   return (
     <div
-      className={
-        compact
-          ? "flex h-14 w-full items-center justify-center overflow-hidden rounded-md border border-subtle px-3"
-          : "flex h-24 w-full flex-col items-center justify-center overflow-hidden rounded-md border border-subtle px-4 text-center"
-      }
+      className={`flex w-full items-center justify-center overflow-hidden rounded-md border border-subtle text-center ${compact ? "h-14 px-3" : "h-24 px-4"}`}
       style={{
-        background: lightCanvas
+        background: resolved === "light"
           ? "linear-gradient(135deg, #f7f4ec 0%, #ebe6da 100%)"
           : "linear-gradient(135deg, #121722 0%, #1e293b 100%)",
       }}
       aria-hidden="true"
     >
       <div
-        className={compact ? "truncate text-sm leading-tight" : "text-base leading-tight"}
-        style={textStyle}
+        className={`flex flex-col items-center leading-tight ${compact ? "text-sm" : "text-base"}`}
+        style={{
+          ...(!perLine && plate),
+          color: token.color,
+          fontWeight: token.weight,
+          textTransform: token.text_transform,
+        }}
       >
-        <div>{samplePrimary}</div>
-        {!compact && token && token.secondary_line_scale < 0.96 ? (
-          <div
-            style={{
-              fontSize: `${Math.round(token.secondary_line_scale * 100)}%`,
-              opacity: token.secondary_line_opacity,
-            }}
-          >
-            {sampleSecondary}
+        {lines.map((line, index) => (
+          <div key={index} style={perLine ? plate : undefined}>
+            <span
+              className="grid whitespace-nowrap"
+              style={index ? { fontSize: `${token.secondary_line_scale}em`, opacity: token.secondary_line_opacity } : undefined}
+            >
+              {textShadow && <span style={{ gridArea: "1 / 1", color: "transparent", textShadow }}>{line}</span>}
+              {bands.map((WebkitTextStroke, i) => (
+                <span key={i} style={{ gridArea: "1 / 1", color: "transparent", WebkitTextStroke }}>{line}</span>
+              ))}
+              <span style={{ gridArea: "1 / 1" }}>{line}</span>
+            </span>
           </div>
-        ) : null}
+        ))}
       </div>
     </div>
   )
@@ -167,11 +163,13 @@ export default function TextStyleLibraryPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, i18n.language])
 
+  const summary = (row: CuratedTextStyle) =>
+    t(`visualGallery.textStyleSummaries.${row.id}`, { defaultValue: row.summary })
   const needle = query.trim().toLowerCase()
   const filtered = rows.filter(
     (row) =>
       (!category || row.category === category) &&
-      [row.name, row.name_zh, row.id, row.summary, ...row.moods, categoryLabel(row.category)]
+      [row.name, row.name_zh, row.id, summary(row), row.summary, ...row.moods, categoryLabel(row.category)]
         .join(" ")
         .toLowerCase()
         .includes(needle),
@@ -292,7 +290,7 @@ export default function TextStyleLibraryPanel({
                   return (
                     <tr key={row.id} className="ui-th-table__row">
                       <td className="ui-th-table__td w-56">
-                        <TextStylePreview id={row.id} zh={zh} compact />
+                        <TextStylePreview id={row.id} compact />
                       </td>
                       <td className="ui-th-table__td">
                         <div className="font-medium text-foreground">{title}</div>
@@ -305,7 +303,7 @@ export default function TextStyleLibraryPanel({
                         <Badge size="sm">{categoryLabel(row.category)}</Badge>
                       </td>
                       <td className="ui-th-table__td max-w-sm text-xs text-muted-foreground">
-                        {row.summary}
+                        {summary(row)}
                       </td>
                       <td className="ui-th-table__td whitespace-nowrap text-right">
                         {renderActions(row, title)}
@@ -327,7 +325,7 @@ export default function TextStyleLibraryPanel({
                   aria-label={title}
                   className="flex flex-col gap-3 rounded-xl border border-subtle bg-card p-3 text-foreground"
                 >
-                  <TextStylePreview id={row.id} zh={zh} />
+                  <TextStylePreview id={row.id} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <Badge size="sm">{categoryLabel(row.category)}</Badge>
@@ -340,7 +338,7 @@ export default function TextStyleLibraryPanel({
                       </p>
                     ) : null}
                     <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                      {row.summary}
+                      {summary(row)}
                     </p>
                   </div>
                   <div className="mt-auto flex items-center justify-end gap-1.5 border-t border-subtle pt-2">

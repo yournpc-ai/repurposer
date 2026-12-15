@@ -323,6 +323,10 @@ def test_format_caption_punctuation_zh_and_en_broadcast_rules():
     assert format_caption_punctuation("Wait... is it live?") == "Wait... is it live?"
     assert format_caption_punctuation("Built for U.S.") == "Built for U.S."
     assert format_caption_punctuation("Ready now!") == "Ready now!"
+    for dash in ("—", "–"):
+        assert format_caption_punctuation(f"Log your first drink in two taps  {dash} ") == "Log your first drink in two taps"
+        assert format_caption_punctuation(f"The end{dash}") == "The end"
+        assert format_caption_punctuation(f"A {dash} B") == f"A {dash} B"
 
     # Bilingual multi-line: formats each line by its own language convention
     assert (
